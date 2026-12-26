@@ -738,6 +738,7 @@ pub enum Intrinsic {
     /// which takes kept keys: it gets them where it is `SpreadLit::quiet`, and field `i` its value.
     SpreadClaims,
     SpreadExtra, // `(r: borrow Record<string, any>, x: borrow T)`: `r` takes the keys of an `x` that keeps some.
+    WholeSource, // A class instance a literal spreads, with the keys its type hides (hir_encodings.md).
     KeepsKeys,   // `(x: borrow T) -> bool` (`keepsKeys`): has object `x` keys `T` lacks (#5360)?
     /// `(x: borrow T) -> u64`: the identity of the value `x` (velt/reflect `identity`): the address
     /// of a class object, a boxed value or an array, the data pointer of an `any` that holds an
@@ -762,8 +763,7 @@ pub enum Intrinsic {
     /// `(x: borrow any, key: borrow string) -> any`: what the `toJSON(key)` hook of the class
     /// object `x` holds returns (`undefined` without one). Additive.
     AnyReflectHook,
-    /// `(x: borrow any) -> bool`: `Array.isArray(x)` (the value held is an array or a tuple).
-    AnyIsArray,
+    AnyIsArray, // `(x: borrow any) -> bool`: `Array.isArray(x)`.
     /// `(x: borrow any) -> string[]`: `Object.keys(x)`, the held value's own enumerable string keys
     /// in JS order (array or string indexes, a record's keys, an object's fields); a `TypeError`
     /// for `null` / `undefined` or a value not supported yet. Sets `Program::dyn_members`.

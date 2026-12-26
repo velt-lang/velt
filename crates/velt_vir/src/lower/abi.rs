@@ -151,6 +151,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             proxy_routes: false,
             held_orders: vec![],
             kept_now: FxHashMap::default(),
+            rest_took: FxHashMap::default(),
             named_again: FxHashMap::default(),
             spread_reads: None,
             spreads_late: vec![],

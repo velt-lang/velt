@@ -157,6 +157,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         fn_wrappers,
         added_keys,
         extra_keys,
+        whole_copies,
         extra_sources,
         any_rejecting,
         source_members,
@@ -239,6 +240,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("fn_wrappers", set(fn_wrappers)),
         ("added_keys", one(added_keys)),
         ("extra_keys", one(extra_keys)),
+        ("whole_copies", set(whole_copies)),
         ("extra_sources", one(extra_sources)),
         ("any_rejecting", one(any_rejecting)),
         ("source_members", one(source_members)),
@@ -300,6 +302,7 @@ fn build(
     let mut extended = crate::extra_keys::extended(&mut cx);
     let (extra_keys, extra_sources) =
         crate::extra_keys::program_types(&mut cx, &hooks_demanded, &mut extended);
+    let whole_copies = std::mem::take(&mut cx.whole.methods);
     let source_members = match (&dyn_members, extra_keys.is_empty()) {
         (Some(m), false) => crate::extra_keys::source_members(&cx, m, &extra_keys),
         _ => vec![],
@@ -427,6 +430,7 @@ fn build(
             k
         },
         extra_keys,
+        whole_copies: whole_copies.into_iter().collect(),
         extra_sources,
         any_rejecting,
         source_members,

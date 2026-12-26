@@ -2620,6 +2620,11 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   `installOnWorkers`): each worker gets its own copy of `value`, made with its isolate's copy of
   module state. A boundary of its own for the ownership passes (`local_async`, `boundary`).
 
+- `Intrinsic::WholeSource(x, into, k...)` (additive, #6860), `(borrow T, L, string literal...) -> T`:
+  the class instance `x`, which a literal of type `L` spreads and whose type `T` hides some of its
+  keys; `into` stands for that type alone. The variable it initializes is a source of the
+  literal's `SpreadLit::kept`: the hidden keys are read here, but for the `k` that an object rest
+  took, where objects of `L` keep such keys. Nothing is stored.
 - `Intrinsic::KeyOrderSet(x, w)` (additive, #1593), `(borrow T, u64) -> void`: generated code's
   `__setKeyOrder(x, w)`, which stores `w` as the word of `x` (encoded as `KeyOrderWord` gives
   it); nothing for a type whose objects carry none. `JSON.parse<T>`'s reader sets the order of

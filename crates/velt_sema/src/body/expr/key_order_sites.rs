@@ -205,9 +205,17 @@ impl FnCx<'_, '_> {
         if self.in_generated_code() || self.cx.adt(r).is_some_and(|a| a.kind == AdtKind::Class) {
             return (sources, vec![]);
         }
-        // Does an object spread here maybe keep keys its type lacks?
+        // Does an object spread here maybe keep keys its type lacks? The class instances do whose
+        // type hides some (`spread_class.rs`).
+        let hiding: Vec<DefId> = (plan.iter())
+            .filter_map(|p| match p {
+                PlanItem::Source(d, at, _) if self.is_whole_source(at.local) => Some(*d),
+                _ => None,
+            })
+            .collect();
         let keeps = (plan.iter())
-            .any(|p| matches!(p, PlanItem::Source(d, ..) if self.cx.spreads_extra_keys(*d)));
+            .any(|p| matches!(p, PlanItem::Source(d, ..) if self.cx.spreads_extra_keys(*d)))
+            || !hiding.is_empty();
         let ordered = span.filter(|_| fields.len() >= 2);
         if ordered.is_none() && !keeps {
             return (sources, vec![]);
@@ -312,12 +320,22 @@ impl FnCx<'_, '_> {
         let lacks = |keys: &[(String, u32)]| {
             (fields.iter()).any(|f| keys.iter().all(|(n, _)| *n != f.name))
         };
-        if keeps
-            && plan
-                .iter()
-                .any(|p| matches!(p, PlanItem::Source(_, _, k) if lacks(k)))
-        {
+        let from_object = |p: &PlanItem| matches!(p, PlanItem::Source(d, _, k) if !hiding.contains(d) && lacks(k));
+        if keeps && plan.iter().any(from_object) {
             self.note_cast_fault();
+        }
+        if keeps {
+            let from = (plan.iter()).filter_map(|p| match p {
+                PlanItem::Source(d, ..) if !hiding.contains(d) => Some(*d),
+                _ => None,
+            });
+            let from: Vec<DefId> = from.collect();
+            self.note_kept_into(&from, ty);
+            if !hiding.is_empty() {
+                let names: Vec<String> = fields.iter().map(|f| f.name.clone()).collect();
+                let claimed = crate::key_order::claimable(&kept, names.len() as u32);
+                self.note_whole_copies(&hiding, ty, (&names, &claimed));
+            }
         }
         (sources, kept)
     }
@@ -348,6 +366,9 @@ impl FnCx<'_, '_> {
             }
             _ => vec![],
         };
+        if let (false, &TyKind::Adt(d, _)) = (kept.is_empty(), self.cx.ty.kind(source.ty)) {
+            self.note_kept_into(&[d], exp);
+        }
         Some(Box::new(hir::spread_lit::SpreadLit {
             sources: vec![hir::LocalId(at.local)],
             finished_later: false,

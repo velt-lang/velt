@@ -79,6 +79,7 @@ pub(crate) mod record_views;
 mod record_widen;
 mod report;
 pub(crate) mod units_reached;
+pub(crate) mod whole_copies;
 use report::{look_words, report_seen, report_write, with_notes};
 
 /// An assignment to field `name` of a value of type `ty` (`None`: a type parameter's, which may
