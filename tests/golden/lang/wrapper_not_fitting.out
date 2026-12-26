@@ -1,0 +1,6 @@
+2 3 4
+1
+away TypeError: other
+here TypeError: other
+2
+good RangeError: limit

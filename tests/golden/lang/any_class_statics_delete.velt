@@ -1,0 +1,12 @@
+// Deleting a static field of a class held as `any` stops: the class itself still reads it (#5478).
+class A {
+  static g: string | null = "a";
+}
+
+const a: any = A;
+a.g = "b";
+a.extra = 1;
+delete a.extra;
+console.log(a.g, A.g, a.extra);
+delete a.g;
+console.log("not reached");

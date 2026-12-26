@@ -5,7 +5,7 @@ use std::cell::RefCell;
 
 use velt_syntax::ast;
 
-use super::file::{CLOSED, CLOSED_BEYOND, SKIPS, SKIPS_BEYOND};
+use super::file::{CLOSED, CLOSED_BEYOND, KEEPS_THIS, NEW, PLAIN, SKIPS, SKIPS_BEYOND};
 use super::{StdKnown, KEY_FOR_TESTS as KEY};
 use crate::script_locals::sema_tests::programs;
 use crate::{CheckOptions, Loads, SEMA_STACK_BUDGET, SEMA_STACK_BYTES};
@@ -39,6 +39,7 @@ export function throwsOne(n: number): number { if (n > 3) { throw new ProbeError
 export function callsOne(n: number): number { return throwsOne(n) + plain(n); }
 export function callsOther(n: number): number { return helperThrows(n) + helperPlain(n); }
 export function recursive(n: number): number { return n < 1 ? throwsOne(n) : recursive(n - 1); }
+export function textOfError(): string { return new ProbeError("n").toString(); }
 export function usesBase(b: Base): number throws ProbeError { return b.step(); }
 export function changes(xs: number[]): void { xs.push(1); }
 export function points(s: string): number { return [...s].length as number; }
@@ -54,6 +55,39 @@ export function holdsPromise(p: Promise<number>[]): number { return p.length as 
 export async function awaits(p: Promise<number>): Promise<number> { return await p; }
 export async function awaitsOwn(): Promise<number> { return await one(); }
 async function one(): Promise<number> { return 1; }
+
+export function plainText(s: string, n?: number, up: boolean = false): string { return up || (n ?? 1) > 2 ? s : "no"; }
+export function callsPlain(n: number): number { return plain(n) + plain(n); }
+export function inAny(n: number): number { const held: any = n; return held === 1 ? 1 : 2; }
+export function toAny(n: number): number { return inAny(n); }
+export function inRecord(n: number): number { const r: Record<string, number> = {}; r["n"] = n; return r["n"]; }
+export function toRecord(n: number): number { return inRecord(n); }
+export function* counts(n: number): Generator<number> { try { yield n; } catch (e) { yield 0; } }
+export function toCounts(n: number): Generator<number> { return counts(n); }
+export function inObject(n: number): number { const o = { n }; return o.n; }
+export function toObject(n: number): number { return inObject(n) + plain(n); }
+
+export class Cell<T> { constructor(public held: T) {} }
+export class CellOf<T> extends Cell<T> {}
+export class Counter { at: Cell<number> = new Cell<number>(0); last: CellOf<string>[] = []; }
+export class Queue { due: Cell<() => void>[] = []; }
+export function inField(c: Counter): number { return c.at.held; }
+export function codeInField(q: Queue): number { return q.due.length as number; }
+export function cellOfCode(c: CellOf<() => void>): number { return 1; }
+export function cellOfOwn<T>(c: CellOf<T>): number { return 1; }
+
+export class Kept {
+  constructor(public xs: number[]) { this.put(1); }
+  put(n: number): void { this.xs.push(n); }
+  given(): number[] { return this.xs; }
+  copied(): number[] { return this.given().slice(); }
+  itself(): Kept { return this; }
+}
+export class Listed { constructor() { listed.push(this); } }
+let listed: Listed[] = [];
+export function makes(n: number): number[] { return [n]; }
+export function makesToo(n: number): number[] { return makes(n); }
+export function givesBack(xs: number[]): number[] { return xs; }
 "#;
 
 const OTHER: &str = r#"
@@ -152,7 +186,10 @@ fn checked<T: Send>(
                 run: &none,
                 kept: &kept,
                 prebuilt: None,
+                entries: None,
+                entry_facts: None,
                 known,
+                same: None,
             });
             let (modules, budget) = (&l.modules, SEMA_STACK_BUDGET);
             let (out, _) = crate::check_timed(modules, l.root, opts, &[], None, loads, budget);
@@ -169,6 +206,11 @@ fn checked<T: Send>(
 /// The table's bytes from a check of all the std `src` reaches and the tests' modules. One check
 /// at a time keeps its table (`make::MADE`).
 fn table(src: &str) -> Vec<u8> {
+    made(src).encode(&KEY, |file| Some([file.0 as u8; 32]))
+}
+
+/// What the check of all the std `src` reaches found.
+fn made(src: &str) -> super::Made {
     static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let opts = CheckOptions {
@@ -181,8 +223,7 @@ fn table(src: &str) -> Vec<u8> {
     let l = load(src);
     let (errors, ()) = checked(&l, opts, None, || ());
     assert_eq!(errors, Vec::<String>::new());
-    let made = super::take_made().expect("a table");
-    made.encode(&KEY, |file| Some([file.0 as u8; 32]))
+    super::take_made().expect("a table")
 }
 
 fn open(bytes: Vec<u8>) -> StdKnown {
@@ -203,6 +244,36 @@ fn says(known: &StdKnown, name: &str) -> (u16, Vec<String>) {
     let throws = known.set(record.throws).expect("a set");
     let short = |n: &str| n.rsplit("::").next().unwrap_or(n).to_string();
     (record.flags, throws.into_iter().map(short).collect())
+}
+
+/// What the passes over a program's bodies ask of a body the check doesn't have: is what the
+/// function gives a new value, does a method keep its `this` to itself?
+#[test]
+fn the_table_says_what_is_new() {
+    let known = open(table("function main() {}"));
+    let functions = known.functions("std/probe");
+    let of = |name: &str| {
+        let (class, own) = name.split_once('.').unwrap_or(("", name));
+        let from = PROBE.find(&format!("class {class} ")).unwrap_or(0);
+        let at = from + PROBE[from..].find(&format!(" {own}(")).expect(name) + 1;
+        let tag = super::tag(&format!("std/probe::{name}"));
+        let r = known.find(&functions, at as u32, tag, false);
+        let flags = r.unwrap_or_else(|| panic!("no record of {name}")).flags;
+        (flags & NEW != 0, flags & KEEPS_THIS != 0)
+    };
+    for (name, new, keeps) in [
+        ("makes", true, false),
+        ("makesToo", true, false),
+        ("givesBack", false, false),
+        ("Kept.put", true, true),
+        ("Kept.given", false, true),
+        ("Kept.copied", true, true),
+        ("Kept.itself", false, false),
+        ("Kept.constructor", true, false),
+        ("Listed.constructor", false, false),
+    ] {
+        assert_eq!(of(name), (new, keeps), "{name}");
+    }
 }
 
 #[test]
@@ -232,10 +303,16 @@ fn a_function_is_skipped_unless_a_program_could_tell() {
         // In std, a call through `any` throws nothing but in the modules `any_calls` lists.
         ("throughAny", closed, &[]),
         ("holdsCode", closed, &[]),
+        // A field of a generic class's type parameter holds what the class is given.
+        ("inField", both, &[]),
+        ("codeInField", closed, &[]),
+        ("cellOfCode", closed, &[]),
+        ("cellOfOwn", closed, &[]),
         ("holdsPromise", closed, &[]),
     ] {
         let throws = throws.iter().map(|t| t.to_string()).collect();
-        assert_eq!(says(&known, name), (flags, throws), "{name}");
+        let (found, thrown) = says(&known, name);
+        assert_eq!((found & both, thrown), (flags, throws), "{name}");
     }
 }
 
@@ -297,18 +374,6 @@ fn a_program_that_brings_code_std_runs_is_checked_with_the_bodies() {
             "extend string { shout(): string { return this + \"!\"; } }\nfunction main() { console.log(\"a\".shout()); }",
         ),
         (
-            "a call of a generator's `throw`",
-            "function* g(): Generator<number> { yield 1; }\nfunction main() { const i = g(); i.next(); try { i.throw(new Error(\"x\")); } catch (e) { console.log(\"caught\"); } }",
-        ),
-        (
-            "a read of `constructor`",
-            "class C {}\nfunction main() { const c = new C(); console.log(c.constructor === C); }",
-        ),
-        (
-            "an object without a prototype",
-            "function main() { const o: Record<string, number> = Object.create(null); o[\"a\"] = 1; console.log(o[\"a\"]); }",
-        ),
-        (
             "a C function that is given a function",
             "import { CFunction } from \"velt/ffi\";\ndeclare c(\"c\") function atexit(f: CFunction<() => void>): i32;\nfunction main() {}",
         ),
@@ -344,9 +409,38 @@ fn a_program_that_brings_code_std_runs_is_checked_with_the_bodies() {
     ] {
         assert_eq!(skipped(src, &known), all, "{why}");
     }
+    // Nor an error class with nothing of its own to run but a constructor.
+    let import = "import { Base, ProbeError } from \"velt/probe\";\n";
+    let extends = |base: &str, body: &str| {
+        let src = format!("{import}class Mine extends {base} {body}\nfunction main() {{ const xs: Mine[] = []; console.log(xs.length); }}");
+        skipped(&src, &known)
+    };
+    for body in [
+        "{}",
+        "{ message = \"mine\"; }",
+        "{ code = 1; constructor(n: number) { super(\"mine\"); this.code = n; } }",
+    ] {
+        for base in ["Error", "ProbeError"] {
+            let some = extends(base, body);
+            assert!(has(&some, "textOfError"), "{base} {body}: {some:?}");
+        }
+    }
+    for body in [
+        "{ toString(): string { return \"mine\"; } }",
+        "{ toString = (): string => \"mine\"; }",
+    ] {
+        let some = extends("Error", body);
+        assert!(has(&some, "throwsOne"), "{body}: {some:?}");
+        assert!(!has(&some, "textOfError"), "{body}: {some:?}");
+    }
+    // Of another class std may make one itself, with its constructor (`speciesNew`).
+    let some = extends("Base", "{ constructor(n: number) { super(); } }");
+    assert!(
+        has(&some, "throwsOne") && !has(&some, "usesBase"),
+        "{some:?}"
+    );
     // A class of the program that extends one of std's, wherever it is declared: what calls its
     // methods is looked at.
-    let import = "import { Base } from \"velt/probe\";\n";
     let body = "{ step(): number { return 1; } }";
     for (why, src) in [
         (
@@ -361,6 +455,10 @@ fn a_program_that_brings_code_std_runs_is_checked_with_the_bodies() {
             "a class expression",
             format!("function main() {{ const Mine = class extends Base {body};\n console.log(new Mine().twice()); }}"),
         ),
+        (
+            "a field in the place of a method",
+            "class Mine extends Base { step = (): number => 1; }\nfunction main() { console.log(new Mine().twice()); }".to_string(),
+        ),
     ] {
         let some = skipped(&format!("{import}{src}"), &known);
         assert!(has(&some, "plain") && has(&some, "callsOne"), "{why}: {some:?}");
@@ -368,6 +466,111 @@ fn a_program_that_brings_code_std_runs_is_checked_with_the_bodies() {
             assert!(has(&all, name), "{name}: {all:?}");
             assert!(!has(&some, name), "{why}: {name}: {some:?}");
         }
+    }
+}
+
+/// The functions of the tests' module that take only texts, numbers and booleans, if anything, and
+/// run nothing that has a value of a type that says too little of it (`throwsOne` makes an error,
+/// whose `cause` is an `unknown`).
+const PLAIN_ONES: [&str; 7] = [
+    "awaitsOwn",
+    "callsPlain",
+    "makes",
+    "makesToo",
+    "one",
+    "plain",
+    "plainText",
+];
+
+/// A function is plain when no object of the program can reach it: none is given to it, and
+/// nothing it runs, through any number of calls, looks into one whose type doesn't say what it is.
+#[test]
+fn a_function_no_object_reaches_is_plain() {
+    let known = open(table("function main() {}"));
+    for name in ["callsPlain", "makes", "makesToo", "plain", "plainText"] {
+        assert_ne!(says(&known, name).0 & PLAIN, 0, "{name}");
+    }
+    for name in [
+        "throwsOne",
+        "inAny",
+        "toAny",
+        "inRecord",
+        "toRecord",
+        "inObject",
+        "toObject",
+        "counts",
+        "toCounts",
+        // Given more: an object, an array, `this`, a function, a type's own.
+        "usesBase",
+        "changes",
+        "step",
+        "throughValue",
+        "throughInterface",
+        "generic",
+        "inField",
+    ] {
+        assert_eq!(says(&known, name).0 & PLAIN, 0, "{name}");
+    }
+}
+
+/// Each thing the source rewrites find leaves the plain functions only, by itself: an object
+/// without a prototype, a record's accessor (which `Object.defineProperty`, that has a rule of its
+/// own, makes), a read of `constructor`, a call of a generator's `throw`; not the `void` members.
+#[test]
+fn each_thing_found_in_the_source_leaves_the_plain_functions() {
+    let only = |found| super::apply::plain_only(&Default::default(), &Default::default(), found);
+    assert!(!only([false; 5]));
+    for (i, plain) in [true, true, true, true, false].into_iter().enumerate() {
+        let mut found = [false; 5];
+        found[i] = true;
+        assert_eq!(only(found), plain, "{i}");
+    }
+}
+
+/// The hook the module of `Proxy` calls, which the tests' loader serves to no check that asks.
+const WALK: &str = "import \"velt/lang/hooks/any_walk\";\n";
+
+/// A program whose objects do more than hold their fields does without the bodies of the plain
+/// functions, and of no other.
+#[test]
+fn a_program_with_objects_that_run_code_skips_the_plain_functions() {
+    let known = open(table("function main() {}"));
+    let all = skipped("function main() {}", &known);
+    for name in [
+        "usesBase",
+        "changes",
+        "throwsOne",
+        "toAny",
+        "toCounts",
+        "toObject",
+    ] {
+        assert!(all.iter().any(|n| n == name), "{name}: {all:?}");
+    }
+    let proxy = format!("{WALK}function main() {{ const p = new Proxy({{ n: 1 }}, {{ get: () => 2 }}); console.log(p.n); }}");
+    for (why, src) in [
+        ("a `Proxy`", proxy.as_str()),
+        (
+            "a call of a generator's `throw`",
+            "function* g(): Generator<number> { yield 1; }\nfunction main() { const i = g(); i.next(); try { i.throw(new Error(\"x\")); } catch (e) { console.log(\"caught\"); } }",
+        ),
+        (
+            "a read of `constructor`",
+            "class C {}\nfunction main() { const c = new C(); console.log(c.constructor === C); }",
+        ),
+        (
+            "an object without a prototype",
+            "function main() { const o: Record<string, number> = Object.create(null); o[\"a\"] = 1; console.log(o[\"a\"]); }",
+        ),
+        (
+            "`Object.defineProperty`",
+            "interface Held { n: number }\nconst TAG: unique symbol = Symbol(\"tag\");\nfunction main() { const o: Held = { n: 1 }; Object.defineProperty(o, TAG, { value: true }); console.log(o.n); }",
+        ),
+        (
+            "a global namespace",
+            "declare global { namespace Mine { interface Props { n: number } } }\nfunction main() { const p: Mine.Props = { n: 1 }; console.log(p.n); }",
+        ),
+    ] {
+        assert_eq!(skipped(src, &known), PLAIN_ONES, "{why}");
     }
 }
 
@@ -433,4 +636,90 @@ fn a_table_that_points_outside_itself_answers_nothing() {
             let _ = (known.set(id), known.name(u32::from(id)));
         }
     }
+}
+
+/// Table `known` leads from a module to all it imports, and to nothing where it lacks one.
+#[test]
+fn the_table_knows_what_a_module_imports() {
+    let known = open(table("function main() {}"));
+    let mut reached = known.reached("std/probe").expect("whole");
+    reached.sort_unstable();
+    assert_eq!(reached, ["std/probe", "std/probe_other"]);
+    assert_eq!(known.reached("std/probe_other").unwrap().len(), 1);
+    assert_eq!(known.reached("std/none"), None);
+    let l = load("function main() {}");
+    let other = (l.modules.iter()).find(|m| m.path == "std/probe_other");
+    let lacks = other.expect("loaded").file;
+    let made = made("function main() {}");
+    let known = open(made.encode(&KEY, |f| (f != lacks).then_some([1; 32])));
+    assert_eq!(known.reached("std/probe"), None);
+}
+
+/// The modules a check of `src` asks the driver for with `known`, `same` answering for their
+/// files.
+fn demanded(src: &str, known: &StdKnown, same: bool) -> Vec<String> {
+    let l = load(src);
+    let asked = std::sync::Mutex::new(vec![]);
+    let run = |paths: &[String]| {
+        asked.lock().unwrap().extend_from_slice(paths);
+        None
+    };
+    let (same, kept) = (|_: &str| same, crate::StdLoads::default());
+    let loads = Loads {
+        run: &run,
+        kept: &kept,
+        prebuilt: None,
+        known: Some(known),
+        same: Some(&same),
+        entries: None,
+        entry_facts: None,
+    };
+    let opts = CheckOptions {
+        check_only: true,
+        ..CheckOptions::default()
+    };
+    std::thread::scope(|s| {
+        let check = || {
+            let budget = SEMA_STACK_BUDGET;
+            let (out, _) =
+                crate::check_timed(&l.modules, l.root, opts, &[], None, Some(loads), budget);
+            assert_eq!(
+                out.1.iter().map(|d| d.render(&l.sm)).collect::<String>(),
+                ""
+            );
+        };
+        let spawned = std::thread::Builder::new()
+            .stack_size(SEMA_STACK_BYTES)
+            .spawn_scoped(s, check);
+        spawned.expect("sema thread").join().expect("sema thread");
+    });
+    asked.into_inner().unwrap()
+}
+
+/// The hooks a program's constructs need are lowering's to call: a check that takes the table
+/// loads the module of none, unless it is another than the one std's check passed.
+#[test]
+fn a_check_loads_no_hook_module_of_the_table_s_std() {
+    let known = open(table("function main() {}"));
+    let src = "function main() { const o: any = { n: 1, m() { return this.n; } };\n \
+               const f = o.m; console.log(f === o.m, `${1.5} ${2}`); }";
+    let hooks = |asked: Vec<String>| {
+        let of = |m: &String| {
+            velt_common::std_hooks::HOOKS
+                .iter()
+                .any(|h| h.module() == *m)
+        };
+        asked.into_iter().filter(of).collect::<Vec<_>>()
+    };
+    assert_ne!(hooks(demanded(src, &known, false)), Vec::<String>::new());
+    assert_eq!(hooks(demanded(src, &known, true)), Vec::<String>::new());
+    // With a `Proxy` in the program they are loaded as without the table.
+    let proxy = src.replace(
+        "const f",
+        "const p = new Proxy({ n: 1 }, { get: () => 2 }); console.log(p.n);\n const f",
+    );
+    assert_ne!(
+        hooks(demanded(&format!("{WALK}{proxy}"), &known, true)),
+        Vec::<String>::new()
+    );
 }

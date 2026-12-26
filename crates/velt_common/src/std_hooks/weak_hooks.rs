@@ -16,6 +16,10 @@ macro_rules! with_weak_hooks {
             /// (the caller drops and frees it).
             weak_release => lang_hooks_weak, "weakRelease", sig((usize) -> bool), lowered, constructs(Weak),
                 prebuilt;
+            /// An object of a class the cycle collector tracks is about to be freed: the weak
+            /// references to `(obj)` are cleared, and its mark.
+            weak_gone => lang_hooks_weak, "weakGone", sig((usize) -> void), lowered, constructs(Weak),
+                prebuilt;
             /// A new weak map: `(key trace, value retain, value release, value trace)`, its handle.
             weak_map_new => lang_hooks_weak, "weakMapNew", sig((usize, usize, usize, usize) -> u32),
                 lowered, constructs(Weak), prebuilt;

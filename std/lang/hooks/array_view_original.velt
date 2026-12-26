@@ -1,0 +1,76 @@
+// velt/lang/hooks (internal): what array views (`array_view.velt`) do with the original array, an
+// `any`: read and write it. Once for a program: the functions of a view are made for each element
+// type, and each of these reads and writes is several hundred bytes of code.
+
+import { noInline } from "velt/lang/intrinsics";
+
+/** The length of a view's original, read through `any` with the errors that may stop it. */
+@noInline
+export function originalLength(target: any): number {
+  return target.length as number;
+}
+
+/** Element `i` of a view's original, as [`originalLength`] reads its length. */
+@noInline
+export function originalItem(target: any, i: number): any {
+  return target[i];
+}
+
+/** What `writeBack` did: nothing, or a write of an element the original has. */
+export const WROTE: i32 = 0;
+/** What `writeBack` did: a write past the original's end. */
+export const GREW: i32 = 1;
+/** What `writeBack` did: nothing yet, as the element and the original's are both zeros. */
+export const ZEROS: i32 = 2;
+
+/**
+ * Element `k` of a mirror, `now`, written to the original `target` when it differs (`!==`), once for
+ * the program and not for each element type. Two zeros, whose signs `Object.is` tells apart (#3248),
+ * are left to `writeZero`.
+ */
+@noInline
+export function writeBack(target: any, k: number, now: any): i32 {
+  const added = k >= (target.length as number);
+  if (added || target[k] !== now) {
+    target[k] = now;
+    return added ? GREW : WROTE;
+  }
+  return typeof now === "number" && (now as number) === 0 ? ZEROS : WROTE;
+}
+
+/** The zero `now` written over the original's, `held` as the mirror would hold it, if not the same. */
+@noInline
+export function writeZero(target: any, k: number, now: any, held: any) {
+  if (!Object.is(now, held)) {
+    target[k] = now;
+  }
+}
+
+/** The original's length set to the mirror's, `n`, after its elements went back. */
+@noInline
+export function writeLength(target: any, n: number, grows: bool) {
+  // A `push` sets `length` too, which a proxy's `set` trap sees (`Array.isArray` in std is true of an
+  // array alone).
+  if (grows ? !Array.isArray(target) : (target.length as number) > n) {
+    target.length = n;
+  }
+}
+
+/**
+ * Element `k` of a mirror, `now`, written to the original. One given a value (`stored`) goes back
+ * also when the original has the same (#6772); `v[i].x = 1` writes into the element, not over it, so
+ * the original's own object stays then.
+ */
+@noInline
+export function writeOther(target: any, k: number, now: any, stored: bool) {
+  if (!stored && isReference(now) && k < (target.length as number) && target[k] === now) {
+    return;
+  }
+  target[k] = now;
+}
+
+/** Is `x` something that can be written into (an object, an array, a function)? */
+function isReference(x: any): bool {
+  const kind = typeof x;
+  return (kind === "object" && x !== null) || kind === "function";
+}

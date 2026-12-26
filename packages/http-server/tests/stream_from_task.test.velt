@@ -1,0 +1,400 @@
+// A streamed response written by a task the handler spawned: over HTTP/2, where the connection belongs
+// to one task, as over HTTP/1.1. The bytes arrive in order, the writer waits for a slow client, hears
+// that the client left, and ends the body once.
+import { connect, TcpStream } from "velt/net";
+import { ClientGoneError } from "velt/net/http";
+import { channel, Channel } from "velt/sync";
+import { timeout } from "velt/task";
+import { afterEach, describe, expect, it } from "velt/test";
+import { EventStream, HttpRequest, HttpResponse, HttpStream, serveHttp } from "../src/lib";
+import { Client, closeAll, startServer } from "./h2/_h2";
+
+afterEach(closeAll);
+
+const LIMIT: i64 = 10000;
+
+async function letters(s: HttpStream, end: bool): Promise<void> {
+  await s.write("b");
+  const bytes: u8[] = [99, 100];
+  await s.write(bytes);
+  await yieldNow();
+  await s.write(new Uint8Array([101]));
+  if (end) {
+    await s.end();
+  }
+}
+
+async function events(s: EventStream): Promise<void> {
+  await s.send("one");
+  await s.send("two");
+  await s.end();
+}
+
+// Writes until told to stop by an error, and counts what was taken.
+async function fills(
+  s: HttpStream,
+  taken: shared<Atomic<i64>>,
+  said: Channel<string>,
+): Promise<void> {
+  try {
+    while (true) {
+      await s.write("x".repeat(1000));
+      taken.add(1000, "relaxed");
+    }
+  } catch (e) {
+    said.trySend(e instanceof ClientGoneError ? "gone" : e.message);
+  }
+}
+
+async function big(s: HttpStream): Promise<void> {
+  for (let i = 0; i < 300; i++) {
+    await s.write(String.fromCharCode(97 + (i % 26)).repeat(1000));
+  }
+}
+
+async function later(s: HttpStream, go: Channel<string>, said: Channel<string>): Promise<void> {
+  await go.receive();
+  for (let i = 0; i < 1000; i++) {
+    try {
+      await s.write("late");
+    } catch (e) {
+      said.trySend(e instanceof ClientGoneError ? "gone" : e.message);
+      return;
+    }
+    await yieldNow();
+  }
+  said.trySend("never told");
+}
+
+async function piles(s: HttpStream): Promise<void> {
+  try {
+    for (let i = 0; i < 5; i++) {
+      await s.write("0123456789");
+    }
+    await s.end();
+  } catch (e) {
+    // The other one ended it.
+  }
+}
+
+async function late(s: HttpStream, said: Channel<string>): Promise<void> {
+  try {
+    while (true) {
+      await s.write("late");
+      await yieldNow();
+    }
+  } catch (e) {
+    said.trySend(e instanceof ClientGoneError ? "gone" : e.message);
+  }
+}
+
+async function handler(req: HttpRequest, res: HttpResponse): Promise<void> {
+  switch (req.path()) {
+    case "/ends":
+      await spawn(letters(await res.stream(), true));
+      break;
+    case "/open":
+      await spawn(letters(await res.stream(), false));
+      break;
+    case "/both": {
+      const s = await res.stream();
+      await s.write("a");
+      await spawn(letters(s, false));
+      await s.write("f");
+      break;
+    }
+    case "/sse":
+      await spawn(events(await res.sse()));
+      break;
+    case "/big":
+      await spawn(big(await res.stream()));
+      break;
+    default:
+      res.send("next");
+  }
+}
+
+// The body of `path` over HTTP/2, giving back window for all that arrives.
+async function body(c: Client, id: i64, path: string, method: string = "GET"): Promise<string> {
+  c.headers(id, [":method", method, ":scheme", "http", ":path", path, ":authority", "x"], true);
+  await c.flush();
+  let text = "";
+  while (true) {
+    const f = await c.next();
+    if (f == null) {
+      return `${text} EOF`;
+    }
+    if (f.type == 3) {
+      return `${text} RST`;
+    }
+    if (f.type == 0) {
+      text += Buffer.from(f.payload).toString();
+      if (f.payload.length > 0) {
+        c.w.windowUpdate(0, f.payload.length as i64);
+        c.w.windowUpdate(id, f.payload.length as i64);
+        await c.flush();
+      }
+    }
+    if ((f.type == 0 || f.type == 1) && (f.flags & 1) == 1) {
+      return text;
+    }
+  }
+}
+
+// What the server sends on `conn` until `end` came `times` times.
+async function readTo(conn: TcpStream, end: string, times: number): Promise<string> {
+  let text = "";
+  while (text.split(end).length <= times) {
+    const more = await conn.read();
+    if (more.length == 0) {
+      return `${text} EOF`;
+    }
+    text += Buffer.from(more).toString();
+  }
+  return text;
+}
+
+// The text of a chunked body without its last line break.
+function chunks(body: string): string {
+  let text = "";
+  const lines = body.split("\r\n");
+  for (let i = 0; i + 1 < lines.length; i += 2) {
+    if (parseInt(lines[i], 16) != lines[i + 1].length) {
+      return `not chunks: ${body}`;
+    }
+    text += lines[i + 1];
+  }
+  return lines[lines.length - 1] == "0" ? text : `no end: ${body}`;
+}
+
+function expectedBig(): string {
+  let all = "";
+  for (let i = 0; i < 300; i++) {
+    all += String.fromCharCode(97 + (i % 26)).repeat(1000);
+  }
+  return all;
+}
+
+describe("a response stream written from a spawned task", () => {
+  it("arrives over HTTP/2, whole and in order", async () => {
+    const s = await startServer(handler);
+    const c = await Client.open(s.port);
+    expect(await timeout(body(c, 1, "/ends"), LIMIT)).toBe("bcde");
+    expect(await timeout(body(c, 3, "/open"), LIMIT)).toBe("bcde");
+    expect(await timeout(body(c, 5, "/both"), LIMIT)).toBe("abcdef");
+    expect(await timeout(body(c, 7, "/sse"), LIMIT)).toBe("data: one\n\ndata: two\n\n");
+    expect(await timeout(body(c, 9, "/ends", "HEAD"), LIMIT)).toBe("");
+    // More than the windows and the queues hold.
+    expect((await timeout(body(c, 11, "/big"), LIMIT)) == expectedBig()).toBe(true);
+    expect(await timeout(body(c, 13, "/"), LIMIT)).toBe("next");
+  });
+
+  it("arrives over HTTP/1.1, and ends once", async () => {
+    const s = await serveHttp({ port: 0 }, handler);
+    const conn = await connect(`127.0.0.1:${s.port}`);
+    await conn.write("GET /ends HTTP/1.1\r\nhost: x\r\n\r\n");
+    const first = await timeout(readTo(conn, "0\r\n\r\n", 1), LIMIT);
+    expect(first.endsWith("\r\n\r\n1\r\nb\r\n2\r\ncd\r\n1\r\ne\r\n0\r\n\r\n")).toBe(true);
+    await conn.write("GET / HTTP/1.1\r\nhost: x\r\n\r\n");
+    const second = await timeout(readTo(conn, "next", 1), LIMIT);
+    expect(second.startsWith("HTTP/1.1 200 OK\r\n")).toBe(true);
+    await conn.write("GET /both HTTP/1.1\r\nhost: x\r\n\r\n");
+    const third = await timeout(readTo(conn, "0\r\n\r\n", 1), LIMIT);
+    expect(third.endsWith("1\r\na\r\n1\r\nb\r\n2\r\ncd\r\n1\r\ne\r\n1\r\nf\r\n0\r\n\r\n")).toBe(
+      true,
+    );
+    conn.close();
+    await s.shutdown();
+  });
+
+  it("waits for a client that takes nothing, and hears that it left", async () => {
+    const taken = shared(new Atomic<i64>(0));
+    const said = channel<string>(4);
+    const s = await startServer(async (req, res) => {
+      const signal = res.signal();
+      spawn(fills(await res.stream(), taken, said));
+      await signal.whenAborted();
+    });
+    const c = await Client.open(s.port);
+    c.get(1, "/");
+    await c.flush();
+    // The client's window, then what the stream and the task's queue may hold.
+    let last: i64 = -1;
+    while (taken.load("relaxed") != last || last < 65535) {
+      last = taken.load("relaxed");
+      await sleep(50); // timing: the task has stopped writing when nothing more is taken
+    }
+    expect(last < 4 * 65536).toBe(true);
+    c.frame(3, 0, 1, [0, 0, 0, 8]);
+    await c.flush();
+    expect(await timeout(said.receive(), LIMIT)).toBe("gone");
+    // A window for gigabytes, and a socket nobody reads: what the system buffers, and as much again.
+    const big = 1073741824;
+    const e = await Client.open(s.port, [4, big]);
+    e.w.windowUpdate(0, big);
+    e.get(1, "/");
+    await e.flush();
+    taken.store(0, "relaxed");
+    last = -1;
+    while (last < 32 * 1048576 && (taken.load("relaxed") != last || last < 65535)) {
+      last = taken.load("relaxed");
+      await sleep(100); // timing: the task has stopped writing when nothing more is taken
+    }
+    expect(last < 32 * 1048576).toBe(true);
+    e.close();
+    expect(await timeout(said.receive(), LIMIT)).toBe("gone");
+    // The same with the connection gone.
+    const d = await Client.open(s.port);
+    d.get(1, "/");
+    await d.flush();
+    await d.until((f) => f.type == 1);
+    d.close();
+    expect(await timeout(said.receive(), LIMIT)).toBe("gone");
+  });
+
+  it("is over once the handler returned, also for a task that still has it", async () => {
+    const go = channel<string>(4);
+    const said = channel<string>(4);
+    const h = async (req: HttpRequest, res: HttpResponse) => {
+      if (req.path() == "/next") {
+        res.send("next");
+        return;
+      }
+      const s = await res.stream();
+      spawn(later(s, go, said));
+      await s.write("first");
+    };
+    const over = "the streamed response has ended";
+    const two = await startServer(h);
+    const c = await Client.open(two.port);
+    expect(await timeout(body(c, 1, "/"), LIMIT)).toBe("first");
+    go.trySend("go");
+    expect(await timeout(said.receive(), LIMIT)).toBe(over);
+    expect(await timeout(body(c, 3, "/next"), LIMIT)).toBe("next");
+
+    const one = await serveHttp({ port: 0 }, h);
+    const conn = await connect(`127.0.0.1:${one.port}`);
+    await conn.write("GET / HTTP/1.1\r\nhost: x\r\n\r\n");
+    await timeout(readTo(conn, "0\r\n\r\n", 1), LIMIT);
+    go.trySend("go");
+    expect(await timeout(said.receive(), LIMIT)).toBe(over);
+    await conn.write("GET /next HTTP/1.1\r\nhost: x\r\n\r\n");
+    const next = await timeout(readTo(conn, "next", 1), LIMIT);
+    expect(next.startsWith("HTTP/1.1 200 OK\r\n")).toBe(true);
+    conn.close();
+    await one.shutdown();
+  });
+
+  it("keeps a late write out of every other response", async () => {
+    const said = channel<string>(64);
+    const s = await serveHttp({ port: 0 }, async (req: HttpRequest, res: HttpResponse) => {
+      const kept = req.query() == "kept";
+      const path = req.path();
+      if (path == "/plain") {
+        res.send("whole");
+        return;
+      }
+      const out = await res.stream();
+      // Goes on writing after its handler returned, or failed: a task, or a promise of the handler's.
+      if (kept) {
+        void late(out, said);
+      } else {
+        spawn(late(out, said));
+      }
+      if (path == "/other") {
+        await out.write("other");
+        return;
+      }
+      await out.write("first");
+      if (path == "/fails") {
+        throw new Error("on purpose");
+      }
+    });
+    for (let round = 0; round < 20; round++) {
+      const how = round % 2 == 0 ? "" : "?kept";
+      // Pipelined on one connection, a second client beside it.
+      const a = await connect(`127.0.0.1:${s.port}`);
+      const b = await connect(`127.0.0.1:${s.port}`);
+      const get = (path: string) => `GET ${path} HTTP/1.1\r\nhost: x\r\n\r\n`;
+      await a.write(get(`/stream${how}`) + get(`/other${how}`) + get("/plain") + get("/plain"));
+      await b.write(get("/plain") + get(`/fails${how}`));
+      const one = await timeout(readTo(a, "whole", 2), LIMIT);
+      const parts = one.split("HTTP/1.1 200 OK\r\n").slice(1).map((p) => p.split("\r\n\r\n"));
+      expect(parts.length).toBe(4);
+      expect(parts[2][1]).toBe("whole");
+      expect(parts[3][1]).toBe("whole");
+      // What came before the end belongs to the response: whole chunks, the last of them empty.
+      expect(chunks(parts[0][1]).replaceAll("late", "")).toBe("first");
+      expect(chunks(parts[1][1]).replaceAll("late", "")).toBe("other");
+      // The failed one is cut off, and nothing follows it.
+      const two = await timeout(readTo(b, "HTTP/1.1", 3), LIMIT);
+      expect(two.endsWith(" EOF")).toBe(true);
+      expect(two.split("HTTP/1.1").length).toBe(3);
+      a.close();
+      b.close();
+      for (let i = 0; i < 3; i++) {
+        const end = await timeout(said.receive(), LIMIT);
+        expect(end == "gone" || end == "the streamed response has ended").toBe(true);
+      }
+    }
+    await s.shutdown();
+  });
+
+  it("keeps a writer of one streamed response out of the next one on the connection", async () => {
+    const said = channel<string>(64);
+    const s = await serveHttp({ port: 0 }, async (req: HttpRequest, res: HttpResponse) => {
+      const out = await res.stream();
+      if (req.path() == "/first") {
+        // Goes on after the handler returned: a promise of the handler's own, or a task.
+        if (req.query() == "kept") {
+          void late(out, said);
+        } else {
+          spawn(late(out, said));
+        }
+        await out.write("first");
+        return;
+      }
+      // Open long enough for the one before to write into it.
+      await out.write("second");
+      await sleep(20);
+      await out.write(" over");
+    });
+    for (const how of ["", "?kept", "", "?kept"]) {
+      const c = await connect(`127.0.0.1:${s.port}`);
+      const get = (path: string) => `GET ${path} HTTP/1.1\r\nhost: x\r\n\r\n`;
+      await c.write(get(`/first${how}`) + get("/second"));
+      const all = await timeout(readTo(c, "0\r\n\r\n", 2), LIMIT);
+      const parts = all.split("HTTP/1.1 200 OK\r\n").slice(1).map((p) => p.split("\r\n\r\n"));
+      expect(parts.length).toBe(2);
+      expect(chunks(parts[0][1]).replaceAll("late", "")).toBe("first");
+      expect(chunks(parts[1][1])).toBe("second over");
+      expect(await timeout(said.receive(), LIMIT)).toBe("the streamed response has ended");
+      c.close();
+    }
+    await s.shutdown();
+  });
+
+  it("ends once over HTTP/2, whichever of two tasks ends it", async () => {
+    const s = await startServer(async (req, res) => {
+      const out = await res.stream();
+      const both = Promise.all([spawn(piles(out)), spawn(piles(out))]);
+      // Holds the connection's task, so that what both wrote is found at once.
+      const end = Date.now() + 5;
+      while (Date.now() < end) {}
+      await both;
+    });
+    const c = await Client.open(s.port);
+    const post = [":method", "POST", ":scheme", "http", ":path", "/", ":authority", "x"];
+    for (let id: i64 = 1; id < 60; id += 2) {
+      // The request's body stays open, so the stream goes on after the response.
+      c.headers(id, post, false);
+      await c.flush();
+      await timeout(c.until((f) => f.id == id && f.type < 2 && (f.flags & 1) == 1), LIMIT);
+      c.frame(6, 0, 0, [1, 2, 3, 4, 5, 6, 7, 8]);
+      await c.flush();
+      // Nothing more of the stream before the answer to a PING.
+      const after = await timeout(c.until((f) => f.type == 6, true), LIMIT);
+      expect(after.includes("DATA")).toBe(false);
+    }
+  });
+});

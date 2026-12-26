@@ -36,7 +36,10 @@ pub(super) fn settled_ok(cx: &mut Ctx, a: TyId, b: TyId, m: &mut Mode) -> bool {
     let nested = [a, b]
         .iter()
         .any(|t| matches!(cx.ty.kind(*t), TyKind::Promise(..)));
-    !nested && value_ok(cx, a, b, false, m)
+    let outer = std::mem::replace(&mut m.in_promise, true);
+    let ok = !nested && value_ok(cx, a, b, false, m);
+    m.in_promise = outer;
+    ok
 }
 
 impl FnCx<'_, '_> {

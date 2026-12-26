@@ -446,22 +446,39 @@ pub(crate) fn await_forwarded(cx: &mut Ctx, def: DefId, ret: TyId, err: TyId, sp
     {
         p.mode = sig.map_or(PassMode::Owned, |s| s.mode);
     }
-    for s in &mut f.body.block.stmts {
-        if let hir::StmtKind::Return(Some(e)) = &mut s.kind {
-            let call = std::mem::replace(
-                e,
-                hir::Expr {
+    await_returned(&mut f.body.block.stmts, v, Some(ret));
+}
+
+/// The returns among `stmts` give what the promise they returned gives, a `v`: the promise is a
+/// `ret`, or of its call's own type (a base class's method called first,
+/// `method_fields::base_call`).
+fn await_returned(stmts: &mut [hir::Stmt], v: TyId, ret: Option<TyId>) {
+    for s in stmts {
+        match &mut s.kind {
+            hir::StmtKind::Return(Some(e)) => {
+                let span = e.span;
+                let null = hir::Expr {
                     kind: H::Lit(hir::Lit::Null),
                     ty: v,
                     span,
-                },
-            );
-            let call = hir::Expr { ty: ret, ..call };
-            *e = hir::Expr {
-                kind: H::Await(Box::new(call)),
-                ty: v,
-                span,
-            };
+                };
+                let call = std::mem::replace(e, null);
+                let ty = ret.unwrap_or(call.ty);
+                *e = hir::Expr {
+                    kind: H::Await(Box::new(hir::Expr { ty, ..call })),
+                    ty: v,
+                    span,
+                };
+            }
+            hir::StmtKind::Expr(hir::Expr {
+                kind: H::If { then, .. },
+                ..
+            }) => {
+                if let H::Block(b) = &mut then.kind {
+                    await_returned(&mut b.stmts, v, None);
+                }
+            }
+            _ => {}
         }
     }
 }

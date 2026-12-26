@@ -1,0 +1,15 @@
+// Interfaces for partial_interface_inherited.velt, the extending one first.
+export interface Remote<T> extends Listing<T[]> {
+  port: number;
+  close(): void;
+}
+
+export interface Listing<L> extends Host {
+  items: L;
+  add(x: L): void;
+}
+
+export interface Host {
+  host: string;
+  ping(): number;
+}

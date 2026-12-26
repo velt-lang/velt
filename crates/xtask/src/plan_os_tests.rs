@@ -117,7 +117,7 @@ fn portable_changes_check_linux_only() {
         "std/collections/map.velt",
         "std/half/index.velt",
         "examples/apps/shop-api/src/main.velt",
-        "packages/sqlite/src/db.velt",
+        "packages/web/src/lib.velt",
     ] {
         assert_eq!(plan(&[path]).other_os, None, "{path}");
     }
@@ -215,7 +215,7 @@ fn what_does_not_change_such_code_checks_no_macos() {
         "CONTRIBUTING.md",
         "tests/golden/lang/foo.out",
         "std/collections/map.velt",
-        "packages/sqlite/src/db.velt",
+        "packages/web/src/lib.velt",
         "packages/http-server/src/serve.velt",
     ] {
         assert_eq!(plan(&[path]).macos, None, "{path}");

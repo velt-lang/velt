@@ -9,6 +9,7 @@ import * as nd from "./sched_node";
 import * as aw from "./sched_node_await";
 import * as lost from "./sched_node_lost";
 import * as rp from "./sched_node_report";
+import * as t from "./sched_task";
 import * as wp from "./sched_wake_pause";
 
 /** `nodeDrop` with the locks and the counters on: a test may hold the window before `ownSide`. */
@@ -54,6 +55,47 @@ export function dropStarted(n: usize, fl: u32, own: bool): void {
     rp.dropResult(n);
   }
   dropDone(n);
+}
+
+/**
+ * The owner of started node `n` of task `task`, on that task's thread, is about to let go of it as
+ * a combinator that settled without it does (sched.velt `schedDetach`): the promise runs on. Where
+ * the owner's poll ran it last (sched_node.velt `pollNode` adopts it), what it waits for wakes the
+ * owner, not the promise, which then looks like one nothing can wake and would be given up
+ * (`lost.dropPending`), its `finally` blocks not run and the promises it waits for nobody's
+ * (#6600). It runs here once, as where a latch opens (sched_latch.velt `settleNow`): its code goes
+ * on only where an `await`'s step has come, and else it waits with a waker of its own, or is given
+ * up as it is let go of, when nothing can wake it.
+ */
+export function runsOn(n: usize, task: usize): void {
+  const fl = m.load32(n + nd.N_FLAGS);
+  const busy = nd.FINISHED | nd.RUNNING | nd.QUEUED;
+  if (
+    (fl & (nd.STARTED | busy)) !== nd.STARTED ||
+    m.load(n + nd.N_REFS) !== 2 ||
+    m.ld(n + nd.N_TASK) !== task
+  ) {
+    return;
+  }
+  if ((fl & lost.LISTED) !== 0) {
+    lost.leaveList(task, n, fl);
+  }
+  runApart(n, task);
+}
+
+/** Runs started node `n` of task `task`, polled here, with its own waker. */
+@noInline
+function runApart(n: usize, task: usize): void {
+  m.inc(n + nd.N_REFS);
+  m.st32(task + t.T_WORD, m.ld32(task + t.T_WORD) + 1);
+  // A run of its own, also in code an owner is polling (an adoption).
+  const e = t.here();
+  const adopting = m.ld(e + t.E_ADOPTING);
+  m.st(e + t.E_ADOPTING, 0);
+  nd.run(task, n, false, 1);
+  m.st(e + t.E_ADOPTING, adopting);
+  m.st32(task + t.T_WORD, m.ld32(task + t.T_WORD) - 1);
+  nd.release(n);
 }
 
 /** The flags of unfinished node `n` its owner drops: `HANDLED` too while the owner awaits it. */

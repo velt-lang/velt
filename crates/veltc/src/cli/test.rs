@@ -8,12 +8,12 @@ use super::{strings, Command};
 
 /// Parse `velt test [<file|dir>] [--release] [--locked] [--watch]
 /// [--filter <text> [--exact] [--pass-with-no-tests]]
-/// [--no-run [--json]] [--cpu <name>] [--jobs <n>] [--no-cache]`.
+/// [--no-run [--json]] [--cpu <name>] [--jobs <n>] [--no-cache] [--no-fallback]`.
 pub(super) fn parse_test(rest: Vec<OsString>) -> Result<Command, String> {
     let (mut path, mut filter, mut cpu, mut jobs) = (None, None, None, None);
     let (mut release, mut locked, mut watch) = (false, false, false);
     let (mut exact, mut no_run, mut json, mut no_cache) = (false, false, false, false);
-    let mut pass_with_no_tests = false;
+    let (mut pass_with_no_tests, mut no_fallback) = (false, false);
     let mut it = strings(rest)?.into_iter().map(OsString::from);
     while let Some(arg) = it.next() {
         let s = arg.to_string_lossy().into_owned();
@@ -32,6 +32,7 @@ pub(super) fn parse_test(rest: Vec<OsString>) -> Result<Command, String> {
             "--no-run" => no_run = true,
             "--json" => json = true,
             "--no-cache" => no_cache = true,
+            "--no-fallback" => no_fallback = true,
             "--jobs" | "-j" => {
                 let n = take_value(inline, &mut it, "--jobs")?;
                 match n.parse::<usize>() {
@@ -58,6 +59,12 @@ pub(super) fn parse_test(rest: Vec<OsString>) -> Result<Command, String> {
     if watch && no_run {
         return Err("`--watch` runs the tests; it does not go with `--no-run`".into());
     }
+    if no_fallback && no_run {
+        return Err(
+            "`--no-fallback` is about the test files built as one program; `--no-run` builds each alone"
+                .into(),
+        );
+    }
     Ok(Command::Test {
         path,
         release,
@@ -71,6 +78,7 @@ pub(super) fn parse_test(rest: Vec<OsString>) -> Result<Command, String> {
         cpu,
         jobs,
         no_cache,
+        no_fallback,
     })
 }
 
@@ -94,6 +102,7 @@ mod tests {
             cpu: None,
             jobs: None,
             no_cache: false,
+            no_fallback: false,
         }
     }
 
@@ -151,6 +160,14 @@ mod tests {
         };
         assert_eq!(filter.as_deref(), Some("test_add"));
         assert!(exact && no_run && json);
+        let parsed = p(&["test", "--no-fallback"]).unwrap();
+        assert!(matches!(
+            parsed,
+            Command::Test {
+                no_fallback: true,
+                ..
+            }
+        ));
     }
 
     #[test]
@@ -159,6 +176,7 @@ mod tests {
             (&["test", "--json"][..], "`--no-run`"),
             (&["test", "--exact"], "`--filter"),
             (&["test", "--no-run", "--watch"], "`--watch`"),
+            (&["test", "--no-run", "--no-fallback"], "each alone"),
             (&["test", "--jobs=0"], "1 or more"),
             (&["test", "--jobs", "x"], "not `x`"),
             (&["test", "a", "b"], "unexpected argument `b`"),

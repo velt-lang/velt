@@ -1,0 +1,59 @@
+// check: also with VELT_THREADS=1
+// check: also with VELT_THREADS=8
+// A `Promise.all` handed to a new task as it is (`spawn(Promise.all(…))`, from a variable, a
+// function or an array) runs on the task that made it, as its inputs do: the new task gets its
+// results as they were when it settled, while the first one goes on changing the objects it kept
+// (#4163). The program used to stop with an error or a crash at more than one thread.
+type Item = { n: number; tags: string[] };
+
+async function make(kept: Item[], n: number): Promise<Item> {
+  const item: Item = { n, tags: ["a"] };
+  kept.push(item);
+  await null;
+  return item;
+}
+
+function both(kept: Item[]): Promise<Item[]> {
+  return Promise.all([make(kept, 1), make(kept, 2)]);
+}
+
+function start(kept: Item[], how: number): Promise<Item[]> {
+  if (how === 0) {
+    return spawn(Promise.all([make(kept, 1), make(kept, 2)]));
+  }
+  if (how === 1) {
+    const all = Promise.all([make(kept, 1), make(kept, 2)]);
+    return spawn(all);
+  }
+  return how === 2 ? spawn(both(kept)) : spawn([both(kept)][0]);
+}
+
+async function uses(how: number): Promise<number> {
+  const kept: Item[] = [];
+  const h = start(kept, how);
+  await null;
+  await null;
+  await null;
+  for (let i = 0; i < 1000; i++) {
+    kept[0].tags.push(`x${i}`);
+    kept[1].tags = [`y${i}`, `z${i}`];
+  }
+  const got = await h;
+  return got[0].n * 10 + got[1].n + kept[0].tags.length + kept[1].tags.length;
+}
+
+async function main(): Promise<void> {
+  let sum = 0;
+  for (let round = 0; round < 20; round++) {
+    const tasks: Promise<number>[] = [];
+    for (let i = 0; i < 16; i++) {
+      tasks.push(spawn(uses(i % 4)));
+    }
+    for (const t of tasks) {
+      sum += await t;
+    }
+  }
+  console.log("sum", sum);
+}
+
+await main();

@@ -1,0 +1,48 @@
+// A sort whose comparator throws an error of its own, in a program where a `Proxy` with a `get`
+// trap may stand for the class's objects: the `catch` around the sort takes the error (#5909).
+function check(x: number): number {
+    if (x < 0) throw new RangeError("negative " + x);
+    return x;
+}
+const table: any = { check };
+
+class Order {
+    byTable(a: number, b: number): number {
+        return (table.check(b) as number) - (table.check(a) as number);
+    }
+    direct(a: number, b: number): number {
+        if (a < 0 || b < 0) throw new RangeError("direct");
+        return a - b;
+    }
+}
+
+function caught(name: string, f: () => number[]): void {
+    try {
+        console.log(name, f().join());
+    } catch (e) {
+        console.log(name, e instanceof RangeError, (e as Error).message);
+    }
+}
+
+const order = new Order();
+const good = [3, 1, 2];
+const bad = [2, -1];
+
+caught("arrow", () => good.slice().sort((a, b) => order.byTable(a, b)));
+caught("arrow", () => bad.slice().sort((a, b) => order.byTable(a, b)));
+caught("method", () => good.slice().sort(order.byTable));
+caught("method", () => bad.slice().sort(order.byTable));
+caught("own error", () => good.slice().sort(order.direct));
+caught("own error", () => bad.slice().sort(order.direct));
+caught("toSorted", () => good.toSorted(order.byTable));
+caught("toSorted", () => bad.toSorted(order.byTable));
+const held = order.byTable;
+caught("held", () => good.slice().sort((a, b) => held(a, b)));
+caught("held", () => bad.slice().sort((a, b) => held(a, b)));
+
+function logged<T extends object>(target: T): T {
+    return new Proxy(target as any, { get: (o: any, key: any) => o[key] }) as T;
+}
+const seen = logged(new Order());
+caught("proxy", () => good.slice().sort((a, b) => seen.direct(a, b)));
+caught("proxy", () => bad.slice().sort((a, b) => seen.direct(a, b)));
