@@ -1,15 +1,13 @@
-//! `m.with(f)` callbacks (https://veltlang.com/docs/reference/async/ "Thread safety"). The lock protects the value
-//! only while `f` runs, and the value's counts are not atomic, so nothing `f` does may leave a
-//! reference to a part of the value outside the lock, or one to an outside object inside it
-//! (#398). `with`'s result is transferred as it leaves the lock (velt_vir async_fn/sync.rs
-//! `leave_lock`); this pass covers the rest:
+//! `m.with(f)` callbacks (https://veltlang.com/docs/reference/async/ "Thread safety"). The lock protects the
+//! value only while `f` runs, and the value's counts are not atomic, so nothing `f` does may leave a reference to
+//! a part of the value outside the lock, or one to an outside object inside it (#398). `with`'s result is
+//! transferred as it leaves the lock (velt_vir async_fn/sync.rs `leave_lock`); this pass covers the rest:
 //!
-//! - **Promises** ([`promises`]). `f` runs synchronously, so a promise it makes runs after the
-//!   lock is released — returned, stored or dropped — without the lock. One made from the
-//!   locked value is an error (also by a function the callback calls, `super::summary`), and
-//!   so is a callback whose result holds a promise where the callback's body is not visible
-//!   (`callbacks`). Awaiting under the lock instead would need an asynchronous lock and a way
-//!   to cancel a started promise together with its holder.
+//! - **Promises** ([`promises`]). `f` runs synchronously, so a promise it makes runs after the lock is released
+//!   — returned, stored or dropped — without the lock. One made from the locked value is an error (also by a
+//!   function the callback calls, `super::summary`), and so is a callback whose result holds a promise where the
+//!   callback's body is not visible (`callbacks`). Awaiting under the lock instead would need an asynchronous
+//!   lock and a way to cancel a started promise together with its holder.
 //! - **Stores** ([`stores`]). A value stored into the callback's captured state
 //!   (`out.push(v.inner)`, `last = v.inner`), or an outside object stored into the value
 //!   (`v.items.push(item)`), is transferred like a `spawn` argument: moved when it is the only
@@ -23,15 +21,19 @@
 //! library's own callbacks keep identity through stores: they move values out of the lock
 //! deliberately.
 
+mod asked;
 mod callbacks;
 mod candidates;
 mod dispatch;
+mod facts;
 mod gives;
 mod handles;
+pub(crate) mod hidden;
 mod kept;
 mod later;
 mod links;
 mod moves;
+mod of_unit;
 mod opaque;
 mod promises;
 mod read_only;
@@ -44,6 +46,7 @@ mod summary;
 mod values;
 mod wrapped;
 
+pub(crate) use of_unit::{of as of_unit, OfUnit};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_common::{Diagnostic, Span};
@@ -68,7 +71,7 @@ pub(crate) fn check_locked(cx: &mut Ctx) -> WeakCrossings {
     crate::body::lazy_std::prepare_walk(cx);
     // An opaque callback's candidates may ask about any function: any named function with its
     // parameter types, even one never used as a value (`mutex_with_opaque_candidate`).
-    let asked = found.opaque.is_empty().then(|| summary::asked(cx, &found));
+    let asked = found.opaque.is_empty().then(|| asked::asked(cx, &found));
     let summaries = summary::Summaries::compute(cx, asked);
     // Before the callbacks are rewritten: a candidate is checked as written. Only programs with
     // an opaque callback pay for the candidates.
@@ -726,6 +729,10 @@ fn promise_error(cx: &mut Ctx, m: promises::Made) {
             cx.error(Diagnostic::error(msg, span).with_note(note));
             return;
         }
+        promises::Made::ByCall(span, name) if name.is_empty() => (
+            "this starts a promise with the locked value, which would run after `with` releases the lock".to_string(),
+            span,
+        ),
         promises::Made::ByCall(span, name) => (
             format!("`{name}` starts a promise with the locked value, which would run after `with` releases the lock"),
             span,

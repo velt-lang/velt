@@ -125,6 +125,9 @@ impl FnLower<'_, '_> {
                     ice("tuple pattern")
                 };
                 for (i, p) in ps.iter().enumerate() {
+                    if matches!(p.kind, PatKind::Wildcard | PatKind::Binding(..)) {
+                        continue;
+                    }
                     let fp = self.field_place(place, ty, i as u32);
                     self.test_pat(p, &fp, tys[i], fail);
                 }
@@ -368,6 +371,12 @@ impl FnLower<'_, '_> {
                 let outer = self.part_written;
                 self.part_written |= self.step_written(ty, 0);
                 for (i, p) in ps.iter().enumerate() {
+                    // A part no name takes is not read.
+                    if matches!(p.kind, PatKind::Wildcard)
+                        || self.bind_lazy_part(p, (place, ty, i), register)
+                    {
+                        continue;
+                    }
                     let fp = self.field_place(place, ty, i as u32);
                     self.bind_pat(p, &fp, tys[i], register);
                 }

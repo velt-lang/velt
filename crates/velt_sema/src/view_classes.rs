@@ -56,7 +56,7 @@ impl Ctx<'_> {
             return vec![];
         }
         let mut out: Vec<TyId> = vec![];
-        for m in &self.impls {
+        for m in self.impls.iter().filter(|m| self.loads_impl(m)) {
             let object = |t: TyId| self.literal_struct(t) || self.is_object_type(t);
             let known = m.generics == 0 && !out.contains(&m.ty) && object(m.ty);
             if known && (ifaces.iter()).any(|&i| self.extends_or_is_iface(m.iface, i, 0)) {
@@ -101,7 +101,7 @@ impl Ctx<'_> {
             };
             let types = made.entry(f).or_insert_with(|| {
                 let mut types: FxHashSet<TyId> = (self.impls.iter())
-                    .filter(|m| self.extends_or_is_iface(m.iface, i, 0))
+                    .filter(|m| self.extends_or_is_iface(m.iface, i, 0) && self.loads_impl(m))
                     .map(|m| m.ty)
                     .collect();
                 types.extend(self.literal_object(f));
@@ -343,7 +343,7 @@ impl Ctx<'_> {
             let held: Vec<TyId> = held.into_iter().map(|f| self.subst(f, &args)).collect();
             return held.into_iter().any(|f| match *self.ty.kind(f) {
                 TyKind::FnPtr { throws, .. } => self.may_throw(throws),
-                TyKind::Closure(c) => self.fn_throws(c).is_some_and(|e| self.may_throw(e)),
+                TyKind::Closure(c) => self.accessor_fn_throws(c),
                 _ => false,
             });
         }
@@ -365,7 +365,7 @@ impl Ctx<'_> {
                 .collect();
             let field = a.fields.iter().any(|f| f.name == name);
             for &f in &defs {
-                if self.fn_throws(f).is_some_and(|e| self.may_throw(e)) {
+                if self.accessor_fn_throws(f) {
                     return true;
                 }
             }
@@ -374,6 +374,16 @@ impl Ctx<'_> {
             }
         }
         false
+    }
+
+    /// May `f`, an accessor, throw? Before the throws of the program's functions are inferred
+    /// (`view_refusal/early.rs`), by what its body and those it calls throw as they were checked.
+    fn accessor_fn_throws(&mut self, f: DefId) -> bool {
+        let throws = match self.views_early.asking() {
+            true => crate::throws::throws_now(self, f, &[]),
+            false => self.fn_throws(f),
+        };
+        throws.is_some_and(|e| self.may_throw(e))
     }
 
     /// Is `e`, an error type, one that may hold an error? Not `never`, nor the error set of a

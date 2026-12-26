@@ -27,7 +27,7 @@ fn check_with_std(std: &Path, units: Option<&str>, src: &str) -> std::process::O
         .env_remove("VELT_STD_SUMMARY_EAGER");
     match units {
         Some(v) => cmd.env("VELT_UNITS", v),
-        None => cmd.env_remove("VELT_UNITS"),
+        None => cmd.env("VELT_UNITS", "off"),
     };
     cmd.output().unwrap()
 }

@@ -1,0 +1,2 @@
+growing_type_argument_in_static.velt:15:
+`Node<X>` refers to itself at a growing type argument (`Node<{ x: X }>`), so a value of `Kept<Host>` cannot be compiled

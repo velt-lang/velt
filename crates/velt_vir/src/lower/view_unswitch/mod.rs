@@ -739,8 +739,8 @@ pub(super) fn term_locals(t: &mut Terminator, f: &mut impl FnMut(&mut Local)) {
         Terminator::Call {
             callee, args, dest, ..
         } => {
-            if let vir::Callee::Ptr { target, .. } = callee {
-                op_locals(target, f);
+            if let vir::Callee::Ptr(through) = callee {
+                op_locals(&mut through.target, f);
             }
             args.iter_mut().for_each(|o| op_locals(o, f));
             if let Some(p) = dest {

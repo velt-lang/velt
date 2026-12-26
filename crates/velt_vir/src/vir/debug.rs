@@ -37,6 +37,10 @@ pub struct LocalDebug {
 /// A source type as a debugger shows it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DebugTy {
+    /// Names the type in every program: the fingerprint of its stable spelling, whatever it is
+    /// made of. Code kept from an earlier build names its variables' types by it. 0 for one that
+    /// lowering made up, which means something in this program alone.
+    pub key: u128,
     /// The type as written in source: `number`, `string`, `Point`, `number[]`, `Point | null`.
     pub name: String,
     pub kind: DebugKind,

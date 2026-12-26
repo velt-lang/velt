@@ -362,7 +362,7 @@ impl Cx<'_> {
                 || matches!(work, Work::Checked(w) | Work::Read(w) | Work::ReadOwn(w) | Work::ByMode(w)
                     | Work::Deferred(w) if arg_loc(w));
             let f = self.fn_def(def);
-            let throws = self.fn_throws(f, &targs);
+            let throws = self.fn_throws(def, &targs);
             let ret = self.subst(f.ret, &targs);
             let out = self.ret_abi(ret, throws).out.is_some();
             let inst = Inst {
