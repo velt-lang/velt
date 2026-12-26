@@ -20,6 +20,8 @@ mod always;
 mod any_uses;
 #[path = "module_state_facts.rs"]
 mod facts;
+#[path = "locked_plain.rs"]
+mod locked_plain;
 #[path = "locked_props.rs"]
 mod locked_props;
 #[path = "module_state_order.rs"]
@@ -532,6 +534,7 @@ fn check_locked_access_of(cx: &mut Ctx) {
             .map(|(&d, f)| (d, (f.props, &f.edges[..], &f.slots[..])))
             .collect();
         cx.lock_free_callbacks = locked_props::lock_free(cx, &dispatch, &graph, &callbacks);
+        cx.viewless_callbacks = locked_plain::viewless(cx, &callbacks, proxies.targets());
     }
     if !state {
         return;
