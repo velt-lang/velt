@@ -14,6 +14,7 @@ import { execSync } from "velt/process/child";
 import { readFileSync, writeFileSync } from "velt/fs";
 import { args, exit } from "velt/process";
 import { allow } from "./allow";
+import { untestedMembers } from "./catches";
 import { missingSafety } from "./safety";
 import { untestedModules } from "./tested";
 
@@ -406,6 +407,15 @@ function lint(std: Std): Problem[] {
           file,
           "safety",
           `line ${line}: unsafe code without a \`// SAFETY:\` comment directly before it (an unsafe function: or an \`Unsafe:\` paragraph in its doc comment); a call that \`velt fmt\` wraps past 100 columns moves \`unsafe {\` below its comment: bind the call's arguments to locals first`,
+        ),
+      );
+    }
+    for (const line of untestedMembers(text)) {
+      problems.push(
+        new Problem(
+          file,
+          "catch",
+          `line ${line}: \`catch (e)\` may be given an error of any class: ask \`e instanceof …\` before a member other than \`message\`, \`name\`, \`stack\` and \`cause\``,
         ),
       );
     }

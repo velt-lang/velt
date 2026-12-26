@@ -2,7 +2,8 @@
 //!
 //! - scripts/std-lint's own rules: the `// SAFETY:` rule (scripts/std-lint/safety.velt, #3496),
 //!   which `cargo xtask precheck` runs on the std files a change touches. veltc's own check of the
-//!   same rule, over std's parsed modules, is `native::unsafe_sites::std_tests`.
+//!   same rule, over std's parsed modules, is `native::unsafe_sites::std_tests`. And the `catch`
+//!   rule (scripts/std-lint/catches.velt, #7066).
 //! - scripts/promise-errors, which rewrites a program for the types of 0.7 (#7066).
 
 use std::path::Path;
@@ -32,6 +33,7 @@ fn passes_its_tests(file: &str) {
 #[test]
 fn std_lint_rules_pass_their_tests() {
     passes_its_tests("scripts/std-lint/safety.test.velt");
+    passes_its_tests("scripts/std-lint/catches.test.velt");
 }
 
 #[test]
