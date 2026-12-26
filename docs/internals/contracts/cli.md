@@ -926,7 +926,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   not be made is tried again after a day. None is started when `$CI` is set, with
   `VELT_CACHE_WARM=off` or `VELT_UNITS=off`, when `$VELT_BUILD_CACHE` is set and
   `VELT_CACHE_WARM` is not `on`, or without the memory for it (2 GB available, within the
-  limits of a container; macOS: 8 GB in the machine).
+  limits of a container; macOS: 8 GB in the machine), or while the machine runs on its
+  battery and `VELT_CACHE_WARM` is not `on`.
 - `cache hooks --out <dir> [--target <triple>]` (additive, #3262; for packaging a release, not in
   `velt help`): compiles the object of every prebuilt hook module from the std this `velt` finds,
   for `<triple>` (default: the host) and its default CPU, and writes `<dir>/<triple>/<module

@@ -23,7 +23,7 @@
 //! not at all. Files of makers that were killed are removed by a later one ([`super::units_dir`]).
 //!
 //! Not in CI, nor with `VELT_CACHE_WARM=off` or `VELT_UNITS=off`, nor on a machine without the
-//! memory for it ([`super::units_memory`]); and not in a cache `VELT_BUILD_CACHE` names, which
+//! memory for it ([`super::units_memory`]) or on its battery ([`super::units_power`]); and not in a cache `VELT_BUILD_CACHE` names, which
 //! tests make for themselves by the dozen, unless `VELT_CACHE_WARM` is `on`.
 
 use std::ffi::OsString;
@@ -141,6 +141,9 @@ fn start(unit: &Wanted) -> Result<(), String> {
         return Err("$VELT_BUILD_CACHE is set, and $VELT_CACHE_WARM is not `on`".into());
     }
     super::units_memory::enough()?;
+    if !asked {
+        super::units_power::on_mains()?;
+    }
     let exe = std::env::current_exe().map_err(|e| format!("cannot find this velt: {e}"))?;
     let dir = unit.mark.dir()?;
     // The build cache knows its own directories by their names.
