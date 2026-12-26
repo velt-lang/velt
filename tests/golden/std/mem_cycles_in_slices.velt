@@ -1,0 +1,88 @@
+// check: no leaks
+// check: also with VELT_THREADS=1
+// A collection of a large set runs in slices (#3119): with a tree of 300,000 live nodes, dropped rings are
+// freed a few thousand at a time, not all at one `new`, and a slice takes nothing for garbage that the
+// program moves between two of them.
+import { cycles } from "velt/mem";
+
+class Item {
+  parent: Item | null = null;
+  kids: Item[] = [];
+  constructor(public n: number) {}
+}
+
+function tree(size: number): Item[] {
+  const all = [new Item(0)];
+  for (let i = 1; i < size; i++) {
+    const item = new Item(i);
+    const parent = all[(i - 1) >> 3];
+    item.parent = parent;
+    parent.kids.push(item);
+    all.push(item);
+  }
+  return all;
+}
+
+/** Item `i` with its branch goes from its parent to item `to`, unless that is in the branch. */
+function move(all: Item[], i: number, to: number): void {
+  const item = all[i];
+  let at: Item | null = all[to];
+  while (at !== null) {
+    if (at === item) {
+      return;
+    }
+    at = at.parent;
+  }
+  const from = item.parent;
+  if (from === null) {
+    return;
+  }
+  from.kids.splice(from.kids.indexOf(item), 1);
+  item.parent = all[to];
+  all[to].kids.push(item);
+}
+
+function ring(n: number): number {
+  const a = new Item(n);
+  const b = new Item(n + 1);
+  a.parent = b;
+  b.parent = a;
+  return a.n + b.n;
+}
+
+function count(item: Item): number {
+  let n = 1;
+  for (const k of item.kids) {
+    if (k.parent !== item) {
+      return -1e9;
+    }
+    n += count(k);
+  }
+  return n;
+}
+
+function main(): void {
+  const all = tree(300_000);
+  // The whole tree is in the set.
+  cycles.collect();
+  const start = cycles.stats();
+  let most = 0;
+  let sum = 0;
+  let freed = start.freed;
+  for (let i = 0; i < 1_200_000; i++) {
+    sum += ring(1);
+    if (i % 16 === 0) {
+      move(all, (i * 7919) % all.length, (i * 104_729) % all.length);
+    }
+    const now = cycles.stats().freed;
+    most = Math.max(most, now - freed);
+    freed = now;
+  }
+  const end = cycles.stats();
+  console.log("sum", sum, "nodes", count(all[0]));
+  console.log("collected more than once", end.runs - start.runs > 1);
+  console.log("most of it freed", freed - start.freed > 1_200_000);
+  console.log("at most a few thousand at once", most < 5000, most > 0);
+}
+
+main();

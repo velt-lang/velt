@@ -251,8 +251,8 @@ already (the compiler decides, `weak` opts a type out), and the 3% gate covers i
 
 **An incremental collector with bounded pauses.** It needs a write barrier on every pointer store
 of a cycle-capable type, a cost on the hot path of every such program instead of only at
-collections, and a far larger runtime. A program that cannot wait for a whole collection asks for
-one in steps instead ("A collection in steps" below), which needs no barrier: its search only
+collections, and a far larger runtime. The collections of a large set run in steps instead, and a
+program can ask for them ("A collection in steps" below), which needs no barrier: the search only
 guesses, and each group it finds is checked in one go.
 
 **Keeping resurrected objects** (CPython's PEP 442: run the disposes, look again, keep the
@@ -487,7 +487,8 @@ freed.* A wrong "external" only keeps garbage; it never frees a live block.
 
 **A collection** is due when the objects that joined a set since its last collection reach the
 set's threshold: twice what the last collection left, at least 4,096, so a long-lived graph is
-traversed a bounded number of times however long it lives.
+traversed a bounded number of times however long it lives. A large set is collected in slices ("A
+collection in steps").
 
 *A release never collects.* It may be one of a drop, whose object still lists the fields it freed,
 or of a container's change (`Map.clear`, a replaced record), whose live owner still reaches what it
@@ -576,8 +577,9 @@ task collects (#6206):
 
 The search (`cycles_steps.velt`) looks at 64 objects a step, with the passes of a whole collection:
 move the set's objects down and note their counts, subtract the references among them, mark what is
-left with references and all it reaches, list the rest, join those that refer to each other into
-groups. The notes are in the slots, where a whole collection keeps its counts. The program runs
+left with references and all it reaches, go over the rest, join those that refer to each other into
+groups. Most garbage is in small groups, up to 64 objects: such a group is gathered, counted and freed when
+that pass meets its first object, all in one step (`cycles_candidates.velt`). The notes are in the slots, where a whole collection keeps its counts. The program runs
 between two steps and may change any of this, so **the search decides nothing**: a reference it
 subtracted may be gone, an object it marked may be garbage by now, one it listed may be live. Each
 group is then counted again from the objects as they are (`cycles_group.velt`), less the references
@@ -586,6 +588,28 @@ before the program runs on, in the three passes above. This is sound whatever th
 an object is freed only if every reference to it is from objects freed with it. It is also complete:
 garbage is not reached by the program, so nothing changes it while the search looks, and what became
 garbage later is found by the next search. An object that joins meanwhile takes no part.
+
+**A large set** (where the last collection left 131,072 objects or more) is
+always collected in steps (`cycles_pace.velt`), so no `new` waits for all of it: whole, a set with
+1,000,000 live objects took 160 ms. Once it is due, the search does a share of its work each time 256
+more objects joined, 16 slots looked at for each: about 0.03 ms; the longest
+pause of a set with 1,000,000 live objects was 1.4 to 3.6 ms. So the program's own pace sets
+the collector's, without a clock, and the search is over before the set grew by half again. It starts at five
+quarters of the threshold: the later, the more garbage one search finds, for a little more memory.
+When the first pass over the whole set finds that most of what joined is freed already, the search ends there, as the whole
+collection isn't made then.
+
+Its first pass looks only at the objects that joined since the last search (`cycles_young.velt`): most
+garbage is among them. A step takes the next 64 slots, and the new objects those lead to, as one group:
+it counts the references to each from outside the group and frees those with none. Only members of the group are followed (their notes
+have a range of their own, `OWN`), so what a live member leads to makes no step longer. After the pass the
+set holds what is left; where it did not grow by its threshold, the collection ends there: what joined
+was freed, by the pass or by its count. The other passes follow where it grew, which garbage among the older objects makes
+it do. After a pass that freed less than half of what it looked at the next 7 searches begin without it.
+
+The next share comes when another 256 objects of the program's joined. Those that the search itself adds don't count,
+or one search would run within a few allocations. A smaller set is collected whole, which holds the
+program up for 12 to 45 ms where it has more than about 100,000 objects, and takes less time in all where the set really grew.
 
 A search ends early when a collection of the whole set starts, or the set is given up at its task's
 end. The bound is on the search, not on a group: a dead ring of 100,000 objects is counted and freed in one
@@ -841,7 +865,8 @@ its own slots but may be given copies of its keys. Mapping `weak` fields as tran
 | Tracked, in a collection | its share of the traversal: trace, its slot's count, the frees |
 
 A collection's pause is proportional to the graph reachable from its roots, not to the heap, and
-only the collecting task waits; it is not bounded by a constant. A large long-lived structure of
+only the collecting task waits. A large set's is spread over many short ones, all but the freeing of
+one large group. A large long-lived structure of
 a cycle-capable type (a tree with parent pointers) is traversed whenever one of its objects is a
 root; a back reference made `weak` takes the type out of the set when no other field closes a
 cycle (a stream's connection; a tree's `children` still do), and the lint says where. Every
