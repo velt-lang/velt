@@ -6,6 +6,7 @@ use velt_sema::hir::{
     Mentions, Pat, PatKind, Program, StmtKind as S, TyId, TyKind,
 };
 
+use super::super::any_proxy::PRELUDE_PROXY;
 use super::super::frame_envs::children;
 use super::types::viewable;
 use super::Source;
@@ -58,7 +59,8 @@ pub(super) struct Scan<'p, 'v> {
     /// The array types whose values may be views of a proxy (array_view.rs), in a program with
     /// traps that may throw: what is done with one may run a trap.
     pub arrays: Option<&'v [TyId]>,
-    /// The array types an `any` is converted to.
+    /// The array types an `any` is converted to, and those of fields read, which a proxy's trap
+    /// answers with an `any`.
     pub from_any: Vec<TyId>,
     pub found: Vec<Source>,
     /// The named functions made values, and the closures, each with the value's type.
@@ -82,9 +84,10 @@ pub(in crate::lower) fn finally_may_throw(p: &Program, b: &Block) -> bool {
     w.finally_throws
 }
 
-/// The class of std no proxy stands in for, whose methods lowering calls where an expression has
-/// no call: a bigint is a value (compared, tested, a key of a `Map`).
-const NO_PROXY: &str = velt_common::std_item!(math_bigint, "BigInt");
+/// The classes of std no proxy stands in for, whose methods lowering calls where an expression has
+/// no call: a bigint is a value (compared, tested, a key of a `Map`), and a `Proxy` is one itself
+/// (proxy_close.rs `add_proxiable`), whose own fields tell what it is.
+const NO_PROXY: [&str; 2] = [velt_common::std_item!(math_bigint, "BigInt"), PRELUDE_PROXY];
 
 impl<'p> Scan<'p, '_> {
     pub(super) fn new(p: &'p Program) -> Self {
@@ -242,7 +245,10 @@ impl<'p> Scan<'p, '_> {
             E::Await(x) => {
                 self.awaited(x);
             }
-            E::Field { base, .. } => self.viewed(Some(base.ty)),
+            E::Field { base, .. } => {
+                self.viewed(Some(base.ty));
+                self.converted(e.ty);
+            }
             E::Closure(d) => self.closures.push((*d, e.ty)),
             E::FnRef(d, targs) => self.made.push((*d, targs.clone(), e.ty)),
             E::New { def, type_args, .. } => {
@@ -274,7 +280,7 @@ impl<'p> Scan<'p, '_> {
     }
 
     /// Notes the array types in `t`, what an `any` is converted to.
-    fn converted(&mut self, t: TyId) {
+    pub(super) fn converted(&mut self, t: TyId) {
         let mut t = t;
         while let TyKind::Array(e) | TyKind::Option(e, _) = self.p.types.kind(t) {
             if matches!(self.p.types.kind(t), TyKind::Array(_)) && !self.from_any.contains(&t) {
@@ -312,7 +318,7 @@ impl<'p> Scan<'p, '_> {
         // (A `struct` is a value of its own, never a proxy.)
         let object = |t| match self.p.types.kind(t) {
             TyKind::Adt(d, _) => !matches!(self.p.def(*d), Def::Adt(a) if a.kind == AdtKind::Struct
-                    || a.name == NO_PROXY),
+                    || NO_PROXY.contains(&a.name.as_str())),
             TyKind::Dyn(..) => true,
             _ => false,
         };

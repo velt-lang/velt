@@ -112,10 +112,13 @@ impl<'p, 't> Solver<'p, 't> {
             // (As array_view.rs `note_array_view`: std's own conversions make none.)
             let mut w = scan::Scan::new(p);
             for def in &p.defs {
-                if let Def::Fn(f) = def {
-                    if !is_std(&f.name) {
-                        w.block(&f.body.block);
+                match def {
+                    Def::Fn(f) if !is_std(&f.name) => w.block(&f.body.block),
+                    // (A pattern reads fields too.)
+                    Def::Adt(a) if !is_std(&a.name) => {
+                        a.fields.iter().for_each(|f| w.converted(f.ty));
                     }
+                    _ => {}
                 }
             }
             self.arrays = w.from_any;

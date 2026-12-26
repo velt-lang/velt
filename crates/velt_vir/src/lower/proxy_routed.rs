@@ -146,7 +146,9 @@ impl FnLower<'_, '_> {
         let res = Place::local(self.temp(avt));
         let ra = self.addr(res.clone());
         self.proxy_get_direct((data, pty, &r), ProxyKey::Str(key), ra);
+        // (Then a conversion that fails throws here as in the code of the read.)
         let one = self.cx.hir.types().one_error.is_some();
+        self.cast_routes |= one;
         if !one {
             self.scopes.pop();
         }
