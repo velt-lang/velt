@@ -3,9 +3,14 @@
 // takes away what it had not read yet). Each test has the client's bytes arrive before the handler
 // goes on.
 import { readDirSync } from "velt/fs";
-import { connect, connectTls, TcpStream } from "velt/net";
+import { connect, connectTls, listen, TcpStream } from "velt/net";
 import { platform } from "velt/os";
+import { channel } from "velt/sync";
+import { AbortController } from "velt/task";
 import { afterAll, beforeAll, describe, expect, it } from "velt/test";
+import { connection, Limits } from "../src/http1/connection";
+import { byteClasses } from "../src/http1/head_parser";
+import { HeadParts } from "../src/http1/head_parts";
 import { HttpRequest, HttpResponse, HttpServer, serveHttp } from "../src/lib";
 import { acceptWebSocket } from "../src/websocket";
 import { Gate, arrivals, gate, hold, release, shut } from "./_gate";
@@ -113,14 +118,49 @@ describe("a connection the server ends with input unread", () => {
   });
 
   it("answers the last request where the client sent another", async () => {
-    const c = await connect(`127.0.0.1:${plain.port}`);
+    // The connection as the server runs it, on a socket the handler can look at: it answers once the
+    // second request is there (a write that has returned may still be on its way, on macOS).
+    const listener = await listen("127.0.0.1:0");
+    const c = await connect(`127.0.0.1:${listener.port}`);
+    const conn = await listener.accept();
+    const started = channel<bool>(1);
+    const there = channel<bool>(1);
+    const answers = async (req: HttpRequest, res: HttpResponse) => {
+      started.trySend(true);
+      there.trySend(await conn.readableWithin(10000));
+      res.send("last words");
+    };
+    const served = spawn(
+      connection(
+        conn,
+        answers,
+        65536,
+        65536,
+        10000,
+        {
+          headMs: 10000,
+          requestMs: 10000,
+          writeMs: 10000,
+          maxHeaders: 100,
+          connections: null,
+          webSockets: null,
+          parts: shared(new HeadParts()),
+          classes: shared(byteClasses()),
+        } as Limits,
+        new AbortController().signal,
+      ),
+    );
     await c.write("GET /ok HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
-    await arrivals(g);
+    // The server has read the first request alone.
+    await started.receive();
     expect(await takes(c, "GET /ok HTTP/1.1\r\nHost: x\r\n\r\n")).toBe(true);
-    release(g);
+    expect(await there.receive()).toBe(true);
     expect(text(await readAll(c)).endsWith("last words")).toBe(true);
+    // It isn't closed yet, though its task has ended.
+    expect(await served).toBe(true);
     expect(await staysOpen(c)).toBe(true);
     c.close();
+    listener.close();
   });
 
   it("answers the last request where another came with it", async () => {
