@@ -18,8 +18,9 @@ export function openClient(serverName: string, ca: string, alpn: string, who: st
   let held = new HeldEngine(null);
   try {
     const protocols = alpn == "" ? ([] as string[]) : alpn.split(",");
-    const start = clientStart(serverName, ca, protocols, who, true, true, true);
-    const engine = new TlsEngine(HandlePipe.of(h));
+    // A copy: the name stays the caller's, which only lends it (`tls_open_client`).
+    const start = clientStart(serverName.clone(), ca, protocols, who, true, true, true);
+    const engine = new TlsEngine(null, HandlePipe.of(h));
     engine.startClient(start);
     held = new HeldEngine(engine);
     held.client = start;
