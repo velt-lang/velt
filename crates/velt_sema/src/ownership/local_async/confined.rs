@@ -117,7 +117,7 @@ impl Facts {
         if let Some(r) = self.fns.get(&t) {
             return r.clone();
         }
-        let held = held_types(cx, t, &mut self.memo);
+        let held = held_types(cx, t, &self.memo);
         let mut fns: Vec<TyId> = (held.types.iter().copied())
             .filter(|&t| matches!(cx.ty.kind(t), TyKind::FnPtr { .. }))
             .collect();

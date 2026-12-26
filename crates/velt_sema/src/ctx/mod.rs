@@ -599,8 +599,7 @@ pub(crate) struct Ctx<'m> {
     pub in_shared: Vec<DefId>,
     /// The lists and unions whose text is being written in place (body/expr/to_primitive_text.rs).
     pub texts_written: Vec<TyId>,
-    /// Callbacks a library runs on other threads, checked for changes through calls once
-    /// mutation inference is done (`ownership::local_async::changes`).
+    /// Callbacks a library runs on other threads, checked later (`local_async::changes`).
     pub crossing_callbacks: Vec<crate::ownership::Crossing>,
     /// The calls that install a value on the workers.
     pub value_installs: Vec<crate::ownership::ValueInstall>,
@@ -618,11 +617,9 @@ pub(crate) struct Ctx<'m> {
     /// The classes extending each class, directly or not (`ownership::locked::regions`), built
     /// on first use once every class is known.
     pub subclasses: Option<FxHashMap<DefId, Vec<DefId>>>,
-    /// The defs that are object types, kept up to date as defs are made (`ctx/classes.rs`): a
-    /// cache, not saved with a unit.
+    /// The defs that are object types (`ctx/classes.rs`): a cache, not saved with a unit.
     pub(crate) adt_defs: std::cell::RefCell<classes::AdtDefs>,
-    /// What the passes over the values that get to other threads look up in the whole program: a
-    /// cache, made anew by each pass and not saved with a unit.
+    /// What a pass of `ownership::local_async` looks up in the whole program: a cache of the pass.
     pub(crate) local_async: crate::ownership::WholeProgram,
     /// The member names symbols give (`crate::symbols`).
     pub symbol_keys: crate::symbols::KeyNames,
