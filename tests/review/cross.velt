@@ -1,0 +1,22 @@
+// A live set that grows past the limit and shrinks again, garbage of three kinds made all the time, links moved
+// between slices, a dispose that runs during them, and an end wherever a search stands.
+import { cycles } from "velt/mem";
+class Node { up: Node | null = null; kids: Node[] = []; side: Node | null = null; name: string; constructor(public id: number) { this.name = "node " + id; } }
+class Res { me: Res | null = null; at: Node | null = null; constructor(public n: number) {} [Symbol.dispose](): void { closed++; } }
+let closed = 0;
+function grow(all: Node[], to: number): void { while (all.length < to) { const i = all.length; const x = new Node(i); if (i > 0) { const p = all[((i * 7919) % 1000003) % i]; x.up = p; p.kids.push(x); } x.side = x; all.push(x); trash(i, all); } }
+function trash(i: number, all: Node[]): void {
+  const a = new Node(-1); const b = new Node(-2); a.up = b; b.up = a; b.side = all.length > 0 ? all[i % all.length] : null;
+  if (i % 5 === 0) { const k = new Node(-3); k.kids.push(k, a); a.side = k; }
+  if (i % 50 === 0) { const r = new Res(i); r.me = r; const s = r; s.at = a; }
+  if (i % 3 === 0 && all.length > 10) { const x = all[(i * 7919) % all.length]; const y = all[(i * 104729) % all.length]; x.side = y; y.side = x; }
+}
+function shrink(all: Node[], to: number): void { while (all.length > to) { const x = all.pop()!; const p = x.up; if (p) { const at = p.kids.indexOf(x); if (at >= 0) p.kids.splice(at, 1); } x.up = null; } for (const x of all) { x.side = x; x.kids = x.kids.filter((k) => k.id < to); } }
+function check(all: Node[]): number { let bad = 0; for (let i = 0; i < all.length; i++) { const x = all[i]; if (x.id !== i || x.name !== "node " + i) bad++; for (const k of x.kids) if (k.up !== x) bad++; } return bad; }
+function main(): void {
+  const big = Number(process.argv[2]); const rounds = Number(process.argv[3]); const last = Number(process.argv[4]); const all: Node[] = []; let bad = 0;
+  for (let r = 0; r < rounds; r++) { grow(all, big); for (let i = 0; i < big; i++) trash(i, all); bad += check(all); shrink(all, big >> (3 + r % 3)); for (let i = 0; i < big; i++) trash(i, all); bad += check(all); if (r % 2 === 1) for (let k = 0; k < 40; k++) cycles.collect({ maxMs: 0 }); }
+  grow(all, big); for (let i = 0; i < last; i++) trash(i, all); bad += check(all);
+  console.log("bad", bad, "closed", closed > 0, "runs", cycles.stats().runs, "freed", cycles.stats().freed);
+}
+main();
