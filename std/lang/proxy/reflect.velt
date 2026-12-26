@@ -4,7 +4,6 @@
 import { ArrayMethod, proxyArrayMethod } from "velt/lang/proxy/array";
 import { inheritedMethod } from "velt/lang/proxy/inherited";
 import { anyTrySet, share } from "velt/lang/intrinsics";
-import { refuseSize } from "velt/lang/proxy/collection";
 import { cutHoles, forgetHole, recordHole } from "velt/lang/proxy/holes";
 import { anyDeletePlain, keySpellsSymbol } from "velt/lang/hooks/any_object";
 import {
@@ -57,9 +56,6 @@ export class Reflect {
           // (Shared here: given away, it would be shared for every read.)
           return getter(share(receiver));
         }
-      }
-      if (key === "size" && receiver instanceof Proxy) {
-        refuseSize(target);
       }
     }
     if (Array.isArray(target)) {

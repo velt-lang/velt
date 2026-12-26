@@ -41,19 +41,6 @@ export function collectionApply(of: string, name: string, self: any, args: any[]
   return called(self, name, args);
 }
 
-/**
- * Where `target` is a `Map` or a `Set`, the end of the program for a read of its `size` with a proxy as the
- * receiver: the getter's `this` has no entries to count. (No `throw`: each `get` trap that calls
- * `Reflect.get` would be one that throws.)
- */
-export function refuseSize(target: any): void {
-  const map = target instanceof Map;
-  if (map || target instanceof Set) {
-    const of = map ? "Map" : "Set";
-    panic(`TypeError: Method get ${of}.prototype.size called on incompatible receiver #<${of}>`);
-  }
-}
-
 // The receiver as V8 names it.
 function shown(self: any): string {
   if (self instanceof Map) {

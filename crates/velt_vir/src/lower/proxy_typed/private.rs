@@ -11,7 +11,7 @@ use velt_common::std_modules::CANONICAL_PREFIX;
 use velt_sema::hir::{self, DefId, FnDef, TyId, TyKind};
 
 use super::super::{Cx, FnLower};
-use crate::vir::{Place, Terminator};
+use crate::vir::{Operand, Place, Terminator, Ty};
 
 /// Does the class `a` keep what it holds in internal slots in JavaScript? No program names its fields: a
 /// trap would be asked for `seqOff`.
@@ -111,22 +111,68 @@ impl FnLower<'_, '_> {
         let Some(this) = self.slots_receiver(f).filter(|_| self.ctor_self.is_none()) else {
             return;
         };
-        let class = f.self_ty.and_then(|t| self.cx.slots_class(t));
-        let class = class.unwrap_or_default().to_string();
-        let name = f.name.rsplit("::").next().unwrap_or(&f.name);
-        let name = name.split_once('.').map_or(name, |(_, n)| n).to_string();
+        let (class, name) = self.slots_names(f);
         self.refuse_proxied(&this, &class, &name);
+    }
+
+    /// Before the program reads the getter `def` of a class with internal slots (`size`) on `obj`: a proxy
+    /// without traps ends the program with Node's message, since the getter's `this` is the proxy. (A
+    /// `get` trap that passes its receiver on still reads the target's value, #7543.)
+    pub(in crate::lower) fn refuse_untrapped_slots(&mut self, obj: &Operand, def: DefId) {
+        if self.dead() || self.cx.slots_method(def).is_none() {
+            return;
+        }
+        let hir::Def::Fn(f) = self.cx.hir.def(def) else {
+            return;
+        };
+        let Some(TyKind::Adt(cls, _)) = f.self_ty.map(|t| self.cx.raw_kind(t).clone()) else {
+            return;
+        };
+        let (class, name) = self.slots_names(f);
+        let (pty, any) = (self.cx.proxy_class_ty(), self.cx.any_ty());
+        self.proxy_split(
+            obj,
+            |lw, u| {
+                let of = lw.copy_to_temp(u.clone(), Ty::Ptr);
+                let plain = velt_common::std_key!(proxy_plain);
+                let Some(plain) = lw.proxy_invoke_typed(plain, of, pty) else {
+                    return;
+                };
+                let (untrapped, refused, on) = (lw.new_block(), lw.new_block(), lw.new_block());
+                lw.branch(plain, untrapped, on);
+                lw.switch_to(untrapped);
+                // An object of another class (`{ size: 4 }` cast to a `Map`) has the member as its own.
+                let target = lw.proxy_hot_place(&u, pty, 0);
+                let is = lw.instance_test(&target, any, cls);
+                lw.branch(is, refused, on);
+                lw.switch_to(refused);
+                lw.slots_error(&class, &name);
+                lw.switch_to(on);
+            },
+            |_| {},
+        );
+    }
+
+    /// The class of the method `f` of a class with internal slots, and the method's name in it.
+    fn slots_names(&self, f: &FnDef) -> (String, String) {
+        let class = f.self_ty.and_then(|t| self.cx.slots_class(t));
+        let name = f.name.rsplit("::").next().unwrap_or(&f.name);
+        let name = name.split_once('.').map_or(name, |(_, n)| n);
+        (class.unwrap_or_default().to_string(), name.to_string())
+    }
+
+    /// Stop with Node's error for the method `name` of `class` called on a proxy.
+    fn slots_error(&mut self, class: &str, name: &str) {
+        let method = slots_method_name(class, name);
+        self.panic_msg(&format!(
+            "TypeError: Method {method} called on incompatible receiver #<{class}>"
+        ));
+        self.terminate(Terminator::Unreachable);
     }
 
     /// Where `at` holds a proxy, Node's error for the method `name` of `class` called on it.
     fn refuse_proxied(&mut self, at: &Place, class: &str, name: &str) {
-        let method = slots_method_name(class, name);
-        self.proxy_refused(at, |lw| {
-            lw.panic_msg(&format!(
-                "TypeError: Method {method} called on incompatible receiver #<{class}>"
-            ));
-            lw.terminate(Terminator::Unreachable);
-        });
+        self.proxy_refused(at, |lw| lw.slots_error(class, name));
     }
 
     /// The receiver of `f`, where it is a method of a class with internal slots whose type may hold a
