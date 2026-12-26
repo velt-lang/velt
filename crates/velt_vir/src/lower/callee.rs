@@ -168,6 +168,8 @@ impl super::Cx<'_> {
             let mut args: Vec<TyId> = iface_args.iter().map(|&a| self.subst(a, &targs)).collect();
             args.push(implementor);
             (method, args)
+        } else if let Some(args) = self.inherited_targs(method, implementor) {
+            (method, args)
         } else if targs.is_empty() && self.fn_def(method).generics > 0 {
             // A method of a generic class in an implementation for one instance of it (sema's
             // `synth_ifaces`): the class's arguments, as its own table has them.
@@ -178,6 +180,20 @@ impl super::Cx<'_> {
         } else {
             (method, targs)
         }
+    }
+
+    /// The type arguments of `method` where a class that `cls` extends declares it: that class's, not
+    /// `cls`'s own (`Map`'s two in a `class Own<V> extends Map<string, V>`).
+    fn inherited_targs(&mut self, method: DefId, cls: TyId) -> Option<Vec<TyId>> {
+        let of = self.fn_def(method).self_ty?;
+        let TyKind::Adt(owner, _) = self.kind(of) else {
+            return None;
+        };
+        let mut bases = self.self_and_bases(cls).into_iter().skip(1);
+        bases.find_map(|b| match self.kind(b) {
+            TyKind::Adt(d, args) if d == owner => Some(args),
+            _ => None,
+        })
     }
 }
 
