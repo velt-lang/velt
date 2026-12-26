@@ -402,7 +402,9 @@ with_outside_hooks! {
     /// Before a call of a C function the program declares (or calls through a `CFunction`), in
     /// such a program: the module lock that a foreign loop's code holds goes, so the loop never
     /// waits in C with it (#4942).
-    sched_foreign_before_c => lang_hooks_sched_foreign_loop, "beforeC", sig(() -> void), lowered;
+    sched_foreign_before_c => lang_hooks_sched_foreign_loop, "beforeC", sig(() -> u8), lowered;
+    /// After that call returned, with what `beforeC` answered: the loop's code holds the lock again.
+    sched_foreign_after_c => lang_hooks_sched_foreign_loop, "afterC", sig((u8) -> void), lowered;
     /// `velt_main`'s root on a JS host (sched_host.velt): `(poll, state, size, finish, stay)`;
     /// the turns the host drives run it.
     sched_host_main => lang_hooks_sched_host, "schedHostMain", sig((usize, usize, u64, usize, u64) -> void), lowered, prebuilt;

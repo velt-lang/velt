@@ -403,7 +403,9 @@ reaches it through one of the places above, never through a runtime hook of its 
 - **Module state** is not a boundary: a closure stored in a module-level variable is called by
   tasks on several workers and shares its captured cells with the task that stored it, as in
   Node. Every task that reaches module state holds the module lock for the whole of each poll
-  from its first access on (`std/lang/hooks/sched_module.velt`), so those uses never overlap;
+  from its first access on (`std/lang/hooks/sched_module.velt`), so those uses never overlap. So
+  does a foreign loop's code between its `runReady()`s and calls of C, and a task that it starts
+  while it holds the lock (a microtask, a `then`, a timer);
   the debug cell check (`std/lang/hooks/sched_cells.velt`) aborts on a use of a guarded cell
   without the lock.
 - **Isolates** (#5224). `installOnWorkers(value)` (velt/task) takes a snapshot of module state,
