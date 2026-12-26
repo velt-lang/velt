@@ -35,7 +35,7 @@ fn velt_args(units: bool, args: &[&str], src: &str) -> (String, String) {
         // std's unit is made for the check, not looked for on a disk that may lack it, where
         // the check would be of the whole program.
         true => cmd.env("VELT_UNITS", "2").env_remove("VELT_UNITS_DISK"),
-        false => cmd.env("VELT_UNITS", "off"),
+        false => cmd.env_remove("VELT_UNITS"),
     };
     let out = cmd.output().unwrap();
     let text = |b: Vec<u8>| String::from_utf8_lossy(&b).into_owned();

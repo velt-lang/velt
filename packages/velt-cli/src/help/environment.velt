@@ -38,8 +38,8 @@ export const ENVIRONMENT: HelpRow[] = [
   ],
   [
     "VELT_UNITS",
-    "`off`: checks and debug builds check all of std they use themselves, instead of starting " +
-      "from the check of std that comes with velt",
+    "`auto`: checks and builds start from the check of std that comes with velt, where that " +
+      "costs less, instead of checking all of std they use themselves",
   ],
   [
     "VELT_STD_OBJECT",
