@@ -368,9 +368,10 @@ impl Cx<'_> {
         };
         let mut redo: Vec<(vir::FuncId, Work)> = (self.work_map.iter())
             .filter(|(w, id)| {
-                work_def(w).is_some_and(|d| edited(d) || holds.contains(&id.0))
-                    || matches!(w, Work::ModuleInit(..) | Work::ModuleSlot(_))
-                    || matches!(w, Work::Constant(d) if edited_constant(*d))
+                self.built_of(w)
+                    .is_some_and(|d| edited(d) || edited_constant(d) || holds.contains(&id.0))
+                    // Without a function for each initializer, it is all of them.
+                    || matches!(w, Work::ModuleInit(..)) && !self.jit
             })
             .map(|(w, &id)| (id, w.clone()))
             .collect();
@@ -394,6 +395,9 @@ impl Cx<'_> {
         let counted = self.boxing.clone();
         let sites = self.facts.take_sites();
         let facts = self.facts.clone();
+        // A table may be another now, whose elements' code reads them where they stand; that code
+        // is in one of `files` too.
+        self.tables.retain(|d, _| !edited_constant(*d));
         // What lowering memoized of an edited function's body, which callers in other files read
         // when they were lowered: answered again, and compared below.
         let asked = self.forget_answers(files, literals);
@@ -459,6 +463,19 @@ impl Cx<'_> {
         Ok(built.into_iter().map(|f| f.0 as usize).collect())
     }
 
+    /// The definition `work` builds an instance or a part of: a function, or the module-level variable
+    /// whose initializer it is.
+    fn built_of(&self, work: &Work) -> Option<DefId> {
+        match work {
+            Work::ModuleSlot(i) => {
+                let state = self.hir.module_state()?;
+                state.slots.get(*i as usize).copied()
+            }
+            Work::Constant(d) => Some(*d),
+            w => work_def(w),
+        }
+    }
+
     /// Lowers the functions `readers`, whose bodies the edit left alone, again with the answers as they
     /// are now. Not one with a state of its own (async, a generator), which others have too.
     fn build_readers_again(&mut self, readers: Vec<vir::FuncId>) -> Result<(), String> {
@@ -472,7 +489,7 @@ impl Cx<'_> {
                 hir::Def::Fn(f) => !f.is_async && !f.is_generator,
                 _ => true,
             };
-            if !work_def(work).is_some_and(plain) {
+            if !self.built_of(work).is_some_and(plain) {
                 return Err("the edit changes what an async function's callee stores".into());
             }
             again.push((id, work.clone()));

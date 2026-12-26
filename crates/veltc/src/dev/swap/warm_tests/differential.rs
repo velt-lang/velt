@@ -25,6 +25,8 @@ pub(super) struct Differential {
     pub(super) literals: usize,
     /// Why the last warm reload lowered the program whole, if it did.
     pub(super) whole: Option<String>,
+    /// The symbols of the functions the last warm reload lowered again, when it was spliced.
+    pub(super) again: Vec<String>,
     /// The running version's interfaces (`Carried::interfaces`).
     pub(super) interfaces: Option<velt_sema::interface::Summary>,
     /// The running version's sources (`Carried::own`): a body edited back to the kept check's
@@ -125,6 +127,7 @@ impl Differential {
             spliced: 0,
             literals: 0,
             whole: None,
+            again: vec![],
             interfaces: sess.interfaces.take(),
             last_own: None,
             roomless: false,
@@ -177,6 +180,10 @@ impl Differential {
             return Reload::Refused(why);
         };
         let whole = warm.splice_refused.take();
+        let again = warm.dev_changed.take().unwrap_or_default();
+        self.again = (again.iter())
+            .map(|&i| program.funcs[i].symbol.clone())
+            .collect();
         self.spliced += usize::from(whole.is_none());
         self.whole = whole;
         self.literals += usize::from(warm.literals_only);

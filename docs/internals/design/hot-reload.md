@@ -180,6 +180,9 @@ optimized from the running version's kept state; see [the warm front end](dev-wa
      of function values, most of a large program. An initializer that has not come to its end, and
      one that started a promise or a task, which may read more later, counts as having read
      everything, and so do all once the list is full (1.5 million notes).
+   - A function that differs only in how it reaches std's hooks, in the program or in the hook
+     library (veltc `prebuilt_jit.rs`), makes the values it made before and starts nothing again
+     (`FunctionFacts::makes`): the reload that takes the library compiles many of std's again.
    - What an initializer did outside its value, it does again (a second registration in another
      module's list, a second connection), when it runs again; the others do nothing. An imported
      module's top-level statements that would run again restart the program (`top-level statements

@@ -1,4 +1,4 @@
-1 2 3 true { a: 1, mark: 1, two: 2, [Symbol(s)]: 3 }
+1 2 3 true { a: 1, mark: 1, two: 2, Symbol(s): 3 }
 a,mark,two {"a":1,"mark":1,"two":2} true
 [ 'three', 'a' ] 4 3
 true true 1
