@@ -293,7 +293,7 @@ is this algorithm over one small subgraph; the collector generalizes it to a roo
 its graph code.
 
 **Built:** the collector in std (`std/lang/hooks/cycles.velt`, `cycles_collect.velt`,
-`cycles_garbage.velt`, `cycles_callback.velt`, `cycles_blocks.velt`, `cycles_roots.velt`, `cycles_slots.velt`, `cycles_table.velt`, `cycles_due.velt`, `#cycles-owner`), with its tests on hand-built objects (`cycles.test.velt`,
+`cycles_garbage.velt`, `cycles_callback.velt`, `cycles_blocks.velt`, `cycles_roots.velt`, `cycles_slots.velt`, `cycles_table.velt`, `cycles_due.velt`, `cycles_owner_sched.velt`), with its tests on hand-built objects (`cycles.test.velt`,
 `cycles_test_objects.velt`); the task's set word (`T_CYCLES`) and its collection at the task's end
 in the executor (`sched_cycles.velt`): the executor's object is prebuilt for every program, so it
 reads no fact of the collector and never links it. It zeroes the word at a spawn, tests it when a
@@ -475,7 +475,7 @@ freed.* A wrong "external" only keeps garbage; it never frees a live block.
 - **Tasks that move between workers**: the tracked set is a word of the task block, found through
   the worker's current task (`E_CURRENT`, std/lang/hooks/worker_here.velt) at each cold call and each
   collection, never cached in a thread-local across polls, so it moves with the task. Code
-  outside any task uses its worker block's set. On WebAssembly there is one set for the process.
+  outside any task uses its worker block's set.
 - **`RwLock` read mode** shares objects between readers with the lock-set bits. An object that a
   reader makes of a tracked class, and links into a cycle, would be found after the read, when nobody
   knows that the reader didn't count the lock's objects it holds. In a program where a lock's readers
