@@ -246,6 +246,34 @@ fn units(dir: &Path) -> Vec<(String, std::time::SystemTime)> {
     all
 }
 
+/// Two packages of one name and version with different code, as two registries may serve them, over one
+/// cache: each has a unit of its own, and a program gets what a whole build of it gives.
+#[test]
+fn a_package_of_the_same_name_and_version_with_other_code_has_its_own_unit() {
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    write(dir, "a", "n + 1", APP);
+    let ours = same(dir, ALL);
+    assert_eq!((ours.out.as_str(), ours.loaded), ("a2 2 13\n", 0));
+    let made = units(dir);
+
+    write(dir, "a", "n + 5", APP);
+    let theirs = same(dir, ALL);
+    assert_eq!(theirs.out, "a6 2 13\n", "{}", theirs.said);
+    assert_eq!(theirs.loaded, 0, "{}", theirs.said);
+    let both = units(dir);
+    assert_eq!(both.len(), made.len() + 1, "{both:?}");
+
+    // Each again from its own, neither made anew.
+    write(dir, "a", "n + 1", APP);
+    let again = same(dir, ALL);
+    assert_eq!((again.out.as_str(), again.loaded), ("a2 2 13\n", 1));
+    write(dir, "a", "n + 5", APP);
+    let again = same(dir, ALL);
+    assert_eq!((again.out.as_str(), again.loaded), ("a6 2 13\n", 1));
+    assert_eq!(units(dir).len(), both.len());
+}
+
 /// A package whose files can be edited (here a path dependency) is never in the unit: it is
 /// checked with the program over std's unit, which an edit of it leaves as it is.
 #[test]
