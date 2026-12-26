@@ -1,0 +1,85 @@
+// `protected` members (#1685) by TypeScript's rules: TS2445, TS2446, TS2415, TS2420, TS1070.
+class A {
+  protected x = 1;
+  protected f(): number {
+    return this.x;
+  }
+  protected get g(): number {
+    return 2;
+  }
+  protected set g(v: number) {}
+  protected static s = 3;
+  protected static t(): number {
+    return 4;
+  }
+  constructor(protected p: number = 5) {}
+}
+const a = new A();
+console.log(a.x, a.f(), a.g, a.p);
+a.x = 2;
+a.x += 2;
+a.g = 3;
+console.log(A.s, A.t());
+const { x } = a;
+
+class B extends A {
+  // TS2446: an `A` may be a `C`.
+  bad(o: A, c: C): number {
+    return o.x + o.f() + c.x;
+  }
+  good(o: B, d: D): number {
+    return o.x + o.f() + d.x + A.s + A.t();
+  }
+}
+class C extends A {}
+class D extends B {}
+class Beside {
+  look(o: A): number {
+    return o.x;
+  }
+}
+
+// TS2415
+class Open {
+  m(): void {}
+  v = 1;
+  protected w(): void {}
+}
+class Closed extends Open {
+  protected override m(): void {}
+  private override w(): void {}
+}
+// Allowed: made public.
+class Wide extends A {
+  override f(): number {
+    return 9;
+  }
+}
+new Wide().f();
+
+// TS2420
+interface HasF {
+  f(): number;
+}
+class Hidden implements HasF {
+  protected f(): number {
+    return 1;
+  }
+}
+
+function takes(o: { x: number }): number {
+  return o.x;
+}
+takes(a);
+extend C {
+  protected more(): void {}
+}
+function apart({ x }: A): number {
+  return x;
+}
+const v: HasF = a;
+type One = Pick<A, "x">;
+type Keys = keyof A;
+const k: Keys = "x";
+
+export {};

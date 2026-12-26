@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use crate::{PackageResolver, StdAstCache};
+use crate::{EditRoom, PackageResolver, StdAstCache};
 
 /// Inputs of [`crate::load_program`] besides the root path.
 #[derive(Default)]
@@ -70,6 +70,8 @@ pub struct LoadOptions<'a> {
     /// them (`velt_sema::lazy_bodies`): the language server, whose features read std's bodies,
     /// and a check by units, whose std unit keeps them.
     pub full_std_bodies: bool,
+    /// `velt dev`: the program's own files get room for edits ([`EditRoom`]).
+    pub edit_room: Option<EditRoom>,
 }
 
 /// Are std function bodies kept encoded until the check reaches them (`velt_sema::lazy_bodies`)?

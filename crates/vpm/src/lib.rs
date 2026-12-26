@@ -22,6 +22,7 @@ pub mod host;
 pub mod host_modules;
 pub mod imports;
 pub mod json_file;
+mod license_names;
 pub mod local;
 pub mod locations;
 pub mod lockfile;

@@ -1,0 +1,3 @@
+row_types.velt:15:3: error: a row cannot be read into `Anything`: no column can fill its field "v" with `any`
+row_types.velt:16:3: error: a row cannot be read into `Nested`: no column can fill its field "v" with `Date`
+row_types.velt:17:3: error: a row cannot be read into `Hidden`, which has a private field `v`

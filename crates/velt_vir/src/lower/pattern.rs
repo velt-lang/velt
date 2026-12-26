@@ -285,10 +285,15 @@ impl FnLower<'_, '_> {
         // Parts of a counted value have other owners: moving bindings inside it take shares of
         // them (a binding of the whole value just takes it over).
         let outer = self.share_binds;
+        let private = self.part_private;
         self.share_binds |=
             !self.frozen_binds && self.cx.counted(ty) && !matches!(pat.kind, PatKind::Binding(..));
+        if matches!(pat.kind, PatKind::Adt { .. } | PatKind::Tuple(_)) {
+            self.part_private = private.saturating_sub(1);
+        }
         self.bind_parts(pat, place, ty, register);
         self.share_binds = outer;
+        self.part_private = private;
     }
 
     fn bind_parts(&mut self, pat: &Pat, place: &Place, ty: TyId, register: bool) {
@@ -307,7 +312,12 @@ impl FnLower<'_, '_> {
                     UseMode::Borrow => self.may_lose_part(*id),
                     _ => false,
                 };
-                if shares && !self.frozen_binds {
+                // Text of a copy only this pattern has: the copy keeps it, and one text is as good
+                // as another (an object would have to be the one it was read from).
+                let kept = self.part_private == 1
+                    && *mode == UseMode::Borrow
+                    && self.cx.is_str_or_null(self.info[id.0 as usize].ty);
+                if shares && !kept && !self.frozen_binds {
                     return self.bind_share(*id, place);
                 }
                 // A tuple taken as plain bits (sema's `Copy`) that is a counted object here: a

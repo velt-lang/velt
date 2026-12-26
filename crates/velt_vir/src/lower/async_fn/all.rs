@@ -525,14 +525,17 @@ impl FnLower<'_, '_> {
         {
             let targs: Vec<TyId> = targs.iter().map(|&t| self.sub(t)).collect();
             // An embedded call starts after the other elements: a kept value would be theirs.
-            let embeddable = embed && self.cx.is_async_fn(*d) && !self.keeps_never(args);
+            let embeddable = embed
+                && self.cx.is_async_fn(*d)
+                && !self.keeps_never(args)
+                && !self.awaits_anew(*d);
             if let Some(info) = embeddable.then(|| self.cx.async_info(*d, &targs)).flatten() {
                 let modes: Vec<PassMode> =
                     self.cx.fn_def(*d).params.iter().map(|p| p.mode).collect();
                 let vals = self.async_args(args, &modes);
                 let local = self.temp(Ty::Agg(info.state));
                 if !self.dead() {
-                    self.init_state(&info, &Place::local(local), vals);
+                    self.init_state(&info, &Place::local(local), vals, false);
                 }
                 return Child::State {
                     def: *d,

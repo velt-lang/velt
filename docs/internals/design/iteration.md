@@ -168,7 +168,8 @@ function* range(n: i64): Generator<i64> {
 ```
 
 - `function*` (and `*name()`, `static *name()`, `*[Symbol.iterator]()` methods) is a generator.
-  Its declared result is required and is `Generator<T, E>`, `Iterator<T, E>` or
+  Its declared result, or without one the `Generator<T>` its `yield`s give (velt_sema
+  `body/yield_infer.rs`), is `Generator<T, E>`, `Iterator<T, E>` or
   `Iterable<T, E>` (or `IterableIterator<T, E>` / `IteratorObject<T, E>`, `known.rs`
   `SYNC_RESULTS`). A written `E` is a `throws` clause; otherwise `E` is inferred from the body
   like any `throws` (`collect/generator_sig.rs`, `body/generators.rs`). The call only creates
@@ -375,9 +376,9 @@ caller (section 4): no allocation per item, the same runtime calls as the pull l
 | `FileReader` (`std/fs/file_reader.velt`) | `async *lines(): AsyncGenerator<string, IoError>` | remaining lines | `IoError` |
 | `velt/process` (`std/process/stdin.velt`) | `export async function* lines()` | remaining lines of stdin | `IoError` |
 | `WebSocket` (`std/net/websocket/socket.velt`) | `implements AsyncIterable<WsMessage, IoError>` | messages until the peer closed | `IoError` |
-| `RedisSubscriber` (`packages/redis/src/subscriber.velt`) | `implements AsyncIterable<RedisMessage, RedisError>` | messages until `close()` | `RedisError` |
+| `RedisSubscriber` (velt-lang/db, `packages/redis/src/subscriber.velt`) | `implements AsyncIterable<RedisMessage, RedisError>` | messages until `close()` | `RedisError` |
 | `Ticker` (`std/time/ticker.velt`) | `implements AsyncIterable<i64>` | tick numbers 1, 2, … until stopped | `never` |
-| `CopyReader` (`packages/postgres/src/copy_reader.velt`) | `implements AsyncIterable<string, PgError>` | `read()` chunks to the end | `PgError` |
+| `CopyReader` (velt-lang/db, `packages/postgres/src/copy_reader.velt`) | `implements AsyncIterable<string, PgError>` | `read()` chunks to the end | `PgError` |
 
 `FileReader` and stdin have a `lines()` method rather than being iterable themselves: a reader
 also reads bytes and chunks, so the line view is named, like Node's `filehandle.readLines()`.
@@ -418,8 +419,9 @@ write `E`. The prelude defines:
 
 `Map`'s `keys()`, `values()` and `entries()` return `MapIterator<K>`, `MapIterator<V>` and
 `MapIterator<[K, V]>`, and `Set`'s `SetIterator<T>` (and `SetIterator<[T, T]>`): prelude classes
-holding a `MapWalk<T>` (std/lang/map/walk.velt) and a cursor, so they have only their own type
-argument and work through `any` too. Like JavaScript's they have no `return()`.
+holding a `MapWalk<T>` (std/lang/map/walk.velt) and a cursor of a type the loops over maps don't
+share (`IteratorCursor`, std/lang/map/cursor.velt: an iterator held as an `any` would put every
+loop's on the heap), so they have only their own type argument and work through `any` too. Like JavaScript's they have no `return()`.
 
 ES2025's iterator helpers on them (`map`, `filter`, `flatMap`, `take`, `drop`, `reduce`, `some`,
 `every`, `find`, `forEach`; `toArray` is a method) are functions of
@@ -602,7 +604,7 @@ The generator's state is embedded in the filling loop, so the only allocation is
 | `[Symbol.iterator](): Counter[]` | `` `[Symbol.iterator]()` must return an `Iterator<T>`, found `Counter[]` `` |
 | a loop over `Iterable<T, Read>` in a function `throws Other` | `` `f` throws `Read`, which its `throws` clause does not allow `` |
 | `next()` throwing in `implements Iterator<i64>` | `` `C.next` throws `Read`, but `Iterator.next` does not allow it `` |
-| `function* g() { ... }` | `a generator must declare its return type` |
+| `function* g() { yield* g(); }` | `` function `g` needs a return type annotation ``: its result would be inferred from itself |
 | `return 2;` in a generator | `a generator cannot return a value` |
 | `const x = yield 1;` without `N` | `` the value of `yield` cannot be used ``, suggesting `Generator<T, void, N>` |
 | `g.next(5)` without `N` | `` `next()` takes no argument `` |

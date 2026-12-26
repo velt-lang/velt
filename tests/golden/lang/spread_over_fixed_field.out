@@ -1,0 +1,13 @@
+{ kind: 'button', x: 1, more: 2 }
+{ kind: 'button', x: 1 }
+5
+true
+null
+undefined
+3
+{ kind: 'button', x: 1 }
+{ kind: 'button', id: 'from the spread, a long text', tag: 1, x: 1 }
+{ kind: 'button', x: 1, id: 'between', tag: 1, more: [ 1, 2 ] }
+{ outer: { kind: 'button', x: 1, y: 1 }, n: 1 }
+{"kind":"button","id":"j","tag":1,"x":1,"z":1}
+{ kind: 'button', id: 'async', tag: 1, x: 1, w: 'w' }

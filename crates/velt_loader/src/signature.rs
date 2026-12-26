@@ -137,7 +137,8 @@ fn type_sig(kind: &str, t: &ast::TypeDecl, item: &ast::Item, src: &str) -> Strin
                 .unwrap_or(""),
         );
         let flags = format!(
-            "{}{}",
+            "{}{}{}",
+            if f.is_protected { "protected " } else { "" },
             if f.is_static { "static " } else { "" },
             if f.readonly { "readonly " } else { "" }
         );
@@ -146,6 +147,7 @@ fn type_sig(kind: &str, t: &ast::TypeDecl, item: &ast::Item, src: &str) -> Strin
     }
     for m in t.methods.iter().filter(|m| !m.is_private) {
         let flags = [
+            (m.is_protected, "protected "),
             (m.is_static, "static "),
             (m.is_abstract, "abstract "),
             (m.is_getter, "get "),

@@ -16,7 +16,8 @@ use super::{
 /// rule: the TLS client and server, docs/internals/design/lazy-std.md "Loading on demand") is
 /// refused there; the check is then thrown away and the program loaded again with that module up
 /// front ([`CheckScope::preload`]) and checked again, once per such demand. So a module that is
-/// not served in place still loads only in the programs whose live code reaches it.
+/// not served in place still loads only in the programs whose live code reaches it. The same for
+/// a global only generated code uses ([`Session::globals_wanted`]).
 pub(super) fn sema_stage(
     sess: &mut Session,
     opts: &BuildOptions,
@@ -43,7 +44,8 @@ pub(super) fn sema_stage(
                 (hir, refused, scope.units && velt_sema::take_stubs_refused())
             }
         };
-        let fresh: Vec<String> = (refused.into_iter())
+        let globals = std::mem::take(&mut sess.globals_wanted);
+        let fresh: Vec<String> = (refused.into_iter().chain(globals))
             .filter(|p| !scope.preload.contains(p))
             .collect();
         if fresh.is_empty() && !unserved {
@@ -83,6 +85,7 @@ fn sema_once(
         std_stubs: sess.stubbed,
         check_only: scope.check_only,
         make_std_known: sess.make_std_known,
+        entry_world: sess.entry_world,
     };
     let packages = opts.packages.as_ref();
     sess.no_generators |= opts.no_generators;
@@ -90,6 +93,7 @@ fn sema_once(
     // (`StdLoad::serve`); `velt check --std` loads everything up front.
     let demands = !scope.eager_std;
     let generator_build = sess.generator_build;
+    sess.later_globals = loaded.later.clone();
     let finder = prebuilt_finder(sess, opts, scope);
     let known = super::std_known::open(sess, scope, (&loaded.state, &loaded.modules));
     let mut more = demands.then(|| {
@@ -135,6 +139,7 @@ fn finish_sema(
     if let Some(hir) = &mut hir {
         let std_root = loader::std_root();
         let std_files = sess.std_files.iter().copied().collect();
+        let inputs = sess.generator_inputs.len();
         sess.c_constants = crate::native::read_c_constants(
             hir,
             &sess.sm,
@@ -155,18 +160,27 @@ fn finish_sema(
         );
         crate::native::note_checked(&mut sess.native, opts.packages.as_ref(), &sess.c_checked);
         crate::native::c_stamp_inputs(&sess.c_checked, &mut sess.generator_inputs);
-        sess.c_libs = crate::native::c_links(hir, &sess.sm, opts.packages.as_ref(), &opts.target());
-        let sizes = (opts.packages.as_ref()).map(vpm::PackageGraph::native_threads);
-        sess.native_threads = match sizes.transpose() {
-            Ok(sizes) => (sizes.unwrap_or_default().into_iter())
-                .map(|(lib, n)| (lib, n as usize))
-                .collect(),
-            Err(why) => return Err(BuildError::Failed(why)),
-        };
+        sess.c_inputs = sess.generator_inputs[inputs..].to_vec();
+        c_libraries(sess, opts, hir).map_err(BuildError::Failed)?;
         std_summary::write(hir, &opts.input.display().to_string());
     }
     super::all_std::settled(sess)?;
     hir.ok_or_else(|| BuildError::Ice("sema returned no program but reported no errors".into()))
+}
+
+/// The C libraries `hir`, a checked program, calls and the sizes of their pools, for its lowering
+/// and its host.
+pub(super) fn c_libraries(
+    sess: &mut Session,
+    opts: &BuildOptions,
+    hir: &hir::Program,
+) -> Result<(), String> {
+    sess.c_libs = crate::native::c_links(hir, &sess.sm, opts.packages.as_ref(), &opts.target());
+    let sizes = (opts.packages.as_ref()).map(vpm::PackageGraph::native_threads);
+    sess.native_threads = (sizes.transpose()?.unwrap_or_default().into_iter())
+        .map(|(lib, n)| (lib, n as usize))
+        .collect();
+    Ok(())
 }
 
 /// Front end only: load + parse + sema → typed HIR (what `velt check` runs). Stops after the
