@@ -836,6 +836,34 @@ fn request_and_response_bodies_keep_the_request_and_response_out_of_the_set() {
 }
 
 #[test]
+fn sending_a_response_puts_no_body_on_a_cycle() {
+    // What a server sends of a fetched response holds its connection, not its body cell
+    // (response_body.velt `takenBody`): chunks holding the cell put it, `BodyStream` and themselves
+    // on a cycle of types, and so the cycle collector in every program with a server.
+    let line = cycle_capable(
+        "import { responseParts } from \"velt/net/http\";
+         async function main() {
+           const parts = responseParts(Response.json({ a: 1 }));
+           const stream = parts.stream;
+           let n = 0;
+           if (stream != null) {
+             for await (const chunk of stream) { n += chunk.length; }
+           }
+           console.log(parts.text, n);
+         }
+         await main();",
+    );
+    for class in [
+        "body_stream::BodyStream",
+        "response_body::ResponseChunks",
+        "response_cell::BodyCell",
+    ] {
+        let name = format!("class std/net/http/fetch/{class}");
+        assert!(!has(&line, &name), "{line}");
+    }
+}
+
+#[test]
 fn a_streams_controller_keeps_closures_out_of_the_set() {
     // The controller waits for its source's `start` and `pull` promises with an async method of
     // its own (std/io/streams/controller.velt `settled`), not with `then` callbacks over it: those closures' environments are the type of every `() => void`

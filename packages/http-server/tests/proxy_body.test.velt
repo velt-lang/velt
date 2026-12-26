@@ -1,0 +1,165 @@
+// The body of a response `fetch` returned, sent on by a handler (std/net/http/fetch/response_body.velt
+// `takenBody`): what the program still sees of it, and what becomes of its connection when either side
+// goes away in the middle. The timeouts only keep a broken version from hanging. Package tests run with
+// block counters, so this file also fails on a connection or a body that is never freed.
+import { connect, listen } from "velt/net";
+import { BodyStream, responseParts } from "velt/net/http";
+import { timeout } from "velt/task";
+import { describe, expect, it } from "velt/test";
+import { serve } from "../src/lib";
+import { arrivals, arrive, Gate, gate, shut } from "./_gate";
+
+const LIMIT: i64 = 10000;
+
+/// The bytes a new read of `r.body` gives, or the error it throws.
+async function readAgain(r: Response): Promise<string> {
+  let n = 0;
+  try {
+    for await (const chunk of r.body!) {
+      n += chunk.length;
+    }
+  } catch (e) {
+    return `${e}`;
+  }
+  return `${n} bytes`;
+}
+
+/// An endless generator of 1 KiB chunks; `ended` hears its `finally`.
+async function* rows(ended: Gate): AsyncGenerator<u8[], never> {
+  try {
+    while (true) {
+      yield Buffer.alloc(1024);
+    }
+  } finally {
+    arrive(ended);
+  }
+}
+
+/// A class of the program that keeps a response it sent on, and the stream it sends it from.
+class Keeper {
+  res: Response;
+  chunks: AsyncIterator<u8[], unknown>;
+  self: Keeper | null = null;
+
+  constructor(res: Response) {
+    this.res = res;
+    this.chunks = responseParts(res).stream![Symbol.asyncIterator]();
+  }
+}
+
+describe("a fetched response a server sends on", () => {
+  it("is locked while it is sent, and an empty stream afterwards, as in Node", async () => {
+    const origin = await serve({ port: 0 }, (req: Request): Response => {
+      return new Response("abcdef", { status: 201, headers: { "x-a": "1" } });
+    });
+    const r = await fetch(`http://127.0.0.1:${origin.port}/`);
+    const chunks = responseParts(r).stream![Symbol.asyncIterator]();
+    const first = await chunks.next();
+    expect(first.done).toBe(false);
+    expect(await readAgain(r)).toContain("ReadableStream is locked");
+    expect((await chunks.next()).done).toBe(true);
+    expect(await readAgain(r)).toBe("0 bytes");
+    expect(`${r.status} ${r.statusText} ${r.headers.get("x-a")}`).toBe("201 Created 1");
+    origin.close();
+  });
+
+  it("is an empty stream once the server gave it up", async () => {
+    const origin = await serve({ port: 0 }, (req: Request): Response => new Response("abcdef"));
+    const r = await fetch(`http://127.0.0.1:${origin.port}/`);
+    const chunks = responseParts(r).stream![Symbol.asyncIterator]();
+    await chunks.return();
+    expect((await chunks.next()).done).toBe(true);
+    expect(await readAgain(r)).toBe("0 bytes");
+    origin.close();
+  });
+
+  it("is freed with a class of the program that keeps it, read, given up or left", async () => {
+    // The file's block count is the check (above); the last of them is on a cycle of its own.
+    const origin = await serve({ port: 0 }, (req: Request): Response => new Response("abcdef"));
+    for (const how of ["read", "given up", "left", "on a cycle"]) {
+      const k = new Keeper(await fetch(`http://127.0.0.1:${origin.port}/`));
+      if (how == "given up") {
+        await k.chunks.return();
+      } else if (how != "left") {
+        while (!(await k.chunks.next()).done) {}
+      }
+      if (how == "on a cycle") {
+        k.self = k;
+      }
+      expect(k.res.status).toBe(200);
+    }
+    origin.close();
+  });
+
+  it("is no empty stream when it broke off in the middle", async () => {
+    const l = await listen("127.0.0.1:0");
+    const asked = fetch(`http://127.0.0.1:${l.port}/`);
+    const up = await l.accept();
+    await up.readString();
+    await up.write("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n0123456789");
+    up.close();
+    const r = await asked;
+    const chunks = responseParts(r).stream![Symbol.asyncIterator]();
+    let error = "";
+    try {
+      while (!(await chunks.next()).done) {}
+    } catch (e) {
+      error = `${e}`;
+    }
+    expect(error).not.toBe("");
+    expect(await readAgain(r)).toContain("ReadableStream is locked");
+    l.close();
+  });
+
+  it("cuts its client off when its own server breaks off in the middle", async () => {
+    const l = await listen("127.0.0.1:0");
+    const port = l.port;
+    const proxy = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+      return await fetch(`http://127.0.0.1:${port}/`);
+    });
+    const client = await connect(`127.0.0.1:${proxy.port}`);
+    await client.write("GET / HTTP/1.1\r\nHost: x\r\n\r\n");
+    const up = await l.accept();
+    await up.readString();
+    await up.write("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n0123456789");
+    let got = "";
+    while (!got.includes("0123456789")) {
+      const piece = await timeout(client.readString(), LIMIT);
+      expect(piece).not.toBe("");
+      got += piece;
+    }
+    up.close();
+    // The connection ends, without the chunk that would end the body.
+    let rest = "";
+    while (true) {
+      const piece = await timeout(client.readString(), LIMIT);
+      if (piece == "") {
+        break;
+      }
+      rest += piece;
+    }
+    expect(rest.includes("0\r\n\r\n")).toBe(false);
+    client.close();
+    l.close();
+    proxy.close();
+  });
+
+  it("closes its connection when the client goes away in the middle", async () => {
+    const ended = gate();
+    const origin = await serve({ port: 0 }, (req: Request): Response => {
+      return new Response(BodyStream.from(rows(ended)));
+    });
+    const port = origin.port;
+    const proxy = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+      return await fetch(`http://127.0.0.1:${port}/`);
+    });
+    const client = await connect(`127.0.0.1:${proxy.port}`);
+    await client.write("GET / HTTP/1.1\r\nHost: x\r\n\r\n");
+    expect(await timeout(client.readString(), LIMIT)).not.toBe("");
+    client.close();
+    await timeout(arrivals(ended), LIMIT);
+    shut(ended);
+    proxy.close();
+    origin.close();
+  });
+});

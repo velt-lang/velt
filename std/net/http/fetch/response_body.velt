@@ -12,6 +12,7 @@ import { BodyKind, ResponseParts } from "velt/net/http/fetch/parts";
 import { tee } from "velt/net/http/fetch/tee";
 import { Response } from "velt/net/http/fetch/response";
 import { BodyCell } from "velt/net/http/fetch/response_cell";
+import { TakenEnd } from "velt/net/http/fetch/taken_end";
 import { iteratorDone } from "velt/lang/iterator/done";
 
 /** Where a response's body is (`BodyCell.source`, response_cell.velt); the first four are a `BodyKind` (parts.velt). */
@@ -147,7 +148,7 @@ class ResponseChunks implements AsyncIterator<u8[], IoError | AbortError> {
     if (b.read) {
       // Drained by another stream (read to its end, or cancelled): nothing more, as Node's one
       // closed stream; read any other way (`text()`, a stream still reading): locked.
-      if (!b.drained) {
+      if (!b.ended()) {
         throw new IoError("EINVAL", "Invalid state: ReadableStream is locked");
       }
       opened = noChunks();
@@ -242,8 +243,7 @@ export function serverParts(r: Response): ResponseParts throws IoError {
       stream = r.cell.stream;
       r.cell.stream = null;
     } else {
-      // `chunks` marks the body used when it starts.
-      stream = BodyStream.adopt(r.chunks());
+      stream = BodyStream.adopt(takenBody(r));
     }
   }
   return {
@@ -255,6 +255,28 @@ export function serverParts(r: Response): ResponseParts throws IoError {
     bytes: r.cell.bytes,
     stream: stream,
   };
+}
+
+/**
+ * The body of fetched response `r`, for the server that sends it on: used up, its connection the
+ * chunks'. They hold no `BodyCell`, as `responseChunks` do, or every program with a server would
+ * have a class that can be on a cycle (response_cell.velt).
+ */
+function takenBody(r: Response): AsyncIterator<u8[], IoError | AbortError> throws IoError {
+  r.cell.claim();
+  const f = r.cell.fetched;
+  if (f == null) {
+    return noChunks();
+  }
+  // Read from `f` when asked for: what the program may still read of the response.
+  r.headReason = r.statusText;
+  if (f.decoded()) {
+    r.decodedRemote().decoded = true;
+  }
+  r.cell.fetched = null;
+  const end = new TakenEnd();
+  r.cell.taken = end;
+  return bodyOf(new Held(f, end));
 }
 
 /**
@@ -300,28 +322,47 @@ function connectionNames(list: string[]): string[] {
 }
 
 /**
- * A fetched body teed by `clone`: dropped with the last reader, it closes a connection whose
- * body nobody finished reading.
+ * A fetched body teed by `clone` or sent on by a server (`takenBody`, which hears of its end through
+ * `end`): dropped with the last reader, it closes a connection whose body nobody finished reading.
  */
 class Held {
   fetched: Fetched;
+  end: TakenEnd | null;
 
-  constructor(fetched: Fetched) {
+  constructor(fetched: Fetched, end: TakenEnd | null = null) {
     this.fetched = fetched;
+    this.end = end;
+  }
+
+  /** The body was read to its end, or is read no further. */
+  over() {
+    const end = this.end;
+    if (end != null) {
+      end.reached = true;
+    }
   }
 
   [Symbol.dispose]() {
+    this.over();
     this.fetched.close();
   }
 }
 
 async function* bodyOf(held: Held): AsyncGenerator<u8[], IoError | AbortError> {
-  while (true) {
-    const chunk = await held.fetched.chunk();
-    if (chunk.length == 0) {
-      return;
+  try {
+    while (true) {
+      const chunk = await held.fetched.chunk();
+      if (chunk.length == 0) {
+        return;
+      }
+      yield chunk;
     }
-    yield chunk;
+  } catch (e) {
+    // Broken off: not an end, so a new stream of the body isn't an empty one.
+    held.end = null;
+    throw e;
+  } finally {
+    held.over();
   }
 }
 

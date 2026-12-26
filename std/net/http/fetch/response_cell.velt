@@ -7,6 +7,7 @@ import { IoError } from "velt/io/error";
 import { BodyStream } from "velt/net/http/fetch/body_stream";
 import { Fetched } from "#http-transport";
 import { NONE } from "velt/net/http/fetch/response_body";
+import { TakenEnd } from "velt/net/http/fetch/taken_end";
 
 /** A response's body: where it comes from (`source`, response_body.velt), and whether it was read. */
 export class BodyCell {
@@ -25,6 +26,14 @@ export class BodyCell {
   shared: bool = false;
   /** A stream of the body read it to its end or was cancelled: later streams are empty. */
   drained: bool = false;
+  /** Of a fetched body a server sends on, which its chunks hold instead of this cell. */
+  taken: TakenEnd | null = null;
+
+  /** Whether a stream of the body, or the server that took it, is through with it. */
+  ended(): bool {
+    const t = this.taken;
+    return this.drained || (t != null && t.reached);
+  }
 
   /**
    * Marks the body read; throws if it was already. A response without a body can be read any
