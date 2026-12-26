@@ -74,6 +74,7 @@ use crate::visit_ref as visit;
 
 mod added;
 pub(crate) mod early;
+pub(crate) mod early_fills;
 mod frozen;
 mod known;
 mod lists;
@@ -166,7 +167,7 @@ impl Ctx<'_> {
 
     /// Once the views are known ([`Self::views_changed`]): must the program be checked again without
     /// the member slots only [`Views::fills`] gave it? Not where anything else gives them
-    /// ([`Ctx::members_asked`]): the next round would be this one again. What std's code asks for
+    /// (`EarlyFills::members_asked`): the next round would be this one again. What std's code asks for
     /// doesn't count, as the slots themselves make more of it live.
     /// Skipping it assumes nothing (`no_fills` stays off), so every later round asks again: one that
     /// something else starts, in which nothing else gives the slots any more, is followed by the
@@ -174,7 +175,15 @@ impl Ctx<'_> {
     ///
     /// [`Views::fills`]: crate::object_view_demand::Views::fills
     pub(crate) fn fills_stopped(&self, assumed: &mut crate::body::lazy_std::Assumed) -> bool {
-        let stopped = self.object_impls.views.stopped && !assumed.no_fills && !self.members_asked;
+        let stopped = self.object_impls.views.stopped;
+        if self.fills_early.taken() {
+            // They stop in this round already. An answer that didn't hold is asked for at the end
+            // from the next round on.
+            assumed.no_fills |= stopped;
+            assumed.fills_late |= !stopped;
+            return !stopped;
+        }
+        let stopped = stopped && !assumed.no_fills && !self.fills_early.members_asked;
         assumed.no_fills |= stopped;
         stopped
     }
@@ -184,6 +193,7 @@ impl Ctx<'_> {
     /// object fields. Whether every pair a getter reads is one. And the object types that get a
     /// field through one ([`Ctx::extended_by`]).
     fn accepted_views(&mut self) -> (Vec<(TyId, TyId)>, bool, Vec<TyId>) {
+        self.object_impls.views.stopped = false;
         let mut casts = self.object_impls.views.targets.clone();
         let sites = self.list_sites(&casts);
         let deferred = self.instantiated_view_targets();

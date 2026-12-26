@@ -300,6 +300,19 @@ pub(crate) fn note_view_uses(cx: &mut Ctx) {
     note_uses_of(cx, (&c.writes, &c.record_writes), &c.seen);
 }
 
+/// [`note_view_uses`] before std is walked: what the program's own code does.
+pub(crate) fn note_own_view_uses(cx: &mut Ctx) {
+    let std: FxHashSet<_> = (cx.modules.iter().filter(|m| m.is_std))
+        .map(|m| m.file)
+        .collect();
+    let (mut writes, seen) = (
+        cx.object_copies.writes.clone(),
+        cx.object_copies.seen.clone(),
+    );
+    writes.retain(|w| !std.contains(&w.span.file));
+    note_uses_of(cx, &writes, &seen);
+}
+
 /// Which writes and looks there are decides which objects may be views (`Ctx::views_changed`).
 fn note_uses_of(
     cx: &mut Ctx,

@@ -365,6 +365,7 @@ pub(crate) fn check_definitions(cx: &mut Ctx) {
         if cx.objects.endless {
             return;
         }
+        crate::view_refusal::early_fills::decide(cx);
         glue::check(cx, from.defs);
         crate::body::finish_bodies(cx, from.defs);
         crate::field_inference::converted_partials(cx);
@@ -421,6 +422,7 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     if let Some(a) = &mut cx.any {
         a.members = false;
     }
+    cx.fills_early.members_noted = false;
     // The declared modes of what std's inference raised, for the app's bodies (`modes`).
     modes::keep_declared(cx);
     cx.unit_sums.trap_sites = cx.std_trap_sites();

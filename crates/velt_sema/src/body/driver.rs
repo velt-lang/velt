@@ -37,6 +37,7 @@ pub(crate) fn check_bodies(cx: &mut Ctx) {
 /// What follows checking the bodies: deferred std reached, deferred returns, the checks of what
 /// the bodies recorded. Also after the app's bodies in a check by units (`crate::units`).
 pub(crate) fn finish_bodies(cx: &mut Ctx, from: u32) {
+    crate::view_refusal::early_fills::decide(cx);
     // What the checked code refers to of the standard library's deferred definitions.
     super::lazy_std::reach(cx);
     super::returns::check_deferred(cx);
