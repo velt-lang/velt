@@ -26,6 +26,13 @@ fn unchanged_sources_are_read_once() {
         let time = SystemTime::now() - Duration::from_secs(ago);
         file.set_modified(time).unwrap();
     };
+    // Until the file system's clock tells the next change from the last.
+    let settle = || {
+        let names = native_files(root).unwrap();
+        while (names.iter()).any(|n| crate::file_state::of(&root.join(n)).is_none()) {
+            std::thread::sleep(Duration::from_millis(50)); // timing: the file system's clock.
+        }
+    };
     write("a.c", "int a;\n", 90);
     write("a.h", "int h;\n", 90);
     let manifest = Manifest::parse(MANIFEST).unwrap();
@@ -49,17 +56,21 @@ fn unchanged_sources_are_read_once() {
         assert_eq!(found.unwrap(), full_key(&req).unwrap());
         read.take()
     };
+    settle();
     assert_eq!(ask(), 2, "the first build");
     assert_eq!(ask(), 0, "nothing changed");
-    write("a.c", "int b;\n", 60);
+    // Its time set back to what it was, as `cp -p` and an unpacked archive do.
+    write("a.c", "int b;\n", 90);
+    settle();
     assert_eq!((ask(), ask()), (2, 0), "as long as before");
     write("b.h", "", 60);
+    settle();
     assert_eq!((ask(), ask()), (3, 0), "a file more");
     std::fs::remove_file(root.join("native/b.h")).unwrap();
     assert_eq!((ask(), ask()), (2, 0), "and gone again");
     write("a.c", "int c;\n", 0);
     assert_eq!((ask(), ask()), (2, 2), "changed just now");
-    write("a.c", "int c;\n", 60);
+    settle();
     ask();
     let states = req.out.with_extension("states");
     let text = std::fs::read_to_string(&states).unwrap();

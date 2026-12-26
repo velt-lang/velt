@@ -131,34 +131,24 @@ pub fn read(
     read
 }
 
-/// A build-stamp `file` entry for `file`: the hash of its contents, and its size and time, by which an
-/// unchanged one isn't read again; without them for a file changed just now, whose time may not
-/// show the next change.
+/// A build-stamp entry for `file`, by the hash of its contents alone: a header's size and time would
+/// miss other text of the same length whose time was set back. The hash is remembered
+/// ([`super::digest`]), so an unchanged header isn't read for it.
 pub(super) fn stamp_entry(file: &Path) -> String {
-    let stat = vpm::probe::stat(file).filter(|(_, time)| vpm::probe::is_settled(*time));
-    let hash = super::digest::content_hash(file);
-    format!(
-        "file {}{}\t{}",
-        hash.unwrap_or_else(|| vpm::probe::content_hash(b"")),
-        stat.map_or_else(String::new, |(size, time)| format!(" {size} {time}")),
-        vpm::relpath::absolute(file).display()
-    )
+    let hash = super::digest::content_hash(file).unwrap_or_default();
+    format!("c-file {hash}\t{}", vpm::relpath::absolute(file).display())
+}
+
+/// Whether the file at `path` still has contents of the hash a [`stamp_entry`] records.
+pub fn stamp_entry_holds(path: &Path, hash: &str) -> bool {
+    super::digest::content_hash(path).unwrap_or_default() == hash
 }
 
 /// Are the files of `inputs` ([`stamp_entry`]) what they were?
 pub fn inputs_hold(inputs: &[String]) -> bool {
     (inputs.iter()).all(|entry| {
-        let Some((head, path)) = entry.split_once('\t') else {
-            return false;
-        };
-        let mut fields = head.splitn(3, ' ').skip(1);
-        let (hash, stat) = (fields.next(), fields.next());
-        let now = vpm::probe::stat(Path::new(path)).map(|(n, t)| format!("{n} {t}"));
-        if stat.is_some() && stat == now.as_deref() {
-            return true;
-        }
-        let bytes = std::fs::read(path).unwrap_or_default();
-        hash == Some(vpm::probe::content_hash(&bytes).as_str())
+        let path = entry.split_once('\t').map(|(_, path)| Path::new(path));
+        path.is_some_and(|p| stamp_entry(p) == *entry)
     })
 }
 
