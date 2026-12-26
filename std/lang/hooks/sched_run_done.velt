@@ -2,13 +2,15 @@
 // (sched_run.velt `pollRunning`, `runEnd`): the root's result to its join handle and its awaiter
 // woken; the task's last references given back.
 
-import { stateDrop } from "velt/lang/intrinsics";
+import { inline, stateDrop } from "velt/lang/intrinsics";
 import * as cy from "./sched_cycles";
 import * as fg from "./sched_foreign";
+import * as iso from "./sched_isolate_pin";
 import * as jn from "./sched_join";
 import * as lk from "./sched_lock";
 import * as me from "./sched_main_end";
 import * as mk from "./sched_make";
+import * as mod from "./sched_module";
 import * as m from "./sched_mem";
 import * as micro from "./sched_micro";
 import * as node from "./sched_node";
@@ -82,8 +84,28 @@ export function rootDone(e: usize, k: usize): void {
   jn.joinDone(e, k, kind);
 }
 
+/**
+ * Task `k` (flags `end`) is over: its last cleanup, with the module lock if it reached module
+ * state. The promises nobody awaited, microtasks and timers dropped here may hold module state's
+ * values or a function's properties, whose counts other tasks change under the lock.
+ */
+@inline("always")
+export function over(e: usize, k: usize, end: u32): void {
+  if ((end & t.TOUCHED) !== 0) {
+    // Held since the poll, or given back at its end when another task took the last promise off
+    // its list only then (sched_run.velt `runEnd`).
+    mod.enter();
+  }
+  // What its microtasks and promises recorded in the cycle collector's root set after its root
+  // was done (`rootDone` collected the rest).
+  iso.endedIf(e, k, end);
+  cy.taskEnded(e, k);
+  finish(e, k);
+  mod.ended();
+}
+
 /** Task `k` is done: its root and the promises it drives. */
-export function finish(e: usize, k: usize): void {
+function finish(e: usize, k: usize): void {
   ol.ended(k);
   if ((m.ld32(k + t.T_FLAGS) & (t.ROOT | t.COUNTED)) === t.ROOT) {
     me.mainFinish(e, k);
