@@ -1,0 +1,9 @@
+import { Conf, setPort } from "lib";
+
+const c: Conf = Object.freeze({ port: 1 }) as Conf;
+try {
+  setPort(c, 5);
+  console.log("set", c.port);
+} catch (e) {
+  console.log(e.name, c.port);
+}

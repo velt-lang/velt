@@ -23,6 +23,7 @@ pub(crate) mod at;
 pub(crate) mod body_facts;
 pub(crate) mod codec;
 pub(crate) mod disk;
+pub(crate) mod fit;
 pub(crate) mod glue;
 pub(crate) mod imports;
 pub(crate) mod made;
@@ -448,8 +449,11 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     cx.unit_sums.trap_sites = cx.std_trap_sites();
     cx.unit_sums.any_seen = cx.object_impls.seen.clone();
     body_facts::note(cx);
-    // The hooks std's own bodies asked for: a program has those of the std code it reaches.
-    cx.lazy.forget_asked();
+    // The hooks std's own bodies asked for: a program has those of the std code it reaches. A
+    // package's code runs in the program, with what it asked for.
+    if cx.modules.iter().all(|m| m.is_std) {
+        cx.lazy.forget_asked();
+    }
     // What std's stage found of the program's own code (none of it) is asked again by the app's.
     cx.object_copies = std::mem::take(&mut cx.unit_sums.copies);
     cx.unit_sums.copies_lens = crate::object_copies::units_reached::lens(&cx.object_copies);
@@ -650,6 +654,11 @@ impl Order {
             key(a).cmp(&key(b))
         });
         Order { std, app, root }
+    }
+
+    /// Are packages of the program in the unit with std (`at::first_unit`)?
+    pub(crate) fn has_packages(&self, modules: &[crate::SourceModule]) -> bool {
+        self.std.iter().any(|&m| !modules[m].is_std)
     }
 
     /// std's modules, which std's unit is checked over.

@@ -390,6 +390,8 @@ fn is_tuple(cx: &mut Ctx, t: TyId) -> bool {
 /// reach the caller's value, as a struct argument may be passed by address.
 pub(crate) fn check_field_writes(cx: &mut Ctx, uses: &[(DefId, Uses)]) {
     let writes = std::mem::take(&mut cx.param_field_writes);
+    // The program may give a struct for the type parameter.
+    cx.param_field_writes = cx.keep_of_packages(&writes, |cx, (d, _)| Some(cx.try_fn(*d)?.module));
     let what =
         "the function called here writes a field of a struct (`{}`), and struct fields are readonly";
     let note = "a struct value never changes: return a new value from the function, or make the type a class";

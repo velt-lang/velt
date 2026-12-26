@@ -19,7 +19,7 @@ use crate::{CheckOptions, SourceModule};
 /// `modules` are the check's, after the source rewrites.
 pub(crate) fn path(opts: CheckOptions, voids: bool, modules: &[SourceModule]) -> Option<PathBuf> {
     let std_key = opts.std_key?;
-    let voids = voids && super::at::packages();
+    let voids = voids && super::at::may_have_packages();
     let mut h = rustc_hash::FxHasher::default();
     std::hash::Hash::hash(&(std_key, opts.eager_std, opts.jit, voids), &mut h);
     std::hash::Hash::hash(codec::FORMAT.as_slice(), &mut h);
@@ -54,9 +54,6 @@ pub(crate) fn missing(found: [bool; 5]) -> String {
 /// `None` for a check whose unit is std's alone.
 fn packages_key(modules: &[SourceModule]) -> Option<u128> {
     use std::hash::{Hash, Hasher};
-    if !super::at::packages() {
-        return None;
-    }
     let first = super::at::first_unit(modules);
     let mut packages: Vec<&SourceModule> = (modules.iter().zip(first))
         .filter(|(m, first)| *first && !m.is_std)
@@ -109,7 +106,7 @@ pub(crate) fn shaped_by_program(
     facts: Option<&super::std_facts::StdFacts>,
 ) -> bool {
     let unit = super::at::first_unit(modules);
-    let packages = super::at::packages();
+    let packages = super::at::may_have_packages();
     // A module a rewrite added (`module_chunks`) is the program's.
     let outside = |m: usize| packages && !unit.get(m).copied().unwrap_or(false);
     let why = match () {
@@ -249,6 +246,7 @@ impl OnDisk {
 /// so a check that reads it meanwhile reads the old unit or the new one. Not in a toolchain's
 /// directory (`at::read_only`). Gives the unit as it is there.
 pub(crate) fn save(path: &Path, cx: &Ctx) -> OnDisk {
+    super::at::say_taken(cx);
     let bytes = std::rc::Rc::new(codec::encode_unit(cx));
     if super::at::read_only(path) {
         return OnDisk {

@@ -1,0 +1,2 @@
+import { now, later, runStep } from "lib";
+console.log(now(() => 1), await later(async () => 2), runStep({ go: () => 3 }));

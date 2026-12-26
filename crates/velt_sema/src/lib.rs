@@ -282,6 +282,7 @@ pub use throws::closure_site_defs;
 pub use timings::check_rounds;
 pub use type_walk::Walked;
 pub use units::at::{units_auto, units_on_disk, units_say, units_shipped};
+pub use units::at::{units_packages_asked, Again as UnitPackagesAgain, UnitPackages};
 pub use units::codec::content::{Aside, Contents, Near};
 pub use units::made::{have_unit, take_missed as take_missed_unit, MissedUnit};
 pub use units::{

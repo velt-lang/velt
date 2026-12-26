@@ -1,0 +1,13 @@
+import { Conf, setPort, show } from "lib";
+
+let v = 1;
+const c: Conf = {
+  get port() {
+    return v;
+  },
+  set port(x: number) {
+    v = x * 2;
+  },
+};
+setPort(c, 4);
+console.log(c.port, v, show(c));

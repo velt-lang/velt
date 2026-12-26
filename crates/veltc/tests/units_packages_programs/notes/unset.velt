@@ -1,0 +1,17 @@
+import { Early, Part } from "lib";
+
+class Sub extends Early {
+  held: string | Part;
+  constructor(b: Part | string) {
+    super();
+    this.held = b;
+    this.hello();
+  }
+  override hello(): void {
+    const any: any = this;
+    console.log("sub", any.held, any.held === undefined);
+  }
+}
+
+new Sub("s");
+new Sub(new Part(1));

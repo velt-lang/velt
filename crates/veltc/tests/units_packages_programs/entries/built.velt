@@ -1,0 +1,4 @@
+import { Point, sum } from "lib";
+
+const sizes: Record<string, number> = { x: 4, w: 2 };
+console.log(sum(sizes as unknown as Point), sizes["w"]);

@@ -1,0 +1,35 @@
+export abstract class Plugin {
+  abstract run(x: number): number;
+  get label(): string {
+    return "P";
+  }
+  twice(x: number): number {
+    return this.run(this.run(x));
+  }
+  async slow(x: number): Promise<number> {
+    await sleep(1);
+    return this.run(x);
+  }
+}
+
+export function useAll(ps: Plugin[], x: number): string {
+  const out: string[] = [];
+  for (const p of ps) {
+    try {
+      out.push(p.label + p.twice(x));
+    } catch (e) {
+      out.push("err " + (e as Error).message);
+    } finally {
+      out.push(".");
+    }
+  }
+  return out.join(" ");
+}
+
+export async function slowAll(ps: Plugin[]): Promise<number> {
+  let s = 0;
+  for (const p of ps) {
+    s += await p.slow(1);
+  }
+  return s;
+}

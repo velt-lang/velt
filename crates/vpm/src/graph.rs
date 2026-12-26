@@ -2,6 +2,8 @@
 //! registry deps) its root directory and the directories of its direct dependencies. The module
 //! loader asks it "which directory is dependency `name` of the package containing this file?".
 
+mod stored;
+
 use std::collections::BTreeMap;
 use std::ops::Bound;
 use std::path::{Path, PathBuf};
@@ -38,6 +40,9 @@ pub struct GraphPackage {
     /// Fetched from a git repository: the commit's whole tree is here, its C headers too, where
     /// a registry archive doesn't ship them.
     pub checkout: bool,
+    /// The package's name and version are among those tested in std's unit (`crate::with_std`,
+    /// [`PackageGraph::stored`]).
+    pub tested_with_std: bool,
     /// The package's `jsx.importSource`, as written.
     pub jsx_import_source: Option<String>,
     /// The package's `define` (name → literal source); the root package's apply to the build.
@@ -160,6 +165,7 @@ impl PackageGraph {
             has_native_code: false,
             fetched: false,
             checkout: false,
+            tested_with_std: false,
             jsx_import_source: None,
             define: BTreeMap::new(),
             workers: None,

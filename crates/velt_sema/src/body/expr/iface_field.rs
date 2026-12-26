@@ -259,6 +259,13 @@ impl Ctx<'_> {
     /// array field that is not used in place.
     pub(crate) fn check_adapted_array_reads(&mut self) {
         let r = std::mem::take(&mut self.iface_writes.array_reads);
+        let reads: Vec<_> = r.reads.iter().map(|(s, read)| (*s, read.clone())).collect();
+        let adapted: Vec<_> = r.adapted.iter().map(|(slot, s)| (*slot, *s)).collect();
+        let kept_reads = self.keep_of_package_spans(&reads, |r| r.0);
+        let kept_adapted = self.keep_of_package_spans(&adapted, |a| a.1);
+        let left = &mut self.iface_writes.array_reads;
+        left.reads.extend(kept_reads);
+        left.adapted.extend(kept_adapted);
         let mut found: Vec<_> = (r.reads.into_iter())
             .filter(|(_, read)| !read.in_place)
             .filter_map(|(span, read)| {

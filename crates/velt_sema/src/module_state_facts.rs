@@ -12,6 +12,7 @@ use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{self, DefId, ExprKind as E, TyId, TyKind};
 use crate::ownership::locked::hidden::{is_held, Hidden, Made};
+use crate::units::Stage;
 
 /// What one body does with module state: its own first use, and the code it may run (calls,
 /// closures it makes, functions it takes as values, the methods a dynamic call may pick, the
@@ -50,20 +51,49 @@ enum Edge {
 }
 
 /// A finished unit's facts (`units::Summaries`): its bodies' and initializers' facts with their
-/// edges as written, and the callbacks of its `with` calls, those of bodies and those of
-/// initializers.
+/// edges as written, the callbacks of its `with` calls, those of bodies and those of
+/// initializers. And of its packages, what the program's check asks again: their `with` calls (what
+/// one runs may be the program's: `String(x)` of an object whose `toString` uses module state), the
+/// members they read, write or call through an `any`, and what they make one of.
 #[derive(Clone, Default)]
 pub(crate) struct StateFacts {
     facts: FxHashMap<DefId, Facts>,
     fn_callbacks: Vec<DefId>,
     init_callbacks: Vec<DefId>,
+    withs: Vec<With>,
+    members: Vec<(DefId, Vec<Member>)>,
+    made: Made,
+}
+
+/// A read, write or call of a member of an `any` (`hidden::Hidden::members`), with its arguments.
+type Member = (hir::Intrinsic, Vec<hir::Expr>);
+
+/// A `with` call outside the standard library: the callback, where, the method.
+pub(super) type With = (hir::Expr, velt_common::Span, Method);
+
+/// The method that takes a lock.
+#[derive(Clone, Copy)]
+pub(super) enum Method {
+    With,
+    Read,
+    Write,
+}
+
+impl std::fmt::Display for Method {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(match self {
+            Method::With => "with",
+            Method::Read => "read",
+            Method::Write => "write",
+        })
+    }
 }
 
 /// The facts of every body and initializer, with the edges resolved.
 pub(super) struct Scanned {
     pub(super) facts: FxHashMap<DefId, Facts>,
     /// The `with` calls outside the standard library: callback, where, the method.
-    pub(super) withs: Vec<(hir::Expr, velt_common::Span, &'static str)>,
+    pub(super) withs: Vec<With>,
     /// The callbacks of every `with`, `read` and `write` (locked_props.rs).
     pub(super) callbacks: Vec<DefId>,
     pub(super) proxies: locked_props::Proxies,
@@ -72,24 +102,32 @@ pub(super) struct Scanned {
 /// The facts of the bodies and initializers: a finished unit's from its summary, the unit's own
 /// read here. std's stage keeps its facts for the app's.
 pub(super) fn scan(cx: &mut Ctx, dispatch: &locked_props::Dispatch) -> Scanned {
-    use crate::units::Stage;
     let app = cx.units_stage == Stage::App;
     let StateFacts {
         mut facts,
         fn_callbacks: mut callbacks,
         mut init_callbacks,
+        mut withs,
+        members: mut of_packages,
+        mut made,
     } = match app {
         true => cx.unit_sums.state_facts.get().clone(),
         false => StateFacts::default(),
     };
     let fns: Vec<DefId> = cx.unit_fns();
-    let mut withs: Vec<(hir::Expr, velt_common::Span, &'static str)> = vec![];
     let mut proxies = locked_props::Proxies::default();
     let hidden = Hidden::default();
     // The bodies that reach into an `any`, with what each may run there, and what the
     // program makes one of.
     let mut members: Vec<(DefId, Vec<DefId>)> = vec![];
-    let mut made = Made::default();
+    for (d, reads) in of_packages.iter().filter(|_| app) {
+        let runs = reads
+            .iter()
+            .flat_map(|(i, args)| hidden.members(cx, *i, args));
+        members.push((*d, runs.collect()));
+    }
+    let of_std = cx.units_stage == Stage::Std;
+    let mut of_package = Made::default();
     for &d in &fns {
         let std = cx.modules[cx.fn_info(d).module].is_std;
         let Some(hir::Def::Fn(mut f)) = cx.defs[d.0 as usize].take() else {
@@ -101,6 +139,12 @@ pub(super) fn scan(cx: &mut Ctx, dispatch: &locked_props::Dispatch) -> Scanned {
         }
         crate::visit::block(&mut f.body.block, &mut v);
         members.push((d, v.members));
+        if of_std && !v.reads.is_empty() {
+            of_packages.push((d, v.reads));
+        }
+        if of_std && !std {
+            of_package.add(v.made.clone());
+        }
         made.add(v.made);
         let (fd, ws) = (v.facts, v.withs);
         callbacks.extend(v.callbacks);
@@ -137,6 +181,12 @@ pub(super) fn scan(cx: &mut Ctx, dispatch: &locked_props::Dispatch) -> Scanned {
             crate::visit::expr(&mut x, &mut v);
         }
         members.push((DefId(i as u32), v.members));
+        if of_std && !v.reads.is_empty() {
+            of_packages.push((DefId(i as u32), v.reads));
+        }
+        if of_std && !std {
+            of_package.add(v.made.clone());
+        }
         made.add(v.made);
         let (fd, ws) = (v.facts, v.withs);
         init_callbacks.extend(v.callbacks);
@@ -155,11 +205,14 @@ pub(super) fn scan(cx: &mut Ctx, dispatch: &locked_props::Dispatch) -> Scanned {
             }
         }
     }
-    if cx.units_stage == Stage::Std {
+    if of_std {
         cx.unit_sums.state_facts = crate::units::codec::lazy_value::LazyValue::ready(StateFacts {
             facts: facts.clone(),
             fn_callbacks: callbacks.clone(),
             init_callbacks: init_callbacks.clone(),
+            withs: withs.clone(),
+            members: of_packages,
+            made: of_package,
         });
     }
     callbacks.extend(init_callbacks);
@@ -209,10 +262,12 @@ struct FactsOf<'a, 'm> {
     hidden: &'a Hidden,
     /// The methods its reads, writes and calls through an `any` may run, by their names.
     members: Vec<DefId>,
+    /// The same as written, of a package's body in std's stage.
+    reads: Vec<Member>,
     /// What it makes an `any` or an interface value of.
     made: Made,
     facts: Facts,
-    withs: Vec<(hir::Expr, velt_common::Span, &'static str)>,
+    withs: Vec<With>,
     /// The callbacks of every `with`, `read` and `write` written as a closure or a named
     /// function, also the standard library's (locked_props.rs).
     callbacks: Vec<DefId>,
@@ -226,6 +281,7 @@ impl<'a, 'm> FactsOf<'a, 'm> {
             std,
             hidden,
             members: vec![],
+            reads: vec![],
             made: Made::default(),
             facts: Facts {
                 direct: None,
@@ -405,9 +461,9 @@ impl crate::visit::VisitMut for FactsOf<'_, '_> {
                     if let [m, cb] = args.as_slice() {
                         self.passed(std::slice::from_ref(m));
                         let method = match (i, self.cx.is_rwlock(m.ty)) {
-                            (hir::Intrinsic::LockRead, _) => "read",
-                            (_, true) => "write",
-                            _ => "with",
+                            (hir::Intrinsic::LockRead, _) => Method::Read,
+                            (_, true) => Method::Write,
+                            _ => Method::With,
                         };
                         self.withs.push((cb.clone(), cb.span, method));
                         match &cb.kind {
@@ -423,6 +479,9 @@ impl crate::visit::VisitMut for FactsOf<'_, '_> {
                     if !self.std {
                         // A getter, a setter or a method through an `any`.
                         self.members.extend(self.hidden.members(self.cx, *i, args));
+                        if self.cx.units_stage == Stage::Std && Hidden::reads_member(*i) {
+                            self.reads.push((*i, args.clone()));
+                        }
                     }
                     self.passed(args);
                     self.dynamic_args(args);
@@ -457,13 +516,14 @@ impl Facts {
 // to build.
 crate::units::codec::structs! {
     StateFacts {
-        facts, fn_callbacks, init_callbacks,
+        facts, fn_callbacks, init_callbacks, withs, members, made,
     }
     Facts {
         direct, vars, made, values, edges, tys, resumes, props, slots, written,
     }
 }
 crate::units::codec::enums! {
+    Method { 0 => With, 1 => Read, 2 => Write }
     @fielded Edge {
         0 => Def(f0),
         1 => Virtual(f0, f1),

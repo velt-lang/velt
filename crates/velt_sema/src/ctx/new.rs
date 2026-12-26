@@ -58,6 +58,7 @@ impl<'m> Ctx<'m> {
             units: false,
             unit_base: 0,
             app_modules: 0,
+            package_var_sets: vec![],
             both_std_end: 0,
             program_walk: false,
             copies_checked: false,

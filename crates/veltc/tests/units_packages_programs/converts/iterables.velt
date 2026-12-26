@@ -1,0 +1,17 @@
+import { drain, pull } from "lib";
+
+function* count(n: number): Generator<number> {
+  for (let i = 1; i <= n; i++) {
+    yield i;
+  }
+}
+
+class Two implements Iterable<number> {
+  *[Symbol.iterator](): Iterator<number> {
+    yield 20;
+    yield 22;
+  }
+}
+
+console.log(pull([1, 2]), pull(new Set([4, 5])), pull(count(4)), pull(new Two()));
+console.log(drain(count(3)));

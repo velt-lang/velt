@@ -103,7 +103,7 @@ pub(super) fn called_by(cx: &Ctx, d: DefId) -> Vec<DefId> {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Calls {
     /// By function or interface: the unit's functions that call it.
-    callers: FxHashMap<DefId, Vec<DefId>>,
+    pub(crate) callers: FxHashMap<DefId, Vec<DefId>>,
     /// By interface: the slots its fields are read through, each with the function that does.
     fields: FxHashMap<DefId, Vec<(u32, DefId)>>,
 }

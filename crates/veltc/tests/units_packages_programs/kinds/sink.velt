@@ -1,0 +1,20 @@
+import { fill, Sink } from "lib";
+
+class S implements Sink {
+  put(xs: number[]) {
+    xs.push(3);
+  }
+}
+
+class Keep implements Sink {
+  kept: number[] = [];
+  put(xs: number[]) {
+    this.kept = xs;
+    xs.push(7);
+  }
+}
+
+const k = new Keep();
+const got = fill(k);
+k.kept.push(8);
+console.log(fill(new S()), got, k.kept);

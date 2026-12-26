@@ -5,6 +5,7 @@
 use velt_loader as loader;
 use velt_sema::hir;
 
+use super::packages_left_out::LeftOut;
 use super::units_background::Lacks;
 use super::units_lowering::lacks;
 use super::{
@@ -29,7 +30,10 @@ pub(super) fn sema_stage(
     let mut scope = std::borrow::Cow::Borrowed(scope);
     // The files the session had before the program's load, which a load again keeps.
     let before_load = (loaded.modules.iter()).map(|m| m.file.0).min().unwrap_or(0);
+    let noted = LeftOut::of(sess, opts, &scope);
+    let mut left_out = noted.left_out();
     loop {
+        let mut again = false;
         let mut diags_before = sess.diagnostics.len();
         // A check by units that std's unit can't serve, from its load (no unit on disk for these
         // std sources) or from the check (`velt_sema::take_stubs_refused`: a program that shapes
@@ -42,10 +46,24 @@ pub(super) fn sema_stage(
                 (None, vec![], true)
             }
             None => {
+                let stored = opts.packages.as_ref().map(vpm::PackageGraph::stored);
+                let packages = velt_sema::UnitPackages::of_check(stored, left_out);
                 let (hir, refused) = sema_once(sess, opts, &scope, loaded);
+                let next = packages.left_out_next();
+                again = next != velt_sema::UnitPackagesAgain::No && scope.units;
+                noted.after(next, left_out);
                 (hir, refused, scope.units && velt_sema::take_stubs_refused())
             }
         };
+        // The packages' unit is not this program's (velt_sema `units::at`): the same load, checked
+        // once more over std's unit alone, as every check of the program from here on.
+        if again && !unserved {
+            left_out = true;
+            sess.diagnostics.truncate(diags_before);
+            sess.pending_kept = None;
+            sess.globals_wanted.clear();
+            continue;
+        }
         let globals = std::mem::take(&mut sess.globals_wanted);
         let fresh: Vec<String> = (refused.into_iter().chain(globals))
             .filter(|p| !scope.preload.contains(p))
