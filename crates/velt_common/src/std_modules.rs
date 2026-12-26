@@ -115,6 +115,8 @@ table! {
     lang_hooks_any_walker => "lang/hooks/any_walker",
     lang_hooks_array => "lang/hooks/array",
     lang_hooks_array_view => "lang/hooks/array_view",
+    lang_hooks_array_view_bytes => "lang/hooks/array_view_bytes",
+    lang_hooks_array_view_sort => "lang/hooks/array_view_sort",
     lang_hooks_async_iter => "lang/hooks/async_iter",
     lang_hooks_class_object => "lang/hooks/class_object",
     lang_hooks_class_statics => "lang/hooks/class_statics",
