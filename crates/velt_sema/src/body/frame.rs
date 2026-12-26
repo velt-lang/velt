@@ -278,6 +278,9 @@ pub(crate) struct Frame {
     /// Each `catch` variable with the throw sources of its `try` body, and whether it is used only
     /// as `throw e`: rethrowing it then throws what they throw (`expr::errors`).
     pub caught: Vec<(LocalId, Vec<ThrowSrc>, bool)>,
+    /// Those among them that are read but that nothing tests: `throw e` throws all of them on too
+    /// (`expr::errors::untested`).
+    pub untested: Vec<LocalId>,
     /// Where the errors that come with the values of `const` locals declared without a type come
     /// from (`throws::value_origins`).
     pub origins: Vec<(LocalId, crate::throws::Origins)>,
@@ -376,6 +379,16 @@ pub(crate) struct Frame {
     /// asked for where that is needed, as a value that `!` gives has the declared type
     /// (`cast_narrowed`).
     pub asserted_paths: rustc_hash::FxHashSet<LocalId>,
+    /// The tokens of paths that a write through a temporary narrowed (`x.a.b ??= v`,
+    /// `expr/logical_write.rs`): read as after a cast, and as they are too in an inferred result
+    /// (`cast_narrowed::given_as_is`) and in a pattern that binds them whole. With when
+    /// they were written. Also the variables that are copies of one.
+    pub written_paths: rustc_hash::FxHashMap<LocalId, super::expr::path_clears::At>,
+    /// What may have cleared them since.
+    pub clears: super::expr::path_clears::PathClears,
+    /// The reads that give the value of a `return` whose type is the inferred result
+    /// (`cast_narrowed::given_as_is`).
+    pub result_spans: Vec<Span>,
     /// The tokens of tested paths of a nullable type: where tests ruled out every member, the
     /// `null` or `undefined` is left (`exhausted_union_local`).
     pub nullable_paths: rustc_hash::FxHashSet<LocalId>,
@@ -570,6 +583,7 @@ impl Frame {
             member_props: Default::default(),
             tries: vec![],
             caught: vec![],
+            untested: vec![],
             origins: vec![],
             any_caught: vec![],
             fault_catch: vec![],
@@ -608,6 +622,9 @@ impl Frame {
             moved_elements: Default::default(),
             tested: Default::default(),
             asserted_paths: Default::default(),
+            written_paths: Default::default(),
+            clears: Default::default(),
+            result_spans: vec![],
             nullable_paths: Default::default(),
             element_copies: Default::default(),
             token_tests: Default::default(),
