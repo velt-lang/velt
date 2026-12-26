@@ -3,13 +3,17 @@
 //! `ask` (velt_sema `class_statics.rs`), through std/lang/hooks/class_statics.velt. The object of
 //! a class without static members is of another type, whose slots have nothing of this.
 
-use velt_sema::hir::{TyId, TyKind};
+use velt_sema::hir::{Nothing, TyId, TyKind};
 
 use super::any_member::{SLOT_APPLY, ST_OK, ST_UNSUPPORTED};
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
 use super::{FnLower, ScopeKind};
 use crate::vir::{self, BlockId, Operand, Place, Proj, Terminator, Ty};
+
+/// The keys std asks a class for its members with (std/lang/hooks/keys.velt `CLASS_MEMBERS`,
+/// `CLASS_INHERITED`), which no program writes.
+const STD_KEYS: [&str; 2] = ["\0members", "\0inherited"];
 
 impl FnLower<'_, '_> {
     /// What the class object in `data` keeps to answer for its static members, borrowed; `None`
@@ -67,13 +71,23 @@ impl FnLower<'_, '_> {
         out: &Place,
         ty: TyId,
     ) {
-        let Some((ask, no)) = self.class_static_found(data, key, ty) else {
-            return;
-        };
-        let v = self.class_static_value(ask, key);
-        self.store(out.clone(), v);
-        self.ret_status(ST_OK);
-        self.switch_to(no);
+        if let Some((ask, no)) = self.class_static_found(data, key, ty) {
+            let v = self.class_static_value(ask, key);
+            self.store(out.clone(), v);
+            self.ret_status(ST_OK);
+            self.switch_to(no);
+        }
+    }
+
+    /// In the `AnyGet` slot body of a function that isn't a class with static members: `undefined`
+    /// for the keys std asks any function with.
+    pub(super) fn no_class_statics(&mut self, key: vir::Local, out: &Place) {
+        if self.cx.std_used("classStatics") {
+            let next = self.on_keys(key, STD_KEYS);
+            self.any_nothing_into(Nothing::Undefined, out);
+            self.ret_status(ST_OK);
+            self.switch_to(next);
+        }
     }
 
     /// In the `AnyCall` slot body: a static method of a class, or a function in a static field, is

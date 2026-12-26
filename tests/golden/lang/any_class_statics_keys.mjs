@@ -72,3 +72,31 @@ for (const key in registry.square) {
 const twice = (n)         => n * 2;
 twice.note = "x";
 console.log("function:" + visited(twice), Object.hasOwn(twice, "make"));
+
+// What isn't a class with static members lists none, though the program has one.
+class Point {
+  x = 1;
+}
+
+const others = [Point, twice, visited, Date, Map, Math.max];
+for (const other of others) {
+  console.log(Object.hasOwn(other, "make"), Object.hasOwn(other, "name"), visited(other));
+}
+console.log(Reflect.ownKeys(twice).includes("make"), Object.keys(twice).join());
+
+// A class's own static `name` and `length` have the place every function's have, and hide those of
+// a base class.
+class Named {
+  static first = 1;
+  static name = "n";
+  static length = 7;
+}
+
+class Renamed extends Named {
+  static own = 2;
+}
+
+const named = Named;
+const renamed = Renamed;
+console.log(Reflect.ownKeys(named).join(), "keys:" + visited(named));
+console.log(Reflect.ownKeys(renamed).join(), "keys:" + visited(renamed));

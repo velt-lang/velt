@@ -15,9 +15,11 @@ impl FnCx<'_, '_> {
     /// (module docs); `None` for any other loop.
     pub(super) fn for_in_class_keys(&mut self, iter: &ast::Expr) -> Option<ast::Expr> {
         let object = for_in_object(iter)?;
+        if !self.inherits_static_fields() {
+            return None;
+        }
         let t = self.trial_type(object)?;
-        let any = self.cx.dynamic(t) == Some(crate::any::Dynamic::Any);
-        (any && self.inherits_static_fields()).then(|| {
+        (self.cx.dynamic(t) == Some(crate::any::Dynamic::Any)).then(|| {
             // Loaded with the first such class used as a value, which may come later.
             (self.cx).demand_std(velt_common::std_module!(lang_hooks_class_statics));
             hooks::class_for_in_keys(ty::Any::of(object.clone())).ast(iter.span)
