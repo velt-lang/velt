@@ -3,6 +3,7 @@
 //! dedicated thread with a large stack: recursive passes over deeply nested ASTs would overflow the
 //! 1 MB Windows main thread.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -239,6 +240,9 @@ pub struct Session {
     /// What the program reaches outside itself (`outside::reaches`), worked out before it is
     /// optimized: for a build that links.
     pub reaches: Option<String>,
+    /// What the generators of a source generator's host reach outside it
+    /// (`outside::generator_reaches`), worked out with [`Session::reaches`].
+    host_reaches: Option<String>,
     /// What the source generators the build ran read, as build-stamp `file` entries
     /// (`crate::generate`): a changed generator rebuilds the program. The C headers of its
     /// constants and C functions too (`native::read_c_constants`, `native::c_stamp_inputs`).
@@ -347,14 +351,18 @@ fn load_modules(
 }
 
 /// The prebuilt hook modules' objects a check of the program may call (`std_cache::prebuilt`):
-/// none for a source generator's host, or where `scope` asks for none.
+/// none where `scope` asks for none, or for a source generator's host the JIT runs.
 fn prebuilt_finder(
     sess: &Session,
     opts: &BuildOptions,
     scope: &CheckScope,
 ) -> Option<std_cache::Finder> {
-    match (scope.prebuilt && !sess.generator_build, scope.jit) {
+    let host = sess.generator_build;
+    match (scope.prebuilt && !(host && scope.jit), scope.jit) {
         (false, _) => None,
+        (true, false) if host => {
+            std_cache::Finder::for_build(opts).map(std_cache::Finder::of_generator_host)
+        }
         (true, false) => std_cache::Finder::for_build(opts),
         (true, true) => std_cache::Finder::for_jit(opts, sess.verbose),
     }
@@ -558,9 +566,11 @@ fn lower_checked(
     // takes away; and before the std cache, whose declarations hide what their functions reach.
     // Set either way: an earlier compile on this session must not leave its answer for this one.
     sess.reaches = (dest == VirFor::Link).then(|| outside::reaches(&program));
-    // The std cache (#1728), around the optimizer. A generator host stays whole:
-    // `check_generator_host` looks through its code.
-    let std_use = match dest == VirFor::Link && !sess.generator_build {
+    // As well what a source generator's host reaches, for `check_generator_host`.
+    sess.host_reaches = (sess.generator_build && dest == VirFor::Link)
+        .then(|| outside::generator_reaches(&program, &prebuilt_reach(sess)));
+    // The std cache (#1728), around the optimizer.
+    let std_use = match dest == VirFor::Link {
         true => std_cache::wanted(opts),
         false => std_cache::Use::Off,
     };
@@ -680,6 +690,17 @@ pub fn check_for_lint(
     })
 }
 
+/// What the entries of the prebuilt objects the check found reach outside them.
+fn prebuilt_reach(sess: &Session) -> HashMap<String, Vec<String>> {
+    let lines = sess.prebuilt.iter().flat_map(|(_, f)| &f.reach);
+    (lines.filter_map(|l| l.split_once('\t')))
+        .map(|(entry, out)| {
+            let out = out.split_whitespace().map(str::to_string).collect();
+            (entry.to_string(), out)
+        })
+        .collect()
+}
+
 /// In a source generator host ([`Session::generator_build`]): an error when the generators reach
 /// outside the program. A generator is a pure function of its request, which makes its output
 /// cacheable and running it at compile time safe (docs/internals/design/source-generators.md
@@ -688,7 +709,10 @@ pub fn check_generator_host(sess: &mut Session, program: &vir::Program) -> Resul
     if !sess.generator_build {
         return Ok(());
     }
-    let reaches = outside::generator_reaches(program);
+    let reaches = match sess.host_reaches.take() {
+        Some(reaches) => reaches,
+        None => outside::generator_reaches(program, &prebuilt_reach(sess)),
+    };
     // With the experiment's switch every function may throw, so the host's entry reaches the
     // printer of uncaught values.
     if reaches == "-" || std::env::var_os("VELT_COMMON_ERRORS").is_some_and(|v| !v.is_empty()) {

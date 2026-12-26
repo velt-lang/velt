@@ -15,6 +15,8 @@ pub(super) struct Manifest {
     pub statics: Vec<String>,
     /// `held` lines: what of the object a running program holds (`prebuilt_object::held`).
     pub held: Vec<String>,
+    /// What each entry reaches outside the object (`outside::object_reaches`).
+    pub reach: Vec<String>,
 }
 
 impl Manifest {
@@ -29,6 +31,7 @@ impl Manifest {
         let mut tls = vec![];
         let mut statics = vec![];
         let mut held = vec![];
+        let mut reach = vec![];
         for line in lines {
             if let Some(e) = line.strip_prefix("entry ") {
                 entries.push(e.to_string());
@@ -42,6 +45,8 @@ impl Manifest {
                 statics.push(t.to_string());
             } else if let Some(f) = line.strip_prefix("held ") {
                 held.push(f.to_string());
+            } else if let Some(r) = line.strip_prefix("reach ") {
+                reach.push(r.to_string());
             } else if line.starts_with("file ") {
                 files.push(line.to_string());
             } else {
@@ -55,6 +60,7 @@ impl Manifest {
             tls,
             statics,
             held,
+            reach,
         })
     }
 
@@ -71,6 +77,9 @@ impl Manifest {
         }
         for f in &self.held {
             s.push_str(&format!("held {f}\n"));
+        }
+        for r in &self.reach {
+            s.push_str(&format!("reach {r}\n"));
         }
         for f in &self.files {
             s.push_str(f);

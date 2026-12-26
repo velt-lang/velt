@@ -67,7 +67,7 @@ pub(super) fn build_on_current_thread(
         link_stage(sess, opts, &target, objects, paths)?;
         return Ok(Artifact::Executable(paths.executable.clone()));
     }
-    sess.one_go = one_go::applies(sess, opts);
+    sess.one_go = one_go::applies(opts);
     // What module resolution looked at, for the stamp.
     let (program, seen) = match &stamped {
         Some(_) => vpm::probe::record_reusing(known, || {

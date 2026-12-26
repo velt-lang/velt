@@ -66,7 +66,7 @@ use crate::driver::{BuildError, BuildOptions, OutputPaths, Session};
 /// The build cache's kind for prebuilt hook modules' objects.
 pub(super) const KIND: &str = "stdhook";
 /// The first line of a manifest; a manifest of another form finds nothing.
-const MANIFEST_HEADER: &str = "velt prebuilt hook module 3";
+const MANIFEST_HEADER: &str = "velt prebuilt hook module 4";
 
 /// A module's object as a build found it.
 #[derive(Clone, Debug)]
@@ -84,6 +84,8 @@ pub(crate) struct Found {
     /// What of it a running program holds (`held` lines): `velt dev` keeps such a module
     /// compiled into the program.
     pub held: Vec<String>,
+    /// What each entry reaches outside the object (`reach` lines), for a source generator's host.
+    pub reach: Vec<String>,
     /// It is the toolchain's (`shipped`), found there by this build.
     pub shipped: bool,
     /// The temporary directory holding the pinned object, removed when the last copy goes.
@@ -131,6 +133,8 @@ pub(crate) struct Finder {
     heap: ObjectHeap,
     /// A release build.
     release: bool,
+    /// The build is a source generator's host: it takes only objects that say what they reach.
+    says_reach: bool,
     /// The entries of the executor's object beside its hooks ([`Finder::entry`]).
     entries: std::sync::OnceLock<std::collections::HashSet<String>>,
 }
@@ -210,8 +214,16 @@ impl Finder {
             debug_runtime,
             heap,
             release: opts.release,
+            says_reach: false,
             entries: Default::default(),
         })
+    }
+
+    /// The finder of a source generator's host: what its generators reach has to be known
+    /// (`driver::check_generator_host`), so an object that doesn't say it is a miss.
+    pub(crate) fn of_generator_host(mut self) -> Finder {
+        self.says_reach = true;
+        self
     }
 
     /// Does the build link the object that serves hook `index` (`prebuilt::object_of`, looked up
@@ -239,6 +251,12 @@ impl Finder {
             let found = match &self.jit {
                 Some(library) => (self.in_library(library, object)).ok_or(None),
                 None => self.find(object).map_err(Some),
+            };
+            let found = match found {
+                Ok(f) if self.says_reach && f.reach.is_empty() => {
+                    Err(Some("it doesn't say what it reaches".into()))
+                }
+                found => found,
             };
             if super::stats() {
                 let what = match &found {
@@ -298,6 +316,7 @@ impl Finder {
             tls: s.tls,
             statics: s.statics,
             held: s.held,
+            reach: s.reach,
             shipped: true,
             _pinned: None,
         })
@@ -349,6 +368,7 @@ impl Finder {
             tls: manifest.tls,
             statics: manifest.statics,
             held: manifest.held,
+            reach: manifest.reach,
             shipped: false,
             _pinned: pinned,
         })
@@ -415,6 +435,7 @@ impl Finder {
             tls: built.tls,
             statics: built.statics,
             held: built.held,
+            reach: built.reach,
         };
         let path = self.manifest_path(&key);
         write_atomically(&path, &manifest.render()).map_err(|e| format!("{}: {e}", path.display()))

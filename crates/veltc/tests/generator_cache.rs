@@ -898,3 +898,99 @@ fn a_program_builds_where_no_host_can_be_kept() {
     std::fs::write(tmp.path().join("main.velt"), src).expect("main");
     assert_eq!(run(tmp.path(), &cache), "{\"x\":0}\n");
 }
+
+/// `velt run main.velt` in `dir`, with std's prebuilt objects used, made where they are missing
+/// (`fill`), or left out (`0`).
+fn run_with_objects(dir: &Path, cache: &Path, hooks: &str) -> Result<String, String> {
+    let out = Command::new(env!("CARGO_BIN_EXE_velt"))
+        .args(["run", "main.velt"])
+        .current_dir(dir)
+        .env("VELT_BUILD_CACHE", cache)
+        .env("VELT_PREBUILT_HOOKS", hooks)
+        .env("VELT_STD_OBJECT_STATS", "1")
+        .output()
+        .expect("run velt");
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    match out.status.success() {
+        true => Ok(format!(
+            "{}{err}",
+            String::from_utf8_lossy(&out.stdout)
+        )),
+        false => Err(err),
+    }
+}
+
+/// A generator's host links std's prebuilt objects, and what its generators reach through one is known
+/// as when std is compiled into the host: refused with the same words, before and after the objects
+/// are there, and one that reaches nothing runs.
+#[test]
+fn what_a_generator_reaches_is_the_same_through_prebuilt_objects() {
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let cache = tmp.path().join("cache");
+    let main = "declare generated(\"./gen\") function hello<T>(): string;
+                class User {}
+                function main() { console.log(hello<User>()); }
+";
+    let cases = [
+        ("clock", "", "Date.now().toString()"),
+        ("timer", "", "performance.now().toString()"),
+        ("random", "", "Math.random().toString()"),
+        (
+            "uuid",
+            "import { randomUUID } from \"velt/crypto\";",
+            "randomUUID()",
+        ),
+        (
+            "file",
+            "import { readFileSync } from \"velt/fs\";",
+            "readFileSync(\"gen.velt\", \"utf8\")",
+        ),
+        (
+            "exists",
+            "import { existsSync } from \"velt/fs\";",
+            "`${existsSync(\"gen.velt\")}`",
+        ),
+        ("env", "", "process.env.HOME ?? \"\""),
+        (
+            "pure",
+            "",
+            "JSON.stringify([\"b\", \"a\"].sort().map((s) => s.toUpperCase() + (1.5).toFixed(2)))",
+        ),
+    ];
+    for (name, import, value) in cases {
+        let dir = tmp.path().join(name);
+        std::fs::create_dir_all(&dir).expect("dir");
+        std::fs::write(dir.join("main.velt"), main).expect("main");
+        let gen = |mark: &str| {
+            let text = format!(
+                "// {mark}
+{import}
+import {{ InstanceRequest, Output }} from \"velt/generate\";
+export function hello(req: InstanceRequest, out: Output): void {{
+  out.line(`return ${{out.literal({value})}};`);
+}}
+"
+            );
+            std::fs::write(dir.join("gen.velt"), text).expect("gen");
+        };
+        // The reason alone: the report's other lines say what was found.
+        let said = |r: Result<String, String>| match r {
+            Ok(_) => "runs".to_string(),
+            Err(e) => (e.lines().find(|l| l.contains("cannot reach")))
+                .unwrap_or(&e)
+                .to_string(),
+        };
+        gen("compiled in");
+        let whole = said(run_with_objects(&dir, &cache, "0"));
+        gen("filled");
+        let filled = said(run_with_objects(&dir, &cache, "fill"));
+        gen("linked");
+        let linked = run_with_objects(&dir, &cache, "1");
+        if let Ok(out) = &linked {
+            assert!(out.contains("object found"), "{name}: {out}");
+        }
+        let linked = said(linked);
+        assert_eq!(whole == "runs", name == "pure", "{name}: {whole}");
+        assert_eq!((&filled, &linked), (&whole, &whole), "{name}");
+    }
+}

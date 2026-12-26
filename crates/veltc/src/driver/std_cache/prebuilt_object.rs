@@ -53,6 +53,8 @@ pub(super) struct Built {
     /// What of the object a running program holds ([`held`]): `velt dev` keeps such a module
     /// compiled into the program (`prebuilt_jit.rs`).
     pub held: Vec<String>,
+    /// What each entry reaches outside the object (`outside::object_reaches`).
+    pub reach: Vec<String>,
 }
 
 /// Compile object `module_entry` (the std module table entry naming it, `prebuilt::object_of`:
@@ -184,6 +186,7 @@ fn world(
     program.files.clear();
     program.funcs.iter_mut().for_each(|f| f.locs.clear());
     let code = super::share::code(&program);
+    let own_names: Vec<String> = program.funcs.iter().map(|f| f.symbol.clone()).collect();
     let mut entries = entry_points(
         &mut program,
         &hooks,
@@ -210,6 +213,8 @@ fn world(
         let hooks = prebuilt::of_module(other).map(|(_, h)| (h, prebuilt::symbol(h)));
         calls.extend(declare(&mut program, hooks)?);
     }
+    // Before the optimizer inlines what is known by its name.
+    let reach = crate::driver::outside::object_reaches(&program, &own_names);
     // What the two say of themselves is one: they differ in the pads alone.
     let mut plain = with_entries.then(|| super::prebuilt_pair::without_pads(&program));
     if !lock && !wasm {
@@ -253,6 +258,7 @@ fn world(
         tls,
         statics,
         held,
+        reach,
     };
     Ok((program, plain, built))
 }

@@ -185,7 +185,7 @@ mod visit;
 mod vtable_loads;
 mod whole_copies;
 
-pub use callgraph::used_externs;
+pub use callgraph::{reached_from, used_externs};
 pub use debug_kept::{
     debug_delta_heap_calls, optimize_debug_delta, optimize_debug_kept, DebugKept,
 };

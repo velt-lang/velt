@@ -68,23 +68,40 @@ pub(crate) fn static_refs(program: &Program) -> impl Iterator<Item = FuncId> + '
 /// whose symbol `skip` accepts are not followed (#1855: a test harness is also the test runner,
 /// and what the runner reaches says nothing about the tests).
 pub fn used_externs(program: &Program, skip: impl Fn(&str) -> bool) -> BTreeSet<ExternId> {
+    let from: Vec<FuncId> = (program.funcs.iter().enumerate())
+        .filter(|(_, f)| f.linkage == Linkage::Export)
+        .map(|(i, _)| FuncId(i as u32))
+        .collect();
+    let skip = |id: FuncId| skip(&program.funcs[id.0 as usize].symbol);
+    reached_from(program, &from, skip).0
+}
+
+/// [`used_externs`] of the functions `from`, and the functions without a body they reach, which
+/// another object defines.
+pub fn reached_from(
+    program: &Program,
+    from: &[FuncId],
+    skip: impl Fn(FuncId) -> bool,
+) -> (BTreeSet<ExternId>, BTreeSet<FuncId>) {
     let mut externs = BTreeSet::new();
+    let mut declared = BTreeSet::new();
     let mut seen = vec![false; program.funcs.len()];
     let mut seen_statics = vec![false; program.statics.len()];
     let mut todo: Vec<FuncId> = Vec::new();
     let visit_func = |id: FuncId, seen: &mut Vec<bool>, todo: &mut Vec<FuncId>| {
         let at = id.0 as usize;
-        if !seen[at] && !skip(&program.funcs[at].symbol) {
+        if !seen[at] && !skip(id) {
             seen[at] = true;
             todo.push(id);
         }
     };
-    for (i, f) in program.funcs.iter().enumerate() {
-        if f.linkage == Linkage::Export {
-            visit_func(FuncId(i as u32), &mut seen, &mut todo);
-        }
+    for &id in from {
+        visit_func(id, &mut seen, &mut todo);
     }
     while let Some(id) = todo.pop() {
+        if program.funcs[id.0 as usize].blocks.is_empty() {
+            declared.insert(id);
+        }
         let mut consts: Vec<Const> = program.funcs[..].notes(id).constants().collect();
         // Statics reached, then the functions and externs they hold (and statics they point to).
         while let Some(c) = consts.pop() {
@@ -104,7 +121,7 @@ pub fn used_externs(program: &Program, skip: impl Fn(&str) -> bool) -> BTreeSet<
             }
         }
     }
-    externs
+    (externs, declared)
 }
 
 /// Call graph facts for the whole program.

@@ -42,6 +42,7 @@ fn built(std_root: &Path, files: &[&str]) -> Built {
         tls: vec![],
         statics: vec!["velt_process_str_epoch".into()],
         held: vec!["address std_probe_at_exit".into()],
+        reach: vec!["std_probe\topen read".into()],
     }
 }
 
