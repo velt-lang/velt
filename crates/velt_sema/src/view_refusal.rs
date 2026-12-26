@@ -63,14 +63,13 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::any_iface_sites::std_def;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
-use crate::hir::{
-    Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalDef, StmtKind, TyId, TyKind,
-};
+use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, LocalDef, TyId, TyKind};
 use crate::key_order::SPREAD_RESULT;
 use crate::object_copies::holders::{Held, Holders};
 use crate::visit_ref as visit;
 
 mod added;
+mod assumed;
 pub(crate) mod early;
 pub(crate) mod early_fills;
 mod frozen;
@@ -78,11 +77,15 @@ mod known;
 mod lists;
 mod only_read;
 mod same_type;
+mod stored;
 mod strings;
 mod tested;
 mod wide;
 
+pub(crate) use assumed::ViewsFound;
+use assumed::{assumed_now, grow, more_than};
 use known::Known;
+use stored::{absent, stored};
 
 /// A write to a field of an object type, or to an interface's member of that name (no type).
 struct Write {
@@ -129,40 +132,6 @@ pub(crate) enum Fit {
     /// `string`), whose writes are checked, with the object types within that must fit
     /// (view_refusal/wide.rs).
     Wide(Vec<(TyId, TyId)>),
-}
-
-/// Those of `found` that `assumed` lacks.
-fn more_than(assumed: &[String], found: Vec<String>) -> Vec<String> {
-    found.into_iter().filter(|f| !assumed.contains(f)).collect()
-}
-
-/// `assumed` with `more` ([`more_than`]), sorted, as `Ctx::may_gain_field` looks classes up. It only
-/// grows: with a class of the round before given up for this one's, a class that comes back when it
-/// isn't assumed, and goes when it is, would start a round each time without end. (No program is
-/// known that does so: what a round assumes of a class hardly tells which views the next one has.)
-fn grow(assumed: &mut Vec<String>, more: Vec<String>) {
-    assumed.extend(more);
-    assumed.sort_unstable();
-}
-
-/// `assumed` from the next round on.
-fn assumed_now(assumed: &mut bool) -> ViewsFound {
-    match std::mem::replace(assumed, true) {
-        false => ViewsFound::More,
-        true => ViewsFound::Again,
-    }
-}
-
-/// What a round found of views ([`Ctx::views_changed`]).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum ViewsFound {
-    /// All of it was assumed: no round is needed for them.
-    Assumed,
-    /// More than was assumed, which the next round is.
-    More,
-    /// Nothing that wasn't assumed already, though the round didn't take it: the next one would
-    /// find it again.
-    Again,
 }
 
 impl Ctx<'_> {
@@ -798,54 +767,5 @@ impl Ctx<'_> {
             value: Some(stored(args.last()?)),
             delete: false,
         })
-    }
-}
-
-/// Is `e` what `delete o.f` stores?
-fn absent(e: &Expr) -> bool {
-    matches!(
-        e.kind,
-        E::Call {
-            callee: Callee::Intrinsic(Intrinsic::FieldAbsent),
-            ..
-        }
-    )
-}
-
-/// The type of the value `e` stores, out of the option or the union it is wrapped in, and out of the
-/// temporary it waits in for the test of a frozen mark (`FnCx::frozen_after_value`).
-fn stored(e: &Expr) -> TyId {
-    match &e.kind {
-        E::Block(b) => match b.value.as_deref() {
-            Some(v) => {
-                let init = (b.stmts.iter()).find_map(|s| match (&s.kind, &v.kind) {
-                    (StmtKind::Let { local, init }, E::Local(l, _)) if local == l => init.as_ref(),
-                    _ => None,
-                });
-                stored(init.unwrap_or(v))
-            }
-            None => e.ty,
-        },
-        E::WrapSome(inner) => stored(inner),
-        E::Variant { args, .. } if args.len() == 1 => stored(&args[0]),
-        _ => e.ty,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{grow, more_than};
-
-    #[test]
-    fn what_views_assume_only_grows() {
-        let names = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
-        let mut assumed = vec![];
-        // `B` is not found in the second round, and `C` only there.
-        for (found, more, after) in [("B D", 2, "B D"), ("C D", 1, "B C D"), ("B C", 0, "B C D")] {
-            let new = more_than(&assumed, names(found));
-            assert_eq!(new.len(), more, "{found}");
-            grow(&mut assumed, new);
-            assert_eq!(assumed, names(after));
-        }
     }
 }
