@@ -1,0 +1,45 @@
+// registry-core (internal): the whole numbers of `package.velt` (crates/vpm/src/manifest/read.rs
+// `small_integer`, `pool_threads`).
+
+import { Data, DataKind } from "./data";
+import { Problems } from "./problems";
+
+/** The most threads a C library's pool may be given (crates/vpm/src/manifest/c_library.rs). */
+const MAX_POOL_THREADS = 4096;
+
+/** `v` as a whole number of `min` to `max`, however the integer is written (`1`, `0x1`, `1_0`). */
+export function wholeNumber(
+  p: Problems,
+  v: Data,
+  key: string,
+  min: number,
+  max: number,
+): i32 | null {
+  const digits = v.kind == DataKind.Num && !v.str.includes(".") ? v.str.replaceAll("_", "") : "";
+  const decimal = !digits.toLowerCase().includes("e") || digits.toLowerCase().startsWith("0x");
+  const n = digits != "" && decimal ? Number(digits) : NaN;
+  if (n >= min && n <= max) {
+    return n as i32;
+  }
+  p.problems.push(`\`${key}\` must be a whole number from ${min} to ${max}`);
+  return null;
+}
+
+/** `v` as the size of a C library's pool (`threads: 4`). */
+export function poolThreads(p: Problems, v: Data, key: string): i32 | null {
+  return wholeNumber(p, v, key, 1, MAX_POOL_THREADS);
+}
+
+/** `nativeThreads: { lib: n }`: the size of each C library's pool. */
+export function decodeNativeThreads(p: Problems, v: Data): Map<string, i32> {
+  const out: Map<string, i32> = new Map();
+  if (p.object(v, "`nativeThreads`")) {
+    for (let i = 0; i < v.keys.length; i++) {
+      const n = poolThreads(p, v.items[i], `nativeThreads.${v.keys[i]}`);
+      if (n != null) {
+        out.set(v.keys[i], n);
+      }
+    }
+  }
+  return out;
+}
