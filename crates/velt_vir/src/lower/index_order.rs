@@ -32,10 +32,12 @@ enum Link {
 /// definition and the field's index: a field nothing assigns keeps its array while any call
 /// runs. `any_key`: some code writes a field by a key known only at run time (generic
 /// `x[k] = v`), so every field counts as assigned.
-#[derive(Default, PartialEq, Eq)]
+#[derive(Default)]
 pub(super) struct AssignedFields {
     fields: FxHashSet<(hir::DefId, u32)>,
     any_key: bool,
+    /// What each definition assigns, for a reload to read some again.
+    by: rustc_hash::FxHashMap<hir::DefId, Assigns>,
 }
 
 impl FnLower<'_, '_> {
@@ -417,53 +419,103 @@ impl FnLower<'_, '_> {
     }
 }
 
-/// The fields the program assigns (one walk over every body, once). A constructor's
-/// assignments to its own object's fields (`this.xs = xs`) don't count: the object is new, so no
-/// read of it is under way.
-pub(super) fn assigned_fields(hir: Whole<'_>) -> AssignedFields {
-    let mut out = AssignedFields::default();
-    let ctors: FxHashSet<hir::DefId> = (hir.all_defs().iter())
-        .filter_map(|d| match d {
-            hir::Def::Adt(a) => a.ctor,
-            _ => None,
-        })
-        .collect();
-    let this_of = |d: hir::DefId| match hir.def(d) {
-        hir::Def::Fn(f) if ctors.contains(&d) => f.params.first().map(|p| p.local),
-        _ => None,
-    };
-    super::module_state::walk_writes(hir, &mut |d, e| match &e.kind {
-        hir::ExprKind::Assign { place, .. } | hir::ExprKind::CompoundAssign { place, .. } => {
-            let mut p = place.as_ref();
-            // `o.f!.g = v` assigns `g`; a narrowed or cast place assigns the field under it.
-            while let hir::ExprKind::UnwrapSome(x, _)
-            | hir::ExprKind::UnwrapVariant { expr: x, .. }
-            | hir::ExprKind::Downcast(x) = &p.kind
-            {
-                p = x;
-            }
-            if let hir::ExprKind::Field { base, index, .. } = &p.kind {
-                if let hir::ExprKind::Local(l, _) = base.kind {
-                    if this_of(d) == Some(l) {
-                        return;
-                    }
-                }
-                match hir.types().kind(base.ty) {
-                    TyKind::Adt(d, _) => {
-                        out.fields.insert((root_of(hir, *d), *index));
-                    }
-                    TyKind::Shared(_) | TyKind::Tuple(_) => {}
-                    _ => out.any_key = true,
-                }
+/// What one definition assigns.
+#[derive(Default, PartialEq, Eq)]
+struct Assigns {
+    fields: Vec<(hir::DefId, u32)>,
+    any_key: bool,
+}
+
+/// The same fields, whoever assigns them.
+impl PartialEq for AssignedFields {
+    fn eq(&self, other: &AssignedFields) -> bool {
+        self.fields == other.fields && self.any_key == other.any_key
+    }
+}
+
+impl AssignedFields {
+    /// The fields the program assigns (one walk over every body, once). A constructor's
+    /// assignments to its own object's fields (`this.xs = xs`) don't count: the object is new, so
+    /// no read of it is under way.
+    pub(super) fn of(hir: Whole<'_>) -> AssignedFields {
+        let mut out = AssignedFields::default();
+        let n = hir.all_defs().len() as u32;
+        out.read(hir, (0..n).map(hir::DefId));
+        out.sum_up();
+        out
+    }
+
+    /// Of the program at hand, in which only the definitions `again` may do something else: are
+    /// they the same?
+    pub(super) fn read_again(&mut self, hir: Whole<'_>, again: &[hir::DefId]) -> bool {
+        let was: Vec<_> = again.iter().map(|d| self.by.remove(d)).collect();
+        self.read(hir, again.iter().copied());
+        if (again.iter().zip(&was)).all(|(d, was)| self.by.get(d) == was.as_ref()) {
+            return true;
+        }
+        let (fields, any_key) = (std::mem::take(&mut self.fields), self.any_key);
+        self.sum_up();
+        fields == self.fields && any_key == self.any_key
+    }
+
+    fn sum_up(&mut self) {
+        let fields = self.by.values().flat_map(|a| &a.fields).copied();
+        self.fields = fields.collect();
+        self.any_key = self.by.values().any(|a| a.any_key);
+    }
+
+    fn read(&mut self, hir: Whole<'_>, defs: impl Iterator<Item = hir::DefId>) {
+        let ctors: FxHashSet<hir::DefId> = (hir.all_defs().iter())
+            .filter_map(|d| match d {
+                hir::Def::Adt(a) => a.ctor,
+                _ => None,
+            })
+            .collect();
+        for d in defs {
+            let this = match hir.def(d) {
+                hir::Def::Fn(f) if ctors.contains(&d) => f.params.first().map(|p| p.local),
+                _ => None,
+            };
+            let mut own = Assigns::default();
+            super::module_state::walk_writes_of(hir, d, &mut |e| own.add(hir, this, e));
+            if own != Assigns::default() {
+                self.by.insert(d, own);
             }
         }
-        hir::ExprKind::Call {
-            callee: hir::Callee::Intrinsic(Intrinsic::KeyWrite),
-            ..
-        } => out.any_key = true,
-        _ => {}
-    });
-    out
+    }
+}
+
+impl Assigns {
+    /// What `e` assigns, in a constructor whose object is `this`.
+    fn add(&mut self, hir: Whole<'_>, this: Option<hir::LocalId>, e: &hir::Expr) {
+        match &e.kind {
+            hir::ExprKind::Assign { place, .. } | hir::ExprKind::CompoundAssign { place, .. } => {
+                let mut p = place.as_ref();
+                // `o.f!.g = v` assigns `g`; a narrowed or cast place assigns the field under it.
+                while let hir::ExprKind::UnwrapSome(x, _)
+                | hir::ExprKind::UnwrapVariant { expr: x, .. }
+                | hir::ExprKind::Downcast(x) = &p.kind
+                {
+                    p = x;
+                }
+                if let hir::ExprKind::Field { base, index, .. } = &p.kind {
+                    if matches!(base.kind, hir::ExprKind::Local(l, _) if this == Some(l)) {
+                        return;
+                    }
+                    match hir.types().kind(base.ty) {
+                        TyKind::Adt(d, _) => self.fields.push((root_of(hir, *d), *index)),
+                        TyKind::Shared(_) | TyKind::Tuple(_) => {}
+                        _ => self.any_key = true,
+                    }
+                }
+            }
+            hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(Intrinsic::KeyWrite),
+                ..
+            } => self.any_key = true,
+            _ => {}
+        }
+    }
 }
 
 /// The root of the class hierarchy of `d` (`d` itself for any other definition).
@@ -482,7 +534,7 @@ impl super::Cx<'_> {
     pub(super) fn place_names_field(&mut self, d: hir::DefId, index: u32) -> bool {
         super::record::answer("field_assigned", (d, index), || {
             let hir = self.hir;
-            let af = (self.assigned_fields).get_or_insert_with(|| assigned_fields(hir));
+            let af = (self.assigned_fields).get_or_insert_with(|| AssignedFields::of(hir));
             af.any_key || af.fields.contains(&(d, index))
         })
     }
