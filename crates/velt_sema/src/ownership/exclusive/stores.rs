@@ -232,11 +232,14 @@ pub(super) struct Runs {
     pub callees: Vec<DefId>,
 }
 
+/// A call: the functions it may run in this program, and where its arguments are.
+type Resolved = (Vec<DefId>, Vec<Option<Path>>);
+
 /// What the bodies say, in this program.
 #[derive(Default)]
 struct Found {
-    /// Each function's calls: what each may run, and where its arguments are.
-    calls: FxHashMap<DefId, Vec<(Vec<DefId>, Vec<Option<Path>>)>>,
+    /// Each function's calls.
+    calls: FxHashMap<DefId, Vec<Resolved>>,
     /// What each body tells `runs_code.rs`.
     runs: Vec<(DefId, Runs)>,
 }
