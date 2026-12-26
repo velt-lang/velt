@@ -40,6 +40,11 @@ struct Answer {
 }
 
 impl Scans {
+    /// Was no reload asked for yet?
+    pub(crate) fn is_empty(&self) -> bool {
+        self.kept.is_empty()
+    }
+
     /// How many answers the last reload found kept.
     #[cfg(test)]
     pub(crate) fn found(&self) -> usize {

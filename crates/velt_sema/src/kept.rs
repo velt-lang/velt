@@ -170,6 +170,9 @@ pub(crate) fn offer(
     OFFER.with(|o| *o.borrow_mut() = Some(pending));
 }
 
+#[path = "kept_prepare.rs"]
+mod prepare;
+
 /// A kept check's clone and what it borrows, dropped in that order.
 struct Owned {
     ctx: ManuallyDrop<Box<Ctx<'static>>>,
@@ -309,21 +312,6 @@ impl KeptCheck {
     /// The files the C constants' values came from ([`Self::keep_c`]).
     pub fn c_inputs(&self) -> &[String] {
         self.c.inputs()
-    }
-
-    /// Makes the copy of the kept context that the next reload checks its edit in, unless there
-    /// is one. It takes longer than the check of a small edit, so the dev host makes it once it
-    /// has answered a reload, when nobody waits for it.
-    pub fn prepare(&self) {
-        if let Some(before) = &self.owned.before {
-            self.copies.prepare(before);
-            self.gpu.get_or_init(|| GpuCode::of(before));
-        }
-    }
-
-    /// Is the next reload's copy made ([`Self::prepare`])?
-    pub fn is_prepared(&self) -> bool {
-        self.copies.is_ready()
     }
 
     /// The version the last reload gave is the one the finished program at hand is of: what the

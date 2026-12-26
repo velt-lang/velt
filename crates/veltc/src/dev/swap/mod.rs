@@ -43,7 +43,7 @@ pub fn serve_reloads(
     let spawned = std::thread::Builder::new()
         .name("velt-dev-reload".into())
         .spawn(move || {
-            carried.prepare();
+            leave(&mut session, &mut carried, &opts);
             while let Ok(changed) = wait_reload(&channel) {
                 step(Step::Started);
                 match crash.as_deref() {
@@ -73,19 +73,23 @@ pub fn serve_reloads(
                 if reply_reload(&channel, &reply).is_err() {
                     break;
                 }
-                // The new code runs; what the next save's comparison needs is made while the
-                // user edits.
-                let running = carried.dev_program.as_ref();
-                if let Some((running, _)) = running.filter(|_| carried.ahead.is_none()) {
-                    session.keep_running(running);
-                }
-                carried.prepare();
+                leave(&mut session, &mut carried, &opts);
             }
         });
     if let Err(e) = spawned {
         // Without the thread the supervisor's reload request fails and it restarts instead.
         crate::style::error(&format!("velt dev: cannot start the reload thread: {e}"));
     }
+}
+
+/// The code runs and nobody waits: what the next save's comparison needs is made while the user
+/// edits.
+fn leave(session: &mut DevSession, carried: &mut Carried, opts: &BuildOptions) {
+    let running = carried.dev_program.as_ref();
+    if let Some((running, _)) = running.filter(|_| carried.ahead.is_none()) {
+        session.keep_running(running);
+    }
+    carried.prepare(opts);
 }
 
 /// Set by [`CRASH_ON_RELOAD_ENV`]`=segv`: the swap step faults.
@@ -158,9 +162,9 @@ pub struct Carried {
 impl Carried {
     /// What the next reload needs and can be made while nobody waits: after the program started
     /// and after each reload was answered.
-    fn prepare(&mut self) {
+    fn prepare(&mut self, opts: &BuildOptions) {
         if self.warm {
-            driver::between_saves(self.kept.as_mut(), self.kept_lowering.as_mut());
+            driver::between_saves(opts, self.kept.as_mut(), self.kept_lowering.as_mut());
         }
     }
 

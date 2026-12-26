@@ -197,10 +197,10 @@ impl Differential {
         self.last_own = Some(Snapshot::of_build_after(&warm, &self.opts.input, prev));
         // The reload after this one takes the copy made between saves; the first made its own.
         // Asked for by a thread with little stack, as a program's main thread may have.
-        let (kept, lowering) = (self.kept.as_mut(), self.lowering.as_mut());
+        let (opts, kept, lowering) = (&self.opts, self.kept.as_mut(), self.lowering.as_mut());
         std::thread::scope(|s| {
             (std::thread::Builder::new().stack_size(256 << 10))
-                .spawn_scoped(s, || driver::between_saves(kept, lowering))
+                .spawn_scoped(s, || driver::between_saves(opts, kept, lowering))
                 .expect("a thread")
                 .join()
                 .expect("no panic");

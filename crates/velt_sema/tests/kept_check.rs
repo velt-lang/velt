@@ -307,13 +307,13 @@ fn a_reload_from_the_copy_made_ahead_gives_the_same_program() {
             canonical(r.unwrap_or_else(|e| panic!("{e}")).0)
         };
         let copied_then = reload();
-        kept.prepare();
+        kept.prepare(CheckOptions::default());
         assert!(kept.is_prepared());
         assert!(reload() == copied_then, "{to}: from the copy made ahead");
         assert!(!kept.is_prepared(), "used once");
     }
     // The kept context itself is as it was.
-    kept.prepare();
+    kept.prepare(CheckOptions::default());
     assert!(kept.borrows_only_what_it_owns());
     drop(kept);
 }

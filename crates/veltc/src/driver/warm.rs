@@ -54,6 +54,22 @@ pub fn compile_for_jit_warm(
     out
 }
 
+/// The options a reload is checked with.
+fn reload_options(opts: &BuildOptions) -> velt_sema::CheckOptions {
+    velt_sema::CheckOptions {
+        require_main: true,
+        eager_std: false,
+        units: false,
+        std_key: None,
+        wasm32: super::wasm32(opts),
+        jit: true,
+        std_stubs: false,
+        check_only: false,
+        make_std_known: false,
+        entry_world: false,
+    }
+}
+
 fn warm_inner(
     sess: &mut Session,
     opts: &BuildOptions,
@@ -74,18 +90,7 @@ fn warm_inner(
             whole: None,
             check_only: false,
         };
-        let sema_opts = velt_sema::CheckOptions {
-            require_main: scope.require_main,
-            eager_std: scope.eager_std,
-            units: scope.units,
-            std_key: None,
-            wasm32: super::wasm32(opts),
-            jit: scope.jit,
-            std_stubs: false,
-            check_only: false,
-            make_std_known: false,
-            entry_world: false,
-        };
+        let sema_opts = reload_options(opts);
         if !crate::native::c_inputs_hold(kept.c_inputs()) {
             sess.warm_refused = Some("a C header changed".into());
             return Ok(None);
@@ -319,6 +324,7 @@ pub(super) enum DevOpt {
 /// next one, and the checked programs it is done with to drop. On a thread with the compiler's
 /// stack: copying and dropping go down a program's expressions as deep as they nest.
 pub fn between_saves(
+    opts: &BuildOptions,
     kept: Option<&mut velt_sema::KeptCheck>,
     lowering: Option<&mut velt_vir::KeptLowering>,
 ) {
@@ -327,7 +333,7 @@ pub fn between_saves(
             lowering.settle();
         }
         if let Some(kept) = kept {
-            kept.prepare();
+            kept.prepare(reload_options(opts));
         }
     };
     // Without a thread the next reload does it.
