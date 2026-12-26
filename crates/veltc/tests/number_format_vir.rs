@@ -115,3 +115,26 @@ fn std_printer_is_left_out_of_a_program_that_converts_no_float() {
         "{vir}"
     );
 }
+
+#[test]
+fn a_short_append_stores_the_tag_word_whole() {
+    // A short template (`${x},${y}`) is built inline, its tag in byte 23. The next append reads the
+    // whole word the tag is in, so the append before it must have stored that word whole: a CPU
+    // makes a read wait for a narrower store of a part of it.
+    let vir = release_vir("std/number_format.velt");
+    let body = |name: &str| -> Vec<&str> {
+        let mut lines = vir.lines();
+        let found = lines.find(|l| l.starts_with("fn#") && l.contains(name));
+        assert!(found.is_some(), "no {name}\n{vir}");
+        lines.take_while(|l| !l.starts_with('}')).collect()
+    };
+    // `pushByte`: one byte store into a heap buffer, one into the inline text, none of the tag.
+    let push = body("N8pushByte(");
+    let bytes = push.iter().filter(|l| l.contains(" as u8) = ")).count();
+    assert_eq!(bytes, 2, "{push:#?}");
+    // A number's word: the tag byte alone is stored only where the word reaches into word 2.
+    let push = body("N7pushI64(");
+    let tags = push.iter().filter(|l| l.contains("memset ")).count();
+    let whole = push.iter().filter(|l| l.contains(".2 = ")).count();
+    assert!(tags > 0 && whole == tags, "{tags} {whole} {push:#?}");
+}

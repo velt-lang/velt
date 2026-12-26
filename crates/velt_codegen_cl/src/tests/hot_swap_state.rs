@@ -29,6 +29,8 @@ extern "C" fn module_state(desc: *const u8, _slot: u64) -> *mut u8 {
 struct Edit {
     read: i64,
     init: i64,
+    /// What `run`, which doesn't reach the block itself, adds.
+    run: i64,
 }
 
 /// `init` (the block's initializer) and `drop`, the descriptor pointing at them, `other` and
@@ -96,6 +98,15 @@ fn program_in(e: Edit, std_sched: bool) -> Program {
     let b = fb.block();
     let next = fb.call(b, Callee::Func(other), vec![], Some(Place::local(ignored)));
     let next = fb.call(next, Callee::Func(read), vec![], Some(Place::local(r)));
+    let sum = Rvalue::Binary(BinOp::Add, copy_local(r), int(e.run.into(), I64));
+    fb.assign(next, r, sum);
+    fb.term(next, Terminator::Return(copy_local(r)));
+    let run = pb.add(fb.finish());
+    // What `velt_main` calls is `main`, whose edit restarts.
+    let mut fb = FuncBuilder::internal("start", &[], I64);
+    let r = fb.local(I64);
+    let b = fb.block();
+    let next = fb.call(b, Callee::Func(run), vec![], Some(Place::local(r)));
     fb.term(next, Terminator::Return(copy_local(r)));
     let run = pb.add(fb.finish());
     let (mut fb, b) = main_fb();
@@ -121,7 +132,11 @@ fn session() -> DevSession {
     DevSession::new(&symbols)
 }
 
-const V1: Edit = Edit { read: 1, init: 5 };
+const V1: Edit = Edit {
+    read: 1,
+    init: 5,
+    run: 0,
+};
 
 #[test]
 fn a_swap_that_keeps_the_module_state_keeps_its_block() {
@@ -147,6 +162,27 @@ fn a_swap_that_keeps_the_module_state_keeps_its_block() {
     assert_eq!(run(main), (3, vec![first, first]), "and after another swap");
 }
 
+/// A version that compiles no user of the block has no descriptor in its module: the next one
+/// that does still finds the running one's.
+#[test]
+fn a_swap_of_code_that_does_not_reach_the_block_keeps_it_for_the_next_swap() {
+    let mut session = session();
+    let main = session.load(&program(V1)).expect("load").main();
+    let first = run(main).1[0];
+    let edit = Edit { run: 10, ..V1 };
+    assert_eq!(
+        session.reload(&program(edit)),
+        Ok(Reload::Swapped { functions: 1 })
+    );
+    assert_eq!(run(main), (11, vec![first, first]));
+    let edit = Edit { read: 2, ..edit };
+    assert_eq!(
+        session.reload(&program(edit)),
+        Ok(Reload::Swapped { functions: 1 })
+    );
+    assert_eq!(run(main), (12, vec![first, first]));
+}
+
 /// Under the executor in Velt, module state goes through std hooks, which take the descriptor cast
 /// to an integer: a swap still sees the running version's block and keeps it (the reload suite's
 /// `module_state_kept` lost its state there, P2i of #2649).
@@ -167,7 +203,11 @@ fn a_swap_keeps_the_block_reached_through_the_std_schedulers_hooks() {
         "the swapped `read` reaches the running block"
     );
     // An initializer changed: every user moves to a block of the new version's own.
-    let edit = Edit { read: 2, init: 6 };
+    let edit = Edit {
+        read: 2,
+        init: 6,
+        ..V1
+    };
     assert_eq!(
         session.reload(&program_in(edit, true)),
         Ok(Reload::Swapped { functions: 3 })
@@ -193,7 +233,11 @@ fn a_swap_that_changes_an_initializer_moves_every_user_to_a_new_block() {
     assert_eq!(descs, [descs[0], descs[0]], "unchanged code moved with it");
     // The new descriptor keys the block from now on.
     let second = descs[0];
-    let edit = Edit { read: 4, init: 6 };
+    let edit = Edit {
+        read: 4,
+        init: 6,
+        ..V1
+    };
     assert_eq!(
         session.reload(&program(edit)),
         Ok(Reload::Swapped { functions: 1 })

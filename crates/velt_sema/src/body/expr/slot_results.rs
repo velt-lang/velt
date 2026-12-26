@@ -27,15 +27,41 @@ impl FnCx<'_, '_> {
             .and_then(|i| i.methods.get(slot))
             .filter(|m| !matches!(self.cx.ty.kind(m.ret), TyKind::Promise(..)))
             .map(|m| m.span);
-        let Some(to) = method.and_then(|n| self.cx.written_range(n)) else {
+        // An iterable's literal (`{ [Symbol.iterator]: () => items() }`): the type it is expected as
+        // takes them, the interface being std's.
+        let to = match self.cx.is_iteration(iface) {
+            true => self.cx.fn_sites.target,
+            false => method.and_then(|n| self.cx.written_range(n)),
+        };
+        let Some(to) = to else {
             return h;
         };
         let at = e
             .map(super::method_value::strip_parens)
             .filter(|a| matches!(a.kind, ast::ExprKind::Arrow { .. }))
             .map(|a| a.span);
+        // An `async` arrow behind a wrapper giving its promise as the `Promise<T>` of a
+        // `T | Promise<T>` (`callback.rs`).
+        if let Some(at) = at {
+            self.cx.bind_async_arg(at, to);
+        }
         self.cx.bind_stored_fn(at, h.ty, to);
         h
+    }
+
+    /// Arrow `e` is a method of an object literal for the iteration interface `iface`
+    /// (`{ next() { … } }`): what it throws goes into the type the literal is expected as.
+    pub(super) fn note_iterator_site(&mut self, e: Option<&ast::Expr>, iface: DefId) {
+        let Some(e) = e.map(super::method_value::strip_parens) else {
+            return;
+        };
+        if let (true, ast::ExprKind::Arrow { .. }, Some(site)) = (
+            self.cx.is_iteration(iface),
+            &e.kind,
+            self.cx.fn_sites.target,
+        ) {
+            self.cx.fn_sites.closure_sites.insert(e.span, site);
+        }
     }
 
     /// The function named by shorthand property `{ key }` for method `slot` of interface

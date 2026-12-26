@@ -20,7 +20,7 @@ impl FnLower<'_, '_> {
         let new = self.rvalue_temp(Ty::Ptr, Rvalue::Use(new));
         if self.cx.own_clone(ty).is_some() {
             let ok = self.new_block();
-            // A tracked copy may have a slot's number beside its count (rc.rs `release_tracked`).
+            // A tracked copy may have a slot's number beside its count (rc_tracked.rs `release_tracked`).
             let one = match self.cx.tracked_class(ty) {
                 true => self.unique_of(new.clone(), ty),
                 false => self.count_is_one(new.clone()),
@@ -53,6 +53,33 @@ impl FnLower<'_, '_> {
         self.transfer_in_place(t.clone(), ty);
         self.take_temp(t);
         self.pop_scope();
+    }
+
+    /// The copy `copy` that the transfer under way found for the object `o` of type `ty` (retained
+    /// for it, `find_copy`) goes to `out`, and the sender's reference to `o` is released when the
+    /// transfer ends. A copy found as itself (it is settled) keeps the reference it had: it belongs
+    /// to the other task, and released here at the end while still shared, one of a tracked class
+    /// would join the sender's set (rc_tracked.rs `release_tracked`).
+    pub(super) fn take_found(&mut self, o: Operand, copy: Operand, ty: TyId, out: Place) {
+        let done = self.new_block();
+        if self.cx.tracked_class(ty) {
+            let same = Rvalue::Binary(BinOp::Eq, copy.clone(), o.clone());
+            let same = self.rvalue_temp(Ty::Bool, same);
+            let (own, other) = (self.new_block(), self.new_block());
+            self.branch(same, own, other);
+            self.switch_to(own);
+            let c = self.count_place(o.clone());
+            let less = Rvalue::Binary(BinOp::Sub, Operand::Copy(c.clone()), cint(1, Ty::U64));
+            let less = self.rvalue_temp(Ty::U64, less);
+            self.assign(c, Rvalue::Use(less));
+            self.assign(out.clone(), Rvalue::Use(copy.clone()));
+            self.goto(done);
+            self.switch_to(other);
+        }
+        self.defer_release(o, ty);
+        self.assign(out, Rvalue::Use(copy));
+        self.goto(done);
+        self.switch_to(done);
     }
 
     /// Continue in a fresh block when `cond` is false, else jump to `skip`.

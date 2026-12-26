@@ -1,0 +1,45 @@
+// A module constant whose object literal holds records built key by key (a spread, a computed key):
+// the locals such a literal is built in are its own, not those of the function that reads the
+// constant, which may have fewer (`whole`) or a callback at the same number (`after`).
+interface Route {
+  url: string;
+}
+type Table = { a: Record<string, Route>; b: Record<string, () => string>; c: { d: Record<string, Route> } };
+
+const more: Record<string, Route> = { m: { url: "m" } };
+const table: Table = {
+  a: { ...more, x: { url: "x" } },
+  b: { ["f" + 1]: () => "called" },
+  c: { d: { ["k" + 2]: { url: "deep" }, ...more } },
+};
+// A constant that holds another.
+const outer: { table: Table; own: Record<string, Table> } = { table, own: { ["t" + 1]: table } };
+
+function whole(): unknown {
+  return table;
+}
+
+function nested(): unknown {
+  return outer;
+}
+
+async function after(job: () => Promise<void>): Promise<unknown> {
+  const held: unknown = table;
+  await job();
+  return held;
+}
+
+async function main() {
+  console.log(typeof whole(), typeof nested());
+  console.log(table.a["m"].url, table.a["x"].url, table.b["f1"](), Object.keys(table.c.d).join());
+  console.log(outer.own["t1"].c.d["k2"].url, outer.table === table);
+  let n = 0;
+  const seen: number[] = [];
+  const held = await after(async () => {
+    n++;
+    seen.push(n);
+    await Promise.resolve();
+    n++;
+  });
+  console.log(typeof held, held === whole(), n, seen);
+}

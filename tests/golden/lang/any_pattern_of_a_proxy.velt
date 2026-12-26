@@ -1,0 +1,48 @@
+// check: no leaks
+// An array pattern of an `any` that holds a proxy (#6898) takes its elements as a `for...of` does: a
+// proxy of a `Map` or a `Set` without a trap is a `TypeError`, and what the iterator method that a trap
+// gives returns is read.
+const m = new Map<string, number>([
+  ["a", 1],
+  ["b", 2],
+]);
+const pm: any = new Proxy(m, {});
+const ps: any = new Proxy(new Set([1, 2]), {});
+const pa: any = new Proxy([5, 6], {});
+const bind = {
+  get(t: any, k: any) {
+    const v = Reflect.get(t, k);
+    return typeof v === "function" ? v.bind(t) : v;
+  },
+};
+const bm: any = new Proxy(m, bind);
+for (const p of [pm, ps, pa, bm, m, "xy"] as any[]) {
+  try {
+    const [x, y] = p;
+    console.log(x, y);
+  } catch (e) {
+    console.log((e as Error).name, (e as Error).message);
+  }
+  try {
+    let a: any;
+    let b: any;
+    [a, b = 3] = p;
+    console.log(a, b);
+  } catch (e) {
+    console.log((e as Error).name);
+  }
+  try {
+    const { q: [c] } = { q: p } as any;
+    console.log(c);
+  } catch (e) {
+    console.log((e as Error).name);
+  }
+  try {
+    const f = ([z]: any): any => z;
+    console.log(f(p));
+  } catch (e) {
+    console.log((e as Error).name);
+  }
+}
+const pairs: any[] = [[1, 2], [3, 4]];
+console.log(pairs.map(([a, b]: any) => a + b));

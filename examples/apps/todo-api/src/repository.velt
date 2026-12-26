@@ -1,13 +1,13 @@
-// What the router needs from a todo store, and the two stores behind it: `TodoStore` (in memory,
-// saved as a JSON file) and `SqliteTodoStore` (a SQLite database). The router and the server are
-// generic over `TodoRepository`, so the calls are monomorphized, not dispatched.
+// What the router needs from a todo store, and the store behind it: `TodoStore` (in memory, saved
+// as a JSON file). The router and the server are generic over `TodoRepository`, so another store
+// (a database's) takes its place without a change to them, and the calls are monomorphized, not
+// dispatched.
 //
 // Interface methods cannot throw yet, so they return their `ApiError` instead and the router
-// rethrows it (`must`). The stores themselves keep plain throwing methods (easy to use and test);
-// the two small adapters below translate.
+// rethrows it (`must`). The store itself keeps plain throwing methods (easy to use and test); the
+// small adapter below translates.
 import { Todo, NewTodoBody, TodoPatchBody, ApiError } from "./model";
 import { TodoStore } from "./store";
-import { SqliteTodoStore } from "./sqlite_store";
 
 export interface TodoRepository {
   // Todos with `done` (when not null) and tag `tag` (when not null), by id.
@@ -31,6 +31,11 @@ export function must<T>(r: T | ApiError): T {
   return r;
 }
 
+// What the store threw, which is an `ApiError`: anything else is answered as a 500.
+function asApiError(e: Error): ApiError {
+  return e instanceof ApiError ? e : new ApiError(500, "internal", e.message);
+}
+
 // `TodoStore` as a repository; it is persisted by writing `fileSnapshot()` to a file.
 export class JsonRepository implements TodoRepository {
   store: TodoStore;
@@ -47,7 +52,7 @@ export class JsonRepository implements TodoRepository {
     try {
       return this.store.get(id);
     } catch (e) {
-      return e;
+      return asApiError(e);
     }
   }
 
@@ -55,7 +60,7 @@ export class JsonRepository implements TodoRepository {
     try {
       return this.store.create(body);
     } catch (e) {
-      return e;
+      return asApiError(e);
     }
   }
 
@@ -63,7 +68,7 @@ export class JsonRepository implements TodoRepository {
     try {
       return this.store.update(id, patch);
     } catch (e) {
-      return e;
+      return asApiError(e);
     }
   }
 
@@ -71,66 +76,12 @@ export class JsonRepository implements TodoRepository {
     try {
       this.store.delete(id);
     } catch (e) {
-      return e;
+      return asApiError(e);
     }
     return null;
   }
 
   fileSnapshot(): string | null {
     return this.store.snapshot();
-  }
-}
-
-// `SqliteTodoStore` as a repository; every change is committed as it happens.
-export class SqliteRepository implements TodoRepository {
-  store: SqliteTodoStore;
-
-  constructor(store: SqliteTodoStore) {
-    this.store = store;
-  }
-
-  list(done: bool | null, tag: string | null): Todo[] | ApiError {
-    try {
-      return this.store.list(done, tag);
-    } catch (e) {
-      return e;
-    }
-  }
-
-  get(id: i64): Todo | ApiError {
-    try {
-      return this.store.get(id);
-    } catch (e) {
-      return e;
-    }
-  }
-
-  create(body: NewTodoBody): Todo | ApiError {
-    try {
-      return this.store.create(body);
-    } catch (e) {
-      return e;
-    }
-  }
-
-  update(id: i64, patch: TodoPatchBody): Todo | ApiError {
-    try {
-      return this.store.update(id, patch);
-    } catch (e) {
-      return e;
-    }
-  }
-
-  delete(id: i64): ApiError | null {
-    try {
-      this.store.delete(id);
-    } catch (e) {
-      return e;
-    }
-    return null;
-  }
-
-  fileSnapshot(): string | null {
-    return null;
   }
 }

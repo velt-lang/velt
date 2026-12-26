@@ -36,8 +36,6 @@ macro_rules! with_object_hooks {
             any_prototype => lang_hooks_any_object, "anyPrototype", sig((&any) -> or_null(ObjectPrototype));
             /// `Object.getPrototypeOf(r)` of an `any` holding a record.
             any_record_prototype => lang_hooks_any_object, "anyRecordPrototype", sig((&any) -> or_null(ObjectPrototype));
-            /// `Object.getPrototypeOf(v)` of an instance of a class Velt doesn't name: an error.
-            any_prototype_unsupported => lang_hooks_any_object, "anyPrototypeUnsupported", sig((&string) -> or_null(ObjectPrototype));
             /// `Object.prototype.toString.call(v)` of an `any` holding no class instance (`object_own.rs`).
             any_object_tag => lang_hooks_any_object, "anyObjectTag", sig((&any) -> string);
             /// `Object.prototype.toString.call(v)` of an instance whose tag Velt doesn't know: an error.
@@ -80,6 +78,11 @@ macro_rules! with_object_hooks {
             /// The object of the literal, from three elements for each property (`velt_sema`
             /// `run_time_accessors.rs`).
             literal_object => lang_hooks_proxy_literal, "literalObject", sig((&[any]) -> any);
+
+            // timer_callback.velt: a timer's callback held as `any`, on demand.
+            /// The callback itself, or Node's `TypeError` where it is no function (`velt_sema`
+            /// `timer_task.rs`).
+            timer_callback => lang_hooks_timer_callback, "timerCallback", sig((move any) -> any throws TypeError);
 
             // frozen.velt: a write to a field of a frozen object (`Object.freeze`), on demand.
             /// A write to a field of a frozen object: Node's `TypeError` of a strict-mode write.

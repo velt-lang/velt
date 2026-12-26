@@ -1,6 +1,7 @@
 //! The rounds a call's arguments are checked in (`super::args`): typed ones first, then literals
 //! that take a type from the context, then arrows, each binding type parameters for the next.
 
+use velt_common::Span;
 use velt_syntax::ast;
 
 use super::args::{as_arrow, want_of, Callable};
@@ -18,7 +19,7 @@ impl FnCx<'_, '_> {
     /// argument is checked takes its type from `context` (inferred from the expected result).
     pub(super) fn args_in_rounds(
         &mut self,
-        c: &Callable,
+        (c, call): (&Callable, Span),
         slots: &mut [Option<TyId>],
         context: &[Option<TyId>],
         args: &[ast::Expr],
@@ -56,6 +57,11 @@ impl FnCx<'_, '_> {
                 slots.iter().zip(context).map(|(s, c)| s.or(*c)).collect();
             for k in absent {
                 known[k] = known[k].or(Some(self.cx.ty.never));
+            }
+            // `twice(f, (f, n) => f(n))`, `on(f, { call: (f) => f(1) })`: the arrow's `f` has the
+            // wrapper's errors too.
+            if takes_wrapped(&args[i]) {
+                self.wrapper_errors(c, &mut known, call);
             }
             // A parameter of a type parameter that keeps literal keys (`K extends keyof T`)
             // already fixed by an earlier key: this one adds to it (`"x" | "y"`), as in TS.
@@ -121,7 +127,7 @@ impl FnCx<'_, '_> {
                 Some(_) => None,
             };
             // A closure created for the parameter throws into its site (`throws::fn_flows`).
-            let site = self.param_site(p);
+            let site = self.checked_arg_site(p, args[i].span);
             let outer_target = self.set_target(site);
             let want = want_of(p.mode);
             // An object or array literal holding a tuple for a spread still being inferred
@@ -162,9 +168,16 @@ impl FnCx<'_, '_> {
                 true => self.collected_arg(h, p.ty),
                 false => h,
             };
+            // An `undefined` that stands for the parameter's default says nothing of its type.
+            let takes = (self.cx.ty.nothing_of(p.ty)).is_some_and(|n| n.has_undefined());
+            if p.default.is_some() && !takes && h.ty == self.cx.ty.undefined() {
+                out[i] = Some(h);
+                continue;
+            }
             if let Some(k) = keys {
                 self.add_literal_key(k, h.ty, slots);
             }
+            self.per_use_callback(&args[i], h.ty, p, c.js_numbers);
             let given_ty = self.narrowed_union_ty(&h);
             let candidate = self.widened_candidate(c, &args[i], p.ty, given_ty);
             self.fresh_call |= self.gives_widening(c, &args[i], p.ty);
@@ -303,5 +316,16 @@ impl FnCx<'_, '_> {
                 slots[s] = Some(*t);
             }
         }
+    }
+}
+
+/// May `e` be a literal with an arrow whose parameters get their types from the call: an arrow, an
+/// object or an array, or a conditional with one (`x ? (f) => f(1) : (f) => f(2)`)?
+fn takes_wrapped(e: &ast::Expr) -> bool {
+    match &e.kind {
+        ast::ExprKind::Object(_) | ast::ExprKind::Array(_) => true,
+        ast::ExprKind::Paren(x) => takes_wrapped(x),
+        ast::ExprKind::Cond { then, els, .. } => takes_wrapped(then) || takes_wrapped(els),
+        _ => as_arrow(e).is_some(),
     }
 }
