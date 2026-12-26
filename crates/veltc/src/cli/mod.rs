@@ -187,6 +187,10 @@ pub enum Command {
     /// `velt cache std-unit --out <dir>`: write std checked as a unit of its own into `<dir>`, as a
     /// toolchain carries it in `lib/std-unit` (for packaging a release).
     CacheStdUnit { out: PathBuf },
+    /// `velt cache make-std-unit --mark <file>` (internal, not in the help): make std's unit in the
+    /// directory of the mark, started detached by a build that found none
+    /// (`driver::units_background`).
+    MakeStdUnit { mark: PathBuf },
     /// `velt cache hook-library --target <t> --key <hex> [--say] <input>...` (internal, not in
     /// the help): link `velt dev`'s library of prebuilt hook objects and store it in the build
     /// cache, started detached by the host that found none (veltc `std_cache/prebuilt_jit.rs`);
@@ -332,6 +336,13 @@ fn parse_cache(rest: Vec<OsString>) -> Result<Command, String> {
                 out: PathBuf::from(out),
             }),
             _ => Err("usage: `velt cache std-unit --out <dir>`".into()),
+        },
+        // Internal: started by a build with arguments it made (`MakeStdUnit`).
+        Some((action, rest)) if action == "make-std-unit" => match rest {
+            [m, mark] if m == "--mark" => Ok(Command::MakeStdUnit {
+                mark: PathBuf::from(mark),
+            }),
+            _ => Err("usage: `velt cache make-std-unit --mark <file>`".into()),
         },
         // Internal: started by `velt dev`'s host with arguments it made (`CacheHookLibrary`).
         Some((action, rest)) if action == "hook-library" => match rest {
@@ -503,6 +514,7 @@ mod tests {
             &["cache", "std-unit", "--out", "d", "x"],
             &["cache", "std-snapshot"],
             &["cache", "std-snapshot", "--out", "d", "x"],
+            &["cache", "make-std-unit", "--mark"],
             &["cache", "generator-host"],
             &["cache", "generator-host", "--out"],
             &["cache", "generator-host", "--out", "d", "x"],

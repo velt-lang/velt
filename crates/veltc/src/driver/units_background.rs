@@ -1,0 +1,348 @@
+//! std's unit (velt_sema `units`), made in the background. No build or check waits for it: one
+//! that would start from std's unit and finds none for its std is a whole-program build, and as the last thing
+//! its command does it starts this velt again ([`start_wanted`]), detached and at the lowest
+//! priority, to make the unit ([`make_std`]). A later build finds it. `velt cache warm` makes it
+//! too; a toolchain carries the one of its own std (`units_key`). This is for an edited std and a
+//! compiler run from its checkout.
+//!
+//! **One at a time.** Whoever makes a unit holds a lock of the system's on [`LOCK`] in the units'
+//! directory, which goes with the process however it ends; who doesn't get it ends at once.
+//!
+//! **Once per unit.** Before it starts, a [`Mark`] is made in the units' directory, by creating a
+//! file that must not be there: of ten commands in a row, or at once, one starts something. Its
+//! name is of this compiler and std, so another velt or an edit starts anew. A mark says
+//! *started* for as long as making a unit may take, so a maker that was killed, or a machine
+//! switched off, is tried again soon; or, for a day, that the unit could not be made.
+//!
+//! **What is left behind.** A unit is written beside its place and renamed, so it is there whole or
+//! not at all. Files of makers that were killed are removed by a later one ([`super::units_dir`]).
+//!
+//! Not in CI, nor with `VELT_CACHE_WARM=off` or `VELT_UNITS=off`, nor on a machine without the
+//! memory for it ([`super::units_memory`]); and not in a cache `VELT_BUILD_CACHE` names, which
+//! tests make for themselves by the dozen, unless `VELT_CACHE_WARM` is `on`.
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use velt_sema::units_say;
+
+/// What a maker holds while it works, in the units' directory.
+const LOCK: &str = "making.lock";
+
+/// A maker ends itself after this long.
+pub(super) const TIME_LIMIT: Duration = Duration::from_secs(5 * 60);
+
+/// How long a mark that says a maker was started keeps others from starting: it has ended by then.
+const STARTED_FOR: Duration = Duration::from_secs(10 * 60);
+
+/// How long a mark that says the unit could not be made does.
+pub(super) const REFUSED_FOR: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// A unit this command lacked.
+struct Wanted {
+    mark: Mark,
+    key: u64,
+    what: Lacks,
+    /// The arguments of the velt that makes it.
+    args: Vec<OsString>,
+}
+
+/// The last one, for [`start_wanted`].
+static WANTED: Mutex<Option<Wanted>> = Mutex::new(None);
+
+/// What a build found missing of std's unit.
+pub(super) enum Lacks {
+    /// The facts kept with it, which are there last: nothing says that there is one.
+    Facts,
+    /// The unit those facts are of, or it doesn't load.
+    Unit(velt_sema::MissedUnit),
+}
+
+/// This build would have started from std's unit: there is none for the key `key` of its std
+/// (`units_key`).
+pub(super) fn want_std(key: Option<u64>, what: Lacks) {
+    let (Some(dir), Some(key)) = (super::all_std::units_dir(), key) else {
+        return;
+    };
+    // The one that makes it works in another directory.
+    let mark = Mark(vpm::relpath::absolute(&dir).join(format!("{key:016x}.mark")));
+    let args = vec![
+        "cache".into(),
+        "make-std-unit".into(),
+        "--mark".into(),
+        mark.0.clone().into_os_string(),
+    ];
+    *wanted() = Some(Wanted {
+        mark,
+        key,
+        what,
+        args,
+    });
+}
+
+fn wanted() -> std::sync::MutexGuard<'static, Option<Wanted>> {
+    WANTED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Starts making the unit this command lacked, if there is one to make. The last thing a command
+/// does, or the last before it runs the program it built: it waits for nothing.
+pub(crate) fn start_wanted() {
+    let Some(unit) = wanted().take() else { return };
+    match start(&unit) {
+        Ok(()) => units_say(format_args!("making the unit in the background")),
+        Err(why) => units_say(format_args!(
+            "the unit is not made in the background: {why}"
+        )),
+    }
+}
+
+fn start(unit: &Wanted) -> Result<(), String> {
+    if !crate::commands::warm::wanted_in_background() {
+        return Err("$CI is set, or $VELT_CACHE_WARM is off".into());
+    }
+    let set = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
+    let asked = set("VELT_CACHE_WARM").is_some_and(|v| v.trim().eq_ignore_ascii_case("on"));
+    if !asked && set("VELT_BUILD_CACHE").is_some() {
+        return Err("$VELT_BUILD_CACHE is set, and $VELT_CACHE_WARM is not `on`".into());
+    }
+    super::units_memory::enough()?;
+    let exe = std::env::current_exe().map_err(|e| format!("cannot find this velt: {e}"))?;
+    let dir = unit.mark.dir()?;
+    // The build cache knows its own directories by their names.
+    if let Some(root) = crate::build_cache::root().filter(|_| super::units_dir::is_own(dir)) {
+        let cache = crate::build_cache::with_limit(&root, u64::MAX);
+        let _ = cache.own_dir_for_write("std-unit");
+    }
+    let _ = std::fs::create_dir_all(dir);
+    unit.mark.start()?;
+    // Another command's maker takes its mark away when the unit is there: this one looked before.
+    let made = match &unit.what {
+        Lacks::Facts => velt_sema::units_std_modules(unit.key).is_some(),
+        Lacks::Unit(missed) => missed.is_written(),
+    };
+    if made {
+        unit.mark.remove();
+        return Err("another velt made it meanwhile".into());
+    }
+    let mut cmd = Command::new(exe);
+    cmd.args(&unit.args)
+        .env("VELT_UNITS", "2")
+        .env("VELT_UNITS_DISK", dir)
+        .env("VELT_UNITS_MAKE", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    crate::commands::warm::work_in(&mut cmd, dir);
+    crate::commands::warm::detach(&mut cmd);
+    cmd.spawn().map(drop).map_err(|e| {
+        unit.mark.remove();
+        format!("cannot start it: {e}")
+    })
+}
+
+/// `velt cache make-std-unit --mark <file>`: make std's unit in the directory of `mark`, by a check of a
+/// program that asks nothing of std, with the environment [`start`] gave. Says nothing: nobody reads
+/// it.
+pub(crate) fn make_std(mark: &Path) -> Result<(), String> {
+    let mark = Mark(mark.to_path_buf());
+    let dir = mark.dir()?.to_path_buf();
+    make(&mark, || {
+        let of_program = crate::commands::warm::unit_program(&dir)?;
+        let made = check(&of_program.join("main.velt"), None);
+        let _ = std::fs::remove_dir_all(&of_program);
+        Ok(made && velt_sema::have_unit())
+    })
+}
+
+/// Checks `program`, making the unit it lacks. In this process: the time limit ends all of it.
+fn check(program: &Path, target: Option<&str>) -> bool {
+    let args = crate::cli::CheckArgs {
+        input: Some(program.to_path_buf()),
+        target: target.map(str::to_string),
+        ..crate::cli::CheckArgs::default()
+    };
+    crate::commands::check::check_command(&args) == std::process::ExitCode::SUCCESS
+}
+
+/// Makes a unit by `f`, which says whether it is there then: alone, within the time limit, and with
+/// the mark that says how it ended.
+fn make(mark: &Mark, f: impl FnOnce() -> Result<bool, String>) -> Result<(), String> {
+    let dir = mark.dir()?;
+    let file = std::fs::File::create(dir.join(LOCK))
+        .map_err(|e| format!("cannot create a lock in `{}`: {e}", dir.display()))?;
+    if file.try_lock().is_err() {
+        // Another unit is being made: this one is started by a later command.
+        mark.remove();
+        return Ok(());
+    }
+    let limit = mark.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(TIME_LIMIT);
+        limit.refuse();
+        std::process::exit(1);
+    });
+    let made = f();
+    match &made {
+        Ok(true) => mark.remove(),
+        Ok(false) | Err(_) => mark.refuse(),
+    }
+    // One `VELT_UNITS_DISK` named is its owner's to clean.
+    if super::units_dir::is_own(dir) {
+        super::units_dir::keep_newest(dir);
+    }
+    drop(file);
+    made.map(drop)
+}
+
+/// The lock of whoever makes a unit in `dir`, once nobody else has it; `None` where there can be
+/// none.
+pub(crate) fn lock(dir: &Path) -> Option<std::fs::File> {
+    std::fs::create_dir_all(dir).ok()?;
+    let file = std::fs::File::create(dir.join(LOCK)).ok()?;
+    if file.try_lock().is_err() {
+        eprintln!("velt: another velt makes a unit of the standard library: waiting for it");
+        file.lock().ok()?;
+    }
+    Some(file)
+}
+
+/// The file in the units' directory that says a unit is being made, or can't be.
+#[derive(Clone)]
+struct Mark(PathBuf);
+
+/// What a [`Mark`] is found to be.
+enum Found {
+    None,
+    /// It says why nothing starts.
+    Stands(&'static str),
+    Old,
+}
+
+/// How the text of a mark begins that says the unit could not be made.
+const REFUSED: &str = "refused";
+
+const STARTED: &str = "another velt was started for it";
+
+impl Mark {
+    fn dir(&self) -> Result<&Path, String> {
+        (self.0.parent()).ok_or_else(|| format!("`{}` is in no directory", self.0.display()))
+    }
+
+    /// Makes the mark for a maker about to start, unless one stands.
+    fn start(&self) -> Result<(), String> {
+        match self.found() {
+            Found::Stands(why) => return Err(why.into()),
+            // When two find it old, the second may take away the mark the first made: then both
+            // start, and the lock lets one work.
+            Found::Old => self.remove(),
+            Found::None => {}
+        }
+        let text = format!("started\n{}\n", crate::commands::version::version_line());
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&self.0);
+        match file.and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes())) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(STARTED.into()),
+            Err(e) => Err(format!("cannot write `{}`: {e}", self.0.display())),
+        }
+    }
+
+    fn found(&self) -> Found {
+        let Ok(modified) = std::fs::metadata(&self.0).and_then(|m| m.modified()) else {
+            return Found::None;
+        };
+        // A time in the future (the clock was set back) is no age.
+        let Ok(age) = modified.elapsed() else {
+            return Found::Old;
+        };
+        let refused = std::fs::read_to_string(&self.0).is_ok_and(|t| t.starts_with(REFUSED));
+        match refused {
+            true if age < REFUSED_FOR => {
+                Found::Stands("it could not be made when that was tried within the last day")
+            }
+            false if age < STARTED_FOR => Found::Stands(STARTED),
+            _ => Found::Old,
+        }
+    }
+
+    /// Says that the unit could not be made, in the mark that stands. One that is gone (the cache was
+    /// cleaned meanwhile, with what the maker worked on) stays gone: the next command tries again.
+    fn refuse(&self) {
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .open(&self.0);
+        let version = crate::commands::version::version_line();
+        let text = format!("{REFUSED}\n{version}\n");
+        let _ = file.and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes()));
+    }
+
+    fn remove(&self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn aged(mark: &Mark, by: Duration) {
+        let file = std::fs::File::options().write(true).open(&mark.0).unwrap();
+        file.set_modified(std::time::SystemTime::now() - by)
+            .unwrap();
+    }
+
+    #[test]
+    fn a_mark_stands_for_its_time_and_no_longer() {
+        let dir = tempfile::tempdir().unwrap();
+        let mark = Mark(dir.path().join("a.mark"));
+        assert_eq!(mark.start(), Ok(()));
+        assert_eq!(mark.start(), Err(STARTED.to_string()));
+        // The maker was killed, or the machine switched off: nothing waits for it for long.
+        aged(&mark, STARTED_FOR + Duration::from_secs(1));
+        assert_eq!(mark.start(), Ok(()));
+        mark.refuse();
+        aged(&mark, STARTED_FOR + Duration::from_secs(1));
+        assert!(mark.start().is_err_and(|e| e.contains("last day")));
+        aged(&mark, REFUSED_FOR + Duration::from_secs(1));
+        assert_eq!(mark.start(), Ok(()));
+        // Cleaned away while the maker worked: a maker that fails then leaves none.
+        mark.remove();
+        mark.refuse();
+        assert_eq!(mark.start(), Ok(()));
+        // Another unit has a mark of its own.
+        assert_eq!(Mark(dir.path().join("b.mark")).start(), Ok(()));
+    }
+
+    /// Of many commands at once, one starts a maker.
+    #[test]
+    fn one_of_many_makes_the_mark() {
+        let dir = tempfile::tempdir().unwrap();
+        let mark = Mark(dir.path().join("a.mark"));
+        let gate = std::sync::Barrier::new(10);
+        let started = std::thread::scope(|s| {
+            let start = || {
+                gate.wait();
+                mark.start().is_ok()
+            };
+            let all: Vec<_> = (0..10).map(|_| s.spawn(start)).collect();
+            (all.into_iter()).fold(0, |n, t| n + usize::from(t.join().unwrap()))
+        });
+        assert_eq!(started, 1);
+    }
+
+    /// Where nothing can be written, nothing is started, and the command says why if asked.
+    #[test]
+    fn no_mark_can_be_made_where_nothing_can_be_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("file");
+        std::fs::write(&file, "").unwrap();
+        let mark = Mark(file.join("a.mark"));
+        assert!(mark.start().is_err_and(|e| e.contains("cannot write")));
+    }
+}

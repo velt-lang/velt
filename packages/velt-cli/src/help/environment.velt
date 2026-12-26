@@ -34,7 +34,7 @@ export const ENVIRONMENT: HelpRow[] = [
   ["VELT_BUILD_CACHE_SIZE", "how large the build cache may grow (default 2G)"],
   [
     "VELT_CACHE_WARM",
-    "`off`: installing a toolchain does not warm the build cache (nor does CI, `CI` set)",
+    "`off`: neither installing a toolchain nor a build warms the build cache in the background (nor does CI, `CI` set); `on`: a build does also where `VELT_BUILD_CACHE` names the cache",
   ],
   [
     "VELT_UNITS",
