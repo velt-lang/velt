@@ -44,7 +44,8 @@ for (const h of held) {
   console.log(`${h}`, h + "!", JSON.stringify(h));
 }
 
-// Also where a base class has a `toString()`, which another class overrides or none does.
+// Not where a base class has a `toString()`: that one is the class's, whether another class overrides
+// it or none does.
 class Word {
   toString(): string {
     return "word";
