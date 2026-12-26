@@ -9,7 +9,7 @@
 //! (`Xvfb`, crates/veltc/tests/xvfb), as packages/gui's own tests do.
 //!
 //! Every app's programs are checked too (`velt check`), also those of an app without tests, and those
-//! its tests don't reach.
+//! its tests don't reach; those of an app that opens windows on Linux only here as well.
 //!
 //! Filter with `VELT_EXAMPLE_APPS=<name>` (several separated by `,`).
 
@@ -39,6 +39,11 @@ fn root() -> PathBuf {
         .expect("repo root")
 }
 
+/// Does the app `name` build on this system ([`WINDOWED`])?
+fn builds_here(name: &str) -> bool {
+    cfg!(target_os = "linux") || !WINDOWED.contains(&name)
+}
+
 /// The apps with tests, sorted, after the `VELT_EXAMPLE_APPS` filter.
 fn apps(root: &Path) -> Vec<PathBuf> {
     let filter = std::env::var("VELT_EXAMPLE_APPS").unwrap_or_default();
@@ -49,10 +54,7 @@ fn apps(root: &Path) -> Vec<PathBuf> {
         .map(|e| e.path())
         .filter(|p| p.join("tests").is_dir() && p.join("package.velt").is_file())
         .filter(|p| wanted(&p.file_name().unwrap().to_string_lossy()))
-        .filter(|p| {
-            cfg!(target_os = "linux")
-                || !WINDOWED.contains(&&*p.file_name().unwrap().to_string_lossy())
-        })
+        .filter(|p| builds_here(&p.file_name().unwrap().to_string_lossy()))
         .collect();
     apps.sort();
     apps
@@ -239,6 +241,7 @@ fn every_example_app_s_programs_check() {
     for app in std::fs::read_dir(&dir).unwrap().flatten() {
         let name = app.file_name().to_string_lossy().into_owned();
         if !app.path().is_dir()
+            || !builds_here(&name)
             || !(filter.is_empty() || filter.split(',').any(|f| f.trim() == name))
         {
             continue;
