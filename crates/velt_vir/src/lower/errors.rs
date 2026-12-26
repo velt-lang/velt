@@ -166,8 +166,11 @@ impl FnLower<'_, '_> {
             Ty::Unit => Place::local(self.temp(Ty::U8)),
             _ => Place::local(self.copy_to_temp(err, vt)),
         };
-        // A frozen write's error: the report is out of line (frozen_mark.rs `frozen_fault`).
-        if self.uncaught_glue != UncaughtVia::Inline {
+        // Out of line: a frozen write's error (frozen_mark.rs `frozen_fault`), and every error where
+        // all have one type (it may arrive as an `any` too): one may come after almost every call,
+        // and written out at each, the report was half of a large program.
+        let one = self.cx.hir.types().one_error.is_some();
+        if one || self.uncaught_glue != UncaughtVia::Inline {
             if self.uncaught_glue == UncaughtVia::StdErrorGlue && from == self.cx.any_ty() {
                 return self.uncaught_std_error(p);
             }
