@@ -2,6 +2,9 @@
 // `upgradeWebSocket`) is kept on its response, so that when the handler then throws or panics
 // the server closes it with 1011 (internal error), as a request whose handler failed is answered
 // 500 (#2156). Without it the client would wait on an open socket nobody serves.
+//
+// The response keeps a function that closes the socket, not the socket: only accepting one makes
+// that function, so a server that accepts none has no WebSocket code in its program.
 
 import { WebSocket, WebSocketKeepAlive } from "velt/net/websocket";
 import { HttpResponse } from "../response";
@@ -16,12 +19,19 @@ const INTERNAL_ERROR: i64 = 1011;
  * to the server's keep-alive (`webSocketIdleTimeout`).
  */
 export function keepSocket(res: HttpResponse, ws: WebSocket) {
+  const close = async () => {
+    try {
+      await ws.close(INTERNAL_ERROR);
+    } catch (e) {
+      // The connection is gone already.
+    }
+  };
   let watch: WebSocketKeepAlive | null = null;
   if (res instanceof Http1Response) {
-    res.socket = ws;
+    res.closeSocket = close;
     watch = res.webSockets;
   } else if (res instanceof H2Response) {
-    res.socket = ws;
+    res.closeSocket = close;
     watch = res.webSockets();
   }
   if (watch != null) {
@@ -34,20 +44,15 @@ export function keepSocket(res: HttpResponse, ws: WebSocket) {
  * (nothing happens if it closed it already, or accepted none).
  */
 export async function closeFailedSocket(res: HttpResponse) {
-  let ws: WebSocket | null = null;
+  let close: (() => Promise<void>) | null = null;
   if (res instanceof Http1Response) {
-    ws = res.socket;
-    res.socket = null;
+    close = res.closeSocket;
+    res.closeSocket = null;
   } else if (res instanceof H2Response) {
-    ws = res.socket;
-    res.socket = null;
+    close = res.closeSocket;
+    res.closeSocket = null;
   }
-  if (ws == null) {
-    return;
-  }
-  try {
-    await ws.close(INTERNAL_ERROR);
-  } catch (e) {
-    // The connection is gone already.
+  if (close != null) {
+    await close();
   }
 }

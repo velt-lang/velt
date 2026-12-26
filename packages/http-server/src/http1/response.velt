@@ -13,7 +13,7 @@
 import { BodyStream, clientGone, RequestController } from "velt/net/http";
 import { IoError } from "velt/io";
 import { TcpStream } from "velt/net";
-import { WebSocket, WebSocketKeepAlive } from "velt/net/websocket";
+import { WebSocketKeepAlive } from "velt/net/websocket";
 import { AbortSignal } from "velt/task";
 import { ClosedSink } from "../closed_sink";
 import { EventStream } from "../event_stream";
@@ -72,9 +72,9 @@ export class Http1Response extends HttpResponse implements BodySink, ClientEnd {
   noBody: bool = false;
   /// The connection was switched to another protocol (`upgrade`): the server lets it go.
   private switched: bool = false;
-  /// The WebSocket the handler accepted on the switched connection (websocket/failed.velt): it
-  /// is closed with 1011 if the handler then fails.
-  socket: WebSocket | null = null;
+  /// Closes the WebSocket the handler accepted on the switched connection with 1011, called if
+  /// the handler then fails (websocket/failed.velt).
+  closeSocket: (() => Promise<void>) | null = null;
   /// What watches the server's WebSockets (`webSocketIdleTimeout`), if anything does.
   webSockets: WebSocketKeepAlive | null = null;
   /// How long the client may take nothing of what was written (`writeTimeout`; 0: no limit).
