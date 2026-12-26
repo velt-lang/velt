@@ -292,8 +292,8 @@ impl PB {
     }
 
     /// Where an error was thrown and the uncaught report (velt_common `std_hooks.rs`
-    /// `set_thrown_at`, `fill_thrown_at`, `thrown_at`, `uncaught_report`), which a hand-built program has no std
-    /// for: the slot forwards to externs the interpreter keeps it with
+    /// `set_thrown_at`, `fill_thrown_at`, `thrown_at`, `uncaught_report`), which a hand-built
+    /// program has no std for: the slot forwards to externs the interpreter keeps it with
     /// (`velt_test_set_thrown_at`, `velt_test_thrown_at`); the report has nothing to wait for
     /// on one thread. Tests of the hooks themselves are goldens (lang/uncaught_*).
     fn uncaught_hooks(&mut self) {

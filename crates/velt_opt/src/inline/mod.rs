@@ -373,7 +373,8 @@ struct Site<'a> {
     from: &'a [FuncId],
     /// What the caller may still be charged ([`Budget::room`]).
     room: u64,
-    /// The callee's size: its [`cost_without_errors`], or in [`wants`] the size it will have by then.
+    /// The callee's size: its [`cost_without_errors`], or in [`wants`] the size it will have by
+    /// then.
     size: u64,
     /// In [`wants`], whether the callee will be a leaf by then ([`is_leaf`] once its own visit
     /// has inlined its calls); `None`: as its body is now.
@@ -583,7 +584,7 @@ fn inline_into(
             continue;
         }
         // Only a nested call in a loop asks, and only of a callee the nested limit would refuse.
-        let size = cost_without_errors(&program.aggs, target);
+        let size = cost_without_errors(program, target);
         let between = size > NESTED_LOOP_COST && size <= LOOP_COST;
         let is_nested = nested[here]
             || (in_loop[here]
@@ -681,7 +682,7 @@ fn wants(program: &Program, state: &mut State, budget: &Budget, sccs: &[Vec<Func
         .filter(|f| !budget.spends_own(f))
         .flat_map(direct_calls)
         .filter_map(|c| program.funcs.get(c.0 as usize))
-        .map(|f| cost_without_errors(&program.aggs, f))
+        .map(|f| cost_without_errors(program, f))
         .filter(|&c| c <= SHARE_COST)
         .sum();
     if most <= budget.remaining {
@@ -696,7 +697,7 @@ fn wants(program: &Program, state: &mut State, budget: &Budget, sccs: &[Vec<Func
     let mut wants = vec![0; n];
     // Per function, its size once visited.
     let mut grown: Vec<u64> = (program.funcs.iter())
-        .map(|f| cost_without_errors(&program.aggs, f))
+        .map(|f| cost_without_errors(program, f))
         .collect();
     // Per function, whether it is a leaf once visited (a reader whose only call, of a helper,
     // its visit inlines): what `decide` will see when its callers are visited.

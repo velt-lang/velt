@@ -15,7 +15,7 @@
 //!   count as an edit of every function that awaits it (or of `main`). A text names an aggregate
 //!   by the digest of its spelling, and statics deeper than 8 levels are named only, for speed.
 //!   The location an error records for an `Uncaught …` report (the argument of std's
-//!   `setThrownAt` and `fillThrownAt`) is left out: nearly every call into the standard library records one, so
+//!   `setThrownAt` and `fillThrownAt`) is left out: nearly every call that may throw records one, so
 //!   counting it would make an edit that only moves lines change `main` and force a restart. So
 //!   is every other text that says where in the source something is (`StaticData::position`).
 //! - [`Mode::Link`] (the cached std object, docs/internals/design/std-object.md): whether a

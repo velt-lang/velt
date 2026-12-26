@@ -1,0 +1,83 @@
+//! What a callee does after an error doesn't count in its size (`error_exits`, #7066).
+
+use super::*;
+use velt_vir::vir::{AggId, ExternId, Place, Proj, Stmt};
+
+/// Internal `name(x, out)`: `work` additions, a call of the throwing `inner(&r)`, and its error or
+/// the value put into the result at `out`, of the aggregate `result`; `drops` calls of `drop` on
+/// the error's way.
+fn throwing(
+    name: &str,
+    (work, drops): (usize, usize),
+    result: AggId,
+    (inner, drop): (ExternId, ExternId),
+) -> Function {
+    let mut fb = FuncBuilder::new(name, &[Ty::I64, Ty::Ptr], Ty::Unit, Linkage::Internal);
+    let (x, out) = (fb.param(0), fb.param(1));
+    let r = fb.local(Ty::Agg(result));
+    let (at, tag, failed) = (fb.local(Ty::Ptr), fb.local(Ty::U8), fb.local(Ty::Bool));
+    let mut b = fb.block();
+    for _ in 0..work {
+        fb.assign(b, x, bin(BinOp::Add, copy_local(x), int(1, Ty::I64)));
+    }
+    fb.assign(b, at, Rvalue::AddrOf(Place::local(r)));
+    b = fb.call(b, Callee::Extern(inner), vec![copy_local(at)], None);
+    fb.assign(b, tag, Rvalue::Use(copy_place(field(r, 0))));
+    fb.assign(b, failed, bin(BinOp::Ne, copy_local(tag), int(0, Ty::U8)));
+    let (mut bad, good) = (fb.block(), fb.block());
+    fb.branch(b, failed, bad, good);
+    let part = |n: u32| {
+        let mut p = deref(out, Ty::Agg(result));
+        p.proj.push(Proj::Field(n));
+        p
+    };
+    let unit = || Operand::Const(Const::Unit, Ty::Unit);
+    for _ in 0..drops {
+        bad = fb.call(bad, Callee::Extern(drop), vec![copy_local(x)], None);
+    }
+    for (b, tag, value) in [(bad, 1, copy_place(field(r, 1))), (good, 0, copy_local(x))] {
+        fb.push(b, Stmt::Assign(part(0), Rvalue::Use(int(tag, Ty::U8))));
+        fb.push(b, Stmt::Assign(part(1), Rvalue::Use(value)));
+        fb.ret(b, unit());
+    }
+    fb.finish()
+}
+
+/// Whether `main`'s three calls of a function with `work` and `drops` ([`throwing`]) are inlined,
+/// with its result an aggregate named `result`.
+fn inlined(result: &str, work: usize, drops: usize) -> bool {
+    let mut pb = ProgramBuilder::new();
+    let agg = pb.agg(result, 16, 8, &[(Ty::U8, 0), (Ty::I64, 8)]);
+    let inner = pb.ext("velt_test_inner", &[Ty::Ptr], Ty::Unit, false);
+    let drop = pb.ext("velt_test_drop", &[Ty::I64], Ty::Unit, false);
+    let callee = pb.add(throwing("callee", (work, drops), agg, (inner, drop)));
+    let mut fb = FuncBuilder::export("main", &[], Ty::I64);
+    let (r, at) = (fb.local(Ty::Agg(agg)), fb.local(Ty::Ptr));
+    let mut b = fb.block();
+    fb.assign(b, at, Rvalue::AddrOf(Place::local(r)));
+    for _ in 0..3 {
+        let args = vec![int(1, Ty::I64), copy_local(at)];
+        b = fb.call(b, Callee::Func(callee), args, None);
+    }
+    fb.ret(b, copy_place(field(r, 1)));
+    let main = pb.add(fb.finish());
+    let mut p = pb.finish();
+    inline(&mut p);
+    calls_to(&p.funcs[main.0 as usize], callee) == 0
+}
+
+/// `f32x4.fits`, where the array may be a view whose elements a trap reads: 47 with what follows
+/// an error, 36 without. In a program that computes with it, it stayed a call.
+#[test]
+fn what_follows_an_error_keeps_no_callee_from_being_inlined() {
+    assert!(inlined("Result<i64, Error>", 32, 0));
+    assert!(inlined("Result<i64, Error>", 32, 20), "drops on its way");
+    // A program's own type of that name says nothing about errors.
+    assert!(!inlined("main::Result<i64, Error>", 32, 20));
+}
+
+/// What it does without an error counts as before.
+#[test]
+fn a_callee_too_big_without_its_errors_stays_a_call() {
+    assert!(!inlined("Result<i64, Error>", 45, 0));
+}

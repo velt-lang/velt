@@ -6,56 +6,71 @@
 //! that is inlined, and a program that computes with it ran 15% more instructions.
 
 use velt_vir::vir::{
-    AggLayout, Const, Function, Operand, Place, Proj, Rvalue, Stmt, Terminator, Ty,
+    AggLayout, BasicBlock, BlockId, Callee, Const, Function, Operand, Place, Program, Proj, Rvalue,
+    Stmt, Terminator, Ty,
 };
 
 /// How the names of the aggregates start that hold a throwing function's result (`Result<T, E>`,
 /// velt_vir). A program's own types are named with their module's path.
 const RESULT: &str = "Result<";
 
+/// How the symbols start of the glue that reports an error as uncaught and ends the process
+/// (velt_vir `Glue::Uncaught`): what a function does with a callee's error that it can't throw.
+const REPORT: &str = "_Guncaught";
+
 /// `func`'s [`super::cost`] without the blocks that only lead out of it with an error, the tests
-/// that lead there (a callee's tag read and compared) and the tag of its own result set: as if
-/// neither it nor what it calls threw.
-pub(crate) fn cost_without_errors(aggs: &[AggLayout], func: &Function) -> u64 {
-    let size = |b: &velt_vir::vir::BasicBlock| {
-        1 + b.stmts.iter().filter(|s| !matches!(s, Stmt::Nop)).count() as u64
+/// that lead there (a callee's tag read and compared) and the tags set where there is none: about
+/// as if neither it nor what it calls threw.
+pub(crate) fn cost_without_errors(program: &Program, func: &Function) -> u64 {
+    let stmts = |b: &BasicBlock| {
+        let real = b.stmts.iter().filter(|s| !matches!(s, Stmt::Nop));
+        real.count() as u64
     };
-    let all: u64 = func.blocks.iter().map(size).sum();
-    let Some(errors) = error_blocks(aggs, func) else {
-        return all;
+    let Some(errors) = error_blocks(program, func) else {
+        return super::cost(func);
     };
-    let mut ways = 0;
-    for (b, error) in func.blocks.iter().zip(&errors) {
-        if *error {
-            ways += size(b);
-            continue;
-        }
-        let of_tags = |s: &&Stmt| match s {
-            Stmt::Assign(_, Rvalue::Use(Operand::Copy(from))) => is_result_tag(aggs, func, from),
-            Stmt::Assign(to, Rvalue::Use(Operand::Const(..))) => is_result_tag(aggs, func, to),
-            _ => false,
+    let to_error = |t: &BlockId| errors.get(t.0 as usize) == Some(&true);
+    let of_tag = |s: &&Stmt| match s {
+        Stmt::Assign(_, Rvalue::Use(Operand::Copy(from))) => is_result_tag(program, func, from),
+        Stmt::Assign(to, Rvalue::Use(Operand::Const(..))) => is_result_tag(program, func, to),
+        _ => false,
+    };
+    let mut cost = 0;
+    for (b, _) in func.blocks.iter().zip(&errors).filter(|(_, e)| !**e) {
+        let tags = b.stmts.iter().filter(of_tag).count() as u64;
+        let (own, passes) = match &b.term {
+            // The comparison with 0 goes with the test.
+            Terminator::Branch { then, els, .. } if to_error(then) || to_error(els) => {
+                (stmts(b).saturating_sub(tags + 1), true)
+            }
+            // A callee's tag handed on, where the callee was inlined.
+            Terminator::Goto(_) => (stmts(b) - tags, tags > 0),
+            _ => (stmts(b) - tags, false),
         };
-        ways += b.stmts.iter().filter(of_tags).count() as u64;
-        if let Terminator::Branch { then, els, .. } = &b.term {
-            let to = |t: &velt_vir::vir::BlockId| errors.get(t.0 as usize) == Some(&true);
-            // The comparison.
-            ways += u64::from(!b.stmts.is_empty() && (to(then) || to(els)));
-        }
+        // A block that does nothing else would not be there.
+        cost += own + u64::from(own > 0 || !passes);
     }
-    all.saturating_sub(ways)
+    cost
 }
 
-/// Per block, whether every way on from it makes `func`'s result an error or one of a callee's
-/// inlined into it. `None` where no block does.
-fn error_blocks(aggs: &[AggLayout], func: &Function) -> Option<Vec<bool>> {
+/// Per block, whether every way on from it makes `func`'s result an error, or one of a callee's
+/// inlined into it, or reports the error as uncaught. `None` where no block does.
+fn error_blocks(program: &Program, func: &Function) -> Option<Vec<bool>> {
     let throws = |s: &Stmt| match s {
         Stmt::Assign(to, Rvalue::Use(Operand::Const(Const::Int(tag), _))) => {
-            *tag != 0 && is_result_tag(aggs, func, to)
+            *tag != 0 && is_result_tag(program, func, to)
         }
         _ => false,
     };
+    let reports = |t: &Terminator| match t {
+        Terminator::Call {
+            callee: Callee::Func(f),
+            ..
+        } => (program.funcs.get(f.0 as usize)).is_some_and(|g| g.symbol.starts_with(REPORT)),
+        _ => false,
+    };
     let mut errors: Vec<bool> = (func.blocks.iter())
-        .map(|b| b.stmts.iter().any(throws))
+        .map(|b| reports(&b.term) || b.stmts.iter().any(throws))
         .collect();
     if !errors.contains(&true) {
         return None;
@@ -65,7 +80,7 @@ fn error_blocks(aggs: &[AggLayout], func: &Function) -> Option<Vec<bool>> {
     loop {
         let mut grew = false;
         for (i, b) in func.blocks.iter().enumerate().rev() {
-            let to = |t: &velt_vir::vir::BlockId| errors.get(t.0 as usize) == Some(&true);
+            let to = |t: &BlockId| errors.get(t.0 as usize) == Some(&true);
             let leads = match &b.term {
                 Terminator::Goto(t) | Terminator::Call { next: t, .. } => to(t),
                 Terminator::Branch { then, els, .. } => to(then) && to(els),
@@ -86,7 +101,7 @@ fn error_blocks(aggs: &[AggLayout], func: &Function) -> Option<Vec<bool>> {
 }
 
 /// Whether `place` is the tag of a throwing function's result.
-fn is_result_tag(aggs: &[AggLayout], func: &Function, place: &Place) -> bool {
+fn is_result_tag(program: &Program, func: &Function, place: &Place) -> bool {
     let Some((Proj::Field(0), before)) = place.proj.split_last() else {
         return false;
     };
@@ -98,5 +113,5 @@ fn is_result_tag(aggs: &[AggLayout], func: &Function, place: &Place) -> bool {
         },
         _ => return false,
     };
-    (aggs.get(agg.0 as usize)).is_some_and(|a| a.name.starts_with(RESULT))
+    (program.aggs.get(agg.0 as usize)).is_some_and(|a: &AggLayout| a.name.starts_with(RESULT))
 }
