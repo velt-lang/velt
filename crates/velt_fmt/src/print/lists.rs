@@ -135,6 +135,9 @@ impl<'a> Printer<'a> {
             let doc = print(self, entry);
             let mut parts = vec![self.leading_doc(&leading), doc];
             let mut trailing = self.comments.take_before(hi);
+            // `a /* b */, c`: before the comma, on the entry's line, a comment is the entry's.
+            let comma = self.comma_after(hi);
+            trailing.extend(self.comments.take_trailing(src, hi, comma, true));
             let last = i + 1 == entries.len();
             let next_lo = entries.get(i + 1).map_or(end, |n| range(n).0);
             trailing.extend(self.comments.take_trailing(src, hi, next_lo, last));
@@ -162,6 +165,18 @@ impl<'a> Printer<'a> {
             out.next = self.keep_below(out.dangling.last());
         }
         out
+    }
+}
+
+impl Printer<'_> {
+    /// Where the comma after an entry that ends at `hi` is; `hi` if none follows.
+    fn comma_after(&self, hi: u32) -> u32 {
+        let rest = self.code.get(hi as usize..).unwrap_or("");
+        let after = rest.trim_start();
+        match after.starts_with(',') {
+            true => hi + (rest.len() - after.len()) as u32,
+            false => hi,
+        }
     }
 }
 

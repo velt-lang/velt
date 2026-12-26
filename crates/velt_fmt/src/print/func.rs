@@ -316,26 +316,25 @@ impl<'a> Printer<'a> {
     }
 
     /// Where the comments of an arrow's parameters end when it has no return type: at its body,
-    /// but at `=>` when the body has a safety comment, which stays right above it.
+    /// but at `=>` when the body has a comment that stays right above it: a safety comment, or one
+    /// in parentheses with an element.
     fn arrow_params_end(&self, body: &ArrowBody, body_lo: u32) -> u32 {
-        if !matches!(body, ArrowBody::Expr(_)) || !self.starts_kept_line(body_lo) {
-            return body_lo;
+        let own_comment = match body {
+            ArrowBody::Expr(e) => self.starts_kept_line(body_lo) || self.keeps_comment(e),
+            ArrowBody::Block(_) => false,
+        };
+        let before = self.code.get(..body_lo as usize).unwrap_or("");
+        match before.rfind("=>").filter(|_| own_comment) {
+            Some(at) => at as u32,
+            None => body_lo,
         }
-        let mut before = self.src.get(..body_lo as usize).unwrap_or("");
-        while let Some(at) = before.rfind("=>") {
-            if !self.comments.covers(at as u32) {
-                return at as u32;
-            }
-            before = &before[..at];
-        }
-        body_lo
     }
 
     /// `head body` where `body` is an expression after `=>`: on the same line if it breaks
     /// nicely by itself (calls, literals, blocks...), else indented on the next line when long.
     pub(super) fn body_after(&mut self, head: Doc, body: &Expr) -> Doc {
         if super::jsx::is_jsx_layout(body) {
-            return cat![head, " ", self.expr_jsx_parens(body)];
+            return cat![head, " ", self.expr_on_same_line(body)];
         }
         if breaks_itself(body) && !self.starts_kept_line(body.span.lo) {
             return cat![head, " ", self.expr(body)];

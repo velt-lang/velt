@@ -23,6 +23,12 @@ impl Comment {
     pub(crate) fn needs_newline(&self) -> bool {
         !self.is_block || self.newline_after
     }
+
+    /// Does the code after it start a new line, for the rules that end a statement at a line
+    /// break? A block comment over several lines counts as one.
+    fn breaks_line(&self) -> bool {
+        self.needs_newline() || self.text.contains('\n')
+    }
 }
 
 /// Every comment in `src`, in source order (the lexer's view, so `//` inside a string, a
@@ -35,6 +41,36 @@ pub(crate) fn scan(src: &str) -> Vec<Comment> {
             comment(src, lo, hi, src[lo..].starts_with("/*"))
         })
         .collect()
+}
+
+/// A line of them, copied at once.
+const SPACES: &str = match std::str::from_utf8(&[b' '; 100]) {
+    Ok(spaces) => spaces,
+    Err(_) => "",
+};
+
+/// `src` with `comments`, all it has, replaced by spaces, byte for byte (their line breaks stay).
+pub(crate) fn blanked(src: &str, comments: &[Comment]) -> String {
+    let mut out = String::with_capacity(src.len());
+    let mut at = 0;
+    for c in comments {
+        let (lo, hi) = (c.lo as usize, c.hi as usize);
+        out.push_str(&src[at..lo]);
+        for (i, line) in src[lo..hi].split('\n').enumerate() {
+            if i > 0 {
+                out.push('\n');
+            }
+            let mut left = line.len();
+            while left > 0 {
+                let n = left.min(SPACES.len());
+                out.push_str(&SPACES[..n]);
+                left -= n;
+            }
+        }
+        at = hi;
+    }
+    out.push_str(&src[at..]);
+    out
 }
 
 fn comment(src: &str, lo: usize, hi: usize, is_block: bool) -> Comment {
@@ -57,11 +93,8 @@ pub(crate) struct Comments {
 }
 
 impl Comments {
-    pub(crate) fn new(src: &str) -> Comments {
-        Comments {
-            list: scan(src),
-            next: 0,
-        }
+    pub(crate) fn new(list: Vec<Comment>) -> Comments {
+        Comments { list, next: 0 }
     }
 
     /// All not-yet-printed comments starting before `pos`.
@@ -71,6 +104,14 @@ impl Comments {
             self.next += 1;
         }
         self.list[start..self.next].to_vec()
+    }
+
+    /// Does a not-yet-printed comment before `pos` put the code after it on a new line?
+    pub(crate) fn break_line_before(&self, pos: u32) -> bool {
+        self.list[self.next..]
+            .iter()
+            .take_while(|c| c.lo < pos)
+            .any(Comment::breaks_line)
     }
 
     /// Where the code before `at` ends: `at` without the whitespace and comments before it.
@@ -85,12 +126,6 @@ impl Comments {
                 _ => return at,
             }
         }
-    }
-
-    /// Is byte `at` part of a comment?
-    pub(crate) fn covers(&self, at: u32) -> bool {
-        let i = self.list.partition_point(|c| c.hi <= at);
-        self.list.get(i).is_some_and(|c| c.lo <= at)
     }
 
     /// Some not-yet-printed comment starts in `lo..hi`.
@@ -154,6 +189,14 @@ mod tests {
     }
 
     #[test]
+    fn blanks_comments_at_their_offsets() {
+        let src = "a /* é\n */ b; // é\nlet s = \"// no\";";
+        let out = blanked(src, &scan(src));
+        assert_eq!(out, "a      \n    b;      \nlet s = \"// no\";");
+        assert_eq!(out.len(), src.len());
+    }
+
+    #[test]
     fn records_line_endings() {
         let cs = scan("/* a */ x;\n/* b */\n// c   \n");
         assert!(!cs[0].newline_after && cs[1].newline_after);
@@ -163,7 +206,7 @@ mod tests {
     #[test]
     fn hands_out_in_order() {
         let src = "a; // t\n// l\nb;";
-        let mut c = Comments::new(src);
+        let mut c = Comments::new(scan(src));
         assert_eq!(c.take_trailing(src, 2, 100, true).len(), 1);
         assert_eq!(c.take_trailing(src, 7, 100, true).len(), 0);
         assert_eq!(c.take_before(13).len(), 1);
@@ -172,7 +215,7 @@ mod tests {
     #[test]
     fn finds_unprinted_comments_in_a_range() {
         let src = "// a\nx = { /* b */ };";
-        let mut c = Comments::new(src);
+        let mut c = Comments::new(scan(src));
         assert!(c.any_within(9, 20) && !c.any_within(18, 20));
         c.take_before(20);
         assert!(!c.any_within(0, 20));
