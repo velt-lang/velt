@@ -3,7 +3,8 @@
 //! type with n optional fields in a program with a proxy, had n * n / 2 of them: the spread of 80
 //! fields was 86,000 lines of VIR. The exits share their clean-up now, and the fields a later
 //! spread sets on the object just made are plain writes. The check: twice the fields give about
-//! twice the lines, and a field costs few.
+//! twice the lines, and a field costs few. A spread of many optional fields copies them by a function
+//! of the type (velt_vir spread_run.rs), so a second spread of the type adds little.
 
 mod no_window;
 mod test_dir;
@@ -89,6 +90,36 @@ console.log(probe(p, {{ f1: \"b\" }}).f0);
     )
 }
 
+/// `count` spreads `{ ...a, ...b }` of 40 optional fields in one function; `traps`: in a program
+/// whose proxies' traps may throw.
+fn spreads(count: usize, traps: bool) -> String {
+    let ty = fields(40, |i| format!("f{i}?: string"));
+    let each = fields(count, |_| "{ ...a, ...b }".into());
+    let p = match traps {
+        true => {
+            "new Proxy<Wide>({ f0: \"a\" }, {
+  get(t, k, r) {
+    if (k === \"no\") throw new RangeError(\"no\");
+    return Reflect.get(t, k, r);
+  },
+})"
+        }
+        false => "{ f0: \"a\" }",
+    };
+    format!(
+        "type Wide = {{ {ty} }};
+function probe(a: Wide, b: Wide): Wide[] {{ return [{each}]; }}
+const p: Wide = {p};
+console.log(probe(p, {{ f1: \"b\" }}).length);
+"
+    )
+}
+
+/// The lines each spread after the first adds to its function, a field.
+fn added(traps: bool) -> usize {
+    (probe_lines(&spreads(3, traps)) - probe_lines(&spreads(1, traps))) / 2 / 40
+}
+
 #[test]
 fn a_literal_whose_fields_throw_is_linear() {
     linear(|n| literal(n, false), 20, 45);
@@ -102,4 +133,12 @@ fn a_literal_whose_fields_throw_to_a_catch_is_linear() {
 #[test]
 fn a_spread_over_a_spread_is_linear() {
     linear(spread, 20, 100);
+}
+
+/// Its optional fields are copied by a function of the type: a field was 49 lines in each spread
+/// without a proxy, 91 with one.
+#[test]
+fn a_spread_calls_a_function_of_its_type() {
+    let (plain, traps) = (added(false), added(true));
+    assert!(plain <= 15 && traps <= 32, "{plain} and {traps}");
 }
