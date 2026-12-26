@@ -27,8 +27,10 @@ const TEST_SHARDS: usize = 6;
 /// (crates/veltc/tests/eager_std_identity.rs, `VELT_VIR_IDENTITY=all`), in a pull request that
 /// touches the code loading std on demand. In the golden shards it would add a third of the whole
 /// comparison to each (the sample's share already takes about 18 of a Linux shard's minutes), so
-/// it runs beside them instead: every golden is the sample eight times over.
-pub const IDENTITY_SHARDS: usize = 3;
+/// it runs beside them instead: every golden is the sample eight times over. In three jobs it took
+/// 46 and 52 minutes, and the third was cancelled at the 60 of its limit, its runner 1.4 times
+/// slower than the first's (2026-12-26).
+pub const IDENTITY_SHARDS: usize = 5;
 
 /// How many jobs check the goldens, and the WebAssembly goldens, of such a pull request: in debug
 /// mode only, and nobody waits for it as the pull requests of a train wait, so half the queue's
