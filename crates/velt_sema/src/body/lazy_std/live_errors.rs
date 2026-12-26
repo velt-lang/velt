@@ -131,6 +131,10 @@ fn may_print_error(cx: &mut Ctx) -> bool {
             todo.extend(cx.lazy.live.held.targs.iter().map(|&t| (t, other)));
             continue;
         }
+        // A type whose fields never end: the program is rejected (`crate::expansive_types`).
+        if matches!(&kind, TyKind::Adt(d, a) if cx.cut_growing(*d, a)) {
+            continue;
+        }
         let is_error = match &kind {
             TyKind::Adt(d, _) => extends(cx, *d, error),
             _ => false,
