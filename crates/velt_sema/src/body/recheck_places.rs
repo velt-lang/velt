@@ -27,26 +27,33 @@ pub(super) trait PerList {
 /// The lists of what a body's check adds that nothing but its order ties to it. Not the
 /// diagnostics: a reload finds the new ones at the end (`kept::check_again`).
 pub(super) fn each_list(cx: &mut Ctx, f: &mut impl PerList) {
-    f.list(&mut cx.throw_checks, &|l| l.throw_checks);
-    f.list(&mut cx.fn_sites.value_stores, &|l| l.value_stores);
-    f.list(&mut cx.thread_local_uses, &|l| l.thread_local_uses);
-    f.list(&mut cx.fresh_checks, &|l| l.fresh_checks);
-    f.list(&mut cx.fn_hiding, &|l| l.fn_hiding);
+    f.list(&mut cx.throw_checks, &|l| l.throw_checks as usize);
+    f.list(&mut cx.fn_sites.value_stores, &|l| l.value_stores as usize);
+    f.list(&mut cx.thread_local_uses, &|l| l.thread_local_uses as usize);
+    f.list(&mut cx.fresh_checks, &|l| l.fresh_checks as usize);
+    f.list(&mut cx.ctor_this_calls, &|l| l.this_calls as usize);
+    f.list(&mut cx.key_orders, &|l| l.key_orders as usize);
+    f.list(&mut cx.literal_orders, &|l| l.literal_orders as usize);
+    f.list(&mut cx.param_field_writes, &|l| l.param_writes as usize);
+    f.list(&mut cx.param_proxy_targets, &|l| l.param_proxies as usize);
+    f.list(&mut cx.fn_hiding, &|l| l.fn_hiding as usize);
     let c = &mut cx.object_copies;
-    f.list(&mut c.copies, &|l| l.copies);
-    f.list(&mut c.writes, &|l| l.writes);
-    f.list(&mut c.seen, &|l| l.seen);
-    f.list(&mut c.in_optional, &|l| l.in_optional);
-    f.list(&mut c.null_literals, &|l| l.null_literals);
-    f.list(&mut c.record_writes, &|l| l.record_writes);
-    f.list(&mut c.view_casts, &|l| l.view_casts);
-    f.list(&mut c.frozen, &|l| l.frozen);
-    f.list(&mut c.defines, &|l| l.defines);
-    f.list(&mut c.left_out.made, &|l| l.left_out);
-    f.list(&mut cx.fn_values, &|l| l.fn_values);
-    f.list(&mut cx.iface_writes.part_sites, &|l| l.part_sites);
-    f.list(&mut cx.iface_writes.write_sites, &|l| l.write_sites);
-    f.list(&mut cx.iface_writes.setterless, &|l| l.setterless);
+    f.list(&mut c.copies, &|l| l.copies as usize);
+    f.list(&mut c.writes, &|l| l.writes as usize);
+    f.list(&mut c.seen, &|l| l.seen as usize);
+    f.list(&mut c.in_optional, &|l| l.in_optional as usize);
+    f.list(&mut c.null_literals, &|l| l.null_literals as usize);
+    f.list(&mut c.record_writes, &|l| l.record_writes as usize);
+    f.list(&mut c.view_casts, &|l| l.view_casts as usize);
+    f.list(&mut c.frozen, &|l| l.frozen as usize);
+    f.list(&mut c.defines, &|l| l.defines as usize);
+    f.list(&mut c.left_out.made, &|l| l.left_out as usize);
+    f.list(&mut cx.fn_values, &|l| l.fn_values as usize);
+    f.list(&mut cx.iface_writes.part_sites, &|l| l.part_sites as usize);
+    f.list(&mut cx.iface_writes.write_sites, &|l| {
+        l.write_sites as usize
+    });
+    f.list(&mut cx.iface_writes.setterless, &|l| l.setterless as usize);
 }
 
 /// The bodies' own additions to the list whose length the function given tells.
