@@ -1,0 +1,9 @@
+import { appendFileSync } from "velt/fs";
+/** Temporary. */
+export function diag(s: string): void {
+  try {
+    appendFileSync("/tmp/diag.txt", s);
+  } catch (e) {
+    // Nothing.
+  }
+}

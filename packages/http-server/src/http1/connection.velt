@@ -4,6 +4,7 @@
 // every response to the requests one read brought (pipelining) leaves in one write. HTTP/2 when
 // the client asks for it (h2/).
 
+import { diag } from "../diag_tmp";
 import { TcpStream } from "velt/net";
 import { WebSocketKeepAlive } from "velt/net/websocket";
 import { AbortSignal, catchPanic, PanicError } from "velt/task";
@@ -308,6 +309,7 @@ export async function connection<E>(
       }
     } catch (e) {
       // The client went away.
+      diag("DIAG connection ends:" + ` ${e}\n`);
     }
     break again;
   }

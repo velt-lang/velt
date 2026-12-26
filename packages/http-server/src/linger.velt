@@ -3,6 +3,7 @@
 // an error or a graceful stop, with the client's frames still arriving), as nginx's and
 // Kestrel's.
 
+import { diag } from "./diag_tmp";
 import { TcpStream } from "velt/net";
 
 /// The most of the peer's remaining input that is read, the longest pause in it, and the
@@ -17,20 +18,26 @@ const LINGER_MAX_MS: i64 = 10000;
 /// `LINGER_MAX_MS` passed. The sending side is shut down already. Whether the peer may have more
 /// to send (`LINGER_BYTES` came).
 export async function linger(conn: TcpStream, scratch: u8[]): Promise<bool> {
+  const began = Date.now();
   const until = Date.now() + LINGER_MAX_MS;
   let left = LINGER_BYTES;
   while (left > 0) {
     const n = conn.tryRead(scratch);
     if (n == null) {
+      diag(`DIAG linger: end of input after ${Date.now() - began} ms, ${LINGER_BYTES - left} bytes` + "\n");
       return false;
     }
     if (n == 0) {
+      const w0 = Date.now();
       const rest = until - Date.now();
       if (rest <= 0) {
         return false;
       }
       const wait = rest < LINGER_PAUSE_MS ? rest : LINGER_PAUSE_MS;
       if (!(await conn.readableWithin(wait as number))) {
+        let late = -9;
+        try { const q = conn.tryRead(scratch); late = q == null ? -1 : q as i64 as number; } catch (e) { late = -2; }
+        diag(`DIAG linger: pause of ${Date.now() - w0} ms after ${w0 - began} ms, ${LINGER_BYTES - left} bytes; a read then gives ${late}` + "\n");
         return false;
       }
       continue;

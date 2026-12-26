@@ -11,6 +11,7 @@
 // nothing of the connection it was. Its wait is an idle one (sched_io_wait.velt `waitIdle`): the
 // program doesn't stay alive for it.
 
+import { diag } from "velt/net/diag_tmp";
 import { fnAddress, promiseAt } from "velt/lang/intrinsics";
 import { sysconf$net } from "#net-calls";
 import * as sys from "#net-sys";
@@ -104,6 +105,8 @@ async function linger(h: u64, of: u64): Promise<void> {
   let left = MAX_BYTES;
   const first = Buffer.alloc(FIRST);
   let more = false;
+  const began = now;
+  let why = "limit";
   while (left > 0) {
     const pause = now + PAUSE_NS;
     const deadline = pause < until ? pause : until;
@@ -113,15 +116,20 @@ async function linger(h: u64, of: u64): Promise<void> {
     // The large buffer isn't kept while the socket waits.
     const n = dropped(h, more ? Buffer.alloc(CHUNK) : first);
     if (n < 0) {
+      why = "end";
       break;
     }
     now = wt.now();
     // The pause was too long, or a counted run ends.
     if (now >= deadline || wt.idleEnded()) {
+      why = `pause, the read then ${n}, idleEnded ${wt.idleEnded()}`;
       break;
     }
     left -= n;
     more = more || n === (FIRST as i64);
+  }
+  if (left < MAX_BYTES - 100000 || why.startsWith("pause")) {
+    diag(`DIAG closeLingering: ${why} after ${(now - began) / 1000000} ms, ${MAX_BYTES - left} bytes` + "\n");
   }
   end(of);
 }

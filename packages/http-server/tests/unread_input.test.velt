@@ -2,6 +2,7 @@
 // writing, and reads all of the server's last words (a reset fails its next write, and on Windows
 // takes away what it had not read yet). Each test has the client's bytes arrive before the handler
 // goes on.
+import { diag } from "../src/diag_tmp";
 import { readDirSync } from "velt/fs";
 import { connect, connectTls, TcpStream } from "velt/net";
 import { platform } from "velt/os";
@@ -32,6 +33,7 @@ async function takes(c: TcpStream, data: string): Promise<bool> {
     await c.write(data);
     return true;
   } catch (e) {
+    diag(`DIAG client's write of ${data.length} failed:` + ` ${e}\n`);
     return false;
   }
 }

@@ -1,5 +1,6 @@
 // http-server (internal): `maxConnections`, the most connections a server has open at once.
 
+import { diag } from "./diag_tmp";
 import { TcpStream } from "velt/net";
 import { InTurn } from "./in_turn";
 
@@ -37,10 +38,14 @@ export class ConnectionLimit {
         this.dropEnded(LOOK_AT);
       }
       if (this.full()) {
+        diag(`DIAG refused: served ${this.served}, taken ${this.taken.size}, lingering ${TcpStream.lingering().length}` + "\n");
         return false;
       }
     }
     this.served++;
+    if (this.served > 2) {
+      diag(`DIAG served ${this.served}, taken ${this.taken.size}` + "\n");
+    }
     return true;
   }
 
