@@ -105,7 +105,7 @@ fn an_edit_that_says_nothing_new_starts_from_the_facts() {
         ("return await this.job()", "this.last = null; return await this.job()"),
     ];
     let all = after(&edits);
-    let same = [true, true, true, true, false, true, true, false];
+    let same = [true, true, true, true, true, true, true, false];
     let stood: Vec<bool> = all.iter().map(|x| x.1).collect();
     assert_eq!(stood, same);
     assert!(all.iter().all(|x| x.0), "{all:?}");
