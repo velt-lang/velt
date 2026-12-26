@@ -86,7 +86,7 @@ fn deleted_properties_and_record_refusals() {
 fn deleted_properties_and_std_code() {
     same_in_fewer_rounds(
         golden!("object_view_refused_absent_delete"),
-        golden!("any_array_length_generic"),
+        golden!("record_conversion_in_adapter"),
     );
 }
 
