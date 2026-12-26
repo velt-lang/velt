@@ -80,10 +80,10 @@ impl<'a> Printer<'a> {
         }
     }
 
-    /// `return value;` / `throw value;`
+    /// `return value;` / `throw value;`: the value starts on the keyword's line.
     fn keyword_value(&mut self, keyword: &str, value: Option<&Expr>) -> Doc {
         match value {
-            Some(v) => cat![keyword, " ", self.expr_jsx_parens(v), ";"],
+            Some(v) => cat![keyword, " ", self.expr_on_same_line(v), ";"],
             None => cat![keyword, ";"],
         }
     }
@@ -123,7 +123,7 @@ impl<'a> Printer<'a> {
         if let Some((binding, handler)) = catch {
             let binding = match binding {
                 // `catch (e: unknown)`: the annotation (`any` or `unknown`) is not in the AST.
-                Some(p) => match catch_annotation(self.src, p.span.hi) {
+                Some(p) => match catch_annotation(self.code, p.span.hi) {
                     Some(ty) => cat!["(", self.pattern(p), ": ", ty.to_string(), ") "],
                     None => cat!["(", self.pattern(p), ") "],
                 },

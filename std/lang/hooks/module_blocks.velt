@@ -4,8 +4,8 @@
 // alignment, its entry recorded before the initializers run (they read the slots written before
 // them and report each slot done, `ready`), then `init`, and `rest` too for a block that is not
 // the program's first (code `velt dev` swaps in with a state of its own: the root file's slots,
-// whose `main` does not run again). Normally one block;
-// `velt dev` brings one per state layout, while code still running from before keeps the old one.
+// whose `main` does not run again). Normally one block; `velt dev` brings a descriptor for each
+// version whose initializers changed, which takes over the running block (`takeOver`).
 // A slot read before its initializer ran is the runtime's uncaught `ReferenceError`.
 //
 // The caller holds the module lock, or no other thread can reach module state yet: the executor
@@ -106,7 +106,10 @@ const COUNT = new Atomic<u64>(0);
 const CAP = new Atomic<u64>(0);
 const ENTRY: usize = 24;
 
-/** The module descriptor's fields (rt_abi.md `ModuleDesc`): size, alignment, `init`, `drop`, `rest`. */
+/**
+ * The module descriptor's fields (rt_abi.md `ModuleDesc`): size, alignment, `init`, `drop`, `rest`,
+ * and in `velt dev` the address of the word that holds the last reload's record.
+ */
 const DESC_SIZE: usize = 0;
 const DESC_ALIGN: usize = 8;
 const DESC_INIT: usize = 16;
@@ -114,6 +117,25 @@ const DESC_DROP: usize = 24;
 /** Each slot's name, NUL-terminated, in slot order. */
 const DESC_NAMES: usize = 32;
 const DESC_REST: usize = 40;
+const DESC_REFRESH: usize = 48;
+
+/**
+ * A reload's record (velt_codegen_cl `dev/refresh.rs` makes it, before any code reaches the new
+ * descriptor): the record before it, the new version's descriptor and the one whose block it takes
+ * over, whether its initializers run now, whether the one that ran threw (the initializer says so:
+ * velt_vir `module_state.rs` `exit_initializer`), and the initializers to run: how many, then for
+ * each its slot, its function, and what became of it (0: not run yet).
+ */
+const R_PREV: usize = 0;
+const R_DESC: usize = 8;
+const R_FROM: usize = 16;
+const R_RUNNING: usize = 24;
+const R_THREW: usize = 32;
+const R_COUNT: usize = 40;
+const R_RUNS: usize = 48;
+const RUN: usize = 24;
+const RAN: usize = 1;
+const THREW: usize = 2;
 
 /**
  * How many of a block's slots are initialized, in the word this far before it as in its entry: a
@@ -198,12 +220,21 @@ function block(desc: usize): usize {
 
 /** The slots of block `state` below `n` are initialized. */
 function ready(state: usize, n: u64): void {
-  const at = entryOfBlock(state);
+  // One entry, or in `velt dev` one of each descriptor that took the block over.
+  const table = TABLE.load("relaxed") as usize;
+  const count = COUNT.load("relaxed") as usize;
+  let at: usize = 0;
+  for (let i: usize = 0; i < count; i++) {
+    const e = table + i * ENTRY;
+    if (ld(e + 8) === state) {
+      st(e + 16, n as usize);
+      at = e;
+    }
+  }
   if (at === 0) {
     // Every block has its entry before its initializers run (`newBlock`).
     return;
   }
-  st(at + 16, n as usize);
   st(state - READY_BEFORE, n as usize);
   BLOCK.store(state as u64, "relaxed");
   READY.store(n, "relaxed");
@@ -227,13 +258,13 @@ function dropAll(): void {
   READY.store(0, "relaxed");
   for (let i: usize = 0; i < n; i++) {
     const at = table + i * ENTRY;
-    // A program that stops before its root file's statements reached each declaration leaves
-    // slots that hold nothing to drop.
-    if (ld(at + 16) !== ALL_READY) {
-      continue;
-    }
     const desc = ld(at);
     const p = ld(at + 8);
+    // A program that stops before its root file's statements reached each declaration leaves
+    // slots that hold nothing to drop. A block taken over goes with its last descriptor.
+    if (ld(at + 16) !== ALL_READY || takenOver(table, i, n)) {
+      continue;
+    }
     // SAFETY: the descriptor's `drop` drops the block it initialized, once.
     unsafe {
       stateDrop(ld(desc + DESC_DROP), p);
@@ -266,16 +297,15 @@ function entryOf(desc: usize): usize {
   return 0;
 }
 
-/** The entry of block `p`, or 0. */
-function entryOfBlock(p: usize): usize {
-  const table = TABLE.load("relaxed") as usize;
-  const n = COUNT.load("relaxed") as usize;
-  for (let i: usize = 0; i < n; i++) {
-    if (ld(table + i * ENTRY + 8) === p) {
-      return table + i * ENTRY;
+/** Has an entry of `table` (of `n`) after the one at `i` the same block? */
+function takenOver(table: usize, i: usize, n: usize): bool {
+  const p = ld(table + i * ENTRY + 8);
+  for (let k = i + 1; k < n; k++) {
+    if (ld(table + k * ENTRY + 8) === p) {
+      return true;
     }
   }
-  return 0;
+  return false;
 }
 
 /** A new entry for `desc`'s block `p`, its slots below `done` initialized: its address. */
@@ -375,6 +405,13 @@ const C_ALIGN: usize = 16;
  * `init`, and `rest` too when it is not the program's first block. Its address.
  */
 function newBlock(desc: usize): usize {
+  const word = ld(desc + DESC_REFRESH);
+  if (word !== 0) {
+    const r = recordOf(ld(word), desc);
+    if (r !== 0) {
+      return takeOver(desc, r, newerEntry(ld(word), r));
+    }
+  }
   const p = allocBlock(desc);
   const first = COUNT.load("relaxed") === 0;
   use(addEntry(desc, p, 0));
@@ -387,6 +424,68 @@ function newBlock(desc: usize): usize {
       stateDrop(rest, p);
     }
   }
+  return p;
+}
+
+/**
+ * The record of a reload that gave `desc` the block of a descriptor reached before, from `r` back,
+ * or 0.
+ */
+function recordOf(r: usize, desc: usize): usize {
+  for (let at = r; at !== 0; at = ld(at + R_PREV)) {
+    if (ld(at + R_DESC) === desc) {
+      return entryOf(ld(at + R_FROM)) === 0 ? 0 : at;
+    }
+  }
+  return 0;
+}
+
+/**
+ * The entry of a version after the one of record `r` that took the block over already, or 0;
+ * `newest`: the last version's record. Code of the version of `r` reached module state only now, and
+ * the initializers ran since, as they are in the later one.
+ */
+function newerEntry(newest: usize, r: usize): usize {
+  for (let at = newest; at !== r; at = ld(at + R_PREV)) {
+    const e = entryOf(ld(at + R_DESC));
+    if (e !== 0) {
+      return e;
+    }
+  }
+  return 0;
+}
+
+/**
+ * The block of the version before for `desc`, a reload's version whose layout is the same and whose
+ * changed initializers `r` lists: they run over the values in the block, every other slot stays as
+ * it is. A value replaced is not dropped: code that runs since before the reload may hold it
+ * uncounted, as nothing assigns a module `const`. An initializer that throws reports the error and
+ * leaves its slot alone. A slot the root file's `main` has not reached yet is initialized there.
+ * With a `newer` entry (`newerEntry`) none runs.
+ */
+@noInline
+function takeOver(desc: usize, r: usize, newer: usize): usize {
+  const before = newer !== 0 ? newer : entryOf(ld(r + R_FROM));
+  const p = ld(before + 8);
+  const done = ld(before + 16);
+  use(addEntry(desc, p, done));
+  if (newer !== 0) {
+    return p;
+  }
+  st(r + R_RUNNING, 1);
+  const n = ld(r + R_COUNT);
+  for (let i: usize = 0; i < n; i++) {
+    const run = r + R_RUNS + i * RUN;
+    st(r + R_THREW, 0);
+    if (ld(run) < done) {
+      // SAFETY: the function is the initializer of that slot of the block's layout.
+      unsafe {
+        stateDrop(ld(run + 8), p);
+      }
+    }
+    st(run + 16, ld(r + R_THREW) === 0 ? RAN : THREW);
+  }
+  st(r + R_RUNNING, 0);
   return p;
 }
 

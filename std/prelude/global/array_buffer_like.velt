@@ -1,0 +1,3 @@
+// Global (loaded when a module names it): TypeScript's `ArrayBufferLike`, an `ArrayBuffer` in
+// Velt, which has no `SharedArrayBuffer`.
+export { ArrayBuffer as ArrayBufferLike } from "velt/lang/typed_array/core";

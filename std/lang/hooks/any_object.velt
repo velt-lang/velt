@@ -129,6 +129,11 @@ export function anyHasOwn(o: any, key: string | symbol): boolean {
   return Object.keys(o).includes(k);
 }
 
+/** `o.propertyIsEnumerable(key)` of an `any` `o`: one of the keys `Object.keys` lists. */
+export function anyOwnEnumerable(o: any, key: string | symbol): boolean {
+  return typeof key === "string" && Object.keys(o).includes(key as string);
+}
+
 // Apart from `anyHasOwn`, each called with a copy (`share`) and none listing the keys: so the
 // compiler still knows what the value of a caller's constant is, and inlines the one search of the
 // list, which an object of a few members is asked with.

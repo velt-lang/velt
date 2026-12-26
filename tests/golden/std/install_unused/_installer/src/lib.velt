@@ -1,0 +1,8 @@
+import { installOnWorkers } from "velt/task";
+
+export async function serve(n: i64): Promise<i64> {
+  const inst = installOnWorkers(n);
+  const got = await inst.spawnOn(0, async (value) => value);
+  await inst.release();
+  return got;
+}

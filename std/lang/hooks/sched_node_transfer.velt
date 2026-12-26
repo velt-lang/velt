@@ -205,3 +205,37 @@ function transferResult(n: usize): void {
     }
   }
 }
+
+/**
+ * Whether promise `f`, which a call gave for `spawn`, is a lazy one that the task that made it runs,
+ * which starts it then, as any promise handed over is: its result is transferred where it finishes,
+ * and not on the new task while the first one may still change the objects (velt_vir
+ * `async_fn/hand.rs`). It is one that awaits promises that task runs (sched.velt `schedBox`: a `Promise.all`
+ * a function returned, a converted promise), or a call given objects it holds (`schedCallStays`).
+ * Any other is an async function's call that didn't run yet: the new task runs it from its start.
+ */
+export function schedPromiseStays(f: usize): bool {
+  const n = lazyNode(f);
+  return n !== 0 && m.ld(n + nd.N_CX) === nd.STAYS;
+}
+
+/**
+ * Promise `f` is of a call that a function returns: the call was given objects that this task may
+ * hold, so it runs here if `f` is lazy and goes to `spawn` (`schedPromiseStays`).
+ */
+export function schedCallStays(f: usize): void {
+  const n = lazyNode(f);
+  if (n !== 0) {
+    m.st(n + nd.N_CX, nd.STAYS);
+  }
+}
+
+/** The node of promise `f`, 0 unless it is one that didn't start. */
+@inline("always")
+function lazyNode(f: usize): usize {
+  if (m.ld(f) !== fnAddress(nd.nodePoll)) {
+    return 0;
+  }
+  const n = nd.nodeOf(f);
+  return (m.load32(n + nd.N_FLAGS) & (nd.STARTED | nd.FINISHED)) === 0 ? n : 0;
+}

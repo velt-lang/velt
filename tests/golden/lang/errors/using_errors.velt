@@ -1,6 +1,6 @@
 // `using` misuse: a value without `[Symbol.dispose]()`, moving or reassigning a `using`
 // local, disposing of one explicitly, `await using` outside async functions, and malformed
-// cleanup methods, an explicit `[Symbol.dispose]()` through an interface.
+// cleanup methods, a generic class behind an interface.
 class Res {
   [Symbol.dispose]() {}
 }
@@ -29,7 +29,7 @@ interface Closable {
   [Symbol.dispose](): void;
 }
 
-class File implements Closable {
+class File<T> implements Closable {
   [Symbol.dispose]() {}
 }
 

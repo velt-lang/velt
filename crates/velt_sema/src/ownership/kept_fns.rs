@@ -40,7 +40,8 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::body::LocalKind;
-use crate::ctx::Ctx;
+use crate::ctx::{Ctx, Item};
+use crate::defs::BodyState;
 use crate::hir::{
     Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, LocalId, PassMode, UseMode,
 };
@@ -233,6 +234,17 @@ pub(super) fn any_kept(cx: &mut Ctx, fns: &[DefId]) -> bool {
         }
     }
     false
+}
+
+/// Do the functions that settle a promise, which keep the borrowed functions they are given, wait
+/// until something reaches them (`body::literal_hosts`)? The rules are on in such a program, as when
+/// they are checked: what it may do must not depend on whether it settles a promise.
+pub(super) fn settlers_wait(cx: &Ctx) -> bool {
+    let name = velt_common::std_item!(prelude_promise, "promiseWithResolvers");
+    let Some(Item::Def(d)) = cx.std_def(name) else {
+        return false;
+    };
+    cx.literal_hosts.waits(d) && (cx.try_fn(d)).is_some_and(|f| f.state == BodyState::Unchecked)
 }
 
 /// The functions of `fns` whose bodies the rules of [`KeptFns::on`] may visit differently:

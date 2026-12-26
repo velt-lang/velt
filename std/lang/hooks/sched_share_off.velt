@@ -1,8 +1,8 @@
 // velt/lang/hooks (internal): the executor's side of the off-task hub (share_off.velt, #2196
 // J): a share of the executor in Velt (sched_share.velt) where no task is current, or of a holder
 // of that hub, goes to the hub through the addresses `velt_main` armed (share_off_link.velt) in a
-// program with a function C calls. A program without one has no such share and loads none of
-// the hub.
+// program with a function C calls, or the first install on the workers did (sched_isolate.velt).
+// Any other program has no such share and loads none of the hub.
 
 import { addressCall, noInline } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
@@ -62,8 +62,13 @@ export function offTransfer(f: usize, glue: usize): void {
 
 /** The identity of `g`: its original's for a handle of the off-task hub, else its own. */
 export function offId(g: usize): u64 {
+  return offIdAs(g, m.ld(g));
+}
+
+/** `offId` of `g`, whose own poll is `poll` (a shared leaf's header has another one). */
+export function offIdAs(g: usize, poll: usize): u64 {
   const l = SHARE_OFF_LINK.load("acquire") as usize;
-  if (l === 0 || m.ld(g) !== m.ld(l + link.L_HANDLE)) {
+  if (l === 0 || poll !== m.ld(l + link.L_HANDLE)) {
     return g as u64;
   }
   // SAFETY: the hub's `shareOffId`, with a holder of it.

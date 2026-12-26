@@ -451,13 +451,20 @@ reload_goldens! {
     awaited_in_loop
     closed_server_exits
     closure_captures
+    closure_moved_async
     closure_removed
     compile_error
+    constant_in_component
+    constant_in_main
+    constant_read_later
     console_program
+    constant_starts_itself
     counted_change
     counted_seed
     fatal_keeps_stdout
+    first_std_module
     fn_identity_change
+    generator_expressions
     generic_edit
     graceful_stop
     hello_server
@@ -479,6 +486,7 @@ reload_goldens! {
     signature_change
     struct_field
     swap_in_a_round
+    text_between_tags
     told_of_swaps
     type_changes
     view_shapes
@@ -696,6 +704,28 @@ fn crash_during_reload_is_reported() {
         assert!(Instant::now() < deadline, "the new host does not serve v2");
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// A program that ends while its host takes a change in is reported as ended, not as reloaded: no
+/// process runs the new code until a new host does.
+#[test]
+fn a_program_that_ends_during_a_reload_is_reported_as_ended() {
+    let dir = TestDir::new();
+    let case = root().join("tests/reload/hello_server/1");
+    apply(&case, dir.path());
+    let main = std::fs::read_to_string(case.join("main.velt")).unwrap();
+    let dev = Dev::start_with_env(dir.path(), &[], &[("VELT_DEV_CRASH_ON_RELOAD", "exit")]);
+    let ok = |r: Result<Instant, String>| r.unwrap_or_else(|e| panic!("{e}"));
+    ok(dev.wait_stderr(Mark::default(), "velt dev: started"));
+    let mark = dev.mark();
+    save(&dir.path().join("main.velt"), main.replace("v1", "v2"));
+    let ended = "the running program exited during the reload (exit code 0); restarted it in ";
+    ok(dev.wait_stderr(mark, ended));
+    let lines = dev.stderr_since(mark);
+    assert!(
+        !lines.iter().any(|l| l.contains("hot-swapped")),
+        "{lines:?}"
+    );
 }
 
 /// A host that faults while it swaps says what it touched, on which thread and in which step of

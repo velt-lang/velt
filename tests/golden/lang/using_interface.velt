@@ -1,0 +1,131 @@
+// check: no leaks
+// `using`, `await using` and an explicit `[Symbol.dispose]()` of a value typed as an interface
+// (#4121): the hook of whatever it holds runs once per call or block, whoever else holds the object,
+// and never again when the object is freed. `Disposable` and `AsyncDisposable` are globals.
+class Named implements Disposable {
+  times = 0;
+  constructor(public name: string) {}
+  [Symbol.dispose]() {
+    this.times++;
+    console.log("closed", this.name, this.times);
+  }
+}
+
+class Loud extends Named {
+  override [Symbol.dispose]() {
+    console.log("loud");
+    super[Symbol.dispose]();
+  }
+}
+
+class Failing implements Disposable {
+  [Symbol.dispose]() {
+    throw new RangeError("dispose");
+  }
+}
+
+const literal = (name: string): Disposable => ({
+  [Symbol.dispose]() {
+    console.log("literal", name);
+  },
+});
+
+function leave(d: Disposable, how: number): number {
+  using x = d;
+  if (how === 1) {
+    return 1;
+  }
+  if (how === 2) {
+    throw new Error("body");
+  }
+  console.log("to the end");
+  return 0;
+}
+
+for (const how of [0, 1, 2]) {
+  for (const make of [
+    () => new Named("n") as Disposable,
+    () => new Loud("l") as Disposable,
+    () => literal("o"),
+    () => new Failing() as Disposable,
+  ]) {
+    try {
+      console.log(leave(make(), how));
+    } catch (e) {
+      const s = e as any;
+      console.log(s.name, s.error?.message, s.suppressed?.message);
+    }
+  }
+}
+
+// Held by something else too.
+const held = new Named("held");
+
+function twice(d: Disposable) {
+  using x = d;
+  d[Symbol.dispose]();
+}
+
+twice(held);
+{
+  using again = held;
+}
+console.log("still", held.name, held.times);
+const all: Disposable[] = [held, literal("in an array"), new Loud("also")];
+for (const d of all) {
+  d[Symbol.dispose]();
+}
+
+function maybe(d: Disposable | null) {
+  using x = d;
+  console.log("maybe", d === null);
+}
+
+maybe(null);
+maybe(literal("given"));
+
+// The interface's other members, one of the program's own, and a class with both hooks.
+interface Handle extends Disposable {
+  id: number;
+}
+
+interface Both extends AsyncDisposable, Disposable {}
+
+class Twofold implements Both {
+  async [Symbol.asyncDispose]() {
+    await null;
+    console.log("async");
+  }
+  [Symbol.dispose]() {
+    console.log("sync");
+  }
+}
+
+function handle(h: Handle): number {
+  using x = h;
+  return x.id;
+}
+
+console.log(
+  handle({
+    id: 7,
+    [Symbol.dispose]() {
+      console.log("handle", this.id);
+    },
+  }),
+);
+
+async function awaited(d: AsyncDisposable) {
+  await using x = d;
+  console.log("in");
+}
+
+await awaited(new Twofold());
+await awaited({
+  async [Symbol.asyncDispose]() {
+    console.log("async literal");
+  },
+});
+{
+  using s: Disposable = new Twofold();
+}

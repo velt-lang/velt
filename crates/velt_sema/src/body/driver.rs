@@ -8,7 +8,7 @@ use velt_syntax::ast;
 use super::{literal_locals, promise_in_state, recheck, recursion, FnCx, Frame, LocalKind, Want};
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, DefInfo, FnKind, FnSource, RetSource};
-use crate::hir::{self, Def, DefId, TyId};
+use crate::hir::{self, Def, DefId, ExprKind as H, TyId};
 use crate::resolve::TyEnv;
 
 #[path = "driver_fields.rs"]
@@ -38,6 +38,7 @@ pub(crate) fn check_bodies(cx: &mut Ctx) {
 /// the bodies recorded. Also after the app's bodies in a check by units (`crate::units`).
 pub(crate) fn finish_bodies(cx: &mut Ctx, from: u32) {
     // What the checked code refers to of the standard library's deferred definitions.
+    super::recheck::once_done::check_left(cx);
     super::lazy_std::reach(cx);
     super::returns::check_deferred(cx);
     static_copy_uses(cx);
@@ -48,6 +49,8 @@ pub(crate) fn finish_bodies(cx: &mut Ctx, from: u32) {
 }
 
 /// The errors of copies of static methods (`Ctx::copy_diags`) that the program uses, each once.
+/// Any other copy with one may still be called through a class held as `any`
+/// (`expr::class_statics`), and stops there ([`stop_copy`]).
 fn static_copy_uses(cx: &mut Ctx) {
     if cx.copy_diags.is_empty() {
         return;
@@ -66,16 +69,50 @@ fn static_copy_uses(cx: &mut Ctx) {
             break;
         }
     }
-    let mut seen = rustc_hash::FxHashSet::default();
+    let (mut seen, mut stopped) = (rustc_hash::FxHashSet::default(), used.clone());
     for (copy, d) in std::mem::take(&mut cx.copy_diags) {
+        if !used.contains(&copy) {
+            if stopped.insert(copy) {
+                stop_copy(cx, copy);
+            }
+            continue;
+        }
         let key = (
             format!("{:?}", d.labels.first().map(|l| l.span)),
             d.message.clone(),
         );
-        if used.contains(&copy) && seen.insert(key) {
+        if seen.insert(key) {
             cx.error(d);
         }
     }
+}
+
+/// The copy `copy` of a static method, which has an error the program doesn't see, ends the
+/// program when it is called: `TypeError: `C.name` …`.
+fn stop_copy(cx: &mut Ctx, copy: DefId) {
+    let (never, str_) = (cx.ty.never, cx.ty.str_);
+    // `Base.inc` for `Sub`: `Sub.inc`.
+    let method = (cx.static_copy_of.get(&copy)).map(|&m| cx.fn_info(m).name.clone());
+    let class = (cx.static_this.get(&copy)).and_then(|&d| cx.adt(d));
+    let (Some(method), Some(class)) = (method, class.map(|a| a.name.clone())) else {
+        return;
+    };
+    let method = method.rsplit('.').next().unwrap_or(&method);
+    let Some(Def::Fn(f)) = &mut cx.defs[copy.0 as usize] else {
+        return;
+    };
+    let span = f.span;
+    let msg = format!(
+        "TypeError: `{class}.{method}` of a class held as `any` is not supported yet (#5478)"
+    );
+    let e = |kind, ty| hir::Expr { kind, ty, span };
+    let msg = e(H::Lit(hir::Lit::Str(msg)), str_);
+    let stop = H::Call {
+        callee: hir::Callee::Intrinsic(hir::Intrinsic::Panic),
+        args: vec![msg],
+    };
+    let kind = hir::StmtKind::Expr(e(stop, never));
+    f.body.block.stmts.insert(0, hir::Stmt { kind, span });
 }
 
 /// A checker for an expression outside any function body (defaults, constants).
@@ -204,12 +241,10 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
             Some(fcx.untyped_global_init(e, mutable))
         }
         (None, Some(t)) if weak => Some(fcx.weak_global_null(t, decl_span)),
-        // `let x: T | undefined;` starts as `undefined`, as in JavaScript.
+        // `let x: T | undefined;` and `static x: T | undefined;` start as `undefined`, as in
+        // JavaScript.
         (None, Some(t))
-            if mutable
-                && owner.is_none()
-                && (fcx.cx.ty.nothing_of(t).is_some_and(|n| n.has_undefined())
-                    || fcx.cx.dynamic(t).is_some()) =>
+            if (mutable || owner.is_some()) && crate::any_defaults::takes_undefined(fcx.cx, t) =>
         {
             let u = ast::Expr {
                 id: ast::NodeId(u32::MAX),

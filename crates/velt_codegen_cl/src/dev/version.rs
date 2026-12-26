@@ -10,6 +10,7 @@ use cranelift_jit::{JITBuilder, JITModule};
 use rustc_hash::FxHashMap;
 use velt_vir::vir;
 
+use super::notes::NoteCode;
 use crate::module::{build_module, DevFunction, Naming};
 
 /// Address space reserved for one version's code, data and unwind records (committed up front
@@ -48,6 +49,8 @@ pub(crate) struct Inputs<'a> {
     pub shared_statics: &'a FxHashMap<usize, String>,
     /// The statics this version defines whose address the session keeps, by index.
     pub wanted_statics: &'a [usize],
+    /// How its code notes what an initializer reads.
+    pub notes: &'a NoteCode,
 }
 
 /// Compile `program` as described by `inputs`, appending the time of each step to `timings`.
@@ -64,6 +67,7 @@ pub(crate) fn compile(
         debug_info,
         shared_statics,
         wanted_statics,
+        notes,
     } = *inputs;
     let start = Instant::now();
     // JIT code runs on this machine: its own CPU features.
@@ -88,7 +92,7 @@ pub(crate) fn compile(
         &mut module,
         &*isa,
         program,
-        &Naming::Dev(names, shared_statics),
+        &Naming::Dev(names, shared_statics, notes),
     )?;
     #[cfg(all(windows, target_arch = "x86_64"))]
     let unwind = crate::unwind::jit_windows::JitUnwind::stage(&mut module, &built.unwind)?;

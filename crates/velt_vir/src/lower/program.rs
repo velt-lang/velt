@@ -31,6 +31,7 @@ impl<'h> Cx<'h> {
             fn_views: None,
             std_fns: std::cell::OnceCell::new(),
             keeps_roots: std::cell::OnceCell::new(),
+            lazy_tuples: std::cell::OnceCell::new(),
             link_slots: std::cell::OnceCell::new(),
             prelude_defs: std::cell::OnceCell::new(),
             weak_targets: std::cell::OnceCell::new(),
@@ -104,6 +105,7 @@ impl<'h> Cx<'h> {
             value_ids: FxHashMap::default(),
             reassigned_slots: None,
             assigned_fields: None,
+            captured_types: None,
             key_orders: None,
             fn_writes: None,
             prelude_error: None,
@@ -131,18 +133,24 @@ impl<'h> Cx<'h> {
             tracked_size: FxHashMap::default(),
             quiet: FxHashMap::default(),
             lazy_returns: FxHashMap::default(),
+            lazy_hands: FxHashMap::default(),
             field_writes: None,
             value_params: None,
             dispose_types: FxHashMap::default(),
             known_calls: None,
             callee_stores: FxHashMap::default(),
+            readers: FxHashMap::default(),
             plain_returns: FxHashMap::default(),
             literal_returns: FxHashMap::default(),
             callees: vec![],
             callee_ids: FxHashMap::default(),
             str_objects: FxHashMap::default(),
             shapes_made: FxHashMap::default(),
+            watch_descs: FxHashMap::default(),
             str_box_words: FxHashMap::default(),
+            finds_keys_in_tables: false,
+            key_tables: FxHashMap::default(),
+            text_tables: FxHashMap::default(),
             symbol_records: Default::default(),
             boxing,
             facts: Default::default(),
@@ -171,6 +179,7 @@ impl<'h> Cx<'h> {
             cur_own: false,
             cur_own_deep: false,
             by_mode_target: None,
+            asks_mode: FxHashSet::default(),
             closure_parents: FxHashMap::default(),
             nothing_clashes: vec![],
             too_large: vec![],
@@ -196,7 +205,8 @@ impl<'h> Cx<'h> {
         // An async main is reached through its poll function (entry.rs), not its constructor.
         match self.hir.entry() {
             Some(e) if self.is_async_fn(e) => self.func(Work::Poll(e, vec![])),
-            Some(e) => self.func(Work::Fn(e, vec![])),
+            // In the version its entry calls (entry.rs `call_main`).
+            Some(e) => self.func_direct(Work::Fn(e, vec![]), super::LkMode::Plain),
             None => return,
         };
         if self.entries {
@@ -318,6 +328,8 @@ impl<'h> Cx<'h> {
                 | Work::Deferred(_)
                 | Work::Main
                 | Work::ModuleInit(..)
+                | Work::ModuleSlot(_)
+                | Work::Constant(_)
                 | Work::ModuleDrop
                 | Work::ModuleCopy
                 | Work::StaticsDrop
@@ -348,6 +360,18 @@ impl<'h> Cx<'h> {
         let id = FuncId(self.funcs.len() as u32);
         self.funcs.push(None);
         self.work_map.insert(work.clone(), id);
+        if let Work::Checked(w) = &work {
+            // A program's function is called in its caller's mode; one of std's that asks calls
+            // the program's code through a pointer. Glue runs a dispose at most.
+            let runs = match **w {
+                Work::Fn(..) => false,
+                Work::Glue(_, ty) => self.drops_dispose(ty),
+                _ => true,
+            };
+            if runs {
+                self.asks_mode.insert(id);
+            }
+        }
         if self.user_site != velt_common::Span::DUMMY {
             self.fn_sites.insert(id, self.user_site);
             self.inst.outer_sites.insert(id, self.inst.site);

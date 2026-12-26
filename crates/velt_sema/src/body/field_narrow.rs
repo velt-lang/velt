@@ -211,7 +211,8 @@ impl FnCx<'_, '_> {
             || (self.is_narrowed(t)
                 && !asked
                 && !self.needs_payload(span, exp, want, local_path, h.ty));
-        if payload.is_some() && raw {
+        // Nor does a `const` that something since the test may have given another value.
+        if raw && (payload.is_some() || some.is_some() && self.raw_read == Some(span)) {
             return h;
         }
         // The same for a path narrowed to several members by a `switch` (or tested through `x!`):

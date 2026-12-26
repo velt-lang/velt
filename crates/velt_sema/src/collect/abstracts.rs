@@ -4,7 +4,7 @@
 
 use velt_common::Diagnostic;
 
-use super::classes::{base_of_def, has_default};
+use super::classes::base_of_def;
 use crate::ctx::Ctx;
 use crate::hir::DefId;
 
@@ -27,7 +27,7 @@ pub(super) fn record(cx: &mut Ctx, adts: &[DefId]) {
 }
 
 /// The instance method `key` class `d` inherits from its nearest ancestor declaring it (`None`
-/// when it has none, or gets it as an interface default).
+/// when none does; an interface's default is no class's).
 pub(super) fn inherited(cx: &Ctx, d: DefId, key: &str) -> Option<DefId> {
     let mut cur = base_of_def(cx, d);
     for _ in 0..64 {
@@ -35,9 +35,6 @@ pub(super) fn inherited(cx: &Ctx, d: DefId, key: &str) -> Option<DefId> {
         let a = cx.adt(c)?;
         if let Some(m) = a.methods.get(key).filter(|m| !m.is_static) {
             return Some(m.def);
-        }
-        if has_default(cx, c, key) {
-            return None;
         }
         cur = base_of_def(cx, c);
     }
