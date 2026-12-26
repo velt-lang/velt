@@ -182,7 +182,6 @@ fn a_refused_program_is_the_program_without_views() {
         "object_view_refused_readonly",
         "object_view_refused_record",
         "object_view_refused_record_delete",
-        "object_view_refused_set",
         "object_view_refused_throws",
         "object_view_refused_wider",
     ] {

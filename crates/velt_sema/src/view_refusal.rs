@@ -42,7 +42,8 @@
 //! write to one of the others must store a value of the object's own field's type
 //! ([`Ctx::takes_write`]): `c.x = v`, or an interface's or a bound's setter. A write through a
 //! key known only at run time (`c[k] = v` in a generic body), or through `any` where a value of
-//! the view's type may have become one, has no such value, but a tag takes any (view_refusal/tested.rs).
+//! the view's type may have become one, has no such value, but a tag takes any, and a view may be
+//! made all the same, where the write is tested as it is made ([`tested`]).
 //!
 //! **Copied keys.** A spread of a view (`{ ...v }`, a rest pattern) copies the object's own keys,
 //! those the view's type lacks into the hidden field of the new object (`crate::extra_keys`).
@@ -63,8 +64,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::any_iface_sites::std_def;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
-use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, LocalDef, TyId, TyKind};
-use crate::key_order::SPREAD_RESULT;
+use crate::hir::{Def, Expr, LocalDef, TyId, TyKind};
 use crate::object_copies::holders::{Held, Holders};
 use crate::visit_ref as visit;
 
@@ -77,15 +77,14 @@ mod known;
 mod lists;
 mod only_read;
 mod same_type;
-mod stored;
 mod strings;
 mod tested;
 mod wide;
+mod writes;
 
 pub(crate) use assumed::ViewsFound;
 use assumed::{assumed_now, grow, more_than};
 use known::Known;
-use stored::{absent, stored};
 
 /// A write to a field of an object type, or to an interface's member of that name (no type).
 struct Write {
@@ -132,6 +131,8 @@ pub(crate) enum Fit {
     /// `string`), whose writes are checked, with the object types within that must fit
     /// (view_refusal/wide.rs).
     Wide(Vec<(TyId, TyId)>),
+    /// A method of the class, which a write would replace: the write is refused.
+    Method,
 }
 
 impl Ctx<'_> {
@@ -319,7 +320,8 @@ impl Ctx<'_> {
             // With fields of wider types where a copy could be told from the object.
             if may && !fits && !getter && !record && self.cast_told(s, t, &mut known) {
                 seen.clear();
-                known.tested.on = self.stops_otherwise(s, t);
+                known.tested.on =
+                    self.stops_otherwise(s, t) || self.cast_seen((s, t), &uses, &mut known);
                 fits = self.views_as(s, t, (&uses, &mut known, true), &mut seen);
             }
             known.tested.end(fits);
@@ -337,6 +339,7 @@ impl Ctx<'_> {
             }
         }
         let extended = self.extended_by(&out, &uses, &mut known);
+        self.keep_unseen_copies(&known.tested);
         self.object_impls.views.tested = known.tested.found;
         (out, all, extended)
     }
@@ -393,7 +396,8 @@ impl Ctx<'_> {
                     }
                     continue;
                 }
-                Fit::Same | Fit::Missing { .. } => continue,
+                Fit::Method if !known.tested.method(uses, (from, to), name) => return false,
+                Fit::Same | Fit::Missing { .. } | Fit::Method => continue,
                 Fit::Read | Fit::Present => &[][..],
                 Fit::Checked(part) | Fit::Unwritten(part) => part.as_slice(),
                 Fit::Wide(parts) => parts,
@@ -497,6 +501,10 @@ impl Ctx<'_> {
                         fit => fit,
                     };
                     (h, fit)
+                }
+                None if known.tested.on && self.replaces_method(from, &name, w) => {
+                    shared = true;
+                    (w, Fit::Method)
                 }
                 None => match self.missing_fit(from, w, !optional) {
                     Fit::Unwritten(_) if !optional => return None,
@@ -694,78 +702,5 @@ impl Ctx<'_> {
             }
         }
         out
-    }
-
-    /// The write `e` makes, if it is one; `Err` for one that fills the new object of a spread
-    /// (`{ ...r }`, a local of `locals`), which nothing else holds yet (`spread_posts.rs`).
-    fn field_write(&self, e: &Expr, locals: &[LocalDef]) -> Option<Result<Write, Write>> {
-        let back = || self.object_impls.views.write_backs.contains(&e.span);
-        let (place, value) = match &e.kind {
-            E::Call { .. } if back() => return None,
-            E::Assign { place, value } => (place, stored(value)),
-            E::CompoundAssign { place, .. } => (place, place.ty),
-            E::Call {
-                callee: Callee::Dyn { slot, .. },
-                args,
-            } => {
-                let TyKind::Dyn(i, _) = self.ty.kind(args.first()?.ty) else {
-                    return None;
-                };
-                return self.setter_write(*i, *slot, args).map(Ok);
-            }
-            E::Call {
-                callee: Callee::ParamMethod { iface, slot, .. },
-                args,
-            } => return self.setter_write(*iface, *slot, args).map(Ok),
-            _ => return None,
-        };
-        let mut place = &**place;
-        while let E::UnwrapSome(x, _) | E::UnwrapVariant { expr: x, .. } | E::Downcast(x) =
-            &place.kind
-        {
-            place = x;
-        }
-        let E::Field { base, index, .. } = &place.kind else {
-            return None;
-        };
-        let mut t = base.ty;
-        while let Some(inner) = match self.ty.kind(t) {
-            TyKind::Option(inner, _) | TyKind::Shared(inner) => Some(*inner),
-            _ => None,
-        } {
-            t = inner;
-        }
-        let TyKind::Adt(d, _) = self.ty.kind(t) else {
-            return None;
-        };
-        let name = self.adt(*d)?.fields.get(*index as usize)?.name.clone();
-        let w = Write {
-            at: Some(t),
-            name,
-            value: Some(value),
-            delete: matches!(&e.kind, E::Assign { value, .. } if absent(value)),
-        };
-        let spread = matches!(&base.kind, E::Local(l, _)
-            if locals.get(l.0 as usize).is_some_and(|l| l.name == SPREAD_RESULT));
-        Some(if spread { Err(w) } else { Ok(w) })
-    }
-
-    /// A call of slot `slot` of interface `iface`: a write where it is a setter.
-    fn setter_write(&self, iface: DefId, slot: u32, args: &[Expr]) -> Option<Write> {
-        let (i, slot) = (self.iface(iface)?, slot as usize);
-        let name = match i.methods.get(slot) {
-            Some(m) => m.name.strip_prefix("set ")?.to_string(),
-            // A field's (`Ctx::setter_slot`).
-            None => {
-                let field = slot.checked_sub(i.methods.len() + i.fields.len())?;
-                i.fields.get(field)?.name.clone()
-            }
-        };
-        Some(Write {
-            at: None,
-            name,
-            value: Some(stored(args.last()?)),
-            delete: false,
-        })
     }
 }

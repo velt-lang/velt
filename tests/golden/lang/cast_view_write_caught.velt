@@ -1,0 +1,70 @@
+// check: no leaks
+// A value that an object cast to another type can't hold is refused where it is written: a `catch`
+// takes the error, and the object keeps what it has (#7243). So is one that would replace a method
+// of a class's instance (#7283). Node, whose objects hold anything, takes each of them.
+type T = { m: { n: number } | null; z: string | number; tags: (string | null)[] };
+class Big {
+  m = { n: 1, k: 2 };
+  z = "z";
+  tags = ["t"];
+  q = 1;
+}
+function put(t: T, k: number): void {
+  if (k === 0) t.m = null;
+  if (k === 1) t.z = 5;
+  if (k === 2) t.tags = [null];
+  if (k === 3) t.z = "fits";
+}
+const b = new Big();
+for (let k = 0; k < 4; k++) {
+  try {
+    put(b as unknown as T, k);
+    console.log("written");
+  } catch (e) {
+    console.log(e instanceof TypeError ? e.message : "another error");
+  }
+}
+console.log(JSON.stringify(b));
+
+class Base {
+  v = 1;
+  hello(): string {
+    return "base" + this.v;
+  }
+}
+type Hello = { hello: () => string };
+function replace(v: unknown): void {
+  (v as Hello).hello = () => "own";
+}
+const x = new Base();
+try {
+  replace(x);
+} catch (e) {
+  console.log(String(e));
+}
+let l = x as unknown as { hello: () => string; v: number };
+l.v = 4;
+try {
+  l.hello = () => "own";
+} catch (e) {
+  console.log(String(e));
+}
+console.log(x.hello());
+
+// A function that casts what it is given, where a caller keeps its object.
+interface Opts {
+  port: number | string;
+  name: string;
+}
+function normalize(o: unknown): Opts {
+  const r = o as Opts;
+  r.port = String(r.port);
+  return r;
+}
+const cfg = { port: 80, name: "kept", more: 1 };
+try {
+  console.log(normalize(cfg).port);
+} catch (e) {
+  console.log(String(e));
+}
+console.log(cfg.name, cfg.port);
