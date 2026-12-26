@@ -178,6 +178,9 @@ impl Cx<'_> {
             if !matches!(a.base.map(|b| self.raw_kind(b)), Some(TyKind::Adt(b, _)) if *b == d) {
                 continue;
             }
+            if a.absent || self.never_thrown(a) {
+                continue;
+            }
             if a.generics != 0 {
                 return None;
             }
@@ -188,6 +191,13 @@ impl Cx<'_> {
                 .map(|s| self.intern(TyKind::Adt(s, vec![])))
                 .collect(),
         )
+    }
+
+    /// Is `a` the class of a thrown value that is no `Error` (std/lang/hooks/thrown.velt), in a program
+    /// that throws none? It extends `Error` and holds an `unknown`, but there is no value of it.
+    fn never_thrown(&self, a: &hir::AdtDef) -> bool {
+        a.name == velt_common::std_item!(lang_hooks_thrown, "ThrownValue")
+            && !self.std_used("thrownValue")
     }
 
     /// Can a value of `t` reach a function or interface value (the many-threads check,
@@ -338,7 +348,7 @@ impl Cx<'_> {
             let hir::Def::Adt(a) = self.hir.def(s) else {
                 continue;
             };
-            if a.absent {
+            if a.absent || self.never_thrown(a) {
                 continue;
             }
             if a.generics != 0 {

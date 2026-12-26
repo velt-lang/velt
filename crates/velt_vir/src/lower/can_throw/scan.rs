@@ -9,6 +9,7 @@ use velt_sema::hir::{
 
 use super::super::any_proxy::PRELUDE_PROXY;
 use super::super::frame_envs::children;
+use super::super::proxy_typed::own_slots;
 use super::promises::Walked;
 use super::types::viewable;
 use super::Source;
@@ -336,7 +337,7 @@ impl<'p> Scan<'p, '_> {
         // (A `struct` is a value of its own, never a proxy.)
         let object = |t| match self.p.types.kind(t) {
             TyKind::Adt(d, _) => !matches!(self.p.def(*d), Def::Adt(a) if a.kind == AdtKind::Struct
-                    || NO_PROXY.contains(&a.name.as_str())),
+                    || NO_PROXY.contains(&a.name.as_str()) || own_slots(a)),
             TyKind::Dyn(..) => true,
             _ => false,
         };

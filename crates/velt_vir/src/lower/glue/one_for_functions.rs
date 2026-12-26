@@ -2,10 +2,10 @@
 //! takes and gives, so what copies, drops, prints or compares one, and what reads a member of one
 //! held as `any`, is the same code for each type. A program that uses `any` has a table for every
 //! function type it holds as one, with some 8 KB of such code each; the tables share it, under the
-//! name of the type `() => void`, or of `(x: any) => any` where the trace of weak maps visits the one
-//! kind of function and not the other.
+//! name of the first of a few types ([`Cx::functions_ones`]) that the trace of weak maps visits as it
+//! visits the function: `() => void`, for most programs.
 
-use velt_sema::hir::TyKind;
+use velt_sema::hir::{TyId, TyKind};
 
 use super::super::{Cx, Work};
 use super::Glue;
@@ -71,23 +71,43 @@ impl Cx<'_> {
         // What the trace of weak maps visits of a function's environment is told by its type, and
         // decides how its box in an interface value is held (`shared_dyn_box`).
         let refers = self.refers(ty);
-        let mut ones = vec![(vec![], self.intern(TyKind::Unit))];
-        if self.hir.any_impl().is_some() {
-            let any = self.any_ty();
-            ones.push((vec![any], any));
-        }
-        let throws = self.intern(TyKind::Never);
-        for (params, ret) in ones {
-            let one = self.intern(TyKind::FnPtr {
-                params,
-                ret,
-                throws,
-                rest: false,
-            });
+        for one in self.functions_ones() {
             if self.refers(one) == refers {
                 return Work::Glue(g, one);
             }
         }
         work
+    }
+
+    /// The types whose glue stands for that of all function types, in the order they are asked. What
+    /// a type refers to is what the closures made at it hold, and those are told apart by what they
+    /// throw too (boxing/cycles_keys.rs): where every error is an `Error`, a closure is of a type
+    /// that throws one. No closure takes a `never`, so the last refers to nothing.
+    fn functions_ones(&mut self) -> Vec<TyId> {
+        let (unit, never) = (self.intern(TyKind::Unit), self.intern(TyKind::Never));
+        let mut shapes = vec![(vec![], unit)];
+        if self.hir.any_impl().is_some() {
+            let any = self.any_ty();
+            shapes.push((vec![any], any));
+        }
+        let mut of = vec![];
+        for throws in [Some(never), self.hir.types().one_error] {
+            of.extend(
+                throws.into_iter().flat_map(|t| {
+                    (shapes.iter()).map(move |(params, ret)| (params.clone(), *ret, t))
+                }),
+            );
+        }
+        of.push((vec![never], unit, never));
+        (of.into_iter())
+            .map(|(params, ret, throws)| {
+                self.intern(TyKind::FnPtr {
+                    params,
+                    ret,
+                    throws,
+                    rest: false,
+                })
+            })
+            .collect()
     }
 }
