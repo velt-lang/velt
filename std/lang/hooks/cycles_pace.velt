@@ -11,8 +11,11 @@ import { COMPACT, GROUPS, YOUNG, step } from "./cycles_steps";
 import { R_FREED, R_HELD, R_JOINS, R_PHASE } from "./cycles_notes";
 import * as ts from "./cycles_roots";
 
-/** The objects of a set (those left by the last collection, and joined since) that make it large. */
-const LARGE: usize = 0x10000;
+/**
+ * The objects of a set (those left by the last collection, and joined since) that make it large.
+ * A smaller one is collected whole, which takes less time in all where the set really grew.
+ */
+const LARGE: usize = 0x40000;
 
 /**
  * The slots a share looks at for each object that joined. A search goes over the slots of a set in

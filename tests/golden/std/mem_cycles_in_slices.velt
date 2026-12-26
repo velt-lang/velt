@@ -1,6 +1,6 @@
 // check: no leaks
 // check: also with VELT_THREADS=1
-// A collection of a large set runs in slices (#3119): with a tree of 80,000 live nodes, dropped rings are
+// A collection of a large set runs in slices (#3119): with a tree of 300,000 live nodes, dropped rings are
 // freed a few thousand at a time, not all at one `new`, and a slice takes nothing for garbage that the
 // program moves between two of them.
 import { cycles } from "velt/mem";
@@ -62,12 +62,14 @@ function count(item: Item): number {
 }
 
 function main(): void {
-  const all = tree(80_000);
+  const all = tree(300_000);
+  // The whole tree is in the set.
+  cycles.collect();
   const start = cycles.stats();
   let most = 0;
   let sum = 0;
   let freed = start.freed;
-  for (let i = 0; i < 600_000; i++) {
+  for (let i = 0; i < 1_200_000; i++) {
     sum += ring(1);
     if (i % 16 === 0) {
       move(all, (i * 7919) % all.length, (i * 104_729) % all.length);
@@ -79,7 +81,7 @@ function main(): void {
   const end = cycles.stats();
   console.log("sum", sum, "nodes", count(all[0]));
   console.log("collected more than once", end.runs - start.runs > 1);
-  console.log("most of it freed", freed - start.freed > 600_000);
+  console.log("most of it freed", freed - start.freed > 1_200_000);
   console.log("at most a few thousand at once", most < 5000, most > 0);
 }
 

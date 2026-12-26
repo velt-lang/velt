@@ -1,4 +1,4 @@
-sum 1800000 nodes 80000
+sum 3600000 nodes 300000
 collected more than once true
 most of it freed true
 at most a few thousand at once true true
