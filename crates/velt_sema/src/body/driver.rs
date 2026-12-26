@@ -165,12 +165,13 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
             // Also through the functions a closure calls (`closure_error`): they run with it (#3310).
             if cx.fn_value_depth > 0 {
                 let (name, how) = (g.name.clone(), if chain.is_empty() { "" } else { &through });
+                let keyword = if g.mutable { "let" } else { "const" };
                 cx.error(
                     Diagnostic::error(
                         format!("type annotation needed for `{name}`: a closure in its initializer uses it{how}"),
                         span,
                     )
-                    .with_note(format!("write its type, e.g. `const {name}: T = …`")),
+                    .with_note(format!("write its type, e.g. `{keyword} {name}: T = …`")),
                 );
                 cx.global_cycles += 1;
                 return;

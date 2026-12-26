@@ -296,6 +296,11 @@ const KNOWN: &[(&str, Kind)] = &[
         "golden/lang/any_held_promises_kept.velt",
         Kind::Vir("Result<f64, std/prelude/errors::ReferenceError>::Ok"),
     ),
+    // The same for a `let` (#7461).
+    (
+        "golden/lang/let_in_own_initializer.velt",
+        Kind::Vir("Result<string, std/prelude/errors::ReferenceError>::Ok"),
+    ),
     // The same VIR, a round later.
     ("golden/lang/any_held_promises_forms.velt", Kind::Rounds),
     ("golden/lang/field_init_rejects.velt", Kind::Rounds),
