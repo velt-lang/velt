@@ -1,0 +1,77 @@
+//! The glue of function types is made once for all of them (velt_vir glue/one_for_functions.rs):
+//! a program that holds functions of several types as `any` has one copy of what reads, writes,
+//! prints and drops one, and one of what calls it for each type.
+
+mod no_window;
+mod test_dir;
+
+const SRC: &str = "class A { constructor(public n: number) {} }
+const fs: any[] = [
+  (x: number): number => x + 1,
+  (s: string, n: number): string => s.repeat(n),
+  (): number[] => [1, 2],
+  (a: A): A => a,
+];
+fs[0].label = \"first\";
+console.log(\"label\" in fs[0], Object.keys(fs[1]).length, fs[1](\"ab\", 2), fs[3](new A(4)).n);
+console.log(fs, fs[0] === fs[1], fs[2].name);
+";
+
+/// Every `any` may hold a weak map here, whose trace visits what the functions captured, but for the
+/// one kind of function that captures nothing: how a box holds one tells the two apart.
+const WEAK: &str = "const seen: any[] = [];
+const key = { id: 1 };
+const weak = new WeakMap<object, any>();
+weak.set(key, 2);
+seen.push(weak, (x: any): any => [x, key], (): void => {}, (s: string): any => s + key.id);
+seen.push((n: number): number => n);
+console.log(seen.length, seen[1](3), seen[3](\"a\"), seen[4](5), weak.get(key));
+";
+
+/// How many functions of `vir` are glue `name` of a function type.
+fn glue(vir: &str, name: &str) -> usize {
+    vir.lines()
+        .filter(|l| l.starts_with("fn#"))
+        .filter(|l| {
+            let of = l.split(&format!(" _G{name}_")).nth(1);
+            // After the length of the type's name: `(` as the symbol writes it.
+            of.is_some_and(|t| {
+                t.trim_start_matches(|c: char| c.is_ascii_digit())
+                    .starts_with("fn_28")
+            })
+        })
+        .count()
+}
+
+/// The VIR of the program `src`.
+fn vir(src: &str) -> String {
+    let dir = test_dir::TestDir::new();
+    std::fs::write(dir.path().join("main.velt"), src).unwrap();
+    let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["build", "main.velt", "--emit", "vir"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{err}");
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+#[test]
+fn function_types_share_their_glue() {
+    let vir = vir(SRC);
+    for name in [
+        "anyget", "anyset", "anycall", "anyhas", "anykeys", "format", "dyndrop",
+    ] {
+        assert_eq!(glue(&vir, name), 1, "{name}");
+    }
+    assert!(
+        glue(&vir, "anyapply") >= 4,
+        "each type is called its own way"
+    );
+}
+
+#[test]
+fn functions_a_weak_map_s_trace_visits_share_apart() {
+    assert_eq!(glue(&vir(WEAK), "dyndrop"), 2);
+}

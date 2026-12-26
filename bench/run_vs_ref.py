@@ -41,6 +41,8 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 
 LIMIT = 3.0
@@ -151,21 +153,27 @@ def programs(tree):
 def run_group(cmd, env, timeout, cwd=None):
     """Run `cmd` in a process group of its own: (exit status, wall seconds, max RSS in KB, stderr).
     On timeout the group is killed and the status is None."""
-    t = time.perf_counter()
-    p = subprocess.Popen(cmd, env=env, cwd=cwd, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.PIPE, start_new_session=True)
-    deadline = t + timeout
-    while True:
-        pid, status, usage = os.wait4(p.pid, os.WNOHANG)
-        if pid:
-            wall = time.perf_counter() - t
-            err = p.stderr.read().decode(errors="replace")
-            return os.waitstatus_to_exitcode(status), wall, usage.ru_maxrss, err
-        if time.perf_counter() > deadline:
+    # stderr goes to a file, so a program that writes much of it never waits for a reader; the
+    # wait blocks, as polling would round a short program's time up to the poll.
+    with tempfile.TemporaryFile() as err:
+        t = time.perf_counter()
+        p = subprocess.Popen(cmd, env=env, cwd=cwd, stdout=subprocess.DEVNULL, stderr=err,
+                             start_new_session=True)
+        late = threading.Event()
+
+        def stop():
+            late.set()
             os.killpg(p.pid, signal.SIGKILL)
-            os.wait4(p.pid, 0)
+        timer = threading.Timer(timeout, stop)
+        timer.start()
+        _, status, usage = os.wait4(p.pid, 0)
+        wall = time.perf_counter() - t
+        timer.cancel()
+        p.returncode = os.waitstatus_to_exitcode(status)
+        if late.is_set():
             return None, timeout, 0, "timed out"
-        time.sleep(0.01)
+        err.seek(0)
+        return p.returncode, wall, usage.ru_maxrss, err.read().decode(errors="replace")
 
 
 def main():

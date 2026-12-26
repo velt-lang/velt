@@ -1,0 +1,4 @@
+// `clearTimeout` of a `Timer | null` that no code sets: the program sets no timer at all.
+let timer: Timer | null = null;
+if (timer !== null) clearTimeout(timer);
+console.log("done");

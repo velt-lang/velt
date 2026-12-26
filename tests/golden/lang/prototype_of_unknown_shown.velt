@@ -1,0 +1,6 @@
+// The prototype of an instance of a class Velt doesn't name compares, but has no text to show: the
+// program stops there. Node prints `{}`.
+const when: unknown = new Date(0);
+const proto: unknown = Object.getPrototypeOf(when);
+console.log(proto === Object.prototype);
+console.log(proto);

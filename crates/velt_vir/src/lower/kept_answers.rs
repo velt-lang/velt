@@ -10,6 +10,8 @@
 //!   (async_fn/lazy_return.rs), from its body and its callees'.
 //! - `cpu_checks.known`: whether a call is a CPU check this build answers (cpu_checks.rs), from
 //!   the body of a function that only returns checks; transitive, so the whole map is compared.
+//! - `plain_returns`: whether a function only returns tuples it has just made (plain_tuples.rs),
+//!   from its body and its callees'; transitive as well.
 //! - `asyncs`: an async function's state (async_fn/), from its body.
 //! - `lay.envs`: a closure's environment (layout.rs), from its captures.
 //! - `by_ref_params`: the closures whose scalar params are passed by pointer (async_fn/sync.rs).
@@ -59,6 +61,7 @@
 //! - `fn_replaceable_memo`: from types and `hir::Program::code_written`, which the interface check
 //!   compares with the declarations.
 //! - `generated_canon`: `hir::Program::generated`, which warm sema keeps equal.
+//! - `literal_returns`: never asked in a dev build (apart_returns.rs).
 //! - `glue_slots`: a dev build keeps every table entry (`GlueSlots::keep_all`).
 //! - `lay` but the three above: layouts per type and class hierarchy (`value`, `views`,
 //!   `objs`, `boxes`, `headers`, `extended`, `class_ids`, `class_displays`, `empty_display`,
@@ -82,8 +85,8 @@
 //! pass ends: `funcs`, `work_map`, `queue`, `held` (module state's accesses until `velt_main`
 //! is built; empty in a kept lowering), `statics_table` (taken once the release is filled in), `iface_glues`, `fn_tables`, `building`,
 //! `built_log`, `unique_params`, `declared_unique`, `deferred`, `deferred_new`, `versioned`,
-//! `cur_*`, `user_site`, `fn_sites`, `inst` (its sites), `closure_parents` (each closure's entry is written again
-//! when it is lowered again), `debug`, `map_fields`, `unwinding`. And what feeds
+//! `cur_*`, `user_site`, `fn_sites`, `inst` (its sites), `closure_parents` (an edited file's
+//! closures' entries are taken out, and written again when they are lowered again), `debug`, `map_fields`, `unwinding`. And what feeds
 //! diagnostics (any one refuses the splice): `unavailable`, `unreduced`, `c_clashes`,
 //! `c_clashes_reported`, `std_calls`, `nothing_clashes`, `too_large`, `atomic_copies`, `share_sites`,
 //! `shared_locks`, `share_from`, `inst`'s filled and written object types.
@@ -105,6 +108,7 @@ pub(super) struct Asked {
     envs: Vec<((DefId, Vec<TyId>), Shape)>,
     by_ref: FxHashSet<(DefId, Vec<TyId>)>,
     cpu_checks: FxHashMap<DefId, Option<bool>>,
+    plain_returns: FxHashMap<DefId, bool>,
     /// The runtime functions that observe `await` steps the program called (`no_await_steps`).
     observers: usize,
     whole: Whole,
@@ -200,9 +204,11 @@ impl Cx<'_> {
             .collect();
         self.by_ref_params.retain(|(d, _)| !edited(*d));
         let cpu_checks = std::mem::take(&mut self.cpu_checks.known);
+        let plain_returns = std::mem::take(&mut self.plain_returns);
         let observers = self.observers();
         self.lay.value_wraps.retain(|(d, _), _| !edited(*d));
         self.lay.gen_tables.retain(|(d, _), _| !edited(*d));
+        self.closure_parents.retain(|d, _| !edited(*d));
         let whole = Whole {
             reassigned_slots: self.reassigned_slots.take(),
             assigned_fields: self.assigned_fields.take(),
@@ -220,6 +226,7 @@ impl Cx<'_> {
             envs,
             by_ref,
             cpu_checks,
+            plain_returns,
             observers,
             whole,
             files: files.to_vec(),
@@ -271,6 +278,14 @@ impl Cx<'_> {
                 let name = name(self, d);
                 return Err(format!(
                     "the edit changes whether `{name}` is a known CPU check"
+                ));
+            }
+        }
+        for (d, was) in asked.plain_returns {
+            if self.returns_plain_tuples(d) != was {
+                let name = name(self, d);
+                return Err(format!(
+                    "the edit changes whether `{name}` only returns tuples it made"
                 ));
             }
         }

@@ -43,6 +43,24 @@ impl Ctx<'_> {
         ok
     }
 
+    /// `matched` of the parts of `pat` and `actual`; true for a pair met again inside itself: two
+    /// types that name themselves (`type W = number | ((x: number) => W)` and another such one,
+    /// #6357) have no last part, and nothing more to bind.
+    pub(super) fn match_inside(
+        &mut self,
+        pat: TyId,
+        actual: TyId,
+        matched: impl FnOnce(&mut Self) -> bool,
+    ) -> bool {
+        if self.recursive.matching.contains(&(pat, actual)) {
+            return true;
+        }
+        self.recursive.matching.push((pat, actual));
+        let ok = matched(self);
+        self.recursive.matching.pop();
+        ok
+    }
+
     /// One pair of the running match, from memory where its answer is known.
     fn match_step(&mut self, pat: TyId, actual: TyId, slots: &mut [Option<TyId>]) -> bool {
         crate::check_work::add_match_step();
