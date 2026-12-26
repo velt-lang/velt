@@ -161,7 +161,6 @@ impl<'p, 't> Solver<'p, 't> {
                     }
                     #[cfg(debug_assertions)]
                     super::stored::check(p, self.types, f);
-                    let traps = traps && is_std(&f.name);
                     let ctor = super::standing::constructs(p, d, f);
                     // (A module of entries may be compiled into an object of its own.)
                     let shared = (p.types.one_error.is_some())

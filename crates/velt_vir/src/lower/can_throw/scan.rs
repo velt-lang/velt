@@ -58,7 +58,7 @@ pub(super) struct Scan<'p, 'v> {
     /// The types no proxy and no view stands in for (standing.rs).
     pub never_proxies: Option<&'v FxHashSet<DefId>>,
     /// May a field read here run a proxy's trap that throws, with nothing of velt_sema's at the
-    /// place to say so (std's code)?
+    /// place to say so?
     pub traps: bool,
     /// Is it a constructor's body?
     pub ctor: bool,
