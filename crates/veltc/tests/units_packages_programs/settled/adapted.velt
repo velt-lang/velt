@@ -1,0 +1,15 @@
+import { add, Tree } from "lib";
+
+class N<T> implements Tree<T> {
+  value: T;
+  kids: Tree<T>[] = [];
+  constructor(v: T) {
+    this.value = v;
+  }
+  label(): string {
+    return "n" + this.kids.length;
+  }
+}
+const t = new N<number>(1);
+add(t);
+console.log(t.kids.length);

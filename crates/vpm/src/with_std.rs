@@ -17,10 +17,21 @@ struct Tested {
 
 /// An entry changes only together with the tests both ways: every program that uses the package,
 /// checked and run whole and with the package in the unit, has the same output and errors.
-///
-/// None yet: with `VELT_UNITS_PACKAGES=1` every package is checked with the program, and only `all`,
-/// for tests, has one in the unit.
-const TESTED: &[Tested] = &[];
+/// Another version is checked with the program, as every package that isn't listed is.
+const TESTED: &[Tested] = &[
+    Tested {
+        name: "velt/net/http/server",
+        version: "0.1.0",
+        repository: "https://github.com/velt-lang/velt",
+    },
+    // What it is called until it has that name (#6365): `velt new --template api` depends on it from
+    // the repository, at the toolchain's release.
+    Tested {
+        name: "http-server",
+        version: "0.1.0",
+        repository: "https://github.com/velt-lang/velt",
+    },
+];
 
 /// Is a package one of them?
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -127,6 +138,30 @@ mod tests {
                 ),
                 WithStd::Refused("it is from another repository"),
                 "{fork}"
+            );
+        }
+    }
+
+    /// Where a listed package is in this repository.
+    const DIRECTORIES: &[(&str, &str)] = &[
+        ("velt/net/http/server", "http-server"),
+        ("http-server", "http-server"),
+    ];
+
+    /// A release of a listed package has to test it again and change its entry.
+    #[test]
+    fn a_listed_package_has_the_version_that_was_tested() {
+        let packages = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages");
+        for Tested { name, version, .. } in TESTED {
+            let (_, directory) = (DIRECTORIES.iter())
+                .find(|(n, _)| n == name)
+                .unwrap_or_else(|| panic!("where is {name}?"));
+            let manifest = crate::Manifest::from_dir(&packages.join(directory)).unwrap();
+            assert_eq!(
+                manifest.package.version, *version,
+                "{name} has another version than the one tested in std's unit: run its programs \
+                 both ways (`VELT_UNITS_PACKAGES=all`, tests/units_packages.rs) and change its \
+                 entry in crates/vpm/src/with_std.rs"
             );
         }
     }
