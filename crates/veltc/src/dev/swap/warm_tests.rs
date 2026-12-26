@@ -12,6 +12,7 @@ use crate::driver::{self, BuildOptions, Session};
 use super::warm_harness::{mutate, Rng};
 
 mod alone;
+mod alone_errors;
 mod bodies;
 mod c_constants;
 mod copied_constants;

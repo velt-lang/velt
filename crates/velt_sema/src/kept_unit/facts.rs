@@ -86,6 +86,38 @@ pub(super) fn grown(cx: &Ctx, done: &Ctx) -> Option<String> {
     (!changed.is_empty()).then(|| changed.join(", "))
 }
 
+/// What the kept program's callers of edited function `d` read of its body, from the passes'
+/// summaries ([`Ctx::has_later_unit`]), if it is another now than in `was`.
+pub(super) fn tells_more(
+    cx: &Ctx,
+    (was, reached): &(
+        crate::units::Summaries,
+        std::sync::Arc<rustc_hash::FxHashSet<DefId>>,
+    ),
+    d: DefId,
+) -> Option<&'static str> {
+    let now = &cx.unit_sums;
+    let others = [
+        (
+            "which functions reach module state",
+            cx.for_reload.reach_state.contains(&d) != reached.contains(&d),
+        ),
+        (
+            "what is sent to a channel",
+            now.senders.get(&d) != was.senders.get(&d),
+        ),
+        (
+            "what is installed on the workers",
+            now.installers.get(&d) != was.installers.get(&d),
+        ),
+        (
+            "what a function needs of its type parameters",
+            !now.json_needs.same(&was.json_needs, d),
+        ),
+    ];
+    others.iter().find(|o| o.1).map(|o| o.0)
+}
+
 /// What a check asks once of all the program's bodies: asked again in a context whose bodies are
 /// about to change.
 pub(super) fn forget_answers(cx: &mut Ctx) {

@@ -52,7 +52,23 @@ pub(crate) fn finish<'m>(cx: &mut Ctx<'m>, done: &Ctx<'m>) {
         cx.def_spans.push(done.def_spans[i]);
         cx.defs.push(done.defs[i].clone());
     }
+    // What std's stage leaves open for a program's code to answer, this program has answered.
+    let (frozen_reads, sites) = (cx.frozen_reads, &cx.fn_sites);
+    let sites = (
+        sites.any_calls,
+        sites.fn_methods,
+        sites.takes_errors,
+        sites.any_promises,
+    );
+    let members = cx.any.as_ref().is_some_and(|a| a.members);
+    cx.unit_sums.module_edges = done.unit_sums.module_edges.clone();
     crate::units::finish_std(cx);
+    cx.frozen_reads = frozen_reads;
+    let s = &mut cx.fn_sites;
+    (s.any_calls, s.fn_methods, s.takes_errors, s.any_promises) = sites;
+    if let Some(a) = &mut cx.any {
+        a.members = members;
+    }
     crate::body::lazy_std::adopt_walk(cx);
     cx.body_records = None;
     cx.units = true;
@@ -155,9 +171,13 @@ pub(crate) fn check<'m>(
         return Err("the edit reaches std code the kept check did not check or load".into());
     }
     crate::body::lazy_std::adopt_walk(cx);
+    let sums = &(cx.unit_sums.clone(), cx.for_reload.reach_state.clone());
     crate::timings::pass("unit: passes", || crate::analysis::analyze_after_phase(cx));
     if let Some(d) = cx.diags.get(from) {
         return Err(format!("it reports something: {}", d.message));
+    }
+    if let Some(what) = edited.iter().find_map(|e| facts::tells_more(cx, sums, e.0)) {
+        return Err(format!("the edit changes {what}"));
     }
     // The same ones are found again, which the program has once.
     let (kept_orders, found) = cx.key_orders.split_at(orders);
@@ -295,6 +315,12 @@ pub(crate) fn replace(
             crate::visit::block(&mut f.body.block, &mut p.renumber(&cx.ty));
         }
         cx.erase_fn(&mut f);
+        // One the edit removed has no code, but the helpers lowering made for it still name what it
+        // captured.
+        let gone = was.closures.contains(&DefId(i as u32));
+        if let Some(Def::Fn(old)) = out.defs.get(i).filter(|_| gone) {
+            (f.captures, f.body.locals) = (old.captures.clone(), old.body.locals.clone());
+        }
         match i < kept {
             true => out.defs[i] = Def::Fn(f),
             false => out.defs.push(Def::Fn(f)),

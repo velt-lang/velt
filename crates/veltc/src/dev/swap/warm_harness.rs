@@ -35,7 +35,7 @@ impl Rng {
 
 /// The byte ranges of the bodies of `src`'s declarations, those of function literals in
 /// initializers included (the script's statements aside).
-fn bodies(src: &str) -> Vec<(usize, usize)> {
+pub(super) fn bodies(src: &str) -> Vec<(usize, usize)> {
     use velt_syntax::ast::ItemKind;
     let (module, _) = velt_syntax::parse_file(velt_common::FileId(0), src);
     (module.items.iter())

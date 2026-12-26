@@ -179,6 +179,13 @@ impl Ctx<'_> {
             .collect()
     }
 
+    /// Is a later unit checked over this one: do its passes leave what they found of its bodies
+    /// (`crate::units::Summaries`)? std is one, and so is a program kept to check edited functions
+    /// alone over it (`crate::kept_unit`).
+    pub(crate) fn has_later_unit(&self) -> bool {
+        self.units_stage == crate::units::Stage::Std || self.for_reload.finished
+    }
+
     /// Definition `d` is of the unit being checked: from [`Ctx::unit_base`] on, or one of std's
     /// functions checked again for the program (`crate::units::glue`).
     pub(crate) fn of_unit(&self, d: DefId) -> bool {

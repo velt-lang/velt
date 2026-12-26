@@ -99,6 +99,12 @@ pub(crate) struct ForReload {
     pub source_facts: Option<std::sync::Arc<Facts>>,
     /// The generated code demanded when the check was kept (`crate::kept::stash`).
     pub kept_demand: Option<Vec<(DefId, Vec<TyId>)>>,
+    /// The check keeps its finished program for reloads to check edited functions alone over it
+    /// (`crate::kept_unit`).
+    pub finished: bool,
+    /// The functions that reach module state (`module_state::check_locked_access`), where some
+    /// callback is run under a lock.
+    pub reach_state: std::sync::Arc<rustc_hash::FxHashSet<DefId>>,
     /// Where the fields of widened object types are in the finished program (`crate::layout_merge`).
     pub places: Option<std::sync::Arc<crate::layout_merge::Places>>,
 }
