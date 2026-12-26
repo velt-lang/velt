@@ -69,7 +69,8 @@ export declare function arrayRemove<T>(xs: Mut<T[]>, i: usize): T;
 /**
  * Takes element `i` (bounds-checked) out and returns it. Its slot stays, all zeros: the state of a
  * `T` that holds nothing, so dropping, copying or moving the array does nothing for it. The slot
- * must not be read as a `T` (a class's `T` there is a null pointer).
+ * must not be read as a `T` (a class's `T` there is a null pointer). But a string's is an empty one
+ * whose text has the address 1, which no other string has (std/lang/map/gone.velt).
  */
 @intrinsic
 export declare function arrayTake<T>(xs: Mut<T[]>, i: usize): T;

@@ -5,7 +5,7 @@
 // Layout (like CPython's dict / indexmap):
 // - Entries live in two dense parallel arrays (`entryKeys`, `entryValues`) in insertion order,
 //   so iteration is a linear scan and order matches JS. A deleted entry's value and key are
-//   dropped at once: its value is set to null, its key's slot to zeros (`arrayTake`; a key that
+//   dropped at once: its value is set to null, its key's slot emptied (`arrayTake`; a key that
 //   needs no dropping stays), and it stays as a tombstone until the next compaction. (One array of
 //   `{ key, value }` entries measured ~20% slower on k-nucleotide: probing reads only keys, and
 //   they pack densest on their own. Values stay `V | null` so a delete drops the value at once.)
@@ -14,12 +14,13 @@
 //   may hold a `null!` in this program, whose slot holds null then), `V | null` is `V` and a live
 //   entry may hold null too: such an entry is live when the map has no tombstones (`dead == 0`,
 //   the common case) or a slot of the index points at it (a delete removes the entry's slot at
-//   once, and hashing the zeros it leaves for a key is safe). `holdsNull` is a constant per instantiation, so maps
+//   once, and hashing what it leaves for a key is safe). `holdsNull` is a constant per instantiation, so maps
 //   whose `V` excludes null keep this layout and code unchanged (no extra field, no per-entry
 //   flag). Maps whose `V` includes null pay only while they have tombstones: `keys()`,
 //   `values()`, `entries()`, `compact` and the other bulk readers then mark the live positions
 //   from the slot words in one pass (`liveBits`), and `forEach`, `for...of` and the formatting
-//   and JSON glue probe the index for each null-valued entry, deleted ones included (`liveNull`).
+//   and JSON glue probe the index for each null-valued entry, deleted ones included (`liveNull`);
+//   but where a key may be a string, a deleted one leaves a mark in its slot that says it (gone.velt).
 // - `slots` is an open-addressing index (power-of-two capacity) of packed `u64` words:
 //   the top 32 bits of the entry's scrambled hash `p = hash * 2^64/phi` (Fibonacci hashing,
 //   which spreads even weak hashes such as sequential integers), and in the low 32 bits the
