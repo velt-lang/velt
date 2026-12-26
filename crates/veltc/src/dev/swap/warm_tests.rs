@@ -19,6 +19,7 @@ mod found;
 mod generators;
 mod lazy_return;
 mod literals;
+mod new_types;
 mod plain_tuples;
 mod readers;
 mod same_types;
@@ -557,9 +558,9 @@ function run(): number {
     let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
     let out = d.reload(&[("main.velt", &src.replace("() => a;", "() => a + b[1];"))]);
     assert!(matches!(out, Reload::Warm), "{out:?}");
-    // (What a closure captures are params of its function too, which are compared first.)
+    // (Its params, which the captures are too, are compared after them.)
     let whole = d.whole.clone().unwrap_or_default();
-    assert!(whole.contains("which params"), "{whole:?}");
+    assert!(whole.contains("captures"), "{whole:?}");
 }
 
 /// A function that only returns a CPU check is a check the build answers (cpu_checks.rs), and its

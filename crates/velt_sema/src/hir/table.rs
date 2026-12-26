@@ -4,10 +4,10 @@ use super::{Nothing, TyId, TyKind};
 
 #[derive(Clone, Debug, Default)]
 pub struct TyTable {
-    kinds: Vec<TyKind>,
+    pub(super) kinds: Vec<TyKind>,
     /// Per type, what it may mention ([`Mentions`]).
-    mentions: Vec<Mentions>,
-    map: rustc_hash::FxHashMap<TyKind, TyId>,
+    pub(super) mentions: Vec<Mentions>,
+    pub(super) map: rustc_hash::FxHashMap<TyKind, TyId>,
     /// The error every function type and promise type is given, whatever is written (the switch `types` of
     /// `throws::common`).
     pub one_error: Option<TyId>,

@@ -13,7 +13,7 @@
 
 use std::sync::Arc;
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::FileId;
 use velt_sema::hir::{self, DefId};
 use velt_sema::interface::{Change, Summary};
@@ -26,9 +26,14 @@ use crate::LowerOptions;
 
 #[path = "kept_answers.rs"]
 mod answers;
+#[path = "kept_asked.rs"]
+mod asked;
 #[path = "reread.rs"]
 mod reread;
+#[path = "kept_types.rs"]
+mod types;
 pub(super) use answers::About;
+pub use types::other_types;
 
 #[path = "kept_places.rs"]
 mod places;
@@ -46,6 +51,11 @@ pub struct KeptLowering {
     places: Places,
     /// The interfaces of `hir`, when known ([`Self::with_interfaces`]).
     interfaces: Option<Arc<Summary>>,
+    /// How many types the program of the cold build had. They keep their numbers in the context's
+    /// table, where lowering's own follow.
+    cold: usize,
+    /// The names of the definitions a version since had and `hir` lacks, by number.
+    gone: FxHashMap<u32, String>,
     /// The program lowered before `hir`, which nothing reads any more ([`Self::settle`]).
     replaced: Option<Box<hir::Program>>,
 }
@@ -136,6 +146,8 @@ impl KeptLowering {
         let seed = seed.unwrap_or_default();
         let kept = KeptLowering {
             cx,
+            cold: program.types.len(),
+            gone: FxHashMap::default(),
             hir: Some(program),
             seed: seed.clone(),
             places,
@@ -220,7 +232,7 @@ impl KeptLowering {
     /// program comes back, to be lowered whole.
     pub fn splice(
         mut self,
-        program: Box<hir::Program>,
+        mut program: Box<hir::Program>,
         interfaces: Option<Arc<Summary>>,
         files: &[FileId],
         opts: &LowerOptions,
@@ -239,15 +251,40 @@ impl KeptLowering {
             };
             let was = of(self.interfaces.take(), old);
             let is = of(interfaces, &program);
-            if let Some(why) = refuse((old, &was), (&program, &is), &files) {
+            if let Some(why) = refuse(&was, (&program, &is), &files) {
                 return Err((why, program));
             }
             self.interfaces = Some(is);
+            for (i, d) in old.defs.iter().enumerate().skip(program.defs.len()) {
+                if !matches!(d, hir::Def::Absent) {
+                    self.gone.insert(i as u32, types::name(d).to_string());
+                }
+            }
+            // What only the version before had stays lowered, and nothing calls it.
+            if program.defs.len() < old.defs.len() {
+                program
+                    .defs
+                    .resize_with(old.defs.len(), || hir::Def::Absent);
+            }
         }
         let files = &files[..];
+        let again =
+            (self.hir.as_deref()).map_or(vec![], |old| reread::others(old, &program, files));
+        if let Some(old) = self.hir.as_deref() {
+            if let Err(why) = types::same_names(old, &program, &again, &self.gone) {
+                return Err((why, program));
+            }
+        }
         let Some(cx) = self.cx.as_mut() else {
             return Err(("no lowering kept".into(), program));
         };
+        if !literals {
+            if let Err(why) =
+                types::numbered_as_kept(&mut program, &mut cx.types, self.cold, &again)
+            {
+                return Err((why, program));
+            }
+        }
         // SAFETY: as in `lower`; the old program is dropped only once the context no longer
         // borrows it (`std_fns`, `prelude_defs`, `names` and `hook_externs`, whose keys are its definitions'
         // names, are the only other borrows, cleared here).
@@ -258,8 +295,6 @@ impl KeptLowering {
         // Keyed by this program's types and definitions.
         cx.fn_views = None;
         cx.hook_externs = std::cell::OnceCell::new();
-        let again =
-            (self.hir.as_deref()).map_or(vec![], |old| reread::others(old, &program, files));
         self.replaced = self.hir.replace(program);
         cx.locs = opts.source_map.map(|sm| {
             let had = cx.locs.take().and_then(std::rc::Rc::into_inner);
@@ -295,55 +330,8 @@ fn with_shaders(old: &hir::Program, new: &hir::Program, files: &[FileId]) -> Vec
     all
 }
 
-/// The first type whose number stands for another type in `new` than in `old`, or that only one of
-/// them has, if there is one.
-pub fn other_types(old: &hir::Program, new: &hir::Program) -> Option<String> {
-    let (a, b) = (&old.types, &new.types);
-    let kind = |p: &hir::Program, i: usize| {
-        if i >= p.types.len() {
-            return "none".to_string();
-        }
-        let kind = p.types.kind(hir::TyId(i as u32));
-        let def = match kind {
-            hir::TyKind::Adt(d, _) | hir::TyKind::Dyn(d, _) => p.defs.get(d.0 as usize),
-            _ => None,
-        };
-        let name = match def {
-            Some(hir::Def::Adt(a)) => format!("`{}` ", a.name),
-            Some(hir::Def::Enum(e)) => format!("`{}` ", e.name),
-            Some(hir::Def::Interface(n)) => format!("`{}` ", n.name),
-            _ => String::new(),
-        };
-        name + &format!("{kind:?}").chars().take(200).collect::<String>()
-    };
-    let differs = |&i: &usize| {
-        i >= a.len() || i >= b.len() || {
-            let i = hir::TyId(i as u32);
-            a.kind(i) != b.kind(i)
-        }
-    };
-    let i = (0..a.len().max(b.len())).find(differs)?;
-    Some(format!(
-        "type {i} of {} was {} and is {} (of {})",
-        a.len(),
-        kind(old, i),
-        kind(new, i),
-        b.len()
-    ))
-}
-
-/// Why `new` cannot be spliced into the lowering of `old`, if it cannot.
-fn refuse(
-    (old, was): (&hir::Program, &Summary),
-    (new, is): (&hir::Program, &Summary),
-    files: &[FileId],
-) -> Option<String> {
-    if let Some(which) = other_types(old, new) {
-        return Some(format!("the edit makes other types: {which}"));
-    }
-    if new.defs.len() < old.defs.len() {
-        return Some("the edit has fewer definitions".into());
-    }
+/// Why `new` cannot be spliced into the lowering of the program whose interfaces are `was`, if it cannot.
+fn refuse(was: &Summary, (new, is): (&hir::Program, &Summary), files: &[FileId]) -> Option<String> {
     // A closure of a function in an edited file is lowered again with it, whatever its
     // interface; any other interface is everyone's.
     let own: FxHashSet<&str> = (new.defs.iter())
@@ -386,6 +374,8 @@ impl Cx<'_> {
             hir::Def::Fn(f) => files.contains(&f.span.file),
             _ => false,
         };
+        // A closure only a version before had: its code stays, and nothing calls it.
+        let gone = |d: DefId| matches!(hir.def(d), hir::Def::Absent);
         let edited_constant = |d: DefId| match hir.def(d) {
             hir::Def::Global(g) => files.contains(&g.span.file),
             _ => false,
@@ -409,6 +399,7 @@ impl Cx<'_> {
         let mut redo: Vec<(vir::FuncId, Work)> = (self.work_map.iter())
             .filter(|(w, id)| {
                 self.built_of(w)
+                    .filter(|&d| !gone(d))
                     .is_some_and(|d| edited(d) || edited_constant(d) || holds.contains(&id.0))
                     // Without a function for each initializer, it is all of them.
                     || matches!(w, Work::ModuleInit(..)) && !self.jit
@@ -435,12 +426,13 @@ impl Cx<'_> {
         let counted = self.boxing.clone();
         let sites = self.facts.take_sites();
         let facts = self.facts.clone();
+        let made = self.work_map.len();
         // A table may be another now, whose elements' code reads them where they stand; that code
         // is in one of `files` too.
         self.tables.retain(|d, _| !edited_constant(*d));
         // What lowering memoized of an edited function's body, which callers in other files read
         // when they were lowered: answered again, and compared below.
-        let same_callees = self.read_again(again)?;
+        let (same_callees, changed) = self.read_again(again)?;
         let asked = self.forget_answers(files, literals, same_callees);
         self.built_log = Some(vec![]);
         for (id, work) in &redo {
@@ -462,15 +454,30 @@ impl Cx<'_> {
         if self.statics_used() != statics {
             return Err("the edit uses a static atomic holding a reference".into());
         }
-        let readers = self.same_answers(asked)?;
+        let readers = self.same_answers(asked, changed)?;
         self.build_readers_again(readers)?;
         self.build_fn_tables();
         // What lowering learns of the program as it goes (`boxing::Facts`) only grows: the same
         // facts after the edited functions are lowered again mean no other function would be
-        // lowered otherwise (its counting, its parameter attributes, the glue it gets).
+        // lowered otherwise (its counting, its parameter attributes, the glue it gets). Of the facts
+        // that only the closing step reads, what it makes of them is compared, below.
+        // (Only a function made by the reload, or a closure or an implementation it was told of, adds
+        // to the table: a descriptor asks for its glue when it is made.)
+        let more = self.work_map.len() != made
+            || self.facts.closure_envs != facts.closure_envs
+            || self.facts.iface_impls != facts.iface_impls
+            || self.facts.dyn_held != facts.dyn_held;
+        if (more || cfg!(debug_assertions)) && self.cycle_table_differs() {
+            debug_assert!(more, "ICE: the cycle collector's table changed by itself");
+            return Err("the edit gives the cycle collector another table".into());
+        }
         let new_sites = self.facts.take_sites();
-        if self.facts != facts {
-            return Err("the edit tells lowering something new of the program".into());
+        let told = self.facts.told_otherwise(&facts);
+        if !told.is_empty() {
+            let told = told.join(", ");
+            return Err(format!(
+                "the edit tells lowering something new of the program ({told})"
+            ));
         }
         self.facts.keep_sites(&sites, files);
         self.facts.keep_sites(&new_sites, &[]);
@@ -481,7 +488,9 @@ impl Cx<'_> {
                 counted.changes(&next)
             ));
         }
-        self.unfreeze_module_reach();
+        if !self.unfreeze_module_reach() {
+            return Err("the edit lets module state reach a param of code it left alone".into());
+        }
         self.version_deferred();
         let diags = [
             self.nothing_clash_diagnostics(),
@@ -533,7 +542,12 @@ impl Cx<'_> {
                 hir::Def::Fn(f) => !f.is_async && !f.is_generator,
                 _ => true,
             };
-            if !self.built_of(work).is_some_and(plain) {
+            // One only a version before had: nothing calls it.
+            let def = self.built_of(work);
+            if def.is_some_and(|d| matches!(self.hir.def(d), hir::Def::Absent)) {
+                continue;
+            }
+            if !def.is_some_and(plain) {
                 return Err("the edit changes what an async function's callee stores".into());
             }
             again.push((id, work.clone()));

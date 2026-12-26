@@ -38,6 +38,7 @@ mod intrinsic;
 mod local_def;
 mod modes;
 mod module_state;
+mod moved_types;
 mod nothing;
 mod numeric;
 mod object_views;

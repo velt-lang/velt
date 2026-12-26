@@ -209,6 +209,8 @@ pub(super) struct Cx<'h> {
     /// Params given `noalias` or `frozen`, with their types, for `unfreeze_module_reach`
     /// (boxing/module_reach.rs); those of the function being declared until it is built.
     pub(super) unique_params: Vec<(FuncId, u32, TyId)>,
+    /// Those of a kept lowering that kept them, for the next reload.
+    pub(super) unique_kept: Vec<(FuncId, u32, TyId)>,
     pub(super) declared_unique: Vec<(u32, TyId)>,
     /// Functions currently being built (eager builds of poll functions detect recursion).
     pub(super) building: FxHashSet<FuncId>,
@@ -256,6 +258,8 @@ pub(super) struct Cx<'h> {
     /// The functions built with each answer about what a function writes; `None` stands for a
     /// question outside of any (kept_answers.rs `Cx::note_reader`).
     pub(super) readers: FxHashMap<kept::About, FxHashSet<Option<FuncId>>>,
+    /// The answers of the whole program's code each of them was given (kept_asked.rs).
+    pub(super) answers: FxHashMap<kept::About, u64>,
     /// Whether each tuple a function returns is one it just made, once asked (plain_tuples.rs).
     pub(super) plain_returns: cyclic::Cyclic<DefId>,
     /// Whether a function returns nothing but tuple literals, once asked (apart_returns.rs).

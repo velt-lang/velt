@@ -4,14 +4,14 @@
 
 use velt_sema::hir::{self, DefId};
 
-use super::ctor_writes::LateWrites;
-use super::record::Overview;
-use super::replaceable::{ctor_this, FieldWrites, Scan};
-use super::{loose, Cx};
+use super::super::ctor_writes::LateWrites;
+use super::super::record::Overview;
+use super::super::{loose, Cx};
+use super::{ctor_this, FieldWrites, Scan};
 
 impl Cx<'_> {
     /// The writes to fields of the whole program: of every body, also what no code of it needs.
-    pub(super) fn scan_field_writes(&mut self, o: Overview<'_>) -> FieldWrites {
+    pub(in crate::lower) fn scan_field_writes(&mut self, o: Overview<'_>) -> FieldWrites {
         self.asking(|cx| cx.scan_all_field_writes(o))
     }
 
@@ -23,8 +23,8 @@ impl Cx<'_> {
     }
 
     /// `was`, of the program before, made that of the program at hand, in which only the
-    /// definitions `again` may do something else: is it the same? If not, `was` is not to be used.
-    pub(super) fn field_writes_again(
+    /// definitions `again` may do something else: is it the same?
+    pub(in crate::lower) fn field_writes_again(
         &mut self,
         was: &mut FieldWrites,
         again: &[DefId],
@@ -51,8 +51,14 @@ impl Cx<'_> {
         }
         // What a constructor writes late depends on those of its base classes, and on the
         // initializers of its class that use `this`, which are methods it calls.
-        if ctors && self.scan_all_late_writes(o) != was.late {
-            return false;
+        let late = match ctors {
+            true => Some(self.scan_all_late_writes(o)),
+            false => None,
+        };
+        let late = late.filter(|late| *late != was.late);
+        let same_late = late.is_none();
+        if let Some(late) = late {
+            was.late = late;
         }
         if other {
             let (scans, late) = (
@@ -62,9 +68,9 @@ impl Cx<'_> {
             let now = self.field_writes_of(scans, late, o);
             let same = now == *was;
             *was = now;
-            return same;
+            return same && same_late;
         }
-        true
+        same_late
     }
 
     /// What the code of definition `d` does itself.

@@ -1,17 +1,11 @@
-//! The facts' fields by name, for what a function told (record.rs).
+//! The facts' fields by name, for what a function told (record.rs) and for what an edit told (kept.rs).
 
 use super::Facts;
 
-impl Facts {
-    /// The place and the name of every field, for record.rs; one that is left out doesn't compile.
-    pub(in crate::lower) fn fields(&self) -> Vec<(usize, &'static str)> {
-        macro_rules! places {
-            ($($field:ident)*) => {{
-                let Facts { $($field),* } = self;
-                vec![$((std::ptr::from_ref($field).cast::<u8>() as usize, stringify!($field))),*]
-            }};
-        }
-        places! {
+/// Gives `$then` the name of every field; one that is left out doesn't compile.
+macro_rules! every_field {
+    ($then:ident) => {
+        $then! {
             shares
             projections
             parts_out
@@ -87,5 +81,48 @@ impl Facts {
             frozen_arrays
             never_fns
         }
+    };
+}
+
+/// What `close_boxing` alone reads, whose result a reload compares, and `fresh_fn_diagnostics` and
+/// `unfreeze_module_reach`, which it runs again (kept.rs).
+const CLOSED: &[&str] = &[
+    "shares",
+    "projections",
+    "parts_out",
+    "upcasts",
+    "transfers",
+    "captures",
+    "vtable_types",
+    "closure_envs",
+    "iface_impls",
+    "fn_compared_keys",
+    "generic_any_keys",
+    "fn_edges",
+    "fresh_made",
+];
+
+impl Facts {
+    /// The place and the name of every field, for record.rs.
+    pub(in crate::lower) fn fields(&self) -> Vec<(usize, &'static str)> {
+        macro_rules! places {
+            ($($field:ident)*) => {{
+                let Facts { $($field),* } = self;
+                vec![$((std::ptr::from_ref($field).cast::<u8>() as usize, stringify!($field))),*]
+            }};
+        }
+        every_field!(places)
+    }
+
+    /// The fields that say something else than in `was`, but for those only the closing step
+    /// reads ([`CLOSED`]): what a function lowered with `was` may have been told otherwise.
+    pub(in crate::lower) fn told_otherwise(&self, was: &Facts) -> Vec<&'static str> {
+        macro_rules! differing {
+            ($($field:ident)*) => {
+                [$((self.$field != was.$field).then_some(stringify!($field))),*]
+            };
+        }
+        let differing = every_field!(differing).into_iter().flatten();
+        differing.filter(|f| !CLOSED.contains(f)).collect()
     }
 }

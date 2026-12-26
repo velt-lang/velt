@@ -11,6 +11,7 @@ use super::super::known_calls::KnownCalls;
 use super::super::module_state::Reassigned;
 use super::super::record::between;
 use super::super::Cx;
+use super::About;
 
 /// The definitions of `new` whose code may be another than in `old`, the program before, when the
 /// edits are in `files`: those in these files, new ones, and std functions checked only now. A
@@ -42,9 +43,11 @@ pub(super) fn others(old: &hir::Program, new: &hir::Program, files: &[FileId]) -
 impl Cx<'_> {
     /// Makes the answers those of the program at hand, in which the definitions `again` may be
     /// others ([`others`]). `Ok(false)`: a callee does something else by itself, and what callees
-    /// store is to be found again from what each does. Not the same answers: which.
-    pub(super) fn read_again(&mut self, again: &[DefId]) -> Result<bool, String> {
+    /// store is to be found again from what each does. With the answers about the whole program's code
+    /// that functions were given and are others now (kept_asked.rs). Not the same answers: which.
+    pub(super) fn read_again(&mut self, again: &[DefId]) -> Result<(bool, Vec<About>), String> {
         let hir = self.hir;
+        let mut same_code = true;
         let differs = |what: &str| Err(format!("the edit changes {what}, which callers read"));
         if let Some(r) = self.reassigned_slots.as_mut() {
             if !r.read_again((hir, between()), again) {
@@ -64,27 +67,27 @@ impl Cx<'_> {
             }
         }
         if let Some(mut was) = self.field_writes.take() {
-            let same = match Rc::get_mut(&mut was) {
-                Some(was) => self.field_writes_again(was, again, between()),
-                None => false,
-            };
-            if !same {
+            let Some(writes) = Rc::get_mut(&mut was) else {
                 return differs("which fields are written after their object is made");
-            }
+            };
+            same_code &= self.field_writes_again(writes, again, between());
             self.field_writes = Some(was);
         }
         if let Some(mut was) = self.value_params.take() {
-            let same =
-                Rc::get_mut(&mut was).is_some_and(|w| w.read_again(hir.program(between()), again));
-            if !same {
+            let Some(params) = Rc::get_mut(&mut was) else {
                 return differs("which params may reach a function value");
-            }
+            };
+            same_code &= params.read_again(hir.program(between()), again);
             self.value_params = Some(was);
         }
         let same_callees = self.scan_callees_again(again);
         #[cfg(debug_assertions)]
         self.assert_read_again();
-        Ok(same_callees)
+        let changed = match same_code {
+            true => vec![],
+            false => self.changed_answers(),
+        };
+        Ok((same_callees, changed))
     }
 
     /// The answers are those one walk over the whole program gives.

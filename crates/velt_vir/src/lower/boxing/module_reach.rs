@@ -33,22 +33,35 @@ impl Cx<'_> {
 
     /// Drop `noalias` and `frozen` from every param whose type a value in module state can be
     /// or contain. Called once this pass has built every function, so the facts are complete.
-    pub(in crate::lower) fn unfreeze_module_reach(&mut self) {
+    /// `false`: a function an earlier version lowered, which this reload left alone, has a param
+    /// that loses them now (kept.rs).
+    pub(in crate::lower) fn unfreeze_module_reach(&mut self) -> bool {
         let params = std::mem::take(&mut self.unique_params);
         let Some(state) = self.module_state_ty() else {
-            return;
+            return true;
         };
-        if params.is_empty() {
-            return;
+        let built: FxHashSet<FuncId> = self.built_log.iter().flatten().copied().collect();
+        self.unique_kept.retain(|(f, ..)| !built.contains(f));
+        if params.is_empty() && self.unique_kept.is_empty() {
+            return true;
         }
         let (types, roots) = self.module_reach(state);
-        for (f, i, t) in params {
-            let reached = types.contains(&t)
+        let kept = std::mem::take(&mut self.unique_kept);
+        let reached = |t: TyId| {
+            types.contains(&t)
                 || matches!(self.kind(t), TyKind::Adt(d, _)
-                    if self.is_class(t) && roots.contains(&self.class_root(d)));
-            if !reached {
-                continue;
-            }
+                    if self.is_class(t) && roots.contains(&self.class_root(d)))
+        };
+        let late = kept.iter().any(|&(_, _, t)| reached(t));
+        let (lose, left): (Vec<_>, Vec<_>) = params.into_iter().partition(|p| reached(p.2));
+        if late {
+            return false;
+        }
+        self.unique_kept = kept;
+        if self.glue_slots.keep_all {
+            self.unique_kept.extend(left);
+        }
+        for (f, i, _) in lose {
             if let Some(attrs) = (self.funcs[f.0 as usize].as_mut())
                 .and_then(|func| func.param_attrs.get_mut(i as usize))
             {
@@ -56,6 +69,7 @@ impl Cx<'_> {
                 attrs.frozen = false;
             }
         }
+        true
     }
 
     /// The types of the values reachable from a value of `state` (the module state tuple),

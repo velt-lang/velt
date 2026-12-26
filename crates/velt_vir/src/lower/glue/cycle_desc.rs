@@ -378,7 +378,8 @@ impl super::super::Cx<'_> {
         let runs = self.drops_run_code(&types);
         let mut relocs = vec![];
         for (i, (t, d)) in descs.iter().enumerate() {
-            self.statics[d.0 as usize].bytes[32] |= u8::from(runs.contains(t)) << 1;
+            let flags = &mut self.statics[d.0 as usize].bytes[32];
+            *flags = *flags & !2 | u8::from(runs.contains(t)) << 1;
             let own = self.own_trace(*t);
             let trace = self.func(Work::Glue(own, *t));
             relocs.push(((8 + i * 16) as u32, Const::Func(trace)));
@@ -404,6 +405,23 @@ impl super::super::Cx<'_> {
         let data = &mut self.statics[table.0 as usize];
         data.bytes = bytes;
         data.relocs = relocs;
+    }
+
+    /// Is the table a kept lowering filled another now that a reload's functions are lowered into it?
+    /// `main` has registered it, and is not built again.
+    pub(in crate::lower) fn cycle_table_differs(&mut self) -> bool {
+        let Some(table) = self.cycle_table else {
+            return false;
+        };
+        let descs: Vec<usize> = (self.cycle_descs.values().map(|d| d.0 as usize))
+            .chain([table.0 as usize])
+            .collect();
+        let was: Vec<StaticData> = descs.iter().map(|&i| self.statics[i].clone()).collect();
+        self.cycle_table_fill();
+        (descs.iter().zip(&was)).any(|(&i, was)| {
+            let is = &self.statics[i];
+            is.bytes != was.bytes || is.relocs != was.relocs
+        })
     }
 }
 

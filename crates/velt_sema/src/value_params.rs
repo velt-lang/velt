@@ -208,7 +208,8 @@ pub fn compute<'a>(
 
 impl ValueParams {
     /// Of the finished program `hir`, in which only the definitions `again` may do something else
-    /// than in the one these are of: does every function that was there have the same?
+    /// than in the one these are of: does every function that was there have the same? A
+    /// closure that captures other variables is another one, named by the function it is in alone.
     pub fn read_again(&mut self, hir: &Program, again: &[DefId]) -> bool {
         let edited: Vec<(DefId, &FnDef)> = (again.iter())
             .filter_map(|&d| match hir.def(d) {
@@ -218,6 +219,20 @@ impl ValueParams {
             .collect();
         let captures = captures(&edited);
         let mut other = false;
+        // A closure the edit took out does nothing any more.
+        for d in (again.iter()).filter(|d| matches!(hir.def(**d), Def::Absent)) {
+            other |= self.parts.remove(d).is_some();
+            self.params.remove(d);
+            self.bits.remove(d);
+        }
+        for (d, f) in &edited {
+            let closure = f.name.contains("::{closure#");
+            if closure && self.params.get(d).is_some_and(|n| *n != f.params.len()) {
+                self.params.remove(d);
+                self.bits.remove(d);
+                other = true;
+            }
+        }
         let mut params = vec![];
         for &(d, f) in &edited {
             let part = part_of(d, f, &Lowered(hir), &captures);
@@ -228,7 +243,10 @@ impl ValueParams {
             other |= was.as_ref().unwrap_or(&Part::default())
                 != self.parts.get(&d).unwrap_or(&Part::default());
             match self.params.get(&d) {
-                Some(&n) if n != f.params.len() => return false,
+                Some(&n) if n != f.params.len() => {
+                    *self = of_program(hir);
+                    return false;
+                }
                 Some(_) => {}
                 None => params.push((d, f.params.len())),
             }
