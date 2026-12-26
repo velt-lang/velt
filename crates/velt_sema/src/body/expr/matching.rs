@@ -364,9 +364,8 @@ impl FnCx<'_, '_> {
         want: Want,
         span: Span,
     ) -> hir::Expr {
-        if self.decides_by_caught(lhs, "??", lhs.span) {
-            return self.error_expr(span);
-        }
+        let caught = self.decided_by_caught(lhs, "??", lhs.span);
+        let lhs = caught.as_ref().unwrap_or(lhs);
         if let Some(h) = self.asserted_dynamic_nullish(lhs, rhs, exp, span) {
             return h;
         }
