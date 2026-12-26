@@ -1,0 +1,32 @@
+// @jsxImportSource .
+
+// An edited text between tags is another literal, like one in quotes: one alone in its element,
+// one beside values, and one of several lines with an entity.
+import { serve } from "http-server";
+import { Element } from "./jsx-runtime";
+
+function Row(props: { label: string; n: number }): Element {
+  return (
+    <li class="row">
+      {props.label}: {props.n} visits
+    </li>
+  );
+}
+
+function page(): Element {
+  return (
+    <>
+      <p>Hello there</p>
+      <Row label="seen" n={2} />
+      <p>this &amp; that over two lines</p>
+    </>
+  );
+}
+
+async function main() {
+  const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    return new Response(page().html);
+  });
+  console.log(`listening on ${server.port}`);
+  await sleep(1000000000);
+}
