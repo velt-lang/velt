@@ -33,9 +33,9 @@ enum Node {
 }
 
 pub(super) struct Solver<'p, 't> {
-    p: &'p Program,
-    types: &'t mut TyTable,
-    out: CanThrow,
+    pub(super) p: &'p Program,
+    pub(super) types: &'t mut TyTable,
+    pub(super) out: CanThrow,
     /// What throws in each function that may, and in the first values of each class's fields.
     sources: Vec<(Node, Vec<Source>)>,
     /// The functions whose answer is for any type arguments: members of a slot, async functions.
@@ -56,6 +56,10 @@ pub(super) struct Solver<'p, 't> {
     arrays: Vec<TyId>,
     /// Does the program have std's `Proxy`?
     proxies: bool,
+    /// And a handler that may have a trap (`has_trap`)?
+    trapped: bool,
+    /// Does the program's own code make a proxy of a handler that is an `any`?
+    pub(super) any_handler: bool,
     /// Who throws when the node does.
     then: FxHashMap<Node, Vec<Node>>,
     /// The function types asked about.
@@ -90,6 +94,8 @@ impl<'p, 't> Solver<'p, 't> {
             arrays: vec![],
             proxies: (p.defs.iter())
                 .any(|d| matches!(d, Def::Adt(a) if !a.absent && a.name == PRELUDE_PROXY)),
+            trapped: false,
+            any_handler: false,
             then: FxHashMap::default(),
             values: FxHashSet::default(),
             yes: FxHashSet::default(),
@@ -159,6 +165,14 @@ impl<'p, 't> Solver<'p, 't> {
                     if missed.contains(&d) {
                         found.push(Source::Always);
                     }
+                    self.any_handler |= !is_std(&f.name)
+                        && found.iter().any(|s| match s {
+                            Source::Fn(d, _) => {
+                                matches!(p.def(*d), Def::Fn(g) if g.name.starts_with(
+                                velt_common::std_item!(lang_hooks_proxy, "proxyNewAny")))
+                            }
+                            _ => false,
+                        });
                     if f.is_async || f.is_generator {
                         // Its errors are its promise's or its generator's, whose types say so.
                         self.fixed.insert(d);
@@ -504,12 +518,13 @@ impl<'p, 't> Solver<'p, 't> {
         if self.p.types.one_error.is_none() {
             return;
         }
+        self.trapped = self.proxies && self.has_trap(&[]);
         for (d, ms) in self.p.dyn_members.iter().flatten() {
             // A proxy's methods run its traps.
             let proxy = matches!(self.p.def(*d), Def::Adt(a) if a.name == PRELUDE_PROXY);
             for m in ms {
                 use hir::DynMemberKind::{Getter, Setter};
-                if proxy || matches!(m.kind, Getter | Setter) {
+                if proxy && self.trapped || matches!(m.kind, Getter | Setter) {
                     self.runs(m.def, Node::Getter);
                 }
             }
@@ -690,7 +705,9 @@ impl<'p, 't> Solver<'p, 't> {
                 self.out.views, self.views
             );
         }
-        self.out.traps = self.proxies && self.yes.contains(&Node::Getter);
+        // (A program pays for its reads of typed fields only where a `get` or `set` trap may throw.)
+        let reads = self.trapped && self.has_trap(&["get", "set"]);
+        self.out.traps = reads && self.yes.contains(&Node::Getter);
         self.out.texts = self.yes.contains(&Node::Text);
         for d in self.out.plain.clone() {
             self.yes.remove(&Node::Fn(d));
@@ -767,7 +784,7 @@ pub(super) fn slot_class(p: &Program, d: DefId, slot: u32) -> DefId {
 }
 
 /// Is it a function of std, or one velt_sema generates into a module of it (a `writeJson`)?
-fn is_std(name: &str) -> bool {
+pub(super) fn is_std(name: &str) -> bool {
     (name.strip_prefix("<generated>/").unwrap_or(name))
         .starts_with(velt_common::std_modules::CANONICAL_PREFIX)
 }

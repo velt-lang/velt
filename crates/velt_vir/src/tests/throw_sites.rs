@@ -125,6 +125,24 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
         Helper,
     ),
     (
+        "any_not_fn.rs",
+        "throw_type_error_text",
+        ".call_type_error(",
+        Helper,
+    ),
+    (
+        "async_fn/generator.rs",
+        "gen_return",
+        "push_scope(ScopeKind::Uncaught)",
+        Ends("a dropped generator's error, as what the dispose of any dropped object throws"),
+    ),
+    (
+        "module_slot.rs",
+        "init_slot",
+        "push_scope(ScopeKind::Uncaught)",
+        Ends("the first value of a module's state, made before `main`"),
+    ),
+    (
         "any_nullish.rs",
         "any_nullish_check_as",
         ".throw_type_error_key(",

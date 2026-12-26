@@ -28,6 +28,7 @@ mod shapes;
 mod solve;
 #[cfg(debug_assertions)]
 mod stored;
+mod traps;
 mod types;
 
 use std::cell::RefCell;
