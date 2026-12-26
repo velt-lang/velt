@@ -1,0 +1,68 @@
+// check: no leaks
+// A class field whose initializer keeps `this` in a closure is a cycle from the start: nothing
+// writes the field again. So is one that refers to an object made with `this`, and a field of a base
+// class. The collector frees them as any other cycle.
+import { cycles } from "velt/mem";
+
+class Label {
+  text = "a string on the heap, longer than an inline one";
+  constructor(public name: string) {}
+  show: (x: number) => string = (x) => this.name + x;
+}
+
+class Part {
+  owner: Panel | null = null;
+  constructor(p: Panel) {
+    this.owner = p;
+  }
+}
+
+class Panel {
+  id = 1;
+  part = new Part(this);
+  after = new Set([1, 2]);
+}
+
+class Base {
+  count = 0;
+  add = (n: number): number => {
+    this.count += n;
+    return this.count;
+  };
+}
+
+class Derived extends Base {
+  times = 2;
+  twice = (n: number): number => this.add(n * this.times);
+}
+
+class Named extends Base {
+  name: string;
+  constructor(name: string) {
+    super();
+    this.name = name;
+    this.add(1);
+  }
+}
+
+// Reads `this` and gives it to nobody: no cycle.
+class Plain {
+  a = 2;
+  b = this.a * 3;
+}
+
+function freed(name: string, make: (i: number) => number): void {
+  const before = cycles.stats().freed;
+  let sum = 0;
+  for (let i = 0; i < 100; i++) {
+    sum += make(i);
+  }
+  cycles.collect();
+  console.log(name, sum, cycles.stats().freed - before >= 99);
+}
+
+freed("closure", (i) => new Label("n").show(i).length);
+freed("object", (i) => new Panel().part.owner!.id + i);
+freed("derived", (i) => new Derived().twice(i));
+freed("named", (i) => new Named("x").add(i));
+freed("plain", (i) => new Plain().b);

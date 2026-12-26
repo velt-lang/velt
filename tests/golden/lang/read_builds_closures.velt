@@ -1,0 +1,74 @@
+// A `read` that makes an object whose closure holds the object and something of what the lock holds:
+// the closure's cycle is found after the read, and the readers beside it and the writers keep what
+// they had.
+import { cycles } from "velt/mem";
+
+class Item {
+  constructor(public n: number) {}
+}
+
+class Row {
+  on: () => number = () => 0;
+  constructor(public k: number) {}
+}
+
+type Store = { items: Item[]; names: string[] };
+type Locked = shared<RwLock<Store>>;
+
+function captured(m: Locked, i: number): number {
+  return m.read((d) => {
+    const x = d.items[i % 3]!;
+    const row = new Row(1);
+    row.on = () => row.k + x.n - x.n;
+    return row.k;
+  });
+}
+
+function wired(row: Row, x: Item): void {
+  row.on = () => row.k * (x.n >= 0 ? 1 : 2);
+}
+
+function outside(m: Locked, i: number): number {
+  return m.read((d) => {
+    const row = new Row(1);
+    wired(row, d.items[i % 3]!);
+    return row.k;
+  });
+}
+
+async function work(m: Locked, f: (m: Locked, i: number) => number): Promise<number> {
+  let done = 0;
+  for (let i = 0; i < 400; i++) {
+    done += f(m, i);
+    done += m.read((d) => (d.items.length === 3 ? 1 : 0));
+    if (i % 40 === 0) {
+      m.write((d) => {
+        d.items[i % 3] = new Item(i);
+        d.names = [`a${i}`];
+      });
+    }
+    cycles.collect();
+    if (i % 50 === 0) {
+      await Promise.resolve();
+    }
+  }
+  return done;
+}
+
+async function main(): Promise<void> {
+  for (const f of [captured, outside]) {
+    const store: Store = { items: [new Item(0), new Item(1), new Item(2)], names: ["x"] };
+    const m = shared(new RwLock(store));
+    const tasks: Promise<number>[] = [];
+    for (let k = 0; k < 6; k++) {
+      tasks.push(spawn(work(m, f)));
+    }
+    let done = 0;
+    for (const t of tasks) {
+      done += await t;
+    }
+    console.log(done, m.read((d) => d.items.length + d.names.length));
+  }
+}
+
+await main();
