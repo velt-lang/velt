@@ -29,15 +29,46 @@ pub(crate) struct Rounds(std::cell::Cell<usize>);
 
 impl Rounds {
     /// Round `name` starts.
-    pub(crate) fn start(&self, name: &str) {
+    pub(crate) fn start(&self, name: &'static str) {
         let nth = self.0.get() + 1;
         self.0.set(nth);
+        note_lately(name);
+        // As it comes: a check that stops in the middle prints no totals.
+        if PASSES.with(|p| p.borrow().is_some()) {
+            eprintln!("velt-sema: starts {name} ({nth})");
+        }
         assert!(
             nth <= MOST_ROUNDS,
             "ICE: the check doesn't end: it started over {MOST_ROUNDS} times, the last time for `{name}`"
         );
         note_round();
     }
+}
+
+thread_local! {
+    /// The last rounds and marks of this thread's check, for an internal error ([`lately`]).
+    static LATELY: RefCell<std::collections::VecDeque<&'static str>> = RefCell::default();
+}
+
+/// How many of them are kept.
+const LATELY_KEPT: usize = 12;
+
+fn note_lately(name: &'static str) {
+    LATELY.with(|l| {
+        let mut l = l.borrow_mut();
+        if l.len() == LATELY_KEPT {
+            l.pop_front();
+        }
+        l.push_back(name);
+    });
+}
+
+/// The last rounds and marks, the oldest first.
+pub(crate) fn lately() -> String {
+    LATELY.with(|l| {
+        let names: Vec<String> = l.borrow().iter().map(|n| format!("`{n}`")).collect();
+        names.join(", ")
+    })
 }
 
 /// How many times this process has checked a whole program so far (a new `Ctx` per round, each
@@ -98,6 +129,7 @@ const MARK: &str = "mark: ";
 /// totals show how many times.
 pub(crate) fn mark(name: &'static str) {
     debug_assert!(name.starts_with(MARK));
+    note_lately(name);
     record(name, Duration::ZERO);
 }
 
