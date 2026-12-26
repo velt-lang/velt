@@ -1,0 +1,4 @@
+import { mark, Named } from "lib";
+
+const o: Named = { name: "n" };
+console.log(mark(o), Object.keys(o), o);
