@@ -69,7 +69,8 @@ async function drain(stream: TcpStream, tx: Tx, first: u8[] | null): Promise<voi
         await stream.writeBytes(wrote == 0 ? batch : batch.slice(wrote));
       } catch (e) {
         quietShutdown(stream);
-        tx.with((q) => q.stop(e.code));
+        const code = e instanceof IoError ? e.code : "EIO";
+        tx.with((q) => q.stop(code));
         if (tx.with((q) => q.failed() && q.rx.done)) {
           // The messages ended already, as the reset looked like the peer's close to the read.
           lose(stream, tx);

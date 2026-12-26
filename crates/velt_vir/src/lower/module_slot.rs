@@ -60,6 +60,8 @@ impl FnLower<'_, '_> {
             Some((_, n)) => FlagScan::flagged_in(self.cx.hir, &g.init, n as usize),
             None => vec![],
         };
+        // Each initializer numbers its locals from 0.
+        self.init_lent.clear();
         let v = self.consume(&g.init);
         // A `weak` module `let`'s slot takes its value's slot (weak_globals.rs); the block
         // starts zeroed, a null slot.

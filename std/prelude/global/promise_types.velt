@@ -1,0 +1,7 @@
+// Global (loaded when a module names one of these): TypeScript's library names around promises
+// (velt/lang/lib_types).
+export {
+  PromiseFulfilledResult,
+  PromiseLike,
+  PromiseRejectedResult,
+} from "velt/lang/lib_types/promises";

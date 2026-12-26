@@ -340,7 +340,7 @@ export class Http1Response extends HttpResponse implements BodySink, ClientEnd {
       } catch (e) {
         this.emptied();
         this.connectionFailed();
-        throw clientGone(e.code);
+        throw clientGone(e instanceof IoError ? e.code : "ECONNRESET");
       }
       this.emptied();
     }
@@ -375,7 +375,7 @@ export class Http1Response extends HttpResponse implements BodySink, ClientEnd {
       await taken(this.conn, QUEUED, this.writeMs);
     } catch (e) {
       this.connectionFailed();
-      throw clientGone(e.code);
+      throw clientGone(e instanceof IoError ? e.code : "ECONNRESET");
     }
   }
 

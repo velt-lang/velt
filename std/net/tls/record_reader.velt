@@ -113,7 +113,7 @@ export class RecordReader {
    * which may be a truncation (`after`: once the handshake is done). After a failure every call
    * throws it again.
    */
-  async next(after: bool): Promise<u8, CryptoError | IoError | TlsFailure> {
+  async next(after: bool): Promise<u8> throws CryptoError | IoError | TlsFailure {
     while (true) {
       const type = this.step();
       if (type != MORE) {
@@ -293,7 +293,7 @@ export class RecordReader {
   }
 
   // Reads more of the transport behind the unread records: false at its end.
-  private async readMore(): Promise<bool, IoError> {
+  private async readMore(): Promise<bool> throws IoError {
     this.makeRoom();
     // `u8View`, not `subarray`, whose `extend` of `Array` can't load in the middle of a check.
     let got: number | null;
