@@ -22,6 +22,9 @@ pub(crate) fn analyze(
     // reload checks edited bodies again from here and runs the rest (`reanalyze`), the
     // generated code's check only when the edit demands other instances of it.
     if cx.body_records.is_some() {
+        // A reload goes on with the answer, and the end of its round asks again
+        // (`rounds::unfinished`).
+        timings::pass("views: early", || crate::view_refusal::early::decide(cx));
         before_generated(cx);
         generated_phase(cx);
         // What the phase demanded last; nothing when it had no generated code to check.

@@ -596,3 +596,28 @@ fn a_reload_of_an_edit_bringing_the_first_view_is_refused() {
         true,
     );
 }
+
+/// A kept check knows its views once its bodies are checked (`kept_views_rounds.rs`). Its reloads go
+/// on with them, also where the edited body asks whether there are any, which the kept one did not;
+/// an edit that takes the last view away is left to the cold check.
+#[test]
+fn a_reload_goes_on_with_the_views_known_early() {
+    let has = "(it as unknown as Tagged).tag = \"t\";";
+    let views = format!(
+        "interface Named {{ name(): string }}\ninterface Tagged {{ tag?: string }}\n\
+         const p: any = new Proxy({{}} as any, {{ get: () => 3 }});\n\
+         const it: Named = {{ name(): string {{ return \"i\"; }} }};\n\
+         function asks(): boolean {{ return p.q === 3; }}\n\
+         function other(): number {{ try {{ {has} }} catch {{ }} return 1; }}\n\
+         function main(): void {{ console.log(other(), asks()); }}\n"
+    );
+    let (_, kept) = program_and_kept(&views);
+    let edited = views.replace("return 1;", "return 2;");
+    assert_warm_reload_from(&views, &edited, &["other"], true);
+    let edited = views.replace("return 1;", "return \"tag\" in it ? 1 : 2;");
+    assert_warm_reload_from(&views, &edited, &["other"], false);
+    let l = load_src(&views.replace(has, &" ".repeat(has.len())));
+    let names = vec![("main".to_string(), "other".to_string())];
+    let reload = kept.reload(&l.modules, l.root, &names, CheckOptions::default());
+    assert!(reload.is_err(), "a reload without the views it was kept with");
+}

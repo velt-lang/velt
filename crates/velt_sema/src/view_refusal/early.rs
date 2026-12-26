@@ -20,9 +20,10 @@
 //! of 8, and copied its objects).
 //!
 //! **Bodies this round doesn't check** leave no doubt here, and need none. Each round checks all of the
-//! program's bodies, in a context of its own. A check that keeps itself for `velt dev`, whose
-//! reloads check the edited ones alone, doesn't ask early (`analysis::analyze` goes past
-//! [`decide`]), and a reload that finds other views is refused (`rounds::unfinished`). std's bodies
+//! program's bodies, in a context of its own. The reloads of a
+//! check that keeps itself for `velt dev` check the edited ones alone, with the answer it kept: views,
+//! which the edited ones then expect as in the round a doubt would have made, or none. The end of a
+//! reload asks again, and is refused with another answer (`rounds::unfinished`). std's bodies
 //! from its unit (`crate::units`), and those a table knows (`crate::std_known`), are not checked
 //! again in a round that expects views either: it has them as this one does.
 //!
