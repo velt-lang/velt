@@ -254,7 +254,7 @@ impl FnLower<'_, '_> {
             TyKind::Adt(..) => Ty::U32,
             k => ice(format_args!("variant pattern on {k:?}")),
         };
-        let t = Operand::Copy(proj(place, Proj::Field(0)));
+        let t = self.union_tag(place);
         let ok = self.cmp(BinOp::Eq, t, cint(v as i128, tag));
         self.cond_jump(ok, fail);
         for (k, p) in args.iter().enumerate() {

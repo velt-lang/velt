@@ -11,7 +11,7 @@
 //!   with string keys, or of a value to an `any` through which one is converted: a function or a
 //!   method called with a record, a field or an element written that is one. Of a type parameter's
 //!   value, or to one, only where the program gives one of its own a type that reaches a record
-//!   (`lazy_std::params_reach_record`). Then in one more round, if there are such writes too
+//!   (`lazy_std::may_view_record`). Then in one more round, if there are such writes too
 //!   ([`Ctx::record_views_late`]).
 
 use rustc_hash::FxHashSet;
@@ -133,10 +133,7 @@ impl Ctx<'_> {
         if !r.made {
             let held: Vec<TyId> = r.held.iter().copied().collect();
             let generic = r.generic || held.iter().any(|&t| self.ty.mentions_param(t));
-            let mut asked = FxHashSet::default();
-            let made = generic && lazy_std::params_reach_record(self)
-                || (held.into_iter()).any(|t| lazy_std::converts_to_record(self, t, &mut asked));
-            self.fn_sites.record_views.made = made;
+            self.fn_sites.record_views.made = lazy_std::may_view_record(self, generic, held);
         }
         let late = self.fn_sites.record_views.made;
         assumed.record_refusals |= late;

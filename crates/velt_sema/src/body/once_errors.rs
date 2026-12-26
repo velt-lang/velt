@@ -16,7 +16,6 @@ use velt_syntax::ast;
 /// Module constant or static field `d`, whose check reported the diagnostics from `from` on, is
 /// checked.
 pub(super) fn global_done(cx: &mut Ctx, d: DefId, from: usize) {
-    cx.rec.globals_done.push(d);
     let Some(g) = cx.global(d) else { return };
     let spans = [
         Some(g.src.span),

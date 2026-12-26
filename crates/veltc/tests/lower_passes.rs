@@ -543,6 +543,179 @@ g().then((r) => console.log(r === null));
     }
 }
 
+/// An error's options, which its constructor keeps only where some code reads a `cause`: that is
+/// lowered after the constructor.
+const CAUSE: &str = "
+class Gone extends Error {}
+function open(n: number): number {
+  if (n > 1) {
+    throw new Gone(\"gone\", { cause: n });
+  }
+  return n;
+}
+try {
+  open(2);
+} catch (e) {
+  console.log(e.message, e.cause);
+}
+";
+
+/// A record literal in a program whose objects can form a cycle, so that the first pass doesn't
+/// start from the literal's type.
+const RECORD_IN_CYCLE: &str = "
+class Item {
+  next: Item | null = null;
+  names: Record<string, number> = { a: 1, b: 2 };
+}
+const a = new Item();
+const b = new Item();
+a.next = b;
+b.next = a;
+let k = \"a\";
+a.names[\"c\"] = 3;
+console.log(a.next.names[k], Object.keys(a.names).join());
+";
+
+/// A function that asked too early whether something is used is lowered again in the same pass, so
+/// what it shares then takes no pass more (late_answers.rs), and the program is the same.
+#[test]
+fn an_answer_that_turns_within_a_pass_takes_no_pass_more() {
+    for (src, late, pass_by_pass) in [
+        (CAUSE, 2, 3),
+        (RECORD_IN_CYCLE, 2, 3),
+        (KEYS_OF_ANY, 2, 3),
+        (KEPT_AS_ANY, 2, 3),
+        (VIEW_OF_ANY, 3, 4),
+    ] {
+        let (vir, err) = lower(src, &[("VELT_LOWER_PROFILE", "1")]);
+        assert_eq!(passes(&err).len(), late, "{src}\n{err}");
+        let whole_env = [("VELT_LOWER_WHOLE", "1"), ("VELT_LOWER_PROFILE", "1")];
+        let (whole, err) = lower(src, &whole_env);
+        assert_eq!(passes(&err).len(), pass_by_pass, "{src}\n{err}");
+        assert!(
+            vir == whole,
+            "VIR differs from lowering every pass whole: {src}"
+        );
+    }
+}
+
+/// A loop over an `any` that holds a `Map` asks the map for its walk by a name that only std has.
+/// The class of the walk is found in the pass that finds the loop.
+const MAP_WALKED: &str = "
+const m: any = new Map<string, number>([[\"a\", 1]]);
+for (const e of m) {
+  console.log(e[0]);
+}
+";
+
+/// The same of a `Set`, whose walk is its iterator, and of a loop in an `async` function.
+const ALL_WALKED: &str = "
+class P { constructor(public n: number) {} }
+const s = new Set<P>([new P(2)]);
+const m = new Map<string, Set<P>>([[\"x\", s]]);
+const held: any[] = [s, m, [1], \"ab\"];
+for (const h of held) { for (const e of h) { console.log(typeof e); } }
+async function f(x: any): Promise<number> { let n = 0; for (const e of x) { n++; await Promise.resolve(); } return n; }
+console.log(await Promise.all(held.map((h) => f(h))));
+";
+
+#[test]
+fn the_walks_of_maps_and_sets_held_as_any_take_no_pass_of_their_own() {
+    for src in [MAP_WALKED, ALL_WALKED] {
+        let (_, err) = lower(src, &[("VELT_LOWER_PROFILE", "1")]);
+        assert_eq!(passes(&err).len(), 2, "{err}");
+    }
+}
+
+/// A golden of `lang`, as [`lower`] takes it.
+fn golden(name: &str) -> String {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden/lang/");
+    std::fs::read_to_string(format!("{root}{name}.velt")).unwrap()
+}
+
+/// How many functions a pass that was kept lowered again (`Cx::kept_but_interior`).
+fn kept(stderr: &str) -> Vec<usize> {
+    (stderr.lines())
+        .filter_map(|l| l.split_once(" kept: ")?.1.split(' ').next()?.parse().ok())
+        .collect()
+}
+
+/// A pass that finds nothing but types borrowed inside counted objects is the program's, once the
+/// functions that asked about them are lowered again: no pass more, and the same program.
+#[test]
+fn a_pass_that_only_learns_of_borrowed_types_is_kept() {
+    let src = golden("rwlock_read_splice_copy");
+    let (vir, err) = lower(&src, &[("VELT_LOWER_PROFILE", "1")]);
+    assert_eq!((passes(&err).len(), kept(&err)), (3, vec![0]), "{err}");
+    let whole_env = [("VELT_LOWER_WHOLE", "1"), ("VELT_LOWER_PROFILE", "1")];
+    let (whole, err) = lower(&src, &whole_env);
+    assert_eq!((passes(&err).len(), kept(&err)), (4, vec![]), "{err}");
+    assert!(vir == whole, "VIR differs from lowering every pass whole");
+}
+
+const LEARNED_LATE: [&str; 4] = [
+    "rwlock",
+    "proxy_has",
+    "widen_fresh_detached",
+    "tuple_result_infer",
+];
+
+/// With `VELT_LOWER_LATE_INTERIOR` every pass learns these types itself, so the last one lowers all
+/// that asked again: std's array methods, whose code asks whether two references may be to one
+/// array, and the functions whose params are marked by it. The program is the same.
+#[test]
+fn functions_lowered_again_for_borrowed_types_are_those_of_another_pass() {
+    for name in LEARNED_LATE {
+        let src = golden(name);
+        let (vir, _) = lower(&src, &[]);
+        let env = [
+            ("VELT_LOWER_LATE_INTERIOR", "1"),
+            ("VELT_LOWER_PROFILE", "1"),
+        ];
+        let (late, err) = lower(&src, &env);
+        assert!(
+            kept(&err).last().is_some_and(|n| *n > 20),
+            "{name}: no function lowered again\n{err}"
+        );
+        assert!(vir == late, "{name}: the VIR differs");
+    }
+}
+
+/// Asks for the keys of `any` values: the `any` tables made before that is known lack the slot,
+/// and all of std's code for it.
+const KEYS_OF_ANY: &str = "
+const row: any = [3, 1, 2];
+const point: any = { x: 1, y: 2 };
+for (const v of [row, point]) {
+  console.log(Object.keys(v).length, Reflect.ownKeys(v).length);
+}
+";
+
+/// An object converted to `any` before the program is known to compare such values.
+const KEPT_AS_ANY: &str = "
+interface Size { w: number; h: number; }
+class Box { held: any; constructor(v: any) { this.held = v; } }
+function main() {
+  const s: Size = { w: 1, h: 2 };
+  const b = new Box(s);
+  const seen = new Set<any>();
+  seen.add(b.held);
+  console.log(seen.has(b.held), s.w);
+}
+";
+
+/// An `any` cast to an interface type its object isn't declared to have: a view of it, whose
+/// maker no code asks for while no type is known to hold a view.
+const VIEW_OF_ANY: &str = "
+interface Named { name: string; }
+class Person { name = \"Ann\"; age = 3; }
+function rename(n: Named): void { n.name = \"Bo\"; }
+const p = new Person();
+const held: any = p;
+rename(held as Named);
+console.log(p.name, p.age);
+";
+
 /// An error passing on into a union of more classes changes its tag, in as much code for forty
 /// classes as for eight: member by member, a program whose functions throw many classes grew with
 /// the square of their number.

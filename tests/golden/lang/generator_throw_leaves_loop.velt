@@ -1,0 +1,79 @@
+// check: no leaks
+// `throw(e)` of a generator that stands in a loop over another one: the loop is left by `e`, so `e`
+// goes on, whatever the other generator's `finally` or its resource throws while it is closed (#7066).
+class R {
+  [Symbol.dispose](): void {
+    throw new Error("dispose");
+  }
+}
+function* ends(): Generator<number> {
+  try {
+    yield 1;
+  } finally {
+    console.log("finally");
+    throw new Error("finally");
+  }
+}
+function* holds(): Generator<number> {
+  using r = new R();
+  yield 1;
+}
+function* overEnds(): Generator<number> {
+  for (const x of ends()) {
+    yield x;
+  }
+}
+function* overHolds(): Generator<number> {
+  for (const x of holds()) {
+    yield x;
+  }
+}
+// Its own `finally` leaves a loop by `break`: that close's error is the one that goes on.
+function* breaks(): Generator<number> {
+  try {
+    yield 1;
+  } finally {
+    for (const x of ends()) {
+      break;
+    }
+  }
+}
+function* takes(): Generator<number> {
+  try {
+    for (const x of ends()) {
+      yield x;
+    }
+  } catch (e) {
+    console.log("inside", (e as Error).message);
+  }
+}
+function tell(name: string, g: Generator<number>): void {
+  g.next();
+  try {
+    console.log(name, g.throw(new Error("thrown in")).done);
+  } catch (e) {
+    console.log(name, (e as Error).message);
+  }
+}
+const a = overEnds();
+a.next();
+try {
+  a.throw(new Error("thrown in"));
+} catch (e) {
+  console.log("ends", (e as Error).message);
+}
+const b = overHolds();
+b.next();
+try {
+  b.throw(new Error("thrown in"));
+} catch (e) {
+  console.log("holds", (e as Error).message);
+}
+const c = breaks();
+c.next();
+try {
+  c.throw(new Error("thrown in"));
+} catch (e) {
+  console.log("breaks", (e as Error).message);
+}
+tell("takes", takes());

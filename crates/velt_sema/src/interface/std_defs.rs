@@ -25,6 +25,12 @@ pub struct StdDef {
     pub whole: u64,
 }
 
+/// Is `name` a definition the oracle compares: one of std, or every one with `VELT_STD_SUMMARY_ALL`
+/// (packages: what of their checked form depends on the program that imports them, #7066).
+fn counted(name: &str) -> bool {
+    name.starts_with("std/") || std::env::var_os("VELT_STD_SUMMARY_ALL").is_some()
+}
+
 /// The checked std definitions of `p` (by the `std/` prefix of their names), sorted by name. A
 /// function lazy std left unchecked is not one.
 pub fn std_defs(p: &hir::Program) -> Vec<StdDef> {
@@ -34,7 +40,7 @@ pub fn std_defs(p: &hir::Program) -> Vec<StdDef> {
         let id = DefId(i as u32);
         let name = h.name(id);
         // The program's glue (`Program::glue_bodies`) is the same in no two programs, by design.
-        if !name.starts_with("std/") || p.unchecked.contains(&id) || p.glue_bodies.contains(&id) {
+        if !counted(name) || p.unchecked.contains(&id) || p.glue_bodies.contains(&id) {
             continue;
         }
         let interface = match d {
@@ -60,9 +66,19 @@ pub fn std_def_texts(p: &hir::Program, part: &str) -> Vec<(String, String)> {
     for (i, d) in p.defs.iter().enumerate() {
         let id = DefId(i as u32);
         let name = h.name(id);
-        if name.starts_with("std/") && name.contains(part) && !p.unchecked.contains(&id) {
+        if counted(name) && name.contains(part) && !p.unchecked.contains(&id) {
             // The hashed (one-line) form, a field per line, to compare with `diff`.
-            let text = canonical(&mut h, &format!("{d:?}")).replace(", ", ",\n");
+            let mut text = canonical(&mut h, &format!("{d:?}")).replace(", ", ",\n");
+            text.push_str(&format!(
+                "\nbeside: changes_held {} runs_code {} lock_free {} kept {} fresh {} wraps {} cpu {}\n",
+                p.changes_held.contains(&id),
+                p.runs_code.contains(&id),
+                p.lock_free_callbacks.contains(&id),
+                p.kept_closures.contains(&id),
+                p.fresh_closures.contains_key(&id),
+                p.fn_wrappers.contains_key(&id),
+                p.cpu_targets.contains_key(&id),
+            ));
             out.push((name.to_string(), text));
         }
     }

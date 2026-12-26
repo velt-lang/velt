@@ -129,7 +129,7 @@ pub(crate) fn stmts_mark(stmts: &[Stmt], from: usize, to: usize) -> bool {
 /// `copy_frozen_mark`, whose bit is computed).
 fn sets_mark(o: &Operand) -> bool {
     match o {
-        Operand::Const(Const::Int(v), _) => v & RC_FROZEN != 0,
+        Operand::Const(Const::Int(v), _) => v.get() & RC_FROZEN != 0,
         Operand::Copy(p) => p.proj.iter().any(|p| matches!(p, Proj::Deref(_))),
         _ => false,
     }
@@ -144,7 +144,7 @@ pub(crate) fn term_keeps(keeps: &[bool], t: &Terminator) -> bool {
             ..
         } => keeps.get(f.0 as usize) == Some(&true),
         Terminator::Call {
-            callee: Callee::Ptr { .. },
+            callee: Callee::Ptr(_),
             ..
         } => false,
         _ => true,
@@ -169,9 +169,9 @@ pub(crate) fn find_tests(func: &Function) -> Vec<Test> {
                         Rvalue::Binary(
                             BinOp::PtrAdd,
                             Operand::Copy(base),
-                            Operand::Const(Const::Int(-8), _),
+                            Operand::Const(Const::Int(by), _),
                         ),
-                    ) if base.proj.is_empty() => Some(base.local),
+                    ) if base.proj.is_empty() && by.get() == -8 => Some(base.local),
                     _ => None,
                 };
                 match (offset, offset_of[d]) {
@@ -197,11 +197,14 @@ pub(crate) fn find_tests(func: &Function) -> Vec<Test> {
             let Rvalue::Binary(
                 BinOp::BitAnd,
                 Operand::Copy(q),
-                Operand::Const(Const::Int(RC_FROZEN), Ty::U64),
+                Operand::Const(Const::Int(bit), Ty::U64),
             ) = rv
             else {
                 continue;
             };
+            if bit.get() != RC_FROZEN {
+                continue;
+            }
             let (true, [Proj::Deref(Ty::U64)]) = (place.proj.is_empty(), q.proj.as_slice()) else {
                 continue;
             };
@@ -261,7 +264,7 @@ fn quiet(keeps: &[bool], func: &Function, body: &[bool]) -> bool {
                 ..
             } => keeps.get(f.0 as usize) != Some(&true),
             Terminator::Call {
-                callee: Callee::Ptr { .. },
+                callee: Callee::Ptr(_),
                 ..
             } => true,
             _ => false,
@@ -286,7 +289,7 @@ fn hoist(func: &mut Function, head: usize, body: &[bool], tests: &[Test], mine: 
         func.locals.push(LocalDecl::new(Ty::Bool, None));
         zeros.push(Stmt::Assign(
             Place::local(bit),
-            Rvalue::Use(Operand::Const(Const::Int(0), Ty::U64)),
+            Rvalue::Use(Operand::Const(Const::int(0), Ty::U64)),
         ));
         let object = Operand::Copy(Place::local(t.object));
         let read = add_block(
@@ -297,7 +300,7 @@ fn hoist(func: &mut Function, head: usize, body: &[bool], tests: &[Test], mine: 
                     Rvalue::Binary(
                         BinOp::PtrAdd,
                         object.clone(),
-                        Operand::Const(Const::Int(-8), Ty::I64),
+                        Operand::Const(Const::int(-8), Ty::I64),
                     ),
                 ),
                 Stmt::Assign(
@@ -308,7 +311,7 @@ fn hoist(func: &mut Function, head: usize, body: &[bool], tests: &[Test], mine: 
                             local: count,
                             proj: vec![Proj::Deref(Ty::U64)],
                         }),
-                        Operand::Const(Const::Int(RC_FROZEN), Ty::U64),
+                        Operand::Const(Const::int(RC_FROZEN), Ty::U64),
                     ),
                 ),
             ],
@@ -318,7 +321,7 @@ fn hoist(func: &mut Function, head: usize, body: &[bool], tests: &[Test], mine: 
             func,
             vec![Stmt::Assign(
                 Place::local(nonnull),
-                Rvalue::Binary(BinOp::Ne, object, Operand::Const(Const::Int(0), Ty::Ptr)),
+                Rvalue::Binary(BinOp::Ne, object, Operand::Const(Const::int(0), Ty::Ptr)),
             )],
             Terminator::Branch {
                 cond: Operand::Copy(Place::local(nonnull)),
@@ -367,7 +370,7 @@ mod tests {
         for ty in [Ty::U64, Ty::Ptr, Ty::U64, Ty::Bool, Ty::Bool] {
             f.locals.push(local(ty));
         }
-        let c = |v: i128, t: Ty| Operand::Const(Const::Int(v), t);
+        let c = |v: i128, t: Ty| Operand::Const(Const::int(v), t);
         let cp = |l: u32| Operand::Copy(Place::local(Local(l)));
         let mut body = vec![
             Stmt::Assign(
@@ -508,7 +511,7 @@ mod tests {
             Operand::Copy(Place::local(Local(0))),
         );
         let offset = |base: Operand| {
-            let minus8 = Operand::Const(Const::Int(-8), Ty::I64);
+            let minus8 = Operand::Const(Const::int(-8), Ty::I64);
             Stmt::Assign(q.clone(), Rvalue::Binary(BinOp::PtrAdd, base, minus8))
         };
         let mut f = looped(None, false);
@@ -518,7 +521,7 @@ mod tests {
         let mut f = looped(None, false);
         f.blocks[0]
             .stmts
-            .push(offset(Operand::Const(Const::Int(64), Ty::Ptr)));
+            .push(offset(Operand::Const(Const::int(64), Ty::Ptr)));
         assert!(!run(&[], &mut f));
     }
 
@@ -543,7 +546,7 @@ mod tests {
         for ty in [Ty::Ptr, Ty::U64, Ty::Ptr, Ty::U64, Ty::U64] {
             f.locals.push(local(ty));
         }
-        let c = |v: i128, t: Ty| Operand::Const(Const::Int(v), t);
+        let c = |v: i128, t: Ty| Operand::Const(Const::int(v), t);
         let cp = |l: u32| Operand::Copy(Place::local(Local(l)));
         let test = |q: u32, bit: u32| {
             vec![

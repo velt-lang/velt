@@ -45,7 +45,7 @@ export interface Iterator<T, E = never> {
    * Early exit: release what the iterator holds. Not called after `next()` reported `done`.
    * Returns a finished result, as in TS (`for...of` ignores it).
    */
-  return(): IteratorResult<T> {
+  return(): IteratorResult<T> throws E {
     return iteratorDone();
   }
 }
@@ -224,9 +224,9 @@ export class Generator<T, E = never, N = never> implements Iterator<T, E>, Itera
 
   /**
    * Closes the generator: a body suspended at a `yield` runs its `finally` blocks and disposes
-   * its `using` values. Returns a finished result.
+   * its `using` values. Returns a finished result, or throws what a `finally` block does.
    */
-  return(): IteratorResult<T> {
+  return(): IteratorResult<T> throws E {
     if (generatorReturn(this) == RETURN_RUNNING) {
       panic("generator is already running");
     }
@@ -240,7 +240,10 @@ export class Generator<T, E = never, N = never> implements Iterator<T, E>, Itera
    * is running (it called its own `return`) throws JavaScript's `TypeError`. Typed code can't
    * pass a value yet: the result type has no room for it (#4497).
    */
-  [GENERATOR_RETURN_VALUE](value: any, none: any): { value: any; done: boolean } throws TypeError {
+  [GENERATOR_RETURN_VALUE](value: any, none: any): {
+    value: any;
+    done: boolean;
+  } throws TypeError | E {
     // The result is an object type, not `any`, and `none` is the `undefined` the call slot
     // passes: the slot boxes what comes and goes, so std converts nothing to `any` here, and a
     // program that calls no `return` through `any` gets no conversion to `any` from this method.
@@ -279,7 +282,7 @@ const RETURN_RUNNING: u32 = 2;
 // generator is closed.
 function* generatorWiden<T, E, F>(g: Generator<T, E>): Generator<T, F> {
   if (generatorClosing()) {
-    g.return();
+    generatorWidenClose<T, E, F>(g);
     return;
   }
   try {
@@ -293,8 +296,17 @@ function* generatorWiden<T, E, F>(g: Generator<T, E>): Generator<T, F> {
   } finally {
     // `g` may be held elsewhere: closed with this generator, not dropped with it.
     if (generatorClosing()) {
-      g.return();
+      generatorWidenClose<T, E, F>(g);
     }
+  }
+}
+
+// Closes `g` (`generatorWiden`), what a `finally` block of it throws converted to `F`.
+function generatorWidenClose<T, E, F>(g: Generator<T, E>): void throws F {
+  try {
+    g.return();
+  } catch (e) {
+    throw e as F;
   }
 }
 
@@ -326,7 +338,11 @@ class EndingGenerator<T, E> implements Iterator<T>, Iterable<T>, IterableIterato
   }
 
   return(): IteratorResult<T> {
-    return this.#g.return();
+    try {
+      return this.#g.return();
+    } catch (e) {
+      endUncaught<E>(e);
+    }
   }
 
   [Symbol.iterator](): Iterator<T> {
@@ -373,8 +389,12 @@ class WidenedIterator<T, E, F> implements Iterator<T, F>, Iterable<T, F>, Iterab
     }
   }
 
-  return(): IteratorResult<T> {
-    return this.#of.return();
+  return(): IteratorResult<T> throws F {
+    try {
+      return this.#of.return();
+    } catch (e) {
+      throw e as F;
+    }
   }
 
   [Symbol.iterator](): Iterator<T, F> {

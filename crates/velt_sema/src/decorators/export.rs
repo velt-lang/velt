@@ -270,6 +270,7 @@ pub(super) fn check(cx: &mut Ctx, role: Option<DefId>, d: DefId, sig: &ast::FnSi
         ret,
         span,
     });
+    cx.called_by_c(d, span);
 }
 
 /// Is function `d` one C can call: top-level, with a body, neither generic, async nor a

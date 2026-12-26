@@ -1,0 +1,85 @@
+// A callback given to std that throws is caught where the call is, for each of these and a mix.
+function bad<T>(x: T): T {
+  throw new RangeError("bad " + String(x));
+}
+
+function tell(name: string, run: () => void): void {
+  try {
+    run();
+    console.log(name, "fine");
+  } catch (e) {
+    console.log(name, e instanceof RangeError, (e as Error).message);
+  } finally {
+    console.log(name, "done");
+  }
+}
+
+function compose<A, B, C>(f: (a: A) => B, g: (b: B) => C): (a: A) => C {
+  return (a) => g(f(a));
+}
+
+class Box<T> {
+  constructor(private v: T, private f: (x: T) => T) {}
+  run(): T {
+    return this.f(this.v);
+  }
+  map(g: (x: T) => T): Box<T> {
+    return new Box(this.v, compose(this.f, g));
+  }
+}
+
+const xs = [3, 1, 2];
+tell(
+  "forEach",
+  () => xs.forEach((x) => {
+    if (x === 2) {
+      bad(x);
+    }
+  }),
+);
+tell("map", () => console.log(xs.map((x) => (x === 2 ? bad(x) : x))));
+tell("map fine", () => console.log(xs.map((x) => x + 1)));
+tell("filter", () => console.log(xs.filter((x) => bad(x) > 1)));
+tell("reduce", () => console.log(xs.reduce((a, x) => a + bad(x), 0)));
+tell("some", () => console.log(xs.some((x) => bad(x) > 1)));
+tell("find", () => console.log(xs.find((x) => bad(x) > 1)));
+tell("flatMap", () => console.log(xs.flatMap((x) => [bad(x)])));
+tell("from", () => console.log(Array.from(xs, (x) => bad(x))));
+tell(
+  "map each",
+  () => new Map([["a", 1]]).forEach((v, k) => {
+    bad(k + v);
+  }),
+);
+tell(
+  "set each",
+  () => new Set(["s"]).forEach((v) => {
+    bad(v);
+  }),
+);
+tell("replace", () => console.log("abc".replace(/b/, (m) => bad(m))));
+tell("compose", () => console.log(compose((x: number) => x + 1, (y: number) => bad(y))(1)));
+tell("compose fine", () => console.log(compose((x: number) => x + 1, (y: number) => "n" + y)(1)));
+tell(
+  "box",
+  () => console.log(
+    new Box(4, (x) => x)
+      .map((x) => x * 2)
+      .map((x) => bad(x))
+      .run(),
+  ),
+);
+tell("box fine", () => console.log(new Box("t", (x) => x + "u").map((x) => x + "v").run()));
+tell("nested", () => console.log(xs.map((x) => [x].map((y) => (y === 1 ? bad(y) : y)))));
+
+function* gen(): Generator<number> {
+  yield 1;
+  bad("gen");
+}
+
+tell("generator", () => {
+  for (const x of gen()) {
+    console.log(x);
+  }
+});
+tell("spread", () => console.log([...gen()]));

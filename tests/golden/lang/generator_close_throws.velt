@@ -1,0 +1,66 @@
+// A generator's `finally` that throws while the generator is closed early.
+function* g(name: string): Generator<number> {
+  try {
+    yield 1;
+    yield 2;
+  } finally {
+    console.log("closing", name);
+    if (name !== "ok") {
+      throw new RangeError("finally " + name);
+    }
+  }
+}
+
+function tell(name: string, run: () => void): void {
+  try {
+    run();
+    console.log(name, "fine");
+  } catch (e) {
+    console.log(name, (e as Error).name, (e as Error).message);
+  }
+}
+
+tell("ok", () => {
+  for (const x of g("ok")) {
+    console.log(x);
+    break;
+  }
+});
+tell("break", () => {
+  for (const x of g("break")) {
+    console.log(x);
+    break;
+  }
+});
+tell("return", () => {
+  const f = (): number => {
+    for (const x of g("return")) {
+      return x;
+    }
+    return 0;
+  };
+  console.log(f());
+});
+tell("throw", () => {
+  for (const x of g("throw")) {
+    throw new TypeError("body " + x);
+  }
+});
+tell("call", () => {
+  const it = g("call");
+  it.next();
+  console.log(it.return(undefined).done);
+});
+tell("unstarted", () => {
+  const it = g("unstarted");
+  console.log(it.return(undefined).done);
+});
+tell("destructure", () => {
+  const [a] = g("destructure");
+  console.log(a);
+});
+tell("end", () => {
+  for (const x of g("end")) {
+    console.log(x);
+  }
+});

@@ -11,8 +11,9 @@
 //!
 //! What those leave open and an arrow without written parameter types needs comes from the values of
 //! the other fields (`{ input: BookSchema, handler: ({ input }) => … }`), and then the result of
-//! that arrow is a candidate too. Any other open slot is left to the check of the literal: a
-//! field's value may be narrower than what the slot has to be.
+//! that arrow is a candidate too. Any other open slot takes the value of a field once no other
+//! argument can give it (`{ n: () => 1, one: 5 }` for a `one: T`, #7462): a field's value may be
+//! narrower than what the slot has to be.
 //!
 //! An arrow may declare fewer parameters than the method (`handler: async (): Promise<T[]> =>
 //! …`, sigx's `serverFn({ handler })`, #5216): its written parameters and result are candidates,
@@ -33,11 +34,14 @@ impl FnCx<'_, '_> {
     /// type parameters, or one or nothing) is expected. `context`: the slots the call's expected
     /// result gives. Returns the slots left open that a member's result has `never` for (`{ next:
     /// () => stop() }` for `next(): Promise<T>`): `never`, unless another argument gives them.
+    /// `fields_give`: no argument after this one gives a slot, so its fields do; what the type
+    /// parameters extend, of which one that extends keys keeps the literal (`K extends keyof T`).
     pub(super) fn infer_from_object_members(
         &mut self,
         arg: &ast::Expr,
         pat: TyId,
         (slots, context): (&mut [Option<TyId>], &[Option<TyId>]),
+        fields_give: Option<&[Option<TyId>]>,
     ) -> Vec<usize> {
         let mut never = vec![];
         let ast::ExprKind::Object(props) = &arg.kind else {
@@ -162,10 +166,53 @@ impl FnCx<'_, '_> {
                 }
             }
         }
-        self.infer_from_field_values(props, (&fields, &methods), &sargs, (slots, context));
+        self.infer_from_field_values(
+            props,
+            (&fields, &methods),
+            &sargs,
+            (slots, context),
+            fields_give,
+        );
         self.infer_from_contextual_results(props, &methods, &sargs, slots);
         never.retain(|&k| slots.get(k) == Some(&None));
         never
+    }
+
+    /// Does a property of object literal `arg` give a field of interface `pat` whose type names one
+    /// of the open `slots`?
+    pub(super) fn field_gives_slot(
+        &mut self,
+        arg: &ast::Expr,
+        pat: TyId,
+        slots: &[Option<TyId>],
+    ) -> bool {
+        let ast::ExprKind::Object(props) = &arg.kind else {
+            return false;
+        };
+        let core = self.cx.ty.opt_payload(pat).unwrap_or(pat);
+        let TyKind::Dyn(d, args) = self.cx.ty.kind(core).clone() else {
+            return false;
+        };
+        let Some(info) = self.cx.iface(d).filter(|_| self.cx.dynamic(core).is_none()) else {
+            return false;
+        };
+        let given = |name: &str| {
+            props.iter().any(|p| match p {
+                ast::ObjectProp::KeyValue(key, _) | ast::ObjectProp::Shorthand(key) => {
+                    key.name == name
+                }
+                _ => false,
+            })
+        };
+        let fields: Vec<TyId> = (info.fields.iter().filter(|f| given(&f.name)))
+            .map(|f| f.ty)
+            .collect();
+        fields.into_iter().any(|t| {
+            let mut named = vec![];
+            let t = self.cx.subst(t, &args);
+            crate::types::collect_params(&self.cx.ty, t, &mut named);
+            named.iter().any(|&k| slots.get(k as usize) == Some(&None))
+        })
     }
 
     /// Candidates from the parameters that arrow parameters `params` write the types of, beside
@@ -191,16 +238,21 @@ impl FnCx<'_, '_> {
     }
 
     /// Candidates from the values the literal gives fields (`input: BookSchema` for `input?:
-    /// Schema<unknown, S>`) for the slots that nothing else gives and that the parameters of an
-    /// arrow of the literal take their types from; not from functions, which may be such arrows.
+    /// Schema<unknown, S>`) for the slots that nothing else gives: those the parameters of an
+    /// arrow of the literal take their types from, and with `all` (what the type parameters
+    /// extend) the others too. Not from functions, which may be such arrows.
     fn infer_from_field_values(
         &mut self,
         props: &[ast::ObjectProp],
         (fields, methods): (&[(String, TyId)], &[Method]),
         sargs: &[TyId],
         (slots, context): (&mut [Option<TyId>], &[Option<TyId>]),
+        all: Option<&[Option<TyId>]>,
     ) {
-        let mut needed = vec![];
+        let mut needed = match all {
+            Some(_) => (0..slots.len() as u32).collect(),
+            None => vec![],
+        };
         for prop in props {
             let ast::ObjectProp::KeyValue(key, value) = prop else {
                 continue;
@@ -224,6 +276,7 @@ impl FnCx<'_, '_> {
             return;
         }
         let mut found = slots.to_vec();
+        let mut keys = vec![];
         for prop in props {
             let shorthand;
             let (key, value) = match prop {
@@ -250,6 +303,13 @@ impl FnCx<'_, '_> {
             if super::args::deferred(value) && !super::ops::untyped(value) {
                 continue;
             }
+            // `key: "id"` for a `K extends keyof T`: what `K` extends says that it is `"id"`.
+            if let TyKind::Param(k) = *self.cx.ty.kind(want) {
+                if let Some(&Some(bound)) = all.and_then(|all| all.get(k as usize)) {
+                    keys.push((want, bound, value.clone()));
+                    continue;
+                }
+            }
             let Some(have) = self.remembered_type(value) else {
                 continue;
             };
@@ -261,6 +321,19 @@ impl FnCx<'_, '_> {
             };
             self.cx.match_ty(want, have, &mut found);
             self.match_fields(want, have, &mut found);
+        }
+        // Once the other fields gave the type whose keys they are.
+        for (want, bound, value) in keys {
+            let given = self.cx.subst_known(bound, &found);
+            if self.cx.ty.has_error(given) {
+                continue;
+            }
+            let have = self.remembered_trial(&value, given, |s| {
+                s.expr(&value, Some(given), crate::body::Want::Borrow).ty
+            });
+            if let Some(have) = have {
+                self.cx.match_ty(want, have, &mut found);
+            }
         }
         for k in needed {
             slots[k as usize] = found[k as usize];

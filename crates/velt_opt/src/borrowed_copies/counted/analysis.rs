@@ -485,8 +485,8 @@ impl Cx<'_> {
             Terminator::Call {
                 callee, args, dest, ..
             } => {
-                if let velt_vir::vir::Callee::Ptr { target, .. } = callee {
-                    self.operand(fam, w, at, target, false);
+                if let velt_vir::vir::Callee::Ptr(through) = callee {
+                    self.operand(fam, w, at, &through.target, false);
                 }
                 let frees_block = matches!(callee, velt_vir::vir::Callee::Extern(e) if Some(*e) == self.frees.free);
                 for (i, a) in args.iter().enumerate() {
