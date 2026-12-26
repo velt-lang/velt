@@ -638,10 +638,10 @@ mod tests {
     fn a_chain_that_reaches_an_endless_type_is_walked_once() {
         const TYPES: u32 = 500;
         let mut ty = Types::new();
-        let members: Vec<(DefId, Vec<TyId>)> = (0..TYPES)
+        let mut members: Vec<(DefId, Vec<TyId>)> = (0..TYPES)
             .map(|i| (DefId(i), vec![ty.intern(TyKind::Adt(DefId(i + 1), vec![]))]))
-            .chain([(DefId(TYPES + 1), vec![ty.intern(TyKind::Bool)])])
             .collect();
+        members.push((DefId(TYPES + 1), vec![ty.intern(TyKind::Bool)]));
         let end = DefId(TYPES);
         LOOKS.with(|n| n.set(0));
         let bad = reaching(&ty.table, &members, [(end, end)].into_iter().collect());
