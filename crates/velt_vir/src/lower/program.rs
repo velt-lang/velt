@@ -150,6 +150,8 @@ impl<'h> Cx<'h> {
             dyn_call_lookup: false,
             shapes: Default::default(),
             iface_impls: None,
+            impl_indexes: Default::default(),
+            held_types: Default::default(),
             ext_memo: Default::default(),
             exists_memo: Default::default(),
             own_clones: None,

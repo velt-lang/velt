@@ -1,0 +1,49 @@
+// A function that calls an interface's method without its optional parameter is checked early,
+// for its result: in a field's value, a static field, in an array.
+interface Matcher {
+  test(s: string, from?: number): boolean;
+}
+
+interface Named extends Matcher {
+  label(prefix?: string, end?: string): string;
+}
+
+class Longer implements Named {
+  constructor(private min: number) {}
+  test(s: string, from?: number): boolean {
+    return s.length - (from ?? 0) > this.min;
+  }
+  label(prefix?: string, end?: string): string {
+    return (prefix ?? "longer than ") + this.min + (end ?? ".");
+  }
+}
+
+const long = new Longer(2);
+
+function matches(m: Matcher, s: string) {
+  return m.test(s);
+}
+
+function shown(m: Named) {
+  return m.test("abc") ? m.label() : m.label("only ");
+}
+
+function found(p: RegExp, s: string) {
+  return p.test(s);
+}
+
+function firstOf<M extends Matcher>(m: M, xs: string[]) {
+  return xs.find((x) => m.test(x));
+}
+
+class Report {
+  static all = shown(long);
+  ok = matches(long, "abc");
+  no = matches(long, "a");
+  hit = found(/b/, "abc");
+  first = firstOf(long, ["a", "abcd"]);
+  later = [shown(new Longer(9)), long.label()];
+}
+
+const r = new Report();
+console.log(Report.all, r.ok, r.no, r.hit, r.first, r.later.join());

@@ -186,6 +186,8 @@ pub(super) struct Cx<'h> {
     /// The glues that depend on the types `any` values hold (`AnyIface`, any_iface.rs, and
     /// `AnyNumeric`, any_number.rs), built last, each with the number of such types then.
     pub(super) iface_glues: Vec<(FuncId, Work, Option<usize>)>,
+    /// The types held as `any` in order (held_types.rs).
+    pub(super) held_types: super::held_types::HeldTypes,
     /// The glues `length` and `name` of function values go through (fn_shapes.rs).
     pub(super) fn_tables: Vec<(FuncId, Work)>,
     /// Params given `noalias` or `frozen`, with their types, for `unfreeze_module_reach`
@@ -259,6 +261,8 @@ pub(super) struct Cx<'h> {
     pub(super) shapes: shape::Shapes,
     /// `Program::impls` indexes per interface (`impls_of`), built on first use.
     pub(super) iface_impls: Option<FxHashMap<DefId, Rc<[u32]>>>,
+    /// Those by the type they are for (impl_index.rs).
+    pub(super) impl_indexes: FxHashMap<DefId, Rc<super::impl_index::ImplIndex>>,
     /// Finished `extend` lookups by `(interface, arguments, type)` (impl_lookup.rs), and bound
     /// checks through blocks (ext_exists.rs).
     pub(super) ext_memo: FxHashMap<impl_lookup::MemoKey, Option<impl_lookup::Fit>>,
