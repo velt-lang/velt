@@ -51,15 +51,9 @@ const FINISH = new ThreadLocal<u64>(0);
 /**
  * `velt_main`'s root on a JS host: `poll` with its unpolled state of `size` bytes at `state`,
  * run in the turns the host drives; `finish(state)` (compiled, `(ptr) -> i32`) gives the exit
- * code once it is done. `stay` as `schedBlockOn`'s. Runs the first turn.
+ * code once it is done. Runs the first turn.
  */
-export function schedHostMain(
-  poll: usize,
-  state: usize,
-  size: u64,
-  finish: usize,
-  stay: u64,
-): void {
+export function schedHostMain(poll: usize, state: usize, size: u64, finish: usize): void {
   if (PHASE.get() !== NO_PROGRAM) {
     panic("`velt_start` ran while a program is running");
   }
@@ -68,7 +62,7 @@ export function schedHostMain(
   const heap = m.lastingZeroed(n);
   m.copy(heap, state, size as usize);
   const e = workers.started();
-  ROOT.set(rt.rootBegin(e, poll, heap, stay) as u64);
+  ROOT.set(rt.rootBegin(e, poll, heap) as u64);
   STATE.set(heap as u64);
   STATE_SIZE.set(n as u64);
   FINISH.set(finish as u64);

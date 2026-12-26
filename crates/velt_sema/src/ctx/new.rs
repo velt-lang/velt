@@ -161,6 +161,7 @@ impl<'m> Ctx<'m> {
             var_union_matches: false,
             module_slots: Vec::new(),
             lock_free_callbacks: FxHashSet::default(),
+            viewless_callbacks: FxHashSet::default(),
             module_scripts: Vec::new(),
             promoted_consts: FxHashSet::default(),
             asserted_rmw: FxHashSet::default(),

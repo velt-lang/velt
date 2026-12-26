@@ -194,6 +194,7 @@ fn canonical(mut p: Box<velt_sema::hir::Program>) -> String {
         dyn_bounds,
         lock_free_callbacks,
         ends_uncaught,
+        viewless_callbacks,
         unchecked,
         generated,
         decorators,

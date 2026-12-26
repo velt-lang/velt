@@ -7,6 +7,7 @@
 import { anyDelete, anyIsPromise, anyReflectInfo, share, stdUsed } from "velt/lang/intrinsics";
 import { arrayIndex, objectPrototypeKey, OWN_ASKED } from "./record";
 import { cold } from "velt/lang/intrinsics/decorators";
+import { classMember, classMembers } from "./class_own";
 import { RECORD_SET } from "velt/lang/hooks/keys";
 
 /**
@@ -126,7 +127,13 @@ export function anyHasOwn(o: any, key: string | symbol): boolean {
       }
     }
   }
-  return Object.keys(o).includes(k);
+  if (Object.keys(o).includes(k)) {
+    return true;
+  }
+  // A class's own static methods and accessors, which are not enumerable.
+  return stdUsed("classStatics") &&
+    typeof o === "function" &&
+    classMember(classMembers(o), k) !== 0;
 }
 
 /** `o.propertyIsEnumerable(key)` of an `any` `o`: one of the keys `Object.keys` lists. */

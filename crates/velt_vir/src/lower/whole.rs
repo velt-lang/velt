@@ -143,6 +143,7 @@ questions! {
         arg_free_generic_fns,
         lock_free_callbacks,
         ends_uncaught,
+        viewless_callbacks,
         unchecked,
     }
     def_tables {

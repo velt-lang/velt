@@ -1,6 +1,7 @@
 // velt/net (tests): what `TlsEngine` does with what `RecordReader` passes up (records the
 // protocol forbids, each with the alert it answers), a connection cut without close_notify, and
 // the write key's record limit, after the handshake of RFC 8448's trace. Run by `velt test std/`.
+import { ClientHandshake } from "velt/net/tls/client_handshake";
 import { CryptoError } from "velt/crypto/errors";
 import { hkdfExpandSha256 } from "velt/crypto/hkdf";
 import { x25519PublicKey } from "velt/crypto/x25519";
@@ -251,19 +252,21 @@ class Playback implements TryStream {
 // The client's handshake as in the trace, against the server's bytes in `t`.
 async function handshaken(t: Playback): Promise<TlsEngine> {
   const e = new TlsEngine(t);
-  await e.handshake(
-    {
-      random: [],
-      sessionId: [],
-      publicKey: [],
-      serverName: "",
-      alpn: [],
-      fixed: hexDecode(CLIENT_HELLO),
-      fixedRetry: null,
-      suites: TRACE_SUITES.slice(),
-      retryKey: null,
-    },
-    hexDecode(CLIENT_PRIVATE),
+  await e.connect(
+    new ClientHandshake(
+      {
+        random: [],
+        sessionId: [],
+        publicKey: [],
+        serverName: "",
+        alpn: [],
+        fixed: hexDecode(CLIENT_HELLO),
+        fixedRetry: null,
+        suites: TRACE_SUITES.slice(),
+        retryKey: null,
+      },
+      hexDecode(CLIENT_PRIVATE),
+    ),
   );
   return e;
 }
@@ -909,19 +912,21 @@ describe("a retry on the connection, in compatibility mode", () => {
     const sealed = seal(new RecordCipher(0x1301, hexDecode(RETRY_SHS)), flight2);
     const t = new Playback(hexDecode(record(22, RETRY_HRR) + record(22, RETRY_SH) + sealed));
     const e = new TlsEngine(t);
-    await e.handshake(
-      {
-        random: sid,
-        sessionId: sid,
-        publicKey: x25519PublicKey(hexDecode(CLIENT_PRIVATE)),
-        serverName: "example.com",
-        alpn: [],
-        fixed: null,
-        fixedRetry: null,
-        suites: TRACE_SUITES.slice(),
-        retryKey: null,
-      },
-      hexDecode(CLIENT_PRIVATE),
+    await e.connect(
+      new ClientHandshake(
+        {
+          random: sid,
+          sessionId: sid,
+          publicKey: x25519PublicKey(hexDecode(CLIENT_PRIVATE)),
+          serverName: "example.com",
+          alpn: [],
+          fixed: null,
+          fixedRetry: null,
+          suites: TRACE_SUITES.slice(),
+          retryKey: null,
+        },
+        hexDecode(CLIENT_PRIVATE),
+      ),
     );
     const out = t.written;
     let pos: usize = 0;
