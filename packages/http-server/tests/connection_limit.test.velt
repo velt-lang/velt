@@ -62,10 +62,11 @@ describe("maxConnections", () => {
   it("counts as a plain set does, whatever comes and goes", async () => {
     const l = await listen("127.0.0.1:0");
     const all: TcpStream[] = [];
-    for (let i = 0; i < 150; i++) {
+    // Nothing accepts them, and macOS lets 128 wait at most (`kern.ipc.somaxconn`).
+    for (let i = 0; i < 100; i++) {
       all.push(await connect(`127.0.0.1:${l.port}`));
     }
-    const max = 100;
+    const max = 66;
     const limit = new ConnectionLimit(max);
     const inside = new Set<number>();
     let seed = 7;
