@@ -1,7 +1,7 @@
 //! A write through a view that the object's own field may not hold (velt_sema
 //! view_refusal/tested.rs): its `TypeError` names the field and its two types.
 
-use velt_sema::hir::TyId;
+use velt_sema::hir::{TyId, TyKind};
 
 use super::any_fits::Fits;
 use super::any_set::ST_REFUSED;
@@ -44,11 +44,31 @@ impl FnLower<'_, '_> {
             return None;
         }
         let ty = self.cx.canon(ty);
-        let on = (tested.iter())
-            .find(|(s, _, f)| f == name && self.cx.canon(*s) == ty)
-            .map(|t| t.1)?;
-        let (d, _) = self.plain_adt(on)?;
-        let i = (self.cx.adt_def(d).fields.iter()).position(|f| f.name == name)?;
-        Some((on, self.cx.member_ty(on, i as u32)))
+        (tested.iter()).find_map(|(s, on, f)| {
+            if f != name || self.cx.canon(*s) != ty {
+                return None;
+            }
+            let (d, _) = self.plain_adt(*on)?;
+            let i = (self.cx.adt_def(d).fields.iter()).position(|f| f.name == name)?;
+            let field = self.cx.member_ty(*on, i as u32);
+            // A tag takes what the object's field does (live_tags.rs).
+            (!self.of_literals(field)).then_some((*on, field))
+        })
+    }
+
+    /// Is `t` a literal type, or a union of them?
+    pub(super) fn of_literals(&mut self, t: TyId) -> bool {
+        match self.cx.kind(t) {
+            TyKind::Literal(_) => true,
+            TyKind::Option(x, _) => self.of_literals(x),
+            TyKind::Adt(d, _) if self.cx.is_union(t) => {
+                let n = self.cx.enum_def(d).variants.len() as u32;
+                (0..n).all(|v| match self.cx.variant_tys(t, v)[..] {
+                    [x] => self.of_literals(x),
+                    _ => false,
+                })
+            }
+            _ => false,
+        }
     }
 }

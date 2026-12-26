@@ -261,6 +261,7 @@ mod leave_levels;
 mod literal_accessors;
 mod literal_method;
 mod literal_moves;
+mod live_tags;
 mod match_switch;
 mod matching;
 mod math;
@@ -511,6 +512,8 @@ struct FnLower<'c, 'h> {
     /// (any_errors.rs).
     any_context: Option<String>,
     cast_fail: any_errors::CastFail, // Where a failed conversion goes: any_errors.rs `cast_failed`.
+    field_write: bool, // Converting what a write through `any` stores in an object's field.
+    live_tag: Option<live_tags::LiveTag>, // The tag of the union matched: live_tags.rs.
     /// Converting a value a write through `any` stores in an integer type (any_number.rs).
     any_write: bool,
     /// Converting the arguments of a program's own method called through `any`: an integer
@@ -629,8 +632,7 @@ struct FnLower<'c, 'h> {
     /// copy itself, 1 for its parts, which no code can replace while their names live, and 0
     /// further in, where another name of the pattern may lead (`{ a, a: { b } }`).
     part_private: u8,
-    /// While binding a pattern: what the code that runs while its names live writes (`None`:
-    /// anything, replaceable.rs).
+    /// While binding a pattern: what code writes while its names live (`None`: anything).
     part_stores: Option<std::rc::Rc<callee_stores::Stores>>,
     /// The variables that hold tuples known not to be views (plain_tuples.rs).
     plain_tuples: FxHashSet<vir::Local>,
@@ -685,8 +687,7 @@ struct FnLower<'c, 'h> {
     frame_closures: FxHashSet<DefId>,
     /// The variables the closures made so far may assign outside a cell (assign_target.rs).
     closure_written: FxHashSet<LocalId>,
-    /// The variables whose replacement an assignment that runs now asks for, each with what is set
-    /// then (assign_target.rs `Pinned::Replaced`).
+    /// The variables whose replacement an assignment asks for, with what is set (`Replaced`).
     replacing: Vec<(LocalId, Local)>,
     /// The `const`s that hold a closure made in this function (write_effects.rs).
     const_closures: FxHashMap<LocalId, DefId>,
@@ -729,8 +730,7 @@ struct FnLower<'c, 'h> {
     named_again: FxHashMap<hir::LocalId, hir::Expr>,
     /// How the spread source the next statement declares is read (spread_source.rs).
     spread_reads: Option<velt_sema::spread_sources::Reads>,
-    /// The spread literals whose kept keys an `Intrinsic::SpreadClaims` of the same span takes
-    /// (extra_spread.rs), each with its sources' hidden fields or-ed where those were read before.
+    /// The spread literals whose kept keys an `Intrinsic::SpreadClaims` of the same span takes.
     spreads_late: Vec<extra_spread::LateSpread>,
     /// The spreads' source variables declared so far.
     spread_vars: Vec<spread_source::SourceVar>,

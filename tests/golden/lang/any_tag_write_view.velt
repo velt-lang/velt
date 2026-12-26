@@ -1,0 +1,25 @@
+// check: no leaks
+// A write through `any` to a field that a view's type has literals in (`x.kind = "a"`) leaves the
+// objects viewed so the objects they are: other writes reach them, and one of a value the view's
+// type has there too (#7010).
+
+type A = { kind: "a"; n: number };
+type B = { kind: "b"; s: string };
+type U = A | B;
+
+function member(): void {
+  const x: any = { kind: "a", n: 4 };
+  x.kind = "a";
+  const y: any = { kind: "b", s: "q" };
+  const u: U = y;
+  const w = u as any;
+  y.s = "z";
+  console.log(u.kind === "b" ? u.s : "", w.s);
+  y.kind = "b";
+  if (u.kind === "b") {
+    u.s = "t";
+  }
+  console.log(y, w === y);
+}
+
+member();
