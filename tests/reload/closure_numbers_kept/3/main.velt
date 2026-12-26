@@ -1,0 +1,25 @@
+// A closure keeps its number when others are written before it or it moves: the program goes on, and
+// the ones it made before answer as they were made, each with what it captured.
+const held: (() => string)[] = [];
+
+function build(name: string, n: number): string {
+  const seen = [name];
+  const none = () => `nothing ${n * 10}`;
+  const two = () => {
+    seen.push(name);
+    return `two ${n} ${seen.length > 1}`;
+  };
+  const one = () => `one ${name}`;
+  if (held.length === 0) {
+    held.push(one, two);
+  }
+  return [none, one, two].map((f) => f()).join(", ");
+}
+
+async function main() {
+  build("first", 1);
+  while (true) {
+    console.log(`${build("now", 2)}; before: ${held.map((f) => f()).join(", ")}`);
+    await sleep(20);
+  }
+}

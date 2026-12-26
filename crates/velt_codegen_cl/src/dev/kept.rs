@@ -208,7 +208,7 @@ impl Kept {
             let was = old(k)?;
             (was.fingerprint != now.fingerprint).then_some((k.as_str(), was, now))
         });
-        let shifted = shifted_closures(facts, &edited).or_else(|| classify::moved_closures(both));
+        let shifted = classify::moved_closures(both);
         if let Some(parent) = shifted {
             return Decision::Restart(classify::closures_shifted(&parent));
         }
@@ -328,19 +328,6 @@ impl Kept {
             }
         }
     }
-}
-
-/// `classify::shifted_closures`: the parent, in order of names, of a closure that `edited` (keys)
-/// changed beside one it added.
-fn shifted_closures(facts: &Facts, edited: &[&str]) -> Option<String> {
-    let mut parents: [FxHashSet<String>; 2] = Default::default();
-    for k in edited {
-        if let Some((parent, _)) = roles::closure_slot(k) {
-            parents[usize::from(facts.funcs.contains_key(*k))].insert(parent);
-        }
-    }
-    let [added, changed] = parents;
-    added.intersection(&changed).min().cloned()
 }
 
 /// The functions `f` calls or takes the address of, by index, each once.

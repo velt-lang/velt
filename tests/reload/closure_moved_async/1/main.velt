@@ -1,5 +1,5 @@
-// The code of an `async` closure is in its state machine: one that takes another one's place restarts
-// the program too, with or without an `await`, and one edited where it stands runs its new code. The
+// The code of an `async` closure is in its state machine: one that changes places with another keeps
+// its own, with or without an `await`, and one edited where it stands runs its new code. The
 // closures of a generic function are named with its type arguments: they are told as well.
 class Kept {
   f: () => Promise<string>;
