@@ -5,7 +5,10 @@
 import { IoError } from "velt/io/error";
 import { AbortError } from "velt/task";
 
-/** A received response's head and body (`Fetched`, client/fetched.velt and client/transport/js_fetched.velt). */
+/**
+ * A received response's head and body (`Fetched`: client/fetched.velt, on a JS host
+ * client/transport/js_fetched.velt).
+ */
 export interface FetchedBody {
   /** The server's reason phrase, else the standard one for the status. */
   statusText(): string;
