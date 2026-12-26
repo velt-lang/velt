@@ -18,7 +18,7 @@ use cranelift_object::object::{
     Architecture, BinaryFormat, Endianness, SectionKind, SymbolFlags, SymbolKind, SymbolScope,
 };
 
-use super::{build_unit, FunctionLines};
+use super::unit::Unit;
 use crate::CodegenResult;
 use velt_vir::vir;
 
@@ -61,16 +61,17 @@ pub extern "C" fn __jit_debug_register_code() {
 
 static LOCK: Mutex<()> = Mutex::new(());
 
-/// Describe `functions` (whose code starts at `addresses`) to an attached debugger, if any.
+/// Describe the functions of `unit` (whose code starts at `addresses`) to an attached debugger, if
+/// any. Gives the size of the description, which stays.
 pub(crate) fn register(
     program: &vir::Program,
-    functions: &[FunctionLines],
+    unit: &Unit,
     addresses: &[u64],
-) -> CodegenResult<()> {
-    if functions.is_empty() {
-        return Ok(());
+) -> CodegenResult<usize> {
+    if unit.functions.is_empty() {
+        return Ok(0);
     }
-    let image = elf_image(program, functions, addresses)?;
+    let image = elf_image(program, unit, addresses)?;
     let image: &'static [u8] = Box::leak(image.into_boxed_slice());
     let entry = Box::leak(Box::new(JitCodeEntry {
         next_entry: std::ptr::null_mut(),
@@ -93,7 +94,7 @@ pub(crate) fn register(
         __jit_debug_register_code();
         descriptor.action_flag = 0;
     }
-    Ok(())
+    Ok(image.len())
 }
 
 /// Every image registered so far, newest first, read under [`LOCK`] so it never races a
@@ -114,11 +115,11 @@ pub(crate) fn registered_images_for_tests() -> Vec<Vec<u8>> {
     images
 }
 
-/// A relocatable ELF file for the host holding the DWARF of `functions` at their absolute
+/// A relocatable ELF file for the host holding the DWARF of `unit`'s functions at their absolute
 /// `addresses`, plus an absolute symbol per function.
 pub(crate) fn elf_image(
     program: &vir::Program,
-    functions: &[FunctionLines],
+    unit: &Unit,
     addresses: &[u64],
 ) -> CodegenResult<Vec<u8>> {
     let architecture = match std::env::consts::ARCH {
@@ -127,16 +128,8 @@ pub(crate) fn elf_image(
         other => return Err(format!("codegen: no JIT debug info on {other}")),
     };
     let mut obj = Object::new(BinaryFormat::Elf, architecture, Endianness::Little);
-    let frame = super::frame_register(architecture);
-    let mut dwarf = build_unit(
-        program,
-        functions,
-        |i| Address::Constant(addresses[i]),
-        frame,
-    );
     let mut sections = Sections::new(EndianVec::new(RunTimeEndian::Little));
-    dwarf
-        .write(&mut sections)
+    unit.write(&mut sections, &|i| Address::Constant(addresses[i]))
         .map_err(|e| format!("codegen: writing JIT debug info: {e}"))?;
     let mut debug_sections = 0;
     sections
@@ -159,9 +152,10 @@ pub(crate) fn elf_image(
     obj.add_section(vec![], b".text".to_vec(), SectionKind::Text);
     // ELF section 0 is the null section; the debug sections come next.
     let text_index = 1 + debug_sections;
-    for (f, &address) in functions.iter().zip(addresses) {
+    let functions = || unit.functions.iter().zip(addresses);
+    for (f, &address) in functions() {
         obj.add_symbol(Symbol {
-            name: f.symbol.as_bytes().to_vec(),
+            name: program.func(f.func).symbol.as_bytes().to_vec(),
             value: address,
             size: u64::from(f.size),
             kind: SymbolKind::Text,
@@ -175,7 +169,7 @@ pub(crate) fn elf_image(
         .write()
         .map_err(|e| format!("codegen: writing the JIT debug image: {e}"))?;
     let start = addresses.iter().copied().min().unwrap_or(0);
-    let end = (functions.iter().zip(addresses))
+    let end = functions()
         .map(|(f, &a)| a + u64::from(f.size))
         .max()
         .unwrap_or(start);

@@ -13,9 +13,10 @@
 //! function type that can't take such errors (one written with a `throws`, or inferred from a literal)
 //! keeps the exact check.
 //!
-//! An object such a call passes is converted to the parameter's type there too, with no conversion
-//! in the program's code to tell: its types are noted for the views of objects
-//! (`Ctx::note_argument_views`, #7010).
+//! An object such a call passes or such a write stores is converted to the parameter's or member's
+//! type there too, with no conversion in the program's code to tell: those types are noted for the
+//! views of objects (`Ctx::note_argument_views`, #7010, #7321). Not the elements' that a method
+//! stores in an array (`xs.push(o)`): std's own code converts what it is given.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
@@ -96,8 +97,9 @@ pub(super) fn note(cx: &mut Ctx) {
     };
     let mut seen: FxHashSet<TyId> = FxHashSet::default();
     let mut work = crate::any_iface_sites::held_types(cx);
+    // The elements' types methods store.
     let mut stored: Vec<TyId> = vec![];
-    // The parameters' types among them.
+    // The types of the parameters and of what is written.
     let mut taken: Vec<TyId> = vec![];
     // The function types the program holds as `any`.
     let mut held: Vec<TyId> = vec![];
@@ -120,14 +122,16 @@ pub(super) fn note(cx: &mut Ctx) {
                 work.push(*ret);
             }
             TyKind::Array(e) => {
-                if uses.any_write || uses.stores_elements(cx) {
+                if uses.any_write {
+                    taken.push(*e);
+                } else if uses.stores_elements(cx) {
                     stored.push(*e);
                 }
                 work.push(*e);
             }
             TyKind::Adt(d, args) if Some(*d) == cx.prelude_adt("Record") => {
                 if !uses.writes.is_empty() {
-                    stored.extend(args.get(1));
+                    taken.extend(args.get(1));
                 }
                 work.extend(args);
             }
@@ -138,7 +142,7 @@ pub(super) fn note(cx: &mut Ctx) {
                 work.extend(args);
             }
             TyKind::Adt(d, args) if cx.adt(*d).is_some() => {
-                members(cx, *d, args, &uses, (&mut stored, &mut taken), &mut work);
+                members(cx, *d, args, &uses, &mut taken, &mut work);
             }
             TyKind::Adt(..) => work.extend(cx.union_members(t).unwrap_or_default()),
             _ => work.extend(crate::types::children(&k)),
@@ -228,7 +232,7 @@ struct Held {
 
 impl Held {
     fn new(cx: &Ctx, all: Vec<TyId>) -> Held {
-        let bases = (cx.adt_defs().iter())
+        let bases = (cx.classes_asked(crate::units::asked::Question::Pass).iter())
             .filter_map(|&d| cx.adt(d).filter(|a| a.kind == AdtKind::Class)?.base)
             .filter_map(|b| cx.class_of(b).map(|(d, _)| d))
             .collect();
@@ -293,14 +297,13 @@ impl Held {
 }
 
 /// The members of the class or object type `d` at `args`: the types of those `uses` writes, and
-/// of the parameters of the setters it runs, to `stored`, those of the methods it calls to `taken`,
-/// and what `d` holds to `work`.
+/// of the parameters of the setters and methods it runs, to `taken`, and what `d` holds to `work`.
 fn members(
     cx: &mut Ctx,
     d: DefId,
     args: &[TyId],
     uses: &Uses,
-    (stored, taken): (&mut Vec<TyId>, &mut Vec<TyId>),
+    taken: &mut Vec<TyId>,
     work: &mut Vec<TyId>,
 ) {
     let Some(a) = cx.adt(d) else {
@@ -322,13 +325,13 @@ fn members(
     for (t, written) in fields {
         let t = at(cx, t);
         if written {
-            stored.push(t);
+            taken.push(t);
         }
         work.push(t);
     }
     for m in setters {
         if let Some(p) = cx.fn_info(m).params.last().map(|p| p.ty) {
-            stored.push(at(cx, p));
+            taken.push(at(cx, p));
         }
     }
     called_params(cx, d, args, uses, taken);

@@ -14,7 +14,9 @@ mod executor_ways;
 mod no_window;
 mod test_dir;
 
-/// `src` built with the executor `way` and run: its stdout, and its binary.
+/// `src` built with the executor `way` and run: its stdout, and its binary. With the executor
+/// compiled in, so is all of std's code it needs: std's prebuilt objects, in a warmed build cache,
+/// bring more functions than the program reaches, whose names [`check`] would find.
 fn build_and_run(dir: &Path, name: &str, src: &str, way: Way) -> (String, Vec<u8>) {
     let file = dir.join(format!("{name}.velt"));
     std::fs::write(&file, src).unwrap();
@@ -25,6 +27,9 @@ fn build_and_run(dir: &Path, name: &str, src: &str, way: Way) -> (String, Vec<u8
     let mut velt = command(env!("CARGO_BIN_EXE_velt"));
     velt.arg("build").arg(&file).arg("-o").arg(&exe);
     way.set(&mut velt);
+    if way == Way::CompiledIn {
+        velt.env("VELT_STD_OBJECT", "0");
+    }
     let o = velt.current_dir(dir).output().unwrap();
     assert!(
         o.status.success(),

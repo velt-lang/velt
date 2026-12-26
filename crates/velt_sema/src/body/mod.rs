@@ -17,8 +17,7 @@
 //!   receiver uses the `this` pass mode (`Borrow`/`BorrowMut`, also for Copy types; `Owned` →
 //!   `Move`/`Copy`). `type_args` = the owner's generics (class / extend block / interface +
 //!   implementor) followed by the method's own.
-//! - **Closures** capture into leading params (see `expr/closure.rs`); function values are
-//!   `TyKind::FnPtr` and not Copy (they may own their captured state).
+//! - **Closures** capture into leading params (`expr/closure.rs`); a `TyKind::FnPtr` is not Copy.
 //! - **Ownership / mutation inference** runs after all bodies (`crate::ownership`): params start
 //!   `Copy` / `Borrow` and may become `BorrowMut` or `Owned`; call sites are patched.
 //! - **Strings**: `a + b` → `Call(Intrinsic::StrConcat, [a, b])`; `s += e` →
@@ -92,6 +91,7 @@ mod generated_bodies;
 mod generators;
 mod global_narrow;
 mod guard_consts;
+mod guard_views;
 mod index_keys;
 mod inline_markers;
 mod inside;
@@ -136,6 +136,7 @@ mod narrow_generic;
 mod narrow_join;
 mod nested_pattern;
 pub(crate) mod never_params;
+mod notes;
 mod object_rest;
 mod once_errors;
 mod param_patterns;
@@ -153,8 +154,8 @@ pub(crate) mod pure_hooks;
 pub(crate) mod pure_identity;
 pub(crate) mod pure_init;
 mod readonly_arrays;
+pub(crate) use notes::{Made, Node, Place, Places};
 pub(crate) mod recheck;
-mod recheck_parts;
 mod record_writes;
 pub(crate) mod recursion;
 mod redefined_inits;
@@ -192,8 +193,11 @@ use crate::hir::{self, DefId, LocalDef, LocalId, TyId};
 use crate::resolve::TyEnv;
 
 pub(crate) use added_bodies::check_added;
-pub(crate) use defaults::{gives_nothing, iface_defaults, param_defaults};
+pub(crate) use defaults::{
+    gives_nothing, iface_defaults, iface_defaults_before_bodies, param_defaults,
+};
 pub(crate) use driver::{check_bodies, ensure_body, ensure_global, finish_bodies, printable};
+pub(crate) use expr::proxy_field_errors::settle_program_facts;
 pub(crate) use expr::{arrays_written_again, REPORTED};
 pub(crate) use frame::Frame;
 pub(crate) use generated_bodies::check_generated;
@@ -233,8 +237,6 @@ pub(crate) struct FnCx<'a, 'm> {
     fractions: std::cell::OnceCell<rustc_hash::FxHashSet<String>>,
     /// Its `s[i]` known to be inside the string (`inside`). Found when it is asked.
     inside: std::cell::OnceCell<rustc_hash::FxHashSet<velt_common::Span>>,
-    /// What the body is checked as depended on the program having `Proxy` ([`Self::uses_proxy`]).
-    pub asked_proxy: std::cell::Cell<bool>,
     /// In a static method using `this` or `super` (`collect::static_this`): the class `this`
     /// is, and the class declaring the method (whose base `super` is).
     pub static_this: Option<(DefId, DefId)>,
@@ -541,6 +543,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The left operands of the `||` and `??` being checked, innermost last, and the type each
     /// checked to (`widening_consts`: `m ?? "z"` gives `"z"` only when `m` can be nullish).
     pub logical_lhs: Vec<Span>,
+    /// The `&&` and `||` around whose falsy value is never used: what is left of a `||`
+    /// (`body::expr::and_value`).
+    pub falsy_unused: Vec<Span>,
     pub logical_lhs_tys: rustc_hash::FxHashMap<Span, TyId>,
     /// The fixed parameters at a rest position the next `forwarding` passes (`fn_value_as_generic`).
     pub forwarding_items: std::cell::Cell<usize>,
@@ -638,7 +643,6 @@ impl<'a, 'm> FnCx<'a, 'm> {
             handed_over: Default::default(),
             fractions: Default::default(),
             inside: Default::default(),
-            asked_proxy: Default::default(),
             static_this: None,
             this_primitive: None,
             enclosing_locals: vec![],
@@ -659,6 +663,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             in_as_const: false,
             fresh_call: false,
             logical_lhs: vec![],
+            falsy_unused: vec![],
             logical_lhs_tys: Default::default(),
             forwarding_items: Default::default(),
             dyn_fn: Default::default(),

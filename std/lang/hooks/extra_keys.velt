@@ -44,7 +44,11 @@ export function indexIn(names: string[], key: string): i64 {
  */
 export class ExtraKeys {
   src: any;
-  /** The keys written and their values, in the order they were first written. */
+  /**
+   * The keys written and their values, in the order they were first written. An optional key of the
+   * type that was written after one of them is here too, for its place (`extraLate`): its value is
+   * the object's own.
+   */
   names: string[] = [];
   values: any[] = [];
   /** The source's own keys that were deleted, of the type's too: one written again is listed last. */
@@ -144,6 +148,18 @@ export function extraDelete(e: ExtraKeys, key: string) {
   }
 }
 
+/**
+ * The optional key `key` of the type of the object that has `e`, which it lacked, is written: it is
+ * the last of the keys there are. Its place goes with the key (`extraDelete`).
+ */
+export function extraLate(e: ExtraKeys, key: string) {
+  const order = e.order;
+  if (indexIn(e.names, key) < 0 && (order === null || indexIn(order, key) < 0)) {
+    e.names.push(key);
+    e.values.push(undefined);
+  }
+}
+
 /** The key `key` is none of `e`'s any more, nor one the source tells of. */
 function removed(e: ExtraKeys, key: string) {
   if (indexIn(e.names, key) >= 0) {
@@ -196,12 +212,13 @@ export function extraKeyNames(
     }
   }
   for (const k of have) {
-    if (indexIn(out, k) < 0) {
+    if (indexIn(out, k) < 0 && indexIn(e.names, k) < 0) {
       out.push(k);
     }
   }
   for (const k of e.names) {
-    if (indexIn(out, k) < 0 && (symbols || !namesSymbol(k))) {
+    const there = indexIn(own, k) < 0 ? symbols || !namesSymbol(k) : indexIn(have, k) >= 0;
+    if (there && indexIn(out, k) < 0) {
       out.push(k);
     }
   }

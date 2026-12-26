@@ -1,0 +1,16 @@
+// check: no leaks
+// Writes through `any` to fields that a view's type has literals in, of values it has there (#7010).
+
+type Mode = { mode: "on" | "off"; level?: 1 | 2; ok: boolean };
+
+function literals(): void {
+  const m: any = { mode: "on", level: 1, ok: true, extra: 0 };
+  const v: Mode = m;
+  const held: any = v;
+  held.mode = "off";
+  m.level = 2;
+  m.ok = false;
+  console.log(v.mode, v.level, v.ok, m);
+}
+
+literals();

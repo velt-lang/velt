@@ -16,7 +16,7 @@ impl Translator<'_, '_> {
             return None;
         };
         let call = TlsCall::of_symbol(&self.program.externs.get(id.0 as usize)?.symbol)?;
-        let data = *self.decls.tls.get(&call.id())?;
+        let data = self.module.tls(call.id())?;
         let gv = match self.data_refs.get(&data) {
             Some(g) => *g,
             None => {

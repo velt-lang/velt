@@ -1,7 +1,7 @@
 // check: no leaks
 // `console.log` of an error whose class declares `get message()` (#3792) shows the `message` a
-// read gives: the getter's text for an error made without one, the own text otherwise. (Node
-// prints an error as its stack instead, #1106; the value shown is the same.)
+// read gives: the getter's text for an error made without one, the own text otherwise. It prints as
+// in Node, without the call places and the brackets Node writes in their place (#4598).
 
 class E extends Error {
   get message(): string {
@@ -21,7 +21,8 @@ console.log([new E(), new E("o")]);
 console.log({ inner: new F("f") });
 console.log(new TypeError(), new Error("plain"));
 
-// The text a getter makes on the heap is dropped once printed.
+// The text a getter makes on the heap is dropped once printed. (Velt asks it at every print; V8
+// keeps the text of an error's first one.)
 class Long extends Error {
   get message(): string {
     return "a message long enough to be made on the heap, ".repeat(2) + String(calls++);

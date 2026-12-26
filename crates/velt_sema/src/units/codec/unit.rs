@@ -13,15 +13,16 @@
 
 use velt_common::{Diagnostic, FileId, Fix, Label, Severity};
 
-use super::{Arena, Codec, Reader, Writer};
+use super::{Arena, Codec, Frags, Reader, Writer};
 use crate::ctx::Ctx;
 use crate::hir::{TyId, TyTable};
 use crate::types::Types;
+use crate::units::imports::Kept;
 use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\xae";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\xc0";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -86,7 +87,7 @@ macro_rules! unit_fields {
 
 unit_fields! {
     save: [
-        fn_shapes, ty, defs, info, std_stubs, def_spans, scopes, prelude, prelude_type_keys, unit_sums,
+        fn_shapes, ty, defs, info, std_stubs, std_walks, def_spans, scopes, prelude, prelude_type_keys, unit_sums,
         aliases, extensions, impls, iface_writes, part_ifaces, synth_ifaces, generic_fns,
         generic_called, union_views, any, ext_impls, ext_by_iface, anon, readonly_twins,
         array_twins, any_fields, any_generic_entries,
@@ -105,7 +106,7 @@ unit_fields! {
         static_copy_of,
         generator_values, delegate_closes, overload_sets, callback_wrappers, kept_fns, kept_consts,
         symbol_keys,
-        held_borrows_used, object_copies, method_facts, super_calls, type_defaults, diags,
+        held_borrows_used, object_copies, method_facts, super_calls, throwing_ops, type_defaults, diags,
         widening_values, recursive_union_instances, js_api_modules, glue_bodies, method_writes,
         var_union_matches,
     ],
@@ -116,10 +117,11 @@ unit_fields! {
         literal_unions, flat_bodies, tag_tests, catches_as_written, for_fns,
         // The caller's (`decode_unit`), or set again by every check that uses the unit.
         modules, root, units, wasm32, import_targets, unit_imports, loads, std_known,
-        make_std_known, entry_world, entries, entry_facts, kept_entries,
+        make_std_known, entries, entry,
+        unit_objects,
         // Of the program's classes: a std field without a stated type has it written.
         field_inference,
-        loads_added, unit_base, both_std_end, program_walk, copies_checked, members_asked, added_keys, takes_never, unit_glue, units_stage,
+        loads_added, unit_base, app_modules, both_std_end, program_walk, copies_checked, fills_early, views_early, added_keys, takes_never, unit_glue, units_stage,
         stack_base, stack_budget, held_borrows, settled_errors, ide, for_reload, body_records, std_missed,
         // std has none.
         protected_names,
@@ -139,7 +141,7 @@ unit_fields! {
         // std's own: read or taken only by std's bodies' check and std's passes after the
         // bodies, never by a later unit's (whose passes look at their unit's functions,
         // `Ctx::unit_fns`). A unit is saved once std is a check of its own, after those passes.
-        thread_local_uses, throw_checks, loop_roots, closure_defs, rec,
+        thread_local_uses, throw_checks, loop_roots, closure_defs, rec, made, by_place, checked,
         // No class of std fills an interface's field with a method.
         method_filled,
         // The marks and calls of the unit being checked: std has none.
@@ -157,8 +159,8 @@ unit_fields! {
     memo: [
         throwing_to_json, marked_aliases, wrapped_params, ext_lookup, impl_index, ext_memo, ext_exists_memo, ext_memo_impls,
         canon_memo, canon_errors, error_member_memo, error_outside_memo, canon_keys, canon_parts, primitive_statics, classes_below, groups,
-        shared_memo, pure_fns, subclasses, native_libraries, element_movers, cause_written, cause_given, any_reasons, value_of_classes, to_primitive_classes,
-        decorator_scopes, export_memo, crossing_seen, units_walk, erase_twins, without_readonly, short_texts,
+        shared_memo, pure_fns, subclasses, native_libraries, element_movers, tag_written, cause_written, cause_given, any_reasons, value_of_classes, to_primitive_classes,
+        decorator_scopes, export_memo, crossing_seen, units_walk, asking, erase_twins, without_readonly, short_texts,
         prelude_classes, adt_defs, ordered_classes, key_order_seen, erasure,
         written_literals,
         // The program's constants are not known while std is checked.
@@ -239,6 +241,13 @@ mod fresh {
     impl Fresh for crate::body::expr::jsx::Runtimes {
         fn shape(&self) -> String {
             format!("{} {}", self.providers.shape(), self.refusals.shape())
+        }
+    }
+
+    impl Fresh for crate::body::Made {
+        fn shape(&self) -> String {
+            let (f, c) = (self.fns.len(), self.consts.len());
+            format!("{f} {c} {} {}", self.values.len(), self.reported.len())
         }
     }
 
@@ -470,7 +479,7 @@ pub(crate) unsafe fn decode_unit<'m>(
     bytes: &std::rc::Rc<Vec<u8>>,
     arena: &Arena,
     modules: Vec<&'m SourceModule>,
-) -> Option<Ctx<'m>> {
+) -> Option<(Ctx<'m>, Opened)> {
     let sealed = bytes.strip_prefix(FORMAT.as_slice())?;
     let (sum, rest) = sealed.split_at_checked(8)?;
     if u64::from_le_bytes(sum.try_into().ok()?) != checksum(rest) {
@@ -491,44 +500,80 @@ pub(crate) unsafe fn decode_unit<'m>(
             return None;
         }
     }
-    let imports: Vec<Vec<(String, String, bool)>> = (0..n).map(|_| Codec::dec(&mut head)).collect();
+    let imports: Vec<Kept> = (0..n).map(|_| Codec::dec(&mut head)).collect();
     if head.failed {
         return None;
     }
     let body_at = FORMAT.len() + 8 + head.pos;
     let files = std::rc::Rc::new(files);
-    let mut cx = Ctx::over(modules, 0);
-    // So a module given as a stub resolves its imports as the module does.
-    // SAFETY: the caller keeps `arena` alive longer than `cx` (above).
-    let imports: &'m [Vec<(String, String, bool)>] = unsafe { &*arena.keep(imports) };
-    cx.unit_imports = (imports.iter())
-        .map(|i| {
-            i.iter()
-                .map(|(s, p, e)| (s.as_str(), p.as_str(), *e))
-                .collect()
-        })
-        .collect();
-    cx.import_targets = crate::units::imports::targets(&cx.unit_imports, &cx.modules);
-    // On sema's stack, as the caller's thread is: the unit's readers, and with them every entry
-    // of its tables decoded later, stop at that stack's depth (`Src` keeps it).
-    let done = velt_syntax::with_stack_of(crate::SEMA_STACK_BYTES, || {
-        super::with_decode_stack(crate::SEMA_STACK_BUDGET, || {
-            // SAFETY: the caller keeps `arena` alive longer than `cx` (above).
-            let mut r = unsafe { Reader::over_unit(bytes, body_at, &files, arena) };
-            for i in 0..n {
-                if r.uint() != i as u64 {
-                    return false;
+    let frags = Frags::read(bytes, body_at, files.clone(), Some(arena as *const Arena))?;
+    let opened = Opened {
+        bytes: bytes.clone(),
+        files,
+        frags: std::rc::Rc::new(frags),
+        imports: arena.keep(imports),
+    };
+    // SAFETY: the caller keeps `arena` alive longer than the context (above).
+    let cx = unsafe { opened.decode(modules) }?;
+    Some((cx, opened))
+}
+
+/// A unit whose bytes were found whole ([`decode_unit`]), to decode again for a later round of the
+/// check: over the same declarations, which are decoded once for all rounds.
+pub(crate) struct Opened {
+    bytes: std::rc::Rc<Vec<u8>>,
+    files: std::rc::Rc<Vec<FileId>>,
+    frags: std::rc::Rc<Frags>,
+    /// In the arena.
+    imports: *const Vec<Kept>,
+}
+
+impl Opened {
+    /// The unit over `modules`, the ones it was opened with; `None` when they are others, or it is
+    /// damaged past its checksum. On a thread as [`decode_unit`] asks for.
+    ///
+    /// # Safety
+    ///
+    /// The arena the unit was opened with must outlive the context returned and every copy of it.
+    pub(crate) unsafe fn decode<'m>(&self, modules: Vec<&'m SourceModule>) -> Option<Ctx<'m>> {
+        let n = modules.len();
+        if !(modules.iter().map(|m| &m.file)).eq(self.files.iter().take(n)) {
+            return None;
+        }
+        let mut cx = Ctx::over(modules, 0);
+        // So a module given as a stub resolves its imports as the module does.
+        // SAFETY: the caller keeps the arena alive longer than `cx` (above).
+        let imports: &'m [Kept] = unsafe { &*self.imports };
+        cx.unit_imports = (imports.iter())
+            .map(|i| {
+                i.iter()
+                    .map(|(s, p, e)| (s.as_str(), p.as_str(), *e))
+                    .collect()
+            })
+            .collect();
+        cx.import_targets = crate::units::imports::targets(&cx.unit_imports, &cx.modules);
+        // On sema's stack, as the caller's thread is: the unit's readers, and with them every entry
+        // of its tables decoded later, stop at that stack's depth (`Src` keeps it).
+        let done = velt_syntax::with_stack_of(crate::SEMA_STACK_BYTES, || {
+            super::with_decode_stack(crate::SEMA_STACK_BUDGET, || {
+                // SAFETY: the caller keeps the arena alive longer than `cx` (above).
+                let mut r =
+                    unsafe { Reader::over_frags(&self.bytes, &self.files, self.frags.clone()) };
+                for i in 0..n {
+                    if r.uint() != i as u64 {
+                        return false;
+                    }
                 }
-            }
-            dec_fields(&mut cx, &mut r);
-            r.done()
-        })
-    });
-    if !done {
-        return None;
+                dec_fields(&mut cx, &mut r);
+                r.done()
+            })
+        });
+        if !done {
+            return None;
+        }
+        cx.freeze_defs();
+        Some(cx)
     }
-    cx.freeze_defs();
-    Some(cx)
 }
 
 /// The type table as its kinds in order: decoding interns them again, which gives each its id

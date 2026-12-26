@@ -180,6 +180,7 @@ fn canonical(mut p: Box<velt_sema::hir::Program>) -> String {
         union_shapes,
         fn_shapes,
         type_ops,
+        throwing_ops,
         super_calls,
         upcasts,
         upcast_impls,
@@ -592,4 +593,70 @@ fn a_reload_of_an_edit_giving_back_an_any_as_a_wrapper_is_refused() {
     let e =
         (kept.reload(&l.modules, l.root, &names, CheckOptions::default())).expect_err("refused");
     assert!(e.contains("returns or throws"), "{e}");
+}
+
+/// Whether `"tag" in it` asks more of an object than its type tells depends on the program's views
+/// (`view_refusal/early.rs`), and a reload doesn't check its function again when another one brings
+/// the first view: the cold check then decides. An edit beside views the kept check knew is warm.
+#[test]
+fn a_reload_of_an_edit_bringing_the_first_view_is_refused() {
+    let has = "(it as unknown as Tagged).tag = \"t\";";
+    let views = format!(
+        "interface Named {{ name(): string }}\ninterface Tagged {{ tag?: string }}\n\
+         const p: any = new Proxy({{}} as any, {{ get: () => 3 }});\n\
+         const it: Named = {{ name(): string {{ return \"i\"; }} }};\n\
+         function asks(): boolean {{ return \"tag\" in it; }}\n\
+         function other(): number {{ try {{ {has} }} catch {{ }} return 1; }}\n\
+         function main(): void {{ console.log(other(), asks(), p.q); }}\n"
+    );
+    let base = views.replace(has, &" ".repeat(has.len()));
+    let (_, kept) = program_and_kept(&base);
+    let l = load_src(&views);
+    let names = vec![("main".to_string(), "other".to_string())];
+    // For the std code views need, or the answer about views itself, whichever is looked at first.
+    let reload = kept.reload(&l.modules, l.root, &names, CheckOptions::default());
+    assert!(
+        reload.is_err(),
+        "a reload over a body checked without views"
+    );
+    assert_warm_reload_from(
+        &views,
+        &views.replace("return 1;", "return 2;"),
+        &["other"],
+        true,
+    );
+}
+
+/// Whether the program writes a `[Symbol.toStringTag]` decides what a `toString` of an `any` calls,
+/// also in the functions an edit leaves as they are: one that writes the first is checked whole,
+/// whichever way it names the symbol.
+#[test]
+fn a_reload_of_an_edit_writing_the_first_string_tag_is_refused() {
+    let base = |line: &str| {
+        format!(
+            "function main(): void {{\n  const o = made(1);\n  console.log(o.toString());\n}}\n\
+             function made(n: number): any {{\n  const o: any = {{ n }};\n  {line:<64}\n  return o;\n}}\n"
+        )
+    };
+    let (_, kept) = program_and_kept(&base("o.other = 1;"));
+    let reload = |line: &str| {
+        let l = load_src(&base(line));
+        let names = vec![("main".to_string(), "made".to_string())];
+        kept.reload(&l.modules, l.root, &names, CheckOptions::default())
+            .map(|_| ())
+    };
+    assert_eq!(reload("o.another = 1;"), Ok(()));
+    for line in [
+        "o[Symbol.toStringTag] = \"T\";",
+        "o.held = { [Symbol.toStringTag]: \"T\" };",
+        "Object.defineProperty(o, Symbol.toStringTag, { value: \"T\" });",
+        "const k = Symbol.toStringTag; o[k] = \"T\";",
+        "Reflect.set(o, Symbol.toStringTag, \"T\");",
+        "const S: any = Symbol; o[S.toStringTag] = \"T\";",
+    ] {
+        assert!(reload(line).is_err(), "not refused: {line}");
+    }
+    // The name alone counts as one, though no scan of the source tells it apart.
+    let why = reload("o.toStringTag = \"T\";").expect_err("refused");
+    assert!(why.contains("first `[Symbol.toStringTag]`"), "{why}");
 }
