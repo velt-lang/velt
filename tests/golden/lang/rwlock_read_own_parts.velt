@@ -1,0 +1,65 @@
+// What an object made in a `read` callback is given is no part of the lock's value when only
+// something beside it holds one: a new array a call returns, an array that holds the object's own,
+// another object, numbers taken out.
+class Part {
+  constructor(public n: number) {}
+}
+
+class Store {
+  parts: Part[] = [new Part(1), new Part(2)];
+}
+
+class Bag {
+  #parts: Part[] = [];
+  nums: number[] = [];
+  get parts(): Part[] {
+    return this.#parts;
+  }
+}
+
+function copied(b: Bag): Part[] {
+  return b.parts.map((p) => new Part(p.n));
+}
+
+function longer(a: Part[], b: Part[]): Part[] {
+  return a.length > b.length ? a : b;
+}
+
+function main() {
+  const lk = new RwLock(new Store());
+  const out: Bag[] = [];
+  lk.read((s) => {
+    const a = new Bag();
+    a.parts.push(new Part(s.parts[0].n));
+    out.push(a);
+
+    const b = new Bag();
+    const some = copied(b);
+    some.push(s.parts[0]);
+    b.nums.push(some.length);
+    out.push(b);
+
+    const c = new Bag();
+    const both = [c.parts];
+    both.push(s.parts);
+    c.nums.push(both.length, longer(c.parts, s.parts).length);
+    out.push(c);
+
+    const d = new Bag();
+    const other = new Bag();
+    other.parts.push(s.parts[1]);
+    d.nums.push(other.parts[0].n);
+    out.push(d);
+
+    const e = new Bag();
+    const rest = e.parts.slice();
+    rest.push(...s.parts);
+    e.nums.push(rest.length);
+    out.push(e);
+  });
+  for (const b of out) {
+    console.log(b.parts.length, b.nums.join());
+  }
+}
+
+main();

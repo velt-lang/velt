@@ -128,7 +128,7 @@ impl FnLower<'_, '_> {
         if vt != Ty::Unit {
             self.drop_glue(p, from);
         }
-        self.exit_uncaught();
+        self.exit_initializer();
     }
 
     /// `uncaught(e)` (`Intrinsic::Uncaught`): [`Self::uncaught_error`] of `e`, by the glue of its

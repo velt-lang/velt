@@ -1,0 +1,77 @@
+// check: no leaks
+// Two object types with the same fields, one of them a function, are one type for the compiled
+// program. A field set later in an object of one is listed where it was added, though the objects of
+// the other never have one (#6993).
+interface P {
+  a?: number;
+  b?: number;
+  e?: () => number;
+}
+interface Q {
+  a?: number;
+  b?: number;
+  e?: () => number;
+}
+const p: P = { b: 1 };
+console.log(JSON.stringify(p), Object.keys(p).join());
+const q: Q = { b: 1 };
+q.a = 2;
+q.e = () => 3;
+console.log(JSON.stringify(q), Object.keys(q).join());
+for (const k in q) {
+  console.log(k);
+}
+
+// The properties of two components.
+function button(props: { label?: string; size?: number; onClick?: () => void }): string {
+  return Object.keys(props).join("|");
+}
+
+function link(props: { label?: string; size?: number; onClick?: () => void }): string {
+  props.label ??= "x";
+  return Object.keys(props).join("|") + JSON.stringify(props);
+}
+
+console.log(button({ size: 1 }), link({ size: 2, onClick: () => {} }));
+console.log(button({ onClick: () => {}, label: "a" }));
+
+// Functions deeper in a field, a type that holds itself, and a read-only type beside a plain one.
+type Json = number | Json[];
+interface R {
+  a?: number;
+  b?: Json;
+  on?: Map<string, () => void>;
+  hooks?: { run: (() => string)[] } | null;
+  kids?: R[];
+}
+interface S {
+  a?: number;
+  b?: Json;
+  on?: Map<string, () => void>;
+  hooks?: { run: (() => string)[] } | null;
+  kids?: S[];
+}
+const r: R = { b: [1, [2]], hooks: null };
+console.log(JSON.stringify(r));
+const s: S[] = [{ b: 3 }, { kids: [{ b: 4 }] }, {}];
+for (const x of s) {
+  x.a ??= 5;
+}
+s[1]!.kids![0]!.a = 6;
+console.log(JSON.stringify(s));
+
+interface T {
+  a?: number;
+  b?: number;
+  at?: Readonly<{ x: number }>;
+}
+interface U {
+  a?: number;
+  b?: number;
+  at?: { x: number };
+}
+const t: T = { b: 1, at: { x: 1 } };
+console.log(JSON.stringify(t));
+const u: U = { at: { x: 1 }, b: 1 };
+u.a = 2;
+console.log(JSON.stringify(u), Object.entries(u).map(([k]) => k).join());

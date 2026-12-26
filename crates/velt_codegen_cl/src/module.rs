@@ -12,7 +12,7 @@ use cranelift_codegen::ir::UserFuncName;
 use cranelift_codegen::isa::{CallConv, TargetIsa};
 use cranelift_codegen::Context;
 use cranelift_frontend::FunctionBuilderContext;
-use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module, ModuleReloc};
+use cranelift_module::{DataId, FuncId, Linkage, Module, ModuleReloc};
 use rustc_hash::FxHashMap;
 use target_lexicon::BinaryFormat;
 use velt_vir::vir;
@@ -20,9 +20,11 @@ use velt_vir::vir;
 use crate::abi::{make_signature, validate_aggregates};
 use crate::cache::{compile_one, CacheStats, CodeCache};
 use crate::debug_info::FunctionLines;
+use crate::dev::notes::NoteCode;
 use crate::eh_pads;
 use crate::function::{translate_function, LibFunction, Target, Translation};
 use crate::parallel;
+use crate::statics::{define_static, RelocTargets};
 use crate::unwind::FunctionUnwind;
 use crate::CodegenResult;
 
@@ -71,6 +73,8 @@ pub(crate) struct Declarations {
     pub unwind_resume: Option<FuncId>,
     /// Calls with an unwind edge are plain calls and a check (Windows x64, eh_pads.rs).
     pub seh_pads: Option<crate::eh_pads::SehPads>,
+    /// In a `velt dev` version, how code notes what an initializer reads (dev/notes.rs).
+    pub notes: Option<NoteCode>,
 }
 
 /// How `build_module` names and links the program's functions.
@@ -79,8 +83,13 @@ pub(crate) enum Naming<'a> {
     Program,
     /// A `velt dev` version: one entry per VIR function, and the statics the version imports
     /// under a symbol instead of defining them, by index (the module state's descriptor and the
-    /// tables of an earlier version, dev/mod.rs).
-    Dev(&'a [DevFunction], &'a FxHashMap<usize, String>),
+    /// tables of an earlier version, dev/mod.rs), and how its code notes what an initializer
+    /// reads (dev/notes.rs).
+    Dev(
+        &'a [DevFunction],
+        &'a FxHashMap<usize, String>,
+        &'a NoteCode,
+    ),
 }
 
 /// How a `velt dev` version declares one function.
@@ -340,7 +349,7 @@ pub(crate) fn declare_all<M: Module>(
                 .collect();
             (funcs, defs)
         }
-        Naming::Dev(names, _) => declare_dev_functions(module, program, call_conv, names)?,
+        Naming::Dev(names, ..) => declare_dev_functions(module, program, call_conv, names)?,
     };
     let mut externs = Vec::with_capacity(program.externs.len());
     let (mut tls, mut tls_keys) = (FxHashMap::default(), FxHashMap::default());
@@ -493,7 +502,7 @@ pub(crate) fn declare_all<M: Module>(
         // every version changes the same one.
         let declared = match (s.mutable, naming, &s.symbol) {
             // An earlier version's copy, which this one uses instead of its own.
-            (_, Naming::Dev(_, shared), _) if shared.contains_key(&i) => {
+            (_, Naming::Dev(_, shared, _), _) if shared.contains_key(&i) => {
                 module.declare_data(&shared[&i], Linkage::Import, false, false)
             }
             (Some(id), Naming::Dev(..), _) => {
@@ -509,7 +518,11 @@ pub(crate) fn declare_all<M: Module>(
                 // A C variable (vir `StaticData::c_global`): the program writes it too.
                 module.declare_data(sym, linkage, mutable.is_some() || s.c_global, false)
             }
-            (mutable, _, None) => module.declare_anonymous_data(mutable.is_some(), false),
+            (mutable, _, None) => {
+                // A position in a `velt dev` version: an edit that moves it writes the new text.
+                let written = s.position && matches!(naming, Naming::Dev(..));
+                module.declare_anonymous_data(mutable.is_some() || written, false)
+            }
         };
         statics.push(declared.map_err(|e| format!("codegen: declaring static #{i}: {e}"))?);
     }
@@ -518,12 +531,16 @@ pub(crate) fn declare_all<M: Module>(
         externs: &externs,
         statics: &statics,
     };
+    let mut roomy = match naming {
+        Naming::Dev(..) => crate::dev::positions::texts(program),
+        _ => Default::default(),
+    };
     // Defined after all declarations: relocations may point at any function, extern or static.
     for (i, s) in program.statics.iter().enumerate() {
         let dev_word = s.mutable.is_some() && matches!(naming, Naming::Dev(..));
-        let shared = matches!(naming, Naming::Dev(_, shared) if shared.contains_key(&i));
+        let shared = matches!(naming, Naming::Dev(_, shared, _) if shared.contains_key(&i));
         if !dev_word && !shared && s.linkage != vir::Linkage::Import {
-            define_static(module, &targets, i, s)?;
+            define_static(module, &targets, i, s, roomy.remove(&i))?;
         }
     }
     let decls = Declarations {
@@ -537,6 +554,10 @@ pub(crate) fn declare_all<M: Module>(
         unwinds: crate::eh::catches(module),
         unwind_resume,
         seh_pads,
+        notes: match naming {
+            Naming::Dev(_, _, notes) => Some((*notes).clone()),
+            Naming::Program => None,
+        },
     };
     Ok((decls, defs))
 }
@@ -640,94 +661,6 @@ fn declare_function<M: Module>(
     module
         .declare_function(symbol, linkage, &sig)
         .map_err(|e| format!("codegen: declaring function `{symbol}`: {e}"))
-}
-
-/// Module ids that static relocations may refer to.
-struct RelocTargets<'a> {
-    funcs: &'a [FuncId],
-    externs: &'a [Option<FuncId>],
-    statics: &'a [DataId],
-}
-
-/// Statics are anonymous data objects (no symbol clashes with user code), read-only except
-/// static atomics' words. Relocated
-/// slots become absolute 8-byte address relocations (Abs8 / ADDR64) against their targets.
-fn define_static<M: Module>(
-    module: &mut M,
-    targets: &RelocTargets,
-    index: usize,
-    data: &vir::StaticData,
-) -> CodegenResult<()> {
-    let align = data.align.max(1);
-    if !align.is_power_of_two() {
-        bail!(
-            "codegen: static #{index}: alignment {} is not a power of two",
-            data.align
-        );
-    }
-    // Zero-sized data objects are awkward in some object formats; pad to one byte.
-    let bytes = if data.bytes.is_empty() {
-        vec![0u8]
-    } else {
-        data.bytes.clone()
-    };
-    let mut desc = DataDescription::new();
-    desc.define(bytes.into_boxed_slice());
-    desc.set_align(u64::from(align));
-    for (offset, target) in &data.relocs {
-        if u64::from(*offset) + 8 > data.bytes.len() as u64 {
-            bail!("codegen: static #{index}: relocation at {offset} is out of bounds");
-        }
-        write_reloc(module, targets, &mut desc, *offset, target)
-            .map_err(|e| format!("codegen: static #{index}: relocation at {offset}: {e}"))?;
-    }
-    module
-        .define_data(targets.statics[index], &desc)
-        .map_err(|e| format!("codegen: defining static #{index}: {e}"))?;
-    Ok(())
-}
-
-fn write_reloc<M: Module>(
-    module: &mut M,
-    targets: &RelocTargets,
-    desc: &mut DataDescription,
-    offset: u32,
-    target: &vir::Const,
-) -> CodegenResult<()> {
-    let lookup = |ids: &[FuncId], id: u32, what: &str| {
-        ids.get(id as usize)
-            .copied()
-            .ok_or_else(|| format!("unknown {what} #{id}"))
-    };
-    match target {
-        vir::Const::Func(f) => {
-            let func = module.declare_func_in_data(lookup(targets.funcs, f.0, "function")?, desc);
-            desc.write_function_addr(offset, func);
-        }
-        vir::Const::Extern(e) => {
-            let id = match targets.externs.get(e.0 as usize) {
-                Some(Some(id)) => *id,
-                Some(None) => bail!(
-                    "the address of inline operation #{} (SIMD, atomic or `velt_math_*`) is taken",
-                    e.0
-                ),
-                None => bail!("unknown extern #{}", e.0),
-            };
-            let func = module.declare_func_in_data(id, desc);
-            desc.write_function_addr(offset, func);
-        }
-        vir::Const::Static(s) => {
-            let data = targets
-                .statics
-                .get(s.0 as usize)
-                .copied()
-                .ok_or_else(|| format!("unknown static #{}", s.0))?;
-            let gv = module.declare_data_in_data(data, desc);
-            desc.write_data_addr(offset, gv, 0);
-        }
-        other => bail!("target {other} is not an address"),
-    }
-    Ok(())
 }
 
 /// Compile `ctx`'s function and define it as `id` in `module`.

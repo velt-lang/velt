@@ -21,7 +21,7 @@
 
 use velt_sema::hir::{self, TyId, TyKind};
 
-use super::kept::is_race;
+use super::kept::{is_race, STAYS};
 use crate::lower::hook_calls::{self as hooks, ty, HookTy};
 use crate::lower::job::Job;
 use crate::lower::operand::proj;
@@ -86,11 +86,14 @@ impl<'c, 'h> FnLower<'c, 'h> {
             // a race kept without a conversion is (kept.rs). Lazy, it would be polled as the child
             // of a combinator, on no task the race knows, and settle without the step Node takes
             // (#6256).
-            let w = self.widen_fut(fut, from, to, false);
+            let w = self.widen_fut(fut, from, to, false, None);
             self.start_kept(w.clone(), to);
             return w;
         }
-        self.widen_fut(fut, from, to, start)
+        // One of a call that didn't start yet awaits nothing here, or what that call's does.
+        let unstarted = (!start && !self.made_here(p))
+            .then(|| (self.awaits_here(p, &fut)).unwrap_or_else(|| Self::cbool(false)));
+        self.widen_fut(fut, from, to, start, unstarted)
     }
 
     /// The owned promise `fut` of type `from`, an operand's before a later one that awaits
@@ -112,18 +115,21 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.sched_job(Job::FutViews, vec![cint(0, Ty::U8)], None);
         let view = self.copy_to_temp(view, Ty::Ptr);
         self.fut_drop_call(vec![own]);
-        self.widen_fut(Operand::Copy(Place::local(view)), from, to, false)
+        self.widen_fut(Operand::Copy(Place::local(view)), from, to, false, None)
     }
 
     /// The owned promise `fut` of type `from` in a wrapper of promise type `to` (module docs);
     /// `to`'s value type may also be `any` / `unknown`, which the value is boxed into
-    /// (`widen_slot`; a promise awaited through `any`, any_await.rs).
+    /// (`widen_slot`; a promise awaited through `any`, any_await.rs). `unstarted`: `fut` is one a
+    /// call gave that may not run yet, with whether it awaits what this task runs (kept.rs
+    /// `awaits_here`); any other `fut` is this task's.
     pub(in crate::lower) fn widen_fut(
         &mut self,
         fut: Operand,
         from: TyId,
         to: TyId,
         start: bool,
+        unstarted: Option<Operand>,
     ) -> Operand {
         let inner = self.temp(Ty::Ptr);
         self.assign(Place::local(inner), Rvalue::Use(fut));
@@ -162,7 +168,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             drop,
             wp,
             cint(size as i128, Ty::U64),
-            cint(align as i128, Ty::U64),
+            self.staying_align(align, unstarted),
         ];
         let d = self.temp(Ty::Ptr);
         self.sched_job(Job::FutBox, args, Some(Place::local(d)));
@@ -181,6 +187,19 @@ impl<'c, 'h> FnLower<'c, 'h> {
             self.sched_job(Job::FutAlias, vec![boxed, held, to_quiet], None);
         }
         self.owned_result(Some(d), to)
+    }
+
+    /// The alignment a wrapper is boxed with, and in it whether it awaits what this task runs
+    /// (`schedBox`): always, but for one of a call's promise that didn't start (`widen_fut`).
+    fn staying_align(&mut self, align: u32, unstarted: Option<Operand>) -> Operand {
+        let Some(stays) = unstarted else {
+            return cint(align as i128 | STAYS, Ty::U64);
+        };
+        let stays = self.rvalue_temp(Ty::U64, Rvalue::Cast(stays, Ty::U64));
+        let mark = Rvalue::Binary(BinOp::Mul, stays, cint(STAYS, Ty::U64));
+        let mark = self.rvalue_temp(Ty::U64, mark);
+        let align = cint(align as i128, Ty::U64);
+        self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Add, mark, align))
     }
 
     /// The wrapper takes the promise `fut`, its rejection dropped with `drop`,

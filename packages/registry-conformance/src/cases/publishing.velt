@@ -1,11 +1,18 @@
 // registry-conformance: publishing, reading back, and the checks of an upload.
 
 import { utf8Decode, utf8Encode } from "velt/encoding";
-import { ArchiveEntry, contentChecksum, packArchive, readArchive } from "registry-core";
+import {
+  ArchiveEntry,
+  compareUtf8,
+  contentChecksum,
+  packArchive,
+  readArchive,
+} from "registry-core";
 import { Case } from "../case";
 import { Run } from "../run";
 import { file, packageFiles, rawArchive } from "../client";
 import { IndexBody } from "../index_body";
+import { LICENSE_FILES, NO_LICENSE_FILES } from "../license_names";
 import { Reply } from "../reply";
 
 const JSON_TYPE = "application/json";
@@ -69,6 +76,26 @@ async function uploadsAreChecked(run: Run): Promise<void> {
   check.answer("refused uploads store nothing", await client.call("GET", `${p}/index`), 404);
   check.answer("the upload", await client.upload(p, "1.0.0", body, sum, token), 201);
   check.answer("the same again", await client.upload(p, "1.0.0", body, sum, token), 409);
+}
+
+// The license files at a package's root are part of it; other files there aren't.
+async function licensesAreKept(run: Run): Promise<void> {
+  const p = run.name("licensed");
+
+  const files = [...LICENSE_FILES.map((name) => file(name, name)), ...packageFiles(p, "1.0.0")];
+  files.sort((a, b) => compareUtf8(a.path, b.path));
+  const sum = contentChecksum(files);
+  const answer = await run.client.upload(p, "1.0.0", rawArchive(files), sum, run.users.alice);
+  run.check.answer("a package with license files", answer, 201);
+  const got = await run.client.call("GET", `${p}/1.0.0`);
+  const read = readArchive(got.bytes, (path: string): bool => true);
+  run.check.is("the licensed archive's checksum", contentChecksum(read), sum);
+  const other = run.name("readme");
+  for (const name of ["README.md", ...NO_LICENSE_FILES]) {
+    const extra = [file(name, "x"), ...packageFiles(other, "1.0.0")];
+    extra.sort((a, b) => compareUtf8(a.path, b.path));
+    await refusal(run, `${name} at the root`, other, extra, name);
+  }
 }
 
 // The refusal of an archive of `files`, as `name` 1.0.0.
@@ -201,6 +228,7 @@ export const publishing: Case[] = [
   new Case("anyone reads a published version", readsArePublic),
   new Case("an upload is checked before anything is stored", uploadsAreChecked),
   new Case("a manifest is read as data, and refused by name", manifestsAreData),
+  new Case("license files at the root are part of a package", licensesAreKept),
   new Case("the index keeps what each version says", theIndexKeepsEachVersion),
   new Case("publishes of one package at the same time all count", publishesAtOnceAllCount),
   new Case("first publishes of a new name at the same time count once", firstPublishesAtOnce),

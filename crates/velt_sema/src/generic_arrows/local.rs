@@ -19,7 +19,22 @@ use crate::ast_walk::{children, children_mut};
 /// Does a body or initializer in `item` (of module `module`) declare a local generic arrow
 /// constant, one that `Rewriter` rewrites?
 pub(super) fn item_has_local(item: &ast::Item, types: &GenericFnTypes, module: usize) -> bool {
-    item_has(item, &Scan { types, module })
+    item_has_asking(item, types, module, &Default::default())
+}
+
+/// [`item_has_local`], with the names of types it asked of `types` added to `asked`.
+pub(super) fn item_has_asking(
+    item: &ast::Item,
+    types: &GenericFnTypes,
+    module: usize,
+    asked: &std::cell::RefCell<Vec<String>>,
+) -> bool {
+    let scan = Scan {
+        types,
+        module,
+        asked,
+    };
+    item_has(item, &scan)
 }
 
 /// What [`item_has_local`] looks with: the program's generic function types, and the module
@@ -27,6 +42,7 @@ pub(super) fn item_has_local(item: &ast::Item, types: &GenericFnTypes, module: u
 struct Scan<'t, 'm> {
     types: &'t GenericFnTypes<'m>,
     module: usize,
+    asked: &'t std::cell::RefCell<Vec<String>>,
 }
 
 impl Scan<'_, '_> {
@@ -34,6 +50,8 @@ impl Scan<'_, '_> {
     /// decides it)? Not only one that may be: an annotation naming any alias of a named type
     /// (`type Kind = Kind_`) would make the whole program a copy with nothing rewritten.
     fn typed(&self, v: &ast::VarDecl) -> bool {
+        let named = super::typed::named_by(v).map(str::to_string);
+        self.asked.borrow_mut().extend(named);
         self.types.may_declare(v) && typed_function(v, self.module, self.types).is_some()
     }
 }

@@ -108,6 +108,7 @@ pub(super) fn check_late_writes(
         let Some(f) = body(cx, code) else { continue };
         let mut memo = Memo {
             lits: lits.clone(),
+            types: ask.types.clone(),
             held: true,
             every: true,
             ..Memo::default()

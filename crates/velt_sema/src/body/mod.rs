@@ -40,7 +40,7 @@ pub(crate) mod any_fallback;
 mod any_loops;
 mod any_take;
 mod arrow_scans;
-mod asked_defaults;
+pub(crate) mod asked_defaults;
 mod asked_guards;
 mod assign_ends;
 mod assign_narrow;
@@ -54,6 +54,7 @@ pub(crate) mod closure_group;
 mod comma;
 mod const_borrow;
 mod consume;
+mod copied_locals;
 mod ctor;
 mod ctor_first_write;
 pub(crate) use ctor_first_write::first_writes as ctor_first_writes;
@@ -67,6 +68,7 @@ mod eq_local_facts;
 pub(crate) mod expr;
 mod field_narrow;
 mod field_tokens;
+pub(crate) mod flat_uses;
 mod fn_cx_helpers;
 pub(crate) mod for_any;
 mod for_await;
@@ -123,6 +125,7 @@ pub(crate) mod literal_unions;
 mod locals;
 mod loop_source;
 mod loops;
+pub(crate) mod made_again;
 mod meet_narrowing;
 pub(crate) mod moved_const;
 mod moved_elements;
@@ -179,6 +182,7 @@ mod want;
 mod written_type;
 mod yield_infer;
 
+use self::expr::open_union_args::UntoldCall;
 use self::expr::trial_memo::NamedLocal;
 use rustc_hash::FxHashMap;
 
@@ -190,8 +194,10 @@ use crate::hir::{self, DefId, LocalDef, LocalId, TyId};
 use crate::resolve::TyEnv;
 
 pub(crate) use added_bodies::check_added;
+pub(crate) use defaults::iface_defaults;
 pub(crate) use defaults::{gives_nothing, param_defaults};
 pub(crate) use driver::{check_bodies, ensure_body, ensure_global, finish_bodies, printable};
+pub(crate) use expr::arrays_written_again;
 pub(crate) use expr::REPORTED;
 pub(crate) use frame::Frame;
 pub(crate) use generated_bodies::check_generated;
@@ -325,6 +331,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// How many remembered trials (`expr/trial_memo.rs`) are running, what each answered, and the
     /// types of the arrows checked inside them.
     pub memo_trials: u32,
+    /// In a trial of a call's object, how many functions that is in (`expr/this_fn_call.rs`).
+    pub object_trial: Option<usize>,
     /// The variables whose hidden one the assignment being checked sets (`expr/cast_null.rs`).
     null_set: Vec<String>,
     /// Has a variable of this function (or one it is in) a hidden one?
@@ -336,6 +344,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The value being checked is not a cast's `null` (`expr/cast_null.rs`).
     null_flag_read: bool,
     pub trial_answers: FxHashMap<(Span, TyId, Vec<NamedLocal>), Option<TyId>>,
+    /// The calls whose expected union its order didn't fit, and whether leaving its type
+    /// parameters open did (`expr/open_union_args.rs`).
+    pub untold_calls: FxHashMap<Span, Vec<(UntoldCall, bool)>>,
     pub trial_closures: FxHashMap<(Span, Option<TyId>, Vec<NamedLocal>), TyId>,
     pub arrow_trials: FxHashMap<(Span, Vec<NamedLocal>), TyId>,
     /// The type of each `Promise.all`-like call's tuple form (by its argument) checked without
@@ -417,6 +428,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The source of the spread just read, where its type has no field for the plan to name it by
     /// but its objects may keep other keys (`FnCx::plan_sources`).
     pub fieldless_source: Option<hir::Expr>,
+    /// The literal being checked is such a `...rest`: it leaves fields out on purpose.
+    pub making_rest: bool,
     /// How many `unsafe { … }` blocks and expressions lexically enclose the code being checked:
     /// closures inside one are unsafe code too, a nested `function` is not (`unsafe_code.rs`).
     pub unsafe_depth: u32,
@@ -561,6 +574,7 @@ pub(crate) struct FnCx<'a, 'm> {
     pub any_uses: any_fallback::AnyUses,
     /// The `catch`es whose `return`s give a type only a later one tells (`late_returns`).
     pub late_returns: late_returns::LateReturns,
+    pub(crate) flat: flat_uses::FlatBody,
     /// The span of the JSX element whose template may be its string (`expr/jsx/list_fold.rs`),
     /// and whether it was.
     pub jsx_list_fold: Option<Span>,
@@ -690,12 +704,14 @@ impl<'a, 'm> FnCx<'a, 'm> {
             wrapper_calls: FxHashMap::default(),
             dropped_promise: None,
             memo_trials: 0,
+            object_trial: None,
             null_set: vec![],
             null_flags: false,
             null_ok: vec![],
             null_kept_by_and: false,
             null_flag_read: false,
             trial_answers: FxHashMap::default(),
+            untold_calls: FxHashMap::default(),
             trial_closures: FxHashMap::default(),
             arrow_trials: FxHashMap::default(),
             tuple_trials: FxHashMap::default(),
@@ -729,6 +745,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             literal_view: false,
             rest_taken: vec![],
             fieldless_source: None,
+            making_rest: false,
             unsafe_depth: 0,
             explicit_type_spans: None,
             signature_result_hint: None,
@@ -763,6 +780,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             f32_beside: vec![],
             any_uses,
             late_returns: Default::default(),
+            flat: Default::default(),
             jsx_list_fold: None,
             jsx_list_folded: false,
             jsx_list_trial: false,
