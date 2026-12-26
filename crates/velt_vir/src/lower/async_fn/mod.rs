@@ -29,9 +29,11 @@ mod all_frame;
 mod all_order;
 mod all_settle;
 pub(crate) mod await_order;
+mod client_gone;
 mod context;
 mod ctor;
 mod foreign_promise;
+mod gen_error;
 mod gen_object;
 mod gen_send;
 mod gen_trace;
@@ -143,6 +145,13 @@ pub(super) struct AsyncCx {
     /// tag starts it anew, which lets the states of a loop's awaits share bytes (spill
     /// flow.rs `ends_value`).
     awaited: Vec<Local>,
+}
+
+impl AsyncCx {
+    /// Is a generator's close path being lowered?
+    pub(super) fn closing(&self) -> bool {
+        self.closing
+    }
 }
 
 impl Cx<'_> {
@@ -398,7 +407,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// VIR type of the result region at offset 0 of the state.
     fn result_region(&mut self) -> Ty {
         let ret = self.ret_ty.unwrap_or_else(|| super::ice("ret"));
-        match self.throws {
+        let throws = match self.in_generator() {
+            true => Some(self.cx.gen_slot_error(self.throws)),
+            false => self.throws,
+        };
+        match throws {
             Some(e) => {
                 let r = self.cx.intern(TyKind::Result(ret, e));
                 self.cx.ty(r)
@@ -459,6 +472,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.terminate(Terminator::Return(cint(ready, Ty::U32)));
     }
 
+    /// End of a generator's close path that no `return` of its own ended (`closing`).
+    pub(in crate::lower) fn finish_close(&mut self) {
+        let closing = std::mem::replace(&mut self.actx().closing, false);
+        self.finish_poll();
+        self.actx().closing = closing;
+    }
+
     /// Terminator of a body that threw (`Err` stored): READY, or a generator's THREW.
     pub(in crate::lower) fn finish_poll_err(&mut self) {
         if !self.in_generator() {
@@ -481,7 +501,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
     /// End of a cancel block: in an async generator, which may be polled again (`next()` after
     /// a closing `return()`), it is DONE.
-    fn finish_cancel(&mut self) {
+    pub(in crate::lower) fn finish_cancel(&mut self) {
         self.context_release();
         if !self.actx().async_gen {
             return self.terminate(Terminator::Return(cint(0, Ty::U32)));

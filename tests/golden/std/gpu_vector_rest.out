@@ -20,7 +20,7 @@ struct velt_vec3f {
   z: f32,
 }
 
-struct Pair_yh6qqk {
+struct Pair_numbers_0qj2k1 {
   a: velt_vec3f,
   b: velt_vec3f,
 }
@@ -30,9 +30,9 @@ struct Pair_g0053w {
   b: vec2<f32>,
 }
 
-fn next_tc76eq(i: u32) -> f32 {
-  let x: f32 = rest_d3py27_xs[i];
-  rest_d3py27_xs[i] = x * 2.0f + 1.0f;
+fn next_7cm3sc(i: u32) -> f32 {
+  let x: f32 = rest_4t4mag_xs[i];
+  rest_4t4mag_xs[i] = x * 2.0f + 1.0f;
   return x;
 }
 
@@ -52,12 +52,21 @@ fn velt_load3(v: velt_vec3f) -> vec3<f32> {
   return vec3<f32>(v.x, v.y, v.z);
 }
 
-fn swap_m841wq(p: Pair_yh6qqk) -> Pair_yh6qqk {
-  return Pair_yh6qqk(p.b, p.a);
+struct Pair_njb4jn {
+  a: vec3<f32>,
+  b: vec3<f32>,
 }
 
 fn velt_store3(v: vec3<f32>) -> velt_vec3f {
   return velt_vec3f(v.x, v.y, v.z);
+}
+
+fn store_Pair_numbers_92ce3c(v: Pair_njb4jn) -> Pair_numbers_0qj2k1 {
+  return Pair_numbers_0qj2k1(velt_store3(v.a), velt_store3(v.b));
+}
+
+fn swap_16w01k(p: Pair_njb4jn) -> Pair_njb4jn {
+  return Pair_njb4jn(p.b, p.a);
 }
 
 fn pick_ssgf81(v: vec3<f32>, k: i32) -> f32 {
@@ -74,25 +83,25 @@ fn pick_ssgf81(v: vec3<f32>, k: i32) -> f32 {
   }
 }
 
-fn rest_d3py27(i: u32) {
-  let t: f32 = next_tc76eq(i);
-  let t_1: f32 = next_tc76eq(i);
-  let t_2: vec3<f32> = vec3<f32>(t, t_1, rest_d3py27_xs[i]);
-  let t_3: f32 = next_tc76eq(i);
+fn rest_4t4mag(i: u32) {
+  let t: f32 = next_7cm3sc(i);
+  let t_1: f32 = next_7cm3sc(i);
+  let t_2: vec3<f32> = vec3<f32>(t, t_1, rest_4t4mag_xs[i]);
+  let t_3: f32 = next_7cm3sc(i);
   let t_4: vec3<f32> = lifted_y750hm(vec3<f32>(0.0f, 1.0f, 0.0f), t_3);
-  let t_5: f32 = rest_d3py27_xs[i];
+  let t_5: f32 = rest_4t4mag_xs[i];
   let v: vec3<f32> = t_2 + t_4 * t_5;
-  let t_6: f32 = next_tc76eq(i);
+  let t_6: f32 = next_7cm3sc(i);
   let both: Pair_g0053w = swap_8p6wdx(Pair_g0053w(v.xy, vec2<f32>(1.0f, 2.0f) * t_6));
-  let t_7: Vec3_n7pm5q = rest_d3py27_own[i];
+  let t_7: Vec3_n7pm5q = rest_4t4mag_own[i];
   let t_8: Vec3_n7pm5q = Vec3_n7pm5q(both.a.x, both.b.y, dot(vec2<f32>(3.0f), both.a));
-  rest_d3py27_own[i] = add_8b6w5s(t_7, t_8);
-  let t_9: vec3<f32> = velt_load3(rest_d3py27_pairs[i].a);
-  let t_10: f32 = rest_d3py27_pairs[i].b.x;
+  rest_4t4mag_own[i] = add_8b6w5s(t_7, t_8);
+  let t_9: vec3<f32> = velt_load3(rest_4t4mag_pairs[i].a);
+  let t_10: f32 = rest_4t4mag_pairs[i].b.x;
   let p: vec3<f32> = t_9;
   let q: f32 = t_10;
-  let t_11: vec3<f32> = vec3<f32>(rest_d3py27_own[i].x, rest_d3py27_own[i].y, rest_d3py27_own[i].z);
-  rest_d3py27_pairs[i] = swap_m841wq(Pair_yh6qqk(velt_store3(cross(p, vec3<f32>(0.0f, 1.0f, 0.0f))), velt_store3(q - t_11)));
+  let t_11: vec3<f32> = vec3<f32>(rest_4t4mag_own[i].x, rest_4t4mag_own[i].y, rest_4t4mag_own[i].z);
+  rest_4t4mag_pairs[i] = store_Pair_numbers_92ce3c(swap_16w01k(Pair_njb4jn(cross(p, vec3<f32>(0.0f, 1.0f, 0.0f)), q - t_11)));
   let t_12: vec3<f32> = vec3<f32>(3e38f);
   let t_13: vec3<f32> = vec3<f32>(0.0f, 1.0f, 0.0f);
   let huge: vec3<f32> = min(t_12 * 10.0f, vec3<f32>(5.0f)) + (t_13 - 1.0f) / 4.0f;
@@ -103,13 +112,13 @@ fn rest_d3py27(i: u32) {
   var t_16: vec4<f32>;
   if ((i > 0u) && all(vec3<f32>(0.0f, 1.0f, 0.0f) == vec3<f32>(0.0f, 1.0f, 0.0f))) {
     let t_15: f32 = sum;
-    let t_14: f32 = next_tc76eq(i);
+    let t_14: f32 = next_7cm3sc(i);
     t_16 = vec4<f32>(1.0f, t_15, t_14, 0.0f);
   } else {
     t_16 = vec4<f32>(vec3<f32>(0.0f, 1.0f, 0.0f), sum);
   }
   let last: vec4<f32> = t_16;
-  rest_d3py27_xs[i] = dot(last, vec4<f32>(1.0f, 2.0f, 4.0f, 8.0f)) + (2.0f - last).w;
+  rest_4t4mag_xs[i] = dot(last, vec4<f32>(1.0f, 2.0f, 4.0f, 8.0f)) + (2.0f - last).w;
 }
 
-{"target":"wgsl","name":"rest","symbol":"rest_d3py27","params":[{"name":"xs","symbol":"rest_d3py27_xs","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"own","symbol":"rest_d3py27_own","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"Vec3_n7pm5q","stored":"Vec3_n7pm5q","size":12,"align":4,"stride":12,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8}]}},{"name":"pairs","symbol":"rest_d3py27_pairs","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"Pair_yh6qqk","stored":"Pair_yh6qqk","size":24,"align":4,"stride":24,"sameInMemory":true,"fields":[{"name":"a","type":{"name":"vec3<f32>","stored":"velt_vec3f","size":12,"align":4,"stride":12,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8}]},"offset":0,"memoryOffset":0},{"name":"b","type":{"name":"vec3<f32>","stored":"velt_vec3f","size":12,"align":4,"stride":12,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8}]},"offset":12,"memoryOffset":12}]}},{"name":"i","symbol":"i","kind":"value","written":false,"perRun":0,"index":true,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":null,"result":null,"items":[{"name":"Vec3","symbol":"Vec3_n7pm5q","text":"struct Vec3_n7pm5q {\n  x: f32,\n  y: f32,\n  z: f32,\n}\n","file":"gpu_vector_rest.velt","lines":[18,18,18,18,18]},{"name":"velt_vec3f","symbol":"velt_vec3f","text":"struct velt_vec3f {\n  x: f32,\n  y: f32,\n  z: f32,\n}\n","file":"vec3f.velt","lines":[]},{"name":"Pair","symbol":"Pair_yh6qqk","text":"struct Pair_yh6qqk {\n  a: velt_vec3f,\n  b: velt_vec3f,\n}\n","file":"gpu_vector_rest.velt","lines":[13,13,13,13]},{"name":"Pair","symbol":"Pair_g0053w","text":"struct Pair_g0053w {\n  a: vec2<f32>,\n  b: vec2<f32>,\n}\n","file":"gpu_vector_rest.velt","lines":[13,13,13,13]},{"name":"next","symbol":"next_tc76eq","text":"fn next_tc76eq(i: u32) -> f32 {\n  let x: f32 = rest_d3py27_xs[i];\n  rest_d3py27_xs[i] = x * 2.0f + 1.0f;\n  return x;\n}\n","file":"gpu_vector_rest.velt","lines":[32,33,34,35,32]},{"name":"lifted","symbol":"lifted_y750hm","text":"fn lifted_y750hm(this_: vec3<f32>, by: f32) -> vec3<f32> {\n  return vec3<f32>(this_.x, this_.y + by, this_.z);\n}\n","file":"gpu_vector_rest.velt","lines":[8,9,8]},{"name":"swap","symbol":"swap_8p6wdx","text":"fn swap_8p6wdx(p: Pair_g0053w) -> Pair_g0053w {\n  return Pair_g0053w(p.b, p.a);\n}\n","file":"gpu_vector_rest.velt","lines":[38,39,38]},{"name":"[Symbol.add]","symbol":"add_8b6w5s","text":"fn add_8b6w5s(this_: Vec3_n7pm5q, o: Vec3_n7pm5q) -> Vec3_n7pm5q {\n  return Vec3_n7pm5q(this_.x + o.x, this_.y + o.y, this_.z + o.z);\n}\n","file":"gpu_vector_rest.velt","lines":[23,24,23]},{"name":"velt_load3","symbol":"velt_load3","text":"fn velt_load3(v: velt_vec3f) -> vec3<f32> {\n  return vec3<f32>(v.x, v.y, v.z);\n}\n","file":"vec3f.velt","lines":[]},{"name":"swap","symbol":"swap_m841wq","text":"fn swap_m841wq(p: Pair_yh6qqk) -> Pair_yh6qqk {\n  return Pair_yh6qqk(p.b, p.a);\n}\n","file":"gpu_vector_rest.velt","lines":[38,39,38]},{"name":"velt_store3","symbol":"velt_store3","text":"fn velt_store3(v: vec3<f32>) -> velt_vec3f {\n  return velt_vec3f(v.x, v.y, v.z);\n}\n","file":"vec3f.velt","lines":[]},{"name":"pick","symbol":"pick_ssgf81","text":"fn pick_ssgf81(v: vec3<f32>, k: i32) -> f32 {\n  switch (k) {\n    case 0i: {\n      return v.x;\n    }\n    case 1i: {\n      return v.y;\n    }\n    default: {\n      return v.z;\n    }\n  }\n}\n","file":"gpu_vector_rest.velt","lines":[42,43,44,45,44,46,47,46,43,49,43,43,42]},{"name":"rest","symbol":"rest_d3py27","text":"fn rest_d3py27(i: u32) {\n  let t: f32 = next_tc76eq(i);\n  let t_1: f32 = next_tc76eq(i);\n  let t_2: vec3<f32> = vec3<f32>(t, t_1, rest_d3py27_xs[i]);\n  let t_3: f32 = next_tc76eq(i);\n  let t_4: vec3<f32> = lifted_y750hm(vec3<f32>(0.0f, 1.0f, 0.0f), t_3);\n  let t_5: f32 = rest_d3py27_xs[i];\n  let v: vec3<f32> = t_2 + t_4 * t_5;\n  let t_6: f32 = next_tc76eq(i);\n  let both: Pair_g0053w = swap_8p6wdx(Pair_g0053w(v.xy, vec2<f32>(1.0f, 2.0f) * t_6));\n  let t_7: Vec3_n7pm5q = rest_d3py27_own[i];\n  let t_8: Vec3_n7pm5q = Vec3_n7pm5q(both.a.x, both.b.y, dot(vec2<f32>(3.0f), both.a));\n  rest_d3py27_own[i] = add_8b6w5s(t_7, t_8);\n  let t_9: vec3<f32> = velt_load3(rest_d3py27_pairs[i].a);\n  let t_10: f32 = rest_d3py27_pairs[i].b.x;\n  let p: vec3<f32> = t_9;\n  let q: f32 = t_10;\n  let t_11: vec3<f32> = vec3<f32>(rest_d3py27_own[i].x, rest_d3py27_own[i].y, rest_d3py27_own[i].z);\n  rest_d3py27_pairs[i] = swap_m841wq(Pair_yh6qqk(velt_store3(cross(p, vec3<f32>(0.0f, 1.0f, 0.0f))), velt_store3(q - t_11)));\n  let t_12: vec3<f32> = vec3<f32>(3e38f);\n  let t_13: vec3<f32> = vec3<f32>(0.0f, 1.0f, 0.0f);\n  let huge: vec3<f32> = min(t_12 * 10.0f, vec3<f32>(5.0f)) + (t_13 - 1.0f) / 4.0f;\n  var sum: f32 = 0.0f;\n  for (var k: i32 = 0i; k < 3i; k += 1i) {\n    sum += pick_ssgf81(huge, k) * pick_ssgf81(vec3<f32>(1.0f, 10.0f, 100.0f), k);\n  }\n  var t_16: vec4<f32>;\n  if ((i > 0u) && all(vec3<f32>(0.0f, 1.0f, 0.0f) == vec3<f32>(0.0f, 1.0f, 0.0f))) {\n    let t_15: f32 = sum;\n    let t_14: f32 = next_tc76eq(i);\n    t_16 = vec4<f32>(1.0f, t_15, t_14, 0.0f);\n  } else {\n    t_16 = vec4<f32>(vec3<f32>(0.0f, 1.0f, 0.0f), sum);\n  }\n  let last: vec4<f32> = t_16;\n  rest_d3py27_xs[i] = dot(last, vec4<f32>(1.0f, 2.0f, 4.0f, 8.0f)) + (2.0f - last).w;\n}\n","file":"gpu_vector_rest.velt","lines":[53,56,56,56,56,56,56,56,57,57,58,58,58,59,59,59,59,62,62,65,65,65,66,67,68,67,70,70,70,70,70,70,70,70,70,71,53]}]}
+{"target":"wgsl","name":"rest","symbol":"rest_4t4mag","params":[{"name":"xs","symbol":"rest_4t4mag_xs","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"own","symbol":"rest_4t4mag_own","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"Vec3_n7pm5q","stored":"Vec3_n7pm5q","size":12,"align":4,"stride":12,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8}]}},{"name":"pairs","symbol":"rest_4t4mag_pairs","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"Pair_njb4jn","stored":"Pair_numbers_0qj2k1","size":24,"align":4,"stride":24,"sameInMemory":true,"fields":[{"name":"a","type":{"name":"vec3<f32>","stored":"velt_vec3f","size":12,"align":4,"stride":12,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8}]},"offset":0,"memoryOffset":0},{"name":"b","type":{"name":"vec3<f32>","stored":"velt_vec3f","size":12,"align":4,"stride":12,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8}]},"offset":12,"memoryOffset":12}]}},{"name":"i","symbol":"i","kind":"value","written":false,"perRun":0,"index":true,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":null,"result":null,"items":[{"name":"Vec3","symbol":"Vec3_n7pm5q","text":"struct Vec3_n7pm5q {\n  x: f32,\n  y: f32,\n  z: f32,\n}\n","file":"gpu_vector_rest.velt","lines":[18,18,18,18,18]},{"name":"velt_vec3f","symbol":"velt_vec3f","text":"struct velt_vec3f {\n  x: f32,\n  y: f32,\n  z: f32,\n}\n","file":"vec3f.velt","lines":[]},{"name":"Pair","symbol":"Pair_numbers_0qj2k1","text":"struct Pair_numbers_0qj2k1 {\n  a: velt_vec3f,\n  b: velt_vec3f,\n}\n","file":"gpu_vector_rest.velt","lines":[13,13,13,13]},{"name":"Pair","symbol":"Pair_g0053w","text":"struct Pair_g0053w {\n  a: vec2<f32>,\n  b: vec2<f32>,\n}\n","file":"gpu_vector_rest.velt","lines":[13,13,13,13]},{"name":"next","symbol":"next_7cm3sc","text":"fn next_7cm3sc(i: u32) -> f32 {\n  let x: f32 = rest_4t4mag_xs[i];\n  rest_4t4mag_xs[i] = x * 2.0f + 1.0f;\n  return x;\n}\n","file":"gpu_vector_rest.velt","lines":[32,33,34,35,32]},{"name":"lifted","symbol":"lifted_y750hm","text":"fn lifted_y750hm(this_: vec3<f32>, by: f32) -> vec3<f32> {\n  return vec3<f32>(this_.x, this_.y + by, this_.z);\n}\n","file":"gpu_vector_rest.velt","lines":[8,9,8]},{"name":"swap","symbol":"swap_8p6wdx","text":"fn swap_8p6wdx(p: Pair_g0053w) -> Pair_g0053w {\n  return Pair_g0053w(p.b, p.a);\n}\n","file":"gpu_vector_rest.velt","lines":[38,39,38]},{"name":"[Symbol.add]","symbol":"add_8b6w5s","text":"fn add_8b6w5s(this_: Vec3_n7pm5q, o: Vec3_n7pm5q) -> Vec3_n7pm5q {\n  return Vec3_n7pm5q(this_.x + o.x, this_.y + o.y, this_.z + o.z);\n}\n","file":"gpu_vector_rest.velt","lines":[23,24,23]},{"name":"velt_load3","symbol":"velt_load3","text":"fn velt_load3(v: velt_vec3f) -> vec3<f32> {\n  return vec3<f32>(v.x, v.y, v.z);\n}\n","file":"vec3f.velt","lines":[]},{"name":"Pair","symbol":"Pair_njb4jn","text":"struct Pair_njb4jn {\n  a: vec3<f32>,\n  b: vec3<f32>,\n}\n","file":"gpu_vector_rest.velt","lines":[13,13,13,13]},{"name":"velt_store3","symbol":"velt_store3","text":"fn velt_store3(v: vec3<f32>) -> velt_vec3f {\n  return velt_vec3f(v.x, v.y, v.z);\n}\n","file":"vec3f.velt","lines":[]},{"name":"Pair","symbol":"store_Pair_numbers_92ce3c","text":"fn store_Pair_numbers_92ce3c(v: Pair_njb4jn) -> Pair_numbers_0qj2k1 {\n  return Pair_numbers_0qj2k1(velt_store3(v.a), velt_store3(v.b));\n}\n","file":"gpu_vector_rest.velt","lines":[13,13,13]},{"name":"swap","symbol":"swap_16w01k","text":"fn swap_16w01k(p: Pair_njb4jn) -> Pair_njb4jn {\n  return Pair_njb4jn(p.b, p.a);\n}\n","file":"gpu_vector_rest.velt","lines":[38,39,38]},{"name":"pick","symbol":"pick_ssgf81","text":"fn pick_ssgf81(v: vec3<f32>, k: i32) -> f32 {\n  switch (k) {\n    case 0i: {\n      return v.x;\n    }\n    case 1i: {\n      return v.y;\n    }\n    default: {\n      return v.z;\n    }\n  }\n}\n","file":"gpu_vector_rest.velt","lines":[42,43,44,45,44,46,47,46,43,49,43,43,42]},{"name":"rest","symbol":"rest_4t4mag","text":"fn rest_4t4mag(i: u32) {\n  let t: f32 = next_7cm3sc(i);\n  let t_1: f32 = next_7cm3sc(i);\n  let t_2: vec3<f32> = vec3<f32>(t, t_1, rest_4t4mag_xs[i]);\n  let t_3: f32 = next_7cm3sc(i);\n  let t_4: vec3<f32> = lifted_y750hm(vec3<f32>(0.0f, 1.0f, 0.0f), t_3);\n  let t_5: f32 = rest_4t4mag_xs[i];\n  let v: vec3<f32> = t_2 + t_4 * t_5;\n  let t_6: f32 = next_7cm3sc(i);\n  let both: Pair_g0053w = swap_8p6wdx(Pair_g0053w(v.xy, vec2<f32>(1.0f, 2.0f) * t_6));\n  let t_7: Vec3_n7pm5q = rest_4t4mag_own[i];\n  let t_8: Vec3_n7pm5q = Vec3_n7pm5q(both.a.x, both.b.y, dot(vec2<f32>(3.0f), both.a));\n  rest_4t4mag_own[i] = add_8b6w5s(t_7, t_8);\n  let t_9: vec3<f32> = velt_load3(rest_4t4mag_pairs[i].a);\n  let t_10: f32 = rest_4t4mag_pairs[i].b.x;\n  let p: vec3<f32> = t_9;\n  let q: f32 = t_10;\n  let t_11: vec3<f32> = vec3<f32>(rest_4t4mag_own[i].x, rest_4t4mag_own[i].y, rest_4t4mag_own[i].z);\n  rest_4t4mag_pairs[i] = store_Pair_numbers_92ce3c(swap_16w01k(Pair_njb4jn(cross(p, vec3<f32>(0.0f, 1.0f, 0.0f)), q - t_11)));\n  let t_12: vec3<f32> = vec3<f32>(3e38f);\n  let t_13: vec3<f32> = vec3<f32>(0.0f, 1.0f, 0.0f);\n  let huge: vec3<f32> = min(t_12 * 10.0f, vec3<f32>(5.0f)) + (t_13 - 1.0f) / 4.0f;\n  var sum: f32 = 0.0f;\n  for (var k: i32 = 0i; k < 3i; k += 1i) {\n    sum += pick_ssgf81(huge, k) * pick_ssgf81(vec3<f32>(1.0f, 10.0f, 100.0f), k);\n  }\n  var t_16: vec4<f32>;\n  if ((i > 0u) && all(vec3<f32>(0.0f, 1.0f, 0.0f) == vec3<f32>(0.0f, 1.0f, 0.0f))) {\n    let t_15: f32 = sum;\n    let t_14: f32 = next_7cm3sc(i);\n    t_16 = vec4<f32>(1.0f, t_15, t_14, 0.0f);\n  } else {\n    t_16 = vec4<f32>(vec3<f32>(0.0f, 1.0f, 0.0f), sum);\n  }\n  let last: vec4<f32> = t_16;\n  rest_4t4mag_xs[i] = dot(last, vec4<f32>(1.0f, 2.0f, 4.0f, 8.0f)) + (2.0f - last).w;\n}\n","file":"gpu_vector_rest.velt","lines":[53,56,56,56,56,56,56,56,57,57,58,58,58,59,59,59,59,62,62,65,65,65,66,67,68,67,70,70,70,70,70,70,70,70,70,71,53]}]}

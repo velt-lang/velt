@@ -1,0 +1,22 @@
+// A default the function applies itself (it uses an earlier parameter) that is a conditional is a
+// value on both arms, so the parameter isn't `undefined` in the body.
+function pick(
+  k: number,
+  u: "a" | "b" = k > 3 ? "a" : "b",
+  w: number | string = k > 3 ? 1 : "x",
+): string {
+  const v: "a" | "b" = u;
+  return `${v}${w}`;
+}
+
+class List<T> {
+  constructor(public first: T, public all: readonly T[] = first ? [first] : []) {}
+}
+
+function maybe(k: number, n: number | undefined = k > 0 ? k : k < 0 ? -k : undefined): string {
+  return n === undefined ? "none" : `${n + 1}`;
+}
+
+console.log(pick(1), pick(4), pick(4, "b"), pick(1, undefined, 7));
+console.log(new List(5).all.length, new List(0).all.length, new List(1, [1, 2]).all.length);
+console.log(maybe(2), maybe(-2), maybe(0), maybe(0, 9));

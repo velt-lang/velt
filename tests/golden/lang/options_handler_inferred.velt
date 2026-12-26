@@ -1,0 +1,102 @@
+// The type arguments of a call from its options object: a named function (`{ handler }`), the
+// value of another field (a schema's output type), and then the result of a handler whose
+// parameter takes its type from there.
+interface Schema<In, Out> {
+  validate(v: unknown): { value: Out } | { issues: string[] };
+  types?: { input: In; output: Out };
+}
+
+interface Args<S> {
+  input: S;
+}
+
+interface Options<S, R> {
+  id?: string;
+  input?: Schema<unknown, S>;
+  handler(args: Args<S>): R | Promise<R>;
+}
+
+function serverFn<S = void, R = unknown>(o: Options<S, R>): (i: unknown) => Promise<R> {
+  return async (i: unknown) => {
+    const r = o.input!.validate(i);
+    if ("issues" in r) {
+      throw new Error(r.issues.join(","));
+    }
+    return await o.handler({ input: r.value });
+  };
+}
+
+interface Book {
+  title: string;
+  year: number;
+}
+
+const BookSchema: Schema<unknown, Book> = {
+  validate: (v) =>
+    (typeof v === "string" ? { value: { title: v, year: 2000 } } : { issues: ["no"] }),
+};
+const add = serverFn({
+  input: BookSchema,
+  handler: async ({ input }): Promise<string> => `${input.title} ${input.year}`,
+});
+const add2 = serverFn({ input: BookSchema, handler: async (a) => a.input.year + 1 });
+
+async function main() {
+  console.log(await add("x"), (await add2("y")) + 1);
+  try {
+    await add(5);
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+}
+
+void main().then(named);
+
+interface Plain<S, R> {
+  handler(a: { input: S }): R | Promise<R>;
+}
+
+function mk<S, R>(o: Plain<S, R>): (i: S) => Promise<R> {
+  return async (i: S) => {
+    const r = await o.handler({ input: i });
+    return r;
+  };
+}
+
+async function handler({ input }: { input: number }): Promise<string> {
+  if (input < 0) {
+    throw new RangeError("neg");
+  }
+  return `n${input}`;
+}
+
+function plain(a: { input: string }): number {
+  return a.input.length;
+}
+
+const h = async (a: { input: number }): Promise<number> => a.input + 1;
+
+interface Cmp<T> {
+  compare(a: T, b: T): number;
+}
+
+function maxOf<T>(xs: T[], c: Cmp<T>): T {
+  return xs.reduce((a, b) => (c.compare(a, b) > 0 ? a : b));
+}
+
+function byLen(a: string, b: string) {
+  return a.length - b.length;
+}
+
+async function named() {
+  const a = mk({ handler });
+  const b = mk({ handler: plain });
+  const c = mk({ handler: h });
+  console.log(await a(1), await b("abc"), (await c(1)) + 1);
+  try {
+    await a(-1);
+  } catch (e) {
+    console.log((e as Error).name);
+  }
+  console.log(maxOf(["a", "ccc", "bb"], { compare: byLen }));
+}

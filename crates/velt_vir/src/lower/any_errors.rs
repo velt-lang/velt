@@ -14,6 +14,14 @@ pub(super) struct CastFail {
     pub drop: Option<(Place, TyId)>,
     /// In `Glue::AnyUnboxTry`: where its message goes (any_unbox_slow.rs).
     pub msg: Option<Place>,
+    /// In a slot of a write through `any` (any_set.rs): the status it returns with the message at
+    /// `msg`, instead of `Glue::AnyUnboxTry`'s `false`.
+    pub status: Option<i128>,
+    /// In such a slot, or `Glue::AnyUnboxTryWritten`: a view the conversion makes converts its
+    /// values when they are read, as without a `catch` (#5849), not all of them now.
+    pub written: bool,
+    /// While a call slot converts its arguments: what it owes where one doesn't convert.
+    pub args: Option<ArgsLeft>,
     /// While the key of a lookup is converted (any_ready.rs `any_lookup`): the depth of its
     /// scopes and the block a key that doesn't convert goes to, with no error.
     pub miss: Option<(usize, vir::BlockId)>,
@@ -28,6 +36,30 @@ pub(super) struct CastFail {
     /// made, one with the message's text and one with it boxed (one per conversion, not one per
     /// member it tries).
     pub site: Option<(usize, Option<vir::BlockId>, Option<vir::BlockId>)>,
+}
+
+impl CastFail {
+    /// Is no conversion being lowered that owes something when it fails?
+    pub(super) fn idle(&self) -> bool {
+        self.drop.is_none()
+            && self.msg.is_none()
+            && self.args.is_none()
+            && self.miss.is_none()
+            && self.site.is_none()
+    }
+}
+
+/// The arguments of a call slot (any_ready.rs `any_method_params`) while one is converted.
+#[derive(Clone)]
+pub(super) struct ArgsLeft {
+    pub argv: vir::Local,
+    pub argc: vir::Local,
+    /// The first one not taken yet.
+    pub next: Operand,
+    /// Those converted, with their types.
+    pub done: Vec<(Place, TyId)>,
+    /// The array of a rest parameter being filled, its element type and how many it has.
+    pub rest: Option<(Place, TyId, Operand)>,
 }
 
 /// How many types the name of one in a `TypeError` writes out. The text of aliases that name the
@@ -343,6 +375,12 @@ impl FnLower<'_, '_> {
         self.cast_fail.miss.is_some() || self.cast_fail.msg.is_some() || self.routes_type_error()
     }
 
+    /// Does a conversion here convert every value of a view it makes, for whoever takes its
+    /// `TypeError` (`cast_error_caught`)?
+    pub(super) fn checks_views(&mut self) -> bool {
+        !self.cast_fail.written && self.cast_error_caught()
+    }
+
     /// A failed conversion of a lookup's key (`cast_fail.miss`): what the conversion owes goes,
     /// then on to the block of a key that isn't there. Returns whether this is one; it then ends
     /// the block.
@@ -356,6 +394,77 @@ impl FnLower<'_, '_> {
         self.emit_drops_from(depth);
         self.goto(miss);
         true
+    }
+
+    /// The return of a failed conversion whose message is at `cast_fail.msg`: the status of the
+    /// slot it is in, or `Glue::AnyUnboxTry`'s `false`. Ends the block.
+    pub(super) fn cast_returned(&mut self) {
+        match self.cast_fail.status {
+            Some(s) => {
+                if let Some(a) = self.cast_fail.args.clone() {
+                    self.drop_args_left(a);
+                }
+                self.emit_drops_from(0);
+                self.ret_status(s);
+            }
+            None => self.emit_return(Some(Operand::Const(vir::Const::Bool(false), Ty::Bool))),
+        }
+    }
+
+    /// The arguments of a call slot that goes back uncalled: those converted and those not taken.
+    fn drop_args_left(&mut self, a: ArgsLeft) {
+        for (p, t) in a.done {
+            self.drop_glue(p, t);
+        }
+        if let Some((arr, elem, filled)) = a.rest {
+            let len = super::operand::proj(&arr, vir::Proj::Field(1));
+            self.assign(len, Rvalue::Use(filled));
+            self.drop_array(&arr, elem);
+        }
+        self.any_drop_args_from(a.argv, a.next, a.argc);
+    }
+
+    /// `convert`, a call slot's conversion of the arguments `argv..argc` (any_ready.rs). In a
+    /// program that takes refused writes, one that doesn't convert leaves the slot as
+    /// `ST_REFUSED`, the message of its `TypeError` in the `any` at `out` (#6622).
+    pub(super) fn refusing_args<T>(
+        &mut self,
+        (argv, argc): (vir::Local, vir::Local),
+        out: &Place,
+        convert: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        // A lookup's key that doesn't convert is one that isn't there (`any_lookup`).
+        if !self.cx.hir.refusals_caught() || self.cast_fail.miss.is_some() {
+            return convert(self);
+        }
+        let fail = CastFail {
+            msg: Some(out.clone()),
+            status: Some(super::any_set::ST_REFUSED),
+            written: true,
+            args: Some(ArgsLeft {
+                argv,
+                argc,
+                next: cint(0, Ty::U64),
+                done: vec![],
+                rest: None,
+            }),
+            ..Default::default()
+        };
+        let outer = std::mem::replace(&mut self.cast_fail, fail);
+        let args = convert(self);
+        self.cast_fail = outer;
+        args
+    }
+
+    /// The argument before `next` is converted now: what is owed where it doesn't convert is as
+    /// `left` changes it, and its failures share their end.
+    pub(super) fn converting_arg(&mut self, next: Operand, left: impl FnOnce(&mut ArgsLeft)) {
+        let site = (self.scopes.len(), None, None);
+        if let Some(a) = &mut self.cast_fail.args {
+            a.next = next;
+            left(a);
+            self.cast_fail.site = Some(site);
+        }
     }
 
     /// [`cast_failed`](Self::cast_failed) where [`cast_error_caught`](Self::cast_error_caught),
@@ -373,8 +482,7 @@ impl FnLower<'_, '_> {
         }
         if let Some(out) = self.cast_fail.msg.clone() {
             self.assign(out, Rvalue::Use(Operand::Copy(msg)));
-            self.emit_return(Some(Operand::Const(vir::Const::Bool(false), Ty::Bool)));
-            return;
+            return self.cast_returned();
         }
         if !self.throw_type_error_text(msg) {
             // No `catch` takes it after all (no TypeError class loaded): the program stops.
@@ -433,7 +541,7 @@ impl FnLower<'_, '_> {
             lw.any_box_into(Operand::Copy(Place::local(text)), str_ty, &slot);
             match at {
                 Some(at) => lw.cast_failed_boxed(slot.clone(), at),
-                None => lw.emit_return(Some(Operand::Const(vir::Const::Bool(false), Ty::Bool))),
+                None => lw.cast_returned(),
             }
         };
         let Some((base, known, boxed)) = self.cast_fail.site else {

@@ -13,6 +13,7 @@ use velt_sema::hir::{self, DefId, PassMode, TyId, TyKind};
 
 use super::boxing::ShareKind;
 use super::operand::proj;
+use super::spawn_args::SpawnedOn;
 use super::{cfunc, cint, ice, FnLower, ThunkKind, Work};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
 
@@ -243,19 +244,23 @@ impl FnLower<'_, '_> {
     }
 
     /// Call `target(first, args…)` with the borrow ABI; `modes` are the callee's param modes
-    /// (`this` first) when known; `transfer`: the call starts a spawned task (its arguments are
-    /// copied for it, transfer.rs).
+    /// (`this` first) when known; `on`: the call starts a spawned task (it and the arguments are
+    /// copied for it, spawn_args.rs, and `first` is what the copy gives).
     pub(super) fn call_ptr(
         &mut self,
         target: Operand,
         first: Operand,
         args: &[hir::Expr],
         modes: Option<&[PassMode]>,
-        (ret, throws, transfer): (TyId, Option<TyId>, bool),
+        (ret, throws, mut on): (TyId, Option<TyId>, Option<SpawnedOn>),
     ) -> Operand {
         let receiver_mut = modes.is_some_and(|m| m.first() == Some(&PassMode::BorrowMut));
         let arg_modes = modes.map(|m| m.get(1..).unwrap_or_default());
-        let (mut argv, mut params) = self.borrow_args(args, arg_modes, receiver_mut, transfer);
+        let (mut argv, mut params) = self.borrow_args(args, arg_modes, receiver_mut, on.as_mut());
+        let first = match on {
+            Some(on) => self.spawned_first(on),
+            None => first,
+        };
         argv.insert(0, first);
         params.insert(0, Ty::Ptr);
         let abi = self.cx.ret_abi(ret, throws);
@@ -310,7 +315,7 @@ impl FnLower<'_, '_> {
                 let env = Operand::Copy(Place::local(env));
                 let ret = self.sub(ty);
                 self.spread_last = spread;
-                return self.call_ptr(cfunc(code), env, args, None, (ret, throws, false));
+                return self.call_ptr(cfunc(code), env, args, None, (ret, throws, None));
             }
         }
         if !transfer && !spread {
@@ -324,19 +329,14 @@ impl FnLower<'_, '_> {
             let (code, env) = self.shared_call_env(&fp, fty);
             let ret = self.sub(ty);
             self.spread_last = spread;
-            return self.call_ptr(code, env, args, None, (ret, throws, false));
+            return self.call_ptr(code, env, args, None, (ret, throws, None));
         }
         let ret_ty = self.sub(ty);
         let waits = matches!(self.kind(ret_ty), TyKind::Promise(..));
         let fv = match transfer {
-            // A spawned call: the callee's state takes its captures from the environment (an
-            // async closure copies them, or shares a resource that cannot be copied,
-            // async_fn/ctor.rs `take_capture`), so it gets an environment of the task's own:
-            // the function value itself when this was its last use (sema made the callee a
-            // soft move; a unique environment moves), else a copy.
+            // A spawned call: transferred with the arguments (spawn_args.rs).
             true => {
                 let v = self.consume(f);
-                let v = self.transfer_value(v, fty);
                 self.own_value(v, fty)
             }
             // A function value read from a holder another reference reaches (a field of a
@@ -351,6 +351,7 @@ impl FnLower<'_, '_> {
             }
             false => self.expr(f),
         };
+        let on = transfer.then(|| SpawnedOn::new(fv.clone(), fty));
         let fp = self.place_of(fv, fty);
         let code = self.rvalue_temp(
             Ty::Ptr,
@@ -363,7 +364,7 @@ impl FnLower<'_, '_> {
         let ret = self.sub(ty);
         // The callee is unknown: every non-Copy argument is a plain borrow.
         self.spread_last = spread;
-        self.call_ptr(code, env, args, None, (ret, throws, transfer))
+        self.call_ptr(code, env, args, None, (ret, throws, on))
     }
 
     /// The code and environment for a call of the function in a `shared` box at `fp`. Every thread

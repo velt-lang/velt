@@ -12,11 +12,18 @@
 // were read (`commitChange`), so none needs a lock.
 
 import { EncodingError, utf8Decode } from "velt/encoding";
-import { ArchiveEntry, contentChecksum, MANIFEST_FILE, packArchive } from "../archive";
+import {
+  ArchiveEntry,
+  contentChecksum,
+  MANIFEST_FILE,
+  NATIVE_LIBRARIES_FILE,
+  packArchive,
+} from "../archive";
 import { ArchiveError } from "../archive_error";
 import { Manifest } from "../manifest/manifest";
 import { readManifest } from "../manifest/decode";
 import { ManifestError } from "../manifest/manifest_error";
+import { librariesOf } from "../native/native_libraries";
 import { isRoot, isValidPackageName, normalizedName, rootOf } from "../names";
 import { readPackageArchive } from "../package_archive";
 import { Version } from "../semver/version";
@@ -143,6 +150,49 @@ async function checkNewName(
   return await checkRoot(stores, root, name, caller);
 }
 
+// Throws unless the prebuilt libraries `m` promises can be had once it is published: from its author's
+// release, whose checksums are in the package, or from the host. Nothing is downloaded here.
+function checkLibraries(
+  limits: RegistryLimits,
+  req: Request,
+  m: Manifest,
+  entries: ArchiveEntry[],
+): void {
+  const native = m.native;
+  const cannot = `cannot publish \`${m.name}\``;
+  const recorded = entries.some((e: ArchiveEntry): bool => e.path == NATIVE_LIBRARIES_FILE);
+  if (recorded && native?.prebuilt == null) {
+    throw new Refusal(
+      400,
+      `${cannot}: it has a ${NATIVE_LIBRARIES_FILE}, which is for a package with \`native.prebuilt\``,
+    );
+  }
+  if (native == null || native.targets.length == 0) {
+    return;
+  }
+  if (native.prebuilt == null) {
+    if (limits.nativeLibraries) {
+      return;
+    }
+    throw new Refusal(
+      400,
+      `${cannot}: this registry serves no prebuilt native libraries, which \`native.targets\` in ${MANIFEST_FILE} promises: say with \`native.prebuilt\` where the package's release has them, or take \`targets\` out, and whoever installs the package builds its sources`,
+    );
+  }
+  // Only a registry on this machine is asked over plain http.
+  if (native.prebuilt.startsWith("http:") && !req.url.startsWith("http:")) {
+    throw new Refusal(400, `${cannot}: \`native.prebuilt.url\` must be an https:// URL`);
+  }
+  try {
+    librariesOf(entries, native.targets);
+  } catch (e) {
+    if (e instanceof ArchiveError) {
+      throw new Refusal(400, `${cannot}: ${e.message}`);
+    }
+    throw e;
+  }
+}
+
 // The upload `body`'s entries, checksum and manifest, once the archive, the publish policy, the
 // manifest and the host's limits accept it. Nothing here reads a store.
 function checkedUpload(
@@ -163,13 +213,7 @@ function checkedUpload(
       `cannot publish \`${name}\`: this registry doesn't accept packages with native code (\`native\` in ${MANIFEST_FILE})`,
     );
   }
-  // Before anything is stored: its libraries are sent once the version is published, for good.
-  if ((m.native?.targets.length ?? 0) > 0 && !limits.nativeLibraries) {
-    throw new Refusal(
-      400,
-      `cannot publish \`${name}\`: this registry serves no prebuilt native libraries, which \`native.targets\` in ${MANIFEST_FILE} promises: take \`targets\` out, and whoever installs the package builds its sources with \`VELT_NATIVE_FROM_SOURCE=1\``,
-    );
-  }
+  checkLibraries(limits, req, m, entries);
   return [entries, sum, m];
 }
 
