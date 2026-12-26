@@ -105,22 +105,24 @@ const ITERATES_UNDER_A_LOCK: [(&str, &str); 3] = [
     ("Set<number>([1])", "some((x) => x > 0) ? 1 : 0"),
 ];
 
-/// Only std's code puts the function in `shared(...)` here, a holder of what the loop returns:
-/// which closures change what they hold is asked then, as in a whole-program check (velt_sema
+/// Only std's code puts functions in `shared(...)` here, the TLS reactor its operations: which
+/// closures change what they hold is asked then, as in a whole-program check (velt_sema
 /// `local_async::record`).
 const STD_SHARES_A_FUNCTION: &str = r#"
-import { ForeignLoop, ForeignLoopWake } from "velt/task";
+import { connectTls } from "velt/net";
 
 async function main() {
-  const count = await ForeignLoop.run<() => number>(() => {
-    let n = 0;
-    return () => {
-      n += 1;
-      return n;
-    };
-  }, ForeignLoopWake.none());
-  count();
-  console.log(count());
+  let n = 0;
+  const next = () => {
+    n += 1;
+    return n;
+  };
+  next();
+  if (process.argv.length > 99) {
+    const c = await connectTls("localhost:1");
+    c.close();
+  }
+  console.log(next());
 }
 "#;
 
