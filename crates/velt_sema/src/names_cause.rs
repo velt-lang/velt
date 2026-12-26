@@ -35,9 +35,18 @@ pub(crate) fn holds_cause(cx: &Ctx, d: DefId) -> bool {
 /// takes nothing from it, where the `unknown` of a cause would stand for every dynamic value of the
 /// program, and every value with an error in it (an `AbortSignal`'s reason) would hold them.
 pub(crate) fn holds_no_cause(cx: &Ctx, d: DefId) -> bool {
-    let holder = holds_cause(cx, d)
-        || cx.adt(d).is_some_and(|a| a.name == OPTIONS) && options(cx) == Some(d);
-    holder && !gives_cause(cx)
+    is_holder(cx, d) && !gives_cause(cx)
+}
+
+/// [`holds_no_cause`] for the walk of live code, by what the program's text writes alone
+/// ([`writes_cause`]).
+pub(crate) fn holds_no_written_cause(cx: &Ctx, d: DefId) -> bool {
+    is_holder(cx, d) && !writes_cause(cx)
+}
+
+/// Is `d` what holds an error's `cause`, or the options it is given in?
+fn is_holder(cx: &Ctx, d: DefId) -> bool {
+    holds_cause(cx, d) || cx.adt(d).is_some_and(|a| a.name == OPTIONS) && options(cx) == Some(d)
 }
 
 /// Is `m` the prelude `Error`'s getter or setter of `cause`?
@@ -104,6 +113,15 @@ fn named(cx: &Ctx, reads: bool) -> bool {
     })
 }
 
+/// Does the program's text name a `cause` other than to read it, or what writes keys it is given? The
+/// part of [`gives_cause`] that can be asked while bodies are still being checked: it reads the
+/// program's own modules alone, and no definition of std. A program may still give one without
+/// writing its name so (`JSON.parse(text) as ErrorOptions`, `[e.cause] = list`), so it is for a
+/// question where `false` costs no more than memory.
+fn writes_cause(cx: &Ctx) -> bool {
+    *cx.cause_written.get_or_init(|| named(cx, false))
+}
+
 /// May the program give an error a `cause`? Reading one (`e.cause`, `const { cause } = e`) gives
 /// none, and std gives none of its own, so without this every error's is `undefined`, and an error
 /// holds nothing of a dynamic type. One is given by
@@ -125,7 +143,7 @@ pub(crate) fn gives_cause(cx: &Ctx) -> bool {
 }
 
 fn find_given(cx: &Ctx) -> bool {
-    if named(cx, false) {
+    if writes_cause(cx) {
         return true;
     }
     // Not found: std's error is another than this knows, whose cause may be anything.
@@ -294,6 +312,12 @@ impl<'a> Visit<'a> for Named {
     fn expr(&mut self, e: &'a Expr) {
         match &e.kind {
             E::Member { prop, .. } => self.member(prop),
+            // Also what no type of the program declares: an error's own setter.
+            E::Assign { target, .. } => {
+                if let E::Member { prop, .. } = &target.kind {
+                    self.name(prop);
+                }
+            }
             E::Lit(Lit::Str(s)) => self.found |= s == CAUSE,
             E::Object(props) => props.iter().for_each(|p| match p {
                 P::KeyValue(k, _) | P::Shorthand(k) => self.name(k),

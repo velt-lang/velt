@@ -1,0 +1,16 @@
+// The base class's method is the class's, so it has to fit the interface, default or not.
+interface Counts {
+  go(): number {
+    return 1;
+  }
+}
+
+class Base {
+  go(): string {
+    return "base";
+  }
+}
+
+class Taken extends Base implements Counts {}
+
+console.log(new Taken().go());

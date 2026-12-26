@@ -33,6 +33,9 @@
 //!   `velt_main`), `facts`, `boxing` (kept.rs `relower`): whether a task is started, whether the
 //!   program runs on the executor, what lowering learned of the program, the counted types.
 //!
+//! **Taken out** and found again in the new program when asked: `known_calls`, by the address and
+//! the place of each call (known_calls.rs).
+//!
 //! `velt_main` (entry.rs) is the one function a splice never builds again, so its inputs are
 //! named here: `reaches_tasks` (compared), `no_await_steps` (refused when
 //! it would change), the module state's slots (declarations), and `main`'s
@@ -53,8 +56,8 @@
 //! - `tables`, `static_atomics`, `module_desc`: from the module globals and the slots sema gave
 //!   them (a changed slot is a changed declaration).
 //! - `dyn_modes_memo`: an interface slot's pass modes, which the interface check compares.
-//! - `iface_impls`, `lay.adapters`: from `hir::Program::impls`, which the interface check
-//!   compares.
+//! - `iface_impls`, `impl_indexes`, `lay.adapters`: from `hir::Program::impls`, which the
+//!   interface check compares.
 //! - `new_tags`, `ext_memo`, `exists_memo`, `own_clones`, `honoured_clones`, `dispose_types`, `value_ids`,
 //!   `anon`, `rejecting`, `shapes`, `reaches_fn_memo`, `reenters_memo`: from types, `extend` blocks and class
 //!   methods.
@@ -80,6 +83,8 @@
 //! - `cell_checks`, `heap_hooks`, `heap_checks`, `target`, `jit`, `facts_only`: the options and the pass.
 //! - `locs`: source locations, from the source map and std's root; handed from pass to pass
 //!   (passes.rs `Handed`).
+//!
+//! **Brought up to date at each use**: `held_types`, from `facts.dyn_types` (held_types.rs).
 //!
 //! **Lowering's own state** of the functions it builds, rebuilt with them or emptied once a
 //! pass ends: `funcs`, `work_map`, `queue`, `held` (module state's accesses until `velt_main`
