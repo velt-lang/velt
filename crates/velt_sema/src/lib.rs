@@ -118,6 +118,7 @@ mod spawned_errors;
 pub mod transfer_starts;
 mod unshared_locks;
 pub mod value_params;
+mod values_thrown;
 #[doc(hidden)]
 pub use hook_calls::hook_args;
 pub use hooks::NAMES as HOOK_NAMES;
