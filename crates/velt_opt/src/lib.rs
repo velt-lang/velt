@@ -197,7 +197,7 @@ pub use inline::helpers::trivial_std;
 /// The inliner's caller limit and small-callee size, which the LLVM backend's caps on LLVM's
 /// inlining mirror (`velt_codegen_llvm::inlining`, whose tests hold them equal).
 pub use inline::{CALLER_LIMIT as INLINE_CALLER_LIMIT, SMALL_COST as INLINE_SMALL_COST};
-pub use numrep::{Unnarrowed, Why as UnnarrowedWhy};
+pub use numrep::{is_float_formatter, Unnarrowed, Why as UnnarrowedWhy};
 pub use passed::{passes, KeptPasses, Passed};
 pub use timings::PassTimings;
 

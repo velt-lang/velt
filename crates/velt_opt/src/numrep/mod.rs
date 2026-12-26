@@ -63,6 +63,7 @@ use crate::locals::Usage;
 use crate::visit::rvalue_operands;
 use flow::Flow;
 
+pub use print::is_float_formatter;
 pub use report::{Unnarrowed, Why};
 pub(crate) use simplify::self_comparisons;
 

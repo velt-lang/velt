@@ -753,3 +753,32 @@ function main() {
     assert_eq!(plain.0, kept.0);
     assert_eq!(plain.1, kept.1);
 }
+
+/// Which functions a function calls doesn't go by which of std's functions the build cache has an
+/// object of: a call that appends a number as text is made one of the integer writer where the
+/// number is whole, which the float writer's body tells. (How it calls one that is in an object
+/// still differs.)
+#[test]
+fn what_a_function_calls_does_not_go_by_the_objects_there_are() {
+    const SRC: &str =
+        "function many(all: string[]): string { return `${all.length} of ${1 / all.length}`; }
+function main() { console.log(many(['a', 'b'])); }
+";
+    let clang = no_window::command("clang").arg("--version").output();
+    if !clang.is_ok_and(|c| c.status.success()) {
+        eprintln!("no clang: std's functions are in no object");
+        return;
+    }
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    let vir = dir.join("program.vir");
+    let off = ("VELT_KEPT_FUNCTIONS", "0");
+    build_env(dir, SRC, &[off, ("VELT_STD_OBJECT_FILL", "1")]);
+    let shown = ("VELT_PROGRAM_VIR", vir.to_str().unwrap());
+    let said = build_env(dir, SRC, &[off, shown, ("VELT_STD_OBJECT_STATS", "1")]);
+    assert!(said.contains("std cache: links "), "{said}");
+    let text = std::fs::read_to_string(vir).unwrap();
+    let many = (text.split("\n}\n")).find(|f| f.contains(" _V4many(") && !f.contains("main("));
+    let many = many.unwrap_or_else(|| panic!("{text}"));
+    assert!(many.contains("intPush("), "{many}");
+}

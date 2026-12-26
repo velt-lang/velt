@@ -126,9 +126,10 @@ impl FunctionLines {
         let name = velt_vir::mangle::demangle(&function.symbol);
         Some(FunctionLines {
             symbol: function.symbol.clone(),
-            // One with a mangled name is visible only where the build cache's objects refer to it,
-            // which says nothing of the function.
-            external: function.linkage == vir::Linkage::Export && name == function.symbol,
+            // One with a name of Velt's own is visible only where the build cache's objects refer to
+            // it, which says nothing of the function.
+            external: function.linkage == vir::Linkage::Export
+                && !["_V", "_G"].iter().any(|p| function.symbol.starts_with(p)),
             name,
             size,
             decl,

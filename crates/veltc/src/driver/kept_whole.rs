@@ -23,17 +23,29 @@ impl Store {
         for (f, n) in &pass.taken {
             taken[f.0 as usize] = Some(found[*n as usize]);
         }
-        let mut out: Vec<FuncId> = (pass.funcs.iter().enumerate())
-            .filter(|(i, f)| taken[*i].is_none() && is_std(f))
-            .flat_map(|(_, f)| referenced(f))
-            .filter(|callee| {
-                let extra = taken[*callee].and_then(|id| list(self.kept.outside(id)?.frame?));
-                extra.is_some_and(|e| e.get(SMALL).is_some_and(|small| !small.is_empty()))
-            })
-            .map(|callee| FuncId(callee as u32))
+        let small = |f: usize| {
+            let extra = taken[f].and_then(|id| list(self.kept.outside(id)?.frame?));
+            extra.is_some_and(|e| e.get(SMALL).is_some_and(|small| !small.is_empty()))
+        };
+        let mut out = vec![];
+        // An object holds what those it holds call, too: also glue, which isn't std's by name.
+        let mut seen = vec![false; pass.funcs.len()];
+        let mut work: Vec<usize> = (0..pass.funcs.len())
+            .filter(|&f| taken[f].is_none() && is_std(pass.funcs[f]))
             .collect();
+        while let Some(f) = work.pop() {
+            for callee in referenced(pass.funcs[f]) {
+                if std::mem::replace(&mut seen[callee], true) {
+                    continue;
+                }
+                match taken[callee] {
+                    Some(_) if small(callee) => out.push(FuncId(callee as u32)),
+                    None if held_by_callers(pass.funcs[callee]) => work.push(callee),
+                    _ => {}
+                }
+            }
+        }
         out.sort_unstable_by_key(|f| f.0);
-        out.dedup();
         out
     }
 }

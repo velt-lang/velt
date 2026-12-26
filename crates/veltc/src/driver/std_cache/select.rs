@@ -196,6 +196,9 @@ fn reason(program: &vir::Program, names: &Names, rule: Rule, i: usize) -> Option
     }
     match rule {
         Rule::Debug { kept, .. } if kept.calls.contains_key(&f.symbol) => return Some("kept"),
+        Rule::Debug { .. } if velt_opt::is_float_formatter(&f.symbol) => {
+            return Some("a float formatter")
+        }
         Rule::NoInline { .. } if f.inline != Inline::Never => return Some("inlinable"),
         Rule::Release if inlines(f, Depth::Small) => return Some("small"),
         Rule::Debug { helpers, .. } if helpers.get(i) == Some(&true) => return Some("small"),

@@ -144,6 +144,18 @@ fn pairs_where(funcs: &[Function], takes: impl Fn(usize, usize) -> bool) -> Vec<
     out
 }
 
+/// Is `symbol` a float formatter? Whether a call of one can go to its twin is told by its body
+/// ([`own_pairs`]), so a debug build has it in the program, and doesn't link one compiled before:
+/// a caller's code would go by whether the build cache had it.
+pub fn is_float_formatter(symbol: &str) -> bool {
+    static SYMBOLS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    let symbols = SYMBOLS
+        .get_or_init(|| (HOOK_PAIRS.iter().map(|p| velt_vir::mangle::mangle(p.0))).collect());
+    (symbols.iter()).any(|s| {
+        (symbol.strip_prefix(s.as_str())).is_some_and(|r| r.is_empty() || r.starts_with("_L"))
+    })
+}
+
 /// The number a call of the float formatter `callee` prints (`None` for other callees).
 pub(super) fn number<'a>(env: &Env, callee: &Callee, args: &'a [Operand]) -> Option<&'a Operand> {
     let p = env.formatters.iter().find(|p| p.float == *callee)?;
