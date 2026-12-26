@@ -1,0 +1,33 @@
+// Node twin: proxy_trap_error_members.mjs.
+// check: no leaks
+// The error a typed proxy's `get` trap throws, read in an async function, reaches a `catch` and the
+// handler of `.catch`, also where these read a member that errors don't have: `undefined`, as in
+// Node, in a `.velt` file and in a `.ts` one (#7412).
+import { read, type T, untyped } from "./_proxy_trap_error_members";
+
+const target: T = { a: 1 };
+const g: T = new Proxy(target, {
+  get(o, k) {
+    throw new Error("get " + String(k));
+  },
+});
+
+async function main(): Promise<void> {
+  await read(g).catch((e: any) => {
+    console.log("handler", String(e.nope), e.message);
+    return 0;
+  });
+  try {
+    await read(g);
+  } catch (e: any) {
+    console.log("catch", String(e.nope), e.message);
+  }
+  try {
+    await read(g);
+  } catch (e) {
+    console.log("error", e.message, e instanceof RangeError);
+  }
+  await untyped(g);
+}
+
+main().then(() => console.log("end"));

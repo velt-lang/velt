@@ -27,7 +27,7 @@ const names = (e: AggregateError): string => e.errors.map((x) => (x as Error).me
 await Promise.all([
   ticks(12),
   Promise.any([after("a", 1, false), after("b", 3, false)]).catch((e) => {
-    log.push("none " + names(e));
+    log.push("none " + names(e as AggregateError));
   }),
   Promise.any([after("c", 2, false), after("d", 1, true)]).then((x) => {
     log.push("first " + x);

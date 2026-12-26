@@ -1,7 +1,7 @@
 throws_clause_wider_than_base.velt:5:54: error: `D.run` throws `Other`, but `Base.run` does not allow it
-  --> throws_clause_wider_than_base.velt:4:35: the allowed errors are declared here
+throws_clause_wider_than_base.velt:4:35: the allowed errors are declared here
   = note: implementations and overrides may throw only what the method they implement declares
 
 throws_clause_wider_than_base.velt:5:110: error: `D.stop` throws `Io`, but `Base.stop` does not allow it
-  --> throws_clause_wider_than_base.velt:4:74: the allowed errors are declared here
+throws_clause_wider_than_base.velt:4:74: the allowed errors are declared here
   = note: implementations and overrides may throw only what the method they implement declares

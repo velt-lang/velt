@@ -1,2 +1,2 @@
 promise_any_errors_by_key_sent.velt:14:5: error: this closure changes captured `t`, but each worker runs its own copy of it
-  --> promise_any_errors_by_key_sent.velt:6:17: what the workers run is installed here, and may call it
+promise_any_errors_by_key_sent.velt:6:17: what the workers run is installed here, and may call it
