@@ -29,6 +29,9 @@ impl SpawnedOn {
     }
 }
 
+/// The arguments of a spawned call, still the caller's, with their types and places in the call.
+pub(super) type GivenArgs = Vec<((Operand, TyId), usize)>;
+
 /// Values that are copied for a task as one.
 pub(super) struct AsOne {
     /// Those that may reach an object another reaches.
