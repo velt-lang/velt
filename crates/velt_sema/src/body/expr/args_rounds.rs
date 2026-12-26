@@ -55,12 +55,27 @@ impl FnCx<'_, '_> {
             }
             self.class_arg_slots((i, args), c, slots, &given);
             // `{ handler: (rq: Ctx, n: number) => … }` for `Options<S, R>` (`object_arg_infer`).
-            let mut absent = self.infer_from_object_members(&args[i], p.ty, (slots, context));
+            // What the expected result gives needs no argument.
+            let given_or_said: Vec<Option<TyId>> =
+                slots.iter().zip(context).map(|(s, c)| s.or(*c)).collect();
+            let later = self.given_later(c, (args, &order), &given_or_said);
+            let last = later.is_none() || put_off.contains(&i);
+            let fields = last.then_some(c.constraints.as_slice());
+            let mut absent =
+                self.infer_from_object_members(&args[i], p.ty, (slots, context), fields);
             // `f({ next: () => stop() }, 5)`: the other arguments give the slot first.
             if !absent.is_empty() && !order.is_empty() && !put_off.contains(&i) {
                 put_off.push(i);
                 order.push_back(i);
                 continue;
+            }
+            // `f({ n: () => 1, one: 5 }, x)`: `x` gives the slot before the literal's field does.
+            if let Some(at) = later.filter(|_| !last) {
+                if self.field_gives_slot(&args[i], p.ty, &given_or_said) {
+                    put_off.push(i);
+                    order.insert(at + 1, i);
+                    continue;
+                }
             }
             absent.extend(self.infer_from_elements(&args[i], p.ty, slots));
             let mut known: Vec<Option<TyId>> =
@@ -214,6 +229,23 @@ impl FnCx<'_, '_> {
         out.into_iter()
             .map(|h| h.expect("ICE: arg checked"))
             .collect()
+    }
+
+    /// Where in `order` the last argument still to be checked is that can give one of the open
+    /// `slots`. Not one that takes a type from the context, as an arrow does whose parameters are
+    /// `T`s.
+    fn given_later(
+        &self,
+        c: &Callable,
+        (args, order): (&[ast::Expr], &std::collections::VecDeque<usize>),
+        slots: &[Option<TyId>],
+    ) -> Option<usize> {
+        order.iter().rposition(|&j| {
+            let mut named = vec![];
+            crate::types::collect_params(&self.cx.ty, c.params[j].ty, &mut named);
+            named.iter().any(|&k| slots.get(k as usize) == Some(&None))
+                && !super::arrow_defaults::context_sensitive(&args[j])
+        })
     }
 
     /// Slots the arguments fixed to a type narrower than the expected result's take the expected
