@@ -203,7 +203,8 @@ fn packages_that_convert_functions_are_checked_with_the_program() {
 fn what_a_package_s_code_notes_counts_for_the_program() {
     let programs = [
         ("filled", None),
-        ("protected", Some("it has errors")),
+        // An error of the program's own bodies: the first check's answer.
+        ("protected", None),
         ("stored", Some("it has errors")),
         ("struct", Some("it has errors")),
         ("unset", EXTENDS),
@@ -219,4 +220,11 @@ fn what_a_package_s_check_numbers_and_spells_is_the_program_s() {
     let why = Some("one of them has functions for the graphics card");
     check_programs("unions", &[("inline", None), ("declared", None)]);
     check_programs("gpu", &[("two", why)]);
+}
+
+/// A type that JSON can't decode is an error also in a function of the package that nothing calls, and
+/// where the program has no JSON of its own.
+#[test]
+fn a_mistake_in_a_package_s_unreached_code_is_told() {
+    check_programs("mistakes", &[("json", None), ("plain", None)]);
 }
