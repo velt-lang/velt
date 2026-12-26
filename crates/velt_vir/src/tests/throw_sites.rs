@@ -17,6 +17,7 @@ const ENTRIES: &[&str] = &[
     ".emit_thrown(",
     ".fault_type_error(",
     ".finish_call(",
+    ".no_text_error(",
     ".raise_close_error(",
     ".route_error(",
     ".text_threw(",
@@ -48,6 +49,9 @@ use Cover::{Ends, Handed, Helper, Marked, Nothing, Scan};
 
 /// What is done with an `any` may run any code, or refuse.
 const OF_ANY: Cover = Scan("What is done with an `any` may run any code");
+/// The text of a value that may have none: a symbol, a record without a prototype. Where a type
+/// parameter's has none, its instance is found to throw (any_not_fn.rs `no_text_error`).
+const NO_TEXT: Cover = Scan("self.refuses_text(a.ty, 0)");
 /// The text of an object.
 const TEXT: Cover = Scan("Source::Text");
 
@@ -102,6 +106,12 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
         "any_not_fn.rs",
         "fault_type_error",
         ".throw_type_error(",
+        Helper,
+    ),
+    (
+        "any_not_fn.rs",
+        "no_text_error",
+        ".fault_type_error(",
         Helper,
     ),
     (
@@ -411,11 +421,17 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
     (
         "js_string.rs",
         "push_object_tag",
-        ".fault_type_error(",
-        TEXT,
+        ".no_text_error(",
+        NO_TEXT,
     ),
     ("js_string.rs", "push_to_string", ".call_hook(", TEXT),
     ("json.rs", "json_std_call", ".call_def(", Handed),
+    (
+        "live_tags.rs",
+        "no_live_member",
+        ".throw_type_error(",
+        Scan("self.asks_tag(scrutinee.ty)"),
+    ),
     (
         "proxy_call.rs",
         "proxy_field_call",
@@ -494,13 +510,13 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
         ".call_def(",
         Scan("I::KeyRead | I::KeyWrite"),
     ),
-    ("template.rs", "push_js_element", ".fault_type_error(", TEXT),
+    ("template.rs", "push_js_element", ".no_text_error(", NO_TEXT),
     ("template/js_list.rs", "push_js_array", ".text_threw(", TEXT),
     (
         "template/symbol_text.rs",
         "push_implicit_text",
-        ".fault_type_error(",
-        TEXT,
+        ".no_text_error(",
+        NO_TEXT,
     ),
     ("text_errors.rs", "text_threw", ".route_error(", Helper),
     (
