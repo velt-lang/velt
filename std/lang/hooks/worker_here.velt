@@ -23,6 +23,14 @@ export const E_CURRENT: usize = 40;
 export const T_CYCLES: usize = 224;
 export const T_CYCLES_END: usize = 232;
 
+/**
+ * 1 while a collection of the cycle collector frees the garbage it found (cycles_garbage.velt), which
+ * another task may have made: what lay behind a lock is freed by whichever task ends a callback or
+ * lets go of the lock; 2 where it holds the lock the garbage lay behind. For the debug check of
+ * captured variables' cells (sched_cells.velt `schedCellUse`).
+ */
+export const FREES_GARBAGE = new ThreadLocal<u64>(0);
+
 /** This thread's worker block, 0 off the workers. */
 @inline("always")
 export function here(): usize {
