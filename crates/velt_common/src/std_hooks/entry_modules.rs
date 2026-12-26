@@ -44,6 +44,7 @@ pub const ENTRY_MODULES: &[&str] = &[
     "std/lang/hooks/heap",
     "std/lang/hooks/inspect",
     "std/lang/hooks/inspect_cycles",
+    "std/lang/hooks/inspect_error",
     "std/lang/hooks/inspect_layout",
     "std/lang/hooks/inspect_layout_text",
     "std/lang/hooks/json_fault",

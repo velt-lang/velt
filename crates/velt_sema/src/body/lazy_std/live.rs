@@ -129,9 +129,10 @@ pub(crate) struct Live {
     pub(super) int_text: FxHashMap<TyId, bool>,
     /// Live code prints a float: `console.log`'s float writer is needed (`number_text.rs`).
     pub(super) prints_float: bool,
-    /// Live code prints a value that may hold containers at the top level: `console.log`'s line
-    /// breaking is needed ([`super::live_constructs::demand_gated`]).
+    /// Live code prints a value that may hold containers at the top level (`demand_gated`).
     pub(super) prints_containers: bool,
+    /// What live code prints, and whether that may hold an error (live_errors.rs).
+    pub(super) error_prints: constructs::ErrorPrints,
     /// Live code runs on the executor ([`Walk::tasks`]): its hooks are needed (#2649 P3(a)).
     pub(super) tasks: bool,
     /// The program has module state (a live stored global): on a native target lowering calls
@@ -460,7 +461,7 @@ fn walk_set(cx: &mut Ctx) {
                 constructs::note_program_code(cx, &mut w, start, targs);
                 super::demand_record_module(cx);
                 let thrown = w.thrown[thrown..].to_vec();
-                constructs::note_prints(cx, thrown.into_iter().map(|t| (t, false)));
+                constructs::note_prints(cx, thrown.into_iter().map(|t| (t, false)), true);
             }
         }
         evaluate(cx, &w);

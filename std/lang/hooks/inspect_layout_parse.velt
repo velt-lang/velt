@@ -13,7 +13,7 @@
 // are in printable ASCII (`plainText`, asked first, 8 bytes at a time); in text with any other
 // byte they are measured exactly (UTF-16 units, display columns, line breaks).
 
-import { BREAK_LENGTH } from "velt/lang/hooks/inspect_layout_columns";
+import { BREAK_LENGTH, COMPACT } from "velt/lang/hooks/inspect_layout_columns";
 import {
   closeContainer,
   Layout,
@@ -26,7 +26,13 @@ import {
   ONE_LINE,
 } from "velt/lang/hooks/inspect_layout_container";
 import { isMoreAt, isNumberAt } from "velt/lang/hooks/inspect_layout_pieces";
-import { byte, isOwnFormat, skipBracketed, skipQuoted } from "velt/lang/hooks/inspect_layout_skip";
+import {
+  byte,
+  isErrorHead,
+  isOwnFormat,
+  skipBracketed,
+  skipQuoted,
+} from "velt/lang/hooks/inspect_layout_skip";
 import { splitString } from "velt/lang/hooks/inspect_layout_string";
 import { displayWidth, plainText, utf16Units } from "velt/lang/hooks/inspect_layout_width";
 import { arrayTruncate, share, strByteAt, strByteLen, strDataAddress } from "velt/lang/intrinsics";
@@ -107,11 +113,24 @@ function emptyAtomAt(l: Layout, k: u64): bool {
 }
 
 function units(l: Layout, a: u64, b: u64): u64 {
-  return l.exact ? utf16Units(l.src, a, b) : b - a;
+  return (l.exact ? utf16Units(l.src, a, b) : b - a) + brackets(l, a, b);
 }
 
 function width(l: Layout, a: u64, b: u64): u64 {
-  return l.exact ? displayWidth(l.src, a, b) : b - a;
+  return (l.exact ? displayWidth(l.src, a, b) : b - a) + brackets(l, a, b);
+}
+
+/** The brackets Node has around the errors that end in bytes `a..b`, which Velt leaves off. */
+function brackets(l: Layout, a: u64, b: u64): u64 {
+  const words = l.atoms.length as u64;
+  let n: u64 = 0;
+  for (let j: u64 = 2; j + 1 < words; j += 2) {
+    const end = l.atoms[j];
+    if (end > a && end <= b && l.atoms[j + 1] == end && l.atoms[j - 1] == end) {
+      n += 2;
+    }
+  }
+  return n;
 }
 
 /** Raw line breaks in bytes `a..b`: custom inspect text's (an atom's), the only ones. */
@@ -336,6 +355,8 @@ function container(l: Layout, open: u64, indent: u64): i64 {
   }
   l.level = level;
   const closeEnd = l.i;
+  // An error's text before its braces may hold line breaks (its message's): never on one line.
+  const headBreaks = breaks(l, open, openEnd);
   closeContainer(
     l,
     base,
@@ -345,10 +366,10 @@ function container(l: Layout, open: u64, indent: u64): i64 {
     closeEnd,
     indent,
     own ? 1 : openLen(l, open, openEnd),
-    units(l, open, openEnd),
-    width(l, open, openEnd),
+    units(l, open, openEnd) + headBreaks * indent,
+    width(l, open, openEnd) + headBreaks * indent,
     close == 0x5d,
-    l.lastLevel - level,
+    headBreaks > 0 ? COMPACT : l.lastLevel - level,
   );
   if (own) {
     l.origin = origin;
@@ -359,8 +380,11 @@ function container(l: Layout, open: u64, indent: u64): i64 {
   return index as i64;
 }
 
-/** Node's `braces[0].length + base.length`: the opening text without the space of a base. */
+/**
+ * Node's `braces[0].length + base.length`: the opening text without the space of a base (a
+ * `<ref *N>`, an error's first line, both).
+ */
 function openLen(l: Layout, open: u64, openEnd: u64): u64 {
-  const base: u64 = startsWith(l, open, "<ref *") ? 1 : 0;
+  const base: u64 = startsWith(l, open, "<ref *") || isErrorHead(l, openEnd) ? 1 : 0;
   return units(l, open, openEnd) - base;
 }

@@ -1,0 +1,41 @@
+// console.log of an error with a cause, of an AggregateError and of one that holds itself, as Node
+// prints them without the call places (#4598).
+
+class MyError extends Error {}
+class Coded extends Error {
+  code = 7;
+}
+class Node extends Error {
+  next: Node | null = null;
+}
+class Own extends Error {
+  cause: string;
+  constructor(message: string, cause: string) {
+    super(message);
+    this.cause = cause;
+  }
+}
+
+console.log(new Error("out", { cause: E{new TypeError("in") })}E);
+console.log(new Error("out", { cause: "s" }));
+console.log(new Error("out", { cause: { a: 1 } }));
+console.log(new Error("out", { cause: null }));
+console.log(new Error("out", { cause: E{new Coded("in") })}E);
+console.log(new Error("1", { cause: E{new Error("2", { cause: E{new Error("3", { cause: E{new Error("4", { cause: 5 }) })}E })}E })}E);
+console.log({ a: { b: { c: new Error("deep", { cause: 1 }) } } });
+console.log(new Own("own", "field"));
+
+console.log(new AggregateError([E{new Error("a"), new Coded("b")], "all")}E);
+console.log(new AggregateError([], "none"));
+console.log(new AggregateError([1, "two"], "both", { cause: "c" }));
+console.log({ x: { y: new AggregateError([{ z: 1 }], "nested") } });
+
+const n = new Node("cyc");
+n.next = n;
+console.log(n);
+n.next = null;
+const o: any = { n: 1 };
+o.e = new Error("self", { cause: o });
+console.log(o);
+console.log([o.e]);
+o.e = null;

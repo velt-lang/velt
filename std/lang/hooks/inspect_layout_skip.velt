@@ -29,6 +29,20 @@ export function isOwnFormat(l: Layout, open: u64, openEnd: u64): bool {
   return false;
 }
 
+/**
+ * Is the text before the brace that ends at `openEnd` an error's first line (`Coded [Error]: m {`)?
+ * An error's piece has an empty one at its end (`inspectErrorAtom`), here before the space.
+ */
+export function isErrorHead(l: Layout, openEnd: u64): bool {
+  const words = l.atoms.length as u64;
+  for (let j: u64 = 0; j + 1 < words; j += 2) {
+    if (l.atoms[j] + 2 == openEnd && l.atoms[j + 1] + 2 == openEnd) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** Skips the quoted string at `l.i` (a backslash escapes the next byte); false if open. */
 export function skipQuoted(l: Layout): bool {
   const quote = byte(l, l.i);
