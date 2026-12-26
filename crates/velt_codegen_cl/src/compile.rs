@@ -14,6 +14,7 @@ use crate::function::{translate_function, Target};
 use crate::ids::Func;
 use crate::kept::{Code, CodeLines, Extent};
 use crate::module::Naming;
+use crate::ready::Prepare;
 use crate::unwind::FunctionUnwind;
 use crate::CodegenResult;
 
@@ -91,6 +92,8 @@ pub(crate) struct Compiling<'a> {
     pub program: &'a vir::Program,
     pub cache: Option<&'a dyn CodeCache>,
     pub types: &'a Types<'a>,
+    /// Who checks a function that is compiled here: not one whose code is found.
+    pub check: Option<&'a dyn Prepare>,
 }
 
 /// A definition's start that no line is counted from: it is in no file.
@@ -114,6 +117,7 @@ pub(crate) fn compile_function(
         program,
         cache,
         types,
+        check,
     } = *of;
     let id = Func::Vir(at.0).id();
     let mut ctx = Context::new();
@@ -121,9 +125,14 @@ pub(crate) fn compile_function(
     ctx.func.name = UserFuncName::user(0, id.as_u32());
     let srclocs = translate_function(target, program, func, &mut ctx.func, builder_ctx)
         .map_err(|e| format!("codegen: in function `{}`: {e}", func.symbol))?;
+    let check = || check.map_or(Ok(()), |c| c.check(program, at, func));
     let (code, hit) = match cache {
-        Some(cache) => crate::cache::compile_cached(target.isa(), &mut ctx, &func.symbol, cache)?,
+        Some(cache) => {
+            let isa = target.isa();
+            crate::cache::compile_cached(isa, &mut ctx, &func.symbol, cache, &check)?
+        }
         None => {
+            check()?;
             compile_one(target.isa(), &mut ctx, &func.symbol)?;
             let code = (ctx.take_compiled_code())
                 .ok_or_else(|| format!("ICE: function `{}` was not compiled", func.symbol))?;

@@ -84,6 +84,11 @@ impl Ready {
 pub trait Prepare: Sync {
     /// The last changes to `func`, function `id` of `program`.
     fn change(&self, program: &vir::Program, id: vir::FuncId, func: &mut vir::Function);
+    /// Whether the functions whose code is found in the cache are [checked](Self::check) too. They
+    /// have the code of one that was, before it was kept.
+    fn check_found(&self) -> bool {
+        true
+    }
     /// Whether it may be compiled, once it is changed. An `Err` stops the build.
     fn check(
         &self,
@@ -128,6 +133,7 @@ pub fn compile_functions(
         program,
         cache,
         types: &types,
+        check: (!prepare.check_found()).then_some(prepare),
     };
     let size = numbers.len().div_ceil(GROUPS).clamp(1, GROUP);
     let groups: Vec<&[vir::FuncId]> = numbers.chunks(size).collect();
@@ -142,7 +148,11 @@ pub fn compile_functions(
             funcs.push((at, func));
         }
         let mut refused = None;
-        for (k, (at, func)) in funcs.iter().enumerate() {
+        let now = match with.check {
+            Some(_) => &funcs[..0],
+            None => &funcs[..],
+        };
+        for (k, (at, func)) in now.iter().enumerate() {
             if let Err(e) = prepare.check(program, *at, func) {
                 refused = Some((k, e));
                 break;

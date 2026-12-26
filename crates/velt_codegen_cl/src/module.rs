@@ -222,6 +222,7 @@ pub(crate) fn build_module_cached<M: Module>(
         program,
         cache,
         types: &types,
+        check: None,
     };
     let compile = |builder_ctx: &mut FunctionBuilderContext, i: usize| {
         let (_, func, at) = defined[i];

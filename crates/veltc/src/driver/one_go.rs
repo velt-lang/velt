@@ -90,6 +90,12 @@ struct Steps {
 }
 
 impl velt_codegen_cl::Prepare for Steps {
+    /// A compiler with debug assertions verifies every function, unless `VELT_VERIFY_LATE=1` asks
+    /// for what the others do.
+    fn check_found(&self) -> bool {
+        cfg!(debug_assertions) && std::env::var_os("VELT_VERIFY_LATE").is_none_or(|v| v != "1")
+    }
+
     fn change(&self, program: &vir::Program, id: vir::FuncId, func: &mut vir::Function) {
         let mut t = velt_opt::PassTimings::new();
         velt_common::ice::noting(

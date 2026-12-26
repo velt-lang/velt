@@ -69,12 +69,14 @@ pub(crate) const CRANELIFT: &str = "cranelift-codegen 0.132.3";
 /// came from the cache. What `Context::compile_with_cache` does, with the key hashed by BLAKE3
 /// instead of SHA-256 (its key was 14% of a warm debug build of a 3,000-function program, every
 /// one a hit). The code is returned rather than kept in `ctx` (Cranelift keeps that field to
-/// itself), so the callers take it from here.
+/// itself), so the callers take it from here. A function that isn't found is compiled, and its code
+/// kept, only if it passes `check`.
 pub(crate) fn compile_cached(
     isa: &dyn TargetIsa,
     ctx: &mut Context,
     symbol: &str,
     cache: &dyn CodeCache,
+    check: &dyn Fn() -> CodegenResult<()>,
 ) -> CodegenResult<(CompiledCode, bool)> {
     use cranelift_codegen::incremental_cache::{serialize_compiled, try_finish_recompile};
     // Before `compile_stencil` optimizes the function in place, as Cranelift keys it.
@@ -85,6 +87,7 @@ pub(crate) fn compile_cached(
             return Ok((code, true));
         }
     }
+    check()?;
     let mut plane = ControlPlane::default();
     // `compile_stencil` is public for tests and fuzzing in Cranelift; it is what
     // `compile_with_cache` runs on a miss.

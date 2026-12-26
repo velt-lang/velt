@@ -29,6 +29,7 @@ mod struct_fields;
 mod tls;
 mod trunc_i64;
 mod variadic;
+mod verified;
 mod wide;
 mod winx64_unwind;
 
