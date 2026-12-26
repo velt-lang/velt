@@ -1,5 +1,5 @@
 // vpm (internal): a package's files as it is distributed: `package.velt`, everything under `src/`,
-// the record of its C declarations' header check (`c-headers.json`), and for a package whose manifest
+// the record of its C declarations' header check (`c-headers.json`), its license files (`isLicenseFile`), and for a package whose manifest
 // lists C `sources` their directory, without `target/` and `.git/`, and the checksums of its prebuilt
 // libraries (`native-libraries.json`). Listing, packing and
 // hashing use this one list, so the checksum of a source tree is the checksum of its copy in a
@@ -7,11 +7,13 @@
 
 import {
   ArchiveEntry,
+  beginsAsLicense,
   C_HEADERS_FILE,
   C_SOURCES_DIR,
   compareUtf8,
   contentChecksum,
   hasSources,
+  isLicenseFile,
   LEGACY_MANIFEST_FILE,
   MANIFEST_FILE,
   NATIVE_LIBRARIES_FILE,
@@ -20,7 +22,7 @@ import {
   readManifest,
   SRC_DIR,
 } from "registry-core";
-import { readDirSync, readFileBytesSync, readFileSync } from "velt/fs";
+import { lstatSync, readDirSync, readFileBytesSync, readFileSync } from "velt/fs";
 import { join } from "velt/path";
 import { isDirectory, isFile } from "../files/kind";
 import { VpmError } from "../vpm_error";
@@ -83,6 +85,12 @@ export function listFiles(root: string): string[] throws VpmError {
     if (isFile(join(root, C_HEADERS_FILE))) {
       files.push(C_HEADERS_FILE);
     }
+    for (const name of readDirSync(root)) {
+      // Not a link: what it leads to may be outside the package.
+      if (isLicenseFile(name) && lstatSync(join(root, name)).isFile()) {
+        files.push(name);
+      }
+    }
     if (isDirectory(join(root, SRC_DIR))) {
       collect(join(root, SRC_DIR), SRC_DIR, false, files);
     }
@@ -99,6 +107,31 @@ export function listFiles(root: string): string[] throws VpmError {
   }
   files.sort(compareUtf8);
   return files;
+}
+
+/**
+ * What at `root` looks like a license file and isn't distributed, each with the reason: a name that
+ * only begins like one (`license.key`), and a link.
+ */
+export function unpublishedLicenses(root: string): string[] throws VpmError {
+  const found: string[] = [];
+  try {
+    for (const name of readDirSync(root)) {
+      const path = join(root, name);
+      if (!beginsAsLicense(name) || isDirectory(path)) {
+        continue;
+      }
+      if (!isLicenseFile(name)) {
+        found.push(`\`${name}\`, not a license file's name`);
+      } else if (!lstatSync(path).isFile()) {
+        found.push(`\`${name}\`, a link: put a copy of the file there`);
+      }
+    }
+  } catch (e) {
+    throw new VpmError(`cannot read \`${root}\`: ${(e as Error).message}`);
+  }
+  found.sort(compareUtf8);
+  return found;
 }
 
 /** `files` of `root`, read. */

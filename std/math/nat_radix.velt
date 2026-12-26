@@ -2,7 +2,8 @@
 // what a magnitude is). A power-of-two radix maps bits to digits directly. Any other works in
 // chunks of `k` digits, the largest power `radix^k` that fits a limb: one word division per chunk
 // below `SPLIT_LIMBS` limbs, and above it the number is split by `radix^(k 2^i)` (divide and
-// conquer), so the long divisions do the work in a few big steps.
+// conquer), so the long divisions do the work in a few big steps. Many digits are read by halves too,
+// joined by long products.
 
 import "velt/prelude/bits";
 import {
@@ -14,12 +15,18 @@ import {
 } from "velt/lang/intrinsics";
 import { MAX_LIMBS } from "velt/math/bigint_signed";
 import { asciiText } from "velt/lang/bytes/utf8_text";
-import { natAddWordInto, natAssign, natOfWord, natUnfilled } from "velt/math/nat_add";
+import { natAddInto, natAddWordInto, natAssign, natOfWord, natUnfilled } from "velt/math/nat_add";
 import { natDivRem, natDivWordInto } from "velt/math/nat_div";
-import { natMulWordInto, natSquare } from "velt/math/nat_mul";
+import { natMul, natMulWordInto, natSquare } from "velt/math/nat_mul";
 
 /** Above this many limbs, `natToString` splits the number in two by a power of the radix. */
 const SPLIT_LIMBS: usize = 40;
+
+/** Up to this many chunks of digits are read one after another: halves are slower (measured). */
+const LONG_CHUNKS: usize = 400;
+
+/** Up to how many chunks a half is not halved again. */
+const SPLIT_CHUNKS: usize = 240;
 
 const ZERO: u8 = 48;
 
@@ -203,6 +210,52 @@ export function natParse(s: string, from: usize, to: usize, radix: u64): u64[] |
     return parsePowerOfTwo(s, from, to, shift);
   }
   const chunk = new Chunk(radix);
+  if (to - from > LONG_CHUNKS * chunk.digits) {
+    return parseLong(s, from, to, radix, chunk);
+  }
+  return parseChunks(s, from, to, radix, chunk);
+}
+
+// `natParse` of more than `LONG_CHUNKS` chunks.
+function parseLong(s: string, from: usize, to: usize, radix: u64, chunk: Chunk): u64[] | null {
+  // powers[i] = big^(2^i), up to less than all of the digits.
+  const powers: u64[][] = [natOfWord(chunk.big)];
+  while ((chunk.digits << powers.length) < to - from) {
+    powers.push(natSquare(powers[powers.length - 1]));
+  }
+  return parseSplit(s, from, to, radix, chunk, powers, powers.length - 1);
+}
+
+// `natParse` by halves: the digits before the last `digits 2^level` times that power, and those.
+function parseSplit(
+  s: string,
+  from: usize,
+  to: usize,
+  radix: u64,
+  chunk: Chunk,
+  powers: u64[][],
+  level: usize,
+): u64[] | null {
+  if (to - from <= SPLIT_CHUNKS * chunk.digits) {
+    return parseChunks(s, from, to, radix, chunk);
+  }
+  let i = level;
+  while ((chunk.digits << i) >= to - from) {
+    i--;
+  }
+  const middle = to - (chunk.digits << i);
+  const high = parseSplit(s, from, middle, radix, chunk, powers, i);
+  const low = high == null ? null : parseSplit(s, middle, to, radix, chunk, powers, i);
+  if (high == null || low == null) {
+    return null;
+  }
+  const out = natMul(high, powers[i]);
+  natAddInto(out, low);
+  return out;
+}
+
+// `natParse` chunk by chunk.
+function parseChunks(s: string, from: usize, to: usize, radix: u64, chunk: Chunk): u64[] | null {
   const out: u64[] = arrayWithCapacity(((to - from) / chunk.digits + 2) as usize);
   // The first chunk takes the leftover digits, so every later one has `digits`.
   let first = (to - from) % chunk.digits;

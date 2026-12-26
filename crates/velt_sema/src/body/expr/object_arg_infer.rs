@@ -6,6 +6,9 @@
 //! so does the type of a function named there (`{ handler: load }`, `{ handler }`, `{ handler:
 //! api.load }`); the literal is then checked against the interface at those arguments.
 //!
+//! An arrow with only some of its parameters' types written (`reduce: (s, a: number) => s + a`)
+//! offers those.
+//!
 //! What those leave open and an arrow without written parameter types needs comes from the values of
 //! the other fields (`{ input: BookSchema, handler: ({ input }) => … }`), and then the result of
 //! that arrow is a candidate too. Any other open slot is left to the check of the literal: a
@@ -15,7 +18,7 @@
 //! …`, sigx's `serverFn({ handler })`, #5216): its written parameters and result are candidates,
 //! and a parameter of an interface type offers its fields (`({ input }: { input: number })` for
 //! `HandlerArgs<S>` gives `S = number`). The slots only the left-out parameters name get their
-//! defaults (`open_slots`).
+//! defaults (`open_slots`). A generator function expression says as much as an arrow does.
 
 use velt_syntax::ast;
 
@@ -78,17 +81,26 @@ impl FnCx<'_, '_> {
             // its result is better typed by the call's context where that gives the slot
             // (`const n: i32 = pick({ get: () => 1 })`).
             let (takes, bare) = match &value.kind {
-                ast::ExprKind::Arrow {
-                    type_params,
-                    params,
-                    ret: written_ret,
-                    ..
-                } => {
-                    if !type_params.is_empty() || params.iter().any(|p| p.ty.is_none() || p.rest) {
+                ast::ExprKind::Arrow { .. } | ast::ExprKind::Function(_) => {
+                    let Some((taken, written_ret)) = written_parts(value) else {
+                        // An arrow with only some of its parameters' types written, if any.
+                        let method = methods.iter().find(|(n, ..)| *n == key.name);
+                        if let (
+                            ast::ExprKind::Arrow {
+                                type_params,
+                                params,
+                                ..
+                            },
+                            Some((_, ps, _)),
+                        ) = (&value.kind, method)
+                        {
+                            if type_params.is_empty() && !params.iter().any(|p| p.rest) {
+                                self.match_written_params(params, ps, &sargs, slots);
+                            }
+                        }
                         continue;
-                    }
-                    let bare = params.is_empty() && written_ret.is_none();
-                    (Some(params.len()), bare)
+                    };
+                    (Some(taken), taken == 0 && !written_ret)
                 }
                 // The type of a function named there is its own.
                 ast::ExprKind::Ident(_) | ast::ExprKind::Member { .. } => (None, false),
@@ -151,6 +163,28 @@ impl FnCx<'_, '_> {
         self.infer_from_contextual_results(props, &methods, &sargs, slots);
     }
 
+    /// Candidates from the parameters that arrow parameters `params` write the types of, beside
+    /// others that take theirs from the method (`reduce: (s, a: number) => s + a`): those of the
+    /// method are `method`.
+    fn match_written_params(
+        &mut self,
+        params: &[ast::ArrowParam],
+        method: &[TyId],
+        sargs: &[TyId],
+        slots: &mut [Option<TyId>],
+    ) {
+        for (p, want) in params.iter().zip(method) {
+            let Some(have) = p.ty.as_ref().and_then(|t| self.resolve_quiet(t)) else {
+                continue;
+            };
+            let want = self.cx.subst(*want, sargs);
+            if super::iface_adapt::has_params(self.cx, want) {
+                self.cx.match_ty(want, have, slots);
+                self.match_fields(want, have, slots);
+            }
+        }
+    }
+
     /// Candidates from the values the literal gives fields (`input: BookSchema` for `input?:
     /// Schema<unknown, S>`) for the slots that nothing else gives and that the parameters of an
     /// arrow of the literal take their types from; not from functions, which may be such arrows.
@@ -207,18 +241,18 @@ impl FnCx<'_, '_> {
             {
                 continue;
             }
-            // `input: 5` types `S` as the argument `5` would; a literal is left to the check.
-            if !matches!(
-                value.kind,
-                ast::ExprKind::Ident(_)
-                    | ast::ExprKind::Member { .. }
-                    | ast::ExprKind::Call { .. }
-                    | ast::ExprKind::New { .. }
-            ) {
+            // What says nothing by itself is left to the check.
+            if super::args::deferred(value) && !super::ops::untyped(value) {
                 continue;
             }
             let Some(have) = self.remembered_type(value) else {
                 continue;
+            };
+            // `init: 1` gives a `number`, `mode: "a"` a `string`, as an argument does; a value of a
+            // declared `Mode` gives that.
+            let have = match super::ops::untyped(value) || self.widening_arm(value) {
+                true => self.cx.widened(have),
+                false => have,
             };
             self.cx.match_ty(want, have, &mut found);
             self.match_fields(want, have, &mut found);
@@ -332,5 +366,26 @@ pub(super) fn named(name: &ast::Ident) -> ast::Expr {
         id: ast::NodeId(u32::MAX),
         kind: ast::ExprKind::Ident(name.clone()),
         span: name.span,
+    }
+}
+
+/// How many parameters the arrow or generator function expression `e` takes, all with a written
+/// type, and whether its result is written; `None` for one with type parameters or a rest
+/// parameter, and for any other expression.
+fn written_parts(e: &ast::Expr) -> Option<(usize, bool)> {
+    match &e.kind {
+        ast::ExprKind::Arrow {
+            type_params,
+            params,
+            ret,
+            ..
+        } => (type_params.is_empty() && params.iter().all(|p| p.ty.is_some() && !p.rest))
+            .then_some((params.len(), ret.is_some())),
+        ast::ExprKind::Function(d) if d.sig.is_generator => {
+            let own = |p: &ast::Param| !p.rest && !ast::is_method_this(&p.name);
+            (d.sig.generics.is_empty() && d.sig.params.iter().all(own))
+                .then_some((d.sig.params.len(), d.sig.ret.is_some()))
+        }
+        _ => None,
     }
 }
