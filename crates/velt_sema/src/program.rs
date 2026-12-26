@@ -280,6 +280,7 @@ fn build(
         crate::key_order_seen::forget_unseen(&mut cx, &instances)
     });
     let type_names = readonly::erase(&mut cx, &mut generated);
+    let erased = cx.info.len();
     let instances = crate::key_order_shapes::shape_orders(&cx, &cx.key_orders);
     cx.key_orders.extend(instances);
     cx.debug_distinct_variants();
@@ -288,8 +289,6 @@ fn build(
         false => module_state::build(&mut cx, entry),
     };
     let type_ops = type_level::lowered_ops(&mut cx);
-    let anon_shapes = anon::concrete_shapes(&cx);
-    let union_shapes = anon::concrete_unions(&cx);
     let dyn_members = any::dyn_members(&mut cx);
     let (array_methods_open, any_call_names) = body::expr::proxy_method_values::finish(&mut cx);
     let closes_delegates = crate::delegate_close::finish(&mut cx, &any_call_names);
@@ -327,6 +326,12 @@ fn build(
     // The walks above substitute the arguments of the types they reach, which interns records
     // no code has (#4883): they get their definitions too.
     finalize::build_late_adts(&mut cx, built);
+    finalize::erase_late_adts(&mut cx, erased);
+    // After them: the objects of one may keep the keys their type lacks (`extra_keys`), and lowering,
+    // which finds a shape's definition here, would take a generic one's instance for it, whose
+    // objects don't (#7591).
+    let anon_shapes = anon::concrete_shapes(&cx);
+    let union_shapes = anon::concrete_unions(&cx);
     let gpu_made = match cx.std_def(velt_common::std_hook!(gpu_code_of)) {
         Some(ctx::Item::Def(d)) => Some(d),
         _ => None,
