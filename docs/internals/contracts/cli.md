@@ -177,14 +177,14 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   object is `<exe>.o` (`.obj`), the others `<exe>.cgu<N>.o` beside it, and all are linked; objects
   of higher-numbered units from an earlier build are removed. With `$VELT_CODEGEN_UNITS` unset,
   the split depends on the program only (not on the machine or the clang,
-  `velt_codegen_llvm/src/units/mod.rs`): one unit below 80 000 VIR statements; above, one unit
+  `velt_codegen_llvm/src/units/mod.rs`): one unit below 80 000 VIR statements, and two more for
+  the executor in a program with tasks (from 16 000 statements of it); above, one unit
   per 24 000 statements of std's code and one per 4 000 of the program's own and its packages',
   each function in the unit (of its kind) a hash of its call-chain group's first symbol picks,
   so a unit's contents depend on its own functions and an edit recompiles the units of the
   functions it changed (after inlining, which past the inliner's knee changes library functions
   too). `$VELT_CODEGEN_GROUPS` = N takes N such units, `0` the
-  contiguous split by size instead (one per 16 000, at most 4; above 800 000 statements, one
-  per 200 000, at most 16). `$VELT_CODEGEN_UNITS` = N overrides both (N contiguous units, at
+  contiguous split by size instead (4; above 800 000 statements, one per 200 000, at most 16). `$VELT_CODEGEN_UNITS` = N overrides both (N contiguous units, at
   most the core count; `1`: no split).
   `--emit obj` always writes one object and removes none. The object defines `velt_main` and no C
   `main` (crates/velt_support/NATIVE_LIBS.md says how to link it).
