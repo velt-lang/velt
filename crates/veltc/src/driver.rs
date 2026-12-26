@@ -48,7 +48,8 @@ pub(crate) mod stamp;
 pub(crate) mod std_cache;
 pub(crate) use std_cache::{
     decline_library, library_runs, prebuilt_library_entries, prebuilt_library_files,
-    prebuilt_link_library, prebuilt_say_link, prebuilt_ship, prebuilt_warm, PREBUILT_SAY,
+    prebuilt_link_library, prebuilt_say_link, prebuilt_ship, prebuilt_warm, NOT_STORED,
+    PREBUILT_SAY,
 };
 mod timings;
 

@@ -34,6 +34,8 @@ mod main_plan;
 mod old_extension;
 mod os;
 mod os_subset;
+#[cfg(all(test, unix))]
+mod package_script_tests;
 mod package_users;
 mod plan;
 mod pr_lint;

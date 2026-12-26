@@ -49,7 +49,7 @@ pub fn execute(cmd: Command) -> ExitCode {
             Err(e) => Err(e),
         },
         Command::CleanCache => clean::clean_cache_command(),
-        Command::CacheWarm { background } => warm::warm_command(background),
+        Command::CacheWarm { background, all } => warm::warm_command(background, all),
         Command::CacheHooks { out, target } => warm::hooks_command(&out, target.as_deref()),
         Command::CacheStdSnapshot { out } => warm::std_snapshot_command(&out),
         Command::CacheGeneratorHost { out } => crate::generate::ship_host(&out).map(|dir| {
