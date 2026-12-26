@@ -1,0 +1,64 @@
+// check: no leaks
+// A refused number is let go once: a field that takes no such number throws, here in an object
+// written through `any`, and the program goes on.
+type Row = { name: string; n: i32 };
+type Loose = { flag: u8 | boolean; one: i32 | string | null; two: i32 | string | null };
+type Deep = { row: Row | null; list: Row[] };
+
+class Holder {
+  row: Row | null = null;
+  deep: Deep | null = null;
+  loose: Loose | null = null;
+  set(row: Row): string {
+    this.row = row;
+    return "set";
+  }
+}
+
+const h = new Holder();
+const w: any = h;
+const text: any = {
+  name: "a name that is too long to be held inline",
+  n: "a text that is no number",
+};
+const object: any = { name: "b", n: { of: "an object" } };
+const part: any = { name: "c", n: 2.5 };
+const fits: any = { name: "d", n: 7 };
+
+for (const v of [text, object, part, fits]) {
+  try {
+    w.row = v;
+    console.log(h.row?.name, h.row?.n);
+  } catch (e) {
+    console.log("write:", (e as Error).message);
+  }
+  try {
+    console.log(w.set(v), h.row?.n);
+  } catch (e) {
+    console.log("argument:", (e as Error).message);
+  }
+  try {
+    w.deep = { row: v, list: [] };
+    console.log(h.deep?.row?.n);
+  } catch (e) {
+    console.log("deep:", (e as Error).message);
+  }
+  try {
+    const row = v as Row;
+    console.log("cast", row.n);
+  } catch (e) {
+    console.log("cast:", (e as Error).message);
+  }
+}
+const loose: any = { flag: true, one: 2.5, two: 5 };
+try {
+  w.loose = loose;
+  console.log(h.loose?.one);
+} catch (e) {
+  console.log("union:", (e as Error).message);
+}
+const more: string[] = [];
+for (let i = 0; i < 20; i++) {
+  more.push(`another text that lies on the heap, ${i}`);
+}
+console.log(more.length, JSON.stringify([text, object, part, fits, loose]));
