@@ -240,10 +240,12 @@ impl FnCx<'_, '_> {
 
 /// The bodies of the default-filling entries (`Ctx::fills`):
 /// `return C.m(this, …, x === undefined ? <C.m's default> : x, …)`. Those of the entries that
-/// convert a result (`converted_results`) are finished first.
+/// convert a result (`converted_results`) are finished first. Only those of the definitions from
+/// `from` on: a std module may be added inside a try that is undone (an overload's), which must
+/// neither be refused for the error of one of the program's entries nor lose it.
 pub(crate) fn build_fill_bodies(cx: &mut Ctx, from: u32) {
-    super::converted_params::build(cx);
-    super::converted_results::build(cx);
+    super::converted_params::build(cx, from);
+    super::converted_results::build(cx, from);
     let mut fills: Vec<(DefId, crate::collect::fill_defaults::Fill)> = (cx.fills.iter())
         .filter(|(d, _)| d.0 >= from)
         .map(|(d, f)| (*d, f.clone()))
@@ -327,7 +329,7 @@ fn fill_body(cx: &mut Ctx, def: DefId, m: DefId, positions: &[usize], trailing: 
         let arg = match (positions.contains(&k), defaults.get(k).cloned().flatten()) {
             (true, Some(d)) => {
                 let target = own_tys.get(k).copied().unwrap_or(p.ty);
-                let e = match g.default_where_undefined(read, target, &d, &self_args) {
+                let e = match g.default_where_undefined(read, (target, p.mode), &d, &self_args) {
                     Ok(e) | Err(e) => e,
                 };
                 hoisted(&mut g, e, own_modes.get(k).copied(), &mut stmts)

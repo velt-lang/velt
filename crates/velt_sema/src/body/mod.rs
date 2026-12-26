@@ -125,6 +125,7 @@ pub(crate) mod literal_unions;
 mod locals;
 mod loop_source;
 mod loops;
+pub(crate) mod made_again;
 mod meet_narrowing;
 pub(crate) mod moved_const;
 mod moved_elements;
@@ -181,6 +182,7 @@ mod want;
 mod written_type;
 mod yield_infer;
 
+use self::expr::open_union_args::UntoldCall;
 use self::expr::trial_memo::NamedLocal;
 use rustc_hash::FxHashMap;
 
@@ -192,6 +194,7 @@ use crate::hir::{self, DefId, LocalDef, LocalId, TyId};
 use crate::resolve::TyEnv;
 
 pub(crate) use added_bodies::check_added;
+pub(crate) use defaults::iface_defaults;
 pub(crate) use defaults::{gives_nothing, param_defaults};
 pub(crate) use driver::{check_bodies, ensure_body, ensure_global, finish_bodies, printable};
 pub(crate) use expr::arrays_written_again;
@@ -239,8 +242,6 @@ pub(crate) struct FnCx<'a, 'm> {
     /// In a static method using `this` or `super` (`collect::static_this`): the class `this`
     /// is, and the class declaring the method (whose base `super` is).
     pub static_this: Option<(DefId, DefId)>,
-    /// Trying whether a class's static member can be an `any` (`expr::class_statics`).
-    pub tries_static: bool,
     /// In a static method of an `extend` block of a primitive type: the type's name and the
     /// type, what `this` is (`expr::primitive_statics`).
     pub this_primitive: Option<(&'static str, TyId)>,
@@ -330,6 +331,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// How many remembered trials (`expr/trial_memo.rs`) are running, what each answered, and the
     /// types of the arrows checked inside them.
     pub memo_trials: u32,
+    /// In a trial of a call's object, how many functions that is in (`expr/this_fn_call.rs`).
+    pub object_trial: Option<usize>,
     /// The variables whose hidden one the assignment being checked sets (`expr/cast_null.rs`).
     null_set: Vec<String>,
     /// Has a variable of this function (or one it is in) a hidden one?
@@ -341,6 +344,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The value being checked is not a cast's `null` (`expr/cast_null.rs`).
     null_flag_read: bool,
     pub trial_answers: FxHashMap<(Span, TyId, Vec<NamedLocal>), Option<TyId>>,
+    /// The calls whose expected union its order didn't fit, and whether leaving its type
+    /// parameters open did (`expr/open_union_args.rs`).
+    pub untold_calls: FxHashMap<Span, Vec<(UntoldCall, bool)>>,
     pub trial_closures: FxHashMap<(Span, Option<TyId>, Vec<NamedLocal>), TyId>,
     pub arrow_trials: FxHashMap<(Span, Vec<NamedLocal>), TyId>,
     /// The type of each `Promise.all`-like call's tuple form (by its argument) checked without
@@ -646,7 +652,6 @@ impl<'a, 'm> FnCx<'a, 'm> {
             inside: Default::default(),
             asked_proxy: Default::default(),
             static_this: None,
-            tries_static: false,
             this_primitive: None,
             enclosing_locals: vec![],
             generic_arrow: false,
@@ -699,12 +704,14 @@ impl<'a, 'm> FnCx<'a, 'm> {
             wrapper_calls: FxHashMap::default(),
             dropped_promise: None,
             memo_trials: 0,
+            object_trial: None,
             null_set: vec![],
             null_flags: false,
             null_ok: vec![],
             null_kept_by_and: false,
             null_flag_read: false,
             trial_answers: FxHashMap::default(),
+            untold_calls: FxHashMap::default(),
             trial_closures: FxHashMap::default(),
             arrow_trials: FxHashMap::default(),
             tuple_trials: FxHashMap::default(),

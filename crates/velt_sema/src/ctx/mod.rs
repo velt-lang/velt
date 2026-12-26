@@ -68,6 +68,9 @@ pub(crate) struct Ctx<'m> {
     /// (`analysis::analyze_after_phase`), so the program's writes are known: a round it left early
     /// (its throws sets grew) decides nothing about views (`Ctx::views_changed`).
     pub copies_checked: bool,
+    /// Something other than a conversion that may stop gives this round's program the member slots
+    /// (`AnyDefs::members`): code of its own, or the views it expects (`Ctx::fills_stopped`).
+    pub members_asked: bool,
     pub(crate) added_keys: crate::extra_keys::named::AddedKeys, // by casts and writes
     /// A function checked so far takes the arguments kept for its `never` parameters
     /// (`body/never_params.rs`): not whether that module of std is loaded, which it always is where
@@ -266,6 +269,7 @@ pub(crate) struct Ctx<'m> {
     /// The method calls on `this` constructors make with fields not yet assigned (ctor_reads.rs).
     pub ctor_this_calls: Vec<crate::ctor_reads::ThisCall>,
     pub changes_held: FxHashSet<DefId>, // `hir::Program::changes_held` (local_async/record.rs)
+    pub closure_changes: FxHashMap<DefId, (bool, Vec<(String, Span)>)>, // `hir::Program::closure_changes`
     /// The classes that declare a `valueOf()` of their own, found when there were this many
     /// definitions (body/expr/concat_sub_value_of.rs).
     pub value_of_classes: (usize, Vec<DefId>),
@@ -451,6 +455,9 @@ pub(crate) struct Ctx<'m> {
     /// By module: the array literals whose elements the program may write through `any`
     /// (`body::expr::written_literals`), found on first use.
     pub(crate) written_literals: FxHashMap<usize, crate::body::expr::written_literals::Written>,
+    /// The texts of types in the names of definitions (`Ctx::display_short`), with how many
+    /// aliases had names then.
+    pub short_texts: std::cell::RefCell<(usize, FxHashMap<TyId, std::rc::Rc<str>>)>,
     /// How many types the message being written shows so far (`display.rs`).
     pub types_shown: std::cell::Cell<u32>,
     /// The adapters converting generic interface values to `unknown` type arguments
@@ -618,8 +625,8 @@ pub(crate) struct Ctx<'m> {
     pub(crate) symbol_members: Option<std::rc::Rc<Vec<(String, DefId)>>>,
     /// The types known to hold one an array has the fields of, or not (`view_refusal/lists.rs`).
     pub(crate) list_view_holders: crate::object_copies::holders::Holders,
-    /// Set while [`Ctx::match_context`] runs (`crate::infer`).
-    pub matching_context: bool,
+    /// What of a match [`Ctx::match_context`] runs (`crate::infer`).
+    pub matching_context: crate::infer::Matching,
     /// The [`Ctx::match_ty`] being run (`crate::infer`).
     pub(crate) match_walk: crate::infer::MatchWalk,
     /// Bodies being checked, outermost first (inferring one on it is recursion: `body::returns`).
@@ -726,6 +733,8 @@ pub(crate) struct Ctx<'m> {
     pub js_api_modules: std::cell::OnceCell<FxHashMap<usize, Option<FxHashSet<String>>>>,
     /// Where the native libraries' modules are (`json::handles`): computed when first asked.
     pub native_libraries: std::cell::OnceCell<crate::json::handles::NativeLibraries>,
+    /// Does the program's text give a `cause` (`names_cause.rs` `writes_cause`)?
+    pub cause_written: std::cell::OnceCell<bool>,
     /// May the program give an error a `cause` (`names_cause.rs` `gives_cause`)?
     pub cause_given: std::cell::OnceCell<bool>,
     /// What the program's `Promise.any` calls may be rejected with (`names_errors.rs`).

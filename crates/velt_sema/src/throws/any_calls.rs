@@ -31,7 +31,7 @@
 //! functions the errors come from ([`Ctx::without_any_calls`], `any_call_fns`).
 
 use rustc_hash::FxHashSet;
-use velt_common::std_modules::{calls_any_for_caller, PROXY_FN_KEYS};
+use velt_common::std_modules::{calls_any_for_caller, is_any_builtin, PROXY_FN_KEYS};
 use velt_common::Span;
 
 use crate::body::FnCx;
@@ -84,8 +84,10 @@ impl FnCx<'_, '_> {
         let path = self.cx.modules[self.module].path.as_str();
         if user || calls_any_for_caller(path) || calls_any_for_caller(&self.fn_name) {
             // Such a module's calls are the program's own (a program that loads `ThisFn`
-            // calls through `any` with its helpers).
-            self.cx.fn_sites.any_calls = true;
+            // calls through `any` with its helpers). A built-in method's of an `any` are not: the
+            // program has those by holding one, and runs one by a call that counts itself.
+            self.cx.fn_sites.any_calls |=
+                user || !(is_any_builtin(path) || is_any_builtin(&self.fn_name));
             // The keys glue is called with (`instantiation_cycles::any_growth`), as lowering
             // notes them: a literal key by its text, any other key as every name.
             if matches!(i, hir::Intrinsic::AnyCall) {
@@ -302,6 +304,7 @@ impl Ctx<'_> {
             // already: a report of it may be base's or theirs ([`note`]).
             if self.fn_sites.any_now.live && Some(m) == self.any_type() {
                 self.fn_sites.any_now.unclear = true;
+                self.fn_sites.any_now.unclear_report = true;
             }
             self.fn_sites.found.base_reported.insert(key);
             return false;
@@ -372,6 +375,7 @@ pub(super) fn note(cx: &mut Ctx, dead: bool, saved: bool) -> bool {
         if cx.fn_sites.any_now.live {
             // What this check found rests on the types committed with the `any`.
             cx.fn_sites.found = super::FnTypeSeeds::without_early(&cx.fn_sites.seeds);
+            cx.fn_sites.found.early_lasts = true;
             cx.fn_sites.grew = true;
             crate::timings::mark("mark: any_calls found early, wrongly");
         }
@@ -402,6 +406,7 @@ pub(super) fn note(cx: &mut Ctx, dead: bool, saved: bool) -> bool {
     // finding it after inference only, as before.
     if cx.fn_sites.any_now.unclear && !cx.fn_sites.is_last() {
         cx.fn_sites.found = super::FnTypeSeeds::without_early(&cx.fn_sites.seeds);
+        cx.fn_sites.found.early_lasts = cx.fn_sites.any_now.unclear_report;
         cx.fn_sites.grew = true;
         crate::timings::mark("mark: any_calls checked again (an unclear report)");
         return false;
@@ -658,10 +663,12 @@ fn class_throws(
 ) -> bool {
     let Some(a) = cx.adt(d) else { return false };
     let fields: Vec<TyId> = a.fields.iter().map(|f| f.ty).collect();
-    let methods: Vec<_> = (a.methods.values())
+    let mut methods: Vec<_> = (a.methods.values())
         .filter(|m| !m.is_static)
         .map(|m| m.def)
         .collect();
+    methods
+        .extend((crate::any_defaults::iface_methods::inherited(cx, d).into_iter()).map(|m| m.def));
     for m in methods {
         let asked = what == Holds::Throwing || cx.fn_info(m).is_async;
         if asked && (throwing_fn(cx, m, now) || defaults_throw(cx, m, now)) {
