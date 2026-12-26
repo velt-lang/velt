@@ -473,7 +473,8 @@ fn refuse_programs(folder: &str, programs: &[&str]) {
 fn what_a_package_s_code_notes_counts_for_the_program() {
     let programs = [
         ("filled", None),
-        ("protected", Some("it has errors")),
+        // An error of the program's own bodies: the first check's answer.
+        ("protected", None),
         ("stored", Some("it has errors")),
         ("struct", Some("it has errors")),
         ("unset", EXTENDS),
