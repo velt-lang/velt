@@ -77,6 +77,8 @@ A save takes the cold front end when:
 - the edited bodies report any diagnostic (warnings included, which the cold build then shows),
   or the reload needs another round of the throws sets, the sharing retry, or generated code the
   kept check did not generate;
+- a std file whose module is in the hook library in use (veltc `prebuilt_jit.rs`) isn't what the
+  library was compiled from any more: the kept check loaded nothing of that module;
 - the warm path fails with an internal error (a panic): the kept state is dropped and the cold
   build keeps a new one.
 

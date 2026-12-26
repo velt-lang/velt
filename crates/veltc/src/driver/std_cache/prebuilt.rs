@@ -765,7 +765,9 @@ pub(crate) fn warm(opts: &BuildOptions) -> Vec<(String, Result<bool, String>)> {
         .collect()
 }
 
-pub(crate) use jit::{library_files, link_library, say_link, waits as library_waits, SAY};
+pub(crate) use jit::{
+    library_file_changed, library_files, link_library, say_link, waits as library_waits, SAY,
+};
 
 #[path = "prebuilt_defines.rs"]
 mod defines;
