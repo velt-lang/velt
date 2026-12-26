@@ -368,20 +368,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 let a = self.addr(Place::local(tmp));
                 argv.push(a);
                 vparams.push(Ty::Ptr);
-                let callee = vir::Callee::Ptr {
-                    target: code,
-                    params: vparams,
-                    ret: Ty::Unit,
-                };
+                let callee = vir::Callee::ptr(code, vparams, Ty::Unit);
                 self.call(callee, argv, None, false);
                 self.ok_or_uncaught(tmp, ret, err, hooks::Construct::NativeCallback)
             }
             (None, None) => {
-                let callee = vir::Callee::Ptr {
-                    target: code,
-                    params: vparams,
-                    ret: abi.ret,
-                };
+                let callee = vir::Callee::ptr(code, vparams, abi.ret);
                 match abi.ret {
                     Ty::Unit => {
                         self.call(callee, argv, None, false);

@@ -1,0 +1,13 @@
+// A `private` static member of a class held as `any` (#5478): only the class may name it, so asking
+// for it through `any` stops the program, where JavaScript gives it.
+class Vault {
+  private static secret = 3;
+
+  static peek(): number {
+    return Vault.secret;
+  }
+}
+
+const v: any = Vault;
+console.log(v.peek());
+console.log(v.secret);

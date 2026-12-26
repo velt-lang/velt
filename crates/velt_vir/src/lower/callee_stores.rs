@@ -128,7 +128,7 @@ impl Cx<'_> {
     pub(super) fn summary_of(&mut self, callee: CalleeId) -> Option<Rc<Stores>> {
         self.note_reader(About::Stores(callee.0));
         let of = record::on().then(|| self.callees[callee.0 as usize].clone());
-        record::answer("stores", of, || self.find_summary_of(callee))
+        record::answer("stores", of, |_| self.find_summary_of(callee))
     }
 
     /// [`Self::summary_of`], asked for no function being built.
@@ -163,7 +163,7 @@ impl Cx<'_> {
         let first = stmts.first().map(|s| s.span);
         let at = first.or(value.map(|e| e.span));
         // What it calls may be known already: the answer is what the function goes by.
-        record::answer("stores_of_rest", (at, stmts.len(), targs, budget), || {
+        record::answer("stores_of_rest", (at, stmts.len(), targs, budget), |_| {
             self.find_stores_of_rest(stmts, value, targs, budget)
         })
     }

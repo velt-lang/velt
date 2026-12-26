@@ -321,11 +321,7 @@ fn indirect_calls() -> Case {
         fb.ret(b, copy_local(r));
         fns.push(env.pb.add(fb.finish()));
     }
-    let sig = |target| Callee::Ptr {
-        target,
-        params: vec![I64],
-        ret: I64,
-    };
+    let sig = |target| Callee::ptr(target, vec![I64], I64);
     let mut fb = FuncBuilder::export("dispatch", &[I64, I64], I64);
     let (which, v) = (fb.param(0), fb.param(1));
     let (t, fp, c, r1, r2, s) = (
@@ -352,11 +348,11 @@ fn indirect_calls() -> Case {
     let direct = fb.local(Ptr);
     fb.assign(b, direct, Rvalue::Use(fn_ptr(fns[1])));
     let b = fb.call(b, sig(copy_local(direct)), vec![copy_local(r1)], Some(r2));
-    let ext = Callee::Ptr {
-        target: Operand::Const(Const::Extern(env.write_i64), Ptr),
-        params: vec![I64],
-        ret: Unit,
-    };
+    let ext = Callee::ptr(
+        Operand::Const(Const::Extern(env.write_i64), Ptr),
+        vec![I64],
+        Unit,
+    );
     let b = fb.call(b, ext, vec![copy_local(r2)], None);
     fb.assign(b, s, bin(BinOp::Add, copy_local(r1), copy_local(r2)));
     fb.ret(b, copy_local(s));

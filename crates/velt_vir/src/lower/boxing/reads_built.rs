@@ -14,7 +14,7 @@ use velt_sema::hir::{DefId, TyId};
 
 use super::cycles::CycleCapable;
 use super::cycles::Node;
-use crate::lower::{Cx, FnLower, LkMode};
+use crate::lower::{record, Cx, FnLower, LkMode};
 use crate::vir::Callee;
 
 impl FnLower<'_, '_> {
@@ -63,7 +63,7 @@ impl Cx<'_> {
     /// The value types of the locks with such readers, as the counted types stand and with the
     /// cycle-capable classes `cycles`.
     pub(super) fn reads_built(&mut self, cycles: &CycleCapable) -> Vec<TyId> {
-        let values: Vec<TyId> = (self.boxing.lock_values.all().copied())
+        let values: Vec<TyId> = (self.boxing.lock_values.all(record::between()).copied())
             .filter(|v| !self.boxing.lock_exclusive.contains(v))
             .collect();
         if values.is_empty() {
