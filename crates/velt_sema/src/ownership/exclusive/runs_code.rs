@@ -147,8 +147,14 @@ pub(super) fn written_by(cx: &Ctx, stores: &Stores, d: DefId) -> Option<CodeWrit
 /// function value: what those write counts on its own ([`fn_value_writes`]), and a value that only
 /// reads its param leaves it read-only.
 fn borrowed_writes(cx: &Ctx, d: DefId) -> Vec<TyId> {
+    cx.code_answer(d, |k| &k.borrowed, |cx| borrowed_written(cx, d))
+        .map_or_else(Vec::new, |t| t.into_owned())
+}
+
+/// [`borrowed_writes`] as the body of `d` has them; `None`: none.
+pub(crate) fn borrowed_written(cx: &Ctx, d: DefId) -> Option<Vec<TyId>> {
     let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
-        return vec![];
+        return None;
     };
     let info = cx.fn_info(d);
     let captures = f.captures.len();
@@ -160,11 +166,12 @@ fn borrowed_writes(cx: &Ctx, d: DefId) -> Vec<TyId> {
         // One past the bits may be.
         k >= 64 || bits & (1 << k) != 0
     };
-    (f.params.iter().enumerate())
+    let written: Vec<TyId> = (f.params.iter().enumerate())
         .filter(|(_, p)| p.mode == PassMode::Borrow)
         .filter(|(i, _)| changed(*i))
         .map(|(_, p)| p.ty)
-        .collect()
+        .collect();
+    (!written.is_empty()).then_some(written)
 }
 
 /// [`code_written`] of the hooks and function values that write and `keep` says (`keep` is asked of
@@ -352,7 +359,7 @@ fn fn_value_writes(
     };
     for i in all {
         let d = DefId(i as u32);
-        let Some(Def::Fn(f)) = &cx.defs[i] else {
+        let Some(own) = cx.code_answer(d, |k| &k.value_writes, |cx| value_writes(cx, d)) else {
             continue;
         };
         let instances = match named.get(&d) {
@@ -360,20 +367,8 @@ fn fn_value_writes(
             None if cx.fn_info(d).kind == FnKind::Closure => vec![vec![]],
             None => continue,
         };
-        // Written: marked `mutable` when its function was demoted for being a value, or still
-        // `BorrowMut` (a generic function's value goes through a wrapper, which keeps it).
-        let locals = &f.body.locals;
-        let modes = &cx.fn_info(d).params;
-        let first = f.params.len().saturating_sub(modes.len());
-        let written: Vec<TyId> = (f.params.iter().enumerate())
-            .filter(|(k, p)| {
-                locals.get(p.local.0 as usize).is_some_and(|l| l.mutable)
-                    || (k.checked_sub(first).and_then(|k| modes.get(k)))
-                        .is_some_and(|m| m.mode == PassMode::BorrowMut)
-            })
-            .map(|(_, p)| p.ty)
-            .chain(f.self_ty.filter(|_| writes_this(d)))
-            .collect();
+        let this = own.this.filter(|_| writes_this(d));
+        let written: Vec<TyId> = own.params.iter().copied().chain(this).collect();
         if written.is_empty() || !keep(d) {
             continue;
         }
@@ -383,6 +378,44 @@ fn fn_value_writes(
         }
     }
     (out, ifaces)
+}
+
+/// What function `d` writes when it is called as a value ([`fn_value_writes`]).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ValueWrites {
+    /// The types of the params it writes.
+    params: Vec<TyId>,
+    /// The type of its `this`, when it writes that.
+    this: Option<TyId>,
+}
+
+/// [`ValueWrites`] of `d`; `None`: nothing.
+pub(crate) fn value_writes(cx: &Ctx, d: DefId) -> Option<ValueWrites> {
+    let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
+        return None;
+    };
+    // Written: marked `mutable` when its function was demoted for being a value, or still
+    // `BorrowMut` (a generic function's value goes through a wrapper, which keeps it).
+    let locals = &f.body.locals;
+    let info = cx.fn_info(d);
+    let modes = &info.params;
+    let first = f.params.len().saturating_sub(modes.len());
+    let params: Vec<TyId> = (f.params.iter().enumerate())
+        .filter(|(k, p)| {
+            locals.get(p.local.0 as usize).is_some_and(|l| l.mutable)
+                || (k.checked_sub(first).and_then(|k| modes.get(k)))
+                    .is_some_and(|m| m.mode == PassMode::BorrowMut)
+        })
+        .map(|(_, p)| p.ty)
+        .collect();
+    let writes_this = (info.this.as_ref()).is_some_and(|t| t.mode == PassMode::BorrowMut);
+    let this = f.self_ty.filter(|_| writes_this);
+    (!params.is_empty() || this.is_some()).then_some(ValueWrites { params, this })
+}
+
+// The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
+crate::units::codec::structs! {
+    ValueWrites { params, this, }
 }
 
 /// The types function values write, each with its instance's type arguments, and the interfaces

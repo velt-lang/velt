@@ -46,8 +46,8 @@ pub(crate) struct Ctx<'m> {
     /// check by units holds it for a std function its walk doesn't reach, as a whole-program
     /// check holds one for a function lazy std leaves unchecked, without decoding the function.
     pub(crate) std_stubs: DefTable<Option<Def>>,
-    /// What the live walk finds in std's definitions, kept (`body::lazy_std::live::kept`).
-    pub(crate) std_walks: DefTable<Option<crate::body::lazy_std::Walk>>,
+    /// What std's unit keeps of the code of its definitions (`units::code`).
+    pub(crate) std_code: DefTable<crate::units::code::StdCode>,
     pub def_spans: DefTable<Span>,
     /// The check is by units (`CheckOptions::units`, `crate::units`).
     pub units: bool,

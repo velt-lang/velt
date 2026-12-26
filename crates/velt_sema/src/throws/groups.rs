@@ -172,7 +172,7 @@ pub(crate) fn build(cx: &mut Ctx) -> Groups {
             groups.list.len() - 1
         });
         match uf.nodes[i] {
-            Node::Def(d) if cx.try_fn(d).is_some_and(|f| f.is_generator) => {}
+            Node::Def(d) if is_generator(cx, d) => {}
             Node::Def(d) => {
                 groups.of.insert(d, g);
                 groups.list[g].members.push(d);
@@ -221,6 +221,14 @@ pub(crate) fn build(cx: &mut Ctx) -> Groups {
         set_bound(cx, &mut groups.list[g], b);
     }
     groups
+}
+
+/// Is function `d` a generator? One of std's not read yet is told by its unit's summary.
+fn is_generator(cx: &Ctx, d: DefId) -> bool {
+    match cx.info.is_decoded(d.0 as usize) {
+        true => cx.try_fn(d).is_some_and(|f| f.is_generator),
+        false => cx.unit_sums.generators.binary_search(&d).is_ok(),
+    }
 }
 
 fn set_bound(cx: &mut Ctx, g: &mut Group, b: GroupBound) {

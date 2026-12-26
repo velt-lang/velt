@@ -191,6 +191,12 @@ impl<T> DefTable<T> {
         self.items.get(i).expect("ICE: decoded entry")
     }
 
+    /// Was entry `i` decoded, or made here? One that wasn't is as its unit has it: a write decodes
+    /// it first.
+    pub(crate) fn is_decoded(&self, i: usize) -> bool {
+        self.items.get(i).is_some()
+    }
+
     /// Entry `i` to write, decoded if it wasn't.
     fn at_mut(&mut self, i: usize) -> &mut T {
         self.written(i);

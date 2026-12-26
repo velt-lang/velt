@@ -21,6 +21,7 @@
 pub(crate) mod asked;
 pub(crate) mod at;
 pub(crate) mod body_facts;
+pub(crate) mod code;
 pub(crate) mod codec;
 pub(crate) mod disk;
 pub(crate) mod glue;
@@ -172,6 +173,8 @@ pub struct Summaries {
     /// The unit's `private` methods, sorted (`any::dyn_members`, which leaves std's out of a
     /// class's `any` table without reading each method's record).
     pub(crate) private_fns: Vec<crate::hir::DefId>,
+    /// The unit's generators, sorted (`throws::groups`, which asks it of every implementation).
+    pub(crate) generators: Vec<crate::hir::DefId>,
     /// Does any of the unit's functions share a `Mutex` or `RwLock` held by value in a capture
     /// (`lock_copies`)?
     pub(crate) shares_lock: bool,
@@ -277,7 +280,7 @@ codec::structs! {
         json_needs, state_facts, locked, calls, assigned, module_edges, senders, installers, shared_readers, asked, impls, member_readers, typed_throws,
         declared_modes, declared_now, trap_sites, copies, body_spans, copies_lens, left_out_calls, left_out_general, raised, known,
         converted, reads_direct_writes, methods_by_owner, subclasses, primitive_classes, value_of_classes, gives_options, places, slots,
-        generated_fns, leading_calls, leading_field_calls, host_fns, closures, private_fns, shares_lock, union_uses,
+        generated_fns, leading_calls, leading_field_calls, host_fns, closures, private_fns, generators, shares_lock, union_uses,
     }
     Users { fns, outside, }
 }
@@ -458,8 +461,8 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     }
     // Their stubs, with the error types so finished.
     cx.std_stubs = std_stubs(cx);
-    // What the walk of a program's std code finds in each, so that it reads none of them.
-    cx.std_walks = crate::body::lazy_std::std_walks(cx);
+    // What a check's passes over the code of a program find in each, so that they read none.
+    cx.std_code = code::keep(cx);
     cx.unit_sums.host_fns = (0..cx.info.len())
         .filter(|&i| matches!(&cx.info[i], crate::defs::DefInfo::Fn(f) if f.host.is_some()))
         .map(|i| crate::hir::DefId(i as u32))
@@ -472,6 +475,10 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
         .collect();
     cx.unit_sums.private_fns = (0..cx.info.len())
         .filter(|&i| matches!(&cx.info[i], crate::defs::DefInfo::Fn(f) if f.is_private))
+        .map(|i| crate::hir::DefId(i as u32))
+        .collect();
+    cx.unit_sums.generators = (0..cx.info.len())
+        .filter(|&i| matches!(&cx.info[i], crate::defs::DefInfo::Fn(f) if f.is_generator))
         .map(|i| crate::hir::DefId(i as u32))
         .collect();
     cx.unit_sums.shares_lock = crate::lock_copies::in_unit(cx);
