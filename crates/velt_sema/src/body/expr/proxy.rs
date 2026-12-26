@@ -468,7 +468,9 @@ impl crate::ctx::Ctx<'_> {
     /// [`FnCx::program_makes_proxies`] after the bodies are checked: may a frozen object be written,
     /// or frozen, through a typed proxy or a view of it (`crate::freezable`)?
     pub(crate) fn sees_through_objects(&mut self) -> bool {
-        self.object_impls.views.expected && self.loads_adt("Proxy")
+        // (A check that nothing lowers may expect views without `Proxy`'s code, `view_refusal::early`.)
+        let checks = !crate::body::lazy_std::lowers(self);
+        self.object_impls.views.expected && (checks || self.loads_adt("Proxy"))
             || self.program_constructs_proxies()
     }
 

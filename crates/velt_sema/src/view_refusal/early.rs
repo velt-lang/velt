@@ -137,6 +137,9 @@ pub(crate) fn extends(cx: &Ctx, who: &'static str) -> bool {
 pub(crate) fn decide(cx: &mut Ctx) {
     let views = &cx.object_impls.views;
     let std = cx.units_stage == crate::units::Stage::Std;
+    if std::env::var_os("VELT_VIEWS_WHO").is_some() {
+        eprintln!("VIEWS-DECIDE refused {} asked {} expected {} found {:?}", views.refused, views.asked(), views.expected, cx.views_early.found.map(|f| f != Found::None));
+    }
     if std || views.refused || !views.asked() || cx.any.is_none() || off() {
         return;
     }
@@ -157,6 +160,9 @@ pub(crate) fn decide(cx: &mut Ctx) {
         None => ask(cx),
     };
     cx.views_early.found = Some(found);
+    if std::env::var_os("VELT_VIEWS_WHO").is_some() {
+        eprintln!("VIEWS-FOUND {}", found != Found::None);
+    }
     let Found::Views { extends } = found else {
         return;
     };
@@ -184,6 +190,11 @@ pub(crate) fn decide(cx: &mut Ctx) {
                 cx.object_impls.views.tests.push(t);
             }
         }
+    }
+    if checks {
+        // Nothing lowers the program: it needs no code of `Proxy`'s, and loading it here would have
+        // the driver start over without its table of std's functions.
+        return;
     }
     crate::object_view_demand::demand_proxy(cx);
     // The hooks of keys that views add are live from here on, with what they reach.
