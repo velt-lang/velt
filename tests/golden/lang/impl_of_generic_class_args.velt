@@ -1,0 +1,86 @@
+// check: no leaks
+// A generic class implements its interface at arguments that name its type parameters inside an
+// object type, a function type, a union, a literal or a default, held as `any` and passed where
+// the interface is a bound.
+type Job<T> = { run: (x: T) => T; label: string };
+
+interface Works<T, F> {
+  work(f: F, x: T): string;
+}
+
+class Two<K, V> implements Works<V, Job<V>> {
+  constructor(public k: K, public v: V) {}
+  work(f: Job<V>, x: V): string {
+    return `${this.k} ${f.label} ${f.run(x)} ${f.run(this.v)}`;
+  }
+}
+
+class Defaulted<T = string> implements Works<T, { run: () => void; items: Job<T>[] }> {
+  constructor(public t: T) {}
+  work(f: { run: () => void; items: Job<T>[] }, x: T): string {
+    f.run();
+    return f.items.map((j) => `${j.label}${j.run(x)}`).join(",") + this.t;
+  }
+}
+
+class Tagged<T> implements Works<T | null, { kind: "a" | "b"; get: () => T | null }> {
+  constructor(public t: T) {}
+  work(f: { kind: "a" | "b"; get: () => T | null }, x: T | null): string {
+    return `${f.kind} ${f.get()} ${x} ${this.t}`;
+  }
+}
+
+class Nested<T> implements Works<T[], Map<string, Job<T[]>>> {
+  constructor(public t: T) {}
+  work(f: Map<string, Job<T[]>>, x: T[]): string {
+    return [...f.values()].map((j) => `${j.label}:${j.run(x).length}`).join(" ");
+  }
+}
+
+const twice: Job<number> = { run: (x) => x * 2, label: "twice" };
+const picky: Job<number> = {
+  run: (x) => {
+    if (x > 9) {
+      throw new Error(`no ${x}`);
+    }
+    return x + 1;
+  },
+  label: "picky",
+};
+
+function through<W extends Works<number, Job<number>>>(w: W, f: Job<number>, x: number): string {
+  try {
+    return w.work(f, x);
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+console.log(through(new Two("k", 3), twice, 4), through(new Two(true, 3), picky, 10));
+
+const held: any[] = [new Two("h", 5), new Two(1, 2)];
+for (const h of held) {
+  console.log(through(h as Works<number, Job<number>>, twice, 1));
+}
+let ran = 0;
+const items: Job<string>[] = [{ run: (s: string) => s + "!", label: "l" }];
+const d: Works<string, { run: () => void; items: Job<string>[] }> = new Defaulted("d");
+console.log(
+  d.work(
+    {
+      run: () => {
+        ran++;
+      },
+      items,
+    },
+    "x",
+  ),
+  ran,
+);
+const tagged: any = new Tagged(7);
+const t = tagged as Works<number | null, { kind: "a" | "b"; get: () => number | null }>;
+console.log(t.work({ kind: "b", get: () => null }, 1), t.work({ kind: "a", get: () => 2 }, null));
+const jobs = new Map<string, Job<number[]>>();
+jobs.set("j", { run: (xs) => xs.concat(xs), label: "j" });
+const n: Works<number[], Map<string, Job<number[]>>> = new Nested(1);
+console.log(n.work(jobs, [1, 2, 3]));

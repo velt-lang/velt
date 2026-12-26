@@ -259,7 +259,11 @@ impl FnLower<'_, '_> {
         let (mut argv, mut params) = self.borrow_args(args, arg_modes, receiver_mut, on.as_mut());
         let open = on.as_mut().and_then(Self::open_of);
         let first = match on {
-            Some(on) => self.spawned_first(on),
+            Some(on) => {
+                // Until the spawn released the rest of what it was given (async_fn/spawn.rs).
+                self.cell_check_handing(true);
+                self.spawned_first(on)
+            }
             None => first,
         };
         argv.insert(0, first.clone());
