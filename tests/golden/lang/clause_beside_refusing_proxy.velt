@@ -1,0 +1,92 @@
+// A program with a proxy whose `set` trap may refuse a write: a function with a `throws` clause may
+// still write fields. Nothing at such a write says that it throws, so the clause needn't name the
+// `TypeError` (http-server's own functions have such clauses). When the object is that proxy, the
+// caller's `catch` takes the error. Prints what Node prints without the clauses.
+class Shut extends Error {}
+
+class Desk {
+  open: boolean = true;
+  left: number = 2;
+}
+
+interface Asks {
+  ask(d: Desk): void throws Shut;
+}
+
+class Clerk implements Asks {
+  ask(d: Desk): void {
+    d.left -= 1;
+  }
+}
+
+function guarded<T extends object>(t: T): T {
+  return new Proxy(t, {
+    get(target: any, key: string | symbol): any {
+      return Reflect.get(target, key);
+    },
+    set(target: any, key: string | symbol, v: any): boolean {
+      return v >= 0 && Reflect.set(target, key, v);
+    },
+  }) as T;
+}
+
+function lower(d: Desk): void {
+  d.left -= 1;
+}
+
+function ask(d: Desk): void throws Shut {
+  if (!d.open) {
+    throw new Shut("closed");
+  }
+  lower(d);
+  d.open = d.left > 0;
+}
+
+async function askLater(d: Desk): Promise<number> throws Shut {
+  await null;
+  ask(d);
+  d.left += 0;
+  return d.left;
+}
+
+function close(d: Desk): void throws never {
+  d.open = false;
+}
+
+function told(e: unknown): string {
+  return e instanceof Error ? `${e instanceof Shut} ${e instanceof TypeError}` : "other";
+}
+
+function tries(d: Desk): void {
+  for (let i = 0; i < 4; i++) {
+    try {
+      ask(d);
+      console.log(d.left, d.open);
+    } catch (e) {
+      console.log(told(e), d.left);
+    }
+  }
+}
+
+async function main() {
+  tries(new Desk());
+  const g = guarded(new Desk());
+  tries(g);
+  g.open = true;
+  try {
+    ask(g);
+  } catch (e) {
+    console.log("refused", told(e));
+  }
+  try {
+    new Clerk().ask(g);
+  } catch (e) {
+    console.log("refused", told(e));
+  }
+  g.left = 2;
+  console.log(await askLater(g));
+  close(g);
+  console.log(await askLater(g).catch((e) => told(e)));
+}
+
+main();
