@@ -142,7 +142,7 @@ pub(super) fn matrix_roles(cx: &Ctx) -> Vec<(DefId, u8)> {
 
 /// Where decorator `role` stands on `target`.
 fn mark(cx: &Ctx, role: DefId, target: DecoratorTarget) -> Option<Span> {
-    let uses = cx.decorator_uses.get(&target)?;
+    let uses = cx.decorator_uses.filling().get(&target)?;
     uses.iter().find(|u| u.def == role).map(|u| u.span)
 }
 

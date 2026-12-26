@@ -64,7 +64,7 @@ impl FnCx<'_, '_> {
     /// The use of `@targetFeature` on function `d` (found by its role, never by the name it is
     /// imported under), if any.
     fn target_use(&self, d: DefId) -> Option<&hir::Decorator> {
-        let uses = self.cx.decorator_uses.get(&DecoratorTarget::Def(d))?;
+        let uses = self.cx.decorator_uses.of(d).get(&DecoratorTarget::Def(d))?;
         let Some(Item::Def(role)) = self.cx.std_def(std_hook!(decorator_target_feature)) else {
             return None;
         };
@@ -124,7 +124,7 @@ impl FnCx<'_, '_> {
             ));
         }
         let exported = (self.cx.std_def(std_hook!(decorator_export)))
-            .zip(self.cx.decorator_uses.get(&DecoratorTarget::Def(d)))
+            .zip(self.cx.decorator_uses.of(d).get(&DecoratorTarget::Def(d)))
             .is_some_and(|(e, uses)| uses.iter().any(|u| Some(Item::Def(u.def)) == Some(e)));
         if exported {
             return Some((

@@ -7,6 +7,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{Diagnostic, Diagnostics, Span};
 
 use crate::defs::{AliasInfo, DefInfo, Extension};
+use crate::filled::Filled;
 use crate::hir::{Def, DefId, ImplDef, LocalId, TyId};
 use crate::types::Types;
 use crate::SourceModule;
@@ -491,7 +492,18 @@ pub(crate) struct Ctx<'m> {
     /// Names bound in each nested definition's enclosing functions ("cannot capture" error).
     pub nested_locals: FxHashMap<DefId, Vec<String>>,
     /// The compile-time decorators checked so far (`crate::decorators`).
-    pub decorator_uses: FxHashMap<crate::hir::DecoratorTarget, Vec<crate::hir::Decorator>>,
+    pub decorator_uses: Filled<FxHashMap<crate::hir::DecoratorTarget, Vec<crate::hir::Decorator>>>,
+    /// Whether the interfaces' methods have their parameters' defaults (`body::iface_defaults`).
+    pub iface_defaults: Filled<()>,
+    /// Whether the default-filling vtable entries have their bodies
+    /// (`body::expr::virtual_defaults::build_fill_bodies`).
+    pub fill_bodies: Filled<()>,
+    /// Whether the variables of the properties of `globalThis` have their names
+    /// (`global_this::declare`).
+    pub global_slots: Filled<()>,
+    /// Whether the fields without a stated type have the one of their initializer
+    /// (`field_inference::infer`).
+    pub inferred_fields: Filled<()>,
     /// The functions marked `@gpu` and the calls of `gpuCode` (`crate::gpu`).
     pub gpu: crate::gpu::Gpu,
     /// The functions C calls (`@export`, `crate::decorators::export`) checked so far.

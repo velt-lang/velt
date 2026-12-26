@@ -113,7 +113,12 @@ pub(crate) fn decl_of<'m>(f: &FnInfo<'m>) -> Option<&'m ast::FnSig> {
 /// Check every declaration of a decorator, and every use, of the definitions from `from` on (a
 /// whole program's from 0, std modules added during the check from where they start).
 pub(crate) fn check(cx: &mut Ctx, from: u32) {
+    if crate::filled::left_out(cx, "decorator_uses") {
+        return;
+    }
     check_from(cx, from, false);
+    let end = cx.info.len() as u32;
+    cx.decorator_uses.settle(from, end);
 }
 
 /// Checks the uses on the functions from `from` on before a signature asks for the result of a
@@ -121,10 +126,14 @@ pub(crate) fn check(cx: &mut Ctx, from: u32) {
 /// features of a function it calls, a function marked `@gpu`, the variant a call takes). Not those
 /// on a function whose own signature waits: [`check`] does them, with the rest.
 pub(crate) fn check_before_bodies(cx: &mut Ctx, from: u32) {
-    check_from(cx, from, true);
+    let left = check_from(cx, from, true);
+    let end = cx.info.len() as u32;
+    cx.decorator_uses.settle_early(from, end, left);
 }
 
-fn check_from<'m>(cx: &mut Ctx<'m>, from: u32, before_bodies: bool) {
+/// The definitions `before_bodies` leaves for [`check`].
+fn check_from<'m>(cx: &mut Ctx<'m>, from: u32, before_bodies: bool) -> Vec<DefId> {
+    let mut left = vec![];
     let mut properties = AbstractProperties::default();
     let roles = known::Roles::find(cx);
     let export_role = export::role(cx);
@@ -142,6 +151,7 @@ fn check_from<'m>(cx: &mut Ctx<'m>, from: u32, before_bodies: bool) {
                 let decorated = !sig.decorators.is_empty()
                     || sig.params.iter().any(|p| !p.decorators.is_empty());
                 if before_bodies && cx.sigq.deferred_sigs.contains_key(&d) {
+                    left.push(d);
                     continue;
                 }
                 if sig.is_decorator && !before_bodies {
@@ -191,9 +201,11 @@ fn check_from<'m>(cx: &mut Ctx<'m>, from: u32, before_bodies: bool) {
                 layout::check(cx, d, true);
                 acyclic::check(cx, d);
             }
+            DefInfo::Adt(_) | DefInfo::Enum(_) => left.push(d),
             _ => {}
         }
     }
+    left
 }
 
 /// `property`: `sig` is an abstract property's getter ([`AbstractProperties`]).
@@ -546,7 +558,7 @@ fn uses<'m>(
         }
     }
     if let Some(target) = target.filter(|_| !out.is_empty()) {
-        cx.decorator_uses.insert(target, out);
+        cx.decorator_uses.fill().insert(target, out);
     }
 }
 

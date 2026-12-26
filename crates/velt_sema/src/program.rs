@@ -444,7 +444,9 @@ fn build(
         any_fn_views,
         object_views,
         generated: generated.into_iter().collect(),
-        decorators: std::mem::take(&mut cx.decorator_uses).into_iter().collect(),
+        decorators: std::mem::take(cx.decorator_uses.fill())
+            .into_iter()
+            .collect(),
         c_callbacks,
         c_exports: std::mem::take(&mut cx.c_exports),
         key_orders: {

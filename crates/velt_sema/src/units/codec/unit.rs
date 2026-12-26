@@ -24,15 +24,16 @@ use crate::SourceModule;
 /// the rest ([`checksum`]).
 pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\xc3";
 
-/// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
-/// caller's, what every check installs again), `memo` (built again on demand: one built over a
-/// unit's definitions alone is stale once a later unit's are added, [`clear_memos`]) and
-/// `empty` (state of one pass, or the app's alone: at a unit's end as `Ctx::over` makes it,
-/// which a test checks, [`empty_fields_differing`]). Generates the field walk of the encoder and
-/// decoder.
+/// The fields of `Ctx` a unit saves (`save`, and `filled`, by the pass that fills it), in order,
+/// then those it does not: `skip` (the caller's, what every check installs again), `memo` (built
+/// again on demand: one built over a unit's definitions alone is stale once a later unit's are
+/// added, [`clear_memos`]) and `empty` (state of one pass, or the app's alone: at a unit's end as
+/// `Ctx::over` makes it, which a test checks, [`empty_fields_differing`]). Generates the field walk
+/// of the encoder and decoder.
 macro_rules! unit_fields {
     (
         save: [$($p:ident),* $(,)?],
+        filled: [$($f:ident by $pass:literal of $whose:ident),* $(,)?],
         special: [$($sp:ident),* $(,)?],
         skip: [$($s:ident),* $(,)?],
         memo: [$($m:ident),* $(,)?],
@@ -47,13 +48,27 @@ macro_rules! unit_fields {
             cx.objects.hidden = None;
         }
 
+        /// The definitions from `from` on are being collected: what the passes between collection and
+        /// bodies fill is not there for them yet ([`crate::filled`]). `program`: the program's are
+        /// among them, not only std's.
+        pub(crate) fn expect_passes(cx: &mut Ctx, from: u32, program: bool) {
+            $(if program || stringify!($whose) == "any" {
+                cx.$f.expect(from, (stringify!($f), $pass));
+            })*
+        }
+
         /// Encode the saved fields of `cx`, with the bytes each took.
         fn enc_fields(cx: &Ctx, w: &mut Writer, sizes: &mut Vec<(&'static str, usize)>) {
-            let Ctx { $($p,)* $($sp,)* $($s: _,)* $($m: _,)* $($e: _,)* } = cx;
+            let Ctx { $($p,)* $($f,)* $($sp,)* $($s: _,)* $($m: _,)* $($e: _,)* } = cx;
             $(
                 let at = w.out.len();
                 Codec::enc($p, w);
                 sizes.push((stringify!($p), w.out.len() - at));
+            )*
+            $(
+                let at = w.out.len();
+                Codec::enc($f, w);
+                sizes.push((stringify!($f), w.out.len() - at));
             )*
             $(
                 let at = w.out.len();
@@ -66,6 +81,7 @@ macro_rules! unit_fields {
             $(
                 cx.$p = Codec::dec(r);
             )*
+            $(cx.$f = Codec::dec(r);)*
             $(special::dec(stringify!($sp), &mut cx.$sp, r);)*
         }
 
@@ -102,13 +118,22 @@ unit_fields! {
         frozen_reads, added_props, added_hidden,
         cpu_targets, provisional_slots, literal_ifaces, literal_structs, dynamic_fn_closures, written_throws_fns, iface_adapters,
         dyn_iface_targets, fn_views, fn_sites, promise_forwarders, nested, nested_locals,
-        decorator_uses, c_exports, c_thunks, any_thread_callbacks, native_callbacks, key_orders, literal_orders, enclosing_class, static_this, static_copies,
+        c_exports, c_thunks, any_thread_callbacks, native_callbacks, key_orders, literal_orders, enclosing_class, static_this, static_copies,
         static_copy_of,
         generator_values, delegate_closes, overload_sets, callback_wrappers, kept_fns, kept_consts,
         symbol_keys,
         held_borrows_used, object_copies, method_facts, super_calls, throwing_ops, type_defaults, diags,
         widening_values, recursive_union_instances, js_api_modules, glue_bodies, method_writes,
         var_union_matches,
+    ],
+    // Saved, and filled between collection and bodies by a pass: who adds one names the pass, which
+    // settles it (`crate::filled`). `of any`: for std's definitions too, `of program`: std has none.
+    filled: [
+        decorator_uses by "decorators::check" of any,
+        iface_defaults by "body::iface_defaults" of any,
+        fill_bodies by "virtual_defaults::build_fill_bodies" of any,
+        global_slots by "global_this::declare" of program,
+        inferred_fields by "field_inference::infer" of program,
     ],
     // Saved in part (`special`).
     special: [sigq, type_level, gen],

@@ -78,7 +78,7 @@ pub(crate) fn transparent_field(cx: &mut Ctx, t: TyId) -> Option<TyId> {
 
 /// The uses of `@repr` and `@align` among those recorded for type `d` (`is_enum`: an enum's).
 pub(super) fn check(cx: &mut Ctx, d: DefId, is_enum: bool) {
-    let Some(uses) = cx.decorator_uses.get(&DecoratorTarget::Def(d)) else {
+    let Some(uses) = cx.decorator_uses.filling().get(&DecoratorTarget::Def(d)) else {
         return;
     };
     let (repr, align) = (

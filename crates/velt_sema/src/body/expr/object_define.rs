@@ -408,6 +408,7 @@ impl FnCx<'_, '_> {
             );
             return self.error_expr(span);
         }
+        self.cx.global_slots.all();
         if !self.cx.global_props.slots.contains_key(key) {
             if !self.cx.global_props.write_only.contains(key) {
                 return self.error_expr(span); // reported by the rewrite: no type

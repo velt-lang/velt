@@ -97,7 +97,7 @@ pub(crate) fn hidden(own: &[String], m: &ast::Method) -> bool {
 /// A use of `@own()` on function `d` is on an instance member of a class declared in std.
 pub(super) fn check(cx: &mut Ctx, d: DefId) {
     let Some(want) = role(cx) else { return };
-    let Some(uses) = cx.decorator_uses.get(&DecoratorTarget::Def(d)) else {
+    let Some(uses) = cx.decorator_uses.filling().get(&DecoratorTarget::Def(d)) else {
         return;
     };
     let Some(span): Option<Span> = uses.iter().find(|u| u.def == want).map(|u| u.span) else {

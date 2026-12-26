@@ -241,7 +241,7 @@ impl FnCx<'_, '_> {
                 if matches!(e.kind, H::Global(_))
                     && module != self.module
                     && what == "assign to"
-                    && !self.cx.global_props.is_slot(d)
+                    && !self.cx.is_global_slot(d)
                 {
                     self.cx.error(
                         velt_common::Diagnostic::error(

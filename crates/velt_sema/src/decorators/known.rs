@@ -229,7 +229,7 @@ pub(super) fn function_hints(
     sig: &ast::FnSig,
     is_abstract: bool,
 ) {
-    let Some(uses) = cx.decorator_uses.get(&DecoratorTarget::Def(d)) else {
+    let Some(uses) = cx.decorator_uses.filling().get(&DecoratorTarget::Def(d)) else {
         return;
     };
     let kind = cx.fn_info(d).kind;
@@ -335,7 +335,7 @@ pub(super) fn variant(cx: &mut Ctx, roles: Roles, d: DefId, sig: &ast::FnSig) {
     let Some(role) = roles.variant else {
         return;
     };
-    let Some(uses) = cx.decorator_uses.get(&DecoratorTarget::Def(d)) else {
+    let Some(uses) = cx.decorator_uses.filling().get(&DecoratorTarget::Def(d)) else {
         return;
     };
     let Some(u) = uses.iter().find(|u| u.def == role).cloned() else {

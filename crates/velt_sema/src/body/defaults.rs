@@ -561,30 +561,47 @@ pub(crate) fn untyped_param(cx: &mut Ctx, module: usize, e: &ast::Expr) -> TyId 
 /// collected: from then on any step may check a body for its result (a field's inferred type, a
 /// decorator, a module constant, a class's field), and a call in it through an interface needs them.
 pub(crate) fn iface_defaults(cx: &mut Ctx, from: u32) {
+    if crate::filled::left_out(cx, "iface_defaults") {
+        return;
+    }
     fill_iface_defaults(cx, from, false);
+    let end = cx.info.len() as u32;
+    cx.iface_defaults.settle(from, end);
 }
 
 /// [`iface_defaults`] before a signature asks for the result of a function (`ReturnType<typeof
 /// f>`), whose body is checked while signatures are collected: those of optional
 /// and rest parameters.
 pub(crate) fn iface_defaults_before_bodies(cx: &mut Ctx, from: u32) {
-    fill_iface_defaults(cx, from, true);
+    if crate::filled::left_out(cx, "iface_defaults") {
+        return;
+    }
+    let left = fill_iface_defaults(cx, from, true);
+    let end = cx.info.len() as u32;
+    cx.iface_defaults.settle_early(from, end, left);
 }
 
-fn fill_iface_defaults(cx: &mut Ctx, from: u32, before_bodies: bool) {
+/// The interfaces `before_bodies` leaves some defaults of for [`iface_defaults`].
+fn fill_iface_defaults(cx: &mut Ctx, from: u32, before_bodies: bool) -> Vec<DefId> {
     let ifaces: Vec<DefId> = (from..cx.info.len() as u32)
         .map(DefId)
         .filter(|d| cx.iface(*d).is_some_and(|i| i.decl.is_some()))
         .collect();
+    let mut left = vec![];
     for &d in &ifaces {
-        own_iface_defaults(cx, d, before_bodies);
+        if !own_iface_defaults(cx, d, before_bodies) {
+            left.push(d);
+        }
     }
     for &d in &ifaces {
         inherited_iface_defaults(cx, d);
     }
+    left
 }
 
-fn own_iface_defaults(cx: &mut Ctx, d: DefId, before_bodies: bool) {
+/// Whether all of `d`'s own are filled.
+fn own_iface_defaults(cx: &mut Ctx, d: DefId, before_bodies: bool) -> bool {
+    let mut all = true;
     let i = cx.iface(d).expect("ICE: iface");
     let (decl, module, qual) = (
         i.decl.get().expect("ICE: decl"),
@@ -604,6 +621,7 @@ fn own_iface_defaults(cx: &mut Ctx, d: DefId, before_bodies: bool) {
         for (k, p) in m.sig.params.iter().enumerate() {
             let Some(e) = &p.default else { continue };
             if before_bodies && !(p.optional || p.rest) {
+                all = false;
                 continue;
             }
             // A signature reported as an overload the method can't hold has parameters of its
@@ -621,6 +639,7 @@ fn own_iface_defaults(cx: &mut Ctx, d: DefId, before_bodies: bool) {
             iface_method_mut(cx, d, slot).params[k].default = Some(h);
         }
     }
+    all
 }
 
 fn iface_method_mut<'a>(

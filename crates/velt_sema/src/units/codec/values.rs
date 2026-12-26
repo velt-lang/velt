@@ -9,6 +9,11 @@ use super::content::Aside;
 use super::{Codec, Reader, Writer};
 use crate::hir::{DefId, LocalId, TyId};
 
+impl Codec for () {
+    fn enc(&self, _: &mut Writer) {}
+    fn dec(_: &mut Reader) -> Self {}
+}
+
 impl Codec for bool {
     fn enc(&self, w: &mut Writer) {
         w.byte(u8::from(*self));

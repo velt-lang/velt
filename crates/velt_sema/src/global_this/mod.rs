@@ -111,6 +111,14 @@ impl GlobalProps {
     }
 }
 
+impl Ctx<'_> {
+    /// [`GlobalProps::is_slot`], asked while a body is checked.
+    pub(crate) fn is_global_slot(&self, d: DefId) -> bool {
+        self.global_slots.of(d);
+        self.global_props.is_slot(d)
+    }
+}
+
 /// The variable standing for property `key` of `globalThis`.
 pub(crate) fn slot_name(key: &str) -> String {
     format!("{PREFIX}{key}")
@@ -318,6 +326,9 @@ fn member_type(key: &str, t: ast::TypeExpr) -> ast::TypeExpr {
 /// Make each property's variable visible from every module (after the declarations are
 /// collected).
 pub(crate) fn declare(cx: &mut Ctx) {
+    if crate::filled::left_out(cx, "global_slots") {
+        return;
+    }
     let homes: Vec<(String, usize)> = (cx.global_props.homes.iter())
         .map(|(k, m)| (k.clone(), *m))
         .collect();
@@ -329,6 +340,8 @@ pub(crate) fn declare(cx: &mut Ctx) {
         cx.prelude.insert(name, Item::Def(d));
         cx.global_props.slots.insert(key, d);
     }
+    let end = cx.info.len() as u32;
+    cx.global_slots.settle(0, end);
 }
 
 /// The asserted type at each site must give its property the type of the property's variable

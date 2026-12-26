@@ -154,6 +154,7 @@ impl FnCx<'_, '_> {
         let fslot = *slots.get(&fill_key(key, trailing))?;
         let entry = *self.cx.vtable_of(s)?.get(fslot as usize)?;
         let positions = self.cx.fills.get(&entry)?.positions.clone();
+        self.cx.fill_bodies.of(entry);
         let below = self.classes_below(s, slot);
         if below.iter().all(|&(_, m)| m == def) {
             return None;
@@ -244,6 +245,9 @@ impl FnCx<'_, '_> {
 /// `from` on: a std module may be added inside a try that is undone (an overload's), which must
 /// neither be refused for the error of one of the program's entries nor lose it.
 pub(crate) fn build_fill_bodies(cx: &mut Ctx, from: u32) {
+    if crate::filled::left_out(cx, "fill_bodies") {
+        return;
+    }
     super::converted_params::build(cx, from);
     super::converted_results::build(cx, from);
     let mut fills: Vec<(DefId, crate::collect::fill_defaults::Fill)> = (cx.fills.iter())
@@ -254,6 +258,8 @@ pub(crate) fn build_fill_bodies(cx: &mut Ctx, from: u32) {
     for (def, fill) in fills {
         fill_body(cx, def, fill.method, &fill.positions, fill.trailing);
     }
+    let end = cx.info.len() as u32;
+    cx.fill_bodies.settle(from, end);
 }
 
 fn fill_body(cx: &mut Ctx, def: DefId, m: DefId, positions: &[usize], trailing: Option<usize>) {

@@ -210,7 +210,7 @@ pub(super) fn check(cx: &mut Ctx, role: Option<DefId>, d: DefId, sig: &ast::FnSi
     let Some(role) = role else {
         return;
     };
-    let Some(uses) = cx.decorator_uses.get(&DecoratorTarget::Def(d)) else {
+    let Some(uses) = cx.decorator_uses.filling().get(&DecoratorTarget::Def(d)) else {
         return;
     };
     let Some(u) = uses.iter().find(|u| u.def == role) else {

@@ -170,6 +170,8 @@ impl FnCx<'_, '_> {
                 continue;
             };
             if let Some(slot) = i.methods.iter().position(|m| m.name == name) {
+                // A call leaves out the arguments that have defaults.
+                self.cx.iface_defaults.of(b.iface);
                 return Some(Resolved::Iface {
                     on_param,
                     iface: b.iface,

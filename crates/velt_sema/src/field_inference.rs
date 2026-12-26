@@ -267,6 +267,15 @@ pub(crate) fn field_type<'m>(
 /// Once the program is collected: finds the types of the fields still unknown. When some were
 /// found the check is to start over ([`starts_over`]); the others are reported otherwise.
 pub(crate) fn infer(cx: &mut Ctx) {
+    if crate::filled::left_out(cx, "inferred_fields") {
+        return;
+    }
+    infer_pending(cx);
+    let end = cx.info.len() as u32;
+    cx.inferred_fields.settle(0, end);
+}
+
+fn infer_pending(cx: &mut Ctx) {
     if cx.field_inference.pending.is_empty() {
         return;
     }
@@ -359,6 +368,10 @@ fn check(cx: &mut Ctx, i: usize) {
 pub(crate) fn demand(cx: &mut Ctx, d: DefId, name: &str) -> bool {
     let nested = cx.field_inference.checked.values();
     let nested = nested.filter(|c| matches!(c, Checked::Now)).count();
+    if nested == 0 {
+        // Read before [`infer`]: the field would seem to have no type.
+        cx.inferred_fields.of(d);
+    }
     if nested == 0 || nested > MAX_NESTED {
         return false;
     }

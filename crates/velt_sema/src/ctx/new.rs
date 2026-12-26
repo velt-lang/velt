@@ -15,6 +15,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{Ctx, DefTable, ModuleScope};
+use crate::filled::Filled;
 use crate::types::Types;
 use crate::SourceModule;
 
@@ -247,7 +248,11 @@ impl<'m> Ctx<'m> {
             promise_forwarders: vec![],
             nested: vec![],
             nested_locals: FxHashMap::default(),
-            decorator_uses: FxHashMap::default(),
+            decorator_uses: Filled::default(),
+            iface_defaults: Filled::default(),
+            fill_bodies: Filled::default(),
+            global_slots: Filled::default(),
+            inferred_fields: Filled::default(),
             gpu: Default::default(),
             c_exports: vec![],
             decorated_checked: Default::default(),

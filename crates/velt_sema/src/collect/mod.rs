@@ -112,6 +112,7 @@ pub(crate) fn collect_generated(cx: &mut Ctx, ms: &[usize]) -> ItemDefs {
 
 pub(crate) fn collect(cx: &mut Ctx) -> ItemDefs {
     let mut items = ItemDefs::new();
+    crate::units::codec::unit::expect_passes(cx, 0, true);
     declare::declare_all(cx, &mut items);
     // Before any type is resolved: `any | null` is `any` (crate::unions).
     crate::any::add_impl(cx);
@@ -125,6 +126,7 @@ pub(crate) fn collect(cx: &mut Ctx) -> ItemDefs {
 /// app's are collected after std is frozen, as added modules ([`collect_added`]).
 pub(crate) fn collect_std(cx: &mut Ctx) {
     let mut items = ItemDefs::new();
+    crate::units::codec::unit::expect_passes(cx, 0, false);
     declare::declare_std(cx, &mut items);
     crate::any::add_impl(cx);
     let from = Added {
@@ -217,6 +219,7 @@ fn collect_added_in(cx: &mut Ctx, ms: &[usize], unit: Option<bool>) -> Added {
     if app {
         cx.bodies_ok = false;
     }
+    crate::units::codec::unit::expect_passes(cx, from.defs, app);
     declare::declare_added(cx, ms, &mut items);
     // An interface made of the added ones is filled once they are flattened, as at first.
     cx.unflattened_synth_ifaces();
