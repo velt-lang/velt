@@ -28,6 +28,7 @@ import {
 } from "./checks";
 import { isDefineLiteral } from "./fields";
 import { TsCompatFolders } from "./ts_compat";
+import { decodeNativeThreads } from "./whole_number";
 import { checkName, splitScoped } from "../names";
 
 /** Decodes one manifest's data, collecting problems. */
@@ -111,6 +112,8 @@ class Decoder {
         m.native = decodeNative(this.p, v);
       } else if (key == "allowNative") {
         m.allowNative = decodeAllowNative(this.p, v);
+      } else if (key == "nativeThreads") {
+        m.nativeThreads = decodeNativeThreads(this.p, v);
       } else if (key == "lint") {
         m.lint = decodeLint(this.p, v);
       } else if (key == "tsCompat") {

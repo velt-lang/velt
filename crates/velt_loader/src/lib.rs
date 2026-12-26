@@ -238,6 +238,7 @@ struct Loader<'a, 'o> {
     std_key: Option<PathBuf>,
     /// Loading extra roots: a taken or reserved module path gets a fallback instead of an error.
     extra_phase: bool,
+    preloaded: bool,  // [`more::preload`] has run.
     std_extras: bool, // Loading std's own files as extra roots ([`SourceModule::extra`]).
     /// Directory listings and probes ([`case`]), and the [`file_key`]s found so far.
     dir_names: case::DirNames,
@@ -456,7 +457,14 @@ impl Loader<'_, '_> {
         if let (Some(std), Some(std_key)) = (&self.opts.std_root, &self.std_key) {
             if key.starts_with(std_key) {
                 let std = Origin::Std(std.clone());
-                self.std_extras = true;
+                if !self.std_extras {
+                    // The program's, so before std's files that aren't.
+                    more::preload(self, queue);
+                    self.std_extras = true;
+                    if self.by_file.contains_key(&key) {
+                        return;
+                    }
+                }
                 match self.read(file) {
                     Ok(src) => {
                         let canonical = std.canonical(file);

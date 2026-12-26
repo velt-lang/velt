@@ -22,6 +22,7 @@ import {
 } from "./c_platform";
 import { Data, DataKind } from "./data";
 import { Problems } from "./problems";
+import { poolThreads } from "./whole_number";
 
 /** A C library of a package. */
 export class CLibrary {
@@ -44,6 +45,8 @@ export class CLibrary {
    * `extern "C"` functions the library is: `velt native build` builds it with cargo.
    */
   crate: string | null = null;
+  /** The most threads the library's pool runs its async calls on. */
+  threads: i32 | null = null;
 }
 
 /** Whether the package builds library `lib`: from C `sources` or a Rust `crate`, not `system`. */
@@ -183,6 +186,8 @@ function library(p: Problems, name: string, v: Data): CLibrary {
       headers(p, value, lib);
     } else if (key == "system") {
       system(p, value, lib);
+    } else if (key == "threads") {
+      lib.threads = poolThreads(p, value, key);
     } else if (key != "unchecked") {
       p.unknown(key);
     } else if (value.kind == DataKind.Bool) {

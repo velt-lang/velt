@@ -16,6 +16,9 @@ import { ANNOTATIONS, BODIES, HEAD, IMPORTS, WHOLE } from "./_whole";
 
 const REFUSED = "refused";
 
+/** The keys the package manager doesn't read yet: `workers` (#5224). */
+const UNREAD = ["workers", "process", "perWorker", "checked"];
+
 /**
  * Of how many cases one is compared. Each starts the compiler: milliseconds, but more than half a
  * second for a debug build on Windows, and one start after the other, so the thousands would take the
@@ -122,6 +125,25 @@ describe("both readers of package.velt agree", () => {
       ...VERSIONS.map((version): string => `${HEAD}{ name: "a", version: ${version} };`),
       ...FIELDS.map((field): string => withFields(field)),
     ]);
+  });
+
+  it("on every key the compiler reads", () => {
+    // The compiler's own list, so a key added there needs a case, which the package manager reads.
+    const schema = readFileSync(join(REPO, "crates/vpm/src/manifest/schema.rs"));
+    const from = schema.indexOf("pub const WORKSPACE");
+    const pkg = schema.slice(0, from) + schema.slice(schema.indexOf("\n];", from));
+    const cases = [...WHOLE, ...FIELDS.map(withFields)];
+    const read = cases.filter((text): bool => ours(text) != REFUSED);
+    const missing: string[] = [];
+    for (const m of pkg.matchAll(/key: "([A-Za-z0-9]+)"/g)) {
+      const key = m[1] ?? "";
+      const used = new RegExp(`(^|[ {])${key}: `);
+      if (!["name", "version", ...UNREAD].includes(key) && !read.some((f): bool => used.test(f))) {
+        missing.push(key);
+      }
+    }
+    expect(pkg).toContain("nativeThreads");
+    expect(missing).toEqual([]);
   });
 
   it("on names and version requirements", async () => {
