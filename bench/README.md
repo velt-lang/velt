@@ -14,6 +14,8 @@ results of the suites at this level and the lessons from past optimization work;
 | `nightly.sh` | the nightly guard: instructions of each benchmark (cachegrind) against a baseline: `bench/nightly.sh [--baseline FILE] [--out FILE] [--threshold PERCENT] [--velt PATH]` |
 | `compare_refs.sh` | `nightly.sh` for two git refs: `bench/compare_refs.sh BASE_REF HEAD_REF WORK_DIR [RUNS]` |
 | `run_vs_ref.py` | run speed of two releases: builds each ref's release compiler and runtime, builds the nightly's programs with both, and tabulates instructions, wall time and peak memory, marking rows more than 3% slower: `bench/run_vs_ref.py BASE_REF HEAD_REF WORK_DIR [--runs N]` (Linux, cachegrind) |
+| `all_vs_release.py` | every program under `bench/`, an installed release (as users have it, with its own runtime) against a tree: instructions, wall time and peak memory, the rows more than 3% worse first: `bench/all_vs_release.py PREFIX REF HEAD_TREE HEAD_VELT WORK_DIR [--runs N] [--jobs N] [--only SUBSTRING ...]` (Linux, cachegrind; an hour or two) |
+| `server_vs_release.py` | an HTTP and a WebSocket server built by the same two sides: instructions and processor time per request, memory idle, after the requests and per open connection (its header; the arguments of `all_vs_release.py`) |
 | `compiler_ab.sh`, `runtime_ab.sh` | instructions of every benchmark built by two commits' compilers, or linked against two runtimes |
 | `program_instr.sh`, `two_compilers_instr.sh` | instructions of chosen programs built by two refs, or by two `velt` binaries |
 | `vir_diff.sh`, `vir_identical.sh` | whether two compilers emit the same VIR for the benchmarks |
@@ -43,12 +45,13 @@ results of the suites at this level and the lessons from past optimization work;
 | `http/` | HTTP server scaling, middleware, TLS, and the fetch client | [RESULTS](http/RESULTS.md) |
 | `websocket/` | a WebSocket echo and broadcast server against Node, Bun and Rust | [README](websocket/README.md) |
 | `chat/` | a chat app (auth, JSON, SQLite, rooms) in Velt, Go, Bun and Node | [README](chat/README.md), [SPEC](chat/SPEC.md) |
-| `db/`, `sqlite/`, `feed/` | database clients against Node and Rust; SQLite rows; the feed API | [db README](db/README.md), [feed README](feed/README.md) |
+| `feed/` | the feed API on SQLite | [README](feed/README.md) |
 | `reload/` | `velt dev`: save to first response | [RESULTS](reload/RESULTS.md) |
 | `perf_lint/` | the programs behind `velt check --perf`'s rules | [README](perf_lint/README.md) |
 | `showcase/` | one run of every comparison on one machine, for the website | [README](showcase/README.md) |
 | `compile/`, `spread_order/`, `test_runner/`, `testspeed/` | compile time and memory, `velt test` throughput | [RESULTS](RESULTS.md#compile-time) |
 | `simd/`, `simd_bytes/`, `half/`, `crypto/` | SIMD kernels, `f16`, byte search and decoding, HKDF/HMAC | |
+| `sigx_page/` | no measurement: do pages made with sigx still build, print what Node prints, and in how many check rounds (`check.sh`) |
 | `any_matrix/`, `any_ops/`, `any_text/`, `key_order/`, `map_null/`, `union_view/`, `virtual_defaults/`, `array_view/`, `typed_array/`, `proxy/`, `ops/`, `inspect/`, `regex/`, `fs/`, `concurrent_map/`, `btree/`, `atomics/`, `fetch/`, `sigx/` | single-feature measurements (instruction counts or timings, some against Rust); each folder's script or program header says what it measures | |
 
 ## Performance docs

@@ -54,7 +54,7 @@ import {
   node,
   setObserved,
 } from "./weak_records";
-import { count, ld, ld64, vpush } from "./weak_mem";
+import { count, ld, ld64, vmake, vpush } from "./weak_mem";
 
 /** What `members` returns for a graph past the limit (a vector is never at address 1). */
 export const PAST_LIMIT: usize = 1;
@@ -84,8 +84,18 @@ export function members(h: usize, key: usize, value: usize, t: usize): usize {
   }
   root(g, k);
   reach(g, true, G_TO_KEY);
-  let out: usize = 0;
   const n = len(g);
+  let found: usize = 0;
+  for (let i: usize = 0; i < n; i++) {
+    if (marked(g, G_TO_KEY, i)) {
+      found += 1;
+    }
+  }
+  if (found === 0) {
+    return 0;
+  }
+  // The list lives as long as the entry: made once, as long as it is.
+  let out = vmake(found * 3);
   for (let i: usize = 0; i < n; i++) {
     if (marked(g, G_TO_KEY, i)) {
       out = vpush(out, obj(g, i));

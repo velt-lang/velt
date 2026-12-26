@@ -180,6 +180,7 @@ fn command_line_linking(
             entries: None,
             entry_facts: None,
             known: None,
+            same: None,
         }),
     );
     let (_, _, _, served) = shared.into_inner().unwrap();

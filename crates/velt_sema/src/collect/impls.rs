@@ -54,6 +54,20 @@ pub(super) fn build_impls(
     pending
 }
 
+/// The implementation of `b` for class or struct `d`, made after those of its `implements`
+/// (`crate::synth_ifaces` `partial.rs`).
+pub(crate) fn impl_of(cx: &mut Ctx, d: DefId, b: &Bound) -> Option<u32> {
+    let (mut getters, mut pending) = (Getters::default(), vec![]);
+    let (imp, setters) = check_impl(cx, d, b, (&mut getters, &mut pending))?;
+    cx.impls.push(imp);
+    let index = cx.impls.len() as u32 - 1;
+    if let Some(setters) = setters {
+        cx.note_setters(index, setters);
+    }
+    super::covariant::finish(cx, pending);
+    Some(index)
+}
+
 /// A class overriding a generic method of an interface that a base class implements gets an
 /// implementation of its own: a call through a type-parameter bound (`s.area<U>(…)` with
 /// `S extends Sh`) runs the method of the receiver's nearest implementation, statically, so
@@ -247,6 +261,10 @@ fn field_getters(
                 setters.push(src);
             }
         } else {
+            if let Some((_, ty)) = have {
+                // `kind = "circle" as const` is a `string` until something needs the literal.
+                cx.ask_literals(want, ty, p.span);
+            }
             let tn = cx.display(want);
             let (cname, iname) = (&p.cname, &p.iname);
             let mut d = Diagnostic::error(
@@ -350,7 +368,7 @@ pub(super) fn accessor_slot(
     want: TyId,
 ) -> DefId {
     let def = f.def();
-    cx.fn_info_mut(def).fixed_modes = true;
+    cx.fix_modes(def);
     match cx.vslot(d, key) {
         Some(slot) => trampoline(cx, d, self_ty, f, (slot, Some(want))),
         None => def,
@@ -388,7 +406,7 @@ fn impl_method(
                 check_method_sig(cx, def, &owner_args, names, &full_args, Some(imp), shorter);
             let later = cx.unless_converts.take();
             this_result_impl(cx, p, m, def, before);
-            cx.fn_info_mut(def).fixed_modes = true;
+            cx.fix_modes(def);
             // A result that converts to the interface's (`super::covariant`).
             let conv = want.and_then(|w| match later.is_some() {
                 true => Some(super::covariant::Conv::Later(w)),

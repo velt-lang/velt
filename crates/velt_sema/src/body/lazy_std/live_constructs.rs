@@ -8,6 +8,9 @@ use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{self, DefId, TyId, TyKind};
 
+#[path = "live_demanded.rs"]
+mod demanded;
+pub(super) use demanded::demanded_for;
 #[path = "live_expr_bits.rs"]
 mod expr_bits;
 pub(super) use expr_bits::{eq_bit, order_bit, pow_bit};
@@ -129,6 +132,10 @@ pub(crate) struct Assumed {
     pub(crate) field_types: crate::field_inference::Found,
     /// The unions of returned object literals known from the start (`crate::body::literal_unions`).
     pub(crate) literal_unions: Vec<String>,
+    /// No `catch` is read as written (`crate::body::expr::catch_as_written`).
+    pub(crate) strict_catches: bool,
+    /// No constant is kept for a function that is a part of it (`crate::kept_consts`).
+    pub(crate) no_fn_keeps: bool,
     pub(in super::super) constructs: ConstructSet,
     /// Live from the start: classes of values reported when thrown and not caught, and bodies
     /// that the code those passes make reaches, by `DefId` and name. Each is a collected
@@ -154,8 +161,20 @@ pub(crate) struct Assumed {
     /// The program reads objects through views, found only once the bodies were checked
     /// (`Ctx::views_too_late`): `Proxy` is loaded before them, as in a program that makes proxies.
     pub(crate) views: bool,
+    /// One of them adds a field to its object (`Views::extended`).
+    pub(crate) view_extends: bool,
     /// An operation a view can't do was found (`Ctx::views_refused`): no conversion makes one.
     pub(crate) no_views: bool,
+    /// An object literal with getters or setters stands where data is expected
+    /// (`Views::literals`): it is a view of its own object, as in a program that makes proxies.
+    pub(crate) literal_views: bool,
+    /// Conversions of objects with more fields that would lose a write (`Ctx::fills_stopped`).
+    pub(crate) no_fills: bool,
+    /// The names of the properties that may be deleted (`crate::deleted_props`), sorted.
+    pub(crate) deleted: Vec<String>,
+    /// A record may be a view of an object, found only once the bodies were checked
+    /// (`Ctx::record_views_late`): the writes such a view refuses count from the start.
+    pub(crate) record_refusals: bool,
 }
 
 impl Assumed {
@@ -363,10 +382,17 @@ pub(super) fn demand_gated(cx: &mut Ctx) -> bool {
 }
 
 /// Notes what the program's own code puts into an `any` (`into_any`, `(value, any)` types): a
-/// value of a type parameter makes an `any` able to hold anything ([`may_cycle`]).
+/// value of a type parameter makes an `any` able to hold anything, an array one that may hold
+/// itself ([`may_cycle`]).
 pub(super) fn note_program_dyn(cx: &mut Ctx, into_any: &[(TyId, TyId)]) {
     for &(t, _) in into_any {
         cx.lazy.dyn_generic |= cx.ty.mentions_param(t);
+        if !cx.lazy.dyn_array {
+            let mut array = false;
+            cx.ty
+                .visit(t, &mut |k| array |= matches!(k, TyKind::Array(_)));
+            cx.lazy.dyn_array = array;
+        }
     }
 }
 
@@ -376,6 +402,16 @@ pub(super) fn hook_class(cx: &Ctx, index: usize) -> Option<DefId> {
         Some(crate::ctx::Item::Def(d)) => Some(d),
         _ => None,
     }
+}
+
+/// The body being checked needs hook `index`, which no call in it names (a call lowering makes a
+/// variant of, `range_faults`): marked live ([`mark_hook`]), and kept for the walk of a check by
+/// units, which starts without what was marked before it (`live_units`, #7093).
+pub(crate) fn ask_hook(cx: &mut Ctx, index: usize) {
+    if !cx.lazy.asked_hooks.contains(&index) {
+        cx.lazy.asked_hooks.push(index);
+    }
+    mark_hook(cx, index);
 }
 
 /// Demands hook `index`'s module and marks the hook live: whether it wasn't.
@@ -423,7 +459,7 @@ fn may_cycle(cx: &mut Ctx) -> bool {
     }
     let seen = (
         (cx.lazy.live.adts.len(), cx.lazy.dyn_held.len()),
-        cx.lazy.dyn_generic,
+        (cx.lazy.dyn_generic, cx.lazy.dyn_array),
         (insts.values().map(|e| e.0.len()).sum(), cx.impls.len()),
     );
     if cx.lazy.cycle_seen != seen {
@@ -478,7 +514,7 @@ type Insts = rustc_hash::FxHashMap<DefId, (Vec<TyId>, bool)>;
 #[derive(Default)]
 struct CycleWalk {
     /// The types on the way from a live type, each with how many objects lowering tracks (class
-    /// and struct instances, `Map`s and `Set`s) come before it.
+    /// and struct instances, `Map`s, `Set`s and arrays) come before it.
     path: rustc_hash::FxHashMap<TyId, u32>,
     /// The types visited whose component isn't complete, with their positions in `stack`.
     at: rustc_hash::FxHashMap<TyId, usize>,
@@ -488,8 +524,7 @@ struct CycleWalk {
 }
 
 /// Does `t` (after `tracked` tracked objects on the way) reach a cycle with a tracked object on
-/// it? `None` if so. A cycle of arrays and `any`s alone is not tracked (lowering checks no array
-/// for one). Otherwise the lowest position in `CycleWalk::stack` the walk from `t` met.
+/// it? `None` if so. Otherwise the lowest position in `CycleWalk::stack` the walk from `t` met.
 fn reaches_back(
     cx: &mut Ctx,
     t: TyId,
@@ -543,10 +578,12 @@ fn same_head(cx: &Ctx, a: TyId, b: TyId) -> bool {
 }
 
 /// Does lowering track a value of type `t` for cycles (`format_once`): a class or struct
-/// instance, a `Map` or a `Set`?
+/// instance, a `Map`, a `Set` or an array? An array of `any`s only where the program puts one
+/// into an `any`: std's own code for `any` has some, which hold no cycle.
 fn is_tracked(cx: &Ctx, t: TyId) -> bool {
     match cx.ty.kind(t) {
         TyKind::Map(..) => true,
+        TyKind::Array(e) => cx.lazy.dyn_array || !matches!(cx.ty.kind(*e), TyKind::Dyn(..)),
         TyKind::Adt(d, _) => cx.adt(*d).is_some(),
         _ => false,
     }
@@ -615,63 +652,6 @@ fn held(cx: &mut Ctx, t: TyId, insts: &Insts) -> Option<Vec<TyId>> {
     })
 }
 
-/// The constructs `present` demands the hooks of. The integer hooks act as one bit: a construct
-/// present demands them all, so that glue, which lowering makes per type, doesn't depend on each
-/// of its call sites being listed for the right construct (velt_common `hook_demand.rs`).
-/// `CatchUnwind` is its own bit: it demands std's panic path, which only a program that catches
-/// needs (and a source generator must not reach); so are `PowFloat`, std's `pow`, `PowInt`, its
-/// integer `powI64`, `Clock`, `Weak`: it demands the weak core, which only a program with weak
-/// collections needs, and which prints nothing, `Mutex`, std's inline lock, `MutexHeld`, its count
-/// in a `velt dev` build (a program that prints a number must not load it), `Transfer`, std's
-/// transfer map, `FnProps`, std's table of function properties, for a program that writes through
-/// `any`, `NativeCallback`, velt/ffi's callback slots, `CFunction`, a thunk's wait for output,
-/// `ErrorMessage`, std's `errorMessage` for the `any` glue where an error class has a `message`
-/// getter, `AddedProps`, std's table of added properties, for a program that adds one,
-/// `FormatHidden`, the glue's `%o` branches for a program with `%o`, and `Cycles`, std's cycle
-/// collector, for a class that may hold a cycle, and `Refusals`, the error of a refused write
-/// through `any`, for a program with frozen objects or keys with only a getter. `TextFloat` is its own too, which `Dynamic`
-/// implies: a numeric key read through `any` is a float's text. A program that converts, formats or
-/// prints nothing that may hold a float checks no float hook. `WriteFloat`, `console.log`'s float
-/// writers, is its own too: a program that prints only floats checks no text hook; `TextFloat`
-/// implies it (they also write an optional float printed alone, which its type may be).
-pub(super) fn demanded_for(present: ConstructSet) -> ConstructSet {
-    let alone = Construct::CatchUnwind.bit()
-        | Construct::PowFloat.bit()
-        | Construct::PowInt.bit()
-        | Construct::Clock.bit()
-        | Construct::Weak.bit()
-        | Construct::Mutex.bit()
-        | Construct::MutexHeld.bit()
-        | Construct::Transfer.bit()
-        | Construct::FnProps.bit()
-        | Construct::ErrorMessage.bit()
-        | Construct::CharCode.bit()
-        | Construct::DynamicNumber.bit()
-        | Construct::DeepEq.bit()
-        | Construct::View.bit()
-        | Construct::StrOrder.bit()
-        | Construct::RwLock.bit()
-        | Construct::TupleView.bit()
-        | Construct::NativeCallback.bit()
-        | Construct::CFunction.bit()
-        | Construct::FormatHidden.bit()
-        | Construct::AddedProps.bit()
-        | Construct::Cycles.bit()
-        | Construct::ExtraKeys.bit()
-        | Construct::Refusals.bit();
-    let (text, write) = (Construct::TextFloat.bit(), Construct::WriteFloat.bit());
-    let own = alone | text | write;
-    let integer = match present & !own {
-        0 => 0,
-        _ => Construct::ALL.iter().fold(0, |set, c| set | c.bit()) & !own,
-    };
-    let float = match present & (text | Construct::Dynamic.bit()) {
-        0 => present & write,
-        _ => text | write,
-    };
-    integer | float | (present & alone)
-}
-
 /// The prelude's `Proxy` class, by its qualified name ([`def_name`]): a program that has it may
 /// make typed proxies' views ([`Construct::View`]).
 pub(super) const PROXY_CLASS: &str = velt_common::std_item!(lang_proxy, "Proxy");
@@ -719,8 +699,9 @@ pub(super) fn format_bit(cx: &mut Ctx, t: TyId) -> ConstructSet {
 /// the constructs of live code, std's included.
 pub(super) fn note_program_code(
     cx: &mut Ctx,
-    w: &super::Walk,
+    w: &mut super::Walk,
     (types, conversions, into_any, first_text): (usize, usize, usize, usize),
+    targs: usize,
 ) {
     cx.lazy.live.texts.extend(&w.texts[first_text..]);
     note_program_dyn(cx, &w.into_any[into_any..]);
@@ -734,10 +715,14 @@ pub(super) fn note_program_code(
         &w.conversions[conversions..],
         &w.into_any[into_any..],
     );
+    let given = std::mem::take(&mut w.given);
+    let types_here = &w.types[types..];
+    super::super::record_conversions::note_given(cx, types_here, &given, &mut w.asked_records);
     if !cx.lazy.record_hooks {
         super::super::record_conversions::note_user_conversions(
             cx,
             &w.types[types..],
+            (&w.targs[targs..], &mut w.asked_records),
             &w.conversions[conversions..],
             &w.into_any[into_any..],
         );
@@ -773,6 +758,8 @@ fn may_view(cx: &Ctx, conversions: &[TyId], into_any: &[(TyId, TyId)]) -> bool {
 crate::units::codec::structs! {
     Assumed {
         frozen, record_views, left_out, made_ifaces, made_rounds, made_off, kept_literals, literal_unions, field_types,
-        constructs, defs, record_conversion, tasks, hooks, own, module_state, promises, host_text, views, no_views,
+        strict_catches, no_fn_keeps,
+        constructs, defs, record_conversion, tasks, hooks, own, module_state, promises, host_text, views, view_extends, no_views,
+        no_fills, literal_views, deleted, record_refusals,
     }
 }

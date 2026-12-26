@@ -2,6 +2,7 @@
 
 use velt_common::{Diagnostic, Span};
 
+use super::keeps::borrowed_root;
 use super::scopes::pat_indices;
 use super::state::{join, Flow, Path, UNWRAP, VARIANT};
 use super::Moves;
@@ -148,8 +149,9 @@ impl Moves<'_> {
                     self.assigned(l, place.span, st);
                 }
                 if !self.place(place, UseMode::Borrow, st) {
-                    self.expr(place, st);
+                    self.held_target(place, st);
                 }
+                self.assigned_operand(place);
             }
             ExprKind::Call { callee, args } => {
                 if let Callee::Indirect(c) = callee {
@@ -208,9 +210,7 @@ impl Moves<'_> {
             match moved_place(x) {
                 Some((l, path, span)) => {
                     self.use_path(l, &path, UseMode::Borrow, span, st, false);
-                    if !self.tries.is_empty() {
-                        self.taken.push((self.tries.len(), l, path.clone(), span));
-                    }
+                    self.taken.push((self.tries.len(), l, path.clone(), span));
                     deferred.push((i, l, path, span));
                 }
                 None => self.expr(x, st),
@@ -274,10 +274,38 @@ impl Moves<'_> {
     }
 
     /// The object an assignment to `place` writes into is the one its variable holds before the
-    /// value runs, which may give the variable another (`t.n = (t = u).n`).
+    /// value runs, which may give the variable another (`t.n = (t = u).n`). A target in a value
+    /// some code gives (`g(t).n`, `(t as any).n`, `xs[i]`) is evaluated here, before the value:
+    /// what it moves is moved when the value reads the variable (`g(t).n = (t = t).n`).
     fn target_object(&mut self, place: &Expr, st: &mut Flow) {
-        if let Some((l, p)) = place_path(place).filter(|(_, p)| !p.is_empty()) {
-            self.use_path(l, &p[..p.len() - 1], UseMode::Borrow, place.span, st, false);
+        match place_path(place) {
+            Some((_, p)) if p.is_empty() => {}
+            Some((l, p)) => {
+                self.use_path(l, &p[..p.len() - 1], UseMode::Borrow, place.span, st, false);
+            }
+            None => self.expr(place, st),
+        }
+    }
+
+    /// The place a target in no place path lies in (the `xs` of `xs[i]`) is written once the value
+    /// is there: it must not be moved by then.
+    fn held_target(&mut self, place: &Expr, st: &mut Flow) {
+        if let Some(k) = borrowed_root(place) {
+            self.use_path(k.local, &k.path, UseMode::Borrow, k.span, st, false);
+        }
+    }
+
+    /// `place` is assigned while operands of calls around it are taken already: one that took the
+    /// variable's only reference shares it instead, since the value the variable gets may be the
+    /// one it had (`new N(p, (p = p).s)`), and both let go of theirs.
+    fn assigned_operand(&mut self, place: &Expr) {
+        let Some((l, _)) = place_path(place).filter(|(_, p)| p.is_empty() && self.report) else {
+            return;
+        };
+        for (_, _, _, span) in self.taken.iter().filter(|t| t.1 == l) {
+            if self.soft.contains(span) {
+                self.reused.insert((*span, l));
+            }
         }
     }
 
@@ -294,8 +322,9 @@ impl Moves<'_> {
                     s.reinit(l.0 as usize, &p);
                 }
             }
-            None => self.expr(place, st),
+            None => self.held_target(place, st),
         }
+        self.assigned_operand(place);
     }
 
     /// A call through `callee`, a local holding a non-escaping closure, uses the variables the

@@ -1,0 +1,95 @@
+// check: no leaks
+// A write through a cast adds a field to the object an interface with methods is (#5791): one
+// whose methods use `this`, one with a getter, one of numbers alone, one of an extending
+// interface. Every later cast of the object finds it, and so does what lists the object.
+interface Ctx {
+  n: number;
+  inc(): number;
+}
+interface Sub extends Ctx {
+  tag: string;
+}
+interface Counter {
+  readonly n: number;
+  inc(): number;
+}
+type Extra = { provides?: Map<string, number>; note?: string };
+
+function withThis(): Ctx {
+  return {
+    n: 1,
+    inc() {
+      this.n += 1;
+      return this.n;
+    },
+  };
+}
+function numbers(): Ctx {
+  return {
+    n: 5,
+    inc() {
+      return 6;
+    },
+  };
+}
+function getter(): Counter {
+  let k = 1;
+  return {
+    get n() {
+      return k;
+    },
+    inc() {
+      k += 1;
+      return k;
+    },
+  };
+}
+function sub(): Sub {
+  return { n: 7, tag: "s", inc: () => 8 };
+}
+
+function provide(c: Ctx | Counter, v: number): void {
+  const x = c as unknown as Extra;
+  (x.provides ??= new Map()).set("k", v);
+}
+function inject(c: Ctx | Counter): number {
+  return (c as unknown as Extra).provides?.get("k") ?? -1;
+}
+
+function show(what: string, c: Ctx | Counter): void {
+  const keys = ["provides", "note", "n", "inc", "toString", "other"];
+  console.log(what, inject(c), keys.filter((k) => k in (c as any)).join());
+  provide(c, 3);
+  console.log(inject(c), c.inc(), c.n, "provides" in c, "note" in c, Object.keys(c as any).join());
+  const x = c as unknown as Extra;
+  x.note = "x";
+  console.log(x.note, keys.filter((k) => k in (c as any)).join(), JSON.stringify(c as any));
+  delete x.note;
+  console.log(x.note, "note" in c, Object.keys({ ...(c as any) }).join());
+}
+show("withThis", withThis());
+show("numbers", numbers());
+show("getter", getter());
+show("sub", sub());
+
+// The object of one variable alone.
+const one: Ctx = withThis();
+const two: Ctx = withThis();
+function own(c: Ctx): boolean {
+  return "provides" in c;
+}
+provide(one, 1);
+console.log(own(one), own(two));
+
+// Fields of an enum, a literal union and a union type.
+enum Mode {
+  A,
+  B,
+}
+type Marks = { mode?: Mode; kind?: "x" | "y"; id?: string | number };
+const marks = one as unknown as Marks;
+marks.kind = "y";
+marks.id = 4;
+marks.mode = Mode.B;
+const again = one as unknown as Marks;
+console.log(again.kind, again.id, again.mode, again.mode === Mode.B);

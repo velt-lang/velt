@@ -1,0 +1,150 @@
+// check: no leaks
+// The tuple a function has just made is no view, whatever the program casts to its type, so reading
+// it tests nothing; one that a function was given, or cast, still is (#5228). What Node prints.
+type Pair = [number, number];
+type Box = { at: Pair; o?: number };
+const held: any = { at: [1, 2], z: 1 };
+console.log((held as Box).at[1]);
+
+function pair(x: number): Pair {
+  return [x, x + 1];
+}
+
+// Held as `any`, cast again and written there before it is read.
+const p = pair(1);
+const a: any = p;
+const other = a as [number | string, number];
+other[1] = 20;
+a[0] = 10;
+const [p0, p1] = p;
+console.log(p0, p1, p[0], (a as Pair) === p);
+console.log(pair(9)[1]);
+
+// Written by a function that captured it, and by one given it.
+const c = pair(2);
+const set = (x: number) => {
+  c[0] = x;
+};
+set(30);
+const change = (t: Pair) => {
+  t[1] = 40;
+};
+change(c);
+console.log(c[0], c[1], c);
+
+// Through a Proxy's trap, and as a Proxy's target.
+const made = pair(3);
+const seen = new Proxy(
+  { at: made },
+  {
+    get(t, k) {
+      made[0] += 100;
+      return Reflect.get(t, k);
+    },
+  },
+);
+const [s0, s1] = seen.at;
+console.log(s0, s1, made[0]);
+const over: any = new Proxy(pair(4), {
+  get(t, k) {
+    return k === "0" ? "trapped" : Reflect.get(t, k);
+  },
+});
+console.log(over[0], over[1]);
+const list: any[] = [pair(5)];
+const again = list[0] as [number, number | null];
+again[1] = 50;
+const [l0, l1] = list[0] as [number, number | null];
+console.log(l0, l1, list);
+
+function through(x: any): Pair {
+  const r = x as Pair;
+  r[0]++;
+  return r;
+}
+
+const t = pair(6);
+const u = through(t);
+u[1] = 60;
+const [t0, t1] = t;
+console.log(t0, t1, u === t);
+
+// Functions that return what they were given, or cast, or that in one of two ways.
+function kept(x: number): Pair {
+  const out: Pair = [0, 0];
+  out[0] = x;
+  out[1] = x * 2;
+  return out;
+}
+
+function chain(x: number): Pair {
+  const r = kept(x);
+  if (x > 3) {
+    return pair(x);
+  }
+  return r;
+}
+
+function maybe(x: any, given: boolean): Pair {
+  if (given) {
+    return x as Pair;
+  }
+  return [7, 8];
+}
+
+function viaLocal(x: any): Pair {
+  const v = x as Pair;
+  return v;
+}
+
+function param(x: Pair): Pair {
+  return x;
+}
+
+function fib(n: number): Pair {
+  if (n === 0) {
+    return [0, 1];
+  }
+  const [x, y] = fib(n - 1);
+  return [y, x + y];
+}
+
+const src: any = [1, 2];
+const v = maybe(src, true);
+src[0] = 40;
+const [m0, m1] = maybe(src, true);
+const [n0, n1] = maybe(src, false);
+console.log(m0, m1, n0, n1, v === viaLocal(src));
+v[1] = 50;
+const [q0, q1] = viaLocal(src);
+src[0] = 60;
+const [r0, r1] = param(v);
+console.log(q0, q1, r0, r1, src);
+for (let i = 2; i < 5; i++) {
+  const [x, y] = chain(i);
+  const [f, g] = fib(i);
+  console.log(x, y, f, g);
+}
+
+// Replaced by a view, and nested in one.
+let m = pair(1);
+m = viaLocal(src);
+src[1] = 99;
+console.log(m[1]);
+
+function nest(x: any, i: number): [string, Pair, Pair] {
+  return ["n", x as Pair, pair(i)];
+}
+
+const nested = nest(src, 4);
+src[0] = 1234;
+const [name, [w0], [z0]] = nested;
+console.log(name, w0, z0);
+
+async function later(): Promise<Pair> {
+  await null;
+  return pair(8);
+}
+
+later().then(([x, y]) => console.log(x, y));
+console.log(viaLocal(src)[0], maybe(src, true)[1], maybe(src, false)[1]);

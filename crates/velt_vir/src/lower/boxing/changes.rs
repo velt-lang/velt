@@ -39,6 +39,7 @@ impl Boxing {
             array_owners,
             any_keys,
             any_reflect,
+            any_named_reads,
             any_number,
             contexts,
             any_applies,
@@ -49,10 +50,14 @@ impl Boxing {
             any_write_keys,
             recursive,
             transferred,
+            weak_graph_roots,
             weak_roots,
+            weak_graph_roots,
             weak,
+            weak_graph,
             cycles,
             weak_object,
+            weak_graph,
             dyn_types,
             direct_fns,
             dyn_to_any,
@@ -67,11 +72,19 @@ impl Boxing {
             record_shaped,
             tuple_views,
             frozen_arrays,
+            never_fns,
             lock_values,
             lock_roots,
             lock_boxes,
             lock_exclusive,
-            read_indirect
+            read_indirect,
+            shared_fns,
+            cycle_walks,
+            built_classes,
+            gen_types,
+            iface_traced,
+            env_traced,
+            weak_envs
         );
         out.join(", ")
     }

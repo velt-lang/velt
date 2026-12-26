@@ -1,0 +1,22 @@
+// A function that a generic body converts to `any` may take more parameters than the type it is
+// then stored as, as one converted by itself (`errors/fewer_param_hiding_any`): widened, it would
+// drop the argument, where Node passes it on (#6363).
+function box<T>(x: T): any {
+  return x;
+}
+class Cell<T> {
+  constructor(private v: T) {}
+  out(): any {
+    return { list: [this.v] };
+  }
+}
+
+const a: any = box((x?: number) => x ?? 9);
+const f = a as () => number;
+const g: (x: number) => number = f;
+console.log(g(5));
+
+const b: any = new Cell((s?: string) => s ?? "none").out().list[0];
+const h = b as () => string;
+const k: (s: string) => string = h;
+console.log(k("given"));

@@ -1,0 +1,42 @@
+outer
+x request,who {"request":"x","who":"x"}
+x y true
+{ request: 'y', who: [Getter] }
+b1 true
+5 5
+r1 true
+7 r7
+x3 3
+6 6 b6
+6b6
+6 b6
+8b8,9plain
+q!
+z!
+3 undefined a
+1 undefined
+a
+b
+true false undefined
+7 b7
+1 true
+1 b1 b50
+50 {"b":"b50"}
+{ a: [Getter/Setter], b: [Getter] }
+50
+3 true
+4
+4
+b4
+hello 5 7 7
+2
+2 1,2 9 true true
+10
+2
+1 2
+9 b9
+b7,b2
+b9 9
+1
+1p,2q 2
+5 undefined {"c":{"a":5,"b":"n"}}

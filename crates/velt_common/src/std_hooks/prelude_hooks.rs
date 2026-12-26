@@ -111,6 +111,18 @@ macro_rules! with_prelude_hooks {
             generator_widen => prelude_iter, "generatorWiden", sig(<A, B, C>(move Generator(A, B, never)) -> Generator(A, C, never) throws C);
             /// An `AsyncGenerator<T, E>` where an `AsyncGenerator<T, F>` is expected.
             async_generator_widen => prelude_async_generator, "asyncGeneratorWiden", sig(async <A, B, C>(move AsyncGenerator(A, B)) -> AsyncGenerator(A, C) throws C);
+            /// A `Generator<T, any>` of a program whose calls through `any` throw where an `Iterable<T>` is expected.
+            generator_ending => prelude_iter, "generatorEnding", sig(<A, B>(move Generator(A, B, never)) -> EndingGenerator(A, B));
+            /// An `AsyncGenerator<T, any>` where an `AsyncIterable<T>` is expected, as `generator_ending`.
+            async_generator_ending => prelude_async_generator, "asyncGeneratorEnding", sig(<A, B>(move AsyncGenerator(A, B)) -> EndingAsyncGenerator(A, B));
+            /// An `Iterable<T, E>` where an `Iterable<T, F>` is expected: what it throws widened.
+            iterable_widen => prelude_iter, "iterableWiden", sig(<A, B, C>(move Iterable(A, B)) -> WidenedIterable(A, B, C));
+            /// An `Iterator<T, E>` where an iterator that throws `F` is expected.
+            iterator_widen => prelude_iter, "iteratorWiden", sig(<A, B, C>(move Iterator(A, B)) -> WidenedIterator(A, B, C));
+            /// An `AsyncIterable<T, E>` where an `AsyncIterable<T, F>` is expected.
+            async_iterable_widen => prelude_async_generator, "asyncIterableWiden", sig(<A, B, C>(move AsyncIterable(A, B)) -> WidenedAsyncIterable(A, B, C));
+            /// An `AsyncIterator<T, E>` where an async iterator that throws `F` is expected.
+            async_iterator_widen => prelude_async_generator, "asyncIteratorWiden", sig(<A, B, C>(move AsyncIterator(A, B)) -> WidenedAsyncIterator(A, B, C));
         }
     };
 }

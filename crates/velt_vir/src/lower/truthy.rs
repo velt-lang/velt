@@ -23,20 +23,41 @@ impl FnLower<'_, '_> {
     /// `Truthy(a)`: a `Bool` operand.
     pub(super) fn truthy_intrinsic(&mut self, a: &hir::Expr) -> Operand {
         let t = self.sub(a.ty);
-        let v = self.expr(a);
-        let p = self.place_of(v, t);
-        let out = Place::local(self.temp(Ty::Bool));
-        self.truthy_into(&out, &p, t);
-        Operand::Copy(out)
+        self.unless_undefined(a, false, |lw, p, out| lw.truthy_into(out, p, t))
     }
 
     /// `IsNull(a)` / `IsNullish(a)` (`loose`): a `Bool` operand.
     pub(super) fn null_intrinsic(&mut self, a: &hir::Expr, loose: bool) -> Operand {
         let t = self.sub(a.ty);
+        self.unless_undefined(a, loose, |lw, p, out| lw.null_into(out, p, t, loose))
+    }
+
+    /// The `Bool` that `test` writes for the value of `a`, or `answer` where `a` is a member read of
+    /// a union that is `undefined` (undefined_union.rs).
+    fn unless_undefined(
+        &mut self,
+        a: &hir::Expr,
+        answer: bool,
+        test: impl FnOnce(&mut Self, &Place, &Place),
+    ) -> Operand {
+        let t = self.sub(a.ty);
+        if self.undefined_union_of(a).is_none() {
+            let v = self.expr(a);
+            let p = self.place_of(v, t);
+            let out = Place::local(self.temp(Ty::Bool));
+            test(self, &p, &out);
+            return Operand::Copy(out);
+        }
+        let out = Place::local(self.temp(Ty::Bool));
+        let after = self.when_union_undefined(a, |lw| {
+            lw.assign(out.clone(), Rvalue::Use(bool_const(answer)));
+        });
+        self.push_scope(super::ScopeKind::Temps);
         let v = self.expr(a);
         let p = self.place_of(v, t);
-        let out = Place::local(self.temp(Ty::Bool));
-        self.null_into(&out, &p, t, loose);
+        test(self, &p, &out);
+        self.pop_scope();
+        self.unset_join(after);
         Operand::Copy(out)
     }
 
@@ -133,6 +154,9 @@ impl FnLower<'_, '_> {
         }
         let TyKind::Option(e, n) = self.cx.kind(t) else {
             // A union with a member that may be a nothing.
+            let after = self.when_undefined(p, t, |lw| {
+                lw.assign(out.clone(), Rvalue::Use(bool_const(loose)));
+            });
             self.assign(out.clone(), Rvalue::Use(bool_const(false)));
             self.for_each_variant(p, t, |lw, _, parts| {
                 if let [(pp, pt)] = parts.as_slice() {
@@ -141,7 +165,7 @@ impl FnLower<'_, '_> {
                     }
                 }
             });
-            return;
+            return self.unset_join(after);
         };
         let counts = loose || n.has_null();
         let nested = self.may_be_null(e, loose);
@@ -188,10 +212,11 @@ impl FnLower<'_, '_> {
             TyKind::Unit => loose,
             TyKind::Adt(d, _) if self.cx.is_union(t) => {
                 let n = self.cx.enum_def(d).variants.len() as u32;
-                (0..n).any(|v| {
-                    let tys = self.cx.variant_tys(t, v);
-                    tys.into_iter().any(|m| self.may_be_null(m, loose))
-                })
+                (loose && self.may_be_undefined(t))
+                    || (0..n).any(|v| {
+                        let tys = self.cx.variant_tys(t, v);
+                        tys.into_iter().any(|m| self.may_be_null(m, loose))
+                    })
             }
             _ => self.holds_view(t) || self.iface_holds_view(t),
         }
@@ -256,6 +281,8 @@ impl FnLower<'_, '_> {
             TyKind::Literal(l) => bool_const(lit_truthy(&l)),
             TyKind::Option(e, _) => return self.option_truthy_into(out, p, t, e),
             TyKind::Adt(..) if self.cx.is_union(t) => return self.union_truthy_into(out, p, t),
+            // A `JsonValue` is what it holds (any_json_value.rs).
+            _ if self.cx.is_json_value(t) => self.json_value_truthy(p),
             // A bigint is falsy when it is `0n` (bigint_eq.rs).
             TyKind::Adt(..) if self.is_bigint(t) => self.bigint_truthy(p, t),
             TyKind::Adt(d, _) if self.is_enum(t) && self.cx.is_c_like_enum(d) => {
@@ -304,7 +331,9 @@ impl FnLower<'_, '_> {
 
     /// The member the union holds: a literal member by its value, a value member by its test.
     fn union_truthy_into(&mut self, out: &Place, p: &Place, t: TyId) {
-        self.assign(out.clone(), Rvalue::Use(bool_const(true)));
+        // `undefined` (undefined_union.rs) is falsy and has no member below.
+        let object = !self.may_be_undefined(t);
+        self.assign(out.clone(), Rvalue::Use(bool_const(object)));
         self.for_each_variant(p, t, |lw, v, parts| match lw.variant_literal(t, v) {
             Some(l) => lw.assign(out.clone(), Rvalue::Use(bool_const(lit_truthy(&l)))),
             None => match parts.as_slice() {

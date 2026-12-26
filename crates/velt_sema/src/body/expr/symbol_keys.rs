@@ -45,6 +45,21 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// [`Self::symbol_key_of`] without an enum's members, for a key of an `any`: `o[Flags.SKIP]`
+    /// reads by the text or the number the member is, not by a symbol.
+    pub(super) fn symbol_const_of(&mut self, e: &ast::Expr) -> Option<String> {
+        match self.enum_key_of(e) {
+            Some(_) => None,
+            None => self.symbol_key_of(e),
+        }
+    }
+
+    /// The value of a key of an `any`: an enum's as the text or the number it is.
+    pub(super) fn dynamic_key(&mut self, e: &ast::Expr) -> hir::Expr {
+        let k = self.expr(e, None, Want::Borrow);
+        self.enum_as_base(k)
+    }
+
     /// The member name an enum member names as a key (`Flags.SKIP` for
     /// `SKIP = "__v_skip"`: `__v_skip`; `crate::enum_keys`), if `Flags` is an enum not hidden by
     /// a local.
@@ -277,7 +292,9 @@ impl FnCx<'_, '_> {
                 self.cx.object_copies.in_optional.push(test);
             }
             // A key the program adds with `defineProperty` (added_props.rs): asked at run time.
-            let added = *p == Presence::No && self.may_be_added(m, &key);
+            // So is one a view may have added to an interface's object (#5791).
+            let gained = matches!(key, InKey::Str(_)) && self.may_gain_keys(m);
+            let added = *p == Presence::No && (gained || self.may_be_added(m, &key));
             let (pat, body) = match p {
                 Presence::No if held.is_empty() && !added && !by_value => continue,
                 Presence::Yes => {
@@ -292,7 +309,8 @@ impl FnCx<'_, '_> {
                         _ if by_value => self.added_in(obj, key.name(), span),
                         Presence::No if added => self.added_in(obj, key.name(), span),
                         Presence::Optional(flag) => self.present_test(obj, key.name(), *flag, span),
-                        Presence::Entry if self.is_function_value(m) => {
+                        // A function, or an interface whose object is asked.
+                        Presence::Entry if self.record_args(m).is_none() => {
                             self.added_in(obj, key.name(), span)
                         }
                         Presence::Entry => {

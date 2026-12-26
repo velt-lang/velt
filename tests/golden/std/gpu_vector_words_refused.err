@@ -1,0 +1,3 @@
+gpu_vector_words_refused.velt:6:10: error: `jump` calls `smoothstep` with a `low` that is its `high`: this can't run on the graphics card
+  = note: it rises between the two: for a jump write `x < edge ? 0 : 1`
+  = note: `jump` is marked `@gpu`

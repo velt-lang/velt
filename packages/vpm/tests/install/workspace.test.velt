@@ -28,11 +28,11 @@ class Repo extends World {
     return makePackage(name, "0.1.0", `${fields} dependencies: { ${deps} }`, join(this.dir, at));
   }
 
-  async at(dir: string, options: InstallOptions = PLAIN): Promise<Installed, Error> {
+  async at(dir: string, options: InstallOptions = PLAIN): Promise<Installed> throws Error {
     return await install(join(this.dir, dir), this.loc, options);
   }
 
-  async all(options: InstallOptions = PLAIN): Promise<Installed, Error> {
+  async all(options: InstallOptions = PLAIN): Promise<Installed> throws Error {
     return await installWorkspace(Workspace.load(this.dir), null, this.loc, options);
   }
 }
