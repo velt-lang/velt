@@ -337,7 +337,7 @@ const PROGRAMS: &[(&str, Option<&str>)] = &[
     ("genthrow", None),
     ("getset", Some("it has a literal with accessors as data")),
     ("overrides", EXTENDS),
-    ("proxies", PROXIES),
+    ("proxies", VIEWS),
     ("shape", None),
     ("sink", None),
     ("stores_async", STORES),
@@ -359,6 +359,8 @@ const CONVERTS: Option<&str> =
     Some("one of them converts a function to a type with other parameters");
 const EXTENDS: Option<&str> = Some("it extends a package's class");
 const PROXIES: Option<&str> = Some("it makes proxies");
+/// Found first of a program whose proxies are seen as another type.
+const VIEWS: Option<&str> = Some("it sees objects as other types");
 const STORES: Option<&str> = Some("it stores what throws in a function type of one");
 
 /// Why the packages of a program run by units were checked with it, if they were.
@@ -527,7 +529,7 @@ fn what_a_program_s_objects_throw_as_json_leaves_a_package_s_function() {
 #[test]
 fn objects_of_a_type_a_package_has_too_keep_their_properties() {
     let programs = [
-        ("any", Some("it sees objects as other types")),
+        ("any", VIEWS),
         ("generic", Some("it leaves out a spread's field")),
         ("refused", Some("it has errors")),
         ("extended", Some("it has errors")),
@@ -560,7 +562,7 @@ fn a_package_s_top_level_statements_run_once() {
 fn a_record_cast_to_a_package_s_type_is_what_it_is_whole() {
     let programs = [
         ("built", Some("it builds an object of a record's entries")),
-        ("viewed", Some("it sees objects as other types")),
+        ("viewed", VIEWS),
     ];
     check_programs("entries", &programs);
 }
@@ -592,7 +594,7 @@ fn programs_that_differed_by_units_do_what_they_do_whole() {
         ("r13", STORES),
         ("r8", STORES),
         ("r9", STORES),
-        ("s2", PROXIES),
+        ("s2", VIEWS),
         ("s4", EXTENDS),
         ("t1", EXTENDS),
         ("t10", PROXIES),

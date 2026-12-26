@@ -205,13 +205,14 @@ fn unshareable(
 
 /// Where function `d` assigns its local `l` first, itself or else through a closure created
 /// in it that captures `l`.
-pub(crate) fn assignment_in(cx: &mut Ctx, d: DefId, l: LocalId) -> Option<Span> {
-    let Some(Def::Fn(mut f)) = cx.defs[d.0 as usize].take() else {
+pub(crate) fn assignment_in(cx: &Ctx, d: DefId, l: LocalId) -> Option<Span> {
+    // Read where it is: it may be a finished unit's, a package's closure that is given to a task.
+    let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
         return None;
     };
     let mut found: Option<Span> = None;
     let mut closures = vec![];
-    visit::exprs_mut(&mut f.body.block, &mut |e: &mut Expr| match &e.kind {
+    crate::visit_ref::exprs(&f.body.block, &mut |e: &Expr| match &e.kind {
         E::Assign { place, .. } | E::CompoundAssign { place, .. } if matches!(place.kind, E::Local(x, _) if x == l) => {
             if found.is_none_or(|s| e.span.lo < s.lo) {
                 found = Some(e.span);
@@ -220,7 +221,6 @@ pub(crate) fn assignment_in(cx: &mut Ctx, d: DefId, l: LocalId) -> Option<Span> 
         E::Closure(c) => closures.push(*c),
         _ => {}
     });
-    cx.defs[d.0 as usize] = Some(Def::Fn(f));
     if found.is_some() {
         return found;
     }
