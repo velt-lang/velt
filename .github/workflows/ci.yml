@@ -510,6 +510,8 @@ jobs:
       # The sample only, also when a train touches the code loading std on demand: all of it took
       # Windows shards to their time limit (2026-11-23).
       vir_identity: ${{ needs.queue-plan.outputs.vir_identity }}
+      # On every OS, whatever the change: goldens built from std's unit, as users' debug builds are.
+      units_shards: '["sample"]'
       scope: ${{ !startsWith(matrix.os, 'ubuntu') && needs.queue-plan.outputs.os_scope || 'full' }}
       extra: ${{ needs.queue-plan.outputs.os_extra }}
       changed: ${{ needs.queue-plan.outputs.changed_tests }}

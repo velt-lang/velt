@@ -28,6 +28,25 @@ pub(crate) fn path(opts: CheckOptions, voids: bool, modules: &[SourceModule]) ->
     super::at::path(&format!("{key:016x}{packages}.unit"))
 }
 
+/// Why no unit is at the [`path`] of `found`, for `VELT_UNITS_SAY`: `velt cache warm` makes the
+/// unit of the programs that do none of what it stands for.
+pub(crate) fn missing(found: [bool; 5]) -> String {
+    let does = [
+        "makes objects without a prototype",
+        "defines accessors of an object",
+        "reads a `constructor`",
+        "calls a `throw` method",
+        "has a union with a promise of one of its types",
+    ];
+    let does: Vec<&str> = (found.iter().zip(does))
+        .filter_map(|(f, what)| f.then_some(what))
+        .collect();
+    match does.is_empty() {
+        true => "std's unit for this check is not on disk".into(),
+        false => format!("the program {}: no unit for that", does.join(", ")),
+    }
+}
+
 /// What the unit with the program's packages in it ([`super::at::packages`]) is kept under besides
 /// std's key: each module of them as the check reads it, with its place in its package, what its
 /// imports resolved to and where its state lives. The syntax is taken after the source rewrites
