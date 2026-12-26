@@ -19,6 +19,8 @@
 //! matches functions across versions by symbol). A long spelling is written as its start, `~`
 //! and a hash of the whole ([`type_segment`]).
 
+use std::fmt::Write as _;
+
 /// The symbol of a script's own statements where the script declares a `main` itself.
 pub fn script_main() -> String {
     mangle(velt_syntax::SCRIPT_MAIN)
@@ -26,39 +28,27 @@ pub fn script_main() -> String {
 
 /// Mangle a fully qualified HIR function name (`FnDef::name`) into a linker symbol.
 pub fn mangle(name: &str) -> String {
-    let mut out = String::from("_V");
-    let mut seg = String::new();
-    let mut rest = name;
-    while !rest.is_empty() {
-        let (sep, len) = if rest.starts_with("::") {
-            (Some('N'), 2)
-        } else if rest.starts_with('.') {
-            (Some('M'), 1)
-        } else if rest.starts_with('/') {
-            (Some('P'), 1)
-        } else {
-            (None, 0)
+    let bytes = name.as_bytes();
+    let mut out = String::with_capacity(name.len() + 16);
+    out.push_str("_V");
+    let (mut start, mut at) = (0, 0);
+    while let Some(&b) = bytes.get(at) {
+        let (c, len) = match b {
+            b':' if bytes.get(at + 1) == Some(&b':') => ('N', 2),
+            b'.' => ('M', 1),
+            b'/' => ('P', 1),
+            _ => {
+                at += 1;
+                continue;
+            }
         };
-        match sep {
-            Some(c) => {
-                flush(&mut out, &seg);
-                seg.clear();
-                out.push(c);
-                rest = &rest[len..];
-            }
-            None => {
-                let ch = rest.chars().next().unwrap();
-                seg.push(ch);
-                rest = &rest[ch.len_utf8()..];
-            }
-        }
+        push_segment(&mut out, &bytes[start..at]);
+        out.push(c);
+        at += len;
+        start = at;
     }
-    flush(&mut out, &seg);
+    push_segment(&mut out, &bytes[start..]);
     out
-}
-
-fn flush(out: &mut String, seg: &str) {
-    out.push_str(&segment(seg));
 }
 
 /// The longest escaped spelling of types a symbol holds in full.
@@ -74,9 +64,12 @@ const TYPES_START: usize = 120;
 /// 128-bit hash of the whole (`{ color?: string; hover?: ~5f0c…`), which is the same in every
 /// build on every machine and differs where the spellings do.
 pub fn type_segment(spelling: &str) -> String {
-    let full = segment(spelling);
-    if full.len() <= LONG_TYPES {
-        return full;
+    // An escaped text is as long as the text or longer: a long one isn't escaped to be measured.
+    if spelling.len() <= LONG_TYPES {
+        let full = segment(spelling);
+        if full.len() <= LONG_TYPES {
+            return full;
+        }
     }
     let mut len = 0;
     let start = spelling
@@ -103,16 +96,34 @@ fn hash128(text: &str) -> u128 {
 
 /// One length-prefixed, escaped segment (`Point` → `5Point`, `i64, string` → `15i64_2c_20string`).
 pub fn segment(seg: &str) -> String {
-    let mut esc = String::new();
-    for (i, b) in seg.bytes().enumerate() {
+    let mut out = String::with_capacity(seg.len() + 16);
+    push_segment(&mut out, seg.as_bytes());
+    out
+}
+
+/// Adds [`segment`] of the text `seg` to `out`.
+fn push_segment(out: &mut String, seg: &[u8]) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    // A segment starts with its length, so its first byte is no digit.
+    let hex_first = seg.first().is_some_and(u8::is_ascii_digit);
+    let len = |&b: &u8| match b {
+        b'_' => 2,
+        b if b.is_ascii_alphanumeric() => 1,
+        _ => 3,
+    };
+    let len: usize = seg.iter().map(len).sum::<usize>() + 2 * usize::from(hex_first);
+    let _ = write!(out, "{len}");
+    out.reserve(len);
+    for (i, &b) in seg.iter().enumerate() {
         match b {
-            b'0'..=b'9' if i == 0 => esc.push_str(&format!("_{b:02x}")),
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' => esc.push(b as char),
-            b'_' => esc.push_str("__"),
-            _ => esc.push_str(&format!("_{b:02x}")),
+            b'_' => out.push_str("__"),
+            b if b.is_ascii_alphanumeric() && !(i == 0 && hex_first) => out.push(b as char),
+            b => {
+                let digit = |n: u8| HEX[usize::from(n)] as char;
+                out.extend(['_', digit(b >> 4), digit(b & 15)]);
+            }
         }
     }
-    format!("{}{esc}", esc.len())
 }
 
 /// Whether `symbol` has the place of a call in its name (`_L<file>_<line>_<column>`: an instance
@@ -280,6 +291,65 @@ mod tests {
             assert!(!super::names_a_place(&format!("{f}{without}")), "{without}");
         }
         assert!(!super::names_a_place(&mangle("f_L2f_13_4")));
+    }
+
+    /// The names as they were written before they were written byte by byte: a cached object of
+    /// another build is found by its symbols.
+    #[test]
+    fn names_and_types_are_escaped_byte_by_byte() {
+        let escaped = |seg: &str| {
+            let esc: String = (seg.bytes().enumerate())
+                .map(|(i, b)| match b {
+                    b'0'..=b'9' if i == 0 => format!("_{b:02x}"),
+                    b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' => (b as char).to_string(),
+                    b'_' => "__".into(),
+                    _ => format!("_{b:02x}"),
+                })
+                .collect();
+            format!("{}{esc}", esc.len())
+        };
+        let parts = [
+            "",
+            "a",
+            "7",
+            "_",
+            "9_x",
+            "é",
+            "a:b",
+            ":",
+            "{closure#0}",
+            "\n",
+            "Zz09",
+        ];
+        for a in parts {
+            assert_eq!(segment(a), escaped(a), "{a:?}");
+            for b in parts {
+                let [x, y] = [a, b].map(escaped);
+                for (sep, c) in [("::", 'N'), (".", 'M'), ("/", 'P')] {
+                    // `a::` + `:` reads as `a`, then `:`; `:` + `::` as an empty name before it.
+                    if (a.ends_with(':') || b.starts_with(':')) && sep == "::" {
+                        continue;
+                    }
+                    assert_eq!(mangle(&format!("{a}{sep}{b}")), format!("_V{x}{c}{y}"));
+                }
+            }
+        }
+        assert_eq!(mangle("a:::b"), "_V1aN4_3ab");
+        assert_eq!(mangle(":::"), "_V0N3_3a");
+    }
+
+    /// A type is written in full up to 200 characters, its length in front among them, however many
+    /// of these its escapes take.
+    #[test]
+    fn a_long_type_is_told_by_its_escaped_length() {
+        for (c, full) in [("a", 197), ("_", 98), (",", 65), ("é", 32)] {
+            for n in full - 2..full + 3 {
+                let text = c.repeat(n);
+                let whole = segment(&text);
+                assert_eq!(whole.len() <= 200, n <= full, "{c} {n}");
+                assert_eq!(type_segment(&text) == whole, n <= full, "{c} {n}");
+            }
+        }
     }
 
     #[test]
