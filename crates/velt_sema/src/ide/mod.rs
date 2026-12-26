@@ -472,7 +472,7 @@ mod tests {
             worker_class: Default::default(),
             extra: false,
             file: FileId(0),
-            ast,
+            ast: ast.into(),
             imports: vec![],
             jsx_runtime: None,
             lazy_bodies: Default::default(),
