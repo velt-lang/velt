@@ -100,9 +100,10 @@ pub(crate) fn base_class(cx: &Ctx, d: DefId) -> Option<DefId> {
 /// the definitions made.
 pub(crate) fn collect_generated(cx: &mut Ctx, ms: &[usize]) -> ItemDefs {
     let mut items = ItemDefs::new();
+    let from = cx.info.len() as u32;
     declare::declare_generated(cx, ms, &mut items);
     sigs::resolve_def_sigs(cx, &items);
-    sigs::fill_deferred(cx);
+    sigs::fill_deferred(cx, from);
     items
 }
 
@@ -113,7 +114,7 @@ pub(crate) fn collect(cx: &mut Ctx) -> ItemDefs {
     crate::any::add_impl(cx);
     collect_items(cx, &items, Added::default());
     cx.bodies_ok = true;
-    sigs::fill_deferred(cx);
+    sigs::fill_deferred(cx, 0);
     items
 }
 
@@ -129,7 +130,7 @@ pub(crate) fn collect_std(cx: &mut Ctx) {
     };
     collect_items(cx, &items, from);
     cx.bodies_ok = true;
-    sigs::fill_deferred(cx);
+    sigs::fill_deferred(cx, 0);
 }
 
 /// Where what a collection adds starts: a whole program's starts at 0, that of std modules added
@@ -225,7 +226,7 @@ fn collect_added_in(cx: &mut Ctx, ms: &[usize], unit: Option<bool>) -> Added {
     if app {
         cx.bodies_ok = true;
     }
-    sigs::fill_deferred(cx);
+    sigs::fill_deferred(cx, from.defs);
     cx.added_defs.push((from.defs, cx.info.len() as u32));
     from
 }

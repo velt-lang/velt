@@ -67,8 +67,12 @@ pub(super) fn resolve_def_sigs(cx: &mut Ctx, items: &ItemDefs) {
 
 /// The signatures `resolve_sigs` deferred, now that bodies may be checked (`Ctx::bodies_ok`).
 /// A type query may reach one still pending (`fill_pending`), so they are filled in dependency
-/// order, whatever the declaration order.
-pub(super) fn fill_deferred(cx: &mut Ctx) {
+/// order, whatever the declaration order. What starts at definition `from` is being collected.
+pub(super) fn fill_deferred(cx: &mut Ctx, from: u32) {
+    if !cx.sigq.deferred_sigs.is_empty() {
+        crate::decorators::check_before_bodies(cx, from);
+        crate::body::iface_defaults_before_bodies(cx, from);
+    }
     while let Some((&d, _)) = cx.sigq.deferred_sigs.first_key_value() {
         fill_pending(cx, d);
     }
