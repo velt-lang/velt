@@ -62,6 +62,10 @@ impl FnCx<'_, '_> {
             });
         }
         if !optional {
+            // `xs.splice(i, undefined)`: no element is deleted.
+            if let Some(args) = self.spliced_none(callee, args) {
+                return self.call(callee, type_args, &args, false, exp, span);
+            }
             // `xs.map((x, i, arr) => …)`: the callback's array parameter (#1441).
             let h = self.array_param_callback(callee, type_args, args, exp, span);
             if let Some(h) = h {
@@ -565,14 +569,17 @@ impl FnCx<'_, '_> {
         }
         let recv = match &object.kind {
             ast::ExprKind::Super => return self.super_call(prop, args, exp, span),
-            _ => {
-                // A narrowed union that may hold a view stays the union (`union_view`).
-                self.view_receiver = super::member::is_name(object);
-                let shared = self.shared_method_object(object, &prop.name);
-                let recv = shared.unwrap_or_else(|| self.member_receiver(object, prop, true));
-                self.view_receiver = false;
-                recv
-            }
+            _ => match self.tried_object(object) {
+                Some(tried) => tried,
+                None => {
+                    // A narrowed union that may hold a view stays the union (`union_view`).
+                    self.view_receiver = super::member::is_name(object);
+                    let shared = self.shared_method_object(object, &prop.name);
+                    let recv = shared.unwrap_or_else(|| self.member_receiver(object, prop, true));
+                    self.view_receiver = false;
+                    recv
+                }
+            },
         };
         let recv = self.record_present_member(recv, &prop.name);
         let recv = self.rest_receiver(recv, &prop.name);

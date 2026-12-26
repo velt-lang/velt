@@ -415,7 +415,10 @@ pub fn ok_src_prebuilt(src: &str) -> hir::Program {
         run: &none,
         kept: &kept,
         prebuilt: Some(&linked),
+        entries: None,
+        entry_facts: None,
         known: None,
+        same: None,
     };
     let opts = velt_sema::CheckOptions::default();
     let gen = Default::default();
@@ -446,8 +449,8 @@ pub fn std_module(path: &str, file: FileId, ast: ast::Module) -> SourceModule {
         worker_class: Default::default(),
         extra: false,
         file,
-        ast,
-        imports: vec![],
+        ast: ast.into(),
+        imports: Default::default(),
         jsx_runtime: None,
         lazy_bodies: Default::default(),
     }

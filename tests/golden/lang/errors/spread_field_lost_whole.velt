@@ -1,0 +1,39 @@
+// Each way to look at all of an object shows what a spread's literal lost for its type: through a
+// parameter and through a function's result (#6344).
+interface A {
+  a: number;
+}
+const n = { a: 2, b: 3 };
+function made(): A {
+  return { ...n };
+}
+
+function printed(o: A): void {
+  console.log(o);
+}
+printed({ ...n });
+function json(o: A): string {
+  return JSON.stringify(o);
+}
+console.log(json({ ...n }));
+function template(o: A): string {
+  return `${JSON.stringify(o, null, 1)}!`;
+}
+console.log(template({ ...n }));
+function keys(o: A): number {
+  return Object.keys(o).length;
+}
+console.log(keys({ ...n }));
+function entries(o: A): number {
+  return Object.entries(o).length;
+}
+console.log(entries({ ...n }));
+function spread(o: A): object {
+  return { ...o };
+}
+console.log(spread({ ...n }));
+function cloned(o: A): void {
+  console.log(structuredClone(o));
+}
+cloned({ ...n });
+console.log(JSON.stringify(made()));

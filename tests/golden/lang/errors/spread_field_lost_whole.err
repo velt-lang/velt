@@ -1,0 +1,8 @@
+spread_field_lost_whole.velt:8:10: error: this object literal is an `A`, which has no field `b` that it spreads, and this program lists the keys of an `A`: Node would find it there
+spread_field_lost_whole.velt:14:9: error: this object literal is an `A`, which has no field `b` that it spreads, and this program lists the keys of an `A`: Node would find it there
+spread_field_lost_whole.velt:18:18: error: this object literal is an `A`, which has no field `b` that it spreads, and this program lists the keys of an `A`: Node would find it there
+spread_field_lost_whole.velt:22:22: error: this object literal is an `A`, which has no field `b` that it spreads, and this program lists the keys of an `A`: Node would find it there
+spread_field_lost_whole.velt:26:18: error: this object literal is an `A`, which has no field `b` that it spreads, and this program lists the keys of an `A`: Node would find it there
+spread_field_lost_whole.velt:30:21: error: this object literal is an `A`, which has no field `b` that it spreads, and this program lists the keys of an `A`: Node would find it there
+spread_field_lost_whole.velt:38:8: error: this object literal is an `A`, which has no field `b` that it spreads, and this program lists the keys of an `A`: Node would find it there
+spread_field_lost_whole.velt:34:20: error: this object literal is an `A`, which has no field `b` that it spreads, and this program spreads it into a `{ a: f64 }` and converts a `{ a: f64 }` to a dynamic type: Node would find it there

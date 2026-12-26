@@ -73,6 +73,8 @@ pub(super) struct Layouts {
     pub(super) laying: Vec<TyId>,
     /// Whether an aggregate's layout leaves bytes out, and its scalars (zero.rs).
     pub(super) untold: FxHashMap<AggId, bool>,
+    /// Per object type, each field's presence flag ([`Cx::presence_slot`]).
+    pub(super) presence: FxHashMap<TyId, std::rc::Rc<[Option<u32>]>>,
     pub(super) scalars: FxHashMap<AggId, u32>,
     array: Option<AggId>,
     text: Option<AggId>,
@@ -110,6 +112,8 @@ pub(super) struct Layouts {
     pub(super) drop_memo: FxHashMap<TyId, bool>,
     /// `Cx::tracked` per type.
     pub(super) tracked_memo: FxHashMap<TyId, bool>,
+    /// Memoized `collected` answers, by hierarchy (boxing/cycles.rs).
+    pub(super) collected: FxHashMap<DefId, bool>,
     /// Foreign (runtime-facing) layouts of types containing boxed values (foreign.rs).
     pub(super) foreign: FxHashMap<TyId, Ty>,
 }

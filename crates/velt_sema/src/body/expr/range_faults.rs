@@ -49,8 +49,15 @@ impl FnCx<'_, '_> {
             .position(|h| h.qualified() == fault.variant)
             .expect("ICE: a range fault's variant is a hook");
         if self.cx.hook_fn(&HOOKS[variant], h.span).is_some() {
-            crate::body::lazy_std::mark_hook(self.cx, variant);
-            self.f.range_faults += 1;
+            crate::body::lazy_std::ask_hook(self.cx, variant);
+            // Those that throw a `TypeError` are of a call through `any`, counted as such.
+            let typed = [
+                velt_common::std_hook!(any_empty_or_throw),
+                velt_common::std_hook!(any_member_or_throw),
+            ];
+            if !typed.contains(&fault.variant) {
+                self.f.range_faults += 1;
+            }
         }
     }
 
@@ -82,7 +89,7 @@ impl FnCx<'_, '_> {
 
 /// The whole number of 0 or more argument `e` is written as, also as a `number` or a value of an
 /// optional parameter.
-fn literal(e: &hir::Expr) -> Option<u128> {
+pub(super) fn literal(e: &hir::Expr) -> Option<u128> {
     match &e.kind {
         H::Lit(hir::Lit::Int(v)) => Some(*v),
         H::Lit(hir::Lit::Float(v)) => {
