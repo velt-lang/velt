@@ -1,0 +1,16 @@
+import { f32x4 } from "velt/simd";
+function sum(xs: f32[], n: usize): f32 {
+  let t = f32x4.splat(0);
+  for (let i: usize = 0; i < n; i += 3) { t = t.add(f32x4.loadPartial(xs, i)); }
+  return t.lane(0) + t.lane(1) + t.lane(2);
+}
+const pick = (x: any): f32[] => x.v as f32[];
+const xs: f32[] = [];
+for (let i = 0; i < 300; i++) xs.push(1.5);
+let s: f32 = 0;
+for (let r = 0; r < 2000; r++) s += sum(xs, xs.length);
+const seen = pick({ v: [1, 2, 3, 4] });
+console.log(s, sum(seen, seen.length));
+const call = (f: any, x: any): any => f(x);
+try { call((x: any) => { throw new Error("no " + x); }, 1); } catch (e) { console.log(String(e)); }
+try { const p = new Proxy([1.5, 2.5] as any, { get(t: any, k: string | symbol): any { if (k == "1") throw new RangeError("z"); return t[k as string]; } }); const v = pick({ v: p }); console.log(sum(v, v.length)); } catch (e) { console.log(String(e)); }

@@ -1,0 +1,22 @@
+class Item { id: number; kind: number; constructor(id: number, kind: number) { this.id = id; this.kind = kind; } }
+class List {
+  #items: Item[] = [];
+  add(i: Item): void { this.#items.push(i); }
+  find(id: number, kind: number): number {
+    for (let i = 0; i < this.#items.length; i++) {
+      const it = this.#items[i];
+      if (it.id == id && it.kind == kind) return i;
+    }
+    return -1;
+  }
+}
+const l = new List();
+for (let i = 0; i < 64; i++) l.add(new Item(i, i % 3));
+let s = 0;
+for (let r = 0; r < 20000; r++) s += l.find(r % 64, (r % 64) % 3);
+for (let r = 0; r < 3; r++) s += l.find(r, 1);
+s += l.find(3, 0) + l.find(5, 5); s -= l.find(7, 1) * l.find(9, 0);
+const pick = (x: any): Item[] => x.v as Item[];
+console.log(s, pick({ v: [new Item(1, 2)] }).length);
+const p: any = new Proxy({ a: 1 }, { get(t: any, k: string | symbol): any { if (k == "z") throw new RangeError("z"); return t[k as string]; } });
+try { console.log(p.a, p.z); } catch (e) { console.log(String(e)); }

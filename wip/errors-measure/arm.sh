@@ -1,0 +1,3 @@
+# arm.sh <prog> side=tree...: the functions of Draw on arm64: frame, stack loads and stores, instructions
+cd ${W:-$HOME/w}/inl; p=$1; shift; for st in "$@"; do n=${st%=*}; t=${st#*=}; bash em.sh $n $t $p.velt $PWD/$p-$n-arm.o --release --backend cranelift --target aarch64-unknown-linux-gnu --emit obj 2>&1 | head -3
+for f in 4callE\? 5solid; do llvm-objdump -d --no-show-raw-insn $p-$n-arm.o | awk -v f="4DrawM${f%E*}" '/^[0-9a-f]+ </{q=index($0,f)} q' > $p-$n-${f:0:3}.s; echo "$n $f lines $(wc -l < $p-$n-${f:0:3}.s) frame $(grep -m1 -oE 'sub	sp, sp, #0x[0-9a-f]+' $p-$n-${f:0:3}.s | tail -c 7) stack loads $(grep -cE 'ldu?r	.*\[sp' $p-$n-${f:0:3}.s) stores $(grep -cE 'stu?r	.*\[sp' $p-$n-${f:0:3}.s)"; done; done

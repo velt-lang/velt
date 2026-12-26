@@ -1,0 +1,3 @@
+#!/bin/bash
+printf '%q ' "$@" >> $ICFLOG; echo >> $ICFLOG
+exec /usr/bin/cc "$@" $ICFX
