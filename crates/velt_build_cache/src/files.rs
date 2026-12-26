@@ -251,6 +251,11 @@ fn absent(path: &Path) -> bool {
     none(path) && none(&sidecar(path))
 }
 
+/// The sidecar of the file entry at `path`, as it is on disk.
+pub(crate) fn sidecar_of(path: &Path) -> Option<fs::Metadata> {
+    fs::metadata(sidecar(path)).ok()
+}
+
 /// Whether the file entry at `path` matches its sidecar.
 fn check_file(path: &Path) -> bool {
     let header = fs::read(sidecar(path)).ok();

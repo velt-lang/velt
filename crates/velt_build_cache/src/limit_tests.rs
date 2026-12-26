@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use super::*;
+use crate::collect::GC_EVERY;
 
 #[test]
 fn collects_only_when_due() {
@@ -15,18 +16,12 @@ fn collects_only_when_due() {
         None,
         "a new cache: the clock starts"
     );
-    let stamp = tmp.path().join(LAYOUT).join("gc-stamp");
-    let an_hour_ago = std::time::SystemTime::now() - GC_EVERY - Duration::from_secs(60);
-    let age = |t| {
-        std::fs::File::options()
-            .write(true)
-            .open(&stamp)
-            .unwrap()
-            .set_modified(t)
-    };
-    age(an_hour_ago).unwrap();
+    an_hour_later(tmp.path());
     cache.put("k", b"b", b"2");
-    assert!(cache.collect_garbage_if_due().is_some(), "an hour later");
+    assert_eq!(cache.collect_garbage_if_due(), None, "far below the limit");
+    a_day_later(tmp.path());
+    cache.put("k", b"b2", b"2");
+    assert!(cache.collect_garbage_if_due().is_some(), "a day later");
     cache.put("k", b"c", b"3");
     assert_eq!(cache.collect_garbage_if_due(), None, "collected recently");
 }
@@ -130,10 +125,7 @@ fn what_is_stored_during_a_collection_is_not_what_it_left() {
         stores.put("llvm", b"other", &block(15));
     })));
     let (found, now) = build.collect_garbage_if_due().expect("counted over");
-    assert!(
-        found.bytes <= limit && now.bytes > limit,
-        "{found:?} {now:?}"
-    );
+    assert!(found.bytes <= limit && now == found, "{found:?} {now:?}");
     assert!(other.collect_garbage_if_due().is_some(), "over the limit");
     let used = build.usage().bytes;
     assert!(used <= limit, "{used} bytes of {limit}");
@@ -272,6 +264,94 @@ fn own_files_in_use_stay() {
     cache.used_own(&dir.join("daily"));
     cache.collect_garbage(3 << 19);
     assert!(dir.join("daily").exists() && !dir.join("left").exists());
+}
+
+/// A build looks at none of the entries of a cache under its limit, however many there are, also
+/// when the last collection was more than an hour ago: a filled cache made a check a tenth slower
+/// each hour. Once a day it looks at each file once.
+#[test]
+fn a_full_cache_costs_no_look_at_its_entries() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = Cache::new(tmp.path(), DEFAULT_LIMIT);
+    let object = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(object.path(), b"an object").unwrap();
+    for n in 0..50u8 {
+        assert!(cache.put_file("stdfn", &Key([n; 32]), object.path()));
+        cache.put("llvm", &[n], &block(n.into()));
+    }
+    let looked = |cache: &Cache| cache.looked_at.swap(0, Ordering::Relaxed);
+    cache.collect_garbage_if_due();
+    assert_eq!(looked(&cache), 0, "a new cache");
+    for _ in 0..3 {
+        an_hour_later(tmp.path());
+        let build = Cache::new(tmp.path(), DEFAULT_LIMIT);
+        build.put("cl", b"small", b"1");
+        assert_eq!(build.collect_garbage_if_due(), None);
+        assert_eq!(looked(&build), 0, "an hour later");
+    }
+    a_day_later(tmp.path());
+    let build = Cache::new(tmp.path(), DEFAULT_LIMIT);
+    build.put("cl", b"other", b"1");
+    let (before, after) = build.collect_garbage_if_due().expect("a day later");
+    assert_eq!(looked(&build), 100, "each file once");
+    assert!(before.entries == 102 && after.entries == 102, "{before:?}");
+}
+
+/// What the one look a day finds is what is there: entries nobody counted, as a killed build
+/// leaves them, bring the cache under its limit then.
+#[test]
+fn entries_nobody_counted_are_found_within_a_day() {
+    let tmp = tempfile::tempdir().unwrap();
+    let limit = 1 << 20;
+    let cache = Cache::new(tmp.path(), limit);
+    cache.put("cl", b"first", b"1");
+    cache.collect_garbage_if_due();
+    let killed = Cache::new(tmp.path(), limit);
+    for n in 0..40u8 {
+        killed.put("llvm", &[n], &block(n.into()));
+    }
+    an_hour_later(tmp.path());
+    cache.put("cl", b"second", b"1");
+    assert_eq!(cache.collect_garbage_if_due(), None);
+    a_day_later(tmp.path());
+    cache.put("cl", b"third", b"1");
+    let (before, after) = cache.collect_garbage_if_due().expect("a day later");
+    assert!(
+        before.bytes > limit && after.bytes <= limit,
+        "{before:?} {after:?}"
+    );
+    assert_eq!(after, cache.usage());
+}
+
+/// A collection that had to leave the cache over its limit (files in use) looks again an hour later.
+#[test]
+fn a_cache_left_over_its_limit_is_looked_at_each_hour() {
+    let tmp = tempfile::tempdir().unwrap();
+    let limit = 1 << 20;
+    let cache = Cache::new(tmp.path(), limit);
+    let object = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(object.path(), block(1)).unwrap();
+    for n in 0..20u8 {
+        assert!(cache.put_file("stdfn", &Key([n; 32]), object.path()));
+        assert!(cache.path_of("stdfn", &Key([n; 32])).is_some());
+    }
+    let (_, after) = cache.collect_garbage_if_due().expect("over the limit");
+    assert!(after.bytes > limit, "they are in use: {after:?}");
+    cache.put("cl", b"a", b"1");
+    assert_eq!(cache.collect_garbage_if_due(), None, "just looked");
+    an_hour_later(tmp.path());
+    cache.put("cl", b"b", b"1");
+    assert!(cache.collect_garbage_if_due().is_some());
+}
+
+/// Makes the cache at `root` look as if every entry was looked at more than a day ago.
+fn a_day_later(root: &Path) {
+    let count = root.join(LAYOUT).join("size");
+    let text = std::fs::read_to_string(&count).unwrap();
+    let numbers: Vec<&str> = text.split_whitespace().collect();
+    // Without the third number, as a velt from before it writes the count.
+    std::fs::write(count, format!("{} {}\n", numbers[0], numbers[1])).unwrap();
+    an_hour_later(root);
 }
 
 /// Makes the cache at `root` look as if its last collection was long ago.
