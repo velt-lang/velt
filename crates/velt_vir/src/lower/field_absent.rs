@@ -65,6 +65,12 @@ impl FnLower<'_, '_> {
             if self.cx.is_class(bt) {
                 self.class_order_deleted(p, bt, *index);
             }
+            let mut object = p.clone();
+            object.proj.pop();
+            if self.cx.ty(bt) == Ty::Ptr && matches!(object.proj.last(), Some(Proj::Deref(_))) {
+                object.proj.pop();
+            }
+            self.extras_forget(&object, bt, *index);
         }
     }
 
