@@ -171,7 +171,11 @@ impl FnLower<'_, '_> {
     /// the `catch` that takes it, ending the block; `false`, with nothing emitted, where none does.
     pub(super) fn throw_type_error_text(&mut self, msg: Place) -> bool {
         // std's `anyTextError(msg)`: `throw new TypeError(msg)` of a message held as `any`.
-        self.throw_text_by(velt_common::std_hook!(any_text_error), msg)
+        let hook = match self.cx.conversions_run_code() {
+            true => velt_common::std_hook!(any_thrown_error),
+            false => velt_common::std_hook!(any_text_error),
+        };
+        self.throw_text_by(hook, msg)
     }
 
     /// [`throw_type_error_text`](Self::throw_type_error_text) by the function `hook` of std.

@@ -104,6 +104,12 @@ impl Cx<'_> {
         record::answer("held_throws", (), || self.can_throw().held)
     }
 
+    /// May code of the program that throws run while an `any` is converted: a proxy's trap, or an
+    /// accessor of the object it holds? With one error type for all.
+    pub(in crate::lower) fn conversions_run_code(&mut self) -> bool {
+        self.hir.types().one_error.is_some() && (self.trap_errors() || self.held_throws())
+    }
+
     /// May what writes an object's text (`toString()`, `valueOf()`, ...) throw?
     pub(in crate::lower) fn texts_throw(&mut self) -> bool {
         record::answer("texts_throw", (), || self.can_throw().texts)

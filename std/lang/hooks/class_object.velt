@@ -65,9 +65,18 @@ export function keyTypeError(before: string, key: string, after: string): any {
  */
 @cold
 export function anyTextError(msg: any): void {
+  throw new TypeError(msg as string);
+}
+
+/**
+ * `anyTextError` in a program whose own code may run while a value is converted (a proxy's trap, an
+ * accessor): what that threw is in the message's place, and is thrown as it is. A function of its
+ * own: an `any` that may be an error brings the code that prints any value (70 KB).
+ */
+@cold
+export function anyThrownError(msg: any): void {
   if (msg instanceof Error) {
-    // What the program's own code threw while the value was converted. (A share of it: the caller
-    // lends `msg`.)
+    // (A share of it: the caller lends `msg`.)
     const thrown = msg as Error;
     throw thrown;
   }

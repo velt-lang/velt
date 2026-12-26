@@ -207,11 +207,12 @@ impl FnLower<'_, '_> {
         let any = self.cx.any_ty();
         let msg = self.deref_param(args[4], any);
         self.cast_fail.msg = Some(msg.clone());
-        let Some(e) = self.cx.hir.types().one_error else {
+        let runs = self.cx.conversions_run_code();
+        let Some(e) = self.cx.hir.types().one_error.filter(|_| runs) else {
             return self.any_unbox_body(args[0], args[1], (args[2], args[3]), ty);
         };
         // What the program's code throws meanwhile (a proxy's trap, an accessor) goes back in the
-        // message's place: std's `anyTextError` throws it as it is.
+        // message's place: std's `anyThrownError` throws it as it is.
         let vt = self.cx.ty(e);
         let slot = self.new_local(vt, Some("threw".into()));
         let handler = self.new_block();
