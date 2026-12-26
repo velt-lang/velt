@@ -24,7 +24,7 @@ use crate::hir::{Def, DefId, TyId};
 
 use super::graph::{Boundary, Graph, Node, Why, CROSSES};
 use super::why::heap_reaches;
-use super::{lit_matches, outermost, types, Propagation};
+use super::{outermost, types, Propagation};
 
 /// Which types a closure that settles a promise crosses as.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -74,7 +74,7 @@ impl Propagation {
                     heap_reaches(cx, w, c)
                         && insts
                             .iter()
-                            .any(|l| lit_matches(cx, wrapped, sync, *l, **t))
+                            .any(|l| types::lit_matches(cx, wrapped, sync, *l, **t))
                 })
                 .map(|(t, _)| *t)
                 .collect();
