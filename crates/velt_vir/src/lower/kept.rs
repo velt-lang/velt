@@ -11,7 +11,7 @@
 //! closure of an edited file, types counted otherwise once the functions are lowered again, or a
 //! diagnostic. A refused splice leaves no context: the next version is lowered cold and kept.
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 use velt_common::FileId;
 use velt_sema::hir::{self, DefId};
 
@@ -25,6 +25,10 @@ use crate::LowerOptions;
 mod answers;
 pub(super) use answers::About;
 
+#[path = "kept_places.rs"]
+mod places;
+use places::Places;
+
 /// The final pass's context of a cold lowering and the checked program it lowered, which it
 /// borrows.
 pub struct KeptLowering {
@@ -33,19 +37,8 @@ pub struct KeptLowering {
     hir: Option<Box<hir::Program>>,
     /// The counted types the lowering ended with: a splice keeps them.
     seed: super::CountedSeed,
-    /// The files each function's code has places of, by its index.
-    places: FxHashMap<u32, Vec<u32>>,
-}
-
-/// The files the statements of `f` are from: its own, and that of a value evaluated where it is
-/// used (`export const on = { a: () => 1 }`, a default).
-fn files_of(f: &vir::Function) -> Vec<u32> {
-    let mut files: Vec<u32> = (f.locs.iter().flatten().flatten())
-        .map(|l| l.file)
-        .collect();
-    files.sort_unstable();
-    files.dedup();
-    files
+    /// The files each function's code has places of.
+    places: Places,
 }
 
 impl Drop for KeptLowering {
@@ -121,11 +114,11 @@ impl KeptLowering {
         }
         // The kept context hands its bodies to the program (`Cx::take_bodies`).
         let mut cx = cx.map(Box::new);
-        let mut places = FxHashMap::default();
+        let mut places = Places::default();
         if let Some(cx) = cx.as_mut() {
             let n = cx.funcs.len();
             for (i, f) in cx.take_bodies(0..n) {
-                places.insert(i, files_of(&f));
+                places.insert(i, &f);
                 p.funcs[i as usize].locals = f.locals;
                 p.funcs[i as usize].blocks = f.blocks;
                 p.funcs[i as usize].locs = f.locs;
@@ -233,16 +226,12 @@ impl KeptLowering {
         cx.hook_externs = std::cell::OnceCell::new();
         drop(self.hir.replace(program));
         cx.locs = (opts.source_map).map(|sm| super::srcloc::LocMap::new(sm, opts.std_root));
-        let has = |at: &Vec<u32>| at.iter().any(|f| files.contains(&FileId(*f)));
-        let holds: FxHashSet<u32> = (self.places.iter())
-            .filter(|(_, at)| has(at))
-            .map(|(&i, _)| i)
-            .collect();
+        let holds = self.places.of(files);
         match cx.relower(files, &holds, literals) {
             Ok(built) => {
                 let delta = cx.delta(built.into_iter());
                 for (i, f) in &delta.funcs {
-                    self.places.insert(*i, files_of(f));
+                    self.places.insert(*i, f);
                 }
                 Ok((delta, self))
             }
