@@ -4,9 +4,16 @@ import { CLibrary, isBuilt } from "./c_library";
 
 /**
  * `native`: the package's C libraries, and what `velt publish` builds its C `sources` and Rust
- * crates for.
+ * crates for. `prebuilt`: where the author's release has them (./prebuilt_url.velt); null when the
+ * registry is to serve them.
  */
-export type NativeConfig = { libraries: Map<string, CLibrary>; targets: string[] };
+export type NativeConfig = {
+  libraries: Map<string, CLibrary>;
+  targets: string[];
+  prebuilt: string | null;
+  /** The keys of `prebuilt` this velt doesn't know. */
+  unknownKeys: string[];
+};
 
 /** Whether one of the libraries is built from the package's own C sources or Rust crate. */
 export function hasSources(config: NativeConfig): bool {

@@ -86,6 +86,7 @@ export async function run(): Promise<i32> {
 | `ForeignLoop.run(loop, wake): Promise<T>` | From a task on the first thread. Once worker 0 has nothing else to run, it calls `loop` instead of waiting, with no task's poll on the stack; resolves with what `loop` returned once it returned. |
 | `ForeignLoop.runReady(): i64` | From the foreign loop, whenever it wakes: runs what is ready on the first thread (its tasks, due timers, ready sockets) until nothing is, and returns the ms until the executor next needs to run (-1: not until something wakes it). |
 | `ForeignLoop.polls(): i64` | The task polls on the first thread so far, a count that only grows (worker 0's `E_POLLS`, one addition a poll): read before and after `runReady()`, whether that ran any task. |
+| `ForeignLoop.steps(): i64` | `polls()` and what ran inside the polls: each microtask and reaction (worker 0's tickets, `E_TICKET`, which number them anyway), each turn of a timer or a yield, each woken promise. One poll may run several. |
 | `ForeignLoop.fd(): i32` | A descriptor readable when the first thread has something to run (its sockets, another thread's wake); -1 where there is none. |
 | `ForeignLoopWake.callback(fn, context)` | `void fn(void *context)`, which this std calls from a thread of its own: it must be safe on any thread and post something that makes the loop call `runReady()`. |
 | `ForeignLoopWake.descriptor(fd)` | An 8-byte write of 1 to a descriptor the loop polls (an eventfd, or a pipe whose reader drains 8 bytes a wake). |

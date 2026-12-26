@@ -2,8 +2,8 @@
 // types for the cycle collector's tests (cycles*.test.velt). An object is a count word (with
 // its slot's number, cycles_slots.velt), a kind word (1: its type has a dispose) and three strong
 // reference fields (0: none); `release` is the release lowering emits for a tracked class
-// (velt_vir rc.rs `release_tracked`, rt_abi.md "Cycle collector"), and `traceObj`, `disposeObj`,
-// `dropFields` and `freeObj` the glue its descriptor holds. Glue written in Velt takes 64-bit
+// (velt_vir rc_tracked.rs `release_tracked`, rt_abi.md "Cycle collector"), and `traceObj`,
+// `disposeObj`, `dropFields` and `freeObj` the glue its descriptor holds. Glue written in Velt takes 64-bit
 // words where the compiler's takes pointers, which is the same call on a 64-bit target only:
 // these tests run natively.
 

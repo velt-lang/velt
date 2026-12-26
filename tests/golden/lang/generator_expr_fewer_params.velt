@@ -1,0 +1,109 @@
+// check: no leaks
+// A generator function expression, or a generator method of an object literal, that takes fewer
+// parameters than the function type it is written for, as an arrow may (#6247): what is passed
+// past its own is left out, objects among it.
+interface Args<S> {
+  input: S;
+  ctx: string;
+}
+
+interface StreamOptions<S, T> {
+  id?: string;
+  handler(args: Args<S>, n: number): AsyncIterable<T>;
+}
+
+function serverStream<S = void, T = unknown>(
+  options: StreamOptions<S, T>,
+): (input: S) => AsyncIterable<T> {
+  return (input: S) => options.handler({ input, ctx: "c" }, 2);
+}
+
+interface Many<T> {
+  each(at: number): Iterable<T>;
+}
+
+function collect<T>(m: Many<T>): T[] {
+  return [...m.each(1), ...m.each(2)];
+}
+
+const none: (a: number, b: string) => Generator<string> = function* () {
+  yield "none";
+};
+const one: (a: number, b: string) => Generator<string> = function* (a: number) {
+  yield "one" + a;
+};
+
+function all<T = unknown>(f: (n: number) => Iterable<T>): T[] {
+  return [...f(3)];
+}
+
+function run(f: (x: number) => Iterable<number>): number {
+  let t = 0;
+  for (const v of f(3)) {
+    t += v;
+  }
+  return t;
+}
+
+async function main() {
+  const s = serverStream({
+    handler: async function* () {
+      yield 1;
+      yield 2;
+    },
+  });
+  for await (const x of s()) {
+    console.log(x);
+  }
+  const t = serverStream({
+    handler: async function* ({ input }: { input: string }) {
+      yield input + "!";
+    },
+  });
+  for await (const x of t("in")) {
+    console.log(x);
+  }
+  const u = serverStream({
+    async *handler() {
+      yield "method";
+    },
+  });
+  for await (const x of u()) {
+    console.log(x);
+  }
+  console.log(
+    collect({
+      each: function* () {
+        yield "e";
+      },
+    }),
+    collect({
+      *each() {
+        yield 4;
+      },
+    }),
+    collect({
+      *each(at: number) {
+        yield at;
+      },
+    }),
+  );
+  console.log(
+    all(function* () {
+      yield "x";
+    }),
+    all(function* (n: number) {
+      yield n;
+    }),
+  );
+  console.log(
+    [...none(1, "b")],
+    [...one(5, "b")],
+    run(function* () {
+      yield 1;
+      yield 2;
+    }),
+  );
+}
+
+main();

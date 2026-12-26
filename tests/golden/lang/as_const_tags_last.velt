@@ -1,0 +1,100 @@
+// check: no leaks
+// A value with an `as const` tag that is tested, used where the tag's literal type doesn't fit, in
+// programs where another `as const` value needs its own (#5790): only that one has it.
+const part1 = (): void => {
+  type W = { t: "a" };
+  const s = { t: "a" as const };
+  const w: W = s;
+  const m = { ok: "y" as const, v: 1 };
+  if (m.ok === "y") {
+    console.log("yes");
+  }
+  const n: { ok: string; v: number } = m;
+  console.log(n.v, w.t);
+};
+part1();
+const part2 = (): void => {
+  type W = { t: "a" };
+  const s = { t: "a" as const };
+  const w: W = s;
+  const m = { ok: true as const, v: 1 };
+  if (m.ok) {
+    console.log("yes");
+  }
+  const n: { ok: boolean; v: number } = m;
+  n.ok = false;
+  console.log(n.v, n.ok, w.t);
+};
+part2();
+const part3 = (): void => {
+  const ds = ["a" as const, "b" as const];
+  const w: ("a" | "b")[] = ds;
+  const m = { n: 3 as const, v: 1 };
+  if (m.n === 3) {
+    console.log("three");
+  }
+  const o: { n: number; v: number } = m;
+  console.log(o.n + 1, w);
+};
+part3();
+const part4 = (): void => {
+  type W = { t: "a" };
+  const w: W = { t: "a" as const };
+  const s = { t: "a" as const };
+  const w2: W = s;
+  function f(k: boolean) {
+    return { ok: "y" as const, v: k ? 1 : 2 };
+  }
+  const m = f(true);
+  switch (m.ok) {
+    case "y":
+      console.log("yes");
+  }
+  const all: { ok: string; v: number }[] = [m, { ok: "z", v: 3 }];
+  console.log(all.length, w.t, w2.t);
+};
+part4();
+// A mixed array literal that has to be a tuple, beside tags that have to be told apart.
+const part5 = (): void => {
+  const mixed = ["a", { id: 7 }] as const;
+  const id: number = mixed[1].id;
+  function r(k: boolean) {
+    if (k) {
+      return { ok: "y" as const, v: 1 };
+    }
+    return { ok: "n" as const, e: "no" };
+  }
+  const x = r(true);
+  console.log(id, mixed[0].toUpperCase(), x.ok === "y" ? x.v : x.e);
+};
+part5();
+// Tags in a program with a proxy and calls through an `any`, whose check starts over.
+const part6 = (): void => {
+  const seen: string[] = [];
+  const watched = new Proxy(
+    { n: 1 },
+    {
+      get(t, k, r) {
+        seen.push(String(k));
+        return Reflect.get(t, k, r);
+      },
+    },
+  );
+  const loose: any = watched;
+  const twice = (f: any, n: number): number => f(f(n));
+  function r(k: boolean) {
+    if (k) {
+      return { ok: "y" as const, v: 1 };
+    }
+    return { ok: "n" as const, e: "no" };
+  }
+  const x = r(true);
+  console.log(
+    x.ok === "y" ? x.v : x.e,
+    loose.n,
+    watched.n,
+    seen.length,
+    twice((n: number) => n + 1, 2),
+  );
+};
+part6();

@@ -1,6 +1,7 @@
 // vpm (internal): a package's files as it is distributed: `package.velt`, everything under `src/`,
 // the record of its C declarations' header check (`c-headers.json`), and for a package whose manifest
-// lists C `sources` their directory, without `target/` and `.git/`. Listing, packing and
+// lists C `sources` their directory, without `target/` and `.git/`, and the checksums of its prebuilt
+// libraries (`native-libraries.json`). Listing, packing and
 // hashing use this one list, so the checksum of a source tree is the checksum of its copy in a
 // registry or the cache.
 
@@ -13,6 +14,7 @@ import {
   hasSources,
   LEGACY_MANIFEST_FILE,
   MANIFEST_FILE,
+  NATIVE_LIBRARIES_FILE,
   OLD_MANIFEST_FILE,
   packArchive,
   readManifest,
@@ -84,8 +86,13 @@ export function listFiles(root: string): string[] throws VpmError {
     if (isDirectory(join(root, SRC_DIR))) {
       collect(join(root, SRC_DIR), SRC_DIR, false, files);
     }
-    if (hasCSources(root) && isDirectory(join(root, C_SOURCES_DIR))) {
-      collect(join(root, C_SOURCES_DIR), C_SOURCES_DIR, true, files);
+    if (hasCSources(root)) {
+      if (isFile(join(root, NATIVE_LIBRARIES_FILE))) {
+        files.push(NATIVE_LIBRARIES_FILE);
+      }
+      if (isDirectory(join(root, C_SOURCES_DIR))) {
+        collect(join(root, C_SOURCES_DIR), C_SOURCES_DIR, true, files);
+      }
     }
   } catch (e) {
     throw new VpmError(`cannot read \`${root}\`: ${(e as Error).message}`);

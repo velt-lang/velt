@@ -27,7 +27,10 @@ impl FnLower<'_, '_> {
         let base = self.retained_hop(place, t);
         let hdr = proj(&base, Proj::Deref(payload));
         if self.cx.tuple_view(t) {
-            return self.tuple_view_inline(hdr, t, &sync);
+            return match self.plain_tuple(place) {
+                true => hdr,
+                false => self.tuple_view_inline(hdr, t, &sync),
+            };
         }
         match self.cx.array_view(t) {
             true => self.view_inline(hdr, t, sync),

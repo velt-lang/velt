@@ -1,0 +1,73 @@
+// check: no leaks
+// An object cast to another type stays the one object where the program freezes objects of its type
+// (#6737): a write and a `delete` through the cast reach it, and one of a frozen object, or of a
+// frozen part, is Node's `TypeError`, whichever was first, the cast or the freeze.
+type Item = { tag?: string; n: number };
+type Tagged = { tag?: string };
+
+const frozen = Object.freeze({ tag: "f", n: 1 } as Item);
+const own: Item = { tag: "a", n: 1 };
+const seen = own as unknown as Tagged;
+seen.tag = "b";
+console.log(own);
+delete seen.tag;
+console.log(own, "tag" in own, frozen.n);
+
+const late: Item = { tag: "l", n: 2 };
+const before = late as unknown as Tagged;
+Object.freeze(late);
+try {
+  before.tag = "x";
+  console.log("written");
+} catch (e) {
+  console.log((e as Error).message);
+}
+try {
+  delete before.tag;
+  console.log("deleted");
+} catch (e) {
+  console.log((e as Error).message);
+}
+console.log(late, Object.isFrozen(before), Object.isFrozen(late), Object.isFrozen(own));
+
+// Parts of an object, and elements of an array.
+type Point = { x: number; y: number };
+type X = { x: number };
+type Line = { a: Point; b: Point; name: string };
+
+const line: Line = { a: { x: 1, y: 2 }, b: { x: 3, y: 4 }, name: "l" };
+Object.freeze(line.a);
+const ends = line as unknown as { a: X; b: X };
+try {
+  ends.a.x = 9;
+  console.log("written");
+} catch (e) {
+  console.log((e as Error).message);
+}
+ends.b.x = 9;
+console.log(JSON.stringify(line));
+
+const points: Point[] = [
+  { x: 1, y: 1 },
+  { x: 2, y: 2 },
+];
+Object.freeze(points[1]);
+for (const p of points as unknown as X[]) {
+  try {
+    p.x += 10;
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+}
+console.log(JSON.stringify(points));
+
+// Frozen through the cast.
+const whole: Point = { x: 5, y: 6 };
+Object.freeze(whole as unknown as X);
+try {
+  whole.y = 7;
+  console.log("written");
+} catch (e) {
+  console.log((e as Error).message);
+}
+console.log(whole);

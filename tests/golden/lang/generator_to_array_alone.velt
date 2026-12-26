@@ -1,0 +1,16 @@
+// A generator's `toArray()` in a program that calls no other iterator helper (#6458).
+function* count(n: number): Generator<number> {
+  for (let i = 0; i < n; i++) {
+    yield i;
+  }
+}
+
+function* pairs<T>(xs: T[]): Generator<[number, T]> {
+  for (let i = 0; i < xs.length; i++) {
+    yield [i, xs[i]];
+  }
+}
+
+const g = count(4);
+console.log(g.next().value, g.toArray(), g.next().done);
+console.log(pairs(["a", "b"]).toArray(), count(0).toArray().length);

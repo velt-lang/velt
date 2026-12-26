@@ -1,0 +1,160 @@
+// A type parameter that no argument gives a type is `unknown`, as TypeScript infers it, also where
+// it is only in an optional parameter, in a function held as a value or in a method called through
+// an interface: the function may make values of it itself (#6671).
+// check: no leaks
+function f<K>(n: number, k: K | undefined = n as unknown as K): string {
+  return typeof k;
+}
+
+console.log(f(1), f(1, "s"));
+
+function uniq<T, K>(xs: T[], key: (x: T) => K = (x) => x as unknown as K): number {
+  return new Set(xs.map((x) => key(x))).size;
+}
+
+const g = uniq;
+console.log(g([2, 3]), g(["a", "b"], (s) => s.length), uniq([1, 1]));
+
+interface I<T> {
+  pick<K>(key?: (x: T) => K): number;
+}
+
+class A<T> implements I<T> {
+  constructor(private xs: T[]) {}
+  pick<K>(key: (x: T) => K = (x) => x as unknown as K): number {
+    return new Set(this.xs.map(key)).size;
+  }
+}
+
+const i: I<number> = new A([1, 1]);
+console.log(i.pick(), i.pick((x) => x + 1), new A(["q"]).pick());
+
+function count<T, K>(xs: T[], key?: (x: T) => K): number {
+  const k = key ?? ((x: T) => x as unknown as K);
+  return new Set(xs.map(k)).size;
+}
+
+console.log(count([1, 1, 2]), count([1, 1, 2], (x) => x % 1), count(["a"], undefined));
+
+function either<T>(x: T | string): string {
+  return typeof x;
+}
+
+console.log(either("s"), either(1));
+
+function groups<T, K>(xs: T[], key?: (x: T) => K): Map<unknown, T[]> {
+  const m = new Map<unknown, T[]>();
+  for (const x of xs) {
+    const k = key ? key(x) : (x as unknown as K);
+    const l = m.get(k);
+    if (l) {
+      l.push(x);
+    } else {
+      m.set(k, [x]);
+    }
+  }
+  return m;
+}
+
+console.log(groups([1, 2, 1]), groups(["aa", "b"], (s) => s.length));
+
+// Directly the parameter's type, beside `undefined`, `null` or another type; a constrained one keeps its
+// default (`z`).
+function z<T extends string>(k: T | number = 3): string {
+  return typeof k;
+}
+
+console.log(z(), z("a"), z(4));
+
+function opt<K>(n: number, k?: K): string {
+  const v = k ?? (n as unknown as K);
+  return typeof v;
+}
+
+const none: undefined = undefined;
+console.log(opt(1), opt(1, undefined), opt(1, none), opt(1, "s"));
+
+function nul<K>(n: number, k: K | null): string {
+  return typeof (k ?? (n as unknown as K));
+}
+
+console.log(nul(1, null), nul(1, "x"));
+
+function two<A, B>(a?: A, b?: B): string {
+  return typeof (a ?? (1 as unknown as A)) + typeof (b ?? ("b" as unknown as B));
+}
+
+console.log(two(), two("x"), two(undefined, 5), two(true, false));
+
+function many<K>(n: number, ...ks: (K | undefined)[]): string {
+  return ks.map((k) => typeof (k ?? (n as unknown as K))).join();
+}
+
+console.log(many(1, undefined), many(1));
+
+class S {
+  static mk<M>(id: number, meta?: M): string {
+    return typeof (meta ?? (id as unknown as M));
+  }
+}
+
+console.log(S.mk(1), S.mk(1, { a: 1 }));
+
+function ts<T>(x?: T | string): string {
+  return typeof x;
+}
+
+console.log(ts(), ts("s"), ts(1));
+
+function pair<T>(a: T | string, b?: T): string {
+  return typeof a + typeof b;
+}
+
+console.log(pair("s"), pair("s", 1), pair(2));
+
+function none2<T extends (string | boolean)>(k: T | null = null): string {
+  return String(k);
+}
+
+console.log(none2(), none2("a"), none2(true));
+const args: [number] = [1];
+console.log(opt(...args));
+
+// One bounded by `object` or an interface keeps its bound, and a default names the one before it.
+function some<T extends object>(x?: T): string {
+  return x ? "some" : "none";
+}
+
+function orNull<T extends object>(x: T | null = null): string {
+  return x ? "some" : "none";
+}
+
+console.log(some(), some({ a: 1 }), orNull(), orNull(null), orNull({}));
+
+function make<A, B = A[]>(a?: A, b?: B): number {
+  return (a === undefined ? 0 : 1) + (b === undefined ? 0 : 1);
+}
+
+console.log(make(), make(1), make("a", ["b"]));
+
+function kv<K, V = K>(n: number, k?: K, v?: V): string {
+  return typeof (k ?? (n as unknown as K)) + typeof v;
+}
+
+console.log(kv(1), kv(1, "k"), kv(1, "k", true));
+
+function owned<K, V = K>(k: K | undefined = 1 as unknown as K, v?: V): string {
+  return typeof k + typeof v;
+}
+
+console.log(owned(), owned("a"), owned("a", 2));
+
+interface Named {
+  name: string;
+}
+
+function nm<T extends Named>(k: T | null = null, n = 1): string {
+  return `${k?.name} ${n}`;
+}
+
+console.log(nm(), nm({ name: "z" }), nm(null, 2));

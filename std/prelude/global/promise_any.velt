@@ -1,0 +1,5 @@
+// Global (loaded when a module names `AggregateError` or reads `Promise.any`): the error with every
+// reason, and the function the compiler calls for `Promise.any` (docs: https://veltlang.com/docs/std/prelude/).
+// A program without them has no error class that holds values of any type.
+export { AggregateError } from "velt/lang/promise/aggregate_error";
+export { promiseAny } from "velt/lang/promise/any";

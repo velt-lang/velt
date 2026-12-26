@@ -200,6 +200,9 @@ impl FnCx<'_, '_> {
         if let Some(note) = self.signature_part_note(expected, found.ty) {
             d = d.with_note(note);
         }
+        if self.cx.names_itself(expected) && self.cx.holds_itself(found.ty) {
+            d = d.with_note("a value of a type that names itself is used as another such type only when the two are equal but for their names: converting it to a wider one would convert what its functions return again at every call, which is not supported yet");
+        }
         if let Some(note) = self.packs_absent_note(expected, found.ty) {
             d = d.with_note(note);
         }
@@ -260,6 +263,9 @@ impl FnCx<'_, '_> {
             d = d.with_note(
                 "the two object types look the same but a field's union type was built differently (a generic union instantiated with a union or nullable member is not the written union yet); write the union type the same way in both",
             );
+        }
+        if self.cx.settled_mismatch(expected, found.ty) {
+            self.cx.settle(&d);
         }
         self.cx.error(d);
     }
