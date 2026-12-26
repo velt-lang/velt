@@ -19,6 +19,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_sema::hir::{self, set_flags, AdtKind, DefId, Nothing, TyId, TyKind};
 
+use super::record::Say;
 use super::scalar_ty::scalar_ty;
 use super::{ice, Cx};
 use crate::vir::Ty;
@@ -443,7 +444,7 @@ impl<'h> Cx<'h> {
     pub(super) fn member_ty(&mut self, t: TyId, index: u32) -> TyId {
         match self.kind(t) {
             TyKind::Tuple(es) => es[index as usize],
-            _ => self.adt_field_tys(t)[index as usize],
+            _ => self.fields_of(t)[index as usize],
         }
     }
 
@@ -531,6 +532,36 @@ impl<'h> Cx<'h> {
 
     /// Field types of a struct/class/anon instance, substituted with its type args.
     pub(super) fn adt_field_tys(&mut self, t: TyId) -> Vec<TyId> {
+        self.fields_of(t).to_vec()
+    }
+
+    /// [`adt_field_tys`](Self::adt_field_tys), worked out once: every field place asks.
+    pub(super) fn fields_of(&mut self, t: TyId) -> std::rc::Rc<[TyId]> {
+        super::record::answer_as(
+            "fields_of",
+            t,
+            |_| {
+                if let Some(known) = self.lay.fields_of.get(&t) {
+                    return known.clone();
+                }
+                let clashes = self.nothing_clashes.len();
+                let tys: std::rc::Rc<[TyId]> = self.find_fields_of(t).into();
+                // Whoever asks for a type whose nothings clash has the error noted, but the
+                // prelude's maps, which keep them apart: neither answers for the others. What a
+                // placeholder stands for is noted by who asks, too.
+                if self.nothing_clashes.len() == clashes
+                    && !self.keeps_nothings_apart()
+                    && !self.mentions_ph(t)
+                {
+                    self.lay.fields_of.insert(t, tys.clone());
+                }
+                tys
+            },
+            |tys| tys.as_ref().say(),
+        )
+    }
+
+    fn find_fields_of(&mut self, t: TyId) -> Vec<TyId> {
         let TyKind::Adt(d, args) = self.kind(t) else {
             ice("field types of a non-ADT type")
         };
