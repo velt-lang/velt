@@ -1,0 +1,52 @@
+-- objects
+two a0="other: a text too long to be kept in line" a1=1 a2=true a3={"x":1} a4=44 a5=["l"] a6=- a7="any" a8={"a0":"inner: a text too long to be kept in line"} a9="nine" b1=- b3={"y":3} b4=4 b6={} b7="off" c0="c0: a text too long to be kept in line" c4=5 c5=[] d0="other d0: a text too long to be kept in line" d1=1 d28={"x":1} d29="d29" d2=true d3={"x":3} d9=9 e0="other e0" e3={"x":1} e4=4
+first 1 true true
+three a0=- a1=3 a2=true a3={"x":1} a4=44 a5=["l"] a6=- a7="any" a8={"a0":"inner: a text too long to be kept in line"} a9="nine" b1=- b3={"y":3} b4=4 b6={} b7="off" c0="c0: a text too long to be kept in line" c4=5 c5=[] d0="other d0: a text too long to be kept in line" d1=1 d28={"x":1} d29="d29" d2=true d3={"x":3} d9=9 e0="other e0" e3={"x":1} e4=4
+first 1 true true
+between a0="other: a text too long to be kept in line" a1=1 a2=true a3={"x":1} a4="last" a5=["l"] a6=- a7="any" a8={"a0":"inner: a text too long to be kept in line"} a9="nine" b0="before" b1=- b3={"y":3} b4=4 b6={} b7="off" c0="c0: a text too long to be kept in line" c1=11 c2=false c4=5 c5=[] d0="other d0: a text too long to be kept in line" d1=1 d28={"x":1} d29="d29" d2=true d3={"x":3} d9=9 e0="other e0" e3={"x":1} e4=4
+first 1 true true
+again a0="a0: a text too long to be kept in line" a1=1 a2=true a3={"x":1} a4="a4: a text too long to be kept in line" a5=["l"] a6=- a7={"k":1} a8={"a0":"inner: a text too long to be kept in line"} a9=null b1=- b3={"y":3} b4=4 b6={} b7="on" c0="c0: a text too long to be kept in line" c4="c4" c5=[] d0="d0: a text too long to be kept in line" d1=1 d28={"x":1} d29="d29" d2=true d3={"x":3} d9="d9: a text too long to be kept in line" e0="e0: a text too long to be kept in line" e3={"x":1} e4=4
+first 1 true true
+some a0="other: a text too long to be kept in line" a1=1 a2=true a3={"x":1} a4=44 a5=["l"] a6=- a7="any" a8={"a0":"inner: a text too long to be kept in line"} a9="nine" b1=- b3={"y":3} b4=4 b6={} b7="off" c0="c0: a text too long to be kept in line" c4=5 c5=[] d0="other d0: a text too long to be kept in line" d1=1 d28={"x":1} d29="d29" d2=true d3={"x":3} d9=9 e0="other e0" e3={"x":1} e4=4
+first 1 true true
+none a0="other: a text too long to be kept in line" a2=true a4=44 a7="any" a9="nine" b3={"y":3} b7="off" c4=5 c5=[] d0="other d0: a text too long to be kept in line" d28={"x":1} d2=true d9=9 e0="other e0" e3={"x":1}
+undefined undefined false false
+changed a0="other: a text too long to be kept in line" a1=0 a2=true a3={"x":1} a4=44 a5=["l"] a6=- a7="any" a8={"a0":"inner: a text too long to be kept in line"} a9="nine" b1=- b3={"y":3} b4=4 b6={} b7="off" c0="c0: a text too long to be kept in line" c4=5 c5=[] d0="other d0: a text too long to be kept in line" d1=1 d28={"x":1} d29="d29" d2=true d3={"x":3} d9=9 e0="other e0" e3={"x":1} e4=4
+first 1 true true
+fails
+-- proxies
+two a0="other: a text too long to be kept in line" a1=1 a2=true a3={"x":1} a4=44 a5=["l"] a6=- a7="any" a8={"a0":"inner: a text too long to be kept in line"} a9="nine" b1=- b3={"y":3} b4=4 b6={} b7="off" c0="c0: a text too long to be kept in line" c4=5 c5=[] d0="other d0: a text too long to be kept in line" d1=1 d28={"x":1} d29="d29" d2=true d3={"x":3} d9=9 e0="other e0" e3={"x":1} e4=4
+first 1 true true
+three a0=- a1=3 a2=true a3={"x":1} a4=44 a5=["l"] a6=- a7="any" a8={"a0":"inner: a text too long to be kept in line"} a9="nine" b1=- b3={"y":3} b4=4 b6={} b7="off" c0="c0: a text too long to be kept in line" c4=5 c5=[] d0="other d0: a text too long to be kept in line" d1=1 d28={"x":1} d29="d29" d2=true d3={"x":3} d9=9 e0="other e0" e3={"x":1} e4=4
+first 1 true true
+between a0="other: a text too long to be kept in line" a1=1 a2=true a3={"x":1} a4="last" a5=["l"] a6=- a7="any" a8={"a0":"inner: a text too long to be kept in line"} a9="nine" b0="before" b1=- b3={"y":3} b4=4 b6={} b7="off" c0="c0: a text too long to be kept in line" c1=11 c2=false c4=5 c5=[] d0="other d0: a text too long to be kept in line" d1=1 d28={"x":1} d29="d29" d2=true d3={"x":3} d9=9 e0="other e0" e3={"x":1} e4=4
+first 1 true true
+again a0="a0: a text too long to be kept in line" a1=1 a2=true a3={"x":1} a4="a4: a text too long to be kept in line" a5=["l"] a6=- a7={"k":1} a8={"a0":"inner: a text too long to be kept in line"} a9=null b1=- b3={"y":3} b4=4 b6={} b7="on" c0="c0: a text too long to be kept in line" c4="c4" c5=[] d0="d0: a text too long to be kept in line" d1=1 d28={"x":1} d29="d29" d2=true d3={"x":3} d9="d9: a text too long to be kept in line" e0="e0: a text too long to be kept in line" e3={"x":1} e4=4
+first 1 true true
+some a0="other: a text too long to be kept in line" a1=1 a2=true a3={"x":1} a4=44 a5=["l"] a6=- a7="any" a8={"a0":"inner: a text too long to be kept in line"} a9="nine" b1=- b3={"y":3} b4=4 b6={} b7="off" c0="c0: a text too long to be kept in line" c4=5 c5=[] d0="other d0: a text too long to be kept in line" d1=1 d28={"x":1} d29="d29" d2=true d3={"x":3} d9=9 e0="other e0" e3={"x":1} e4=4
+first 1 true true
+none a0="other: a text too long to be kept in line" a2=true a4=44 a7="any" a9="nine" b3={"y":3} b7="off" c4=5 c5=[] d0="other d0: a text too long to be kept in line" d28={"x":1} d2=true d9=9 e0="other e0" e3={"x":1}
+undefined undefined false false
+changed a0="other: a text too long to be kept in line" a1=1 a2=true a3={"x":1} a4=44 a5=["l"] a6=- a7="any" a8={"a0":"inner: a text too long to be kept in line"} a9="nine" b1=- b3={"y":3} b4=4 b6={} b7="off" c0="c0: a text too long to be kept in line" c4=5 c5=[] d0="other d0: a text too long to be kept in line" d1=1 d28={"x":1} d29="d29" d2=true d3={"x":3} d9=9 e0="other e0" e3={"x":1} e4=4
+first 1 true true
+fails
+-- one
+two a0="other: a text too long to be kept in line" a1=1 a2=true a3={"x":1} a4=44 a5=["l"] a6=- a7="any" a8={"a0":"inner: a text too long to be kept in line"} a9="nine" b1=- b3={"y":3} b4=4 b6={} b7="off" c0="c0: a text too long to be kept in line" c4=5 c5=[] d0="other d0: a text too long to be kept in line" d1=1 d28={"x":1} d29="d29" d2=true d3={"x":3} d9=9 e0="other e0" e3={"x":1} e4=4
+first 1 true true
+three a0=- a1=3 a2=true a3={"x":1} a4=44 a5=["l"] a6=- a7="any" a8={"a0":"inner: a text too long to be kept in line"} a9="nine" b1=- b3={"y":3} b4=4 b6={} b7="off" c0="c0: a text too long to be kept in line" c4=5 c5=[] d0="other d0: a text too long to be kept in line" d1=1 d28={"x":1} d29="d29" d2=true d3={"x":3} d9=9 e0="other e0" e3={"x":1} e4=4
+first 1 true true
+between a0="other: a text too long to be kept in line" a1=1 a2=true a3={"x":1} a4="last" a5=["l"] a6=- a7="any" a8={"a0":"inner: a text too long to be kept in line"} a9="nine" b0="before" b1=- b3={"y":3} b4=4 b6={} b7="off" c0="c0: a text too long to be kept in line" c1=11 c2=false c4=5 c5=[] d0="other d0: a text too long to be kept in line" d1=1 d28={"x":1} d29="d29" d2=true d3={"x":3} d9=9 e0="other e0" e3={"x":1} e4=4
+first 1 true true
+again a0="a0: a text too long to be kept in line" a1=1 a2=true a3={"x":1} a4="a4: a text too long to be kept in line" a5=["l"] a6=- a7={"k":1} a8={"a0":"inner: a text too long to be kept in line"} a9=null b1=- b3={"y":3} b4=4 b6={} b7="on" c0="c0: a text too long to be kept in line" c4="c4" c5=[] d0="d0: a text too long to be kept in line" d1=1 d28={"x":1} d29="d29" d2=true d3={"x":3} d9="d9: a text too long to be kept in line" e0="e0: a text too long to be kept in line" e3={"x":1} e4=4
+first 1 true true
+some a0="other: a text too long to be kept in line" a1=1 a2=true a3={"x":1} a4=44 a5=["l"] a6=- a7="any" a8={"a0":"inner: a text too long to be kept in line"} a9="nine" b1=- b3={"y":3} b4=4 b6={} b7="off" c0="c0: a text too long to be kept in line" c4=5 c5=[] d0="other d0: a text too long to be kept in line" d1=1 d28={"x":1} d29="d29" d2=true d3={"x":3} d9=9 e0="other e0" e3={"x":1} e4=4
+first 1 true true
+none a0="other: a text too long to be kept in line" a2=true a4=44 a7="any" a9="nine" b3={"y":3} b7="off" c4=5 c5=[] d0="other d0: a text too long to be kept in line" d28={"x":1} d2=true d9=9 e0="other e0" e3={"x":1}
+undefined undefined false false
+changed a0="other: a text too long to be kept in line" a1=2 a2=true a3={"x":1} a4=44 a5=["l"] a6=- a7="any" a8={"a0":"inner: a text too long to be kept in line"} a9="nine" b1=- b3={"y":3} b4=4 b6={} b7="off" c0="c0: a text too long to be kept in line" c4=5 c5=[] d0="other d0: a text too long to be kept in line" d1=1 d28={"x":1} d29="d29" d2=true d3={"x":3} d9=9 e0="other e0" e3={"x":1} e4=4
+first 1 true true
+fails
+true
+not c4
+later a0="other: a text too long to be kept in line" a1=1 a2=true a3={"x":1} a4=44 a5=["l"] a6=- a7="any" a8={"a0":"inner: a text too long to be kept in line"} a9="nine" b1=- b3={"y":3} b4=4 b6={} b7="off" c0="c0: a text too long to be kept in line" c4=5 c5=[] d0="other d0: a text too long to be kept in line" d1=1 d28={"x":1} d29="d29" d2=true d3={"x":3} d9=9 e0="other e0" e3={"x":1} e4=4
+first 1 true true
