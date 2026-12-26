@@ -74,10 +74,10 @@ pub(crate) use units_defs::{
 };
 
 pub(crate) use live::{
-    assume, demanded as hooks_demanded, finish as finish_live, first_loaded, forget_walk,
-    has_keyed_types, live_defs, live_keepers, mark_hook, methods_by_owner, prepare_walk,
-    program_walk, reach_again, std_then_program, too_late, units_live_set, walk_base, walk_throws,
-    walks, Assumed, UnitsWalked,
+    ask_hook, assume, demanded as hooks_demanded, finish as finish_live, first_loaded, forget_walk,
+    has_keyed_types, live_defs, live_keepers, methods_by_owner, prepare_walk, program_walk,
+    reach_again, std_then_program, too_late, units_live_set, walk_base, walk_throws, walks,
+    Assumed, UnitsWalk,
 };
 
 /// Is `d` live (for the passes after [`finish_live`])? Lowering builds only live definitions (a
@@ -246,6 +246,8 @@ pub(crate) struct Lazy {
     modules: Vec<Mode>,
     /// Per class: the classes that extend it directly.
     subclasses: FxHashMap<DefId, Vec<DefId>>,
+    /// The hooks the bodies checked asked for ([`ask_hook`]), by their index in the table.
+    asked_hooks: Vec<usize>,
     /// Does checked code of a non-std module give a type parameter a type holding a record with
     /// string keys (`record_conversions::gives_record`)?
     user_record: bool,
@@ -321,6 +323,11 @@ impl Lazy {
         self.live.finishing
     }
 
+    /// Forgets the hooks the bodies checked so far asked for ([`ask_hook`]): a finished unit's.
+    pub(crate) fn forget_asked(&mut self) {
+        self.asked_hooks.clear();
+    }
+
     /// On, unless `VELT_CHECK_ALL_STD` is set; the editor's analysis turns it off.
     pub(crate) fn new() -> Lazy {
         Lazy {
@@ -329,6 +336,7 @@ impl Lazy {
             jit: false,
             check_only: false,
             modules: vec![],
+            asked_hooks: vec![],
             subclasses: FxHashMap::default(),
             user_record: false,
             own_record: false,
