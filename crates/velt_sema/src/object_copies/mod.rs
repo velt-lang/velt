@@ -78,6 +78,7 @@ pub(crate) mod holders;
 pub(crate) mod left_out;
 pub(crate) mod record_views;
 mod record_widen;
+pub(crate) mod repeated;
 mod report;
 pub(crate) mod units_reached;
 use report::{look_words, report_seen, report_write, with_notes};
@@ -318,24 +319,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         units_reached::drop_unreached(cx, &mut c);
         c
     };
-    // Which writes there are decides which objects may be views (`Ctx::views_changed`).
-    let views = &cx.object_impls.views;
-    if views.asked() || !views.generator_holders.is_empty() {
-        let std: FxHashSet<_> = (cx.modules.iter().filter(|m| m.is_std))
-            .map(|m| m.file)
-            .collect();
-        cx.object_impls.views.writes = (writes.iter())
-            .filter(|w| !std.contains(&w.span.file))
-            .map(|w| (w.ty, w.name.clone(), w.dynamic || w.view))
-            .collect();
-        cx.note_looked(&seen);
-        cx.note_uncopied();
-        if !cx.object_impls.views.elements.is_empty()
-            || !crate::element_flow::rows_targets(cx).is_empty()
-        {
-            cx.object_impls.views.element_writes = crate::element_flow::element_writes(cx, &writes);
-        }
-    }
+    note_view_writes(cx, &writes, &seen);
     // Writes through record views count for the freeze checks only (`Write::view`): in the
     // copy checks each would cost a walk of every value seen as `any`. And only where a record
     // can be a view at all: the program converts a dynamic value to one.
@@ -541,6 +525,28 @@ pub(crate) fn check(cx: &mut Ctx) {
     );
     if !strict.is_empty() {
         mark_proxy_only(cx, &strict);
+    }
+}
+
+/// Notes the program's writes and looks for the views it may make.
+fn note_view_writes(cx: &mut Ctx, writes: &[Write], seen: &[(TyId, Span, Seen)]) {
+    // Which writes there are decides which objects may be views (`Ctx::views_changed`).
+    let views = &cx.object_impls.views;
+    if views.asked() || !views.generator_holders.is_empty() {
+        let std: FxHashSet<_> = (cx.modules.iter().filter(|m| m.is_std))
+            .map(|m| m.file)
+            .collect();
+        cx.object_impls.views.writes = (writes.iter())
+            .filter(|w| !std.contains(&w.span.file))
+            .map(|w| (w.ty, w.name.clone(), w.dynamic || w.view))
+            .collect();
+        cx.note_looked(seen);
+        cx.note_uncopied();
+        if !cx.object_impls.views.elements.is_empty()
+            || !crate::element_flow::rows_targets(cx).is_empty()
+        {
+            cx.object_impls.views.element_writes = crate::element_flow::element_writes(cx, writes);
+        }
     }
 }
 

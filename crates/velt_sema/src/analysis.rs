@@ -222,7 +222,9 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
         return;
     }
     ownership::sync_hidden_entries(cx);
-    cx.borrow_pass_errors = error_count(cx) > before + cx.throws_errors;
+    // A repeated round's errors aren't all known: none of them asks for a step of its own.
+    let ends = sites.is_none();
+    cx.borrow_pass_errors = !ends && error_count(cx) > before + cx.throws_errors;
     kept_consts::keep_readers(cx);
     // After `ownership_passes`: the JSON pass records the types `JSON.stringify` writes.
     // Conversions are all made: a check below widens no layout (`collect::extended_layouts`).
@@ -230,6 +232,10 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     layout_merge::check_looks(cx);
     timings::pass("object_copies::check", || object_copies::check(cx));
     cx.copies_checked = true;
+    if ends {
+        object_copies::repeated::end(cx);
+        return;
+    }
     timings::pass("fn_hiding::check", || {
         let sites = sites.map(|(uses, defs)| fn_hiding::Sites::found(cx, uses, defs));
         fn_hiding::check(cx, sites.unwrap_or_default())
@@ -276,6 +282,14 @@ fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::U
     });
     let defs = cx.defs.len();
     timings::pass("json::check_json_types", || json::check_json_types(cx));
+    // The program is checked again for what may be frozen: the checks left out here only report.
+    let repeated = timings::pass("object_copies::repeated", || {
+        object_copies::repeated::told(cx)
+    });
+    if repeated {
+        soften_and_move(cx);
+        return None;
+    }
     timings::pass("struct_tuples::check_instantiations", || {
         struct_tuples::check_instantiations(cx);
         struct_tuples::check_generic_bodies(cx, &uses);
@@ -286,14 +300,7 @@ fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::U
         undefined_args::check_instantiations(cx)
     });
     timings::pass("ownership::check_leases", || ownership::check_leases(cx));
-    timings::pass("ownership::soften_moves", || ownership::soften_moves(cx));
-    timings::pass("ownership::validate_moves", || {
-        ownership::validate_moves(cx)
-    });
-    let moved = timings::pass("moves::check_all", || moves::check_all(cx));
-    timings::pass("ownership::clone_reused", || {
-        ownership::clone_reused(cx, &moved.reused)
-    });
+    let moved = soften_and_move(cx);
     timings::pass("atomic_copies::check", || atomic_copies::check(cx));
     timings::pass("thread_locals::check", || thread_locals::check(cx));
     timings::pass("ownership::box_cells", || {
@@ -322,4 +329,17 @@ fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::U
         crate::body::lazy_std::program_walk(cx, |cx| weak_threads::check(cx, weak))
     });
     Some((uses, defs))
+}
+
+/// Which conversions and uses move a value, and which share or copy it.
+fn soften_and_move(cx: &mut ctx::Ctx) -> moves::Outcome {
+    timings::pass("ownership::soften_moves", || ownership::soften_moves(cx));
+    timings::pass("ownership::validate_moves", || {
+        ownership::validate_moves(cx)
+    });
+    let moved = timings::pass("moves::check_all", || moves::check_all(cx));
+    timings::pass("ownership::clone_reused", || {
+        ownership::clone_reused(cx, &moved.reused)
+    });
+    moved
 }

@@ -377,6 +377,7 @@ fn check_renaming(
             }
         }
         rounds::assume(&mut cx, &assumed.borrow());
+        cx.objects.ends.may = crate::object_copies::repeated::may_end(&assumed.borrow());
         if let (true, Some(o), units::Stage::Std) = (fresh, &order, stage.get()) {
             units::remap_module_facts(&mut cx, &|m| o.in_std(m));
         }

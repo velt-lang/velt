@@ -212,9 +212,16 @@ fn run_from<'m>(
                 );
                 // What takes no error away starts no round of a check that has errors and is
                 // started over for them (`give_up`), with what was found.
-                let again = |f: &Late| f.mends || !cx.starts_over_with_errors();
-                let Some(Late { why, .. }) = found.filter(again) else {
-                    break;
+                let ended = cx.objects.ends.ended;
+                let again = |f: &Late| f.mends || ended || !cx.starts_over_with_errors();
+                let why = match found.filter(again) {
+                    Some(late) => late.why,
+                    // The reason told early is none: the round's checks are still to be made.
+                    None if ended => {
+                        assumed.borrow_mut().whole_rounds = true;
+                        "round: whole"
+                    }
+                    None => break,
                 };
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx(why, held, &seeds, last, &views);

@@ -374,6 +374,7 @@ pub(crate) fn grown(cx: &mut Ctx, assumed: &mut Vec<String>) -> bool {
 
 /// Start a round with the freezable types the rounds before found (`Assumed::frozen`).
 pub(crate) fn assume(cx: &mut Ctx, assumed: &[String]) {
+    cx.objects.ends.known = assumed.iter().cloned().collect();
     cx.objects.frozen_keys = assumed.iter().cloned().collect::<FxHashSet<_>>();
     for k in assumed {
         // Kept with its mark too, unless the program freezes the type itself.

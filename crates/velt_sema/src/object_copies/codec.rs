@@ -3,6 +3,7 @@
 
 use super::left_out::{Apart, LeftOut};
 use super::record_views::RecordViews;
+use super::repeated::Ends;
 use super::*;
 
 crate::units::codec::structs! {
@@ -11,6 +12,9 @@ crate::units::codec::structs! {
         view_pairs, proxies, dyn_sources, dyn_looks, makes_proxies, trap_proxies, dynamic_records, frozen,
         spread_after, record_views, left_out, defines,
         type_spreads,
+    }
+    Ends {
+        may, ended, known, told,
     }
     RecordViews {
         assumed, found,
