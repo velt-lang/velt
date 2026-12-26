@@ -4,7 +4,7 @@
 <b> <b>! "json b"
 own own! "json a"
 <g x> <g x>! "json g x"
-word,loud,<quiet> <quiet> <quiet>
-<rich> <rich> "json rich"
+word,loud,word word word
+plain plain "json rich"
 4 8 true true 5
 7 string default 6
