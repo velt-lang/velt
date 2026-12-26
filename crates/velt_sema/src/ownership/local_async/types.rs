@@ -286,13 +286,6 @@ pub(super) fn union_members(cx: &Ctx, t: TyId) -> Option<Vec<TyId>> {
     Some(members.into_iter().filter(plain).collect())
 }
 
-/// What a value of class, struct or union `d<args>` holds ([`adt_parts_below`], with every
-/// class that extends `d`).
-pub(super) fn adt_parts(cx: &mut Ctx, d: crate::hir::DefId, args: &[TyId]) -> Vec<TyId> {
-    let below = subclasses(cx, d);
-    adt_parts_below(cx, d, args, &below)
-}
-
 /// What a value of class, struct or union `d<args>` holds: its fields (with those of every
 /// subclass in `below`, whose own parameters are not followed) or its variants' payloads. The
 /// classes come from a map built once ([`subclass_map`]), where a walk over every definition per
@@ -304,6 +297,34 @@ pub(super) fn adt_parts_below(
     below: &[crate::hir::DefId],
 ) -> Vec<TyId> {
     adt_parts_where(cx, d, args, below, &|_, _, _| true)
+}
+
+/// What a value of type `t` holds, as its type says (an interface's implementations are the
+/// caller's to add): not what a function or a promise in it may throw. All of them name the one
+/// class `Error`, whose `cause` may be any value, and so may what a `ThrownValue` carries: every
+/// class with a callback could hold anything.
+pub(super) fn held_parts(cx: &mut Ctx, t: TyId, below: &[crate::hir::DefId]) -> Vec<TyId> {
+    match cx.ty.kind(t).clone() {
+        TyKind::Adt(d, args) => {
+            let carrier = |c: &crate::hir::DefId| match &cx.info[c.0 as usize] {
+                DefInfo::Adt(a) => a.name == "ThrownValue" && cx.scopes[a.module].is_std,
+                _ => false,
+            };
+            let below: Vec<_> = (below.iter().copied()).filter(|c| !carrier(c)).collect();
+            adt_parts_below(cx, d, &args, &below)
+        }
+        TyKind::FnPtr {
+            mut params,
+            ret,
+            throws,
+            ..
+        } if cx.hides_thrown(throws) => {
+            params.push(ret);
+            params
+        }
+        TyKind::Promise(v, e) if cx.hides_thrown(e) => vec![v],
+        k => crate::types::contents(&k),
+    }
 }
 
 /// The types of what field `f` holds: its own, or for the `errors` of an `AggregateError` those of

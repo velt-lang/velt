@@ -614,7 +614,10 @@ pub(super) fn held_types(cx: &mut Ctx, t: TyId, memo: &mut Memo) -> Rc<FxHashSet
             continue;
         }
         match cx.ty.kind(x).clone() {
-            TyKind::Adt(d, args) => work.extend(super::types::adt_parts(cx, d, &args)),
+            TyKind::Adt(d, _) => {
+                let below = super::types::subclasses(cx, d);
+                work.extend(super::types::held_parts(cx, x, &below));
+            }
             TyKind::Dyn(iface, _) => {
                 let impls: Vec<TyId> = (cx.impls.iter())
                     .filter(|i| i.iface == iface)
@@ -622,7 +625,7 @@ pub(super) fn held_types(cx: &mut Ctx, t: TyId, memo: &mut Memo) -> Rc<FxHashSet
                     .collect();
                 work.extend(impls);
             }
-            k => work.extend(crate::types::contents(&k)),
+            _ => work.extend(super::types::held_parts(cx, x, &[])),
         }
     }
     let seen = Rc::new(seen);
