@@ -711,9 +711,11 @@ impl FnLower<'_, '_> {
         };
         let word = Operand::Copy(self.field_place(view, ty, VIEW_FIELD));
         let src = self.rvalue_temp(Ty::Ptr, Rvalue::Cast(word, Ty::Ptr));
-        let msg = hooks::record_view_check(self, [vt], ty::RecordViewSource::arg(src))
-            .emit(self)
-            .place();
+        let msg = self.held_while(view.clone(), ty, |lw| {
+            hooks::record_view_check(lw, [vt], ty::RecordViewSource::arg(src))
+                .emit(lw)
+                .place()
+        });
         let tag = self.any_tag_of(Operand::Copy(proj(&msg, Proj::Field(1))));
         let undef = cint(super::any::TAG_UNDEFINED as i128, Ty::U64);
         let ok = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, tag, undef));

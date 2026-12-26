@@ -702,6 +702,8 @@ pub(crate) struct Ctx<'m> {
     pub write_refusals: bool,
     /// One in a `try` with a `catch`, or a call through `any` (`hir::Program::refusals_caught`).
     pub refusals_caught: bool,
+    /// A write or a call through `any` in the program's code, and a `catch` (`settle_refusals`).
+    pub refusal_and_catch: (bool, bool),
     /// A body calls std's `addedDefine` (`body::expr::added_props`): live code has
     /// `Construct::AddedProps`.
     pub added_props: bool,

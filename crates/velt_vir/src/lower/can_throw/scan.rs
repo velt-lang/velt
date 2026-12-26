@@ -249,6 +249,8 @@ impl<'p> Scan<'p, '_> {
                 self.viewed(Some(base.ty));
                 self.converted(e.ty);
             }
+            // A write a view may refuse (any_set_tested.rs).
+            E::Assign { place, .. } if self.refused_write(place) => self.source(Source::Always),
             E::Closure(d) => self.closures.push((*d, e.ty)),
             E::FnRef(d, targs) => self.made.push((*d, targs.clone(), e.ty)),
             E::New { def, type_args, .. } => {
@@ -268,6 +270,22 @@ impl<'p> Scan<'p, '_> {
             _ => {}
         }
         children(e, &mut |x| self.value(x));
+    }
+
+    /// Is `place` a field whose writes velt_sema had tested (view_refusal/tested.rs)?
+    fn refused_write(&self, place: &Expr) -> bool {
+        let tested = &self.p.object_views.tested;
+        let E::Field { base, index, .. } = &place.kind else {
+            return false;
+        };
+        let (false, TyKind::Adt(d, _)) = (tested.is_empty(), self.p.types.kind(base.ty)) else {
+            return false;
+        };
+        let Def::Adt(a) = self.p.def(*d) else {
+            return false;
+        };
+        let name = a.fields.get(*index as usize).map(|f| f.name.as_str());
+        tested.iter().any(|(_, _, f)| Some(f.as_str()) == name)
     }
 
     /// May a value of type `t` be an array that is a view of a proxy ([`Scan::arrays`])?

@@ -94,6 +94,8 @@ pub(super) struct CanThrow {
     plain: FxHashSet<DefId>,
     /// May an accessor of an object the program has a view of throw?
     views: bool,
+    /// May a trap of a proxy the program makes throw?
+    traps: bool,
     /// May a function throw that an `any` can hold, or a member of what one holds?
     held: bool,
     /// May what writes an object's text throw?
@@ -197,6 +199,7 @@ impl CanThrow {
             && self.slots == new.slots
             && self.plain == new.plain
             && self.views == new.views
+            && self.traps == new.traps
             && self.held == new.held
             && self.texts == new.texts
             && self.bodies == new.bodies

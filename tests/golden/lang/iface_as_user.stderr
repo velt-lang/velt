@@ -1,1 +1,1 @@
-panic: TypeError: type assertion failed: the value is not a B (it is an object)
+Uncaught TypeError: type assertion failed: the value is not a B (it is an object)

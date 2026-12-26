@@ -31,4 +31,4 @@ try {
 } catch (e) {
   console.log("map", e instanceof TypeError);
 }
-console.log(g.call(o), o.get());
+console.log(o.get());
