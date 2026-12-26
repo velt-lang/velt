@@ -45,7 +45,11 @@ export class BTreeMap<K extends Comparable<K>, V> implements Iterable<[K, V]> {
     if (this.p.size > 0 && this.p.liveFill()) {
       // Objects: an empty tree takes this one's place before they are dropped, as a
       // `[Symbol.dispose]` may read or change the map.
-      this.p = new Pool<K, V>();
+      const old = this.p;
+      const p = new Pool<K, V>();
+      old.edits++;
+      p.edits = old.edits;
+      this.p = p;
       return;
     }
     this.p.clear();

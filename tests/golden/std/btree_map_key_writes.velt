@@ -1,0 +1,122 @@
+// check: no leaks
+// A key whose `compareTo` writes: to a field of itself and of the key it is given (#7566), in every
+// ordered collection of std; and to the map that called it, which stops there and says so.
+import { BTreeMap, PriorityQueue, SortedMap } from "velt/collections";
+import { catchPanic } from "velt/task";
+
+class Key implements Comparable<Key> {
+  uses = 0;
+  constructor(public n: number) {}
+  compareTo(o: Key): i64 {
+    o.uses++;
+    this.uses++;
+    return (this.n - o.n) as i64;
+  }
+}
+
+function searches(): void {
+  const m = new BTreeMap<Key, string>();
+  const first = new Key(1);
+  m.set(first, "a");
+  console.log(m.get(new Key(1)), first.uses > 0);
+  for (let i = 0; i < 300; i++) {
+    m.set(new Key((i * 37) % 300), `v${i}`);
+  }
+  console.log(m.size, m.has(new Key(299)), m.has(new Key(300)));
+  console.log(m.getMany([new Key(5), new Key(900), new Key(7)]).join());
+  console.log(m.floorKey(new Key(1000))?.n, m.ceilingKey(new Key(-4))?.n);
+  console.log(m.range(new Key(3), new Key(6)).map(([k, v]) => `${k.n}:${v}`).join());
+  // Every first key of the map goes, the one its unused slots hold too.
+  for (let i = 0; i < 300; i += 3) {
+    m.delete(new Key(i));
+  }
+  console.log(m.size, m.keys().slice(0, 4).map((k) => k.n).join());
+}
+
+function others(): void {
+  const s = new SortedMap<Key, number>();
+  for (const n of [3, 1, 2]) {
+    s.set(new Key(n), n * 10);
+  }
+  console.log(s.get(new Key(2)), s.keys().map((k) => k.n).join());
+  const q = new PriorityQueue<Key>((a, b) => {
+    a.uses++;
+    b.uses++;
+    return (a.n - b.n) as i64;
+  });
+  for (const n of [3, 1, 2]) {
+    q.push(new Key(n));
+  }
+  console.log(q.pop()?.n, q.pop()?.n);
+  const xs = [new Key(3), new Key(1), new Key(2)];
+  xs.sort((a, b) => {
+    a.uses++;
+    b.uses++;
+    return a.n - b.n;
+  });
+  console.log(xs.map((k) => k.n).join());
+}
+
+// A walk goes on in what the callback put there, also when it emptied the map first and as many
+// keys went in as before.
+function walk(): void {
+  const m = new BTreeMap<Key, string>();
+  for (const n of [1, 2, 3]) {
+    m.set(new Key(n), `old${n}`);
+  }
+  const same = m;
+  const seen: string[] = [];
+  m.forEach((v) => {
+    seen.push(v);
+    if (v === "old1") {
+      same.clear();
+      for (const n of [11, 12, 13]) {
+        same.set(new Key(n), `new${n}`);
+      }
+    }
+  });
+  console.log(seen.join());
+}
+
+let map = new BTreeMap<Changes, number>();
+let refill = -1;
+
+class Changes implements Comparable<Changes> {
+  constructor(public n: number) {}
+  compareTo(o: Changes): i64 {
+    const n = refill;
+    if (n >= 0) {
+      refill = -1;
+      map.clear();
+      for (let i = 0; i < n; i++) {
+        map.set(new Changes(1000 + i), i);
+      }
+    }
+    return (this.n - o.n) as i64;
+  }
+}
+
+async function changed(what: string, use: (k: Changes) => void): Promise<void> {
+  for (const left of [0, 3, 500]) {
+    map = new BTreeMap<Changes, number>();
+    for (let i = 0; i < 400; i++) {
+      map.set(new Changes(i), i);
+    }
+    refill = left;
+    try {
+      await catchPanic(async () => use(new Changes(200)));
+      console.log(what, left, "went on");
+    } catch (e) {
+      console.log(what, left, (e as Error).message.includes("compareTo changed the BTreeMap"), map.size);
+    }
+  }
+}
+
+async function main() {
+  searches();
+  others();
+  walk();
+  await changed("get", (k) => void map.get(k));
+  await changed("set", (k) => map.set(k, -1));
+  await changed("delete", (k) => void map.delete(k));
+}

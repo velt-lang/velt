@@ -12,7 +12,21 @@ extend<K extends Comparable<K>, V> Pool<K, V> {
 
   /** `t.compareTo` the key in slot `s`, read in place (no share of it). */
   cmpKey(t: K, s: usize): i64 {
-    return t.compareTo(this.leafKeys[s >> SLOT_SHIFT][s & SLOT_MASK]);
+    const edits = this.edits;
+    const c = t.compareTo(this.leafKeys[s >> SLOT_SHIFT][s & SLOT_MASK]);
+    this.unchangedSince(edits);
+    return c;
+  }
+
+  /**
+   * After a `compareTo` in a search: the keys are those there were when `edits` was read. A search
+   * that went on in a tree the `compareTo` changed would look in nodes that are gone, and an insert
+   * would put its entry into one. Folds away where the `compareTo` writes nothing.
+   */
+  unchangedSince(edits: u64) {
+    if (this.edits != edits) {
+      panic("Error: a key's compareTo changed the BTreeMap that called it");
+    }
   }
 
   /** The wide word (`inlineQuad`) of the key in slot `s` past prefix `pre`, read in place. */
