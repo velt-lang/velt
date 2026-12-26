@@ -1,0 +1,35 @@
+{ count: 5, extra: [ 1, 2 ], name: 'n', more: 'm' } count,extra,name,more {"count":5,"extra":[1,2],"name":"n","more":"m"}
+{ count: 5, extra: [ 1, 2 ], name: 'a' } { count: 5, extra: "b's own", name: 'b', more: 'm' } { count: 5, extra: [ 1, 2 ], name: 'c', more: 'm', late: true } { count: 5, extra: [ 1, 2 ], name: 'n', more: 'm' }
+{ count: 5, extra: [ 1, 2 ], name: 'a' } { count: 5, extra: "b's own", name: 'b', more: 'm' } { count: 5, name: 'c', more: 'm', late: true } { count: 5, extra: [ 1, 2 ], name: 'n', more: 'changed' }
+count,extra,name count,extra,name,more count,name,more,late
+[ 1, 2, 3 ] true
+[
+  { name: 't', count: 0, x: 1 },
+  { name: 't', count: 1, x: 2, y: 'two' },
+  { name: 't', count: 2, x: 3, y: 'two' },
+  { name: 't', count: 3, x: 3, y: 'two' }
+]
+{ count: 2, z: 26 } { count: 2, z: 26, name: 'now' } { count: 3, z: 26 } { count: 3, z: 26, name: 'again' } {
+  count: 3,
+  extra: [ 1, 2, 3 ],
+  name: 't',
+  more: 'changed',
+  x: 3,
+  y: 'two'
+} { name: 't', count: 2, x: 3, y: 'two', z: 26 }
+{ count: 2, name: 'source', open: 1 } { count: 3, name: 'source', open: 2 } { count: 4, name: 'source', open: 1 }
+{ count: 2, name: 'origin', open: 1, late: 'l' } { count: 3, name: 'origin', open: 1, late: 'l' }
+{ count: 7, extra: [ 1, 2, 3 ], name: 'n', more: 'changed' } { count: 8, extra: [ 1, 2, 3 ], name: 'n', more: 'free' }
+count z w {"count":3,"z":26,"w":1} | count z w {"count":4,"z":26,"w":1} | count z w {"count":5,"z":26,"w":1}
+count z w {"count":3,"z":26,"w":1} | count z w name {"count":4,"z":26,"w":1,"name":"b"} | count z w {"count":5,"z":26,"w":1}
+count z w name {"count":3,"z":26,"w":1,"name":"c"} | count z w name {"count":4,"z":26,"w":1,"name":"b"} | count z w {"count":5,"z":26,"w":1} | count z w name {"count":6,"z":26,"w":1,"name":"b"} | count z w name {"count":7,"z":26,"w":1,"name":"c"}
+count name w {"count":3,"name":"a","w":1} | count name w z {"count":4,"name":"a","w":1,"z":9}
+count name w z {"count":3,"name":"a","w":1,"z":10} | count name w z {"count":4,"name":"a","w":1,"z":9} | count name w z {"count":5,"name":"a","w":1,"z":9} | count name w z {"count":6,"name":"a","w":1,"z":10}
+count name w {"count":3,"name":"a","w":1} | count z w {"count":4,"z":26,"w":1}
+count name w z {"count":3,"name":"a","w":1,"z":"old"} | count z w name {"count":4,"z":26,"w":1,"name":"to"} | count name z w {"count":2,"name":"a","z":26,"w":1}
+count z name {"count":3,"z":26,"name":"f"} | count z name w {"count":4,"z":26,"name":"n","w":1}
+count z name {"count":1,"z":26,"name":"b"} | count z name {"count":4,"z":26,"name":"c"}
+count z late {"count":2,"z":1,"late":1} | count z late name {"count":3,"z":1,"late":1,"name":"n"} | count z late name {"count":4,"z":1,"late":1,"name":"n"}
+count z name {"count":5,"z":1,"name":"o"} | count z name late {"count":6,"z":1,"name":"o","late":2}
+2,7,count,b 2,7,10,count,a,b {"2":"two","7":"7 again","count":2,"b":3} {"2":"two","7":"7","10":"10","count":3,"a":1,"b":2}
+count z name {"count":1,"z":1,"name":"b"} | count z name {"count":1,"z":1,"name":"c"} | count z name {"count":2,"z":1,"name":"d"}

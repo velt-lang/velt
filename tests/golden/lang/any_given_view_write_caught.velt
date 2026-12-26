@@ -1,0 +1,67 @@
+// check: no leaks
+// A value that an object given as `any` can't hold is refused where it is written, not where the
+// object is given: a `catch` there or around the call takes the error, and the object keeps what it
+// has (#6632). Node, whose objects hold anything, takes each of them.
+type Small = {
+  a: { n: number };
+  x?: number | string;
+  k: number | null;
+  tags: (string | null)[];
+  rows: { n: number }[];
+};
+class Inner {
+  n = 1;
+  k = 2;
+}
+class Outer {
+  a = new Inner();
+  x?: number = 4;
+  k = 1;
+  tags = ["t"];
+  rows = [{ n: 1, e: "e" }];
+}
+
+function put(s: Small, k: number): void {
+  if (k === 0) s.a = { n: 5 };
+  if (k === 1) s.x = "text";
+  if (k === 2) s.k = null;
+  if (k === 3) s.tags = ["a", null];
+  if (k === 4) s.rows = [{ n: 2 }];
+  if (k === 5) s.k = 8;
+  if (k === 6) s.x = undefined;
+}
+function given(x: any, k: number): string {
+  try {
+    const s: Small = x;
+    put(s, k);
+    return "written";
+  } catch (e) {
+    return e instanceof TypeError ? e.message : "another error";
+  }
+}
+const o = new Outer();
+for (let k = 0; k < 7; k++) {
+  console.log(given(o, k));
+}
+console.log(JSON.stringify(o));
+
+function here(x: any): string {
+  const s: Small = x;
+  try {
+    s.x = "text";
+    return "written";
+  } catch (e) {
+    return String(e);
+  } finally {
+    s.x = 5;
+  }
+}
+console.log(here(o), o.x);
+
+// Through the `any` itself.
+const d: any = o;
+try {
+  d.k = "text";
+} catch (e) {
+  console.log(String(e));
+}

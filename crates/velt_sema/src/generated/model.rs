@@ -432,7 +432,8 @@ impl Builder {
                     }
                 }
                 m.at = Some(self.span(span));
-                m.keeps_keys = kind != AdtKind::Class && self.keeps_keys(cx, d);
+                let object = kind != AdtKind::Class || cx.may_gain_field(d);
+                m.keeps_keys = object && self.keeps_keys(cx, d);
                 m.may_be_proxy = (kind != AdtKind::Struct || fields_only) && cx.loads_adt("Proxy");
                 m.args = args.iter().map(|t| self.id(*t)).collect();
                 if let Some(b) = base {

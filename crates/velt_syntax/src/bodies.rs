@@ -1,6 +1,8 @@
 //! The code of a top-level declaration that can change without changing the declaration: the
-//! bodies of a function, of a type's constructor and methods, and of the function literals in the
-//! initializer of a `const`, a `let` or a static field (`const App = component(() => { … })`).
+//! bodies of a function, of a type's constructor and methods, and of the initializer of a `const`, a
+//! `let` or a static field: all of one that makes its value (`const CARD = { gap: 5 }`,
+//! `const App = component(() => { … })`) or has no function literal (`const GAP = 5`), of any other
+//! the function literals in it.
 //! `velt dev` tells an edit of these from any other, and leaves room for it
 //! (docs/internals/design/dev-warm-front-end.md).
 
@@ -32,6 +34,9 @@ pub struct Body<'a> {
     /// The offset in it, or at its end, where blanks change nothing: before a block's closing
     /// brace, after an expression.
     pub room_at: u32,
+    /// It is a constant's value that the code naming the constant may hold a copy of: a literal, a
+    /// list, a name, or what is computed of these. (That of one that makes its value it asks for.)
+    pub copied: bool,
 }
 
 /// The bodies of `item` of the source `src`, in source order. A body the parser recovered or made
@@ -42,7 +47,12 @@ pub fn bodies<'a>(src: &str, item: &'a ast::Item) -> Vec<Body<'a>> {
         let text = src.get(span.lo as usize..span.hi as usize);
         if text.is_some_and(|t| t.len() > 1 && t.starts_with('{') && t.ends_with('}')) {
             let room_at = span.hi - 1;
-            out.push(Body { of, span, room_at });
+            out.push(Body {
+                of,
+                span,
+                room_at,
+                copied: false,
+            });
         }
     };
     match &item.kind {
@@ -71,7 +81,23 @@ pub fn bodies<'a>(src: &str, item: &'a ast::Item) -> Vec<Body<'a>> {
     out
 }
 
-/// The bodies of the outermost function literals in `e`.
+/// Is the initializer `e` an object or a call, whose value the code that uses the variable doesn't
+/// hold a copy of? (One the check knows the value of is no call in the end: `Symbol("a")`.)
+pub fn is_made(mut e: &ast::Expr) -> bool {
+    while let ExprKind::Paren(x) | ExprKind::NonNull(x) | ExprKind::Cast { expr: x, .. } = &e.kind {
+        e = x;
+    }
+    matches!(
+        &e.kind,
+        ExprKind::Object(_)
+            | ExprKind::StructLit { .. }
+            | ExprKind::New { .. }
+            | ExprKind::Call { .. }
+    )
+}
+
+/// The body or bodies of the initializer `e` (module docs): it, or the outermost function literals
+/// in it.
 fn literals<'a>(src: &str, of: Owner<'a>, e: &'a ast::Expr, out: &mut Vec<Body<'a>>) {
     struct Literals(Vec<(Span, bool)>);
     impl<'a> Visit<'a> for Literals {
@@ -89,6 +115,19 @@ fn literals<'a>(src: &str, of: Owner<'a>, e: &'a ast::Expr, out: &mut Vec<Body<'
     }
     let mut found = Literals(vec![]);
     walk_expr(e, &mut found);
+    let made = is_made(e);
+    if made || found.0.is_empty() {
+        let text = src.get(e.span.lo as usize..e.span.hi as usize);
+        if text.is_some_and(|t| !t.is_empty()) {
+            out.push(Body {
+                of,
+                span: e.span,
+                room_at: e.span.hi,
+                copied: !made,
+            });
+        }
+        return;
+    }
     found
         .0
         .sort_by_key(|(s, _)| (s.lo, std::cmp::Reverse(s.hi)));
@@ -107,7 +146,12 @@ fn literals<'a>(src: &str, of: Owner<'a>, e: &'a ast::Expr, out: &mut Vec<Body<'
         }
         end = span.hi;
         let room_at = span.hi - u32::from(is_block);
-        out.push(Body { of, span, room_at });
+        out.push(Body {
+            of,
+            span,
+            room_at,
+            copied: false,
+        });
     }
 }
 
@@ -125,7 +169,9 @@ class C {
   constructor() { }
   get v(): number { return 2; }
 }
-const a = wrap({ on: (e: number) => e + 1, off: () => { const g = () => { }; g(); } }, () => (2));
+const a = [(e: number) => e + 1, () => { const g = () => { }; g(); }, () => (2)];
+const w = wrap({ on: () => 1 }, 2);
+const o = ({ gap: 1 } as Gap);
 const b = 5;
 let c = function* () { yield 1; };
 ";
@@ -136,7 +182,7 @@ let c = function* () { yield 1; };
             for b in bodies(src, item) {
                 let text = &src[b.span.lo as usize..b.span.hi as usize];
                 let rest = &src[b.room_at as usize..b.span.hi as usize];
-                assert_eq!(rest, if text.starts_with('{') { "}" } else { "" });
+                assert_eq!(rest, if text.starts_with("{ ") { "}" } else { "" });
                 found.push(text);
             }
         }
@@ -148,6 +194,9 @@ let c = function* () { yield 1; };
             "e + 1",
             "{ const g = () => { }; g(); }",
             "(2)",
+            "wrap({ on: () => 1 }, 2)",
+            "({ gap: 1 } as Gap)",
+            "5",
             "{ yield 1; }",
         ];
         assert_eq!(found, all);

@@ -10,12 +10,12 @@ use crate::{emit_object, CodegenOptions};
 #[test]
 fn a_macos_link_keeps_the_programs_exports_to_c() {
     let mut program = programs::fib().program;
-    // A program's export, std's own (kept by the address std takes of it) and a function that is
-    // global for another object of the program.
-    for (symbol, stops_unwind) in [
-        ("c_calls_this", true),
-        ("std_sched_worker", true),
-        ("other_object_calls_this", false),
+    // A program's export (named as std's own are), a function C has the address of, and one that
+    // is global for another object of the program.
+    for (symbol, stops_unwind, called_by_name) in [
+        ("std_mine", true, true),
+        ("c_has_its_address", true, false),
+        ("other_object_calls_this", false, false),
     ] {
         let mut b = FuncBuilder::new(symbol, &[], Ty::Unit, Linkage::Export);
         let entry = b.block();
@@ -25,6 +25,7 @@ fn a_macos_link_keeps_the_programs_exports_to_c() {
         );
         let mut f = b.finish();
         f.stops_unwind = stops_unwind;
+        f.called_by_name = called_by_name;
         program.funcs.push(f);
     }
     for (triple, format, _) in TARGETS {
@@ -42,7 +43,7 @@ fn a_macos_link_keeps_the_programs_exports_to_c() {
                 .unwrap_or_else(|| panic!("{triple}: no {name}"));
             let kept = matches!(symbol.flags(), SymbolFlags::MachO { n_desc }
                 if n_desc & macho::N_NO_DEAD_STRIP != 0);
-            let want = format == BinaryFormat::MachO && f.symbol == "c_calls_this";
+            let want = format == BinaryFormat::MachO && f.symbol == "std_mine";
             assert_eq!(kept, want, "{triple}: {name}");
         }
     }

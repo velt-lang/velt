@@ -212,6 +212,7 @@ impl Cx<'_> {
                 let Some((def, targs)) = self.code_of(call.def, call.targs) else {
                     return true;
                 };
+                self.note_reader(super::kept::About::Body(def));
                 if let hir::Def::Fn(f) = self.hir.def(def) {
                     let mut s = ask(targs);
                     self.scan_block(&f.body.block, &mut s);

@@ -1,0 +1,22 @@
+// A closure that changes its object may be stored in a record of that object, under a symbol as under
+// a string.
+class Bus {
+  n = 0;
+  on: Record<symbol, () => void> = {};
+  names: Record<string, () => void> = {};
+  start(k: symbol): void {
+    this.on[k] = () => {
+      this.n++;
+    };
+    this.names["a"] = () => {
+      this.n++;
+    };
+  }
+}
+
+const k = Symbol("k");
+const b = new Bus();
+b.start(k);
+b.on[k]();
+b.names.a();
+console.log(b.n);

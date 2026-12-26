@@ -1,0 +1,4 @@
+module 1 true, module 11, module 1 true, 11
+module 12 true, module 22, module 12 true, 22
+main's: module 0
+0

@@ -18,6 +18,8 @@ use crate::defs::{BodyState, RetSource};
 use crate::hir::{Def, DefId};
 use velt_common::Diagnostic;
 
+#[path = "once_done.rs"]
+pub(in crate::body) mod once_done;
 #[path = "recheck_places.rs"]
 mod places;
 #[path = "recheck_records.rs"]
@@ -312,6 +314,8 @@ fn drop_since(cx: &mut Ctx, m: &Lens, keep: &[(Lens, Lens)]) -> Dropped {
     (cx.generator_values).retain(|_, (c, _)| !closures.contains(c));
     let values = drop_from!(cx.objects.class_values, |l: &Lens| l.class_values);
     cx.drop_class_values(values);
+    let once = drop_from!(cx.rec.once_done, |l: &Lens| l.once_done);
+    once_done::undone(cx, once);
     // A constant the undone check kept in the module state isn't listed again by a kept body
     // that relies on it.
     if keep.is_empty() {
@@ -352,7 +356,9 @@ fn keep_impl_fns(cx: &mut Ctx, fns: Vec<DefId>) -> Vec<DefId> {
 fn drop_orphan(cx: &mut Ctx, d: DefId) {
     // A function's value entry made in the rolled-back check is made again at its next use.
     cx.value_entries.retain(|_, e| *e != d);
+    // (Not the declaration of a hook in a linked object: it never has one.)
     if let Some(Def::Fn(f)) = &mut cx.defs[d.0 as usize] {
+        cx.rec.orphans.insert(d);
         f.body.block.stmts.clear();
         f.body.block.value = None;
         f.captures.clear();

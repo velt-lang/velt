@@ -1293,7 +1293,10 @@ All of it is in `crates/velt_sema/src/gpu/`.
    effect: a call that writes is a statement before it. `structs.rs` has what is done with structs. It knows by itself what is allowed and
    doesn't lean on a validator of the target. `split.rs` takes the loop of a function
    apart, `loops.rs` finds what the loops inside count with, and `own.rs` which elements are the
-   run's own, through every call.
+   run's own, through every call. std's functions that are a word there are known by their names,
+   before their bodies are asked for: the functions behind `Math` of `f32`s, which sema calls by
+   itself, are unchecked where only a package's function that the program doesn't use calls them
+   ([lazy std](lazy-std.md)).
 3. **The names** (`names.rs`) are made from the printed texts without tags.
 4. **The printer** of a target (`target.rs`) writes constants and functions of that form; WGSL's is
    `wgsl.rs`. It gives a place in Velt for each line.
