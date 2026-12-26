@@ -166,11 +166,12 @@ fn base_static(cx: &Ctx, d: DefId, name: &str) -> bool {
 }
 
 /// The ancestor of `d` (excluding `d`) that first declares the instance method `name` without
-/// `override`, or that gets it as the default method of an interface it implements (static
-/// methods of the name are skipped).
+/// `override`, else the one nearest to the root that gets it as the default method of an interface
+/// it implements (static methods of the name are skipped).
 fn introducer(cx: &Ctx, d: DefId, name: &str) -> Option<DefId> {
     let mut cur = base_of_def(cx, d);
     let mut found = None;
+    let mut default = None;
     let mut guard = 0;
     while let Some(c) = cur {
         guard += 1;
@@ -191,11 +192,11 @@ fn introducer(cx: &Ctx, d: DefId, name: &str) -> Option<DefId> {
                 return found;
             }
         } else if has_default(cx, c, name) {
-            return Some(c);
+            default = Some(c);
         }
         cur = base_of_def(cx, c);
     }
-    found
+    default.or(found)
 }
 
 /// Does class `c` get `name` as a default method of an interface it implements?
@@ -283,8 +284,7 @@ fn layout_vtable(
             vt.push(name, fwd);
         }
     }
-    let table = (&mut vt.entries[..], &vt.slots);
-    super::default_forwarders::conversions(cx, d, &self_args, table);
+    super::default_forwarders::conversions(cx, d, &self_args);
     fill_slots(cx, d, base_vt, overrides, &mut vt);
     mark_dispatched(cx, &vt.entries);
     let a = cx.adt_mut(d);
