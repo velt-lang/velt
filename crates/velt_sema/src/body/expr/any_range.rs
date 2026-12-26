@@ -14,7 +14,7 @@ use super::assign_paths::is_pure_value;
 use super::range_faults::literal;
 use crate::body::places::{is_place, set_place_mode};
 use crate::body::FnCx;
-use crate::hir::{self, ExprKind as H, IntTy, TyKind, UseMode};
+use crate::hir::{self, ExprKind as H, IntTy, Intrinsic, TyKind, UseMode};
 use crate::hook_calls::{self as hooks, ty, HookTy};
 
 /// The number of method `name` in std/lang/hooks/any_range.velt, and the arguments it takes of a
@@ -55,6 +55,10 @@ const SEARCHING: &[&str] = &[
     "replaceAll",
     "startsWith",
 ];
+
+/// What `Intrinsic::AnyTag` gives for a function and for an object (velt_vir any.rs).
+const TAG_FUNCTION: u128 = 6;
+const TAG_OBJECT: u128 = 7;
 
 impl FnCx<'_, '_> {
     /// The receiver and the arguments of `recv.name(boxed)` (`args` as written), or of
@@ -98,19 +102,17 @@ impl FnCx<'_, '_> {
             let check = check.emit(self, unit, span);
             self.checked_first(check, &mut stmts);
         }
+        // A check of what an argument is reads a variable where it is: the call takes it as written.
+        if refuses && plain && boxed.iter().all(is_place) && !may_fault(name, &boxed) {
+            self.argument_checked((&recv, name, boxed.first()), &mut stmts, span);
+            return (recv, boxed, stmts);
+        }
         let boxed: Vec<hir::Expr> = (boxed.into_iter())
             .map(|a| self.hoist_dynamic(a, &mut stmts))
             .collect();
         // Before `reduce` looks whether there is anything to call it with.
         if refuses {
-            let key = ty::Str::of(self.key_lit(name, span));
-            let bool_ = self.cx.ty.bool_;
-            let given = self.mk(H::Lit(hir::Lit::Bool(!boxed.is_empty())), bool_, span);
-            let arg = ty::Any::of(boxed.first().unwrap_or(&recv).clone());
-            let v = ty::Any::of(recv.clone());
-            let check = hooks::any_arg_pass(v, key, ty::Bool::of(given), arg);
-            let check = check.emit(self, unit, span);
-            self.checked_first(check, &mut stmts);
+            self.argument_checked((&recv, name, boxed.first()), &mut stmts, span);
         }
         if !may_fault(name, &boxed) {
             return (recv, moved(boxed), stmts);
@@ -132,6 +134,47 @@ impl FnCx<'_, '_> {
         };
         self.checked_first(check, &mut stmts);
         (recv, moved(boxed), stmts)
+    }
+
+    /// The check of `arg`, the first argument of `recv.name(…)`, made only where it holds what the
+    /// method may refuse: anything but a function, or an object for one that searches a string.
+    fn argument_checked(
+        &mut self,
+        (recv, name, arg): (&hir::Expr, &str, Option<&hir::Expr>),
+        stmts: &mut Vec<hir::Stmt>,
+        span: Span,
+    ) {
+        let (bool_, unit) = (self.cx.ty.bool_, self.cx.ty.unit);
+        let read = |e: &hir::Expr| {
+            let mut e = e.clone();
+            set_place_mode(&mut e, UseMode::Borrow);
+            e
+        };
+        let key = ty::Str::of(self.key_lit(name, span));
+        let given = self.mk(H::Lit(hir::Lit::Bool(arg.is_some())), bool_, span);
+        let (v, a) = (read(recv), read(arg.unwrap_or(recv)));
+        let check = hooks::any_arg_pass(ty::Any::of(v), key, ty::Bool::of(given), ty::Any::of(a));
+        let check = check.emit(self, unit, span);
+        let Some(arg) = arg else {
+            return self.checked_first(check, stmts);
+        };
+        self.note_range_fault(&check);
+        let i64_ = self.cx.ty.intern(TyKind::Int(IntTy::I64));
+        let (tag, holds) = match CALLING.contains(&name) {
+            true => (TAG_FUNCTION, false),
+            false => (TAG_OBJECT, true),
+        };
+        let kind = H::Binary {
+            op: hir::BinOp::Eq,
+            lhs: Box::new(self.intrinsic(Intrinsic::AnyTag, vec![read(arg)], i64_, span)),
+            rhs: Box::new(self.mk(H::Lit(hir::Lit::Int(tag)), i64_, span)),
+        };
+        let cond = Box::new(self.mk(kind, bool_, span));
+        let (check, none) = (Box::new(check), Box::new(self.unit_expr(span)));
+        let (then, els) = if holds { (check, none) } else { (none, check) };
+        let kind = H::If { cond, then, els };
+        let kind = hir::StmtKind::Expr(self.mk(kind, unit, span));
+        stmts.push(hir::Stmt { kind, span });
     }
 
     /// May method `name` refuse the first of `args` for what it is ([`CALLING`], [`SEARCHING`])?
