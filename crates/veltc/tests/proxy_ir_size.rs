@@ -112,6 +112,11 @@ const READ: &str = "const p = new Proxy({ a: 1 } as any, {});\nconsole.log(p.a a
 /// values into its answer, sets the count of each box it makes (about 200); the traps' `proxyGet`
 /// and the proxy's array reads take the rest. 92,942 on Windows before, 93,598 with it; 94,359
 /// with it and the CPU check's module above.
+/// About 3,800 more since an accessor reached through `Reflect` runs with its receiver: a key is
+/// made plain by keys.velt's `plainKey` (1,697 lines), a view without traps reads its object by
+/// view.velt's `viewGet` (822), and an array's methods take the rest (92,290 on Windows before,
+/// 96,090 with it). `Reflect.get` asks a proxy at one place: at two, the traps' read is compiled
+/// twice (2,700 lines, 98,468 in all).
 const READ_BUDGET: usize = 96_100;
 
 #[test]

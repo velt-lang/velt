@@ -265,6 +265,9 @@ pub struct Session {
     /// `velt dev`: keep the check of the program (`velt_sema::KeptCheck`, in [`Session::kept`]),
     /// when it can be kept (dev-warm-front-end.md step 3, "C2").
     pub keep_check: bool,
+    /// The room for edits a warm reload's load fits the program's files into (`compile_for_jit_warm`);
+    /// without it a build that keeps its check makes new room (velt_loader `EditRoom`).
+    pub edit_room: Option<loader::EditRoom>,
     /// The kept check of the last build, owning the program's parsed modules.
     pub kept: Option<velt_sema::KeptCheck>,
     /// Why a warm reload (`compile_for_jit_warm`) needs the cold front end.
@@ -333,6 +336,8 @@ pub struct Session {
     pub c_checked: crate::native::CChecked,
     /// The `declare c const` values read from headers here, for `c-headers.json`; set by the check.
     pub c_constants: crate::native::CConstants,
+    /// The `generator_inputs` of the two above.
+    pub c_inputs: Vec<String>,
     /// The pools' sizes the manifests set, by C library (`vpm::PackageGraph::native_threads`),
     /// which lowering folds into the program's async C calls; set by the check.
     pub native_threads: Vec<(String, usize)>,
@@ -406,7 +411,10 @@ fn check_loaded(
         // unchanged (`generate::check`, `check_offered`).
         let adopted = unsafe { h.pending.adopt(input, h.sources, h.loads) };
         sess.kept = match (&hir, adopted) {
-            (Ok(_), Ok(kept)) => Some(kept),
+            (Ok(hir), Ok(mut kept)) => {
+                kept.keep_c(hir, std::mem::take(&mut sess.c_inputs));
+                Some(kept)
+            }
             _ => None,
         };
     }

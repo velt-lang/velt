@@ -2,13 +2,20 @@
 // check: also with VELT_THREADS=1
 // check: also with VELT_THREADS=4
 // A promise only its caller holds is finished and freed without a locked instruction. Here every
-// other holder a promise can get is one beside it, with tasks on several workers: it is stored and
-// started, awaited twice, captured, joined, raced, given to another task, woken from another
-// worker, dropped before it settles, given up, and it rejects. Each value comes out once.
+// other holder a promise can get is one beside it, with tasks pinned to the workers and what they
+// hand over or wait for on another one: it is stored and started, awaited twice, captured, joined,
+// raced, given to another task, woken from another worker, dropped before it settles, given up,
+// and it rejects. Each value comes out once.
 import { channel } from "velt/sync";
+import { currentWorker, workerCount } from "velt/task";
 
-const ROUNDS = 300;
+const ROUNDS = 1000;
 const TASKS = 4;
+
+/** Another worker than this task's, where there is one. */
+function away(): i64 {
+  return (currentWorker() + 1) % workerCount();
+}
 
 class Box {
   text: string;
@@ -100,8 +107,8 @@ async function joined(n: number): Promise<number> {
 /** Another task awaits the promise this one made, and one that task made comes back. */
 async function handed(n: number): Promise<number> {
   const p = later(n);
-  const q = spawn(async () => (await p).text.length);
-  const r = spawn(later(n));
+  const q = spawn((async () => (await p).text.length)(), { worker: away() });
+  const r = spawn(later(n), { worker: away() });
   return (await r).text.length + (await q);
 }
 
@@ -109,9 +116,10 @@ async function handed(n: number): Promise<number> {
 async function woken(n: number): Promise<number> {
   const ch = channel<Box>(1);
   const got = (async () => ((await ch.receive()) ?? new Box("")).text.length)();
-  const sent = spawn(async () => {
+  const send = async () => {
     await ch.send(new Box("v" + n));
-  });
+  };
+  const sent = spawn(send(), { worker: away() });
   const len = await got;
   await sent;
   return len;
@@ -155,7 +163,7 @@ async function work(t: number): Promise<number[]> {
 async function main(): Promise<void> {
   const tasks: Promise<number[]>[] = [];
   for (let t = 0; t < TASKS; t++) {
-    tasks.push(spawn(work(t)));
+    tasks.push(spawn(work(t), { worker: (t as i64) % workerCount() }));
   }
   for (const s of await Promise.all(tasks)) {
     console.log(s.join(" "));

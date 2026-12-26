@@ -1,0 +1,28 @@
+// The closure that crosses changes nothing itself: it calls two plain ones, and the last changes
+// `count`.
+async function use(p: Promise<number, any>): Promise<void> {
+  try {
+    await p;
+  } catch (e) {
+    await (e as any)();
+  }
+}
+
+async function main(): Promise<void> {
+  let count = 0;
+  const add = () => {
+    count += 1;
+  };
+  const twice = () => {
+    add();
+    add();
+  };
+  const later = async (): Promise<void> => {
+    await null;
+    twice();
+  };
+  await spawn(use(Promise.reject<number>(later as any)));
+  await later();
+  console.log(count);
+}
+await main();

@@ -1,0 +1,24 @@
+// A frozen interface value that also converts to the interface at `any`, in a program that writes
+// through an `any`: the write would reach the frozen object through the adapter.
+interface Cell<T> {
+  state: string;
+  value: T | null;
+  get(): T | null;
+}
+
+const idle: Cell<string> = Object.freeze(
+  {
+    state: "idle",
+    value: null,
+    get(): null {
+      return null;
+    },
+  } as Cell<string>,
+);
+const loose: Cell<any> = idle;
+try {
+  (loose as any).state = "z";
+} catch (e) {
+  console.log(e instanceof TypeError);
+}
+console.log(idle.state);

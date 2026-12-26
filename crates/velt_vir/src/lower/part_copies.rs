@@ -24,7 +24,7 @@ impl FnLower<'_, '_> {
     /// fields.
     pub(super) fn callable_copy(&mut self, from: TyId, to: TyId) -> bool {
         if !self.callable_retyped(from, to) {
-            return false;
+            return self.never_copy(from, to);
         }
         // Counted boxes, whatever else the program does with either type: a box is the
         // object's identity, which `===` compares (an identity fact boxes a type that is only

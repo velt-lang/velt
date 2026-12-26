@@ -208,6 +208,8 @@ mod hook_call;
 pub(crate) mod iface_adapt;
 pub(crate) mod iface_adapt_dynamic;
 mod iface_adapt_fns;
+mod iface_adapt_never;
+pub(crate) use iface_adapt_never::is_never_adapter;
 mod iface_adapt_promise;
 pub(crate) mod iface_adapt_slots;
 mod iface_call;
@@ -450,6 +452,7 @@ pub(crate) mod virtual_defaults;
 mod void_results;
 mod widen_fresh;
 pub(crate) mod widening_consts;
+pub(crate) mod wrapped_args;
 pub(crate) mod written_literals;
 mod written_order;
 
@@ -469,6 +472,7 @@ pub(crate) use key_tests::decide as key_reads_decide;
 pub use key_tests::{KeyBodies, KeyBody, KeyUse};
 pub(crate) use native_handle_args::CCall;
 pub(crate) use optional_chain::in_optional_chain;
+pub(crate) use written_literals::edited as written_literals_edited;
 
 impl FnCx<'_, '_> {
     fn unsupported_expr(&mut self, what: &str, span: Span) -> hir::Expr {

@@ -260,6 +260,8 @@ impl FnLower<'_, '_> {
             self.data_bits_eq(a, b, ty)
         } else if let Some(v) = self.any_bigint_same(a, b, ty) {
             v
+        } else if let Some(v) = self.any_prototype_same(a, b, ty) {
+            v
         } else if let Some(v) = self.this_fn_same(a, b, ty) {
             // Two reads of one literal's method (literal_method.rs).
             v
