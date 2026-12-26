@@ -155,6 +155,7 @@ pub(crate) fn run(program: &mut Program) -> Vec<bool> {
     // have no body here.
     let throw_slot = [
         velt_vir::mangle::mangle(velt_common::std_hook!(set_thrown_at)),
+        velt_vir::mangle::mangle(velt_common::std_hook!(fill_thrown_at)),
         velt_vir::mangle::mangle(velt_common::std_hook!(thrown_at)),
     ];
     let n = program.funcs.len();

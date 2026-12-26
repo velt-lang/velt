@@ -95,7 +95,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             apart_callee: None,
             apart_ret: None,
             raw_leaf: false,
-            awaited_error: false,
+            error_from: super::errors::ErrorFrom::Call,
             in_any_error_glue: false,
             lazy_returns: vec![],
             own_params: vec![],

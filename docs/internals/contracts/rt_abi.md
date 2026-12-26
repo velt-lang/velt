@@ -1559,7 +1559,10 @@ No runtime exports an exit.
 
 Where the last error was thrown on a thread and the report of an uncaught error are std's
 (std/lang/hooks/uncaught.velt). At each `throw` compiled code calls `setThrownAt(loc)` with a
-static ` at <path>:<line>:<col>` string's address, or null; `velt dev` leaves that argument out of
+static ` at <path>:<line>:<col>` string's address, or null where std throws. Where a call in the
+program threw, `fillThrownAt(loc)` makes the call's own place the thread's if that is null; not
+after a direct call of a synchronous function of the program, which has recorded or filled in the
+place itself. `velt dev` leaves the argument of both out of
 a function's fingerprint, so `loc` is the call's own operand. A report starts with
 `uncaughtReport()`, which returns on the first thread to report (and on it again) and makes any
 other thread wait until the process ends, so one report is printed; it appends the string at

@@ -559,10 +559,10 @@ fn link_mode_spells_types_that_double_at_each_level() {
 /// The fingerprint of `f`, a lowered function that throws, on line `1 + lines` of its file.
 fn thrower_fingerprint(lines: usize, mode: Mode) -> Fingerprint {
     let src = format!(
-        "{}function f(n: number): number {{\n  try {{\n    if (n > 1) {{\n      throw new \
-         Error(\"boom\");\n    }}\n    g(n);\n  }} finally {{\n    g(0);\n  }}\n  return \
+        "{}function f(n: number, h: (n: number) => void): number {{\n  try {{\n    if (n > 1) {{\n      throw new \
+         Error(\"boom\");\n    }}\n    h(n);\n  }} finally {{\n    g(0);\n  }}\n  return \
          n;\n}}\nfunction g(n: number) {{\n  if (n > 2) {{\n    throw new Error(\"g\");\n  \
-         }}\n}}\nconsole.log(f(1));\n",
+         }}\n}}\nconsole.log(f(1, g));\n",
         "\n".repeat(lines)
     );
     let (hir, sm) = super::std_src::check_src_map(&src, None);
@@ -572,13 +572,18 @@ fn thrower_fingerprint(lines: usize, mode: Mode) -> Fingerprint {
     };
     let v = crate::lower_with(&hir, &opts);
     let f = super::user_fn(&v, "f");
-    let set = crate::mangle::mangle(velt_common::std_hook!(set_thrown_at));
-    let records = super::frozen_uncaught::calls(&v, f).contains(&set);
-    assert!(records, "`f` records no location:\n{v}");
+    let calls = super::frozen_uncaught::calls(&v, f);
+    for hook in [
+        velt_common::std_hook!(set_thrown_at),
+        velt_common::std_hook!(fill_thrown_at),
+    ] {
+        let records = calls.contains(&crate::mangle::mangle(hook));
+        assert!(records, "`f` records no location with `{hook}`:\n{v}");
+    }
     Canon::new(&v, mode).function(f)
 }
 
-/// Lowered code hands `setThrownAt` the location itself: a temporary computed before the call
+/// Lowered code hands `setThrownAt` and `fillThrownAt` the location itself: a temporary computed before the call
 /// would hold it, and moving a line would change every function that throws.
 #[test]
 fn moving_a_throw_to_another_line_changes_no_hot_reload_fingerprint() {

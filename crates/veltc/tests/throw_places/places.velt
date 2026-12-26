@@ -1,0 +1,116 @@
+// For throw_places.rs: each case ends the program with an error nobody catches, whose report names
+// the place that threw it, or for an error of std's the call in the program.
+class Quiet extends Error {}
+
+class Parsed {
+  value: any;
+  constructor(text: string) {
+    this.value = JSON.parse(text);
+  }
+}
+
+class Sub extends Parsed {}
+
+class Site extends URL {}
+
+class Lazy {
+  #text: string;
+  constructor(text: string) {
+    this.#text = text;
+  }
+  get parsed(): any {
+    return JSON.parse(this.#text);
+  }
+}
+
+interface Shape {
+  area(n: number): number;
+}
+
+class Square implements Shape {
+  area(n: number): number {
+    if (n < 0) throw new RangeError("a side below 0");
+    return n * n;
+  }
+}
+
+function fail(n: number): number {
+  if (n > 0) throw new Quiet(`own ${n}`);
+  return n;
+}
+
+function through(n: number): number {
+  return fail(n) + 1;
+}
+
+function parse(text: string): any {
+  return JSON.parse(text);
+}
+
+function given(f: (n: number) => number): number {
+  return f(1);
+}
+
+function* numbers(): Generator<number> {
+  yield 0;
+  yield fail(2);
+}
+
+async function later(n: number): Promise<number> {
+  await new Promise<void>((resolve) => setTimeout(resolve, 1));
+  return fail(n);
+}
+
+async function parseLater(text: string): Promise<any> {
+  await new Promise<void>((resolve) => setTimeout(resolve, 1));
+  return JSON.parse(text);
+}
+
+const cases: Record<string, () => void | Promise<void>> = {
+  own: () => { through(1); },
+  std: () => { parse("{"); },
+  direct: () => { JSON.parse("{"); },
+  ctor: () => { new Parsed("{"); },
+  inherited: () => { new Sub("{"); },
+  stdBase: () => { new Site("no address"); },
+  getter: () => { console.log(new Lazy("{").parsed); },
+  iface: () => { const s: Shape = new Square(); s.area(-1); },
+  value: () => { given(fail); },
+  closure: () => { given((n) => { throw new Quiet(`closure ${n}`); }); },
+  valueStd: () => { given((n) => JSON.parse("{") as number); },
+  map: () => { [1, 2].map((n) => fail(n)); },
+  mapStd: () => { ["1", "{"].map((t) => JSON.parse(t)); },
+  mapOwnStd: () => { ["1", "{"].map(parse); },
+  sort: () => { [2, 1].sort((a, b) => fail(a)); },
+  forEach: () => { [1].forEach(fail); },
+  replace: () => { "abc".replace(/b/, () => { throw new Quiet("replacer"); }); },
+  generator: () => { for (const n of numbers()) { if (n > 5) break; } },
+  spread: () => { [...numbers()]; },
+  rethrow: () => { try { fail(1); } catch (e) { throw e; } },
+  rethrowStd: () => { try { parse("{"); } catch (e) { throw e; } },
+  finallyStd: () => { try { parse("{"); } finally { try { fail(3); } catch (e) {} } },
+  any: () => { const f: any = fail; f(1); },
+  anyMethod: () => { const s: any = new Square(); s.area(-1); },
+  anyStd: () => { const f: any = parse; f("{"); },
+  timer: () => { setTimeout(() => { fail(1); }, 1); },
+  timerStd: () => { setTimeout(() => { JSON.parse("{"); }, 1); },
+  micro: () => { queueMicrotask(() => { fail(1); }); },
+  then: () => { spawn(Promise.resolve(1).then((n) => fail(n))); },
+  thenStd: () => { spawn(Promise.resolve("{").then((t) => JSON.parse(t))); },
+  awaited: async () => { await later(1); },
+  awaitedStd: async () => { await parseLater("{"); },
+  all: async () => { await Promise.all([later(0), later(1)]); },
+  held: async () => { const p = later(1); await p; },
+  task: async () => { await spawn(later(1)); },
+  taskStd: async () => { await spawn(parseLater("{")); },
+  event: () => { const t = new EventTarget(); t.addEventListener("x", () => { fail(1); }); t.dispatchEvent(new Event("x")); },
+  created: async () => { await new Promise<number>((resolve) => { resolve(fail(1)); }); },
+  rejected: async () => { await Promise.reject<number>(new Quiet("rejected")); },
+};
+
+const name = process.argv.length > 2 ? process.argv[2] : "";
+if (name === "") {
+  console.log(Object.keys(cases).join(" "));
+} else {
+  await cases[name]();
+}

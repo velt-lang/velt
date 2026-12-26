@@ -1,6 +1,7 @@
 //! The test of a call's result for an error is marked as hardly ever true (`LocalDecl::rare`),
 //! so that a back end lays the error's way out of the hot code, also where the call is of a function
-//! value and the function passes the error on.
+//! value and the function passes the error on. There a call may fill in where the error was thrown
+//! (std's `fillThrownAt`): not one that calls a function of the program directly.
 
 use super::{lower_src, user_fn};
 use crate::vir::{Operand, Program, Terminator};
@@ -28,4 +29,30 @@ fn a_test_for_a_calls_error_is_rare_and_a_condition_is_not() {
     );
     assert_eq!(branches(&p, "twice").0, 2, "one for each call");
     assert_eq!(branches(&p, "plain"), (0, 1));
+}
+
+/// How often the function `name` of `src` calls `fillThrownAt` (after a call of std's: veltc's test
+/// throw_places, as std's files aren't told apart here).
+fn fills(src: &str, name: &str) -> usize {
+    let (hir, sm) = super::std_src::check_src_map(src, None);
+    let opts = crate::LowerOptions {
+        source_map: Some(&sm),
+        ..crate::LowerOptions::default()
+    };
+    let p = crate::lower_with(&hir, &opts);
+    let fill = crate::mangle::mangle(velt_common::std_hook!(fill_thrown_at));
+    let calls = super::frozen_uncaught::calls(&p, user_fn(&p, name));
+    calls.iter().filter(|c| **c == fill).count()
+}
+
+#[test]
+fn only_a_call_that_may_not_have_recorded_its_errors_place_fills_it_in() {
+    let src =
+        "function fail(n: number): number { if (n > 1) throw new RangeError(\"no\"); return n; }
+         function direct(n: number): number { return fail(n) + fail(n + 1); }
+         function value(f: (n: number) => number, n: number): number { return f(n); }
+         function main() { console.log(direct(0), value(fail, 0)); }
+         main();";
+    let found = ["direct", "value"].map(|f| fills(src, f));
+    assert_eq!(found, [0, 1], "after direct calls and a function value's");
 }

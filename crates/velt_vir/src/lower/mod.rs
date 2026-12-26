@@ -587,9 +587,8 @@ struct FnLower<'c, 'h> {
     apart_ret: Option<TyId>,
     /// The next call of the executor's own promises leaves its plain result (`awaited_leaf`).
     raw_leaf: bool,
-    /// The error routed is what an awaited promise rejected with (any_promise_cast.rs
-    /// `mistyped_reason`).
-    awaited_error: bool,
+    /// Where the error routed comes from.
+    error_from: errors::ErrorFrom,
     /// The function is `Glue::AnyErrorInto`, whose tests are its code (widen.rs).
     in_any_error_glue: bool,
     /// The return values of this synchronous function left unstarted (async_fn/lazy_return.rs).
