@@ -1,0 +1,70 @@
+// check: no leaks
+// The object that a value is written to is one the program looks at later, though it reaches the
+// conversion through a list, a field, its constructor or a function made there: the write stops, and isn't lost.
+type Opt = { name: string | null };
+
+const all: any[] = [];
+
+class S {
+  name = "s";
+  constructor() {
+    all.push(this);
+  }
+}
+
+class N {
+  v = "n";
+  next: N | null = null;
+}
+
+class A {
+  text = "a";
+  constructor() {
+    const keep = () => {
+      all.push(this);
+    };
+    keep();
+  }
+}
+
+function clear(o: { name: string | null }): string {
+  try {
+    o.name = null;
+    return "written";
+  } catch (e) {
+    return "stopped";
+  }
+}
+
+const s = new S();
+console.log(clear(all[0] as Opt), s.name);
+
+const a = new N();
+const b = new N();
+a.next = b;
+
+function empty(o: any): string {
+  const view = o as { v: string | null };
+  try {
+    view.v = null;
+    return "written";
+  } catch (e) {
+    return "stopped";
+  }
+}
+
+console.log(empty(a.next), b.v);
+
+const arrow = new A();
+
+function untext(o: any): string {
+  const view = o as { text: string | null };
+  try {
+    view.text = null;
+    return "written";
+  } catch (e) {
+    return "stopped";
+  }
+}
+
+console.log(untext(all[1]), arrow.text);

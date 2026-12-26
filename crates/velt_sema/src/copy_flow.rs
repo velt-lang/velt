@@ -19,6 +19,9 @@ use crate::hir::{
 };
 use crate::visit_ref::{self as visit, Visit};
 
+mod objects;
+pub(crate) use objects::Objects;
+
 /// Where an object value may come from or go to.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) enum Store {
@@ -97,6 +100,12 @@ fn collect_sources(f: DefId, e: &Expr, copies: &CopyIndex, out: &mut Vec<Store>)
             callee: Callee::Def(d, _),
             ..
         } => add(Store::Ret(*d), out),
+        // An instance made here, where it is asked about (`Objects`).
+        E::New { .. } => {
+            if let Some(i) = copies.of(e) {
+                add(Store::Copy(i), out);
+            }
+        }
         // A deep copy is a new object.
         E::Call {
             callee: Callee::Intrinsic(Intrinsic::Clone),
@@ -275,6 +284,10 @@ struct Edges<'a> {
     key_readers: &'a [(DefId, bool)],
     /// [`proxy_readers`]: a call takes no copy.
     proxy_readers: &'a [DefId],
+    /// The places of values that are only looked at (`Objects`).
+    looks: &'a FxHashSet<Span>,
+    /// Where the constructors of a class have the instance they run for, by the class.
+    this: &'a FxHashMap<DefId, Vec<Store>>,
     to: FxHashMap<Store, Vec<Store>>,
     /// The edges [`Self::flow`] added: of the heap's alone there are tens of thousands in a large
     /// program, and most places a value goes to take it more than once.
@@ -283,9 +296,22 @@ struct Edges<'a> {
 
 impl Edges<'_> {
     fn flow(&mut self, from: &Expr, to: Store) {
+        if self.looks.contains(&from.span) {
+            return;
+        }
         for s in sources(self.f, from, self.copies) {
             if self.seen.insert((s, to)) {
                 self.to.entry(s).or_default().push(to);
+            }
+        }
+    }
+
+    /// The new instance `e` is the `this` of the constructors that run for it.
+    fn made(&mut self, e: &Expr) {
+        let E::New { def, .. } = &e.kind else { return };
+        for s in sources(self.f, e, self.copies) {
+            for &this in self.this.get(def).into_iter().flatten() {
+                self.to.entry(s).or_default().push(this);
             }
         }
     }
@@ -362,6 +388,10 @@ impl Visit for Edges<'_> {
                 (args.iter().skip(1)).for_each(|a| self.flow(a, Store::Heap))
             }
             E::Call { args, .. } => args.iter().for_each(|a| self.flow(a, Store::Heap)),
+            E::New { args: xs, .. } if self.copies.of(e).is_some() => {
+                xs.iter().for_each(|x| self.flow(x, Store::Heap));
+                self.made(e);
+            }
             E::AdtLit {
                 fields: xs,
                 converted: Conversion::No,
@@ -519,6 +549,8 @@ impl CopyFlow {
             params: &params,
             key_readers: &key_readers,
             proxy_readers: &proxy_readers,
+            looks: &FxHashSet::default(),
+            this: &FxHashMap::default(),
             to: FxHashMap::default(),
             seen: FxHashSet::default(),
         };

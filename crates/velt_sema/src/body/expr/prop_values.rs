@@ -19,9 +19,12 @@ impl FnCx<'_, '_> {
         value: Option<&ast::Expr>,
         dynamic: bool,
     ) -> hir::Expr {
-        let hinted = value.is_some_and(|v| {
-            dynamic && (super::any_hints::dynamic_hinted(v) || self.holds_written_literal(v))
-        });
+        // One that gets a value of another type through a type the object is seen at.
+        let opened = dynamic && self.opened_field(name.span);
+        let hinted = opened
+            || value.is_some_and(|v| {
+                dynamic && (super::any_hints::dynamic_hinted(v) || self.holds_written_literal(v))
+            });
         let any = match hinted {
             true => self.any_ty(),
             false => None,
@@ -63,7 +66,9 @@ impl FnCx<'_, '_> {
         // An array of anything is the field's value as an `any`: a field that holds anything is one
         // a view of the object can have at `number[]` (`crate::view_refusal`).
         let h = match any {
-            Some(t) if hinted && self.array_of_any(h.ty) => self.coerce(h, t),
+            Some(t) if opened && !self.is_any(h.ty) || hinted && self.array_of_any(h.ty) => {
+                self.coerce(h, t)
+            }
             _ => h,
         };
         match (any, value) {

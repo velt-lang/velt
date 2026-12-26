@@ -119,7 +119,14 @@ pub(crate) fn decide(cx: &mut Ctx) {
     }
     let found = match cx.views_early.found {
         Some(found) => found,
-        None => ask(cx),
+        None => {
+            let found = ask(cx);
+            // The next round decides, with the literals' fields that hold anything then.
+            if cx.fields_to_open() {
+                return;
+            }
+            found
+        }
     };
     cx.views_early.found = Some(found);
     let Found::Views { extends } = found else {

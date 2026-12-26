@@ -1,0 +1,167 @@
+// check: no leaks
+// A field of an object literal held as `any` takes a value of another type written through a type
+// the object is seen at (#6861): one object, as in Node.
+
+type Entry = { v: string | null };
+
+function clear(e: Entry): void {
+  e.v = null;
+}
+
+const source: any = { v: "old" };
+const view: Entry = source;
+source.v = "new";
+console.log(view.v);
+view.v = null;
+console.log(source.v, source);
+source.v = "again";
+console.log(view.v);
+
+// Given to a function, and cast.
+const given: any = { v: "a", id: 1 };
+clear(given);
+console.log(given);
+const cast = given as { v: string | null; id: number | string };
+cast.id = "one";
+cast.v = "b";
+console.log(given.v, given.id, JSON.stringify(given));
+
+// Lists: `string[]` and one text or many.
+const list: any = { v: ["old"] };
+const names: { v: string[] | null } = list;
+names.v = ["new"];
+list.v.push("more");
+console.log(names.v, list.v);
+names.v = null;
+console.log(list.v);
+const some: any = { v: ["old"] };
+const one: { v: string | string[] } = some;
+one.v = "text";
+console.log(some.v, one.v);
+
+// Within an object, an array and an array of literals.
+const deep: any = { user: { age: 1 }, rows: [{ n: 1 }, { n: 2 }] };
+const typed: { user: { age: number | string }; rows: { n: number | null }[] } = deep;
+typed.user.age = "two";
+typed.rows[1].n = null;
+console.log(deep.user.age, deep.rows[1].n, deep);
+const items: any = [{ k: 1 }, { k: 2 }];
+const rows = items as { k: number | boolean }[];
+for (const r of rows) {
+  r.k = false;
+}
+console.log(items);
+
+// Objects and members of a union.
+type Shape = { kind: "dot"; x: number } | { kind: "text"; s: string };
+const held: any = { shape: { kind: "dot", x: 1 }, last: { x: 1 } };
+const drawn = held as { shape: Shape; last: { x: number } | null };
+drawn.last!.x = 5;
+console.log(held.last.x);
+drawn.shape = { kind: "text", s: "hi" };
+drawn.last = null;
+console.log(held.shape, held.last, drawn.shape.kind);
+
+// Instances and functions.
+const made: any = { at: new Date(5), run: (n: number) => n + 1 };
+const opt = made as { at: Date | null; run: ((n: number) => number) | null };
+opt.at!.setTime(9);
+console.log(made.at.getTime(), opt.at === made.at, opt.run!(1));
+opt.run = (n) => n * 10;
+opt.at = null;
+console.log(made.at, made.run(4));
+
+// A field written `null`, at a type that may be a function.
+const empty: any = { done: null, n: 1 };
+const task = empty as { done: (() => string) | null; n: number };
+task.n = 2;
+console.log(empty.n, task.done === null);
+task.done = () => "done";
+console.log(empty.done(), task.done());
+
+// An enum's member and a text.
+enum Level {
+  Low,
+  High,
+}
+
+const logged: any = { level: Level.Low, n: 1 };
+const log = logged as { level: Level | string; n: number };
+log.level = "all";
+console.log(logged.level, log.level);
+log.level = Level.High;
+console.log(logged.level, log.level === Level.High);
+
+// One write only the wider type takes, which nothing looks at, beside writes that are seen.
+type Config = { retries: number | null; host: string; tags: string[] | null };
+
+function load(raw: any): Config {
+  const c: Config = raw;
+  c.host = "localhost";
+  c.tags = null;
+  return c;
+}
+
+const raw: any = { retries: 3, host: "", tags: ["a"] };
+const config = load(raw);
+console.log(raw.host, config.tags);
+raw.retries = 4;
+console.log(config.retries);
+
+// Printed whole, and its entries.
+const whole: any = { v: "old" };
+const clearing: Entry = whole;
+clearing.v = null;
+console.log(whole);
+const listed: any = { v: "old", n: 1 };
+const entry: { v: string | null; n: number } = listed;
+entry.v = null;
+console.log(Object.entries(listed));
+
+// A read above the write, of an object of an earlier call or round.
+const keep: any[] = [];
+
+function again(): void {
+  if (keep.length > 0) {
+    console.log("kept", keep[0].kept);
+  }
+  const o: any = { kept: "old" };
+  keep.push(o);
+  const e: { kept: string | null } = o;
+  e.kept = null;
+}
+
+again();
+again();
+let prev: any = null;
+for (let i = 0; i < 3; i++) {
+  if (prev !== null) {
+    console.log("round", prev.round);
+  }
+  const o: any = { round: "r" + i };
+  const e: { round: string | null } = o;
+  e.round = null;
+  prev = o;
+}
+
+// The shorthand form, and an optional field set to undefined.
+const v = 1;
+const short: any = { v, w: "x" };
+const wide: { v: number | string; w?: string } = short;
+wide.v = "text";
+wide.w = undefined;
+console.log(short.v, short.w, "w" in short);
+
+// A literal's field no wider write reaches keeps its type.
+const plain: any = { total: 2 };
+const sum = plain as { total: number };
+sum.total += 3;
+console.log(plain.total);
+
+// Through a type whose field is an `any` or an `unknown`.
+const loose: any = { v: 1, u: "u", k: 2 };
+const free: { v: any; u: unknown; k: number } = loose;
+free.v = "s";
+free.u = null;
+free.k = 3;
+console.log(loose.v, loose.u, loose);

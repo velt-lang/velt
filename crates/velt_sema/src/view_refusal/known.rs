@@ -23,6 +23,15 @@ pub(super) struct Known {
     /// asked for them.
     pub(super) lists: Option<Vec<TyId>>,
     pub(super) tested: super::tested::Tested,
+    /// The fields that would have to hold anything for the pair looked at to fit
+    /// (view_refusal/open_fields.rs).
+    pub(super) opens: Vec<(TyId, String)>,
+    /// The program's reads, once asked for (view_refusal/lost_writes.rs).
+    pub(super) reads: Option<super::lost_writes::Reads>,
+    /// A value the object's field may not hold is written through the pair looked at, and the
+    /// fields written through an `any` that may be such a view.
+    pub(super) misfit: bool,
+    pub(super) dynamic_writes: Vec<(TyId, String)>,
     /// [`Ctx::view_fields`] of the types asked about: each is in as many pairs as the program casts
     /// to types.
     pub(super) fields: FxHashMap<TyId, Option<Rc<Fields>>>,

@@ -22,7 +22,9 @@ impl FnCx<'_, '_> {
     ) -> hir::Expr {
         let exp = self.array_expected(exp);
         let exp = exp.map(|t| self.nested_member(elems, t).unwrap_or(t));
-        self.beside_f32s(&[], |s| s.array_lit_in(elems, exp, span))
+        let h = self.beside_f32s(&[], |s| s.array_lit_in(elems, exp, span));
+        self.note_open_elems(exp, h.ty, elems);
+        h
     }
 
     /// The type an array literal is checked against when `exp` is expected.
@@ -430,6 +432,9 @@ impl FnCx<'_, '_> {
         // type after erasure, and its literals' orders must not decide this one's (#1593).
         self.note_literal_order(def, fields.len(), (0..fields.len() as u32).collect(), None);
         let ty = self.cx.ty.intern(TyKind::Adt(def, type_args.clone()));
+        if dynamic {
+            self.note_open_literal(ty, props);
+        }
         let kind = H::AdtLit {
             def,
             type_args,

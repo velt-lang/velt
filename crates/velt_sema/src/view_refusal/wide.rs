@@ -25,27 +25,8 @@ impl Ctx<'_> {
         if !self.view_writes(have) {
             return None;
         }
-        // A field that holds anything (one written `null` or `undefined` in the literal) is read as
-        // what it holds, an array as one view.
         if self.dynamic(self.view_core(have)).is_some() {
-            let core = self.view_core(want);
-            if self.only_primitives(want) || matches!(self.ty.kind(core), TyKind::Array(_)) {
-                return Some(vec![]);
-            }
-            // An object it may hold is a view too, where each object type of the program that has
-            // the type's fields is one (`next: null` in the last object of a list).
-            if !self.view_object(core) {
-                return None;
-            }
-            let mut parts: Vec<(TyId, TyId)> = vec![];
-            let sources = (known.sources).get_or_insert_with(|| self.view_sources());
-            for &s in &*sources {
-                if s != core && self.may_be(s, core) && !parts.contains(&(s, core)) {
-                    parts.push((s, core));
-                }
-            }
-            parts.extend(self.open_lists(have, want, known).unwrap_or_default());
-            return Some(parts);
+            return self.open_fit(have, want, known);
         }
         if self.dynamic(want).is_some() {
             return Some(vec![]);
@@ -170,7 +151,7 @@ impl Ctx<'_> {
     }
 
     /// Is each value of type `t` a string, a number, a boolean, `null` or `undefined`?
-    fn only_primitives(&mut self, t: TyId) -> bool {
+    pub(super) fn only_primitives(&mut self, t: TyId) -> bool {
         let core = self.view_core(t);
         match self.union_members(core) {
             Some(members) => members.into_iter().all(|m| self.only_primitives(m)),

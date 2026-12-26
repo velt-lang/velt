@@ -17,7 +17,7 @@ pub(crate) fn note_view_uses(cx: &mut Ctx) {
         cx,
         (&c.writes, &c.record_writes),
         &c.seen,
-        c.dynamic_records,
+        (&c.in_keys, c.dynamic_records),
     );
 }
 
@@ -28,10 +28,11 @@ pub(crate) fn note_own_view_uses(cx: &mut Ctx) {
         .collect();
     let c = &cx.object_copies;
     let (mut writes, mut records) = (c.writes.clone(), c.record_writes.clone());
-    let (seen, dynamic_records) = (c.seen.clone(), c.dynamic_records);
+    let (seen, in_keys) = (c.seen.clone(), c.in_keys.clone());
+    let dynamic_records = c.dynamic_records;
     writes.retain(|w| !std.contains(&w.span.file));
     records.retain(|w| !std.contains(&w.1.file));
-    note_uses_of(cx, (&writes, &records), &seen, dynamic_records);
+    note_uses_of(cx, (&writes, &records), &seen, (&in_keys, dynamic_records));
 }
 
 /// Which writes and looks there are decides which objects may be views (`Ctx::views_changed`).
@@ -39,7 +40,7 @@ pub(super) fn note_uses_of(
     cx: &mut Ctx,
     (writes, record_writes): (&[Write], &[(TyId, Span)]),
     seen: &[(TyId, Span, Seen)],
-    dynamic_records: bool,
+    (in_keys, dynamic_records): (&[String], bool),
 ) {
     let views = &cx.object_impls.views;
     if views.asked() || !views.generator_holders.is_empty() {
@@ -62,6 +63,7 @@ pub(super) fn note_uses_of(
         cx.note_looked(seen);
         cx.note_written_records(record_writes, writes);
         cx.note_uncopied();
+        cx.note_any_reads(seen, in_keys, writes);
         if !cx.object_impls.views.elements.is_empty()
             || !crate::element_flow::rows_targets(cx).is_empty()
         {

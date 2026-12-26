@@ -321,7 +321,12 @@ pub(crate) fn check(cx: &mut Ctx) {
         units_reached::drop_unreached(cx, &mut c);
         c
     };
-    note_uses_of(cx, (&writes, &record_writes), &seen, dynamic_records);
+    note_uses_of(
+        cx,
+        (&writes, &record_writes),
+        &seen,
+        (&in_keys, dynamic_records),
+    );
     // Writes through record views count for the freeze checks only (`Write::view`): in the
     // copy checks each would cost a walk of every value seen as `any`. And only where a record
     // can be a view at all: the program converts a dynamic value to one.
