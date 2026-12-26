@@ -13,6 +13,7 @@
 //! - `abi`: VIR type → Cranelift type / C-ABI signature mapping, layout lookups.
 //! - `function`: per-function translation (places, operands, ops, casts, terminators).
 //! - `entry`: the `main` of executables ([`emit_entry_object`]).
+//! - `keep_exports`: the functions C calls stay in a macOS executable (`-dead_strip`).
 //! - `debug_info`: DWARF line tables (objects, and JIT code through the GDB JIT interface).
 //! - `unwind`: unwind tables (Windows x64/arm64 `.pdata`/`.xdata`, ELF/Mach-O eh_frame), and their
 //!   run-time registration for JIT code.
@@ -46,6 +47,7 @@ mod function;
 mod hook_libraries;
 mod isa;
 mod jit_memory;
+mod keep_exports;
 mod module;
 mod parallel;
 #[cfg(any(windows, test))]
@@ -194,6 +196,7 @@ fn emit_object_from(
     let start = Instant::now();
     let mut product = module.finish();
     unwind::add_unwind_info(&mut product, &*isa, &built.unwind, built.eh.as_ref())?;
+    keep_exports::keep(&mut product, program, &built.funcs);
     debug_info::object::add_debug_info(&mut product, program, &built.lines)?;
     let obj = product
         .emit()
