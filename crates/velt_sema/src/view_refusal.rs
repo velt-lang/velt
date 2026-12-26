@@ -42,7 +42,7 @@
 //! write to one of the others must store a value of the object's own field's type
 //! ([`Ctx::takes_write`]): `c.x = v`, or an interface's or a bound's setter. A write through a
 //! key known only at run time (`c[k] = v` in a generic body), or through `any` where a value of
-//! the view's type may have become one, has no such value.
+//! the view's type may have become one, has no such value, but a tag takes any (view_refusal/tested.rs).
 //!
 //! **Copied keys.** A spread of a view (`{ ...v }`, a rest pattern) copies the object's own keys,
 //! those the view's type lacks into the hidden field of the new object (`crate::extra_keys`).
@@ -64,7 +64,7 @@ use crate::any_iface_sites::std_def;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{
-    Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LitValue, LocalDef, StmtKind, TyId, TyKind,
+    Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalDef, StmtKind, TyId, TyKind,
 };
 use crate::key_order::SPREAD_RESULT;
 use crate::object_copies::holders::{Held, Holders};
@@ -102,6 +102,9 @@ struct Uses {
     writes: Vec<Write>,
     /// The names of the fields written through `any` (empty: any name).
     dynamic: Vec<String>,
+    /// The names of all the fields written, whatever the type of the object is there: those above and
+    /// those of a class's instance or an object with methods, whose own field always holds the value.
+    names: FxHashSet<String>,
     /// The types converted to `any`.
     to_any: Vec<TyId>,
 }
@@ -309,8 +312,8 @@ impl Ctx<'_> {
                 seen.clear();
                 known.tested.on = self.stops_otherwise(s, t);
                 fits = self.views_as(s, t, (&uses, &mut known, true), &mut seen);
-                known.tested.end(fits);
             }
+            known.tested.end(fits);
             // An object with an array in a field, whose copy says the same.
             fits &= !(copied.contains(&t) && !array && seen.iter().any(|p| self.is_list(p.0)));
             if fits {
@@ -390,6 +393,7 @@ impl Ctx<'_> {
             // An optional field can be deleted, unlike one that is always there and may hold
             // `undefined`; of one the object lacks (`None`) a `delete` does nothing.
             let optional = held.iter().find(|f| f.0 == *name).map(|f| f.2);
+            let tag = record.is_none() && self.literal_of(to, name, (*have, fit));
             for w in uses.writes.iter().filter(|w| hit(&w.name)) {
                 let here = match w.at {
                     None => true,
@@ -420,17 +424,25 @@ impl Ctx<'_> {
                 if tested && known.tested.takes(w, (from, to), name) {
                     continue;
                 }
-                if here && !fits {
+                // A tag's, of a value the object's own field can't hold, stops where it is made.
+                if here && !fits && !(tag && !w.delete && w.at != Some(to)) {
                     return false;
                 }
             }
             // A field that holds anything takes what is written through `any`.
             let takes_all = matches!(fit, Fit::Present)
                 || matches!(fit, Fit::Wide(_)) && self.dynamic(self.view_core(*have)).is_some();
+            let through_any = uses.dynamic.iter().any(|n| hit(n));
             // A record takes it by its own check.
-            if record.is_none()
+            if tag && uses.names.iter().any(|n| hit(n))
+                || self.computed_tag(from, to, (name, *have))
+            {
+                known.tested.note((from, to), name);
+            }
+            if !tag
+                && record.is_none()
                 && !takes_all
-                && uses.dynamic.iter().any(|n| hit(n))
+                && through_any
                 && *dynamic.get_or_insert_with(|| known.dynamic.has(self, to))
             {
                 return false;
@@ -573,23 +585,6 @@ impl Ctx<'_> {
         })
     }
 
-    /// Is `t` a literal type, or a union of them, whose values all are of the primitive type
-    /// `of`?
-    pub(crate) fn holds_literals_of(&mut self, of: TyId, t: TyId) -> bool {
-        match self.union_members(t) {
-            Some(members) => members.into_iter().all(|m| self.holds_literals_of(of, m)),
-            None => matches!(
-                (self.ty.kind(of), self.ty.kind(t)),
-                (TyKind::Str, TyKind::Literal(LitValue::Str(_)))
-                    | (TyKind::Bool, TyKind::Literal(LitValue::Bool(_)))
-                    | (
-                        TyKind::Float(_) | TyKind::Int(_),
-                        TyKind::Literal(LitValue::Int(..) | LitValue::Float(..))
-                    )
-            ),
-        }
-    }
-
     /// The fields of object type `t`, its type arguments put in, and which are optional.
     pub(crate) fn view_fields(&mut self, t: TyId) -> Option<Vec<(String, TyId, bool)>> {
         if self.is_list(t) {
@@ -630,7 +625,12 @@ impl Ctx<'_> {
         // The writes that fill a spread's new object (`spread_posts.rs`): no view is it.
         let mut fresh: FxHashSet<(Option<TyId>, String)> = FxHashSet::default();
         let mut scan = |e: &Expr, locals: &[LocalDef]| match self.field_write(e, locals) {
-            Some(Ok(w)) => out.writes.push(w),
+            Some(Ok(w)) => {
+                out.names.insert(w.name.clone());
+                if w.at.is_none_or(|t| self.is_object_type(t)) {
+                    out.writes.push(w);
+                }
+            }
             Some(Err(w)) => {
                 fresh.insert((w.at, w.name));
             }
@@ -667,6 +667,9 @@ impl Ctx<'_> {
         }
         let mut known: FxHashSet<String> = out.writes.iter().map(|w| w.name.clone()).collect();
         for (at, name, dynamic) in &self.object_impls.views.writes {
+            if *dynamic || !fresh.contains(&(*at, name.clone())) {
+                out.names.insert(name.clone());
+            }
             if *dynamic {
                 if !out.dynamic.contains(name) {
                     out.dynamic.push(name.clone());
@@ -726,9 +729,6 @@ impl Ctx<'_> {
         let TyKind::Adt(d, _) = self.ty.kind(t) else {
             return None;
         };
-        if !self.is_object_type(t) {
-            return None;
-        }
         let name = self.adt(*d)?.fields.get(*index as usize)?.name.clone();
         let w = Write {
             at: Some(t),
