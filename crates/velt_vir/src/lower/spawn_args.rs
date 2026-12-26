@@ -50,7 +50,12 @@ impl FnLower<'_, '_> {
 
     /// Transfers `vals`, the values the state of a spawned call or async closure takes, as one;
     /// `owned` has the type of each the state owns (`None`: borrowed or a plain copy).
-    pub(super) fn transfer_given(&mut self, vals: &mut [Option<Operand>], owned: &[Option<TyId>]) {
+    pub(super) fn transfer_given(
+        &mut self,
+        vals: &mut [Option<Operand>],
+        owned: &[Option<TyId>],
+        captured: bool,
+    ) {
         if self.dead() {
             return;
         }
@@ -66,7 +71,10 @@ impl FnLower<'_, '_> {
         }
         if let [(i, v, ty)] = given.as_slice() {
             let (i, v, ty) = (*i, v.clone(), *ty);
-            vals[i] = Some(self.transfer_spawned(v, ty));
+            vals[i] = Some(match captured {
+                true => self.transfer_captured(v, ty),
+                false => self.transfer_spawned(v, ty),
+            });
             return;
         }
         // Owned by these temporaries while the transfers run, as in `transfer_value`.
@@ -82,7 +90,10 @@ impl FnLower<'_, '_> {
         }
         self.xfer_begin();
         for (_, t, ty) in &temps {
-            self.xfer_given(*ty, |lw| lw.transfer_root_in_place(t.clone(), *ty));
+            match captured {
+                true => self.xfer_captured(*ty, |lw| lw.transfer_root_in_place(t.clone(), *ty)),
+                false => self.xfer_given(*ty, |lw| lw.transfer_root_in_place(t.clone(), *ty)),
+            }
         }
         self.xfer_end();
         for (i, t, _) in temps {
@@ -191,7 +202,7 @@ impl FnLower<'_, '_> {
             TyKind::Closure(_) | TyKind::FnPtr { .. } => {
                 let at = self.place_of(on.value.clone(), on.ty);
                 let ty = on.ty;
-                self.xfer_given(ty, |lw| lw.transfer_root_in_place(at, ty));
+                self.xfer_captured(ty, |lw| lw.transfer_root_in_place(at, ty));
             }
             _ => on.value = self.transfer_arg(on.value.clone(), on.ty),
         }

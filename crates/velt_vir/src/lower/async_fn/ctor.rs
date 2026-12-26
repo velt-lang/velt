@@ -153,9 +153,14 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }
             _ => None,
         };
+        // They are copies by design there too, as in a call that has no such argument.
+        let tells = given.is_some() && lw.value_captures(def).iter().any(|c| lw.cx.reaches_fn(c.2));
         if let (Some(given), Some(env)) = (&given, env) {
             let env = Operand::Copy(Place::local(env));
-            lw.when_given(given, |lw| lw.park_transfer(env, false));
+            lw.when_given(given, |lw| {
+                lw.park_transfer(env, false);
+                lw.xfer_by_design(tells, true);
+            });
         }
         // Two captures that reach one object get one copy of it (#6555).
         let as_one = lw.copied_captures(def) > 1;
@@ -184,7 +189,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         if let (Some(given), Some(env)) = (&given, env) {
             let env = Operand::Copy(Place::local(env));
-            lw.when_given(given, |lw| lw.park_transfer(env, true));
+            lw.when_given(given, |lw| {
+                lw.xfer_by_design(tells, false);
+                lw.park_transfer(env, true);
+            });
         }
         let s = lw.temp(Ty::Agg(info.state));
         lw.init_state(&info, &Place::local(s), vals, false);
@@ -386,7 +394,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let owned: Vec<Option<TyId>> = (args.iter().zip(&modes))
             .map(|(a, m)| self.state_owns(a, *m).then_some(a.ty))
             .collect();
-        self.transfer_given(&mut vals, &owned);
+        self.transfer_given(&mut vals, &owned, false);
         let s = self.temp(Ty::Agg(info.state));
         self.init_state(&info, &Place::local(s), vals, true);
         Some((info, s))
@@ -458,7 +466,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }));
         }
         // The task may run on another thread: its captures are transferred.
-        self.transfer_given(&mut vals, &owned);
+        self.transfer_given(&mut vals, &owned, true);
         let s = self.temp(Ty::Agg(info.state));
         self.init_state(&info, &Place::local(s), vals, true);
         Some((info, s))

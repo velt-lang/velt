@@ -182,6 +182,23 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// Where `tells`: what is transferred from here on (`on`), or was until here, is a copy by design,
+    /// as what [`Self::xfer_given`] transfers.
+    pub(in crate::lower) fn xfer_by_design(&mut self, tells: bool, on: bool) {
+        if tells {
+            self.xfer_spawned(if on { HANDED } else { ENDED });
+        }
+    }
+
+    /// `f`, inside a transfer, transfers what a spawned call captured, a value of type `ty`.
+    pub(in crate::lower) fn xfer_captured(&mut self, ty: TyId, f: impl FnOnce(&mut Self)) {
+        let ty = self.sub(ty);
+        let tells = self.given(ty);
+        self.xfer_by_design(tells, true);
+        f(self);
+        self.xfer_by_design(tells, false);
+    }
+
     /// Says that the value of type `ty` of the transfer that began is handed to a task as what it is,
     /// by its type (`Glue::TransferRoot`), not thrown or rejected with as an `any`: an arrow in it that
     /// changes its own object isn't reported, as the two hold each other and look held
@@ -209,6 +226,14 @@ impl FnLower<'_, '_> {
         if !self.dead() && self.given(ty) && self.cx.root_transfers(ty) {
             self.xfer_spawned(SPAWNED);
         }
+        self.transfer_value(v, ty)
+    }
+
+    /// [`Self::transfer_value`] of a value a spawned closure captured.
+    pub(in crate::lower) fn transfer_captured(&mut self, v: Operand, ty: TyId) -> Operand {
+        let ty = self.sub(ty);
+        let tells = !self.dead() && self.given(ty) && self.cx.root_transfers(ty);
+        self.xfer_by_design(tells, true);
         self.transfer_value(v, ty)
     }
 
