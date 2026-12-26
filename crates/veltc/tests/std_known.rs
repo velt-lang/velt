@@ -224,6 +224,31 @@ fn a_demanded_module_of_another_std_gives_the_table_up() {
     assert_eq!(first, second);
 }
 
+/// What a type's operator throws, and std's functions that use it, is the program's to say: with
+/// `velt/ops` loaded, all types' `/` share an error type, `BigInt`'s `RangeError` too, and without
+/// it a vector's throws nothing. std's table and its unit are made of every module, for both.
+#[test]
+fn operators_throw_what_the_program_s_modules_say() {
+    let t = Toolchain::new();
+    let unit = "function unit(f: f32): Vec2f throws never { return vec2f(f, f).normalize(); }\n\
+                console.log(unit(1).x, (BigInt(6) / BigInt(3)).toString());\n";
+    let without = format!("import {{ vec2f, Vec2f }} from \"velt/gpu\";\n{unit}");
+    let with = format!(
+        "import {{ Div }} from \"velt/ops\";\n{without}\
+         function over<T extends Div<T, T>>(a: T, b: T): T {{ return a / b; }}\n\
+         try {{ console.log(over(BigInt(1), BigInt(0)).toString()); }} catch (e) {{}}\n"
+    );
+    for (name, src, accepted) in [("without", &without, true), ("with", &with, false)] {
+        let file = t.dir.path().join(format!("{name}.velt"));
+        std::fs::write(&file, src).unwrap();
+        let (trace, whole) = t.same(&file);
+        assert_eq!(whole.0 == Some(0), accepted, "{name}: {trace}\n{}", whole.2);
+        for _ in 0..2 {
+            assert_eq!(t.check_by_units(&file).1, whole, "{name}");
+        }
+    }
+}
+
 /// A program with much of std takes what the table knows of functions that run code of modules it
 /// doesn't load, hooks of the language, as long as those are the table's too; a small one doesn't
 /// look at them.

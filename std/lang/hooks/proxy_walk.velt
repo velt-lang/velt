@@ -2,7 +2,8 @@
 // holds a proxy (velt_sema `for_any.rs`), in a program that has loaded `Proxy`. In JavaScript both
 // call the proxy's `[Symbol.iterator]()` with the proxy as `this`, which a `get` trap answers; a
 // `Map`'s, a `Set`'s and their iterators' own methods don't take a proxy: a `TypeError`. And the
-// target a proxy stands for, whose prototype is the proxy's (`Object.getPrototypeOf`).
+// target a proxy stands for, whose prototype is the proxy's (`Object.getPrototypeOf`), and the text
+// `Object.prototype.toString` gives for a proxy.
 
 import { Proxy } from "velt/lang/proxy";
 import { Set } from "velt/collections/set";
@@ -42,6 +43,59 @@ export function proxyIterableUncaught(x: any): any {
 /** The target of the proxy `v` is, through proxies of proxies; `v` itself where it is none. */
 export function proxyTargetOf(v: any): any {
   return v instanceof Proxy ? proxyTargetOf(v[PROXY_TARGET]()) : v;
+}
+
+/**
+ * `Object.prototype.toString.call(v)` where `v` is a proxy with a `get` trap, or a proxy of one,
+ * that gives a string for `[Symbol.toStringTag]`; `""` for another, whose target's class says it.
+ * One that passes on a tag of std's classes (`Map`) gives none yet: a read through `any` doesn't.
+ */
+export function proxyTag(v: any): string {
+  const p: any = trapped(v);
+  if (p instanceof Proxy) {
+    const tag: any = p[PROXY_GET](SymbolConstructor.toStringTag, v);
+    if (typeof tag === "string") {
+      return `[object ${tag}]`;
+    }
+  }
+  return "";
+}
+
+// The first proxy with a `get` trap among the proxy `v` and those it is a proxy of, else `null`.
+function trapped(v: any): any {
+  let target: any = v;
+  while (stdUsed("proxy") && target instanceof Proxy) {
+    if (target[PROXY_HAS_GET]()) {
+      return target;
+    }
+    target = target[PROXY_TARGET]();
+  }
+  return null;
+}
+
+/** `proxyTag` where an error has nowhere to go: it is uncaught. */
+export function proxyTagUncaught(v: any): string {
+  try {
+    return proxyTag(v);
+  } catch (e) {
+    return accessorUncaught(e);
+  }
+}
+
+/**
+ * The text for `v` where `proxyTag` gives none, `tag` being the one of its class's own
+ * `[Symbol.toStringTag]` (a proxy's: its target's), which a `get` trap that gave no string hides.
+ */
+export function proxyOwnTag(v: any, tag: string): string {
+  return trapped(v) === null ? tag : "[object Object]";
+}
+
+/**
+ * The same for the `tag` of a `Date`, an `Error` or a `RegExp`: what makes a value one is not seen
+ * through a proxy.
+ */
+export function proxyKindTag(v: any, tag: string): string {
+  return stdUsed("proxy") && v instanceof Proxy ? "[object Object]" : tag;
 }
 
 function walked(x: any): any {

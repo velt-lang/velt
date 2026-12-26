@@ -25,8 +25,8 @@ console.log(await sum(rows));
 /// More of std, for a program that starts with [`LITTLE`].
 const MORE: &str = "console.log(JSON.stringify(rows), \"a-b\".replace(/-/g, \"+\"));\n";
 
-/// Proxies whose traps throw, for a program that starts with [`LITTLE`]: its check starts over
-/// again and again.
+/// Proxies whose traps throw, for a program that starts with [`LITTLE`] and [`MORE`]: its check takes
+/// three rounds, and its first build checks it twice.
 const ROUNDS: &str = r#"const quiet = { n: 1 } as Row;
 const hooks: any = {
   read: (t: any, k: any) => {
@@ -71,9 +71,20 @@ const LOADED: &str = "std's unit loaded from disk";
 /// `velt` in `dir` over the build cache `cache`, `VELT_UNITS` as `units` says or `auto`: whether it succeeded, what it printed, and what it
 /// said.
 fn velt(dir: &Path, cache: &str, args: &[&str], units: Option<&str>) -> (bool, String, String) {
+    velt_in(dir, dir, cache, args, units)
+}
+
+/// [`velt`] started in `at`.
+fn velt_in(
+    at: &Path,
+    dir: &Path,
+    cache: &str,
+    args: &[&str],
+    units: Option<&str>,
+) -> (bool, String, String) {
     let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
     cmd.args(args)
-        .current_dir(dir)
+        .current_dir(at)
         .env("VELT_HOME", dir.join("home"))
         .env("VELT_BUILD_CACHE", dir.join(cache))
         .env("VELT_BUILD_STAMP", "off")
@@ -89,6 +100,11 @@ fn velt(dir: &Path, cache: &str, args: &[&str], units: Option<&str>) -> (bool, S
         .unwrap();
     let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
     (out.status.success(), text(&out.stdout), text(&out.stderr))
+}
+
+fn golden(name: &str) -> String {
+    let goldens = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden");
+    std::fs::read_to_string(goldens.join(name)).unwrap()
 }
 
 /// A directory with a build cache that has std's unit, in `cache`.
@@ -109,9 +125,7 @@ fn with_unit() -> test_dir::TestDir {
 fn a_program_that_does_not_change_goes_one_way() {
     let tmp = with_unit();
     let dir = tmp.path();
-    let golden = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/golden/lang/proxy_rest_throws.velt");
-    let rounds = std::fs::read_to_string(golden).unwrap();
+    let rounds = golden("lang/proxy_rest_throws.velt");
     // Little of std behind an import and a `catch`, and much of it behind another module.
     let little = "import { join } from \"velt/path\";\ntry {\n  await sleep(1);\n} catch (e) {\n  \
                   console.log(\"no\");\n}\nconsole.log(join(\"a\", \"b\"));\n";
@@ -135,27 +149,13 @@ fn a_program_that_does_not_change_goes_one_way() {
     }
 }
 
-/// A program whose syntax errors end the build is loaded once: std's unit has nothing to give it.
-#[test]
-fn a_program_with_syntax_errors_is_loaded_once() {
-    let tmp = with_unit();
-    let dir = tmp.path();
-    let behind = "const f = async (n: number): Promise<number> => n;\n\
-                  console.log(await f(1), \"a-b\".replace(/-/g, \"+\"));\n";
-    std::fs::write(dir.join("good.velt"), behind).unwrap();
-    std::fs::write(dir.join("bad.velt"), format!("{behind}const = 1;\n")).unwrap();
-    let (ok, _, said) = velt(dir, "cache", &["build", "good.velt"], None);
-    assert!(ok && said.contains("loaded again"), "{said}");
-    let (ok, _, said) = velt(dir, "cache", &["build", "bad.velt"], None);
-    assert!(!ok && !said.contains("loaded again"), "{said}");
-}
-
 #[test]
 fn a_build_goes_the_way_that_costs_less_as_the_program_changes() {
     let tmp = with_unit();
     let dir = tmp.path();
     let more = format!("{LITTLE}{MORE}");
-    let rounds = format!("{more}{ROUNDS}");
+    // Seven rounds, both ways.
+    let rounds = golden("lang/proxy_catch_throws_chain.velt");
     // 45 KB of comments: only what the check takes tells that the unit pays all the same.
     let large = format!("{more}{}", "// a line of a large program\n".repeat(1600));
     let edited = |text: &str| format!("{text}console.log(\"edited\");\n");
@@ -175,7 +175,11 @@ fn a_build_goes_the_way_that_costs_less_as_the_program_changes() {
         // The last check's rounds are those of another program: whole once more, then not.
         ("no rounds", more.clone(), whole("rounds, more than")),
         ("no rounds noted", edited(&more), Ok(())),
-        ("large", large.clone(), whole("no build before")),
+        (
+            "large",
+            large.clone(),
+            whole("no whole build or check before"),
+        ),
         ("large noted", edited(&large), Ok(())),
         ("small", more, Ok(())),
     ];
@@ -196,5 +200,163 @@ fn a_build_goes_the_way_that_costs_less_as_the_program_changes() {
         let asked = velt(dir, "cache", &["run", "main.velt"], Some("always"));
         assert_eq!((asked.0, &asked.1), (true, &out), "{name}: {}", asked.2);
         assert!(asked.2.contains(LOADED), "{name}: {}", asked.2);
+    }
+}
+
+/// The note of a first build has the rounds of the program's check alone: not those of a generator's
+/// host made inside it, nor of a check before it that lacked something.
+#[test]
+fn a_first_build_counts_the_rounds_of_the_program_s_last_check() {
+    let tmp = with_unit();
+    let dir = tmp.path();
+    // The warm-up made it too.
+    let hosts = dir.join("cache/generate-host");
+    std::fs::remove_dir_all(&hosts).unwrap();
+    let json = "interface Row { n: number }\nconst rows = JSON.parse('[{\"n\":1}]') as Row[];\n\
+                await sleep(1);\nconsole.log(rows[0].n, JSON.stringify(rows));\n";
+    for text in [json, &format!("{LITTLE}{MORE}{ROUNDS}")] {
+        std::fs::write(dir.join("main.velt"), text).unwrap();
+        let rounds = || {
+            let (ok, _, said) = velt(dir, "cache", &["run", "main.velt"], None);
+            assert!(ok, "{said}");
+            let line = said.lines().find(|l| l.contains("the check took"));
+            line.expect("a build that asks says its rounds").to_string()
+        };
+        let first = rounds();
+        assert!(hosts.is_dir(), "no host was made");
+        assert_eq!(first, rounds(), "{text}");
+    }
+}
+
+/// A program whose syntax errors end the build is loaded once: std's unit has nothing to give it.
+#[test]
+fn a_program_with_syntax_errors_is_loaded_once() {
+    let tmp = with_unit();
+    let dir = tmp.path();
+    let behind = "const f = async (n: number): Promise<number> => n;\n\
+                  console.log(await f(1), \"a-b\".replace(/-/g, \"+\"));\n";
+    std::fs::write(dir.join("good.velt"), behind).unwrap();
+    std::fs::write(dir.join("bad.velt"), format!("{behind}const = 1;\n")).unwrap();
+    let (ok, _, said) = velt(dir, "cache", &["build", "good.velt"], None);
+    assert!(ok && said.contains("loaded again"), "{said}");
+    let (ok, _, said) = velt(dir, "cache", &["build", "bad.velt"], None);
+    assert!(!ok && !said.contains("loaded again"), "{said}");
+}
+
+/// What a program that `fetch` brings enough of std for its check begins with.
+const FETCHES: &str = "async function f() {\n  await fetch(\"\");\n}\n";
+
+/// Which of the checks of `texts`, one after another, start from the unit.
+fn checks_by_unit(dir: &Path, main: &str, texts: &[&str]) -> Vec<bool> {
+    let check = |(k, text): (usize, &&str)| {
+        let edited = format!("{text}{FETCHES}console.log({k});\n");
+        std::fs::write(dir.join(main), edited).unwrap();
+        let (_, _, said) = velt(dir, "cache", &["check", main], None);
+        assert!(said.contains("the check took"), "{said}");
+        said.contains(LOADED)
+    };
+    texts.iter().enumerate().map(check).collect()
+}
+
+/// A check goes whole when it takes more than twice the rounds by the unit that it takes whole, and
+/// one of three and more pays one whole check that tells. The program's builds go their own way.
+#[test]
+fn a_check_of_over_twice_the_rounds_goes_whole_and_comes_back() {
+    let tmp = with_unit();
+    let dir = tmp.path();
+    // Rounds whole and by the unit: 1 and 2, 2 and 3, 1 and 4.
+    let twice = golden("lang/object_view_of_copy.velt");
+    let told = golden("lang/any_object_field_deleted.velt");
+    let over = golden("lang/any_held_growing_generic.velt");
+    assert_eq!(
+        checks_by_unit(dir, "twice.velt", &[twice.as_str(); 3]),
+        [true; 3]
+    );
+    let ways = checks_by_unit(dir, "told.velt", &[told.as_str(); 4]);
+    assert_eq!(ways, [true, false, true, true]);
+    // An edit brings the rounds and the next takes them away.
+    let ways = checks_by_unit(dir, "over.velt", &["", &over, "", "", "", "", ""]);
+    assert_eq!(ways, [true, true, false, false, false, true, true]);
+    // The checks that left the unit don't take the build from it.
+    let ways = checks_by_unit(dir, "built.velt", &[&twice, &over, &twice]);
+    assert_eq!(ways, [true, true, false]);
+    let (ok, _, said) = velt(dir, "cache", &["build", "built.velt", "-o", "b"], None);
+    assert!(ok && said.contains(LOADED), "{said}");
+}
+
+/// A check that ends in errors counts as any other.
+#[test]
+fn a_check_with_errors_leaves_its_rounds() {
+    let tmp = with_unit();
+    let wrong = golden("lang/any_held_growing_generic.velt") + "const n: number = \"no\";\n";
+    let ways = checks_by_unit(tmp.path(), "wrong.velt", &[wrong.as_str(); 3]);
+    assert!(ways[0], "{ways:?}");
+}
+
+/// A module of some 50 KB that the check of a program goes through.
+fn large_module() -> String {
+    let function = |k: usize| {
+        format!("export function step{k}(n: number): number {{\n  return n * {k} + 1;\n}}\n")
+    };
+    (0..800).map(function).collect()
+}
+
+/// A large program goes by the unit only after a whole check or build of few rounds: one of many
+/// never does, not even once, whether its size is its own or a package's.
+#[test]
+fn a_large_program_of_many_rounds_never_goes_by_the_unit() {
+    let tmp = with_unit();
+    let dir = tmp.path();
+    let package = |name: &str, more: &str| {
+        format!(
+            "import type {{ Package }} from \"velt/package\";\n\
+             export const pkg: Package = {{ name: \"{name}\", version: \"0.1.0\"{more} }};\n"
+        )
+    };
+    let app = dir.join("app");
+    std::fs::create_dir_all(dir.join("steps/src")).unwrap();
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::write(dir.join("steps/package.velt"), package("steps", "")).unwrap();
+    std::fs::write(dir.join("steps/src/lib.velt"), large_module()).unwrap();
+    let on_it = ", dependencies: { steps: { path: \"../steps\" } }";
+    std::fs::write(app.join("package.velt"), package("app", on_it)).unwrap();
+    std::fs::write(app.join("src/steps.velt"), large_module()).unwrap();
+    // Seven rounds, both ways.
+    let many = golden("lang/proxy_catch_throws_chain.velt");
+    for from in ["./steps", "steps"] {
+        let main = |name: &str, text: &str| {
+            let text = format!(
+                "import {{ step7 }} from \"{from}\";\n{text}{FETCHES}console.log(step7(1), typeof f);\n"
+            );
+            std::fs::write(app.join(format!("src/{name}.velt")), text).unwrap();
+        };
+        let goes = |command: &[&str], by_unit: bool, why: &str| {
+            let (ok, _, said) = velt_in(&app, dir, "cache", command, None);
+            assert!(ok, "{from} {command:?}: {said}");
+            assert_eq!(said.contains(LOADED), by_unit, "{from} {command:?}: {said}");
+            assert!(said.contains(why), "{from} {command:?}: {said}");
+        };
+        let name = if from == "steps" { "packed" } else { "own" };
+        main(name, &many);
+        let file = format!("src/{name}.velt");
+        let (check, build) = (["check", &file], ["build", &file, "-o", "out"]);
+        goes(&check, false, "no whole build or check before");
+        goes(&check, false, "its last whole check took");
+        goes(&build, false, "no whole build or check before");
+        std::fs::write(
+            app.join(&file),
+            std::fs::read_to_string(app.join(&file)).unwrap() + "// edited\n",
+        )
+        .unwrap();
+        goes(&build, false, "rounds, more than");
+        goes(&check, false, "its last whole check took");
+        // One of few rounds goes by it from the second on.
+        let few = format!("few_{name}");
+        main(&few, "");
+        let file = format!("src/{few}.velt");
+        let check = ["check", &file];
+        goes(&check, false, "no whole build or check before");
+        goes(&check, true, "");
+        goes(&check, true, "");
     }
 }

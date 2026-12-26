@@ -53,6 +53,17 @@ if (body != null) {
 /// `velt run` of `src`: what it printed, and how many rounds checked it again for the errors
 /// of functions.
 fn run(src: &str, units: &str) -> (String, usize) {
+    let (out, said) = output(src, units);
+    // Each round's line, not the summary's (which ends in `x<count>`).
+    let summary = |l: &str| (l.trim_end().rsplit(' ').next()).is_some_and(|w| w.starts_with('x'));
+    let again = (said.lines())
+        .filter(|l| l.contains("round: grown throws sets") && !summary(l))
+        .count();
+    (out, again)
+}
+
+/// `velt run` of `src`: what it printed, and what the compiler said.
+fn output(src: &str, units: &str) -> (String, String) {
     let dir = test_dir::TestDir::new();
     std::fs::write(dir.path().join("main.velt"), src).unwrap();
     let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
@@ -68,12 +79,7 @@ fn run(src: &str, units: &str) -> (String, usize) {
         .unwrap();
     let said = String::from_utf8_lossy(&out.stderr).into_owned();
     assert!(out.status.success(), "VELT_UNITS={units}:\n{said}");
-    // Each round's line, not the summary's (which ends in `x<count>`).
-    let summary = |l: &str| (l.trim_end().rsplit(' ').next()).is_some_and(|w| w.starts_with('x'));
-    let again = (said.lines())
-        .filter(|l| l.contains("round: grown throws sets") && !summary(l))
-        .count();
-    (String::from_utf8_lossy(&out.stdout).into_owned(), again)
+    (String::from_utf8_lossy(&out.stdout).into_owned(), said)
 }
 
 #[test]
@@ -91,4 +97,86 @@ fn an_error_of_the_program_s_own_class_comes_through_std() {
     let (whole, _) = run(&src, "off");
     assert_eq!(whole.replace('\r', ""), "2\nrefused\n");
     assert_eq!(run(&src, "2").0, whole);
+}
+
+/// A function by its name, stored in a type std wrote (a `Proxy`'s handler), throws there what it
+/// throws: as one written in the literal does. std's unit has the type from before any program
+/// stored into it.
+#[test]
+fn a_named_function_that_throws_is_a_proxy_s_trap() {
+    let src = r#"function hasIn(t: any, key: string | symbol): boolean {
+  if (key === "z") {
+    throw new RangeError("has");
+  }
+  return key === "a";
+}
+
+function read(t: any, key: string | symbol): any {
+  if (key === "z") {
+    throw new TypeError("get");
+  }
+  return "read";
+}
+
+function write(t: any, key: string | symbol, value: any): boolean {
+  if (key === "z") {
+    throw new RangeError("set");
+  }
+  return true;
+}
+
+function drop(t: any, key: string | symbol): boolean {
+  if (key === "z") {
+    throw new TypeError("deleteProperty");
+  }
+  return true;
+}
+
+function call(t: any, self: any, args: any[]): any {
+  if (args.length > 1) {
+    throw new RangeError("apply");
+  }
+  return args.length;
+}
+
+function tried(what: () => unknown): void {
+  try {
+    console.log(what());
+  } catch (e) {
+    console.log((e as Error).name, (e as Error).message);
+  }
+}
+
+const all: any = {};
+const p: any = new Proxy(all, { has: hasIn, get: read, set: write, deleteProperty: drop });
+const written: ProxyHandler<any> = { get: read };
+const q: any = new Proxy(all, written);
+const target: any = () => 0;
+const f: any = new Proxy(target, { apply: call });
+tried(() => "a" in p);
+tried(() => "z" in p);
+tried(() => p.x);
+tried(() => p.z);
+tried(() => q.z);
+tried(() => {
+  p.x = 1;
+  return "set";
+});
+tried(() => {
+  p.z = 1;
+  return "set";
+});
+tried(() => delete p.x);
+tried(() => delete p.z);
+tried(() => f(1));
+tried(() => f(1, 2));
+"#;
+    let (whole, _) = run(src, "off");
+    let want = "true\nRangeError has\nread\nTypeError get\nTypeError get\nset\nRangeError set\n\
+                true\nTypeError deleteProperty\n1\nRangeError apply\n";
+    assert_eq!(whole.replace('\r', ""), want);
+    let (by_units, said) = output(src, "2");
+    assert_eq!(by_units, whole);
+    // A build from the unit that lost an error on the way is built again without it.
+    assert!(!said.contains("built whole-program"), "{said}");
 }
