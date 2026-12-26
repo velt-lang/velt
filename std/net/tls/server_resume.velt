@@ -9,7 +9,7 @@ import { sha256 } from "velt/crypto/sha256";
 import { sha384 } from "velt/crypto/sha512";
 import { DECRYPT_ERROR, TlsFailure } from "velt/net/tls/alert";
 import { ByteWriter } from "velt/net/tls/byte_writer";
-import { NEW_SESSION_TICKET } from "velt/net/tls/client_handshake";
+import { NEW_SESSION_TICKET } from "velt/net/tls/message_types";
 import { ClientOffer } from "velt/net/tls/client_hello_parse";
 import { finishedMac } from "velt/net/tls/key_schedule";
 import { binderKey, earlySecret, ticketPsk } from "velt/net/tls/key_schedule_psk";

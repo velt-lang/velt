@@ -229,8 +229,8 @@ impl Finder {
         if !prebuilt::for_target(object, wasm, js_host) || host_only && !js_host {
             return false;
         }
-        if object == prebuilt::EXECUTOR
-            && (self.jit.is_some() || !prebuilt::executor_object(wasm, self.release))
+        let not_in_library = [prebuilt::EXECUTOR, prebuilt::TLS].contains(&object);
+        if self.jit.is_some() && not_in_library || !prebuilt::linked_in(object, wasm, self.release)
         {
             return false;
         }
@@ -749,9 +749,7 @@ pub(crate) fn warm(opts: &BuildOptions) -> Vec<(String, Result<bool, String>)> {
         .filter(|h| h.prebuilt)
         .map(|h| prebuilt::object_of(h.module_entry, wasm))
         .filter(|&object| prebuilt::for_target(object, wasm, host))
-        .filter(|&object| {
-            object != prebuilt::EXECUTOR || prebuilt::executor_object(wasm, finder.release)
-        })
+        .filter(|&object| prebuilt::linked_in(object, wasm, finder.release))
         .collect();
     modules.sort_unstable();
     modules.dedup();

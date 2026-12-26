@@ -1,0 +1,62 @@
+// An object given to a union of object types is the member that has its fields: one whose fields
+// are all optional takes any object, and would have none of them (#7635). The same in a program
+// with a `Proxy`, which has no check for a copy that lost fields.
+import { LINE } from "./_union_member_by_fields_lib.velt";
+
+interface Colour { r: number; g: number; }
+interface Sides { top?: Colour; bottom?: Colour; }
+interface Ends { left?: Colour; right?: Colour; }
+interface Title { title: string; lang?: string; }
+interface Small { a: number; }
+interface Big { a: number; b: number; }
+interface Loose { a?: number; b?: number; c?: number; }
+
+function kind(line: Colour | Sides): string {
+  return "r" in line ? `colour ${line.r}` : `sides ${line.top?.r ?? "-"}`;
+}
+
+const EDGE = { r: 0.5, g: 0.2 };
+const TOP = { top: { r: 3, g: 4 } };
+const NONE = {};
+console.log("argument", kind(EDGE), kind(TOP), kind(LINE), kind({ r: 1, g: 2 }), kind(NONE), kind({}));
+
+function returned(): Colour | Sides { return EDGE; }
+async function later(): Promise<Colour | Sides> { return EDGE; }
+console.log("return", kind(returned()), kind(await later()));
+
+const list: (Colour | Sides)[] = [EDGE, TOP, LINE];
+const byName = new Map<string, Colour | Sides>([["a", EDGE]]);
+byName.set("b", TOP);
+console.log("in others", list.map(kind).join(), [...byName.values()].map(kind).join());
+
+function byDefault(x: Colour | Sides | undefined = EDGE): string { return x === undefined ? "none" : kind(x); }
+function nullable(x: Colour | Sides | null): string { return x === null ? "null" : kind(x); }
+console.log("default", byDefault(), byDefault(TOP), nullable(EDGE), nullable(null));
+
+class Style {
+  border: Colour | Sides = EDGE;
+}
+const props: { border: Colour | Sides } = { border: LINE };
+let assigned: Colour | Sides = TOP;
+assigned = EDGE;
+console.log("stored", kind(new Style().border), kind(props.border), kind(assigned));
+
+function two(x: Title | Sides): string { return "title" in x ? x.title : `sides ${x.top?.r ?? "-"}`; }
+function ends(x: Sides | Ends): string { return "left" in x ? `left ${x.left?.r}` : `top ${(x as Sides).top?.r}`; }
+const heading = { title: "Hi" };
+const left = { left: { r: 5, g: 6 } };
+console.log("interfaces", two(heading), two(TOP), ends(left), ends(TOP));
+
+// Of two that take the value, the one with more of its fields.
+const both = { a: 1, b: 2 };
+function show(x: Small | Big): void { console.log(x, JSON.stringify(x)); }
+function keys(x: Small | Loose): void { console.log(x, Object.keys(x).join()); }
+show(both);
+keys(both);
+
+// TypeScript lets a cast say what a conversion may not.
+const forced = EDGE as Sides | string;
+console.log(typeof forced);
+
+const watched = new Proxy({ n: 1 }, { get: (t, k, own) => Reflect.get(t, k, own) });
+console.log(watched.n);

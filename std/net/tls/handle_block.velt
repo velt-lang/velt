@@ -1,0 +1,125 @@
+// velt/net (internal): the block of memory a TLS connection's handle is the address of
+// (std/net/tls/engine_handle.velt): the slot of the engine, then the words by which the engine and
+// the connection that owns the socket hand bytes to each other without a copy. The engine reads
+// from no socket and writes to none: it says where the next bytes from the socket belong (`WANT`)
+// and what goes to the socket (`OUT`, then `BATCH`), and the connection moves them; decrypted data
+// is handed over where it lies (`DATA`). No key or secret is ever in the block.
+
+import {
+  addressCopy,
+  addressLoad,
+  addressStore,
+  rawAlloc,
+  rawFree,
+  rawRealloc,
+} from "velt/lang/intrinsics";
+
+/** The engine's slot (std/net/tls/engine_handle.velt). */
+export const SLOT: usize = 0;
+/** What to send first, handshake messages and alerts: where, how much, and the room there. */
+export const OUT: usize = 8;
+export const OUT_LEN: usize = 16;
+const OUT_ROOM: usize = 24;
+/** What to send after it, sealed records in the engine's own buffer. */
+export const BATCH: usize = 32;
+export const BATCH_LEN: usize = 40;
+/** Where the next bytes from the socket belong, and how many fit. */
+export const WANT: usize = 48;
+export const WANT_LEN: usize = 56;
+/** The bytes that arrived there, for the engine to take; `ENDED_NOW` at the end of the stream. */
+const GOT: usize = 64;
+/** Not 0 once the engine is done with the socket: it closes when what there is to send has gone. */
+export const CLOSED: usize = 72;
+/** Where the decrypted bytes are that a read found, until the next operation. */
+export const DATA: usize = 80;
+/** How many of them the connection took, for the engine's next operation. */
+export const TAKEN: usize = 88;
+const BYTES: usize = 96;
+
+/** An operation's result (std/net/tls/engine_handle.velt): it is done. */
+export const DONE: i64 = 0;
+/** It needs more bytes from the socket. */
+export const MORE: i64 = -1;
+/** The connection failed (`errorCode`, `errorText`). */
+export const FAILED: i64 = -2;
+
+/** Given to the engine in place of a count: the socket's stream ended. */
+export const ENDED_NOW: i64 = -1;
+
+/** The word `at` of block `h`. */
+export function load(h: usize, at: usize): usize {
+  // SAFETY: `h` is a live block and `at` one of its words.
+  return unsafe { addressLoad<usize>(h + at) };
+}
+
+/** Sets the word `at` of block `h`. */
+export function store(h: usize, at: usize, v: usize) {
+  // SAFETY: as `load`, and only the holder of the connection's lock is here.
+  unsafe {
+    addressStore<usize>(h + at, v);
+  }
+}
+
+/** A new block, its words 0 and its slot empty. */
+export function newBlock(): usize {
+  const h = rawAlloc(BYTES);
+  for (let at: usize = 0; at < BYTES; at += 8) {
+    store(h, at, 0);
+  }
+  return h;
+}
+
+/** Frees block `h`, whose slot is empty. */
+export function freeBlock(h: usize) {
+  const room = load(h, OUT_ROOM);
+  // SAFETY: the blocks `rawAlloc` gave, which nothing uses any more.
+  unsafe {
+    if (room > 0) {
+      rawFree(load(h, OUT), room);
+    }
+    rawFree(h, BYTES);
+  }
+}
+
+/** What the socket gave since the last operation: `got` bytes at `WANT`, or `ENDED_NOW`. */
+export function arrived(h: usize, got: i64) {
+  store(h, GOT, got as usize);
+}
+
+/** Takes what `arrived` said. */
+export function takeArrived(h: usize): i64 {
+  const got = load(h, GOT) as i64;
+  store(h, GOT, 0);
+  return got;
+}
+
+/** Forgets what there was to send: the connection has it. */
+export function sent(h: usize) {
+  store(h, OUT_LEN, 0);
+  store(h, BATCH_LEN, 0);
+}
+
+/** Adds the `n` bytes at `p` to what is to be sent first: how many there are then. */
+export function append(h: usize, p: usize, n: usize): usize {
+  const len = load(h, OUT_LEN);
+  if (n == 0) {
+    return len;
+  }
+  const room = load(h, OUT_ROOM);
+  if (len + n > room) {
+    let more = room == 0 ? (512 as usize) : room * 2;
+    while (more < len + n) {
+      more *= 2;
+    }
+    // SAFETY: the buffer `rawAlloc` gave, `room` bytes (none yet: a new one).
+    const at = room == 0 ? rawAlloc(more) : unsafe { rawRealloc(load(h, OUT), room, more) };
+    store(h, OUT, at);
+    store(h, OUT_ROOM, more);
+  }
+  // SAFETY: there is room for `n` bytes behind the `len`; `p` is not in this buffer.
+  unsafe {
+    addressCopy(load(h, OUT) + len, p, n);
+  }
+  store(h, OUT_LEN, len + n);
+  return len + n;
+}

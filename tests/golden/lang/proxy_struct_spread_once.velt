@@ -1,0 +1,47 @@
+// A spread of a `struct` read out of a `Proxy` runs the `get` trap once, as for an object, however
+// many of its fields the literal takes, and beside objects that keep keys their type lacks (#7310).
+struct Entry {
+  key: string;
+  value: i64;
+  note: string;
+}
+
+class C {
+  e: Entry = { key: "k", value: 0, note: "n" };
+}
+
+class Outer {
+  inner: C = new C();
+}
+
+const log: string[] = [];
+
+function traced<T extends object>(x: T, name: string): T {
+  return new Proxy(x, {
+    get(t: T, k: string | symbol, r: unknown): unknown {
+      log.push(`${name}.${String(k)}`);
+      return Reflect.get(t, k, r);
+    },
+  });
+}
+
+const c: C = traced(new C(), "c");
+const d = { ...c.e, value: 9 };
+console.log(d.value, d.key, d.note, log.join());
+
+log.length = 0;
+const { key, ...rest } = c.e;
+console.log(key, rest.value, rest.note, log.join());
+
+log.length = 0;
+c.e = { ...c.e, note: "m" };
+console.log(c.e.note, log.join());
+
+log.length = 0;
+const o: Outer = traced(new Outer(), "o");
+const both = { ...o.inner.e, ...c.e };
+console.log(both.note, log.join());
+
+const parsed: any = { key: "q", value: 4, note: "", more: true };
+const seen = parsed as Entry;
+console.log(seen.key, seen.value);

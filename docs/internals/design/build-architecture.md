@@ -103,6 +103,14 @@ of every std file, the build's conditions, what the source scans found and the u
 an upgrade makes its own; it is written beside its place and renamed there, and a file that fails
 its checksum is none.
 
+An error a check by units finds after the bodies' check (locks, moves, what is thrown, what crosses
+to another thread) rests on what the unit and the program make together, so the program is checked
+once more, whole, and that check's errors are shown (veltc `driver/units_net.rs`). A program without
+errors, and one whose errors are its own bodies', is checked once. Where the two differ the unit was
+wrong: `VELT_UNITS_SAY=1` says so, and a compiler with debug assertions stops. `--timings` has a line
+for such a second check. The editor doesn't check by units, and `velt dev` checks a program by units
+only where it builds it from the start, the same way.
+
 Whether it pays is one rule for builds and checks (`driver/units_pay.rs`, measured on #7066). What
 the unit saves is the check of the std a program reaches: less than reading it takes where the
 program loads little of std. A build of a program without an `async` function outside std costs less

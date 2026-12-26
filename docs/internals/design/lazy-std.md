@@ -188,8 +188,8 @@ through an `extend` of a type of its own; the error classes under `Error` and `I
 record layer makes its views without `u8[]`'s `subarray` (`std/lang/typed_array/u8_view.velt`),
 whose `extend` of `Array` would break the rule. A call of a function value is checked against its
 type alone, so a program that never loads the TLS code checks none of it. Likewise the engine
-drives the server's handshake through an interface (`std/net/tls/server_steps.velt`), so a
-program that only connects never loads the server's handshake. velt/simd's `extend`s of the
+drives each handshake through an interface (`std/net/tls/server_steps.velt`, `client_steps.velt`), so
+a program that only connects never loads the server's, nor one that only listens the client's. velt/simd's `extend`s of the
 built-in vector types, which the record layer and the crypto use, may be added in the middle of a
 check too: the rule allows an `extend` of a built-in vector or mask type without type parameters
 or `implements`, which only adds methods to a type no module declares. It can still change code

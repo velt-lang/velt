@@ -1,0 +1,11 @@
+// check: no leaks
+// Beside a `new Proxy`, a spread copies the keys an object's type lacks also where the object was
+// parsed (#7310). Alone here: a program that builds such an object elsewhere kept them before.
+type D = { y: number };
+const px = new Proxy({ q: 1 }, {});
+console.log(px.q);
+
+const parsed: any = JSON.parse('{"y":1,"s":"a long text for the heap","t":{"u":[1]}}');
+const one = parsed as D;
+console.log(JSON.stringify({ ...one }), Object.keys(one).join());
+console.log(JSON.stringify({ z: 0, ...one, y: 9 }));

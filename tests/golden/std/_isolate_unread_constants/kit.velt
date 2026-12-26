@@ -1,0 +1,9 @@
+type Props = { label: string };
+export const Unread = (p: Props): string => Table(p) + "!";
+export const Row = (p: Props): string => `<${p.label}>`;
+export const Table = (p: Props): string => Row(p) + `${rows.length}`;
+export const names = new Set<string>(["n"]);
+export const rows: string[] = ["a", "b"];
+export const unreadRows = [{ run: Unread }];
+export const icons = new Map<string, string>([["a", "icon"]]);
+export const lastUnread = (): number => names.size;

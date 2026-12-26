@@ -2,16 +2,10 @@
 // (#2392): start-TLS after a protocol's own upgrade request (PostgreSQL's SSLRequest, SMTP's
 // STARTTLS), or TLS over a fresh `connect`.
 
-import { randomBytes } from "velt/crypto/random";
-import { x25519PublicKey } from "velt/crypto/x25519";
-import { utf8Encode } from "velt/encoding/utf8";
-import { IoError } from "velt/io/error";
 import { ByteStream } from "velt/net/byte_stream";
-import { preferredSuites } from "velt/net/tls/client_hello";
-import { dnsServerNameOk } from "velt/net/tls/server_name";
+import { clientStart } from "velt/net/tls/client_start";
 import { TlsEngine } from "velt/net/tls/tls_engine";
 import { TlsStream } from "velt/net/tls/tls_stream";
-import { CertificateVerifier, ipAddressBytes, trustAnchors } from "velt/net/tls/verifier";
 
 export struct TlsStartOptions {
   /**
@@ -71,65 +65,24 @@ export async function startTls(stream: ByteStream, opts: TlsStartOptions = {}): 
   return new TlsStream(await clientHandshake(stream, opts, "startTls"));
 }
 
-/**
- * `startTls`'s handshake over `stream`: the engine once it is done (std/net/tls/fd_client.velt
- * keeps it on the reactor). `who` names the caller in an `EINVAL` message.
- */
-export async function clientHandshake(
+// `startTls`'s handshake over `stream`: the engine once it is done. `who` names the caller in an
+// `EINVAL` message.
+async function clientHandshake(
   stream: ByteStream,
   opts: TlsStartOptions,
   who: string,
 ): Promise<TlsEngine> {
-  const serverName = opts.serverName ?? "";
-  let verifier: CertificateVerifier | null = null;
-  if (opts.verify !== false) {
-    const checkName = opts.checkServerName !== false;
-    if (checkName) {
-      if (serverName == "") {
-        throw new IoError(
-          "EINVAL",
-          `${who}: \`serverName\` is needed to check the server's certificate (or pass \`verify: false\` to encrypt without checking it)`,
-        );
-      }
-      for (const c of utf8Encode(serverName)) {
-        if (c >= 0x80) {
-          throw new IoError(
-            "EINVAL",
-            `${who}: the server name "${serverName}" is not ASCII; give an internationalized name in its "xn--" form`,
-          );
-        }
-      }
-      if (ipAddressBytes(serverName) == null && !dnsServerNameOk(serverName)) {
-        throw new IoError(
-          "EINVAL",
-          `${who}: the server name "${serverName}" is neither a DNS name nor an IP address`,
-        );
-      }
-    }
-    const now = Math.floor((Date.now() as number) / 1000) as i64;
-    const builtin = opts.builtinRoots !== false;
-    if (!builtin && (opts.ca ?? "") == "") {
-      throw new IoError("EINVAL", `${who}: \`ca\` is needed when \`builtinRoots\` is false`);
-    }
-    const anchors = trustAnchors(opts.ca ?? "");
-    verifier = new CertificateVerifier(anchors, serverName, checkName, now, builtin);
-  }
-  const key = randomBytes(32);
   const engine = new TlsEngine(stream);
-  await engine.handshake(
-    {
-      random: randomBytes(32),
-      sessionId: randomBytes(32),
-      publicKey: x25519PublicKey(key),
-      serverName: serverName,
-      alpn: opts.alpn ?? [],
-      fixed: null,
-      fixedRetry: null,
-      suites: preferredSuites(),
-      retryKey: null,
-      verifier: verifier ?? undefined,
-    },
-    key,
+  await engine.connect(
+    clientStart(
+      opts.serverName ?? "",
+      opts.ca ?? "",
+      opts.alpn ?? [],
+      who,
+      opts.verify !== false,
+      opts.checkServerName !== false,
+      opts.builtinRoots !== false,
+    ),
   );
   return engine;
 }

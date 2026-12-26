@@ -1,0 +1,131 @@
+// velt/net (internal): the TLS engine (std/net/tls/tls_engine.velt) as plain functions on a handle,
+// which take and return only numbers, strings and addresses: nothing here depends on how the
+// program that calls them lays out its arrays and classes, and none of them throws or waits. The
+// connection that owns the socket (std/net/tls/fd_conn.velt) calls them under its lock. Keys and
+// secrets stay behind the handle.
+//
+// An operation that needs bytes from the socket returns `MORE`: the block says where they belong
+// (std/net/tls/handle_block.velt `WANT`), and the same operation is called again with how many
+// arrived there (`ENDED_NOW` at the end of the stream; 0 on the first call). After every operation
+// there may be something to send (`OUT`, then `BATCH`), good until the next one.
+// A connection is made by std/net/tls/engine_client.velt or engine_server.velt.
+
+import { addressArray, inline } from "velt/lang/intrinsics";
+import * as b from "velt/net/tls/handle_block";
+import { HeldEngine, letGo, withHeld } from "velt/net/tls/held_engine";
+import { BUFFER } from "velt/net/tls/record_reader";
+import { DATA, ENDED, NOTHING_YET, TlsEngine } from "velt/net/tls/tls_engine";
+
+// Runs `f` on the engine of `h`, `got` bytes having arrived; its failure becomes `FAILED`.
+function run(h: u64, got: i64, f: (x: HeldEngine) => i64 throws Error): i64 {
+  b.sent(h as usize);
+  b.arrived(h as usize, got);
+  return withHeld(h, (x) => {
+    try {
+      return f(x);
+    } catch (e) {
+      x.fail(e);
+      return b.FAILED;
+    }
+  });
+}
+
+/** Runs the handshake as far as what arrived allows: DONE, MORE or FAILED. */
+export function step(h: u64, got: i64): i64 {
+  return run(h, got, (x) => (x.settled() ? b.DONE : b.MORE));
+}
+
+/** Whether a read finds something now, once the handshake is done: 1 when it does, MORE or FAILED. */
+export function ready(h: u64, got: i64): i64 {
+  return run(h, got, (x) => {
+    const e = taken(h, x);
+    return e.hasBuffered() || e.tryFill() != NOTHING_YET ? (1 as i64) : b.MORE;
+  });
+}
+
+/**
+ * Finds the next decrypted bytes, once the handshake is done: how many there are at the block's
+ * `DATA` (the caller sets `TAKEN` to how many it took), 0 at the end of the stream; MORE or FAILED.
+ * Where the socket's next bytes belong once all are taken is in `WANT` already, unless `WANT_LEN` is
+ * 0: a caller that took all may read them there first and then call `fill` with how many came.
+ */
+export function fill(h: u64, got: i64): i64 {
+  return run(h, got, (x) => {
+    const e = taken(h, x);
+    const found = e.tryFill();
+    if (found != DATA) {
+      return found == ENDED ? b.DONE : b.MORE;
+    }
+    b.store(h as usize, b.DATA, e.r.dataAt());
+    const next = e.r.nextAt();
+    b.store(h as usize, b.WANT, next);
+    b.store(h as usize, b.WANT_LEN, next == 0 ? 0 : BUFFER);
+    return e.available() as i64;
+  });
+}
+
+// The engine of `x`, the bytes the connection took since the last operation gone from it.
+@inline("always")
+function taken(h: u64, x: HeldEngine): TlsEngine {
+  const e = x.engine!;
+  const n = b.load(h as usize, b.TAKEN);
+  if (n > 0) {
+    b.store(h as usize, b.TAKEN, 0);
+    e.r.drop(n);
+  }
+  return e;
+}
+
+/**
+ * Seals up to `n` bytes at `p` as application data: how many it took, FAILED for none. 0 when
+ * something else has to go first, which is there to be sent: then call it again.
+ */
+export function seal(h: u64, p: usize, n: usize): i64 {
+  return run(h, 0, (x) => {
+    const e = x.engine!;
+    // SAFETY: the caller's bytes, borrowed for the call and only read.
+    const bytes = unsafe { addressArray<u8>(p, n) };
+    const took = e.out.sealNext(bytes);
+    if (took > 0) {
+      b.store(h as usize, b.BATCH, e.out.sealedAt());
+      b.store(h as usize, b.BATCH_LEN, e.out.sealed);
+    }
+    return took as i64;
+  });
+}
+
+/** Ends what this side sends with close_notify, once the handshake is done: DONE or FAILED. */
+export function shut(h: u64): i64 {
+  return run(h, 0, (x) => {
+    const e = x.engine;
+    if (e != null && x.code == "" && x.server == null && x.client == null) {
+      e.out.shutdownNow();
+    }
+    return b.DONE;
+  });
+}
+
+/** The protocol ALPN chose ("" for none). */
+export function alpn(h: u64): string {
+  return withHeld(h, (x) => x.engine?.alpn ?? "");
+}
+
+/** The code of the `IoError` the connection failed with ("" when it didn't). */
+export function errorCode(h: u64): string {
+  return withHeld(h, (x) => x.code);
+}
+
+/** Its message. */
+export function errorText(h: u64): string {
+  return withHeld(h, (x) => x.text);
+}
+
+/** Whether it failed because the peer went away without close_notify. */
+export function errorIsCut(h: u64): bool {
+  return withHeld(h, (x) => x.cut);
+}
+
+/** Frees the connection's engine: the last call with `h`. */
+export function free(h: u64) {
+  letGo(h);
+}

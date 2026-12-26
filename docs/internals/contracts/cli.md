@@ -521,7 +521,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   `std-ast` (std files' parses, `velt_syntax::encode_module`, keyed by the compiler identity,
   `AST_FORMAT`, plain TypeScript or not and the source's length, CRC-32 and 64-bit hash; only
   parses without diagnostics of files read from disk, never an editor's unsaved buffer; every
-  command that loads a program uses them, `check` and the language server included), and
+  command that loads a program uses them, `check` and the language server included),
+  `header-digest` (the digests of C headers, keyed by path, size, number and times), and
   `clang-probe` (`clang --version`'s output, keyed by the candidate's resolved path, size and
   modification time, so a release build doesn't start clang to learn its version: only for a
   native program whose real file is named `clang…`; a script, or a link to something else, is a
@@ -542,9 +543,11 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   Their time of use is the sidecar's: the file keeps its size and time while it is cached. Limit
   `$VELT_BUILD_CACHE_SIZE` (`parse_size`: `500M`, `2G`, bytes; default 2 GiB) on the disk space
   the files take (allocated blocks), enforced when a command that compiled or checked and stored
-  entries ends: each adds what it stored to the count in `size` (bytes, and what the last collection
-  left, under that file's lock), and one that finds it past the limit, or the last collection
-  (`gc-stamp`) more than an hour ago, collects, under `gc.lock`: entries used least recently, and the
+  entries ends: each adds what it stored to the count in `size` (bytes, what the last collection
+  left and when it was in minutes since 1970, under that file's lock), and one that finds it past the
+  limit, or the last collection more than a day ago, collects, under `gc.lock`; once an hour
+  (`gc-stamp`) only the packs' indexes are sorted and other layouts removed, so a filled cache costs a
+  build no more than an empty one. A collection looks at every entry: entries used least recently, and the
   files a kind keeps itself (`<kind>/own/`, std's snapshots) by their modification time, which reading
   them renews, go until 3/4 of it, packs with a quarter unreferenced are rewritten, and other layout
   directories are removed. A file entry whose path was handed out in the last hour stays, as a build
@@ -839,7 +842,7 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
     comment) `velt dev: hot-swapped 0 functions (the code is the same) in
     <ms> ms`. Edits that live state could not survive
     (a struct/class layout or a closure's captures changed, a function's signature changed,
-    `main` changed, a function live values may still call was removed, closures were reordered)
+    `main` changed, a function live values may still call was removed)
     start a new host instead: `velt dev: restarted (<reason>) in <ms> ms`, e.g.
     `restarted (Point gained a field)`. A failed build keeps the program running, as above. A
     host that dies (or stops answering) while it takes a change is replaced by a new host

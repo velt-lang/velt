@@ -1,0 +1,55 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// function_record_view_tasks.velt with the function in an array an `any` holds: each element read is
+// converted to a record, one for every task, on whichever worker the task runs.
+
+function decl(): number {
+  return 1;
+}
+
+async function elements(fs: any, rounds: number): Promise<number> {
+  let seen = 0;
+  for (let i = 0; i < rounds; i++) {
+    const list: Record<string, number>[] = fs;
+    const first = list[0];
+    seen += Object.keys(first).length === 0 ? 1 : 0;
+    if (i % 64 === 0) {
+      await Promise.resolve();
+    }
+  }
+  return seen;
+}
+
+async function kept(fs: any, rounds: number): Promise<number> {
+  let same = 0;
+  for (let i = 0; i < rounds; i++) {
+    const list: Record<string, number>[] = fs;
+    const first = list[0];
+    same += first === list[0] ? 1 : 0;
+  }
+  return same;
+}
+
+async function main(): Promise<void> {
+  const d: any = decl;
+  const fs: any = [d];
+  const rounds = 5000;
+  const alone: Promise<number>[] = [];
+  for (let i = 0; i < 8; i++) {
+    alone.push(spawn(kept(fs, 2 * rounds)));
+  }
+  const seen: number[] = [];
+  for (const w of alone) {
+    seen.push(await w);
+  }
+  const reads: Promise<number>[] = [];
+  for (let i = 0; i < 4; i++) {
+    reads.push(spawn(elements(fs, rounds)));
+  }
+  for (const w of reads) {
+    seen.push(await w);
+  }
+  console.log(seen.join());
+}
+
+await main();

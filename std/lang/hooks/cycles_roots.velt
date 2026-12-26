@@ -1,6 +1,6 @@
 // velt/lang/hooks (internal): the cycle collector's tracked sets (cycles.velt; docs/internals/
 // design/cycles.md "Tracked sets"). A tracked set belongs to a task (or to a thread outside every
-// task: `#cycles-owner`) and is made by the first object that joins it, so a task whose objects
+// task: cycles_owner_sched.velt) and is made by the first object that joins it, so a task whose objects
 // never join one costs nothing but a null test at its end.
 //
 // A set is a list of chunks of slots (cycles_slots.velt); a slot holds an object, its descriptor
@@ -37,7 +37,7 @@ import { dropBlocks } from "./cycles_blocks";
 import { R_BLOCKS, R_CANDIDATES, R_LINKS, R_STACK } from "./cycles_notes";
 import { DUE, STATE } from "./cycles_due";
 import { inline, noInline } from "velt/lang/intrinsics";
-import { ownerSet, setOwnerSet } from "#cycles-owner";
+import { ownerSet, setOwnerSet } from "./cycles_owner_sched";
 
 export {
   CH_NEXT,

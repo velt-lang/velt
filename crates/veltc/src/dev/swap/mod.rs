@@ -148,6 +148,8 @@ pub struct Carried {
     /// The last version's lowering (velt_vir `KeptLowering`): a warm reload lowers the edited
     /// files' functions into it.
     pub kept_lowering: Option<velt_vir::KeptLowering>,
+    /// The numbers of the last version's closures, which the next one's keep.
+    pub closures: std::sync::Arc<velt_sema::ClosureNames>,
     /// The last version's optimized program, and what the debug pipeline kept of it: a
     /// splice changes only some of its functions (`driver::Session::dev_program`).
     pub dev_program: Option<(velt_vir::vir::Program, velt_opt::DebugKept)>,
@@ -195,11 +197,16 @@ fn warm_by(value: Option<&str>) -> bool {
 }
 
 /// The session of a version built cold, from the counted types `running` of the version that runs.
-fn cold_session(flags: Report, running: &velt_vir::CountedSeed) -> Session {
+fn cold_session(
+    flags: Report,
+    running: &velt_vir::CountedSeed,
+    closures: &std::sync::Arc<velt_sema::ClosureNames>,
+) -> Session {
     let mut sess = Session::of_reload();
     sess.show_details = flags.details;
     sess.verbose = flags.verbose;
     sess.counted_seed = Some(running.clone());
+    sess.closures_before = Some(closures.clone());
     sess.keep_check = flags.verbose || warm_enabled();
     sess.keep_lowering = warm_enabled();
     sess.interfaces = (flags.verbose || warm_enabled()).then(Default::default);
@@ -281,7 +288,7 @@ fn attempt(
     // baseline until a version is taken in (swapped in, or restarted into). A version that fails
     // after lowering never ran, so its seed must not become the next comparison's baseline.
     let running = carried.seed.take().unwrap_or_default();
-    let mut sess = cold_session(flags, &running);
+    let mut sess = cold_session(flags, &running, &carried.closures);
     // A save that edits function bodies alone is checked from the kept check; anything else, or
     // anything it refuses, goes through the cold front end (which keeps a new check).
     let mut warm = false;
@@ -343,9 +350,10 @@ fn attempt(
                 carried.warm_reloads += 1;
                 program = Some(Ok(p));
                 if let (true, Some(Ok(p))) = (compare::verify_enabled(), &program) {
-                    let mut cold = cold_session(flags, &running);
+                    let mut cold = cold_session(flags, &running, &carried.closures);
                     // Names the compiler makes hold offsets, which the room for edits moves.
                     cold.edit_room = Some(velt_loader::EditRoom::of(cold_files));
+                    cold.closures_in_place = sess.literals_only;
                     let unlike = compare::verify(opts, &sess, p, &mut cold).err();
                     // The cold build read the files later: they may hold the next save's text.
                     if let Some(unlike) = unlike.filter(|_| !settled::torn(&sess, began)) {
@@ -372,7 +380,7 @@ fn attempt(
                 // The cold build starts from a fresh session (its files, diagnostics); its timings
                 // say what the warm front end took until it gave up.
                 let before = sess.before;
-                sess = cold_session(flags, &running);
+                sess = cold_session(flags, &running, &carried.closures);
                 sess.before = before;
                 sess.record_time("warm try", started.elapsed());
             }
@@ -393,6 +401,9 @@ fn attempt(
             }
         };
         let interfaces = sess.interfaces.take();
+        if let Some(closures) = sess.closures.take() {
+            carried.closures = closures;
+        }
         if let Some(before) = &carried.own {
             edited = super::edits::functions(before, &own, &opts.input);
         }

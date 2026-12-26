@@ -37,9 +37,8 @@ pub(super) fn note_demand(cx: &mut Ctx) {
     }
     // Where conversions make views of the object, which have every key, only a record's fill
     // builds one (velt_vir `any_view.rs`, `any_record.rs`), and a spread of a view.
-    let views = &cx.object_impls.views;
-    let spread = views.expected && !views.spreads.is_empty();
-    if (live.makes_proxies || cx.nothing_slots) && !cx.objects.record_fills && !spread {
+    let only_views = live.makes_proxies || cx.nothing_slots;
+    if only_views && !cx.objects.record_fills && !spreads_keeper(cx) {
         return;
     }
     if let Some((targets, held, written)) = live_targets(cx) {
@@ -48,6 +47,15 @@ pub(super) fn note_demand(cx: &mut Ctx) {
             cx.lazy.live.present |= bit;
         }
     }
+}
+
+/// Does the program convert an `any` to object types and spread an object of a type that may keep
+/// extra keys: a view of what the `any` held?
+fn spreads_keeper(cx: &Ctx) -> bool {
+    let views = &cx.object_impls.views;
+    let keeps = |&t: &TyId| !cx.declared_by_std(t) && crate::extra_keys::may_keep(cx, t);
+    (views.expected && !views.spreads.is_empty())
+        || (views.unboxes() && views.spreads.iter().any(keeps))
 }
 
 /// What live code converts an `any` to whose objects may keep extra keys, if anything, what it
@@ -86,6 +94,19 @@ fn keepers_now(cx: &mut Ctx) -> FxHashSet<DefId> {
         out.extend(all.filter(|&d| cx.may_gain_field(d)));
     }
     out
+}
+
+/// Those of [`live_keepers`] whose objects the program's own code gives such keys: the ones it
+/// converts an `any` to and the ones it writes a key to (`crate::extra_keys::named`), with what they
+/// are spread into. Without what std's generic code may convert, which would be every object type.
+pub(crate) fn own_keepers(cx: &mut Ctx) -> FxHashSet<DefId> {
+    super::units_walk::as_walked(cx, |cx| {
+        let live = &cx.lazy.live;
+        let (types, written) = (live.extra_targets.clone(), live.any_written.clone());
+        let held: Vec<TyId> = cx.lazy.dyn_held.iter().copied().collect();
+        let (targets, keyed) = (Targets { types, any: false }, has_keyed_types(cx));
+        crate::extra_keys::own_keepers(cx, targets, held, &written, keyed)
+    })
 }
 
 /// Does the program's own code make an object of what an `any` holds, or a copy of a class instance with

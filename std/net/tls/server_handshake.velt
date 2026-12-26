@@ -21,7 +21,7 @@ import {
   UNEXPECTED_MESSAGE,
 } from "velt/net/tls/alert";
 import { ByteWriter } from "velt/net/tls/byte_writer";
-import { CLIENT_HELLO, ENCRYPTED_EXTENSIONS, FINISHED } from "velt/net/tls/client_handshake";
+import { CLIENT_HELLO, ENCRYPTED_EXTENSIONS, FINISHED } from "velt/net/tls/message_types";
 import { EXT_ALPN, SECP256R1, SECP384R1, X25519 } from "velt/net/tls/client_hello";
 import { ClientOffer, parseClientHello } from "velt/net/tls/client_hello_parse";
 import {

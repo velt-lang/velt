@@ -66,6 +66,8 @@ struct Moves<'a> {
     /// (with the local used again: a closure's soft move is one per captured variable).
     soft: FxHashSet<Span>,
     reused: FxHashSet<(Span, LocalId)>,
+    /// A closure the function makes that `captures` has no entry of (`units::glue::check_listed`).
+    unlisted: Option<DefId>,
     /// Per escaping closure: the enclosing variables it captures by value and assigns.
     writers: &'a FxHashMap<DefId, FxHashSet<LocalId>>,
     /// Per closure that doesn't escape: the enclosing variables a closure created in it keeps by
@@ -167,6 +169,7 @@ pub(crate) fn check_all(cx: &mut Ctx) -> Outcome {
         .collect();
     let mut all = vec![];
     let mut nested = vec![];
+    let mut unlisted = vec![];
     let mut out = Outcome::default();
     let cells = kept::rerun_cells(cx, &captures, &keeps, &async_captured, &mut assigned);
     // What each function's check reads of the `Ctx`, gathered here: the checks themselves run
@@ -221,6 +224,7 @@ pub(crate) fn check_all(cx: &mut Ctx) -> Outcome {
     for (input, c) in inputs.iter().zip(checked) {
         let def = input.def;
         all.extend(c.errors);
+        unlisted.extend(c.unlisted);
         // The closure that captured the variable is reported for it: its creator's use of the
         // variable after moving it into the closure is no second error.
         let closure = cx.def_spans.get(def.0 as usize).copied();
@@ -233,6 +237,9 @@ pub(crate) fn check_all(cx: &mut Ctx) -> Outcome {
         }
     }
     drop(inputs);
+    for d in unlisted {
+        crate::units::glue::check_listed(cx, d);
+    }
     // A closure, stored or called on the spot, that assigns a variable bound by reference
     // into an element: the variable lives in a cell (`elements`, #799).
     elements::box_element_writes(cx, (&shared, &copy), &async_captured, &mut out, &mut all);
