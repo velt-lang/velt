@@ -245,12 +245,31 @@ function ready(state: usize, n: u64): void {
  * The program ends normally with the debug counters on: every block whose slots are all
  * initialized is dropped and freed, in the order they were made, as the runtime did, so the
  * counters see what module state held as freed. The caller holds the lock and keeps it.
+ *
+ * A dispose that runs then reaches the slots not dropped yet, in the block they are in: `drop`
+ * says which they are (`ready`; velt_vir `weak_globals.rs` `build_module_drop`). The blocks are
+ * freed after all of them are dropped.
+ *
+ * A program that stops before its root file's statements reached each declaration leaves slots
+ * that hold nothing to drop. A block taken over goes with its last descriptor. The blocks made
+ * while these drop aren't among them; an entry may move meanwhile (`addEntry`).
  */
 function dropAll(): void {
-  const table = TABLE.load("relaxed") as usize;
   const n = COUNT.load("relaxed") as usize;
-  // Taken out first, as the runtime took its list: drop glue that reaches module state again
-  // makes a block of its own in a table of its own, and never meets one being dropped.
+  for (let i: usize = 0; i < n; i++) {
+    const table = TABLE.load("relaxed") as usize;
+    const at = table + i * ENTRY;
+    const p = ld(at + 8);
+    if (ld(at + 16) !== ALL_READY || takenOver(table, i, n)) {
+      continue;
+    }
+    // SAFETY: the descriptor's `drop` drops the block it initialized, once.
+    unsafe {
+      stateDrop(ld(ld(at) + DESC_DROP), p);
+    }
+    ready(p, 0);
+  }
+  const table = TABLE.load("relaxed") as usize;
   TABLE.store(0, "relaxed");
   COUNT.store(0, "relaxed");
   CAP.store(0, "relaxed");
@@ -258,18 +277,10 @@ function dropAll(): void {
   READY.store(0, "relaxed");
   for (let i: usize = 0; i < n; i++) {
     const at = table + i * ENTRY;
-    const desc = ld(at);
-    const p = ld(at + 8);
-    // A program that stops before its root file's statements reached each declaration leaves
-    // slots that hold nothing to drop. A block taken over goes with its last descriptor.
-    if (ld(at + 16) !== ALL_READY || takenOver(table, i, n)) {
-      continue;
+    // Dropped above: none of its slots may be read any more.
+    if (ld(at + 16) === 0 && !takenOver(table, i, n)) {
+      freeBlock(ld(at), ld(at + 8));
     }
-    // SAFETY: the descriptor's `drop` drops the block it initialized, once.
-    unsafe {
-      stateDrop(ld(desc + DESC_DROP), p);
-    }
-    freeBlock(desc, p);
   }
   if (table !== 0) {
     release(table);

@@ -457,10 +457,7 @@ impl FnLower<'_, '_> {
             }
             if !lw.dead() {
                 // Slots up to this one may be read from now on.
-                let n = cint(ready_count(i + 1, len), Ty::U64);
-                let ready = lw.cx.func(Work::ModuleAccess(Access::Ready));
-                let args = vec![Operand::Copy(Place::local(state)), n];
-                lw.call(vir::Callee::Func(ready), args, None, false);
+                lw.slots_ready(state, ready_count(i + 1, len));
             }
         }
         lw.pop_scope();
@@ -471,6 +468,13 @@ impl FnLower<'_, '_> {
             _ => format!("_Gmodule_init_{from}_{to}"),
         };
         lw.finish(name, vec![Ty::Ptr], Ty::Unit)
+    }
+
+    /// The slots below `n` of the block at `state` may be read from now on, and no other.
+    pub(super) fn slots_ready(&mut self, state: vir::Local, n: i128) {
+        let ready = self.cx.func(Work::ModuleAccess(Access::Ready));
+        let args = vec![Operand::Copy(Place::local(state)), cint(n, Ty::U64)];
+        self.call(vir::Callee::Func(ready), args, None, false);
     }
 
     /// The address of module descriptor `desc`, as a hook's `usize` argument.

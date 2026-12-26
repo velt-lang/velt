@@ -955,7 +955,9 @@ has the block reads there how many of its slots are initialized, without a furth
 slot whose initializer has not run yet (through a function an earlier initializer or statement
 calls) prints `Uncaught ReferenceError: Cannot access '<name>' before initialization` and exits
 with code 1. The block is not dropped while the program runs (only at exit under the debug
-runtime's `VELT_RC_STATS=1`, for the leak counters, and only once every slot is initialized). A
+runtime's `VELT_RC_STATS=1`, for the leak counters, and only once every slot is initialized: `drop` takes the last slot first
+and calls `velt_module_ready(state, i)` before a slot `i` whose drop may run a dispose, which
+reaches the slots below `i`; one from `i` on is the `ReferenceError` above). A
 call with a different descriptor than the block was made with (code swapped in by `velt dev`)
 gets a block of its own, which `rest` (when not null) completes after `init`, as that code's
 `main` does not run again; or, when the record in the word at `refresh` names the descriptor, it
