@@ -14,28 +14,26 @@ const LINGER_MAX_MS: i64 = 10000;
 /// Reads (and drops, into `scratch`) what the peer still sends, so closing with unread input
 /// does not reset the connection before the peer read the response (or the GOAWAY): until the
 /// peer closes, or sends nothing for `LINGER_PAUSE_MS`, or `LINGER_BYTES` came, or
-/// `LINGER_MAX_MS` passed. The sending side is shut down already. Whether the peer may have more
-/// to send (`LINGER_BYTES` came).
-export async function linger(conn: TcpStream, scratch: u8[]): Promise<bool> {
+/// `LINGER_MAX_MS` passed. The sending side is shut down already.
+export async function linger(conn: TcpStream, scratch: u8[]) {
   const until = Date.now() + LINGER_MAX_MS;
   let left = LINGER_BYTES;
   while (left > 0) {
     const n = conn.tryRead(scratch);
     if (n == null) {
-      return false;
+      return;
     }
     if (n == 0) {
       const rest = until - Date.now();
       if (rest <= 0) {
-        return false;
+        return;
       }
       const wait = rest < LINGER_PAUSE_MS ? rest : LINGER_PAUSE_MS;
       if (!(await conn.readableWithin(wait as number))) {
-        return false;
+        return;
       }
       continue;
     }
     left -= n as i64;
   }
-  return true;
 }

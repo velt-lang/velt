@@ -32,7 +32,6 @@ import {
 import { processEnv } from "velt/lang/hooks/process";
 import * as io from "velt/lang/hooks/sched_io";
 import * as fio from "velt/net/fd_io";
-import * as linger from "velt/net/fd_linger";
 import * as fw from "velt/net/fd_write";
 import * as pool from "velt/net/fd_pool";
 import * as fa from "velt/net/fd_accept";
@@ -366,34 +365,6 @@ export function tcpClose(s: u64) {
   } else {
     fio.close(s);
   }
-}
-
-/**
- * Closes stream `s`, whose writing side is shut down, but keeps its socket open until the peer has
- * closed too, for a bounded time (std/net/fd_linger.velt).
- */
-export function tcpCloseLingering(s: u64) {
-  if (stdUsed("reactorTls") && isTls(s)) {
-    linger.closeLingering(tlsOps.fdOf(s), s);
-    tlsOps.close(s);
-  } else {
-    linger.closeLingering(s, s);
-  }
-}
-
-/** Whether the socket of `s`, closed by `tcpCloseLingering`, is still open. */
-export function tcpLingers(s: u64): bool {
-  return linger.lingers(s);
-}
-
-/** The streams whose sockets are open so, the oldest first. */
-export function tcpLingering(): u64[] {
-  return linger.lingering();
-}
-
-/** Closes that socket now. */
-export function tcpEndLingering(s: u64) {
-  linger.end(s);
 }
 
 export async function tcpListenTls(
