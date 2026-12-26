@@ -320,6 +320,7 @@ mod slot_rest;
 mod spawn_args;
 mod spawn_reach;
 mod spread_object;
+mod spread_run;
 mod spread_source;
 mod spread_update;
 mod spread_word;
