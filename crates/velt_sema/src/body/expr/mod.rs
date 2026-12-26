@@ -343,6 +343,7 @@ mod param_present;
 mod param_promise;
 mod partial_own;
 mod past_end;
+pub(crate) mod path_clears;
 mod per_use;
 mod primitive_statics;
 mod printable;
@@ -507,6 +508,7 @@ impl FnCx<'_, '_> {
             (!self.any_uses.off).then(|| self.any_node(e.span, any_fallback::always_converted(e)));
         let h = self.with_json_value(e, |s| s.expr_kind(e, exp, want));
         self.note_typeof(e);
+        self.note_cleared_by(e, &h);
         let h = self.missing_in_call(e, h);
         let h = self.missing_json(e, h);
         let made = node.map(|node| self.any_node_end(e.span, node));
@@ -585,6 +587,7 @@ impl FnCx<'_, '_> {
         if matches!(e.kind, A::Call { .. } | A::New { .. } | A::Assign { .. }) {
             self.note_effect();
         }
+        self.note_assigning(e);
         if let Some(h) = self.short_circuit(e, exp, want) {
             return h;
         }
