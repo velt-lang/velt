@@ -1,22 +1,22 @@
-gives held a closure that changes captured `k` (at tes
+gives held a closure that changes captured `k` (at
 gives own 1
 throws own Boom 1
-throws held a closure that changes captured `k` (at tes
-timer held a closure that changes captured `k` (at tes
+throws held a closure that changes captured `k` (at
+timer held a closure that changes captured `k` (at
 timer own 1
-gen held a closure that changes captured `k` (at tes
+gen held a closure that changes captured `k` (at
 gen own Boom 1
-async gen held a closure that changes captured `k` (at tes
+async gen held a closure that changes captured `k` (at
 async gen own 1
-mutex held a closure that changes captured `k` (at tes
+mutex held a closure that changes captured `k` (at
 mutex own 1
 mutex after 7
 promise own 1
 promise own later 1
-promise settled a closure that changes captured `k` (at tes
-promise settled by its function a closure that changes captured `k` (at tes
-promise settled later a closure that changes captured `k` (at tes
-two joined a closure that changes captured `k` (at tes
+promise settled a closure that changes captured `k` (at
+promise settled by its function a closure that changes captured `k` (at
+promise settled later a closure that changes captured `k` (at
+two joined a closure that changes captured `k` (at
 settled fulfilled,rejected
 not awaited fine
 nested inner

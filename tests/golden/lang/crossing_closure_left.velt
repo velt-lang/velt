@@ -104,7 +104,7 @@ async function tried(name: string, run: () => Promise<unknown>): Promise<void> {
   } catch (p) {
     console.log(
       name,
-      p instanceof Boom ? "Boom " + (p.g as F)() : (p as Error).message.slice(0, 43),
+      p instanceof Boom ? "Boom " + (p.g as F)() : (p as Error).message.slice(0, 39),
     );
   }
 }
