@@ -435,6 +435,14 @@ impl<'p> Scan<'p, '_> {
                     if matches!(self.p.types.kind(f.ret), TyKind::Param(_)) {
                         self.converted(ret);
                     }
+                    // Lowered here where an element may have no text (template/symbol_join.rs).
+                    let refuses = args.first().is_some_and(|a| self.refuses_text(a.ty, 0));
+                    if refuses
+                        && f.name.starts_with("std/prelude/array_")
+                        && f.name.ends_with(".join")
+                    {
+                        self.source(Source::Always);
+                    }
                 }
                 if matches!(self.p.def(*d), Def::Fn(_)) && !self.promises(*d) {
                     self.source(Source::Fn(*d, targs.clone()));

@@ -265,14 +265,19 @@ impl FnLower<'_, '_> {
 
     /// The `TypeError` of a value that has no text ([`Self::fault_type_error`]). Whether one of a type
     /// parameter's has is known for the instance alone, not when what throws is found: an instance
-    /// that throws is no fault of that, and a pass more finds its callers.
+    /// that throws is no fault of that, and a pass more finds its callers. So it leaves std's functions
+    /// too (`xs.toString()`), whose values are the program's.
     pub(super) fn no_text_error(&mut self, msg: &str) {
-        let missed = self.user_body && !self.targs.is_empty() && self.never_throws.is_some();
-        if missed && !self.dead() && !self.in_try() {
+        let one = self.cx.hir.types().one_error.is_some();
+        let instance = !self.user_body || !self.targs.is_empty();
+        if one && instance && self.never_throws.is_some() && !self.dead() && !self.in_try() {
             self.cx.miss_instance();
             return self.uncaught_type_error(msg);
         }
+        let routes = self.cast_routes;
+        self.cast_routes |= one;
         self.fault_type_error(msg);
+        self.cast_routes = routes;
     }
 
     /// Node's `Uncaught TypeError: …` report, and the end of the process and the block.
