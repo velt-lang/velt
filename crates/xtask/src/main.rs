@@ -27,6 +27,8 @@ mod fetch_zig_tests;
 mod file_size;
 mod golden_archive;
 mod graph;
+#[cfg(test)]
+mod growth_tests;
 mod hook_tests;
 mod hooks;
 mod junit;

@@ -214,6 +214,10 @@ not a reason for another round.
   the label `ci:yardstick-accepted`, which only the owner or a maintainer gives,
   accepts a head over the budgets when no stage grew more than 3% (re-run the job after adding
   it); a growth past 3% is the owner's call. `ci:yardstick-100k` adds the debug build at 100k.
+  That job, and the merge queue and every merge train on Linux, also run
+  `bench/compile/scale/growth.py`: `velt check` at 5k, 15k and 25k lines, where a line added to
+  the larger program may not cost more than one added to the smaller (12% over it fails). It has no
+  budgets, so nothing accepts a failure: some work is done over the whole program again and again.
   The same job runs the compile-stress build of the nightly on Linux (`bench/compile/stress.sh`:
   16,000 classes under 2 GB of peak memory); Windows' compile-stress and the run-time stress
   suite stay nightly-only (a randomized soak of 20 minutes per OS).
