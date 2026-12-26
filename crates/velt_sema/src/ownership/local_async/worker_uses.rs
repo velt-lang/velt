@@ -397,6 +397,14 @@ impl Visit for Scan<'_, '_> {
                         }
                     }
                 }
+                let named = |a: &Expr| match shared(a).kind {
+                    E::Closure(_) | E::FnRef(..) | E::Global(_) => true,
+                    E::Local(l, _) => self.named.contains_key(&l),
+                    _ => false,
+                };
+                if !args.iter().any(named) {
+                    return;
+                }
                 let way = callback_way(self.cx, callee);
                 if way == Way::Value {
                     return;

@@ -6,10 +6,11 @@ import { variant } from "velt/compiler";
 import { listen, listenTls, reusePortSpreads, spreadsConnections, TcpListener } from "velt/net";
 import { AbortController, AbortSignal, workerCount } from "velt/task";
 import { joinStop } from "velt/dev";
-import { WebSocketKeepAlive } from "velt/net/websocket";
+import { SocketWatch } from "./websocket/watch";
 import { ConnectionLimit } from "./connection_limit";
-import { H2Options, h2Options } from "./h2/options";
-import { acceptAll, acceptEach, acceptOn, OwnListeners } from "./accept";
+import { H2Options, h2Options, Http2, NoHttp2 } from "./h2/options";
+import { SpeaksH2 } from "./h2/serve";
+import { acceptEach, acceptOn, OwnListeners } from "./accept";
 import { HEADERS_MS, IDLE_MS, Limits, REQUEST_MS } from "./http1/connection";
 import { byteClasses } from "./http1/head_parser";
 import { HeadParts } from "./http1/head_parts";
@@ -36,19 +37,42 @@ const WEBSOCKET_IDLE_MS: number = 120000;
  * the background: an `async` handler answers each request through `res` (`res.send(...)`). A
  * handler that throws, or returns without sending, gets a 500 or an empty 200.
  */
+@variant("serveHttp1Plain", { arg: 0, lacks: "tls" }, { arg: 0, field: "http2", oneOf: [false] })
+@variant("serveHttp1", { arg: 0, field: "http2", oneOf: [false] })
 @variant("serveHttpPlain", { arg: 0, lacks: "tls" })
 export async function serveHttp<E>(
   opts: HttpServeOptions,
   handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
 ): Promise<HttpServer> {
+  return await serveAny(opts, handler, new SpeaksH2());
+}
+
+/**
+ * `serveHttp` with `http2: false` written in its options (`@variant` makes such a call this one): a
+ * program that serves only so neither checks nor builds the HTTP/2 server.
+ */
+export async function serveHttp1<E>(
+  opts: HttpServeOptions,
+  handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
+): Promise<HttpServer> {
+  return await serveAny(opts, handler, new NoHttp2());
+}
+
+/** `serveHttp`, with TLS when the options say so, and HTTP/2 as `http2` serves it. */
+async function serveAny<E, H extends Http2>(
+  opts: HttpServeOptions,
+  handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
+  http2: H,
+): Promise<HttpServer> {
   const addr = addressOf(opts);
   const tls = opts.tls;
   if (tls == null) {
-    return await servePlain(opts, handler, addr);
+    return await servePlain(opts, handler, addr, http2);
   }
   // HTTP/2 first when the client offers it (ALPN), unless the options chose the protocols.
   const alpn = tls.alpn ?? ((opts.http2 ?? true) ? ["h2", "http/1.1"] : ["http/1.1"]);
-  return await serveOn(opts, handler, await listenTls(addr, { ...tls, alpn: alpn }), true, "");
+  const listener = await listenTls(addr, { ...tls, alpn: alpn });
+  return await serveOn(opts, handler, listener, true, "", http2);
 }
 
 /**
@@ -59,27 +83,36 @@ export async function serveHttpPlain<E>(
   opts: HttpServeOptions,
   handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
 ): Promise<HttpServer> {
-  return await servePlain(opts, handler, addressOf(opts));
+  return await servePlain(opts, handler, addressOf(opts), new SpeaksH2());
+}
+
+/** `serveHttp` with options written without `tls` and with `http2: false`: neither of the two. */
+export async function serveHttp1Plain<E>(
+  opts: HttpServeOptions,
+  handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
+): Promise<HttpServer> {
+  return await servePlain(opts, handler, addressOf(opts), new NoHttp2());
 }
 
 /**
  * A plain server on `addr`: with a listener per worker where `ownListeners()`, the others bound
  * once the first connection came (`acceptEach`).
  */
-async function servePlain<E>(
+async function servePlain<E, H extends Http2>(
   opts: HttpServeOptions,
   handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
   addr: string,
+  http2: H,
 ): Promise<HttpServer> {
   if (!ownListeners()) {
-    return await serveOn(opts, handler, await listen(addr), false, "");
+    return await serveOn(opts, handler, await listen(addr), false, "", http2);
   }
   // A port another socket has (this program's own servers included) fails as without
   // `reusePort`, which would let this server join the other's share of it. Not by a listener
   // opened and closed first: it reset the clients that connected to it meanwhile.
   const first = await listen(addr, { reusePort: true, exclusive: true });
   const at = `${opts.host ?? DEFAULT_HOST}:${first.port}`;
-  return await serveOn(opts, handler, first, false, at);
+  return await serveOn(opts, handler, first, false, at, http2);
 }
 
 /**
@@ -107,13 +140,14 @@ function addressOf(opts: HttpServeOptions): string {
 
 // `serveHttp` on `listener`, bound for it (`secure`: with TLS), and with `later` (not "") on the
 // listeners of the other workers, bound at `later` (its port shared: `ownListeners`) once the
-// first connection came.
-async function serveOn<E>(
+// first connection came. `http2` serves its HTTP/2.
+async function serveOn<E, H extends Http2>(
   opts: HttpServeOptions,
   handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
   listener: TcpListener,
   secure: bool,
   later: string,
+  http2: H,
 ): Promise<HttpServer> {
   const maxHead = (opts.maxHeadSize ?? MAX_HEAD) as i64;
   const maxBody = (opts.maxBodySize ?? MAX_BODY) as i64;
@@ -137,9 +171,9 @@ async function serveOn<E>(
   // stops once every connection has ended (the accept loops).
   const pingMs = opts.webSocketPingInterval ?? PING_MS;
   const idleMs = opts.webSocketIdleTimeout ?? WEBSOCKET_IDLE_MS;
-  let webSockets: WebSocketKeepAlive | null = null;
+  let webSockets: SocketWatch | null = null;
   if (pingMs > 0 || idleMs > 0) {
-    webSockets = new WebSocketKeepAlive({ pingInterval: pingMs, idleTimeout: idleMs });
+    webSockets = new SocketWatch(pingMs, idleMs);
   }
   if (h2 != null) {
     h2.webSockets = webSockets;
@@ -167,8 +201,7 @@ async function serveOn<E>(
   // Spread over the workers when there are several, in a program with module state too (its
   // handlers that touch it take the module lock for each poll): each accepts the connections it
   // serves on a listener of its own (`acceptEach`, or on the one with `VELT_SERVE_ACCEPT=shared`),
-  // or else one task hands them out in turn (`acceptOn`). With one, every connection is a promise
-  // of one task (`acceptAll`).
+  // or else, and with one worker, one task hands them out in turn (`acceptOn`).
   let done: Promise<void>;
   const workers = listener.workers() as i64;
   // The other workers' listeners (`later`), which `close()` closes with the first.
@@ -187,11 +220,12 @@ async function serveOn<E>(
         stopped,
         reload,
         h2,
+        http2,
         secure,
         workers,
       ),
     );
-  } else if (workers > 1) {
+  } else {
     done = spawn(
       acceptOn(
         listener,
@@ -205,14 +239,11 @@ async function serveOn<E>(
         stopped,
         reload,
         h2,
+        http2,
         secure,
         null,
         shared(0),
       ),
-    );
-  } else {
-    done = spawn(
-      acceptAll(listener, handler, maxHead, maxBody, idle, limits, stopped, reload, h2, secure),
     );
   }
   // All closed at once, so the port is free when `close()` returns (#1020).

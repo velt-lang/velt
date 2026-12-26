@@ -1,0 +1,25 @@
+// check: no leaks
+// A constant copied from a tested element that a call emptied, as the right side of `??` whose value is
+// only asked for (#7303).
+type Item = { tags: string[]; next: Item | null };
+
+function clear(xs: any[], to: any): void {
+  xs[0] = to;
+}
+
+const xs: (Item | undefined)[] = [{ tags: ["a"], next: null }];
+if (xs[0] !== undefined) {
+  clear(xs, undefined);
+  const s = xs[0];
+  console.log(s?.next);
+  console.log((s?.next ?? s)?.tags);
+  console.log((s?.next || s)?.tags);
+}
+const ys: (Item | null)[] = [{ tags: ["b"], next: null }];
+if (ys[0] !== null) {
+  const k = ys[0];
+  console.log((k?.next ?? k)?.tags);
+  clear(ys, null);
+  const s = ys[0];
+  console.log((s?.next ?? s)?.tags, (s?.next ?? s)?.tags.length);
+}
