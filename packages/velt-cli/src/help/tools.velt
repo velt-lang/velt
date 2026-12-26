@@ -26,13 +26,19 @@ export function cacheHelp(): CommandHelp {
   return {
     name: "cache",
     summary: "Compile the standard library into the build cache ahead of time",
-    usage: ["cache warm [--background]"],
+    usage: ["cache warm [--all] [--background]"],
     about:
-      "Compiles a set of programs that reach most of the standard library (shipped in " +
-      "share/velt/warm/), for this machine's CPU and the default one, so the first build of " +
-      "a project compiles little more than its own code. Runs once per toolchain; the " +
-      "installers start it after installing a version.",
-    options: [["--background", "start it detached at low priority and return at once"]],
+      "Compiles the hot parts of the standard library, optimized, for this machine's CPU and " +
+      "the default one, so debug programs run them at full speed (the programs it builds for " +
+      "that are in share/velt/warm/). Takes seconds and runs once per toolchain; the installers " +
+      "start it after installing a version.",
+    options: [
+      [
+        "--all",
+        "compile most of the standard library, also for release and WebAssembly builds (minutes)",
+      ],
+      ["--background", "start it detached at low priority and return at once"],
+    ],
     examples: [["velt cache warm", "fill the build cache now"]],
   };
 }

@@ -1,16 +1,22 @@
 //! `velt cache warm`: compile std into the build cache before a first build needs it (#1612).
 //!
-//! The warm-up programs (`<prefix>/share/velt/warm/*.velt`; in a checkout, the std goldens that
-//! `share/velt/warm/programs.txt` lists) together reach most of std and its common generic
-//! instances. Each is built in debug, as an executable (what `velt build`, `velt run` and `velt
-//! test` build: an object alone compiles some code differently), for this machine's CPU (what `velt run` and `velt test` build for) and for the
-//! target's default CPU (what `velt build` builds for). The build cache then holds std's
-//! functions, so a project's first build compiles little more than its own code; with clang, as
-//! objects optimized by LLVM (`VELT_STD_OBJECT_FILL`, `std_cache::serve`), so its debug builds
-//! run them too. Not in release, whose builds link no function kept so (`std_cache::Use::Hooks`).
-//! With clang it then compiles the object of every prebuilt hook module (`std_cache::prebuilt`),
-//! and those WebAssembly builds link for each WebAssembly target (`WASM_HOOK_TARGETS`),
-//! the cache lacks, whether a warm-up program calls its hooks or not.
+//! Debug builds link std's functions as objects optimized by LLVM where the build cache has them
+//! (`std_cache::serve`), and else compile them with Cranelift as fast as they would find them: a
+//! first build takes the same time either way, but the program runs std's hot loops up to three
+//! times slower. So the warm-up programs (`<prefix>/share/velt/warm/`, those its `programs.txt`
+//! lists; in a checkout, the files that list names) are the benchmarks of std's hot code: seconds of
+//! work, which every install does in the background, at the lowest priority and on half of the cores.
+//! Each is built in debug, as an executable (what `velt build`, `velt run` and `velt test` build: an
+//! object alone compiles some code differently), for this machine's CPU (what `velt run` and `velt
+//! test` build for) and for the target's default CPU (what `velt build` builds for), with
+//! `VELT_STD_OBJECT_FILL`. Before them comes the object of every prebuilt hook module a debug build
+//! links (`std_cache::prebuilt`), which an installed velt has already.
+//!
+//! With `--all` (minutes, for CI and for measuring) it also builds the programs of `all.txt`, which
+//! together reach most of std and its common generic instances, and the prebuilt hook modules' objects
+//! of `--release --cpu native` and of each WebAssembly target (`WASM_HOOK_TARGETS`). Nothing is built
+//! in release, whose builds link no function kept so (`std_cache::Use::Hooks`).
+//!
 //! A marker per
 //! toolchain (`<cache>/warm/<key>`) makes later runs return at once, also after a run where some
 //! programs failed but not all (the marker names them: they would only fail again); the toolchain installers
@@ -26,11 +32,13 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use velt_build_cache::Warmed;
+
 /// The CPUs to warm for: this machine's, then the target's default.
 const CPUS: [Option<&str>; 2] = [Some("native"), None];
 
-/// `velt cache warm [--background]`.
-pub fn warm_command(background: bool) -> Result<(), String> {
+/// `velt cache warm [--all] [--background]`.
+pub fn warm_command(background: bool, all: bool) -> Result<(), String> {
     if background && !wanted_in_background() {
         return Ok(());
     }
@@ -47,15 +55,23 @@ pub fn warm_command(background: bool) -> Result<(), String> {
     // Also with a warm cache: std's unit may be gone, or be another std's, which only the
     // warm-up itself looks at. It ends at once when nothing is missing.
     if background {
-        return start_in_background();
+        return start_in_background(all);
     }
     make_std_known();
     let Some(dir) = warm_dir() else {
         return Err("no warm-up programs: this velt has no share/velt/warm/".into());
     };
     let clang = velt_codegen_llvm::find_clang().is_some();
-    let marker = velt_build_cache::warm_marker(&root, &toolchain_key(), clang);
-    if marker.is_file() {
+    // Without clang nothing is compiled by LLVM.
+    let all = all && clang;
+    let marker = |kind| velt_build_cache::warm_marker(&root, &toolchain_key(), kind);
+    let whole = marker(Warmed::All);
+    let marker = match clang {
+        _ if all => whole.clone(),
+        true => marker(Warmed::Objects),
+        false => marker(Warmed::Code),
+    };
+    if marker.is_file() || whole.is_file() {
         eprintln!("velt: the build cache is warm for this velt already");
         return Ok(());
     }
@@ -68,32 +84,43 @@ pub fn warm_command(background: bool) -> Result<(), String> {
         eprintln!("velt: the build cache is being warmed by another velt");
         return Ok(());
     }
-    let programs = programs(&dir);
+    let programs = programs(&dir, all);
     // The objects are thrown away: what counts is what codegen stored in the cache.
-    let out = velt_build_cache::warm_out(&root);
-    std::fs::create_dir_all(&out).map_err(|e| format!("cannot create `{}`: {e}", out.display()))?;
+    let (out, held) = velt_build_cache::hold_warm_out(&root)
+        .map_err(|e| format!("cannot create a directory in `{}`: {e}", root.display()))?;
     let started = std::time::Instant::now();
-    // Every prebuilt hook module, whether a warm-up program calls one of its hooks or not; first,
-    // so that the programs are compiled as later builds compile them, linking those objects
-    // (without the modules' code, and with the hooks objects call out to exported).
-    // In this process: an internal error there is one failure, not the end of the warm-up
-    // before its marker (every later warm-up would build everything again).
-    let hooks_failed = match clang {
-        true => std::panic::catch_unwind(prebuilt_hooks)
-            .unwrap_or_else(|_| vec!["the prebuilt hook modules: an internal error".into()]),
-        false => vec![],
-    };
     let mut failed = vec![];
+    // The cache didn't take what a program compiled: a full disk, most likely.
+    let mut lost = false;
+    let mut hooks_failed = vec![];
+    if clang {
+        // First, so that the programs are compiled as later builds compile them, linking those
+        // objects (without the modules' code, and with the hooks objects call out to exported). An
+        // installed velt has them already (`std_cache::shipped`).
+        hooks_failed.extend(prebuilt_hooks(HooksOf::Debug));
+    }
     // Debug builds only: a release build links none of the functions one would store.
     for cpu in CPUS {
         for program in &programs {
             let name = program.display().to_string();
-            if !compile(program, cpu, &out) && !failed.contains(&name) {
+            let done = compile(program, cpu, &out);
+            lost |= done == Done::NotStored;
+            if done == Done::Failed && !failed.contains(&name) {
                 failed.push(name);
             }
         }
     }
+    if all {
+        hooks_failed.extend(prebuilt_hooks(HooksOf::Others));
+    }
+    drop(held);
     let _ = std::fs::remove_dir_all(&out);
+    if lost {
+        return Err(format!(
+            "some of std's objects {} (is the disk full?); the next `velt cache warm` makes them",
+            crate::driver::NOT_STORED
+        ));
+    }
     eprintln!(
         "velt: warmed the build cache with {} programs in {:.1}s",
         programs.len(),
@@ -186,50 +213,61 @@ fn failures(programs: &[String], hooks: &[String]) -> Option<String> {
     (!said.is_empty()).then(|| said.join("\n"))
 }
 
-/// The CPUs (and modes) whose prebuilt hook module objects `velt cache warm` stores: what a
-/// release build with `--cpu native` links, and what every other build links (a debug build's
-/// object is the default CPU's, which a release build without `--cpu` links too).
-const HOOK_BUILDS: [(bool, Option<&str>); 2] = [(true, Some("native")), (false, None)];
-
 /// The WebAssembly targets whose prebuilt objects `velt cache warm` stores too: what builds for
 /// one link (velt_common `std_hooks/prebuilt.rs` `for_target`), among them the executor in
 /// Velt's (`EXECUTOR`), each one object for debug and release builds alike (the target's default
 /// CPU).
 const WASM_HOOK_TARGETS: &[&str] = &["wasm32-wasip1", "wasm32-unknown-unknown"];
 
+/// Whose prebuilt hook module objects [`prebuilt_hooks`] stores.
+#[derive(Clone, Copy)]
+enum HooksOf {
+    /// What every build links but those of [`HooksOf::Others`]: the default CPU's, also a debug
+    /// build's with `--cpu native` and a release build's without `--cpu`.
+    Debug,
+    /// What a release build with `--cpu native` links, and builds for [`WASM_HOOK_TARGETS`].
+    Others,
+}
+
 /// Compile and store the object of every prebuilt hook module the cache lacks
-/// (`std_cache::prebuilt`), for each of [`HOOK_BUILDS`], and for each of [`WASM_HOOK_TARGETS`]
-/// the objects WebAssembly builds link: a warm-up program reaches only some of them. The modules
-/// that failed, with why.
-fn prebuilt_hooks() -> Vec<String> {
-    let mut failed = vec![];
-    for target in WASM_HOOK_TARGETS {
-        let opts = crate::driver::BuildOptions {
-            target: Some(target.to_string()),
-            ..crate::driver::BuildOptions::default()
-        };
-        for (module, stored) in crate::driver::prebuilt_warm(&opts) {
-            if let Err(why) = stored {
-                failed.push(format!("{module} ({target}): {why}"));
+/// (`std_cache::prebuilt`) for the builds `of` names: a warm-up program reaches only some of the
+/// modules. The modules that failed, with why.
+///
+/// In this process: an internal error there is one failure, not the end of the warm-up before its
+/// marker (every later warm-up would build everything again).
+fn prebuilt_hooks(of: HooksOf) -> Vec<String> {
+    let default = crate::driver::BuildOptions::default;
+    let builds = match of {
+        HooksOf::Debug => vec![("default CPU", default())],
+        HooksOf::Others => {
+            let native = crate::driver::BuildOptions {
+                release: true,
+                cpu: Some("native".into()),
+                ..default()
+            };
+            let wasm = WASM_HOOK_TARGETS.iter().map(|&target| {
+                let target_of = crate::driver::BuildOptions {
+                    target: Some(target.to_string()),
+                    ..default()
+                };
+                (target, target_of)
+            });
+            std::iter::once(("native", native)).chain(wasm).collect()
+        }
+    };
+    let warm = || {
+        let mut failed = vec![];
+        for (name, opts) in &builds {
+            for (module, stored) in crate::driver::prebuilt_warm(opts) {
+                if let Err(why) = stored {
+                    failed.push(format!("{module} ({name}): {why}"));
+                }
             }
         }
-    }
-    for (release, cpu) in HOOK_BUILDS {
-        let opts = crate::driver::BuildOptions {
-            release,
-            cpu: cpu.map(str::to_string),
-            ..crate::driver::BuildOptions::default()
-        };
-        for (module, stored) in crate::driver::prebuilt_warm(&opts) {
-            if let Err(why) = stored {
-                failed.push(format!(
-                    "{module} ({}): {why}",
-                    cpu.unwrap_or("default CPU")
-                ));
-            }
-        }
-    }
-    failed
+        failed
+    };
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(warm))
+        .unwrap_or_else(|_| vec!["the prebuilt hook modules: an internal error".into()])
 }
 
 /// What the marker holds: this velt's version line, then the warm-up programs that failed.
@@ -249,11 +287,20 @@ fn wanted_in_background() -> bool {
     !set("CI") && !off
 }
 
-/// Build `program` as a debug executable in `out` for `cpu`, by a child `velt build`, so one program that fails stops nothing else. The build stamp is off: an unchanged
+/// What became of a build ([`compile`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Done {
+    Compiled,
+    Failed,
+    /// It compiled objects of std the cache didn't take.
+    NotStored,
+}
+
+/// Build `program` as a debug executable in `out` for `cpu` by a child `velt build`, so one program that fails stops nothing else. The build stamp is off: an unchanged
 /// stamp would skip codegen.
-fn compile(program: &Path, cpu: Option<&str>, out: &Path) -> bool {
+fn compile(program: &Path, cpu: Option<&str>, out: &Path) -> Done {
     let Ok(exe) = std::env::current_exe() else {
-        return false;
+        return Done::Failed;
     };
     let mut cmd = Command::new(exe);
     cmd.arg("build")
@@ -264,12 +311,17 @@ fn compile(program: &Path, cpu: Option<&str>, out: &Path) -> bool {
         .env("VELT_STD_OBJECT_FILL", "1")
         .env_remove(super::cpu::CPU_VAR)
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stdout(Stdio::null());
     if let Some(cpu) = cpu {
         cmd.args(["--cpu", cpu]);
     }
-    cmd.status().is_ok_and(|s| s.success())
+    match cmd.output() {
+        Ok(o) if String::from_utf8_lossy(&o.stderr).contains(crate::driver::NOT_STORED) => {
+            Done::NotStored
+        }
+        Ok(o) if o.status.success() => Done::Compiled,
+        _ => Done::Failed,
+    }
 }
 
 /// Make std's unit on disk ([`std_unit`]) where builds and checks look for it: in
@@ -407,19 +459,41 @@ fn make_std_known() {
     }
 }
 
-/// Run `velt cache warm` detached, at low priority, and return.
-fn start_in_background() -> Result<(), String> {
+/// Run `velt cache warm` detached, at low priority and on half of the cores, and return.
+fn start_in_background(all: bool) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| format!("cannot find this velt: {e}"))?;
-    let mut cmd = Command::new(exe);
-    cmd.args(["cache", "warm"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+    let mut cmd = background_command(&exe, all, std::env::var_os("VELT_JOBS").as_deref());
     detach(&mut cmd);
     cmd.spawn()
         .map_err(|e| format!("cannot start `velt cache warm`: {e}"))?;
     eprintln!("velt: warming the build cache in the background");
     Ok(())
+}
+
+/// `velt cache warm`, or `--all` of it, by `exe`, `VELT_JOBS` being `jobs` here: how many threads a compile works
+/// on, those that run clang included.
+fn background_command(exe: &Path, all: bool, jobs: Option<&std::ffi::OsStr>) -> Command {
+    let mut cmd = Command::new(exe);
+    cmd.args(["cache", "warm"])
+        .args(all.then_some("--all"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if jobs.is_none() {
+        cmd.env("VELT_JOBS", background_jobs(cores()).to_string());
+    }
+    cmd
+}
+
+fn cores() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| n.get())
+}
+
+/// How many of `cores` a warm-up in the background works on: half, so a build beside it has the
+/// other half also where the priority counts for little (one memory, one disk, cores that slow
+/// down together).
+fn background_jobs(cores: usize) -> usize {
+    (cores / 2).max(1)
 }
 
 /// Its own process group (a Ctrl-C in the installer's terminal does not stop it), at the lowest
@@ -455,29 +529,40 @@ fn toolchain_key() -> velt_build_cache::Key {
     crate::build_cache::compiler_identity()
 }
 
-/// The warm-up programs: the `.velt` files of `dir` by name, then those `programs.txt` there lists
-/// (one path per line, relative to `dir`; `#` starts a comment line).
-fn programs(dir: &Path) -> Vec<PathBuf> {
-    let mut programs: Vec<PathBuf> = std::fs::read_dir(dir)
+/// The warm-up programs: those [`LIST`] in `dir` lists, in its order (one path per line, relative to
+/// `dir`; `#` starts a comment line), then the other `.velt` files of `dir` by name. Those
+/// [`ALL_LIST`] lists come last with `all`, and else not.
+fn programs(dir: &Path, all: bool) -> Vec<PathBuf> {
+    let listed = |list: &str| -> Vec<PathBuf> {
+        let list = std::fs::read_to_string(dir.join(list)).unwrap_or_default();
+        (list.lines().map(str::trim))
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .map(|l| dir.join(l))
+            .collect()
+    };
+    let (mut programs, more) = (listed(LIST), listed(ALL_LIST));
+    let mut others: Vec<PathBuf> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|e| e == "velt"))
+        .filter(|p| !programs.contains(p) && !more.contains(p))
         .collect();
-    programs.sort();
-    let list = std::fs::read_to_string(dir.join(LIST)).unwrap_or_default();
-    programs.extend(
-        list.lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty() && !l.starts_with('#'))
-            .map(|l| dir.join(l)),
-    );
+    others.sort();
+    programs.extend(others);
+    if all {
+        programs.extend(more);
+    }
     programs
 }
 
-/// The list of warm-up programs in a checkout.
+/// The list of warm-up programs, in a checkout with their paths there (packaging writes one of
+/// the files it copied).
 const LIST: &str = "programs.txt";
+
+/// The list of those only `--all` builds too.
+const ALL_LIST: &str = "all.txt";
 
 /// `$VELT_SHARE/warm`; else `share/velt/warm` beside the std this velt uses
 /// (`velt_loader::std_root`: `<prefix>/std` installed, the checkout's `std/` in one, wherever
@@ -516,15 +601,38 @@ mod tests {
         std::fs::write(warm.join("b.velt"), "").unwrap();
         std::fs::write(warm.join("a.velt"), "").unwrap();
         std::fs::write(warm.join("notes.md"), "").unwrap();
-        std::fs::write(warm.join(LIST), "# goldens\n\n../g/c.velt\n").unwrap();
-        assert_eq!(
-            programs(&warm),
-            [
-                warm.join("a.velt"),
-                warm.join("b.velt"),
-                warm.join("../g/c.velt")
-            ]
-        );
+        std::fs::write(warm.join("d.velt"), "").unwrap();
+        std::fs::write(warm.join(LIST), "# goldens\n\n../g/c.velt\nb.velt\n").unwrap();
+        std::fs::write(warm.join(ALL_LIST), "d.velt\n../g/e.velt\n").unwrap();
+        let named =
+            |names: &[&str]| -> Vec<PathBuf> { names.iter().map(|n| warm.join(n)).collect() };
+        let few = ["../g/c.velt", "b.velt", "a.velt"];
+        assert_eq!(programs(&warm, false), named(&few));
+        let all = [&few[..], &["d.velt", "../g/e.velt"]].concat();
+        assert_eq!(programs(&warm, true), named(&all));
+    }
+
+    /// A warm-up in the background leaves half of the cores to the builds beside it, and has the
+    /// lowest priority; a `VELT_JOBS` of the user's stays.
+    #[test]
+    fn a_background_warm_up_takes_half_of_the_cores() {
+        assert_eq!([1, 2, 3, 4, 16].map(background_jobs), [1, 1, 1, 2, 8]);
+        let jobs = |set: Option<&std::ffi::OsStr>| {
+            let cmd = background_command(Path::new("velt"), false, set);
+            let jobs = cmd.get_envs().find(|(k, _)| *k == "VELT_JOBS");
+            jobs.and_then(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()))
+        };
+        assert_eq!(jobs(None), Some(background_jobs(cores()).to_string()));
+        assert_eq!(jobs(Some("3".as_ref())), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_background_warm_up_has_the_lowest_priority() {
+        let mut nice = Command::new("nice");
+        detach(&mut nice);
+        let said = nice.output().unwrap().stdout;
+        assert_eq!(String::from_utf8_lossy(&said).trim(), "19");
     }
 
     /// A failed program does not hide a failed prebuilt hook module.
@@ -542,10 +650,12 @@ mod tests {
     }
 
     #[test]
-    fn a_warm_up_without_clang_does_not_count_for_one_with_it() {
+    fn a_warm_up_of_one_kind_does_not_count_for_another() {
         let key = velt_build_cache::Key([1; 32]);
-        let marker = |objects| velt_build_cache::warm_marker(Path::new("cache"), &key, objects);
-        assert_ne!(marker(true), marker(false));
+        let marker = |kind| velt_build_cache::warm_marker(Path::new("cache"), &key, kind);
+        let (code, objects) = (marker(Warmed::Code), marker(Warmed::Objects));
+        let all = marker(Warmed::All);
+        assert!(code != objects && objects != all && code != all);
     }
 
     /// The checkout's list names programs that exist (a golden renamed or removed would make
@@ -553,8 +663,11 @@ mod tests {
     #[test]
     fn the_listed_programs_exist() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../share/velt/warm");
-        let programs = programs(&dir);
-        assert!(programs.len() >= 10, "{programs:?}");
+        let (few, programs) = (programs(&dir, false), programs(&dir, true));
+        assert!(
+            few.len() >= 10 && programs.len() > few.len(),
+            "{programs:?}"
+        );
         for p in programs {
             assert!(p.is_file(), "{} is listed but missing", p.display());
         }

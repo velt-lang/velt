@@ -172,7 +172,7 @@ not a reason for another round.
   `VELT_UNITS=1` (`golden-units`); the goldens listed
   `units` in `golden_known_failing.txt`, or `units=<mode>` for that mode, report how they fail and
   fail the leg once they pass; every golden in two more as an installed `velt` builds
-  it, on a build cache a whole `velt cache warm` filled, each twice; a train builds a sample from
+  it, on a build cache `velt cache warm --all` filled, each twice; a train builds a sample from
   the unit on every OS; a pull request checks the goldens it adds or edits by units in its
   golden jobs, `crates/xtask/src/check/goldens.rs`), what the functions of a
   third of the goldens asked while they were lowered against the code they got (`asked-goldens`,
