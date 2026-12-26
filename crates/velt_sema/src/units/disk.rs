@@ -199,7 +199,21 @@ pub(crate) unsafe fn load<'m>(
         bytes,
         opened: Some(opened),
     };
-    Some((cx, at?, on_disk))
+    let at = at?;
+    super::made::have(true);
+    note_used(path);
+    Some((cx, at, on_disk))
+}
+
+/// The unit at `path` serves a check: its time says when it last did, by the hour, for the driver
+/// to keep those in use (veltc `units_dir`). One that can't be written keeps its time.
+fn note_used(path: &Path) {
+    const HOUR: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+    let modified = std::fs::metadata(path).and_then(|m| m.modified());
+    if modified.is_ok_and(|t| t.elapsed().is_ok_and(|a| a > HOUR)) {
+        let _ = (std::fs::File::options().write(true).open(path))
+            .and_then(|f| f.set_modified(std::time::SystemTime::now()));
+    }
 }
 
 /// std's unit as [`load`] read it or [`save`] wrote it, to decode again for a later round of the
@@ -248,6 +262,7 @@ pub(crate) fn save(path: &Path, cx: &Ctx) -> OnDisk {
         .is_some_and(|d| std::fs::create_dir_all(d).is_ok())
         && std::fs::write(&tmp, bytes.as_slice()).is_ok()
         && std::fs::rename(&tmp, path).is_ok();
+    super::made::have(written);
     match written {
         true => super::at::units_say(format_args!("std's unit written to disk")),
         false => _ = std::fs::remove_file(&tmp),

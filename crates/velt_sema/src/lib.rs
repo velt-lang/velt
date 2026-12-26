@@ -283,6 +283,7 @@ pub use timings::check_rounds;
 pub use type_walk::Walked;
 pub use units::at::{units_auto, units_on_disk, units_say, units_shipped};
 pub use units::codec::content::{Aside, Contents, Near};
+pub use units::made::{have_unit, take_missed as take_missed_unit, MissedUnit};
 pub use units::{
     left_out_read, set_program_load, take_stubs_refused, units_kept_any, units_std_modules,
 };
