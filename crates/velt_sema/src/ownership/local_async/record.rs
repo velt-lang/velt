@@ -12,6 +12,7 @@ use crate::hir::{Def, DefId, Expr, ExprKind as E, TyId, TyKind};
 use crate::visit;
 
 use super::changes::{callee_changes, changes, in_library, Memo, Root, Roots};
+use super::settled::body;
 
 /// Does function `d` write its argument `i` where neither the argument's mode nor its parameter
 /// says so? The hooks that delete or define a member of an `any`, a typed array's method writing its elements through the array's buffer, and
@@ -67,15 +68,18 @@ pub(crate) fn record_changed_captures(cx: &mut Ctx) {
     let keyed = super::keyed::keyed_fields(cx, &lits, &closures);
     let fed = std::rc::Rc::new(super::fed::fed_fields(cx, keyed.keys().copied().collect()));
     let fed_sites = std::rc::Rc::new(keyed);
-    let memo = || Memo {
-        fed: fed.clone(),
-        fed_sites: fed_sites.clone(),
-        lits: lits.clone(),
+    // One for all of them: only whether there is a change is asked, and they call into the same
+    // functions.
+    let mut memo = Memo {
+        fed,
+        fed_sites,
+        lits,
+        settled: Some(Default::default()),
         ..Memo::default()
     };
     for c in closures {
         let assigned = cx.try_fn(c).is_some_and(|i| i.assigns_capture);
-        let Some(Def::Fn(f)) = cx.defs[c.0 as usize].take() else {
+        let Some(f) = body(cx, c, &memo) else {
             continue;
         };
         let roots: Roots = (f.captures.iter())
@@ -87,13 +91,12 @@ pub(crate) fn record_changed_captures(cx: &mut Ctx) {
             .collect();
         let mut found = vec![];
         if !assigned {
-            let mut m = memo();
-            changes(cx, &f, &roots, &FxHashMap::default(), 0, &mut m, &mut found);
+            let params = FxHashMap::default();
+            changes(cx, &f, &roots, &params, 0, &mut memo, &mut found);
         }
         if assigned || !found.is_empty() {
             cx.changes_held.insert(c);
         }
-        cx.defs[c.0 as usize] = Some(Def::Fn(f));
     }
     let clones: Vec<(DefId, TyId)> = (base..cx.defs.len() as u32)
         .map(DefId)
@@ -106,11 +109,61 @@ pub(crate) fn record_changed_captures(cx: &mut Ctx) {
         .collect();
     for (m, this) in clones {
         let changes = !in_library(cx, m) || {
-            let mut mm = memo();
-            callee_changes(cx, m, 0, (true, this), 1, &mut mm).is_some()
+            callee_changes(cx, m, 0, (true, this), 1, &mut memo).is_some()
         };
         if changes {
             cx.changes_held.insert(m);
+        }
+    }
+}
+
+/// Records in `Ctx::closure_changes` the closures that change what they captured, for the report
+/// where one leaves its task on a way the analysis doesn't follow (velt_vir glue/closure_left.rs),
+/// with what each changes itself. An async one always (with nothing, when it only calls a closure
+/// that does). A plain one where what the program `threw` may cross, unless the analysis saw it
+/// cross (`flags`): then it was refused, or runs on a copy as documented. Else only where an async
+/// closure changes something through it.
+pub(super) fn record_closure_changes(
+    cx: &mut Ctx,
+    g: &super::graph::Graph,
+    flags: &[u8],
+    threw: bool,
+) {
+    let mut closures: Vec<(DefId, bool)> = (g.nodes.iter().zip(flags))
+        .filter_map(|(n, f)| match n {
+            super::graph::Node::Lit(c) => Some((*c, f & super::CROSSES != 0)),
+            _ => None,
+        })
+        .collect();
+    closures.extend(g.skipped.iter().map(|&c| (c, false)));
+    let is_async = |cx: &Ctx, c: DefId| match &cx.defs[c.0 as usize] {
+        Some(Def::Fn(f)) if !f.is_generator => Some(f.is_async),
+        _ => None,
+    };
+    let mut through = FxHashSet::default();
+    for &(c, _) in &closures {
+        if is_async(cx, c) == Some(true) {
+            let info = cx.fn_info(c);
+            if info.mutated_captures.is_empty() && info.mutated_through.is_empty() {
+                continue;
+            }
+            through.extend(info.mutated_through.iter().cloned());
+            let own = info.mutated_captures.clone();
+            cx.closure_changes.insert(c, (true, own));
+        }
+    }
+    if through.is_empty() && !threw {
+        return;
+    }
+    for &(c, crosses) in &closures {
+        if is_async(cx, c) != Some(false) {
+            continue;
+        }
+        let own = &cx.fn_info(c).mutated_captures;
+        let alone = threw && !crosses && !own.is_empty() && !in_library(cx, c);
+        if alone || own.iter().any(|m| through.contains(m)) {
+            let own = own.clone();
+            cx.closure_changes.insert(c, (alone, own));
         }
     }
 }

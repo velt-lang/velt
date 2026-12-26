@@ -116,6 +116,9 @@ pub(crate) struct FnTypeSeeds {
     /// So may one hold a promise that rejects (`Ctx::note_held_promises`): the promises in the
     /// types an `any` is converted to take `any`'s errors.
     pub(super) any_rejects: bool,
+    /// Where a promise is taken out of a value of a type parameter's type that an instance can
+    /// hold one in (`throws::held_params`): it rejects with an `any`.
+    pub(crate) held_in: FxHashSet<Span>,
     /// The late `const`s (by name span) whose reads before the assignment stop the program, as
     /// an uncaught error does, instead of throwing (`throws::tdz_stops`).
     pub(crate) tdz_stops: FxHashSet<Span>,
@@ -193,6 +196,8 @@ pub(crate) struct FnSites {
     pub(crate) view_refusals: bool,
     /// Whether a record may be a view of an object, which refuses writes (`throws::record_views`).
     pub(crate) record_views: super::record_views::RecordViews,
+    /// The places of `FnTypeSeeds::held_in` this check doesn't know of: they reject with nothing.
+    pub(crate) held_params: FxHashSet<Span>,
     /// The functions (by declaration span) refused as values where a function type allows no
     /// throw (`FnCx::proxy_fn_refused`).
     pub(crate) proxy_refused: FxHashSet<Span>,
