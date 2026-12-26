@@ -182,8 +182,11 @@ fn compute_with(cx: &mut Ctx, walked: &mut Walked) -> Vec<Instance> {
                     walked.sites = sites;
                     return found;
                 }
+                // More code only adds needs: everything is walked with its types at once.
+                walked.full = true;
             }
             Reach::All => {}
+            Reach::Methods => walked.full = true,
         }
     }
     loop {
@@ -191,15 +194,17 @@ fn compute_with(cx: &mut Ctx, walked: &mut Walked) -> Vec<Instance> {
         walked.upto = cx.defs.len();
         let full = walked.full;
         if full {
-            for m in dyn_method_args(cx, from) {
-                if !walked.margs.contains(&m) {
-                    walked.margs.push(m);
-                }
-            }
+            crate::body::lazy_std::prepare_walk(cx);
+            let had: Vec<DefId> = (from as u32..cx.defs.len() as u32)
+                .map(DefId)
+                .filter(|&d| crate::body::lazy_std::walks(cx, d))
+                .collect();
+            note_method_args(cx, walked, &had);
         }
         let mut new = crate::timings::pass("demand::collect", || {
             crate::inst_sites::collect_from(cx, false, from, full)
         });
+        crate::check_work::add_demand_bodies(new.len());
         collect_std_reached(cx, walked, full, &mut new);
         let mut dispatch = Dispatch::default();
         for (_, u) in &mut new {
@@ -218,8 +223,10 @@ fn compute_with(cx: &mut Ctx, walked: &mut Walked) -> Vec<Instance> {
         if full || !method_needs {
             return found;
         }
+        // The calls stay: they tell which of std's code only a package's unreached code calls.
         *walked = Walked {
             full: true,
+            calls: std::mem::take(&mut walked.calls),
             ..Walked::default()
         };
     }
@@ -248,6 +255,12 @@ fn collect_std_reached(
         return;
     }
     new.extend(crate::inst_sites::collect_of(cx, types, &extra));
+    crate::check_work::add_demand_bodies(extra.len());
+    if types {
+        let mut extra: Vec<DefId> = extra.iter().copied().collect();
+        extra.sort_unstable();
+        note_method_args(cx, walked, &extra);
+    }
     walked.std_collected.extend(extra);
 }
 
@@ -261,6 +274,8 @@ enum Reach {
     Units(FxHashSet<DefId>),
     /// All of them.
     All,
+    /// All of them with the types they mention: a method a dynamic call may run leads to one.
+    Methods,
 }
 
 /// Which code may reach a concrete instance of one of the `generated` functions, in one pass
@@ -346,17 +361,23 @@ fn may_reach(cx: &mut Ctx, generated: &FxHashSet<DefId>, recorded: &mut Calls) -
         return Reach::All;
     }
     let mut targets: Option<FxHashSet<DefId>> = None;
-    let elsewhere = leads.keys().any(|d| {
+    let mut elsewhere = false;
+    for d in leads.keys() {
         use crate::defs::FnKind;
         match cx.info.get(d.0 as usize) {
             Some(DefInfo::Fn(f)) => match f.kind {
-                FnKind::Free | FnKind::Static | FnKind::Extern => false,
-                FnKind::Method => (targets.get_or_insert_with(|| dispatch_targets(cx))).contains(d),
-                FnKind::Ctor | FnKind::IfaceDefault | FnKind::Closure => true,
+                FnKind::Free | FnKind::Static | FnKind::Extern => {}
+                FnKind::Method => {
+                    if (targets.get_or_insert_with(|| dispatch_targets(cx))).contains(d) {
+                        return Reach::Methods;
+                    }
+                }
+                FnKind::IfaceDefault => return Reach::Methods,
+                FnKind::Ctor | FnKind::Closure => elsewhere = true,
             },
-            _ => true,
+            _ => elsewhere = true,
         }
-    });
+    }
     if elsewhere {
         return Reach::All;
     }
@@ -606,15 +627,26 @@ fn dispatch_targets(cx: &Ctx) -> FxHashSet<DefId> {
     out
 }
 
+/// Adds [`dyn_method_args`] of the bodies of `of` to those known.
+fn note_method_args(cx: &mut Ctx, walked: &mut Walked, of: &[DefId]) {
+    for m in dyn_method_args(cx, of) {
+        if !walked.margs.contains(&m) {
+            walked.margs.push(m);
+        }
+    }
+}
+
 /// The concrete type arguments of the generic interface methods the program calls through an
 /// interface value or a bounded type parameter (`Callee::Dyn`, `Callee::ParamMethod`), by the
-/// method's name.
-fn dyn_method_args(cx: &mut Ctx, from: usize) -> Vec<(String, Vec<TyId>)> {
+/// method's name, in the bodies of `of`: by units those of std's code that the program has alone,
+/// as reading one of a unit's decodes it.
+fn dyn_method_args(cx: &mut Ctx, of: &[DefId]) -> Vec<(String, Vec<TyId>)> {
     let mut calls: Vec<(DefId, u32, Vec<TyId>)> = vec![];
     // Read in place (a finished unit's, in a check by units, is never written).
     let tys = &cx.ty;
-    for d in cx.defs.iter().skip(from) {
-        let Some(crate::hir::Def::Fn(f)) = d else {
+    crate::check_work::add_demand_bodies(of.len());
+    for d in of {
+        let Some(crate::hir::Def::Fn(f)) = &cx.defs[d.0 as usize] else {
             continue;
         };
         crate::visit_ref::exprs(&f.body.block, &mut |e: &crate::hir::Expr| {

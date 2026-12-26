@@ -50,6 +50,7 @@ static SLOT_PAIRS: AtomicU64 = AtomicU64::new(0);
 static ALIKE_TYPES: AtomicU64 = AtomicU64::new(0);
 static CLASS_STEPS: AtomicU64 = AtomicU64::new(0);
 static BODY_SCANS: AtomicU64 = AtomicU64::new(0);
+static DEMAND_BODIES: AtomicU64 = AtomicU64::new(0);
 static FROZEN_PAIRS: AtomicU64 = AtomicU64::new(0);
 static ALIKE_PAIRS: AtomicU64 = AtomicU64::new(0);
 static GROUP_BUILDS: AtomicU64 = AtomicU64::new(0);
@@ -78,6 +79,11 @@ pub(crate) fn add_alike_types(n: u64) {
 /// A body was read for the conversions and instantiations it holds (`any_iface_sites::scan`).
 pub(crate) fn add_body_scan() {
     add(&BODY_SCANS, 1);
+}
+
+/// `n` bodies were read for the generated code the program needs (`generated::demand`).
+pub(crate) fn add_demand_bodies(n: usize) {
+    add(&DEMAND_BODIES, n as u64);
 }
 
 /// A freezable type was compared with an object type (`freezable::with_related`).
@@ -381,6 +387,8 @@ pub struct CheckWork {
     pub class_steps: u64,
     /// Bodies read for the conversions and instantiations they hold (`any_iface_sites`).
     pub body_scans: u64,
+    /// Bodies read for the generated code the program needs (`generated::demand`).
+    pub demand_bodies: u64,
     /// Freezable types compared with the object types of the program (`freezable`).
     pub frozen_pairs: u64,
     /// Types, and parts of them, compared beside what the functions in them throw
@@ -439,6 +447,7 @@ pub fn check_work() -> CheckWork {
         alike_types: ALIKE_TYPES.load(Ordering::Relaxed),
         class_steps: CLASS_STEPS.load(Ordering::Relaxed),
         body_scans: BODY_SCANS.load(Ordering::Relaxed),
+        demand_bodies: DEMAND_BODIES.load(Ordering::Relaxed),
         frozen_pairs: FROZEN_PAIRS.load(Ordering::Relaxed),
         alike_pairs: ALIKE_PAIRS.load(Ordering::Relaxed),
         group_builds: GROUP_BUILDS.load(Ordering::Relaxed),
