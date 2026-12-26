@@ -229,6 +229,7 @@ impl FnLower<'_, '_> {
                         let got = Place::local(self.temp(at));
                         // The source's own read first (`AnyGet`: a field, a getter), else std's.
                         let join = self.new_block();
+                        self.view_get_proxy((&r, rty), &kp, &got, join);
                         let slow = self.view_get_own(&srcop, &kp, &got, join);
                         self.switch_to(slow);
                         let key = ty::Str::arg(self.addr(kp));

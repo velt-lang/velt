@@ -25,6 +25,20 @@ const COPY_TRAPS: [&str; 5] = [
     "defineProperty",
 ];
 
+/// Does std's `method` itself, called with a string key, throw what the trap throws (velt_vir
+/// `view_get_proxy`)? A hook here would test for a view once more before each read.
+fn handed_on(method: &str) -> bool {
+    method == std_key!(record_get_keyed) && crate::throws::common::common().types
+}
+
+/// Is the key `key` a string, as it is or as a `string | symbol`?
+fn holds_string(string: TyId, key: &hir::Expr) -> bool {
+    match &key.kind {
+        hir::ExprKind::Variant { args, .. } => matches!(&args[..], [k] if k.ty == string),
+        _ => key.ty == string,
+    }
+}
+
 /// Does evaluating `e` run no code that could change a variable: a variable or a literal?
 fn is_still(e: &ast::Expr) -> bool {
     matches!(e.kind, ast::ExprKind::Ident(_) | ast::ExprKind::Lit(_))
@@ -149,8 +163,10 @@ impl FnCx<'_, '_> {
         args: &[ast::Expr],
         span: Span,
     ) -> Result<hir::Expr, hir::Expr> {
+        let named = |k: &ast::Expr| matches!(k.kind, ast::ExprKind::Lit(ast::Lit::Str(_)));
         if record_trap_method(method).is_some()
             || !self.record_errors_count(obj.ty, record_traps(method), span)
+            || handed_on(method) && args.first().is_some_and(named)
         {
             return Err(obj);
         }
@@ -214,6 +230,7 @@ impl FnCx<'_, '_> {
     ) -> Result<hir::Expr, (hir::Expr, hir::Expr, Option<hir::Expr>)> {
         if record_trap_method(method).is_some()
             || !self.record_errors_count(obj.ty, record_traps(method), span)
+            || handed_on(method) && holds_string(self.cx.ty.str_, &key)
         {
             return Err((obj, key, value));
         }
