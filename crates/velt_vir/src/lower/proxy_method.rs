@@ -42,8 +42,7 @@ impl Cx<'_> {
         if f.generics as usize > targs.len() || f.is_generator || f.params.is_empty() {
             return None;
         }
-        let (ret, _) = self.call_sig(f);
-        let ret = self.subst(ret, targs);
+        let (ret, _) = self.call_sig(def, targs);
         if !self.any_boxable(ret) {
             return None;
         }
@@ -77,7 +76,8 @@ impl Cx<'_> {
         };
         let root = self.class_root(d);
         let mut tys = vec![cls];
-        for i in 0..self.hir.all_defs().len() as u32 {
+        let o = crate::lower::record::never_kept("the classes a virtual call may run a method of");
+        for i in 0..self.hir.all_defs(o).len() as u32 {
             let x = DefId(i);
             let class = matches!(self.hir.def(x), hir::Def::Adt(a)
                 if a.kind == AdtKind::Class && a.generics == 0);
@@ -200,7 +200,7 @@ impl FnLower<'_, '_> {
         };
         let m = self.cx.adt_def(d).vtable[slot as usize];
         let targs = self.cx.method_targs(m, cls);
-        if self.member_getter(m) {
+        if self.member_getter(m) || self.slots_call(m) {
             return;
         }
         if !self.method_readable(m, &targs) {

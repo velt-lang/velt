@@ -62,8 +62,8 @@ impl super::FnLower<'_, '_> {
                 self.cx.counted(ty) && !self.cx.lock_counted(ty)
             }
             hir::TyKind::Dyn(iface, _) => {
-                let impls: Vec<(u32, velt_sema::hir::TyId)> = (self.cx.hir.all_impls().iter())
-                    .filter(|i| i.iface == iface)
+                let (hir, all) = (self.cx.hir, self.cx.impls_of(iface));
+                let impls: Vec<(u32, velt_sema::hir::TyId)> = (all.iter().map(|&k| hir.imp(k)))
                     .map(|i| (i.generics, i.ty))
                     .collect();
                 !impls.is_empty()

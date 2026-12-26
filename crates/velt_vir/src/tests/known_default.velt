@@ -1,0 +1,7 @@
+const one = (): number => 1;
+function apply(f: () => number): number {
+  return f();
+}
+export function tick(n: number = apply(one)): number {
+  return n;
+}

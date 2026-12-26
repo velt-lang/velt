@@ -80,9 +80,12 @@ impl FnLower<'_, '_> {
         let o_ty = self.cx.intern(TyKind::FnPtr {
             params: vec![array],
             ret,
-            throws,
+            // With one error type for all, what values of the rest type throw (can_throw/), which
+            // the entries go by too: not what values of `ty` do.
+            throws: self.cx.hir.types().one_error.unwrap_or(throws),
             rest: true,
         });
+        let o_ty = self.cx.canon(o_ty);
         let is = self.rest_wrapper_test(fp);
         let (yes, no) = (self.new_block(), self.new_block());
         self.branch(is, yes, no);

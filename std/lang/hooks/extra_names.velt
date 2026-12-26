@@ -1,0 +1,30 @@
+// velt/lang/hooks (internal): the lists of names that the keys an object has beyond its type are
+// kept in (extra_keys.velt).
+
+/**
+ * The index of `key` in `names`, or -1. A loop of its own: this code is checked in every
+ * program that keeps such keys, and `includes`, `sort` or a string's `indexOf` would bring in
+ * more code to check than all of it.
+ */
+export function indexIn(names: string[], key: string): i64 {
+  for (let i = 0; i < names.length; i++) {
+    if (names[i] === key) {
+      return i as i64;
+    }
+  }
+  return -1;
+}
+
+/** The keys `list` but `key`; `list` itself where it is not among them. */
+export function without(list: string[] | null, key: string): string[] | null {
+  if (list === null || indexIn(list, key) < 0) {
+    return list;
+  }
+  const others: string[] = [];
+  for (const k of list) {
+    if (k !== key) {
+      others.push(k);
+    }
+  }
+  return others;
+}

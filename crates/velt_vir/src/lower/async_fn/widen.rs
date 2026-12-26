@@ -35,7 +35,7 @@ impl Cx<'_> {
     /// (sched_share_alias.velt `innerAt`): fields keep this order at their natural alignment, so
     /// the last word holds `polled` whatever `result` is.
     pub(in crate::lower) fn widen_agg(&mut self, to: TyId) -> AggId {
-        crate::lower::record::answer("widen", to, || self.find_widen_agg(to))
+        crate::lower::record::answer("widen", to, |_| self.find_widen_agg(to))
     }
 
     fn find_widen_agg(&mut self, to: TyId) -> AggId {

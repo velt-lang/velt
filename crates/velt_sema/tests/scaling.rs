@@ -21,16 +21,26 @@ mod catch_missed;
 mod common;
 #[path = "scaling/concat_operands.rs"]
 mod concat_operands;
+#[path = "scaling/copy_flow.rs"]
+mod copy_flow;
+#[path = "scaling/crossing_rounds.rs"]
+mod crossing_rounds;
+#[path = "scaling/dropped_interfaces.rs"]
+mod dropped_interfaces;
 #[path = "scaling/held_stores.rs"]
 mod held_stores;
 #[path = "scaling/held_types.rs"]
 mod held_types;
+#[path = "scaling/kept_scans.rs"]
+mod kept_scans;
 #[path = "scaling/keyed_stores.rs"]
 mod keyed_stores;
 #[path = "scaling/left_out_fields.rs"]
 mod left_out_fields;
 #[path = "scaling/literal_receivers.rs"]
 mod literal_receivers;
+#[path = "scaling/lock_summaries.rs"]
+mod lock_summaries;
 #[path = "scaling/locked_generators.rs"]
 mod locked_generators;
 #[path = "scaling/made_again.rs"]
@@ -51,10 +61,14 @@ mod promise_tuples;
 mod record_casts;
 #[path = "scaling/repeated_types.rs"]
 mod repeated_types;
+#[path = "scaling/replaced_once.rs"]
+mod replaced_once;
 #[path = "scaling/run_time_accessors.rs"]
 mod run_time_accessors;
 #[path = "scaling/shared_closures.rs"]
 mod shared_closures;
+#[path = "scaling/string_tags.rs"]
+mod string_tags;
 #[path = "scaling/stringify_args.rs"]
 mod stringify_args;
 #[path = "scaling/struct_tuples.rs"]
@@ -441,9 +455,11 @@ fn connected_classes_are_walked_once_per_walk() {
 
 /// `n` classes in a ring, each with a `WeakRef` and a `Cell` of others, and module state: what
 /// dropping a value runs is asked for every class, and a type argument leads to all the classes
-/// again.
+/// again. It is asked in a program with an `any`; without one only where a lock's callback may use
+/// module state (`module_state_reach.rs`).
 fn classes_as_arguments(n: usize) -> String {
-    let mut out = "class Cell<T> { v: T | null = null; }\nlet t = 0;\n".to_string();
+    let mut out =
+        "class Cell<T> { v: T | null = null; }\nlet t = 0;\nconst held: any = 1;\n".to_string();
     for i in 0..n {
         let (a, b, c) = ((i + 1) % n, i * 7 % n, (i + 5) % n);
         out += &format!(
@@ -466,7 +482,11 @@ fn classes_that_are_type_arguments_are_walked_once_per_walk() {
     };
     let (small, large) = (work(10), work(20));
     eprintln!("type_search: {small} at 10 classes, {large} at 20");
-    // A walk over the classes for each of them: 4 times the work.
+    // Asked for no class, the test would tell nothing.
+    assert!(small > 0, "no walk was counted");
+    // What a class in a ring reaches is not complete before the walk that began above it is, so it
+    // isn't kept: each class may take a walk over all of them, 4 times the work for twice the
+    // classes. One that forgets where it has been takes every path: 75 times.
     assert!(large < small * 6, "{small} at 10 classes, {large} at 20");
 }
 

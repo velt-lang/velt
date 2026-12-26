@@ -1,0 +1,128 @@
+// check: no leaks
+// A frozen object typed as an interface with a readonly array field is frozen: each write of a field
+// throws, typed and through `any`, and `Object.isFrozen` says so, however the object got the type.
+interface Config {
+  list: readonly number[];
+  name: string;
+}
+
+interface Named {
+  tags: ReadonlyArray<string>;
+  id: number;
+  more?: readonly number[];
+}
+
+interface Outer {
+  inner: Config;
+  label: string;
+}
+
+function rename(c: Config): string {
+  try {
+    c.name = "given";
+    return "written " + c.name;
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+function made(): Config {
+  return Object.freeze({ list: [4], name: "made" });
+}
+
+const literal: Config = Object.freeze({ list: [1, 2], name: "n" });
+console.log(rename(literal), Object.isFrozen(literal), literal.name);
+
+const later: Config = { list: [1], name: "later" };
+console.log(rename(later), Object.isFrozen(later));
+Object.freeze(later);
+console.log(rename(later), Object.isFrozen(later), later.name);
+
+const source = { list: [5], name: "source" };
+const typed: Config = Object.freeze(source);
+console.log(rename(typed), rename(made()), rename(Object.freeze({ list: [], name: "argument" })));
+
+const named: Named = Object.freeze({ tags: ["a"], id: 1 });
+try {
+  named.id = 2;
+  console.log("written", named.id);
+} catch (e) {
+  console.log((e as Error).message, named.id);
+}
+try {
+  named.more = [1];
+  console.log("written", named.more);
+} catch (e) {
+  console.log((e as Error).message, named.more);
+}
+
+const outer: Outer = Object.freeze({
+  inner: Object.freeze({ list: [1], name: "in" }),
+  label: "out",
+});
+console.log(rename(outer.inner), Object.isFrozen(outer), Object.isFrozen(outer.inner));
+const open: Outer = Object.freeze({ inner: { list: [1], name: "in" }, label: "out" });
+console.log(rename(open.inner), Object.isFrozen(open), Object.isFrozen(open.inner));
+
+const held: any = literal;
+try {
+  held.name = "any";
+  console.log("written", held.name);
+} catch (e) {
+  console.log((e as Error).message, held.name);
+}
+const free: any = { list: [1], name: "free" } as Config;
+free.name = "any";
+console.log(free.name, literal, named, outer);
+
+// Such a type inside others, with readonly fields, of a type parameter, and in a list.
+interface Deep {
+  a: { b: { c: readonly string[]; d: number }; e: readonly (readonly number[])[] };
+  f: string;
+}
+
+interface Fixed {
+  readonly xs: readonly number[];
+  n: number;
+}
+
+interface Box<T> {
+  xs: readonly T[];
+  n: number;
+}
+
+const deep: Deep = Object.freeze({
+  a: Object.freeze({ b: Object.freeze({ c: ["x"], d: 1 }), e: [[1]] }),
+  f: "f",
+});
+try {
+  deep.f = "z";
+  console.log("written", deep.f);
+} catch (e) {
+  console.log((e as Error).message);
+}
+try {
+  deep.a.b.d = 2;
+  console.log("written", deep.a.b.d);
+} catch (e) {
+  console.log((e as Error).message);
+}
+const box: Box<number> = Object.freeze({ xs: [1], n: 1 });
+try {
+  box.n = 2;
+  console.log("written", box.n);
+} catch (e) {
+  console.log((e as Error).message);
+}
+const texts: Box<string> = { xs: ["a"], n: 1 };
+texts.n = 3;
+const list: Fixed[] = [Object.freeze({ xs: [1], n: 1 }), { xs: [], n: 2 }];
+let refused = 0;
+for (const x of list) {
+  try {
+    x.n = 9;
+  } catch (e) {
+    refused++;
+  }
+}
+console.log(texts.n, refused, list, Object.isFrozen(deep.a.b), Object.isFrozen(texts));

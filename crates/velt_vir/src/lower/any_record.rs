@@ -21,7 +21,8 @@ pub(super) const FILL_DEPTH: u32 = 4;
 impl FnLower<'_, '_> {
     /// The `Record<string, any>` type, if the program has the prelude's `Record`.
     pub(super) fn record_of_any(&mut self) -> Option<TyId> {
-        let d = (0..self.cx.hir.all_defs().len() as u32)
+        let o = crate::lower::record::never_kept("the prelude's `Record`");
+        let d = (0..self.cx.hir.all_defs(o).len() as u32)
             .map(hir::DefId)
             .find(|&d| {
                 matches!(self.cx.hir.def(d), hir::Def::Adt(a)
@@ -207,7 +208,8 @@ impl FnLower<'_, '_> {
             return None;
         }
         let hir = self.cx.hir;
-        let &(_, constant) = (hir.symbol_members().all().iter()).find(|(n, _)| n == name)?;
+        let o = crate::lower::record::never_kept("the constant of a symbol");
+        let &(_, constant) = (hir.symbol_members().all(o).iter()).find(|(n, _)| n == name)?;
         let hook =
             &velt_common::std_hooks::HOOKS[velt_common::std_hooks::hook_index::record_symbol_get];
         self.cx.std_hook_if_loaded(&hook.qualified())?;

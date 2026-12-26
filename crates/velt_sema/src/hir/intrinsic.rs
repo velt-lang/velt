@@ -53,7 +53,7 @@ pub enum Intrinsic {
     ArraySwap,
     /// `(xs (modified), i: usize) -> T` remove + shift left, bounds-checked
     ArrayRemove,
-    ArrayTake, // std only: `(xs (modified), i) -> T`, bounds-checked; its slot is left all zeros.
+    ArrayTake, // std only: `(xs (modified), i) -> T`, bounds-checked; its slot is left all zeros (a string's: empty, at address 1).
     ArrayTruncate, // `(xs (modified), len: usize)`: drops the elements past `len`.
     /// std only: `(a: A[] (modified), b: B[] (modified))` both arrays emptied, then the elements
     /// dropped: a `[Symbol.dispose]` run by a drop finds neither of them (`Map`'s keys and values).
@@ -586,7 +586,7 @@ pub enum Intrinsic {
     /// std only: `asyncGeneratorDispose<T, E>(g (modified))`: `AsyncGeneratorReturn` for its drop,
     /// which awaits nothing: cleanup that would `await` is cancelled (hir_encodings.md).
     AsyncGeneratorDispose,
-    /// `generatorClosing(): bool`: does `return()` close it now (hir_encodings.md)? `(true)`: or a drop.
+    /// `generatorClosing(): bool`: does `return()` close it now (hir_encodings.md)? `(true)`: a drop?
     GeneratorClosing,
     /// std only: `generatorDispose<T, E, N>(g (modified)): u32`: `GeneratorReturn` for its drop.
     GeneratorDispose,
@@ -738,6 +738,7 @@ pub enum Intrinsic {
     /// which takes kept keys: it gets them where it is `SpreadLit::quiet`, and field `i` its value.
     SpreadClaims,
     SpreadExtra, // `(r: borrow Record<string, any>, x: borrow T)`: `r` takes the keys of an `x` that keeps some.
+    WholeSource, // A class instance a literal spreads, with the keys its type hides (hir_encodings.md).
     KeepsKeys,   // `(x: borrow T) -> bool` (`keepsKeys`): has object `x` keys `T` lacks (#5360)?
     /// `(x: borrow T) -> u64`: the identity of the value `x` (velt/reflect `identity`): the address
     /// of a class object, a boxed value or an array, the data pointer of an `any` that holds an
@@ -762,8 +763,7 @@ pub enum Intrinsic {
     /// `(x: borrow any, key: borrow string) -> any`: what the `toJSON(key)` hook of the class
     /// object `x` holds returns (`undefined` without one). Additive.
     AnyReflectHook,
-    /// `(x: borrow any) -> bool`: `Array.isArray(x)` (the value held is an array or a tuple).
-    AnyIsArray,
+    AnyIsArray, // `(x: borrow any) -> bool`: `Array.isArray(x)`.
     /// `(x: borrow any) -> string[]`: `Object.keys(x)`, the held value's own enumerable string keys
     /// in JS order (array or string indexes, a record's keys, an object's fields); a `TypeError`
     /// for `null` / `undefined` or a value not supported yet. Sets `Program::dyn_members`.

@@ -1,0 +1,8 @@
+// The module of `isolate_installs_out_of_range`.
+import { installOnWorkers } from "velt/task";
+
+const workers = installOnWorkers({ scale: 8 });
+
+export function run(worker: i64): Promise<number> {
+  return workers.spawnOn(worker, async (v) => v.scale);
+}

@@ -232,10 +232,18 @@ function* range(n: i64): Generator<i64> {
   `return;` at that `yield` runs, every scope's drops *and `finally` blocks*, where async
   cancellation runs drops only. Before the first resume it drops the arguments; after the end
   it does nothing. Both leave the tag DONE, so `next()` after `return()` is done.
-- Because closing runs `finally` blocks where the generator cannot pause, report an error or
-  continue its body, sema rejects `yield` in a `finally` block, a `finally` block that may
-  throw, and a `break` or `continue` in a `finally` block that targets a loop outside it
-  (`FnCx::loop_target`, `Frame::finally_loops`).
+- Because closing runs `finally` blocks where the generator cannot pause or continue its body,
+  sema rejects `yield` in a `finally` block, and a `break` or `continue` in a `finally` block
+  that targets a loop outside it (`FnCx::loop_target`, `Frame::finally_loops`); in an async
+  generator also a `finally` block that may throw.
+- **An error a close throws**, from a `finally` block or the `[Symbol.dispose]()` of a `using`
+  (velt_vir `async_fn/gen_close.rs`): `return()` throws it; a loop left by `break` or `return`
+  throws it where it is left, also through any number of `yield*`; a loop left by an error,
+  one given to `throw()` too, keeps that error. A generator that is only dropped has nobody to
+  give it to: the error is uncaught, as one that the `[Symbol.dispose]()` of any dropped object
+  throws, whatever `try` is around the drop, and also while another error is on its way out: the
+  dropped one's is then the one reported. (JavaScript runs nothing of a dropped generator, so a
+  program that lets such a generator go works there and ends here.)
 - While the body runs the tag is `GEN_RUNNING`; resuming or closing the generator from its own
   body panics with `generator is already running` (JavaScript throws a `TypeError`). The body
   cannot free its own state by dropping the last reference to its generator: a call's receiver
@@ -610,7 +618,7 @@ The generator's state is embedded in the filling loop, so the only allocation is
 | `g.next(5)` without `N` | `` `next()` takes no argument `` |
 | `const r = yield* inner();` | `` the value of `yield*` cannot be used `` |
 | `yield` in a `finally` block | `` `yield` cannot be used in a `finally` block `` |
-| a `finally` block that may throw | `` a `finally` block in a generator cannot throw, but this one may throw `Boom` `` |
+| a `finally` block that may throw, in an async generator | `` a `finally` block in an async generator cannot throw, but this one may throw `Boom` `` |
 | `break` out of a `finally` block | `` `break` cannot leave a `finally` block in a generator `` |
 | `Generator<number, string>` | `` the second type argument of `Generator` is the error type it throws, and `string` is not an error type `` |
 | `Generator<number, string, unknown>` | `` `Generator` takes no return type: `string` is TypeScript's `TReturn` `` |
@@ -631,8 +639,8 @@ and what to write.
 - `Generator<T, E, N>` is a class, not an interface, and `[Symbol.iterator]()` on generators
   and builtins returns `Iterator<T, E>`, not TypeScript's `ArrayIterator<T>` / `MapIterator<T>`
   and so on (Velt has no covariant returns).
-- A `finally` block in a generator cannot `yield`, throw, or `break` / `continue` out of
-  itself. `finally` blocks of an async generator may `await` when it is closed with `return()`;
+- A `finally` block in a generator cannot `yield` or `break` / `continue` out of itself, and one
+  in an async generator cannot throw. `finally` blocks of an async generator may `await` when it is closed with `return()`;
   an async generator dropped without `return()` cancels such cleanup instead of running it
   (JavaScript never runs it at all).
 - `for await` over an `Iterable<T>` that is left early gives other code one turn, also where the
