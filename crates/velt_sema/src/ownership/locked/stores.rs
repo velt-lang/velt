@@ -482,9 +482,11 @@ impl Stores<'_, '_, '_, '_> {
         }
         // A struct of plain fields (a handle) behaves the same as its copy here, and so does
         // one that also holds `shared` values: its copy reaches the same shared objects.
-        let identity = self.cx.class_of(x.ty).is_some()
-            || matches!(self.cx.ty.kind(x.ty), TyKind::Array(_))
-            || (holds_shared(self.cx, x.ty) && !is_handle(self.cx, self.s, x.ty, 0));
+        // A record with named members is a brand of its record.
+        let ty = self.cx.brand_base(x.ty).unwrap_or(x.ty);
+        let identity = self.cx.class_of(ty).is_some()
+            || matches!(self.cx.ty.kind(ty), TyKind::Array(_))
+            || (holds_shared(self.cx, ty) && !is_handle(self.cx, self.s, ty, 0));
         let outer = place_root(x).and_then(|l| self.r.captured_var(self.def, l));
         if let (Some(outer), true) = (outer, identity) {
             self.inward.push((outer, e.span, itself));
