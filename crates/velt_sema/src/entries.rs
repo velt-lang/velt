@@ -361,6 +361,7 @@ pub fn is_entry(p: &hir::Program, d: DefId) -> bool {
                     _ => a.mode == PassMode::Copy,
                 }
         })
+        && !crate::thrown_stops::has_thrown_stop(p, f)
 }
 
 /// The facts of a program (`noteStdUse`, `stdUsed`) std's code in `p` notes, each with the name of

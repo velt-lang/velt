@@ -225,6 +225,7 @@ mod suggest;
 mod symbols;
 mod synth_ifaces;
 mod thread_locals;
+pub mod thrown_stops;
 mod throws;
 mod timings;
 mod ts_protocol;

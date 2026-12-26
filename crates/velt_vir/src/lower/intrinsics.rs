@@ -381,6 +381,9 @@ impl FnLower<'_, '_> {
                         return unit();
                     }
                 }
+                if self.throw_stop(a) {
+                    return unit();
+                }
                 // A literal message shows a symbol key as Node does (`panic_lit`).
                 let v = match &a.kind {
                     hir::ExprKind::Lit(hir::Lit::Str(s)) => self.panic_lit(s),

@@ -112,6 +112,7 @@ table! {
     lang_hooks_any_values => "lang/hooks/any_values",
     lang_hooks_any_walk => "lang/hooks/any_walk",
     lang_hooks_any_walker => "lang/hooks/any_walker",
+    lang_array_range => "lang/array/range",
     lang_hooks_array => "lang/hooks/array",
     lang_hooks_array_view => "lang/hooks/array_view",
     lang_hooks_async_iter => "lang/hooks/async_iter",
@@ -290,6 +291,7 @@ table! {
     encoding_json_generated => "encoding/json/generated",
     /// `velt/arch/x86`, `velt/arch/arm`: a class per CPU feature with its `isSupported()` check
     /// (docs/internals/design/package-machine-code.md §2), which sema knows by these folders.
+    arch => "arch",
     arch_x86 => "arch/x86",
     arch_arm => "arch/arm",
     /// `velt/ffi`: what crosses to C functions (`declare c`, docs/internals/design/c-ffi.md).
@@ -322,6 +324,7 @@ table! {
     ffi_held_ptr => "ffi/held_ptr",
     /// `velt/gpu`: `@gpu`, `gpuCode` and what a call of it compiles to (docs/internals/design/gpu.md).
     gpu => "gpu",
+    half => "half",
     gpu_gpu => "gpu/gpu",
     gpu_code => "gpu/code",
     gpu_vec2f => "gpu/vec2f",
@@ -376,6 +379,7 @@ table! {
     ops_operators => "ops/operators",
     process_child_reactor => "process/child/child_reactor",
     process_stdout => "process/stdout",
+    encoding_string_bytes => "encoding/string_bytes",
     simd => "simd",
     simd_aes => "simd/aes",
     simd_bf16x8 => "simd/bf16x8",

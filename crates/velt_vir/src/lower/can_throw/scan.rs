@@ -9,7 +9,7 @@ use velt_sema::hir::{
 use super::super::any_proxy::PRELUDE_PROXY;
 use super::super::frame_envs::children;
 use super::types::viewable;
-use super::Source;
+use super::{thrown_stop, Source};
 
 /// The types views have (`Program::object_views`), each with the accessors of the objects they are
 /// views of: `None` for one at a type known only per instantiation.
@@ -50,6 +50,8 @@ pub(super) fn views(p: &Program) -> Views {
 
 pub(super) struct Scan<'p, 'v> {
     p: &'p Program,
+    /// Are the checks of the function read stops (stops.rs)?
+    pub stays_stop: bool,
     pub views: Option<&'v Views>,
     /// May a field read here run a proxy's trap that throws, with nothing of velt_sema's at the
     /// place to say so (std's code)?
@@ -93,6 +95,7 @@ impl<'p> Scan<'p, '_> {
     pub(super) fn new(p: &'p Program) -> Self {
         Scan {
             p,
+            stays_stop: false,
             views: None,
             traps: false,
             loose_eq: None,
@@ -387,6 +390,13 @@ impl<'p> Scan<'p, '_> {
             // Of a type parameter's object, which may be a record or an `any`, whose own access may
             // run an accessor or refuse.
             Callee::Intrinsic(I::KeyRead | I::KeyWrite) => self.source(Source::Always),
+            Callee::Intrinsic(I::Panic)
+                if !self.stays_stop
+                    && self.p.types.one_error.is_some()
+                    && args.first().and_then(thrown_stop).is_some() =>
+            {
+                self.source(Source::Stop);
+            }
             // A type assertion or a conversion that failed is a `TypeError`.
             Callee::Intrinsic(I::Panic)
                 if matches!(args, [Expr { kind: E::Lit(velt_sema::hir::Lit::Str(s)), .. }]

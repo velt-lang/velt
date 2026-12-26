@@ -43,6 +43,7 @@ pub(super) use ask::explains;
 pub(crate) use missing::ignoring_errors_of;
 pub(super) use scan::finally_may_throw;
 pub(super) use shapes::AnsweredShapes;
+use velt_sema::thrown_stops::thrown_stop;
 
 /// How long a chain of functions given to functions is followed.
 const CHAIN: u32 = 12;
@@ -52,6 +53,8 @@ const CHAIN: u32 = 12;
 enum Source {
     /// It throws whatever its type arguments are.
     Always,
+    /// A check of its own that throws ([`thrown_stop`]): as `Always`, also in std.
+    Stop,
     /// A call of the function, with these type arguments.
     Fn(DefId, Vec<TyId>),
     /// An `await` of a call of this async function, whose body throws where it does.

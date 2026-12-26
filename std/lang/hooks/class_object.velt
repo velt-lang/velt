@@ -70,6 +70,19 @@ export function textTypeError(msg: string): void {
 }
 
 /**
+ * The error of a check that says `TypeError: ...` or `RangeError: ...` (velt_vir `stops.rs`), thrown:
+ * `text` is all of it.
+ */
+@cold
+export function stopError(text: string): void {
+  const message = text.slice(text.indexOf(": ") + 2);
+  if (text.startsWith("RangeError")) {
+    throw new RangeError(message);
+  }
+  throw new TypeError(message);
+}
+
+/**
  * The object of a class (or a kind of values) that prints as `printed`, whose `name` is `name`
  * (Node's: `B`, `Map`, `""` for an anonymous class), stopping with `msg` when called. One closure
  * for every class, so one type and one descriptor: velt_vir reads its captures, in this order,

@@ -144,6 +144,7 @@ impl<'p, 't> Solver<'p, 't> {
                     let mut raw = vec![];
                     let mut found = self.body(|w| {
                         w.traps = traps;
+                        w.stays_stop = velt_sema::thrown_stops::stays_stop(&f.name);
                         w.block(&f.body.block);
                         raw = std::mem::take(&mut w.raw);
                     });
@@ -399,9 +400,12 @@ impl<'p, 't> Solver<'p, 't> {
                 return self.by.get(&Node::Inits(*d)).cloned().unwrap_or_default()
             }
             Source::Inits(d, Some(targs)) => (Node::Inits(*d), targs),
-            Source::Always | Source::Body(_) | Source::Getter | Source::Text | Source::Slot(..) => {
-                return vec![]
-            }
+            Source::Always
+            | Source::Stop
+            | Source::Body(_)
+            | Source::Getter
+            | Source::Text
+            | Source::Slot(..) => return vec![],
         };
         let by = self.by.get(&n).cloned().unwrap_or_default();
         let binds: Binds = targs.iter().map(|&t| Some(t)).collect();
@@ -565,7 +569,7 @@ impl<'p, 't> Solver<'p, 't> {
             }
             for s in &found {
                 match s {
-                    Source::Always => self.yes(n),
+                    Source::Always | Source::Stop => self.yes(n),
                     Source::Fn(d, _) if self.out.closures.contains_key(d) => {}
                     Source::Fn(d, _) => self.edge(Node::Fn(*d), n),
                     // A method called on a proxy may give another promise than its own.

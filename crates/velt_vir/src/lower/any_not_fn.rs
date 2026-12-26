@@ -54,7 +54,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The call of std's `h`, which only throws a `TypeError`, with `args`: it ends the block.
-    fn call_type_error(&mut self, h: hir::DefId, args: Vec<Operand>, te: TyId) {
+    pub(super) fn call_type_error(&mut self, h: hir::DefId, args: Vec<Operand>, te: TyId) {
         let fid = self.cx.func_for(h, vec![]);
         let (ret, throws) = self.cx.call_sig(h, &[]);
         let throws = throws.or(Some(te));
