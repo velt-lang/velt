@@ -1,0 +1,23 @@
+// The errors a spawned call is known to throw are checked where they cross to the task that awaits. A
+// variable given another promise before it is spawned holds that one, so the first one's errors are
+// no reason to refuse it (#7066).
+class Holder extends Error {
+  seen: WeakSet<object> = new WeakSet();
+}
+
+async function bad(): Promise<number> {
+  throw new Holder("weak");
+}
+
+async function good(): Promise<number> {
+  return 1;
+}
+
+async function main(): Promise<void> {
+  let p = bad();
+  p.catch((e) => console.log("first", e.message));
+  p = good();
+  console.log(await spawn(p));
+}
+
+main();

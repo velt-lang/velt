@@ -15,6 +15,8 @@ mod test_dir;
 mod closures;
 #[path = "lint_cycles/pairing.rs"]
 mod pairing;
+#[path = "lint_cycles/thrown.rs"]
+mod thrown;
 
 const CODE: &str = "perf/cycle-capable";
 
