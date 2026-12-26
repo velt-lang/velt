@@ -120,6 +120,11 @@ pub(crate) struct Assumed {
     pub(crate) frozen: Vec<String>,
     /// The record conversions found to be views (`object_copies::record_views`).
     pub(crate) record_views: Vec<velt_common::Span>,
+    /// The writes to a copy of a record cast to an object type (`crate::record_cast_views`).
+    pub(crate) record_lost: Vec<velt_common::Span>,
+    /// Such copies are built, but for those of the casts of these values (`Ctx::build_records`).
+    pub(crate) records_built: bool,
+    pub(crate) record_stopped: Vec<velt_common::Span>,
     /// The literals with a spread that have a type of their own (`object_copies::left_out`).
     pub(crate) left_out: crate::object_copies::left_out::Apart,
     /// The keys of the interfaces the rounds before found made, the rounds that marked them, and
@@ -134,6 +139,8 @@ pub(crate) struct Assumed {
     pub(crate) literal_unions: Vec<String>,
     /// No `catch` is read as written (`crate::body::expr::catch_as_written`).
     pub(crate) strict_catches: bool,
+    /// No constant is kept for a function that is a part of it (`crate::kept_consts`).
+    pub(crate) no_fn_keeps: bool,
     pub(in super::super) constructs: ConstructSet,
     /// Live from the start: classes of values reported when thrown and not caught, and bodies
     /// that the code those passes make reaches, by `DefId` and name. Each is a collected
@@ -159,7 +166,8 @@ pub(crate) struct Assumed {
     /// The program reads objects through views, found only once the bodies were checked
     /// (`Ctx::views_too_late`): `Proxy` is loaded before them, as in a program that makes proxies.
     pub(crate) views: bool,
-    /// One of them adds a field to its object (`Views::extended`).
+    /// One of them adds a field to its object (`Views::extended`), or a write that names an
+    /// interface's object does (`extra_keys::named::grown`).
     pub(crate) view_extends: bool,
     /// An operation a view can't do was found (`Ctx::views_refused`): no conversion makes one.
     pub(crate) no_views: bool,
@@ -400,6 +408,16 @@ pub(super) fn hook_class(cx: &Ctx, index: usize) -> Option<DefId> {
         Some(crate::ctx::Item::Def(d)) => Some(d),
         _ => None,
     }
+}
+
+/// The body being checked needs hook `index`, which no call in it names (a call lowering makes a
+/// variant of, `range_faults`): marked live ([`mark_hook`]), and kept for the walk of a check by
+/// units, which starts without what was marked before it (`live_units`, #7093).
+pub(crate) fn ask_hook(cx: &mut Ctx, index: usize) {
+    if !cx.lazy.asked_hooks.contains(&index) {
+        cx.lazy.asked_hooks.push(index);
+    }
+    mark_hook(cx, index);
 }
 
 /// Demands hook `index`'s module and marks the hook live: whether it wasn't.
@@ -703,6 +721,9 @@ pub(super) fn note_program_code(
         &w.conversions[conversions..],
         &w.into_any[into_any..],
     );
+    let given = std::mem::take(&mut w.given);
+    let types_here = &w.types[types..];
+    super::super::record_conversions::note_given(cx, types_here, &given, &mut w.asked_records);
     if !cx.lazy.record_hooks {
         super::super::record_conversions::note_user_conversions(
             cx,
@@ -742,8 +763,8 @@ fn may_view(cx: &Ctx, conversions: &[TyId], into_any: &[(TyId, TyId)]) -> bool {
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     Assumed {
-        frozen, record_views, left_out, made_ifaces, made_rounds, made_off, kept_literals, literal_unions, field_types,
-        strict_catches,
+        frozen, record_views, record_lost, records_built, record_stopped, left_out, made_ifaces, made_rounds, made_off, kept_literals, literal_unions, field_types,
+        strict_catches, no_fn_keeps,
         constructs, defs, record_conversion, tasks, hooks, own, module_state, promises, host_text, views, view_extends, no_views,
         no_fills, literal_views, deleted, record_refusals,
     }

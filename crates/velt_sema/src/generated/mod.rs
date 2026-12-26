@@ -41,6 +41,10 @@ use crate::hir::{AdtKind, DefId};
 /// generated files.
 pub const QUALIFIED: &str = "__qualified";
 
+/// What the name of a class starts with that sema itself puts after an `instanceof`, before the
+/// number of its definition: no program can write it.
+pub(crate) const CLASS: &str = "<class>";
+
 /// `__union<[<members>], …type arguments>` in generated code: a generic union at those type
 /// arguments, its members naming its type parameters `__T0`, `__T1`, … (written by the driver
 /// from [`spell`]: written out, `T | Mod<T>` at `T = unknown` would be `unknown`).
@@ -120,9 +124,12 @@ const GENERATED_SLOTS: usize = 64;
 /// `Ctx` of the check (sema may check again from scratch, with them, `crate::check_timed`).
 pub struct Generator<'a> {
     pub run: &'a GenerateFn<'a>,
-    slots: Vec<std::sync::OnceLock<crate::SourceModule>>,
+    slots: Slots,
     pub(crate) state: std::cell::RefCell<GenState>,
 }
+
+/// The modules a [`Generator`] made, each at a heap address of its own while the vector lives.
+pub(crate) type Slots = Vec<std::sync::OnceLock<crate::SourceModule>>;
 
 /// What a [`Generator`] added during the check.
 #[derive(Default)]
@@ -161,6 +168,12 @@ impl<'a> Generator<'a> {
     pub(crate) fn stopped(&self) -> bool {
         let state = self.state.borrow();
         state.failed || state.restart
+    }
+
+    /// The modules kept, for the kept check that borrows them (`crate::kept::offer`): each stays
+    /// at its heap address.
+    pub(crate) fn into_modules(self) -> Slots {
+        self.slots
     }
 
     /// The modules kept so far, in order.
@@ -544,7 +557,14 @@ impl Ctx<'_> {
         let TypeExprKind::Named { path, args } = &t.kind else {
             return None;
         };
-        if path.len() != 1 || !self.in_generated_file(t.span) {
+        if path.len() != 1 {
+            return None;
+        }
+        // One that a rewrite of the compiler's names (`body/expr/dispose_iface.rs`).
+        if let Some(d) = path[0].name.strip_prefix(CLASS) {
+            return d.parse().ok().map(DefId);
+        }
+        if !self.in_generated_file(t.span) {
             return None;
         }
         if path[0].name == handles::TYPE {

@@ -147,6 +147,7 @@ questions! {
         type_ops: TyId => TyId,
         upcasts: DefId => Vec<DefId>,
         cpu_targets: DefId => CpuTargets,
+        closure_changes: DefId => (bool, Vec<(String, Span)>),
         type_names: TyId => String,
         fresh_closures: DefId => FreshClosure,
         fn_wrappers: DefId => FnWrapped,
@@ -277,6 +278,27 @@ impl<'h> Whole<'h> {
     pub(super) fn all_defs(self) -> &'h [Def] {
         record::own("every definition");
         &self.0.defs
+    }
+
+    /// Can definition `d` be an entry of std's prebuilt object (`velt_sema::entries`)?
+    pub(super) fn is_object_entry(self, d: DefId) -> bool {
+        velt_sema::entries::is_entry(self.0, d)
+    }
+
+    /// Does the program call functions of std's prebuilt object (`Program::entries`)?
+    pub(super) fn calls_object(self) -> bool {
+        !self.0.entries.is_empty()
+    }
+
+    /// The facts of a program std's prebuilt object notes, where the program calls it.
+    pub(super) fn entry_facts(self) -> &'h [String] {
+        &self.0.entry_facts
+    }
+
+    /// Is definition `d` a function of std the program calls in std's prebuilt object
+    /// (`Program::entries`), and is it passed its caller's call site?
+    pub(super) fn entry_of(self, d: DefId) -> Option<bool> {
+        self.0.entries.get(&d).copied()
     }
 
     /// Every implementation, by index.

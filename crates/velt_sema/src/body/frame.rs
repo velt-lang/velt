@@ -176,6 +176,13 @@ pub(crate) struct Frame {
     /// generator held as `any` apart assigns each in its turn (`any_take.rs`).
     pub any_places:
         rustc_hash::FxHashMap<String, (velt_syntax::ast::Expr, Option<velt_syntax::ast::Expr>)>,
+    /// The cleanups of `using` locals of an interface type (`expr/dispose_iface.rs`), and the
+    /// calls of the method itself, for a value that is no instance of a class with the hook.
+    pub iface_disposes: Vec<Span>,
+    pub iface_dispose_calls: Vec<Span>,
+    /// What follows the `[Symbol.asyncDispose]()` of an `await using` local of an interface type:
+    /// an object whose class has the drop hook too is let go of without it.
+    pub iface_drops: Vec<Span>,
     /// Checking the hook call of such a cleanup: `[Symbol.dispose]()` is called as a method.
     pub using_hook: bool,
     /// Marks of locals: [`READONLY`] for one declared with a read-only array or collection type,
@@ -377,6 +384,12 @@ pub(crate) struct Frame {
     /// Where variables hold an `s[i]` of a string, `""` where it is past the end
     /// (`expr/str_index.rs`).
     pub index_reads: FxHashMap<LocalId, Vec<super::expr::index_locals::Held>>,
+    /// The variables that hold a group of a match, each with the hidden one that says whether it is
+    /// missing (`expr/group_locals.rs`).
+    pub group_flags: FxHashMap<LocalId, super::expr::group_locals::Flag>,
+    /// Which groups may be missing in the matches of the variables declared at each place, and of the
+    /// regexes they hold (`expr/group_misses.rs`).
+    pub misses: FxHashMap<velt_common::Span, super::expr::group_misses::Misses>,
     /// The compiler's variables that hold a number made of standard library integers, or nothing
     /// (`expr/std_ints.rs`).
     pub std_int_temps: FxHashMap<LocalId, super::expr::std_ints::StdInts>,
@@ -511,6 +524,9 @@ impl Frame {
             using_alias: None,
             using_disposes: vec![],
             using_drops: vec![],
+            iface_disposes: vec![],
+            iface_dispose_calls: vec![],
+            iface_drops: vec![],
             using_hook: false,
             using_tries: vec![],
             using_finallies: vec![],
@@ -586,6 +602,8 @@ impl Frame {
             null_kept: Default::default(),
             assign_ends: FxHashMap::default(),
             index_reads: Default::default(),
+            group_flags: Default::default(),
+            misses: Default::default(),
             std_int_temps: Default::default(),
             assigned_but_this: None,
             destructured_only: Default::default(),

@@ -1,0 +1,17 @@
+// `typeof` of a value of a generic union with a union in it, compared with what no member
+// is, as for the type written out: what a function returns, and a field (#6799).
+type Or<A, B> = A | B;
+
+function load(n: number): Or<string | number, boolean> {
+  return n === 0 ? "a" : n === 1 ? n : true;
+}
+
+const w = load(0);
+console.log(typeof w === "object");
+
+class Holds {
+  constructor(public v: Or<string | number, boolean>) {}
+}
+
+const o = new Holds(load(1));
+console.log(typeof o.v === "object");

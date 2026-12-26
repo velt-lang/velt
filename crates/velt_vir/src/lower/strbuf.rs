@@ -372,10 +372,25 @@ impl FnLower<'_, '_> {
         self.switch_to(inline);
         let cur = self.u64_op(BinOp::BitAnd, tag.clone(), cint(0x1f, Ty::U64));
         let at = Operand::Copy(Place::local(base));
-        let dst = self.rvalue_temp(Ty::Ptr, Rvalue::Binary(BinOp::PtrAdd, at.clone(), cur));
+        let dst = self.rvalue_temp(
+            Ty::Ptr,
+            Rvalue::Binary(BinOp::PtrAdd, at.clone(), cur.clone()),
+        );
         let src = wsrc(self);
         self.push_stmt(Stmt::MemCopy { dst, src, size: 8 });
         // `0x80 | (cur + len)`: `cur + len` is at most 23, so the sum doesn't reach the kind bits.
+        // Where the word ends before word 2, that one is stored whole: the next append, and the
+        // copy of the finished string, read it whole, and a CPU makes such a read wait until a
+        // narrower store before it has reached the cache.
+        let (apart, across) = (self.new_block(), self.new_block());
+        let low = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Le, cur, cint(8, Ty::U64)));
+        self.branch(low, apart, across);
+        self.switch_to(apart);
+        let more = self.u64_op(BinOp::Shl, n.clone(), cint(56, Ty::U64));
+        let grown = self.u64_op(BinOp::Add, w2.clone(), more);
+        self.assign(proj(&p, Proj::Field(2)), Rvalue::Use(grown));
+        self.goto(done);
+        self.switch_to(across);
         let t = self.u64_op(BinOp::Add, tag, n.clone());
         let t = self.rvalue_temp(Ty::U8, Rvalue::Cast(t, Ty::U8));
         let top = self.rvalue_temp(

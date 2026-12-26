@@ -1,0 +1,221 @@
+// An object read from a field is lent to a call while something else holds it, and has a reference
+// of its own where the call, or an argument evaluated after it, may let the last one go. Each case
+// looks at the object after that, when new ones have had time to take its place.
+class Scene {
+  drawn: string[] = [];
+  constructor(readonly name: string) {}
+
+  text(s: string, x: number): string {
+    if (x < 0) {
+      throw new RangeError(`${this.name}: ${x}`);
+    }
+    this.drawn.push(`${s}@${x}`);
+    return `${this.name}:${this.drawn.length}`;
+  }
+
+  /** Runs `f` and only then looks at itself. */
+  after(f: () => void, s: string): string {
+    f();
+    churn();
+    this.drawn.push(s);
+    return `${this.name}:${this.drawn.join(",")}`;
+  }
+
+  /** Takes itself out of its view. */
+  leave(v: View, s: string): string {
+    v.shown = new Scene("next");
+    churn();
+    this.drawn.push(s);
+    return `${this.name}:${this.drawn.join(",")}`;
+  }
+
+  async later(s: string): Promise<string> {
+    await Promise.resolve();
+    churn();
+    this.drawn.push(s);
+    return `${this.name}:${this.drawn.join(",")}`;
+  }
+}
+
+class View {
+  shown: Scene;
+  inner: View | null = null;
+  constructor(
+    readonly scene: Scene,
+    readonly rows: string[],
+  ) {
+    this.shown = new Scene("shown");
+  }
+
+  paint(): string {
+    let last = "";
+    for (let i = 0; i < this.rows.length; i++) {
+      last = this.scene.text(this.rows[i], i);
+    }
+    return last;
+  }
+
+  swap(s: string): string {
+    this.shown = new Scene("swapped");
+    churn();
+    return s;
+  }
+
+  async paintLater(): Promise<string> {
+    const one = await this.scene.later("a");
+    const two = await this.shown.later("b");
+    return `${one} ${two}`;
+  }
+}
+
+/** Gives its own field two values, and one of them while a call is made on the first. */
+class Twice {
+  scene: Scene;
+  log: string;
+  constructor() {
+    this.scene = new Scene("first");
+    this.log = this.scene.text(this.again("x"), 1);
+    this.scene = new Scene("second");
+    this.log += this.scene.text("y", (this.scene = new Scene("third")) === null ? 0 : 2);
+    churn();
+    this.log += this.scene.text("z", 3);
+  }
+
+  again(s: string): string {
+    churn();
+    return s;
+  }
+}
+
+const kept: Scene[] = [];
+/** Makes and drops objects like those that may be gone. */
+function churn(): void {
+  for (let i = 0; i < 20; i++) {
+    const s = new Scene(`other${i}`);
+    s.drawn.push("other");
+    kept.push(s);
+  }
+  kept.length = 0;
+}
+
+function make(name: string): View {
+  return new View(new Scene(name), ["a", "b", "c"]);
+}
+
+const view = make("scene");
+console.log(view.paint(), view.scene.drawn);
+
+// The callee replaces the field it is read from.
+function leaves(v: View, same: View): string {
+  return v.shown.leave(same, "x");
+}
+const sameView = view;
+console.log(leaves(view, sameView), view.shown.name);
+// A closure it runs does.
+const other = make("other");
+function replaces(v: View, same: View): string {
+  return v.shown.after(() => {
+    same.shown = new Scene("new");
+  }, "x");
+}
+const sameOther = other;
+console.log(replaces(other, sameOther), other.shown.name);
+// An argument does.
+const third = make("third");
+console.log(third.shown.text(third.swap("x"), 1), third.shown.name);
+
+// A field on the way is replaced.
+const outer = make("outer");
+outer.inner = make("inner");
+function inside(v: View): string {
+  const i = v.inner;
+  return i === null
+    ? "none"
+    : i.scene.after(() => {
+        v.inner = null;
+      }, "x");
+}
+function through(v: View): string {
+  return v.inner!.scene.after(() => {
+    v.inner = null;
+  }, "y");
+}
+console.log(inside(outer), outer.inner === null);
+outer.inner = make("inner2");
+console.log(through(outer), outer.inner === null);
+
+// The variable that holds the view gets another, in an argument or in the call.
+function moved(v: View, next: View): string {
+  return v.scene.text((v = next).rows[0], 1) + v.scene.name;
+}
+console.log(moved(make("gone"), make("next")));
+let current: View | null = make("current");
+function drop(): string {
+  return current!.scene.after(() => {
+    current = null;
+  }, "x");
+}
+console.log(drop(), current === null);
+function lent(v: View): string {
+  return v.scene.after(() => {
+    current = null;
+  }, "x");
+}
+current = make("lent");
+console.log(lent(current), current === null);
+
+// The array that holds the view lets it go.
+const views = [make("v0"), make("v1"), make("v2")];
+for (const v of views.slice()) {
+  console.log(v.scene.after(() => views.shift(), "x"), views.length);
+}
+const more = [make("m0")];
+console.log(more[0].scene.after(() => (more.length = 0), "x"), more.length);
+
+// It throws.
+try {
+  console.log(view.scene.text("bad", -1));
+} catch (e) {
+  console.log((e as Error).message, view.scene.drawn.length);
+}
+console.log(new Twice().log);
+
+// It waits.
+const waiting = make("waiting");
+const both = waiting.paintLater();
+waiting.shown = new Scene("replaced");
+churn();
+console.log(await both);
+
+// A module's constant and what it holds stay, whatever a call does; a variable gets another.
+class Shelf {
+  shown: Scene = new Scene("shelf");
+  constructor(readonly scene: Scene) {}
+  put(f: () => void, s: string): string {
+    f();
+    churn();
+    this.scene.drawn.push(s);
+    return `${this.scene.name}:${this.scene.drawn.join(",")}`;
+  }
+}
+const shelf = new Shelf(new Scene("constant"));
+let turning = new Shelf(new Scene("before"));
+function onShelf(): string {
+  const scene = shelf.scene;
+  const a = shelf.put(() => churn(), text("p"));
+  const b = shelf.shown.after(() => (shelf.shown = new Scene("put")), "q");
+  return `${a} ${b} ${scene.name} ${shelf.shown.name}`;
+}
+function text(s: string): string {
+  churn();
+  return s;
+}
+function turns(): string {
+  const scene = turning.scene;
+  const a = turning.put(() => (turning = new Shelf(new Scene("after"))), text("r"));
+  churn();
+  const b = turning.scene.after(() => (turning = new Shelf(new Scene("last"))), "s");
+  return `${a} ${b} ${scene.name} ${turning.scene.name}`;
+}
+console.log(onShelf());
+console.log(turns());

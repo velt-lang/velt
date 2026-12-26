@@ -163,6 +163,7 @@ pub(super) fn lower_program_kept<'h>(
             .target
             .map_or_else(crate::c_abi::host_triple, str::to_string);
         cx.executor_object = opts.executor_object || super::c_call::wasm32(&cx.target);
+        cx.entries = opts.entries;
         cx.cpu_checks.no_extensions = opts.no_cpu_extensions;
         cx.native_threads = opts.native_threads.to_vec();
         cx.jit = opts.jit;
@@ -211,7 +212,9 @@ pub(super) fn lower_program_kept<'h>(
         // (`Cx::drain`).
         cx.func(Work::Main);
         cx.drain(true);
-        cx.build_iface_glues();
+        while cx.build_iface_glues() {
+            cx.drain(true);
+        }
         cx.build_fn_tables();
         lower_profile::end_pass(pass, pass_start.elapsed());
         cx.shapes_close();

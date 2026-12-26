@@ -42,7 +42,7 @@ const KNOWN: &[(&str, Kind)] = &[
     // the arms of that read are too. The same types, tests and output (#2602).
     (
         "golden/lang/any_literal_chain.velt",
-        Kind::Vir("_Ganyget_116_7b_20next_3a_20dyn_20std_2fprelude_2fdynamic_3a_3aany_3b_20step_3a_20fn_28_29_20_3d_3e_20f64_20throws_20never_20_7d"),
+        Kind::Vir("_Ganyunbox_116_7b_20next_3a_20dyn_20std_2fprelude_2fdynamic_3a_3aany_3b_20step_3a_20fn_28_29_20_3d_3e_20f64_20throws_20never_20_7d"),
     ),
     // Functions held as `any` become a type whose method returns a promise: with variables, that
     // promise may reject with anything, without them with nothing, so the layouts come in another
@@ -53,7 +53,7 @@ const KNOWN: &[(&str, Kind)] = &[
     ),
     (
         "golden/lang/ctor_value_identity.velt",
-        Kind::Vir(" new (f64) => A }"),
+        Kind::Vir("{ c: new (f64) => A }"),
     ),
     ("golden/lang/ctor_values.velt", Kind::Vir("T[]")),
     (
@@ -64,7 +64,6 @@ const KNOWN: &[(&str, Kind)] = &[
         "golden/lang/generator_expression_contextual_type.velt",
         Kind::Rounds,
     ),
-    ("golden/lang/jsx_async_package_provider.velt", Kind::Rounds),
     // With variables every function of the alias `Load` may throw what one of them does (the
     // `TypeError` of `plain`); without them those in the array `loads` throw nothing, as only what
     // is stored there counts. The output is the same: #6611.
@@ -149,19 +148,6 @@ const KNOWN: &[(&str, Kind)] = &[
         "golden/lang/proxy_trap_error_generic_callbacks.velt",
         Kind::Vir("tuple"),
     ),
-    // Closures stored in optional fields of object types and in the arms of a generic interface,
-    // one of which throws (`reduce`'s `TypeError`, an arm's `Error`; #5474): with variables each
-    // function type holds what its own closures throw, for the others nothing; without them all of
-    // the same shape hold that error, so there are more types and conversions (the output is the
-    // same).
-    (
-        "golden/lang/closure_in_literal_argument.velt",
-        Kind::Vir("fns::{closure#2} env"),
-    ),
-    (
-        "golden/lang/any_to_iface_generic_method.velt",
-        Kind::Vir("Result<Option<string>, std/prelude/errors::TypeError>::Ok"),
-    ),
     (
         "golden/std/bigint_errors.velt",
         Kind::Vir("Error | RangeError | PanicError::Error"),
@@ -186,7 +172,7 @@ const KNOWN: &[(&str, Kind)] = &[
     // `review_u1.velt`; the output is the same).
     (
         "golden/lang/generic_callback_fields_reject.velt",
-        Kind::Vir(" () => f64 }"),
+        Kind::Vir("{ f: () => f64 }"),
     ),
     // `passed()` calls `total(rows: (() => number)[][])` outside a `try` with arrows that throw
     // nothing, after a call inside one with a row that throws `E2` (#4944): with variables,
@@ -220,7 +206,7 @@ const KNOWN: &[(&str, Kind)] = &[
     // is the same).
     (
         "golden/lang/any_to_iface_generic_method.velt",
-        Kind::Vir("Result<Option<string>, std/prelude/errors::TypeError>::Ok"),
+        Kind::Vir("{ cause?: unknown }"),
     ),
     // A class field `f: (() => Promise<i64>) | null` written without `throws`, given async
     // closures (#2438): with variables, what they reject with is solved in a second check, as
@@ -232,15 +218,6 @@ const KNOWN: &[(&str, Kind)] = &[
     // closure throws is solved in one more check (#2602). One round however many such callbacks
     // there are (4 against 3 with 1, 5, 20 and 40 of them). The VIR is the same.
     ("golden/lang/any_callback_params.velt", Kind::Rounds),
-    // An `async` closure held as `any` becomes an overload set of signatures that return promises:
-    // with variables these may reject with anything, without them with nothing (#2602, as
-    // `any_method_named_record.velt`; the output is the same).
-    (
-        "golden/lang/overload_set_casts_async.velt",
-        Kind::Vir(
-            "Result<Promise<f64, dyn std/prelude/dynamic::any>, dyn std/prelude/dynamic::any>::Ok",
-        ),
-    ),
     // Promises held as `any` that a program stores as a `Promise<number>` where no site is known
     // (#5489): without variables a promise that rejects with `unknown` is made too, so there are
     // more layouts (#2602; every rejection is caught, the output is the same).
@@ -280,14 +257,7 @@ const KNOWN: &[(&str, Kind)] = &[
     // `Q = () => Promise<number, E1>`: with variables `P`'s promise is known to reject with `E1`.
     (
         "site_vars_identity/review_rv5_c2.velt",
-        Kind::Vir(" () => Promise<f64, E1> }"),
-    ),
-    // `async` functions that throw, stored as `(n) => string | Promise<string>`.
-    (
-        "golden/lang/module_async_callback_throws.velt",
-        Kind::Vir(
-            "Result<Promise<string, std/prelude/errors::Error> | string, std/prelude/errors::TypeError>::Ok",
-        ),
+        Kind::Vir("{ g: () => Promise<f64, E1> }"),
     ),
     // A `const` read before it is set, in a closure called in a `try`, as in
     // `const_read_before_initialization_caught.velt` above: without variables the `catch` misses
@@ -299,6 +269,52 @@ const KNOWN: &[(&str, Kind)] = &[
     // The same VIR, a round later.
     ("golden/lang/any_held_promises_forms.velt", Kind::Rounds),
     ("golden/lang/field_init_rejects.velt", Kind::Rounds),
+    // The same VIR and output, a round later.
+    (
+        "golden/bugs/lower_adapted_closure_kept.velt",
+        Kind::Rounds,
+    ),
+    ("golden/lang/let_promise_assigned_site.velt", Kind::Rounds),
+    ("golden/lang/overload_nullable_result.velt", Kind::Rounds),
+    ("golden/lang/promise_error_stores.velt", Kind::Rounds),
+    ("golden/lang/thrown_union_beside_job.velt", Kind::Rounds),
+    ("golden/std/promise_handed_over_rejects.velt", Kind::Rounds),
+    ("site_vars_identity/review_b8.velt", Kind::Rounds),
+    // With variables each function type and promise has the errors of what is stored in it; without
+    // them those of others of its shape too, so there are more layouts, or they come in another
+    // order (the output is the same).
+    (
+        "golden/lang/finally_shared_exits.velt",
+        Kind::Vir("Result<f64, std/prelude/errors::Error>::Ok"),
+    ),
+    (
+        "golden/lang/proxy_record_throws_plain.velt",
+        Kind::Vir("{ cause?: unknown }"),
+    ),
+    (
+        "golden/std/http_server/handler_mutex_closure_returns.velt",
+        Kind::Vir("IoError | T0 | T1::IoError"),
+    ),
+    (
+        "site_vars_identity/review_sp9.velt",
+        Kind::Vir("Result<void, E1>::Ok"),
+    ),
+    (
+        "site_vars_identity/review_sp10.velt",
+        Kind::Vir("Result<void, E1>::Ok"),
+    ),
+    // One round more with variables, to the same VIR (#7271).
+    ("golden/lang/bounds_met_by_wider_bounds.velt", Kind::Rounds),
+    ("golden/lang/generator_expr_fewer_params.velt", Kind::Rounds),
+    ("golden/lang/module_arrow_fewer_fields.velt", Kind::Rounds),
+    ("golden/lang/nested_fn_before_local.velt", Kind::Rounds),
+    ("golden/lang/object_type_generic_alias_rejects.velt", Kind::Rounds),
+    ("golden/lang/object_type_two_places_rejects.velt", Kind::Rounds),
+    // The promise of a rejected `any` is started by another function of std's (#7271).
+    (
+        "golden/lang/rejected_closure_object_panics.velt",
+        Kind::Vir("static# align= \" at std/lang/hooks/sched.velt::\""),
+    ),
 ];
 
 /// Where the VIR starts in what [`vir`] returns for a program that builds.

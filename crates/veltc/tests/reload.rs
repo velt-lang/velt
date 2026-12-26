@@ -177,8 +177,17 @@ struct Run<'d> {
     background: HashMap<String, Background>,
 }
 
-fn run_case(case: &Path, mode: Mode) -> Result<(), String> {
-    run_case_with(case, mode, &[], &[]).map(drop)
+/// `case`, with each warm version also built cold and compared (`VELT_DEV_VERIFY=1`), and the
+/// build cache in `cache`. In a cache other tests use too, one of them may store prebuilt code of
+/// std between the warm build and the cold one, which then takes it: two versions that differ.
+fn run_case(case: &Path, mode: Mode, cache: &Path) -> Result<(), String> {
+    let cache = cache.to_str().expect("a UTF-8 temporary directory");
+    let env = [("VELT_DEV_VERIFY", "1"), ("VELT_BUILD_CACHE", cache)];
+    let log = run_case_with(case, mode, &[], &env)?;
+    match log.lines().find(|l| l.contains("is not the cold one")) {
+        Some(line) => Err(format!("{}: {line}", case.display())),
+        None => Ok(()),
+    }
 }
 
 /// [`run_case`] with `velt dev` given `flags` besides the mode's and `env`: the transcript.
@@ -227,13 +236,11 @@ fn run_case_with(
     Ok(dev.map(|d| d.transcript()).unwrap_or_default())
 }
 
-/// Warm reloads stay exercised while `velt dev` leaves them off by default (#3822): a server's
-/// body edit, with `VELT_DEV_WARM=1`, is checked from the kept check and swapped in.
+/// A server's body edit is checked from the kept check and swapped in.
 #[test]
-fn a_body_edit_reloads_warm_when_turned_on() {
+fn a_body_edit_reloads_warm() {
     let case = root().join("tests/reload/hello_server");
-    let log = run_case_with(&case, Mode::Jit, &["-v"], &[("VELT_DEV_WARM", "1")])
-        .unwrap_or_else(|e| panic!("{e}"));
+    let log = run_case_with(&case, Mode::Jit, &["-v"], &[]).unwrap_or_else(|e| panic!("{e}"));
     assert!(log.contains("sema (warm)"), "no warm reload:\n{log}");
     // What was lowered again is said with every save: a splice names its functions.
     let lowered = |l: &&str| l.starts_with("velt dev: lowered ");
@@ -324,6 +331,15 @@ fn a_module_that_comes_back_unchanged_reloads() {
     std::fs::rename(&away, &word).unwrap();
     dev.wait_stdout(Mark::default(), "a2")
         .unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// `VELT_DEV_WARM=off` checks every version from its sources.
+#[test]
+fn no_edit_reloads_warm_when_turned_off() {
+    let case = root().join("tests/reload/hello_server");
+    let log = run_case_with(&case, Mode::Jit, &["-v"], &[("VELT_DEV_WARM", "off")])
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!log.contains("sema (warm)"), "a warm reload:\n{log}");
 }
 
 impl Run<'_> {
@@ -435,6 +451,7 @@ reload_goldens! {
     awaited_in_loop
     closed_server_exits
     closure_captures
+    closure_removed
     compile_error
     console_program
     counted_change
@@ -456,6 +473,7 @@ reload_goldens! {
     os_random
     panic_restarts
     proxy_dropped
+    returned_pair
     root_script_state
     shared_counter
     signature_change
@@ -486,6 +504,8 @@ fn reload_golden(name: &str) {
     }
     let case = root().join("tests/reload").join(name);
     let mut failures = vec![];
+    // One cache for both modes, which run one after the other.
+    let cache = TestDir::new();
     for mode in [Mode::Jit, Mode::Exe] {
         if let Some((.., issue)) = KNOWN_FAILING
             .iter()
@@ -494,7 +514,7 @@ fn reload_golden(name: &str) {
             println!("reload: {name} {mode:?} skipped here, known to fail ({issue})");
             continue;
         }
-        if let Err(msg) = run_case(&case, mode) {
+        if let Err(msg) = run_case(&case, mode, cache.path()) {
             failures.push(format!("{name} {mode:?}: {msg}"));
         }
     }

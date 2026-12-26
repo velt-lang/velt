@@ -189,12 +189,19 @@ export function pushByte(buf: Mut<string>, b: u8): void {
   } else if ((w2 & (INLINE | INLINE_WIDE)) == INLINE) {
     const len = ((w2 >> 56) & 0x1f) as usize;
     if (len < (INLINE_MAX as usize)) {
-      const here = strDataAddress(buf);
+      // Word 2 holds the tag in byte 23, and is stored whole: the next append, and the copy of the
+      // finished string, read it whole, and a CPU makes such a read wait for a narrower store.
+      const at = strDataAddress(buf);
+      const grown = w2 + (1 << 56);
       // SAFETY: `buf`'s own 24 bytes, inline ASCII with room: the byte after its `len` (0 until
-      // now), then byte 23, the tag, with the new length (as `appendInline`).
+      // now) in word 2, or before it, and the tag with the new length.
       unsafe {
-        addressStore<u8>(here + len, b);
-        addressStore<u8>(here + 23, (0x80 | (len + 1)) as u8);
+        if (len < 16) {
+          addressStore<u8>(at + len, b);
+          addressStore<u64>(at + 16, grown);
+        } else {
+          addressStore<u64>(at + 16, grown | ((b as u64) << (((len - 16) * 8) as u64)));
+        }
       }
       return;
     }
