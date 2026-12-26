@@ -161,7 +161,9 @@ impl<'h> Cx<'h> {
             cycle_roots: |()| () => cx.lw().cycle_roots();
             has_cycle_roots: |()| () => cx.lw().has_cycle_roots();
             traces_any: |()| () => cx.traces_any();
+            never_made: |d| DefId => cx.never_made_def(d);
             never_taken: |()| () => cx.lw().never_taken();
+            no_cause: |d| DefId => cx.no_cause(d);
             cpu_check: |d| DefId => cx.cpu_check(d);
             debug_info: |()| () => cx.debug.is_some();
             entry_no_steps: |()| () => cx.entry_takes_no_steps();
@@ -224,6 +226,7 @@ impl<'h> Cx<'h> {
             literal_order: |at| velt_common::Span => cx.literal_entry(at);
             module_hook: |n| String => cx.lw().module_hook_live(&n);
             needs_drop: |t| TyId => cx.needs_drop(t);
+            new_tags: |from, to| TyId, TyId => cx.lw().new_tags(from, to);
             tracked: |t| TyId => cx.tracked(t);
             object: |t| TyId => cx.obj_agg(t);
             own_clone: |t| TyId => cx.own_clone(t);

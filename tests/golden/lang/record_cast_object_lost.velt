@@ -1,0 +1,85 @@
+// check: no leaks
+// A record cast to an object type through `unknown` where no view of it works (#6114): a value
+// the record can't hold, a field whose object would be converted at each read, an object the
+// program spreads. The cast copies the entries, so a write the record would not see stops with a
+// `TypeError`, which a `catch` takes, before it changes the copy. (Node writes the one object.)
+type Flags = { p: number; s?: number };
+const r: Record<string, string | number> = { p: 1 };
+const o = r as unknown as Flags;
+let calls = 0;
+
+function next(): number {
+  calls++;
+  return 2;
+}
+
+try {
+  o.s = undefined;
+} catch (e) {
+  console.log(String(e));
+}
+const set = () => {
+  try {
+    o.p = next();
+  } catch (e) {
+    console.log(e instanceof TypeError, calls);
+  }
+};
+set();
+console.log(r.p, o.p, o.s);
+
+type Part = { a: { n: number }; k: number };
+const u: Record<string, unknown> = { a: { n: 1 }, k: 1 };
+const part = u as unknown as Part;
+try {
+  part.k++;
+} catch (e) {
+  console.log((e as Error).name);
+}
+try {
+  part["k"] += 2;
+} catch (e) {
+  console.log((e as Error).name);
+}
+type Loose = { a: { n: number }; k?: number };
+const loose = u as unknown as Loose;
+try {
+  delete loose.k;
+} catch (e) {
+  console.log(String(e));
+}
+console.log(part.k, u.k, part.a.n, loose.k);
+
+type Point = { x: number };
+const q: Record<string, number> = { x: 1, y: 2 };
+const point = q as unknown as Point;
+try {
+  point.x = 3;
+} catch (e) {
+  console.log((e as Error).name);
+}
+console.log({ ...point }, q);
+
+// Only read: nothing stops.
+type Size = { w: number };
+const sizes: Record<string, number> = { w: 4 };
+const size = sizes as unknown as Size;
+console.log(size.w, { ...size });
+
+// A write to what a field holds, where the record holds it at another type: it would go to a copy.
+{
+  const r: Record<string, { z: number }> = { a: { z: 1 } };
+  const o = r as unknown as { a: { z: number; y?: number } };
+  try {
+    o.a.z = 5;
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+  const a = o.a;
+  try {
+    a.z = 5;
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+  console.log(r["a"].z);
+}

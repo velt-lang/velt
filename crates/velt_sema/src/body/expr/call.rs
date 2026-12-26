@@ -402,13 +402,7 @@ impl FnCx<'_, '_> {
         let closure = match &f.kind {
             H::Local(l, _) => self.f.closure_consts.get(l).copied(),
             // A module-level `const` holding the closure, called from a function.
-            H::Global(g) => match self.cx.global(*g) {
-                Some(g) if !g.mutable => match g.init.as_ref().map(|i| &i.kind) {
-                    Some(H::Closure(c)) => Some(*c),
-                    _ => None,
-                },
-                _ => None,
-            },
+            H::Global(g) => self.global_closure_const(*g),
             _ => None,
         };
         // `f(rq)` for `f: (rq: Ctx, ...args: A) => R` in a generic body: what `A` is is known
@@ -575,14 +569,17 @@ impl FnCx<'_, '_> {
         }
         let recv = match &object.kind {
             ast::ExprKind::Super => return self.super_call(prop, args, exp, span),
-            _ => {
-                // A narrowed union that may hold a view stays the union (`union_view`).
-                self.view_receiver = super::member::is_name(object);
-                let shared = self.shared_method_object(object, &prop.name);
-                let recv = shared.unwrap_or_else(|| self.member_receiver(object, prop, true));
-                self.view_receiver = false;
-                recv
-            }
+            _ => match self.tried_object(object) {
+                Some(tried) => tried,
+                None => {
+                    // A narrowed union that may hold a view stays the union (`union_view`).
+                    self.view_receiver = super::member::is_name(object);
+                    let shared = self.shared_method_object(object, &prop.name);
+                    let recv = shared.unwrap_or_else(|| self.member_receiver(object, prop, true));
+                    self.view_receiver = false;
+                    recv
+                }
+            },
         };
         let recv = self.record_present_member(recv, &prop.name);
         let recv = self.rest_receiver(recv, &prop.name);
