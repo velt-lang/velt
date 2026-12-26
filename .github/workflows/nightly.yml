@@ -8,7 +8,8 @@
 # (bench/nightly.sh), the build-speed yardstick (bench/compile/scale/yardstick.py), the
 # WebAssembly goldens on Windows and macOS, every golden by units (`golden-units`, `VELT_UNITS=2`,
 # #2943, in shards, and the goldens of overrides and classes with `VELT_UNITS=1`; one issue per
-# golden that fails, `golden-units-report`), every golden checked with and without the table of
+# golden that fails, `golden-units-report`), every golden's release build with
+# dead stack slots filled with a pattern (`golden-slots`, #7474), every golden checked with and without the table of
 # what std's functions throw (`std-known`, #2501), and the
 # deletion of superseded build caches
 # (`cache-prune`). At 05:07 UTC, when the macOS runners are less busy, a second run
@@ -30,7 +31,7 @@ on:
       only:
         description: Run only one job (all = every job, flake included).
         type: choice
-        options: [all, gate, stress, stress-rt, oracle, workerd, bench, yardstick, wasm, flake, cache, headers, units, ct, db]
+        options: [all, gate, stress, stress-rt, oracle, workerd, bench, yardstick, wasm, flake, cache, headers, units, slots, ct, db]
         default: all
       stress_minutes:
         description: "stress-rt: minutes per OS (the scheduled run: 20; a soak: 60)."
@@ -584,6 +585,39 @@ jobs:
           name: golden-units-${{ strategy.job-index }}
           path: ${{ runner.temp }}/units
           if-no-files-found: ignore
+
+  # Every golden's release build through LLVM with each shared stack slot filled with a pattern where
+  # its local starts and where it ends (`VELT_SLOT_MARKS=poison`, velt_codegen_llvm
+  # `function/lifetimes.rs`, #7474), and with the checking allocator: a value read outside the span
+  # the compiler gave it shows as wrong output here, where in a program it would only when another
+  # local happens to have the place.
+  golden-slots:
+    if: github.event.schedule != '7 5 * * *' && ((inputs.only || 'all') == 'all' || inputs.only == 'slots')
+    name: golden-slots (${{ matrix.shard }})
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1/8", "2/8", "3/8", "4/8", "5/8", "6/8", "7/8", "8/8"]
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          tools: false
+      - uses: ./.github/actions/zig
+        with:
+          working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
+      - name: the shard's release goldens, dead slots filled
+        env:
+          VELT_SLOT_MARKS: poison
+          VELT_GOLDEN_MODES: release
+          VELT_GOLDEN_LLVM: all
+          VELT_DEBUG_ALLOC: "1"
+          VELT_GOLDEN_SHARD: ${{ matrix.shard }}
+        run: |
+          set -o pipefail
+          VELT_GOLDEN_REPORT="$GITHUB_STEP_SUMMARY" cargo test --workspace --test golden
 
   # One issue per golden that failed by units on main (scripts/golden-units-failures.py reads the
   # failed legs' logs): an open issue carrying the golden's marker gets a comment, else an issue
