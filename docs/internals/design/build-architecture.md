@@ -92,7 +92,8 @@ With `VELT_UNITS=auto` a check or build goes by units where a unit of std kept o
 program and that pays (below), and as a whole program otherwise, with the same answer and without a
 word about it (`VELT_UNITS_SAY=1` says which). With nothing set every check and build is
 whole-program. `VELT_UNITS=always` is `auto`, also where it costs more, which tests of this way ask
-for; with `VELT_UNITS=off` `velt cache warm` makes no unit either. A program built from the unit does
+for, and says on the error output when no unit is on disk; with `VELT_UNITS=off` (or `0`, `no`,
+`false`) `velt cache warm` makes no unit either. `velt` refuses any other value. A program built from the unit does
 the same as one built without it but is not byte for byte the same, so builds of one source may
 differ between machines, or before and after the unit is made: a release build is not to take it with
 nothing asked for. The unit is made on the user's machine, by `velt cache warm`, which the installers start in the background; no release

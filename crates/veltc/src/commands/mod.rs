@@ -39,6 +39,12 @@ pub use build::{build_options, exit_code, failure_code, report};
 /// Run `cmd` and return the process exit code (`velt run` exits directly with the program's code).
 pub fn execute(cmd: Command) -> ExitCode {
     velt_codegen_llvm::set_probe_memo(&crate::build_cache::ClangProbes);
+    if !matches!(cmd, Command::Version | Command::Ask(_)) {
+        if let Err(msg) = crate::driver::all_std::check_setting() {
+            style::error(&msg);
+            return ExitCode::from(2);
+        }
+    }
     let result = match cmd {
         Command::Version => {
             println!("{}", version::version_line());
