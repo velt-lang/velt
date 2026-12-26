@@ -1,0 +1,36 @@
+// `Object.prototype.toString.call` of a proxy asks its `get` trap for the tag, also over a record or an
+// object that the program wrote a tag to: what the trap hides isn't shown.
+interface Bag {
+  a: number;
+  [k: string]: any;
+}
+
+const T = Symbol.toStringTag;
+
+function text(v: any): string {
+  return Object.prototype.toString.call(v);
+}
+
+function row(target: any): string {
+  const hides: any = { get: (t: any, k: any): any => (k === T ? undefined : t[k]) };
+  const gives: any = { get: (t: any, k: any): any => (k === T ? "P" : t[k]) };
+  const inner: any = new Proxy(target, hides);
+  return [
+    text(target),
+    text(new Proxy(target, {})),
+    text(inner),
+    text(new Proxy(target, gives)),
+    text(new Proxy(inner, {})),
+  ].join(" ");
+}
+
+const rec: Record<string | symbol, any> = {};
+rec.a = 1;
+rec[T] = "T";
+console.log(row(rec));
+
+// An object that keeps the keys its type lacks.
+const bag: Bag = { a: 1 };
+const o: any = bag;
+o[T] = "T";
+console.log(row(o));

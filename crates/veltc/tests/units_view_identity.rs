@@ -220,6 +220,14 @@ fn a_cast_that_makes_a_view_makes_it_by_units() {
     run_by_units(&["lang/object_view_concat_hint"]);
 }
 
+/// A cast that can't make a view stops, as in a whole-program run: std's unit has `JSON`, and the
+/// record a `JSON.parse` returns made a view of a program that parses nothing, whose other casts
+/// were copies then (velt_sema `record_cast_views/held.rs`).
+#[test]
+fn a_cast_refused_as_a_view_stops_by_units() {
+    run_by_units(&["lang/object_view_refused_class_throws"]);
+}
+
 /// A class instance cast to an object type through `unknown` is a view of it (velt_vir
 /// `any_view.rs`), and a build by units makes it as a whole-program build does: its walk loads
 /// `Proxy`'s global module where the check expects views, so the view maker (`[PROXY_VIEW]`)
