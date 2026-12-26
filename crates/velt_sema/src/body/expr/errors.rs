@@ -193,7 +193,7 @@ impl FnCx<'_, '_> {
         });
         if self.error_rules() && read {
             // `e: unknown` is the thrown value whatever is known to throw (a runtime fault too).
-            let value = pat.and_then(|p| Some((p, self.catches_value(p)?)));
+            let value = pat.and_then(|p| Some((p, self.catches_value(p, blk)?)));
             let fault = self.catches_nothing(&srcs);
             match (self.cx.common_error(), value) {
                 (Some(t), Some((p, ty))) => {

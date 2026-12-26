@@ -138,6 +138,8 @@ mod caller_aliases;
 mod caller_stores;
 mod callers_own;
 mod can_throw;
+#[cfg(test)]
+pub(crate) use can_throw::ignoring_errors_of;
 mod cell_fields;
 mod cells;
 mod cfg;

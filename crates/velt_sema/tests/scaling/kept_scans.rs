@@ -68,9 +68,8 @@ fn frozen_types_are_not_compared_with_every_type() {
     assert_linear_counted(&[20, 60], load, ["pairs"], pairs, 1.5);
 }
 
-/// Two types of `n` levels, each holding the next one twice, with a function written without
-/// `throws` at the bottom: they differ in what it throws, and at last in a field of the first level.
-/// A copy to one is compared with a write to the other.
+/// Two types of `n` levels, each holding the next one twice, with a function at the bottom: written
+/// alike but for a field of the first level. A copy to one is compared with a write to the other.
 fn spelled_twice(n: usize) -> String {
     let spelled = |p: &str, last: &str| {
         let level = |i: usize| match (i, i + 1 == n) {
@@ -89,16 +88,16 @@ fn spelled_twice(n: usize) -> String {
     )
 }
 
+/// What is written alike in the two is one type (a function type throws the one error type wherever
+/// it is written), so only the first level is compared, however many are below it.
 #[test]
-fn types_spelled_twice_are_compared_once_per_part() {
+fn types_spelled_twice_are_compared_at_their_difference() {
     let pairs = || [check_work().alike_pairs];
-    let load = |n| load_src(&spelled_twice(n));
-    assert_linear_counted(&[6, 14], load, ["pairs"], pairs, 1.5);
     let _serial = serial();
-    assert!(
-        counted_work(&load(14), &pairs)[0] >= 14,
-        "no part is compared"
-    );
+    let work = |n| counted_work(&load_src(&spelled_twice(n)), &pairs)[0];
+    let (few, many) = (work(6), work(14));
+    assert!(few > 0, "no part is compared");
+    assert_eq!(few, many, "pairs compared for 6 levels and for 14");
 }
 
 /// A generic function that converts `n` object types of its own to `any`, called with ten types, in a

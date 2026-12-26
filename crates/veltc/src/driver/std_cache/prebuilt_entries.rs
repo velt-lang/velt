@@ -77,10 +77,11 @@ const TESTS_ONLY: &[&str] = &[
 /// `Err` where the world's code reads (`read`) a fact its code doesn't note (`noted`): the object
 /// would leave out the path of the programs that do.
 pub(in crate::driver::std_cache) fn facts_are_on(
-    noted: &[String],
+    noted: &[(String, String)],
     read: &[String],
 ) -> Result<(), String> {
-    let off = (read.iter()).find(|r| !noted.contains(r) && !TESTS_ONLY.contains(&r.as_str()));
+    let off = (read.iter())
+        .find(|r| !noted.iter().any(|(_, n)| n == *r) && !TESTS_ONLY.contains(&r.as_str()));
     match off {
         Some(fact) => Err(format!(
             "its code reads `stdUsed({fact:?})`, which is off in it: add it to `FACTS`"
@@ -149,6 +150,47 @@ fn names_of(program: &vir::Program, f: &vir::Function) -> Names {
     n
 }
 
+/// The facts of `noted` (with the function that notes each) which the object notes: those of the
+/// functions its exports reach. The world has more, whose code no program that links the object runs:
+/// a fact of theirs would only make each such program compile what it switches on.
+pub(in crate::driver::std_cache) fn noted_in<'n>(
+    program: &vir::Program,
+    noted: &'n [(String, String)],
+) -> Vec<&'n str> {
+    let exported = |(_, f): &(usize, &vir::Function)| f.linkage == Linkage::Export;
+    let mut todo: Vec<usize> = (program.funcs.iter().enumerate())
+        .filter(exported)
+        .map(|(i, _)| i)
+        .collect();
+    let mut reached = HashSet::new();
+    while let Some(i) = todo.pop() {
+        if reached.insert(i) {
+            todo.extend(names_of(program, &program.funcs[i]).funcs);
+        }
+    }
+    let symbols: Vec<&str> = (reached.iter())
+        .map(|&i| program.funcs[i].symbol.as_str())
+        .collect();
+    let stays = |name: &str| {
+        let own = velt_vir::mangle::mangle(name);
+        symbols.iter().any(|s| is_of(s, &own))
+    };
+    let mut out: Vec<&str> = (noted.iter())
+        .filter(|(by, _)| stays(by))
+        .map(|(_, fact)| fact.as_str())
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// Is `symbol` that of the function whose symbol is `own`, of an instance of it or of a part of its
+/// code (`_LA`, `$poll`), also as an entry?
+fn is_of(symbol: &str, own: &str) -> bool {
+    let symbol = symbol.strip_prefix(PREFIX).unwrap_or(symbol);
+    (symbol.strip_prefix(own)).is_some_and(|rest| rest.is_empty() || rest.starts_with(['_', '$']))
+}
+
 /// The functions of `program`, the world of `hir`, that can be entries: each one's index, its
 /// symbol, and whether it is the one its callers' sites are passed to.
 pub(in crate::driver::std_cache) fn roots(
@@ -204,12 +246,7 @@ pub(in crate::driver::std_cache) fn export(
         .collect();
     let two_copies = |g: usize| {
         let symbol = &program.funcs[g].symbol;
-        !entries.contains(&g)
-            && (addressed.iter()).any(|a| {
-                symbol
-                    .strip_prefix(a.as_str())
-                    .is_some_and(|rest| rest.is_empty() || rest.starts_with(['_', '$']))
-            })
+        !entries.contains(&g) && (addressed.iter()).any(|a| is_of(symbol, a))
     };
     // Why a function's own code can't be in the object: state only the program can keep, or what
     // lowering has to see in the program's own code to lower the rest of it by.

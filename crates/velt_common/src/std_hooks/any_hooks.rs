@@ -246,11 +246,11 @@ macro_rules! with_any_hooks {
             never_pass => lang_hooks_never_args, "neverPass", sig((move any, bool) -> void), lowered;
             // json_fault.velt: loaded with `JSON.stringify`.
             /// What the program's code called by `JSON.stringify` threw, kept (`velt_vir` `any_threw.rs`).
-            json_threw => lang_hooks_json_fault, "jsonThrew", sig((move any) -> void), lowered;
+            json_threw => lang_hooks_json_fault, "jsonThrew", sig((move Error) -> void), lowered;
             /// The text of `JSON.stringify(value, replacer)`, or what was kept thrown (`velt_sema` `json_layout.rs`).
-            json_checked => lang_hooks_json_fault, "jsonChecked", sig((move string) -> string throws any);
+            json_checked => lang_hooks_json_fault, "jsonChecked", sig((move string) -> string throws Error);
             /// `JSON.stringify` throws what was kept (text_faults.rs).
-            json_throw => lang_hooks_json_fault, "jsonThrow", sig(() -> never throws any);
+            json_throw => lang_hooks_json_fault, "jsonThrow", sig(() -> never throws Error);
             // any_sym.velt: a symbol constant key of an `any` in a program without `Proxy` (#5353): a
             // record's own table of symbol keys, else the member the symbol names.
             /// `o[KEY]` (`dynamic_member.rs`, `dynamic_write.rs`).

@@ -10,7 +10,7 @@ caught_error_copies.velt:9:15: error: `&&` tells nothing here: a caught error is
 caught_error_copies.velt:10:15: error: this condition tells nothing here: a caught error is always an `Error`
   = note: to see a thrown value that is no `Error`, write `catch (e: unknown)`
 
-caught_error_copies.velt:11:13: error: `switch` tells nothing here: a caught error is always an `Error`
+caught_error_copies.velt:11:26: error: `switch` tells nothing here: a caught error is always an `Error`
   = note: to see a thrown value that is no `Error`, write `catch (e: unknown)`
 
 caught_error_copies.velt:12:13: error: `switch` tells nothing here: a caught error is always an `Error`
