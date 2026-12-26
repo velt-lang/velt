@@ -110,6 +110,7 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
                     warm_reloads: 0,
                     kept_lowering: sess.kept_lowering.take(),
                     dev_program: sess.dev_program.take().zip(sess.debug_kept.take()),
+                    ahead: Default::default(),
                 };
                 super::swap::serve_reloads(channel, opts.clone(), session, state, &args.build)
             }
