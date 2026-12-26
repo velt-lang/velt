@@ -208,6 +208,15 @@ export function anyEntries(o: any): [string, any][] {
 }
 
 /**
+ * `Object.getPrototypeOf(v)` of an `any`, `unknown` or `object` `v`. The compiler writes the test of
+ * the program's classes here (velt_sema `object_prototypes.rs`), once for the program, and calls
+ * this function for every other such call.
+ */
+export function anyPrototypeOf(v: any): ObjectPrototype | null {
+  return Object.getPrototypeOf(v);
+}
+
+/**
  * `Object.getPrototypeOf(v)` of an `any`, `unknown` or `object` `v` that holds no class instance:
  * an array's or an object's; a function's or a primitive's compares with others, and stops the
  * program where it is shown.

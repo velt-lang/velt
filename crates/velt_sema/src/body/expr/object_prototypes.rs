@@ -108,7 +108,7 @@ impl FnCx<'_, '_> {
         let sty = s.ty;
         let dynamic = self.spreads_dynamic(sty) || self.cx.dynamic(sty).is_some();
         if dynamic && self.cx.ty.opt_payload(sty).is_none() {
-            return self.dynamic_prototype(s, ret, span);
+            return self.any_prototype_of(s, ret, span);
         }
         if self.cx.ty.opt_payload(sty).is_some() {
             let tn = self.cx.display(sty);
@@ -197,7 +197,29 @@ impl FnCx<'_, '_> {
         self.mk(kind, ret, span)
     }
 
-    /// `Object.getPrototypeOf(v)` of an `any`, `unknown` or `object` `v` (of type `ret`): its
+    /// `Object.getPrototypeOf(v)` of an `any`, `unknown` or `object` `v` (of type `ret`): a call of
+    /// the hook `anyPrototypeOf`, whose own body alone holds the test of the program's classes
+    /// ([`Self::dynamic_prototype`]). Written out at each call, it was a few hundred arms, 160 KB of
+    /// code in a large program (#7066).
+    fn any_prototype_of(&mut self, s: hir::Expr, ret: TyId, span: Span) -> hir::Expr {
+        let hook = self.cx.prelude_fn(velt_common::std_hook!(any_prototype_of));
+        if hook.is_none() || self.body_def == hook {
+            return self.dynamic_prototype(s, ret, span);
+        }
+        let Some(any) = self.any_ty() else {
+            return self.error_expr(span);
+        };
+        let s = match s.ty == any {
+            true => s,
+            false => {
+                let s = self.share_if_place(s);
+                self.dynamic_operand(s, any)
+            }
+        };
+        hooks::any_prototype_of(ty::Any::of(s)).emit(self, ret, span)
+    }
+
+    /// `Object.getPrototypeOf(v)` in the hook `anyPrototypeOf` (`v` of type `any`, the result of type `ret`): its
     /// class's prototype, a record's (`null` when made by `Object.create(null)`), else the
     /// prelude's `anyPrototype(v)`. The prototype of a class Velt doesn't name (std's `Date`)
     /// compares with others, and stops with a `TypeError` where it is shown.

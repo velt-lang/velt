@@ -44,6 +44,8 @@ macro_rules! with_object_hooks {
             any_values => lang_hooks_any_object, "anyValues", sig((&any) -> [any]);
             /// `Object.entries(o)` of an `any` (`velt_sema` `object_keys.rs`).
             any_entries => lang_hooks_any_object, "anyEntries", sig((&any) -> [tuple(string, any)]);
+            /// `Object.getPrototypeOf(v)` of any `any`: the one body with the test of the program's classes (`object_prototypes.rs`).
+            any_prototype_of => lang_hooks_any_object, "anyPrototypeOf", sig((&any) -> or_null(ObjectPrototype));
             /// `Object.getPrototypeOf(v)` of an `any` holding no class instance (`object_prototypes.rs`).
             any_prototype => lang_hooks_any_object, "anyPrototype", sig((&any) -> or_null(ObjectPrototype));
             /// `Object.getPrototypeOf(r)` of an `any` holding a record.
