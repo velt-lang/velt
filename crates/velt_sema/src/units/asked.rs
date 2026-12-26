@@ -38,6 +38,10 @@ use crate::units::{kind, Stage, NO_MODULE};
 pub(crate) enum Question {
     /// Does the program load `Proxy`, and may a value be one (`FnCx::uses_proxy`)?
     Proxy,
+    /// May a value be a typed proxy: does the program construct one, or see an object as another
+    /// type's (`FnCx::program_makes_proxies`)? Asked where [`Question::Proxy`] says yes, which a
+    /// body of `Proxy`'s own modules is told in every program that has them.
+    TypedProxies,
     /// Which classes extend this one?
     Subclasses(DefId),
     /// Which types implement this interface, or one that extends it?
@@ -102,6 +106,7 @@ crate::units::codec::enums! {
         10 => NullPrototype,
         11 => Constructor,
         12 => RecordAccessors,
+        19 => TypedProxies,
     }
 }
 
@@ -110,6 +115,9 @@ impl Question {
     fn changed(self, cx: &Ctx, d: DefId, own: &OwnTypes) -> bool {
         match self {
             Question::Proxy => super::glue::proxy_differs(cx, d),
+            Question::TypedProxies => {
+                cx.object_impls.views.expected || cx.object_copies.makes_proxies != Some(false)
+            }
             Question::Subclasses(c) => own.bases.contains(&c),
             Question::Implementers(i) => {
                 (own.ifaces.iter()).any(|&x| x == i || cx.iface_extends_def(x, i, 0))
@@ -220,6 +228,8 @@ pub(crate) fn answered_otherwise(cx: &mut Ctx) -> Vec<DefId> {
     if cx.unit_sums.asked.values().any(asks) {
         crate::body::settle_program_facts(cx);
     }
+    // Found once, for [`Question::TypedProxies`].
+    cx.program_constructs_proxies();
     let cx = &*cx;
     let own = OwnTypes::of(cx);
     let changed = |d: DefId, qs: &[Question]| qs.iter().any(|q| q.changed(cx, d, &own));
@@ -239,8 +249,13 @@ pub(crate) fn is_answered_otherwise(cx: &mut Ctx, d: DefId) -> bool {
         return false;
     };
     let settled = cx.object_copies.trap_proxies.is_some();
-    if !settled && qs.iter().any(|q| matches!(q, Question::Facts(_))) {
+    let facts = !settled && qs.iter().any(|q| matches!(q, Question::Facts(_)));
+    let proxies = qs.contains(&Question::TypedProxies);
+    if facts {
         crate::body::settle_program_facts(cx);
+    }
+    if proxies {
+        cx.program_constructs_proxies();
     }
     let mut own = std::mem::take(&mut cx.units_walk.own);
     own.add(cx);
@@ -281,8 +296,10 @@ impl Ctx<'_> {
         let noted = match self.units_stage {
             Stage::Std => true,
             // In one context std's bodies are checked with the program's modules there, and its
-            // `Proxy`, but none of its types.
-            Stage::Both => self.checks_std_first() && q != Question::Proxy,
+            // `Proxy` and what makes proxies, but none of its types.
+            Stage::Both => {
+                self.checks_std_first() && !matches!(q, Question::Proxy | Question::TypedProxies)
+            }
             Stage::App => false,
         };
         if noted && q != Question::Pass {

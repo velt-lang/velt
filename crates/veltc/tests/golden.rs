@@ -516,6 +516,11 @@ fn check_runs(
             // Not in the program's directory, where a program could write a file of that name.
             let key_file = work.join(format!("key-{}", mode.unwrap_or("debug")));
             let arm = |build: &mut Command, exe: bool| {
+                // A wrong answer of lower/can_throw/ stops the build (a program built outside the
+                // goldens is lowered again), unless this run compares its answers.
+                if std::env::var_os("VELT_CAN_THROW").is_none() {
+                    build.env("VELT_CAN_THROW", "strict");
+                }
                 if let Some(skip) = skip {
                     let salt = skip.salt(f, rel, build, exe, &vars, &dir);
                     skip.arm(build, &salt, &key_file);

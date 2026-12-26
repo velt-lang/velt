@@ -8,6 +8,10 @@ pub(super) struct Cx<'h> {
     pub(super) hir: Whole<'h>,
     /// Which functions and function types throw (can_throw/), once asked, and the instances asked.
     pub(super) can_throw: Option<std::rc::Rc<super::can_throw::CanThrow>>,
+    /// The functions lowering found an error to leave that the answers said throw nothing, and
+    /// those of the passes before, which the answers count (`FnLower::own_error`).
+    pub(super) missed: std::collections::BTreeSet<DefId>,
+    pub(super) counted_missed: std::collections::BTreeSet<DefId>,
     pub(super) answered_shapes: super::can_throw::AnsweredShapes,
     pub(super) instances_throw: FxHashMap<(DefId, Vec<TyId>), bool>,
     /// The prelude's `Proxy` class type, once looked up (proxy_throws.rs).

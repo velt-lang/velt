@@ -160,6 +160,7 @@ pub(super) fn isolate_from(
     mut holds: Option<Holds>,
 ) -> Isolate {
     let by_name = targets::ByName::default();
+    let defs = cx.defs.len();
     let is_std = |cx: &Ctx, m: usize| cx.modules[m].is_std;
     let mut seen: FxHashSet<DefId> = stop.clone();
     let mut types: FxHashSet<TyId> = FxHashSet::default();
@@ -189,6 +190,11 @@ pub(super) fn isolate_from(
             continue;
         }
         out.fns.push(d);
+        debug_assert_eq!(
+            cx.defs.len(),
+            defs,
+            "ICE: a definition made after its methods were listed by name"
+        );
         let mut calls = Calls::default();
         if let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] {
             walk::block(&f.body.block, &mut calls);

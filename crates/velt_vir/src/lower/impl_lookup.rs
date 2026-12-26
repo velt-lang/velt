@@ -61,10 +61,7 @@ impl super::Cx<'_> {
                 };
                 let imp = self.hir.imp(i);
                 let mut fits = |k: usize, binds: &mut _| {
-                    (imp.iface_args.get(k)).is_some_and(|&h| {
-                        self.match_ty(h, iargs[k], binds)
-                            || imp.generics == 0 && self.canon(h) == iargs[k]
-                    })
+                    (imp.iface_args.get(k)).is_some_and(|&h| self.fits(h, iargs[k], binds))
                 };
                 if used.iter().all(|&k| fits(k, &mut binds))
                     && !self.hir.extension_impls().contains_key(&i)
@@ -197,9 +194,7 @@ impl super::Cx<'_> {
     }
 
     /// Does impl `i` fit `ty` with interface arguments `iargs` (or any), its bounds aside? The one
-    /// place that says so. A value's type is canonical: without type parameters, what an impl is
-    /// written for may name another definition of the same shape, or say that a function throws
-    /// (can_throw/), so it fits as the canonical type too.
+    /// place that says so.
     pub(super) fn impl_shape(
         &mut self,
         i: u32,
@@ -208,15 +203,82 @@ impl super::Cx<'_> {
     ) -> Option<Vec<Option<TyId>>> {
         let imp = self.hir.imp(i);
         let mut binds = vec![None; imp.generics as usize];
-        let one = imp.generics == 0;
-        let fits = (self.match_ty(imp.ty, ty, &mut binds) || one && self.canon(imp.ty) == ty)
+        let fits = self.fits(imp.ty, ty, &mut binds)
             && iargs.is_none_or(|a| {
                 imp.iface_args.len() == a.len()
-                    && (imp.iface_args.iter().zip(a)).all(|(&x, &y)| {
-                        self.match_ty(x, y, &mut binds) || one && self.canon(x) == y
-                    })
+                    && (imp.iface_args.iter().zip(a)).all(|(&x, &y)| self.fits(x, y, &mut binds))
             });
         fits.then_some(binds)
+    }
+
+    /// Is the value's type `ty` what is written as `pat`, whose type parameters it binds? A
+    /// value's type is canonical: `pat` may name another definition of the same shape, or say
+    /// that a function throws (can_throw/), and is that type then too.
+    fn fits(&mut self, pat: TyId, ty: TyId, binds: &mut Vec<Option<TyId>>) -> bool {
+        let before = binds.clone();
+        if self.match_ty(pat, ty, binds) {
+            return true;
+        }
+        *binds = before;
+        if binds.is_empty() || !self.mentions_params(pat) {
+            return self.canon(pat) == ty;
+        }
+        // What its parameters stand for, bound before (by the type an implementation is for) or
+        // here, whatever else differs: with them it is the type, or not.
+        self.bind_params(pat, ty, binds);
+        if binds.iter().all(Option::is_none) {
+            return false;
+        }
+        let unknown = self.intern(TyKind::Error);
+        let known: Vec<TyId> = binds.iter().map(|b| b.unwrap_or(unknown)).collect();
+        self.subst(pat, &known) == ty
+    }
+
+    /// Binds the parameters of `pat` not yet bound to the parts of `ty` in their places.
+    fn bind_params(&self, pat: TyId, ty: TyId, binds: &mut Vec<Option<TyId>>) {
+        let mut all = |xs: &[TyId], ys: &[TyId]| {
+            for (&x, &y) in xs.iter().zip(ys) {
+                self.bind_params(x, y, binds);
+            }
+        };
+        match (self.raw_kind(pat), self.raw_kind(ty)) {
+            (TyKind::Param(n), _) => {
+                if let Some(b) = binds.get_mut(*n as usize) {
+                    b.get_or_insert(ty);
+                }
+            }
+            (TyKind::Adt(a, xs), TyKind::Adt(b, ys)) | (TyKind::Dyn(a, xs), TyKind::Dyn(b, ys))
+                if a == b =>
+            {
+                all(xs, ys);
+            }
+            (TyKind::Tuple(xs), TyKind::Tuple(ys)) => all(xs, ys),
+            (TyKind::Array(x), TyKind::Array(y))
+            | (TyKind::Option(x, _), TyKind::Option(y, _))
+            | (TyKind::Shared(x), TyKind::Shared(y))
+            | (TyKind::Ptr(x), TyKind::Ptr(y)) => all(&[*x], &[*y]),
+            (TyKind::Result(a, b), TyKind::Result(c, d))
+            | (TyKind::Map(a, b), TyKind::Map(c, d))
+            | (TyKind::Promise(a, b), TyKind::Promise(c, d)) => all(&[*a, *b], &[*c, *d]),
+            (
+                TyKind::FnPtr {
+                    params,
+                    ret,
+                    throws,
+                    ..
+                },
+                TyKind::FnPtr {
+                    params: ps,
+                    ret: r,
+                    throws: t,
+                    ..
+                },
+            ) => {
+                all(params, ps);
+                all(&[*ret, *throws], &[*r, *t]);
+            }
+            _ => {}
+        }
     }
 
     /// The bounds of `extend` impl `i` with its type parameters bound to `binds`: per bound,
