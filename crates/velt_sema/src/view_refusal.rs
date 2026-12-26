@@ -98,6 +98,9 @@ struct Uses {
     writes: Vec<Write>,
     /// The names of the fields written through `any` (empty: any name).
     dynamic: Vec<String>,
+    /// The names of all the fields written, whatever the type of the object is there: those above and
+    /// those of a class's instance or an object with methods, whose own field always holds the value.
+    names: FxHashSet<String>,
     /// The types converted to `any`.
     to_any: Vec<TyId>,
 }
@@ -434,11 +437,13 @@ impl Ctx<'_> {
                 || matches!(fit, Fit::Wide(_)) && self.dynamic(self.view_core(*have)).is_some();
             let through_any = uses.dynamic.iter().any(|n| hit(n));
             // A record takes it by its own check.
-            if tag {
-                if through_any || uses.writes.iter().any(|w| hit(&w.name)) {
-                    known.tested.note((from, to), name);
-                }
-            } else if record.is_none()
+            if tag && uses.names.iter().any(|n| hit(n))
+                || self.computed_tag(from, to, (name, *have))
+            {
+                known.tested.note((from, to), name);
+            }
+            if !tag
+                && record.is_none()
                 && !takes_all
                 && through_any
                 && *dynamic.get_or_insert_with(|| known.dynamic.has(self, to))
@@ -623,7 +628,12 @@ impl Ctx<'_> {
         // The writes that fill a spread's new object (`spread_posts.rs`): no view is it.
         let mut fresh: FxHashSet<(Option<TyId>, String)> = FxHashSet::default();
         let mut scan = |e: &Expr, locals: &[LocalDef]| match self.field_write(e, locals) {
-            Some(Ok(w)) => out.writes.push(w),
+            Some(Ok(w)) => {
+                out.names.insert(w.name.clone());
+                if w.at.is_none_or(|t| self.is_object_type(t)) {
+                    out.writes.push(w);
+                }
+            }
             Some(Err(w)) => {
                 fresh.insert((w.at, w.name));
             }
@@ -659,6 +669,9 @@ impl Ctx<'_> {
         }
         let mut known: FxHashSet<String> = out.writes.iter().map(|w| w.name.clone()).collect();
         for (at, name, dynamic) in &self.object_impls.views.writes {
+            if *dynamic || !fresh.contains(&(*at, name.clone())) {
+                out.names.insert(name.clone());
+            }
             if *dynamic {
                 if !out.dynamic.contains(name) {
                     out.dynamic.push(name.clone());
@@ -718,9 +731,6 @@ impl Ctx<'_> {
         let TyKind::Adt(d, _) = self.ty.kind(t) else {
             return None;
         };
-        if !self.is_object_type(t) {
-            return None;
-        }
         let name = self.adt(*d)?.fields.get(*index as usize)?.name.clone();
         let w = Write {
             at: Some(t),

@@ -284,31 +284,44 @@ impl Ctx<'_> {
     /// Is `name` a getter without a setter of class `t`, or of the literal with accessors that
     /// makes objects of type `t`? A write to it is a `TypeError`.
     pub(crate) fn getter_alone(&mut self, t: TyId, name: &str) -> bool {
+        self.accessors_of(t, name) == (true, false)
+    }
+
+    /// Is `name` a getter of class `t`, or of the literal with accessors whose hidden struct is `t`?
+    pub(crate) fn has_getter(&mut self, t: TyId, name: &str) -> bool {
+        self.accessors_of(t, name).0
+    }
+
+    /// Has it a getter `name`, and a setter?
+    fn accessors_of(&mut self, t: TyId, name: &str) -> (bool, bool) {
         let TyKind::Adt(d, _) = self.ty.kind(t) else {
-            return false;
+            return (false, false);
         };
         let d = *d;
         if self.view_class(t) {
             let field = |a: &crate::defs::AdtInfo| a.fields.iter().any(|f| f.name == name);
-            return !self.adt(d).is_some_and(field)
-                && (self.class_members(t).iter())
-                    .any(|m| m.0 == name && m.1.is_some() && m.2.is_none());
+            if self.adt(d).is_some_and(field) {
+                return (false, false);
+            }
+            let members = self.class_members(t);
+            let own = members.iter().find(|m| m.0 == name);
+            return own.map_or((false, false), |m| (m.1.is_some(), m.2.is_some()));
         }
         let d = &d;
         if !self.literal_structs.contains(d) {
-            return false;
+            return (false, false);
         }
         let iface = (self.adt(*d))
             .and_then(|a| a.implements.first())
             .and_then(|b| self.iface(b.iface));
-        iface.is_some_and(|i| {
+        iface.map_or((false, false), |i| {
             let has = |setter: bool| {
                 (i.methods.iter()).any(|m| match m.name.strip_prefix("set ") {
                     Some(n) => setter && n == name,
                     None => !setter && m.is_getter && m.name == name,
                 })
             };
-            has(false) && !has(true)
+            (has(false), has(true))
         })
     }
 
