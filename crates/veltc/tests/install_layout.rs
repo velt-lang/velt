@@ -561,3 +561,147 @@ fn an_installed_toolchain_s_std_snapshot_is_used_until_a_file_changes() {
     assert!(!o.status.success(), "the edited file was not read: {err}");
     assert!(err.contains("console_format"), "{err}");
 }
+
+/// Every file below `dir`, by its path there, with its contents.
+fn tree(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    let mut found = std::collections::BTreeMap::new();
+    let mut dirs = vec![dir.to_path_buf()];
+    while let Some(d) = dirs.pop() {
+        for path in (std::fs::read_dir(d).unwrap().flatten()).map(|e| e.path()) {
+            if path.is_dir() {
+                dirs.push(path);
+            } else {
+                let bytes = std::fs::read(&path).unwrap();
+                found.insert(path.strip_prefix(dir).unwrap().to_path_buf(), bytes);
+            }
+        }
+    }
+    found
+}
+
+/// A toolchain carries std checked as a unit of its own (`lib/std-unit`, written by
+/// `velt cache std-unit`): the first check and build of an install, whatever its place and its files'
+/// times, take it where they look for a unit, and write nothing there. One that isn't of this std or
+/// this compiler, or is damaged, is not used, and the program is checked as without it.
+#[test]
+fn an_installed_toolchain_s_std_unit_serves_the_first_check() {
+    let tmp = test_dir::TestDir::new();
+    let Some(packaged) = install(tmp.path()) else {
+        return;
+    };
+    let work = tmp.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let out = packaged.join("lib").join("std-unit");
+    let args = ["cache", "std-unit", "--out", &*out.to_string_lossy()];
+    // Twice: packaging again leaves one unit.
+    for _ in 0..2 {
+        let off = [("VELT_BUILD_CACHE", "off")];
+        let made = velt_with(&packaged, &work, &tmp.path().join("home"), &args, &off);
+        let said = String::from_utf8_lossy(&made.stderr).into_owned();
+        assert!(made.status.success(), "{said}");
+        let mut kinds: Vec<_> = (tree(&out).keys())
+            .map(|p| p.extension().unwrap().to_string_lossy().into_owned())
+            .collect();
+        kinds.sort();
+        assert_eq!(kinds, ["facts", "unit"], "{said}");
+    }
+
+    // The install: a copy at another place, its files written later than the packaged ones.
+    let prefix = tmp.path().join("installed").join("velt");
+    copy_tree(&packaged, &prefix);
+    std::fs::remove_dir_all(&packaged).unwrap();
+    let unit = prefix.join("lib").join("std-unit");
+    let shipped = tree(&unit);
+    let main = "async function f(): Promise<number> {\n  return 1;\n}\n\
+                async function main() {\n  console.log(`hi ${1 + (await f())}`);\n}\n";
+    std::fs::write(work.join("a.velt"), main).unwrap();
+    let wrong = "class A implements Disposable {}\nconsole.log(new A());\n";
+    std::fs::write(work.join("wrong.velt"), wrong).unwrap();
+    let mut homes = 0;
+    // On a machine where Velt never ran: its output, and whether std's unit was loaded.
+    let mut fresh = |args: &[&str], units: &str| {
+        homes += 1;
+        let home = tmp.path().join(format!("home-{homes}"));
+        let cache = home.join("cache");
+        let env = [
+            ("VELT_BUILD_CACHE", &*cache.to_string_lossy()),
+            ("VELT_UNITS", units),
+            ("VELT_UNITS_SAY", "1"),
+        ];
+        let o = velt_with(&prefix, &work, &home, args, &env);
+        let err = String::from_utf8_lossy(&o.stderr).into_owned();
+        let kept = (cache.is_dir().then(|| tree(&cache)).into_iter().flatten())
+            .filter(|(p, _)| p.extension().is_some_and(|x| x == "unit"));
+        assert_eq!(kept.count(), 0, "a unit in the cache: {err}");
+        let loaded = err.contains("std's unit loaded from disk");
+        (o, err, loaded)
+    };
+    let (o, err, loaded) = fresh(&["check", "a.velt"], "always");
+    assert!(o.status.success() && loaded, "{err}");
+    let (o, err, loaded) = fresh(&["run", "a.velt"], "always");
+    assert!(loaded, "{err}");
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "hi 2\n", "{err}");
+    let (o, err, loaded) = fresh(&["check", "a.velt"], "off");
+    assert!(o.status.success() && !loaded, "{err}");
+    // An error's note names std's file where it is installed, not where it was packaged.
+    let (with, without) = (
+        fresh(&["check", "wrong.velt"], "always"),
+        fresh(&["check", "wrong.velt"], "off"),
+    );
+    let errors = |e: &str| -> Vec<String> {
+        let said = |l: &&str| !l.starts_with("velt-units: ") && !l.starts_with("velt: prebuilt");
+        let lines = e.lines().filter(said);
+        lines.map(str::to_string).collect()
+    };
+    assert!(with.2 && !with.0.status.success(), "{}", with.1);
+    assert_eq!(errors(&with.1), errors(&without.1));
+    let named = prefix.join("std/lang/disposable").display().to_string();
+    assert!(with.1.contains(&named), "{named}: {}", with.1);
+    assert_eq!(
+        tree(&unit),
+        shipped,
+        "the toolchain's directory was written"
+    );
+
+    // Damaged in the middle, cut short, and with damaged facts: checked as without a unit.
+    for (path, bytes) in &shipped {
+        let mut flipped = bytes.clone();
+        flipped[bytes.len() / 2] ^= 0x15;
+        for damaged in [flipped, bytes[..bytes.len() / 2].to_vec(), vec![]] {
+            std::fs::write(unit.join(path), damaged).unwrap();
+            let (o, err, loaded) = fresh(&["check", "a.velt"], "always");
+            assert!(o.status.success() && !loaded, "{}: {err}", path.display());
+        }
+        std::fs::write(unit.join(path), bytes).unwrap();
+    }
+    let (_, err, loaded) = fresh(&["check", "a.velt"], "always");
+    assert!(loaded, "{err}");
+
+    // Another compiler: the executable with another version in it.
+    #[cfg(target_os = "linux")]
+    {
+        let exe = prefix.join("bin").join(EXE);
+        let own = std::fs::read(&exe).unwrap();
+        let version = env!("CARGO_PKG_VERSION").as_bytes();
+        let mut other = own.clone();
+        let mut at = 0;
+        while let Some(i) = (other[at..].windows(version.len())).position(|w| w == version) {
+            other[at + i] ^= 1;
+            at += i + version.len();
+        }
+        assert!(at > 0, "no version in the executable");
+        std::fs::write(&exe, &other).unwrap();
+        let (o, err, loaded) = fresh(&["check", "a.velt"], "always");
+        assert!(o.status.success() && !loaded, "{err}");
+        std::fs::write(&exe, &own).unwrap();
+    }
+
+    // One byte of std changed, in a comment of a file the program doesn't use.
+    let edited = prefix.join("std/compress/index.velt");
+    let mut text = std::fs::read_to_string(&edited).unwrap();
+    text.push('\n');
+    std::fs::write(&edited, text).unwrap();
+    let (o, err, loaded) = fresh(&["run", "a.velt"], "always");
+    assert!(!loaded, "{err}");
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "hi 2\n", "{err}");
+}

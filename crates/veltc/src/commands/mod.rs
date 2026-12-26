@@ -58,6 +58,7 @@ pub fn execute(cmd: Command) -> ExitCode {
         Command::CacheWarm { background } => warm::warm_command(background),
         Command::CacheHooks { out, target } => warm::hooks_command(&out, target.as_deref()),
         Command::CacheStdSnapshot { out } => warm::std_snapshot_command(&out),
+        Command::CacheStdUnit { out } => warm::std_unit_command(&out),
         Command::CacheGeneratorHost { out } => crate::generate::ship_host(&out).map(|dir| {
             eprintln!("velt: wrote the generator host to {}", dir.display());
         }),

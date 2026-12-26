@@ -32,7 +32,7 @@ mod sema_stage;
 pub(crate) mod std_known;
 mod std_load;
 mod std_summary;
-mod units_key;
+pub(crate) mod units_key;
 mod units_lowering;
 mod units_pay;
 mod verify_stage;

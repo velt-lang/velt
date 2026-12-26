@@ -99,7 +99,7 @@ pub(crate) fn units_dir() -> Option<PathBuf> {
 /// cache warm` does. Whichever check runs, it says the same.
 pub(crate) fn auto_units(scope: CheckScope) -> CheckScope {
     velt_sema::units_auto(units_dir());
-    if !velt_sema::units_kept_any() {
+    if !super::units_key::kept_any() {
         // `auto` takes the whole-program check without a word.
         if always() {
             say_unserved();
@@ -162,7 +162,7 @@ pub(crate) fn for_units(
     // No unit on disk for any std (a cold check that makes none): the whole-program check from the
     // start, without the load with stubs it would throw away ([`load`]), which loads std eagerly
     // and costs more than the whole-program check's own load.
-    if !making() && !velt_sema::units_kept_any() {
+    if !making() && !super::units_key::kept_any() {
         say_unserved();
         let mut whole = scope.clone();
         whole.whole = None;

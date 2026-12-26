@@ -614,11 +614,12 @@ pub fn units_std_modules(std_key: u64) -> Option<Vec<String>> {
     Some(modules)
 }
 
-/// Is std's unit kept on disk (`VELT_UNITS_DISK`) for any key of std's sources? `false` tells a
+/// Is std's unit kept on disk (`VELT_UNITS_DISK`, or a toolchain's directory `shipped`) for any key
+/// of std's sources? `false` tells a
 /// check by units, before it loads the program, that no unit can serve it (a cold check), so it
 /// can be a whole-program check from the start.
-pub fn units_kept_any() -> bool {
-    std_facts::any_kept()
+pub fn units_kept_any(shipped: Option<&std::path::Path>) -> bool {
+    std_facts::any_kept(shipped)
 }
 
 /// The modules of a check by units in the order its contexts hold them (`VELT_UNITS=2`): std's
