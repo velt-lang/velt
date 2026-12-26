@@ -34,6 +34,9 @@ impl FnLower<'_, '_> {
             _ => return None,
         };
         let trap = record_trap_method(&name)?;
+        if name == velt_common::std_key!(record_get) && self.cx.hir.types().one_error.is_some() {
+            return None; // ([`Self::view_get_proxy`])
+        }
         let rty = self.sub(args.first()?.ty);
         if !self.cx.record_view(rty) || self.cx.boxing.proxy_class.get().is_none() {
             return None;
@@ -138,6 +141,54 @@ impl FnLower<'_, '_> {
         self.goto(join);
         self.switch_to(no);
         Some((join, out))
+    }
+
+    /// In `recordViewGet` of the string at `kp`, of the view of type `rty` at `r`, and in the read of one
+    /// whose value is converted where it is read (record_view_caught.rs): a proxy's `get` trap, its answer
+    /// into `got` and on to `done`, where what it throws can leave; the current block goes on with any
+    /// other source.
+    ///
+    /// With one error type for all, std's methods hand a trap's error to their caller. So a read
+    /// tests for a view once, in the method: a test where the program reads (`record_routed`) was one more
+    /// before each, of every function, as any may throw then.
+    pub(super) fn view_get_proxy(
+        &mut self,
+        (r, rty): (&Place, TyId),
+        kp: &Place,
+        got: &Place,
+        done: BlockId,
+    ) {
+        let one = self.cx.hir.types().one_error.is_some();
+        if !one || !self.cx.trap_errors() || self.cx.boxing.proxy_class.get().is_none() {
+            return;
+        }
+        let route = self.proxy_route(velt_common::std_key!(proxy_get));
+        let err = route.and_then(|(_, r)| r.throws);
+        let (Some(e), Some(sty)) = (err, self.cx.view_source_ty()) else {
+            return;
+        };
+        if !self.trap_error_goes(err) {
+            return;
+        }
+        let target = self.view_target(r, rty, sty);
+        let table = self.proxy_table();
+        let desc = Operand::Copy(proj(&target, Proj::Field(1)));
+        let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, table));
+        let (yes, no) = (self.new_block(), self.new_block());
+        self.branch(is, yes, no);
+        self.switch_to(yes);
+        let obj = self.rvalue_temp(
+            Ty::Ptr,
+            Rvalue::Use(Operand::Copy(proj(&target, Proj::Field(0)))),
+        );
+        let (key, out) = (self.addr(kp.clone()), self.addr(got.clone()));
+        let any = self.cx.any_ty();
+        let next = match self.proxy_get_try(e, [obj, key, out], any) {
+            true => done,
+            false => no,
+        };
+        self.goto(next);
+        self.switch_to(no);
     }
 
     /// The write `r[k] = v` that std's method `def` makes with `argv`, by std's
