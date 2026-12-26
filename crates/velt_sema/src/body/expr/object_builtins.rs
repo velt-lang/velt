@@ -138,7 +138,7 @@ impl FnCx<'_, '_> {
                 return Some(self.has_own(args, "Object.hasOwn", span));
             }
         }
-        if name == "getPrototypeOf" && self.first_arg_dynamic(args) {
+        if name == "getPrototypeOf" && self.dynamic_arg(args) {
             return Some(self.get_prototype_of(args, span));
         }
         // A property added to a value held as `object` or `any` (added_props.rs).
@@ -209,6 +209,12 @@ impl FnCx<'_, '_> {
         );
         self.check_args_loose(args);
         Some(self.error_expr(span))
+    }
+
+    /// Is the first of `args` an `any`, an `unknown` or an `object`?
+    fn dynamic_arg(&mut self, args: &[ast::Expr]) -> bool {
+        let t = args.first().and_then(|a| self.trial_type(a));
+        t.is_some_and(|t| self.spreads_dynamic(t) || self.cx.dynamic(t).is_some())
     }
 
     /// Does `ns` name the prelude's `Object` (not shadowed)?
@@ -465,7 +471,7 @@ impl FnCx<'_, '_> {
         if self.cx.ty.is_bottom(h.ty) {
             return self.bottom_operand(vec![], h, span);
         }
-        // No object of the type is read through a view (`crate::view_refusal`).
+        // Which objects of the type may be views depends on it (`crate::view_refusal`).
         if !self.cx.scopes[self.module].is_std {
             self.cx.object_impls.views.frozen.push(h.ty);
         }
@@ -720,7 +726,7 @@ impl FnCx<'_, '_> {
             return self.error_expr(span);
         };
         // `in`, printing and `structuredClone` test the mark only when the scan of the modules
-        // (`calls_object_create_null`) found this call.
+        // (`source_scans`) found this call.
         // A form the scan doesn't see would make a record those don't tell apart.
         if !self.cx.objects.null_proto_records && !self.cx.scopes[self.module].is_std {
             self.cx.err(

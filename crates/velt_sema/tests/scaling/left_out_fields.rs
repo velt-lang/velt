@@ -43,3 +43,40 @@ fn literals_that_lose_a_field_are_asked_for_once_by_type() {
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
+
+/// `n` functions that each pass their object on to the one before, each given a literal that loses
+/// a field, in a program that prints another object of the type.
+fn passed_on(n: usize) -> String {
+    let mut src = String::from(
+        "type A = { a: number };\nconst n = { a: 2, b: 3 };\nfunction f0(o: A): number {\n  return o.a;\n}\n",
+    );
+    for i in 1..n {
+        src += &format!(
+            "function f{i}(o: A): number {{\n  return f{}(o);\n}}\n",
+            i - 1
+        );
+    }
+    src += "function main() {\n  const other: A = { a: 5 };\n  console.log(other);\n";
+    for i in 0..n {
+        src += &format!("  f{i}({{ ...n }});\n");
+    }
+    src + "}\n"
+}
+
+/// What a function does with its parameter is found once, not for each literal it may be given: with
+/// 2,400 such functions a check took 18 s.
+#[test]
+fn literals_passed_down_a_chain_are_followed_once() {
+    let work = || {
+        let w = check_work();
+        [w.left_out, w.expr_checks]
+    };
+    let bad = nonlinear_counted(
+        &[50, 200, 400],
+        |n| load_src(&passed_on(n)),
+        ["left_out", "expr_checks"],
+        work,
+        1.5,
+    );
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}

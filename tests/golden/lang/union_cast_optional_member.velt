@@ -1,0 +1,54 @@
+// A value cast to a union of `R` and more where `R` may be missing itself (`string | undefined`,
+// `null`, `void`): its nothing, and what it takes, are the member `R`'s.
+class D<R> {
+  v: R | R[] | undefined = undefined;
+  get(): R | R[] {
+    return this.v as (R | R[]);
+  }
+}
+
+const a = new D<string | undefined>();
+console.log(a.get());
+a.v = "q";
+console.log(a.get());
+a.v = ["z", undefined];
+console.log(a.get());
+const b = new D<number | null>();
+b.v = null;
+console.log(b.get());
+b.v = 0;
+console.log(b.get());
+b.v = [null, 2];
+console.log(b.get());
+
+class P<R> {
+  v: R | Promise<R> | undefined = undefined;
+  get(): R | Promise<R> {
+    return this.v as (R | Promise<R>);
+  }
+}
+
+class K {
+  constructor(public n: number) {}
+}
+
+const c = new P<K | undefined>();
+console.log(c.get());
+const k = new K(2);
+c.v = k;
+console.log(c.get() === k, c.get());
+c.v = Promise.resolve(k);
+console.log((await c.get()) === k);
+const d = new P<void>();
+console.log(d.get());
+d.v = Promise.resolve();
+console.log((await d.get()) === undefined);
+const e = new P<{ x: number } | null>();
+e.v = null;
+console.log(e.get());
+e.v = { x: 1 };
+console.log(e.get());
+const f = new P<boolean | undefined>();
+console.log(f.get());
+f.v = false;
+console.log(f.get());

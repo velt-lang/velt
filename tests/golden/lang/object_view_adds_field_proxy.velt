@@ -1,0 +1,74 @@
+// The same as object_view_adds_field in a program that makes a Proxy, whose objects keep more (#5791).
+interface Ctx {
+  name: string;
+  run(): number;
+}
+interface Item {
+  name: string;
+  run: () => number;
+}
+type Provides = { provides?: Map<string, number> };
+type Tagged = { name: string; tag?: string; count?: number };
+
+function make(name: string): Ctx {
+  return {
+    name,
+    run() {
+      return 1;
+    },
+  };
+}
+function item(name: string): Item {
+  return { name, run: () => 2 };
+}
+function provide(ctx: Ctx | Item, key: string, value: number): void {
+  const node = ctx as unknown as Provides;
+  (node.provides ??= new Map()).set(key, value);
+}
+function inject(ctx: Ctx | Item, key: string): number {
+  return (ctx as unknown as Provides).provides?.get(key) ?? -1;
+}
+
+function main() {
+  // Two functions, each with a view of its own.
+  const a = make("a");
+  const b = item("b");
+  const c = make("c");
+  provide(a, "x", 1);
+  provide(a, "y", 2);
+  console.log(inject(a, "x"), inject(a, "y"), inject(c, "x"), a.run());
+
+  // Beside a field the object has.
+  const t = b as unknown as Tagged;
+  t.name = "d";
+  t.tag = "new";
+  t.count = 1;
+  t.count = (t.count ?? 0) + 2;
+  console.log(b.name, t.tag, t.count, b.run());
+
+  // What reads the whole object lists it, last.
+  console.log(Object.keys(b).join(), "tag" in b, "provides" in b, "provides" in a);
+  const listed: string[] = [];
+  for (const k in b) listed.push(k);
+  console.log(listed.join(), JSON.stringify(t));
+  console.log(Object.keys({ ...b }).join());
+  console.log((b as any).tag, (b as any)["count"]);
+
+  // Taken away and written again.
+  delete t.tag;
+  console.log(t.tag, "tag" in b, Object.keys(b).join());
+  t.tag = "again";
+  console.log(Object.keys(b).join(), t.tag);
+  t.tag = undefined;
+  console.log(t.tag, "tag" in b);
+
+  // The same object in an array and a map.
+  const all = [item("e"), b];
+  const by = new Map<Item, string>([[all[0], "first"]]);
+  provide(all[1], "z", 9);
+  console.log(inject(b, "z"), by.get(all[0]), all[1] === b);
+}
+main();
+
+const made: any = new Proxy({}, {});
+console.log(typeof made);

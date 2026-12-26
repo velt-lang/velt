@@ -95,6 +95,8 @@ table! {
     lang_hooks => "lang/hooks",
     lang_hooks_adapt => "lang/hooks/adapt",
     lang_hooks_any_array_methods => "lang/hooks/any_array_methods",
+    lang_hooks_any_generator_plain => "lang/hooks/any_generator_plain",
+    lang_hooks_any_elements => "lang/hooks/any_elements",
     lang_hooks_any_generator_view => "lang/hooks/any_generator_view",
     lang_hooks_any_generators => "lang/hooks/any_generators",
     lang_hooks_any_memo => "lang/hooks/any_memo",
@@ -108,10 +110,12 @@ table! {
     lang_hooks_any_text => "lang/hooks/any_text",
     lang_hooks_any_values => "lang/hooks/any_values",
     lang_hooks_any_walk => "lang/hooks/any_walk",
+    lang_hooks_any_walker => "lang/hooks/any_walker",
     lang_hooks_array => "lang/hooks/array",
     lang_hooks_array_view => "lang/hooks/array_view",
     lang_hooks_async_iter => "lang/hooks/async_iter",
     lang_hooks_class_object => "lang/hooks/class_object",
+    lang_hooks_class_statics => "lang/hooks/class_statics",
     lang_hooks_cycles => "lang/hooks/cycles",
     lang_hooks_cycles_due => "lang/hooks/cycles_due",
     lang_hooks_deep_eq => "lang/hooks/deep_eq",
@@ -173,6 +177,7 @@ table! {
     lang_hooks_cpu => "lang/hooks/cpu",
     lang_hooks_cpu_found => "lang/hooks/cpu_found",
     lang_hooks_frozen => "lang/hooks/frozen",
+    lang_hooks_any_range => "lang/hooks/any_range",
     lang_hooks_range_array => "lang/hooks/range_array",
     lang_hooks_range_date => "lang/hooks/range_date",
     lang_hooks_range_fixed => "lang/hooks/range_fixed",
@@ -181,6 +186,7 @@ table! {
     lang_hooks_range_text => "lang/hooks/range_text",
     lang_hooks_proxy => "lang/hooks/proxy",
     lang_hooks_proxy_delete => "lang/hooks/proxy_delete",
+    lang_hooks_proxy_walk => "lang/hooks/proxy_walk",
     lang_hooks_proxy_literal => "lang/hooks/proxy_literal",
     lang_hooks_proxy_spread => "lang/hooks/proxy_spread",
     lang_hooks_proxy_equal => "lang/hooks/proxy_equal",
@@ -276,7 +282,6 @@ table! {
     // Modules and their files that lowering and the checks know.
     collections => "collections",
     collections_set => "collections/set",
-    db_row_source => "db/row_source",
     encoding_json_reader => "encoding/json/reader",
     encoding_json_writer => "encoding/json/writer",
     encoding_json_generated => "encoding/json/generated",
@@ -330,6 +335,9 @@ table! {
     gpu_fract => "gpu/fract",
     gpu_atomic_add => "gpu/atomic_add",
     gpu_blend => "gpu/blend",
+    gpu_pow => "gpu/pow",
+    gpu_numbers => "gpu/numbers",
+    gpu_pack => "gpu/pack",
     gpu_texture_2d => "gpu/texture_2d",
     gpu_writable_texture_2d => "gpu/writable_texture_2d",
     gpu_sampler => "gpu/sampler",
@@ -424,12 +432,13 @@ macro_rules! std_dir {
 /// methods of array.velt): their operations on `any` throw what a proxy's traps throw, as a user
 /// module's do (sema `proxy.rs`, lowering's `proxy_routes`), and their function types are trap
 /// sites (`ProxyHandler`).
-pub const PROXY_MODULES: [&str; 5] = [
+pub const PROXY_MODULES: [&str; 6] = [
     "std/lang/proxy",
     "std/lang/proxy/descriptor",
     "std/lang/proxy/keys",
     "std/lang/proxy/reflect",
     "std/lang/proxy/traps",
+    "std/lang/hooks/any_walker",
 ];
 
 /// The array methods a proxy of an array runs generically (std/lang/proxy/array_names.velt's
@@ -467,9 +476,10 @@ pub const PROXY_FN_KEYS: [&str; 3] = ["call", "apply", "bind"];
 /// (`literalMethod`), `Reflect.set`'s write, which runs a setter, a
 /// callback of `then`, `catch` and `finally` on a promise held as `any`, a
 /// helper's `toArray()` for a spread of an `any`, a generator's `next()` and `return()` for a
-/// spread or an array pattern of one, or for one a typed function returns, the callback or comparator of an array method run on a
+/// spread or an array pattern of one (or of another iterator), or for one a typed function returns, the callback or comparator of an array method run on a
 /// proxy, the accessors of an object literal whose keys are known at run time, the function
-/// `toJSON` an object of the program has as a member):
+/// `toJSON` an object of the program has as a member, the `[Symbol.iterator]()` of a class that
+/// extends `Set` for a loop over one held as `any`, the iterator method a proxy's trap gives):
 /// their calls through `any` throw as a user module's do (sema `throws/any_calls.rs`, lowering's
 /// `any_threw.rs`), so the function's error reaches the caller.
 pub const ANY_CALL_MODULES: &[&str] = &[
@@ -477,6 +487,9 @@ pub const ANY_CALL_MODULES: &[&str] = &[
     "std/lang/this_fn/literal_method",
     "std/lang/proxy/reflect",
     "std/lang/hooks/any_values",
+    "std/lang/hooks/any_walk",
+    "std/lang/hooks/any_walker",
+    "std/lang/hooks/any_elements",
     "std/lang/hooks/any_promise",
     "std/lang/hooks/any_generators",
     "std/lang/hooks/any_generator_view",
@@ -484,6 +497,7 @@ pub const ANY_CALL_MODULES: &[&str] = &[
     "std/lang/proxy/array_order",
     "std/encoding/json/own_hook",
     "std/lang/hooks/proxy_literal",
+    "std/lang/hooks/proxy_walk",
 ];
 
 /// The standard library modules whose own `catch` takes a conversion's `TypeError`, as a user
@@ -608,6 +622,7 @@ mod tests {
             "lang_proxy_keys",
             "lang_proxy_reflect",
             "lang_proxy_traps",
+            "lang_hooks_any_walker",
         ];
         let paths: Vec<String> = names
             .iter()

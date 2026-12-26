@@ -68,6 +68,15 @@ export { fract } from "velt/gpu/fract";
 export { atomicAdd } from "velt/gpu/atomic_add";
 /** A number kept between two, a mixture of two, and a smooth step from 0 to 1. */
 export { clamp, mix, smoothstep } from "velt/gpu/blend";
+/** The card's own power, for a base from 0 on. */
+export { pow } from "velt/gpu/pow";
+/** More of the card's own functions of one number. */
+export { exp2, inverseSqrt, reverseBits, roundEven, step } from "velt/gpu/numbers";
+/** A colour or two numbers in one `u32`, and out of it again. */
+export { pack2x16float, pack2x16snorm, pack2x16unorm } from "velt/gpu/pack";
+export { pack4x8snorm, pack4x8unorm } from "velt/gpu/pack";
+export { unpack2x16float, unpack2x16snorm, unpack2x16unorm } from "velt/gpu/pack";
+export { unpack4x8snorm, unpack4x8unorm } from "velt/gpu/pack";
 /** An image a `@gpu` function reads, and how it is read between its pixels. */
 export { Texture2D } from "velt/gpu/texture_2d";
 /** An image a `@gpu` function writes. */
