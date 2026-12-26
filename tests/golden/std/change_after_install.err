@@ -1,0 +1,9 @@
+change_after_install.velt:15:3: error: `cfg` is changed after the install that gave each worker a copy of it: the workers go on with the old `v`
+change_after_install.velt:14:16: installed on the workers here
+change_after_install.velt:23:3: error: `plain` is changed after the install that gave each worker a copy of it: the workers go on with the old `v`
+  = note: change it before the install, or share the value, `const plain = shared(new Mutex(…))` changed with `plain.with(…)`, or keep what changes in a `shared(...)` or an `Atomic`
+change_after_install.velt:30:3: error: `xs` is changed after the install that gave each worker a copy of it: the workers go on with the value as it was
+change_after_install.velt:37:3: error: `k` is changed after the install that gave each worker a copy of it: the workers go on with the old `k`
+change_after_install.velt:45:3: error: `held` is changed after the install that gave each worker a copy of it: the workers go on with the old `v`
+change_after_install.velt:53:3: error: `far` is changed after the install that gave each worker a copy of it: the workers go on with the old `v`
+change_after_install.velt:64:3: error: `late` is changed after the `spawn` that gave a task a copy of it: the task goes on with the old `v`
