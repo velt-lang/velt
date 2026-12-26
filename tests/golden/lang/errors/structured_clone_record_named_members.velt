@@ -1,0 +1,13 @@
+// A record with named members beside its index signature is a record for `structuredClone` too:
+// what its `unknown` values hold is known only at run time.
+interface Meta {
+  name?: string;
+  [key: string]: unknown;
+}
+
+class Bag {
+  items: number[] = [1, 2];
+}
+
+const m: Meta = { name: "m", bag: new Bag() };
+console.log(structuredClone(m));

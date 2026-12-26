@@ -197,6 +197,11 @@ fn classes_in(cx: &Ctx, held_by: &Implementers, mut todo: Vec<TyId>) -> (Vec<Def
         if !seen.insert(t) {
             continue;
         }
+        // A record with named members is a brand of its record, which lowering sees.
+        if let Some(base) = cx.brand_base(t) {
+            todo.push(base);
+            continue;
+        }
         let kind = cx.ty.kind(t);
         match kind {
             TyKind::Dyn(i, _) => {
