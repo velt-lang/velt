@@ -1,12 +1,16 @@
 //! The interned type table of the HIR (part of the hir.rs contract).
 
-use super::{Nothing, TyId, TyKind};
+use super::{DefId, Nothing, TyId, TyKind};
 
 #[derive(Clone, Debug, Default)]
 pub struct TyTable {
     kinds: Vec<TyKind>,
     /// Per type, what it may mention ([`Mentions`]).
     mentions: Vec<Mentions>,
+    /// Brands whose object part mentions type parameters (`symbol & { __t?: T }`): substitution
+    /// brands the substituted object part (`Ctx::subst`). Empty in most programs. Each is added
+    /// before its type is made ([`Mentions::BRAND`]).
+    pub(crate) generic_brands: rustc_hash::FxHashSet<DefId>,
     map: rustc_hash::FxHashMap<TyKind, TyId>,
 }
 
@@ -24,9 +28,11 @@ impl Mentions {
     pub const PTR: Mentions = Mentions(4);
     /// `TyKind::Error`.
     pub const ERROR: Mentions = Mentions(8);
-    const ALL: Mentions = Mentions(15);
+    /// A brand whose object part has type parameters, which its kind doesn't show (`Ctx::brands_at`).
+    pub const BRAND: Mentions = Mentions(16);
+    const ALL: Mentions = Mentions(31);
 
-    fn and(self, o: Mentions) -> Mentions {
+    pub(crate) fn and(self, o: Mentions) -> Mentions {
         Mentions(self.0 | o.0)
     }
 }
@@ -81,6 +87,9 @@ impl TyTable {
             TyKind::Error => Mentions::ERROR,
             TyKind::Op(_, ts) => Mentions::OP.and(of(ts)),
             TyKind::Ptr(t) => Mentions::PTR.and(of(&[*t])),
+            TyKind::Adt(d, ts) if ts.is_empty() && self.generic_brands.contains(d) => {
+                Mentions::BRAND
+            }
             TyKind::Adt(_, ts) | TyKind::Dyn(_, ts) | TyKind::Tuple(ts) => of(ts),
             TyKind::Array(t) | TyKind::Option(t, _) | TyKind::Shared(t) => of(&[*t]),
             TyKind::Map(a, b) | TyKind::Result(a, b) | TyKind::Promise(a, b) => of(&[*a, *b]),

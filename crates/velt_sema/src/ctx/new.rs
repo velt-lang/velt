@@ -117,7 +117,6 @@ impl<'m> Ctx<'m> {
             objects: Default::default(),
             brands: FxHashMap::default(),
             brand_keys: FxHashMap::default(),
-            generic_brands: FxHashSet::default(),
             unique_symbols: FxHashMap::default(),
             record_views: FxHashMap::default(),
             field_only: FxHashMap::default(),

@@ -208,3 +208,30 @@ fn what_closures_call_is_walked_once() {
         "no function is walked"
     );
 }
+
+/// A program with a brand that has a type parameter in it, and `n` calls of a generic function
+/// whose types mention none.
+fn beside_a_generic_brand(n: usize) -> String {
+    let calls: String = (0..n)
+        .map(|i| format!("  sum += first([{{ a{i}: {i} }}]).a{i};\n"))
+        .collect();
+    format!(
+        "type Token<T> = symbol & {{ readonly __t?: T }};\n\
+         function token<T>(name: string): Token<T> {{\n  return Symbol(name) as Token<T>;\n}}\n\
+         function first<T>(xs: T[]): T {{\n  return xs[0];\n}}\n\
+         function main() {{\n  const t = token<number>(\"t\");\n  let sum = 0;\n{calls}  \
+         console.log(sum, t.toString());\n}}\n"
+    )
+}
+
+/// A substitution looks for brands only in a type that has one: each walked its whole type in a
+/// program with one such brand anywhere.
+#[test]
+fn types_without_a_brand_are_not_walked_for_one() {
+    let walks = || [check_work().brand_walks];
+    let _serial = serial();
+    let work = |n| counted_work(&load_src(&beside_a_generic_brand(n)), &walks)[0];
+    let (few, many) = (work(5), work(100));
+    assert!(few > 0, "no type is walked");
+    assert_eq!(few, many, "walks for 5 calls and for 100");
+}

@@ -19,7 +19,7 @@ use velt_common::Span;
 
 use crate::ctx::Ctx;
 use crate::defs::{AdtInfo, DefInfo, FieldInfo, Generics};
-use crate::hir::{AdtKind, DefId, TyId, TyKind};
+use crate::hir::{AdtKind, DefId, Mentions, TyId, TyKind};
 
 /// One field of an anonymous object type's shape.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -97,7 +97,11 @@ pub(crate) struct ObjectState {
 impl Ctx<'_> {
     /// Replace `Param(i)` by `args[i]` in `t`, keeping anonymous object types canonical.
     pub fn subst(&mut self, t: TyId, args: &[TyId]) -> TyId {
-        if !self.generic_brands.is_empty() {
+        // Most types have nothing to replace.
+        if !(self.ty.table).may_mention(t, Mentions::PARAM.and(Mentions::BRAND)) {
+            return self.canon(t);
+        }
+        if !self.ty.table.generic_brands.is_empty() {
             let known: Vec<Option<TyId>> = args.iter().map(|&a| Some(a)).collect();
             return self.subst_known(t, &known);
         }
@@ -111,7 +115,7 @@ impl Ctx<'_> {
     /// [`Types::subst_known`](crate::types::Types::subst_known), keeping anonymous object
     /// types canonical.
     pub fn subst_known(&mut self, t: TyId, slots: &[Option<TyId>]) -> TyId {
-        let brands = match self.generic_brands.is_empty() {
+        let brands = match self.ty.table.generic_brands.is_empty() {
             true => Default::default(),
             false => self.brands_at(t, slots),
         };
@@ -143,6 +147,9 @@ impl Ctx<'_> {
     /// Gives each deferred type in `t`, as `sub` substitutes it, the site and module of the one
     /// written (`TypeLevel::op_sites`), so a reduction reports where the type was written.
     pub(crate) fn carry_op_sites(&mut self, t: TyId, sub: &mut dyn FnMut(&mut Self, TyId) -> TyId) {
+        if !self.ty.table.may_mention(t, Mentions::OP) {
+            return;
+        }
         let mut stack = vec![t];
         let mut seen = rustc_hash::FxHashSet::default();
         while let Some(x) = stack.pop() {

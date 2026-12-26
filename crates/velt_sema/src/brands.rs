@@ -13,7 +13,7 @@ use velt_common::Span;
 
 use crate::ctx::Ctx;
 use crate::defs::{AdtInfo, DefInfo, Generics};
-use crate::hir::{self, AdtKind, DefId, TyId, TyKind};
+use crate::hir::{self, AdtKind, DefId, Mentions, TyId, TyKind};
 
 impl Ctx<'_> {
     /// The primitive of brand `t`, if `t` is a brand.
@@ -43,6 +43,11 @@ impl Ctx<'_> {
     /// again by that part substituted (`symbol & { __t?: T }` at `T = number`). Asked for `t`
     /// before its parameters are replaced: a brand inside `args` has parameters of its own.
     pub(crate) fn brands_at(&mut self, t: TyId, args: &[Option<TyId>]) -> FxHashMap<DefId, TyId> {
+        let mut to = FxHashMap::default();
+        if !self.ty.table.may_mention(t, Mentions::BRAND) {
+            return to;
+        }
+        crate::check_work::add_brand_walk();
         let mut found = vec![];
         self.ty.visit(t, &mut |k| {
             if let TyKind::Adt(d, a) = k {
@@ -51,8 +56,7 @@ impl Ctx<'_> {
                 }
             }
         });
-        found.retain(|d| self.generic_brands.contains(d));
-        let mut to = FxHashMap::default();
+        found.retain(|d| self.ty.table.generic_brands.contains(d));
         for d in found {
             let from = self.ty.intern(TyKind::Adt(d, vec![]));
             let (Some(base), Some(tag)) = (self.brand_base(from), self.brand_tag(from)) else {
@@ -202,7 +206,8 @@ impl Ctx<'_> {
         let mut params = vec![];
         crate::types::collect_params(&self.ty, tag, &mut params);
         if !params.is_empty() {
-            self.generic_brands.insert(d);
+            // Before its type is made, which tells it from then on.
+            self.ty.table.generic_brands.insert(d);
         }
         self.ty.intern(TyKind::Adt(d, vec![]))
     }

@@ -90,7 +90,7 @@ unit_fields! {
         aliases, extensions, impls, iface_writes, part_ifaces, synth_ifaces, generic_fns,
         generic_called, union_views, any, ext_impls, ext_by_iface, anon, readonly_twins,
         array_twins, any_fields, any_generic_entries,
-        any_unknown_views, literal_this_ifaces, objects, brands, brand_keys, generic_brands, unique_symbols,
+        any_unknown_views, literal_this_ifaces, objects, brands, brand_keys, unique_symbols,
         record_views, field_only, field_only_of, primitive_guards, writes_undefined,
         nothing_slots, shaped, laid_out, counted_objects, disposed_explicitly, changes_held, closure_changes, weak_crossed,
         lock_free_callbacks,
@@ -573,6 +573,7 @@ impl Codec for Types {
         array_rests.enc(w);
         void_plains.enc(w);
         any_fallbacks.enc(w);
+        table.generic_brands.enc(w);
         w.uint(table.len() as u64);
         for i in 0..table.len() as u32 {
             table.kind(TyId(i)).enc(w);
@@ -598,8 +599,9 @@ impl Codec for Types {
         let void_unions = void_plains.iter().map(|(&v, &p)| (p, v)).collect();
         let any_fallbacks: rustc_hash::FxHashMap<TyId, (TyId, TyId)> = Codec::dec(r);
         let any_twins = any_fallbacks.iter().map(|(&t, &(_, f))| (f, t)).collect();
-        let n = r.len();
         let mut table = TyTable::new();
+        table.generic_brands = Codec::dec(r);
+        let n = r.len();
         for i in 0..n as u32 {
             let k = Codec::dec(r);
             if r.failed {

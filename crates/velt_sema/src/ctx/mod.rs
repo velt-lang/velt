@@ -199,9 +199,6 @@ pub(crate) struct Ctx<'m> {
     pub brands: FxHashMap<DefId, TyId>,
     /// (primitive, object part) → the brand's definition.
     pub brand_keys: FxHashMap<(TyId, TyId), DefId>,
-    /// Brands whose object part mentions type parameters (`symbol & { __t?: T }`): substitution
-    /// brands the substituted object part (`Ctx::subst`). Empty in most programs.
-    pub generic_brands: FxHashSet<DefId>,
     /// Constants holding a fresh symbol → their `unique symbol` type (`crate::unique_symbols`).
     pub unique_symbols: FxHashMap<DefId, TyId>,
     /// Brands of a `Record<string, any>` (or `unknown`) by the named members written next to

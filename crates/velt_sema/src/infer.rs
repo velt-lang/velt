@@ -81,7 +81,7 @@ impl Ctx<'_> {
             }
             // Two brands of one primitive: through their object parts (`InjectionToken<T>`).
             (TyKind::Adt(d, _), TyKind::Adt(..))
-                if self.generic_brands.contains(&d)
+                if self.ty.table.generic_brands.contains(&d)
                     && self.brand_base(pat).is_some()
                     && self.brand_base(pat) == self.brand_base(actual) =>
             {
