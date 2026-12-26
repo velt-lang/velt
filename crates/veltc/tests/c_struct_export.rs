@@ -17,18 +17,23 @@ use std::path::{Path, PathBuf};
 
 mod c_struct_shapes;
 mod no_window;
+mod process_tree;
 #[allow(dead_code)]
 mod reload_support;
 mod std_copy;
+mod step_output;
 mod test_dir;
+mod timed_output;
 #[allow(dead_code)]
 mod wasm_tools;
 #[cfg(unix)]
 #[allow(dead_code)]
 mod work_dir;
 mod zig_env;
+mod zig_home;
 
 use c_struct_shapes::*;
+use step_output::step_output;
 
 /// The exports' names, for clang's declarations of them.
 const EXPORTS: &[&str] = &["vmk", "vchk", "vecho", "vlate", "vround"];
@@ -178,13 +183,13 @@ fn export_signatures_match_clangs_on_the_other_targets() {
             String::from_utf8_lossy(&o.stderr)
         );
         let ll = dir.path().join(format!("{zig_target}.ll"));
-        let o = no_window::command(&zig)
-            .args(["cc", "-target", zig_target, "-ffreestanding", "-O1", "-S"])
-            .args(["-emit-llvm", "-o"])
-            .arg(&ll)
-            .arg(&c)
-            .output()
-            .unwrap();
+        let o = step_output(
+            no_window::command(&zig)
+                .args(["cc", "-target", zig_target, "-ffreestanding", "-O1", "-S"])
+                .args(["-emit-llvm", "-o"])
+                .arg(&ll)
+                .arg(&c),
+        );
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         let theirs = grouped_signatures(&std::fs::read_to_string(&ll).unwrap(), "declare", EXPORTS);
         let ours = signatures(&ir, "define", EXPORTS);
@@ -269,20 +274,20 @@ fn an_export_with_a_struct_is_an_error_on_webassembly() {
     let main =
         "import { run } from \"velt/probe\";\n\nfunction main() {\n  console.log(run());\n}\n";
     std::fs::write(app.join("main.velt"), main).unwrap();
-    let o = no_window::command(env!("CARGO_BIN_EXE_velt"))
-        .args([
-            "build",
-            "--emit",
-            "vir",
-            "--target",
-            "wasm32-wasip1",
-            "main.velt",
-        ])
-        .current_dir(&app)
-        .env("NO_COLOR", "1")
-        .env("VELT_STD", &std)
-        .output()
-        .unwrap();
+    let o = step_output(
+        no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .args([
+                "build",
+                "--emit",
+                "vir",
+                "--target",
+                "wasm32-wasip1",
+                "main.velt",
+            ])
+            .current_dir(&app)
+            .env("NO_COLOR", "1")
+            .env("VELT_STD", &std),
+    );
     let err = String::from_utf8_lossy(&o.stderr);
     assert!(!o.status.success(), "{err}");
     assert!(

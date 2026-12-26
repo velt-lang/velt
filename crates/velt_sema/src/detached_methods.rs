@@ -6,12 +6,14 @@
 //! The program's source is scanned, once there is a stored function to decide about. A name
 //! counts wherever a member of that name is read and not called there: `o.f` (also in JSX, in a tag
 //! `<o.f />` too, and as `o.f.bind(o)`), `o["f"]`, `{ f } = o` in a declaration, a parameter, a loop or an assignment;
-//! and a decorated method, which its decorator gets. Any name may be read by a key that isn't
+//! and a decorated method, which its decorator gets. A read that gives a field
+//! (`MethodValues::field_reads`) is none of a method, whatever its name: no class's or interface's
+//! object becomes one of a plain object type but through `any`, where such a read stops. Any name may be read by a key that isn't
 //! written (`o[k]`, noted where it is checked: `MethodValues::read_computed`), and by
 //! `Object.values`, `Object.entries`, the property descriptors and `Reflect`. Such a read of a
 //! record gives an object literal's method at most: a class's are no properties of its objects.
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 use velt_syntax::ast::{
     self, ExprKind as E, JsxAttr, JsxAttrValue, JsxChild, JsxName, ObjectProp, PatternKind as P,
@@ -24,7 +26,7 @@ use crate::iface_method_values::unwrapped;
 
 /// The names of the members read as values.
 #[derive(Default)]
-pub(crate) struct Detached<'a> {
+pub(crate) struct Detached<'a, 'c> {
     names: FxHashSet<&'a str>,
     /// Any member may be.
     any: bool,
@@ -32,15 +34,18 @@ pub(crate) struct Detached<'a> {
     any_literal: bool,
     /// The members read to be called there.
     called: FxHashSet<Span>,
+    /// `MethodValues::field_reads`; `None` where nothing is checked.
+    fields: Option<&'c FxHashMap<Span, bool>>,
 }
 
-impl<'a> Detached<'a> {
+impl<'a, 'c> Detached<'a, 'c> {
     /// Those of the program `cx` checks, std's own code left out: it calls a program's method
     /// on the object it is of.
-    pub(crate) fn of(cx: &Ctx<'a>) -> Detached<'a> {
+    pub(crate) fn of(cx: &'c Ctx<'a>) -> Detached<'a, 'c> {
         let mut found = Detached {
             any: cx.object_impls.method_values.read_computed,
             any_literal: cx.object_impls.method_values.record_read_computed,
+            fields: Some(&cx.object_impls.method_values.field_reads),
             ..Detached::default()
         };
         if !found.any {
@@ -57,13 +62,21 @@ impl<'a> Detached<'a> {
         self.any || literal && self.any_literal || self.names.contains(name)
     }
 
+    /// The member `name` is read, not called.
+    fn read(&mut self, name: &'a ast::Ident) {
+        let field = self.fields.and_then(|f| f.get(&name.span));
+        if field != Some(&true) {
+            self.names.insert(&name.name);
+        }
+    }
+
     /// The members a declaration's or parameter's pattern reads.
     fn pattern(&mut self, p: &'a ast::Pattern) {
         match &p.kind {
             P::Ident(_) | P::Wildcard => {}
             P::Object { fields, .. } => {
                 for (name, p) in fields {
-                    self.names.insert(&name.name);
+                    self.read(name);
                     self.pattern(p);
                 }
             }
@@ -82,11 +95,11 @@ impl<'a> Detached<'a> {
                 for p in props {
                     match p {
                         ObjectProp::KeyValue(name, x) => {
-                            self.names.insert(&name.name);
+                            self.read(name);
                             self.assigned(x);
                         }
                         ObjectProp::Shorthand(name) => {
-                            self.names.insert(&name.name);
+                            self.read(name);
                         }
                         ObjectProp::Spread(_) | ObjectProp::Method(_) => {}
                     }
@@ -136,7 +149,7 @@ impl<'a> Detached<'a> {
     }
 }
 
-impl<'a> Visit<'a> for Detached<'a> {
+impl<'a> Visit<'a> for Detached<'a, '_> {
     fn item(&mut self, item: &'a ast::Item) {
         // `walk_module` leaves these out.
         if let ast::ItemKind::Interface(i) = &item.kind {
@@ -181,7 +194,7 @@ impl<'a> Visit<'a> for Detached<'a> {
             E::Member { object, prop, .. } => {
                 self.any |= Self::gives_members(object, &prop.name);
                 if !self.called.contains(&e.span) {
-                    self.names.insert(&prop.name);
+                    self.read(prop);
                 }
             }
             E::Index { index, .. } => {

@@ -14,11 +14,16 @@ use crate::hir;
 const TAG: &str = "[Symbol.toStringTag]";
 
 impl FnCx<'_, '_> {
-    /// Notes the call `recv.name(…)`, before it is checked: one the program writes, or that of a view
+    /// Notes the call `recv.name(args)`, before it is checked: one the program writes, or that of a view
     /// converted to a string.
-    pub(super) fn note_object_method(&mut self, recv: &hir::Expr, name: &str) {
+    pub(super) fn note_object_method(&mut self, recv: &hir::Expr, name: &str, args: &[ast::Expr]) {
         use velt_common::std_hooks::hook_index;
+        let text = matches!(
+            args.first().map(|a| &a.kind),
+            Some(E::Lit(ast::Lit::Str(_)))
+        );
         let hook = match name {
+            "hasOwnProperty" if text => hook_index::any_own_has_named,
             "hasOwnProperty" => hook_index::any_own_has,
             "propertyIsEnumerable" => hook_index::any_own_listed,
             "toString" if self.cx.writes_string_tag() => hook_index::any_tag_text,

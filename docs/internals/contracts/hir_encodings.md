@@ -2043,6 +2043,13 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   record that may be a view of a proxy counts the same way ("Record views", below). A function
   whose written `throws` clause doesn't allow such an error loses those of its own reads only
   (`throws/proxy_field_fns.rs`).
+- **Members by name**: the slots of a type's `any` table that take a key (`AnyGet`, `AnySet`, `AnyCall`,
+  `AnyHas`, `AnyDelete`, …) are functions of the type. Its members' names, in the order they are
+  tried, are in a debug build a static table that one call searches (std's `strAmong`; velt_vir
+  `lower/key_rows.rs`). A release build compares them one by one, as does a debug build up to three
+  names. What follows the members is the same for every type and
+  is one function a slot (`lower/slot_rest.rs`), as is the call of a member that holds a function
+  (`Glue::AnyCallHeld`).
 - Member writes: `x.f = v` / `x["f"] = v` / `x[k] = v` with a `string` or
   `any` key is `AnySet(x, key, v)`, with a number key `AnySetIndex(x, i as f64, v)`, of type
   `void`; `x` is borrowed and `v` boxed and moved in. Used as a value, the assignment is a block

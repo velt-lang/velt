@@ -3,6 +3,7 @@
 //! build.
 
 use super::differential::{Differential, Reload};
+use super::golden;
 
 /// `src` with each of `edits` made on top of the one before, reloaded; how many were taken as
 /// edits of literals alone, one entry for each.
@@ -78,8 +79,7 @@ function main() { console.log(a(), b()); }
     assert_eq!(taken(two, &edits), vec![true; 4]);
 }
 
-/// In the functions a module constant or a static field is made of, whose own value is made again:
-/// it may be put where it is read.
+/// In the functions a module constant or a static field is made of.
 #[test]
 fn a_literal_in_the_function_of_a_constant_is_a_literal_edit() {
     let src = "function twice(f: () => number): () => number { return () => f() * 2; }
@@ -97,6 +97,62 @@ function main() { console.log(C.at(1), near(LIMIT), doubled()); }
         ("`at $", "`is at $"),
     ];
     assert_eq!(taken(src, &edits), vec![true; edits.len()]);
+}
+
+/// The value of a constant itself, written into the code that reads it or made by a function of its
+/// own, also one computed of it and one a text is put together with; also where its length moves
+/// what follows it in the same initializer.
+#[test]
+fn the_value_of_a_constant_is_a_literal_edit() {
+    let src = "const COLOR = \"#fff\";
+const GAP = 18;
+const WIDE = GAP * 2;
+const LOW = -4;
+const BASE = \"/api\";
+const USERS = BASE + \"/users\";
+type Card = { color: string; pad: number; note: string; on: () => string };
+const CARD: Card = { color: COLOR, pad: 5, note: \"n\", on: () => `on ${GAP}` };
+class Theme { static readonly margin = 3; }
+function draw(c: Card, n: number): string { return c.color + \" \" + n + \" \" + c.note + c.on(); }
+function users(): string { return `${BASE}/users ` + USERS; }
+function wide(): number { return WIDE + Theme.margin - LOW; }
+function main() { console.log(draw(CARD, GAP), users(), wide(), CARD.pad); }
+";
+    let edits = [
+        ("\"#fff\"", "\"#123456\""),
+        ("GAP = 18", "GAP = 20"),
+        ("GAP * 2", "GAP * 30"),
+        ("LOW = -4", "LOW = -400"),
+        ("\"/api\"", "\"/api/v2\""),
+        ("\"/users\";", "\"/people\";"),
+        ("pad: 5", "pad: 5000"),
+        ("note: \"n\"", "note: \"noted\""),
+        ("`on $", "`turned on $"),
+        ("margin = 3", "margin = 33"),
+        ("\"#123456\"", "\"#fff\""),
+    ];
+    assert_eq!(taken(src, &edits), vec![true; edits.len()]);
+}
+
+/// A constant's value that the check, a pass or lowering reads where the constant is named: the
+/// program is made again.
+#[test]
+fn a_constant_the_compiler_reads_is_no_literal_edit() {
+    for (value, to, body) in [
+        (
+            "\"a\"",
+            "\"b\"",
+            "const o: any = { a: 1, b: 2 }; console.log(o[K]);",
+        ),
+        ("0", "1", "const t = [1, 2]; console.log(t[K]);"),
+        ("\"%s\"", "\"%o\"", "console.log(K, \"x\");"),
+        ("\"-\"", "\"+\"", "console.log(\"x\".padStart(3, K));"),
+    ] {
+        let src = |v: &str| format!("const K = {v};\nfunction main() {{ {body} }}\n");
+        let mut d = Differential::start(&[("main.velt", &src(value))]).expect("the program builds");
+        let _ = d.reload(&[("main.velt", &src(to))]);
+        assert_eq!(d.literals, 0, "{body}");
+    }
 }
 
 /// A warning elsewhere in the program is given again with the new values (`Differential` compares
@@ -122,6 +178,19 @@ function g(): number { return 2; }
         ("x ?? 0", "x ?? 9"),
     ];
     assert_eq!(taken(src, &edits), [true, false, true, false, true, true]);
+}
+
+/// An error at run time that names a place in the edited body (a closure that changes what it
+/// captured, gone to another task) names where it is now.
+#[test]
+fn a_place_in_the_text_of_an_error_moves_with_the_body() {
+    let src = golden("timer_captures");
+    let above = "const k: Ctr = new CC();";
+    let edits = [
+        (above, "const k: Ctr = new CC();\n  // a line"),
+        ("length == 4", "length == 3"),
+    ];
+    assert_eq!(taken(&src, &edits), [true, true]);
 }
 
 /// A literal the check or a pass reads: a key, an index, a pattern, a format, a literal type, an
@@ -214,6 +283,33 @@ fn a_literal_in_what_a_gpu_function_calls_is_no_literal_edit() {
     for (from, to) in [("* 1.5", "* 3.5"), ("- 0.25", "- 0.75")] {
         assert_eq!(taken(SHADED, &[(from, to), (to, from)]), [false; 2], "{to}");
     }
+}
+
+/// So is the value of a constant that such a function reads.
+#[test]
+fn a_constant_a_gpu_function_reads_is_no_literal_edit() {
+    let src = SHADED
+        .replace("@gpu\n", "const HALF: f32 = 0.5;\n@gpu\n")
+        .replace("+ 2.5", "* HALF");
+    let edits = [("= 0.5", "= 0.7"), ("= 0.7", "= 0.5")];
+    assert_eq!(taken(&src, &edits), [false; 2]);
+}
+
+/// Nor in a function that such a one calls since an edit.
+#[test]
+fn a_literal_in_what_a_gpu_function_calls_by_now_is_no_literal_edit() {
+    let src = SHADED.replace(
+        "@gpu\n",
+        "function half(x: f32): f32 { return x * 0.5; }\n@gpu\n",
+    );
+    let edits = [
+        ("x * 0.5", "x * 0.7"),
+        ("+ 2.5", "+ half(2.5)"),
+        ("x * 0.7", "x * 0.2"),
+        ("+ half(2.5)", "+ 2.5"),
+        ("x * 0.2", "x * 0.4"),
+    ];
+    assert_eq!(taken(&src, &edits), [true, false, false, false, true]);
 }
 
 /// The rest of such a program is as any other: an edit there is one of literals alone, also after

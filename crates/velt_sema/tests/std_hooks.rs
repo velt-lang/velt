@@ -520,6 +520,7 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             "class_object_statics",
             // `Object.prototype`'s methods called through `any` (any_own.velt).
             "any_own_has",
+            "any_own_has_named",
             "any_own_listed",
             "any_own_has_proxy",
             "any_own_listed_proxy",

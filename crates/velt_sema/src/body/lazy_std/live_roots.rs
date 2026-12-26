@@ -196,21 +196,21 @@ fn seed_hooks(cx: &mut Ctx) -> FxHashSet<DefId> {
     // program holds a promise.
     let blocks = velt_common::std_hooks::BLOCKS_MODULE_ENTRY;
     let share_off = velt_common::std_hooks::SHARE_OFF_MODULE_ENTRY;
-    // Nor those of a method of `Object.prototype` called through an `any`: live where the program
-    // calls one, also where std is loaded up front. A view's text asks for a tag too.
-    let own = velt_common::std_hooks::OWN_MODULE_ENTRIES;
+    // Nor those of a method of `Object.prototype` called through an `any`: the call asks for them
+    // (`note_object_method`), also where std is loaded up front. Those for a proxy are live where
+    // the program calls one.
+    let [own, own_proxy] = velt_common::std_hooks::OWN_MODULE_ENTRIES;
     let mut calls = None;
     for h in HOOKS.iter().filter(|h| {
         h.lowered
             && h.constructs.is_empty()
             && h.module_entry != blocks
             && h.module_entry != share_off
+            && h.module_entry != own
     }) {
         if let Some(crate::ctx::Item::Def(d)) = cx.std_def(&h.qualified()) {
-            let tags = h.qualified() == velt_common::std_hook!(any_tag_text);
-            if own.contains(&h.module_entry)
+            if h.module_entry == own_proxy
                 && !*calls.get_or_insert_with(|| cx.calls_object_method())
-                && !(tags && cx.writes_string_tag())
             {
                 continue;
             }

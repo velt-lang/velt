@@ -38,7 +38,8 @@ const ALONE: u64 = 2;
 const CARRIES: u64 = 4;
 const OWN: u64 = 8;
 const RING: u64 = 16;
-const COUNT: u64 = 32;
+const SELF: u64 = 32;
+const COUNT: u64 = 64;
 const VARS: usize = 24;
 const VAR_SIZE: usize = 24;
 const TRACKED: u64 = 1 << 32;
@@ -99,7 +100,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let changed = self.changed_captures(def, caps, cells, &texts);
         let is_async = self.cx.fn_def(def).is_async;
         let carries = is_async && caps.iter().any(|c| self.cx.reaches_fn(c.2));
-        if changed.is_empty() && !carries {
+        // One that changes something changes itself where the variable is its alone, in its
+        // environment (#7373): whether that is still held is asked then too.
+        let itself = !texts.is_empty();
+        if !itself && !carries {
             return None;
         }
         let mut head = changed.len() as u64 * COUNT;
@@ -111,6 +115,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             (carries, CARRIES),
             (own, OWN),
             (ring, RING),
+            (itself, SELF),
         ];
         head |= (flags.iter().filter(|f| f.0)).fold(0, |all, f| all | f.1);
         let env = self.cx.env_agg(def, targs);
