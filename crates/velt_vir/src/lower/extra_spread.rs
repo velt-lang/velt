@@ -12,9 +12,10 @@ use velt_sema::hir::{self, spread_lit::SpreadLit, TyId, TyKind};
 use velt_sema::key_order::{claimable, plan_parts, PlanPart, STEP_INDEX, STEP_SOME};
 
 use super::any::{TAG_NULL, TAG_UNDEFINED};
+use super::glue::Glue;
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::operand::proj;
-use super::{cint, FnLower, ScopeKind};
+use super::{cint, FnLower, ScopeKind, Work};
 use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Ty, STR_AGG};
 
 /// A part of a spread literal, and its source's place and type.
@@ -650,8 +651,44 @@ impl FnLower<'_, '_> {
         self.spread_placed(e, &keys, sa);
     }
 
-    /// The object at `at` of type `t` is spread next into the one of type `into`.
+    /// The object at `at` of type `t` is spread next into the one of type `into`: by
+    /// `Glue::SpreadTaken`, as its code grows with the fields of `t` (#6744).
     pub(super) fn spread_taken(&mut self, e: &Place, (at, t): (&Place, TyId), into: TyId) {
+        if !matches!(self.cx.kind(t), TyKind::Adt(..)) {
+            return;
+        }
+        let str_ = self.cx.str_ty();
+        let sa = self.cx.intern(TyKind::Array(str_));
+        let vt = self.cx.ty(t);
+        let from = self.read_addr(at.clone(), vt);
+        let other = self.cx.canon(t) != self.cx.canon(into);
+        let names = other.then(|| self.own_names(into));
+        let fields = match &names {
+            Some(names) => self.array_arg(names, sa),
+            None => cint(0, Ty::Ptr),
+        };
+        let f = self.cx.func(Work::Glue(Glue::SpreadTaken, t));
+        let args = vec![Operand::Copy(e.clone()), from, fields];
+        self.call(vir::Callee::Func(f), args, None, false);
+        if let Some(names) = names {
+            self.drop_glue(names, sa);
+        }
+    }
+
+    /// `Glue::SpreadTaken` of the object type `t`: `(e, at, fields)`, the object at `at` is spread next
+    /// into the one with the `ExtraKeys` `e`, whose type's names are the `string[]` `fields`, or null
+    /// for the names of `t`.
+    pub(super) fn spread_taken_glue(&mut self, [e, at, fields]: [vir::Local; 3], t: TyId) {
+        self.push_scope(ScopeKind::Block);
+        let e = Place::local(e);
+        let at = self.deref_param(at, t);
+        self.take_keys(&e, &at, t, fields);
+        // It drops what it makes itself.
+        self.scopes.pop();
+        self.terminate(vir::Terminator::Return(super::unit()));
+    }
+
+    fn take_keys(&mut self, e: &Place, at: &Place, t: TyId, fields: vir::Local) {
         let TyKind::Adt(d, _) = self.cx.kind(t) else {
             return;
         };
@@ -662,8 +699,8 @@ impl FnLower<'_, '_> {
             let (proxy, plain) = (self.new_block(), self.new_block());
             self.branch(tagged, proxy, plain);
             self.switch_to(proxy);
-            let fields = self.own_names(t);
-            self.spread_placed(e, &fields, sa);
+            let own = self.own_names(t);
+            self.spread_placed(e, &own, sa);
             self.goto(done);
             self.switch_to(plain);
         }
@@ -686,8 +723,19 @@ impl FnLower<'_, '_> {
         self.spread_placed(e, &keys, sa);
         self.goto(done);
         self.switch_to(take);
-        let (own, fields) = (self.own_names(t), self.own_names(into));
-        let [k, o, f] = [&keys, &own, &fields].map(|p| self.array_arg(p, sa));
+        let own = self.own_names(t);
+        let [k, o] = [&keys, &own].map(|p| self.array_arg(p, sa));
+        let names = Operand::Copy(Place::local(fields));
+        let f = Place::local(self.copy_to_temp(names.clone(), Ty::Ptr));
+        let (same, go) = (self.new_block(), self.new_block());
+        let null = Rvalue::Binary(BinOp::Eq, names, cint(0, Ty::Ptr));
+        let null = self.rvalue_temp(Ty::Bool, null);
+        self.branch(null, same, go);
+        self.switch_to(same);
+        self.assign(f.clone(), Rvalue::Use(o.clone()));
+        self.goto(go);
+        self.switch_to(go);
+        let f = Operand::Copy(f);
         self.push_scope(ScopeKind::Block);
         hooks::extra_taken(
             self,
@@ -700,7 +748,7 @@ impl FnLower<'_, '_> {
         )
         .emit(self);
         self.pop_scope();
-        for p in [keys, own, fields] {
+        for p in [keys, own] {
             self.drop_glue(p, sa);
         }
         self.goto(done);

@@ -381,7 +381,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     ) -> Option<(AsyncInfo, Local)> {
         let info = self.cx.async_info(def, targs)?;
         let modes: Vec<PassMode> = self.cx.fn_def(def).params.iter().map(|p| p.mode).collect();
-        let mut vals = self.async_args(args, &modes);
+        let mut vals = self.spawned_args(args, &modes);
         // The task may run on another thread: its arguments are transferred.
         let owned: Vec<Option<TyId>> = (args.iter().zip(&modes))
             .map(|(a, m)| self.state_owns(a, *m).then_some(a.ty))
@@ -390,6 +390,30 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let s = self.temp(Ty::Agg(info.state));
         self.init_state(&info, &Place::local(s), vals, true);
         Some((info, s))
+    }
+
+    /// The arguments `args` of a spawned call of an async function, as
+    /// [`async_args`](Self::async_args) gives them for its state, without the temporaries made
+    /// for them.
+    fn spawned_args(&mut self, args: &[hir::Expr], modes: &[PassMode]) -> Vec<Option<Operand>> {
+        self.start_given();
+        let mut vals = self.async_args(args, modes);
+        let mut tied = false;
+        for ((v, a), mode) in vals.iter_mut().zip(args).zip(modes) {
+            let Some(v) = v else { continue };
+            let borrowed = matches!(mode, PassMode::Borrow | PassMode::BorrowMut);
+            if borrowed && (self.needs_drop(a.ty) || !self.vty(a.ty).is_scalar()) {
+                tied = true;
+            } else if !self.dead() && self.temps_owned() > 0 {
+                let ty = self.sub(a.ty);
+                *v = self.read_given(v, ty);
+            }
+        }
+        let given: Vec<_> = (vals.iter().zip(args))
+            .filter_map(|(v, a)| Some((v.clone()?, a.ty)))
+            .collect();
+        self.end_given(&given, &[], tied);
+        vals
     }
 
     /// Initial state of a spawned async closure literal `def` taking no arguments, filled directly

@@ -180,6 +180,7 @@ pub(super) fn lower_program_kept<'h>(
             opts.cycle_sites || (opts.debug_report && debug_counted()) || cx.collects_cycles();
         cx.glue_slots.keep_all = want_seed || glue::demand_off();
         cx.shapes.wanted = shape::wanted(opts.shapes);
+        cx.finds_keys_in_tables = opts.shapes;
         cx.shapes.on = cx.shapes.wanted;
         cx.locs = locs.or_else(|| {
             opts.source_map
