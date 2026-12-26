@@ -77,6 +77,11 @@ pub(crate) fn stash(cx: &Ctx<'_>) {
     STASH.with(|s| *s.borrow_mut() = Some(detach(cx.clone())));
 }
 
+/// Does the check of `modules` keep its finished program (`CheckOptions::keep_finished`)?
+pub(crate) fn wants_finished(modules: &[SourceModule]) -> bool {
+    KEEP_FINISHED.with(|k| k.get()) && wanted(modules)
+}
+
 /// The context `cx` a check that keeps itself has finished its program from, where it was asked to
 /// (`CheckOptions::keep_finished`): a reload finishes its edited functions as that did
 /// (`crate::kept_unit`).

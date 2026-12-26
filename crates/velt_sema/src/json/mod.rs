@@ -127,12 +127,22 @@ type Needs = FxHashMap<DefId, Vec<(TyId, Need, u64)>>;
 #[derive(Clone, Default)]
 pub(crate) struct JsonNeeds(Needs);
 
+impl JsonNeeds {
+    /// Does `d` need of its type parameters what it needs in `other`?
+    pub(crate) fn same(&self, other: &JsonNeeds, d: DefId) -> bool {
+        let of = |n: &JsonNeeds| -> FxHashSet<_> {
+            n.0.get(&d).into_iter().flatten().copied().collect()
+        };
+        of(self) == of(other)
+    }
+}
+
 pub(crate) fn check_json_types(cx: &mut Ctx) {
     let (mut uses, mut converted) = collect(cx);
     // A finished unit's conversions (`units::Summaries`), then the unit's own.
     let unit = cx.unit_sums.converted.clone();
     converted.impls.extend(unit.impls);
-    if cx.units_stage == crate::units::Stage::Std {
+    if cx.has_later_unit() {
         cx.unit_sums.converted = converted.clone();
     }
     let mut dispatch = Dispatch::default();
@@ -266,7 +276,7 @@ pub(crate) fn check_json_types(cx: &mut Ctx) {
     sort_by_span(&mut cx.diags[reported..]);
     work += any_dispatch.work;
     add_work(Pass::Json, work);
-    if cx.units_stage == crate::units::Stage::Std {
+    if cx.has_later_unit() {
         cx.unit_sums.json_needs = JsonNeeds(needs);
     }
 }

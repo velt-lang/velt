@@ -135,7 +135,7 @@ pub(super) fn scan(cx: &mut Ctx, dispatch: &locked_props::Dispatch) -> Scanned {
         }
         facts.insert(DefId(i as u32), fd);
     }
-    if cx.units_stage == Stage::Std {
+    if cx.has_later_unit() {
         cx.unit_sums.state_facts = crate::units::codec::lazy_value::LazyValue::ready(StateFacts {
             facts: facts.clone(),
             fn_callbacks: callbacks.clone(),

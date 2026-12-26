@@ -1,0 +1,93 @@
+//! Programs with an error, of which one function is a stub first: the save that gives the function
+//! its body has the error, which the check of that function alone has to find or leave to the check
+//! of the whole program.
+
+use super::super::warm_harness::bodies;
+use super::{Differential, Reload};
+
+/// `src` with the body at `at` a stub of the same length and lines, so that nothing after it moves,
+/// which gives and throws what callers see of the body where its type is written: nothing, or it
+/// never ends. `None` when it has no room for one.
+fn stubbed(src: &str, at: (usize, usize)) -> Option<String> {
+    let before = src[..at.0].trim_end();
+    let nothing = before.ends_with(')') || before.ends_with(": void");
+    let nothing = nothing || before.ends_with(": Promise<void>");
+    let stub = if nothing { "{ " } else { "{ while (true) {} " };
+    let body = &src[at.0..at.1];
+    if !body.starts_with('{') || body.len() <= stub.len() {
+        return None;
+    }
+    let mut out = String::from(stub);
+    let rest = body
+        .bytes()
+        .skip(stub.len())
+        .take(body.len() - stub.len() - 1);
+    out.extend(rest.map(|b| if b == b'\n' { '\n' } else { ' ' }));
+    Some(format!("{}{out}}}{}", &src[..at.0], &src[at.1..]))
+}
+
+/// How the save of `src` over each of its stubbed versions that build went: how many, and those of
+/// them taken warm (`Differential` stops where the cold build has an error).
+fn saves(src: &str, name: &str) -> (usize, Vec<String>) {
+    let (mut tried, mut wrong) = (0, vec![]);
+    for at in bodies(src).into_iter().take(6) {
+        let Some(before) = stubbed(src, at) else {
+            continue;
+        };
+        let Some(mut d) = Differential::start_with(&[("main.velt", &before)], "main.velt", true)
+        else {
+            continue;
+        };
+        tried += 1;
+        let run = std::panic::AssertUnwindSafe(|| d.reload(&[("main.velt", src)]));
+        let line = src[..at.0].lines().count();
+        match std::panic::catch_unwind(run) {
+            Ok(Reload::Refused(why)) => eprintln!("{name}:{line}: {why}"),
+            Ok(Reload::Warm) => eprintln!("{name}:{line}: warm, and it builds"),
+            Err(_) => wrong.push(format!("{name}:{line}")),
+        }
+    }
+    (tried, wrong)
+}
+
+/// The programs of the goldens with an error (`<name>.err`), by `VELT_WARM_SHARD` (`<k>/<n>`).
+#[test]
+#[ignore = "long: run by shards"]
+fn the_errors_of_the_goldens_are_found_by_a_check_alone() {
+    let shard = std::env::var("VELT_WARM_SHARD").ok().and_then(|s| {
+        let (k, n) = s.split_once('/')?;
+        Some((k.parse::<usize>().ok()?, n.parse::<usize>().ok()?))
+    });
+    let (k, n) = shard.unwrap_or((0, 1));
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden");
+    let dirs = std::fs::read_dir(root).expect("the goldens");
+    let mut files: Vec<_> = (dirs.filter_map(|d| std::fs::read_dir(d.ok()?.path()).ok()))
+        .flat_map(|files| files.filter_map(|f| f.ok().map(|f| f.path())))
+        .filter(|p| p.extension().is_some_and(|e| e == "velt") && p.with_extension("err").exists())
+        .collect();
+    files.sort();
+    let (mut tried, mut wrong) = (0, vec![]);
+    for (_, file) in files.iter().enumerate().filter(|(i, _)| i % n == k) {
+        let src = std::fs::read_to_string(file).expect("a golden");
+        let name = file.file_stem().unwrap_or_default().to_string_lossy();
+        let (t, w) = saves(&src, &name);
+        tried += t;
+        wrong.extend(w);
+    }
+    println!("{tried} saves with an error; taken all the same: {wrong:?}");
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// A callback given to a `Mutex` that reaches module state through a function the save doesn't edit.
+#[test]
+fn a_lock_whose_callback_reaches_module_state_is_refused() {
+    let src = "let hits = 0;
+const m = new Mutex<number[]>([]);
+function count(): number { return hits; }
+function add(): number {
+  return m.with((xs) => { xs.push(count()); return xs.length; });
+}
+function main() { hits++; console.log(add(), count()); }
+";
+    assert_eq!(saves(src, "locked"), (1, vec![]));
+}

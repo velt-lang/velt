@@ -159,7 +159,7 @@ fn worker_installers(cx: &mut Ctx, fns: &[DefId]) -> FxHashMap<DefId, Vec<usize>
         _ => FxHashMap::default(),
     };
     let out = handed_from(cx, fns, known, Sink::Install);
-    if cx.units_stage == crate::units::Stage::Std {
+    if cx.has_later_unit() {
         cx.unit_sums.installers = out.clone();
     }
     out
@@ -189,7 +189,7 @@ fn channel_senders(cx: &mut Ctx, fns: &[DefId]) -> FxHashMap<DefId, Vec<usize>> 
         _ => FxHashMap::default(),
     };
     let out = handed_from(cx, fns, known, Sink::Channel);
-    if cx.units_stage == crate::units::Stage::Std {
+    if cx.has_later_unit() {
         cx.unit_sums.senders = out.clone();
     }
     out

@@ -48,10 +48,16 @@ fn merged(std: &ModuleEdges, app: ModuleEdges) -> ModuleEdges {
     ModuleEdges(edges)
 }
 
-/// std's stage: its modules' edges, for the app's [`linked`].
+/// A unit's modules' edges, for a later one's [`linked`].
 pub(crate) fn keep_edges(cx: &mut Ctx) {
     if cx.units && cx.units_stage == Stage::Std {
         cx.unit_sums.module_edges = named(cx, 0);
+    } else if cx.for_reload.finished {
+        let own = match cx.units_stage {
+            Stage::App => merged(&cx.unit_sums.module_edges, named(cx, cx.unit_base as usize)),
+            _ => named(cx, 0),
+        };
+        cx.unit_sums.module_edges = own;
     }
 }
 
