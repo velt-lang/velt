@@ -1,5 +1,5 @@
-//! `velt check` of the goldens that don't compile, with nothing set and std's unit in the build
-//! cache: each ends, in time, with the errors a whole check has. A check that goes by the unit and
+//! `velt check` of the goldens that don't compile, with `VELT_UNITS=auto` and std's unit in the
+//! build cache: each ends, in time, with the errors a whole check has. A check that goes by the unit and
 //! finds an error may have to begin again whole, and once chose the unit each time and never ended
 //! (`driver::recover`, #7066).
 //!
@@ -108,7 +108,7 @@ fn the_check_of_a_program_with_errors_ends_as_a_whole_one_does() {
                     return;
                 };
                 let check = |units| velt(dir, slot, &["check", p.to_str().unwrap()], units);
-                let (set, whole) = (check(None), check(Some("off")));
+                let (set, whole) = (check(Some("auto")), check(Some("off")));
                 let loaded =
                     |s: &(Option<i32>, String)| s.1.contains("std's unit loaded from disk");
                 if set.as_ref().is_some_and(loaded) {

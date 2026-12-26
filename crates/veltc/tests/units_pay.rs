@@ -71,9 +71,20 @@ const LOADED: &str = "std's unit loaded from disk";
 /// `velt` in `dir` over the build cache `cache`, `VELT_UNITS` as `units` says or `auto`: whether it succeeded, what it printed, and what it
 /// said.
 fn velt(dir: &Path, cache: &str, args: &[&str], units: Option<&str>) -> (bool, String, String) {
+    velt_in(dir, dir, cache, args, units)
+}
+
+/// [`velt`] started in `at`.
+fn velt_in(
+    at: &Path,
+    dir: &Path,
+    cache: &str,
+    args: &[&str],
+    units: Option<&str>,
+) -> (bool, String, String) {
     let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
     cmd.args(args)
-        .current_dir(dir)
+        .current_dir(at)
         .env("VELT_HOME", dir.join("home"))
         .env("VELT_BUILD_CACHE", dir.join(cache))
         .env("VELT_BUILD_STAMP", "off")
@@ -164,7 +175,11 @@ fn a_build_goes_the_way_that_costs_less_as_the_program_changes() {
         // The last check's rounds are those of another program: whole once more, then not.
         ("no rounds", more.clone(), whole("rounds, more than")),
         ("no rounds noted", edited(&more), Ok(())),
-        ("large", large.clone(), whole("no build before")),
+        (
+            "large",
+            large.clone(),
+            whole("no whole build or check before"),
+        ),
         ("large noted", edited(&large), Ok(())),
         ("small", more, Ok(())),
     ];
@@ -276,4 +291,72 @@ fn a_check_with_errors_leaves_its_rounds() {
     let wrong = golden("lang/any_held_growing_generic.velt") + "const n: number = \"no\";\n";
     let ways = checks_by_unit(tmp.path(), "wrong.velt", &[wrong.as_str(); 3]);
     assert!(ways[0], "{ways:?}");
+}
+
+/// A module of some 50 KB that the check of a program goes through.
+fn large_module() -> String {
+    let function = |k: usize| {
+        format!("export function step{k}(n: number): number {{\n  return n * {k} + 1;\n}}\n")
+    };
+    (0..800).map(function).collect()
+}
+
+/// A large program goes by the unit only after a whole check or build of few rounds: one of many
+/// never does, not even once, whether its size is its own or a package's.
+#[test]
+fn a_large_program_of_many_rounds_never_goes_by_the_unit() {
+    let tmp = with_unit();
+    let dir = tmp.path();
+    let package = |name: &str, more: &str| {
+        format!(
+            "import type {{ Package }} from \"velt/package\";\n\
+             export const pkg: Package = {{ name: \"{name}\", version: \"0.1.0\"{more} }};\n"
+        )
+    };
+    let app = dir.join("app");
+    std::fs::create_dir_all(dir.join("steps/src")).unwrap();
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::write(dir.join("steps/package.velt"), package("steps", "")).unwrap();
+    std::fs::write(dir.join("steps/src/lib.velt"), large_module()).unwrap();
+    let on_it = ", dependencies: { steps: { path: \"../steps\" } }";
+    std::fs::write(app.join("package.velt"), package("app", on_it)).unwrap();
+    std::fs::write(app.join("src/steps.velt"), large_module()).unwrap();
+    // Seven rounds, both ways.
+    let many = golden("lang/proxy_catch_throws_chain.velt");
+    for from in ["./steps", "steps"] {
+        let main = |name: &str, text: &str| {
+            let text = format!(
+                "import {{ step7 }} from \"{from}\";\n{text}{FETCHES}console.log(step7(1), typeof f);\n"
+            );
+            std::fs::write(app.join(format!("src/{name}.velt")), text).unwrap();
+        };
+        let goes = |command: &[&str], by_unit: bool, why: &str| {
+            let (ok, _, said) = velt_in(&app, dir, "cache", command, None);
+            assert!(ok, "{from} {command:?}: {said}");
+            assert_eq!(said.contains(LOADED), by_unit, "{from} {command:?}: {said}");
+            assert!(said.contains(why), "{from} {command:?}: {said}");
+        };
+        let name = if from == "steps" { "packed" } else { "own" };
+        main(name, &many);
+        let file = format!("src/{name}.velt");
+        let (check, build) = (["check", &file], ["build", &file, "-o", "out"]);
+        goes(&check, false, "no whole build or check before");
+        goes(&check, false, "its last whole check took");
+        goes(&build, false, "no whole build or check before");
+        std::fs::write(
+            app.join(&file),
+            std::fs::read_to_string(app.join(&file)).unwrap() + "// edited\n",
+        )
+        .unwrap();
+        goes(&build, false, "rounds, more than");
+        goes(&check, false, "its last whole check took");
+        // One of few rounds goes by it from the second on.
+        let few = format!("few_{name}");
+        main(&few, "");
+        let file = format!("src/{few}.velt");
+        let check = ["check", &file];
+        goes(&check, false, "no whole build or check before");
+        goes(&check, true, "");
+        goes(&check, true, "");
+    }
 }
