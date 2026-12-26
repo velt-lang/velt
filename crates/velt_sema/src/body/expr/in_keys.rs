@@ -206,6 +206,9 @@ impl FnCx<'_, '_> {
         else {
             return (vec![], vec![]);
         };
+        if self.guard_left_one(l) {
+            return (vec![], vec![]);
+        }
         let (mut yes, mut no) = (vec![], vec![]);
         for (i, m) in members.into_iter().enumerate() {
             // A value whose class is known only at run time may have it (`in_test`).
