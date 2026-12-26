@@ -39,8 +39,10 @@ impl FnCx<'_, '_> {
     /// Has the program loaded `Proxy` (a module names it: std/prelude/global/proxy.velt)? Only
     /// then can a value be a proxy. In std's stage of a check by units, [`proxy_in_std_stage`].
     pub(crate) fn uses_proxy(&self) -> bool {
-        self.asked_proxy.set(true);
+        self.cx.ask(crate::units::asked::Question::Proxy);
         match self.cx.units_stage {
+            #[cfg(test)]
+            _ if crate::units::codec::hook::proxies(self.cx) => true,
             crate::units::Stage::Std => proxy_in_std_stage(&self.cx.modules[self.module].path),
             _ => self.cx.loads_adt("Proxy"),
         }
@@ -199,7 +201,7 @@ impl FnCx<'_, '_> {
             return;
         }
         self.cx.fn_sites.proxy_fields = true;
-        self.proxy_field_spans.insert(span);
+        self.note_throwing(span);
         if write {
             self.proxy_trap_src(hir::Intrinsic::AnySet, span);
         }
@@ -424,15 +426,26 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// [`Self::uses_proxy`], for a body whose answer then depends on the proxies the program makes.
+    fn asks_typed_proxies(&self) -> bool {
+        let uses = self.uses_proxy();
+        if uses {
+            self.cx.ask(crate::units::asked::Question::TypedProxies);
+        }
+        uses
+    }
+
     /// Does the program's own code construct a `Proxy` anywhere (`new Proxy(...)`)? Then a
     /// value of a class or object type may be a typed proxy, whose keys its traps list.
     /// An object literal with accessors that stands where data is expected counts as one: it is a
     /// view of its own object (`crate::object_view_demand::Views::literals`).
     pub(crate) fn constructs_proxies(&mut self) -> bool {
+        // Asked of each body, whoever asked first and had it remembered.
+        let uses = self.asks_typed_proxies();
         if let Some(b) = self.cx.object_copies.makes_proxies {
             return b;
         }
-        if !self.uses_proxy() {
+        if !uses {
             self.cx.object_copies.makes_proxies = Some(false);
             return false;
         }
@@ -442,7 +455,9 @@ impl FnCx<'_, '_> {
     /// May a value be a typed proxy: one the program constructs, or a view of an object of
     /// another layout (`crate::object_view_demand`)?
     pub(crate) fn program_makes_proxies(&mut self) -> bool {
-        self.cx.object_impls.views.expected && self.uses_proxy() || self.constructs_proxies()
+        self.constructs_proxies()
+            || crate::view_refusal::early::expected(self.cx, "mark: views asked: proxies")
+                && self.asks_typed_proxies()
     }
 }
 

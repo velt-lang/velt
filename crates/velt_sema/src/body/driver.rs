@@ -37,6 +37,7 @@ pub(crate) fn check_bodies(cx: &mut Ctx) {
 /// What follows checking the bodies: deferred std reached, deferred returns, the checks of what
 /// the bodies recorded. Also after the app's bodies in a check by units (`crate::units`).
 pub(crate) fn finish_bodies(cx: &mut Ctx, from: u32) {
+    crate::view_refusal::early_fills::decide(cx);
     // What the checked code refers to of the standard library's deferred definitions.
     super::recheck::once_done::check_left(cx);
     super::lazy_std::reach(cx);
@@ -199,6 +200,7 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
     cx.literal_hosts.in_constants += 1;
     let depth = std::mem::take(&mut cx.fn_value_depth);
     let saved = std::mem::take(&mut cx.display_params);
+    recheck::enter(cx);
     let mark = recheck::Mark::here(cx);
     let closures = (qual.clone(), cx.closure_counts.get(&qual).copied());
     let mut fcx = detached(cx, module, &[]);
@@ -280,6 +282,7 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
     let again = super::late_returns::decide(cx, d, failed) || any_uses || keys;
     if again || super::flat_uses::decide(cx, d, failed) {
         mark.rollback(cx);
+        recheck::leave_undone(cx);
         cx.display_params = saved;
         cx.literal_hosts.in_constants -= 1;
         set_global_state(cx, d, BodyState::Unchecked);
@@ -359,8 +362,8 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
         g.stored = stored;
         g.state = BodyState::Done;
     }
-    super::once_errors::global_done(cx, d, mark.lens().diags());
-    recheck::record_global(cx, d, mark.lens(), closures);
+    super::once_errors::global_done(cx, d, mark.diags());
+    recheck::leave_global(cx, d, closures);
 }
 
 fn set_global_state(cx: &mut Ctx, d: DefId, s: BodyState) {
@@ -388,10 +391,9 @@ pub(crate) fn ensure_body(cx: &mut Ctx, def: DefId) {
     if let Some(m) = copy_of {
         ensure_body(cx, m);
     }
-    let diags_before = cx.diags.len();
     cx.fn_info_mut(def).state = BodyState::InProgress;
-    let mark = recheck::Mark::new(cx, def);
     recheck::enter(cx);
+    let mark = recheck::Mark::new(cx, def);
     let (mut fndef, recursive) = check_inferring(cx, def, src, &mark);
     // Locals declared from literals that the body uses as one integer type: checked again
     // with that type (`literal_locals`); each check may decide more of them.
@@ -415,16 +417,14 @@ pub(crate) fn ensure_body(cx: &mut Ctx, def: DefId) {
         }
         (fndef, _) = check_inferring(cx, def, src, &mark);
     }
-    literal_locals::finish(cx, def, mark.lens().diags());
+    literal_locals::finish(cx, def, mark.diags());
     if copy_of.is_some() {
-        drop_repeated_diags(cx, def, diags_before);
+        drop_repeated_diags(cx, def);
     }
     super::once_errors::body_done(cx, def, &mark);
-    recheck::record(cx, def, &mark, inferred);
-    recheck::leave(cx, mark.lens());
+    recheck::leave_body(cx, def, &mark, inferred);
     cx.defs[def.0 as usize] = Some(Def::Fn(fndef));
     cx.fn_info_mut(def).state = BodyState::Done;
-    recursion::completed(cx, def, inferred);
     recheck::settle_throws(cx, def);
 }
 
@@ -460,15 +460,15 @@ pub(super) fn decl_body<'a>(m: &'a crate::SourceModule, d: &'a ast::FnDecl) -> &
     }
 }
 
-/// Drops the diagnostics from `from` on at a place reported before (a static method's copy
+/// Drops the diagnostics of the body being checked at a place reported before (a static method's copy
 /// repeats the method's errors, naming the subclass where the method names its own class).
 /// The ones kept say which copy they come from.
-fn drop_repeated_diags(cx: &mut Ctx, def: DefId, from: usize) {
-    let new = cx.diags.split_off(from.min(cx.diags.len()));
+fn drop_repeated_diags(cx: &mut Ctx, def: DefId) {
+    let new = std::mem::take(&mut cx.diags);
     let place = |e: &Diagnostic| e.labels.first().map(|l| l.span);
     let note = super::expr::static_copy::copy_note(cx, def);
     for mut d in new {
-        if !cx.diags.iter().any(|e| place(e) == place(&d)) {
+        if !cx.all_diags().any(|e| place(e) == place(&d)) {
             if let Some(n) = note.as_ref().filter(|n| !d.notes.contains(n)) {
                 d.notes.push(n.clone());
             }
@@ -478,10 +478,23 @@ fn drop_repeated_diags(cx: &mut Ctx, def: DefId, from: usize) {
 }
 
 fn check_body(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
+    let m = &cx.modules[cx.fn_info(def).module];
+    let origin = if m.is_std {
+        "bodies: std"
+    } else if m.is_dependency() {
+        "bodies: packages"
+    } else {
+        "bodies: program"
+    };
+    crate::timings::own(origin, || check_body_timed(cx, def, src))
+}
+
+fn check_body_timed(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     cx.checking.push(def);
     let in_return = std::mem::take(&mut cx.rec.in_return);
     let names = cx.fn_info(def).generics.names.clone();
     let saved = std::mem::replace(&mut cx.display_params, names);
+    let asked = crate::units::asked::begin(cx);
     let fndef = velt_common::ice::noting(
         cx,
         |cx| check_fn(cx, def, src),
@@ -491,6 +504,7 @@ fn check_body(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
             span: cx.fn_info(def).name_span,
         },
     );
+    crate::units::asked::end(cx, def, asked);
     cx.display_params = saved;
     cx.rec.in_return = in_return;
     cx.checking.pop();
@@ -652,13 +666,9 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     fcx.late_returns_done(def);
     fcx.flat_done(def);
     let found = fcx.literal_take();
-    let asked_proxy = fcx.asked_proxy.get();
     cx.literal_found.insert(def, found);
     if !any_found.is_empty() {
         cx.any_uses_found.insert(def, any_found);
-    }
-    if asked_proxy && cx.units_stage == crate::units::Stage::Std {
-        cx.unit_sums.proxy_bodies.insert(def);
     }
     let info = cx.fn_info_mut(def);
     info.local_kinds = frame.kinds;

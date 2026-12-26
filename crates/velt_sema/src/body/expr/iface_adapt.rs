@@ -600,9 +600,9 @@ impl FnCx<'_, '_> {
         self.cx.note_setters(a.impl_index, srcs);
         // Its method setters, should a method of the interface be written as a property.
         self.cx.note_method_adapter(a.impl_index, parts.clone());
-        // The dispatch groups gain the new methods (`throws/groups.rs`): built again on next use.
-        self.cx.groups = None;
         self.cx.made_again(around);
+        // The dispatch groups gain the new methods (`throws/groups.rs`).
+        self.cx.groups_gain(a.impl_index);
         self.note_adapter_use(&parts);
         a
     }

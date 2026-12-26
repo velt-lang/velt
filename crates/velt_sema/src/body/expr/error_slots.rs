@@ -151,7 +151,7 @@ pub(super) fn error_only(cx: &mut crate::ctx::Ctx, t: TyId, k: u32) -> bool {
 }
 
 /// Whether type parameter `k` occurs in `t` other than as an error type.
-pub(super) fn occurs_plain(cx: &mut crate::ctx::Ctx, t: TyId, k: u32) -> bool {
+pub(crate) fn occurs_plain(cx: &mut crate::ctx::Ctx, t: TyId, k: u32) -> bool {
     param_uses(cx, t, k).1
 }
 
@@ -181,6 +181,19 @@ pub(super) fn union_member_only(cx: &mut crate::ctx::Ctx, t: TyId, k: u32) -> Op
         }
     }
     Some(member)
+}
+
+/// Is type parameter `k` a member of the union one of `tys` is, and nothing else in them
+/// ([`union_member_only`])?
+pub(super) fn member_only(cx: &mut crate::ctx::Ctx, tys: &[TyId], k: u32) -> bool {
+    let mut any_member = false;
+    for t in tys {
+        match union_member_only(cx, *t, k) {
+            Some(m) => any_member |= m,
+            None => return false,
+        }
+    }
+    any_member
 }
 
 /// (occurs as an error type, occurs elsewhere) for type parameter `k` in `t`. A union is

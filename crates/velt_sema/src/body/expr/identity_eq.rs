@@ -4,6 +4,7 @@
 use crate::body::FnCx;
 use crate::defs::FieldInfo;
 use crate::hir::{self, DefId, TyId, TyKind};
+use crate::units::asked::Question;
 
 impl FnCx<'_, '_> {
     /// `a === b` between an interface value and a class or struct value (or a base and a
@@ -305,7 +306,7 @@ impl FnCx<'_, '_> {
         if x == y || std(self.cx, x) || std(self.cx, y) {
             return false;
         }
-        for d in (self.cx.unit_base..self.cx.info.len() as u32).map(DefId) {
+        for d in self.cx.types_asked(Question::Implementers(x)) {
             if d == x || d == y {
                 continue;
             }

@@ -108,14 +108,17 @@ Options:
                        wasm (only the WebAssembly goldens, which `test` runs too; not in
                        `all`, not with `test`; VELT_WASM_SHARD=<i>/<n> runs one of n shards),
                        identity (only the VIR identity, which `golden` runs too; not with
-                       `golden`; VELT_GOLDEN_SHARD=<i>/<n> runs one of n shards)
+                       `golden`; VELT_GOLDEN_SHARD=<i>/<n> runs one of n shards),
+                       units (goldens built from std's unit on disk, made first; not in `all`;
+                       VELT_UNITS_SHARD=<i>/<n> runs one of n shards, `sample` a day's sample,
+                       installed-<i>/<n> every golden on a warm build cache, twice)
   --fast               Goldens in debug mode only, no smoke test
   --golden-modes <m>   debug or release (default: both, or debug with --fast)
   --no-smoke           Skip the smoke test (it runs only with --full, on Linux and macOS)
-  --pack <file>        (--part nextest, unit or integration; golden, wasm, identity) Build what those run and pack it
+  --pack <file>        (--part nextest, unit or integration; golden, wasm, identity, units) Build what those run and pack it
                        into a file instead of running them; the path is relative to the
                        repository root
-  --archive <file>     (--part nextest, unit or integration; golden, wasm, identity) Run those from a `--pack` file,
+  --archive <file>     (--part nextest, unit or integration; golden, wasm, identity, units) Run those from a `--pack` file,
                        unpacked into a checkout at the same path, without building
                        (VELT_TEST_SHARD, VELT_GOLDEN_SHARD, VELT_WASM_SHARD=<i>/<n>: one of n shards)
   --units <list>       With goldens: those of this list (`changed_tests` of `affected --github`) by
@@ -225,7 +228,7 @@ fn run() -> Result<(), String> {
             let parts = Parts::parse(part)?;
             if (args.pack.is_some() || args.archive.is_some()) && !parts.packable() {
                 return Err(
-                    "--pack and --archive take nextest, or golden, wasm and identity".into(),
+                    "--pack and --archive take nextest, or golden, wasm, identity and units".into(),
                 );
             }
             if args.pack.is_some() && args.archive.is_some() {

@@ -2,15 +2,16 @@
 //! std does for one it leaves out of a program that names none: there no code reads an error's
 //! cause unless through an `any`.
 
+use crate::units::asked::Question;
 use velt_syntax::ast::{self, Expr, ExprKind as E, ItemKind as I, Lit, ObjectProp as P};
 use velt_syntax::ast::{Pattern, PatternKind, StmtKind as S, TypeExpr, TypeExprKind as T};
 use velt_syntax::visit::{walk_module, Visit};
 
 use crate::any_iface_sites::std_def;
-use crate::body::lazy_std::walked;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{self, Callee, Def, DefId, Intrinsic, TyId, TyKind};
+use crate::units::Stage;
 
 /// The class of what few errors have, their `cause` among it (std/prelude/errors.velt).
 const EXTRAS: &str = "ErrorExtras";
@@ -95,14 +96,15 @@ pub(crate) fn field_types(cx: &Ctx, d: DefId) -> Vec<TyId> {
     fields.iter().filter(held).map(|f| f.ty).collect()
 }
 
-/// Does code or a type of the program name a `cause`: a property or a member, or the text?
-pub(crate) fn names_cause(cx: &Ctx) -> bool {
-    named(cx, true)
+/// Does code or a type of the program name a `cause`, in its modules from `from` on: a property or
+/// a member, or the text?
+pub(crate) fn names_cause(cx: &Ctx, from: usize) -> bool {
+    named(cx, from, true)
 }
 
 /// [`names_cause`], `reads`: also where it is only read.
-fn named(cx: &Ctx, reads: bool) -> bool {
-    let mut own = cx.modules.iter().filter(|m| !m.is_std);
+fn named(cx: &Ctx, from: usize, reads: bool) -> bool {
+    let mut own = cx.modules.iter().skip(from).filter(|m| !m.is_std);
     own.any(|m| {
         let mut v = Named {
             found: false,
@@ -119,7 +121,7 @@ fn named(cx: &Ctx, reads: bool) -> bool {
 /// writing its name so (`JSON.parse(text) as ErrorOptions`, `[e.cause] = list`), so it is for a
 /// question where `false` costs no more than memory.
 fn writes_cause(cx: &Ctx) -> bool {
-    *cx.cause_written.get_or_init(|| named(cx, false))
+    *cx.cause_written.get_or_init(|| named(cx, 0, false))
 }
 
 /// May the program give an error a `cause`? Reading one (`e.cause`, `const { cause } = e`) gives
@@ -156,11 +158,7 @@ fn find_given(cx: &Ctx) -> bool {
     let mut look = |std: bool, e: &hir::Expr| {
         found |= match &e.kind {
             hir::ExprKind::Lit(_) => false,
-            hir::ExprKind::Call {
-                callee: Callee::Intrinsic(Intrinsic::AnyTo | Intrinsic::AnyToExact),
-                ..
-            } => is_options(cx, e.ty, options),
-            _ if std => false,
+            _ if std => to_options(cx, e, options),
             hir::ExprKind::Call { callee, args } => {
                 is_options(cx, e.ty, options)
                     || match callee {
@@ -178,10 +176,48 @@ fn find_given(cx: &Ctx) -> bool {
             _ => is_options(cx, e.ty, options),
         }
     };
-    // Of std's unit, only the code the program has: reading another definition decodes it.
-    for i in walked(cx, cx.defs.len()) {
-        let std = std_def(cx, DefId(i as u32));
-        match &cx.defs[i] {
+    // By units, std's unit says which of its code gives one: reading a definition decodes it. (Asked
+    // also while the std code the program has is still being found, `lazy_std::live_counted`.)
+    let of_unit: Vec<DefId> = match cx.units_stage {
+        Stage::App => cx.unit_sums.gives_options.clone(),
+        _ => vec![],
+    };
+    let defs = of_unit
+        .into_iter()
+        .chain(cx.defs_past_std_unit(Question::Pass));
+    each_expr(cx, defs, &mut look);
+    found
+}
+
+/// The definitions of `cx`, std's unit, that convert an `any` to the options a cause is given in
+/// (`units::Summaries`): what [`find_given`] looks for in std's code.
+pub(crate) fn giving_options(cx: &Ctx) -> Vec<DefId> {
+    let Some(options) = options(cx) else {
+        return vec![];
+    };
+    let gives = |&d: &DefId| {
+        let mut found = false;
+        each_expr(cx, std::iter::once(d), &mut |_, e| {
+            found |= to_options(cx, e, options);
+        });
+        found
+    };
+    (0..cx.info.len() as u32).map(DefId).filter(gives).collect()
+}
+
+/// Is `e` the conversion of an `any` to the options?
+fn to_options(cx: &Ctx, e: &hir::Expr, options: DefId) -> bool {
+    let to = Intrinsic::AnyTo;
+    matches!(&e.kind, hir::ExprKind::Call { callee: Callee::Intrinsic(i), .. } if *i == to || *i == Intrinsic::AnyToExact)
+        && is_options(cx, e.ty, options)
+}
+
+/// Every expression of the definitions `defs`, of their bodies and of the initializers outside
+/// them, with whether its definition is std's.
+fn each_expr(cx: &Ctx, defs: impl Iterator<Item = DefId>, look: &mut dyn FnMut(bool, &hir::Expr)) {
+    for d in defs {
+        let (i, std) = (d.0 as usize, std_def(cx, d));
+        match cx.defs.get(i).and_then(|d| d.as_ref()) {
             Some(Def::Fn(f)) => crate::visit::exprs(&f.body.block, &mut |e| look(std, e)),
             Some(Def::Global(g)) => crate::visit_ref::exprs_in(&g.init, &mut |e| look(std, e)),
             Some(Def::Adt(a)) => {
@@ -193,11 +229,8 @@ fn find_given(cx: &Ctx) -> bool {
             }
             _ => {}
         }
-    }
-    // What runs outside the bodies as it was checked: a field's initializer, a static one's, a
-    // module constant's.
-    for i in walked(cx, cx.info.len()) {
-        let std = std_def(cx, DefId(i as u32));
+        // What runs outside the bodies as it was checked: a field's initializer, a static one's, a
+        // module constant's.
         let exprs: Vec<&hir::Expr> = match &cx.info[i] {
             DefInfo::Global(g) => g.init.iter().collect(),
             DefInfo::Adt(a) => (a.fields.iter().filter_map(|f| f.default.as_ref()))
@@ -209,7 +242,6 @@ fn find_given(cx: &Ctx) -> bool {
             crate::visit_ref::exprs_in(e, &mut |e| look(std, e));
         }
     }
-    found
 }
 
 /// Is `key` the text `cause`, written out?

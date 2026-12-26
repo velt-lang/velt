@@ -215,7 +215,8 @@ impl Ctx<'_> {
                 },
                 TyKind::Dyn(i, _) if self.dynamic(t).is_none() => {
                     let i = *i;
-                    todo.extend(self.impls.iter().filter(|m| m.iface == i).map(|m| m.ty));
+                    let impls = (self.impls.iter()).filter(|m| m.iface == i && self.has_impl(m));
+                    todo.extend(impls.map(|m| m.ty));
                 }
                 _ => {}
             }

@@ -679,8 +679,8 @@ impl FnCx<'_, '_> {
         });
         self.cx.note_setters(impl_index, setters);
         self.cx.made_again(around);
-        // The dispatch groups gain the new methods (`throws/groups.rs`): built again on next use.
-        self.cx.groups = None;
+        // The dispatch groups gain the new methods (`throws/groups.rs`).
+        self.cx.groups_gain(impl_index);
         let type_args: Vec<TyId> = ps.iter().map(|p| self.cx.ty.param(*p)).collect();
         let ty = self.cx.ty.intern(TyKind::Adt(d, type_args.clone()));
         let fields = values.into_iter().map(|(_, h, _)| h).collect();

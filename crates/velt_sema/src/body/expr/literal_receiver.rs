@@ -30,7 +30,7 @@ impl FnCx<'_, '_> {
     /// Can the program run a member of an object with another object as its `this`: has it a proxy
     /// with a `get` or `set` trap, or a `Reflect.get` or `Reflect.set` with a receiver?
     fn passes_receivers(&mut self) -> bool {
-        self.program_has_traps() || self.program_facts() & RECEIVERS != 0
+        self.program_has_traps() || self.program_facts(RECEIVERS) != 0
     }
 
     /// Whether a `Reflect.get` or `Reflect.set` of the program's own code has a receiver, looked
