@@ -400,7 +400,7 @@ fn an_edited_std_file_retires_the_object() {
     assert_eq!(text(&stale.stdout), FIRST_OUT.replace("-42", "~42"));
 }
 
-/// `velt cache warm` stores the object of every prebuilt hook module, also one no warm-up
+/// `velt cache warm --all` stores the object of every prebuilt hook module, also one no warm-up
 /// program calls: a first build of a program calling the hooks finds it, in debug and release,
 /// for the default CPU and `--cpu native`.
 #[test]
@@ -579,7 +579,7 @@ fn a_program_reaching_one_module_links_its_object() {
     }
 }
 
-/// `velt cache warm` with the copied std and the build cache `dir/cache`.
+/// `velt cache warm --all` with the copied std and the build cache `dir/cache`.
 fn warm(dir: &Path) {
     let share = dir.join("share");
     std::fs::create_dir_all(share.join("warm")).unwrap();
@@ -589,7 +589,7 @@ fn warm(dir: &Path) {
     )
     .unwrap();
     let warm = no_window::command(env!("CARGO_BIN_EXE_velt"))
-        .args(["cache", "warm"])
+        .args(["cache", "warm", "--all"])
         .current_dir(dir)
         .env("VELT_UNITS", "off")
         .env("VELT_STD", std_in(dir))
