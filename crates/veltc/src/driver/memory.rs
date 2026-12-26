@@ -281,16 +281,50 @@ mod tests {
         );
     }
 
-    /// What a stage freed leaves the resident set when it ends, not a second later. (Other tests
+    /// The memory the system charges this process with.
+    #[cfg(not(target_os = "macos"))]
+    fn charged() -> usize {
+        read().expect("the OS reports the resident set").rss
+    }
+
+    /// The memory the system charges this process with: on macOS its footprint
+    /// (`task_info(TASK_VM_INFO)`). mimalloc gives pages back there with `MADV_FREE_REUSABLE`: they
+    /// leave the footprint at once, but the resident set counts them until the system takes them
+    /// for something else.
+    #[cfg(target_os = "macos")]
+    fn charged() -> usize {
+        const TASK_VM_INFO: libc::task_flavor_t = 22;
+        /// `struct task_vm_info` up to and including `phys_footprint` (`TASK_VM_INFO_REV1_COUNT`),
+        /// which is its last eight bytes here.
+        const WORDS: usize = 38;
+        let mut info = [0u32; WORDS];
+        let mut count = WORDS as libc::mach_msg_type_number_t;
+        #[allow(deprecated)] // libc points to the mach2 crate; these bindings are still correct
+        // SAFETY: `info` has room for the `count` words the call may write.
+        let r = unsafe {
+            libc::task_info(
+                libc::mach_task_self(),
+                TASK_VM_INFO,
+                info.as_mut_ptr().cast(),
+                &mut count,
+            )
+        };
+        assert!(
+            r == libc::KERN_SUCCESS && count as usize >= WORDS,
+            "task_info: {r}, {count}"
+        );
+        info[WORDS - 2] as usize | (info[WORDS - 1] as usize) << 32
+    }
+
+    /// What a stage freed goes back to the system when it ends, not a second later. (Other tests
     /// of this process may allocate at the same time, but not half of this.)
     #[test]
     fn freed_blocks_go_back_to_the_system() {
-        let rss = || read().expect("the OS reports the resident set").rss;
         let blocks: Vec<Box<[u8; 1000]>> = (0..200_000).map(|_| Box::new([1; 1000])).collect();
-        let held = rss();
+        let held = charged();
         drop(blocks);
         give_back();
-        let left = rss();
+        let left = charged();
         assert!(left + (100 << 20) < held, "{left} of {held} bytes left");
     }
 
