@@ -152,6 +152,40 @@ fn with_unit() -> test_dir::TestDir {
     units
 }
 
+/// Constants that differ and are right: the golden, what the fault says, and why both builds are. A
+/// fault that is none of these, in these programs too, is one.
+const KNOWN: [(&str, &[&str], &str); 3] = [
+    (
+        "lang/extended_layouts.velt",
+        &["velt.heap.alloc `128_u64` as argument 1, the whole build `8_u64`"],
+        "std has the shape { x, y } too, so its objects carry their key order: 64 bytes, not 56, and a \
+         buffer of 64-byte elements is aligned to 128",
+    ),
+    (
+        "lang/overloads_interface_methods.velt",
+        &[
+            "arrayViewGet `3_u64` as argument 1, the whole build `2_u64`",
+            "arrayViewPut `3_u64` as argument 1, the whole build `2_u64`",
+            "arrayViewRemove `3_u64` as argument 1, the whole build `2_u64`",
+        ],
+        "the number of a view's type, one more by units, the same where a view is found, kept and removed",
+    ),
+    (
+        "lang/proxy_trap_throws_async.velt",
+        &["schedBox `40_u64` as argument 3, the whole build `32_u64`"],
+        "what a proxy's trap throws is an `any` by units and an `Error` whole, so the promise's result is 8 \
+         bytes more: not only layout, the unit catches what the whole build doesn't (#7412)",
+    ),
+];
+
+/// Is `fault`, of the program at `file`, one of [`KNOWN`]?
+fn known(file: &Path, fault: &str) -> bool {
+    let path = file.to_string_lossy().replace('\\', "/");
+    (KNOWN.iter()).any(|(golden, says, _)| {
+        path.ends_with(&format!("/golden/{golden}")) && says.iter().any(|s| fault.ends_with(s))
+    })
+}
+
 /// Compares `files` on every core; the faults of all, and how many had code to compare.
 fn compare_all(files: &[PathBuf]) -> (Vec<String>, usize) {
     let units = with_unit();
@@ -170,6 +204,7 @@ fn compare_all(files: &[PathBuf]) -> (Vec<String>, usize) {
         open.fetch_add(more, Ordering::Relaxed);
         let found = found
             .into_iter()
+            .filter(|f| !known(file, f))
             .map(|f| format!("{}: {f}", file.display()));
         faults.lock().unwrap().extend(found);
     });
