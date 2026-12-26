@@ -239,13 +239,6 @@ pub(super) fn union_members(cx: &Ctx, t: TyId) -> Option<Vec<TyId>> {
     Some(members.into_iter().filter(plain).collect())
 }
 
-/// What a value of class, struct or union `d<args>` holds ([`adt_parts_below`], with every
-/// class that extends `d`).
-pub(super) fn adt_parts(cx: &mut Ctx, d: crate::hir::DefId, args: &[TyId]) -> Vec<TyId> {
-    let below = subclasses(cx, d);
-    adt_parts_below(cx, d, args, &below)
-}
-
 /// What a value of class, struct or union `d<args>` holds: its fields (with those of every
 /// subclass in `below`, whose own parameters are not followed) or its variants' payloads. The
 /// classes come from a map built once ([`subclass_map`]), where a walk over every definition per
