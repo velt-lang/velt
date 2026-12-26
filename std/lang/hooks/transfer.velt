@@ -67,9 +67,7 @@ export const ONE: usize = HEAD + 80;
 export const ONE_CELL: usize = HEAD + 96;
 const BLOCK: usize = HEAD + 104;
 
-/** The program gave it its own `spawn`. */
-export const SPAWNED: usize = 1;
-/** Handed to a task by its type, or in an `any` of what a `spawn` was given. */
+/** Handed to a task: an argument of a `spawn`, or by its type. */
 export const HANDED: usize = 3;
 /** What a spawned call captured. */
 export const CAPTURED: usize = 4;
@@ -229,11 +227,11 @@ export function xferShareBegin(): void {
 
 /**
  * What is transferred next, for the report of the closures in it that change a variable
- * (transfer_watch.velt `xferWatch`). An argument the program gives its own `spawn` (`SPAWNED`), or what
- * it puts in `shared(...)` (2), is a copy by design, as documented. Of what a spawned call captured
- * (`CAPTURED`) every closure is asked about, but an arrow that changes only its own object. What is
- * handed to a task by its type, sent or returned, and not thrown (`HANDED`, unless something was said
- * of it; until `xferEndHanded`), is told apart for such an arrow. No more: 0. A panic that ends the
+ * (transfer_watch.velt `xferWatch`). What the program puts in `shared(...)` (2) is a copy
+ * by design, as documented. Of what a spawned call captured (`CAPTURED`) every closure is asked about,
+ * but an arrow that changes only its own object. An argument of a `spawn`, and what is handed to a task
+ * by its type, sent or returned, and not thrown (`HANDED`, unless something was said of it; until
+ * `xferEndHanded`), is told apart for such an arrow. No more: 0. A panic that ends the
  * transfer clears it with the rest (`finish`).
  */
 @noInline
@@ -243,21 +241,6 @@ export function xferSpawned(on: u8): void {
   if (told !== HANDED || ld(at) === 0) {
     st(at, told);
   }
-}
-
-/**
- * What an `any` or `unknown` holds is copied or transferred next, a value with functions in it that no
- * type tells of: what a `spawn` was given is handed over there, and no copy by design. 1 if that was so
- * until now, and `xferSpawned(1)` is to follow it.
- */
-@noInline
-export function xferUntold(): u8 {
-  const t = CURRENT.get() as usize;
-  if (t === 0 || ld(t + GIVEN) !== SPAWNED) {
-    return 0;
-  }
-  st(t + GIVEN, HANDED);
-  return 1;
 }
 
 /** Is the copy under way one that stays on this thread (`xferHereBegin`)? */

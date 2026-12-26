@@ -786,8 +786,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             true => self.result_transfer(slot),
             false => cint(0, Ty::Ptr),
         };
-        // A settled promise's result goes now: no type of what the program gave tells of it.
-        self.xfer_untold_in(slot, |lw| lw.sched_job(Job::FutTransfer, vec![f, g], None));
+        self.sched_job(Job::FutTransfer, vec![f, g], None);
         self.goto(done);
         self.switch_to(done);
     }

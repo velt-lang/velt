@@ -1,6 +1,7 @@
 // check: no leaks
 // A closure handed to a spawned task is copied for it with what it captures, like an object
-// argument (#217): the task and the caller never share a reference count.
+// argument (#217): the task and the caller never share a reference count. It changes nothing: one
+// that does is reported (#7455).
 class Box {
   n: i64 = 0;
 }
@@ -14,8 +15,7 @@ async function main() {
   const b = new Box();
   b.n = 2;
   const f = (): i64 => {
-    b.n += 1;
-    return b.n;
+    return b.n + 1;
   };
   const tasks: Promise<i64>[] = [];
   for (let i = 0; i < 20; i++) {

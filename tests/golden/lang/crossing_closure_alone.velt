@@ -1,6 +1,6 @@
 // A closure that alone owns the variable it changes (#7373): held by the task that made it when it
 // goes to another one inside an object, each side would count by itself, so it is reported. One its
-// maker is done with moves, and at a typed place of what a `spawn` is given it is a copy.
+// maker is done with moves. The same at a typed place of what a `spawn` is given (#7455).
 // requires: unwinding
 import { catchPanic } from "velt/task";
 
@@ -58,7 +58,7 @@ async function main() {
     b.v = f;
     return await spawn(use(b));
   });
-  await tried("a copy", async () => {
+  await tried("at a typed place", async () => {
     const f = counter();
     return (await spawn(call({ f }))) * 10 + f();
   });
