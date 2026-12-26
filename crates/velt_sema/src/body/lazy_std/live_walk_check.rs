@@ -2,6 +2,7 @@
 //! last one ended finds what one from the roots does.
 
 use rustc_hash::FxHashSet;
+use velt_common::std_hooks::Construct;
 
 use super::{program_base, walk_units_live_set, walk_units_on, walk_units_program, UnitsWalked};
 use crate::ctx::Ctx;
@@ -162,7 +163,9 @@ pub(super) fn check_surplus(
     // What a value of the old one asks for: line breaking where it may hold containers, a view
     // where it is no scalar (`string | typeof KEY` is a `string | symbol` now).
     super::super::constructs::note_prints(cx, met.iter().map(|&t| (t, false)), false);
-    super::super::constructs::note_views(cx, &met);
+    if super::super::constructs::may_view(cx, &met, &[]) {
+        cx.lazy.live.present |= Construct::View.bit();
+    }
     super::super::live_types(cx, met);
     super::super::live_types(cx, renamed);
     // What it printed by an old name.
