@@ -401,6 +401,44 @@ fn json_of_plain_data_is_checked_without_its_code() {
     }
 }
 
+/// A property holding a function that is not written in the literal is refused where the program
+/// calls it as a method. A method of a map, an array or a class of std's is none of a literal's: a
+/// check with the table leaves out the functions of std that call only those, so it accepted what a
+/// build, which has their bodies, refused.
+#[test]
+fn a_method_std_calls_on_a_map_is_none_of_a_literal() {
+    let t = Toolchain::new();
+    let head = "interface G { n: number; hit(): number }\n\
+                const g: G = { n: 5, hit(): number { return this.n; } };\n\
+                const seven = (): number => 7;\nconst given = seven;\nconst { hit } = g;\n\
+                type P = { get: () => number };\nconst p: P = { get: given };\n";
+    // Std's code for JSON calls `get` on its own maps.
+    let tail = "console.log(typeof hit, JSON.stringify({ a: [1] }), new Map([[1, 2]]).get(1));\n";
+    for (uses, right) in [
+        ("const { get } = p;\nconsole.log(get());\n", true),
+        ("console.log(p.get());\n", false),
+        ("console.log(p.get.call(p));\n", false),
+        ("const a: any = p;\nconsole.log(a.get());\n", false),
+        (
+            "function ask<T extends { get(): number }>(s: T): number { return s.get(); }\n\
+             console.log(ask(p));\n",
+            false,
+        ),
+    ] {
+        let main = t.write("main.velt", &format!("{head}{uses}{tail}"));
+        let (code, _, said) = t.same(&main).1;
+        assert_eq!(code == Some(0), right, "{uses}: {said}");
+        assert_eq!(
+            said.contains("the value of property `get`"),
+            !right,
+            "{uses}: {said}"
+        );
+        assert_eq!(t.check_by_units(&main).1 .2, said, "{uses}");
+        let (_, (ran, _, stopped)) = answer(t.velt(&["run"]).arg(&main).output().unwrap());
+        assert_eq!((ran == Some(0), stopped), (right, said), "{uses}");
+    }
+}
+
 /// `velt cache warm` makes the build cache's table for a std without one beside it, and again
 /// once that std is edited.
 #[test]

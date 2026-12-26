@@ -66,7 +66,7 @@ pub(crate) struct MethodValues {
     /// The functions stored as object-literal properties they aren't written in.
     pub reads: Vec<StoredRead>,
     /// The property names the program calls as methods (`o.f()`, `o?.f()`, `o["f"]()`,
-    /// `o.f.call(…)`, `o.f.bind(…)`), on any receiver but a class's own method
+    /// `o.f.call(…)`, `o.f.bind(…)`), on any receiver that may be an object literal
     /// (`FnCx::note_method_call`).
     pub called: FxHashSet<String>,
     /// The program calls a property whose name isn't written (`o[k]()` of a value that is no
@@ -261,6 +261,19 @@ impl FnCx<'_, '_> {
         {
             return;
         }
+        if let (hir::ExprKind::Call { callee, args }, [_]) = (&h.kind, &names[..]) {
+            // A field's function is given its arguments alone, a method its receiver before them.
+            let receiver = match callee {
+                hir::Callee::Indirect(f) => match &f.kind {
+                    hir::ExprKind::Field { base, .. } => Some(&**base),
+                    _ => None,
+                },
+                _ => args.first(),
+            };
+            if receiver.is_some_and(|r| self.is_no_literal(r.ty)) {
+                return;
+            }
+        }
         if self.cx.units_stage == crate::units::Stage::Std {
             for n in names {
                 let users = self.cx.unit_sums.called.entry(n).or_default();
@@ -273,6 +286,28 @@ impl FnCx<'_, '_> {
             if !called.contains(&n) {
                 called.insert(n);
             }
+        }
+    }
+
+    /// Can a value of type `t` be no object literal: a primitive, a collection, an instance of a
+    /// class or a struct? A call of its method (`map.get(k)`, a `ThreadLocal`'s) is a call of
+    /// std's or the class's, whatever a literal has by that name. std's functions that call no other
+    /// methods are the ones a check may leave out (`crate::std_known`), so its answer is the same
+    /// with them and without.
+    fn is_no_literal(&self, t: TyId) -> bool {
+        let t = self.cx.ty.opt_payload(t).unwrap_or(t);
+        match self.cx.ty.kind(t) {
+            TyKind::Adt(..) => !self.cx.is_object_type(t) && !self.cx.literal_struct(t),
+            TyKind::Bool
+            | TyKind::Str
+            | TyKind::Int(_)
+            | TyKind::Float(_)
+            | TyKind::Symbol
+            | TyKind::Array(_)
+            | TyKind::Tuple(_)
+            | TyKind::Map(..)
+            | TyKind::Promise(..) => true,
+            _ => false,
         }
     }
 
