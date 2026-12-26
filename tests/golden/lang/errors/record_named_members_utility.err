@@ -1,0 +1,5 @@
+record_named_members_utility.velt:9:34: error: missing field `name` in `Record<string, unknown> & { name: string; size: f64 }` literal
+record_named_members_utility.velt:10:40: error: mismatched types
+record_named_members_utility.velt:11:38: error: no field `size` on type `{ name?: string }`
+record_named_members_utility.velt:12:38: error: mismatched types
+record_named_members_utility.velt:14:22: error: an `unknown` value must be narrowed before use
