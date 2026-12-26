@@ -4,6 +4,7 @@
 use crate::lower::LEFT_OUT;
 use crate::{lower_seeded, LowerOptions};
 
+use super::reads_built::program;
 use super::std_src::check_src;
 
 /// A class and an object type that a closure shares with a second binding, and writes to.
@@ -20,9 +21,9 @@ function main() {
 }
 ";
 
-/// What stops the lowering of [`SHARED`] when its finished set is without `out`.
-fn stopped_without(out: Option<&str>) -> Option<String> {
-    let hir = check_src(SHARED);
+/// What stops the lowering of `src` when its finished set is without `out`.
+fn stopped_without(src: &str, out: Option<&str>) -> Option<String> {
+    let hir = check_src(src);
     LEFT_OUT.set(out.map(str::to_string));
     let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         lower_seeded(&hir, &LowerOptions::default()).is_ok()
@@ -39,17 +40,40 @@ fn stopped_without(out: Option<&str>) -> Option<String> {
 
 #[test]
 fn a_finished_set_without_a_type_the_program_needs_is_an_ice() {
-    assert_eq!(stopped_without(None), None);
+    assert_eq!(stopped_without(SHARED, None), None);
     // Nothing of that name is counted.
-    assert_eq!(stopped_without(Some("class Other")), None);
+    assert_eq!(stopped_without(SHARED, Some("class Other")), None);
     for (out, name) in [
         ("class Node", "Node"),
         ("{ x: f64; tags: string[] }", "{ x: f64; tags: string[] }"),
     ] {
-        let said = stopped_without(Some(out)).unwrap_or_else(|| panic!("without {out}: nothing"));
+        let said =
+            stopped_without(SHARED, Some(out)).unwrap_or_else(|| panic!("without {out}: nothing"));
         assert!(
             said.contains(&format!("`{name}` is not in the counted set")),
             "{said}"
         );
+    }
+}
+
+/// A read that builds a cycle around what its lock holds, by a generator that asks for the mode
+/// (lower/boxing/reads_built.rs): two sets that no start carries.
+#[test]
+fn a_finished_set_without_what_a_read_builds_is_an_ice() {
+    let src = program("let s = 0; for (const n of held(y)) s += n; return s;", "");
+    assert_eq!(stopped_without(&src, None), None);
+    for (out, said) in [
+        (
+            "lock_builds Item[]",
+            "`Item[]` is not in the counted set `lock_builds`",
+        ),
+        (
+            "gens_ask held",
+            "`held` is not in the counted set `gens_ask`",
+        ),
+    ] {
+        let stop =
+            stopped_without(&src, Some(out)).unwrap_or_else(|| panic!("without {out}: nothing"));
+        assert!(stop.contains(said), "{stop}");
     }
 }

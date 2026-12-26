@@ -114,8 +114,6 @@ mod frozen_mark;
 mod kept;
 pub(crate) mod passes;
 mod view_record;
-#[cfg(test)]
-pub(crate) use boxing::needed::LEFT_OUT;
 pub use boxing::CountedSeed;
 pub use kept::{other_types, Delta, KeptLowering, Refused};
 pub use module_slot::{REFRESH, SLOT_INIT};
@@ -416,7 +414,7 @@ pub(crate) use glue::{inspect_key, inspect_quote};
 #[cfg(test)]
 pub(crate) use impl_index::IFACE_WORK;
 #[cfg(test)]
-pub(crate) use lower_profile::{CYCLE_EDGES, PASSES, WALK_ANSWERS};
+pub(crate) use lower_profile::{CYCLE_EDGES, LEFT_OUT, PASSES, WALK_ANSWERS};
 
 /// Per-function lowering state.
 struct FnLower<'c, 'h> {

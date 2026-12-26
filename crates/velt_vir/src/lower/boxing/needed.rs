@@ -9,16 +9,10 @@ use velt_sema::hir::{DefId, TyId};
 use super::{Boxing, Set};
 use crate::lower::{ice, record, Cx};
 #[cfg(test)]
-use crate::lower::{CYCLE_EDGES, WALK_ANSWERS};
+use crate::lower::{CYCLE_EDGES, LEFT_OUT, WALK_ANSWERS};
 
 /// One of the sets.
 type SetOf<T> = fn(&Boxing) -> &Set<T>;
-
-#[cfg(test)]
-thread_local! {
-    /// The type or class (as `needed_names` names them) a test takes out of the finished set.
-    pub(crate) static LEFT_OUT: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
-}
 
 impl Cx<'_> {
     /// In a debug compiler: `b`, the finished set, holds what this pass's facts need.
@@ -71,7 +65,7 @@ impl Cx<'_> {
     /// Something of `needs` that `has` lacks: the set, and its name.
     fn lacking(&self, has: &Boxing, needs: &Boxing) -> Option<(&'static str, String)> {
         let o = record::between();
-        let types: [(&'static str, SetOf<TyId>); 10] = [
+        let types: [(&'static str, SetOf<TyId>); 11] = [
             ("boxes", |b| &b.boxes),
             ("interior", |b| &b.interior),
             ("identity_dyns", |b| &b.identity_dyns),
@@ -82,6 +76,7 @@ impl Cx<'_> {
             ("tuple_views", |b| &b.tuple_views),
             ("frozen_arrays", |b| &b.frozen_arrays),
             ("lock_boxes", |b| &b.lock_boxes),
+            ("lock_builds", |b| &b.lock_builds),
         ];
         for (name, of) in types {
             let has = of(has);
@@ -89,12 +84,13 @@ impl Cx<'_> {
                 return Some((name, self.type_key(t)));
             }
         }
-        let classes: [(&'static str, SetOf<DefId>); 5] = [
+        let classes: [(&'static str, SetOf<DefId>); 6] = [
             ("roots", |b| &b.roots),
             ("recursive", |b| &b.recursive),
             ("weak_roots", |b| &b.weak_roots),
             ("lock_roots", |b| &b.lock_roots),
             ("dyn_to_any", |b| &b.dyn_to_any),
+            ("gens_ask", |b| &b.gens_ask),
         ];
         for (name, of) in classes {
             let has = of(has);
@@ -120,6 +116,16 @@ impl Cx<'_> {
             b.boxes.extend(types);
             b.roots = Set::default();
             b.roots.extend(classes);
+            let builds = b.lock_builds.all(o).copied();
+            let name = |t: TyId| format!("lock_builds {}", self.type_key(t));
+            let builds: Vec<TyId> = builds.filter(|&t| name(t) != *out).collect();
+            let name = |d: DefId| format!("gens_ask {}", self.def_name(d));
+            let gens = b.gens_ask.all(o).copied();
+            let gens: Vec<DefId> = gens.filter(|&d| name(d) != *out).collect();
+            b.lock_builds = Set::default();
+            b.lock_builds.extend(builds);
+            b.gens_ask = Set::default();
+            b.gens_ask.extend(gens);
         });
         b
     }

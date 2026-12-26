@@ -13,7 +13,7 @@ use super::std_src::check_src;
 
 /// The program as the build after `last`'s lowers it (`lower_started`): its text, the seed it
 /// leaves, as the text the build cache holds, and the passes.
-fn build(src: &str, last: Option<&str>) -> (String, String, usize) {
+pub(super) fn build(src: &str, last: Option<&str>) -> (String, String, usize) {
     let hir = check_src(src);
     let seed = last.and_then(CountedSeed::from_text);
     let opts = LowerOptions {
