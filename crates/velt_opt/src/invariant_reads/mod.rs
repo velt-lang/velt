@@ -90,9 +90,9 @@ pub(crate) fn run(aggs: &[AggLayout], kinds: &Kinds, func: &mut Function) -> boo
     };
     let preds = predecessors(func);
     let doms = Dominators::new(func, &preds);
-    let Some(loops) = natural_loops(func, &preds, &doms) else {
-        return false;
-    };
+    // (A loop entered at two places, as the original of one versioned for views is
+    // (`velt_vir` view_unswitch), is none of these, and says nothing of the others.)
+    let (loops, _) = loops_of(func, &preds, &doms);
     if loops.is_empty() {
         return false;
     }
@@ -493,23 +493,31 @@ pub(crate) fn natural_loops(
     preds: &[Vec<usize>],
     doms: &Dominators,
 ) -> Option<Vec<Loop>> {
+    let (loops, all) = loops_of(func, preds, doms);
+    all.then_some(loops)
+}
+
+/// The natural loops of `func`, one per head that every way back to it passes, and whether those are
+/// all its loops: false when the CFG is irreducible.
+fn loops_of(func: &Function, preds: &[Vec<usize>], doms: &Dominators) -> (Vec<Loop>, bool) {
     let n = func.blocks.len();
     let reachable = |b: usize| doms.dominates(b, b);
     let mut latches: Vec<Vec<usize>> = vec![vec![]; n];
+    let mut entered: Vec<bool> = vec![false; n];
     for u in (0..n).filter(|&u| reachable(u)) {
         for v in successors(&func.blocks[u].term) {
             let v = v.0 as usize;
             if v < n && reachable(v) && doms.rank(v) <= doms.rank(u) {
-                if !doms.dominates(v, u) {
-                    return None;
+                match doms.dominates(v, u) {
+                    true => latches[v].push(u),
+                    false => entered[v] = true,
                 }
-                latches[v].push(u);
             }
         }
     }
     let mut loops = vec![];
     for (head, latches) in latches.into_iter().enumerate() {
-        if latches.is_empty() {
+        if latches.is_empty() || entered[head] {
             continue;
         }
         let mut body = vec![false; n];
@@ -523,7 +531,7 @@ pub(crate) fn natural_loops(
         let size = body.iter().filter(|&&b| b).count();
         loops.push(Loop { head, body, size });
     }
-    Some(loops)
+    (loops, !entered.contains(&true))
 }
 
 /// Per local a loop assigns: `Some((src, sites))` when every assignment in it is a copy of the
