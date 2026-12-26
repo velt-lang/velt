@@ -176,7 +176,7 @@ impl FnLower<'_, '_> {
     /// In `lower_args`, once the receiver `recv` of a direct call of the method `def<targs>`
     /// on a proxiable class is lowered (`proxy_recv`): the `get` trap's read of the method.
     pub(super) fn proxy_recv_lowered(&mut self, (def, targs): (DefId, Vec<TyId>), recv: &Operand) {
-        if self.member_getter(def) {
+        if self.member_getter(def) || self.own_slots_method(def, recv) {
             return;
         }
         if !self.method_readable(def, &targs) {
@@ -200,7 +200,7 @@ impl FnLower<'_, '_> {
         };
         let m = self.cx.adt_def(d).vtable[slot as usize];
         let targs = self.cx.method_targs(m, cls);
-        if self.member_getter(m) {
+        if self.member_getter(m) || self.own_slots_method(m, recv) {
             return;
         }
         if !self.method_readable(m, &targs) {
