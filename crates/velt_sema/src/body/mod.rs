@@ -73,6 +73,7 @@ pub(crate) mod for_any;
 mod for_await;
 mod for_entries;
 mod for_helpers;
+mod for_in_class;
 mod for_in_nullable;
 pub(crate) mod for_in_proxy;
 mod for_in_quiet;
