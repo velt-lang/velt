@@ -2,7 +2,7 @@
 // A promise of the program settled on its own task keeps the very value it is settled with, also in
 // a program that awaits `openRead` of velt/fs, whose own promise another thread settles: the
 // functions in the value change what they captured, and one may hold a resource.
-import { openRead, unlinkSync, writeFileSync } from "velt/fs";
+import { openRead, removeSync, writeFileSync } from "velt/fs";
 import { tmpdir } from "velt/os";
 
 class Shape {
@@ -41,7 +41,7 @@ async function main(): Promise<void> {
   const file = await openRead(path);
   console.log((await file.read())!.length);
   await file.close();
-  unlinkSync(path);
+  removeSync(path);
 }
 
 await main();
