@@ -30,7 +30,7 @@ async function codeOf(f: () => Promise<void> throws IoError): Promise<string> {
   try {
     await f();
   } catch (e) {
-    return e.code;
+    return e instanceof IoError ? e.code : `${e}`;
   }
   return "none";
 }

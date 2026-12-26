@@ -49,8 +49,8 @@ use crate::hir::{DefId, TyId, TyKind};
 /// (std/lang/hooks/any_ops.velt, #4233).
 pub const ANY_BIGINT: &str = "anyBigint";
 pub use collections::ANY_COLLECTIONS;
-pub use own_json::OWN_TO_JSON;
-pub(crate) use own_json::{own_json_used, OWN_JSON_MODULE};
+pub(crate) use own_json::{program_notes, OWN_JSON_MODULE};
+pub use own_json::{FN_METHODS, OWN_TO_JSON};
 use std_uses::note_std_uses;
 
 /// The live set of one check.

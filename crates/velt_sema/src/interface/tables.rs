@@ -23,6 +23,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         freezable,              // "declarations" (with `assigned_objects`)
         disposed_explicitly,    // "declarations" (with `assigned_objects`)
         changes_held: _,        // Per function (`Hashing::function`).
+        closure_changes: _,     // Per function (`Hashing::function`).
         runs_code: _,           // Per function (`Hashing::function`).
         code_writes_values,     // "declarations" (with `code_written`)
         code_written,           // "declarations" (a flag sema infers from the hooks' bodies)
@@ -61,9 +62,10 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         extension_impls,        // "implementations"
         dyn_bounds,             // "implementations"
         lock_free_callbacks: _, // Per function.
-        unchecked,              // "reached std"
-        hooks_demanded,         // "flags"
-        entries: _,             // stubs of std's, as `unchecked`
+        gpu_code: _, // Text in the functions' bodies: the files it changed are lowered again.
+        unchecked,   // "reached std"
+        hooks_demanded, // "flags"
+        entries: _,  // stubs of std's, as `unchecked`
         entry_facts: _,
         live: _,      // Debug compilers only: what lazy std reached, as `unchecked` says.
         any_fn_views, // "dynamic members"
