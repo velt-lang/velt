@@ -1,0 +1,10 @@
+<ref *1> { name: 'own', self: [Circular *1] }
+<ref *1> { next: [Circular *1] }
+<ref *1> { name: 'a', b: { a: [Circular *1] } }
+<ref *1> { name: 'mapped', map: Map(1) { 'm' => [Circular *1] } }
+<ref *1> { name: 'listed', list: [ [Circular *1] ] }
+<ref *1> { name: 'listed', list: [ [Circular *1] ] }
+<ref *1> { name: 'more', extra: 1, self: [Circular *1] }
+<ref *1> { name: 'both', self: [Circular *1] }
+<ref *1> { name: 'parsed', self: [Circular *1] }
+{ name: 'plain', n: 1, in: { x: [ 1, 2 ] } }
