@@ -71,6 +71,10 @@
 //! loop's `DataView` on the heap. Only the calls through those objects' vtables qualify, at most
 //! one or two per object.
 //!
+//! A callee's size leaves out the blocks that only lead out of it with an error
+//! (`error_exits`) where it is held to a limit; what the budget is charged, the caller's size and
+//! the program's count them. One that only throws is as cold as one that never returns.
+//!
 //! Functions that never return normally (panic helpers, and `never` functions that throw) are
 //! never inlined: their calls are cold. A `@cold` function (`Function::rare`), whose calls are
 //! rare but return, is inlined only where it is trivial (`TRIVIAL_COST`), as LLVM's inliner
@@ -101,6 +105,7 @@
 
 mod budget;
 mod consts;
+mod error_exits;
 pub(crate) mod helpers;
 pub(crate) mod hints;
 mod splice;
@@ -108,6 +113,7 @@ mod statics;
 
 pub(crate) use budget::Budget;
 use consts::{any_constant, call_args, keeps_nested, Consts};
+use error_exits::{cost_without_errors, only_throws};
 use helpers::GENERATED_STD;
 pub(crate) use helpers::{run_helpers, run_helpers_into, run_helpers_where, std_forwarders};
 use statics::passes_static;
@@ -368,8 +374,11 @@ struct Site<'a> {
     from: &'a [FuncId],
     /// What the caller may still be charged ([`Budget::room`]).
     room: u64,
-    /// The callee's size: its [`cost`], or in [`wants`] the size it will have by then.
+    /// The callee's size: its [`cost_without_errors`], or in [`wants`] the size it will have by
+    /// then.
     size: u64,
+    /// What a copy of it adds, its ways out with an error too: what the budget is charged.
+    adds: u64,
     /// In [`wants`], whether the callee will be a leaf by then ([`is_leaf`] once its own visit
     /// has inlined its calls); `None`: as its body is now.
     leaf: Option<bool>,
@@ -418,14 +427,19 @@ fn decide(
         }
     }
     let size = site.size;
-    if size <= TRIVIAL_COST || (target.inline == Inline::Always && !recursive) {
+    let always = target.inline == Inline::Always && !recursive;
+    if !always && only_throws(program, target) {
+        return None;
+    }
+    let trivial = size <= TRIVIAL_COST && site.adds <= SMALL_COST;
+    if trivial || always {
         return Some(Decision::Free);
     }
     // `@cold`: its calls are rare, so a copy only grows the hot code around them.
     if target.rare {
         return None;
     }
-    if site.caller_cost + size > CALLER_LIMIT {
+    if site.caller_cost + site.adds > CALLER_LIMIT {
         return None;
     }
     // A call the round before made direct through a known vtable (an object's drop, a getter):
@@ -578,7 +592,7 @@ fn inline_into(
             continue;
         }
         // Only a nested call in a loop asks, and only of a callee the nested limit would refuse.
-        let size = cost(target);
+        let size = cost_without_errors(program, target);
         let between = size > NESTED_LOOP_COST && size <= LOOP_COST;
         let is_nested = nested[here]
             || (in_loop[here]
@@ -595,6 +609,7 @@ fn inline_into(
             from: &from[here],
             room: budget.room(caller, local, in_loop[here]),
             size,
+            adds: cost(target),
             leaf: None,
         };
         let Some(decision) = decide(state, program, callee, &site, budget) else {
@@ -676,7 +691,7 @@ fn wants(program: &Program, state: &mut State, budget: &Budget, sccs: &[Vec<Func
         .filter(|f| !budget.spends_own(f))
         .flat_map(direct_calls)
         .filter_map(|c| program.funcs.get(c.0 as usize))
-        .map(cost)
+        .map(|f| cost_without_errors(program, f))
         .filter(|&c| c <= SHARE_COST)
         .sum();
     if most <= budget.remaining {
@@ -690,7 +705,13 @@ fn wants(program: &Program, state: &mut State, budget: &Budget, sccs: &[Vec<Func
     }
     let mut wants = vec![0; n];
     // Per function, its size once visited.
-    let mut grown: Vec<u64> = program.funcs.iter().map(cost).collect();
+    let mut grown: Vec<u64> = (program.funcs.iter())
+        .map(|f| cost_without_errors(program, f))
+        .collect();
+    // Per function, its ways out with an error, which its size leaves out.
+    let ways: Vec<u64> = (program.funcs.iter().zip(&grown))
+        .map(|(f, g)| cost(f) - g)
+        .collect();
     // Per function, whether it is a leaf once visited (a reader whose only call, of a helper,
     // its visit inlines): what `decide` will see when its callers are visited.
     let mut leaf: Vec<bool> = (program.funcs.iter())
@@ -726,6 +747,7 @@ fn wants(program: &Program, state: &mut State, budget: &Budget, sccs: &[Vec<Func
                 from: &[],
                 room: u64::MAX,
                 size,
+                adds: size + ways[callee.0 as usize],
                 leaf: Some(leaf[callee.0 as usize]),
             };
             let target = &program.funcs[callee.0 as usize];

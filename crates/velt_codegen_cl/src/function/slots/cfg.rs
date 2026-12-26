@@ -33,35 +33,12 @@ impl Cfg {
             }
         }
         let mut num = vec![1u32; nb];
-        let mut order = Vec::with_capacity(nb);
-        if nb > 0 {
-            // Iterative depth-first search; `order` gets the postorder.
-            let mut seen = vec![false; nb];
-            let mut stack = vec![(0u32, 0usize)];
-            seen[0] = true;
-            while let Some(top) = stack.last_mut() {
-                let (b, next) = *top;
-                if let Some(&s) = succs[b as usize].get(next) {
-                    top.1 += 1;
-                    if !seen[s as usize] {
-                        seen[s as usize] = true;
-                        stack.push((s, 0));
-                    }
-                } else {
-                    order.push(b);
-                    stack.pop();
-                }
-            }
-            order.reverse();
-            for (i, &b) in order.iter().enumerate() {
-                num[b as usize] = i as u32 + 2;
-            }
-            for (b, &s) in seen.iter().enumerate() {
-                if !s {
-                    order.push(b as u32);
-                }
-            }
+        let mut order = by_height(&succs, postorder(&succs));
+        order.reverse();
+        for (i, &b) in order.iter().enumerate() {
+            num[b as usize] = i as u32 + 2;
         }
+        order.extend((0..nb as u32).filter(|&b| num[b as usize] == 1));
         // A forward pass per loop nesting level (maxima travel back edges one per pass).
         let mut reached_from = vec![0u32; nb];
         loop {
@@ -88,6 +65,50 @@ impl Cfg {
             reached_from,
         }
     }
+}
+
+/// The blocks the entry reaches, each after the blocks it goes to (back edges aside), whose
+/// successors are visited in the order `succs` has them.
+fn postorder(succs: &[Vec<u32>]) -> Vec<u32> {
+    let mut order = Vec::with_capacity(succs.len());
+    let mut seen = vec![false; succs.len()];
+    let mut stack = vec![];
+    if !succs.is_empty() {
+        seen[0] = true;
+        stack.push((0u32, 0usize));
+    }
+    while let Some(top) = stack.last_mut() {
+        let (b, next) = *top;
+        if let Some(&s) = succs[b as usize].get(next) {
+            top.1 += 1;
+            if !seen[s as usize] {
+                seen[s as usize] = true;
+                stack.push((s, 0));
+            }
+        } else {
+            order.push(b);
+            stack.pop();
+        }
+    }
+    order
+}
+
+/// A postorder where, of the ways on from a block, the one nearest its end is visited last, so
+/// that reversed it follows the block at once. A way out (a callee's error handed on, a check's
+/// report) may be either successor; behind all that the other way does, it would stretch the range
+/// of what it reads over the rest of the function, and no two calls' results could share a slot.
+fn by_height(succs: &[Vec<u32>], first: Vec<u32>) -> Vec<u32> {
+    // The most blocks on a way from each to an end, back edges aside.
+    let mut height = vec![0u32; succs.len()];
+    for &b in &first {
+        let most = succs[b as usize].iter().map(|&s| height[s as usize]).max();
+        height[b as usize] = most.unwrap_or(0) + 1;
+    }
+    let mut sorted = succs.to_vec();
+    for s in sorted.iter_mut().filter(|s| s.len() > 1) {
+        s.sort_by_key(|&b| std::cmp::Reverse(height[b as usize]));
+    }
+    postorder(&sorted)
 }
 
 /// The blocks `t` can go to.

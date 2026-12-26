@@ -9,7 +9,7 @@
 import { Ptr } from "velt/ffi/ptr";
 import { setSlot, slot } from "./thrown_at";
 import { waitForever } from "#uncaught-wait";
-import { inline, noInline } from "velt/lang/intrinsics";
+import { cold, inline, noInline } from "velt/lang/intrinsics/decorators";
 import { flushBounded, STDERR_NOW, writeStrCold } from "./stdout";
 
 /**
@@ -20,6 +20,20 @@ import { flushBounded, STDERR_NOW, writeStrCold } from "./stdout";
 @noInline
 export function setThrownAt(loc: Ptr<u8> | null): void {
   setSlot(Ptr.addressOf(loc));
+}
+
+/**
+ * Makes `loc` this thread's location where none is set: after a call that threw, the call's place
+ * for an error out of the standard library, which records none. One call and not a test written at
+ * each: nearly every call in a program that uses `any` may throw, and what follows a throw must not
+ * make the function around it larger. Its argument is left out of fingerprints as `setThrownAt`'s.
+ */
+@cold
+@noInline
+export function fillThrownAt(loc: Ptr<u8> | null): void {
+  if (slot() == 0) {
+    setSlot(Ptr.addressOf(loc));
+  }
 }
 
 /** This thread's location (null: none). */

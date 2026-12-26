@@ -460,25 +460,12 @@ impl FnLower<'_, '_> {
         if !tracked && self.panic_suffix().is_empty() {
             return;
         }
-        let p = self.thrown_at();
-        let unset = self.rvalue_temp(
-            Ty::Bool,
-            Rvalue::Binary(
-                vir::BinOp::Eq,
-                Operand::Copy(Place::local(p)),
-                cint(0, Ty::Ptr),
-            ),
-        );
-        let (set_bb, done) = (self.new_block(), self.new_block());
-        self.branch(unset, set_bb, done);
-        self.switch_to(set_bb);
         let at = match self.cast_fail.loc {
             Some(held) => Operand::Copy(Place::local(held)),
             None => self.panic_at(),
         };
-        self.set_thrown_at(at);
-        self.goto(done);
-        self.switch_to(done);
+        use super::hook_calls::{self as hooks, ty, HookTy};
+        hooks::fill_thrown_at(self, ty::OrNull::<ty::Ptr>::arg(at)).emit(self);
     }
 
     pub(super) fn try_stmt(
