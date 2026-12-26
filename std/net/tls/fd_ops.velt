@@ -22,6 +22,7 @@ import {
   tcpShutdown,
 } from "#net-tcp";
 import * as fs from "velt/net/fd_socket";
+import { bytesAt } from "velt/net/tls/bytes_at";
 import { READY, TlsSession } from "velt/net/tls/fd_session";
 import {
   addConn,
@@ -152,13 +153,20 @@ export async function readString(s: u64, max: u64): Promise<IoResult<string>> {
 
 /** Reads what TLS stream `s` has now into `data[start..end]`: the count, 0 at the end, -1 none. */
 export function tryReadInto(s: u64, data: u8[], start: u64, end: u64): IoResult<i64> {
+  return start < end
+    ? tryReadAt(s, bytesAt(data, start as usize), (end - start) as usize)
+    : tryReadAt(s, 0, 0);
+}
+
+/** `tryReadInto` of the `n` bytes at the address `p`. */
+export function tryReadAt(s: u64, p: usize, n: usize): IoResult<i64> {
   const c = findConn(s);
   if (c == null) {
     return fs.failed(fs.closed(), 0);
   }
   const got = c.with((x) => {
     try {
-      return x.tryRead(data, start as usize, end as usize);
+      return x.tryRead(p, n);
     } catch (e) {
       return x.fail(e);
     }
@@ -202,9 +210,10 @@ export function idleOpen(s: u64): bool {
     return false;
   }
   const probe: u8[] = [0];
+  const p = bytesAt(probe, 0);
   return c.with((x) => {
     try {
-      return x.tryRead(probe, 0, 1) == -1;
+      return x.tryRead(p, 1) == -1;
     } catch (e) {
       x.fail(e);
       return false;
@@ -240,13 +249,20 @@ export async function readable(s: u64): Promise<IoStatus> {
 
 /** Seals `data[start..end]` on TLS stream `s` for the task's next wait: the bytes left to send. */
 export function writeLaterRange(s: u64, data: u8[], start: u64, end: u64): IoResult<u64> {
+  return start < end
+    ? writeLaterAt(s, bytesAt(data, start as usize), (end - start) as usize)
+    : writeLaterAt(s, 0, 0);
+}
+
+/** `writeLaterRange` of the `n` bytes at the address `p`. */
+export function writeLaterAt(s: u64, p: usize, n: usize): IoResult<u64> {
   const c = findConn(s);
   if (c == null) {
     return fs.failed(fs.closed(), 0);
   }
   const left = c.with((x) => {
     try {
-      return x.writeLater(data, start as usize, end as usize);
+      return x.writeLater(p, n);
     } catch (e) {
       return x.fail(e);
     }
@@ -259,13 +275,20 @@ export function writeLaterRange(s: u64, data: u8[], start: u64, end: u64): IoRes
 
 /** Writes `data[start..end]` on TLS stream `s` now: the bytes taken (0 before the handshake). */
 export function tryWriteRange(s: u64, data: u8[], start: u64, end: u64): u64 {
+  return start < end
+    ? tryWriteAt(s, bytesAt(data, start as usize), (end - start) as usize)
+    : tryWriteAt(s, 0, 0);
+}
+
+/** `tryWriteRange` of the `len` bytes at the address `p`. */
+export function tryWriteAt(s: u64, p: usize, len: usize): u64 {
   const c = findConn(s);
   if (c == null) {
     return 0;
   }
   const n = c.with((x) => {
     try {
-      return x.tryWrite(data, start as usize, end as usize);
+      return x.tryWrite(p, len);
     } catch (e) {
       x.fail(e);
       return 0 as i64;
