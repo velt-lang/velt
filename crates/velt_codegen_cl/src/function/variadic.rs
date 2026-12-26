@@ -129,8 +129,8 @@ impl Translator<'_, '_> {
             }
         }
         let func = self.extern_id(id)?;
-        let r = self.module.declare_func_in_func(func, self.builder.func);
-        let mut sig = ir::Signature::new(self.decls.call_conv);
+        let r = self.module.declare_func_in_func(func, self.builder.func)?;
+        let mut sig = ir::Signature::new(self.module.call_conv);
         for (&t, &k) in tys.iter().zip(&kinds) {
             sig.params.push(c_param(t, k)?);
         }

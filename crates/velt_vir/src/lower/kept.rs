@@ -215,17 +215,18 @@ impl KeptLowering {
             return Err(("no lowering kept".into(), program));
         };
         // SAFETY: as in `lower`; the old program is dropped only once the context no longer
-        // borrows it (`std_fns`, `prelude_defs` and `hook_externs`, whose keys are its definitions'
+        // borrows it (`std_fns`, `prelude_defs`, `names` and `hook_externs`, whose keys are its definitions'
         // names, are the only other borrows, cleared here).
         cx.hir = Whole::new(unsafe { &*(program.as_ref() as *const hir::Program) });
         cx.std_fns = std::cell::OnceCell::new();
         cx.prelude_defs = std::cell::OnceCell::new();
+        cx.names = std::cell::OnceCell::new();
         // Keyed by this program's types and definitions.
         cx.fn_views = None;
         cx.known_calls = None;
         cx.hook_externs = std::cell::OnceCell::new();
         drop(self.hir.replace(program));
-        cx.locs = (opts.source_map).map(|sm| super::srcloc::LocMap::new(sm, opts.std_root));
+        cx.locs = (opts.source_map).map(|sm| super::srcloc::LocMap::new(sm, opts.std_root).into());
         let holds = self.places.of(files);
         match cx.relower(files, &holds, literals) {
             Ok(built) => {
@@ -330,6 +331,12 @@ impl Cx<'_> {
         holds: &FxHashSet<u32>,
         literals: bool,
     ) -> Result<Vec<usize>, String> {
+        if let Some(before) = self.can_throw.take() {
+            // Callers elsewhere are compiled for what throws.
+            if !before.same_answers(&self.can_throw(super::record::between())) {
+                return Err("the edit changes what can throw".into());
+            }
+        }
         let hir = self.hir;
         let edited = |d: DefId| match hir.def(d) {
             hir::Def::Fn(f) => files.contains(&f.span.file),
@@ -447,6 +454,9 @@ impl Cx<'_> {
         }
         if self.funcs.iter().any(Option::is_none) {
             return Err("a function was left unlowered".into());
+        }
+        if !self.missed.is_empty() {
+            return Err("a function throws that was found not to".into());
         }
         let built = self.built_log.take().unwrap_or_default();
         Ok(built.into_iter().map(|f| f.0 as usize).collect())

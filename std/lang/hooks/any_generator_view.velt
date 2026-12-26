@@ -13,7 +13,7 @@ import { generatorClosing } from "velt/lang/intrinsics";
 /** The values of the generator `g`, each converted to `T`; throws what `g` throws, as `E`. */
 export function* anyGenerator<T, E>(g: any): Generator<T, E> {
   if (generatorClosing()) {
-    closeAny(g);
+    closeAny<E>(g);
     return;
   }
   try {
@@ -26,7 +26,7 @@ export function* anyGenerator<T, E>(g: any): Generator<T, E> {
     }
   } finally {
     if (generatorClosing()) {
-      closeAny(g);
+      closeAny<E>(g);
     }
   }
 }
@@ -73,16 +73,21 @@ async function anyAsyncNext<E>(g: any): Promise<{ done: bool; value: any }> thro
 }
 
 /**
- * Closes the generator `g`, whose values a generator of another type passed on. The `finally`
- * blocks it runs can't throw (the compiler refuses one that may).
+ * Closes the generator `g`, whose values a generator of another type passed on; throws what a
+ * `finally` block of it does, as `E`.
  */
-export function closeAny(g: any) {
+function closeAny<E>(g: any): void throws E {
   try {
     g.return();
-  } catch (e) {}
+  } catch (e) {
+    throw e as E;
+  }
 }
 
-/** `closeAny` of an async generator, awaiting its cleanup. */
+/**
+ * Closes the async generator `g`, awaiting its cleanup. Its `finally` blocks can't throw (the
+ * compiler refuses one that may).
+ */
 export async function closeAnyAsync(g: any) {
   try {
     await g.return();

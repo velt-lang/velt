@@ -5,7 +5,7 @@
 use velt_sema::hir;
 
 use super::{lower_ok, lower_src, std_src};
-use crate::vir::{Callee, Terminator};
+use crate::vir::{self, Callee, Terminator};
 
 const PRINTS_AN_INTEGER: &str =
     "function main() {\n  const n: i64 = 7;\n  console.log(`n=${n}`);\n}\n";
@@ -29,6 +29,15 @@ fn a_hook_sema_did_not_demand_is_an_ice() {
     lower_ok(&p);
 }
 
+/// The glue that formats one of the classes `P`, `Q` and `R`, from its symbol (`_G<glue>_<type>`):
+/// std has functions with "format" in their names, and which of them a program lowers differs
+/// between systems.
+fn formats_a_class(f: &vir::Function) -> bool {
+    (f.symbol.strip_prefix("_G"))
+        .and_then(|s| s.split_once('_'))
+        .is_some_and(|(glue, ty)| glue.contains("format") && ["1P", "1Q", "1R"].contains(&ty))
+}
+
 /// A class's format glue is in its table only when something formats it, so each path that
 /// reaches formatting must demand it. Every class
 /// here has a header, so its text goes through that slot: printed, in an `any` and in an
@@ -46,7 +55,24 @@ fn every_way_of_formatting_a_class_builds_its_format_glue() {
         "function main() { throw new Q(); }",
         "async function main() { throw new Q(); }",
         "function f(): void throws P { throw new Q(); }\nfunction main() { f(); }",
-        // Inferred, with no `throw` and no `throws` on a function with a body.
+        "interface I { f(): void; }\nclass R extends P implements I { f() { } }\n\
+         function show(a: any) { console.log(a); }\n\
+         function main() { const i: I = new R(); show(i); }",
+    ] {
+        let v = lower_src(&format!("{class}{main}\n"));
+        assert!(
+            v.funcs.iter().any(formats_a_class),
+            "no format glue for\n{main}\n{v}"
+        );
+    }
+}
+
+/// A thrown class only an interface or a base class declares, with no function that throws it:
+/// velt_sema infers it for the call, and no code reports it (can_throw/, #7066).
+#[test]
+fn a_declared_error_nothing_throws_builds_no_format_glue() {
+    let class = "class P { v: u32 = 1; }\nclass Q extends P { w: i64 = 2; }\n";
+    for main in [
         "interface I { f(): void throws P; }\nclass C implements I { f(): void { } }\n\
          function main() { new C().f(); }",
         "interface I { f(): void throws P; }\nclass C implements I { f(): void { } }\n\
@@ -77,15 +103,17 @@ fn every_way_of_formatting_a_class_builds_its_format_glue() {
          class S { static g = new D<Q>(); }\nfunction main() { }",
         "abstract class A { abstract f(): void throws P; }\nclass C extends A { f(): void { } }\n\
          function main() { new C().f(); }",
-        "interface I { f(): void; }\nclass R extends P implements I { f() { } }\n\
-         function show(a: any) { console.log(a); }\n\
-         function main() { const i: I = new R(); show(i); }",
     ] {
-        let v = lower_src(&format!("{class}{main}\n"));
-        assert!(
-            (v.funcs.iter()).any(|f| f.symbol.contains("format")),
-            "no format glue for\n{main}\n{v}"
-        );
+        let src = format!("{class}{main}\n");
+        for target in [None, Some("x86_64-pc-windows-msvc")] {
+            let v = lower_ok(&std_src::check_src_for(&src, target));
+            let glue = v.funcs.iter().find(|f| formats_a_class(f));
+            assert!(
+                glue.is_none(),
+                "{} for {target:?}\n{main}\n{v}",
+                glue.map_or("", |f| &f.symbol)
+            );
+        }
     }
 }
 

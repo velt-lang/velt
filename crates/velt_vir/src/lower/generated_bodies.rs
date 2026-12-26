@@ -21,7 +21,9 @@ impl Cx<'_> {
     /// `work` for an instance of a generated function built from its generated definition
     /// instead (`hir::Program::generated`; docs/internals/design/source-generators.md).
     pub(super) fn generated_instance(&mut self, mut work: Work) -> Work {
-        if self.hir.generated().is_empty() {
+        // Whether it has any at all is no question: an instance of a generated function asks for its
+        // own below, and nothing else depends on it.
+        if record::table(|o| self.hir.generated().all(o).next().is_none()) {
             return work;
         }
         if let Some((d, targs)) = work_target(&mut work) {
@@ -56,7 +58,7 @@ impl Cx<'_> {
     /// one for every instance the program's code calls, so a function with none at all is called by
     /// no code that runs.
     pub(super) fn code_of(&mut self, d: DefId, targs: Vec<TyId>) -> Option<(DefId, Vec<TyId>)> {
-        if self.hir.generated().is_empty() || !self.generated().fns.contains(&d) {
+        if !self.generated().fns.contains(&d) {
             return Some((d, targs));
         }
         let canon: Vec<TyId> = targs.iter().map(|t| self.canon(*t)).collect();
@@ -67,14 +69,15 @@ impl Cx<'_> {
         if self.generated_canon.is_none() {
             // Work items carry canonical type arguments (one type per anonymous shape), which
             // the instances' own may not be (a generic object type at its arguments).
-            let _table = record::apart();
             let hir = self.hir;
-            let entries: Vec<_> = (hir.generated().all())
-                .map(|((g, targs), body)| {
-                    let targs = targs.iter().map(|t| self.canon(*t)).collect();
-                    ((*g, targs), *body)
-                })
-                .collect();
+            let entries: Vec<_> = record::table(|o| {
+                (hir.generated().all(o))
+                    .map(|((g, targs), body)| {
+                        let targs = targs.iter().map(|t| self.canon(*t)).collect();
+                        ((*g, targs), *body)
+                    })
+                    .collect()
+            });
             self.generated_canon = Some(Generated {
                 fns: entries.iter().map(|((g, _), _)| *g).collect(),
                 bodies: canonical_generated(entries),
