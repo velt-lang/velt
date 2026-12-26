@@ -254,10 +254,7 @@ impl FnLower<'_, '_> {
             }
             let (p, tf) = match self.cx.proxiable(c) {
                 true => self.trace_proxiable(p, c),
-                false => {
-                    let tf = self.visit_glue(p.clone(), c);
-                    (p, tf)
-                }
+                false => (p, self.trace_fn(c)),
             };
             self.call_visit(tv, p, tf);
             self.goto(done);
@@ -350,7 +347,7 @@ impl FnLower<'_, '_> {
             let (yes, no) = (self.new_block(), self.new_block());
             self.branch(is, yes, no);
             self.switch_to(yes);
-            let tf = self.visit_glue(data.clone(), c);
+            let tf = self.trace_fn(c);
             self.call_visit(tv, data.clone(), tf);
             self.goto(done);
             self.switch_to(no);
@@ -374,8 +371,8 @@ impl FnLower<'_, '_> {
         self.assign(Place::local(tf), Rvalue::Use(pf));
         self.goto(join);
         self.switch_to(hot);
-        self.assign(Place::local(obj), Rvalue::Use(p.clone()));
-        let f = self.visit_glue(p, c);
+        self.assign(Place::local(obj), Rvalue::Use(p));
+        let f = self.trace_fn(c);
         self.assign(Place::local(tf), Rvalue::Use(f));
         self.goto(join);
         self.switch_to(join);
