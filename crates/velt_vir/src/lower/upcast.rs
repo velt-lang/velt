@@ -40,6 +40,22 @@ impl FnLower<'_, '_> {
         let t = self.dispatch(table, slot);
         self.build_agg(to, vec![data, t])
     }
+
+    /// `v`, a value of a type parameter bounded by a class (`E extends Error`), seen as that
+    /// class where the instance is a union of its subclasses (`E = A | B`, a function that throws
+    /// either): the object, one pointer at one place whichever member it is. Any other `v` is the
+    /// object already.
+    pub(super) fn union_upcast(&mut self, v: Operand, from: TyId, to: TyId) -> Operand {
+        if self.dead() || !self.cx.is_class(to) || !self.cx.is_union(from) {
+            return v;
+        }
+        let members = self.union_members(from);
+        if members.is_empty() || !members.iter().all(|m| self.cx.is_class(*m)) {
+            return v;
+        }
+        let p = self.place_of(v, from);
+        Operand::Copy(self.variant_part(&p, from, 0, 0).0)
+    }
 }
 
 impl super::Cx<'_> {
