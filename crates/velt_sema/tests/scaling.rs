@@ -55,6 +55,8 @@ mod repeated_types;
 mod run_time_accessors;
 #[path = "scaling/shared_closures.rs"]
 mod shared_closures;
+#[path = "scaling/string_tags.rs"]
+mod string_tags;
 #[path = "scaling/stringify_args.rs"]
 mod stringify_args;
 #[path = "scaling/struct_tuples.rs"]

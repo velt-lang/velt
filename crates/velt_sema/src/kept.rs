@@ -630,6 +630,10 @@ impl KeptCheck {
                 // Found by place in the module's text.
                 cx.decorator_scopes.borrow_mut().remove(m);
             }
+            // Bodies that aren't checked again go by the answer there was.
+            if matches!(cx.tag_written.take(), (1.., false)) && cx.writes_string_tag() {
+                return Err("the edit writes the program's first `[Symbol.toStringTag]`".into());
+            }
             for (m, new) in &probed.modules {
                 let of = |places: &[velt_common::Span]| -> Vec<_> {
                     (places.iter().copied())
