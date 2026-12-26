@@ -124,3 +124,44 @@ fn nested_finally_blocks_do_not_multiply_by_the_calls() {
     };
     assert_eq!([1, 2, 3, 4].map(nested), [2, 4, 8, 16]);
 }
+
+/// The number of statements and blocks of the state machine of `body`, `n` lines of `line` with
+/// `#` for the number of each, in the async function or generator that `head` starts.
+fn machine_size(n: usize, (head, name): (&str, &str), line: &str, main: &str) -> usize {
+    let body: String = (0..n).map(|i| line.replace('#', &i.to_string())).collect();
+    let v = lower_src(&format!(
+        "async function one(n: number): Promise<number> {{ await yieldNow(); return n; }}\n\
+         {head} {{\n{body}}}\n{main}\n"
+    ));
+    let named = |s: &str| s.contains(name) && s.contains('$');
+    let sizes = (v.funcs.iter().filter(|f| named(&f.symbol)))
+        .map(|f| f.blocks.iter().map(|b| b.stmts.len() + 1).sum::<usize>());
+    sizes.max().expect("no state machine")
+}
+
+/// A value alive at each `await` or `yield` after it is dropped there when the function is
+/// cancelled or the generator closed: those drops are shared, not written out at each.
+#[test]
+fn a_state_machine_grows_with_the_values_alive() {
+    let machines = [
+        (
+            ("async function many(): Promise<void>", "4many"),
+            "  const a# = [\"s\"]; await one(a#.length);\n",
+            "await many();",
+        ),
+        (
+            ("function* many(): Generator<number>", "4many"),
+            "  const a# = [\"s\"]; yield a#.length;\n",
+            "for (const x of many()) console.log(x);",
+        ),
+    ];
+    for (head, line, main) in machines {
+        let s = [8, 16, 24, 32].map(|n| machine_size(n, head, line, main));
+        let (first, last) = (s[1] - s[0], s[3] - s[2]);
+        assert!(
+            last <= first + first / 10,
+            "{}: the code of 8, 16, 24 and 32 lines is {s:?}",
+            head.0
+        );
+    }
+}

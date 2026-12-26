@@ -1,0 +1,18 @@
+t
+undefined undefined
+undefined true
+left out false n,status n,status n,status {"n":1}
+written true n,status,name n,status,name n,status,name {"n":1,"name":"a"}
+undefined true n,status,name n,status,name n,status,name {"n":1}
+undefined true
+deleted false n,status n,status n,status {"n":1}
+deleted false n,status n,status n,status {"n":1}
+undefined true n,name n,name n,name {"n":1}
+given true n,name,status n,name,status n,name,status {"n":1}
+deleted false n n n {"n":1}
+undefined true name name name {}
+deleted false    {}
+false n,status n,status
+false false 3
+true true n,status,tag,free null undefined
+true n,status,tag,free,name n,status,tag,free,name

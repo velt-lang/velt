@@ -14,6 +14,8 @@ results of the suites at this level and the lessons from past optimization work;
 | `nightly.sh` | the nightly guard: instructions of each benchmark (cachegrind) against a baseline: `bench/nightly.sh [--baseline FILE] [--out FILE] [--threshold PERCENT] [--velt PATH]` |
 | `compare_refs.sh` | `nightly.sh` for two git refs: `bench/compare_refs.sh BASE_REF HEAD_REF WORK_DIR [RUNS]` |
 | `run_vs_ref.py` | run speed of two releases: builds each ref's release compiler and runtime, builds the nightly's programs with both, and tabulates instructions, wall time and peak memory, marking rows more than 3% slower: `bench/run_vs_ref.py BASE_REF HEAD_REF WORK_DIR [--runs N]` (Linux, cachegrind) |
+| `all_vs_release.py` | every program under `bench/`, an installed release (as users have it, with its own runtime) against a tree: instructions, wall time and peak memory, the rows more than 3% worse first: `bench/all_vs_release.py PREFIX REF HEAD_TREE HEAD_VELT WORK_DIR [--runs N] [--jobs N] [--only SUBSTRING ...]` (Linux, cachegrind; an hour or two) |
+| `server_vs_release.py` | an HTTP and a WebSocket server built by the same two sides: instructions and processor time per request, memory idle, after the requests and per open connection (its header; the arguments of `all_vs_release.py`) |
 | `compiler_ab.sh`, `runtime_ab.sh` | instructions of every benchmark built by two commits' compilers, or linked against two runtimes |
 | `program_instr.sh`, `two_compilers_instr.sh` | instructions of chosen programs built by two refs, or by two `velt` binaries |
 | `vir_diff.sh`, `vir_identical.sh` | whether two compilers emit the same VIR for the benchmarks |

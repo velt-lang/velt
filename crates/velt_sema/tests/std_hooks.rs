@@ -53,7 +53,7 @@ const LOADS_ALL: &str = "import \"velt/lang/this_fn\";\nimport \"velt/lang/this_
     const f = (x: number) => x;\n}\n";
 
 /// The modules of the iterator helpers and of loops and spreads through `any`, which a check
-/// serves on demand (`velt_sema::iteration_module`) and this test's loader does not: imported
+/// serves on demand and this test's loader does not: imported
 /// for the checks with every std body, which compare their rows.
 const ITERATION: &str = "import \"velt/lang/map/iterator_helpers\";\n\
     import \"velt/lang/map/iterator_helpers_throwing\";\nimport \"velt/lang/map/iterator_slices\";\n\
@@ -348,7 +348,7 @@ fn differs(p: &Program, qualified: &str, sig: &Sig) -> Option<String> {
         }
         (Def::Fn(f), Sig::Fn(s)) => (f, s),
         // A process static: a module constant `new Atomic<u64>(literal)` (no module state slot);
-        // one only the executor's object on WebAssembly shares, which the runtime never reads,
+        // one only the executor's object shares, which the runtime never reads,
         // may be an `Atomic<u32>` (velt_common `prebuilt::shares_static`).
         (Def::Global(g), Sig::ProcessStatic) => {
             use velt_common::std_hooks::prebuilt;
@@ -714,7 +714,10 @@ fn check_renamed(src: &str, renamed: &[(&str, &str)]) -> String {
         run: &none,
         kept: &kept,
         prebuilt: None,
+        entries: None,
+        entry_facts: None,
         known: None,
+        same: None,
     };
     let opts = velt_sema::CheckOptions::default();
     let gen = Default::default();

@@ -215,6 +215,11 @@ impl Ctx<'_> {
         self.method_writes.field_sites.entry((d, i)).or_insert(at);
     }
 
+    /// Object type `d` is made again: its sites are noted again.
+    pub(crate) fn forget_method_field_sites(&mut self, d: DefId) {
+        self.method_writes.field_sites.retain(|(of, _), _| *of != d);
+    }
+
     /// [`Self::note_method_field_site`] for each (field, site) of object type `d`.
     pub(crate) fn note_method_field_sites(&mut self, d: DefId, sites: Vec<(usize, Span)>) {
         for (i, at) in sites {
