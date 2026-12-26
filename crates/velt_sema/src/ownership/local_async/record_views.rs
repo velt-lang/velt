@@ -53,7 +53,7 @@ fn written(cx: &mut Ctx, g: &mut Graph, stores: Vec<usize>) -> Vec<usize> {
     let is_std = |cx: &Ctx, d: DefId| cx.try_fn(d).is_some_and(|i| cx.scopes[i.module].is_std);
     let (mut out, mut work, mut seen) = (vec![], stores, FxHashSet::default());
     let mut any = false;
-    let mut origins = vec![];
+    let (mut origins, mut params) = (vec![], vec![]);
     while let Some(n) = work.pop() {
         if !seen.insert(n) {
             continue;
@@ -71,15 +71,21 @@ fn written(cx: &mut Ctx, g: &mut Graph, stores: Vec<usize>) -> Vec<usize> {
         let open = types::mentions_param(cx, ty);
         if std || open && passed && !g.srcs[n].is_empty() {
             work.extend(g.srcs[n].iter().map(|&(m, _)| m));
+        } else if let (true, Node::Local(d, _) | Node::Ret(d)) = (open, g.nodes[n]) {
+            // A literal passed for it has no node: the calls say what it is.
+            params.push((n, d, ty));
         } else if open || matches!(g.nodes[n], Node::Dyn(_)) || types::mentions_dynamic(cx, ty) {
             out.push(n);
         }
     }
     // A type parameter's value is one of a dynamic type where a call gives it that.
-    any |= origins.into_iter().any(|(d, t)| {
+    let mut dynamic = |d: DefId, t: TyId| {
         let types = instances(cx, g, d, t);
         (types.into_iter()).any(|t| types::mentions_dynamic(cx, t) || types::mentions_param(cx, t))
-    });
+    };
+    any |= origins.into_iter().any(|(d, t)| dynamic(d, t));
+    params.retain(|&(_, d, t)| dynamic(d, t));
+    out.extend(params.into_iter().map(|(n, ..)| n));
     if any {
         out.extend(any_value(cx, g));
     }
