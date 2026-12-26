@@ -202,6 +202,9 @@ fn fn_locals(b: &mut Block) -> FxHashMap<LocalId, Vec<DefId>> {
 fn closure_parents(cx: &mut Ctx) -> FxHashMap<DefId, DefId> {
     let mut out = FxHashMap::default();
     for d in done_fns(cx) {
+        if crate::ownership::creates_no_closure(cx, d) {
+            continue;
+        }
         let Some(Def::Fn(mut f)) = cx.defs[d.0 as usize].take() else {
             continue;
         };

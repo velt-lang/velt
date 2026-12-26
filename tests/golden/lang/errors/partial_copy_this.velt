@@ -1,0 +1,6 @@
+// A copy of a `Partial` of an interface with methods, where a literal of the interface has a method
+// using `this`: Node calls the copied method with the copy.
+interface Ctx { n: number; status(code: number): number }
+const l: Ctx = { n: 1, status(c) { this.n += c; return this.n; } };
+function copy(p: Partial<Ctx>): Partial<Ctx> { return { ...p, n: 9 }; }
+console.log(copy(l).status?.(1));

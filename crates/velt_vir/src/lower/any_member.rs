@@ -79,6 +79,28 @@ impl Cx<'_> {
         keys.contains(name) || keys.contains("")
     }
 
+    /// Can the program or std call the member `m` through `any` ([`Self::any_called`])? One only std
+    /// can name by that name alone.
+    pub(super) fn any_calls(&self, m: &hir::DynMember) -> bool {
+        let keys = &self.boxing.any_call_keys;
+        keys.contains(&m.name) || !self.std_only(m) && self.any_called(&m.name)
+    }
+
+    /// Is the member `m` one only std can name: a method of its own keyed by a symbol no program
+    /// has (`[MAP_ADVANCE](c)`)? No key a program computes reaches it, and it is called, never read
+    /// as a value; its glue would convert its parameters and result, and `Map`'s take the cursor
+    /// whose type every loop over a map in the program shares.
+    pub(super) fn std_only(&self, m: &hir::DynMember) -> bool {
+        m.kind == hir::DynMemberKind::Method && self.std_only_method(&m.name, m.def)
+    }
+
+    /// [`Self::std_only`] of the method `def`, which a program or std calls `name`.
+    pub(super) fn std_only_method(&self, name: &str, def: hir::DefId) -> bool {
+        name.starts_with("\u{FFFF}Symbol(")
+            && (self.fn_def(def).name).starts_with(velt_common::std_modules::CANONICAL_PREFIX)
+            && !velt_common::std_hooks::is_registered(name)
+    }
+
     /// `Intrinsic::AnyMethodCalled`: can the array method `name` run on a proxy? Called by name,
     /// or held as a value (velt/lang/proxy/array's `ArrayMethod`), which only a read can make, so
     /// a `call`, `apply` or `bind` of one comes with `array_methods_open`.
@@ -144,6 +166,10 @@ impl Cx<'_> {
         }
         if self.boxing.any_delete.get() {
             slots.push((super::any_delete::SLOT_DELETE, Glue::AnyDelete));
+        }
+        // Records alone (any_named_get.rs).
+        if self.view_record_value(ty).is_some() {
+            slots.push((super::any_named_get::SLOT_GET_NAMED, Glue::AnyGetNamed));
         }
         if self.member_slot() {
             slots.push((super::extra_members::SLOT_MEMBER, Glue::AnyMember));
@@ -311,6 +337,8 @@ impl FnLower<'_, '_> {
                 // A union (`Cx::any_boxable`): the member it holds.
                 let vt = self.cx.ty(t);
                 let p = Place::local(self.copy_to_temp(v, vt));
+                let after =
+                    self.when_undefined(&p, t, |lw| lw.any_nothing_into(Nothing::Undefined, out));
                 self.for_each_variant_total(&p, t, |lw, v, parts| match parts.as_slice() {
                     // A program running no async code holds no promise, and can't build the
                     // table of one (its glue is the executor's): that member never comes.
@@ -339,6 +367,7 @@ impl FnLower<'_, '_> {
                     },
                     _ => ice(format_args!("a union member without one payload boxed")),
                 });
+                self.unset_join(after);
             }
             // The object an interface value holds, as `ToDyn` of one.
             TyKind::Dyn(..) => {
@@ -533,7 +562,12 @@ impl FnLower<'_, '_> {
         } else {
             let kp = self.place_of(kv, kt);
             let ka = self.addr(kp);
-            self.any_get_str(&data, &desc, ka, oa);
+            match &k.kind {
+                hir::ExprKind::Lit(hir::Lit::Str(name)) => {
+                    self.any_get_name(&data, &desc, name, (ka, oa));
+                }
+                _ => self.any_get_str(&data, &desc, ka, oa),
+            }
         }
         self.own_value(Operand::Copy(Place::local(out)), ty)
     }
@@ -576,6 +610,7 @@ impl FnLower<'_, '_> {
         );
         let args = vec![data.clone(), key.clone(), out.clone()];
         let st = self.any_slot(desc.clone(), SLOT_GET, args, vec![Ty::Ptr; 3]);
+        let st = self.any_get_again(st, (data, desc), (&key, &out));
         let st = match self.in_reflect {
             true => self.reflect_fn_method_read(st, &key, &out),
             false => st,

@@ -285,7 +285,7 @@ pub(super) fn maybe_written(f: &Function, s: &Susp, u: &Universe) -> Vec<Bits> {
 
 /// The strongly connected components of the graph `succs` (Tarjan), each listed after every
 /// component it reaches.
-fn components(succs: &[Vec<usize>]) -> Vec<Vec<usize>> {
+pub(super) fn components(succs: &[Vec<usize>]) -> Vec<Vec<usize>> {
     const NONE: usize = usize::MAX;
     let n = succs.len();
     let (mut index, mut low, mut on_stack) = (vec![NONE; n], vec![0; n], vec![false; n]);

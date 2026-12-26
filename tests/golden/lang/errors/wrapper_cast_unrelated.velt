@@ -1,0 +1,10 @@
+// A function cast to a type parameter whose bound it isn't comparable to, as TypeScript refuses it.
+function wrap<T extends (n: number) => string>(f: T): T {
+  return ((s: Date) => 1) as T;
+}
+
+function object<T extends { a: number }>(f: T): T {
+  return ((n: number) => 1) as T;
+}
+
+console.log(wrap((n) => "n" + n)(1), object({ a: 1 }).a);

@@ -1,0 +1,217 @@
+// check: no leaks
+// A text read into a variable holds its value, also where what it was read from is replaced, emptied,
+// given away or gone while the variable lives, and where the text itself leaves the function.
+type P = { name: string; o?: string };
+
+let c = 0;
+
+function fresh(k: string): string {
+  return k + " a long text that is made at run time " + c++;
+}
+
+function fill(): void {
+  for (let i = 0; i < 6; i++) {
+    fresh("zz");
+  }
+}
+
+const mk = (): P[] => [{ name: fresh("n"), o: fresh("o") }];
+
+function reassigned(): void {
+  let ps = mk();
+  const a = ps[0].name;
+  const o = ps[0].o ?? "none";
+  ps = [];
+  fill();
+  console.log("reassigned", a, o, ps.length);
+}
+
+function emptied(): void {
+  const ps = mk();
+  const a = ps[0].name;
+  ps.pop();
+  fill();
+  console.log("emptied", a);
+}
+
+function moved(): void {
+  const ps = mk();
+  const a = ps[0].name;
+  {
+    const q = ps;
+    q.length;
+  }
+  fill();
+  console.log("moved", a);
+}
+
+function eat(q: P[]): number {
+  const z = q;
+  return z.length;
+}
+
+function given(): void {
+  const ps = mk();
+  const a = ps[0].name;
+  eat(ps);
+  fill();
+  console.log("given", a);
+}
+
+function returned(): string {
+  const ps = mk();
+  const a = ps[0].name;
+  return a;
+}
+
+function returnedDefault(): string {
+  const ps = mk();
+  const { o = "none" } = ps[0];
+  return o;
+}
+
+function escaped(): () => string {
+  const ps = mk();
+  const a = ps[0].name;
+  return () => a;
+}
+
+const kept: string[] = [];
+
+function stored(): void {
+  const ps = mk();
+  const a = ps[0].name;
+  kept.push(a);
+}
+
+function field(): { a: string } {
+  const ps = mk();
+  const a = ps[0].name;
+  return { a };
+}
+
+function outer(): string {
+  let r = "";
+  {
+    const ps = mk();
+    const a = ps[0].name;
+    r = a;
+  }
+  fill();
+  return r;
+}
+
+function loop(): void {
+  for (let i = 0; i < 2; i++) {
+    let p: P | null = mk()[0];
+    const a = p.name;
+    p = null;
+    fill();
+    console.log("loop", a);
+  }
+}
+
+function temp(): void {
+  const a = mk()[0].name;
+  fill();
+  console.log("temp", a);
+}
+
+function forTemp(): string {
+  let r = "";
+  for (const p of mk()) {
+    const a = p.name;
+    r = a;
+  }
+  fill();
+  return r;
+}
+
+function captured(): void {
+  let ps = mk();
+  const f = (): void => {
+    ps = [];
+  };
+  const a = ps[0].name;
+  f();
+  fill();
+  console.log("captured", a, ps.length);
+}
+
+class Box {
+  p: P = mk()[0];
+}
+
+function box(): void {
+  let b = new Box();
+  const a = b.p.name;
+  const p = b.p;
+  b = new Box();
+  fill();
+  console.log("box", a, p.name);
+}
+
+function cond(k: number): string {
+  const ps = mk();
+  const a = ps[0].name;
+  if (k > 0) {
+    return a;
+  }
+  return "no";
+}
+
+function twice(): string {
+  const ps = mk();
+  const a = ps[0].name;
+  const b = a;
+  return b + "!";
+}
+
+function tern(k: number): string {
+  const ps = mk();
+  const a = ps[0].name;
+  const o = ps[0].o ?? "none";
+  return k > 0 ? a : o;
+}
+
+let slot = mk();
+
+function reslot(): void {
+  const a = slot[0].name;
+  slot = mk();
+  fill();
+  console.log("slot", a);
+}
+
+async function wait(): Promise<void> {
+  let ps = mk();
+  const a = ps[0].name;
+  await null;
+  ps = [];
+  fill();
+  console.log("wait", a, ps.length);
+}
+
+reassigned();
+emptied();
+moved();
+given();
+box();
+loop();
+temp();
+captured();
+reslot();
+const r1 = returned();
+const r2 = returnedDefault();
+const r3 = escaped();
+const r4 = field();
+const r5 = outer();
+const r6 = forTemp();
+const r7 = cond(1);
+const r8 = twice();
+const r9 = tern(0);
+stored();
+fill();
+fill();
+console.log(r1, r2, r3(), r4.a, r5, r6, r7, r8, r9, kept[0]);
+await wait();

@@ -22,6 +22,7 @@ use crate::collect::getters::absent_getter;
 use crate::ctx::Ctx;
 use crate::defs::{Bound, FieldInfo};
 use crate::hir::{self, DefId, ExprKind as H, ImplDef, PatKind as P, TyId, TyKind, UseMode};
+use crate::iface_writes::SetterSrc;
 use crate::impl_fns::ImplFnsMark;
 
 impl Ctx<'_> {
@@ -94,7 +95,7 @@ impl Ctx<'_> {
                 None => return false,
             }
         }
-        self.push_bound_impl(ty, b, methods, mark);
+        self.push_bound_impl(ty, b, methods, None, mark);
         true
     }
 
@@ -115,11 +116,47 @@ impl Ctx<'_> {
                 None => return false,
             }
         }
-        self.push_bound_impl(ty, b, methods, mark);
+        let setters = self.own_field_setters(ty, b, fields);
+        self.push_bound_impl(ty, b, methods, setters, mark);
         true
     }
 
-    fn push_bound_impl(&mut self, ty: TyId, b: &Bound, methods: Vec<DefId>, mark: ImplFnsMark) {
+    /// How `ty` stores the bound's `fields` when each is a field of its own of the same type.
+    fn own_field_setters(
+        &mut self,
+        ty: TyId,
+        b: &Bound,
+        fields: &[FieldInfo],
+    ) -> Option<Vec<SetterSrc>> {
+        let TyKind::Adt(d, _) = *self.ty.kind(ty) else {
+            return None;
+        };
+        let mut setters = vec![];
+        for f in fields {
+            let want = self.subst(f.ty, &b.args);
+            let (index, have) = self.field_of(ty, &f.name)?;
+            if !self.same_ty(have, want) {
+                return None;
+            }
+            setters.push(SetterSrc::Field {
+                d,
+                self_ty: ty,
+                index: index as usize,
+                ty: want,
+            });
+        }
+        Some(setters)
+    }
+
+    /// `setters`: how `ty` stores the fields; `None` when it can't be written through.
+    fn push_bound_impl(
+        &mut self,
+        ty: TyId,
+        b: &Bound,
+        methods: Vec<DefId>,
+        setters: Option<Vec<SetterSrc>>,
+        mark: ImplFnsMark,
+    ) {
         let index = self.impls.len() as u32;
         self.impls.push(ImplDef {
             ty,
@@ -128,7 +165,10 @@ impl Ctx<'_> {
             iface_args: b.args.clone(),
             methods,
         });
-        self.no_setters_after_write(index);
+        match setters {
+            Some(setters) => self.note_setters(index, setters),
+            None => self.no_setters_after_write(index),
+        }
         self.keep_impl_fns_since(mark);
         self.groups = None;
     }
@@ -167,7 +207,7 @@ impl Ctx<'_> {
         }
         if let TyKind::Adt(d, _) = *self.ty.kind(t) {
             let private = |f: &FieldInfo| f.name == name && f.private_to.is_some();
-            if self.adt(d)?.fields.iter().any(private) {
+            if self.adt(d)?.fields.iter().any(private) || self.protected_field(d, name).is_some() {
                 return None;
             }
         }

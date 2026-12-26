@@ -22,6 +22,7 @@ mod heap_hooks;
 mod host_modules;
 pub(crate) mod memory;
 mod optimize;
+mod options;
 mod output;
 pub(crate) mod outside;
 mod pipeline;
@@ -50,113 +51,10 @@ mod timings;
 
 use executable::build_on_current_thread;
 use optimize::{optimize_serving, optimize_stage};
+pub use options::{BuildOptions, HostBuild};
 use output::{codegen_units, link_stage, write_file};
 pub use output::{default_dir, OutputPaths};
 use pipeline::on_pipeline_thread;
-
-/// What to build and how.
-#[derive(Clone, Debug, Default)]
-pub struct BuildOptions {
-    /// Root module file (with `root_source`: the virtual path relative imports resolve from).
-    pub input: PathBuf,
-    /// Root module source instead of reading `input` (generated `velt test` harnesses).
-    pub root_source: Option<String>,
-    /// The root is `velt test`'s generated harness, which imports the test runner's hooks from
-    /// velt/test's internal files ([`loader::LoadOptions::test_harness`]).
-    pub test_harness: bool,
-    /// Installed packages when building inside a package (`None` → package imports fail).
-    pub packages: Option<vpm::PackageGraph>,
-    /// `-o`; `None` → `./target/velt/<stem>[.exe]`.
-    pub output: Option<PathBuf>,
-    /// Optimize and link without debug info.
-    pub release: bool,
-    /// `-g`: keep source locations for debug info in a release build (debug builds always do).
-    pub debug_info: bool,
-    /// Target triple; `None` → host.
-    pub target: Option<String>,
-    /// `--host <package>`: the host package the build is for; see `host_modules`.
-    pub host: Option<HostBuild>,
-    /// The CPU to build for (`--cpu`, `$VELT_CPU` or the package's `build.cpu`, resolved by
-    /// `commands::cpu::resolve_cpu`); `None` → the target's default
-    /// (`velt_codegen_cl::DEFAULT_X86_CPU` on x86_64).
-    pub cpu: Option<String>,
-    /// What to produce.
-    pub emit: Emit,
-    /// Code generator; `None` → [`Backend::resolve`] (LLVM for release builds when clang exists).
-    pub backend: Option<Backend>,
-    /// `--report numbers`: add the number representation report to [`Session::reports`].
-    pub report_numbers: bool,
-    /// Describe local variables for debuggers in a debug build (`velt build`, `velt dev --exe`).
-    /// Off for builds that only run (`velt run`, `velt test`): the backend also stores each
-    /// assignment of a described variable to a stack slot (+7–15% instructions on benchmarks).
-    pub debug_vars: bool,
-    /// `--no-generators`: an instance of a generated function that has no code is an error
-    /// naming the generator that would write it, and no generator runs (`crate::generate`).
-    pub no_generators: bool,
-    /// Compare the variants of every `#name` import the program resolves
-    /// ([`loader::LoadOptions::check_variants`]): `velt check` and `velt test`, not the builds
-    /// that only run.
-    pub check_variants: bool,
-    /// Check std's own `declare c("c")` functions against the C library's headers too
-    /// (`velt native headers --std`; `native::headers::STD_HEADERS`): with zig, so not in
-    /// builds, where std's declarations are taken as checked.
-    pub std_c_headers: bool,
-}
-
-/// The host package of a `--host` build (`vpm::host`): what its `package.velt`'s `host` says, and
-/// where its files are. The compiler knows no platform: this is everything about one.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct HostBuild {
-    /// The program's name (a file's stem, a package's name without its scope): the default
-    /// directory's, and `{{name}}` in scaffolded files.
-    pub program: String,
-    /// The package's name, as `--host` gave it.
-    pub package: String,
-    /// The package's root (its `host` paths are relative to it).
-    pub root: PathBuf,
-    /// Its `host` object.
-    pub config: vpm::host::HostConfig,
-}
-
-impl BuildOptions {
-    /// The target triple to compile for (host by default).
-    pub fn target(&self) -> String {
-        self.target
-            .clone()
-            .unwrap_or_else(velt_codegen_cl::host_triple)
-    }
-
-    /// Whether the output carries debug info (backends emit it exactly when the VIR has
-    /// source locations).
-    pub fn wants_debug_info(&self) -> bool {
-        !self.release || self.debug_info
-    }
-
-    /// Whether the program keeps line information for debuggers: debug info was asked for, and
-    /// it reaches the executable. Cranelift's DWARF in Windows objects reaches it only through
-    /// the bundled `lld-link`; MSVC's `link.exe` keeps the sections but cuts their names to 8
-    /// bytes, so with it the build emits none (an object, `--emit obj`, keeps it: whoever links
-    /// it chooses the linker).
-    pub fn has_line_info(&self) -> bool {
-        let target = self.target();
-        let bundled = || {
-            matches!(
-                velt_link::linker_report(&target),
-                Ok(velt_link::LinkerReport::Bundled { .. })
-            )
-        };
-        self.line_info(bundled)
-    }
-
-    /// [`has_line_info`](Self::has_line_info), with `bundled` answering whether the bundled lld
-    /// links for the target.
-    pub fn line_info(&self, bundled: impl FnOnce() -> bool) -> bool {
-        let linked_cranelift_coff = self.target().contains("windows")
-            && self.backend != Some(Backend::Llvm)
-            && self.emit == Emit::Exe;
-        self.wants_debug_info() && (!linked_cranelift_coff || bundled())
-    }
-}
 
 /// What [`check_with`] checks besides [`BuildOptions::input`].
 #[derive(Clone, Debug, Default)]
@@ -231,16 +129,24 @@ pub struct Session {
     pub stubbed: bool,
     /// This check, of all of std, keeps what it finds of its functions (`std_known::made`).
     pub make_std_known: bool,
+    pub entry_world: bool, // `velt_sema::CheckOptions`
     /// The load of a check by units found no std unit on disk to serve it, and doesn't make one
     /// (`all_std::load`): the check is a whole-program check instead (`CheckScope::whole`), whose
     /// load reports again what that one did. The number of diagnostics before that load.
     pub units_unserved: Option<usize>,
+    /// The globals the program's load left out ([`velt_loader::LaterGlobals`]), and those of them
+    /// the code its generators wrote uses, which `sema_stage` loads up front.
+    pub(crate) later_globals: velt_loader::LaterGlobals,
+    pub(crate) globals_wanted: Vec<String>,
     /// All loaded source files.
     pub sm: SourceMap,
     /// Diagnostics from every stage so far.
     pub diagnostics: Diagnostics,
     /// Per-stage wall-clock times.
     pub timings: Vec<(&'static str, Duration)>,
+    /// What the process had used when this session started, for the timings of a `velt dev` reload
+    /// ([`Session::of_reload`]); nothing for a process's first session.
+    pub(crate) before: memory::Before,
     /// The compiler's memory at the end of each stage, printed with `--timings`.
     pub memory: Vec<(&'static str, memory::Reading)>,
     /// When each stage ended and when its data was freed.
@@ -258,6 +164,9 @@ pub struct Session {
     /// `velt dev`: keep the check of the program (`velt_sema::KeptCheck`, in [`Session::kept`]),
     /// when it can be kept (dev-warm-front-end.md step 3, "C2").
     pub keep_check: bool,
+    /// The room for edits a warm reload's load fits the program's files into (`compile_for_jit_warm`);
+    /// without it a build that keeps its check makes new room (velt_loader `EditRoom`).
+    pub edit_room: Option<loader::EditRoom>,
     /// The kept check of the last build, owning the program's parsed modules.
     pub kept: Option<velt_sema::KeptCheck>,
     /// Why a warm reload (`compile_for_jit_warm`) needs the cold front end.
@@ -326,6 +235,8 @@ pub struct Session {
     pub c_checked: crate::native::CChecked,
     /// The `declare c const` values read from headers here, for `c-headers.json`; set by the check.
     pub c_constants: crate::native::CConstants,
+    /// The `generator_inputs` of the two above.
+    pub c_inputs: Vec<String>,
     /// The pools' sizes the manifests set, by C library (`vpm::PackageGraph::native_threads`),
     /// which lowering folds into the program's async C calls; set by the check.
     pub native_threads: Vec<(String, usize)>,
@@ -399,7 +310,10 @@ fn check_loaded(
         // unchanged (`generate::check`, `check_offered`).
         let adopted = unsafe { h.pending.adopt(input, h.sources, h.loads) };
         sess.kept = match (&hir, adopted) {
-            (Ok(_), Ok(kept)) => Some(kept),
+            (Ok(hir), Ok(mut kept)) => {
+                kept.keep_c(hir, std::mem::take(&mut sess.c_inputs));
+                Some(kept)
+            }
             _ => None,
         };
     }
@@ -561,6 +475,12 @@ fn lower_checked(
         cycle_sites: false,
         // A generator host's build prints nothing: its types are not the program's (#3633).
         debug_report: !sess.generator_build,
+        executor_object: dest != VirFor::Jit
+            && velt_common::std_hooks::prebuilt::executor_object(
+                velt_codegen_llvm::is_wasm(&target),
+                opts.release,
+            ),
+        entries: false,
         asked: std_cache::asked::wanted().then_some(&asked),
     };
     let mut dev_opt = None;

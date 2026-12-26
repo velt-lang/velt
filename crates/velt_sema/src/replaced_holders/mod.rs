@@ -14,6 +14,7 @@
 //!   and lowering writes to the object the target named before the right-hand side ran. The
 //!   exemption is binding: such a type goes to `hir::Program::counted_objects`, which lowering
 //!   counts whether or not the code sharing it is lowered;
+//! - it isn't in a `readonly` field of a class: there its type is counted ([`Layer::readonly`]);
 //! - the right-hand side may replace the target's object or a holder above it (up to the
 //!   nearest class object or shared object, which lowering pins), directly or in a function it
 //!   calls (transitively): assign the field holding it (that field of that object type: of a
@@ -38,6 +39,10 @@
 //!   closure is replaced only by an assignment in the right-hand side itself. A right-hand side
 //!   that only reads, computes and builds values compiles.
 //!
+//! Whether a line is refused doesn't depend on the size of the program: where the search for such
+//! an assignment gives up ([`May::Unknown`]), the type of the target's object is counted, which
+//! makes the write right whatever the right-hand side does (#6935).
+//!
 //! A tuple, and an object literal held by a variable or an element, is no error (`t[1] = g()`
 //! where `g` runs `t = [2, "z"]`, #5608): its type is counted where the right-hand side may
 //! replace it ([`targets`]), so lowering holds the one the target named and writes into that.
@@ -48,7 +53,7 @@ use std::hash::{Hash, Hasher};
 use velt_common::Span;
 
 use crate::ctx::Ctx;
-use crate::defs::DefInfo;
+use crate::defs::{DefInfo, FnKind};
 use crate::hir::{
     AdtKind, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, Lit, LocalDef, LocalId, Stmt,
     StmtKind as S, TyId, TyKind,
@@ -67,8 +72,18 @@ use program::Program;
 use targets::{candidate, counted_candidate, may_be_counted, unnarrowed};
 
 /// Most (function, type arguments) pairs [`Program::may_assign`] visits before it gives up and
-/// answers "may".
+/// answers [`May::Unknown`].
 const MAX_VISITS: usize = 20_000;
+
+/// May a right-hand side replace what a target lies in ([`Program::may_assign`])?
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum May {
+    No,
+    Yes,
+    /// The program is too large to say: no reason to refuse the line, but the object the target
+    /// named has to be the one written into.
+    Unknown,
+}
 
 /// How deep the type arguments [`Program::may_assign`] follows may be nested. A generic function
 /// that calls itself with a type around its own (sigx's `signal<T>` calls `signal<{ value: T }>`
@@ -104,6 +119,10 @@ struct Layer {
     counted: bool,
     /// Only moving it in its array, or taking it out, matters (targets.rs `elements`).
     moved_only: bool,
+    /// Held in a `readonly` field of a class, seen from code that is not a constructor. The program
+    /// says that the object stays, so the line is no error: where something may replace it all the
+    /// same (a function given the class for a bound without the `readonly`), it is counted.
+    readonly: bool,
 }
 
 /// One assignment whose target lies in an inline object literal.
@@ -316,10 +335,11 @@ fn field_keys(cx: &Ctx, parent: TyId, index: u32, ty: TyId) -> Option<(FieldKey,
 /// passing an argument there that names no function (a type parameter's value can hold one)
 /// may run any function value.
 fn fn_slots(cx: &Ctx) -> Vec<Option<Box<[bool]>>> {
+    use crate::body::lazy_std::walks;
     (0..cx.defs.len())
-        .map(|i| match &cx.defs[i] {
-            _ if !crate::body::lazy_std::walks(cx, DefId(i as u32)) => None,
-            Some(Def::Fn(f)) if f.params.iter().any(|p| fn_or_null(cx, p.ty)) => {
+        // Asked before the definition is read: reading one of std's unit decodes it.
+        .map(|i| match walks(cx, DefId(i as u32)).then(|| &cx.defs[i]) {
+            Some(Some(Def::Fn(f))) if f.params.iter().any(|p| fn_or_null(cx, p.ty)) => {
                 Some(f.params.iter().map(|p| fn_or_null(cx, p.ty)).collect())
             }
             _ => None,
@@ -344,6 +364,9 @@ struct Scan<'a, 'm> {
     fx: Effects,
     /// The function is std's own.
     std: bool,
+    /// It is a constructor, or a closure (which may be a constructor's): it may give a `readonly`
+    /// field its value.
+    ctor: bool,
     shared: &'a mut Vec<TyId>,
     candidates: &'a mut Vec<Candidate>,
 }
@@ -529,6 +552,8 @@ pub(crate) fn check(cx: &mut Ctx) {
             },
             fx: Effects::default(),
             std: is_std(cx, DefId(i as u32)),
+            ctor: (cx.try_fn(DefId(i as u32)))
+                .is_none_or(|f| matches!(f.kind, FnKind::Ctor | FnKind::Closure)),
             shared: &mut shared,
             candidates: &mut candidates,
         };
@@ -628,7 +653,7 @@ pub(crate) fn check(cx: &mut Ctx) {
     let mut counted = Vec::new();
     for c in candidates {
         if let Some(t) = c.counted {
-            if program.may_assign(cx, &c.value, &c.path) {
+            if program.may_assign(cx, &c.value, &c.path) != May::No {
                 counted.push(t);
             }
             continue;
@@ -639,11 +664,24 @@ pub(crate) fn check(cx: &mut Ctx) {
             .iter()
             .take_while(|l| !program.pinned(cx, l.ty))
             .count();
-        if program.may_assign(cx, &c.value, &c.path[..open]) {
-            fix::report(cx, &c);
-        } else if open < c.path.len() && program.may_assign(cx, &c.value, &c.path) {
+        let writable = |l: &&Layer| !l.readonly;
+        let written: Vec<Layer> = c.path[..open].iter().filter(writable).copied().collect();
+        match program.may_assign(cx, &c.value, &written) {
+            May::Yes => fix::report(cx, &c),
+            May::Unknown => counted.push(c.path[0].ty),
+            May::No
+                if written.len() < open
+                    && program.may_assign(cx, &c.value, &c.path[..open]) != May::No =>
+            {
+                counted.push(c.path[0].ty)
+            }
             // Accepted because a holder is shared: lowering must count it.
-            counted.push(c.path[open].ty);
+            May::No
+                if open < c.path.len() && program.may_assign(cx, &c.value, &c.path) != May::No =>
+            {
+                counted.push(c.path[open].ty)
+            }
+            May::No => {}
         }
     }
     for t in counted {

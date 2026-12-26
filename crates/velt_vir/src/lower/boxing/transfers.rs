@@ -68,7 +68,7 @@ impl Cx<'_> {
                 TyKind::Shared(_) | TyKind::Promise(..) => {}
                 TyKind::Array(e) | TyKind::Option(e, _) => work.push(e),
                 TyKind::Adt(d, _) if self.is_class(t) => {
-                    work.extend(self.adt_field_tys(t));
+                    work.extend(self.part_types(t));
                     if self.has_header(d) {
                         // It may hold any class of its hierarchy that was built.
                         let root = self.class_root(d);

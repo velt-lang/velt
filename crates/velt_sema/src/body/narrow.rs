@@ -30,6 +30,8 @@ pub(crate) enum Fact {
     /// The union local's `boolean` member is not this value (`x !== true`); with both excluded
     /// that member is.
     NotBool(LocalId, bool),
+    /// The `object` the local holds has this key (`"k" in x`, an index in `FnCx::known_keys`).
+    HasKey(LocalId, u32),
     /// The union local (or, for `U | null`, its payload when not null) is one of these variants.
     Members(LocalId, Vec<u32>),
     /// The class or interface local (or the union member it is narrowed to) holds an instance
@@ -47,6 +49,7 @@ impl Fact {
             Fact::NonNull(l)
             | Fact::Excludes(l, _)
             | Fact::NotBool(l, _)
+            | Fact::HasKey(l, _)
             | Fact::Members(l, _)
             | Fact::Class(l, _)
             | Fact::Literals(l, _) => *l,
@@ -61,6 +64,7 @@ impl Fact {
             Fact::NotBool(_, b) => Fact::NotBool(l, b),
             Fact::Members(_, vs) => Fact::Members(l, vs),
             Fact::Class(_, t) => Fact::Class(l, t),
+            Fact::HasKey(_, k) => Fact::HasKey(l, k),
             Fact::Literals(_, xs) => Fact::Literals(l, xs),
         }
     }
@@ -94,6 +98,7 @@ impl FnCx<'_, '_> {
             } => {
                 let (mut t, lhs_f) = self.narrowing(lhs);
                 self.soften_moved(&mut t, rhs);
+                self.note_run_after(&t, rhs);
                 // `n instanceof Add && n.left instanceof Num`: the right side is read as narrowed
                 // by the left one. A variable the right side assigns no longer holds what the
                 // left side tested (`x instanceof D && (x = b) && …`).
@@ -120,6 +125,7 @@ impl FnCx<'_, '_> {
             } => {
                 let (lhs_t, mut f) = self.narrowing(lhs);
                 self.drop_assigned_facts(&mut f, rhs);
+                self.note_run_after(&f, rhs);
                 let (rhs_t, rhs_f) = self.narrowing_under(&f, rhs);
                 // True when either side is: what both sides establish (the right one read
                 // after the left one failed), `x instanceof S || x instanceof S2` narrowing to
@@ -169,6 +175,7 @@ impl FnCx<'_, '_> {
             } => match self.truthy_discriminant(cond) {
                 Some(facts) => facts,
                 None => {
+                    self.note_tag_test(cond);
                     let (lt, lf) = self.falsy_member_facts(cond).unwrap_or_default();
                     let mut t = self.truthy_facts(cond);
                     t.extend(lt);
@@ -219,6 +226,7 @@ impl FnCx<'_, '_> {
                 | Fact::Class(l, _)
                 | Fact::Literals(l, _)
                 | Fact::Excludes(l, _)
+                | Fact::HasKey(l, _)
                 | Fact::NotBool(l, _) => l,
             };
             !gone.contains(l)
@@ -351,6 +359,7 @@ impl FnCx<'_, '_> {
         if let Some(facts) = self.discriminant_facts(other, &lit) {
             return facts;
         }
+        self.note_tag_test(other);
         // A union local, or a field path of one (`info.strategy === "only"`).
         let found = match self.union_local(other) {
             Some(x) => Some(x),
@@ -497,6 +506,9 @@ impl FnCx<'_, '_> {
             if let Some(token) = self.nullable_instance_field(e, class) {
                 return (vec![Fact::NonNull(token)], vec![]);
             }
+            if let Some(facts) = self.dynamic_instance_field(e, class) {
+                return facts;
+            }
             let facts = self.union_instance_field(e, class);
             if !facts.as_ref().is_some_and(|(_, whole)| *whole) {
                 self.note_mutable_test(e);
@@ -566,6 +578,7 @@ impl FnCx<'_, '_> {
             t.push(Fact::Members(l, yes));
             f.push(Fact::Members(l, no));
         } else if !nullable
+            && !self.f.may_be_undefined(l)
             && self.cx.ty.opt_payload(self.local_ty(l)).is_none()
             && crate::unions::typeof_exact(self.cx, u)
             && pred(self.cx, u)

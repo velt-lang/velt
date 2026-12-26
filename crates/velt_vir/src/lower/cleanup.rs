@@ -27,6 +27,11 @@ pub(super) struct Pads {
     cache: FxHashMap<String, BlockId>,
     /// The links of the exits errors take (error_exits.rs), by key as in `cache`.
     pub(super) exits: FxHashMap<String, BlockId>,
+    /// The `finally` blocks those keys name by address, kept alive as `keyed_pats` are.
+    pub(super) keyed_blocks: Vec<std::rc::Rc<velt_sema::hir::Block>>,
+    /// The locals that hold what an exit carries through `finally` blocks (error_exits.rs
+    /// `exit_value`), by how many such blocks it starts in and its type.
+    pub(super) exit_values: Vec<(usize, vir::Ty, vir::Local)>,
     /// The patterns of the `Rest` entries the keys in `cache` name by address (`entry_key`),
     /// kept alive while the function is lowered: a pattern made later (a `switch` makes one per
     /// case and drops it after the case) can't be allocated at one of their addresses and take
@@ -192,9 +197,10 @@ impl FnLower<'_, '_> {
         b
     }
 
-    /// Is a pad being lowered?
-    pub(super) fn pads_inside(&self) -> bool {
-        self.pads.inside
+    /// Is a pad, a drop or an awaited poll being lowered, whose pads own more than the scopes?
+    pub(super) fn pads_busy(&self) -> bool {
+        let p = &self.pads;
+        p.inside || p.awaited.is_some() || !p.popped.is_empty() || !p.dropping.is_empty()
     }
 
     /// Whether dropping `d` now emits code (`drop_entry`): a local only when it is a cell, has

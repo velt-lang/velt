@@ -1,0 +1,27 @@
+// A cast of a callable object a local gives (a local map, a local function that may give none),
+// then an `Object.assign` onto it: the cast as written, as TypeScript has it (not the split of
+// callable_later_assign, which is only for a call that gives a plain function).
+interface C {
+  (n: number): string;
+  key: string;
+}
+
+const o = Object.assign((n: number): string => `o${n}`, { key: "first" }) as C;
+
+function fromLocalMap(): void {
+  const m = new Map<string, C>();
+  m.set("a", o);
+  const w = m.get("a") as C;
+  Object.assign(w, { key: "upd" });
+}
+
+function fromLocalFunction(c: C): void {
+  const find = (b: boolean): C | undefined => (b ? c : undefined);
+  const w = find(true) as C;
+  Object.assign(w, { key: "z" });
+}
+
+fromLocalMap();
+console.log(o.key, o(1));
+fromLocalFunction(o);
+console.log(o.key);

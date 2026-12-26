@@ -11,10 +11,11 @@ hands the generator a read-only model of their types, type-checks the Velt sourc
 with the program, and compiles it like any other code.
 
 Per-type code (serializers, decoders, structural comparison) is therefore a library feature
-written in Velt, not compiler code. Std's `JSON.stringify`, `JSON.parse<T>`, velt/db's row
-decoding and parameter binding, and `deepEqual`/`assertEq`/`toEqual` are generators, and they
-use nothing a third-party package cannot: a MessagePack, CBOR, ORM or validation library gets
-the same per-type code generation std has.
+written in Velt, not compiler code. Std's `JSON.stringify`, `JSON.parse<T>` and
+`deepEqual`/`assertEq`/`toEqual` are generators, and they use nothing a third-party package cannot:
+the database packages (velt-lang/db, and `packages/cloudflare` for D1) read rows into typed values
+with generators of their own, and a MessagePack, CBOR, ORM or validation library gets the same
+per-type code generation std has.
 
 ## Motivation
 
@@ -274,9 +275,10 @@ Generator work is cached in the build cache (`crates/veltc/src/generate/cache.rs
   generators and what they import) are recorded as build-stamp entries, so a changed generator
   misses the cache. A build that switches to another std tree misses it too: the recorded files
   are the other tree's, unchanged, so the key carries the tree (#4209).
-- **Offers** (kind `generated-offer`): per program root, std tree and what is checked
-  (the program, or with `velt check` in a package all of its modules and tests, which need other
-  instances), the generated modules its last build used, each instance with a fingerprint (`Model::fingerprint`: the model reachable
+- **Offers** (kind `generated-offer`): per program root, std tree and what is checked (the
+  program, or with `velt check` in a package all of its modules and tests, which need other
+  instances; and `velt check` does without some of the code a build needs, below), the generated
+  modules its last build used, each instance with a fingerprint (`Model::fingerprint`: the model reachable
   from its type arguments, renumbered from them, without positions, and the function's
   signature). The first check is offered them; when they cover the demand, the program is
   checked once and no generator runs. An offered module whose instances are no longer demanded
@@ -295,7 +297,6 @@ generator run.
 |---|---|---|
 | `std/encoding/json/generated.velt` | `std/encoding/json/generate/write.velt` | `writeJson`, `writeJsonTop`, `writeJsonKeyed` (`JSON.stringify`) |
 | | `std/encoding/json/generate/read.velt` | `parseJsonTop`, `readJson` (`JSON.parse<T>`, `JSON.parse(text) as T`) |
-| `std/db/generated.velt` | `std/db/generate/rows.velt`, `bind.velt` | `readRowsByColumn`, `readRowByColumn`, `writeValues` |
 | `std/lang/equal/generated.velt` | `std/lang/equal/generate/` | `equalByContent` (`deepEqual`, `assertEq`, `Map`'s deep comparison), `equalByFields` (`toEqual`) |
 
 A generated function and its instances share one ABI, so the ownership passes join their pass
@@ -305,8 +306,8 @@ modes. A std declaration whose every instance modifies the same parameters lists
 final mode where std declares the function, so checking a program never raises them (in a check
 by units std's declaration is frozen by then: build-architecture.md "Units in sema"). The list
 is a floor: an instance also runs the program's code, so a `toJSON` that changes its object
-still raises `value`, as any raise. A declaration whose instances differ by type (velt/db's,
-`equalByContent`) lists nothing and is joined as before.
+still raises `value`, as any raise. A declaration whose instances differ by type (`equalByContent`)
+lists nothing and is joined as before.
 
 What each operation cannot handle is reported by its generator from the model, at the user's
 call (`std/encoding/json/generate/check.velt`, `parse_check.velt`); sema names no JSON function.
@@ -375,7 +376,7 @@ compiles as well as code built directly in VIR. It does because:
 Measured against per-type code built directly in VIR by the compiler (Apple M4, instructions
 retired, `/usr/bin/time -l`, median of 5 or more, interleaved): `bench/json/stringify.velt`
 release -3.7%; `bench/json/parse_typed.velt` release +0.9%, debug +0.6%;
-`bench/sqlite/rows.velt` and `bench/db/` within ±1.2%; a comparison-heavy `deepEqual`/`toEqual`
+`bench/sqlite/rows.velt` and `bench/db/` (now in velt-lang/db) within ±1.2%; a comparison-heavy `deepEqual`/`toEqual`
 program release -2.6%, debug +1.0%.
 
 **Compile time.** A program that uses no generated function pays only a scan of its modules for
@@ -386,7 +387,7 @@ of a 60 ms check of a small program), and once per build cache for building the 
 warm, +6.2% cold; `velt check bench/json/parse_typed.velt` +2.6% warm; a program of 40 object
 types and 40 classes each compared with `deepEqual` and `toEqual` (about 240 generated
 functions) +22% warm, +32% cold. Typical programs generate a few functions: the test suites of
-`packages/sqlite` and `packages/http-server` check within 2.5% either way.
+the `velt/db/sqlite` package and `packages/http-server` check within 2.5% either way.
 
 ## Diagnostics
 

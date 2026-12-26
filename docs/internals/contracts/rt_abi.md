@@ -279,8 +279,10 @@ a full `T` by a larger copy (the old one stays allocated).
 While a collection in steps is under way (cycles.md "A collection in steps"), that count is a note of
 the search, and slots move only in its first pass; compiled code reads neither.
 The collector finds a child's descriptor by its trace glue in the program's table
-(`cycleTableSet(at, n, slots)`: `n` pairs `(trace, descriptor)` sorted by trace; `slots`: the
-program's word for `T`). A descriptor is six
+(`cycleTableSet(at, n, slots)`: `n` pairs `(trace, descriptor)`, which the first collection copies
+and sorts by trace; `slots`: the program's word for `T`); the word 1 for a descriptor is a counted
+block of no class (a shared array, an object of an object type), which has no slot and which a
+collection looks through. A descriptor is six
 words: trace glue, dispose glue (0: the class has no `[Symbol.dispose]()`), field drop glue, free
 glue (the last three take the object as one 64-bit word), and 1 where an object may hold
 references its trace glue does not report (a function's captures, an `any`), else 0, and the glue that clears the weak references to the
@@ -1313,10 +1315,12 @@ types among a union's members, and their object fields' types, to the depth a fi
 value the program holds as `any` may have a key the type lacks (an object type with another field, a
 record or a map) or the program writes another key through `any` (`any_iface_sites/key_sources.rs`;
 where a value's types grow without end, past the bounds of the calls through `any`, any key counts
-as possible and every such type as a target); never a class, a function with properties or a type
-std declares. In a program with proxies a proxiable type is one only when records fill objects: its
+as possible and every such type as a target). So are the types of the objects a write through a view
+adds a field to (#5791, velt_sema `view_refusal.rs` `extended_by`), an object literal whose methods use
+`this` among them, though its hidden type is a class. Never a program's class, a function with
+properties or a type std declares. In a program with proxies a proxiable type is one only when records fill objects: its
 conversions make views. Each object of such a type has one more field after its presence flags and
-its order word, a pointer whose low three bits say what it points to (velt_vir
+its order word (after the fields of a literal that is a class), a pointer whose low three bits say what it points to (velt_vir
 `lower/extra_tags.rs`): 0 is a nullable reference to std's counted class `ExtraKeys`
 (std/lang/hooks/extra_keys.velt), null while the object has no source; `n` is the data of an `any`
 holding the source, an object or record of the `n`th type of `Program::extra_sources` with a key
@@ -1386,6 +1390,9 @@ Where no value of the literal runs code of the program (`SpreadLit::quiet`), the
 without kept keys, and the sources' hidden fields are looked at last, or-ed in one test: an object
 that gets none costs that test. In a literal whose optional fields are set after it
 (`SpreadLit::finished_later`), `Intrinsic::SpreadClaims(x, fields...)` is the end of the object.
+An element of an automatic JSX runtime has a record for its props: `Intrinsic::SpreadExtra(r, x)`, before
+the fields of a spread `x` are set in `r`, gives it the keys of an `x` that keeps some, in their order
+(`extraInto(r, e, own, have)`), where the type's fields then have their places.
 The drop of the hidden field is out of line (`Glue::ExtrasDrop`) and counts its own depth, so the drop
 of an object without kept keys is that of a type that keeps none, and a test.
 
