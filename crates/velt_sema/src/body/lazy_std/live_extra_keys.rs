@@ -7,6 +7,7 @@ use velt_common::std_hooks::Construct;
 use crate::any_iface_sites::taken::Targets;
 use crate::any_iface_sites::KeySources;
 use crate::ctx::Ctx;
+use crate::extra_keys::named;
 use crate::hir::{DefId, TyId, TyKind};
 
 use super::{kind_bit, program_code, Walk};
@@ -29,7 +30,7 @@ pub(super) fn note_demand(cx: &mut Ctx) {
     if live.present & bit != 0 {
         return;
     }
-    if cx.object_impls.views.extends {
+    if cx.object_impls.views.extends || named::any(cx) {
         cx.lazy.live.present |= bit;
         return;
     }
@@ -71,11 +72,19 @@ fn keepers_now(cx: &mut Ctx) -> FxHashSet<DefId> {
     if cx.lazy.live.present & Construct::ExtraKeys.bit() == 0 {
         return FxHashSet::default();
     }
-    let Some((targets, held, written)) = live_targets(cx) else {
-        return FxHashSet::default();
+    let mut out = match live_targets(cx) {
+        Some((targets, held, written)) => {
+            let keyed = has_keyed_types(cx);
+            crate::extra_keys::keepers(cx, targets, held, &written, keyed)
+        }
+        None => FxHashSet::default(),
     };
-    let keyed = has_keyed_types(cx);
-    crate::extra_keys::keepers(cx, targets, held, &written, keyed)
+    // The classes a view adds a field to an instance of (#7208).
+    if !cx.object_impls.views.added_classes.is_empty() {
+        let all = (0..cx.info.len() as u32).map(DefId);
+        out.extend(all.filter(|&d| cx.may_gain_field(d)));
+    }
+    out
 }
 
 /// Has live code a record or a map?

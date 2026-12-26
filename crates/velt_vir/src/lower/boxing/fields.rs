@@ -96,5 +96,7 @@ fields! {
     lock_roots
     lock_boxes
     lock_exclusive
+    lock_builds
+    gens_ask
     read_indirect
 }

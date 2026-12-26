@@ -1,0 +1,12 @@
+record | a closure that changes captured `t` went to another task, and the variable is still held by the task that made it
+key | a closure that changes captured `t` went to another task, and the variable is still held by the task that made it
+assign | a closure that changes captured `t` went to another task, and the variable is still held by the task that made it
+generic | a closure that changes captured `t` went to another task, and the variable is still held by the task that made it
+part | a closure that changes captured `t` went to another task, and the variable is still held by the task that made it
+push | a closure that changes captured `t` went to another task, and the variable is still held by the task that made it
+unshift | a closure that changes captured `t` went to another task, and the variable is still held by the task that made it
+put | a closure that changes captured `t` went to another task, and the variable is still held by the task that made it
+functions | a closure that changes captured `t` went to another task, and the variable is still held by the task that made it
+props | a closure that changes captured `t` went to another task, and the variable is still held by the task that made it
+12
+77 0

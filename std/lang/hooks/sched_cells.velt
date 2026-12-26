@@ -8,6 +8,8 @@
 //   checked or claimed;
 // - `give` (the transfer glue moving the only reference to another task) and `copy` (the
 //   transfer's fresh copy) leave the cell unowned, for the receiving task to claim;
+// - `handing` brackets a call whose promise goes to another task (`spawn(run())`): what the call was
+//   given are copies for that task, and a use in between leaves an unowned cell unowned;
 // - `free` forgets it;
 // - module state (#2830): a use from another task while the user holds the module lock
 //   (sched_module.velt) makes the cell *guarded*; from then on every use must hold the lock, and
@@ -18,7 +20,8 @@
 // its owner (0: none, `GUARDED`), its variable's name (a copy: its byte length, then its bytes;
 // 0: none) and where it was claimed, for the message ([`worker`]).
 
-import { addressLoad, noInline, strByteLen, strDataAddress } from "velt/lang/intrinsics";
+import { noInline } from "velt/lang/intrinsics";
+import { nameCopy, nameFree, nameText } from "./sched_cell_names";
 import * as m from "./sched_mem";
 import * as mod from "./sched_module";
 import { STD_ID, taskId } from "./sched_id";
@@ -187,64 +190,6 @@ function grow(h: usize): void {
   m.lastingRelease(old);
 }
 
-/** A copy of `name`'s bytes (its byte length, then the bytes), outside the program's memory. */
-function nameCopy(name: string): usize {
-  const len = strByteLen(name);
-  const p = m.lastingZeroed(8 + len);
-  m.st(p, len);
-  m.copy(p + 8, strDataAddress(name), len);
-  return p;
-}
-
-function nameFree(p: usize): void {
-  if (p !== 0) {
-    m.lastingRelease(p);
-  }
-}
-
-/** The name copy at `p` as a string (`?` for none). */
-function nameText(p: usize): string {
-  if (p === 0) {
-    return "?";
-  }
-  // The name is a variable's, valid UTF-8 from the source: decoded here by hand, since the
-  // encoding module (its `Error` classes) can't be loaded under the hooks.
-  const len = m.ld(p);
-  let text = "";
-  let i: usize = 0;
-  while (i < len) {
-    // SAFETY: `p` holds `len` bytes after its length word.
-    const b = unsafe { addressLoad<u8>(p + 8 + i) } as u32;
-    let n: usize = 1;
-    let cp = b;
-    if (b >= 0xf0) {
-      n = 4;
-      cp = b & 0x07;
-    } else if (b >= 0xe0) {
-      n = 3;
-      cp = b & 0x0f;
-    } else if (b >= 0xc0) {
-      n = 2;
-      cp = b & 0x1f;
-    }
-    if (i + n > len) {
-      break;
-    }
-    for (let k: usize = 1; k < n; k++) {
-      // SAFETY: as above; `i + k < len`.
-      cp = (cp << 6) | ((unsafe { addressLoad<u8>(p + 8 + i + k) } as u32) & 0x3f);
-    }
-    if (cp >= 0x10000) {
-      text += String.fromCharCode((0xd800 + ((cp - 0x10000) >> 10)) as number);
-      text += String.fromCharCode((0xdc00 + ((cp - 0x10000) & 0x3ff)) as number);
-    } else {
-      text += String.fromCharCode(cp as number);
-    }
-    i += n;
-  }
-  return text;
-}
-
 /** Where this thread's code runs, for the message: 0 off the workers, else the worker's index + 1. */
 function worker(): usize {
   const w = t.here();
@@ -294,8 +239,23 @@ function ownerId(): usize {
   return taskId() as usize;
 }
 
+/** Is a call made on this thread whose promise goes to another task (`schedCellHanding`)? */
+const HANDING = new ThreadLocal<u8>(0);
+
+/**
+ * A call starts whose promise goes to another task (1), or it is made and what it was given is
+ * released (0). The call copies what its function captured, which changes the counts of cells that
+ * are that task's already.
+ */
+export function schedCellHanding(on: u8): void {
+  HANDING.set(on);
+}
+
 /** This task uses `cell` (changes its count, or calls a closure assigning it). */
 export function schedCellUse(cell: usize): void {
+  if (HANDING.get() !== 0 && cellOwner(cell) === 0) {
+    return;
+  }
   const me = ownerId();
   const owner = cellUse(cell, me, mod.held());
   if (owner === 0) {

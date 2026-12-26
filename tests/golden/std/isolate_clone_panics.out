@@ -1,0 +1,8 @@
+install panic: no copy of held
+first first held
+install panic: no copy of held
+second second held
+first first held
+worker's copy panic: no copy of held
+third third held
+last last held

@@ -1,0 +1,26 @@
+// check: no leaks
+// A field's initializer and a parameter's default that copy a `Wide` into a `Name`, in a program
+// that lists the keys of other objects only: nothing can tell the copy from the object.
+interface Name {
+  name: string;
+}
+interface Wide {
+  name: string;
+  extra: number;
+}
+const wide: Wide = { name: "w", extra: 1 };
+
+class Plain {
+  of: Name = wide;
+}
+class Default {
+  text(of: Name = wide): string {
+    return of.name;
+  }
+}
+
+function keys(x: any): string {
+  return Object.keys(x).join();
+}
+const d: any = new Default();
+console.log(new Plain().of.name, d.text(), keys({ a: 1, b: 2 }));
