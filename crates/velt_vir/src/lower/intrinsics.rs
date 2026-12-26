@@ -556,9 +556,9 @@ impl FnLower<'_, '_> {
                     hir::ExprKind::Lit(hir::Lit::Str(s)) => s.clone(),
                     _ => super::ice("AnyTo text is not a string literal"),
                 };
-                let outer = self.any_context.replace(text);
+                let outer = self.cast_fail.context.replace(text);
                 let v = self.any_to(a, ty);
-                self.any_context = outer;
+                self.cast_fail.context = outer;
                 v
             }
             (I::AnyTypeof, [a]) => self.any_typeof(a),

@@ -504,11 +504,7 @@ struct FnLower<'c, 'h> {
     view_writes: Option<Vec<(Operand, TyId, array_view::ViewFlush)>>,
     /// The next array dropped is a view's mirror, never a view itself (`Glue::MirrorDrop`).
     mirror_drop: bool,
-    /// While an `AnyTo` with a text is lowered: the words its `TypeError` starts with
-    /// (any_errors.rs).
-    any_context: Option<String>,
     cast_fail: any_errors::CastFail, // Where a failed conversion goes: any_errors.rs `cast_failed`.
-    field_write: bool, // Converting what a write through `any` stores in an object's field.
     live_tag: Option<live_tags::LiveTag>, // The tag of the union matched: live_tags.rs.
     /// Converting a value a write through `any` stores in an integer type (any_number.rs).
     any_write: bool,

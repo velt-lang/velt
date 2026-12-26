@@ -130,7 +130,7 @@ impl FnLower<'_, '_> {
     /// into a loop. (Inline at every site, the conversion made the `Ganycall` glue a fifth
     /// larger; with a branch per site and the error in the glue, compiling
     /// `tests/golden/lang/any_view_object.velt` took 16% more instructions.) A site that names
-    /// what it converts (`any_context`) has its own message: it calls `Glue::AnyNumeric` and
+    /// what it converts (`CastFail::context`) has its own message: it calls `Glue::AnyNumeric` and
     /// branches to it on `false`.
     pub(super) fn any_number_convert(
         &mut self,
@@ -148,8 +148,9 @@ impl FnLower<'_, '_> {
         // `cast_failed`, #4712), and so does the caller of a `Glue::AnyUnboxTry` this is a
         // member's conversion in: the glue asks instead of stopping.
         let lookup = self.cast_fail.miss.is_some();
-        let stops =
-            !lookup && (self.any_context.is_none() || self.any_write) && !self.cast_error_caught();
+        let stops = !lookup
+            && (self.cast_fail.context.is_none() || self.any_write)
+            && !self.cast_error_caught();
         let g = match (self.any_write, stops) {
             (true, false) => Glue::AnyNumericFits,
             (true, true) => Glue::AnyNumericExact,

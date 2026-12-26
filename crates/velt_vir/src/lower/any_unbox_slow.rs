@@ -18,7 +18,7 @@
 //! path) and calls the glue `AnyUnbox` of the target for the rest: one function per target
 //! type, whose member conversions call their own targets' glue in turn.
 //!
-//! A site stays written out when its `TypeError` names what it converts (`any_context`: the
+//! A site stays written out when its `TypeError` names what it converts (`CastFail::context`: the
 //! glue's message has no such words), when the value is not an `any` (the glue takes one), and
 //! for numeric targets, whose slow path is already one call (`Glue::AnyNumericOrError`). Where a
 //! `catch` of its function takes that `TypeError` (#4712), the site calls `Glue::AnyUnboxTry`
@@ -69,7 +69,7 @@ impl FnLower<'_, '_> {
     /// Does the slow path of converting an `any` of type `from` to `ty` go through
     /// `Glue::AnyUnbox` (module docs)?
     fn unbox_outlined(&mut self, from: TyId, ty: TyId) -> bool {
-        if self.any_context.is_some() || self.dead() {
+        if self.cast_fail.context.is_some() || self.dead() {
             return false;
         }
         // A `catch` of this function takes its `TypeError`: thrown from the message

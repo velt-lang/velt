@@ -10,6 +10,10 @@ use crate::vir::{self, BinOp, Operand, Place, Rvalue, Terminator, Ty};
 /// Where a conversion out of `any` that fails goes (`cast_failed`, #4712).
 #[derive(Clone, Default)]
 pub(super) struct CastFail {
+    /// While an `AnyTo` with a text is lowered: the words its `TypeError` starts with.
+    pub context: Option<String>,
+    /// Converting what a write through `any` stores in an object's field.
+    pub field_write: bool,
     /// The `any` the conversion owns, dropped before its error leaves.
     pub drop: Option<(Place, TyId)>,
     /// In `Glue::AnyUnboxTry`: where its message goes (any_unbox_slow.rs).
@@ -308,9 +312,7 @@ impl FnLower<'_, '_> {
 
     /// The `AnyTo` text being lowered, followed by `: ` (empty without one).
     pub(super) fn any_context_words(&self) -> String {
-        self.any_context
-            .as_ref()
-            .map_or(String::new(), |c| format!("{c}: "))
+        (self.cast_fail.context.as_ref()).map_or(String::new(), |c| format!("{c}: "))
     }
 
     /// [`any_type_error`](Self::any_type_error) for the `any` at `p` (of type `from`), which the
@@ -420,7 +422,7 @@ impl FnLower<'_, '_> {
             // Node reads any object as a record; Velt's objects of a fixed shape are not one.
             msg.push_str(": only a Record converts to a Record (an object of a fixed shape does not yet, #1219)");
         }
-        if self.field_write && self.of_literals(ty) {
+        if self.cast_fail.field_write && self.of_literals(ty) {
             // A field an object literal gave one value for good (`{ st: "off" }` as a member of a
             // union): it has no room for another.
             msg.push_str(". The object was made with a field for that alone: give it a type whose field takes both, or make a new object");
@@ -523,6 +525,7 @@ impl FnLower<'_, '_> {
                 done: vec![],
                 rest: None,
             }),
+            context: self.cast_fail.context.clone(),
             ..Default::default()
         };
         let outer = std::mem::replace(&mut self.cast_fail, fail);

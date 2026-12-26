@@ -116,15 +116,15 @@ impl FnLower<'_, '_> {
         if !self.cx.hir.refusals_caught() {
             return self.any_unbox_written(&tmp, t);
         }
-        let outer = std::mem::replace(
-            &mut self.cast_fail,
-            super::any_errors::CastFail {
-                msg: Some(vp),
-                status: Some(ST_REFUSED),
-                written: true,
-                ..Default::default()
-            },
-        );
+        let fail = super::any_errors::CastFail {
+            msg: Some(vp),
+            status: Some(ST_REFUSED),
+            written: true,
+            context: self.cast_fail.context.clone(),
+            field_write: self.cast_fail.field_write,
+            ..Default::default()
+        };
+        let outer = std::mem::replace(&mut self.cast_fail, fail);
         let val = self.any_unbox_written(&tmp, t);
         self.cast_fail = outer;
         val
@@ -272,9 +272,9 @@ impl FnLower<'_, '_> {
             } else {
                 self.refuse_kept_nothing(v, fty, false);
                 self.refuse_tested(v, ty, (name, fty));
-                let outer = std::mem::replace(&mut self.field_write, true);
+                let outer = std::mem::replace(&mut self.cast_fail.field_write, true);
                 let val = self.any_set_value(v, fty);
-                self.field_write = outer;
+                self.cast_fail.field_write = outer;
                 let fp = self.field_place(&vp, ty, i as u32);
                 let order = self.order_before_write(&fp, ty, i as u32);
                 // An optional field that keeps "absent" apart (`a?: T`) is present once written.
