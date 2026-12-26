@@ -1,5 +1,4 @@
-//! Expression checking (bidirectional: `exp` is the type demanded by context, if any).
-//! One submodule per concern.
+//! Expression checking (bidirectional: `exp` is the type demanded by context, if any), one submodule per concern.
 
 mod abstract_ctor;
 mod access;
@@ -177,7 +176,7 @@ mod delete_optional;
 mod dynamic_fn_throws;
 mod dynamic_generator;
 mod error_message;
-mod error_slots;
+pub(crate) mod error_slots;
 mod error_view;
 mod errors;
 mod eval_effects;
@@ -358,7 +357,7 @@ mod promise_union;
 mod prop_values;
 pub(crate) mod proxy;
 mod proxy_call;
-mod proxy_field_errors;
+pub(in crate::body) mod proxy_field_errors;
 pub(crate) mod proxy_method_values;
 mod proxy_record_errors;
 mod proxy_refusals;

@@ -44,7 +44,7 @@ impl Cx<'_> {
     /// Which promises the synchronous function `d` may return unstarted: `JOIN`, `PLAIN` and
     /// `CALL`, or 0. Memoized; from the types as declared, the same in every pass.
     pub(in crate::lower) fn lazy_hands(&mut self, d: DefId) -> u32 {
-        crate::lower::record::answer("lazy_hands", d, || self.find_lazy_hands(d))
+        crate::lower::record::answer("lazy_hands", d, |_| self.find_lazy_hands(d))
     }
 
     fn find_lazy_hands(&mut self, d: DefId) -> u32 {

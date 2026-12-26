@@ -5,12 +5,27 @@
 
 use velt_sema::hir::TyId;
 
+use super::any::SLOT_NUMBER;
 use super::glue::Glue;
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
+use super::operand::proj;
 use super::{FnLower, ScopeKind};
-use crate::vir::{self, BinOp, Const, Operand, Place, Rvalue, Terminator, Ty, STR_AGG};
+use crate::vir::{
+    self, BinOp, Callee, Const, Operand, Place, Proj, Rvalue, Terminator, Ty, STR_AGG,
+};
 
 impl FnLower<'_, '_> {
+    /// The number an `any` key at `kp` holds (`ToNumber`; its tag is `number`).
+    pub(super) fn any_key_number(&mut self, kp: &Place) -> Operand {
+        let kdata = Operand::Copy(proj(kp, Proj::Field(0)));
+        let kdesc = Operand::Copy(proj(kp, Proj::Field(1)));
+        let f = self.dispatch(kdesc, SLOT_NUMBER);
+        let out = Place::local(self.temp(Ty::F64));
+        let callee = Callee::ptr(f, vec![Ty::Ptr], Ty::F64);
+        self.call(callee, vec![kdata], Some(out.clone()), false);
+        Operand::Copy(out)
+    }
+
     /// In the `AnyIndex` or `AnySetIndex` slot body of the object type `ty`: `x[i]` of the
     /// object at `data` by the glue `g` of string keys (`AnyGet`, `AnySet`), whose last
     /// parameter is `last`. On in the current block where no field can have the key.

@@ -33,6 +33,7 @@ use super::ctor_values::member_chain;
 use crate::body::{FnCx, Want};
 use crate::hir::{self, AdtKind, DefId, ExprKind as H, Intrinsic, TyId, TyKind};
 use crate::hook_calls::{self as hooks, ty, HookTy};
+use crate::units::asked::Question;
 
 impl FnCx<'_, '_> {
     /// The value after `new` when it is an `any` (`new fv()`, `new o.ob()`): a variable (one a
@@ -208,8 +209,7 @@ impl FnCx<'_, '_> {
 
     /// The classes `new` of an `any` constructs (module docs), in declaration order.
     fn constructed_classes(&self) -> Vec<DefId> {
-        (self.cx.unit_base..self.cx.info.len() as u32)
-            .map(DefId)
+        (self.cx.types_asked(Question::Classes).into_iter())
             .filter(|&d| {
                 self.cx
                     .adt(d)

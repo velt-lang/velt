@@ -105,7 +105,8 @@ pub(super) fn native_packages(
         })
         .collect();
     out.sort_by(|a, b| a.name.cmp(&b.name));
-    for (file, module_sites) in sites {
+    // A module without any needs no package looked up.
+    for (file, module_sites) in sites.iter().filter(|(_, s)| !s.is_empty()) {
         let path = &sm.get(*file).path;
         let Some(package) = graph.package_of(path) else {
             continue;

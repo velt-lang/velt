@@ -27,6 +27,16 @@ fn counted_header(align: u32) -> i128 {
     COUNT.max(i128::from(align))
 }
 
+impl super::Cx<'_> {
+    /// The counted block of a `layout` value: its bytes, the header with them, and the header, which
+    /// is its alignment too (std frees a collected object's block by them, cycles_collect.velt).
+    pub(super) fn counted_block(&mut self, layout: Ty) -> (u32, u32) {
+        let (size, align) = self.size_align(layout);
+        let header = counted_header(align) as u32;
+        (size + header, header)
+    }
+}
+
 /// The `LOCAL` bit of a lock-set object's count word (std's read_mode.velt), and its count
 /// without it.
 pub(super) const LOCAL: i128 = 1 << 62;

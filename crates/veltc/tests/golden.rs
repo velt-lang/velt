@@ -26,6 +26,10 @@
 //!   and `run` check std as a unit of its own and the program against it, and the program built
 //!   is the one checked that way. `VELT_UNITS=1` checks std and the program in one context
 //!   instead, std's bodies first (the nightly runs the goldens of overrides and classes so).
+//!   `VELT_UNITS=always` builds the goldens from the unit in `VELT_UNITS_DISK` as debug builds do
+//!   where that pays: those with `async` code, or with `VELT_GOLDEN_UNITS=all` every one. Such a
+//!   run counts the goldens that took the unit and fails for one that did not without a known
+//!   reason (`golden_units`; `cargo xtask check --part units` makes the unit).
 //!
 //! - A golden whose first lines contain `// requires-env: NAME ...` is skipped unless those
 //!   environment variables are set (for tests needing a database or other external service).
@@ -103,6 +107,7 @@ mod golden_checks;
 mod golden_first;
 mod golden_sample;
 mod golden_skip;
+mod golden_units;
 mod rc_stats;
 use golden_checks::{
     alloc_report, heap_block_limit, leak_allowance, leaked_blocks, too_many_blocks, unread_checks,
@@ -171,7 +176,7 @@ fn golden() {
             .into_iter()
             .filter(|f| f.with_extension("out").exists()),
     );
-    let files: Vec<_> = files
+    let mut files: Vec<_> = files
         .into_iter()
         .filter(|f| {
             // Matched against the path in the checkout, so a checkout whose own path contains
@@ -183,6 +188,7 @@ fn golden() {
             filters.iter().any(|filter| name.contains(filter.as_str()))
         })
         .collect();
+    golden_units::only_from_the_unit(&mut files, velt, &work);
     let files = shard(files);
 
     let strict = std::env::var("VELT_GOLDEN_STRICT").is_ok();
@@ -264,6 +270,7 @@ fn golden() {
     for s in &skipped {
         println!("golden: skipped {s}");
     }
+    failures.extend(golden_units::report());
     if let Some(skip) = &skip {
         skip.report(&by_identity, &passed_keys);
     }
@@ -434,8 +441,10 @@ fn check_runs(
         if package.is_some() {
             cmd.arg("-o").arg(work.join("bin").join(&stem));
         }
+        golden_units::say(&mut cmd);
         let o = cmd.arg(f).current_dir(work).output().unwrap();
         let stderr = norm(&String::from_utf8_lossy(&o.stderr));
+        failures.extend(golden_units::took(rel, None, &stderr, o.status.success()));
         if o.status.success() {
             failures.push(format!(
                 "{rel}: expected compile error, but build succeeded"
@@ -507,6 +516,11 @@ fn check_runs(
             // Not in the program's directory, where a program could write a file of that name.
             let key_file = work.join(format!("key-{}", mode.unwrap_or("debug")));
             let arm = |build: &mut Command, exe: bool| {
+                // A wrong answer of lower/can_throw/ stops the build (a program built outside the
+                // goldens is lowered again), unless this run compares its answers.
+                if std::env::var_os("VELT_CAN_THROW").is_none() {
+                    build.env("VELT_CAN_THROW", "strict");
+                }
                 if let Some(skip) = skip {
                     let salt = skip.salt(f, rel, build, exe, &vars, &dir);
                     skip.arm(build, &salt, &key_file);
@@ -522,6 +536,7 @@ fn check_runs(
                         .arg(f);
                     hook_objects(&mut cmd, rel);
                     cmd.envs(vars.iter().map(|(n, v)| (n, v)));
+                    golden_units::say(&mut cmd);
                     arm(&mut cmd, false);
                     cmd
                 }
@@ -542,9 +557,12 @@ fn check_runs(
                         build.args(["--cpu", "native"]);
                     }
                     build.arg("-o").arg(&exe).arg(f).current_dir(&dir);
+                    golden_units::say(&mut build);
                     arm(&mut build, true);
                     let o = run_with_timeout(build);
                     built_stderr = norm(&String::from_utf8_lossy(&o.stderr));
+                    let built = o.status.success();
+                    failures.extend(golden_units::took(rel, mode, &built_stderr, built));
                     if !o.status.success() {
                         failures.push(format!(
                             "{rel} [{}]: the build failed\n--- stderr ---\n{built_stderr}",
@@ -575,6 +593,10 @@ fn check_runs(
                 continue;
             }
             let failed_before = failures.len();
+            if !through_build {
+                let stderr = String::from_utf8_lossy(&o.stderr);
+                failures.extend(golden_units::took(rel, mode, &stderr, true));
+            }
             let stdout = norm(&String::from_utf8_lossy(&o.stdout));
             if let Some(e) = alloc_report(&String::from_utf8_lossy(&o.stderr)) {
                 failures.push(format!("{rel} [{}]: {e}", mode.unwrap_or("debug")));
