@@ -1,0 +1,36 @@
+// The workers' copies of module state are given back at the program's end also when the install
+// came before the root file's last `let`: the copies hold the variables above it (#7087).
+// check: no leaks
+import { installOnWorkers } from "velt/task";
+
+class App {
+  names: string[] = ["a name longer than the inline form of a string"];
+}
+
+const first = installOnWorkers({ n: 1 });
+// The second snapshot replaces the first.
+const workers = installOnWorkers(new App());
+
+function run(job: () => Promise<number>): Promise<number> {
+  return workers.spawnOn(0, (x) => job());
+}
+
+function named(at: string): Promise<string> {
+  return workers.spawnOn(0, async (app) => {
+    app.names.push(at);
+    return app.names.join(", ");
+  });
+}
+
+// Neither is in a worker's copy: their initializers run after the installs.
+let sum = 0;
+const kept = ["a value of main's alone, longer than the inline form"];
+
+for (let i = 0; i < 10; i++) {
+  sum += await run(async () => 4);
+}
+console.log(sum);
+console.log(await named("another name that is no inline string either"));
+console.log(await named("a third"));
+console.log(await first.spawnOn(0, async (x) => x.n));
+console.log(kept[0]);
