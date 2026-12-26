@@ -388,22 +388,8 @@ impl LiteralEdit {
         // one, which may be in an edited body.
         for (i, def) in p.defs.iter_mut().enumerate() {
             let Def::Fn(f) = def else { continue };
-            let in_edited =
-                |s: &Span| s.file == f.span.file && s.lo <= f.span.lo && f.span.hi <= s.hi;
-            let edited = self.fns.binary_search(&DefId(i as u32)).is_ok();
-            if f.name.starts_with("<any as") {
-                eprintln!(
-                    "DBG {} {:?} edited {edited} at {:?} known {:?}",
-                    f.name,
-                    f.span,
-                    self.at,
-                    self.spans
-                        .iter()
-                        .filter(|(s, _)| s.lo == f.span.lo)
-                        .collect::<Vec<_>>()
-                );
-            }
-            if !edited && self.at.values().any(in_edited) {
+            let edited = |i: usize| self.fns.binary_search(&DefId(i as u32)).is_ok();
+            if self.spans.contains_key(&f.span) && !edited(i) {
                 put.span(&mut f.span);
                 f.body.locals.iter_mut().for_each(|l| put.span(&mut l.span));
                 crate::visit::block(&mut f.body.block, &mut put);
