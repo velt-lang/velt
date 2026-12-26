@@ -12,8 +12,9 @@
 //
 // A delete of a key the record has takes the key out of the shape and its value out of the slots:
 // the record gets the shape without the key, which is made once and kept for the program's life
-// (record_shape_without.velt) and is as good as a static one. An added key gives the record a
-// shape of its own (and so does a delete when the table of kept shapes has no place left): a block
+// (record_shape_without.velt) and is as good as a static one. So does an added key that is
+// a literal's. Any other added key gives the record a shape of its own (and so does everything when
+// the table of kept shapes has no place left): a block
 // laid out as a static shape (bit 0 of the `RecordShaped`'s `shape` word set; a static shape is
 // aligned), which a further write or delete edits and which `[Symbol.dispose]()` frees with the
 // record. A spread of a shaped record into a new one
@@ -60,7 +61,12 @@ import {
 } from "velt/lang/intrinsics";
 import type { Owned } from "velt/lang/intrinsics/modes";
 import { RECORD_SET, RECORD_UNSHAPE } from "velt/lang/hooks/keys";
-import { shapeWithout, writeShapeWithout } from "velt/lang/hooks/record_shape_without";
+import {
+  shapeTag,
+  shapeWith,
+  shapeWithout,
+  writeShapeWithout,
+} from "velt/lang/hooks/record_shape_without";
 
 /**
  * A shaped record's keys (`shape`: a static or kept shape, or with bit 0 set the record's own, see the
@@ -104,7 +110,7 @@ export function recordUnshape<K, V>(r: Record<K, V>) {
 }
 
 /** The address of the shape a `RecordShaped`'s `shape` word `w` names (bit 0 cleared). */
-function shapeAt(w: u64): u64 {
+export function shapeAt(w: u64): u64 {
   return w & ~(1 as u64);
 }
 
@@ -119,13 +125,14 @@ function shapeBytes(n: usize): usize {
  * its `shape` word (the shape's address, bit 0 set).
  */
 function ownShape(from: u64, drop: usize, cap: usize): u64 {
+  const n = recordShapeLen(from);
   const p = rawAlloc(8 + shapeBytes(cap));
   const s = p + 8;
   // SAFETY: `p` came from `rawAlloc` with room for the capacity word and a shape of `cap` keys,
   // which is as many as are written; `from` is a shape.
   unsafe {
     addressStore<u64>(p, cap as u64);
-    writeShapeWithout(from as usize, drop, s);
+    writeShapeWithout(from as usize, (1 as u64) << (drop as u64), drop < n ? n - 1 : n, s);
   }
   return (s as u64) | 1;
 }
@@ -156,21 +163,6 @@ unsafe function freeOwnShape(w: u64) {
   const p = (shapeAt(w) as usize) - 8;
   const cap = addressLoad<u64>(p) as usize;
   rawFree(p, 8 + shapeBytes(cap));
-}
-
-/**
- * The tag of the key `s` (velt_vir `shape_tag`): its byte length, then its first, last and middle
- * bytes; 0 for the empty string.
- */
-function shapeTag(s: string): u64 {
-  const n = strByteLen(s) as u64;
-  if (n == 0) {
-    return 0;
-  }
-  return n |
-    ((strByteAt(s, 0) as u64) << 32) |
-    ((strByteAt(s, n - 1) as u64) << 40) |
-    ((strByteAt(s, n >> 1) as u64) << 48);
 }
 
 /**
@@ -284,6 +276,12 @@ export function recordShapedAppend<K, V>(r: Record<K, V>, key: K, value: V): boo
     return false;
   }
   if ((w & 1) == 0) {
+    const kept = shapeWith(at, k);
+    if (kept != 0) {
+      s.shape = kept;
+      s.slots.push(value);
+      return true;
+    }
     s.shape = ownShape(at, n, n + 1);
   } else {
     // SAFETY: `w` is this record's own shape, which only it holds.
