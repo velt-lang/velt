@@ -337,6 +337,14 @@ fn attempt(
                 }
             }
             Ok(None) => {
+                // A cold build takes long: not for a file that is being written.
+                #[cfg(test)]
+                settled::refused();
+                if !last && settled::unsettled(&sess, began, &missing) {
+                    carried.seed = Some(running);
+                    carried.dev_program = unused;
+                    return None;
+                }
                 if verbose {
                     whole = sess.warm_refused.take().unwrap_or_default();
                     crate::style::line(format_args!("velt dev: the cold front end: {whole}"));
