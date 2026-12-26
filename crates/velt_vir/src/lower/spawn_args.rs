@@ -51,7 +51,7 @@ impl FnLower<'_, '_> {
     /// `f` transfers a value of type `ty` given to a `spawn`. The transfer itself marks one whose
     /// type holds no `any` ([`FnLower::xfer_given`]); the program's own `spawn` hands over the
     /// others as what they are too.
-    fn given_any(&mut self, ty: TyId, f: impl FnOnce(&mut Self)) {
+    pub(super) fn given_any(&mut self, ty: TyId, f: impl FnOnce(&mut Self)) {
         let own = self.sub(ty);
         match !self.in_std() && self.cx.holds_any(own) {
             true => self.xfer_given(ty, f),
