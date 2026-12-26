@@ -23,7 +23,7 @@ impl Before {
     /// after the install starts (module docs). When the line is not known, the entry alone, with
     /// its first part that may lead to an install; none when that isn't known either.
     pub(super) fn line(&mut self, cx: &mut Ctx, spans: &[Span]) -> FxHashMap<Code, u32> {
-        if let Some(line) = self.climb(cx, spans) {
+        if let Some(line) = self.from_entry(cx, spans) {
             return line;
         }
         self.known = false;
@@ -48,7 +48,7 @@ impl Before {
             if self.of_another(cx, *s, spans) {
                 continue;
             }
-            let cuts = self.climb(cx, std::slice::from_ref(s))?;
+            let cuts = self.from_entry(cx, std::slice::from_ref(s))?;
             last = last.max(Some(*cuts.get(&entry)?));
         }
         last
@@ -85,13 +85,24 @@ impl Before {
         true
     }
 
-    fn climb(&self, cx: &mut Ctx, spans: &[Span]) -> Option<FxHashMap<Code, u32>> {
+    fn from_entry(&self, cx: &mut Ctx, spans: &[Span]) -> Option<FxHashMap<Code, u32>> {
         let entry = self.entry?;
         // One called again (`await main();` in `main`) installs again after it.
         if !self.uses.of(Code::Fn(entry)).is_empty() {
             return None;
         }
         let installs = installs(cx, spans);
+        self.climb(cx, entry, &installs)
+    }
+
+    /// The bodies on the straight line from `entry` to the installs `installs`, as
+    /// [`Before::line`].
+    pub(super) fn climb(
+        &self,
+        cx: &mut Ctx,
+        entry: DefId,
+        installs: &[(Code, Span)],
+    ) -> Option<FxHashMap<Code, u32>> {
         // The function the installs are in, then each caller up to the entry.
         let mut at = installs.first()?.0;
         if installs.iter().any(|i| i.0 != at) {

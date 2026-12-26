@@ -119,6 +119,10 @@ fn data(cx: &mut Ctx, t: TyId, out: bool, memo: &mut Memo) -> Option<Rc<Vec<TyId
             }
             TyKind::Adt(d, args) => {
                 work.extend(types::adt_parts(cx, d, &args));
+                // Its fields don't show what it refers to.
+                if cx.std_class(d, &["WeakRef"]) {
+                    work.extend(&args);
+                }
                 for s in types::subclasses(cx, d) {
                     // A generic one is known by its class (`related`); its fields are above.
                     let t = cx.ty.intern(TyKind::Adt(s, vec![]));
@@ -139,7 +143,7 @@ fn data(cx: &mut Ctx, t: TyId, out: bool, memo: &mut Memo) -> Option<Rc<Vec<TyId
                     }
                 }
             }
-            TyKind::FnPtr { params, .. } => work.extend(captures(cx, &params, memo)),
+            TyKind::FnPtr { params, ret, .. } => work.extend(captures(cx, (&params, ret), memo)),
             TyKind::Closure(_) => {}
             k => work.extend(crate::types::contents(&k)),
         }
@@ -152,14 +156,34 @@ fn data(cx: &mut Ctx, t: TyId, out: bool, memo: &mut Memo) -> Option<Rc<Vec<TyId
     types
 }
 
+/// May a function that returns `made` be called as one that returns `want`? Told apart only where no
+/// conversion makes one of the other: a number or a string of an object or a promise, and an
+/// object of a promise. A `void` one's result isn't looked at.
+fn gives(cx: &mut Ctx, made: TyId, want: TyId) -> bool {
+    let kind = |cx: &Ctx, t: TyId| match cx.ty.kind(t) {
+        TyKind::Promise(..) => 1,
+        TyKind::Adt(d, _) if cx.adt(*d).is_some() => 2,
+        _ => 0,
+    };
+    if matches!(cx.ty.kind(want), TyKind::Unit) || open(cx, made) || open(cx, want) {
+        return true;
+    }
+    let (m, w) = (kind(cx, made), kind(cx, want));
+    let one_plain = m != 0 && plain(cx, want) && !plain(cx, made);
+    !(one_plain || m != 0 && w != 0 && m != w)
+}
+
 /// The types of what the closures the program makes captured that a function type with parameters
-/// `want` may hold.
-fn captures(cx: &Ctx, want: &[TyId], memo: &Memo) -> Vec<TyId> {
+/// `want` and the result `ret` may hold.
+fn captures(cx: &mut Ctx, (want, ret): (&[TyId], TyId), memo: &Memo) -> Vec<TyId> {
     let mut out = vec![];
     let mut seen: FxHashMap<DefId, ()> = FxHashMap::default();
     for &(g, made) in memo.lits.made() {
         let fits = match cx.ty.kind(made) {
-            TyKind::FnPtr { params, .. } => values::fits(cx, params, want, false, false),
+            TyKind::FnPtr { params, ret: r, .. } => {
+                let r = *r;
+                values::fits(cx, params, want, false, false) && gives(cx, r, ret)
+            }
             _ => true,
         };
         if !fits || seen.insert(g, ()).is_some() {

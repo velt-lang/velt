@@ -40,57 +40,94 @@ use crate::ctx::{Ctx, Item};
 use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, FnDef, TyId};
 use crate::ownership::local_closures::walk::{self, Visit};
 
+use super::changes::Memo;
+use super::confined::Confined;
 use super::module_installs::initializer;
 use super::reach::constructor;
 use super::settled::Asking;
 use super::targets::{held_adts, Literals};
+use super::types;
 use super::worker_awaits::{call_at, held_calls, Call, Held, HeldCalls, Mode};
 use super::worker_callbacks::{named_fn, only_stores};
+use super::worker_captured::check_captured;
 use super::worker_caught::{holds_promise, Caught};
+use super::worker_holders::Holders;
 use super::worker_implicit::{as_function, called_by_std, initializers, method_key};
+use super::worker_line::installs;
 use super::worker_nested::nested_installs;
-use super::worker_places::place;
+use super::worker_places::{place, statement_start};
 use super::worker_roots::{app_fn, app_props, app_slot, call_targets, Returns};
 use super::worker_unready::{check_unready, entry_reads};
 use super::worker_uses::{callback_way, program_classes, shared, Code, Use, Uses, Way};
 use super::worker_writes::{
     changed, declared, help_notes, isolate_code, slot_changes, slot_name, Isolate, Site,
 };
+use super::ValueInstall;
 
-/// Report E2 for the variables `isolate`'s code reads (module docs). `e1`: the variables E1
-/// reported, not reported again; `spans`: the installs of the values.
+/// What the program installs.
+#[derive(Clone, Copy)]
+pub(super) struct Installed<'a> {
+    pub(super) isolate: &'a Isolate,
+    /// Those of its functions that an install copied, or may have.
+    pub(super) copied: &'a [DefId],
+    /// Where the functions of the program get.
+    pub(super) confined: &'a Confined,
+    /// What the workers start with.
+    pub(super) roots: &'a [DefId],
+    /// The functions the program runs itself, when they were asked for.
+    pub(super) app: Option<&'a FxHashSet<DefId>>,
+    pub(super) values: &'a [ValueInstall],
+    /// The installs of the values.
+    pub(super) spans: &'a [Span],
+}
+
+/// Report E2 for the variables the installed code reads (module docs), and for those it has a copy
+/// of (`super::worker_captured`). `e1`: the variables E1 reported, not reported again.
 pub(super) fn check_late_writes(
     cx: &mut Ctx,
-    isolate: &Isolate,
-    (lits, uses, ask): (&Rc<Literals>, Uses, &mut Asking),
+    installed: Installed,
+    (lits, uses, ask): (&Rc<Literals>, Rc<Uses>, &mut Asking),
     rets: &mut Returns,
     e1: &FxHashSet<DefId>,
-    spans: &[Span],
 ) {
+    let Installed { isolate, spans, .. } = installed;
     let mut read = reads(cx, isolate);
+    let mut holders = Holders::find(
+        cx,
+        (lits, &uses),
+        (installed.copied, installed.confined),
+        (installed.values, spans),
+    );
+    read.extend(&holders.slots);
     read.retain(|s| !e1.contains(s));
     let entry_reads = entry_reads(cx, isolate);
-    if read.is_empty() && entry_reads.is_empty() {
+    let bodies = holders.by_body();
+    if read.is_empty() && entry_reads.is_empty() && bodies.is_empty() {
         return;
     }
-    let mut before = Before {
-        lits: lits.clone(),
-        entry: entry(cx),
-        cuts: FxHashMap::default(),
-        known: true,
-        uses,
-        held: FxHashMap::default(),
-        errors: FxHashMap::default(),
-        caught: FxHashMap::default(),
-        shown: FxHashSet::default(),
-        reached: FxHashMap::default(),
-    };
+    let entry = entry(cx);
+    let mut before = Before::with(lits, &uses, entry, FxHashMap::default());
     // An install that only the workers' code makes is of their copy, which `main` changes no more.
     let nested = nested_installs(cx, isolate, &before.uses, spans);
     let outer: Vec<Span> = (spans.iter().copied())
         .filter(|s| !nested.contains(s))
         .collect();
     let spans = if outer.is_empty() { spans } else { &outer };
+    if !bodies.is_empty() {
+        let installs = installs(cx, spans);
+        let walks = (lits, &uses, &mut *ask);
+        check_captured(
+            cx,
+            &mut holders,
+            installed,
+            walks,
+            entry,
+            (&installs, spans[0]),
+        );
+    }
+    if read.is_empty() && entry_reads.is_empty() {
+        return;
+    }
     let at = spans[0];
     let unready = check_unready(cx, entry_reads, &before, spans);
     read.retain(|s| !unready.contains(s));
@@ -121,7 +158,8 @@ pub(super) fn check_late_writes(
         sites.retain(|s| read.contains(&s.0));
         for (slot, site) in sites {
             let within = innermost(cx, code, &f, site.span);
-            let late = match before.late(cx, within, site.span) {
+            let ty = cx.global(slot).map_or(cx.ty.unit, |g| g.ty);
+            let late = match before.late(cx, within, (site.span, ty)) {
                 None if site.view => None,
                 None => continue,
                 Some(why) => why,
@@ -182,7 +220,7 @@ pub(super) fn in_entry(cx: &Ctx, m: usize) -> bool {
 
 /// The closure of `f` (which is `code`) that holds `at`, or `f` itself: a change made to what a
 /// closure captured is found in the function that makes the closure.
-fn innermost(cx: &Ctx, code: Code, f: &FnDef, at: Span) -> Code {
+pub(super) fn innermost(cx: &Ctx, code: Code, f: &FnDef, at: Span) -> Code {
     struct Holding(Span, Option<DefId>);
     impl Visit for Holding {
         fn expr(&mut self, e: &Expr) {
@@ -209,8 +247,8 @@ fn innermost(cx: &Ctx, code: Code, f: &FnDef, at: Span) -> Code {
 /// Why a change may be made after the install: the place that is not shown to run before it.
 #[derive(Clone)]
 pub(super) struct Why {
-    span: Span,
-    text: String,
+    pub(super) span: Span,
+    pub(super) text: String,
 }
 
 fn why(span: Span, text: &str) -> Why {
@@ -238,7 +276,7 @@ pub(super) struct Before {
     pub(super) cuts: FxHashMap<Code, u32>,
     /// Is that line known, not just the entry's first part that may lead to an install?
     pub(super) known: bool,
-    pub(super) uses: Uses,
+    pub(super) uses: Rc<Uses>,
     held: FxHashMap<DefId, Rc<HeldCalls>>,
     errors: FxHashMap<DefId, Rc<Caught>>,
     caught: FxHashMap<Code, bool>,
@@ -246,12 +284,51 @@ pub(super) struct Before {
     shown: FxHashSet<(Code, Option<Mode>)>,
     /// What each function given a variable's value runs.
     reached: FxHashMap<Vec<DefId>, Rc<Vec<DefId>>>,
+    memo: Memo,
 }
 
 impl Before {
-    /// May the change at `at` in `code` be made after the install? The place that is why, if
-    /// it is not the change itself.
-    fn late(&mut self, cx: &mut Ctx, code: Code, at: Span) -> Option<Option<Why>> {
+    /// What runs before the install that `cuts` say the line to, from `entry`.
+    pub(super) fn with(
+        lits: &Rc<Literals>,
+        uses: &Rc<Uses>,
+        entry: Option<DefId>,
+        cuts: FxHashMap<Code, u32>,
+    ) -> Before {
+        Before {
+            lits: lits.clone(),
+            entry,
+            cuts,
+            known: true,
+            uses: uses.clone(),
+            held: FxHashMap::default(),
+            errors: FxHashMap::default(),
+            caught: FxHashMap::default(),
+            shown: FxHashSet::default(),
+            reached: FxHashMap::default(),
+            memo: super::settled::asking(lits),
+        }
+    }
+
+    pub(super) fn set_cuts(&mut self, cuts: FxHashMap<Code, u32>) {
+        self.cuts = cuts;
+    }
+
+    /// Where the first of the places `spans` of `code` is.
+    pub(super) fn first_of(cx: &mut Ctx, code: Code, spans: &[Span]) -> u32 {
+        let f = body(cx, code);
+        let at = |&s: &Span| f.as_ref().map_or(s.lo, |f| statement_start(f, s));
+        spans.iter().map(at).min().unwrap_or(0)
+    }
+
+    /// May the change at `at` in `code`, of a value of type `ty`, be made after the install? The place
+    /// that is why, if it is not the change itself.
+    pub(super) fn late(
+        &mut self,
+        cx: &mut Ctx,
+        code: Code,
+        (at, ty): (Span, TyId),
+    ) -> Option<Option<Why>> {
         let f = body(cx, code)?;
         let (runs, from) = place(&f, at);
         let here = || from.map(|s| why(s, "this runs it, after the install"));
@@ -259,7 +336,7 @@ impl Before {
             if self.slot_runs_late(cx, g, runs) {
                 return Some(here());
             }
-            return self.handed(cx, (code, &f), at, runs).map(Some);
+            return self.handed(cx, (code, &f), (at, ty), runs).map(Some);
         }
         match self.cuts.get(&code) {
             Some(&cut) if runs >= cut => return Some(here()),
@@ -273,7 +350,7 @@ impl Before {
                 }
             }
         }
-        self.handed(cx, (code, &f), at, runs).map(Some)
+        self.handed(cx, (code, &f), (at, ty), runs).map(Some)
     }
 
     /// May the initializer of module variable `g` run its part at `at` after the install? Those of
@@ -431,7 +508,7 @@ impl Before {
         &mut self,
         cx: &mut Ctx,
         (code, f): (Code, &FnDef),
-        at: Span,
+        (at, root): (Span, TyId),
         runs: u32,
     ) -> Option<Why> {
         let mut calls = CallsAt(at, vec![]);
@@ -486,7 +563,7 @@ impl Before {
             };
             for &g in fns.iter() {
                 let Some(i) = cx.try_fn(g) else { continue };
-                if cx.modules[i.module].is_std || i.modified_params | i.modified_captures == 0 {
+                if cx.modules[i.module].is_std || !self.may_change(cx, g, root) {
                     continue;
                 }
                 if let Some(w) = self.up(cx, Code::Fn(g), None, Some(&handed)) {
@@ -495,6 +572,37 @@ impl Before {
             }
         }
         None
+    }
+
+    /// Does function `g` change something it is given or captured that may be, or hold, a part of a
+    /// value of type `root`?
+    fn may_change(&mut self, cx: &mut Ctx, g: DefId, root: TyId) -> bool {
+        let i = cx.fn_info(g);
+        let (params, captures) = (i.modified_params, i.modified_captures);
+        if params | captures == 0 {
+            return false;
+        }
+        let Some(Def::Fn(f)) = &cx.defs[g.0 as usize] else {
+            return true;
+        };
+        let own: Vec<TyId> = (f.params.iter().skip(f.captures.len()))
+            .map(|p| p.ty)
+            .collect();
+        let held: Vec<TyId> = (f.captures.iter())
+            .map(|c| f.body.locals[c.inner.0 as usize].ty)
+            .collect();
+        if own.len() > 64 || held.len() > 64 {
+            return true;
+        }
+        let of = |ts: Vec<TyId>, bits: u64| {
+            (ts.into_iter().enumerate())
+                .filter(move |(i, _)| bits & (1 << i) != 0)
+                .map(|(_, t)| t)
+        };
+        let changed: Vec<TyId> = of(own, params).chain(of(held, captures)).collect();
+        (changed.into_iter()).any(|t| {
+            types::fn_like(cx, t) || super::passed::handed(cx, root, t, &mut self.memo).is_some()
+        })
     }
 
     /// Which calls of `code` are awaited (`super::worker_awaits`); `None` where nothing can be.

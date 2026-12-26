@@ -12,7 +12,7 @@ use crate::ctx::Ctx;
 use crate::hir::{DefId, TyId, TyKind};
 
 use super::changes::Memo;
-use super::reach::{open, plain, sharing};
+use super::reach::{open, plain, refers, sharing};
 use super::types;
 
 /// The types a value of a type may be or hold.
@@ -31,7 +31,8 @@ struct Part {
     open: bool,
 }
 
-/// What was found so far. Kept for one pass: nothing it reads changes within one.
+/// What was found so far, for walks that all are [`Memo::held`] or all not. Kept for one pass:
+/// nothing it reads changes within one.
 #[derive(Default)]
 pub(super) struct HeldTypes {
     held: RefCell<FxHashMap<TyId, Rc<Held>>>,
@@ -82,16 +83,19 @@ pub(super) fn held_types(cx: &mut Ctx, t: TyId, memo: &Memo) -> Rc<Held> {
     held.types.insert(t);
     // What a `shared` value holds is followed when it is asked for itself.
     let mut work = kept.parts(cx, t);
+    let leads = |cx: &mut Ctx, t: TyId| if memo.held { refers(cx, t) } else { None };
+    work.extend(leads(cx, t));
     while let Some(x) = work.pop() {
         if !held.types.insert(x) {
             continue;
         }
         let known = kept.parts.borrow().get(&x).cloned();
         let part = known.unwrap_or_else(|| {
-            let of = match sharing(cx, x) {
+            let mut of = match sharing(cx, x) {
                 true => vec![],
                 false => kept.parts(cx, x),
             };
+            of.extend(leads(cx, x));
             let part = Part {
                 of: of.into(),
                 open: open(cx, x),

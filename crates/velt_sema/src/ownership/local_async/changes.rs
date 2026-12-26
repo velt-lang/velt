@@ -48,6 +48,7 @@ use crate::ownership::local_closures::walk::{self, Visit};
 use super::change_messages::{report, text, written_call};
 use super::events::{Event, Events};
 pub(super) use super::memo::Memo;
+use super::put_out::{closure_roots, put_by_closures};
 use super::reach::{constructor, plain, reached_locals, reaches, sharing};
 use super::readers::reader;
 use super::record::writer;
@@ -202,10 +203,22 @@ pub(super) fn changes(
     if roots.is_empty() {
         return;
     }
-    let taint = reached_locals(cx, f, roots, memo);
-    super::views::held_views(cx, f, &taint, depth == 0, memo, out);
+    let mut taint = reached_locals(cx, f, roots, memo);
     let mut events = vec![];
     walk::block(&f.body.block, &mut Events(&mut events));
+    // What its closures put in its variables is reached too.
+    while memo.held {
+        let more = put_by_closures(cx, &events, &taint, params, memo);
+        let more: Roots = (more.into_iter())
+            .filter(|(l, _)| !taint.contains_key(l))
+            .collect();
+        if more.is_empty() {
+            break;
+        }
+        taint.extend(more);
+        taint = reached_locals(cx, f, &taint, memo);
+    }
+    super::views::held_views(cx, f, &taint, depth == 0, memo, out);
     let names: Vec<String> = f.body.locals.iter().map(|l| l.name.clone()).collect();
     // Closures passed to a call with a reached argument: their parameters are reached.
     let mut passed: FxHashMap<DefId, Root> = params.clone();
@@ -360,18 +373,7 @@ pub(super) fn changes(
                 let Some(kf) = body(cx, k, memo) else {
                     continue;
                 };
-                let mut kroots: Roots = (kf.captures.iter())
-                    .filter_map(|c| taint.get(&c.outer).map(|&r| (c.inner, r)))
-                    .collect();
-                if let Some(&r) = passed.get(&k) {
-                    for p in kf.params.iter().skip(kf.captures.len()) {
-                        // Handed what the argument holds, or a value of the callback's own.
-                        let ty = kf.body.locals[p.local.0 as usize].ty;
-                        if let Some(direct) = super::passed::handed(cx, r.ty, ty, memo) {
-                            kroots.entry(p.local).or_insert((r, direct));
-                        }
-                    }
-                }
+                let kroots = closure_roots(cx, &kf, &taint, passed.get(&k), memo);
                 let mut inner = vec![];
                 changes(cx, &kf, &kroots, &passed, depth + 1, memo, &mut inner);
                 give_back(cx, k, kf, memo);

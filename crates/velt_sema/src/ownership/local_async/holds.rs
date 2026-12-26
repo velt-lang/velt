@@ -460,6 +460,21 @@ impl Holds {
         self.confined.gets(cx, g) == Gets::Anywhere || self.on_worker(cx, g)
     }
 
+    /// The function whose body makes each closure.
+    pub(super) fn parents(&self) -> &FxHashMap<DefId, DefId> {
+        &self.confined.parents
+    }
+
+    /// Where the functions of the program get.
+    pub(super) fn confined(&self) -> &Confined {
+        &self.confined
+    }
+
+    /// Is function `g` known to be installed, or captured by one that is?
+    pub(super) fn installed(&self, g: DefId) -> bool {
+        self.own.ids.contains(&g)
+    }
+
     /// May a worker find the program's function `g`?
     pub(super) fn on_worker(&self, cx: &mut Ctx, g: DefId) -> bool {
         self.own.ids.contains(&g) || self.found_by_type(cx, g)
