@@ -95,7 +95,10 @@ impl FnCx<'_, '_> {
                 .expect("ICE: truthiness of a union value"),
             Test::Enum(d) => self.enum_truthy(h, d),
             Test::Const(c) => self.then_const(h, c),
-            Test::Object if self.may_hold_nothing(h.ty) => self.generic_truthy(h),
+            Test::Object if self.may_hold_nothing(h.ty) => {
+                let (held, test) = (h.clone(), self.generic_truthy(h));
+                self.bool_if_undefined(&held, false, test)
+            }
             Test::Object => self.object_truthy(h),
             Test::Generic => self.generic_truthy(h),
             Test::Dynamic => self.intrinsic(Intrinsic::AnyTruthy, vec![h], b, span),
