@@ -10,6 +10,8 @@ use velt_vir::vir::{
     Stmt, Terminator, Ty,
 };
 
+use crate::visit::successors;
+
 /// How the names of the aggregates start that hold a throwing function's result (`Result<T, E>`,
 /// velt_vir). A program's own types are named with their module's path.
 const RESULT: &str = "Result<";
@@ -18,15 +20,16 @@ const RESULT: &str = "Result<";
 /// (velt_vir `Glue::Uncaught`): what a function does with a callee's error that it can't throw.
 const REPORT: &str = "_Guncaught";
 
-/// `func`'s [`super::cost`] without the blocks that only lead out of it with an error, the tests
-/// that lead there (a callee's tag read and compared) and the tags set where there is none: about
-/// as if neither it nor what it calls threw.
+/// `func`'s [`super::cost`] without the blocks that only lead out of it with a callee's error, the
+/// tests that lead there (the callee's tag read and compared) and the tags set where there is none:
+/// about as if what it calls didn't throw. The errors it makes itself count whole: a check that
+/// throws five texts is no small function, and copied to every call it tripled a program.
 pub(crate) fn cost_without_errors(program: &Program, func: &Function) -> u64 {
     let stmts = |b: &BasicBlock| {
         let real = b.stmts.iter().filter(|s| !matches!(s, Stmt::Nop));
         real.count() as u64
     };
-    let Some(errors) = error_blocks(program, func) else {
+    let Some(errors) = error_blocks(program, func).map(|e| of_callees(program, func, &e)) else {
         return super::cost(func);
     };
     let to_error = |t: &BlockId| errors.get(t.0 as usize) == Some(&true);
@@ -51,6 +54,30 @@ pub(crate) fn cost_without_errors(program: &Program, func: &Function) -> u64 {
         cost += own + u64::from(own > 0 || !passes);
     }
     cost
+}
+
+/// Of the blocks `errors` ([`error_blocks`]), those a callee's error gets to: on from a branch
+/// that tested its tag.
+fn of_callees(program: &Program, func: &Function, errors: &[bool]) -> Vec<bool> {
+    let tag = |o: &Operand| matches!(o, Operand::Copy(p) if is_result_tag(program, func, p));
+    let reads_tag = |s: &Stmt| match s {
+        Stmt::Assign(_, Rvalue::Use(o)) => tag(o),
+        Stmt::Assign(_, Rvalue::Binary(_, a, b)) => tag(a) || tag(b),
+        _ => false,
+    };
+    let mut reached = vec![false; errors.len()];
+    let mut work: Vec<BlockId> = (func.blocks.iter())
+        .filter(|b| matches!(b.term, Terminator::Branch { .. }) && b.stmts.iter().any(reads_tag))
+        .flat_map(|b| successors(&b.term))
+        .collect();
+    while let Some(b) = work.pop() {
+        let i = b.0 as usize;
+        if errors.get(i) == Some(&true) && !reached[i] {
+            reached[i] = true;
+            work.extend(successors(&func.blocks[i].term));
+        }
+    }
+    reached
 }
 
 /// Whether every way through `func` ends in an error (`anyTagUnsupported`, a check's refusal): its

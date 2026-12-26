@@ -105,3 +105,52 @@ fn a_callee_that_only_throws_stays_a_call() {
     inline(&mut p);
     assert_eq!(calls_to(&p.funcs[main.0 as usize], refuse), 1);
 }
+
+/// A function that makes errors of its own counts whole: thirty checks that throw a text each are
+/// no small function, and copied to 200 calls they tripled the program's text.
+#[test]
+fn the_errors_a_callee_makes_itself_count_in_its_size() {
+    let mut pb = ProgramBuilder::new();
+    let agg = pb.agg("Result<i64, Error>", 16, 8, &[(Ty::U8, 0), (Ty::I64, 8)]);
+    let params = [Ty::I64, Ty::Ptr];
+    let mut fb = FuncBuilder::new("check", &params, Ty::Unit, Linkage::Internal);
+    let (x, out) = (fb.param(0), fb.param(1));
+    let part = |n: u32| {
+        let mut p = deref(out, Ty::Agg(agg));
+        p.proj.push(Proj::Field(n));
+        p
+    };
+    let unit = || Operand::Const(Const::Unit, Ty::Unit);
+    let mut b = fb.block();
+    for i in 0..30 {
+        let refused = fb.local(Ty::Bool);
+        let wrong = bin(BinOp::Eq, copy_local(x), int(1000 + i, Ty::I64));
+        fb.assign(b, refused, wrong);
+        let (bad, good) = (fb.block(), fb.block());
+        fb.branch(b, refused, bad, good);
+        fb.push(bad, Stmt::Assign(part(1), Rvalue::Use(int(i, Ty::I64))));
+        fb.push(bad, Stmt::Assign(part(0), Rvalue::Use(int(1, Ty::U8))));
+        fb.ret(bad, unit());
+        b = good;
+    }
+    fb.push(b, Stmt::Assign(part(0), Rvalue::Use(int(0, Ty::U8))));
+    fb.push(b, Stmt::Assign(part(1), Rvalue::Use(copy_local(x))));
+    fb.ret(b, unit());
+    let check = pb.add(fb.finish());
+    let mut fb = FuncBuilder::export("main", &[Ty::I64, Ty::Ptr], Ty::Unit);
+    let (x, at) = (fb.param(0), fb.param(1));
+    let mut b = fb.block();
+    for _ in 0..2 {
+        b = fb.call(
+            b,
+            Callee::Func(check),
+            vec![copy_local(x), copy_local(at)],
+            None,
+        );
+    }
+    fb.ret(b, unit());
+    let main = pb.add(fb.finish());
+    let mut p = pb.finish();
+    inline(&mut p);
+    assert_eq!(calls_to(&p.funcs[main.0 as usize], check), 2);
+}

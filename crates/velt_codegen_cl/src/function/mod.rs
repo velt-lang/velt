@@ -37,6 +37,8 @@ mod simd_partial;
 mod simd_wide;
 mod slots;
 #[cfg(test)]
+mod slots_random_tests;
+#[cfg(test)]
 mod slots_tests;
 mod stmt;
 #[cfg(test)]
