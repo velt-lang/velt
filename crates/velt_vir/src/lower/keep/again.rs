@@ -239,6 +239,7 @@ impl<'h> Cx<'h> {
             referring_closures: |t| TyId => cx.referring_closures(t);
             refers: |t| TyId => cx.refers(t);
             returns_lazy: |d| DefId => cx.returns_lazy(d);
+            lazy_hands: |d| DefId => cx.lazy_hands(d);
             settle: |t| TyId => cx.settle_agg(t);
             shared_box: |t| TyId => cx.shared_box(t);
             slot: |d| DefId => cx.lw().slot_of(d);

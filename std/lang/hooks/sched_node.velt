@@ -65,8 +65,8 @@ export const N_TASK: usize = 48;
 export const N_NEXT: usize = 56;
 export const N_CX: usize = 64;
 /**
- * In a lazy node's `N_CX`, which it needs from its start on: it awaits promises that the task that
- * made it runs (sched.velt `schedPromiseStays`).
+ * In a lazy node's `N_CX`, which it needs from its start on: the task that made it runs it
+ * (sched_node_transfer.velt `schedPromiseStays`).
  */
 export const STAYS: usize = 1;
 export const N_TAKEN_NEXT: usize = 80;
