@@ -40,6 +40,9 @@ pub(crate) struct MadeAgain {
     due: Vec<(DefId, Vec<Method>)>,
     /// The requirements of conversions (`TyOp::Convert`).
     converts: Vec<TyId>,
+    /// The function types that a conversion in the bodies was the first to need a function for
+    /// (`expr/dynamic_fn_views.rs`), which carries that conversion's place.
+    views: Vec<TyId>,
     /// Why the bodies can't be checked again here: an interface came out other than it was.
     refused: Option<String>,
 }
@@ -72,6 +75,9 @@ fn methods_of(i: &IfaceInfo) -> Vec<Method> {
 /// Why an edit is refused that makes another body the first to need an adapter, whose functions
 /// carry the place of that use.
 const FIRST_USE: &str = "the edit changes where an interface is first used at other type arguments";
+
+/// The same of a conversion from `any` to a function type.
+const FIRST_VIEW: &str = "the edit changes where a function type is first converted to from `any`";
 
 /// What the literal or adapter being made takes of the one it was before.
 #[derive(Clone, Default)]
@@ -189,7 +195,10 @@ impl Ctx<'_> {
     pub(super) fn made_otherwise(&mut self) -> Option<String> {
         let again = &mut self.rec.again;
         let unmade = !std::mem::take(&mut again.adapters).is_empty();
-        again.refused.take().or(unmade.then(|| FIRST_USE.into()))
+        let unseen = !std::mem::take(&mut again.views).is_empty();
+        (again.refused.take())
+            .or(unmade.then(|| FIRST_USE.into()))
+            .or(unseen.then(|| FIRST_VIEW.into()))
     }
 
     /// The definition that `info`, about to be made, is made in again, if the literal being made
@@ -217,6 +226,20 @@ impl Ctx<'_> {
             .collect();
         ops.sort_unstable();
         self.rec.again.converts = ops;
+    }
+
+    /// The conversions at the places `inside` that were the first to a function type are to be
+    /// found again.
+    pub(super) fn offer_views(&mut self, inside: impl Fn(&Span) -> bool) {
+        let pending = self.fn_views.pending.iter();
+        self.rec.again.views = pending.filter(|p| inside(&p.2)).map(|p| p.0).collect();
+    }
+
+    /// Is a conversion to the function type `t` the first one again, of a body checked again?
+    pub(crate) fn view_again(&mut self, t: TyId) -> bool {
+        let views = &mut self.rec.again.views;
+        let at = views.iter().position(|v| *v == t);
+        at.map(|at| views.remove(at)).is_some()
     }
 
     /// The requirement `TyOp::Convert` over `args` of a conversion at `span` in `module`, and its
