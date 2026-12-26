@@ -1,0 +1,7 @@
+add TypeError Cannot add property z, object is not extensible
+add in place TypeError Cannot add property z, object is not extensible
+delete TypeError Cannot delete property 'b' of #<Object>
+change done
+5 b,c
+add, the record itself TypeError Cannot add property z, object is not extensible
+{"c":2,"total":7} {"a":{"b":5,"c":2}}
