@@ -96,9 +96,9 @@ impl FnCx<'_, '_> {
         self.cx.throwing_ops.insert(span);
     }
 
-    /// The write to field `prop` of a value of object type `t` throws the `TypeError` of a value an
+    /// The write `at` to field `prop` of a value of object type `t` throws the `TypeError` of a value an
     /// object that `t` is a view of can't hold, where some object can't (`Views::tests`).
-    pub(super) fn tested_write_src(&mut self, t: TyId, prop: &ast::Ident) {
+    pub(super) fn tested_write_src(&mut self, t: TyId, prop: &ast::Ident, at: Span) {
         if self.cx.object_impls.views.tests.is_empty() {
             return;
         }
@@ -111,7 +111,7 @@ impl FnCx<'_, '_> {
             return;
         }
         if let Some(te) = self.counted_type_error() {
-            if self.count_refusal(te, leaves, prop.span) {
+            if self.count_refusal(te, leaves, at) {
                 self.cx.fn_sites.proxy_fields = true;
             }
         }

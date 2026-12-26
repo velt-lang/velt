@@ -1,0 +1,40 @@
+// @jsxImportSource ./_jsx_props
+// The props an element is written with all reach the factory in a program that has a proxy with a
+// trap and defines an accessor on a record, where a write of a record's key may throw (#7066).
+function Comp(props: { a?: number; b?: string; children?: any }): string {
+  return "never called by this runtime";
+}
+
+const seen: string[] = [];
+const watched = new Proxy({ n: 1 } as Record<string, any>, {
+  get(target: Record<string, any>, key: string | symbol): any {
+    seen.push(String(key));
+    return target[key as string];
+  },
+  set(target: Record<string, any>, key: string | symbol, value: any): boolean {
+    seen.push(`${String(key)}=`);
+    target[key as string] = value;
+    return true;
+  },
+});
+const counted: Record<string, any> = {};
+Object.defineProperty(counted, "twice", { get: () => 2 * watched.n });
+
+function made(n: number): any {
+  try {
+    return <Comp a={n} b={`b${n}`}>{n + 1}</Comp>;
+  } catch (e) {
+    return "threw";
+  }
+}
+
+watched.n = 4;
+console.log(counted.twice, seen.join());
+console.log(<div id="one" />, <div id="one" title={counted.twice} />);
+console.log(made(1));
+console.log(<Comp a={log("a")} key={`${log("key")}`} b={`${log("b")}`} />, seen.join());
+
+function log(name: string): any {
+  seen.push(name);
+  return seen.length;
+}

@@ -9,6 +9,7 @@
 
 use velt_sema::hir::{self, DefId, TyId};
 
+use super::any_nullish::NullKey;
 use super::any_proxy::ProxyKey;
 use super::frozen_mark::UncaughtVia;
 use super::{FnLower, Glue, ScopeKind, Work};
@@ -110,6 +111,28 @@ impl FnLower<'_, '_> {
         true
     }
 
+    /// Does a read of a proxy's field here go through `Glue::ProxyGetTry`, which throws all it refuses
+    /// (`proxy_get_routed`, with one error type for all)?
+    pub(super) fn proxy_get_tried(&mut self) -> bool {
+        let route = self.proxy_route(velt_common::std_key!(proxy_get));
+        self.cx.hir.types().one_error.is_some()
+            && route.is_some_and(|(_, r)| r.throws.is_some() && self.trap_error_goes(r.throws))
+    }
+
+    /// In `Glue::ProxyGetTry`: a read of the member whose key's string is at `key` of the `Proxy` at
+    /// `u`, a view of a nothing, is Node's `TypeError` (any_view.rs `view_member_error`).
+    fn view_read_error(&mut self, u: vir::Local, key: vir::Local) {
+        // (Before a pass found that proxies are read there is no such view.)
+        if !self.cx.has_proxies() || self.cx.view_fn().is_none() {
+            return;
+        }
+        let (pd, pty) = self.proxy_def();
+        let i = self.proxy_field_index(pd, "#target");
+        let target = self.proxy_hot_place(&Operand::Copy(Place::local(u)), pty, i);
+        let desc = Operand::Copy(super::operand::proj(&target, vir::Proj::Field(1)));
+        self.any_nullish_check(&desc, NullKey::Str(&Operand::Copy(Place::local(key))));
+    }
+
     /// `f`, which sends a trap's error on: one nothing takes is reported by a call
     /// (`Glue::Uncaught`), as every read through a proxy may end there.
     pub(super) fn trap_error_reported<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
@@ -141,15 +164,18 @@ impl FnLower<'_, '_> {
             slot: caught,
             ty: e,
         });
+        // (Then what the read refuses is thrown here as in the code of the read.)
+        let one = self.cx.hir.types().one_error.is_some();
+        self.cast_routes |= one;
+        self.cast_fail.written |= one;
+        if one {
+            self.view_read_error(data, key);
+        }
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
         let res = Place::local(self.temp(avt));
         let ra = self.addr(res.clone());
         self.proxy_get_direct((data, pty, &r), ProxyKey::Str(key), ra);
-        // (Then a conversion that fails throws here as in the code of the read.)
-        let one = self.cx.hir.types().one_error.is_some();
-        self.cast_routes |= one;
-        self.cast_fail.written |= one;
         if !one {
             self.scopes.pop();
         }

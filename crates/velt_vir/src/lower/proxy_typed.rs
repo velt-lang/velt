@@ -384,7 +384,9 @@ impl FnLower<'_, '_> {
                     return lw.proxy_private(&name);
                 }
                 let read = lw.view_length_read(&u, bty, (&name, fty), &Place::local(val));
-                lw.view_member_error(&u, &name, false);
+                if !lw.proxy_get_tried() {
+                    lw.view_member_error(&u, &name, false);
+                }
                 // The trap's error routed as a call's (proxy_routed.rs), or ending the process.
                 let dest = Place::local(slot.unwrap_or(val));
                 let entry = lw.view_record_read(&u, (bty, fty), &name, &dest);
