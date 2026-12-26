@@ -405,6 +405,16 @@ fn a_package_closure_crosses_only_where_the_package_hands_it_over() {
 #[test]
 fn a_value_that_holds_no_function_takes_nothing_across() {
     let program = |kind: &str, make: &str| {
+        // (Any `Set` may be one of a class that extends it, where there is one.)
+        let bag = match make.contains("Bag") {
+            true => {
+                "class Bag extends Set<number> {
+                   run: () => Promise<void>;
+                   constructor(f: () => Promise<void>) { super(); this.run = f; }
+                 }"
+            }
+            false => "",
+        };
         format!(
             "type Named = {{ name: string; run: () => Promise<void> }};
              type Plain = {{ side: f64; box: readonly [f64, f64]; lands: readonly i64[] }};
@@ -414,10 +424,7 @@ fn a_value_that_holds_no_function_takes_nothing_across() {
                run: () => Promise<void>;
                constructor(f: () => Promise<void>) {{ super(); this.run = f; }}
              }}
-             class Bag extends Set<number> {{
-               run: () => Promise<void>;
-               constructor(f: () => Promise<void>) {{ super(); this.run = f; }}
-             }}
+             {bag}
              class Alone {{ n = 1; next: Alone | null = null; }}
              function put(o: any, k: string, v: any): void {{ if (typeof o === \"object\") {{ o[k] = v; }} }}
              async function work(x: {kind}): Promise<void> {{ console.log(typeof x); }}
