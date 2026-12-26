@@ -914,6 +914,13 @@ fn what_an_unreached_function_of_a_package_does_counts() {
     check_programs("unreached", &programs);
 }
 
+/// So does what a generator refuses there: also in a program that needs no generated code itself, and
+/// where only a closure of a generic class needs it.
+#[test]
+fn a_mistake_that_a_generator_finds_in_an_unreached_function_is_told() {
+    check_programs("mistakes", &[("json", None), ("plain", None)]);
+}
+
 /// A program that loads `velt/ops` makes the operators of all types throw what those of one do: so
 /// do a package's functions that use one, checked before the program.
 #[test]
