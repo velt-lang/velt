@@ -1577,7 +1577,9 @@ of stdout, then stderr straight to the OS, as a panic's line. The slot is a `Thr
 (std/lang/hooks/thrown_at.velt) on every target. A `TypeError` of one of lowering's checks that no
 `catch` takes has no error object: `uncaughtFault(text)` reports it by its text (`TypeError: …`) the
 same way, also where the check is in code many places share (a conversion out of `any`, a write's
-slot), which has no location. The exit code is 1.
+slot), which has no location. The exit code is 1. That is said of the check, not of the program: a
+read in a called function that has no way to give the error back ends so too, though a `catch`
+stands around the call (#7702).
 
 A panic (`panic(msg)`, and every check lowering emits that is no `TypeError`: an index out of range,
 a division by zero) calls std's `panicExit(msg, flush)` (std/lang/hooks/panic.velt): it flushes
