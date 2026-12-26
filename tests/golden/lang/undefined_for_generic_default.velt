@@ -1,0 +1,109 @@
+// `undefined` written for an optional or defaulted parameter of a generic function: the default is
+// taken, and the type parameter gets no type from it (#6825).
+// check: no leaks
+function a<T>(x: T | string = "s"): string {
+  return typeof x;
+}
+
+console.log(a(undefined), a(void 0), a("q"), a(1), a());
+
+function b<T>(x?: T): string {
+  return typeof x;
+}
+
+console.log(b(undefined), b(void 0), b("a"));
+
+function c<T>(n: T, x: T[] = []): number {
+  return x.length;
+}
+
+console.log(c(1, undefined), c(1, [1]), c("a", void 0));
+
+function d<T extends string>(x: T | number = 3): string {
+  return typeof x;
+}
+
+console.log(d(undefined), d("a"));
+
+function e<T>(n: number, x: T | null = null): string {
+  return String(x);
+}
+
+console.log(e(1, undefined), e(1, null), e(1, "x"));
+
+function f<T, K>(xs: T[], key?: (x: T) => K, seen: Map<K, T> = new Map()): number {
+  for (const x of xs) {
+    if (key) {
+      seen.set(key(x), x);
+    }
+  }
+  return seen.size;
+}
+
+console.log(
+  f([1, 2], undefined),
+  f([1, 2, 3], (x) => x % 2),
+  f([1, 2, 3], (x) => x % 2, undefined),
+  f([1], undefined, undefined),
+);
+
+class Box<T> {
+  constructor(public v?: T, public list: T[] = []) {}
+  add(x: T | undefined = undefined): number {
+    if (x !== undefined) {
+      this.list.push(x);
+    }
+    return this.list.length;
+  }
+}
+
+const bx = new Box<number>(undefined, undefined);
+console.log(
+  bx.add(undefined),
+  bx.add(1),
+  bx.v,
+  new Box(undefined, [1]).list,
+  new Box("a", undefined).v,
+);
+
+function g<T>(o: { a?: T; b?: T[] }): string {
+  return `${o.a} ${o.b?.length}`;
+}
+
+console.log(g({ a: undefined }), g({ a: undefined, b: [1] }), g({ a: 1, b: undefined }));
+
+function h<T>(...xs: (T | undefined)[]): number {
+  return xs.length;
+}
+
+console.log(h(undefined), h(undefined, 1), h(1, undefined));
+const arrow = <T>(x: T | undefined, y: T | undefined): string => typeof x + typeof y;
+console.log(arrow(undefined, 1), arrow(1, undefined), arrow(undefined, undefined));
+
+function same<T>(x?: T): T | undefined {
+  return x;
+}
+
+console.log(same(undefined), same(1), same());
+
+function pick<T>(d: T, x: T = d): T {
+  return x;
+}
+
+console.log(pick(4, undefined), pick("a", undefined), pick(1, 2));
+
+function keyed<K extends keyof { a: number; b: number }>(k: K | "a" = "a"): string {
+  return k;
+}
+
+console.log(keyed(undefined), keyed("b"));
+
+interface Named {
+  name: string;
+}
+
+function named<T extends Named>(k: T | null = null, n = 1): string {
+  return `${k?.name} ${n}`;
+}
+
+console.log(named(undefined, 2), named({ name: "z" }, undefined));
