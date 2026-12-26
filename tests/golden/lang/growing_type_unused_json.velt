@@ -1,0 +1,16 @@
+// Declarations that grow without end and that no value uses, beside generic types of the same
+// fields whose objects are written as JSON (#7574): the compiler compares the types.
+type Grown<X> = { v: X; next: Grown<{ x: X }> | null };
+type Named = Grown<number>;
+type List<X> = { v: X; next: List<X> | null };
+
+type Wide<X> = { v: X; left: Wide<{ x: X }> | null; right: Wide<X[]> | null };
+type NamedWide = Wide<string>;
+type Tree<X> = { v: X; left: Tree<X> | null; right: Tree<X> | null };
+
+const list: List<number> = { v: 5, next: { v: 6, next: null } };
+console.log(JSON.stringify(list));
+const tree: Tree<string> = { v: "a", left: null, right: { v: "b", left: null, right: null } };
+console.log(JSON.stringify(tree));
+const read: List<number> = JSON.parse('{"v":7,"next":null}');
+console.log(read.v, read.next === null);
