@@ -155,10 +155,7 @@ fn installs(
     code(&mut calls);
     let value = |(at, args): &(Span, Vec<Expr>)| {
         let mut types = vec![];
-        let mut lets = Lets::default();
-        if let Some(b) = body {
-            walk::block(b, &mut lets);
-        }
+        let lets = body.map(|b| Lets::of(cx, b)).unwrap_or_default();
         for a in args {
             parts(a, &mut |x| {
                 if !lets.names_fn(cx, x) {
@@ -241,10 +238,7 @@ struct Fns<'a, 'm> {
 impl Fns<'_, '_> {
     /// Those of `values`, expressions of function body `body` (none: of an initializer).
     fn values(&mut self, values: &[Expr], body: Option<&Block>) {
-        let mut lets = Lets::default();
-        if let Some(b) = body {
-            walk::block(b, &mut lets);
-        }
+        let mut lets = body.map(|b| Lets::of(self.cx, b)).unwrap_or_default();
         values.iter().for_each(|e| self.value(e, &mut lets));
     }
 
@@ -304,9 +298,26 @@ impl Visit for Returned {
 pub(super) struct Lets {
     made: Vec<(LocalId, Expr)>,
     assigned: Vec<LocalId>,
+    closures: Vec<DefId>,
 }
 
 impl Lets {
+    /// Those of body `b`, what its closures assign (`xs.forEach((x) => { g = x; })`) counted.
+    pub(super) fn of(cx: &Ctx, b: &Block) -> Lets {
+        let mut lets = Lets::default();
+        walk::block(b, &mut lets);
+        for k in std::mem::take(&mut lets.closures) {
+            if let Some(Def::Fn(f)) = &cx.defs[k.0 as usize] {
+                if !f.captures.is_empty() {
+                    let inner = Lets::of(cx, &f.body.block).assigned;
+                    let given = f.captures.iter().filter(|c| inner.contains(&c.inner));
+                    lets.assigned.extend(given.map(|c| c.outer));
+                }
+            }
+        }
+        lets
+    }
+
     /// What variable `l` holds, when it is declared once and never assigned.
     pub(super) fn only(&self, l: LocalId) -> Option<&Expr> {
         let mut made = self.made.iter().filter(|(x, _)| *x == l);
@@ -357,6 +368,9 @@ impl Visit for Lets {
             if let E::Local(l, _) = place.kind {
                 self.assigned.push(l);
             }
+        }
+        if let E::Closure(k) = e.kind {
+            self.closures.push(k);
         }
     }
 }

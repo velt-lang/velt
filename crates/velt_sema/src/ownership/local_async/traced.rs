@@ -227,8 +227,7 @@ impl Trace<'_, '_> {
         if let Some(v) = known.get(&l) {
             return v.clone();
         }
-        let mut lets = Lets::default();
-        walk::block(b?, &mut lets);
+        let lets = Lets::of(self.cx, b?);
         let init = lets.only(l)?;
         self.eval(init, b, known, depth + 1)
     }
