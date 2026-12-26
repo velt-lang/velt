@@ -59,6 +59,7 @@ mod raw_memory;
 mod readonly_array_cast;
 pub(crate) mod readonly_nested;
 mod record_widen;
+mod replaced_method;
 mod rethrow;
 mod surrounded_defaults;
 mod thread_local;

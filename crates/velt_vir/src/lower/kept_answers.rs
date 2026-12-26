@@ -39,6 +39,9 @@
 //!   `velt_main`), `facts`, `boxing` (kept.rs `relower`): whether a task is started, whether the
 //!   program runs on the executor, what lowering learned of the program, the counted types.
 //!
+//! **Taken out** and stored again when asked: `tables` of the edited files (kept.rs `relower`), whose
+//! data the functions that name them hold: a save that changes a table names the files of these too.
+//!
 //! **Taken out** and found again in the new program when asked: `known_calls`, by the address and
 //! the place of each call (known_calls.rs).
 //!
@@ -47,7 +50,7 @@
 //! it would change), the module state's slots (declarations), and `main`'s
 //! own signature (warm sema compares interfaces), and the statics table it registers
 //! (`statics_used`). The other code built once per program is
-//! built again by every splice: the module initializers (`Work::ModuleInit`), the function
+//! built again by every splice: the function
 //! tables and the function releasing the static atomics. (Removing the last start keeps a root
 //! task whose scheduler has nothing to run: the same output.)
 //!
@@ -59,7 +62,7 @@
 //! alone (warm sema refuses an edit of a declaration, and compares the interfaces and
 //! implementations):
 //! - `tracked`, `tracked_size`: caller-tracking is decided for std functions only.
-//! - `tables`, `static_atomics`, `module_desc`: from the module globals and the slots sema gave
+//! - `static_atomics`, `module_desc`: from the module globals and the slots sema gave
 //!   them (a changed slot is a changed declaration).
 //! - `dyn_modes_memo`: an interface slot's pass modes, which the interface check compares.
 //! - `iface_impls`, `impl_indexes`, `lay.adapters`: from `hir::Program::impls`, which the
