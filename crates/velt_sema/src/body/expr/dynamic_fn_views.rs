@@ -136,13 +136,9 @@ impl Ctx<'_> {
         if let Entry::Vacant(e) = self.fn_views.made.entry(t) {
             e.insert(None);
             self.fn_views.pending.push((t, module, span));
-        } else if !self.view_again(t) {
-            return;
-        } else if let Some(p) = self.fn_views.pending.iter_mut().find(|p| p.0 == t) {
-            (p.1, p.2) = (module, span);
+            let by = self.checking.last().copied();
+            self.note_dyn_members_in(module, by);
         }
-        let by = self.checking.last().copied();
-        self.note_dyn_members_in(module, by);
     }
 
     /// The function types among the members of `t` (`note_fn_views`), not `t` itself, and the
