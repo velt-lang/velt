@@ -1,0 +1,10 @@
+Cannot write 'a': the object declares it as `Inner`, `Small` as `{ n: number }`. Declare it alike, or write a value both take
+Cannot write 'x': the object declares it as `number | undefined`, `Small` as `string | f64 | undefined`. Declare it alike, or write a value both take
+Cannot write 'k': the object declares it as `number`, `Small` as `number | null`. Declare it alike, or write a value both take
+Cannot write 'tags': the object declares it as `string[]`, `Small` as `(string | null)[]`. Declare it alike, or write a value both take
+Cannot write 'rows': the object declares it as `{ n: number; e: string }[]`, `Small` as `{ n: number }[]`. Declare it alike, or write a value both take
+written
+written
+{"a":{"n":1,"k":2},"k":8,"tags":["t"],"rows":[{"n":1,"e":"e"}]}
+TypeError: Cannot write 'x': the object declares it as `number | undefined`, `Small` as `string | f64 | undefined`. Declare it alike, or write a value both take 5
+TypeError: Cannot write 'k': the object declares it as `number`, `Small` as `number | null`. Declare it alike, or write a value both take

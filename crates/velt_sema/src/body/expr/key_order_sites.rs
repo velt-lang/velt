@@ -183,6 +183,17 @@ impl FnCx<'_, '_> {
         plan: &[PlanItem],
         span: Span,
     ) -> (Vec<hir::LocalId>, Vec<u32>) {
+        self.spread_plan(ty, plan, Some(span))
+    }
+
+    /// [`Self::note_spread_plan`], which notes no order without a `span` to note it at: that of an
+    /// element's props, whose keys are listed as their type declares them.
+    pub(super) fn spread_plan(
+        &mut self,
+        ty: TyId,
+        plan: &[PlanItem],
+        span: Option<Span>,
+    ) -> (Vec<hir::LocalId>, Vec<u32>) {
         use crate::key_order::{NO_LOCAL, OPTIONAL_WRITE, PLAN_PROXY};
         use crate::key_order::{PLAN_SOURCE, SPREAD_PLAN, STEP_INDEX, STEP_SOME};
         let mut sources: Vec<hir::LocalId> = vec![];
@@ -198,9 +209,9 @@ impl FnCx<'_, '_> {
         }
         // Does an object spread here maybe keep keys its type lacks?
         let keeps = (plan.iter())
-            .any(|p| matches!(p, PlanItem::Source(d, ..) if crate::extra_keys::keeps(self.cx, *d)));
-        let ordered = fields.len() >= 2;
-        if !ordered && !keeps {
+            .any(|p| matches!(p, PlanItem::Source(d, ..) if crate::extra_keys::may_get_keys(self.cx, *d)));
+        let ordered = span.filter(|_| fields.len() >= 2);
+        if ordered.is_none() && !keeps {
             return (sources, vec![]);
         }
         let mut kept = vec![];
@@ -291,7 +302,7 @@ impl FnCx<'_, '_> {
                 }
             }
         }
-        if ordered {
+        if let Some(span) = ordered {
             self.cx.literal_orders.push((span, out.clone()));
             self.cx.key_orders.push((r, out));
             if varies {
@@ -332,7 +343,7 @@ impl FnCx<'_, '_> {
         self.cx.note_parts_order(&[source.ty], exp);
         // It has the keys the source's type lacks too, being the same object in JavaScript.
         let kept = match self.cx.ty.kind(source.ty) {
-            TyKind::Adt(d, _) if crate::extra_keys::keeps(self.cx, *d) => {
+            TyKind::Adt(d, _) if crate::extra_keys::may_get_keys(self.cx, *d) => {
                 let path = at.path.iter().flatten().copied();
                 let head = [crate::key_order::PLAN_SOURCE, d.0, 0, at.path.len() as u32];
                 head.into_iter().chain(path).chain([0]).collect()

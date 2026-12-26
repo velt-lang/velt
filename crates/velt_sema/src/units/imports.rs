@@ -88,7 +88,7 @@ mod tests {
             worker_class: Default::default(),
             extra: false,
             file: velt_common::FileId(0),
-            ast,
+            ast: ast.into(),
             imports: (imports.iter())
                 .map(|(s, p)| (s.to_string(), p.to_string()))
                 .collect(),

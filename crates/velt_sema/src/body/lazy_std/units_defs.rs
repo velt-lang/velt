@@ -16,7 +16,7 @@ use crate::hir::DefId;
 pub(crate) fn walked(cx: &Ctx, n: usize) -> Vec<usize> {
     // The walk's std definitions, listed in order with its memo (`units_live_set`): this list
     // and the definitions from the unit's base on, without asking the set of each definition.
-    let listed = match (&cx.lazy.units_live_memo, &cx.units_walked_defs) {
+    let listed = match (&cx.lazy.units_live_memo, &cx.units_walk.defs) {
         (Some((defs, info, set)), Some((key, list))) if *key == (*defs, *info, set.len()) => {
             Some(list)
         }
@@ -76,6 +76,10 @@ pub(crate) fn defs_of(cx: &Ctx, kind: u8) -> Vec<usize> {
 pub(crate) fn defs_of_modules(cx: &Ctx, kind: u8, keep: &dyn Fn(usize) -> bool) -> Vec<usize> {
     let of_kind = |i: usize| crate::units::place(&cx.info[i]).0 == kind;
     if cx.units_stage != crate::units::Stage::App {
+        // The object types are listed already.
+        if kind == crate::units::kind::ADT {
+            return cx.adt_defs().iter().map(|d| d.0 as usize).collect();
+        }
         return (0..cx.info.len()).filter(|&i| of_kind(i)).collect();
     }
     let base = cx.unit_base as usize;

@@ -1,0 +1,181 @@
+// An object read from a field is lent to a call in a program with proxies: a trap that runs during the
+// call, or while its arguments are evaluated, may replace the field, and then the object has a
+// reference of its own. A class no proxy stands for, and no `any` holds, is changed by neither.
+class Scene {
+  drawn: string[] = [];
+  constructor(readonly name: string) {}
+
+  text(s: string, x: number): string {
+    this.drawn.push(`${s}@${x}`);
+    churn();
+    return `${this.name}:${this.drawn.length}`;
+  }
+
+  /** Reads a value of `p`, whose trap may run anything, and then looks at itself. */
+  watch(p: Point): string {
+    const x = p.x;
+    churn();
+    this.drawn.push(`${x}`);
+    return `${this.name}:${this.drawn.join(",")}`;
+  }
+
+  /** The same with a write. */
+  move(p: Point): string {
+    p.x = 5;
+    churn();
+    this.drawn.push("moved");
+    return `${this.name}:${this.drawn.join(",")}`;
+  }
+
+  /** The same through a function that is generic over what it reads. */
+  through<T extends { x: number }>(p: T): string {
+    const x = p.x;
+    churn();
+    return `${this.name}:${x}`;
+  }
+}
+
+class Point {
+  constructor(public x: number) {}
+}
+
+class Stage {
+  constructor(public scene: Scene) {}
+}
+
+class Fixed {
+  constructor(readonly scene: Scene) {}
+}
+
+const kept: Scene[] = [];
+function churn(): void {
+  for (let i = 0; i < 20; i++) {
+    const s = new Scene(`other${i}`);
+    s.drawn.push("other");
+    kept.push(s);
+  }
+  kept.length = 0;
+}
+
+const stage = new Stage(new Scene("s0"));
+const fixed = new Fixed(new Scene("fixed"));
+let count = 0;
+function replace(): void {
+  count++;
+  stage.scene = new Scene(`s${count}`);
+}
+
+const point = new Proxy(new Point(1), {
+  get(t: Point, k: string | symbol): any {
+    if (k === "x") {
+      replace();
+    }
+    return Reflect.get(t, k);
+  },
+  set(t: Point, k: string | symbol, v: any): boolean {
+    replace();
+    return Reflect.set(t, k, v);
+  },
+});
+
+// In the call.
+function watched(s: Stage, p: Point): string {
+  return s.scene.watch(p);
+}
+console.log(watched(stage, point), stage.scene.name);
+function moves(s: Stage, p: Point): string {
+  return s.scene.move(p);
+}
+console.log(moves(stage, point), stage.scene.name);
+function generic(s: Stage, p: Point): string {
+  return s.scene.through(p);
+}
+console.log(generic(stage, point), stage.scene.name);
+
+// In an argument.
+function argument(s: Stage, p: Point): string {
+  return s.scene.text("a", p.x);
+}
+console.log(argument(stage, point), stage.scene.name);
+
+// Nothing replaces it, whatever runs.
+function steady(f: Fixed, p: Point): string {
+  let last = "";
+  for (let i = 0; i < 3; i++) {
+    last = f.scene.text(`${i}`, p.x);
+  }
+  return last;
+}
+console.log(steady(fixed, point), fixed.scene.drawn, count);
+
+// The object the field is read from is behind a proxy: what is read is what the trap gives.
+let given = 0;
+const seen = new Proxy(new Stage(new Scene("target")), {
+  get(t: Stage, k: string | symbol): any {
+    if (k === "scene") {
+      given++;
+      return new Scene(`given${given}`);
+    }
+    return Reflect.get(t, k);
+  },
+});
+function trapped(s: Stage): string {
+  return s.scene.text("c", 1) + s.scene.text("d", 2);
+}
+console.log(trapped(seen), given, trapped(stage), given);
+
+// Written by name, by the call itself.
+class Named {
+  scene: Scene = new Scene("named");
+}
+const named = new Named();
+function byName(target: any, key: string): void {
+  Reflect.set(target, key, new Scene("by name"));
+}
+function calls(n: Named, f: () => void): string {
+  return n.scene.text(run(f), 1) + n.scene.name;
+}
+function run(f: () => void): string {
+  f();
+  churn();
+  return "e";
+}
+console.log(calls(named, () => byName(named, "scene")));
+
+// The same, where the objects become an `any` only in code generic over their class.
+class First {
+  scene: Scene = new Scene("first");
+}
+class Second {
+  scene: Scene = new Scene("second");
+}
+function byNameOf<T>(target: T, key: string): void {
+  const any: any = target;
+  Reflect.set(any, key, new Scene("generic"));
+}
+function callsFirst(n: First, f: () => void): string {
+  return n.scene.text(run(f), 1) + n.scene.name;
+}
+function callsSecond(n: Second, f: () => void): string {
+  return n.scene.text(run(f), 1) + n.scene.name;
+}
+const first = new First();
+const second = new Second();
+console.log(callsFirst(first, () => byNameOf(first, "scene")));
+console.log(callsSecond(second, () => byNameOf(second, "scene")));
+
+// And where an object is reached through one that is held so.
+class Inside {
+  scene: Scene = new Scene("inside");
+}
+class Around {
+  inside: Inside = new Inside();
+}
+function reach(x: any): void {
+  Reflect.set(x.inside, "scene", new Scene("reached"));
+}
+function callsInside(n: Inside, f: () => void): string {
+  return n.scene.text(run(f), 1) + n.scene.name;
+}
+const around = new Around();
+console.log(callsInside(around.inside, () => reach(around)));

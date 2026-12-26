@@ -163,8 +163,8 @@ fn check_renaming(
         void_members_kept: voids,
         in_keys,
     } = timings::pass("source scans", || source_scans::program(modules));
-    // What a kept check's reload compares with the edited program's: `kept::probe` stops here.
-    let facts = kept::wants_facts(input).then(|| {
+    // What a kept check's reload compares with the edited program's: `kept_probe` stops here.
+    let facts = kept_probe::wants_facts(input).then(|| {
         let lifted = lifted
             .as_ref()
             .map(|l| (&l.local_fns, &l.all_fns, &l.unsafe_fns));
@@ -187,9 +187,9 @@ fn check_renaming(
             &closures,
             &root,
         ];
-        std::sync::Arc::new(kept::Facts::of(modules, &rest))
+        std::sync::Arc::new(kept_reload::Facts::of(modules, &rest))
     });
-    if kept::probed(&facts.as_deref().cloned()) {
+    if kept_probe::probed(facts.as_deref(), modules) {
         return ((None, vec![]), Default::default());
     }
     // What a round found it needed once it was too late to demand or check it.
@@ -230,7 +230,7 @@ fn check_renaming(
         cx.stack_budget = stack_budget;
         // A check that keeps itself records its bodies, for the kept check to check them again.
         cx.body_records = kept::wanted(input).then(Default::default);
-        cx.source_facts = facts.clone();
+        cx.for_reload.source_facts = facts.clone();
         cx.ns_private = ns_private.clone();
         cx.global_namespaces = global_ns.clone();
         cx.gen_throw = gen_throw;
@@ -307,12 +307,13 @@ fn check_renaming(
             None
         }
     };
+    let rounds = timings::Rounds::default();
     let new_cx = |round: &'static str,
                   held_borrows: bool,
                   seeds: &throws::FnTypeSeeds,
                   last: bool,
                   views: &union_views::Families| {
-        timings::note_round();
+        rounds.start(round);
         let from_std = match stage.get() {
             units::Stage::App => timings::pass("units: copy std", || {
                 match (std_bytes.borrow().as_ref(), &order) {
@@ -443,11 +444,8 @@ fn check_renaming(
         Ok(done) => done,
         Err(stopped) => return *stopped,
     };
-    // A kept check (`kept`) of a check in which no generator ran.
-    let none_generated = generator.as_ref().is_none_or(|g| g.kept().next().is_none());
     // Not with std as a unit of its own: a kept check reloads over the load's module order.
-    let kept = (kept::wanted(input) && none_generated && order.is_none())
-        .then(|| kept::detach(cx.clone()));
+    let kept = (kept::wanted(input) && order.is_none()).then(|| kept::detach(cx.clone()));
     let checked = (modules.as_ptr(), modules.len());
     let wanted = class_views::wanted(&cx);
     let (program, diags) = program::build_checked(cx, entry, generated);
@@ -476,13 +474,26 @@ fn check_renaming(
             vec(branded),
             vec(inits),
             (
+                copied.as_ref().map(|c| c.modules.as_ptr()),
+                Box::new(copied),
+            ),
+            (
                 closures.as_ref().map(|c| c.modules.as_ptr()),
                 Box::new(closures),
             ),
         ];
         let loads = loads.map(|l| l.kept.id());
         let sources = gen.map_or(&[][..], |g| g.sources);
-        kept::offer(kept, input, sources, checked, stages, loads);
+        let made = generator.map_or(vec![], generated::Generator::into_modules);
+        kept::offer(
+            kept,
+            input,
+            (sources, made),
+            checked,
+            stages,
+            loads,
+            assumed.borrow().clone(),
+        );
     }
     ((Some(Checked::Program(Box::new(program))), diags), wanted)
 }
