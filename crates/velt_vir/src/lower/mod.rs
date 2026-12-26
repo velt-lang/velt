@@ -525,6 +525,7 @@ struct FnLower<'c, 'h> {
     /// While an `AnyTo` with a text is lowered: the words its `TypeError` starts with
     /// (any_errors.rs).
     any_context: Option<String>,
+    origins: proxy_close::Origins, // What the `const`s of type `any` hold: proxy_close/origin.rs.
     cast_fail: any_errors::CastFail, // Where a failed conversion goes: any_errors.rs `cast_failed`.
     field_write: bool, // Converting what a write through `any` stores in an object's field.
     live_tag: Option<live_tags::LiveTag>, // The tag of the union matched: live_tags.rs.

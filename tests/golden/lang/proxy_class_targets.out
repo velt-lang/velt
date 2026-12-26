@@ -1,0 +1,5 @@
+set title
+new! new 3 2 6
+true false title,data
+8 slot main
+3 6

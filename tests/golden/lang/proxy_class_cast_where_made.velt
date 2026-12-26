@@ -1,0 +1,10 @@
+// check: no leaks
+// A proxy of a plain object cast to a class where it is made, at once or through a `const` (#7708).
+class Table { p: number[] = [1, 2]; name: string = "tbl"; }
+const handler = { get(_t: any, k: any, _r: any): any { return k === "name" ? "far" : [5]; } };
+const first: any = {};
+const at = new Proxy(first, handler) as Table;
+console.log(at.name, at.p[0]);
+const made: any = new Proxy({} as any, handler);
+const later = made as Table;
+console.log(later.name, later.p[0]);
