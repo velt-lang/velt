@@ -516,6 +516,19 @@ fn a_package_that_cannot_be_in_the_unit_is_tried_once() {
     });
     let next = check_app(dir);
     assert!(next.contains("could not be made"), "{next}");
+    // What is said names the reason.
+    let (_, why) = next.split_once("within the last day: ").expect(&next);
+    assert!(why.starts_with("one of them "), "{next}");
+    // A maker that finds nothing against the packages refuses none (`VELT_UNITS_PACKAGES` is not
+    // what the command had): the mark goes on to say that one was started.
+    with_package(dir, "0.3.0", LIB);
+    let mark = units.join("0-0.mark");
+    std::fs::write(&mark, "started\n").unwrap();
+    let mut none = packages_maker(dir, &units, &mark);
+    none.env("VELT_UNITS_PACKAGES", "off");
+    said(none.output().unwrap());
+    assert_eq!(std::fs::read_to_string(&mark).unwrap(), "started\n");
+    std::fs::remove_file(&mark).unwrap();
     with_package(dir, "0.2.0", LIB);
     assert!(check_app(dir).contains(STARTED));
     until("no unit for the other version", || {

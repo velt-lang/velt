@@ -683,6 +683,29 @@ fn an_installed_toolchain_makes_the_unit_with_packages_once() {
         "{plain}"
     );
     assert_eq!((of("unit"), of("facts")), (1, 0));
+    // A package that can't be in one: nothing is made in its place.
+    put(
+        "lib/src/lib.velt",
+        "export function twice(n: number): number {\n  return n * 2;\n}\n\nexport class Box {\n  held = [];\n  size = 1;\n}\n",
+    );
+    assert!(check("app").contains(STARTED));
+    let refused = || {
+        let all = std::fs::read_dir(&units).into_iter().flatten().flatten();
+        all.filter_map(|e| std::fs::read_to_string(e.path()).ok())
+            .any(|t| t.starts_with("refused"))
+    };
+    while !refused() {
+        assert!(
+            start.elapsed().as_secs() < 240,
+            "nothing says it was refused"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert_eq!(
+        (of("unit"), of("facts")),
+        (1, 0),
+        "a unit of std alone was made"
+    );
 }
 
 /// A toolchain carries std checked as a unit of its own (`lib/std-unit`, written by

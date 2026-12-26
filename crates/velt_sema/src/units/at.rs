@@ -205,6 +205,7 @@ fn ask_again(again: Again, why: std::fmt::Arguments) {
 /// made again with the packages out of the unit ([`check_again`]), and no unit with them is kept.
 /// Says why.
 pub(crate) fn refuse_packages(why: std::fmt::Arguments) {
+    super::made::refuse(why.to_string());
     check_again(why);
 }
 

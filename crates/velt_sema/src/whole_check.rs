@@ -484,15 +484,20 @@ fn check_renaming(
                     }
                 }
                 units::finish_std(&mut std_cx);
-                if let Some(path) = &disk {
-                    if !units::disk::direct_writes_differ(&std_cx, &brands) {
+                let with_packages = packages(&order);
+                if let Some(path) = disk.as_ref().filter(|_| units::made::keeps(with_packages)) {
+                    let differs = units::disk::direct_writes_differ(&std_cx, &brands);
+                    if differs && with_packages {
+                        units::made::refuse("the program writes a member std reads".into());
+                    }
+                    if !differs {
                         *std_bytes.borrow_mut() = Some(units::disk::save(path, &std_cx));
                         // What a check with stubs of std's modules reads before the unit loads:
                         // this program changes nothing of std's rewrites (`shaped_by_program`).
                         // Not without the unit (a full disk), which checks would look for then: nor
                         // for one with packages where std's own isn't there, as a toolchain has it.
                         let std_alone = || units::disk::path(opts, voids, &[]);
-                        let own = match packages(&order) {
+                        let own = match with_packages {
                             true => std_alone().is_some_and(|p| p.is_file()),
                             false => true,
                         };

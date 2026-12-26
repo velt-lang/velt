@@ -10,6 +10,8 @@ static MISSED: Mutex<Option<MissedUnit>> = Mutex::new(None);
 static MISSED_PACKAGES: Mutex<Option<MissedUnit>> = Mutex::new(None);
 static HAVE: AtomicBool = AtomicBool::new(false);
 static HAVE_PACKAGES: AtomicBool = AtomicBool::new(false);
+static ONLY_PACKAGES: AtomicBool = AtomicBool::new(false);
+static REFUSED: Mutex<Option<String>> = Mutex::new(None);
 
 /// The file of a unit that a check found missing, or that didn't load.
 pub struct MissedUnit {
@@ -74,6 +76,28 @@ pub(crate) fn have_at(path: &Path) {
     if name.to_string_lossy().contains('-') {
         HAVE_PACKAGES.store(true, Ordering::SeqCst);
     }
+}
+
+/// This process makes the unit with a program's packages and no other: one of std alone, which a
+/// check of the packages out of the unit is over, isn't kept. An installed toolchain has it.
+pub fn make_only_with_packages() {
+    ONLY_PACKAGES.store(true, Ordering::SeqCst);
+}
+
+/// Is a unit that a check of this process makes, with `packages` in it or not, kept on disk?
+pub(crate) fn keeps(packages: bool) -> bool {
+    packages || !ONLY_PACKAGES.load(Ordering::SeqCst)
+}
+
+/// The packages of the program can't be in a unit, for what one of them or the program is.
+pub(crate) fn refuse(why: String) {
+    *REFUSED.lock().unwrap_or_else(|e| e.into_inner()) = Some(why);
+}
+
+/// Why the packages of the program can't be in a unit, if a check of this process found that
+/// ([`refuse`]).
+pub fn refused_packages() -> Option<String> {
+    REFUSED.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 /// Did a check of this process read or write a unit with packages in it?
