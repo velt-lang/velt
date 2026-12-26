@@ -8,15 +8,19 @@
 //!   op === 3 ? "count\0" :                         // the names of its own static fields
 //!   key === "make" ? (op === 1 ? true : op === 2 ? false : C.make) :
 //!   key === "count" ? (op === 1 ? true : op === 2 ? written(C.count = v) : C.count) :
-//!   op === 0 ? undefined : false
+//!   classStaticListed("0\0m\0make\0i\0size\0", key, op)  // std's own questions, or no such member
 //! ```
 //!
-//! `op` 0 reads, 1 asks whether the class has the member, 2 writes it. The class itself stays the
-//! one place of each value. A base class's statics are the class's own members too, as in
+//! `op` 0 reads, 1 asks whether the class has the member, 2 writes it. The text is what std asks
+//! for through `any` by keys no program writes (std/lang/hooks/class_own.velt): how many arguments
+//! the constructor takes, the names of its own methods and accessors, which are not enumerable, and
+//! those of its base classes' static fields, which `for…in` visits (#7414). The class itself stays
+//! the one place of each value. A base class's statics are the class's own members too, as in
 //! JavaScript, but not among its own names: read and called on the class itself, which is the
 //! `this` of the method. A write of a base class's field would give the class one of its own,
-//! which it has no room for, and is refused, as `C.name = v` is. One that can't be an `any` (a generic method) or that
-//! only the class may name (`private`) stops the program where it is asked for.
+//! which it has no room for, and is refused, as `C.name = v` is. One that can't be an `any` (a
+//! generic method) or that only the class may name (`private`) stops the program where it is asked
+//! for.
 //!
 //! An inherited method that uses `this` is a copy for the subclass (`collect::static_this`), which
 //! may have errors of its own (`this.made++` of a base class's field). Its call here is no use of
@@ -41,6 +45,9 @@ struct Static {
     name: String,
     /// A field: written and listed too.
     field: bool,
+    /// What the list of the methods says it is (std/lang/hooks/class_own.velt): `m`, or `g`, `s`
+    /// and `b` for a getter, a setter and both.
+    kind: char,
     /// Of the class itself, not of a base class.
     own: bool,
     /// The class itself, by its name in its module: a method's `this`, also of one a base class
@@ -101,7 +108,7 @@ impl FnCx<'_, '_> {
                 m.read = Read::Refused;
             }
         }
-        Some(answer(&members, span))
+        Some(answer(&members, self.constructor_length(d), span))
     }
 
     /// Does `e`, in `module`, give a value that `any` holds? Checked and undone.
@@ -129,8 +136,41 @@ impl FnCx<'_, '_> {
         self.is_local_name(KEY)
     }
 
+    /// `C.length`: how many parameters the constructor of class `d` has before the first with a
+    /// default or `...`; none for the one JavaScript gives a class without its own.
+    fn constructor_length(&self, d: DefId) -> usize {
+        let decl = self.cx.adt(d).and_then(|a| a.decl.get());
+        let ctor = decl.and_then(|t| t.constructor.as_ref());
+        ctor.map_or(0, |c| {
+            let counted = c
+                .sig
+                .params
+                .iter()
+                .take_while(|p| !p.rest && (p.optional || p.default.is_none()));
+            counted.count()
+        })
+    }
+
+    /// Has a class of the program a static field of a base class, which `for…in` of the class lists?
+    /// Asked for each loop, so each class is looked at once.
+    pub(in crate::body) fn inherits_static_fields(&mut self) -> bool {
+        let Some(classes) = self.cx.static_heirs_to_ask() else {
+            return true;
+        };
+        if classes.is_empty() {
+            return false;
+        }
+        let heir = |d: DefId| {
+            self.cx.adt(d).is_some_and(|a| a.base.is_some())
+                && self.static_members(d).iter().any(inherited_field)
+        };
+        let found = classes.into_iter().any(heir);
+        self.cx.note_static_heirs(found);
+        found
+    }
+
     /// The public and private static members of class `d` and of the program's classes it extends.
-    fn static_members(&mut self, d: DefId) -> Vec<Static> {
+    fn static_members(&self, d: DefId) -> Vec<Static> {
         let mut out: Vec<Static> = vec![];
         let class = self.cx.adt(d).map_or(String::new(), |a| a.name.clone());
         let mut at = Some(d);
@@ -145,24 +185,38 @@ impl FnCx<'_, '_> {
             let of = a.name.clone();
             if let Some(t) = a.decl.get() {
                 let fields = (t.fields.iter().filter(|f| f.is_static))
-                    .map(|f| (f.name.name.clone(), None, !f.is_private));
+                    .map(|f| (f.name.name.clone(), None, !f.is_private, 'm'));
                 // A generic method's type arguments would all be `any` here.
                 let methods = (t.methods.iter()).filter(|m| m.is_static).map(|m| {
                     let sig = &m.decl.sig;
                     let params: Vec<bool> = sig.params.iter().map(|p| p.rest).collect();
                     let plain = sig.generics.is_empty();
-                    (sig.name.name.clone(), Some(params), !m.is_private && plain)
+                    let kind = match (m.is_getter, m.is_setter) {
+                        (true, _) => 'g',
+                        (_, true) => 's',
+                        _ => 'm',
+                    };
+                    let public = !m.is_private && plain;
+                    (sig.name.name.clone(), Some(params), public, kind)
                 });
-                for (name, params, public) in fields.chain(methods) {
+                for (name, params, public, kind) in fields.chain(methods) {
                     let hidden = name.starts_with(ast::PRIVATE_NAME_PREFIX)
                         || name.starts_with('<')
                         || name.starts_with('[');
-                    if hidden || out.iter().any(|m| m.name == name) {
+                    if hidden {
+                        continue;
+                    }
+                    if let Some(m) = out.iter_mut().find(|m| m.name == name) {
+                        // The other half of an accessor.
+                        if m.of == of && m.kind != kind && m.kind != 'm' {
+                            m.kind = 'b';
+                        }
                         continue;
                     }
                     out.push(Static {
                         name,
                         field: params.is_none(),
+                        kind,
                         params: params.unwrap_or_default(),
                         own: c == d,
                         class: class.clone(),
@@ -181,8 +235,24 @@ impl FnCx<'_, '_> {
     }
 }
 
-/// The function for `members` (module docs).
-fn answer(members: &[Static], span: Span) -> ast::Expr {
+/// Is `m` a static field of a base class that `for…in` of the class visits? Every function has its
+/// own `name` and `length`, which hide such a field's name there.
+fn inherited_field(m: &Static) -> bool {
+    m.field && !m.own && rank(&m.name) == 2
+}
+
+/// Where JavaScript lists a class's own static `name`: `length` and `name` are there before the
+/// others are defined.
+fn rank(name: &str) -> usize {
+    match name {
+        "length" => 0,
+        "name" => 1,
+        _ => 2,
+    }
+}
+
+/// The function for `members` (module docs), of a class whose constructor takes `length` arguments.
+fn answer(members: &[Static], length: usize, span: Span) -> ast::Expr {
     let e = |kind| synth(kind, span);
     let bool_lit = |b| e(E::Lit(ast::Lit::Bool(b)));
     let text = |s: &str| e(E::Lit(ast::Lit::Str(s.to_string())));
@@ -193,12 +263,17 @@ fn answer(members: &[Static], span: Span) -> ast::Expr {
         };
         equal(ident_expr("op", span), e(E::Lit(n)), span)
     };
-    let mut out = cond(
-        is_op(0),
-        e(E::Lit(ast::Lit::Undefined)),
-        bool_lit(false),
-        span,
-    );
+    let mut listed = format!("{length}\0");
+    for m in members {
+        match m {
+            m if m.own && !m.field => listed += &format!("{}\0{}\0", m.kind, m.name),
+            m if inherited_field(m) => listed += &format!("i\0{}\0", m.name),
+            _ => {}
+        }
+    }
+    let [key, op] = [KEY, "op"].map(|name| ident_expr(name, span));
+    let (listed, key) = (ty::Str::of(text(&listed)), ty::Str::of(key));
+    let mut out = hooks::class_static_listed(listed, key, ty::F64::of(op)).ast(span);
     for m in members.iter().rev() {
         let what = format!("{}.{}", m.of, m.name);
         let refused = || hooks::class_static_refused(ty::Str::of(text(&what))).ast(span);
@@ -222,9 +297,9 @@ fn answer(members: &[Static], span: Span) -> ast::Expr {
         let hit = equal(ident_expr(KEY, span), text(&m.name), span);
         out = cond(hit, ops, out, span);
     }
-    let names: String = (members.iter().filter(|m| m.own && m.field))
-        .map(|m| format!("{}\0", m.name))
-        .collect();
+    let mut own: Vec<&Static> = members.iter().filter(|m| m.own && m.field).collect();
+    own.sort_by_key(|m| rank(&m.name));
+    let names: String = own.iter().map(|m| format!("{}\0", m.name)).collect();
     // One text: an array would make every `string[]` of the program one that an `any` may hold.
     let body = cond(is_op(3), text(&names), out, span);
     let params = [(KEY, "string"), ("op", "number"), ("v", "any")]

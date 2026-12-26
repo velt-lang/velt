@@ -1,0 +1,18 @@
+count: number undefined undefined true true true
+next: function undefined undefined true false true
+half: undefined function undefined undefined false true
+step: undefined function function undefined false true
+only: undefined undefined function undefined false true
+length: number undefined undefined false false true
+name: string undefined undefined false false true
+prototype: object undefined undefined false false false
+no: none
+name: function undefined undefined true false true
+count: none
+1 5 2
+count asked for length,name,prototype,next,half,step,only,count
+visits count
+count length,name,prototype,next,half,step,only,count
+title asked for length,name,prototype,title
+visits title
+title length,name,prototype,title

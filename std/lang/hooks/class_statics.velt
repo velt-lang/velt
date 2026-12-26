@@ -3,6 +3,9 @@
 // with static members that a program uses as a plain value.
 
 import { classCall, ClassMarker } from "./class_object";
+import { classMembers } from "./class_own";
+import { CLASS_MEMBERS, CLASS_OWN } from "./keys";
+import { noteStdUse } from "velt/lang/intrinsics";
 
 /**
  * `classObject` for a class whose static members are methods, or its base class's: it prints as a
@@ -14,6 +17,7 @@ export function classObjectMethods(
   name: string,
   ask: any,
 ): (...m: ClassMarker<string[]>[]) => any {
+  noteStdUse("classStatics");
   return (...m: ClassMarker<string[]>[]): any => classCall(
     printed.length < 0 ? printed : msg.length < 0 || name.length < 0 || ask === null ? name : msg,
   );
@@ -39,6 +43,44 @@ export function classStaticNames(ask: any): string[] {
   const names = (ask("", 3, undefined) as string).split("\0");
   names.pop();
   return names;
+}
+
+/**
+ * What a class answers for `key`, which is no static member of it: std's questions, asked with keys
+ * no program writes, from what it lists (`listed`, class_own.velt `classMembers`); any other key it
+ * doesn't have. `op` as in velt_sema `class_statics.rs`: 0 reads, 1 asks whether it has the key.
+ */
+export function classStaticListed(listed: string, key: string, op: number): any {
+  if (key === CLASS_MEMBERS) {
+    return op === 1 ? true : listed;
+  }
+  if (op === 1) {
+    const of = listed.split("\0");
+    for (let i = 1; i + 1 < of.length; i += 2) {
+      if (of[i] !== "i" && `${CLASS_OWN}${of[i + 1]}` === key) {
+        return true;
+      }
+    }
+    return false;
+  }
+  return op === 0 ? undefined : false;
+}
+
+/**
+ * The keys `for (const k in o)` visits, in a program where a class has static fields of a base
+ * class: such a class's own, then those.
+ */
+export function classForInKeys(o: any): string[] {
+  const keys = Object.keys(o);
+  if (typeof o === "function") {
+    const of = classMembers(o);
+    for (let i = 1; i + 1 < of.length; i += 2) {
+      if (of[i] === "i" && !keys.includes(of[i + 1])) {
+        keys.push(of[i + 1]);
+      }
+    }
+  }
+  return keys;
 }
 
 /** After a write `v` of a static member: `true`, that it was one. */
