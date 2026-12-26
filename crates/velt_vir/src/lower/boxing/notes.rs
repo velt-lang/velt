@@ -5,6 +5,24 @@ use velt_sema::hir::{self, DefId, TyId, TyKind};
 
 use crate::lower::{record, Cx};
 
+impl Facts {
+    /// Are these `was`, but for what `close_boxing` alone reads?
+    pub(in crate::lower) fn same_but_closed(&self, was: &Facts) -> bool {
+        let mut was = was.clone();
+        was.shares = self.shares.clone();
+        was.projections = self.projections.clone();
+        was.parts_out = self.parts_out.clone();
+        if *self != was {
+            let (a, b) = (format!("{was:#?}"), format!("{self:#?}"));
+            let a: std::collections::HashSet<&str> = a.lines().collect();
+            for l in b.lines().filter(|l| !a.contains(l)) {
+                eprintln!("NEWTYPES fact {l}");
+            }
+        }
+        *self == was
+    }
+}
+
 impl Cx<'_> {
     /// Record that the program makes or calls a function in `shared(...)`.
     pub(in crate::lower) fn note_shared_fn(&mut self) {

@@ -450,9 +450,10 @@ impl Cx<'_> {
         self.build_fn_tables();
         // What lowering learns of the program as it goes (`boxing::Facts`) only grows: the same
         // facts after the edited functions are lowered again mean no other function would be
-        // lowered otherwise (its counting, its parameter attributes, the glue it gets).
+        // lowered otherwise (its counting, its parameter attributes, the glue it gets). Of the facts
+        // that only the counted types are made of, those are compared, below.
         let new_sites = self.facts.take_sites();
-        if self.facts != facts {
+        if !self.facts.same_but_closed(&facts) {
             return Err("the edit tells lowering something new of the program".into());
         }
         self.facts.keep_sites(&sites, files);

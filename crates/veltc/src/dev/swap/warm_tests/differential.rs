@@ -39,6 +39,9 @@ pub(super) struct Differential {
     /// Whether the last warm reload checked the edited functions alone
     /// (`velt_sema::KeptCheck::checked_alone`).
     pub(super) alone: Option<Result<(), String>>,
+    /// The cold builds start from the types the running program counts, as those of `velt dev` do:
+    /// for edits that make a type counted, which it stays.
+    pub(super) seeded: bool,
 }
 
 /// What one reload did.
@@ -145,6 +148,7 @@ impl Differential {
             last_own: None,
             roomless: false,
             alone: None,
+            seeded: false,
         })
     }
 
@@ -190,8 +194,12 @@ impl Differential {
                 .map(|(p, t)| (p.as_str(), t.as_str()))
                 .collect();
             if let Some(next) = Differential::start(&now) {
-                let roomless = self.roomless;
-                *self = Differential { roomless, ..next };
+                let (roomless, seeded) = (self.roomless, self.seeded);
+                *self = Differential {
+                    roomless,
+                    seeded,
+                    ..next
+                };
             }
             return Reload::Refused(why);
         };
@@ -227,7 +235,10 @@ impl Differential {
         let mut cold = Session::new();
         // As the dev loop builds it: a lowering that is kept makes one pass less (`passes.rs`).
         cold.keep_lowering = true;
-        cold.counted_seed = Some(velt_vir::CountedSeed::default());
+        cold.counted_seed = Some(match &self.lowering {
+            Some(kept) if self.seeded => kept.seed().clone(),
+            _ => velt_vir::CountedSeed::default(),
+        });
         if !self.roomless {
             cold.edit_room = Some(velt_loader::EditRoom::of(&self.cold_files));
         }
