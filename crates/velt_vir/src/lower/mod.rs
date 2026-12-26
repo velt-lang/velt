@@ -349,6 +349,7 @@ mod tables;
 mod takes_out;
 mod tell;
 mod template;
+mod tested_element;
 mod this_fn;
 mod thread_local;
 mod too_large;
@@ -480,6 +481,9 @@ struct FnLower<'c, 'h> {
     /// The `BoxHold` the projection being lowered hands to the projection site lowered next
     /// (async_fn/sync.rs `projection_base`), which takes it.
     proj_hold: Option<async_fn::BoxHold>,
+    /// The element read lowered next was tested for being there: the address of its index
+    /// expression (tested_element.rs).
+    element_there: Option<usize>,
     /// The use of the field read lowered next, by its span, for the message of its slot test, and
     /// (`unset_deref`) the field read lowered next whose use reads through it (unset_reads.rs).
     unset_use: Option<(velt_common::Span, u32, unset_reads::UnsetUse)>,

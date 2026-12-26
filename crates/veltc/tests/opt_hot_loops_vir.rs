@@ -198,3 +198,65 @@ fn a_returned_tuple_is_no_object_beside_a_cast_that_may_view_one() {
          const same = (held as { at: [number, number]; name?: string }).at;",
     );
 }
+
+/// How many out-of-bounds exits and compares the function `ask` with the body `body` has.
+fn bounds_checks(body: &str) -> (usize, usize) {
+    let vir = release_vir(&format!(
+        "import {{ noInline }} from \"velt/compiler\";
+         const flags: boolean[] = [];
+         class Tree {{ readonly dirty: boolean[] = [false, true]; readonly xs: i64[] = [1, 2]; }}
+         @noInline
+         function ask(t: Tree, id: i32, at: u32): i64 {{ {body} }}
+         function main() {{
+           for (let i = 0; i < 9; i++) flags.push(i % 2 === 0);
+           const t = new Tree();
+           console.log(ask(t, 1, 1), ask(t, 5, 5), ask(t, -1, 0));
+         }}"
+    ));
+    let all = functions(&vir);
+    let (_, ask) = (all.iter())
+        .find(|(header, _)| header.contains("V3ask("))
+        .expect("ask");
+    let count = |of: &[&str]| {
+        let is = |l: &&&str| of.iter().any(|o| l.contains(o));
+        ask.iter().filter(is).count()
+    };
+    (count(&["_Goob"]), count(&["= lt ", "= gt ", "= ge "]))
+}
+
+/// A condition on an element asks once whether it is there (#7027, velt_vir `tested_element.rs`).
+#[test]
+fn a_condition_on_an_element_has_one_bounds_check() {
+    for body in [
+        "if (t.dirty[id]) return 1; return 2;",
+        "if (!t.dirty[id]) return 1; return 2;",
+        "return t.dirty[id] ? 1 : 2;",
+        "if (t.dirty[at]) return 1; return 2;",
+        "return t.xs[id] || 7;",
+        "while (t.dirty[id]) id++; return 3;",
+        "if (at < t.xs.length && t.xs[at] != 5) return 1; return 2;",
+    ] {
+        assert_eq!(bounds_checks(body), (0, 1), "{body}");
+    }
+    // An index that is a `number` is tested as one, for being negative too; an array of the module.
+    for body in [
+        "const n: number = id * 0.5; if (t.xs[n]) return 1; return 2;",
+        "if (flags[id]) return 1; return 2;",
+    ] {
+        assert_eq!(bounds_checks(body).0, 0, "{body}");
+    }
+}
+
+/// An index converted to fewer bits, another index and another array are not what was tested.
+#[test]
+fn a_read_of_another_element_keeps_its_bounds_check() {
+    for body in [
+        "if (id >= 0 && id < t.xs.length && t.xs[(id as i8) as i32] != 5) return 1; return 2;",
+        "if ((id as u8) < t.xs.length && t.xs[id] != 5) return 1; return 2;",
+        "if (id >= 0 && id < t.xs.length && t.xs[id + 1] != 5) return 1; return 2;",
+        "if (id >= 0 && id < t.dirty.length && t.xs[id] != 5) return 1; return 2;",
+        "if (id < t.xs.length && t.xs[id] != 5) return 1; return 2;",
+    ] {
+        assert_eq!(bounds_checks(body).0, 1, "{body}");
+    }
+}
