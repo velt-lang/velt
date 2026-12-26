@@ -51,8 +51,8 @@ use std::fmt::Write as _;
 use std::hash::{Hash, Hasher};
 
 use crate::vir::{
-    AggId, Callee, Const, Function, Operand, Place, Program, Proj, Rvalue, StaticId, Stmt,
-    Terminator, Ty,
+    AggId, BasicBlock, Callee, Const, Function, Operand, Place, Program, Proj, Rvalue, StaticId,
+    Stmt, Terminator, Ty,
 };
 
 /// A 128-bit fingerprint (two independent 64-bit hashes of the canonical text).
@@ -637,34 +637,37 @@ pub fn positions(program: &Program, func: &Function) -> Vec<StaticId> {
 
 /// Every operand of `func`'s code.
 pub fn operands(func: &Function) -> Vec<&Operand> {
+    func.blocks.iter().flat_map(block_operands).collect()
+}
+
+/// Every operand of `block`, its terminator's too.
+pub fn block_operands(block: &BasicBlock) -> Vec<&Operand> {
     let mut out = vec![];
-    for block in &func.blocks {
-        for stmt in &block.stmts {
-            match stmt {
-                Stmt::Assign(_, rv) => match rv {
-                    Rvalue::Use(a) | Rvalue::Unary(_, a) | Rvalue::Cast(a, _) => out.push(a),
-                    Rvalue::Binary(_, a, b) => out.extend([a, b]),
-                    Rvalue::Aggregate(_, ops) | Rvalue::Intrinsic(_, ops) => out.extend(ops),
-                    Rvalue::AddrOf(_) => {}
-                },
-                Stmt::MemCopy { dst, src, .. } => out.extend([dst, src]),
-                Stmt::MemCopyDyn { dst, src, len, .. } => out.extend([dst, src, len]),
-                Stmt::MemSet { dst, byte, len } => out.extend([dst, byte, len]),
-                Stmt::Nop => {}
-            }
+    for stmt in &block.stmts {
+        match stmt {
+            Stmt::Assign(_, rv) => match rv {
+                Rvalue::Use(a) | Rvalue::Unary(_, a) | Rvalue::Cast(a, _) => out.push(a),
+                Rvalue::Binary(_, a, b) => out.extend([a, b]),
+                Rvalue::Aggregate(_, ops) | Rvalue::Intrinsic(_, ops) => out.extend(ops),
+                Rvalue::AddrOf(_) => {}
+            },
+            Stmt::MemCopy { dst, src, .. } => out.extend([dst, src]),
+            Stmt::MemCopyDyn { dst, src, len, .. } => out.extend([dst, src, len]),
+            Stmt::MemSet { dst, byte, len } => out.extend([dst, byte, len]),
+            Stmt::Nop => {}
         }
-        match &block.term {
-            Terminator::Branch { cond: a, .. }
-            | Terminator::Switch { value: a, .. }
-            | Terminator::Return(a) => out.push(a),
-            Terminator::Call { callee, args, .. } => {
-                if let Callee::Ptr(through) = callee {
-                    out.push(&through.target);
-                }
-                out.extend(args);
+    }
+    match &block.term {
+        Terminator::Branch { cond: a, .. }
+        | Terminator::Switch { value: a, .. }
+        | Terminator::Return(a) => out.push(a),
+        Terminator::Call { callee, args, .. } => {
+            if let Callee::Ptr(through) = callee {
+                out.push(&through.target);
             }
-            Terminator::Goto(_) | Terminator::Unreachable => {}
+            out.extend(args);
         }
+        Terminator::Goto(_) | Terminator::Unreachable => {}
     }
     out
 }
