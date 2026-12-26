@@ -718,7 +718,8 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// `arrayTake(xs, i)`: element `i`, whose slot is left all zeros.
+    /// `arrayTake(xs, i)`: element `i`, whose slot is left all zeros, but for a string's: an empty one
+    /// whose text has the address 1, by which a map tells a deleted key (std/lang/map/gone.velt).
     fn take_elem(&mut self, arr: &Place, aty: TyId, idx: &hir::Expr) -> Operand {
         let elem = self.elem_ty(aty);
         let (iv, it) = (self.expr(idx), self.vty(idx.ty));
@@ -729,6 +730,9 @@ impl FnLower<'_, '_> {
         }
         let res = self.copy_to_temp(Operand::Copy(p.clone()), vt);
         self.zero_slot(&p, vt);
+        if vt == Ty::Agg(crate::vir::STR_AGG) {
+            self.assign(proj(&p, Proj::Field(0)), Rvalue::Use(cint(1, Ty::U64)));
+        }
         self.owned_result(Some(res), elem)
     }
 
