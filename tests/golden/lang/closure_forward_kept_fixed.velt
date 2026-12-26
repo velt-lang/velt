@@ -1,0 +1,47 @@
+// check: no leaks
+// A closure that forwards a borrowed callback to an object's method that may keep it: what is kept owns
+// a copy, called long after.
+interface Keeper<T> {
+  keep(x: T): void;
+}
+
+class Later implements Keeper<(n: i64) => void> {
+  held: ((n: i64) => void)[] = [];
+  keep(x: (n: i64) => void) {
+    this.held.push(x);
+  }
+  run() {
+    for (const h of this.held) {
+      h(7);
+    }
+  }
+}
+
+const viaClosure = (k: Keeper<(n: i64) => void>, cb: (n: i64) => void) => {
+  k.keep((n) => cb(n * 2));
+};
+
+function fill(l: Later): void {
+  let sum: i64 = 0;
+  const words: string[] = [];
+  for (let i = 0; i < 3; i++) {
+    const tag = "t" + i.toString();
+    viaClosure(l, (n) => {
+      sum += n;
+      words.push(tag + ":" + n.toString() + "/" + sum.toString());
+      console.log(words.join(","));
+    });
+  }
+}
+
+function main() {
+  const inner = (k: Keeper<(n: i64) => void>, cb: (n: i64) => void) => {
+    k.keep((n) => cb(n + 1));
+    k.keep(cb);
+  };
+  const l = new Later();
+  fill(l);
+  inner(l, (n) => console.log("inner " + n.toString()));
+  l.run();
+  l.run();
+}

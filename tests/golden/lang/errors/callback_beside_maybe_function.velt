@@ -1,0 +1,33 @@
+// A parameter beside a callback that may be the callback itself: a function that changes the one isn't
+// given the other from a closure, as the closure may have got one value for both.
+type Point = { x: number; names: string[] };
+type Called = { (): void; n: number };
+
+function move(p: Point, q: Point): void {
+  p.names = [];
+  p.x += q.names.length;
+}
+
+const twoPoints = (p: Point, q: Point): void => move(p, q);
+
+function add(c: Called, done: () => void): void {
+  c.n += 1;
+  done();
+}
+
+const called = (c: Called, done: () => void): void => add(c, done);
+
+function change<T extends { n: number }>(t: T, done: () => void): void {
+  t.n += 1;
+  done();
+}
+
+function generic<T extends { n: number }>(): (t: T, done: () => void) => void {
+  return (t: T, done: () => void): void => change(t, done);
+}
+
+function main() {
+  twoPoints({ x: 1, names: [] }, { x: 2, names: [] });
+  called(Object.assign(() => {}, { n: 1 }), () => {});
+  generic<{ n: number }>()({ n: 1 }, () => {});
+}
