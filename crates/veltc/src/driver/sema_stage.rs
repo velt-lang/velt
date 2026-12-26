@@ -6,6 +6,8 @@ use velt_loader as loader;
 use velt_sema::hir;
 
 use super::packages_left_out::LeftOut;
+use super::units_background::Lacks;
+use super::units_lowering::lacks;
 use super::{
     load_modules, prebuilt_finder, std_cache, std_summary, units_key, BuildError, BuildOptions,
     CheckScope, Session, StdLoad,
@@ -67,6 +69,11 @@ pub(super) fn sema_stage(
             .filter(|p| !scope.preload.contains(p))
             .collect();
         if fresh.is_empty() && !unserved {
+            if let Some(missed) = velt_sema::take_missed_packages() {
+                if opts.target.is_none() && !scope.jit {
+                    super::units_background::want_packages(&opts.input, missed);
+                }
+            }
             return finish_sema(sess, opts, hir);
         }
         // What the thrown-away check reported, or kept, is not the program's; what its load
@@ -77,6 +84,9 @@ pub(super) fn sema_stage(
         sess.diagnostics.drain(load.start.min(end)..end);
         sess.pending_kept = None;
         if unserved {
+            if let Some(missed) = velt_sema::take_missed_unit() {
+                lacks(opts, &scope, sess.units_key, Lacks::Unit(missed));
+            }
             let instead = super::all_std::unserved(&scope, opts)?;
             *scope.to_mut() = instead;
         }

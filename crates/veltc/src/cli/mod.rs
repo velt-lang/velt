@@ -184,6 +184,13 @@ pub enum Command {
     /// `<dir>/std.snapshot`, as a toolchain carries it in `lib/std-snapshot` (for packaging a
     /// release).
     CacheStdSnapshot { out: PathBuf },
+    /// `velt cache std-unit --mark <file>` (internal, not in the help): make std's unit in the
+    /// directory of the mark, started detached by a build that found none
+    /// (`driver::units_background`).
+    CacheStdUnit { mark: PathBuf },
+    /// `velt cache packages-unit --mark <file> --program <file>` (internal): the same for the unit
+    /// of std with the packages of a program.
+    CachePackagesUnit { mark: PathBuf, program: PathBuf },
     /// `velt cache hook-library --target <t> --key <hex> [--say] <input>...` (internal, not in
     /// the help): link `velt dev`'s library of prebuilt hook objects and store it in the build
     /// cache, started detached by the host that found none (veltc `std_cache/prebuilt_jit.rs`);
@@ -323,6 +330,22 @@ fn parse_cache(rest: Vec<OsString>) -> Result<Command, String> {
                 out: PathBuf::from(out),
             }),
             _ => Err("usage: `velt cache std-snapshot --out <dir>`".into()),
+        },
+        // Internal: started by a build with arguments it made (`CacheStdUnit`).
+        Some((action, rest)) if action == "std-unit" => match rest {
+            [m, mark] if m == "--mark" => Ok(Command::CacheStdUnit {
+                mark: PathBuf::from(mark),
+            }),
+            _ => Err("usage: `velt cache std-unit --mark <file>`".into()),
+        },
+        Some((action, rest)) if action == "packages-unit" => match rest {
+            [m, mark, p, program] if m == "--mark" && p == "--program" => {
+                Ok(Command::CachePackagesUnit {
+                    mark: PathBuf::from(mark),
+                    program: PathBuf::from(program),
+                })
+            }
+            _ => Err("usage: `velt cache packages-unit --mark <file> --program <file>`".into()),
         },
         // Internal: started by `velt dev`'s host with arguments it made (`CacheHookLibrary`).
         Some((action, rest)) if action == "hook-library" => match rest {
@@ -486,6 +509,7 @@ mod tests {
         for bad in [
             &["cache", "std-snapshot"][..],
             &["cache", "std-snapshot", "--out", "d", "x"],
+            &["cache", "std-unit", "--mark"],
             &["cache", "generator-host"],
             &["cache", "generator-host", "--out"],
             &["cache", "generator-host", "--out", "d", "x"],

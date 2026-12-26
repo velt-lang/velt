@@ -52,13 +52,8 @@ pub(super) fn pays(sess: &Session, scope: &CheckScope, note: &Note, loaded: &Loa
     }
     let std = std_loaded(loaded);
     let size = own_size(sess, loaded);
-    let tasks = runs_tasks(loaded);
-    let why = if !tasks && !(scope.check_only && std >= LOADS_MUCH) {
-        "it has no async code".to_string()
-    } else if velt_sema::may_have_error_message_getters(&loaded.modules) {
-        "`get message()` on a class extending `Error`".to_string()
-    } else if !scope.check_only && std < FEW_STD_MODULES {
-        format!("it loads {std} modules of std, fewer than {FEW_STD_MODULES}")
+    let why = if let Some(why) = little(scope, loaded) {
+        why
     } else if let Some(rounds) = note.many_rounds() {
         format!("its last check took {rounds} rounds, more than {MOST_ROUNDS}")
     } else if !scope.check_only && note.rounds().is_none() && size > LARGE_PROGRAM {
@@ -71,6 +66,28 @@ pub(super) fn pays(sess: &Session, scope: &CheckScope, note: &Note, loaded: &Loa
     };
     velt_sema::units_say(format_args!("checked whole, which costs less: {why}"));
     false
+}
+
+/// Why a build of `loaded` in `scope` that found no unit of std wants none made, if so: it would not
+/// start from one. `None` where nobody asks what the unit costs.
+pub(super) fn none_wanted(scope: &CheckScope, loaded: &Loaded) -> Option<String> {
+    (!all_std::always())
+        .then(|| little(scope, loaded))
+        .flatten()
+}
+
+/// Why the unit saves less of `loaded` than reading it takes, or can't serve it, if the load alone
+/// tells so (module docs).
+fn little(scope: &CheckScope, loaded: &Loaded) -> Option<String> {
+    let std = std_loaded(loaded);
+    if !runs_tasks(loaded) && !(scope.check_only && std >= LOADS_MUCH) {
+        return Some("it has no async code".to_string());
+    }
+    if velt_sema::may_have_error_message_getters(&loaded.modules) {
+        return Some("`get message()` on a class extending `Error`".to_string());
+    }
+    (!scope.check_only && std < FEW_STD_MODULES)
+        .then(|| format!("it loads {std} modules of std, fewer than {FEW_STD_MODULES}"))
 }
 
 /// How many of std's modules `loaded` has. One the program doesn't load is a stub in a load for the
@@ -228,9 +245,7 @@ impl Rounds {
         (asked && !sess.generator_build).then(|| Rounds {
             note: Note::of(opts, scope),
             by_unit: scope.units,
-            little: !runs_tasks(loaded)
-                || velt_sema::may_have_error_message_getters(&loaded.modules)
-                || std_loaded(loaded) < FEW_STD_MODULES,
+            little: little(scope, loaded).is_some(),
             large: own_size(sess, loaded) > LARGE_PROGRAM,
             before: velt_sema::check_rounds(),
         })

@@ -222,6 +222,7 @@ fn check_renaming(
         units::at::units_say(format_args!(
             "no unit on disk with the program's packages: checked over std's unit"
         ));
+        disk.iter().for_each(|p| units::made::miss_packages(p));
         units::at::leave_out_packages();
         order = order.map(|_| units::Order::of(modules, root));
         disk = order.as_ref().and_then(|_| path());
@@ -314,6 +315,7 @@ fn check_renaming(
                 (None, true) => "std's unit on disk does not load".into(),
                 (None, false) => units::disk::missing(found),
             };
+            let missed = loaded.is_none();
             // A unit whose check read the program's direct writes is not this program's.
             let loaded = loaded.filter(|(cx, ..)| !units::disk::direct_writes_differ(cx, &brands));
             match loaded {
@@ -334,6 +336,9 @@ fn check_renaming(
                     // is taken back and dropped, with whatever nodes it decoded.
                     drop(unsafe { Box::from_raw(arena) });
                     if opts.std_stubs {
+                        if missed {
+                            units::made::miss(path);
+                        }
                         units::refuse_stubs(&why);
                         return ((None, vec![]), Default::default());
                     }
@@ -484,8 +489,11 @@ fn check_renaming(
                         *std_bytes.borrow_mut() = Some(units::disk::save(path, &std_cx));
                         // What a check with stubs of std's modules reads before the unit loads:
                         // this program changes nothing of std's rewrites (`shaped_by_program`).
-                        let methods = overloaded.as_ref().and_then(|o| o.std_methods.as_ref());
-                        units::std_facts::keep(opts, call_sigs_input, input, methods);
+                        // Not without the unit (a full disk), which checks would look for then.
+                        if path.is_file() {
+                            let methods = overloaded.as_ref().and_then(|o| o.std_methods.as_ref());
+                            units::std_facts::keep(opts, call_sigs_input, input, methods);
+                        }
                     }
                 }
                 std_cx

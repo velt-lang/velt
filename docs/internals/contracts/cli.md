@@ -916,6 +916,15 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   (`std-known`, as `cache std-snapshot` writes a toolchain's) when neither the cache's nor the
   toolchain's is of the std as it is now, and prints `velt: std's functions are known (<s>s)`;
   a std that doesn't check is only noted.
+  std's unit (velt_sema `units`), which it makes first, is also made without it: a debug build
+  (`velt build`, `run`, `test`) that would start from one and finds none for its std starts
+  `velt cache std-unit --mark <file>` (internal), detached as above, as the last thing it does
+  (`velt run`: before it runs the program). Nothing is printed of it but with `VELT_UNITS_SAY=1`.
+  One runs at a time, one is started per compiler and std in ten minutes, and a unit that could
+  not be made is tried again after a day. None is started when `$CI` is set, with
+  `VELT_CACHE_WARM=off` or `VELT_UNITS=off`, when `$VELT_BUILD_CACHE` is set and
+  `VELT_CACHE_WARM` is not `on`, or without the memory for it (2 GB available, within the
+  limits of a container; macOS: 8 GB in the machine).
 - `cache hooks --out <dir> [--target <triple>]` (additive, #3262; for packaging a release, not in
   `velt help`): compiles the object of every prebuilt hook module from the std this `velt` finds,
   for `<triple>` (default: the host) and its default CPU, and writes `<dir>/<triple>/<module

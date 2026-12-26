@@ -19,10 +19,11 @@
 //! whose cache goes with the runner, and when `$VELT_CACHE_WARM` is `off`.
 //!
 //! It first makes std's unit on disk for the std it finds (velt_sema `units`, #2943), in the build
-//! cache or `VELT_UNITS_DISK`, which builds of programs with async code start from with
-//! `VELT_UNITS=auto` (`units_lowering::load`). A build that finds none doesn't make it: it is a whole-program build
-//! instead. `VELT_UNITS=off` makes none. Made whether or not the build cache is warm:
-//! an edit of std needs a unit of its own.
+//! cache or `VELT_UNITS_DISK`, which debug builds of programs with async code start from
+//! (`units_lowering::load`). A build that finds none is a whole-program
+//! build instead. `VELT_UNITS=off` makes none. Made whether or not the build cache is warm:
+//! an edit of std needs a unit of its own. A build that would take one and finds none starts making
+//! it in the background (`driver::units_background`).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -238,7 +239,7 @@ fn marker_text(failed: &[String]) -> String {
 
 /// Whether the installers' background warm-up should run: not in CI (`$CI`), whose cache is
 /// thrown away with the runner, nor when `$VELT_CACHE_WARM` is `off`.
-fn wanted_in_background() -> bool {
+pub(crate) fn wanted_in_background() -> bool {
     let set = |name: &str| std::env::var(name).is_ok_and(|v| !v.is_empty());
     let off = std::env::var("VELT_CACHE_WARM").is_ok_and(|v| crate::build_cache::is_off(&v));
     !set("CI") && !off
@@ -289,70 +290,32 @@ fn make_std_unit() -> Result<(), String> {
             let _ = cache.own_dir_for_write("std-unit");
         }
     }
+    // One started in the background may be at work on it: then it is there soon.
+    let _lock = crate::driver::units_background::lock(&dir);
     std_unit(&dir)?;
     if disk.is_none() {
-        keep_newest_units(&dir);
+        crate::driver::units_dir::keep_newest(&dir);
     }
     Ok(())
 }
 
-/// How many units the build cache keeps ([`keep_newest_units`]): each is about 25 MB.
-const UNITS_KEPT: usize = 3;
-
-/// Remove all but the newest units of the build cache's directory of them, with their facts: each
-/// edit of std, compiler and target makes one of its own, which nothing else removes.
-fn keep_newest_units(dir: &Path) {
-    let of_kind = |kind: &str| {
-        let mut files: Vec<(std::time::SystemTime, PathBuf)> = (std::fs::read_dir(dir).into_iter())
-            .flatten()
-            .flatten()
-            .filter(|e| e.path().extension().is_some_and(|x| x == kind))
-            .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
-            .collect();
-        files.sort();
-        files.reverse();
-        files
-    };
-    for kind in ["unit", "facts"] {
-        for (_, old) in of_kind(kind).into_iter().skip(UNITS_KEPT) {
-            let _ = std::fs::remove_file(old);
-        }
-    }
-    remove_left_behind(dir);
-}
-
-/// Remove what warm-ups that were killed left in the units' directory: their program's directory
-/// ([`std_unit`]) and a file they were writing. One another warm-up is at work on is younger.
-fn remove_left_behind(dir: &Path) {
-    const LEFT_BEHIND: std::time::Duration = std::time::Duration::from_secs(60 * 60);
-    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        let path = e.path();
-        let program = e.file_name().to_string_lossy().starts_with("warm-");
-        if !program && path.extension().is_none_or(|x| x != "tmp") {
-            continue;
-        }
-        let age = (e.metadata().ok())
-            .and_then(|m| m.modified().ok())
-            .and_then(|t| t.elapsed().ok());
-        if age.is_some_and(|a| a > LEFT_BEHIND) {
-            let _ = match program {
-                true => std::fs::remove_dir_all(&path),
-                false => std::fs::remove_file(&path),
-            };
-        }
-    }
+/// The directory, in the units' directory `disk` and of this run's own, of `main.velt`: a program
+/// whose check makes std's unit, as it asks nothing of std.
+pub(crate) fn unit_program(disk: &Path) -> Result<PathBuf, String> {
+    let dir = disk.join(format!("warm-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create `{}`: {e}", dir.display()))?;
+    let program = dir.join("main.velt");
+    std::fs::write(&program, "console.log(\"units\");\n")
+        .map_err(|e| format!("cannot write `{}`: {e}", program.display()))?;
+    Ok(dir)
 }
 
 /// Make std's unit in `disk`: a check by units of a
 /// program that shapes nothing of std's unit (`units::disk::shaped_by_program`), allowed to make
 /// it (`VELT_UNITS_MAKE`). A unit there already serves the check, which then makes nothing.
 fn std_unit(disk: &Path) -> Result<(), String> {
-    // The program, in a directory of this run's beside the units.
-    let dir = disk.join(format!("warm-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create `{}`: {e}", dir.display()))?;
+    let dir = unit_program(disk)?;
     let program = dir.join("main.velt");
-    std::fs::write(&program, "console.log(\"units\");\n")
-        .map_err(|e| format!("cannot write `{}`: {e}", program.display()))?;
     let exe = std::env::current_exe().map_err(|e| format!("cannot find this velt: {e}"))?;
     let started = std::time::Instant::now();
     let made = Command::new(exe)
@@ -408,6 +371,9 @@ fn start_in_background() -> Result<(), String> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    if let Some(root) = crate::build_cache::root().filter(|r| r.is_dir()) {
+        work_in(&mut cmd, &root);
+    }
     detach(&mut cmd);
     cmd.spawn()
         .map_err(|e| format!("cannot start `velt cache warm`: {e}"))?;
@@ -415,12 +381,36 @@ fn start_in_background() -> Result<(), String> {
     Ok(())
 }
 
+/// `cmd`, which goes on after this command, works in `dir` and not in its user's directory, which
+/// Windows would keep from being removed until then: what the environment says of places relative
+/// to here is made absolute.
+pub(crate) fn work_in(cmd: &mut Command, dir: &Path) {
+    for var in ["VELT_STD", "VELT_BUILD_CACHE", "VELT_HOME", "VELT_SHARE"] {
+        let Some(value) = std::env::var_os(var).filter(|v| !v.is_empty()) else {
+            continue;
+        };
+        if !crate::build_cache::is_off(&value.to_string_lossy()) {
+            cmd.env(var, vpm::relpath::absolute(Path::new(&value)));
+        }
+    }
+    cmd.current_dir(vpm::relpath::absolute(dir));
+}
+
+/// `VELT_UNDER_LOAD`: the tests that say so run beside more work than the machine has cores for, and
+/// what gets only the time others leave would never end there.
+fn lowest_priority() -> bool {
+    std::env::var_os("VELT_UNDER_LOAD").is_none_or(|v| v.is_empty())
+}
+
 /// Its own process group (a Ctrl-C in the installer's terminal does not stop it), at the lowest
-/// priority, inherited by the builds it starts.
+/// priority ([`lowest_priority`]), inherited by the builds it starts.
 #[cfg(unix)]
-fn detach(cmd: &mut Command) {
+pub(crate) fn detach(cmd: &mut Command) {
     use std::os::unix::process::CommandExt;
     cmd.process_group(0);
+    if !lowest_priority() {
+        return;
+    }
     // SAFETY: `setpriority` is async-signal-safe and touches no memory of the parent.
     unsafe {
         cmd.pre_exec(|| {
@@ -430,17 +420,34 @@ fn detach(cmd: &mut Command) {
     }
 }
 
+/// On Windows a child takes every handle that can be inherited, not only the three it is given: of
+/// velt's own output, a pipe that somebody reads to its end, which would come only with the end of
+/// the detached process. So those of this process can't be inherited from here on; a child that is
+/// given them (`Stdio::inherit`) gets copies that can.
 #[cfg(windows)]
-fn detach(cmd: &mut Command) {
+pub(crate) fn detach(cmd: &mut Command) {
     use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::Foundation::{SetHandleInformation, HANDLE_FLAG_INHERIT};
+    use windows_sys::Win32::System::Console::{
+        GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+    };
     use windows_sys::Win32::System::Threading::{
         CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, IDLE_PRIORITY_CLASS,
     };
-    cmd.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW | IDLE_PRIORITY_CLASS);
+    for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        // SAFETY: both take any value: a process without such a handle gets a null or invalid one,
+        // which `SetHandleInformation` refuses.
+        unsafe { SetHandleInformation(GetStdHandle(which), HANDLE_FLAG_INHERIT, 0) };
+    }
+    let priority = match lowest_priority() {
+        true => IDLE_PRIORITY_CLASS,
+        false => 0,
+    };
+    cmd.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW | priority);
 }
 
 #[cfg(not(any(unix, windows)))]
-fn detach(_: &mut Command) {}
+pub(crate) fn detach(_: &mut Command) {}
 
 /// Who compiled the cache's entries: this velt's version line and its executable (a rebuilt
 /// development velt is another toolchain).
