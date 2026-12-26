@@ -87,11 +87,13 @@ export function ifRangeMatches(req: Request, v: Validators): bool {
 function httpDate(value: string): number {
   const n = value.length;
   const comma = value.indexOf(",");
-  const form =
-    value.endsWith(" GMT")
-      ? (n == 29 && comma == 3) || (comma >= 6 && comma <= 9 && n == comma + 24)
-      : n == 24 && comma < 0 && value.charCodeAt(3) == 32 && value.charCodeAt(7) == 32;
-  return form ? Date.parse(value) : NaN;
+  if (value.endsWith(" GMT")) {
+    const form = (n == 29 && comma == 3) || (comma >= 6 && comma <= 9 && n == comma + 24);
+    return form ? Date.parse(value) : NaN;
+  }
+  // The third form names no zone. It is GMT too; `Date.parse` alone would read local time.
+  const form = n == 24 && comma < 0 && value.charCodeAt(3) == 32 && value.charCodeAt(7) == 32;
+  return form ? Date.parse(value + " GMT") : NaN;
 }
 
 /**

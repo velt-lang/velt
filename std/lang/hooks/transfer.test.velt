@@ -4,7 +4,9 @@
 import { describe, expect, it } from "velt/test";
 import { addressLoad, addressStore, fnAddress } from "velt/lang/intrinsics";
 import {
+  DEPTH,
   FN,
+  PARKED,
   xferBegin,
   xferBeginFn,
   xferDefer,
@@ -18,6 +20,7 @@ import {
   xferResume,
   xferShareBegin,
   xferSuspend,
+  xferUnpark,
 } from "velt/lang/hooks/transfer";
 
 /** The sum of the "objects" `countDrop` released on this thread. */
@@ -202,6 +205,40 @@ describe("the transfer map", () => {
     xferBeginFn(16);
     xferEndAll();
     expect(FN.get()).toBe(0);
+  });
+
+  it("parks a transfer for a call, whose own transfers set it aside", () => {
+    xferBegin();
+    xferRecord(16, 32);
+    PARKED.set(48);
+    DEPTH.set(0);
+    expect(xferFind(16)).toBe(1);
+    // The called code's own, parked in turn, and what a panic left that was caught.
+    xferBegin();
+    expect(PARKED.get()).toBe(0);
+    expect(xferFind(16)).toBe(0);
+    xferRecord(16, 64);
+    PARKED.set(80);
+    DEPTH.set(0);
+    xferHereBegin();
+    xferSuspend();
+    xferUnpark(80);
+    expect(PARKED.get()).toBe(0);
+    xferBegin();
+    expect(xferFind(16)).toBe(0);
+    xferEnd();
+    xferUnpark(48);
+    xferUnpark(48);
+    expect(xferFind(16)).toBe(1);
+    // Nothing set it aside: it ends as any.
+    xferBegin();
+    xferRecord(16, 32);
+    PARKED.set(48);
+    DEPTH.set(0);
+    xferEndAll();
+    xferBegin();
+    expect(xferFind(16)).toBe(0);
+    xferEnd();
   });
 
   it("says which kind of transfer the outermost begin started", () => {

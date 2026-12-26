@@ -384,6 +384,9 @@ impl Cx<'_> {
             lock_boxes,
             // Not seeded: an exclusive `read` is behavior, not representation (module docs).
             lock_exclusive: _,
+            // Not seeded: found from what the reads of this version run.
+            lock_builds: _,
+            gens_ask: _,
             read_indirect,
         } = b;
         let types = |s: &mut dyn Iterator<Item = &TyId>| s.map(|t| self.type_key(*t)).collect();
