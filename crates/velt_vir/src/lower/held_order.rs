@@ -27,6 +27,9 @@ impl FnLower<'_, '_> {
     /// `let local = init` of such a source (`key_order::HELD_SOURCE`). `false`: `init` is none, or
     /// a class instance or an object held in place, which the variable holds as any other does.
     pub(super) fn let_held_source(&mut self, local: hir::LocalId, init: &hir::Expr) -> bool {
+        if self.let_whole_source(local, init) {
+            return true;
+        }
         let Some(var) = self.info[local.0 as usize].vir else {
             return false;
         };

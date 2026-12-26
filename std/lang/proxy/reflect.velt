@@ -6,6 +6,8 @@ import { inheritedMethod } from "velt/lang/proxy/inherited";
 import { anyTrySet, share, stdUsed } from "velt/lang/intrinsics";
 import { cutHoles, forgetHole, recordHole } from "velt/lang/proxy/holes";
 import { anyDeletePlain, keySpellsSymbol } from "velt/lang/hooks/any_object";
+import { classKeys, everyFunctionHas } from "velt/lang/hooks/class_own";
+import { classDescriptor } from "velt/lang/proxy/class_descriptor";
 import {
   PROXY_ARRAY_CALL,
   PROXY_DEFINE_PROPERTY,
@@ -228,8 +230,15 @@ export class Reflect {
       }
       return out;
     }
+    if (stdUsed("classStatics") && typeof target === "function") {
+      classKeys(target, out);
+    }
+    const listed = out.length > 0;
     for (const k of Object.keys(target)) {
-      out.push(k);
+      // A static field `name` or `length` has its place already.
+      if (!listed || !everyFunctionHas(k)) {
+        out.push(k);
+      }
     }
     return out;
   }
@@ -301,6 +310,12 @@ export class Reflect {
         return undefined;
       }
       return { value: target[i], writable: true, enumerable: true, configurable: true };
+    }
+    if (stdUsed("classStatics") && typeof target === "function") {
+      const d = classDescriptor(target, s);
+      if (d !== undefined) {
+        return d;
+      }
     }
     if (!Object.hasOwn(target, s)) {
       return undefined;

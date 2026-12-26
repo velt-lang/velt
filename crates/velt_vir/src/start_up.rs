@@ -42,10 +42,17 @@ pub fn mark_baseline_with(program: &mut Program, reached: &mut dyn FnMut(&mut Pr
 /// start-up check's work reach (`prebuilt::symbol`, after the world's `entry_points`) as
 /// `baseline`: the object of std/lang/hooks/cpu_found.velt. Every other world is left as it is.
 pub fn mark_prebuilt_baseline(program: &mut Program) {
-    let work = |symbol: &str| {
-        (symbol.strip_prefix(prebuilt::PREFIX)).is_some_and(|name| WORK.contains(&name))
-    };
-    mark_from(program, &work, &mut |_, _| ());
+    mark_from(program, &is_work, &mut |_, _| ());
+}
+
+/// Is `program` the world whose functions [`mark_prebuilt_baseline`] marks?
+pub fn does_the_work(program: &Program) -> bool {
+    program.funcs.iter().any(|f| is_work(&f.symbol))
+}
+
+/// Is `symbol` the entry point of a hook of the check's work?
+fn is_work(symbol: &str) -> bool {
+    (symbol.strip_prefix(prebuilt::PREFIX)).is_some_and(|name| WORK.contains(&name))
 }
 
 /// Mark every function reached from those whose symbol `root` accepts as `baseline`.

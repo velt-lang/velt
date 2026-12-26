@@ -1,0 +1,33 @@
+// A generic function installs a handler (#5224), and the workers call it through std. A closure
+// `main` keeps in a list may change what it captured: with other parameters than the handler's, it
+// is none of the functions the workers may find where the handler is.
+import { catchPanic, installOnWorkers } from "velt/task";
+
+type Handler<E> = (a: number, b: string) => Promise<number, E> throws E;
+
+async function one<E>(h: Handler<E>, a: number): Promise<number> {
+  try {
+    return await catchPanic(async () => await h(a, "x"));
+  } catch (e) {
+    return -1;
+  }
+}
+
+async function start<E>(h: Handler<E>): Promise<number> {
+  const inst = installOnWorkers(h);
+  return await inst.spawnWith(0, 3, one);
+}
+
+async function main() {
+  let port = 0;
+  const steps: (() => Promise<void>)[] = [];
+  steps.push(async () => {
+    port = await start(async (a: number, b: string) => a + b.length);
+  });
+  for (const step of steps) {
+    await step();
+  }
+  console.log(port);
+}
+
+main();

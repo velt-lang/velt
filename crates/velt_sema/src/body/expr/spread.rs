@@ -179,6 +179,7 @@ impl FnCx<'_, '_> {
         };
         let sources = self.note_spread_plan(lit.ty, &plan, span);
         self.set_sources(&mut lit, &mut lets, sources);
+        self.set_whole_type(&mut lets, lit.ty);
         self.cx.object_copies.spread_into(&looks, lit.ty);
         self.cx.object_copies.written_after(&writes);
         self.with_lets(lets, lit)
@@ -334,6 +335,7 @@ impl FnCx<'_, '_> {
             _ => (self.temp("<spread>", h, lets), !is_class),
         };
         set_place_mode(&mut base, UseMode::Borrow);
+        let taken = self.spread_read.taken.clone();
         // A proxy's entries are its traps' (`spread_proxy.rs`).
         let read = self.proxy_source(&base, None, e.span, lets);
         let moves = moves && read.is_none();
@@ -400,6 +402,8 @@ impl FnCx<'_, '_> {
         }
         if fields.is_empty() && self.cx.spreads_extra_keys(d) {
             self.spread_read.fieldless = Some(base);
+        } else if is_class && !record_ok && !self.cx.may_gain_field(d) {
+            self.spread_read.fieldless = self.whole_source(&base, &taken, lets);
         }
         if let (Some(f), Some(_)) = (out.first_mut(), &order) {
             f.2.proxy = order;

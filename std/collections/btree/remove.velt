@@ -20,15 +20,21 @@ const MIN_LEAF: usize = F / 4;
 const MIN_INNER: usize = F / 4 - 1;
 
 /**
- * Removes the entry in physical slot `s` of `leaf` (`findLeaf` recorded the path to it;
+ * Removes the entry in physical slot `s` of `leaf` (`findLeaf` recorded the path to it, number `path`;
  * velt/collections/btree/leaf `leafFind` gives the slot).
  */
-export function removeAt<K extends Comparable<K>, V>(p: Pool<K, V>, leaf: u32, s: usize) {
+export function removeAt<K extends Comparable<K>, V>(
+  p: Pool<K, V>,
+  leaf: u32,
+  s: usize,
+  path: u64,
+) {
   // A deleted key or value is released (pool.velt). `liveFill` and `needsDrop` are constants
   // for the map's types: for numbers and strings the filler work below folds away.
   const live = p.liveFill();
   const slot = (leaf as usize) * F + s;
   const wasFill = live && p.isFill(slot);
+  p.ownPath(path);
   const first = needsDrop(p.fill[0]) && p.height > 0 && slotAtRank(p, leaf, 0) == slot;
   removeEntry(p, leaf, s);
   p.size--;

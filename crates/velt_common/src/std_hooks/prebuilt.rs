@@ -248,6 +248,7 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/sched_blocking",
             "std/lang/hooks/sched_budget",
             "std/lang/hooks/sched_cells",
+            "std/lang/hooks/sched_cells_names",
             "std/lang/hooks/sched_debug",
             "std/lang/hooks/sched_end",
             "std/lang/hooks/sched_exit",

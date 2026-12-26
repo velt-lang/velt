@@ -124,6 +124,20 @@ pub fn emit_parts_object(program: &vir::Program, opts: &CodegenOptions) -> Resul
     emit_object_for(program, &target, true, &mut vec![], None, false).map(|(obj, _)| obj)
 }
 
+/// How the symbol of an exported function ends that other objects of a link may define too, each
+/// a compile of the same function (veltc `std_cache/share.rs`): it is `linkonce_odr hidden`, and
+/// the linker keeps one.
+pub const SHARED: &str = "$shared";
+
+/// `program` as an object of which a release link takes what the program calls, each constant
+/// too: a prebuilt hook module's, whose tables came whole with any one of its functions
+/// ([`Target::data_sections`](target::Target)).
+pub fn emit_hook_object(program: &vir::Program, opts: &CodegenOptions) -> Result<Vec<u8>, String> {
+    let mut target = target::normalize(&opts.target)?.with_cpu(opts.cpu.as_deref())?;
+    target.data_sections = target.function_sections();
+    emit_object_for(program, &target, true, &mut vec![], None, false).map(|(obj, _)| obj)
+}
+
 /// An object that defines the exceptions' personality alone, for a release build whose own code
 /// has no pads but whose link takes std cache objects that name it ([`emit_served_object`]'s,
 /// which declare it; veltc `std_cache::personality`). `Ok(None)` on targets without it (Windows

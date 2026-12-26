@@ -11,6 +11,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use velt_build_cache::{Cache, Key, KeyHasher};
 use velt_vir::fingerprint::{Canon, Mode};
@@ -102,11 +103,12 @@ pub(in crate::driver) fn serve(
         compiled = stored.len();
         found.extend(stored);
     }
+    let catches = super::prebuilt_pair::catches(program);
     place.clear();
     let mut objects = vec![];
     let mut taken = vec![];
     for (i, path) in found {
-        if let Ok(object) = place.put(objects.len(), &path) {
+        if let Ok(object) = place.put(objects.len(), &path, catches) {
             objects.push(object);
             taken.push(i);
         }
@@ -149,13 +151,30 @@ pub(super) fn compile_missing(
         .map(|&(i, _, assumed)| compile::program_of(program, i, names, depth, assumed))
         .collect();
     let objects = compile::each(programs, cg, release);
-    (missing.into_iter().zip(objects))
+    let mut lost = 0;
+    let stored = (missing.into_iter().zip(objects))
         .filter_map(|((i, key, _), object)| {
-            let path = compile::store(cache, &key, &object.ok()?)?;
-            Some((i, path))
+            let path = compile::store(cache, &key, &object.ok()?);
+            lost += usize::from(path.is_none());
+            Some((i, path?))
         })
-        .collect()
+        .collect();
+    UNSTORED.fetch_add(lost, Ordering::Relaxed);
+    stored
 }
+
+/// Objects this process compiled that the cache didn't take: a full disk, a directory it may not
+/// write.
+static UNSTORED: AtomicUsize = AtomicUsize::new(0);
+
+/// What a build says, on stderr, that compiled objects the cache didn't take; `velt cache warm`
+/// looks for the words ([`NOT_STORED`]).
+pub(super) fn not_stored() -> Option<String> {
+    let n = UNSTORED.swap(0, Ordering::Relaxed);
+    (n > 0).then(|| format!("{n} of std's objects {NOT_STORED}"))
+}
+
+pub(crate) const NOT_STORED: &str = "could not be stored in the build cache";
 
 /// `work` of each of `items`, in their order, by the compiler's threads.
 fn on_threads<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {

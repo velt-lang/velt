@@ -1,0 +1,4 @@
+isolate_iterable_captured.velt:10:7: error: this closure changes captured `spreads`, but each worker runs its own copy of it
+isolate_iterable_captured.velt:22:16: what the workers run is installed here, and may call it
+isolate_iterable_captured.velt:17:9: error: this closure changes captured `loops`, but each worker runs its own copy of it
+isolate_iterable_captured.velt:22:16: what the workers run is installed here, and may call it
