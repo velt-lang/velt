@@ -593,8 +593,7 @@ pub(crate) struct Ctx<'m> {
     pub in_shared: Vec<DefId>,
     /// The lists and unions whose text is being written in place (body/expr/to_primitive_text.rs).
     pub texts_written: Vec<TyId>,
-    /// Callbacks a library runs on other threads, checked for changes through calls once
-    /// mutation inference is done (`ownership::local_async::changes`).
+    /// Callbacks a library runs on other threads, checked later (`local_async::changes`).
     pub crossing_callbacks: Vec<crate::ownership::Crossing>,
     /// The calls that install a value on the workers.
     pub value_installs: Vec<crate::ownership::ValueInstall>,
@@ -612,9 +611,10 @@ pub(crate) struct Ctx<'m> {
     /// The classes extending each class, directly or not (`ownership::locked::regions`), built
     /// on first use once every class is known.
     pub subclasses: Option<FxHashMap<DefId, Vec<DefId>>>,
-    /// The defs that are object types, kept up to date as defs are made (`ctx/classes.rs`): a
-    /// cache, not saved with a unit.
+    /// The defs that are object types (`ctx/classes.rs`): a cache, not saved with a unit.
     pub(crate) adt_defs: std::cell::RefCell<classes::AdtDefs>,
+    /// What a pass of `ownership::local_async` looks up in the whole program: a cache of the pass.
+    pub(crate) local_async: crate::ownership::WholeProgram,
     /// The member names symbols give (`crate::symbols`).
     pub symbol_keys: crate::symbols::KeyNames,
     /// The symbol constants that name members (`body/expr/spread_symbols.rs`), once asked for.
@@ -673,14 +673,14 @@ pub(crate) struct Ctx<'m> {
     pub(crate) kept_lists: Vec<crate::body::expr::kept_lists::KeptList>,
     /// Objects converted by copying their fields, and telling writes (`crate::object_copies`).
     pub object_copies: crate::object_copies::Copies,
+    pub(crate) whole: crate::object_copies::whole_copies::Whole, // Copies of instances that hide keys.
     /// What bodies do that lets a program hold an array method under another name.
     pub(crate) method_facts: crate::body::expr::proxy_method_values::MethodFacts,
     /// Functions that write a type parameter's field (`struct_tuples::check_field_writes`).
     pub param_field_writes: Vec<(DefId, TyId)>,
     /// Functions that make a type parameter's `Proxy` (`struct_tuples::check_proxy_targets`).
     pub param_proxy_targets: Vec<(DefId, TyId)>,
-    /// The spans of `hir::Program::throwing_ops`.
-    pub throwing_ops: rustc_hash::FxHashSet<velt_common::Span>,
+    pub throwing_ops: rustc_hash::FxHashSet<velt_common::Span>, // `hir::Program::throwing_ops`
     /// The spans of the `super.m(args)` calls (`hir::Program::super_calls`).
     pub super_calls: rustc_hash::FxHashSet<velt_common::Span>,
     /// Resolved type-parameter defaults (`crate::type_defaults`).

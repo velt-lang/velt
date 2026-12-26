@@ -1,0 +1,5 @@
+{ y: 2, s: 1, last: true } { y: 2, s: 1 } [ { y: 2, s: 1 }, { in: { y: 2, s: 1, last: true } } ] { y: 2, s: 1 }
+Ho { c: { y: 2, s: 1 }, d: { k: 1, y: 2, s: 1, last: true } } { y: 2, s: 1 } { y: 2, s: 1 } Map(1) { 'a' => { y: 2, s: 1, last: true } } { y: 2, s: 1 }
+{"y":2,"s":1,"last":true} [ [ 'y', 2 ], [ 's', 1 ] ] [ 2, 1 ] [ 'y', 's' ]
+{ y: 9, s: 1, last: true } [ [ 'y', 2 ], [ 's', 1 ], [ 'z', 3 ] ]
+3
