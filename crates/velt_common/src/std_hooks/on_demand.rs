@@ -163,9 +163,6 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     // A program's own symbol as a key of an `any` without `Proxy` (#5353): a record's table of
     // symbol keys, demanded where sema writes such a key.
     "std/lang/hooks/any_sym",
-    // `hasOwnProperty` and the rest of `Object.prototype` called through an `any` (#6581), demanded
-    // by sema for such a call.
-    "std/lang/hooks/any_own",
     // The transfer map (#3584), demanded by a construct that can start a transfer
     // (`Construct::Transfer`).
     "std/lang/hooks/transfer",

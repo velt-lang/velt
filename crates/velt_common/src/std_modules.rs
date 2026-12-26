@@ -104,8 +104,6 @@ table! {
     lang_hooks_any_object => "lang/hooks/any_object",
     lang_hooks_any_sym => "lang/hooks/any_sym",
     lang_hooks_any_ops => "lang/hooks/any_ops",
-    lang_hooks_any_own => "lang/hooks/any_own",
-    lang_hooks_any_own_proxy => "lang/hooks/any_own_proxy",
     lang_hooks_any_promise => "lang/hooks/any_promise",
     lang_hooks_any_record => "lang/hooks/any_record",
     lang_hooks_any_string_patterns => "lang/hooks/any_string_patterns",
