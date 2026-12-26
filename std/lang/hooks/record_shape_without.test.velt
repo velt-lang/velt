@@ -2,9 +2,24 @@
 // `velt test std/`: one shape for a pair, whichever thread asks first, and none when the places
 // a pair may take are full.
 import { describe, expect, it } from "velt/test";
-import { addressLoad, addressStore } from "velt/lang/intrinsics";
+import {
+  addressLoad,
+  addressStore,
+  recordShapeKey,
+  recordShapeLen,
+  strByteLen,
+  strWord0,
+  strWord1,
+  strWord2,
+} from "velt/lang/intrinsics";
 import { lastingZeroed } from "velt/lang/hooks/mem_raw";
-import { shapeWithout } from "velt/lang/hooks/record_shape_without";
+import {
+  blockDropped,
+  blockShape,
+  blockWithout,
+  shapeWith,
+  shapeWithout,
+} from "velt/lang/hooks/record_shape_without";
 
 /** A shape of `n` keys whose tags are 100, 101…, and each key's words its tag; never freed, as the
  * table names it from then on. */
@@ -21,6 +36,24 @@ function shape(n: usize): u64 {
     }
   }
   return s as u64;
+}
+
+/** A shape of the string literals `keys`, with their lengths as tags. */
+function named(keys: string[]): u64 {
+  const n = keys.length;
+  const s = shape(n);
+  // SAFETY: `shape` made room for `n` keys, which are static text.
+  unsafe {
+    for (let i: usize = 0; i < n; i++) {
+      const key = keys[i];
+      const at = (s as usize) + 8 + n * 8 + i * 24;
+      addressStore<u64>((s as usize) + 8 + i * 8, strByteLen(key) as u64);
+      addressStore<u64>(at, strWord0(key));
+      addressStore<u64>(at + 8, strWord1(key));
+      addressStore<u64>(at + 16, strWord2(key));
+    }
+  }
+  return s;
 }
 
 /** The tags of the shape at `s`, each checked against its key's words. */
@@ -71,6 +104,39 @@ describe("the shape without a key", () => {
     expect(tags(b)).toBe("100 103 ");
     expect(b % 8 == 0).toBe(true);
     expect(tags(shapeWithout(shape(1), 0))).toBe("");
+  });
+
+  it("is found for all the keys a pattern takes at once", () => {
+    const five = named(["a", "b", "key", "c", "children"]);
+    const taken = named(["children", "ref", "key"]);
+    const block = blockWithout(five, taken);
+    expect(blockDropped(block)).toBe(0b10100);
+    const left = blockShape(block);
+    expect(recordShapeLen(left)).toBe(3);
+    let keys = "";
+    for (let i: usize = 0; i < 3; i++) {
+      keys += recordShapeKey<string>(left, i);
+    }
+    expect(keys).toBe("abc");
+    expect(blockWithout(five, taken) == block).toBe(true);
+    // A shape with none of them is left as it is.
+    const none = blockWithout(left, taken);
+    expect(blockDropped(none)).toBe(0);
+    expect(blockShape(none) == left).toBe(true);
+  });
+
+  it("is kept with a literal key added, and not with one made at run time", () => {
+    const two = named(["a", "b"]);
+    const more = shapeWith(two, "children");
+    expect(recordShapeLen(more)).toBe(3);
+    let keys = "";
+    for (let i: usize = 0; i < 3; i++) {
+      keys += recordShapeKey<string>(more, i);
+    }
+    expect(keys).toBe("abchildren");
+    expect(shapeWith(two, "children") == more).toBe(true);
+    expect(shapeWith(two, "child") != more).toBe(true);
+    expect(shapeWith(two, "x" + String(keys.length)) == 0).toBe(true);
   });
 
   it("is one for all threads", async () => {
