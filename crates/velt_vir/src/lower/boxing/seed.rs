@@ -77,6 +77,9 @@ pub struct CountedSeed {
     /// A cycle collection looks into dynamic values, and the `any` tables say how
     /// (`CycleCapable::any_walked`).
     any_walked: bool,
+    /// The class hierarchies of `CycleCapable::in_cells`, all and those of its `only`. Not compared: no
+    /// live value carries them.
+    in_cells: [BTreeSet<String>; 2],
     /// A cycle collection may run code of the program (`CycleCapable::runs_code`).
     collections_run_code: bool,
     any_call_keys: BTreeSet<String>,
@@ -464,6 +467,10 @@ impl Cx<'_> {
             ],
             flags: flags.to_vec(),
             any_walked: cycles.0.as_ref().is_some_and(|c| c.any_walked),
+            in_cells: [
+                defs(&mut cycles.0.iter().flat_map(|c| c.in_cells.any.iter())),
+                defs(&mut cycles.0.iter().flat_map(|c| c.in_cells.only.iter())),
+            ],
             collections_run_code: cycles.0.as_ref().is_some_and(|c| c.runs_code),
             any_call_keys: any_call_keys.all().cloned().collect(),
             any_write_keys: any_write_keys.all().cloned().collect(),
@@ -594,6 +601,10 @@ impl Cx<'_> {
             let cycles = b.cycles.0.get_or_insert_with(Default::default);
             cycles.walked.extend(cycle_roots.iter().copied());
             cycles.any_walked |= seed.any_walked;
+            let [any, only] = &seed.in_cells;
+            let held = &mut cycles.in_cells;
+            (held.any).extend(named_defs(Some(any), HoldsDefs::Roots));
+            (held.only).extend(named_defs(Some(only), HoldsDefs::Roots));
             // Every pass finds the set anew (`Cx::cycle_analysis`), and keeps these.
             cycles.seeded = (cycle_roots.into_iter().collect(), seed.any_walked);
             cycles.runs_code |= seed.collections_run_code;

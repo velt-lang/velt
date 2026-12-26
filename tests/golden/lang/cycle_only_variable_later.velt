@@ -1,0 +1,31 @@
+// check: no leaks
+// As cycle_only_variable, with the variable declared first, a generic class and a subclass in it.
+class Box<T> {
+  constructor(public f: () => number, public v: T) {}
+}
+
+class Big extends Box<number[]> {
+  more = "more";
+}
+
+function first(i: number): number {
+  let a: Box<number> | null = null;
+  a = new Box(() => (a === null ? 0 : a.v), i);
+  return a.f();
+}
+
+function generic<T>(v: T, size: (v: T) => number): number {
+  const b = new Box<T>(() => size(b.v), v);
+  return b.f();
+}
+
+function sub(i: number): number {
+  const b: Box<number[]> = new Big(() => b.v.length, [i, i]);
+  return b.f() + (b instanceof Big ? b.more.length : 0);
+}
+
+let s = 0;
+for (let i = 0; i < 500; i++) {
+  s += first(i) + generic("abc", (v) => v.length) + generic([i], (v) => v[0]!) + sub(i);
+}
+console.log(s);

@@ -43,6 +43,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::cycles_keys::CycleKey;
+use super::cycles_parts::CellHeld;
 use super::cycles_scc::{cycle_through, cyclic_components};
 use crate::lower::{ice, Cx};
 
@@ -70,6 +71,8 @@ pub(in crate::lower) struct CycleCapable {
     pub(in crate::lower) roots: FxHashSet<DefId>,
     /// Those of `roots` on a cycle the collector can walk (cycles_walked.rs): the ones it tracks.
     pub(in crate::lower) walked: FxHashSet<DefId>,
+    /// Those of `walked` whose objects a captured variable's cell holds on a cycle (`Cx::cells_hold`).
+    pub(in crate::lower) in_cells: CellHeld,
     /// What an `any` or `unknown` holds is on such a cycle: the trace glue looks into dynamic values
     /// (`Cx::traces_any`), and every `any` table says how (weak_object.rs).
     pub(in crate::lower) any_walked: bool,
@@ -187,6 +190,16 @@ impl Cx<'_> {
         }
     }
 
+    /// Does a captured variable's cell hold an object of the tracked class `ty` on a cycle, and
+    /// (`true`) nothing else on one?
+    pub(in crate::lower) fn cells_hold(&self, ty: TyId) -> Option<bool> {
+        let root = self.root_of(ty)?;
+        crate::lower::record::answer("cells_hold", root, || {
+            let held = &self.boxing.cycles.0.as_ref()?.in_cells;
+            (held.any.contains(&root)).then(|| held.only.contains(&root))
+        })
+    }
+
     /// [`Self::cycle_class`] of the hierarchy whose root is `root`.
     pub(in crate::lower) fn cycle_root(&self, root: DefId) -> bool {
         crate::lower::record::answer("cycle_class", root, || {
@@ -237,7 +250,7 @@ impl Cx<'_> {
     /// where a program's code needs that type) counts as `()` here: an edge left out, so at worst a
     /// type on a cycle only through it stays out of the set (a leak, never a wrong free).
     ///
-    /// Last, the classes that have to be counted for it (`disposed_parts`).
+    /// Last, the classes that have to be counted for it (`disposed_parts`, `held_by_cells`).
     pub(in crate::lower) fn cycle_analysis(
         &mut self,
         witness: bool,
@@ -262,6 +275,8 @@ impl Cx<'_> {
         witnesses.sort();
         witnesses.dedup();
         let mut out = CycleCapable::default();
+        let mut alone = vec![];
+        let held = self.held_in_cells(&g, &comps, &edges);
         for i in comps.into_iter().flatten() {
             match g.nodes[i].clone() {
                 Node::Ty(t) if self.counted(t) => match self.kind(t) {
@@ -272,7 +287,7 @@ impl Cx<'_> {
                         out.tys.insert(t);
                     }
                 },
-                Node::Ty(_) => {}
+                Node::Ty(t) => alone.push(t),
                 Node::Closures(k) => {
                     out.closures.insert(k);
                 }
@@ -286,9 +301,12 @@ impl Cx<'_> {
             }
         }
         self.close_walked(&g, &mut out);
+        let owned = self.held_by_cells(alone, &held);
+        out.in_cells = held.of(&out.walked);
         self.unreduced.truncate(mark);
-        let disposed = self.disposed_parts(&g, &out.walked, &edges);
-        (out, witnesses, disposed)
+        let mut count = self.disposed_parts(&g, &out.walked, &edges);
+        count.extend(owned);
+        (out, witnesses, count)
     }
 
     /// The ownership graph of the program, its cyclic components (node indices) and its edges
