@@ -8,6 +8,7 @@
 
 use velt_vir::vir::{CAbi, CParam, CRet, ExternFn, Ty};
 
+use super::stored::{Place, Stored, StoredReloc, StoredSite, To, Uses};
 use super::{
     Code, CodeData, CodeLines, CodePosition, CodeReloc, CodeUnwind, Hole, Placed, SharedStatic,
     Target, TypeName,
@@ -26,6 +27,22 @@ impl Code {
         let mut from = bytes;
         let code = Code::get(&mut from)?;
         from.is_empty().then_some(code)
+    }
+}
+
+impl Stored {
+    /// Its bytes; `None` for one that uses something no native program has.
+    pub fn to_bytes(&self) -> Option<Vec<u8>> {
+        let mut out = Vec::with_capacity(self.bytes.len() + 256);
+        self.put(&mut out)?;
+        Some(out)
+    }
+
+    /// The `Stored` of [`Self::to_bytes`]' bytes, all of them.
+    pub fn from_bytes(bytes: &[u8]) -> Option<Stored> {
+        let mut from = bytes;
+        let stored = Stored::get(&mut from)?;
+        from.is_empty().then_some(stored)
     }
 }
 
@@ -201,6 +218,11 @@ macro_rules! fields {
     };
 }
 
+fields!(Stored { bytes; align, relocs, sites, seh_rets, unwind, lines, start, contained, uses });
+fields!(StoredReloc { ; at, kind, addend, to });
+fields!(StoredSite { ; ret_addr, pad, catch });
+fields!(Place { ; file, line, col });
+fields!(Uses { ; calls, addresses, extern_calls, extern_addresses, statics, returns });
 fields!(CodeReloc { ; at, kind, addend, target });
 fields!(CodeData { bytes; align, relocs });
 fields!(SharedStatic { bytes; id, symbol, import, c_global, align });
@@ -352,6 +374,44 @@ impl Item for u128 {
     }
     fn get(from: &mut &[u8]) -> Option<u128> {
         Some(u128::from_le_bytes(take(from, 16)?.try_into().ok()?))
+    }
+}
+
+impl Item for To {
+    fn put(&self, out: &mut Vec<u8>) -> Option<()> {
+        let (kind, n) = match self {
+            To::Own(at) => (0u8, *at),
+            To::Ref(n) => (1, *n),
+            To::Storage(n) => (2, *n),
+            To::CLibrary(n) => (3, *n),
+            To::Lib(name) => {
+                4u8.put(out)?;
+                return name.put(out);
+            }
+            To::Known(name) => {
+                5u8.put(out)?;
+                return name.put(out);
+            }
+            To::Resume => return 6u8.put(out),
+            To::Raise => return 7u8.put(out),
+            To::Slot => return 8u8.put(out),
+        };
+        kind.put(out)?;
+        n.put(out)
+    }
+    fn get(from: &mut &[u8]) -> Option<To> {
+        Some(match u8::get(from)? {
+            0 => To::Own(Item::get(from)?),
+            1 => To::Ref(Item::get(from)?),
+            2 => To::Storage(Item::get(from)?),
+            3 => To::CLibrary(Item::get(from)?),
+            4 => To::Lib(Item::get(from)?),
+            5 => To::Known(Item::get(from)?),
+            6 => To::Resume,
+            7 => To::Raise,
+            8 => To::Slot,
+            _ => return None,
+        })
     }
 }
 

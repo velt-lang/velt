@@ -3,12 +3,19 @@
 //! them optimized side by side. Everything that needs the program as a whole comes before it or
 //! reads the notes the functions leave.
 
+mod compare;
+mod key;
+#[cfg(test)]
+mod key_tests;
+
 use std::collections::BTreeMap;
 use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
 use velt_codegen_cl::{CodeCache, Ready};
 use velt_vir::vir;
+
+use compare::Compare;
 
 use super::{cpu_check, memory, vir_key, BuildError, BuildOptions, Emit, Session};
 use crate::backend::Backend;
@@ -31,6 +38,20 @@ pub(super) fn run(
     opts: &BuildOptions,
     program: &mut vir::Program,
 ) -> Result<Ready, BuildError> {
+    let (ready, compare) = run_with(sess, opts, program, &Compare::wanted)?;
+    if let Some(compare) = compare {
+        compare.write().map_err(BuildError::Failed)?;
+    }
+    Ok(ready)
+}
+
+/// [`run`], with the rows of `comparing`'s answer for the program and the build's own part.
+fn run_with(
+    sess: &mut Session,
+    opts: &BuildOptions,
+    program: &mut vir::Program,
+    comparing: &dyn Fn(&vir::Program, &dyn Fn() -> String) -> Option<Compare>,
+) -> Result<(Ready, Option<Compare>), BuildError> {
     let t = Instant::now();
     let target = opts.target();
     let required = Backend::Cranelift
@@ -48,6 +69,12 @@ pub(super) fn run(
         plan.run_now(program, id, &mut passes);
     });
     sess.record("optimize", t);
+    let build = || {
+        let compiler = crate::build_cache::compiler_identity();
+        let cpu = (&target, &opts.cpu, required, cg.optimize);
+        format!("{compiler:?} {cpu:?}")
+    };
+    let compare = comparing(program, &build);
 
     let t = Instant::now();
     memory::give_back_sooner();
@@ -58,6 +85,7 @@ pub(super) fn run(
         target,
         passes: Mutex::new(passes),
         failed: Mutex::default(),
+        compare,
     };
     let cache = crate::build_cache::cache().map(crate::build_cache::Functions);
     let cache = cache.as_ref().map(|c| c as &dyn CodeCache);
@@ -74,7 +102,7 @@ pub(super) fn run(
     if let Some(to) = velt_opt::remove_unused_noted(program, ready.notes()) {
         ready.renumbered(to);
     }
-    Ok(ready)
+    Ok((ready, steps.compare))
 }
 
 /// What a function goes through before it is compiled.
@@ -87,10 +115,14 @@ struct Steps {
     passes: Mutex<velt_opt::PassTimings>,
     /// What the verifier has to say, by function.
     failed: Mutex<BTreeMap<u32, String>>,
+    compare: Option<Compare>,
 }
 
 impl velt_codegen_cl::Prepare for Steps {
     fn change(&self, program: &vir::Program, id: vir::FuncId, func: &mut vir::Function) {
+        if let Some(compare) = &self.compare {
+            compare.before(program, id, func, &self.plan);
+        }
         let mut t = velt_opt::PassTimings::new();
         velt_common::ice::noting(
             func,
@@ -115,6 +147,12 @@ impl velt_codegen_cl::Prepare for Steps {
             lock(&self.failed).insert(id.0, why.clone());
             why
         })
+    }
+
+    fn finished(&self, made: &velt_codegen_cl::Finished<'_>) {
+        if let Some(compare) = &self.compare {
+            compare.finished(made);
+        }
     }
 }
 

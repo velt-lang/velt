@@ -170,6 +170,17 @@ impl<'p> Env<'p> {
         }
     }
 
+    /// The facts about `func`'s parameters its callers give, spelled out.
+    pub fn facts(&self, func: &Function) -> String {
+        (self.params.get(&func.symbol)).map_or_else(String::new, |f| format!("{f:?}"))
+    }
+
+    /// The twins calls of the formatters among `calls` may turn into.
+    pub fn twins(&self, calls: &[&Callee]) -> Vec<velt_vir::vir::FuncId> {
+        let of = (self.formatters.iter()).filter(|p| calls.contains(&p.float()));
+        of.filter_map(print::Formatter::twin).collect()
+    }
+
     fn symbol(&self, id: ExternId) -> &str {
         self.externs
             .get(id.0 as usize)

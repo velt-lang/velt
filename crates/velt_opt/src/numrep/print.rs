@@ -34,6 +34,19 @@ pub(super) struct Formatter {
     at: usize,
 }
 
+impl Formatter {
+    pub(super) fn float(&self) -> &Callee {
+        &self.float
+    }
+
+    pub(super) fn twin(&self) -> Option<FuncId> {
+        match self.twin {
+            Callee::Func(twin) => Some(twin),
+            _ => None,
+        }
+    }
+}
+
 /// The float formatters' hooks and their twins, which take `x as i64`: (float one, twin, whether
 /// the float one prints `-0` as `-0`, the index of the number among the arguments), each taking
 /// the number at the same place. A float formatter takes its first twin the program has.

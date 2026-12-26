@@ -94,7 +94,7 @@ pub(crate) struct Compiling<'a> {
 }
 
 /// A definition's start that no line is counted from: it is in no file.
-const NOWHERE: vir::SrcLoc = vir::SrcLoc {
+pub(crate) const NOWHERE: vir::SrcLoc = vir::SrcLoc {
     file: u32::MAX,
     line: 0,
     col: 0,
