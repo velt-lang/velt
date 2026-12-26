@@ -210,8 +210,11 @@ impl FnCx<'_, '_> {
     pub(super) fn note_field_write(&mut self, ty: TyId, prop: &ast::Ident) {
         // A record's value read by a key it may lack (`r.a.n = 1`) is one that is there.
         let ty = self.cx.ty.opt_payload(ty).unwrap_or(ty);
+        let mut checkable = true;
         let ty = match self.cx.ty.kind(ty) {
             TyKind::Param(_) => {
+                // `frozen_write_check` says which ones are tested.
+                checkable = false;
                 if let Some(f) = self.body_def {
                     self.cx.param_field_writes.push((f, ty));
                 }
@@ -231,7 +234,7 @@ impl FnCx<'_, '_> {
                 name: prop.name.clone(),
                 span: prop.span,
                 dynamic: false,
-                checkable: true,
+                checkable,
                 view: false,
                 iface: None,
                 holder: None,
