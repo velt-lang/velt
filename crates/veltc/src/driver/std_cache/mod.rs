@@ -657,11 +657,11 @@ mod tests {
         };
         let (a, b) = (file("a"), file("b"));
         let read = |p: &std::path::Path| std::fs::read_to_string(p).unwrap();
-        let first = place.put(0, &a).unwrap();
+        let first = place.put_named("0", &a).unwrap();
         assert_eq!(first, place.dir.join("0.o"));
-        assert_eq!(read(&place.put(1, &a).unwrap()), "a");
-        assert_eq!(read(&place.put(0, &b).unwrap()), "b");
+        assert_eq!(read(&place.put_named("1", &a).unwrap()), "a");
+        assert_eq!(read(&place.put_named("0", &b).unwrap()), "b");
         assert_eq!((read(&a), read(&b)), ("a".into(), "b".into()));
-        assert!(place.put(2, &tmp.path().join("gone")).is_err());
+        assert!(place.put_named("2", &tmp.path().join("gone")).is_err());
     }
 }

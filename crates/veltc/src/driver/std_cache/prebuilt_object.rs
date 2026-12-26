@@ -86,7 +86,7 @@ fn world(
     heap: ObjectHeap,
 ) -> Result<(vir::Program, Option<vir::Program>, Built), String> {
     let wasm = velt_codegen_llvm::is_wasm(target);
-    let host = js_host(target);
+    let host = super::shipped::js_host(target);
     let hooks: Vec<usize> = prebuilt::of_object(module_entry, wasm, host)
         .map(|(i, _)| i)
         .collect();
@@ -789,12 +789,6 @@ fn reached(program: &vir::Program) -> (Vec<usize>, Vec<usize>) {
         }
     }
     (externs.into_iter().collect(), statics.into_iter().collect())
-}
-
-/// Is `target` a JS host's (wasm32-unknown-unknown), whose executor's object also serves the
-/// turns the host drives (`prebuilt::HOST_MODULES`)?
-pub(super) fn js_host(target: &str) -> bool {
-    target.trim() == "wasm32-unknown-unknown"
 }
 
 #[cfg(test)]

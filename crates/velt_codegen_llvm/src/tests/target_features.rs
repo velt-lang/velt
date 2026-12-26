@@ -166,7 +166,7 @@ fn a_shared_function_is_one_per_program_on_every_object_format() {
         let mut fb = FuncBuilder::export(name, &[], I32);
         let b = fb.block();
         let w = fb.local(I32);
-        fb.assign(b, w, Rvalue::Use(Operand::Const(Const::Int(1), I32)));
+        fb.assign(b, w, Rvalue::Use(Operand::Const(Const::int(1), I32)));
         fb.ret(b, copy_local(w));
         pb.add(fb.finish());
     }
