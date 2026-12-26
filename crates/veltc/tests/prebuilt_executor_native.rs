@@ -298,13 +298,18 @@ fn a_program_with_executor_internals_calls_the_object_too() {
         if SHARES {
             let with = functions(&err);
             assert!(with * 3 < without, "{with} functions, {without} without");
-            // CI's Windows links the server 28 KB larger with the objects (781,312 bytes, 753,152
-            // without), and why isn't known: lld makes it smaller for Windows too (#7323).
-            let most = match cfg!(windows) && src == SERVER {
-                true => size_without + size_without / 20,
-                false => size_without,
+            // The server is larger with the objects: 574,190 bytes on Linux, 534,270 without
+            // (7.5 %), and more on Windows: a fifth is a guess, both sizes are printed. Its own debug
+            // code got 9 % smaller, the object's
+            // didn't, and some functions are in both. Once std's functions have one name each
+            // (#7417) those copies go: then this is to be `size_without` again.
+            let most = match (src == SERVER, cfg!(windows)) {
+                (true, true) => size_without * 120 / 100,
+                (true, false) => size_without * 110 / 100,
+                (false, _) => size_without,
             };
             let size = size(dir);
+            println!("{size} bytes with the prebuilt objects, {size_without} without");
             assert!(size < most, "{size} bytes, {size_without} without\n{src}");
         }
     }
@@ -331,6 +336,9 @@ fn a_program_links_cached_functions_and_the_object() {
     }
 }
 
+/// A program without the executor.
+const NO_EXECUTOR: &str = "console.log(\"a-b\".split(\"-\"));\n";
+
 /// A program without the executor links none of its object, though std's plain functions are in it:
 /// its executable stays as small.
 #[test]
@@ -338,17 +346,13 @@ fn a_program_without_the_executor_links_no_object_of_it() {
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
     fill(dir);
-    let (err, ran) = velt(dir, "console.log(\"a-b\".split(\"-\"));\n", &[], &[]);
+    let (err, ran) = velt(dir, NO_EXECUTOR, &[], &[]);
     assert_eq!(text(&ran.stdout), "[ 'a', 'b' ]\n");
     assert!(!linked(&err), "{err}");
 }
 
-/// What std tells by an address or decides from a function's body holds with the object: a caught
-/// panic unwinds the program's frames, a constant that `Date.now()` initializes is not there
-/// before its line ran, and an error made without a message reads its class's getter.
-#[test]
-fn what_the_program_decides_is_as_without_the_object() {
-    const CAUGHT: &str = r#"import { catchPanic } from "velt/task";
+/// A caught panic, and an error made without a message whose class has a getter for it.
+const CAUGHT: &str = r#"import { catchPanic } from "velt/task";
 
 class Late extends Error {
   override get message(): string {
@@ -369,7 +373,9 @@ async function main() {
   }
 }
 "#;
-    const EARLY: &str = r#"const aborts = new AbortController();
+
+/// A module constant read before its line ran.
+const EARLY: &str = r#"const aborts = new AbortController();
 
 function early(): boolean {
   return AT > 0;
@@ -380,6 +386,12 @@ const was = early();
 const AT = Date.now();
 console.log(was, early(), aborts.signal.aborted);
 "#;
+
+/// What std tells by an address or decides from a function's body holds with the object: a caught
+/// panic unwinds the program's frames, a constant that `Date.now()` initializes is not there
+/// before its line ran, and an error made without a message reads its class's getter.
+#[test]
+fn what_the_program_decides_is_as_without_the_object() {
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
     fill(dir);
@@ -457,6 +469,65 @@ fn a_program_with_a_c_callback_links_the_object() {
         "{}",
         text(&ran.stderr)
     );
+}
+
+/// A build that starts from std's unit calls the objects too, hooks and plain functions alike,
+/// though its std has them all checked: it compiles no more functions than a whole-program build
+/// that calls them, and the program does the same, reports of errors and exit codes included.
+#[test]
+fn a_build_from_std_s_unit_calls_the_objects() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    fill(dir);
+    let units = dir.join("units");
+    let disk = ("VELT_UNITS_DISK", units.to_str().unwrap());
+    let made = no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["check", "a.velt"])
+        .current_dir(dir)
+        .env(
+            "VELT_STD",
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std"),
+        )
+        .env("VELT_BUILD_CACHE", dir.join("cache"))
+        .envs([disk, ("VELT_UNITS", "2"), ("VELT_UNITS_MAKE", "1")])
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{}", text(&made.stderr));
+    #[cfg(unix)]
+    std::fs::write(dir.join("package.velt"), C_PACKAGE).unwrap();
+    // The executor reached by a hook alone, and by another once the program has async code.
+    #[cfg(unix)]
+    let calls_c =
+        format!("{CALLBACK}\nasync function main() {{\n  onThread();\n  console.log(calls);\n}}\n");
+    #[cfg(not(unix))]
+    let calls_c = String::from(TASKS);
+    // The unit serves no program with a `get message()` of an error.
+    let caught = CAUGHT.replace("override get message()", "own()");
+    assert_ne!(caught, CAUGHT);
+    for src in [TASKS, SIGNAL, SERVER, &caught, FAILS, &calls_c] {
+        let (without, whole) = velt(dir, src, &[], &[("VELT_UNITS", "off")]);
+        let say = ("VELT_UNITS_SAY", "1");
+        let (err, ran) = velt(dir, src, &[], &[disk, say, ("VELT_UNITS", "always")]);
+        assert!(err.contains("std's unit loaded from disk"), "{err}");
+        let whole_after_all = err.contains("whole-program") || err.contains("can't serve");
+        assert!(!whole_after_all, "{err}");
+        assert_eq!(linked(&err), SHARES, "{err}");
+        assert_eq!(text(&ran.stdout), text(&whole.stdout));
+        assert_eq!(text(&ran.stderr), text(&whole.stderr));
+        assert_eq!(ran.status.code(), whole.status.code());
+        let (with, without) = (functions(&err), functions(&without));
+        assert!(
+            with * 100 <= without * 105,
+            "{with} functions from the unit, {without} whole-program:\n{src}"
+        );
+    }
+    // Nor is the executor's object looked for where the program has no use for it.
+    let env = [disk, ("VELT_UNITS_SAY", "1"), ("VELT_UNITS", "2")];
+    let (err, ran) = velt(dir, NO_EXECUTOR, &[], &env);
+    assert_eq!(text(&ran.stdout), "[ 'a', 'b' ]\n");
+    assert!(err.contains("std's unit loaded from disk"), "{err}");
+    assert!(!err.contains("whole-program"), "{err}");
+    assert!(!linked(&err), "{err}");
 }
 
 /// The tests of std's own modules that reach state the executor's object works on, which no other

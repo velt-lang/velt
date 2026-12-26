@@ -86,7 +86,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             lw.scopes.clear();
             return lw.finish_export();
         }
-        let (ret, throws) = (f.ret, f.throws);
+        let (ret, throws) = (f.ret, lw.cx.fn_throws(def, &[]));
         let abi = lw.cx.ret_abi(ret, throws);
         lw.push_scope(ScopeKind::Block);
         // Whether `main` (or a module initializer) reaches promises or tasks: everything else is
@@ -154,7 +154,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// result there; else yields the exit code.
     fn call_main(&mut self, def: DefId, state: Option<vir::Local>) -> Operand {
         let f = self.cx.fn_def(def);
-        let (ret, throws) = (f.ret, f.throws);
+        let (ret, throws) = (f.ret, self.cx.fn_throws(def, &[]));
         // A synchronous `main` runs outside read mode (`Work::Checked`).
         let fid = self.cx.func_for_direct(def, vec![], super::LkMode::Plain);
         let abi = self.cx.ret_abi(ret, throws);
@@ -235,7 +235,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let code = if f.is_async {
             lw.async_main_tail(def, Operand::Copy(Place::local(state)))
         } else {
-            let (ret, throws) = (f.ret, f.throws);
+            let (ret, throws) = (f.ret, lw.cx.fn_throws(def, &[]));
             let abi = lw.cx.ret_abi(ret, throws);
             let ty = sync_root_ty(abi.ret, abi.out, throws);
             let s = lw.temp(ty);
@@ -287,7 +287,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let f = self.cx.fn_def(def);
         let ret = self.cx.async_result(f);
         let res = proj(&self.operand_place(a, Ty::Ptr), Proj::Deref(info.result));
-        match self.cx.fn_throws(f, &[]) {
+        match self.cx.fn_throws(def, &[]) {
             Some(err) => {
                 let t = self.copy_to_temp(Operand::Copy(res), info.result);
                 self.uncaught_check(t, ret, err)
@@ -508,10 +508,23 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 proj: vec![Proj::Deref(Ty::Agg(crate::vir::STR_AGG))],
             }
         } else {
-            let name = std_class.unwrap_or_else(|| self.cx.type_name(err));
+            let name = self.error_shown_class(err);
             let s = self.str_lit(&name);
             Place::local(self.copy_to_temp(s, Ty::Agg(crate::vir::STR_AGG)))
         }
+    }
+
+    /// The name of error class `err` as an error of exactly that class shows it: a standard
+    /// library class stands for the error Node throws ([`Self::error_class_name`]).
+    pub(super) fn error_shown_class(&mut self, err: TyId) -> String {
+        if self.is_json_error(err) {
+            return "SyntaxError".to_string();
+        }
+        let std_class = match self.cx.kind(err) {
+            TyKind::Adt(d, _) => self.cx.std_error_class(d),
+            _ => None,
+        };
+        std_class.unwrap_or_else(|| self.cx.type_name(err))
     }
 
     /// The hook `uncaughtHeader(e, cls)` of the error at `ep` (a class extending `Error`),

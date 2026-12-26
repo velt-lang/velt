@@ -1,0 +1,13 @@
+// A type that would grow without end is no error where nothing uses it, also in a program whose
+// objects can form a cycle: what may be on one is looked for over all types.
+type Grown<X> = { v: X; next: Grown<{ x: X }> | null };
+type Named = Grown<number>;
+interface Holder {
+  held: Named;
+}
+class Node {
+  next: Node | null = null;
+}
+const a = new Node();
+a.next = a;
+console.log(a.next === a);

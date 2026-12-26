@@ -217,7 +217,7 @@ pub(super) fn constant_aggregates(func: &Function) -> Vec<Option<Vec<Option<i128
                 if pl.proj.is_empty() {
                     let consts = ops.iter().map(|op| match op {
                         Operand::Const(velt_vir::vir::Const::Int(c), t) if unsigned(*t) => {
-                            Some(crate::constfold::normalize(*c, *t))
+                            Some(crate::constfold::normalize(c.get(), *t))
                         }
                         _ => None,
                     });

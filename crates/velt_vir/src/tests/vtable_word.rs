@@ -453,7 +453,7 @@ fn reported_after_construction(make: impl Fn(&Place, &Stmt) -> Stmt) -> Vec<Stri
 }
 
 fn null() -> Rvalue {
-    Rvalue::Use(Operand::Const(Const::Int(0), Ty::Ptr))
+    Rvalue::Use(Operand::Const(Const::int(0), Ty::Ptr))
 }
 
 #[test]
@@ -494,8 +494,8 @@ fn a_store_into_the_word_at_the_end_of_a_longer_place_is_reported() {
 fn a_fill_or_a_copy_over_a_constructed_object_is_reported() {
     let fill = reported_after_construction(|p, _| Stmt::MemSet {
         dst: Operand::Copy(Place::local(p.local)),
-        byte: Operand::Const(Const::Int(0), Ty::U8),
-        len: Operand::Const(Const::Int(8), Ty::U64),
+        byte: Operand::Const(Const::int(0), Ty::U8),
+        len: Operand::Const(Const::int(8), Ty::U64),
     });
     assert_eq!(fill.len(), 1, "{fill:?}");
     let copy = reported_after_construction(|p, _| Stmt::MemCopy {

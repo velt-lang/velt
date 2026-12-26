@@ -111,8 +111,8 @@ pub(crate) fn frozen_mark_reads(function: &vir::Function) -> Vec<bool> {
                     Rvalue::Binary(
                         vir::BinOp::PtrAdd,
                         Operand::Copy(_),
-                        Operand::Const(vir::Const::Int(-8), _)
-                    )
+                        Operand::Const(vir::Const::Int(n), _)
+                    ) if n.get() == -8
                 );
                 if !offset {
                     ok[d] = false;
@@ -123,10 +123,10 @@ pub(crate) fn frozen_mark_reads(function: &vir::Function) -> Vec<bool> {
             if let Rvalue::Binary(
                 vir::BinOp::BitAnd,
                 Operand::Copy(p),
-                Operand::Const(vir::Const::Int(RC_FROZEN), _),
+                Operand::Const(vir::Const::Int(bit), _),
             ) = rvalue
             {
-                if let Some(l) = mark(p) {
+                if let Some(l) = mark(p).filter(|_| bit.get() == RC_FROZEN) {
                     tests[l] += 1;
                 }
             }
@@ -189,8 +189,8 @@ fn other_locals(stmt: Option<&Stmt>, term: Option<&Terminator>, f: &mut impl FnM
         Some(Terminator::Call {
             callee, args, dest, ..
         }) => {
-            if let vir::Callee::Ptr { target, .. } = callee {
-                operand_locals(target, f);
+            if let vir::Callee::Ptr(through) = callee {
+                operand_locals(&through.target, f);
             }
             args.iter().for_each(|o| operand_locals(o, f));
             if let Some(d) = dest {

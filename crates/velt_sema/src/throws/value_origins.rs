@@ -491,6 +491,7 @@ impl Origins {
                 ThrowSrc::Defaults(d, ..) => (3, d.0, None),
                 ThrowSrc::Indirect(t, site, _) => (4, t.0, *site),
                 ThrowSrc::AnyCall(_) => (5, 0, None),
+                ThrowSrc::Through(t, _) => (6, t.0, None),
             };
             seen.insert((of, s.span()))
         });

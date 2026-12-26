@@ -21,7 +21,8 @@
 //!   interface method, by its joined mode), and a call of a function of the program whose body
 //!   changes that parameter (followed the same way, an `async` one too), and a closure the
 //!   callback makes, whose captures and, when it is passed to a call with a reached argument
-//!   (`users.forEach((u) => …)`), whose parameters stand for what the callback reached, and a
+//!   (`users.forEach((u) => …)`), whose parameters stand for what the callback reached where that
+//!   may be of their type (`super::passed`), and a
 //!   constructor of the program (also an inherited one) that changes what it is given.
 //!
 //! The error names the field written, and suggests sharing the object. Not reported: what a
@@ -46,8 +47,9 @@ use crate::ownership::local_closures::walk::{self, Visit};
 
 use super::change_messages::{report, text, written_call};
 use super::events::{Event, Events};
-pub(super) use super::fn_names::{callee_name, qualified_name};
+use super::fn_names::callee_name;
 use super::held_types::shares;
+pub(super) use super::memo::Memo;
 use super::reach::{constructor, plain, reached_locals, reaches};
 use super::readers::reader;
 use super::record::writer;
@@ -62,7 +64,9 @@ const MAX_DEPTH: u32 = 48;
 /// Report the changes the recorded crossing callbacks make to what they captured (module
 /// docs). Runs after `infer_modes`.
 pub(crate) fn check_crossing_changes(cx: &mut Ctx) {
+    crate::check_work::add_crossing_check();
     crate::body::lazy_std::prepare_walk(cx);
+    cx.local_async = Default::default();
     let mut list = std::mem::take(&mut cx.crossing_callbacks);
     super::worker_writes::check_worker_writes(cx, &mut list);
     if list.is_empty() {
@@ -80,10 +84,10 @@ pub(crate) fn check_crossing_changes(cx: &mut Ctx) {
         return;
     }
     // Before any body is taken out of `cx.defs` below, so that every store is seen.
-    let lits = std::rc::Rc::new(super::targets::Literals::scan(cx));
+    let lits = super::WholeProgram::literals(cx);
     let roots: Vec<DefId> = list.iter().map(|x| x.closure).collect();
     let keyed = super::keyed::keyed_fields(cx, &lits, &roots);
-    let fed = std::rc::Rc::new(super::fed::fed_fields(cx, keyed.keys().copied().collect()));
+    let fed = std::rc::Rc::new(super::WholeProgram::fed(cx, keyed.keys().copied()));
     let fed_sites = std::rc::Rc::new(keyed);
     let mut reported: FxHashSet<(DefId, String)> = FxHashSet::default();
     // Asked of each callback first, with answers kept from one to the next: a program's callbacks
@@ -175,48 +179,6 @@ pub(super) type Roots = FxHashMap<LocalId, (Root, bool)>;
 pub(super) struct Root {
     pub local: LocalId,
     pub ty: TyId,
-}
-
-/// What the walks of one callback remember: whether a function changes its parameter (given
-/// whether the argument may be the captured value itself), and whether one returns new values.
-#[derive(Default)]
-pub(super) struct Memo {
-    pub(super) calls: FxHashMap<(DefId, usize, bool, TyId), Option<String>>,
-    pub fresh: FxHashMap<DefId, bool>,
-    /// What the values of a type may hold, one for all the walks of a pass.
-    pub(super) types: std::rc::Rc<super::held_types::HeldTypes>,
-    /// Answers kept from one callback to the next (`super::settled`), for a check that only asks
-    /// whether there is a change; `None`: each callback's walks are its own.
-    pub settled: Option<super::settled::Settled>,
-    /// For a walk that makes a message: what was settled before it. Where that is no change, the
-    /// walk needn't look.
-    pub(super) before: Option<super::settled::Settled>,
-    /// The fields some code stores a value that is not new in (fed.rs), found once per check;
-    /// `None`: any field may be.
-    pub fed: std::rc::Rc<Option<FxHashSet<super::fed::Field>>>,
-    /// The functions object literals store in their fields (targets.rs), found once per check.
-    pub lits: std::rc::Rc<super::targets::Literals>,
-    /// Where each field fed by key was first fed (keyed.rs), for the error.
-    pub fed_sites: std::rc::Rc<FxHashMap<super::fed::Field, super::keyed::Site>>,
-    /// The site of the field fed by key that the last [`super::reach::reaches`] went through.
-    pub via_site: Option<super::keyed::Site>,
-    /// Roots of the outermost body whose reads carry no use mode: module-level variables read
-    /// as locals (`super::worker_roots`). A call given one is judged by what its callee does to
-    /// that parameter, as mutation inference gave no mode at the call.
-    pub modeless: FxHashSet<LocalId>,
-    /// A container a reached value is stored in (`out.push(x)`, `box.f = x`) is reached too: the
-    /// checks that report an error do so, conservatively; the answers that change code
-    /// generation (`super::record`) don't.
-    pub held: bool,
-    /// Only a change that is known counts (`super::spawned`): a part of a type that may be anything
-    /// (`any`, a type parameter) is not taken to hold the root.
-    pub exact: bool,
-    /// Of those, the module constants that hold a function.
-    pub fns: FxHashMap<LocalId, DefId>,
-    /// How many closures the walk is in to see what they return ([`super::reach`]).
-    pub closures: u8,
-    /// Every change of a root is wanted, not only the first (`super::worker_late`).
-    pub every: bool,
 }
 
 /// One change in a body: (root, where, the place written, the call, where a field fed by key got it).
@@ -406,9 +368,11 @@ pub(super) fn changes(
                     .collect();
                 if let Some(&r) = passed.get(&k) {
                     for p in kf.params.iter().skip(kf.captures.len()) {
-                        let t = kf.body.locals[p.local.0 as usize].ty;
-                        let direct = super::reach::is_part(cx, t, r.ty, memo);
-                        kroots.entry(p.local).or_insert((r, direct));
+                        // Handed what the argument holds, or a value of the callback's own.
+                        let ty = kf.body.locals[p.local.0 as usize].ty;
+                        if let Some(direct) = super::passed::handed(cx, r.ty, ty, memo) {
+                            kroots.entry(p.local).or_insert((r, direct));
+                        }
                     }
                 }
                 let mut inner = vec![];

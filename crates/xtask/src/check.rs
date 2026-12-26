@@ -18,19 +18,20 @@ mod goldens;
 mod halves;
 mod shard;
 mod test_archive;
+mod units;
 
-/// The parts of the gate to run: `all`, or a comma-separated list of `lint` (`cargo fmt`,
-/// clippy), `test` (build, unit and integration tests, doctests, `velt fmt --check`, the VS Code
-/// extension's `npm test`, smoke test), `golden` (the end-to-end goldens, and the VIR identity,
-/// which builds every golden too: in CI the golden job, or the golden shards, finish well before
-/// the test job, so it runs there instead of after the unit tests), `wasm` (the
-/// WebAssembly goldens alone, which `test` otherwise runs with veltc's other tests; the merge
-/// queue and the nightly run them in parallel shards of their own) and `identity` (the VIR
-/// identity alone, which a pull request comparing every golden runs in shards of its own, beside
-/// the goldens': `golden` then runs with `VELT_VIR_IDENTITY=skip`). `all` is the first three.
-/// `test` is `nextest` (the unit and integration tests) and `steps` (its other steps), which the
-/// merge queue runs in jobs of their own ([`crate::queue_checks`]); `unit` and `integration` are
-/// the two halves of `nextest` (check/halves.rs).
+/// The parts of the gate to run: `all`, or a comma-separated list of `lint` (`cargo fmt`, clippy),
+/// `test` (build, unit and integration tests, doctests, `velt fmt --check`, the VS Code extension's
+/// `npm test`, smoke test), `golden` (the end-to-end goldens, and the VIR identity, which builds
+/// every golden too: in CI the golden job, or the golden shards, finish well before the test job,
+/// so it runs there instead of after the unit tests), `wasm` (the WebAssembly goldens alone, which
+/// `test` runs too; the queue and the nightly run them in parallel shards of their own) and
+/// `identity` (the VIR identity alone, which a pull request comparing every golden runs in shards
+/// of its own, beside the goldens': `golden` then runs with `VELT_VIR_IDENTITY=skip`) and `units`
+/// (check/units.rs). `all` is the first three. `test` is `nextest` (the unit and integration tests)
+/// and `steps` (its other steps), which the merge queue runs in jobs of their own
+/// ([`crate::queue_checks`]); `unit` and `integration` are the two halves of `nextest`
+/// (check/halves.rs).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Parts {
     lint: bool,
@@ -38,6 +39,7 @@ pub struct Parts {
     golden: bool,
     wasm: bool,
     identity: bool,
+    units: bool,
     steps: bool,
     /// Which tests `test` stands for.
     half: Half,
@@ -54,6 +56,7 @@ enum Part {
     Golden,
     Wasm,
     Identity,
+    Units,
 }
 
 impl Parts {
@@ -65,6 +68,7 @@ impl Parts {
                 golden: true,
                 wasm: false,
                 identity: false,
+                units: false,
                 steps: true,
                 half: Half::Both,
             });
@@ -75,6 +79,7 @@ impl Parts {
             golden: false,
             wasm: false,
             identity: false,
+            units: false,
             steps: false,
             half: Half::Both,
         };
@@ -91,6 +96,7 @@ impl Parts {
                 "golden" => parts.golden = true,
                 "wasm" => parts.wasm = true,
                 "identity" => parts.identity = true,
+                "units" => parts.units = true,
                 _ => return Err(format!("unknown part `{name}`")),
             }
         }
@@ -106,10 +112,10 @@ impl Parts {
         Ok(parts)
     }
 
-    /// The parts `--pack` and `--archive` take: `nextest` alone, or only `golden`, `wasm` and
-    /// `identity`, at least one of them.
+    /// The parts `--pack` and `--archive` take: `nextest` alone, or only `golden`, `wasm`,
+    /// `identity` and `units`, at least one of them.
     pub fn packable(self) -> bool {
-        let goldens = self.golden || self.wasm || self.identity;
+        let goldens = self.golden || self.wasm || self.identity || self.units;
         !self.lint && !self.steps && self.test != goldens
     }
 
@@ -121,6 +127,7 @@ impl Parts {
             Part::Golden => self.golden,
             Part::Wasm => self.wasm,
             Part::Identity => self.identity,
+            Part::Units => self.units,
         }
     }
 }
@@ -179,9 +186,10 @@ pub fn run(root: &Path, graph: &Graph, plan: &Plan, opts: &Options) -> Result<()
     }
     let goldens = part.has(Part::Golden) && plan.goldens != Goldens::None;
     let wasm = part.has(Part::Wasm) && plan.wasm_goldens();
+    let units = part.has(Part::Units) && plan.goldens != Goldens::None;
     let identity = (part.has(Part::Golden) || part.has(Part::Identity)) && plan.vir_identity;
     if !opts.dry_run {
-        crate::zig::provide(root, plan, part.has(Part::Test), goldens)?;
+        crate::zig::provide(root, plan, part.has(Part::Test), goldens || units)?;
     }
     if let (true, Some(file)) = (part.has(Part::Test), &opts.pack) {
         gate.pack_tests(plan, &ws, file, part.half)?;
@@ -189,7 +197,11 @@ pub fn run(root: &Path, graph: &Graph, plan: &Plan, opts: &Options) -> Result<()
         return Ok(());
     }
     let build = opts.archive.is_none()
-        && (((part.has(Part::Test) || steps) && plan.needs_build()) || goldens || wasm || identity);
+        && (((part.has(Part::Test) || steps) && plan.needs_build())
+            || goldens
+            || wasm
+            || identity
+            || units);
     if build {
         // Every later step reuses this build: the same packages and targets resolve the same
         // features, so nothing compiles twice below. Any test target makes
@@ -202,7 +214,7 @@ pub fn run(root: &Path, graph: &Graph, plan: &Plan, opts: &Options) -> Result<()
         } else {
             b.args(["--lib", "--bins"]);
             let tests = [
-                (goldens || steps, "golden"),
+                (goldens || units || steps, "golden"),
                 (wasm, "wasm_goldens"),
                 (identity, IDENTITY_TEST),
             ];
@@ -241,11 +253,11 @@ pub fn run(root: &Path, graph: &Graph, plan: &Plan, opts: &Options) -> Result<()
         }
     }
     if let Some(file) = &opts.pack {
-        if !goldens && !wasm && !identity {
+        if !goldens && !wasm && !identity && !units {
             return Err("--pack: the plan selects no goldens, so there is nothing to pack".into());
         }
-        gate.pack(&ws, file, goldens, wasm, identity)?;
-    } else if goldens || wasm || identity {
+        gate.pack(&ws, file, goldens || units, wasm, identity)?;
+    } else if goldens || wasm || identity || units {
         let manifest = match &opts.archive {
             Some(file) => Some(gate.unpack(file)?),
             None => None,
@@ -277,6 +289,10 @@ pub fn run(root: &Path, graph: &Graph, plan: &Plan, opts: &Options) -> Result<()
             if let Some(list) = &opts.units {
                 gate.goldens_by_units(golden(), list)?;
             }
+        }
+        if units {
+            let test = archived(&manifest, |m| m.test.clone(), "units")?;
+            gate.goldens_from_the_unit(&ws, test.as_deref(), opts.golden_modes.as_deref())?;
         }
         if wasm {
             let test = archived(&manifest, |m| m.wasm.clone(), "wasm")?;

@@ -13,8 +13,9 @@ use crate::hir::{
 };
 use crate::ownership::local_closures::walk::{self, Visit};
 
-use super::changes::{callee_name, in_library, Memo, Root, Roots};
+use super::changes::{in_library, Memo, Root, Roots};
 use super::fed::field_of;
+use super::fn_names::callee_name;
 use super::held_types::{can_hold, held_types, shares};
 use super::settled::{body, give_back};
 
@@ -333,8 +334,10 @@ fn reached(cx: &mut Ctx, e: &Expr, taint: &Roots, memo: &mut Memo) -> Option<(Ro
         // not `ctx.depth`).
         E::Index { base, .. } => {
             let (r, direct) = reaches(cx, base, taint, memo)?;
-            let holds = direct || can_hold(cx, e.ty, r.ty, memo);
-            holds.then(|| (r, direct || is_part(cx, e.ty, r.ty, memo)))
+            match direct {
+                true => Some((r, true)),
+                false => part_holds(cx, e.ty, r.ty, memo).map(|d| (r, d)),
+            }
         }
         // A field of a new value, also when its type can hold the captured value, is a new value
         // of its own unless some code stores a value that is not new in it (fed.rs): `ctx.out`
@@ -345,10 +348,13 @@ fn reached(cx: &mut Ctx, e: &Expr, taint: &Roots, memo: &mut Memo) -> Option<(Ro
             if direct {
                 return Some((r, true));
             }
-            if !can_hold(cx, e.ty, r.ty, memo) {
-                return None;
-            }
             let field = field_of(cx, base.ty, *index);
+            let by_key = field.is_some_and(|f| memo.fed_sites.contains_key(&f));
+            // One fed by key may get a dynamic value's object, with no conversion written.
+            let held = match by_key {
+                true => can_hold(cx, e.ty, r.ty, memo).then_some(true),
+                false => part_holds(cx, e.ty, r.ty, memo),
+            }?;
             let own = match (field, memo.fed.as_ref()) {
                 (Some(f), Some(fed)) => !fed.contains(&f),
                 _ => false,
@@ -359,7 +365,7 @@ fn reached(cx: &mut Ctx, e: &Expr, taint: &Roots, memo: &mut Memo) -> Option<(Ro
                     memo.via_site = Some(site.clone());
                 }
             }
-            Some((r, !own && is_part(cx, e.ty, r.ty, memo)))
+            Some((r, held && !own))
         }
         _ => {
             let mut found: Option<(Root, bool)> = None;
@@ -551,6 +557,19 @@ pub(super) fn constructor(cx: &Ctx, d: DefId) -> Option<DefId> {
         };
     }
     None
+}
+
+/// May a part of type `part` of a new value given one of type `root` be that one or what it holds
+/// (`Some(true)`), or a value that only holds such a one (`Some(false)`)? By the types
+/// (`super::passed`) in the checks that know the program's closures and conversions.
+fn part_holds(cx: &mut Ctx, part: TyId, root: TyId, memo: &mut Memo) -> Option<bool> {
+    if memo.exact {
+        return can_hold(cx, part, root, memo).then(|| is_part(cx, part, root, memo));
+    }
+    match memo.fed.is_some() || memo.any_field {
+        true => super::passed::handed(cx, root, part, memo),
+        false => can_hold(cx, part, root, memo).then_some(true),
+    }
 }
 
 /// May a value of type `t` be the root, of type `root`, or a part of it, and not only hold one?
