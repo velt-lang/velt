@@ -132,8 +132,6 @@ pub struct MadeFunction {
 /// still asked about: so nothing here is borrowed while a question is answered.
 pub(in crate::lower) struct Keeper {
     pub(super) from: std::sync::Arc<dyn KeptFunctions>,
-    /// `Kept::only_taken`.
-    only_taken: bool,
     names: RefCell<Names>,
     /// What was read of what versions told, by where the store has it (a text is there once).
     told: RefCell<FxHashMap<(usize, usize), Option<Told>>>,
@@ -181,7 +179,6 @@ impl Keeper {
         };
         Keeper {
             from,
-            only_taken: kept.only_taken,
             names,
             told: RefCell::default(),
             symbols: RefCell::default(),
@@ -195,7 +192,7 @@ impl Keeper {
     /// be lowered.
     pub(in crate::lower) fn take(&self, cx: &mut Cx, fid: FuncId, work: &Work) -> Option<Function> {
         // Its calls alone are quicker made than a version is asked about.
-        if self.only_taken && cx.sketches() {
+        if cx.sketches() {
             return None;
         }
         // What is asked here is no function's that happens to be built around this one.
