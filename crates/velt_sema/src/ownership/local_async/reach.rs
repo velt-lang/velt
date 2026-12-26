@@ -17,6 +17,7 @@ use super::changes::{in_library, Memo, Root, Roots};
 use super::fed::field_of;
 use super::fn_names::callee_name;
 use super::held_types::{can_hold, held_types};
+use super::rejected::can_reject;
 use super::settled::{body, give_back};
 
 /// Calls that return a new value, not one reached from their arguments.
@@ -335,7 +336,10 @@ fn reached(cx: &mut Ctx, e: &Expr, taint: &Roots, memo: &mut Memo) -> Option<(Ro
         E::Index { base, .. } => {
             let (r, direct) = reaches(cx, base, taint, memo)?;
             let holds = direct || can_hold(cx, e.ty, r.ty, memo);
-            holds.then(|| (r, direct || is_part(cx, e.ty, r.ty, memo)))
+            if !holds {
+                return can_reject(cx, e.ty, r.ty, memo).then_some((r, false));
+            }
+            Some((r, direct || is_part(cx, e.ty, r.ty, memo)))
         }
         // A field of a new value, also when its type can hold the captured value, is a new value
         // of its own unless some code stores a value that is not new in it (fed.rs): `ctx.out`
@@ -347,7 +351,7 @@ fn reached(cx: &mut Ctx, e: &Expr, taint: &Roots, memo: &mut Memo) -> Option<(Ro
                 return Some((r, true));
             }
             if !can_hold(cx, e.ty, r.ty, memo) {
-                return None;
+                return can_reject(cx, e.ty, r.ty, memo).then_some((r, false));
             }
             let field = field_of(cx, base.ty, *index);
             let own = match (field, memo.fed.as_ref()) {

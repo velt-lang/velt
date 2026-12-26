@@ -299,6 +299,35 @@ pub(super) fn adt_parts_below(
     adt_parts_where(cx, d, args, below, &|_, _, _| true)
 }
 
+/// What a value of type `t` holds, as its type says (an interface's implementations are the
+/// caller's to add): not what a function or a promise in it may throw. All of them name the one
+/// class `Error`, whose `cause` may be any value, and so may what a `ThrownValue` carries: every
+/// class with a callback could hold anything. What a promise may reject with is asked apart
+/// ([`super::rejected`]).
+pub(super) fn held_parts(cx: &mut Ctx, t: TyId, below: &[crate::hir::DefId]) -> Vec<TyId> {
+    match cx.ty.kind(t).clone() {
+        TyKind::Adt(d, args) => {
+            let carrier = |c: &crate::hir::DefId| match &cx.info[c.0 as usize] {
+                DefInfo::Adt(a) => a.name == "ThrownValue" && cx.scopes[a.module].is_std,
+                _ => false,
+            };
+            let below: Vec<_> = (below.iter().copied()).filter(|c| !carrier(c)).collect();
+            adt_parts_below(cx, d, &args, &below)
+        }
+        TyKind::FnPtr {
+            mut params,
+            ret,
+            throws,
+            ..
+        } if cx.hides_thrown(throws) => {
+            params.push(cx.ty.promise_payload(ret).unwrap_or(ret));
+            params
+        }
+        TyKind::Promise(v, e) if cx.hides_thrown(e) => vec![v],
+        k => crate::types::contents(&k),
+    }
+}
+
 /// The types of what field `f` holds: its own, or for the `errors` of an `AggregateError` those of
 /// the reasons it can have, where they are known. A dynamic one was thrown (`Dynamic::fields_of`).
 fn held(cx: &Ctx, f: &crate::defs::FieldInfo) -> Vec<TyId> {

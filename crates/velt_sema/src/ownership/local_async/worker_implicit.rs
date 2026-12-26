@@ -20,7 +20,7 @@ use crate::hooks;
 use crate::ownership::local_closures::walk::{self, Visit};
 
 use super::targets::{held_adts, literal_fns, object_type, program_values, Literals, Read};
-use super::types::adt_parts_below;
+use super::types::held_parts;
 
 /// The methods called with no call written (module docs).
 const HOOKS: [&str; 8] = [
@@ -217,17 +217,17 @@ pub(super) fn classes_in(
                 let below = lits.below(d);
                 out.extend(below.iter().copied());
                 let below: Vec<DefId> = below.into_iter().filter(|&c| c != d).collect();
-                work.extend(adt_parts_below(cx, d, &args, &below));
-                work.extend(args);
+                work.extend(held_parts(cx, t, &below));
+                work.extend(cx.ty.table.args_but_errors(d, args));
             }
             TyKind::Dyn(iface, args) => {
                 let impls = (cx.impls.iter()).filter(|i| i.iface == iface && cx.has_impl(i));
                 work.extend(impls.map(|i| i.ty));
-                work.extend(args);
+                work.extend(cx.ty.table.args_but_errors(iface, args));
             }
             // A function value holds what it captured, which its own body names.
             TyKind::FnPtr { .. } => {}
-            k => work.extend(crate::types::contents(&k)),
+            _ => work.extend(held_parts(cx, t, &[])),
         }
     }
     out
