@@ -1,0 +1,20 @@
+finally 4
+sum 1 2 3
+finally 3
+sum trap length true
+finally 3
+sum trap 0 true
+finally 5
+sum 1 2 trap 2 true
+finally 4
+finally 3
+finally 5
+sum 2 4 6 | sum callback 1 false | sum 2 4 callback 3 false
+first trap 1
+first callback 2
+1 2
+later trap 1
+later callback 2
+9
+v1,Error v2,v4,RangeError v6
+spread callback 2

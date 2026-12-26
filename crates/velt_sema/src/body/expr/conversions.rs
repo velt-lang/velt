@@ -22,6 +22,9 @@ impl FnCx<'_, '_> {
         if is_null_lit(a) {
             return self.str_lit("null", span);
         }
+        if super::optional_chain::in_optional_chain(super::object_builtins::strip_parens(a)) {
+            self.asks_for_element(a);
+        }
         let h = self.used_as_is(a, |s| {
             let shown = s.shown_cast_null(a, |s, e| s.expr(e, None, Want::Borrow));
             shown.unwrap_or_else(|| s.expr(a, None, Want::Borrow))

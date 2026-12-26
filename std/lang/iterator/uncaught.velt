@@ -1,23 +1,11 @@
 // velt/lang/iterator (internal): the end of the program at an error a generator can't throw on.
 
-declare function velt_sched_uncaught_now();
-
-// Rejects with `e`.
-async function rejects<E>(e: E): Promise<void, E> {
-  throw e;
-}
+import { uncaught } from "velt/lang/intrinsics";
 
 /**
- * Reports `e` as uncaught and exits 1, as for an error a timer's callback throws: the rejection of
- * a promise nothing awaits, reported at once when it is dropped (`velt_sched_uncaught_now`).
+ * Reports `e` as uncaught and exits 1 at once, as Node does for an error nothing catches. Needs no
+ * task: a program without async code gets no executor for it.
  */
-function report<E>(e: E) {
-  velt_sched_uncaught_now();
-  const p = rejects(e);
-}
-
-/** Reports `e` as uncaught and ends the program. */
 export function endUncaught<E>(e: E): never {
-  report(e);
-  panic("ICE: an uncaught error did not end the process");
+  uncaught(e);
 }

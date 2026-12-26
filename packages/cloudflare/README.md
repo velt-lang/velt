@@ -70,11 +70,13 @@ await db.exec("CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, name TE
 ```
 
 `bind` takes `string`, `number`, `bool`, `null` and `u8[]` (a BLOB), for the statement's `?` in
-order. Rows become typed values as `velt/db` reads them for every Velt database driver: each
-column fills the field of its name (rename with `AS`); a row that does not fit throws
-`RowError`. D1 gives numbers as JavaScript numbers, which integer fields take when they are
-integers exactly (up to 2^53); D1 has no booleans, so read 0/1 into an integer field. A BLOB is
-a `u8[]`.
+order. Each column of a row fills the field of its name (rename with `AS`), read by code
+generated for the row type: numbers, `string`, `u8[]` (a BLOB), string enums and unions of string
+literals straight from the result. NULL goes into `T | null`, and leaves a field `a?: T` out. A row
+that does not fit throws `RowError`, whose message names the column: `column "id": expected i64
+(row 0)`. D1 gives numbers as JavaScript numbers, which integer fields take when they are
+integers exactly (up to 2^53); D1 has no booleans, so read 0/1 into an integer field, and no JSON
+type: read it as a `string` and parse it.
 
 Parameters and rows cross between Velt and JavaScript as one binary frame per call
 (`src/frame_writer.velt`), not as JSON text, in which a BLOB (an array of bytes) could not be told from

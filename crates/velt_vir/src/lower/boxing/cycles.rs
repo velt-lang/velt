@@ -656,6 +656,8 @@ impl Cx<'_> {
                     out.extend(vs.iter().copied().map(Node::Ty));
                 }
             }
+            // What an error keeps of a `cause`, in a program that gives none.
+            Node::Ty(t) if matches!(self.kind(t), TyKind::Adt(d, _) if self.no_cause(d)) => {}
             Node::Ty(t) => {
                 match self.kind(t) {
                     TyKind::FnPtr { .. } => {

@@ -180,6 +180,68 @@ fn a_package_s_c_sources_build_and_link_in_every_mode() {
         .unwrap_or_else(|e| panic!("{e}"));
 }
 
+/// A zig that builds nothing: it writes the files it is asked for, and fails while a file `fail` is
+/// beside it.
+#[cfg(unix)]
+const EMPTY_ZIG: &str = r#"#!/bin/sh
+[ "$1" = version ] && { echo 0.17.1; exit 0; }
+[ -e "$(dirname "$0")/fail" ] && exit 1
+[ "$1" = ar ] && { : > "$3"; exit 0; }
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) : > "$2" ;;
+    -MF) echo "deps: native/one.c" > "$2" ;;
+  esac
+  shift
+done
+"#;
+
+/// zig builds a target's C runtime with the first library for it, minutes for Windows: `velt` says so
+/// before, for each target, until one was built with the cache there is (#6856).
+#[cfg(unix)]
+#[test]
+fn the_first_library_for_a_target_is_said_to_take_longer() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = test_dir::TestDir::new();
+    let home = dir.path().join("home");
+    let zig = dir.path().join("bin/zig");
+    std::fs::create_dir_all(dir.path().join("bin")).unwrap();
+    std::fs::write(&zig, EMPTY_ZIG).unwrap();
+    std::fs::set_permissions(&zig, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let one = dir.path().join("one");
+    std::fs::create_dir_all(one.join("src")).unwrap();
+    std::fs::create_dir_all(one.join("native")).unwrap();
+    std::fs::write(one.join("package.velt"), "export const pkg: Package = { name: \"one\", version: \"0.1.0\", native: { c: { one: { sources: [\"native/one.c\"], unchecked: true } } } };\n").unwrap();
+    std::fs::write(one.join("src/lib.velt"), "export const n = 1;\n").unwrap();
+    let build = |target: &str, source: &str| {
+        std::fs::write(one.join("native/one.c"), source).unwrap();
+        let args = ["native", "build", "--target", target];
+        velt(&one, &home, &[("VELT_ZIG", zig.to_str().unwrap())], &args)
+    };
+    let first = |o: &Output, target: &str| {
+        text(o).contains(&format!(
+            "Building the C runtime for {target}, kept for later builds"
+        ))
+    };
+    let (linux, arm) = ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu");
+    // One that failed leaves nothing for later ones.
+    let fail = dir.path().join("bin/fail");
+    std::fs::write(&fail, "").unwrap();
+    let o = build(linux, "int a;");
+    assert!(!o.status.success() && first(&o, linux), "{}", text(&o));
+    std::fs::remove_file(&fail).unwrap();
+    let o = ok(build(linux, "int a;"));
+    assert!(first(&o, linux), "{}", text(&o));
+    let o = ok(build(linux, "int b;"));
+    assert!(!text(&o).contains("C runtime"), "{}", text(&o));
+    let o = ok(build(arm, "int b;"));
+    assert!(first(&o, arm), "{}", text(&o));
+    // The cache removed: built again.
+    std::fs::remove_dir_all(home.join("cache/zig")).unwrap();
+    let o = ok(build(linux, "int c;"));
+    assert!(first(&o, linux), "{}", text(&o));
+}
+
 /// The one directory under `bundles`, a build's target.
 fn host_triple(bundles: &Path) -> String {
     let entries = std::fs::read_dir(bundles).unwrap();
