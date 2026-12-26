@@ -64,6 +64,8 @@ pub(crate) struct Built {
     pub eh: Option<crate::eh::EhSymbols>,
     /// The debug information of the defined functions, when the program has source locations.
     pub unit: Unit,
+    /// The machine code of the functions defined, in bytes.
+    pub code_bytes: usize,
     /// How many functions came from the cache.
     pub cache: CacheStats,
     /// The time of each step: declaring, translating and compiling (on every core), defining.
@@ -215,6 +217,7 @@ pub(crate) fn build_module_cached<M: Module>(
     let start = Instant::now();
     let mut defining = Duration::ZERO;
     let mut stats = CacheStats::default();
+    let mut code_bytes = 0;
     let seh = crate::eh_seh::applies(isa);
     let mut stopper = None;
     let mut described = Unit::of(program);
@@ -307,6 +310,7 @@ pub(crate) fn build_module_cached<M: Module>(
             crate::eh::add_lsda(module, decls.call_conv, &mut eh, id, &sites, &mut unwind)?;
         }
         defining += start.elapsed();
+        code_bytes += size as usize;
         match info {
             // A function C calls stops a Velt panic's search on Windows x64 (eh_seh.rs).
             Some(info) if seh && func.stops_unwind => {
@@ -369,6 +373,7 @@ pub(crate) fn build_module_cached<M: Module>(
         eh,
         references: decls.funcs,
         unwind,
+        code_bytes,
         cache: stats,
         timings: vec![
             ("declare", declared),
