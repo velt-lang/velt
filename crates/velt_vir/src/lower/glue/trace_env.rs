@@ -240,7 +240,7 @@ impl Cx<'_> {
         &mut self,
         t: TyId,
     ) -> std::rc::Rc<[(DefId, Vec<TyId>)]> {
-        crate::lower::record::answer("referring_closures", t, || self.find_referring_closures(t))
+        crate::lower::record::answer("referring_closures", t, |_| self.find_referring_closures(t))
     }
 
     fn find_referring_closures(&mut self, t: TyId) -> std::rc::Rc<[(DefId, Vec<TyId>)]> {

@@ -194,8 +194,8 @@ enum Gate {
 }
 
 /// What walking live code found.
-#[derive(Default)]
-struct Walk {
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Walk {
     /// A function of the program's own holds a promise ([`Live::promises`]).
     promises: bool,
     refs: Vec<DefId>,
@@ -319,39 +319,6 @@ pub(crate) fn assume(cx: &mut Ctx, assumed: &Assumed) {
     cx.lazy.stubs.not_linked = assumed.own.clone();
 }
 
-/// The live definitions for lowering to check against (`hir::Program::live`), when it does, with
-/// the definitions made since [`finish`]: the forwarders of an interface converted to another
-/// (`Ctx::upcast_tables`), made once ownership is settled, so that a hook can no longer be
-/// checked. Each reads a field or a getter and calls what it holds, so they demand nothing; this
-/// asserts it. A release compiler doesn't walk them.
-pub(crate) fn live_defs(cx: &mut Ctx, unchecked: &FxHashSet<DefId>) -> Option<FxHashSet<DefId>> {
-    // A build by units: std's definitions the units walk finds (`units_live_set`), and every
-    // definition of the app's stage, so lowering checks it builds no std code that walk missed.
-    let asked = std::env::var_os("VELT_LIVE_CHECK").is_some_and(|v| v != "0");
-    if cx.units && cx.units_stage == crate::units::Stage::App && asked {
-        let mut live = units_walk::units_live_set(cx);
-        live.extend((cx.unit_base..cx.info.len() as u32).map(DefId));
-        return Some(live.difference(unchecked).copied().collect());
-    }
-    if !cx.lazy.live.check || cx.lazy.modules.is_empty() {
-        return None;
-    }
-    // A stub has a signature and no code. Not walked, and not live.
-    let live = &mut cx.lazy.live;
-    live.todo.retain(|d| !unchecked.contains(d));
-    live.live.extend(unchecked);
-    live.opened = None;
-    walk_set(cx);
-    let (before, now) = (cx.lazy.live.demanded, cx.lazy.live.present);
-    if let Some(h) = newly_demanded(before, now).next() {
-        panic!(
-            "ICE: a definition made after ownership demands the hook `{}`",
-            h.name
-        );
-    }
-    Some(cx.lazy.live.live.difference(unchecked).copied().collect())
-}
-
 /// Work out what is live since the last step, checking what enters the set, and demand and check
 /// the hooks its constructs need, and what they reach. Gives the operands of the text conversions
 /// that count for the float hooks ([`constructs::note_program_code`]).
@@ -430,6 +397,13 @@ fn walk_set(cx: &mut Ctx) {
         }
         let mut w = Walk::default();
         for d in todo {
+            if crate::entries::take_from_unit(cx, d) {
+                continue;
+            }
+            if cx.units_walk.held.contains(&d) {
+                pending.push(d);
+                continue;
+            }
             if !cx.lazy.live.waiting.contains(&d) {
                 super::check_found(cx, d);
             }
@@ -757,20 +731,25 @@ mod own_json;
 
 #[path = "live_std_uses.rs"]
 mod std_uses;
-pub(crate) use std_uses::{note_facts, walk_again};
+pub(crate) use std_uses::{mark_hooks, note_facts, note_new_facts, walk_again};
 
 #[path = "live_collections.rs"]
 mod collections;
 #[path = "live_constructs.rs"]
 mod constructs;
+#[path = "live_defs.rs"]
+mod defs;
 #[path = "live_dynamic.rs"]
 mod dynamic;
 #[path = "live_extra_keys.rs"]
 mod extra_keys;
 #[path = "live_impls.rs"]
 mod impls;
+#[path = "live_kept.rs"]
+pub(crate) mod kept;
 pub(crate) use again::reach_again;
 pub(crate) use class_methods::by_owner as methods_by_owner;
+pub(crate) use defs::live_defs;
 #[path = "live_methods.rs"]
 mod class_methods;
 #[path = "live_roots.rs"]
@@ -778,7 +757,7 @@ mod roots;
 pub(super) use constructs::def_name;
 pub(crate) use constructs::{ask_hook, too_late, Assumed};
 use constructs::{demanded_for, evaluate, format_bit, hook_class};
-pub(crate) use extra_keys::{has_keyed_types, live_keepers};
+pub(crate) use extra_keys::{has_keyed_types, live_keepers, takes_dynamic};
 use impls::live_impls;
 use roots::{kind_bit, seed, DYNAMIC};
 #[path = "live_sets.rs"]
@@ -787,9 +766,11 @@ mod sets;
 mod units_walk;
 #[path = "live_walk.rs"]
 mod walk;
+pub(in crate::body::lazy_std) use units_walk::{as_walked, ByKind};
 pub(crate) use units_walk::{
-    first_loaded, forget_walk, prepare_walk, program_walk, std_then_program, units_live_set,
-    walk_base, walk_throws, walks, UnitsWalk,
+    first_loaded, forget_walk, hold_bodies, leave_out_code, note_replaced, prepare_walk,
+    program_walk, std_then_program, types_erased, units_live_set, walk_base, walk_bodies_again,
+    walk_check, walk_throws, walks, UnitsWalk,
 };
 use walk::{defaults, walk_def};
 #[path = "live_counted.rs"]

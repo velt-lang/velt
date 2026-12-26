@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use super::{load_modules, sema_stage, BuildError, BuildOptions, CheckScope, Session, StdLoad};
+use super::{sema_stage, BuildError, BuildOptions, CheckScope, Session, StdLoad};
 
 /// What `velt check` runs: [`super::sema_stage::check_program`], except that syntax errors don't stop
 /// it. The modules without any go on to the type checker with the recovered rest
@@ -16,7 +16,12 @@ pub(super) fn check_recovering(
     opts: &BuildOptions,
     scope: &CheckScope,
 ) -> Result<(), BuildError> {
-    check_recovering_loaded(sess, opts, scope).and_then(|(_, checked)| checked)
+    check_recovering_loaded(sess, opts, scope).and_then(|(loaded, checked)| {
+        // The command ends here, and with it the process: freeing the syntax trees and the checked
+        // program (`check_recovering_once`) node by node was 2% of a large package's check.
+        std::mem::forget(loaded);
+        checked
+    })
 }
 
 /// [`check_recovering`] that also returns the loaded modules, for a lint of them (`velt check
@@ -57,19 +62,22 @@ fn check_recovering_once(
 ) -> Result<Recovered, BuildError> {
     let diags_before = sess.diagnostics.len();
     let files_before = sess.sm.files().count();
-    let mut loaded = load_modules(sess, opts, scope)?;
-    if (sess.stubbed || sess.units_unserved.is_some()) && sess.has_errors() {
+    let mut scope = scope.clone();
+    let mut loaded = super::units_lowering::load_check(sess, opts, &mut scope)?;
+    while (sess.stubbed || sess.units_unserved.is_some()) && sess.has_errors() {
         // The check past syntax errors checks std from its modules, not stubs: loaded again for
         // the check std's unit can't serve (`all_std::unserved`), its syntax errors reported once.
         sess.units_unserved = None;
         sess.diagnostics.truncate(diags_before);
         sess.sm.truncate(files_before);
-        let instead = super::all_std::unserved(scope, opts)?;
-        return check_recovering_once(sess, opts, &instead);
+        // As this scope says: asked again, `load_check` would choose std's unit once more.
+        scope = super::all_std::unserved(&scope, opts)?;
+        loaded = super::load_modules(sess, opts, &scope)?;
     }
+    let scope = &scope;
     if !sess.has_errors() {
         // `sema_stage` checks again itself.
-        let checked = sema_stage(sess, opts, scope, &mut loaded).map(drop);
+        let checked = sema_stage(sess, opts, scope, &mut loaded).map(std::mem::forget);
         return Ok((loaded, checked, vec![]));
     }
     let t = Instant::now();
@@ -130,6 +138,7 @@ fn check_recovering_once(
         kept: &kept,
         prebuilt,
         entries,
+        serves: true,
         entry_facts,
         known: None,
         same: None,

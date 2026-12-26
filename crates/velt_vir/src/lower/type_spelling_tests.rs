@@ -317,3 +317,21 @@ fn a_spelling_grows_with_the_types_it_mentions() {
         assert!(small < 20 * 200, "{small} bytes for 20 types");
     }
 }
+
+/// A type whose fields never end, which only a declaration has, is spelled by its name at its
+/// arguments: reading its members, as those of any other that reaches itself, didn't end.
+#[test]
+fn a_type_that_never_ends_is_spelled_without_its_members() {
+    let src = "type Grown<X> = { v: X; next: Grown<{ x: X }> | null };\n\
+               type List<X> = { v: X; next: List<X> | null };\n\
+               interface Holder { held: Grown<number>; list: List<number> }\n\
+               function main() {}\n";
+    let hir = check_src(src);
+    let mut cx = Cx::new(Whole::new(&hir), hir.types.clone(), Default::default());
+    cx.lay.endless = Some(velt_sema::expansive_types::unused_endless(&hir));
+    let texts: Vec<String> = (0..hir.types.len() as u32)
+        .map(|i| cx.type_key(TyId(i)))
+        .collect();
+    assert!(texts.iter().any(|t| t.starts_with("()<")), "{texts:?}");
+    assert!(texts.iter().any(|t| t.contains("next: ")), "{texts:?}");
+}

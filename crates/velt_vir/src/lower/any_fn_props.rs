@@ -227,11 +227,9 @@ impl FnLower<'_, '_> {
         v: vir::Local,
         ty: TyId,
     ) {
-        for name in ["name", "length"] {
-            let next = self.on_key(key, name);
-            self.any_set_refuse(v, ST_UNSUPPORTED);
-            self.switch_to(next);
-        }
+        let next = self.on_keys(key, ["name", "length"]);
+        self.any_set_refuse(v, ST_UNSUPPORTED);
+        self.switch_to(next);
         // A function without an environment (a declared function's value) gets the identity
         // std keeps for its code, the same for every reference to the function; the
         // value this `any` holds keeps it as its environment.
@@ -349,7 +347,10 @@ impl FnLower<'_, '_> {
     pub(super) fn fn_prop_keys(&mut self, data: vir::Local, out: &Place, ty: TyId) {
         let str_ = self.cx.str_ty();
         let sa = self.cx.intern(TyKind::Array(str_));
-        let v = self.array_lit(&[], sa);
+        let v = match self.class_static_names(data, ty) {
+            Some(names) => names,
+            None => self.array_lit(&[], sa),
+        };
         let svt = self.cx.ty(sa);
         let ap = Place::local(self.copy_to_temp(v, svt));
         let env = self.fn_env(data, ty);
