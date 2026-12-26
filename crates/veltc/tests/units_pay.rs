@@ -25,46 +25,6 @@ console.log(await sum(rows));
 /// More of std, for a program that starts with [`LITTLE`].
 const MORE: &str = "console.log(JSON.stringify(rows), \"a-b\".replace(/-/g, \"+\"));\n";
 
-/// Proxies whose traps throw, for a program that starts with [`LITTLE`]: its check starts over
-/// again and again.
-const ROUNDS: &str = r#"const quiet = { n: 1 } as Row;
-const hooks: any = {
-  read: (t: any, k: any) => {
-    if (k === "n") throw new RangeError("read");
-    return t[k];
-  },
-};
-const loud = new Proxy(quiet, {
-  get(t: any, k: any): any {
-    return hooks.read(t, k);
-  },
-  set(t: any, k: any, v: any): boolean {
-    if (k === "x") throw new TypeError("set");
-    t[k] = v;
-    return true;
-  },
-}) as Row;
-let last = 0;
-const keep: ((r: Row) => void)[] = [];
-function note(r: Row): void {
-  last = r.n;
-}
-keep.push(note);
-function* each(rows: Row[]): Generator<number> {
-  try {
-    for (const r of rows) yield 1;
-  } finally {
-    note(quiet);
-  }
-}
-for (const x of each([quiet])) console.log(x, last);
-try {
-  console.log(loud.n);
-} catch (e) {
-  console.log(String(e));
-}
-"#;
-
 /// What a build that starts from std's unit says with `VELT_UNITS_SAY`.
 const LOADED: &str = "std's unit loaded from disk";
 
@@ -91,6 +51,11 @@ fn velt(dir: &Path, cache: &str, args: &[&str], units: Option<&str>) -> (bool, S
     (out.status.success(), text(&out.stdout), text(&out.stderr))
 }
 
+fn golden(name: &str) -> String {
+    let goldens = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden");
+    std::fs::read_to_string(goldens.join(name)).unwrap()
+}
+
 /// A directory with a build cache that has std's unit, in `cache`.
 fn with_unit() -> test_dir::TestDir {
     let tmp = test_dir::TestDir::new();
@@ -109,9 +74,7 @@ fn with_unit() -> test_dir::TestDir {
 fn a_program_that_does_not_change_goes_one_way() {
     let tmp = with_unit();
     let dir = tmp.path();
-    let golden = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/golden/lang/proxy_rest_throws.velt");
-    let rounds = std::fs::read_to_string(golden).unwrap();
+    let rounds = golden("lang/proxy_rest_throws.velt");
     // Little of std behind an import and a `catch`, and much of it behind another module.
     let little = "import { join } from \"velt/path\";\ntry {\n  await sleep(1);\n} catch (e) {\n  \
                   console.log(\"no\");\n}\nconsole.log(join(\"a\", \"b\"));\n";
@@ -140,7 +103,8 @@ fn a_build_goes_the_way_that_costs_less_as_the_program_changes() {
     let tmp = with_unit();
     let dir = tmp.path();
     let more = format!("{LITTLE}{MORE}");
-    let rounds = format!("{more}{ROUNDS}");
+    // Seven rounds, both ways.
+    let rounds = golden("lang/proxy_catch_throws_chain.velt");
     // 45 KB of comments: only what the check takes tells that the unit pays all the same.
     let large = format!("{more}{}", "// a line of a large program\n".repeat(1600));
     let edited = |text: &str| format!("{text}console.log(\"edited\");\n");
@@ -182,4 +146,48 @@ fn a_build_goes_the_way_that_costs_less_as_the_program_changes() {
         assert_eq!((asked.0, &asked.1), (true, &out), "{name}: {}", asked.2);
         assert!(asked.2.contains(LOADED), "{name}: {}", asked.2);
     }
+}
+
+/// The first build of a program with JSON makes the generator's host inside its check: the rounds
+/// of that program are not this one's.
+#[test]
+fn the_rounds_of_a_generator_s_host_are_not_the_program_s() {
+    let tmp = with_unit();
+    let dir = tmp.path();
+    // The warm-up made it too.
+    let hosts = dir.join("cache/generate-host");
+    std::fs::remove_dir_all(&hosts).unwrap();
+    let json = "interface Row { n: number }\nconst rows = JSON.parse('[{\"n\":1}]') as Row[];\n\
+                await sleep(1);\nconsole.log(rows[0].n, JSON.stringify(rows));\n";
+    std::fs::write(dir.join("main.velt"), json).unwrap();
+    let rounds = || {
+        let (ok, _, said) = velt(dir, "cache", &["run", "main.velt"], None);
+        assert!(ok, "{said}");
+        let line = said.lines().find(|l| l.contains("the check took"));
+        line.expect("a build that asks says its rounds").to_string()
+    };
+    let first = rounds();
+    assert!(hosts.is_dir(), "no host was made");
+    assert_eq!(first, rounds());
+}
+
+/// A program whose load reports errors is loaded once: nothing reads the unit for it, though it
+/// loads enough of std for it.
+#[test]
+fn a_program_that_does_not_load_is_not_loaded_again_for_the_unit() {
+    let tmp = with_unit();
+    let dir = tmp.path();
+    std::fs::write(
+        dir.join("main.velt"),
+        "console.log(typeof fetch);\nconst n = ;\n",
+    )
+    .unwrap();
+    let (ok, _, said) = velt(dir, "cache", &["check", "main.velt"], None);
+    assert!(!ok && !said.contains("loaded again"), "{said}");
+    let plain = velt(dir, "other", &["check", "main.velt"], Some("off"));
+    let errors = |said: &str| -> Vec<String> {
+        let lines = said.lines().filter(|l| !l.starts_with("velt-units:"));
+        lines.map(String::from).collect()
+    };
+    assert_eq!(errors(&said), errors(&plain.2));
 }
