@@ -100,7 +100,8 @@ impl Late {
     }
 }
 
-/// Is `work` a poll function? Its state is part of what builds it: left to the next pass.
+/// Is `work` a poll function? Its state is part of what builds it: left to the next pass, but where
+/// the pass is thrown away (`Cx::sketches`), whose states hold the inputs alone.
 fn polls(work: &Work) -> bool {
     match work {
         Work::Checked(w)
@@ -136,6 +137,7 @@ impl Cx<'_> {
     /// closed with, and gives what it closes with then.
     pub(super) fn again_late(&mut self, mut next: Boxing) -> Boxing {
         let started = self.boxing.clone();
+        let sketches = self.sketches();
         for _ in 0..TIMES {
             // These answers alone: how values are held stays as it was for the whole pass, which
             // its layouts are made for.
@@ -146,7 +148,7 @@ impl Cx<'_> {
             self.late.on = false;
             for (f, work, noes) in std::mem::take(&mut self.late.askers) {
                 // Nor a body shared by shape, whose types are told apart by this pass's answers.
-                let left = polls(&work) || self.shapes.insts.contains_key(&f);
+                let left = polls(&work) && !sketches || self.shapes.insts.contains_key(&f);
                 match !left && noes.iter().any(|no| self.is_yes(no)) {
                     true => stale.push((f, work)),
                     false => self.late.askers.push((f, work, noes)),
