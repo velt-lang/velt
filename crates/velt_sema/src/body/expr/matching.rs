@@ -59,9 +59,7 @@ impl FnCx<'_, '_> {
             s = *base;
         }
         self.array_used_in_place(&s);
-        if self.tests_caught(&s, &format!("a comparison with `{word}`"), span) {
-            return self.error_expr(span);
-        }
+        s = self.value_of_caught(s, &format!("a comparison with `{word}`"), span);
         let s = match self.json_null_compare(s, word, strict, is_eq, span) {
             Ok(h) => return h,
             Err(s) => *s,

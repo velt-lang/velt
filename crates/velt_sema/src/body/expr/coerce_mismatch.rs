@@ -134,7 +134,11 @@ impl FnCx<'_, '_> {
         if self.throws_where_none_may(expected, found, &e, &f) {
             return;
         }
-        if let Some(note) = self.field_throws_note(expected, found.ty) {
+        let note = match self.field_throws_note(expected, found.ty) {
+            Some(n) => Some(n),
+            None => self.error_class_note(expected, found.ty),
+        };
+        if let Some(note) = note {
             self.cx.error(
                 Diagnostic::error("mismatched types", found.span)
                     .with_note(format!("expected {e}, found {f}"))

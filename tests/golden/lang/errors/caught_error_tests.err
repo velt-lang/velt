@@ -4,10 +4,10 @@ caught_error_tests.velt:3:35: error: this condition tells nothing here: a caught
 caught_error_tests.velt:3:59: error: this condition tells nothing here: a caught error is always an `Error`
   = note: to see a thrown value that is no `Error`, write `catch (e: unknown)`
 
-caught_error_tests.velt:3:82: error: a comparison with `null` tells nothing here: a caught error is always an `Error`
+caught_error_tests.velt:3:82: warning: a comparison with `null` tells nothing here: a caught error is always an `Error`
   = note: to see a thrown value that is no `Error`, write `catch (e: unknown)`
 
-caught_error_tests.velt:3:113: error: a comparison with `undefined` tells nothing here: a caught error is always an `Error`
+caught_error_tests.velt:3:113: warning: a comparison with `undefined` tells nothing here: a caught error is always an `Error`
   = note: to see a thrown value that is no `Error`, write `catch (e: unknown)`
 
 caught_error_tests.velt:3:150: error: `Array.isArray` tells nothing here: a caught error is always an `Error`
