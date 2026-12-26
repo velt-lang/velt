@@ -10,6 +10,7 @@ use crate::defs::FnKind;
 use crate::hir::{Def, DefId, Expr, ExprKind as E};
 use crate::ownership::local_closures::walk::{self, Visit};
 
+use super::module_installs::initializer;
 use super::worker_late::{body, entry, in_entry, Before};
 use super::worker_nested::first_use;
 use super::worker_places::{in_loop, statement_start};
@@ -175,11 +176,27 @@ pub(super) fn never_made(cx: &mut Ctx, uses: &Uses, spans: &[Span]) -> FxHashSet
     }
     let mut out = FxHashSet::default();
     let mut kept = FxHashSet::default();
-    for (code, span) in installs(cx, spans) {
-        match unused(cx, uses, code) {
-            true => out.insert(span),
-            false => kept.insert(span),
+    // An install a package makes is named by the closure it installs as well.
+    for d in super::traced::fns_with(cx, spans) {
+        let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
+            continue;
         };
+        let mut v = At(spans, vec![]);
+        walk::block(&f.body.block, &mut v);
+        if v.1.is_empty() {
+            continue;
+        }
+        match unused(cx, uses, Code::Fn(d)) {
+            true => out.extend(v.1),
+            false => kept.extend(v.1),
+        }
+    }
+    for d in cx.unit_defs().into_iter().map(|i| DefId(i as u32)) {
+        if let (true, Some(init)) = (cx.global(d).is_some(), initializer(cx, d)) {
+            let mut v = At(spans, vec![]);
+            walk::expr(init, &mut v);
+            kept.extend(v.1);
+        }
     }
     out.retain(|s| !kept.contains(s));
     out
@@ -195,7 +212,8 @@ fn unused(cx: &Ctx, uses: &Uses, code: Code) -> bool {
             continue;
         }
         let Some(i) = cx.try_fn(d) else { return false };
-        let run = i.module == cx.root
+        let run = cx.modules[i.module].is_std
+            || i.module == cx.root
             || i.owner.is_some()
             || (i.kind == FnKind::Closure && uses.of(c).is_empty())
             || cx.c_exports.iter().any(|e| e.def == d);
@@ -205,6 +223,17 @@ fn unused(cx: &Ctx, uses: &Uses, code: Code) -> bool {
         work.extend(uses.of(c).iter().map(|u| u.from));
     }
     true
+}
+
+/// The expressions at the spans given.
+struct At<'a>(&'a [Span], Vec<Span>);
+
+impl Visit for At<'_> {
+    fn expr(&mut self, e: &Expr) {
+        if self.0.contains(&e.span) {
+            self.1.push(e.span);
+        }
+    }
 }
 
 /// A body's installs: the calls at the spans given.
