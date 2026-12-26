@@ -1,0 +1,45 @@
+numbers
+forEach more | 1,2,3 | undefined | 6
+map more | 1,2,3 | 1,2,3 | 6
+filter more | 1,2,3 | 1,2,3 | 6
+some more | 1,2,3 | false | 6
+every more | 1,2,3 | true | 6
+find more | 1,2,3 | undefined | 6
+findIndex more | 1,2,3 | -1 | 6
+reduce more | 2,3 | 6 | 5
+reduceRight more | 2,1 | 6 | 5
+flatMap more | 1,2,3 | 1,1,2,2,3,3 | 6
+forEach fewer | 1,2 | undefined | 2
+map fewer | 1,2 | 1,2, | 2
+filter fewer | 1,2 | 1,2 | 2
+some fewer | 1,2 | false | 2
+every fewer | 1,2 | true | 2
+find fewer | 1,2,undefined | undefined | 2
+findIndex fewer | 1,2,undefined | 2 | 2
+reduce fewer | 2 | 3 | 2
+reduceRight fewer | 2,1 | 6 | 2
+flatMap fewer | 1,2 | 1,1,2,2 | 2
+strings
+forEach more | one of them,another one,the third of them | undefined | 6
+map more | one of them,another one,the third of them | one of them,another one,the third of them | 6
+filter more | one of them,another one,the third of them | one of them,another one,the third of them | 6
+some more | one of them,another one,the third of them | false | 6
+every more | one of them,another one,the third of them | true | 6
+find more | one of them,another one,the third of them | undefined | 6
+findIndex more | one of them,another one,the third of them | -1 | 6
+reduce more | another one,the third of them | one of themanother onethe third of them | 5
+reduceRight more | another one,one of them | the third of themanother oneone of them | 5
+flatMap more | one of them,another one,the third of them | one of them,one of them,another one,another one,the third of them,the third of them | 6
+forEach fewer | one of them,another one | undefined | 2
+map fewer | one of them,another one | one of them,another one, | 2
+filter fewer | one of them,another one | one of them,another one | 2
+some fewer | one of them,another one | false | 2
+every fewer | one of them,another one | true | 2
+find fewer | one of them,another one,undefined | undefined | 2
+findIndex fewer | one of them,another one,undefined | 2 | 2
+reduce fewer | another one | one of themanother one | 2
+reduceRight fewer | another one,one of them | the third of themanother oneone of them | 2
+flatMap fewer | one of them,another one | one of them,one of them,another one,another one | 2
+replaced numbers | 1,2,3 | 1,3 | 3
+replaced strings | one of them,another one,the third of them | the third of them | 3
+replaced objects | first,second,third | second,third | 3

@@ -1,0 +1,26 @@
+// check: no leaks
+// Methods of `Array.prototype` read by a name known only at run time (#7208).
+
+const proto = Array.prototype as unknown as Record<string, any>;
+const logged: string[] = [];
+
+function wrap(name: string): (self: unknown[], ...args: unknown[]) => unknown {
+  const original = proto[name];
+  return (self, ...args) => {
+    logged.push(name);
+    if (typeof original === "function") {
+      return original.apply(self, args);
+    }
+    throw new TypeError(name + " is no method");
+  };
+}
+
+const xs: number[] = [3, 1, 2];
+for (const name of ["push", "indexOf", "reverse", "sort", "pop", "nothing"]) {
+  try {
+    console.log(name, wrap(name)(xs, 1), xs);
+  } catch (e) {
+    console.log(e instanceof TypeError, (e as Error).message);
+  }
+}
+console.log(logged, proto["nothing"]);

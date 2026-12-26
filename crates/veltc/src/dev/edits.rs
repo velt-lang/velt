@@ -7,9 +7,13 @@
 //! front end handles. Comparing source text is conservative: a comment or a blank line inside a
 //! body counts as a body edit, and one between definitions as another change.
 
+mod users;
+
 use std::path::{Path, PathBuf};
 
+use std::cell::LazyCell;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use velt_common::{FileId, Span};
 use velt_sema::interface::Change;
 use velt_syntax::ast;
@@ -17,7 +21,9 @@ use velt_syntax::ast;
 /// The program's own files, as [`classify`] compares them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Snapshot {
-    files: HashMap<PathBuf, File>,
+    /// A file that a save left alone is the last snapshot's: the same one in memory, which is how
+    /// a comparison passes over it.
+    files: HashMap<PathBuf, Arc<File>>,
     /// Every other file of the build but std's (a fetched package's), by a hash of its text:
     /// any change to one is a change the body-edit fast path does not take.
     others: Vec<(PathBuf, u64)>,
@@ -31,6 +37,8 @@ struct File {
     defs: Vec<Def>,
     /// The text between and around the definitions (comments, blank lines).
     rest: String,
+    /// The text of its top-level statements, which `rest` has too.
+    script: Vec<String>,
 }
 
 /// One top-level definition.
@@ -41,8 +49,18 @@ struct Def {
     /// Its text with every body cut out.
     shape: String,
     /// Its bodies by name (`greet`, `User.greet`, `User.constructor`, `const App` for each
-    /// function literal in a variable's initializer), with their text.
-    bodies: Vec<(String, String)>,
+    /// function literal in a variable's initializer).
+    bodies: Vec<Body>,
+    /// It is an import or a list of exports.
+    import: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Body {
+    name: String,
+    text: String,
+    /// `velt_syntax::bodies::Body::copied`.
+    copied: bool,
 }
 
 /// What a save changed.
@@ -74,28 +92,40 @@ impl Snapshot {
     }
 
     /// [`Snapshot::of_build`], each file whose text `prev` has as it is taken from `prev`
-    /// without parsing it again.
+    /// without parsing it again. Whose file it is `prev` knows, too: that asks the system for the
+    /// real path of each, and a program has thousands.
     pub fn of_build_after(
         sess: &crate::driver::Session,
         root: &Path,
         prev: Option<&Snapshot>,
     ) -> Snapshot {
-        let dir = own_dir(root);
         let std: HashSet<FileId> = sess.std_files.iter().copied().collect();
+        let dir = LazyCell::new(|| own_dir(root));
+        let std_root =
+            LazyCell::new(|| velt_loader::std_root().and_then(|r| std::fs::canonicalize(r).ok()));
+        let is_own = |path: &Path| {
+            let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+            // (Std's list of conditional imports is a file of std's that is no module.)
+            let of_std = (std_root.as_ref()).is_some_and(|std| path.starts_with(std));
+            !of_std && (path.starts_with(&*dir) || velt_loader::is_edited_here(&path))
+        };
+        let mut snapshot = Snapshot::default();
+        let mut others = vec![];
         // Nor a file whose text is read on its first use: a std stub's (`all_std::add_stubs`),
         // whose text a snapshot would read for nothing.
-        let (own, others): (Vec<_>, Vec<_>) = (sess.sm.files())
-            .filter(|(id, f)| !std.contains(id) && !f.is_deferred())
-            .partition(|(_, f)| {
-                let path = std::fs::canonicalize(&f.path).unwrap_or_else(|_| f.path.clone());
-                path.starts_with(&dir) || velt_loader::is_edited_here(&path)
-            });
-        let own: Vec<_> = (own.iter())
-            .map(|(_, f)| (f.path.as_path(), f.written()))
-            .collect();
-        let mut snapshot = Snapshot::of_after(own.iter().map(|(p, t)| (*p, t.as_ref())), prev);
+        for (_, f) in (sess.sm.files()).filter(|(id, f)| !std.contains(id) && !f.is_deferred()) {
+            let known = prev.and_then(|p| p.files.get(&f.path));
+            let fetched = || prev.is_some_and(|p| p.is_other(&f.path));
+            if known.is_none() && (fetched() || !is_own(&f.path)) {
+                others.push(f);
+                continue;
+            }
+            let kept = known.filter(|k| f.is_written(&k.src)).cloned();
+            let file = kept.unwrap_or_else(|| Arc::new(File::of(&f.written())));
+            snapshot.files.insert(f.path.clone(), file);
+        }
         snapshot.others = (others.iter())
-            .map(|(_, f)| {
+            .map(|f| {
                 use std::hash::{Hash, Hasher};
                 let mut h = std::collections::hash_map::DefaultHasher::new();
                 f.written().hash(&mut h);
@@ -106,30 +136,25 @@ impl Snapshot {
         snapshot
     }
 
+    /// Is `path` a file of a fetched package here?
+    fn is_other(&self, path: &Path) -> bool {
+        (self.others.binary_search_by(|(p, _)| p.as_path().cmp(path))).is_ok()
+    }
+
     /// The definitions of the given files (path, source), parsed on their own.
     #[cfg(test)]
     pub fn of<'a>(files: impl IntoIterator<Item = (&'a Path, &'a str)>) -> Snapshot {
-        Snapshot::of_after(files, None)
-    }
-
-    /// [`Snapshot::of`], reusing what `prev` has of a file of the same path and text.
-    fn of_after<'a>(
-        files: impl IntoIterator<Item = (&'a Path, &'a str)>,
-        prev: Option<&Snapshot>,
-    ) -> Snapshot {
-        let files = (files.into_iter())
-            .map(|(path, src)| {
-                let kept = prev
-                    .and_then(|p| p.files.get(path))
-                    .filter(|f| f.src == src);
-                let file = kept.cloned().unwrap_or_else(|| File::of(src));
-                (path.to_path_buf(), file)
-            })
-            .collect();
         Snapshot {
-            files,
+            files: (files.into_iter())
+                .map(|(path, src)| (path.to_path_buf(), Arc::new(File::of(src))))
+                .collect(),
             others: vec![],
         }
+    }
+
+    /// Has this snapshot this very `file` at `path`, so that nothing of it can differ?
+    fn shares(&self, path: &Path, file: &Arc<File>) -> bool {
+        self.files.get(path).is_some_and(|f| Arc::ptr_eq(f, file))
     }
 }
 
@@ -160,6 +185,14 @@ impl File {
             .filter(|(_, item)| !script(item))
             .collect();
         items.sort_by_key(|(_, item)| item.span.lo);
+        for item in module.items.iter().filter(|item| script(item)) {
+            if let ast::ItemKind::Function(f) = &item.kind {
+                let text = |s: &ast::Stmt| src.get(s.span.lo as usize..s.span.hi as usize);
+                // One made by the parser, of nothing: the whole file.
+                let text = |s| text(s).filter(|t| !t.is_empty()).unwrap_or(src).to_string();
+                file.script = f.body.stmts.iter().map(text).collect();
+            }
+        }
         for (i, item) in items {
             let (lo, hi) = (item.span.lo as usize, item.span.hi as usize);
             if lo < at || hi > src.len() {
@@ -190,24 +223,28 @@ impl Def {
             },
             _ => format!("#{index}"),
         };
-        let mut bodies: Vec<(String, Span)> = (velt_syntax::bodies::bodies(src, item).iter())
-            .map(|b| (velt_sema::body_name(&name, b.of), b.span))
+        let mut bodies: Vec<(String, Span, bool)> = (velt_syntax::bodies::bodies(src, item).iter())
+            .map(|b| (velt_sema::body_name(&name, b.of), b.span, b.copied))
             .collect();
         // Bodies the parser recovered without a span, or out of the item: none of them.
         let (lo, hi) = (item.span.lo as usize, item.span.hi as usize);
-        bodies.retain(|(_, s)| lo <= s.lo as usize && s.lo <= s.hi && s.hi as usize <= hi);
-        bodies.sort_by_key(|(_, s)| s.lo);
+        bodies.retain(|(_, s, _)| lo <= s.lo as usize && s.lo <= s.hi && s.hi as usize <= hi);
+        bodies.sort_by_key(|(_, s, _)| s.lo);
         let mut shape = String::new();
         let mut at = lo;
         let mut texts = vec![];
-        for (name, s) in bodies {
+        for (name, s, copied) in bodies {
             let (blo, bhi) = (s.lo as usize, s.hi as usize);
             if blo < at {
                 continue;
             }
             shape.push_str(&src[at..blo]);
             shape.push_str("{…}");
-            texts.push((name, src[blo..bhi].to_string()));
+            texts.push(Body {
+                name,
+                text: src[blo..bhi].to_string(),
+                copied,
+            });
             at = bhi;
         }
         shape.push_str(&src[at..hi]);
@@ -215,6 +252,7 @@ impl Def {
             name,
             shape,
             bodies: texts,
+            import: matches!(item.kind, ast::ItemKind::Import(_)),
         }
     }
 }
@@ -234,12 +272,18 @@ pub fn located(old: &Snapshot, new: &Snapshot) -> Result<Vec<(PathBuf, String)>,
     if old.others != new.others {
         return Err("a file of a fetched package changed".into());
     }
-    let mut paths: Vec<&PathBuf> = old.files.keys().chain(new.files.keys()).collect();
+    let apart = |of: &Snapshot, than: &Snapshot| -> Vec<PathBuf> {
+        (of.files.iter().filter(|(p, f)| !than.shares(p, f)))
+            .map(|(p, _)| p.clone())
+            .collect()
+    };
+    let mut paths = apart(old, new);
+    paths.extend(apart(new, old));
     paths.sort();
     paths.dedup();
     let mut changed = vec![];
     for path in paths {
-        let (Some(a), Some(b)) = (old.files.get(path), new.files.get(path)) else {
+        let (Some(a), Some(b)) = (old.files.get(&path), new.files.get(&path)) else {
             return Err(format!("{} was added or removed", path.display()));
         };
         if a.rest != b.rest || a.defs.len() != b.defs.len() {
@@ -252,13 +296,13 @@ pub fn located(old: &Snapshot, new: &Snapshot) -> Result<Vec<(PathBuf, String)>,
             if x.name != y.name || x.shape != y.shape || x.bodies.len() != y.bodies.len() {
                 return Err(format!("{}: `{}` changed", path.display(), y.name));
             }
-            for ((xn, xt), (yn, yt)) in x.bodies.iter().zip(&y.bodies) {
-                if xn != yn {
+            for (was, now) in x.bodies.iter().zip(&y.bodies) {
+                if was.name != now.name {
                     return Err(format!("{}: `{}` changed", path.display(), y.name));
                 }
-                let edit = (path.clone(), yn.clone());
+                let edit = (path.clone(), now.name.clone());
                 // (An initializer's function literals share its name.)
-                if xt != yt && !changed.contains(&edit) {
+                if was.text != now.text && !changed.contains(&edit) {
                     changed.push(edit);
                 }
             }
@@ -267,10 +311,48 @@ pub fn located(old: &Snapshot, new: &Snapshot) -> Result<Vec<(PathBuf, String)>,
     Ok(changed)
 }
 
+/// The functions and methods whose text differs from `old` to `new`, in the files of the program
+/// whose root module is `root`, whatever else changed: other functions differ only by what they
+/// use. By the names the compiler gives them, with their module (`greet` in the root module,
+/// `ui/user::User.greet`).
+pub fn functions(old: &Snapshot, new: &Snapshot, root: &Path) -> Vec<String> {
+    let mut out = vec![];
+    let dir = own_dir(root);
+    let canonical = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let main = canonical(root);
+    for (path, file) in new.files.iter().filter(|(p, f)| !old.shares(p, f)) {
+        let path_now = canonical(path);
+        let below = path_now.strip_prefix(&dir).unwrap_or(&path_now);
+        let below = below.to_string_lossy().replace('\\', "/");
+        let module = velt_loader::module_path(&below);
+        let named = |name: &String| match path_now == main {
+            true => name.clone(),
+            false => format!("{module}::{name}"),
+        };
+        let Some(before) = old.files.get(path) else {
+            continue;
+        };
+        let defs: HashMap<&str, &Def> = before.defs.iter().map(|d| (&*d.name, d)).collect();
+        for def in &file.defs {
+            let Some(was) = defs.get(&*def.name) else {
+                continue;
+            };
+            let bodies: HashMap<&str, &str> =
+                (was.bodies.iter()).map(|b| (&*b.name, &*b.text)).collect();
+            let other = def.shape != was.shape;
+            let changed =
+                (def.bodies.iter()).filter(|b| other || bodies.get(&*b.name) != Some(&&*b.text));
+            out.extend(changed.map(|b| named(&b.name)));
+        }
+    }
+    out
+}
+
 /// The function bodies a warm reload checks and lowers again: those changed from `base` (the kept
 /// check's sources) to `new`, and those changed from `last` (the running version's) to `new`. A
 /// body edited and then undone is the kept check's again, but not the running version's: its file
-/// is lowered again all the same.
+/// is lowered again all the same. With them, those that may hold a copy of the value of an edited
+/// constant (`users`).
 pub fn located_since(
     base: &Snapshot,
     last: Option<&Snapshot>,
@@ -284,7 +366,8 @@ pub fn located_since(
             }
         }
     }
-    Ok(found)
+    let before: Vec<&Snapshot> = [base].into_iter().chain(last).collect();
+    users::with_users(&before, new, found)
 }
 
 /// What the interface summaries (velt_sema `interface`, design step 3 "B") of the running and
@@ -359,7 +442,7 @@ function main() {
     #[test]
     fn a_function_literal_in_an_initializer_is_a_body() {
         let v = "const App = component((n: number) => {\n  return n;\n}, 1);
-const on = { a: () => 1, b: () => 2 };
+const on = [() => 1, () => 2];
 class T { static f = () => { return 3; }; }
 const SPEED = 5;
 ";
@@ -375,9 +458,12 @@ const SPEED = 5;
             bodies(&["const on"])
         );
         assert_eq!(to("return 3;", "return 4;"), bodies(&["const T.f"]));
+        // One that makes its value, or has no function literal, is a body as a whole.
+        assert_eq!(to("= 5", "= [6, 7]"), bodies(&["const SPEED"]));
+        assert_eq!(to("}, 1);", "}, 2);"), bodies(&["const App"]));
         for (a, b) in [
-            ("}, 1);", "}, 2);"),
-            ("SPEED = 5", "SPEED = 6"),
+            ("App = component(", "App: Part = component("),
+            ("SPEED = 5", "SPEED: number = 5"),
             ("() => 1", "(x) => 1"),
         ] {
             assert!(matches!(to(a, b), Edit::Other(_)), "{b}");
@@ -476,5 +562,34 @@ const SPEED = 5;
         assert!(sess.sm.get(stub).is_unread(), "the stub's text was read");
         let others: Vec<&Path> = snapshot.others.iter().map(|(p, _)| p.as_path()).collect();
         assert_eq!(others, [Path::new("/opt/pkg/lib.velt")]);
+    }
+
+    /// A snapshot after another holds that one's files where the text is the same, a comparison
+    /// passes over those, and it finds what a snapshot taken on its own does.
+    #[test]
+    fn a_later_snapshot_shares_the_files_that_are_the_same() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name);
+        let of = |a: &str, prev: Option<&Snapshot>| {
+            let mut sess = crate::driver::Session::new();
+            for (name, text) in [("main.velt", "function main() {}\n"), ("a.velt", a)] {
+                std::fs::write(path(name), text).unwrap();
+                sess.sm.add(path(name), text);
+            }
+            sess.sm.add("/opt/pkg/lib.velt", "export const x = 1;\n");
+            Snapshot::of_build_after(&sess, &path("main.velt"), prev)
+        };
+        let first = of("function a() { return 1; }\n", None);
+        let now = of("function a() { return 2; }\n", Some(&first));
+        assert!(first.shares(&path("main.velt"), &now.files[&path("main.velt")]));
+        assert!(!first.shares(&path("a.velt"), &now.files[&path("a.velt")]));
+        assert_eq!(now, of("function a() { return 2; }\n", None));
+        let edited = [(path("a.velt"), "a".to_string())];
+        assert_eq!(located(&first, &now).unwrap(), edited);
+        assert_eq!(functions(&first, &now, &path("main.velt")), ["a::a"]);
+        // Undone, it is the first one's text again, in a file of its own.
+        let back = of("function a() { return 1; }\n", Some(&now));
+        assert_eq!(located(&first, &back).unwrap(), []);
+        assert_eq!(located(&now, &back).unwrap(), edited);
     }
 }

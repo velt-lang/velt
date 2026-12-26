@@ -134,6 +134,7 @@ impl FnCx<'_, '_> {
                 };
             }
         };
+        self.note_named_write(&obj, target, &key);
         let mut stmts = vec![];
         let obj = self.hoist_dynamic(obj, &mut stmts);
         let key = match key {

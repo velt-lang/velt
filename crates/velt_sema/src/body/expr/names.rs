@@ -141,10 +141,10 @@ impl FnCx<'_, '_> {
                 return self.downcast_narrowed(l, e);
             }
         }
-        if let (Some((variant, m)), None) = (member, payload) {
+        if let Some(member) = member {
             // A checked copy of a `typeof`-narrowed field (`checked_copies`).
             if self.is_checked_copy(l) {
-                return self.checked_member_read(l, variant, m, span);
+                return self.checked_member_read(l, e, member, span);
             }
         }
         if let Some((variant, m)) = member {

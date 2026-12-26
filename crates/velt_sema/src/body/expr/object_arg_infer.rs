@@ -31,25 +31,27 @@ type Method = (String, Vec<TyId>, TyId);
 impl FnCx<'_, '_> {
     /// Candidates for `slots` from object literal `arg` where `pat` (an interface over the call's
     /// type parameters, or one or nothing) is expected. `context`: the slots the call's expected
-    /// result gives.
+    /// result gives. Returns the slots left open that a member's result has `never` for (`{ next:
+    /// () => stop() }` for `next(): Promise<T>`): `never`, unless another argument gives them.
     pub(super) fn infer_from_object_members(
         &mut self,
         arg: &ast::Expr,
         pat: TyId,
         (slots, context): (&mut [Option<TyId>], &[Option<TyId>]),
-    ) {
+    ) -> Vec<usize> {
+        let mut never = vec![];
         let ast::ExprKind::Object(props) = &arg.kind else {
-            return;
+            return never;
         };
         let core = self.cx.ty.opt_payload(pat).unwrap_or(pat);
         let TyKind::Dyn(d, args) = self.cx.ty.kind(core).clone() else {
-            return;
+            return never;
         };
         if self.cx.dynamic(core).is_some() || slots.iter().all(Option::is_some) {
-            return;
+            return never;
         }
         let Some(info) = self.cx.iface(d) else {
-            return;
+            return never;
         };
         let methods: Vec<Method> = (info.methods.iter())
             .filter(|m| m.generics.names.is_empty() && !m.is_getter)
@@ -138,6 +140,7 @@ impl FnCx<'_, '_> {
             let Some(have) = self.remembered_type(value) else {
                 continue;
             };
+            self.never_at(want, have, &mut never);
             if bare {
                 let mut found = slots.to_vec();
                 self.cx.match_ty(want, have, &mut found);
@@ -161,6 +164,8 @@ impl FnCx<'_, '_> {
         }
         self.infer_from_field_values(props, (&fields, &methods), &sargs, (slots, context));
         self.infer_from_contextual_results(props, &methods, &sargs, slots);
+        never.retain(|&k| slots.get(k) == Some(&None));
+        never
     }
 
     /// Candidates from the parameters that arrow parameters `params` write the types of, beside

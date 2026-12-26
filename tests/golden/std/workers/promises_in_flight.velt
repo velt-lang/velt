@@ -1,0 +1,30 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// Promises in a worker's copy of module state, and captured by an installed function: made or
+// copied in one task of the worker, awaited by others and dropped by another one (#5224). They
+// all run on that worker, so none races the others.
+import { Installed, installOnWorkers } from "velt/task";
+import { ask, counts, forget } from "./_in_flight";
+
+type Handler = (key: string) => Promise<string>;
+
+async function release(inst: Installed<Handler>): Promise<void> {
+  await inst.release();
+}
+
+async function main() {
+  const open = Promise.withResolvers<number>();
+  const inst = installOnWorkers(async (key: string): Promise<string> => {
+    const n = await open.promise;
+    return `${await ask(key)}${n}`;
+  });
+  const asked = [1, 2, 3].map((i) => inst.spawnOn(0, async (f: Handler) => await f("a")));
+  open.resolve(7);
+  console.log((await Promise.all(asked)).join());
+  console.log(await inst.spawnOn(0, async (f: Handler) => counts()));
+  console.log(await inst.spawnOn(0, async (f: Handler) => `${forget("a")} ${counts()}`));
+  await spawn(release(inst));
+  console.log("released", await open.promise);
+}
+
+main();

@@ -1,0 +1,21 @@
+// velt/lang/hooks (internal): the keys an object has that its type lacks (extra_keys.velt), spread
+// into a record: the props of an element of an automatic JSX runtime. A module of its own: naming a
+// `Record<string, any>` brings in what a record of anything needs, which other programs that keep
+// such keys don't. Loaded where the program has such a spread (velt_common `Construct::SpreadRecord`).
+
+import type { ExtraKeys } from "velt/lang/hooks/extra_keys";
+import { extraGet, extraKeyNames, indexIn } from "velt/lang/hooks/extra_keys";
+import { RECORD_SET } from "velt/lang/hooks/keys";
+import { cold } from "velt/lang/intrinsics/decorators";
+
+/**
+ * An object that has `e` is spread into the record `r`: its keys, in their order (`own` and `have` as
+ * for `extraKeyNames`). A field of its type is set after this, in its place. Not the symbol keys: the
+ * record would list one as a string.
+ */
+@cold
+export function extraInto(r: Record<string, any>, e: ExtraKeys, own: string[], have: string[]) {
+  for (const k of extraKeyNames(e, own, have, false)) {
+    r[RECORD_SET](k, indexIn(own, k) >= 0 ? undefined : extraGet(e, k));
+  }
+}

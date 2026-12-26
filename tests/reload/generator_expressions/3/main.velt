@@ -1,0 +1,60 @@
+// An edit inside a generator that is a function expression, a method of an object literal or a
+// declared function: the next generator made of it runs the new code. One that has begun goes on
+// in the version it was made in, its `return` with it. Where its variables change, which one that
+// has begun holds, the program restarts. (`--exe` mode restarts.)
+import { serve } from "http-server";
+
+type Source = { each: () => Generator<string>; later: () => AsyncGenerator<string> };
+
+const source: Source = {
+  each: function* () {
+    try {
+      const more = ["x", "y", "each 3"];
+      yield more[2];
+      ended.push("wrong");
+      yield "each 2 again";
+    } finally {
+      ended.push("closed 3");
+    }
+  },
+  later: async function* () {
+    yield "later 2";
+  },
+};
+
+function* declared(): Generator<string> {
+  yield "declared 2";
+}
+
+const ended: string[] = [];
+const held: Generator<string>[] = [];
+
+async function handle(path: string): Promise<string> {
+  switch (path) {
+    case "/hold": {
+      const g = source.each();
+      held.push(g);
+      return `holds ${g.next().value}`;
+    }
+    case "/next":
+      return `next ${held[0].next().value}`;
+    case "/end":
+      held[0].return();
+      return `ended ${ended.at(-1)}`;
+    default: {
+      const later: string[] = [];
+      for await (const x of source.later()) {
+        later.push(x);
+      }
+      return `${[...source.each()][0]}, ${later[0]}, ${[...declared()][0]}`;
+    }
+  }
+}
+
+async function main() {
+  const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    return new Response(await handle(new URL(req.url).pathname));
+  });
+  console.log(`listening on ${server.port}`);
+  await sleep(1000000000);
+}

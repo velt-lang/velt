@@ -163,6 +163,13 @@ fn with_views(modules: &[SourceModule], classes: &[Wider]) -> Option<Vec<SourceM
     let out = modules
         .iter()
         .map(|m| {
+            let asked = |i: &ast::Item| match &i.kind {
+                ast::ItemKind::Class(d) => classes.iter().any(|w| w.class == d.name.span),
+                _ => false,
+            };
+            if m.is_std || !m.ast.items.iter().any(asked) {
+                return m.clone();
+            }
             let mut items = m.ast.items.clone();
             let mut views = vec![];
             if !m.is_std {
@@ -183,23 +190,7 @@ fn with_views(modules: &[SourceModule], classes: &[Wider]) -> Option<Vec<SourceM
             }
             found |= !views.is_empty();
             items.extend(views);
-            SourceModule {
-                path: m.path.clone(),
-                is_std: m.is_std,
-                package: m.package.clone(),
-                extra: m.extra,
-                worker_class: m.worker_class,
-                file: m.file,
-                ast: ast::Module {
-                    items,
-                    span: m.ast.span,
-                    jsx_import_source: m.ast.jsx_import_source.clone(),
-                    fn_names: m.ast.fn_names.clone(),
-                },
-                imports: m.imports.clone(),
-                jsx_runtime: m.jsx_runtime.clone(),
-                lazy_bodies: m.lazy_bodies.clone(),
-            }
+            m.with_items(items)
         })
         .collect();
     found.then_some(out)

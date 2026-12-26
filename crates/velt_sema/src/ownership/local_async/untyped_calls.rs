@@ -140,7 +140,7 @@ impl Untyped {
                     continue;
                 }
                 let w = match p.why[n] {
-                    Some(w) => match w.step(false, Some((call.span, call.library))) {
+                    Some(w) => match w.step(false, Some((call.span, call.home))) {
                         Some(w) => Some(w),
                         None => continue,
                     },

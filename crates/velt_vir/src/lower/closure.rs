@@ -17,6 +17,7 @@
 use velt_sema::hir::{self, DefId, FnDef, PassMode, TyId, TyKind};
 
 use super::cells::CellCheck;
+use super::closure::way_back::WayBack;
 use super::operand::proj;
 use super::record::Say as _;
 use super::whole::Whole;
@@ -31,6 +32,7 @@ pub(super) mod fn_wrappers;
 mod kept_copy;
 mod lent_adapter;
 mod rest_unwrap;
+pub(super) mod way_back;
 
 impl super::Cx<'_> {
     /// Heap env unless the closure borrows a variable without owning any capture.
@@ -699,15 +701,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let env = lw.new_local(Ty::Ptr, Some("env".into()));
         let ea = lw.cx.env_agg(def, targs);
         let src = proj(&Place::local(env), Proj::Deref(Ty::Agg(ea)));
-        // In a program with calls of a function in `shared(...)`, which copy its environment: an
-        // environment reached twice in one copy is copied once, and one that holds itself (through
-        // an array of functions, say) ends (std's transfer map).
-        let found = lw
-            .cx
-            .boxing
-            .shared_fns
-            .get()
-            .then(|| lw.return_env_copy(Operand::Copy(Place::local(env))));
+        // An environment reached twice in one copy is copied once, and one that holds itself
+        // ends (std's transfer map): an arrow in a class field captures the object whose field
+        // it is.
+        let drop = cfunc(lw.cx.func(Work::EnvDrop(def, targs.to_vec())));
+        let way = lw.env_way_back(def);
+        let ring = !matches!(lw.env_ring(def), WayBack::Never | WayBack::Props);
+        let found = lw.return_env_copy(Operand::Copy(Place::local(env)), &src, way, drop.clone());
         let new = lw.counted_alloc(Ty::Agg(ea));
         if let Some(found) = found {
             lw.record_copy(found, Operand::Copy(Place::local(env)), new.clone());
@@ -716,7 +716,6 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let dst = proj(&newp, Proj::Deref(Ty::Agg(ea)));
         lw.assign(dst.clone(), Rvalue::Use(Operand::Copy(src.clone())));
         // The source may be a frame env (null drop): the copy is a heap env.
-        let drop = cfunc(lw.cx.func(Work::EnvDrop(def, targs.to_vec())));
         let clone = cfunc(lw.cx.func(Work::EnvClone(def, targs.to_vec())));
         lw.assign(proj(&dst, Proj::Field(0)), Rvalue::Use(drop));
         lw.assign(proj(&dst, Proj::Field(1)), Rvalue::Use(clone));
@@ -730,10 +729,14 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if let Some(&(_, _, ty)) = uncopyable {
             lw.panic_cannot_copy("a function value that captured a", ty);
         }
+        lw.watch_copied(def, targs, env, &caps, ring);
         lw.clone_captures(def, &src, &dst, &caps);
-        // A copy of the closure still shares the captured variables' cells.
-        for (field, _) in lw.cell_captures(def) {
-            lw.retain_cell(Operand::Copy(proj(&dst, Proj::Field(field))));
+        // A copy of the closure still shares the captured variables' cells; one for another task
+        // has its own, also where it is part of an object that is copied.
+        for (field, ty) in lw.cell_captures(def) {
+            let slot = proj(&dst, Proj::Field(field));
+            lw.retain_cell(Operand::Copy(slot.clone()));
+            lw.own_cell_in_transfer(slot, ty);
         }
         lw.clone_weak_captures(&dst, def);
         lw.terminate(Terminator::Return(new));

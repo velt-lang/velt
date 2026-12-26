@@ -39,6 +39,8 @@ mod gen_send;
 mod gen_trace;
 pub(in crate::lower) use gen_trace::TABLE_TRACE;
 mod generator;
+mod hand;
+pub(in crate::lower) use hand::own_params;
 mod kept;
 mod lazy_return;
 mod lazy_union;
@@ -60,7 +62,7 @@ pub(super) use generator::GenLocal;
 use velt_sema::hir::{self, DefId, FnDef, PassMode, TyId, TyKind};
 
 use super::flags::FlagScan;
-use super::{cint, Cx, FnLower, LInfo, LState, Work};
+use super::{cint, Cx, FnLower, LInfo, LState, LkMode, Work};
 use crate::vir::{
     self, AggId, BlockId, FuncId, Local, Operand, Place, Proj, Rvalue, Terminator, Ty,
 };
@@ -220,6 +222,12 @@ impl Cx<'_> {
         let mut sketched = None;
         let (mut func, inputs, result, ctx, awaited) = {
             let mut lw = FnLower::bare(self, targs.to_vec());
+            // A generator that a `read` may run counts what the lock holds by read mode's rules
+            // there: its code asks at each step. An async function runs in no read, where nothing
+            // awaits.
+            if f.is_generator && !f.is_async && lw.cx.generator_asks(def) {
+                lw.mode = LkMode::Checked;
+            }
             let inputs = lw.lower_poll_body(def, f);
             let result = lw.result_region();
             let ctx = lw.asyncx.as_ref().and_then(|a| a.ctx).map(|c| c.frame);

@@ -1,0 +1,63 @@
+// check: no leaks
+// A record held as `any` (what `JSON.parse` returns too) and cast to an object type: a write through
+// the cast is the record's (#7056, #6606).
+
+type P = { p: number; s?: number };
+type User = { name: string; age?: number };
+type Config = { port?: number; host: string };
+
+function bump(x: P): void {
+  x.p = 5;
+}
+
+function as<T>(x: unknown): T {
+  return x as T;
+}
+
+// A cast, an argument, a generic function, a record cast at once.
+const r: Record<string, number> = { p: 1 };
+const m: any = r;
+bump(m);
+console.log(r["p"]);
+(m as P).p = 6;
+console.log(r["p"]);
+as<P>(r).p = 7;
+console.log(r["p"]);
+(r as unknown as P).s = 8;
+console.log(r);
+
+// The elements of an array, of records and of other objects.
+const xs: any = JSON.parse('[{"m":1,"n":2},{"m":3}]');
+for (const x of xs as { m: number }[]) {
+  x.m = 9;
+}
+const record: Record<string, any> = { m: 1 };
+const mixed: any = [record, { m: 3, n: 1 }];
+for (const x of mixed as { m: number }[]) {
+  x.m = 9;
+}
+console.log(xs, record, mixed[1].m);
+
+// Parts of a parsed object: one object, whose keys come and go.
+const data: any = JSON.parse('{"users":[{"name":"a"},{"name":"b","age":3}],"first":{"name":"f"}}');
+const first = data.first as User;
+first.age = 9;
+for (const u of data.users as User[]) {
+  u.age = (u.age ?? 0) + 1;
+}
+console.log(JSON.stringify(data));
+const again = data.first as User;
+console.log(again === first, again.age, Object.keys(again));
+delete first.age;
+console.log(JSON.stringify(data.first), "age" in first);
+
+// What nothing else sees may be a copy.
+function load(s: string): Config {
+  const v: unknown = JSON.parse(s);
+  const c = v as Config;
+  c.port ??= 80;
+  return c;
+}
+const direct = JSON.parse('{"host":"h"}') as Config;
+direct.host = "x";
+console.log(load('{"host":"a"}'), direct);

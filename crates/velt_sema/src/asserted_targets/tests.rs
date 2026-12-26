@@ -15,8 +15,8 @@ fn module(src: &str, is_std: bool) -> SourceModule {
         worker_class: Default::default(),
         extra: false,
         file: FileId(0),
-        ast,
-        imports: vec![],
+        ast: ast.into(),
+        imports: Default::default(),
         jsx_runtime: None,
         lazy_bodies: Default::default(),
     }
@@ -28,7 +28,7 @@ fn module(src: &str, is_std: bool) -> SourceModule {
 fn rewritten(body: &str) -> Option<Vec<String>> {
     let m = module(&format!("function f() {{ {body} }}"), false);
     let out = rewrite(&[m]);
-    let ast::ItemKind::Function(f) = out.modules?.remove(0).ast.items.remove(0).kind else {
+    let ast::ItemKind::Function(f) = out.modules?[0].ast.items[0].kind.clone() else {
         panic!("not a function");
     };
     let mut lines = vec![];

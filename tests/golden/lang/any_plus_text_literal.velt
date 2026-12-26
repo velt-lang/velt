@@ -1,0 +1,61 @@
+// check: no leaks
+// `+` of a value of a text literal type and an `any`: the text the literal stands for is joined with
+// what the `any` holds, on either side (#7418).
+type A = { kind: "a"; n: number };
+type B = { kind: "b"; s: string };
+type Side = "left" | "right";
+
+const order: string[] = [];
+
+function side(first: boolean): Side {
+  order.push("side");
+  return first ? "left" : "right";
+}
+
+function held(v: any): any {
+  order.push("held");
+  return v;
+}
+
+function tagged(u: A | B, z: any): string {
+  return u.kind + z + u.kind;
+}
+
+function joined<T extends Side>(t: T, z: any): string {
+  return t + z + "|" + z + t;
+}
+
+class Row {
+  side: Side = "left";
+  readonly one = "one";
+  text(z: any): string {
+    return this.side + z + this.one + z;
+  }
+}
+
+function main() {
+  const values: any[] = ["zz", 5, null, undefined, true, [1, 2], { a: 1 }];
+  const one: "one" = "one";
+  const s = side(true);
+  for (const z of values) {
+    console.log(s + z, z + s, one + z, z + one);
+  }
+  console.log(tagged({ kind: "b", s: "q" }, "-"), tagged({ kind: "a", n: 1 }, 2));
+  console.log(joined("right", 3), joined(s, null));
+  const row = new Row();
+  row.side = "right";
+  console.log(row.text(1), row.text("é"));
+  // The operands in the order written, each once.
+  order.length = 0;
+  console.log(side(false) + held("!"), held("!") + side(true), order.join());
+  let all: any = "";
+  all += s;
+  all += one;
+  const maybe: Side | null = order.length > 0 ? s : null;
+  console.log(all, maybe + all, all + maybe);
+  // An object's `valueOf` is asked, as `+` does.
+  const priced: any = { valueOf: () => 7, toString: () => "text" };
+  console.log(s + priced, priced + s);
+}
+
+main();

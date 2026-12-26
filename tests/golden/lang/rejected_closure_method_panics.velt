@@ -1,0 +1,28 @@
+// The closure that crosses changes an object through its method, which the task would do to a copy.
+async function use(p: Promise<number, any>): Promise<void> {
+  try {
+    await p;
+  } catch (e) {
+    await (e as any)();
+  }
+}
+
+class Counter {
+  n = 0;
+
+  up(): void {
+    this.n += 1;
+  }
+}
+
+async function main(): Promise<void> {
+  const counter = new Counter();
+  const change = async (): Promise<void> => {
+    await null;
+    counter.up();
+  };
+  await spawn(use(Promise.reject<number>(change as any)));
+  await change();
+  console.log(counter.n);
+}
+await main();

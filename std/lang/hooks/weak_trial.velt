@@ -38,6 +38,7 @@ import {
   obj,
   overflow,
   reach,
+  reachNone,
   root,
   trace,
 } from "./weak_graph";
@@ -54,7 +55,7 @@ import {
   node,
   setObserved,
 } from "./weak_records";
-import { count, ld, ld64, vmake, vpush } from "./weak_mem";
+import { count, ld, ld64, recorded, vmake, vpush } from "./weak_mem";
 
 /** What `members` returns for a graph past the limit (a vector is never at address 1). */
 export const PAST_LIMIT: usize = 1;
@@ -128,28 +129,25 @@ export function trial(h: usize, start: usize): void {
     return;
   }
   const n = len(g);
+  let outside = false;
   for (let i: usize = 0; i < n; i++) {
     if (count(obj(g, i)) > (internal(g, i) as u64)) {
       root(g, i);
+      outside = true;
     }
   }
-  reach(g, false, G_LIVE);
-  for (let i: usize = 0; i < n; i++) {
-    const rec = find(h, obj(g, i));
-    if (rec !== 0 && listLen(rec, R_KEYED) !== 0) {
-      root(g, i);
-    }
-  }
-  reach(g, true, G_TO_KEY);
-  // The live objects' counts first, as their records may be made now (the graph stays as it is).
-  for (let i: usize = 0; i < n; i++) {
-    if (marked(g, G_LIVE, i) && marked(g, G_TO_KEY, i)) {
-      setObserved(node(h, obj(g, i), trace(g, i)), internal(g, i) as u32);
-    }
+  if (outside) {
+    observe(h, g);
+  } else {
+    // Nothing is held from outside: all of it is dead.
+    reachNone(g, G_LIVE);
   }
   for (let i: usize = 0; i < n; i++) {
     if (!marked(g, G_LIVE, i)) {
       const o = obj(g, i);
+      if (!recorded(o)) {
+        continue;
+      }
       // Each deletion takes the map off the key's list (and the last one the record).
       while (true) {
         const rec = find(h, o);
@@ -162,12 +160,38 @@ export function trial(h: usize, start: usize): void {
   }
 }
 
+/** Marks what the roots pushed reach as live, and records the references counted (`trial`). */
+function observe(h: usize, g: usize): void {
+  const n = len(g);
+  reach(g, false, G_LIVE);
+  for (let i: usize = 0; i < n; i++) {
+    const o = obj(g, i);
+    if (!recorded(o)) {
+      continue;
+    }
+    const rec = find(h, o);
+    if (rec !== 0 && listLen(rec, R_KEYED) !== 0) {
+      root(g, i);
+    }
+  }
+  reach(g, true, G_TO_KEY);
+  // The live objects' counts first, as their records may be made now (the graph stays as it is).
+  for (let i: usize = 0; i < n; i++) {
+    if (marked(g, G_LIVE, i) && marked(g, G_TO_KEY, i)) {
+      setObserved(node(h, obj(g, i), trace(g, i)), internal(g, i) as u32);
+    }
+  }
+}
+
 /**
  * The map references of object `i`: to its entries' traced values (as a key), and from the keys
  * of the entries it belongs to (whose own edges then count those references as internal).
  */
 function entryEdges(h: usize, g: usize, i: usize): void {
   const o = obj(g, i);
+  if (!recorded(o)) {
+    return;
+  }
   const rec = find(h, o);
   if (rec === 0) {
     return;

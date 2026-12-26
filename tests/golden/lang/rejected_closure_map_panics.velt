@@ -1,0 +1,20 @@
+// The closure that crosses sets an entry of a captured `Map`, which the task would do to a copy.
+async function use(p: Promise<number, any>): Promise<void> {
+  try {
+    await p;
+  } catch (e) {
+    await (e as any)();
+  }
+}
+
+async function main(): Promise<void> {
+  const seen = new Map<string, number>();
+  const change = async (): Promise<void> => {
+    await null;
+    seen.set("a", (seen.get("a") ?? 0) + 1);
+  };
+  await spawn(use(Promise.reject<number>(change as any)));
+  await change();
+  console.log(seen.get("a"));
+}
+await main();

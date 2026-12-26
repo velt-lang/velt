@@ -196,13 +196,24 @@ fn seed_hooks(cx: &mut Ctx) -> FxHashSet<DefId> {
     // program holds a promise.
     let blocks = velt_common::std_hooks::BLOCKS_MODULE_ENTRY;
     let share_off = velt_common::std_hooks::SHARE_OFF_MODULE_ENTRY;
+    // Nor those of a method of `Object.prototype` called through an `any`: the call asks for them
+    // (`note_object_method`), also where std is loaded up front. Those for a proxy are live where
+    // the program calls one.
+    let [own, own_proxy] = velt_common::std_hooks::OWN_MODULE_ENTRIES;
+    let mut calls = None;
     for h in HOOKS.iter().filter(|h| {
         h.lowered
             && h.constructs.is_empty()
             && h.module_entry != blocks
             && h.module_entry != share_off
+            && h.module_entry != own
     }) {
         if let Some(crate::ctx::Item::Def(d)) = cx.std_def(&h.qualified()) {
+            if h.module_entry == own_proxy
+                && !*calls.get_or_insert_with(|| cx.calls_object_method())
+            {
+                continue;
+            }
             // A process static (#2779): `velt_main` hands the runtime its address in every
             // program, so it is checked in every program. Checked, not live: its `Atomic<u64>`
             // is no construct of the program's (no integer hook for it).
