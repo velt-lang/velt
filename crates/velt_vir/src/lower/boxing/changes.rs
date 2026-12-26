@@ -59,6 +59,7 @@ impl Boxing {
             weak_object,
             weak_graph,
             dyn_types,
+            any_held,
             direct_fns,
             dyn_to_any,
             class_instances,
