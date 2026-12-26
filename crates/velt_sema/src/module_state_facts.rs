@@ -25,6 +25,9 @@ pub(super) struct Facts {
     pub(super) values: bool,     // it calls a function value whose body is not known (same)
     pub(super) edges: Vec<DefId>,
     pub(super) tys: FxHashSet<TyId>,
+    /// The types of the values it gives to an intrinsic, the standard library or a call through
+    /// a slot, which may list, print or read what they hold (locked_props.rs `Views`).
+    pub(super) given: FxHashSet<TyId>,
     /// It resumes a generator: any generator body may run.
     pub(super) resumes: bool,
     /// It may reach a function's properties by itself (locked_props.rs).
@@ -140,6 +143,7 @@ pub(super) fn scan(cx: &mut Ctx, dispatch: &locked_props::Dispatch) -> Scanned {
         made.add(v.made);
         let (fd, ws) = (v.facts, v.withs);
         init_callbacks.extend(v.callbacks);
+        proxies.add(v.proxies);
         if !std {
             withs.extend(ws);
         }
@@ -234,6 +238,7 @@ impl<'a, 'm> FactsOf<'a, 'm> {
                 values: false,
                 edges: vec![],
                 tys: FxHashSet::default(),
+                given: FxHashSet::default(),
                 resumes: false,
                 props: false,
                 slots: vec![],
@@ -263,6 +268,9 @@ impl<'a, 'm> FactsOf<'a, 'm> {
         if !self.facts.props {
             let cx = self.cx;
             self.facts.props = args.iter().any(|a| locked_props::holds_dynamic(cx, a.ty));
+        }
+        if !self.std && !self.facts.props {
+            self.facts.given.extend(args.iter().map(|a| a.ty));
         }
     }
 
@@ -373,6 +381,14 @@ impl crate::visit::VisitMut for FactsOf<'_, '_> {
                         // extern may list or print what it gets.
                         if !locked_props::has_body(self.cx, *f) {
                             self.dynamic_args(args);
+                        } else if !self.std {
+                            // A generic one (`JSON.stringify`) is walked once for every type:
+                            // what it lists is told by the arguments. A method's receiver isn't
+                            // one: `m.get(k)` reads nothing of the values.
+                            let own = matches!(self.cx.info.get(f.0 as usize),
+                                Some(DefInfo::Fn(i)) if i.this.is_some());
+                            let given = args.iter().skip(own as usize).map(|a| a.ty);
+                            self.facts.given.extend(given);
                         }
                     }
                 }
@@ -414,7 +430,9 @@ impl crate::visit::VisitMut for FactsOf<'_, '_> {
                             E::Closure(c) | E::FnRef(c, _) => self.callbacks.push(*c),
                             // Lowering takes the module lock for it: the code around it may
                             // not hold a `Mutex` then (locked_props.rs).
-                            _ => self.facts.props = true,
+                            _ => {
+                                self.facts.props = true;
+                            }
                         }
                     }
                 }
@@ -445,6 +463,7 @@ impl Facts {
             values: false,
             edges: generators,
             tys: FxHashSet::default(),
+            given: FxHashSet::default(),
             resumes: false,
             props: false,
             slots: vec![],
@@ -460,7 +479,7 @@ crate::units::codec::structs! {
         facts, fn_callbacks, init_callbacks,
     }
     Facts {
-        direct, vars, made, values, edges, tys, resumes, props, slots, written,
+        direct, vars, made, values, edges, tys, given, resumes, props, slots, written,
     }
 }
 crate::units::codec::enums! {

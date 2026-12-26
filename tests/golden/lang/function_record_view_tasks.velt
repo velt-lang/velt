@@ -1,0 +1,75 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// A declared function is one object in every task, and so is the record an `any` that holds it is
+// converted to. Tasks on several workers convert it, share it and let it go at once: by a name, in an
+// object, in a closure, and in a `with` callback.
+
+function decl(): number {
+  return 1;
+}
+
+class Total {
+  n: number = 0;
+}
+
+async function named(f: any, rounds: number): Promise<number> {
+  let same = 0;
+  for (let i = 0; i < rounds; i++) {
+    const held: { r: Record<string, number> } = { r: f };
+    const again: Record<string, number> = f;
+    same += again === held.r ? 1 : 0;
+  }
+  return same;
+}
+
+async function captured(f: any, rounds: number): Promise<number> {
+  let seen = 0;
+  for (let i = 0; i < rounds; i++) {
+    const r: Record<string, number> = f;
+    const count = () => Object.keys(r).length + 1;
+    seen += count();
+  }
+  return seen;
+}
+
+function keysOf(f: any): number {
+  const r: Record<string, number> = f;
+  return Object.keys(r).length;
+}
+
+async function locked(m: shared<Mutex<Total>>, f: any, rounds: number): Promise<number> {
+  for (let i = 0; i < rounds; i++) {
+    m.with((t) => {
+      const r: Record<string, number> = f;
+      t.n += Object.keys(r).length + keysOf(f) + 1;
+    });
+  }
+  return 0;
+}
+
+async function main(): Promise<void> {
+  const d: any = decl;
+  const m = shared(new Mutex<Total>(new Total()));
+  const rounds = 5000;
+  // Those that read nothing first, by themselves: a read of the function's properties keeps the
+  // others from what follows it.
+  const alone: Promise<number>[] = [];
+  for (let i = 0; i < 8; i++) {
+    alone.push(spawn(named(d, 4 * rounds)));
+  }
+  let same = 0;
+  for (const w of alone) {
+    same += await w;
+  }
+  const work: Promise<number>[] = [];
+  for (let i = 0; i < 2; i++) {
+    work.push(spawn(captured(d, rounds)), spawn(locked(m, d, rounds)));
+  }
+  const seen: number[] = [];
+  for (const w of work) {
+    seen.push(await w);
+  }
+  console.log(same, seen.join(), m.with((t) => t.n));
+}
+
+await main();
