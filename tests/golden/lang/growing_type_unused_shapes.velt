@@ -1,0 +1,34 @@
+// A type that would grow without end is no error where nothing uses it, however a declaration
+// reaches it: the compiler goes through the shapes of all object types and unions of a program.
+type Grown<X> = { v: X; next: Grown<{ x: X }> | null };
+type Named = Grown<number>;
+
+// By a field, a list, a map, a union's member, and what a function takes and gives back.
+interface Holder {
+  held: Named;
+}
+type Lists = { all: Named[]; pairs: [Named, string]; by: Map<string, Named> };
+type Some = Named | string | null;
+type Calls = { take: (n: Named) => void; give: () => Named; both?: Some };
+class Keeper {
+  kept: Named | null = null;
+}
+
+// One that grows by a union, two that grow by each other, and a class.
+type Sum<X> = { of: X; next: Sum<X | { k: X }> | null };
+type Left<X> = { l: X; right: Right<X[]> | null };
+type Right<X> = { r: X; left: Left<{ x: X }> | null };
+type Sums = { a: Sum<string>; b: Left<boolean> };
+class Row<X> {
+  v: X | null = null;
+  next: Row<{ x: X }> | null = null;
+}
+type Rows = { row: Row<number>; keeper: Keeper };
+
+// The same shapes to a depth that ends are types as any other.
+type Nested<X> = { v: X; next: { v: { x: X }; next: null } | null };
+type List<X> = { v: X; next: List<X> | null };
+const nested: Nested<number> = { v: 1, next: { v: { x: 2 }, next: null } };
+const list: List<{ x: number }> = { v: { x: 3 }, next: { v: { x: 4 }, next: null } };
+
+console.log("not used", nested.next?.v.x, list.next?.v.x);

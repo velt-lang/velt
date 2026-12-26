@@ -357,6 +357,14 @@ fn attempt(
                 }
             }
             Ok(None) => {
+                // A cold build takes long: not for a file that is being written.
+                #[cfg(test)]
+                settled::refused();
+                if !last && settled::unsettled(&sess, began, &missing) {
+                    carried.seed = Some(running);
+                    carried.dev_program = unused;
+                    return None;
+                }
                 if verbose {
                     whole = sess.warm_refused.take().unwrap_or_default();
                     crate::style::line(format_args!("velt dev: the cold front end: {whole}"));
@@ -446,7 +454,7 @@ fn attempt(
             report(&sess, verbose);
             failure_code(&err);
             return Some(Reloaded::Failed {
-                files: files_read(&sess, opts),
+                files: files_read(&sess, opts, carried),
             });
         }
     };
@@ -474,7 +482,7 @@ fn attempt(
     if let Some(reason) = changed {
         carried.seed = next;
         report(&sess, verbose);
-        let files = files_read(&sess, opts);
+        let files = files_read(&sess, opts, carried);
         return Some(Reloaded::Restart { reason, files });
     }
     step(Step::Swapping);
@@ -529,7 +537,7 @@ fn attempt(
     sess.record_details("jit", &steps);
     report(&sess, verbose);
     // Not before the swap: the new code doesn't wait for it.
-    let files = files_read(&sess, opts);
+    let files = files_read(&sess, opts, carried);
     Some(match outcome {
         Ok(Reload::Swapped { functions }) => Reloaded::Swapped { functions, files },
         Ok(Reload::Restart(reason)) => Reloaded::Restart { reason, files },
@@ -566,16 +574,19 @@ fn lowered(program: &velt_vir::vir::Program, changed: Option<&[usize]>, whole: &
     )
 }
 
-/// The files the build of `sess` read, for the supervisor to watch.
-fn files_read(sess: &Session, opts: &BuildOptions) -> Vec<ReadFile> {
+/// The files the build of `sess` read, for the supervisor to watch, and those of the hook library
+/// that the check the next reload starts from has: this build may have failed before it looked at
+/// them.
+fn files_read(sess: &Session, opts: &BuildOptions, carried: &Carried) -> Vec<ReadFile> {
     let mut files = super::read_files(sess);
     let named = source_files(opts.packages.as_ref()).into_iter();
     files.extend(named.map(Into::into));
-    files.extend(
-        crate::driver::prebuilt_library_files()
-            .into_iter()
-            .map(Into::into),
-    );
+    let mut library = crate::driver::prebuilt_library_entries();
+    library.extend(carried.kept.iter().flat_map(|k| k.library_files.clone()));
+    library.sort_unstable();
+    library.dedup();
+    let library = crate::driver::prebuilt_library_files(&library).into_iter();
+    files.extend(library.map(Into::into));
     files
 }
 

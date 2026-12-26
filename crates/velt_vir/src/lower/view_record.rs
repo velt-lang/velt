@@ -10,6 +10,17 @@ use super::FnLower;
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
 
 impl FnLower<'_, '_> {
+    /// The types whose objects may be a view at `to`, also in a program where any conversion makes
+    /// one (as opposed to `view_sources`).
+    pub(super) fn viewed_as(&mut self, to: TyId) -> Vec<TyId> {
+        super::record::answer("viewed_as", to, |o| {
+            let pairs = self.cx.object_view_pairs(o);
+            (pairs.into_iter().filter(|p| p.1 == to))
+                .map(|p| p.0)
+                .collect::<Vec<_>>()
+        })
+    }
+
     /// In the read of field `name` (of type `fty`) of the untagged proxy `u` at type `bty`: where
     /// it is a view of a record as above, the entry's value, owned, into `out`, and on to the block
     /// given; anything else, a missing entry of a field that must be there too, goes on in the
@@ -24,10 +35,7 @@ impl FnLower<'_, '_> {
         let done = self.new_block();
         let mut any = false;
         let to = self.cx.canon(bty);
-        for (from, at) in self.cx.object_view_pairs() {
-            if at != to {
-                continue;
-            }
+        for from in self.viewed_as(to) {
             let Some(get) = self.record_get_direct(from) else {
                 continue;
             };

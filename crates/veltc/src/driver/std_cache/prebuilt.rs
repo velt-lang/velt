@@ -766,8 +766,8 @@ pub(crate) fn warm(opts: &BuildOptions) -> Vec<(String, Result<bool, String>)> {
 }
 
 pub(crate) use jit::{
-    decline as decline_library, library_files, link_library, runs as library_runs, say_link,
-    waits as library_waits, SAY,
+    decline as decline_library, library_entries, library_file_changed, library_files, link_library,
+    runs as library_runs, say_link, waits as library_waits, SAY,
 };
 
 #[path = "prebuilt_defines.rs"]

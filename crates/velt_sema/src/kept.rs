@@ -255,6 +255,7 @@ impl PendingKept {
             gpu: Default::default(),
             checked: self.checked,
             load_said: vec![],
+            library_files: vec![],
             std_files: vec![],
             c: CRead::default(),
             scans: Default::default(),
@@ -287,6 +288,9 @@ pub struct KeptCheck {
     /// use modules the last one doesn't (they are in no module of the context's): the driver's to
     /// set, for a reload to tell them from the program's own.
     pub std_files: Vec<velt_common::FileId>,
+    /// The std files of the modules the check called in `velt dev`'s hook library and so didn't
+    /// load, as the driver's entries of what they were: the driver's to set and to read.
+    pub library_files: Vec<String>,
     c: CRead,
     /// What the source rewrites and scans of its last reload found in each module.
     scans: std::sync::Mutex<crate::kept_scans::Scans>,
@@ -542,6 +546,8 @@ impl KeptCheck {
             // Declared before the clone, which borrows the modules in it: dropped after it.
             let probed;
             let mut cx: Ctx<'static> = crate::timings::pass("kept: copy", || copies.take(kept));
+            // What the kept check itself could not load (it had no loader) it went on without.
+            cx.std_missed = false;
             // Everything edited is found in the old modules before any is swapped.
             let mut found = vec![];
             for (module, name) in edited {
@@ -625,6 +631,10 @@ impl KeptCheck {
                 cx.modules[*m] = unsafe { &*(new as *const SourceModule) };
                 // Found by place in the module's text.
                 cx.decorator_scopes.borrow_mut().remove(m);
+            }
+            // Bodies that aren't checked again go by the answer there was.
+            if matches!(cx.tag_written.take(), (1.., false)) && cx.writes_string_tag() {
+                return Err("the edit writes the program's first `[Symbol.toStringTag]`".into());
             }
             for (m, new) in &probed.modules {
                 let of = |places: &[velt_common::Span]| -> Vec<_> {

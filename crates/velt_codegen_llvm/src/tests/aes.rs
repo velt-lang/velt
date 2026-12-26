@@ -15,7 +15,7 @@ fn sample(op: &str, operands: usize) -> Program {
     let mut fb = FuncBuilder::export("velt_main", &[], I32);
     let (v, c, r) = (fb.local(V128), fb.local(V128), fb.local(U8));
     let w = fb.local(I32);
-    let zero = Operand::Const(Const::Int(0), V128);
+    let zero = Operand::Const(Const::int(0), V128);
     let b = fb.block();
     let b = fb.call(
         b,

@@ -1,13 +1,34 @@
 //! The functions of std's prebuilt object beside its hooks (velt_common `std_hooks/prebuilt.rs`
 //! "Entries", #5249): which functions can be entries, in the object's world and in a program.
 
-use std::sync::LazyLock;
+use std::sync::OnceLock;
 
-use velt_common::std_hooks::prebuilt::{calls_out, entry_module};
+use rustc_hash::{FxHashMap, FxHashSet};
+use velt_common::hook_sig::Sig;
+use velt_common::std_hooks::prebuilt::{self, entry_module};
+use velt_common::std_hooks::HOOKS;
 
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, DefInfo, FnKind};
-use crate::hir::{self, Def, DefId, PassMode, TyId, TyKind};
+use crate::hir::{self, Def, DefId, Entry, PassMode, TyId, TyKind};
+
+/// What the check of a program tells of the functions it takes from std's prebuilt objects, beside
+/// `Ctx::entries` itself.
+#[derive(Clone, Default)]
+pub(crate) struct EntryFacts {
+    /// The functions that are no entries in this program ([`keep`]).
+    kept: rustc_hash::FxHashSet<DefId>,
+    /// `hir::Program::entry_facts`.
+    pub(crate) facts: Vec<String>,
+    /// In a check by units: the objects whose functions the program doesn't call though the build
+    /// could link them ([`conflict`]).
+    off: Vec<&'static str>,
+    /// In a check by units: the hooks of the executor's object lowering may call, once the program
+    /// calls one of it ([`take_from_unit`]).
+    executor_hooks: Vec<DefId>,
+    /// `CheckOptions::entry_world`.
+    pub(crate) world: bool,
+}
 
 /// The functions a program always defines itself: those std's objects call in it
 /// (`prebuilt::calls_out`), those the optimizer finds by their symbol (velt_opt `heap_calls`), and
@@ -21,10 +42,13 @@ fn program_s_own(name: &str) -> bool {
         velt_common::std_hook!(heap_exit),
         velt_common::std_hook!(process_exit),
     ];
-    /// Asked of every function an entry could be, so the table of hooks is read once.
-    static CALLED: LazyLock<Vec<String>> =
-        LazyLock::new(|| calls_out().map(|h| h.qualified()).collect());
-    BY_SYMBOL.contains(&name) || CALLED.iter().any(|h| h == name)
+    // Asked of every function of std a check reads.
+    static CALLS_OUT: std::sync::OnceLock<rustc_hash::FxHashSet<String>> =
+        std::sync::OnceLock::new();
+    let calls_out = CALLS_OUT.get_or_init(|| {
+        (velt_common::std_hooks::prebuilt::calls_out().map(|h| h.qualified())).collect()
+    });
+    BY_SYMBOL.contains(&name) || calls_out.contains(name)
 }
 
 /// Does a value of type `t` cross as a parameter or a result of a prebuilt hook does?
@@ -67,7 +91,7 @@ pub(crate) fn take(cx: &mut Ctx, d: DefId) {
     };
     let unchecked =
         matches!(&cx.info[d.0 as usize], DefInfo::Fn(f) if f.state == BodyState::Unchecked);
-    if !unchecked || cx.kept_entries.contains(&d) || !may_be(cx, d) {
+    if !unchecked || cx.entry.kept.contains(&d) || !may_be(cx, d) {
         return;
     }
     if !crate::body::lazy_std::entries_linked(cx) {
@@ -98,9 +122,160 @@ pub(crate) fn take(cx: &mut Ctx, d: DefId) {
             .and_then(|l| l.entry_facts)
             .map_or_else(Vec::new, |f| f());
         crate::body::lazy_std::note_facts(cx, &facts);
-        cx.entry_facts = facts;
+        cx.entry.facts = facts;
     }
-    cx.entries.insert(d, sites);
+    cx.entries.insert(d, entry_kind(sites));
+}
+
+fn entry_kind(sites: bool) -> Entry {
+    match sites {
+        true => Entry::Sites,
+        false => Entry::Plain,
+    }
+}
+
+/// The object that defines entry `d`, taken as `kind`.
+fn object_of(cx: &Ctx, d: DefId, kind: Entry) -> &'static str {
+    match kind {
+        Entry::Hook => match hook_of(&cx.fn_info(d).name) {
+            Some(i) => prebuilt::object_of(HOOKS[i].module_entry, false),
+            None => panic!("ICE: a hook's entry that is no hook"),
+        },
+        Entry::Plain | Entry::Sites => prebuilt::EXECUTOR,
+    }
+}
+
+/// The prebuilt hook named `name` (its index in `HOOKS`), told once for every hook.
+fn hook_of(name: &str) -> Option<usize> {
+    static BY_NAME: OnceLock<FxHashMap<String, usize>> = OnceLock::new();
+    let by_name = BY_NAME.get_or_init(|| {
+        (HOOKS.iter().enumerate())
+            .filter(|(_, h)| h.prebuilt && matches!(h.sig, Sig::Fn(_)))
+            .map(|(i, h)| (h.qualified(), i))
+            .collect()
+    });
+    by_name.get(name).copied()
+}
+
+/// In a check by units, does the build link `object` and those it calls for this program?
+fn unit_links(cx: &Ctx, object: &str) -> bool {
+    let Some(linked) = cx.unit_objects.and_then(|l| l.prebuilt) else {
+        return false;
+    };
+    let there = |o: &str| {
+        !cx.entry.off.contains(&o)
+            && (prebuilt::of_module(o).next()).is_some_and(|(i, _)| linked(i))
+    };
+    there(object) && (prebuilt::calls_objects(object, false).iter()).all(|o| there(o))
+}
+
+/// Is live function `d` of std's unit one that an object the build links defines, a plain function
+/// or a prebuilt hook? Then the program declares it and none of its code is live. Std's unit has
+/// it checked, so what [`is_entry`] asks is asked of its record.
+pub(crate) fn take_from_unit(cx: &mut Ctx, d: DefId) -> bool {
+    if cx.unit_objects.is_none() || cx.wasm32 || d.0 >= cx.unit_base {
+        return false;
+    }
+    let kind = match cx.entries.get(&d) {
+        Some(&kind) => kind,
+        None if cx.entry.kept.contains(&d) => return false,
+        None => match unit_entry(cx, d) {
+            Some(kind) => {
+                cx.entries.insert(d, kind);
+                kind
+            }
+            None => {
+                cx.entry.kept.insert(d);
+                return false;
+            }
+        },
+    };
+    if kind != Entry::Hook {
+        if cx.entry.facts.is_empty() {
+            let facts = cx.unit_objects.and_then(|l| l.entry_facts);
+            cx.entry.facts = facts.map_or_else(Vec::new, |f| f());
+        }
+        let facts = std::mem::take(&mut cx.entry.facts);
+        crate::body::lazy_std::note_new_facts(cx, &facts);
+        cx.entry.facts = facts;
+    } else if object_of(cx, d, kind) == prebuilt::EXECUTOR {
+        // Lowering may call the others then, as where a program declares one (`hook_stubs`).
+        if cx.entry.executor_hooks.is_empty() {
+            cx.entry.executor_hooks = (prebuilt::of_object(prebuilt::EXECUTOR, false, false))
+                .filter(|(_, h)| h.lowered)
+                .filter_map(|(_, h)| cx.prelude_fn(&h.qualified()))
+                .collect();
+        }
+        let hooks = std::mem::take(&mut cx.entry.executor_hooks);
+        crate::body::lazy_std::mark_hooks(cx, &hooks);
+        cx.entry.executor_hooks = hooks;
+    }
+    true
+}
+
+fn unit_entry(cx: &Ctx, d: DefId) -> Option<Entry> {
+    let DefInfo::Fn(f) = &cx.info[d.0 as usize] else {
+        return None;
+    };
+    if let Some(i) = hook_of(&f.name) {
+        let object = prebuilt::object_of(HOOKS[i].module_entry, false);
+        let linked = cx.unit_objects.and_then(|l| l.prebuilt)?;
+        if linked(i) && unit_links(cx, object) {
+            return Some(Entry::Hook);
+        }
+    }
+    let as_given = |p: &crate::defs::ParamSig| match cx.ty.kind(p.ty) {
+        TyKind::Str => p.mode == PassMode::Borrow,
+        _ => p.mode == PassMode::Copy,
+    };
+    let entry = cx.unit_objects.and_then(|l| l.entries)?;
+    (may_be(cx, d)
+        && f.throws.is_none_or(|t| t == cx.ty.never)
+        && f.params.iter().all(as_given)
+        && unit_links(cx, prebuilt::EXECUTOR))
+    .then(|| entry(&f.name).map(entry_kind))
+    .flatten()
+}
+
+/// In a check by units whose live code is `live`: the object that keeps state of its own
+/// (velt_common `std_hooks/prebuilt.rs` "State") of which the program both calls a hook and has
+/// code, so that the state would be in two copies. Nothing of it is called then, nor of an object
+/// that calls it: the program is walked again.
+pub(crate) fn conflict(cx: &mut Ctx, live: &FxHashSet<DefId>) -> bool {
+    let mut objects: Vec<&'static str> = (cx.entries.iter())
+        .map(|(&d, &kind)| object_of(cx, d, kind))
+        .filter(|&o| o != prebuilt::EXECUTOR)
+        .collect();
+    objects.sort_unstable();
+    objects.dedup();
+    let has_code = |object: &str| {
+        let modules: Vec<usize> = (prebuilt::private(object).iter())
+            .filter_map(|m| crate::collect::exports::std_module(cx, m))
+            .collect();
+        !modules.is_empty()
+            && live.iter().any(|d| match &cx.info[d.0 as usize] {
+                DefInfo::Fn(f) => modules.contains(&f.module) && !cx.entries.contains_key(d),
+                DefInfo::Global(g) => modules.contains(&g.module),
+                _ => false,
+            })
+    };
+    let off: Vec<&'static str> = objects.into_iter().filter(|o| has_code(o)).collect();
+    if off.is_empty() {
+        return false;
+    }
+    crate::units_say(format_args!(
+        "compiled into the program: {}",
+        off.join(", ")
+    ));
+    cx.entry.off.extend(off);
+    let gone: Vec<DefId> = (cx.entries.iter())
+        .filter(|(&d, &kind)| !unit_links(cx, object_of(cx, d, kind)))
+        .map(|(&d, _)| d)
+        .collect();
+    for d in gone {
+        cx.entries.remove(&d);
+    }
+    true
 }
 
 /// Leaves out of `exported` (the functions C calls by name, `@export`, which are live whatever the
@@ -108,21 +283,33 @@ pub(crate) fn take(cx: &mut Ctx, d: DefId) {
 /// own, its threads' functions, which only its code hands to the system. One whose address the
 /// program's code takes is live by that.
 pub(crate) fn leave_exports(cx: &mut Ctx, exported: &mut rustc_hash::FxHashSet<DefId>) {
-    use velt_common::std_hooks::prebuilt;
-    let Some(entry) = cx
-        .loads
-        .and_then(|l| l.entries)
-        .filter(|_| !exported.is_empty())
-    else {
+    let its = prebuilt::private(prebuilt::EXECUTOR);
+    let own: Vec<DefId> = (exported.iter().copied())
+        .filter(|&d| {
+            (cx.try_fn(d)).is_some_and(|f| its.contains(&cx.modules[f.module].path.as_str()))
+        })
+        .collect();
+    // Asked first: a program without the executor doesn't look for its object.
+    if own.is_empty() {
         return;
+    }
+    let start = velt_common::std_hook!(sched_start);
+    let there = match cx.unit_objects {
+        // Std's unit has every module: one the program doesn't load has no live export anyway.
+        Some(l) => {
+            !cx.wasm32
+                && unit_links(cx, prebuilt::EXECUTOR)
+                && l.entries.is_some_and(|entry| entry(start).is_some())
+        }
+        None => {
+            crate::body::lazy_std::entries_linked(cx)
+                && (cx.loads.and_then(|l| l.entries)).is_some_and(|entry| entry(start).is_some())
+        }
     };
-    let there = crate::body::lazy_std::entries_linked(cx)
-        && entry(velt_common::std_hook!(sched_start)).is_some();
     if there {
-        let its = prebuilt::private(prebuilt::EXECUTOR);
-        exported.retain(|&d| {
-            !(cx.try_fn(d)).is_some_and(|f| its.contains(&cx.modules[f.module].path.as_str()))
-        });
+        for d in own {
+            exported.remove(&d);
+        }
     }
 }
 
@@ -130,7 +317,15 @@ pub(crate) fn leave_exports(cx: &mut Ctx, exported: &mut rustc_hash::FxHashSet<D
 /// too: what it does decides something of the program (is a module constant it initializes a
 /// value?), which must not depend on the object. Its stub goes, if it was taken already.
 pub(crate) fn keep(cx: &mut Ctx, d: DefId) {
-    if cx.loads.and_then(|l| l.entries).is_none() || !cx.kept_entries.insert(d) {
+    if cx.unit_objects.is_some() {
+        // Std's unit has the function's body beside its stub: only the walk goes by it.
+        cx.entry.kept.insert(d);
+        if cx.entries.remove(&d).is_some() {
+            crate::body::lazy_std::forget_walk(cx);
+        }
+        return;
+    }
+    if cx.loads.and_then(|l| l.entries).is_none() || !cx.entry.kept.insert(d) {
         return;
     }
     if cx.entries.remove(&d).is_some() {
