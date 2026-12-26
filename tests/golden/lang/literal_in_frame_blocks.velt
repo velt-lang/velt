@@ -65,7 +65,7 @@ async function main() {
   const l = new Light();
   let sum = 0;
   let last: Size | null = null;
-  const maybe: Light | null = process.argv.length > 0 ? l : null;
+  const maybe: Light | null = Date.now() > 0 ? l : null;
   const each = (i: number) => maybe?.set({ intensity: i, color: "red" });
   for (let i = 0; i < 1000; i++) {
     l.set({ intensity: i });
