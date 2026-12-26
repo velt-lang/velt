@@ -40,7 +40,7 @@ pub(crate) fn infer_modes(cx: &mut Ctx) {
     // from the first one's. It starts from the bodies the rules may visit differently: every
     // other body is at the first run's fixpoint, and is visited again only when what it reads
     // changes.
-    if super::kept_fns::any_kept(cx, &fns) {
+    if super::kept_fns::any_kept(cx, &fns) || super::kept_fns::settlers_wait(cx) {
         cx.kept_fns.on = true;
         let before = cx.diags.len();
         let ruled = super::kept_fns::ruled(cx, &fns);
