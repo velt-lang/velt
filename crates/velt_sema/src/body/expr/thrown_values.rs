@@ -388,6 +388,32 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// The caught error that `obj`, tested for a generic class ([`Self::is_generic_instance`]), is.
+    pub(super) fn error_tested(&mut self, obj: &hir::Expr) -> Option<hir::Expr> {
+        let H::Call { args, .. } = &obj.kind else {
+            return None;
+        };
+        let error = match args.as_slice() {
+            _ if !self.is_generic_instance(obj) => return None,
+            [hir::Expr {
+                kind:
+                    H::Call {
+                        callee: hir::Callee::Intrinsic(hir::Intrinsic::Share),
+                        args,
+                    },
+                ..
+            }] => args.first()?,
+            [e] => e,
+            _ => return None,
+        };
+        self.is_plain_error(error.ty).then(|| error.clone())
+    }
+
+    /// Has the class `Error` (`t`) a field or a getter `name` that code outside it may read?
+    pub(super) fn error_has(&mut self, t: TyId, name: &str) -> bool {
+        self.has_getter(t, name) || self.cx.public_fields(t).iter().any(|f| f.name == name)
+    }
+
     /// Is `h` what a plain `catch (e)` gave as one of several values (what a function returns that
     /// returns `e` or an object)?
     pub(super) fn part_caught(&mut self, h: &hir::Expr) -> bool {

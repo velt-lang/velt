@@ -30,6 +30,15 @@ impl FnCx<'_, '_> {
         want: Want,
         span: Span,
     ) -> Result<hir::Expr, hir::Expr> {
+        // What the class `Error` itself has is read from the error, with its own type.
+        if want != Want::BorrowMut {
+            if let Some(error) = self
+                .error_tested(&obj)
+                .filter(|e| self.error_has(e.ty, name))
+            {
+                return Err(error);
+            }
+        }
         let part = self.overload_part(&obj, span, |v| member_of(v, name, span));
         let generic = want != Want::BorrowMut && self.is_generic_instance(&obj);
         let h = self.dynamic_get_plain(obj, name, want, span)?;

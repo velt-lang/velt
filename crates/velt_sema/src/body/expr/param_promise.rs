@@ -9,7 +9,8 @@
 //! treated as that (`throws::any_calls`): nothing is added to what the function throws in a program
 //! that holds no throwing function and no rejecting promise as `any`, nor where such calls are off
 //! (`throws::any_call_fns`), nor to a function no instance of which can hold a promise there
-//! (`throws::held_params`).
+//! (`throws::held_params`). With one error type for all, a function no instance of which can hold one
+//! loses the test once that is known.
 
 use velt_common::Span;
 
@@ -55,7 +56,10 @@ impl FnCx<'_, '_> {
         // Only where an instance can hold one (`throws::held_params`).
         let sites = &self.cx.fn_sites;
         let counted = sites.is_last() || sites.seeds.held_in.contains(&span);
-        let rejects = match counted && !off && self.cx.any_calls_now() {
+        // With one error type it rejects as any promise does. The test goes again where no instance
+        // can hold one.
+        let one = crate::throws::common::common().types;
+        let rejects = match one && !off || counted && !off && self.cx.any_calls_now() {
             true => any,
             false => self.cx.ty.never,
         };
@@ -63,7 +67,7 @@ impl FnCx<'_, '_> {
         let promise = self.cast_dynamic(boxed, to);
         if off {
             self.note_any_off();
-        } else if !counted {
+        } else if one || !counted {
             self.cx.fn_sites.held_params.insert(span);
         } else {
             self.throw_src(ThrowSrc::AnyCall(span));

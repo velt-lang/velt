@@ -8,14 +8,24 @@
 //! only where calls through `any` throw, and the program is checked again with them.
 
 use crate::ctx::Ctx;
-use crate::hir::{TyId, TyKind};
+use rustc_hash::FxHashSet;
+use velt_common::Span;
+
+use crate::hir::{Callee, Def, Expr, ExprKind, Intrinsic, TyId, TyKind};
 
 impl Ctx<'_> {
     /// After inference: a check that left a promise held in a type parameter's value uncounted, of
     /// a program with an instance that can hold one there, is made again with it (module docs).
     pub(crate) fn note_held_params(&mut self) {
         let s = &self.fn_sites;
-        if s.held_params.is_empty() || s.is_last() || s.found.any_calls_off {
+        if s.held_params.is_empty() {
+            return;
+        }
+        if super::common::common().types {
+            return self.settle_held_params();
+        }
+        let s = &self.fn_sites;
+        if s.is_last() || s.found.any_calls_off {
             return;
         }
         if !self.any_calls_flagged() && !s.found.any_calls_throw {
@@ -31,6 +41,30 @@ impl Ctx<'_> {
         }
     }
 
+    /// With one error type for all what such a promise rejects with is known: an `await` of it throws,
+    /// at the places an instance can hold one. The others lose their test and what is done with the
+    /// promise, which would make each instance of the function one that throws.
+    fn settle_held_params(&mut self) {
+        let mut unheld = self.fn_sites.held_params.clone();
+        let may = &mut |cx: &mut Ctx, t| cx.may_hold_promise(t);
+        let held = crate::any_iface_sites::instantiated_at(self, &unheld, may);
+        unheld.retain(|at| !held.contains(at));
+        self.throwing_ops.extend(held);
+        if unheld.is_empty() {
+            return;
+        }
+        for d in self.unit_fns() {
+            let Some(Def::Fn(f)) = &mut self.defs[d.0 as usize] else {
+                continue;
+            };
+            crate::visit::exprs_mut(&mut f.body.block, &mut |e| {
+                while let Some(value) = without_test(e, &unheld) {
+                    *e = value;
+                }
+            });
+        }
+    }
+
     /// Can a value of type `t`, one without type parameters, hold a promise: is it dynamic, a
     /// promise, a union with one of these, or not known?
     fn may_hold_promise(&mut self, t: TyId) -> bool {
@@ -41,4 +75,17 @@ impl Ctx<'_> {
         let unknown = t == self.ty.error;
         unknown || self.dynamic(t).is_some() || matches!(self.ty.kind(t), TyKind::Promise(..))
     }
+}
+
+/// The value of `test ? … : value`, the test of a type parameter's value for a promise
+/// (`body/expr/param_promise.rs`), where that is at one of the places `at`.
+fn without_test(e: &mut Expr, at: &FxHashSet<Span>) -> Option<Expr> {
+    let ExprKind::If { cond, els, .. } = &mut e.kind else {
+        return None;
+    };
+    let asks = matches!(&cond.kind, ExprKind::Call {
+        callee: Callee::Intrinsic(Intrinsic::AnyIsPromise),
+        args,
+    } if args.len() == 2);
+    (asks && e.span == cond.span && at.contains(&e.span)).then(|| (**els).clone())
 }
