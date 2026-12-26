@@ -11,7 +11,7 @@
 //! as before. In another program the slots run such a function in an `Uncaught` scope, so its
 //! error ends the process from there (`finish_ready_call`).
 
-use velt_sema::hir::{self, Nothing, TyId};
+use velt_sema::hir::{self, Nothing, TyId, TyKind};
 
 use super::any_member::{ST_NOT_FN, ST_OK, ST_THREW};
 use super::any_ready::Ready;
@@ -256,6 +256,14 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// The type `jsonThrew` (std/lang/hooks/json_fault.velt) takes: `Error`.
+    fn json_error_ty(&mut self) -> TyId {
+        let Some(d) = self.cx.prelude_error() else {
+            super::ice(format_args!("a writer of JSON text without `Error`"));
+        };
+        self.cx.intern(TyKind::Adt(d, vec![]))
+    }
+
     /// After a value was read (`OP_VALUE`, `OP_HOOK`; `st` its answer): the error in the `any` at
     /// `value` when the program's code it ran threw. A writer of JSON text keeps it for
     /// `JSON.stringify` to throw (std/lang/hooks/json_fault.velt), the value being `undefined`;
@@ -279,10 +287,13 @@ impl FnLower<'_, '_> {
             .std_hook_if_loaded(velt_common::std_hook!(json_threw));
         match hook.filter(|_| json) {
             Some(h) => {
-                let at = self.addr(value.clone());
-                self.call_plain(h, vec![], vec![at], None);
-                self.any_nothing_into(Nothing::Undefined, value);
-                self.goto(no);
+                let error = self.json_error_ty();
+                let e = self.any_error_into(Operand::Copy(value.clone()), error);
+                if !self.dead() {
+                    self.call_plain(h, vec![], vec![e], None);
+                    self.any_nothing_into(Nothing::Undefined, value);
+                    self.goto(no);
+                }
             }
             None => {
                 self.uncaught_error(Operand::Copy(value.clone()), any);
