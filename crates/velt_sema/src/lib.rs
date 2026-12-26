@@ -114,6 +114,7 @@ mod key_order_writes;
 mod lock_copies;
 mod never_made;
 mod shown_accessors;
+mod static_tables;
 pub mod transfer_starts;
 mod unshared_locks;
 pub mod value_params;
