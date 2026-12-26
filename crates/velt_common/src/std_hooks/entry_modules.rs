@@ -11,7 +11,6 @@ use std::sync::OnceLock;
 /// The modules the object's world imports. Not std/lang/hooks/cpu.velt: the start-up check of the
 /// CPU is compiled for the baseline CPU, with the program (velt_vir `start_up.rs`).
 pub const ENTRY_MODULES: &[&str] = &[
-    "std/db/generated",
     "std/dev/stop",
     "std/encoding/json/node_syntax",
     "std/encoding/json/reader_ops",
