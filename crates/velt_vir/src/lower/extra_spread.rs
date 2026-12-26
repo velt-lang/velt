@@ -21,6 +21,9 @@ use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Ty, STR_AGG};
 /// A part of a spread literal, and its source's place and type.
 type Part<'s> = (PlanPart<'s>, Option<(hir::Expr, TyId)>);
 
+/// A spread literal whose kept keys a later `Intrinsic::SpreadClaims` takes (`FnLower::spreads_late`).
+pub(super) type Late = (velt_common::Span, SpreadLit, Option<Operand>);
+
 /// The fields, of the `n` of the literal with `s`, that a kept key may be the value of: none of an
 /// object made of another one, whose type has no other fields.
 fn claims(s: &SpreadLit, n: usize) -> Vec<u32> {

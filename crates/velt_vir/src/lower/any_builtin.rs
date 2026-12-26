@@ -272,23 +272,13 @@ impl FnLower<'_, '_> {
             return self.ret_status(ST_UNSUPPORTED);
         }
         let outp = self.any_out(out);
-        let any = self.cx.any_ty();
-        let rest = self.cx.intern(TyKind::Array(any));
         for (name, def) in methods {
             if self.cx.fn_def(def).generics != 1 {
                 continue;
             }
             let next = self.on_key(key, &name);
             let this = self.any_this(data, ty);
-            let args = vec![self.any_rest_arg(argv, argc, 0, rest)];
-            let r = Ready {
-                def,
-                targs: vec![v],
-                ret: any,
-                throws: None,
-            };
-            self.any_invoke(&r, this, args, &outp);
-            self.ret_status(ST_OK);
+            self.call_builtin(def, &[v], this, (argv, argc), &outp, None);
             self.switch_to(next);
         }
         self.any_record_value_call((data, key, argv, argc, out), ty);
@@ -352,7 +342,7 @@ impl FnLower<'_, '_> {
             def,
             targs: targs.to_vec(),
             ret: any,
-            throws: self.cx.fn_throws(self.cx.fn_def(def), targs),
+            throws: self.cx.fn_throws(def, targs),
         };
         // A callback's error (`ANY_CALL_MODULES`) is the slot's, as a method's of the program.
         match self.slot_catches(r.throws) {
@@ -382,7 +372,7 @@ impl FnLower<'_, '_> {
         // the standard class it extends, at the type arguments it gives it.
         let (mut base, mut bd) = (ty, d);
         let class = loop {
-            let (name, b) = match &self.cx.hir.all_defs()[bd.0 as usize] {
+            let (name, b) = match self.cx.hir.def(bd) {
                 hir::Def::Adt(a) => (a.name.clone(), a.base),
                 _ => return,
             };

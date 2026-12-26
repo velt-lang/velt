@@ -117,6 +117,9 @@ pub(crate) struct Implicit {
     hooks: FxHashMap<DefId, (Vec<DefId>, Vec<DefId>)>,
     /// Each class's subclasses (transitively).
     family: FxHashMap<DefId, Vec<DefId>>,
+    /// The places in `Ctx::impls` of each interface's implementations, in order: a walk asks at every
+    /// interface it meets, and by units the table has the implementations of all of std.
+    impls: FxHashMap<DefId, Vec<usize>>,
     /// Every generator function (4).
     pub(crate) generators: Vec<DefId>,
     /// The types of the values closures capture.
@@ -229,10 +232,15 @@ impl Implicit {
         }
         captures.sort();
         captures.dedup();
+        let mut impls: FxHashMap<DefId, Vec<usize>> = FxHashMap::default();
+        for (at, imp) in cx.impls.iter().enumerate() {
+            impls.entry(imp.iface).or_default().push(at);
+        }
         let weak_map = cx.prelude_adt("WeakMap");
         let mut im = Implicit {
             hooks,
             family,
+            impls,
             generators,
             captures,
             weak_map,
@@ -353,9 +361,12 @@ impl Implicit {
                 out.add(&mine);
             }
             TyKind::Dyn(i, _) => {
-                let i = *i;
-                for imp in cx.impls.iter().filter(|x| x.iface == i) {
-                    self.reach_in(cx, imp.ty, None, stack, out);
+                for &at in self.impls.get(i).into_iter().flatten() {
+                    crate::check_work::add_impls_walked(1);
+                    let imp = &cx.impls[at];
+                    if cx.has_impl(imp) {
+                        self.reach_in(cx, imp.ty, None, stack, out);
+                    }
                 }
             }
         }
@@ -525,32 +536,15 @@ impl Implicit {
             .collect()
     }
 
-    /// [`Reach`] of `t` with its type parameters resolved: by `frame` where known, else by the
-    /// types in `args` (every type the program passes as a type argument), and function values
-    /// by what closures capture.
-    pub(super) fn resolve(
-        &self,
-        cx: &mut Ctx,
-        t: TyId,
-        frame: &Option<Vec<TyId>>,
-        args: &FxHashSet<TyId>,
-        open: &mut Option<Reach>,
-    ) -> Reach {
-        let t = match frame {
-            Some(f) if !f.is_empty() => cx.subst(t, f),
-            _ => t,
-        };
-        let mut r = (*self.reach(cx, t)).clone();
-        if r.param || (r.fns && self.captures_reach) {
-            let o = open.get_or_insert_with(|| self.open(cx, args));
-            r.adts.extend(o.adts.iter().copied());
-        }
-        r
+    /// May what reaches `r` reach more than its type says: one with a type parameter in it, or a
+    /// function value that captures something ([`Self::open`])?
+    pub(super) fn is_open(&self, r: &Reach) -> bool {
+        r.param || (r.fns && self.captures_reach)
     }
 
     /// What a type parameter or a function value may reach: what any type argument the program
     /// passes and any captured value reaches.
-    fn open(&self, cx: &Ctx, args: &FxHashSet<TyId>) -> Reach {
+    pub(super) fn open(&self, cx: &Ctx, args: &FxHashSet<TyId>) -> Reach {
         let mut r = Reach::default();
         for &t in args.iter().chain(&self.captures) {
             r.add(&self.reach(cx, t));
@@ -730,6 +724,7 @@ mod tests {
         Implicit {
             hooks: FxHashMap::from_iter([(DefId(1), (vec![DefId(9)], vec![]))]),
             family: Default::default(),
+            impls: Default::default(),
             generators: vec![],
             captures: vec![],
             captures_reach: false,

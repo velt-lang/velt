@@ -12,8 +12,9 @@ use std::hash::Hash;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::facts::Facts;
 use super::gives::{held, Sums};
-use super::regions::{children, Facts};
+use super::regions::children;
 use crate::hir::{Callee, DefId, Expr, ExprKind as E, Intrinsic, LocalId};
 
 /// What a variable is of another.
@@ -30,12 +31,17 @@ pub(super) enum Link {
 /// The links of the variables `K`.
 pub(super) struct Links<K> {
     of: FxHashMap<K, FxHashSet<(K, Link)>>,
+    /// What [`Links::given`] was followed with, per variable and `part`: the parameters what was
+    /// stored reaches. No link was made since from any of these variables, so what each leads to
+    /// was followed with the same.
+    followed: FxHashMap<(K, bool), u64>,
 }
 
 impl<K> Default for Links<K> {
     fn default() -> Self {
         Links {
             of: FxHashMap::default(),
+            followed: FxHashMap::default(),
         }
     }
 }
@@ -43,7 +49,12 @@ impl<K> Default for Links<K> {
 impl<K: Copy + Eq + Hash> Links<K> {
     /// `k` is `link` of `of`; `true` when that is new.
     pub(super) fn add(&mut self, k: K, link: Link, of: K) -> bool {
-        k != of && self.of.entry(k).or_default().insert((of, link))
+        let new = k != of && self.of.entry(k).or_default().insert((of, link));
+        let followed = |part| self.followed.contains_key(&(k, part));
+        if new && (followed(false) || followed(true)) {
+            self.followed.clear();
+        }
+        new
     }
 
     /// The variables that a store into `k` may be a store into, `k` first. `part`: into a part of
@@ -59,16 +70,40 @@ impl<K: Copy + Eq + Hash> Links<K> {
             if !seen.contains(&(k, !part)) {
                 out.push(k);
             }
-            for &(to, link) in self.of.get(&k).into_iter().flatten() {
-                match link {
-                    Link::Same => todo.push((to, part)),
-                    Link::Part => todo.push((to, true)),
-                    Link::Holds if part => todo.push((to, true)),
-                    Link::Holds => {}
-                }
-            }
+            todo.extend(self.next(k, part));
         }
         out
+    }
+
+    /// The variables among [`Links::stored`]'s that a store into `k` of what reaches the
+    /// parameters `b` tells something new of: not those an earlier one of the same led to.
+    pub(super) fn given(&mut self, k: K, part: bool, b: u64) -> Vec<K> {
+        let mut out = vec![];
+        if b == 0 {
+            return out;
+        }
+        let mut todo = vec![(k, part)];
+        while let Some((k, part)) = todo.pop() {
+            crate::check_work::add_lock_steps(1);
+            let was = self.followed.entry((k, part)).or_insert(0);
+            if b & !*was == 0 {
+                continue;
+            }
+            *was |= b;
+            out.push(k);
+            todo.extend(self.next(k, part));
+        }
+        out
+    }
+
+    /// Where a store into `k` (`part`: into a part of what it holds) leads by one link.
+    fn next(&self, k: K, part: bool) -> impl Iterator<Item = (K, bool)> + '_ {
+        let links = self.of.get(&k).into_iter().flatten();
+        links.filter_map(move |&(to, link)| match link {
+            Link::Same => Some((to, part)),
+            Link::Part => Some((to, true)),
+            Link::Holds => part.then_some((to, true)),
+        })
     }
 }
 

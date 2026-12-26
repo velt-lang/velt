@@ -1,0 +1,6 @@
+box {"made":true}
+{"type":"box","props":{"a":"1","made":true}}
+{"type":"box","props":{"children":["a","b"],"many":true,"made":true}}
+caught no element bad
+caught no element bad
+caught here no element bad

@@ -300,7 +300,7 @@ impl StdSnapshot {
     /// Serve std file `path`: its path below the root, its source and its `part`, encoded.
     fn serve(&self, path: &Path, part: Part) -> Option<(String, String, Vec<u8>)> {
         let rel = self.rel(path)?;
-        let now = vpm::probe::stat(path);
+        let now = vpm::steady::stat(path);
         // Before its bytes are looked at: a time that settles only later (by the build's end)
         // says nothing of what was read, as a write in the same tick may have followed.
         let settled = now.filter(|&(_, time)| vpm::probe::is_settled(time));
