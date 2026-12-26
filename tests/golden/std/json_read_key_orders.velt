@@ -1,3 +1,4 @@
+// check: no leaks
 // The key order of objects `JSON.parse` reads, as Node keeps it: every text of up to four keys of
 // a type with two required and two optional fields, repeated keys (the last value, at the first
 // place) and left out ones included, and a type of fifteen fields read forwards, backwards and
@@ -88,4 +89,3 @@ wide(0, 1);
 wide(14, 14);
 wide(7, 1);
 wide(3, 4);
-// check: no leaks

@@ -70,6 +70,24 @@ pub(crate) fn line_end(reading: Option<Reading>, cpu: Option<std::time::Duration
     }
 }
 
+/// What the process had used at some moment.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Before {
+    /// Its CPU time ([`Reading::cpu`]).
+    pub(crate) cpu: std::time::Duration,
+    /// How many times it had checked a whole program.
+    pub(crate) rounds: usize,
+}
+
+impl Before {
+    pub(crate) fn now() -> Before {
+        Before {
+            cpu: read().and_then(|r| r.cpu).unwrap_or_default(),
+            rounds: velt_sema::check_rounds(),
+        }
+    }
+}
+
 /// One reading: `(resident, peak resident)` in bytes, `None` where the OS does not say.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Reading {

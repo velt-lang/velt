@@ -1,0 +1,93 @@
+// check: no leaks
+// A wrapper `(...a) => f(...a)` cast to the type parameter of the function it wraps: how `memoize`,
+// `once` and the like give back a function of the same type (#6528).
+type Any = (...a: any[]) => any;
+
+function wrap<T extends (...a: any[]) => any>(f: T): T {
+  return ((...a: any[]) => f(...a)) as T;
+}
+
+console.log(wrap((x: number) => x + 1)(2), wrap((s: string, n: number) => s.repeat(n))("ab", 2));
+
+function plus(s: string, t = "d"): string {
+  return s + t;
+}
+
+console.log(wrap(plus)("a"), wrap(plus)("a", "b"), wrap(wrap(plus))("z"));
+
+function memoize<T extends Any>(f: T): T {
+  const seen = new Map<string, any>();
+  const g = (...a: any[]): any => {
+    const k = JSON.stringify(a);
+    if (!seen.has(k)) {
+      seen.set(k, f(...a));
+    }
+    return seen.get(k);
+  };
+  return g as T;
+}
+
+let calls = 0;
+const sq = memoize((n: number) => {
+  calls++;
+  return { v: n * n };
+});
+console.log(sq(3).v, sq(3).v, sq(3) === sq(3), calls);
+
+function once<T extends (...a: any[]) => void>(f: T): T {
+  let done = false;
+  return ((...a: any[]) => {
+    if (!done) {
+      done = true;
+      f(...a);
+    }
+  }) as T;
+}
+
+const o = once((s: string) => console.log("once", s));
+o("a");
+o("b");
+const sum = wrap((...xs: number[]) => xs.reduce((a, b) => a + b, 0));
+console.log(sum(1, 2, 3));
+const later = wrap(async (n: number) => {
+  await null;
+  if (n > 1) {
+    throw new RangeError("late");
+  }
+  return n * 2;
+});
+console.log(await later(1));
+try {
+  await later(2);
+} catch (e) {
+  console.log("caught", String(e));
+}
+
+class Log {
+  lines: string[] = [];
+  wrap<F extends (...a: any[]) => any>(name: string, f: F): F {
+    return ((...a: any[]) => {
+      this.lines.push(name + a.length);
+      return f(...a);
+    }) as F;
+  }
+}
+
+const l = new Log();
+const h = l.wrap("h", (a: number, b: string) => b + a);
+console.log(h(1, "q"), l.lines.join());
+
+function count<T extends (n: number) => string>(f: T): T {
+  let i = 0;
+  return ((n: number) => f(n) + i++) as T;
+}
+
+const c = count((n) => "n" + n);
+console.log(c(1), c(1));
+
+// No bound says that it is a function.
+function twice<T>(f: T, call: (f: T, n: number) => number): T {
+  return ((n: number) => call(f, call(f, n))) as T;
+}
+
+console.log(twice((n: number) => n * 3, (f, n) => f(n))(2));

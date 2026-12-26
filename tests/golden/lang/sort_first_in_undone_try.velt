@@ -1,0 +1,40 @@
+// A function checked while an object literal with an accessor is tried, and checked again because
+// a local declared from a literal is an integer: the functions it was the first to call (`sort`,
+// `toSorted`, one of the program) keep the closures in them.
+class Item {
+  deep: i64 = 0;
+  constructor(deep: i64) {
+    this.deep = deep;
+  }
+}
+
+function twice(xs: number[]) {
+  return xs.map((x) => x * 2).filter((x) => x > 2);
+}
+
+function inner(xs: Item[]) {
+  let first = 0;
+  const from: i64 = first;
+  const down = xs.toSorted((a, b) => (b.deep - a.deep) as f64);
+  return down.map((x) => (x.deep + from) as f64);
+}
+
+function sorted(xs: Item[]) {
+  let none = 0;
+  const from: i64 = none;
+  xs.sort((a, b) => (a.deep - b.deep) as f64);
+  return [...twice(inner(xs)), from as f64];
+}
+
+function main() {
+  const xs = [new Item(3), new Item(1), new Item(2)];
+  const shape = {
+    get kind() {
+      return "items";
+    },
+    all(): number[] {
+      return sorted(xs);
+    },
+  };
+  console.log(shape.kind, shape.all().join(" "), xs.map((x) => `${x.deep}`).join(" "));
+}

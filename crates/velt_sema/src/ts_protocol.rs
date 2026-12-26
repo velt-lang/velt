@@ -20,6 +20,14 @@ use crate::ctx::{Ctx, Item};
 use crate::hir::{DefId, TyId, TyKind};
 use crate::resolve::TyEnv;
 
+/// Is `e` a call of a method named `throw`?
+pub(crate) fn is_throw_call(e: &ast::Expr) -> bool {
+    let ast::ExprKind::Call { callee, .. } = &e.kind else {
+        return false;
+    };
+    matches!(&callee.kind, ast::ExprKind::Member { prop, .. } if prop.name == "throw")
+}
+
 /// Does a user module call a method named `throw` (`g.throw(e)`, a generator's)? Then a `yield`
 /// in a `try` with a `catch` may throw what `throw()` passes in (`body/generators.rs`);
 /// otherwise generators are compiled as if nothing could be thrown in.
@@ -27,11 +35,7 @@ pub(crate) fn calls_throw(modules: &[crate::SourceModule]) -> bool {
     struct Find(bool);
     impl<'a> velt_syntax::visit::Visit<'a> for Find {
         fn expr(&mut self, e: &'a ast::Expr) {
-            if let ast::ExprKind::Call { callee, .. } = &e.kind {
-                if let ast::ExprKind::Member { prop, .. } = &callee.kind {
-                    self.0 |= prop.name == "throw";
-                }
-            }
+            self.0 |= is_throw_call(e);
         }
     }
     let mut f = Find(false);

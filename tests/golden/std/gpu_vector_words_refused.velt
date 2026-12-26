@@ -1,0 +1,7 @@
+// `smoothstep` of a vector rises between two numbers, which can't be the same in any part.
+import { gpu, vec3f, Vec3f } from "velt/gpu";
+
+@gpu
+function jump(v: Vec3f): Vec3f {
+  return v.smoothstep(vec3f(0, 1, 2), vec3f(1, 1, 3));
+}

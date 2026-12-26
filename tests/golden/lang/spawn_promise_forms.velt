@@ -39,27 +39,40 @@ function pick(i: i64): bool {
   return i % 2 == 0;
 }
 
-async function main() {
-  const b = new Box();
-  const ts: Promise<i64>[] = [];
-  for (let i = 0; i < 8; i++) {
-    ts.push(spawn(pick(i) ? bump(b) : bump(b)));
-  }
-  console.log("conditional", await Promise.all(ts), b.n);
+const pool: any[] = [];
 
-  const r = new Reader();
-  const o = new Reader();
-  const s: Source = new Reader();
-  const us: Promise<i64>[] = [];
-  for (let i = 0; i < 4; i++) {
-    us.push(spawn(pick(i) ? r.read(1) : o.read(2)));
-    us.push(spawn(pick(i) ? s.read(3) : r.read(4)));
+function pooled(i: number): Reader {
+  return pool[i] as Reader;
+}
+
+async function main() {
+  // The objects are kept as `any`: a task's change to a value read afterwards is an error
+  // (#2014).
+  const box = new Box();
+  const boxes: any[] = [box];
+  const ts: Promise<i64>[] = [];
+  let i: i64 = 0;
+  for (const b of [box, box, box, box, box, box, box, box]) {
+    ts.push(spawn(pick(i) ? bump(b) : bump(b)));
+    i++;
   }
-  console.log("methods", await Promise.all(us), r.b.n, o.b.n);
+  console.log("conditional", await Promise.all(ts), boxes[0].n);
+
+  const reader = new Reader();
+  const other = new Reader();
+  const source: Source = new Reader();
+  const readers: any[] = [reader, other];
+  const us: Promise<i64>[] = [];
+  pool.push(reader, other, source);
+  for (i = 0; i < 4; i++) {
+    us.push(spawn(pick(i) ? pooled(0).read(1) : pooled(1).read(2)));
+    us.push(spawn(pick(i) ? (pool[2] as Source).read(3) : pooled(0).read(4)));
+  }
+  console.log("methods", await Promise.all(us), readers[0].b.n, readers[1].b.n);
 
   const kept = new Box();
   const p = bump(kept);
-  const q = r.read(1);
+  const q = (readers[0] as Reader).read(1);
   const vs = [spawn(p), spawn(q)];
-  console.log("stored", await Promise.all(vs), kept.n, r.b.n);
+  console.log("stored", await Promise.all(vs), kept.n, readers[0].b.n);
 }

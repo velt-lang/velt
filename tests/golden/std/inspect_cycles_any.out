@@ -1,0 +1,38 @@
+<ref *1> {
+  arr: null,
+  y: <ref *2> { x: [Circular *1], y: [Circular *2] }
+}
+[
+  <ref *1> {
+    arr: null,
+    y: <ref *2> { x: [Circular *1], y: [Circular *2] }
+  }
+]
+<ref *1> { arr: [ 1, [Circular *1] ] }
+<ref *1> [ 1, { arr: [Circular *1] } ]
+<ref *1> [ 1, { arr: [Circular *1] }, [Circular *1] ]
+[ [ [ [Array] ] ] ]
+<ref *1> [ [ [ [Circular *1], [] ] ] ]
+{ l: [ [ [Array] ] ], r: [ [ [Array] ] ] }
+[ [ [ [Array] ] ] ] [ [ [ [Array] ] ] ]
+[ { n: 1 }, { n: 1 } ] { a: { n: 1 }, b: [ { n: 1 } ] }
+[ [ 1 ], [ [ 2 ] ], [ [ [Array] ] ], [ [ [Array] ] ] ]
+<ref *1> [
+  { i: 0, long: [Circular *1] },
+  { i: 1, long: [Circular *1] },
+  { i: 2, long: [Circular *1] },
+  { i: 3, long: [Circular *1] },
+  { i: 4, long: [Circular *1] },
+  { i: 5, long: [Circular *1] },
+  { i: 6, long: [Circular *1] },
+  { i: 7, long: [Circular *1] },
+  { i: 8, long: [Circular *1] }
+]
+{ p: { q: { e: [], long: [Array] } } }
+<ref *1> { items: [ [Circular *1] ], n: 1 }
+true [ <ref *1> { items: [ [Circular *1] ], n: 1 } ]
+WeakMap { <items unknown> } WeakSet { <items unknown> } [ WeakMap { <items unknown> }, WeakSet { <items unknown> } ]
+{ a: { b: { c: [WeakMap], d: [WeakSet] } } }
+Cache [WeakMap] { <items unknown>, tag: 't', n: [ 1 ] } Seen [WeakSet] { <items unknown> }
+{ a: { b: { c: [Cache [WeakMap]], d: [Seen [WeakSet]] } } }
+WeakMap { <items unknown> } [ WeakMap { <items unknown> } ]
