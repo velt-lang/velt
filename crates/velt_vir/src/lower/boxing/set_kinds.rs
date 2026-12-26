@@ -5,6 +5,8 @@
 //! as no code allocates it. So a name is taken into a set only when what it names now belongs there,
 //! and a debug compiler asks the same of every finished set.
 
+use std::collections::BTreeSet;
+
 use velt_sema::hir::{AdtKind, Def, DefId, TyId, TyKind};
 
 use super::{Boxing, Set, Sorted};
@@ -69,6 +71,24 @@ impl Cx<'_> {
             Holds::Proxiable => object(true) && !self.is_function_object(t),
             Holds::Object => object(false),
         }
+    }
+
+    /// The names of the program's types whose objects keep extra keys (`CountedSeed::keeping`);
+    /// those made around a placeholder of an earlier pass left out, as in `known_names`.
+    pub(super) fn keeping_types(&self) -> BTreeSet<String> {
+        if self.hir.extra_keys().is_empty() {
+            return BTreeSet::new();
+        }
+        let stale = self.stale_ph_types();
+        let types = (0..self.types.len()).filter(|&i| !stale.get(i).copied().unwrap_or(true));
+        // (A placeholder of this pass is no object type.)
+        let keeps = |t: &TyId| {
+            !self.is_ph(*t)
+                && matches!(self.raw_kind(*t), TyKind::Adt(d, _) if self.keeps_extras(*d))
+        };
+        (types.map(|i| TyId(i as u32)).filter(keeps))
+            .map(|t| self.type_key(t))
+            .collect()
     }
 
     /// Does definition `d` belong in a set that holds `what`?
