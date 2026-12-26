@@ -96,7 +96,7 @@ async function watch(
   done: string,
   wait: number,
   ended: shared<i64>,
-): Promise<Watched, unknown> {
+): Promise<Watched> throws unknown {
   let text = "";
   let timer: Timer | null = null;
   while (true) {
@@ -120,7 +120,7 @@ async function watch(
 }
 
 /** Everything `read` gives until it gives `""` (the end of the output). */
-async function drain(read: () => Promise<string, unknown>): Promise<string, unknown> {
+async function drain(read: () => Promise<string, unknown>): Promise<string> throws unknown {
   let all = "";
   while (true) {
     const chunk = await read();

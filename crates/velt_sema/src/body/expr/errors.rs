@@ -275,10 +275,11 @@ impl FnCx<'_, '_> {
         if let (crate::units::Stage::Std, Some(d)) = (self.cx.units_stage, self.body_def) {
             let mut srcs = (check.srcs.iter())
                 .filter(|s| !matches!(s, ThrowSrc::Direct(..)))
+                .map(|s| (s.clone(), check.observed))
                 .peekable();
             if srcs.peek().is_some() {
                 let typed = &mut self.cx.unit_sums.typed_throws;
-                typed.entry(d).or_default().extend(srcs.cloned());
+                typed.entry(d).or_default().extend(srcs);
             }
         }
         self.cx.throw_checks.push(check);

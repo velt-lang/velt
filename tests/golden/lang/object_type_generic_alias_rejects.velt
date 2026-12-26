@@ -1,0 +1,74 @@
+// check: no leaks
+// An object type written out and a generic alias of it (`Slot<number>`) are one type, whatever its
+// promise rejects with. A write in a generic function through the alias was lost, and what the
+// promise rejected with was reported as uncaught; the others were refused.
+class Failed extends Error {}
+
+async function work(n: number): Promise<number> {
+  if (n < 0) {
+    throw new Failed("failed " + n);
+  }
+  return n;
+}
+
+type Slot<T> = { value?: Promise<T> };
+
+function put<T>(slot: Slot<T>, value: Promise<T>): Slot<T> {
+  slot.value = value;
+  return slot;
+}
+
+async function show(what: string, slot: { value?: Promise<number> }): Promise<void> {
+  try {
+    console.log(what, await slot.value);
+  } catch (e) {
+    console.log(what, e instanceof Failed, (e as Error).message);
+  }
+}
+
+const written: { value?: Promise<number> } = {};
+const same = put(written, work(1));
+console.log(written.value === undefined, same === written);
+await show("generic function", written);
+put(written, work(-1));
+await show("generic function", written);
+
+const named: Slot<number> = {};
+const out: { value?: Promise<number> } = named;
+out.value = work(2);
+await show("alias", named);
+out.value = work(-2);
+await show("alias", named);
+
+class Box<T> {
+  slot: Slot<T> = {};
+}
+
+const box = new Box<number>();
+const inside: { value?: Promise<number> } = box.slot;
+inside.value = work(-3);
+await show("field of a generic class", box.slot);
+
+// Two parameters, in an array.
+type Entry<K, V> = { key: K; value?: Promise<V> };
+
+function fill<K, V>(entries: Entry<K, V>[], make: (key: K) => Promise<V>): void {
+  for (const e of entries) {
+    e.value = make(e.key);
+  }
+}
+
+const entries: { key: string; value?: Promise<number> }[] = [{ key: "abc" }, { key: "" }];
+fill(entries, async (key) => {
+  if (key === "") {
+    throw new RangeError("empty");
+  }
+  return key.length;
+});
+for (const e of entries) {
+  try {
+    console.log(e.key, await e.value);
+  } catch (err) {
+    console.log(err instanceof RangeError, (err as Error).message);
+  }
+}

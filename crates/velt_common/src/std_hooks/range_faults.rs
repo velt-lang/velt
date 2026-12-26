@@ -39,12 +39,22 @@ const fn first(min: u128, max: u128) -> Option<ArgRange> {
 }
 
 /// The functions, with their variants.
-pub const RANGE_FAULTS: [RangeFault; 15] = [
+pub const RANGE_FAULTS: [RangeFault; 23] = [
     fault(
         "std/prelude/string::string.repeat",
         "std/lang/hooks/range_text::repeatOrThrow",
         // A short text this many times is no string too long.
         first(0, 1000),
+    ),
+    fault(
+        "std/prelude/string::string.padStart",
+        "std/lang/hooks/range_text::padStartOrThrow",
+        first(0, 1_000_000),
+    ),
+    fault(
+        "std/prelude/string::string.padEnd",
+        "std/lang/hooks/range_text::padEndOrThrow",
+        first(0, 1_000_000),
     ),
     fault(
         "std/prelude/string::String.fromCodePoint",
@@ -91,6 +101,12 @@ pub const RANGE_FAULTS: [RangeFault; 15] = [
         "std/lang/hooks/range_array::arrayWithOrThrow",
         None,
     ),
+    // `xs.length = n`.
+    fault(
+        "std/prelude/array_edit::T[].set length",
+        "std/lang/hooks/range_array::arrayLengthOrThrow",
+        first(0, u32::MAX as u128),
+    ),
     // `new Array(n).fill(v)`.
     fault(
         "std/lang/hooks/array::arrayFilled",
@@ -120,6 +136,33 @@ pub const RANGE_FAULTS: [RangeFault; 15] = [
         "std/lang/map/iterator_slices::iterDropE",
         "std/lang/hooks/range_iter::iterDropEOrThrow",
         first(0, u32::MAX as u128),
+    ),
+    // The checks before a call through `any` (velt_sema `any_range.rs`).
+    fault(
+        "std/lang/hooks/any_range::anyRangePass",
+        "std/lang/hooks/any_range::anyRangeOrThrow",
+        None,
+    ),
+    fault(
+        "std/lang/hooks/any_range::anyLengthPass",
+        "std/lang/hooks/any_range::anyLengthOrThrow",
+        None,
+    ),
+    fault(
+        "std/lang/hooks/any_range::anyTimePass",
+        "std/lang/hooks/any_range::anyTimeOrThrow",
+        None,
+    ),
+    // Those of a `TypeError`, by the same means.
+    fault(
+        "std/lang/hooks/any_range::anyEmptyPass",
+        "std/lang/hooks/any_range::anyEmptyOrThrow",
+        None,
+    ),
+    fault(
+        "std/lang/hooks/any_range::anyMemberPass",
+        "std/lang/hooks/any_range::anyMemberOrThrow",
+        None,
     ),
 ];
 

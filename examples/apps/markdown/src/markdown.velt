@@ -1,6 +1,6 @@
 // Markdown to HTML through pulldown-cmark, a Rust crate called as a C library: the safe API over
 // the crate's functions (./cmark.velt).
-import { byteLength, CString, Out, readUtf8 } from "velt/ffi";
+import { byteLength, CString, NativeHandle, Out, Ptr, readUtf8 } from "velt/ffi";
 import {
   CMARK_FOOTNOTES,
   CMARK_SMART_PUNCTUATION,
@@ -8,8 +8,11 @@ import {
   CMARK_TABLES,
   CMARK_TASKLISTS,
   cmark_free,
+  cmark_html_free,
+  cmark_html_new,
+  cmark_render,
+  CmarkHtml,
   cmark_to_html,
-  cmark_to_html_async,
 } from "./cmark";
 
 /** The CommonMark extensions to turn on; all off by default, as in pulldown-cmark. */
@@ -56,14 +59,32 @@ export function toHtml(markdown: string, options: MarkdownOptions = {}): string 
 }
 
 /**
- * The HTML of `markdown`, rendered on a thread of the crate's, so a long document does not hold
- * up this one. `markdown` may not contain a NUL character.
+ * The HTML of `markdown`, rendered on a thread of the `cmark` library's pool, so a long document
+ * does not hold up this one. `markdown` may not contain a NUL character.
  */
 export async function toHtmlAsync(
   markdown: string,
   options: MarkdownOptions = {},
 ): Promise<string> {
-  // SAFETY: the crate copies the text before it returns and completes the call once, from the
-  // thread it renders on.
-  return await unsafe { cmark_to_html_async(new CString(markdown), bits(options)) };
+  // SAFETY: the crate reads the text during the call only (the call owns the CString until it
+  // returns) and writes the HTML into the cell, which owns it from then on. The handle holds the
+  // cell until the call left it, so the cell and its HTML are freed once, after C is done with
+  // them, even when nothing awaits the call any more.
+  unsafe {
+    const cell = new NativeHandle<CmarkHtml>(cmark_html_new(), (p) => {
+      // SAFETY: the crate's cell, freed once: the handle runs its release once.
+      unsafe {
+        cmark_html_free(p);
+      }
+    });
+    await cmark_render(new CString(markdown), bits(options), cell);
+    // SAFETY: the cell the call wrote, a block of `len` bytes of UTF-8 at `data`, read before
+    // the handle frees it.
+    const text = cell.use((p) => {
+      const html = Ptr.read<CmarkHtml>(p, 0);
+      return readUtf8(html.data!, html.len);
+    });
+    cell.dispose();
+    return text;
+  }
 }

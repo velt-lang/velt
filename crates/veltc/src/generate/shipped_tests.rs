@@ -109,7 +109,7 @@ fn a_host_is_found_for_the_generators_it_serves() {
     };
     assert!(find(&needs(&["write"])) && find(&needs(&["write", "read"])));
     assert!(!find(&needs(&["read", "other"])));
-    assert!(!find(&[("velt/db/generate".into(), "read".into())]));
+    assert!(!find(&[("velt/lang/equal/generate".into(), "read".into())]));
     assert!(!find(&[("g0".into(), "read".into())]));
 }
 
