@@ -45,7 +45,7 @@ impl<'a> Printer<'a> {
         for &(op, _, rhs) in spine.iter().rev() {
             let op_text = binary_op(op);
             if super::jsx::is_jsx_operand(op, rhs) {
-                parts.push(cat![" ", op_text, " ", self.expr_jsx_parens(rhs)]);
+                parts.push(cat![" ", op_text, " ", self.expr_on_same_line(rhs)]);
                 continue;
             }
             let right = self.expr(rhs);
