@@ -9,7 +9,7 @@ use velt_sema::hir::{self, DefId, TyId, TyKind};
 
 /// The class's name, and the name its module notes where a program can make one.
 const CLASS: &str = "std/lang/hooks/thrown::ThrownValue";
-const USED: &str = "thrownValue";
+pub(super) const USED: &str = "thrownValue";
 
 impl FnLower<'_, '_> {
     /// Appends to the builder at `buf` the report of the error at `ep` of the class `err`: the thrown
