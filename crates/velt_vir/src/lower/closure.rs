@@ -431,6 +431,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 c.outer = hir::LocalId(k as u32);
                 c.share = true;
             }
+            if let Some(v) = self.captured_part(f, &c) {
+                let slot = proj(&base, Proj::Field(header + k as u32));
+                self.assign(slot, Rvalue::Use(v));
+                continue;
+            }
             let Some(outer) = self.local_target(c.outer) else {
                 continue;
             };

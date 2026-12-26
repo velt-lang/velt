@@ -51,6 +51,33 @@ const KNOWN: &[(&str, Kind)] = &[
         "golden/lang/any_method_named_record.velt",
         Kind::Vir("Result<void, dyn std/prelude/dynamic::any>::Ok"),
     ),
+    // The one layout of an object with an `Undo` is named by what the alias stands for, or by
+    // the alias: only that name differs.
+    (
+        "golden/lang/crossing_closure_reported.velt",
+        Kind::Vir("{ data: { undo: () => f64 } }"),
+    ),
+    // A layout is named by the function type of one of the equal types: only the names of three
+    // layouts differ.
+    (
+        "golden/lang/narrow_function_or_partial.velt",
+        Kind::Vir("(T) => { n?: f64; w?: string } | { n?: f64; w?: string }::(T) => { n?: f64; w?: string }"),
+    ),
+    // With variables a method giving a `Promise<never>` may reject, so it gets a wrapper that
+    // gives the interface's promise; without them it can't, and stays as it is. The output is the
+    // same.
+    (
+        "golden/lang/never_promise_in_interface.velt",
+        Kind::Vir("VeltFut"),
+    ),
+    // Without variables the sets take two rounds more, and std's line breaking for an uncaught
+    // object comes along; with them it doesn't. The output is the same.
+    (
+        "golden/lang/rejected_closure_arrow_panics.velt",
+        Kind::Vir("Atomic"),
+    ),
+    // The same VIR, found a round later.
+    ("golden/std/catch_panic_then.velt", Kind::Rounds),
     (
         "golden/lang/ctor_value_identity.velt",
         Kind::Vir("{ c: new (f64) => A }"),

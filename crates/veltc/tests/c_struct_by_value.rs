@@ -23,15 +23,21 @@ use c_struct_shapes::*;
 
 mod c_struct_shapes;
 mod no_window;
+mod process_tree;
 #[allow(dead_code)]
 mod reload_support;
 mod std_copy;
+mod step_output;
 mod test_dir;
+mod timed_output;
 #[allow(dead_code)]
 mod wasm_tools;
 #[cfg(unix)]
 mod work_dir;
 mod zig_env;
+mod zig_home;
+
+use step_output::step_output;
 
 fn c_source(shapes: &[Vec<&Field>]) -> (String, String) {
     let mut h = String::from("#include <stddef.h>\n#include <stdint.h>\n#include <stdbool.h>\n\n");
@@ -399,14 +405,14 @@ fn signatures_match_clangs_on_the_other_targets() {
             String::from_utf8_lossy(&o.stderr)
         );
         let ll = dir.path().join(format!("{zig_target}.ll"));
-        let o = no_window::command(&zig)
-            .args(["cc", "-target", zig_target, "-ffreestanding", "-O1", "-S"])
-            .arg("-emit-llvm")
-            .arg("-o")
-            .arg(&ll)
-            .arg(&c)
-            .output()
-            .unwrap();
+        let o = step_output(
+            no_window::command(&zig)
+                .args(["cc", "-target", zig_target, "-ffreestanding", "-O1", "-S"])
+                .arg("-emit-llvm")
+                .arg("-o")
+                .arg(&ll)
+                .arg(&c),
+        );
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         let theirs = signatures(&std::fs::read_to_string(&ll).unwrap(), "define", LIB);
         let ours = signatures(&ir, "declare", LIB);
@@ -522,13 +528,13 @@ fn out_and_arrays_of_structs_holding_a_word_are_refused_on_wasm32() {
     )
     .unwrap();
     let build = |target: &str| {
-        no_window::command(env!("CARGO_BIN_EXE_velt"))
-            .args(["build", "--emit", "vir", "--target", target, "main.velt"])
-            .current_dir(&app)
-            .env("NO_COLOR", "1")
-            .env("VELT_STD", &std)
-            .output()
-            .unwrap()
+        step_output(
+            no_window::command(env!("CARGO_BIN_EXE_velt"))
+                .args(["build", "--emit", "vir", "--target", target, "main.velt"])
+                .current_dir(&app)
+                .env("NO_COLOR", "1")
+                .env("VELT_STD", &std),
+        )
     };
     let o = build("wasm32-wasip1");
     let err = String::from_utf8_lossy(&o.stderr);

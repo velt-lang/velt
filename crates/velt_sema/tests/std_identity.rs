@@ -51,7 +51,7 @@ fn a_std_definition_hashes_the_same_in_another_program() {
     // does: the same hashes, though their numbers differ.
     for name in [
         "std/lang/hooks/process::stdoutWritten",
-        "std/lang/number/eisel_lemire::decide",
+        "std/lang/hooks/heap::writeDecimal",
     ] {
         let a = hello.iter().find(|d| d.name == name).expect(name);
         let b = busier.iter().find(|d| d.name == name).expect(name);
