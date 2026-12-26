@@ -151,6 +151,7 @@ pub(crate) struct Added {
 
 /// Phases 2 to 5 of the module docs, for what starts at `from`.
 fn collect_items(cx: &mut Ctx, items: &ItemDefs, from: Added) {
+    crate::gpu::find_types(cx);
     // Before signatures: an intrinsic's parameters take their modes from its declaration.
     crate::decorators::intrinsics(cx, from.defs);
     cx.name_symbol_keys();

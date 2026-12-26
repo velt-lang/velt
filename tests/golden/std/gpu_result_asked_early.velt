@@ -1,0 +1,41 @@
+// A signature that asks for a function's result (`ReturnType<typeof blur>`, `typeof first`) has its
+// body checked before the others. A vector of velt/gpu is one there too: `v * 2` and `v / 1024`
+// take a number, and `gpuCode` finds the function marked `@gpu`.
+import { gpu, gpuCode, index, Vec2f, vec2f } from "velt/gpu";
+
+function pair(a: f32, b: f32): Vec2f {
+  return vec2f(a, b);
+}
+
+function blur(f: f32, g: f32) {
+  let sum = vec2f(0, 0);
+  sum += pair(1.0 - f, f) * g;
+  return sum / 1024.0;
+}
+
+function show(v: ReturnType<typeof blur>): void {
+  console.log(v.x, v.y);
+}
+
+const first = blur(0.5, 2);
+
+function again(v: typeof first): void {
+  console.log((2 * v).x);
+}
+
+@gpu
+function twice(out: f32[], x: f32, @index i: u32): void {
+  out[i] = x * 2;
+}
+
+function build() {
+  return gpuCode(twice, "wgsl");
+}
+
+function text(c: ReturnType<typeof build>): void {
+  console.log(c.text.includes("fn twice"));
+}
+
+show(blur(0.25, 4));
+again(first);
+text(build());
