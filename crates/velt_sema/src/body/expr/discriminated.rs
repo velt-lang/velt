@@ -604,6 +604,28 @@ impl FnCx<'_, '_> {
         self.left_by_literals(props, &members).0
     }
 
+    /// Those of the types `members` that an object literal of `props` can be, by its literals and the
+    /// names it has.
+    pub(super) fn members_of_shape(
+        &mut self,
+        members: &[TyId],
+        props: &[ast::ObjectProp],
+    ) -> Vec<TyId> {
+        let mut names = vec![];
+        for p in props {
+            match p {
+                ast::ObjectProp::KeyValue(k, _) | ast::ObjectProp::Shorthand(k) => {
+                    names.push(k.name.as_str());
+                }
+                // What these add is not known here.
+                ast::ObjectProp::Spread(_) | ast::ObjectProp::Method(_) => return vec![],
+            }
+        }
+        let mut fit = self.left_by_literals(props, members).0;
+        fit.retain(|m| self.can_have_just(*m, &names));
+        fit
+    }
+
     /// Do the fields of member `m` hold the values of `props`: literals (`"s"`, `1`, `true`,
     /// `null` only where the field holds it) and variables or field paths by their types?
     /// Other values are not looked at.

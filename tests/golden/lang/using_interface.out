@@ -1,0 +1,46 @@
+to the end
+closed n 1
+0
+to the end
+loud
+closed l 1
+0
+to the end
+literal o
+0
+to the end
+RangeError undefined undefined
+closed n 1
+1
+loud
+closed l 1
+1
+literal o
+1
+RangeError undefined undefined
+closed n 1
+Error undefined undefined
+loud
+closed l 1
+Error undefined undefined
+literal o
+Error undefined undefined
+SuppressedError dispose body
+closed held 1
+closed held 2
+closed held 3
+still held 3
+closed held 4
+literal in an array
+loud
+closed also 1
+maybe true
+maybe false
+literal given
+handle 7
+7
+in
+async
+in
+async literal
+sync

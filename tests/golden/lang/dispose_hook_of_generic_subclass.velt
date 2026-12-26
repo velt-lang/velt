@@ -1,0 +1,47 @@
+// A promise that is returned unstarted would run after what the function's end drops: a value of the
+// base class may be one of a generic class below it, which holds a value with a hook in a field of
+// its own type parameter.
+// check: no leaks
+class Res {
+  constructor(public name: string) {}
+  [Symbol.dispose](): void {
+    console.log("dispose", this.name);
+  }
+}
+class Base {
+  n = 1;
+}
+class Hold<T> extends Base {
+  constructor(public v: T) {
+    super();
+  }
+}
+class Few<T> extends Base {
+  constructor(public list: T[]) {
+    super();
+  }
+}
+class Mid<A> extends Base {
+  constructor(public a: A) {
+    super();
+  }
+}
+class Two<A, B> extends Mid<A> {
+  constructor(a: A, public b: B) {
+    super(a);
+  }
+}
+
+async function work(k: number): Promise<number> {
+  console.log("start", k);
+  return k;
+}
+function run(b: Base, k: number): Promise<number> {
+  const held = b;
+  return work(held.n + k);
+}
+
+await run(new Hold<Res>(new Res("field")), 0);
+await run(new Few<Res>([new Res("list")]), 1);
+await run(new Two<number, Res>(1, new Res("second")), 2);
+await run(new Hold<number>(1), 3);

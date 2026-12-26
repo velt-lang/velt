@@ -69,6 +69,8 @@ fn a_demand_serves_the_module_and_what_it_imports_once() {
             "velt/lang/number/integer".to_string(),
             "std/lang/number/integer".to_string()
         )]
+        .into_iter()
+        .collect()
     );
     // What the first served is not served again; an import of it resolves.
     let b = more("std/lang/hooks/number_float", &mut l);
