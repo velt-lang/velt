@@ -1,0 +1,25 @@
+// The closure that crosses calls one an object holds, and that one changes `count`.
+async function use(p: Promise<number, any>): Promise<void> {
+  try {
+    await p;
+  } catch (e) {
+    await (e as any)();
+  }
+}
+
+async function main(): Promise<void> {
+  let count = 0;
+  const o = {
+    add: () => {
+      count += 1;
+    },
+  };
+  const change = async (): Promise<void> => {
+    await null;
+    o.add();
+  };
+  await spawn(use(Promise.reject<number>(change as any)));
+  await change();
+  console.log(count);
+}
+await main();

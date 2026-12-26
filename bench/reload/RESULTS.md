@@ -80,3 +80,30 @@ until it gave up.
 - `views` spends eight times as long in the JIT as `large`, which has more than twice its lines, and
   `app` more: the fingerprints spell the type of the whole module state, which holds every
   component. At 100 modules (`--features 100`) that alone is 5.4 s of a save.
+
+## Which values a changed constant makes again, 2026-12-25
+
+What a reload pays to find the module-level values made of a changed one. A program notes while its
+initializers run what each reads (`crates/velt_codegen_cl/src/dev/notes.rs`); the search through
+the initializers' code before it is in the first row.
+
+| Program | Edit | Asking | The whole save |
+|---|---|---:|---:|
+| 33,273 functions, by the search | an object constant | about 100 s | 151 s, restarted |
+| the same, by the notes | the same | (in the save) | 13.9 s, state kept |
+| 30,000 functions, 1,500 values that ran 100 each (`made_of_at_size`) | 1 function changed | 1.9 ms | |
+| the same | all 30,000 changed | 4.3 ms | |
+
+Linux x86_64, 4 vCPUs; the saves with a release `velt`, `made_of_at_size` with the dev profile. Of the
+13.9 s, 5.7 s lower every function again and 4.1 s compare the whole program. `velt run` and
+`velt build` have none of it: three programs are the same bytes before and after, in both profiles.
+
+## A literal constant, 2026-12-25
+
+`const DOT: f64 = 24.0` edited in the program of 33,273 functions, with the branches of #7222, #7227,
+#7202 and #7194 merged; a release `velt`, Linux x86_64, 4 vCPUs, one save each way.
+
+| | The whole save | check | lower | jit |
+|---|---:|---:|---:|---:|
+| checked cold | 36.0 s, 36.6 s | 26.3 s | 5.7 s | 1.4 s |
+| checked warm, with the code that names it | 3.9 s, 4.1 s | 2.8 s | 0.6 s | 0.2 s |

@@ -1,0 +1,105 @@
+// check: no leaks
+// An object given as `any` to a type with fewer fields, whose fields may hold more than the object's
+// do: the writes that fit reach the object, whatever else the program stores in such a field (#6632).
+type Row = { tags: string[] | null; n: number | string; box: { v: number } | null; on?: boolean };
+class Box {
+  v = 1;
+  w = 2;
+}
+class Source {
+  tags = ["a"];
+  n = 1;
+  box = new Box();
+  on = true;
+  more = "m";
+}
+
+function change(x: any, k: number): void {
+  const r: Row = x;
+  if (k === 0) r.tags = ["b", "c"];
+  if (k === 1) r.n = 2;
+  if (k === 2 && r.box) r.box.v = 9;
+  if (k === 3) r.on = false;
+}
+const source = new Source();
+for (const k of [0, 1, 2, 3]) {
+  change(source, k);
+  console.log(JSON.stringify(source));
+}
+
+// Values a `Source` can't hold, in an object of the type itself.
+const own: Row = { tags: ["x"], n: 1, box: { v: 1 } };
+own.tags = null;
+own.n = "text";
+own.box = null;
+console.log(JSON.stringify(own));
+
+// Only read: nothing stops for the write to another object.
+type Options = { a: { n: number }; t: number };
+class Inner {
+  n = 1;
+  k = 2;
+}
+class Config {
+  a = new Inner();
+  t = 3;
+  z = 1;
+}
+function read(x: any): number {
+  const o: Options = x;
+  return o.a.n + o.t;
+}
+function replaced(): Options {
+  const o: Options = { a: { n: 1 }, t: 1 };
+  o.a = { n: 9 };
+  return o;
+}
+console.log(read(new Config()), replaced().a.n);
+
+// An array of a wider element type, in a field.
+interface Page {
+  title: string;
+  list: (string | null)[];
+}
+const page: any = { title: "x", extra: 1, list: ["p", "q"] };
+const p = page as Page;
+p.title = "y";
+p.list[0] = "z";
+p.list.push("w");
+console.log(JSON.stringify(page), p.list.length, p.list.indexOf(null));
+p.list = ["n"];
+console.log(JSON.stringify(page));
+
+// Rows changed in place.
+type Table = { rows: { n: number }[]; name: string };
+const table: any = { rows: [{ n: 1, extra: 0 }], name: "a", more: 1 };
+const t = table as Table;
+t.name = "b";
+t.rows[0].n = 7;
+console.log(JSON.stringify(table));
+
+// A variable that is only read, beside code that writes such an object: what it reads is there.
+let reads = 0;
+class Counted {
+  a = new Inner();
+  get t(): number {
+    reads++;
+    return 4;
+  }
+}
+function late(x: any): number {
+  const o: Options = x;
+  x.t = 40;
+  return o.t;
+}
+function each(x: any): number {
+  let n = 0;
+  for (let i = 0; i < 3; i++) {
+    const o: Options = x;
+    n += o.a.n;
+    x.a.n = n;
+  }
+  return n;
+}
+const config = new Config();
+console.log(late(config), config.t, each(config), config.a.n, read(new Counted()), reads);

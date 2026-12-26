@@ -49,9 +49,10 @@
 //!
 //! What a value of a dynamic type the program threw or rejected with holds (`catch (e)`, the
 //! error of a `Promise<T, any>`) is one of them: followed here it would be every value the program
-//! throws anywhere. A closure in it that changes what it captured (`Program::closure_changes`,
-//! record.rs) is reported where it crosses, when the task that made it still holds it or the
-//! variable (glue/closure_left.rs).
+//! throws anywhere. Others are a store through a type an object is seen as, and an element put in an
+//! `unknown[]` seen as another array. A closure that changes what it captured
+//! (`Program::closure_changes`, record.rs) is reported where it crosses, when the task that made it
+//! still holds it or the variable (glue/closure_left.rs).
 
 mod as_error;
 mod call_sites;
@@ -62,10 +63,12 @@ mod containers;
 mod dyn_fields;
 mod events;
 mod fed;
+mod fn_names;
 mod from_std;
 mod generic_closures;
 mod gives;
 mod graph;
+mod held_types;
 mod hits;
 mod holds;
 mod instances;
@@ -80,6 +83,7 @@ mod reports;
 mod rest_branches;
 mod settled;
 mod settles;
+mod share_advice;
 mod spawned;
 pub(in crate::ownership) mod targets;
 mod types;
@@ -101,7 +105,7 @@ mod worker_writes;
 
 pub(crate) use keyed::components;
 pub(super) use types::subclass_map;
-pub(crate) use types::subclasses_from;
+pub(crate) use types::{subclasses, subclasses_from};
 
 use rustc_hash::FxHashMap;
 
@@ -285,7 +289,8 @@ fn infer_local_async_walked(cx: &mut Ctx) {
             break;
         }
     }
-    record::record_closure_changes(cx, &g, &p.flags, !p.thrown.is_empty());
+    let leaves = !p.roots.is_empty() || p.flags.iter().any(|f| f & CROSSES != 0);
+    record::record_closure_changes(cx, &g, &p.flags, leaves);
     let reported = callbacks::check_crossing_callbacks(cx, &g, &p.flags);
     for &c in &g.skipped {
         finish(cx, c, true, None);

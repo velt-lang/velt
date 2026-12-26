@@ -81,47 +81,19 @@ pub(crate) struct Copied {
 /// The program with its arrows' assigned parameters copied (`None`: no arrow assigns one).
 pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Copied> {
     // Std is not scanned: none of its arrows assigns a parameter, which was an error before.
-    let found = crate::par::map(modules, crate::par::module_weight(modules), |m| {
-        !m.is_std && found_in(&m.ast)
-    });
-    if !found.contains(&true) {
-        return None;
-    }
-    let work: Vec<(&SourceModule, bool)> = modules.iter().zip(found).collect();
-    let done = crate::par::map(&work, crate::par::module_weight(modules), |&(m, found)| {
-        let mut items = m.ast.items.clone();
-        let mut rw = Rw::default();
-        if found {
-            for i in &mut items {
-                rw.item(i);
-            }
-        }
-        let module = SourceModule {
-            path: m.path.clone(),
-            is_std: m.is_std,
-            package: m.package.clone(),
-            worker_class: m.worker_class,
-            extra: m.extra,
-            file: m.file,
-            ast: ast::Module {
-                items,
-                span: m.ast.span,
-                jsx_import_source: m.ast.jsx_import_source.clone(),
-                fn_names: m.ast.fn_names.clone(),
-            },
-            imports: m.imports.clone(),
-            jsx_runtime: m.jsx_runtime.clone(),
-            lazy_bodies: m.lazy_bodies.clone(),
-        };
-        (module, rw.renamed)
-    });
-    let mut renamed = FxHashSet::default();
-    let modules = (done.into_iter())
-        .map(|(m, names)| {
-            renamed.extend(names);
-            m
+    let done = crate::kept_scans::each("param_copies", modules, |_, m| {
+        (!m.is_std && found_in(&m.ast)).then(|| {
+            let mut rw = Rw::default();
+            let m = m.changed(|items| items.iter_mut().for_each(|i| rw.item(i)));
+            (m, rw.renamed)
         })
-        .collect();
+    });
+    let found = || done.iter().map(|d| d.as_ref().as_ref());
+    let mut renamed = FxHashSet::default();
+    for (_, names) in found().flatten() {
+        renamed.extend(names.iter().cloned());
+    }
+    let modules = crate::kept_scans::rewritten(modules, found().map(|d| d.map(|(m, _)| m)))?;
     Some(Copied { modules, renamed })
 }
 

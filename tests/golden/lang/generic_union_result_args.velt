@@ -1,0 +1,165 @@
+// check: no leaks
+// A generic call whose result is `A | B`, where a union is expected: which of `A` and `B` is which
+// member is for its arguments to say, not for the order of the union's members (#7040).
+function one<A, B>(o: { a: A; b: B }): A | B {
+  return o.a;
+}
+
+function many<A, B>(o: { a: A; b: B }): (A | B)[] {
+  return [o.a, o.b];
+}
+
+function lazy<A, B>(o: { a: A; b: B }): (first: boolean) => A | B {
+  return (first) => (first ? o.a : o.b);
+}
+
+function three<A, B, C>(o: { a: A; b: B; c: C }): A | B | C {
+  return o.c;
+}
+
+function maybe<A, B>(o: { a: A; b: B; none?: boolean }): A | B | null {
+  return o.none ? null : o.b;
+}
+
+function id<T>(o: { v: T }): T {
+  return o.v;
+}
+
+// The union comes from the call around it.
+console.log(id({ v: one({ a: 2, b: "x" }) }), id({ v: one({ a: "x", b: 2 }) }));
+console.log(id({ v: many({ a: 2, b: "x" }) }).join(), id({ v: lazy({ a: 2, b: "x" }) })(true));
+console.log(one({ a: 1, b: one({ a: 2, b: "x" }) }), id({ v: three({ a: true, b: "x", c: 4 }) }));
+console.log(id({ v: maybe({ a: 2, b: "x" }) }), id({ v: maybe({ a: 2, b: "x", none: true }) }));
+
+// From a declared type, in either order.
+const r1: string | number = one({ a: 2, b: "x" });
+const r2: number | string = one({ a: "x", b: 2 });
+const r3: (string | number)[] = many({ a: 2, b: "x" });
+console.log(r1, r2, r3.length);
+
+// A literal that needs the type expected of it: the member it can be.
+type Alpha = { kind: "alpha"; n: number };
+type Beta = { kind: "beta"; s: string };
+const u1: Alpha | Beta = one({ a: { kind: "alpha", n: 1 }, b: { kind: "beta", s: "s" } });
+const u2: Alpha | Beta = one({ a: { kind: "beta", s: "s" }, b: { kind: "alpha", n: 1 } });
+console.log(u1.kind, u2.kind);
+const l1: "l" | "m" | number = one({ a: "l", b: 3 });
+const l2: "l" | "m" | number = one({ a: 3, b: "m" });
+const e1: string[] | number = one({ a: [], b: 3 });
+const e2: string[] | number = one({ a: 3, b: [] });
+const m1: Map<string, number> | string = one({ a: new Map(), b: "s" });
+const m2: Map<string, number> | string = one({ a: "s", b: new Map() });
+console.log(l1, l2, e1, e2, typeof m1, m2);
+type Text = (n: number) => string;
+const f1: Text | string = one({ a: (n) => n.toFixed(1), b: "x" });
+const f2: Text | string = one({ a: "x", b: (n) => n.toFixed(1) });
+console.log(typeof f1 === "function" ? f1(2) : f1, typeof f2);
+
+// Callbacks take the type of their own argument.
+function shown<A, B>(o: { a: A; b: B; f: (a: A) => string; g: (b: B) => string }): A | B {
+  console.log(o.f(o.a), o.g(o.b));
+  return o.a;
+}
+
+const s1: string | number = shown({
+  a: 2,
+  b: "x",
+  f: (a) => a.toFixed(1),
+  g: (b) => b.toUpperCase(),
+});
+const s2: Alpha | Beta = shown({
+  a: { kind: "beta", s: "of beta" },
+  b: { kind: "alpha", n: 5 },
+  f: (a) => a.s,
+  g: (b) => b.n.toFixed(2),
+});
+console.log(s1, s2.kind);
+
+// What a literal holds in the place of a type parameter.
+function pick<A, B>(a: () => A, b: B[]): A | B {
+  return b.length > 1 ? b[0]! : a();
+}
+
+const p1: Alpha | Beta = pick(() => ({ kind: "beta", s: "b" }), [{ kind: "alpha", n: 1 }]);
+const p2: Alpha | Beta = pick(() => ({ kind: "alpha", n: 1 }), [{ kind: "beta", s: "b" }]);
+console.log(p1.kind, p2.kind, id({ v: pick(() => 1, ["x", "y"]) }));
+
+// An overload signature whose result alone says what `A` and `B` of the implementation are.
+function conv(v: string): string | number;
+function conv(v: number): number | boolean;
+function conv<A, B>(v: string | number, other?: () => A | B): A | B {
+  if (other) {
+    return other();
+  }
+  throw new Error("nothing for " + v);
+}
+
+try {
+  console.log(conv("x"));
+} catch (e) {
+  console.log(String(e));
+}
+
+// A type parameter that no argument says anything about takes what the others leave.
+function part<A, B>(o: { a?: A; b?: B }): A | B | undefined {
+  return o.a ?? o.b;
+}
+
+const o1: string | number | undefined = part({ b: 3 });
+const o2: string | number | undefined = part({ a: 3 });
+const o3: string | number | undefined = part({});
+const o4: Alpha | Beta | undefined = part({ a: { kind: "beta", s: "s" } });
+console.log(o1, o2, o3, o4?.kind, id({ v: part({ a: "k" }) }));
+
+function heard<A, B>(o: { onA?: (a: A) => void; onB?: (b: B) => void; v: A | B }): A | B {
+  return o.v;
+}
+
+const h1: string | number = heard({ onA: (a: string) => console.log(a), v: 5 });
+const h2: string | number = heard({ onA: (a: number) => console.log(a), v: "5" });
+console.log(h1, h2);
+
+function either<A, B>(m: Map<string, A>, n: Map<string, B>): A | B {
+  return m.get("a") ?? n.get("b")!;
+}
+
+const g1: string | number = either(new Map([["a", "x"]]), new Map());
+const g2: string | number = either(new Map(), new Map([["b", 5]]));
+console.log(g1, g2);
+
+function caught<A, B>(f: () => A, g: (e: unknown) => B): A | B {
+  try {
+    return f();
+  } catch (e) {
+    return g(e);
+  }
+}
+
+const c1: string | number = caught(
+  () => 4,
+  () => {
+    throw new Error("not called");
+  },
+);
+const c2: string | number = caught(
+  () => {
+    throw new Error("called");
+  },
+  () => 6,
+);
+console.log(c1, c2);
+
+// The other of two is told by its branches, and an expression by its own type.
+function chosen<A, B>(o: { a: A; b: B }): A | B {
+  return o.b;
+}
+
+const last = o4 === undefined;
+const b1: Alpha | Beta = chosen({
+  a: { kind: "beta", s: "s" },
+  b: last ? { kind: "alpha", n: 1 } : { kind: "alpha", n: 2 },
+});
+const word = "w" + r3.length;
+const b2: string | number = chosen({ a: word.length + 1, b: `${word}!` });
+const b3: number | string = chosen({ a: word + 1, b: word.length * 2 });
+console.log(JSON.stringify(b1), b2, b3);

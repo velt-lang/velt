@@ -36,9 +36,10 @@
 //! only lose the passes the seed would have saved.
 //!
 //! Type keys name a class or interface by its qualified name, and every object literal that
-//! implements interface `I` by one hidden struct name (`hidden_struct_def`), so two of them share a
-//! key and the seed may count another one than the old version did: every hidden struct may be
-//! counted in a cold build too, so that costs at most an extra pass.
+//! implements interface `I` by one hidden struct name (`hidden_struct_def`), so several types may
+//! have one key: a seed's name counts all of them, those that belong in the set it is in
+//! (set_kinds.rs). An edit can also make a name another kind of type. The recursive object types are
+//! not taken from a seed: every lowering starts from them.
 //!
 //! The seed is also what the dev host compares to tell whether the running program's values fit
 //! the next version's code ([`CountedSeed::representation_change`], #2653): a class the running
@@ -52,6 +53,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::std_hooks::HookSet;
 use velt_sema::hir::{DefId, Nothing, TyId, TyKind};
 
+use super::set_kinds::{Holds, HoldsDefs};
 use super::shapes::Shapes;
 use super::Boxing;
 use crate::lower::ask::Known;
@@ -93,6 +95,9 @@ pub struct CountedSeed {
     unseeded_defs: Vec<BTreeSet<String>>,
     /// `weak_object`.
     unseeded_flags: Vec<bool>,
+    /// The types and classes whose objects keep the keys they lack in one more field
+    /// (extra_keys.rs), which another version's objects may not have (#7208). Compared only.
+    keeping: BTreeSet<String>,
     /// Every type key and definition name the program has, counted or not: a name whose
     /// counting differs between two versions matters only when both have it (a new class has no
     /// live objects yet).
@@ -230,7 +235,12 @@ impl CountedSeed {
                     .zip(&next.unseeded_defs)
                     .zip(UNSEEDED_SETS))
                 .map(|((a, b), w)| (a, b, w)),
-            );
+            )
+            .chain([(
+                &self.keeping,
+                &next.keeping,
+                "given properties it doesn't declare",
+            )]);
         for (before, after, what) in sets {
             let mut changed: Vec<&String> =
                 before.symmetric_difference(after).filter(both).collect();
@@ -374,6 +384,9 @@ impl Cx<'_> {
             lock_boxes,
             // Not seeded: an exclusive `read` is behavior, not representation (module docs).
             lock_exclusive: _,
+            // Not seeded: found from what the reads of this version run.
+            lock_builds: _,
+            gens_ask: _,
             read_indirect,
         } = b;
         let types = |s: &mut dyn Iterator<Item = &TyId>| s.map(|t| self.type_key(*t)).collect();
@@ -471,9 +484,28 @@ impl Cx<'_> {
                 defs(&mut weak_graph_roots.all()),
             ],
             unseeded_flags: vec![weak_object.get()],
+            keeping: self.keeping_types(),
             known: self.known_names(),
             shapes: self.shapes(),
         }
+    }
+
+    /// The names of the program's types whose objects keep extra keys ([`CountedSeed::keeping`]);
+    /// those made around a placeholder of an earlier pass left out, as in [`Self::known_names`].
+    fn keeping_types(&self) -> BTreeSet<String> {
+        if self.hir.extra_keys().is_empty() {
+            return BTreeSet::new();
+        }
+        let stale = self.stale_ph_types();
+        let types = (0..self.types.len()).filter(|&i| !stale.get(i).copied().unwrap_or(true));
+        // (A placeholder of this pass is no object type.)
+        let keeps = |t: &TyId| {
+            !self.is_ph(*t)
+                && matches!(self.raw_kind(*t), TyKind::Adt(d, _) if self.keeps_extras(*d))
+        };
+        (types.map(|i| TyId(i as u32)).filter(keeps))
+            .map(|t| self.type_key(t))
+            .collect()
     }
 
     /// Every type key and definition name of the program ([`CountedSeed::known`]). Types made
@@ -496,38 +528,56 @@ impl Cx<'_> {
         if seed.is_empty() {
             return b;
         }
-        let defs: FxHashMap<String, DefId> = (0..self.hir.all_defs().len())
-            .filter_map(|i| {
-                let d = DefId(i as u32);
-                self.seed_def_name(d).map(|n| (n, d))
-            })
-            .collect();
+        // Several may have one name: the object literals that implement one interface.
+        let mut defs: FxHashMap<String, Vec<DefId>> = FxHashMap::default();
+        for d in (0..self.hir.all_defs().len()).map(|i| DefId(i as u32)) {
+            if let Some(name) = self.seed_def_name(d) {
+                defs.entry(name).or_default().push(d);
+            }
+        }
         let tys = self.seed_types(seed, &defs);
-        let t = |i: usize| {
-            (seed.types.get(i).into_iter().flatten()).filter_map(|n| tys.get(n).copied())
+        let named = |names: Option<&BTreeSet<String>>, what: Holds| -> Vec<TyId> {
+            (names.into_iter().flatten())
+                .filter_map(|n| tys.get(n))
+                .flatten()
+                .copied()
+                .filter(|&t| self.belongs(t, what))
+                .collect()
         };
-        b.boxes.extend(t(0));
-        b.interior.extend(t(1));
-        b.identity_dyns.extend(t(2));
-        b.transferred.extend(t(3));
-        b.array_views.extend(t(4));
-        b.lock_values.extend(t(5));
-        b.lock_boxes.extend(t(6));
-        b.set_fns.extend(t(7));
-        b.record_views.extend(t(8));
-        b.frozen_arrays.extend(t(9));
-        b.tuple_views.extend(t(10));
-        b.record_shaped.extend(t(11));
-        b.direct_fns.extend(t(12));
+        let t = |i: usize, what: Holds| named(seed.types.get(i), what);
+        b.boxes.extend(t(0, Holds::Boxed));
+        b.interior.extend(t(1, Holds::Any));
+        b.identity_dyns.extend(t(2, Holds::Iface));
+        b.transferred.extend(t(3, Holds::Counted));
+        b.array_views.extend(t(4, Holds::Array));
+        b.lock_values.extend(t(5, Holds::Any));
+        b.lock_boxes.extend(t(6, Holds::Boxed));
+        b.set_fns.extend(t(7, Holds::Object));
+        b.record_views.extend(t(8, Holds::Record));
+        b.frozen_arrays.extend(t(9, Holds::Array));
+        b.tuple_views.extend(t(10, Holds::Tuple));
+        b.record_shaped.extend(t(11, Holds::Record));
+        b.direct_fns.extend(t(12, Holds::Function));
+        let named_defs = |names: Option<&BTreeSet<String>>, what: HoldsDefs| -> Vec<DefId> {
+            (names.into_iter().flatten())
+                .filter_map(|n| defs.get(n))
+                .flatten()
+                .copied()
+                .filter(|&d| self.def_belongs(d, what))
+                .collect()
+        };
         // Found again whole by every pass that needs them (weak.rs `close_weak`).
         if self.collects_cycles() {
-            let mut built: Vec<TyId> = t(13).collect();
+            let mut built = t(13, Holds::Class);
             built.sort_by_key(|t| t.0);
             b.built_classes.set(built);
             let mut tables: FxHashMap<DefId, Vec<(u32, TyId)>> = FxHashMap::default();
             for (d, i, t) in &seed.iface_tables {
-                if let (Some(&d), Some(&t)) = (defs.get(d), tys.get(t)) {
-                    tables.entry(d).or_default().push((*i, t));
+                if let (Some([d]), Some([t])) = (
+                    defs.get(d).map(Vec::as_slice),
+                    tys.get(t).map(Vec::as_slice),
+                ) {
+                    tables.entry(*d).or_default().push((*i, *t));
                 }
             }
             for of in tables.values_mut() {
@@ -535,15 +585,13 @@ impl Cx<'_> {
             }
             b.iface_traced.set(tables);
         }
-        let d = |i: usize| {
-            (seed.defs.get(i).into_iter().flatten()).filter_map(|n| defs.get(n).copied())
-        };
-        b.roots.extend(d(0));
-        b.recursive.extend(d(1));
-        b.dyn_to_any.extend(d(2));
-        b.lock_roots.extend(d(3));
-        b.any_held.extend(d(5));
-        let cycle_roots: Vec<_> = d(CYCLE_CAPABLE).collect();
+        // Not the recursive object types (1): `Boxing::initial` finds them.
+        let d = |i: usize, what: HoldsDefs| named_defs(seed.defs.get(i), what);
+        b.roots.extend(d(0, HoldsDefs::Roots));
+        b.dyn_to_any.extend(d(2, HoldsDefs::Ifaces));
+        b.lock_roots.extend(d(3, HoldsDefs::Roots));
+        b.any_held.extend(d(5, HoldsDefs::Roots));
+        let cycle_roots = d(CYCLE_CAPABLE, HoldsDefs::Roots);
         if !cycle_roots.is_empty() {
             let cycles = b.cycles.0.get_or_insert_with(Default::default);
             cycles.walked.extend(cycle_roots.iter().copied());
@@ -588,9 +636,9 @@ impl Cx<'_> {
         if let Some(p) = proxies {
             b.proxies_anywhere.set(true);
             b.proxy_class.set(class);
-            (b.proxy_roots).extend(p.roots.iter().filter_map(|n| defs.get(n).copied()));
-            (b.proxy_types).extend(p.types.iter().filter_map(|n| tys.get(n).copied()));
-            (b.proxy_traced).extend(p.traced.iter().filter_map(|n| tys.get(n).copied()));
+            (b.proxy_roots).extend(named_defs(Some(&p.roots), HoldsDefs::Roots));
+            (b.proxy_types).extend(named(Some(&p.types), Holds::Proxiable));
+            (b.proxy_traced).extend(named(Some(&p.traced), Holds::Any));
         }
         b
     }
@@ -602,8 +650,8 @@ impl Cx<'_> {
     fn seed_types(
         &mut self,
         seed: &CountedSeed,
-        defs: &FxHashMap<String, DefId>,
-    ) -> FxHashMap<String, TyId> {
+        defs: &FxHashMap<String, Vec<DefId>>,
+    ) -> FxHashMap<String, Vec<TyId>> {
         let proxies = (seed.proxies.iter()).flat_map(|p| p.types.iter().chain(&p.traced));
         let parts = seed.made.values().flat_map(|(_, parts)| parts);
         let tables = seed.iface_tables.iter().map(|(.., t)| t);
@@ -621,10 +669,13 @@ impl Cx<'_> {
             .map(|t| (self.type_key(t), t))
             .filter(|(name, _)| wanted.contains(&name))
             .collect();
-        let mut found: FxHashMap<String, TyId> = FxHashMap::default();
+        let mut found: FxHashMap<String, Vec<TyId>> = FxHashMap::default();
         for (name, t) in named {
             let t = self.canon(t);
-            found.insert(name, t);
+            let all = found.entry(name).or_default();
+            if !all.contains(&t) {
+                all.push(t);
+            }
         }
         // A part may be one of them itself: until no more can be made.
         loop {
@@ -633,13 +684,17 @@ impl Cx<'_> {
                 if found.contains_key(name) {
                     continue;
                 }
-                let parts: Option<Vec<TyId>> =
-                    parts.iter().map(|p| found.get(p).copied()).collect();
+                // None of a name that two types have: which one it was made of isn't known.
+                let one = |p: &String| match found.get(p).map(Vec::as_slice) {
+                    Some([t]) => Some(*t),
+                    _ => None,
+                };
+                let parts: Option<Vec<TyId>> = parts.iter().map(one).collect();
                 let kind = parts.and_then(|parts| self.made_kind(what, parts, defs));
                 if let Some(kind) = kind {
                     let t = self.intern(kind);
                     let t = self.canon(t);
-                    found.insert(name.clone(), t);
+                    found.insert(name.clone(), vec![t]);
                 }
             }
             if found.len() == n {
@@ -653,11 +708,13 @@ impl Cx<'_> {
         &self,
         what: &Made,
         parts: Vec<TyId>,
-        defs: &FxHashMap<String, DefId>,
+        defs: &FxHashMap<String, Vec<DefId>>,
     ) -> Option<TyKind> {
         Some(match (what, parts.as_slice()) {
             (Made::Class(name), _) => {
-                let d = *defs.get(name)?;
+                let &[d] = defs.get(name)?.as_slice() else {
+                    return None;
+                };
                 let velt_sema::hir::Def::Adt(a) = self.hir.def(d) else {
                     return None;
                 };

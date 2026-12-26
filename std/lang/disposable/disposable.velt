@@ -1,0 +1,19 @@
+// velt/lang/disposable (internal): the globals `Disposable` and `AsyncDisposable`
+// (std/prelude/global/disposable.velt).
+
+// Doc comments adapted from TypeScript's lib.esnext.disposable.d.ts (Apache-2.0, © Microsoft); see NOTICE.
+
+/**
+ * What a `using` declaration takes: an object that is disposed of at the end of the block
+ * (https://veltlang.com/docs/reference/memory/).
+ */
+export interface Disposable {
+  /** Releases what the object holds. */
+  [Symbol.dispose](): void;
+}
+
+/** What an `await using` declaration takes: an object whose disposal is awaited. */
+export interface AsyncDisposable {
+  /** Releases what the object holds; the block goes on when the promise is fulfilled. */
+  [Symbol.asyncDispose](): Promise<void>;
+}

@@ -466,8 +466,8 @@ pub fn std_module(path: &str, file: FileId, ast: ast::Module) -> SourceModule {
         worker_class: Default::default(),
         extra: false,
         file,
-        ast,
-        imports: vec![],
+        ast: ast.into(),
+        imports: Default::default(),
         jsx_runtime: None,
         lazy_bodies: Default::default(),
     }

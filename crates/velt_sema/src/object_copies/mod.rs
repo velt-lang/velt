@@ -328,6 +328,7 @@ pub(crate) fn check(cx: &mut Ctx) {
             .map(|w| (w.ty, w.name.clone(), w.dynamic || w.view))
             .collect();
         cx.note_looked(&seen);
+        cx.note_written_records(&record_writes, &writes);
         cx.note_uncopied();
         if !cx.object_impls.views.elements.is_empty()
             || !crate::element_flow::rows_targets(cx).is_empty()
@@ -389,7 +390,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         flow: &flow,
         held: Default::default(),
         dynamic: Default::default(),
-        generic: Default::default(),
+        reaches: Default::default(),
     };
     left_out::find_shown(cx, &mut left_out, (&seen, &in_keys), (&spreads, &looks));
     cx.object_copies.left_out = left_out;
@@ -598,7 +599,7 @@ fn mark_proxy_only(cx: &mut Ctx, strict: &[(Span, TyId)]) {
     each_body(cx, strict.iter().map(|s| s.0), &mut Mark(strict));
 }
 
-/// Visit the function bodies and constants' initializers that may hold the conversions at
+/// Visit the function bodies and the constants' and fields' initializers that may hold the conversions at
 /// `spans` ([`Ctx::defs_holding`]).
 pub(crate) fn each_body(
     cx: &mut Ctx,
@@ -613,13 +614,21 @@ pub(crate) fn each_body(
         }
     }
     for i in infos {
-        if !matches!(cx.info[i], crate::defs::DefInfo::Global(_)) {
+        // Read first: what is written of a finished unit is no longer shared.
+        if crate::inst_sites::inits_of(&cx.info[i]).is_empty() {
             continue;
         }
-        if let crate::defs::DefInfo::Global(g) = &mut cx.info[i] {
-            if let Some(e) = &mut g.init {
-                crate::visit::expr(e, v);
+        match &mut cx.info[i] {
+            crate::defs::DefInfo::Global(g) => {
+                g.init.iter_mut().for_each(|e| crate::visit::expr(e, v))
             }
+            // A field's initializer is in the class that declares it and in those that extend it.
+            crate::defs::DefInfo::Adt(a) => {
+                let fields = a.fields.iter_mut().filter_map(|f| f.default.as_mut());
+                let redefined = a.redefined.iter_mut().filter_map(|r| r.init.as_mut());
+                (fields.chain(redefined)).for_each(|e| crate::visit::expr(e, v));
+            }
+            _ => {}
         }
     }
 }
