@@ -100,8 +100,10 @@ pub(crate) fn ends_uncaught(cx: &Ctx) -> Vec<DefId> {
     if !common().types {
         return vec![];
     }
-    (0..cx.info.len() as u32)
-        .map(DefId)
+    // By units, a function of std's that is in the program has its definition read by now.
+    (cx.defs.iter_read())
+        .filter(|(_, def)| matches!(def, Some(crate::hir::Def::Fn(_))))
+        .map(|(i, _)| DefId(i as u32))
         .filter(|&d| {
             let by_c = |t: DeclaredThrows| t.by_c;
             cx.try_fn(d).is_some_and(|f| {
@@ -364,9 +366,10 @@ impl Ctx<'_> {
         })
     }
 
-    /// `hir::Program::named_errors`.
+    /// `hir::Program::named_errors`: nothing by units, where it would read every record of std's unit
+    /// for what no build asks.
     pub(crate) fn hook_errors(&mut self) -> rustc_hash::FxHashMap<DefId, TyId> {
-        if !common().types || self.lazy.on {
+        if !common().types || self.lazy.on || self.units_stage == crate::units::Stage::App {
             return Default::default();
         }
         let hooks: FxHashSet<String> = (velt_common::std_hooks::HOOKS.iter())
