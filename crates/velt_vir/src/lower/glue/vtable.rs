@@ -564,6 +564,10 @@ impl Cx<'_> {
         // Clone, format, share and transfer once something dispatches them (demand.rs).
         for (slot, g) in super::demand::ON_DEMAND {
             if self.iface_glue_now(index, slot) {
+                let g = match self.is_any_impl(index) {
+                    true => self.untold_glue(g, ty),
+                    false => g,
+                };
                 entries.push((slot, self.func(Work::Glue(g, ty))));
             }
         }

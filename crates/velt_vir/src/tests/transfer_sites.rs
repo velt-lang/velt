@@ -27,6 +27,8 @@ const ENTRIES: &[&str] = &[
     ".clone_keeping_identity(",
     ".many_walk(",
     ".transfer_value(",
+    ".transfer_as_copy(",
+    ".transfer_spawned(",
     ".transfer_copy(",
     ".reader_copy(",
     ".reader_keep(",
@@ -68,6 +70,7 @@ const ROOT: Cover = Through("Glue::TransferRoot,");
 /// `(file, function, entry, cover)` for every call of an entry.
 const SITES: &[(&str, &str, &str, Cover)] = &[
     ("adt.rs", "shared_new", ".many_walk(", SHARED),
+    ("adt.rs", "shared_new", ".transfer_as_copy(", SHARED),
     ("adt.rs", "shared_new", ".transfer_value(", SHARED),
     (
         "async_fn/ctor.rs",
@@ -210,8 +213,14 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
     ("slot.rs", "slot_transfer", ".transfer_value(", MOVED),
     (
         "spawn_args.rs",
-        "transfer_copies",
+        "transfer_arg",
         ".transfer_copy(",
+        Through(".transfer_copies("),
+    ),
+    (
+        "spawn_args.rs",
+        "transfer_arg",
+        ".transfer_root_in_place(",
         Through(".transfer_copies("),
     ),
     (
@@ -235,7 +244,7 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
     (
         "spawn_args.rs",
         "transfer_given",
-        ".transfer_value(",
+        ".transfer_spawned(",
         Through(".transfer_given("),
     ),
     (
@@ -279,6 +288,18 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
         "transfer_value",
         "Glue::TransferRoot,",
         Through(".transfer_value("),
+    ),
+    (
+        "transfer_map.rs",
+        "transfer_as_copy",
+        ".transfer_value(",
+        Through(".transfer_as_copy("),
+    ),
+    (
+        "transfer_map.rs",
+        "transfer_spawned",
+        ".transfer_value(",
+        Through(".transfer_spawned("),
     ),
     (
         "transfer_map.rs",

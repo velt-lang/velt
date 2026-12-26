@@ -318,3 +318,83 @@ fn a_union_carries_a_function_in_any_member() {
         assert!(!d.contains("error"), "{u}: {d}");
     }
 }
+
+/// std makes the `resolve` of every promise with one closure. Where the one of a `Promise<string>`
+/// goes to another task, what settles promises of other types stays on its own.
+#[test]
+fn a_crossing_resolve_is_one_of_its_promises_type() {
+    let program = |sent: &str| {
+        format!(
+            "import {{ channel }} from \"velt/sync\";
+             type Job = {{ run: () => Promise<void> }};
+             async function main() {{
+               let n = 0;
+               const text = Promise.withResolvers<string>();
+               const job = Promise.withResolvers<Job>();
+               const any = Promise.withResolvers<any>();
+               const texts = channel<(v: string) => void>(1);
+               const jobs = channel<(v: Job) => void>(1);
+               const anys = channel<(v: any) => void>(1);
+               {sent}
+               job.resolve({{ run: async (): Promise<void> => {{ n += 1; }} }});
+               any.resolve({{ run: async (): Promise<void> => {{ n += 1; }} }});
+               console.log(n);
+             }}"
+        )
+    };
+    ok_src(&program("await texts.send(text.resolve);"));
+    for sent in [
+        "await jobs.send(job.resolve);",
+        "await anys.send(any.resolve);",
+    ] {
+        let e = err_src(&program(sent));
+        assert!(e.contains("modifies captured `n`"), "{sent}: {e}");
+    }
+}
+
+/// The table std shares for open files holds the functions that wake its readers, each a
+/// `() => void`. It says nothing of a package's closures of that shape, nor of the program's: they
+/// cross where the package itself hands std the value that holds them.
+#[test]
+fn a_package_closure_crosses_only_where_the_package_hands_it_over() {
+    let checked = |uses: &str| {
+        let pack = format!(
+            "import {{ channel }} from \"velt/sync\";
+             class Jobs {{ list: (() => void)[] = []; }}
+             function kept<T>(x: T): T {{ return x; }}
+             export async function count(): Promise<i64> {{
+               const seen: i64[] = [];
+               const jobs = new Jobs();
+               jobs.list.push(async (): Promise<void> => {{ seen.push(1); }});
+               for (const j of jobs.list) {{ j(); }}
+               {uses}
+               return seen.length as i64;
+             }}"
+        );
+        let l = common::programs::load_with_package(
+            &pack,
+            "import { fsOpenRead, fsReaderRead } from \"velt/fs/stream_sched\";
+             import { count } from \"./pack\";
+             async function main() {
+               const r = await fsOpenRead(\"x\");
+               await fsReaderRead(r.value, 0);
+               console.log(await count());
+             }
+             main();",
+        );
+        let (_, d) = l.check();
+        l.render(&d)
+    };
+    assert_eq!(checked(""), "");
+    for uses in [
+        "const ch = channel<Jobs>(1); await ch.send(jobs);",
+        "const ch = channel<Jobs>(1); await ch.send(kept(jobs));",
+        "const ch = channel<() => void>(1); await ch.send(jobs.list[0]);",
+        "const all = shared(new Mutex<Jobs>(jobs)); all.with((j) => j.list.length);",
+        "const t = Promise.withResolvers<Jobs>(); const ch = channel<(v: Jobs) => void>(1);
+         await ch.send(t.resolve); t.resolve(jobs);",
+    ] {
+        let e = checked(uses);
+        assert!(e.contains("modifies captured `seen`"), "{uses}: {e}");
+    }
+}

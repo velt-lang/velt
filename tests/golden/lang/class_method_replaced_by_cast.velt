@@ -1,0 +1,23 @@
+// A method replaced on a class instance through a cast is not supported yet: the write stops with
+// a `TypeError` where the instance is known, also where another cast adds a property to it (#7208).
+// It was ignored in such a program.
+
+class Base {
+  b = 1;
+  hello(): string {
+    return "base";
+  }
+}
+
+const x = new Base();
+(x as unknown as { t?: number }).t = 1;
+console.log(Object.keys(x));
+const seen = x as unknown as { hello: () => string };
+console.log(typeof seen.hello);
+try {
+  seen.hello = () => "own";
+} catch (e) {
+  console.log((e as Error).message);
+}
+(x as unknown as { hello: () => string }).hello = () => "own";
+console.log(x.hello());
