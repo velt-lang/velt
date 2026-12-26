@@ -114,10 +114,6 @@ where
     let new: Vec<&(usize, &SourceModule, K)> = (work.iter().zip(&out))
         .filter_map(|(w, o)| o.is_none().then_some(w))
         .collect();
-    if std::env::var_os("VELT_SCANNED").is_some() && !new.is_empty() {
-        let names: Vec<&str> = new.iter().take(4).map(|w| w.1.path.as_str()).collect();
-        eprintln!("SCANNED {what}: {} of {}: {names:?}", new.len(), work.len());
-    }
     let answers = crate::par::map(&new, weight(&new), |w| Arc::new(f(w)));
     KEPT.with(|k| {
         let mut k = k.borrow_mut();
