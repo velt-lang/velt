@@ -2,8 +2,6 @@
 //! implements: where a class's own method is asked for by its name or slot, not through
 //! `lookup_method`, which finds the default itself.
 
-use rustc_hash::FxHashMap;
-
 use super::forwarders::{synth_method, Host, Target};
 use super::lookup::{lookup_method, Found};
 use crate::ctx::Ctx;
@@ -20,15 +18,9 @@ const CONVERSIONS: [&str; 4] = [
 ];
 
 /// Gives class `d` a method of its own for each method conversions call that it takes over from an
-/// interface of the program: `${c}` calls the default `toString()` as `c.toString()` does. Where a
-/// base class has one with a slot in `d`'s table (`entries`, `slots`), the class's takes the slot; a
-/// default of another signature than that one's leaves the class as it is.
-pub(super) fn conversions(
-    cx: &mut Ctx,
-    d: DefId,
-    self_args: &[TyId],
-    (entries, slots): (&mut [DefId], &FxHashMap<String, u32>),
-) {
+/// interface of the program: `${c}` calls the default `toString()` as `c.toString()` does. None where
+/// a base class has the method.
+pub(super) fn conversions(cx: &mut Ctx, d: DefId, self_args: &[TyId]) {
     for name in CONVERSIONS {
         let taken = cx.adt(d).is_some_and(|a| {
             !a.methods.contains_key(name)
@@ -39,41 +31,10 @@ pub(super) fn conversions(
                     })
                 })
         });
-        if !taken {
-            continue;
-        }
-        let slot = slots.get(name).map(|&s| s as usize);
-        if slot.is_some() && !same_signature(cx, d, self_args, name) {
-            continue;
-        }
-        let made = default_forwarder(cx, d, self_args, name);
-        if let (Some(s), Some(def)) = (slot, made) {
-            entries[s] = def;
+        if taken {
+            default_forwarder(cx, d, self_args, name);
         }
     }
-}
-
-/// Has the default method `name` that class `d` takes over the parameters and the result of its base
-/// class's method of that name?
-fn same_signature(cx: &mut Ctx, d: DefId, self_args: &[TyId], name: &str) -> bool {
-    let Some(base) = cx.adt(d).and_then(|a| a.base) else {
-        return false;
-    };
-    let base = cx.subst(base, self_args);
-    let own = lookup_method(cx, d, self_args, name);
-    let inherited = (cx.class_of(base)).and_then(|(b, args)| lookup_method(cx, b, &args, name));
-    let (Some(own), Some(inherited)) = (own, inherited) else {
-        return false;
-    };
-    signature(cx, &own) == signature(cx, &inherited)
-}
-
-/// The parameter types of `m` and its result type.
-fn signature(cx: &mut Ctx, m: &Found) -> Vec<TyId> {
-    let args = m.owner_args();
-    let f = cx.fn_info(m.def());
-    let types: Vec<TyId> = (f.params.iter().map(|p| p.ty)).chain([f.ret]).collect();
-    types.into_iter().map(|t| cx.subst(t, &args)).collect()
 }
 
 /// A class method of `d` forwarding to the interface default `name` it inherits (so the class
