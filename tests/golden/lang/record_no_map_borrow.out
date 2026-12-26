@@ -1,0 +1,11 @@
+{} 0
+{}
+[object Object] [object Object] 0
+{} 0 []
+[object Object] [object Object] 1
+{"k1":1} 1 true {"k1":1} 1 [["k1",1]]
+{ k1: 1 }
+{}
+{} 0 [object Object]
+{ inner: {}, list: [ {}, { k1: 1 } ] }
+990

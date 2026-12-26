@@ -291,11 +291,14 @@ impl FnLower<'_, '_> {
         self.terminate(Terminator::Unreachable);
         self.switch_to(other);
         match k {
-            Some(k) => self.panic_with_key(
-                "TypeError: writing '",
-                k,
-                "' through `any` is not supported for this value yet (#924)",
-            ),
+            Some(k) => {
+                let (before, after) = (
+                    "TypeError: writing '",
+                    "' through `any` is not supported for this value yet (#924)",
+                );
+                self.throw_proto_key(before, k, after);
+                self.panic_with_key(before, k, after);
+            }
             None => self.panic_msg(
                 "TypeError: writing an element through `any` is not supported for this value yet (#924)",
             ),
@@ -331,6 +334,16 @@ impl FnLower<'_, '_> {
         }
         self.pop_scope();
         true
+    }
+
+    /// The `TypeError` with the message in the `any` at `text`, thrown to a `catch` of this function
+    /// that takes it, or reported as uncaught. Ends the block.
+    pub(super) fn write_refused(&mut self, text: &Place) {
+        if !self.throw_write_refused(text.clone()) {
+            // A string in an `any`: its data is the string's address.
+            let text = Operand::Copy(proj(text, Proj::Field(0)));
+            self.type_error_key_fault("", &text, "");
+        }
     }
 
     /// `written`, a `bool`, made `false`.
@@ -370,11 +383,7 @@ impl FnLower<'_, '_> {
             }
             self.goto(good);
         } else {
-            if !self.throw_write_refused(vp.clone()) {
-                // A string in an `any`: its data is the string's address.
-                let text = Operand::Copy(proj(vp, Proj::Field(0)));
-                self.type_error_key_fault("", &text, "");
-            }
+            self.write_refused(vp);
         }
         self.switch_to(no);
     }

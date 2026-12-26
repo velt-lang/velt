@@ -51,7 +51,7 @@ impl Cx<'_> {
         if let Some(found) = self.own_iface_impl_of(t, iface, to) {
             return Some(found);
         }
-        if self.hir.extension_impls().is_empty() {
+        if !self.impl_index(iface).extended {
             return None;
         }
         let fit = self.ext_impl_for(iface, None, t)?;
@@ -64,67 +64,16 @@ impl Cx<'_> {
             .then_some((fit.index, fit.ty, from))
     }
 
-    /// [`Self::iface_impl_of`] among the impls of the type and its base classes: the first one,
-    /// or one at the arguments `to` when the type has several (an object type converted to the
-    /// interface at several arguments, velt_sema `object_ifaces.rs`).
-    fn own_iface_impl_of(
-        &mut self,
-        t: TyId,
-        iface: DefId,
-        to: &[TyId],
-    ) -> Option<(u32, TyId, Vec<TyId>)> {
-        let mut cur = t;
-        let impls = self.impls_of(iface);
-        let mut first = None;
-        for _ in 0..64 {
-            for &j in impls.iter() {
-                if self.hir.extension_impls().contains_key(&j) {
-                    continue;
-                }
-                let j = j as usize;
-                let imp = &self.hir.all_impls()[j];
-                if imp.iface != iface || self.is_adapter(imp.ty) || self.is_dynamic(imp.ty) {
-                    continue;
-                }
-                let (ty, n, args) = (imp.ty, imp.generics, imp.iface_args.clone());
-                if n == 0 {
-                    if ty == cur && args.as_slice() == to {
-                        return Some((j as u32, cur, args));
-                    }
-                    if ty == cur && first.is_none() {
-                        first = Some((j as u32, cur, args));
-                    }
-                    continue;
-                }
-                if first.is_some() {
-                    continue;
-                }
-                if let Some(xs) = self.identity_instance(ty, n, cur) {
-                    let from: Vec<TyId> = args.iter().map(|a| self.subst(*a, &xs)).collect();
-                    if from.iter().all(|a| self.closed(*a, 0)) {
-                        return Some((j as u32, cur, from));
-                    }
-                }
-            }
-            if first.is_some() {
-                return first;
-            }
-            let TyKind::Adt(d, xs) = self.kind(cur) else {
-                return None;
-            };
-            match self.adt_def(d).base {
-                Some(b) if self.is_class(cur) => cur = self.subst(b, &xs),
-                _ => return None,
-            }
-        }
-        None
-    }
-
     /// The type arguments of `t` when it is an instance of `pat`, a generic type whose type
     /// arguments are among its implementation's `generics` parameters (`G<T0, …>`; an object
     /// literal's struct in a generic function may name some of them only, in another order), or
     /// an array `T0[]` (the prelude's `extend<T> Array<T>` makes arrays `Iterable<T>`, #4284).
-    fn identity_instance(&mut self, pat: TyId, generics: u32, t: TyId) -> Option<Vec<TyId>> {
+    pub(super) fn identity_instance(
+        &mut self,
+        pat: TyId,
+        generics: u32,
+        t: TyId,
+    ) -> Option<Vec<TyId>> {
         let (params, args) = match (self.kind(pat), self.kind(t)) {
             (TyKind::Adt(d, params), TyKind::Adt(e, args)) if d == e => (params, args),
             (TyKind::Array(p), TyKind::Array(a)) => (vec![p], vec![a]),
@@ -170,7 +119,7 @@ impl Cx<'_> {
     /// The instance of the adapter `(k, d)` to `iface<to>` for a value of `iface<from>`, and the
     /// interface type it wraps: `from`'s arguments where `to`'s are dynamic, the others equal.
     /// `None` when the arguments differ elsewhere or one is a type the adapter's slots cannot
-    /// box (a promise, `void`, `never`).
+    /// box (a promise, `void`). No value is a `never`.
     fn adapter_instance(&mut self, (k, d): (u32, DefId), from: &[TyId]) -> Option<(TyId, TyId)> {
         let imp = &self.hir.imp(k);
         let (iface, to) = (imp.iface, imp.iface_args.clone());
@@ -184,7 +133,7 @@ impl Cx<'_> {
         let mut args = vec![];
         for ((p, f), t) in pattern.iter().zip(from).zip(&to) {
             match self.kind(*p) {
-                TyKind::Param(_) if self.boxable(*f, 0) => args.push(*f),
+                TyKind::Param(_) if self.is_never(*f) || self.boxable(*f, 0) => args.push(*f),
                 _ if p == t && f == t => {}
                 _ => return None,
             }
@@ -192,6 +141,43 @@ impl Cx<'_> {
         let aty = self.intern(TyKind::Adt(d, args));
         let wrapped = self.intern(TyKind::Dyn(iface, from.to_vec()));
         Some((aty, wrapped))
+    }
+
+    /// The instance of the adapter sema made for a value of `iface<from>` that has `never` where
+    /// `to` has another argument (velt_sema `iface_adapt_dynamic.rs` `never_adapter`), as
+    /// [`Self::adapter_instance`] gives one: over all of `to`.
+    fn never_adapter_instance(
+        &mut self,
+        iface: DefId,
+        from: &[TyId],
+        to: &[TyId],
+    ) -> Option<(u32, TyId, TyId)> {
+        if !from.iter().any(|f| self.is_never(*f)) || from.len() != to.len() {
+            return None;
+        }
+        let imps = self.hir.all_impls();
+        let (k, d) = (imps.iter().enumerate()).find_map(|(k, a)| {
+            let TyKind::Adt(d, _) = self.kind(a.ty) else {
+                return None;
+            };
+            if a.iface != iface || a.generics as usize != to.len() || !self.is_adapter(a.ty) {
+                return None;
+            }
+            let TyKind::Dyn(_, own) = self.kind(self.adt_def(d).fields[0].ty) else {
+                return None;
+            };
+            let param =
+                |i: usize, t: TyId| matches!(self.kind(t), TyKind::Param(p) if p as usize == i);
+            let fits = (own.iter().enumerate()).all(|(i, &o)| match self.is_never(o) {
+                true => self.is_never(from[i]) && !self.is_never(to[i]),
+                false => param(i, o) && from[i] == to[i],
+            });
+            let over = (a.iface_args.iter().enumerate()).all(|(i, &t)| param(i, t));
+            (fits && over).then_some((k as u32, d))
+        })?;
+        let aty = self.intern(TyKind::Adt(d, to.to_vec()));
+        let wrapped = self.intern(TyKind::Dyn(iface, from.to_vec()));
+        Some((k, aty, wrapped))
     }
 
     /// Can a value of the concrete type `t` go into an `any` and come back (what a generic
@@ -218,7 +204,7 @@ impl Cx<'_> {
     }
 
     /// Does `t` mention no type parameter (nor a deferred type)?
-    fn closed(&self, t: TyId, depth: u32) -> bool {
+    pub(super) fn closed(&self, t: TyId, depth: u32) -> bool {
         let all = |ts: &[TyId]| ts.iter().all(|x| self.closed(*x, depth + 1));
         if depth > 32 {
             return false;
@@ -236,30 +222,6 @@ impl Cx<'_> {
             } => all(params) && all(&[*ret, *throws]),
             _ => true,
         }
-    }
-
-    /// Does some `any` value made so far hold a `t`?
-    pub(super) fn held_as_any(&self, t: TyId) -> bool {
-        // So far: which functions were built before this one.
-        super::record::own("what any values hold so far");
-        self.facts.dyn_types.contains(&t)
-    }
-
-    /// The types `any` values hold so far, in an order that only the program decides.
-    pub(super) fn types_held_as_any(&mut self) -> Vec<TyId> {
-        super::record::own("what any values hold so far");
-        let mut held: Vec<TyId> = self.facts.dyn_types.iter().copied().collect();
-        // In the order of the types' spelling, not of their ids: sema numbers types in the order
-        // it meets them, which differs as std's modules load on demand or up front, and the order
-        // of the comparisons (and of the layouts they lower first) is in the VIR. Types that spell
-        // the same (object literals with the same fields and other methods) go in the order of
-        // their descriptors, which lowering made as it met their values.
-        let any_imp = self.hir.any_impl().unwrap_or(0);
-        held.sort_by_cached_key(|t| {
-            let desc = self.lay.vtables.get(&VtableKey::Impl(any_imp, *t));
-            (self.type_key(*t), desc.map_or(u32::MAX, |s| s.0))
-        });
-        held
     }
 
     /// The types `any` values hold that convert to the interface type `ty` (module docs).
@@ -283,13 +245,18 @@ impl Cx<'_> {
                 let Some((imp, imp_ty, from)) = self.iface_impl_of(c, iface, &to) else {
                     continue;
                 };
-                let adapter = match (from == to, adapter) {
-                    (true, _) => None,
-                    (false, Some(a)) => match self.adapter_instance(a, &from) {
-                        Some((aty, wrapped)) => Some((a.0, aty, wrapped)),
-                        None => continue,
-                    },
-                    (false, None) => continue,
+                let adapter = match from == to {
+                    true => None,
+                    false => {
+                        let dynamic = adapter.and_then(|a| {
+                            let (aty, wrapped) = self.adapter_instance(a, &from)?;
+                            Some((a.0, aty, wrapped))
+                        });
+                        match dynamic.or_else(|| self.never_adapter_instance(iface, &from, &to)) {
+                            Some(a) => Some(a),
+                            None => continue,
+                        }
+                    }
                 };
                 out.push(Source {
                     desc_ty: t,

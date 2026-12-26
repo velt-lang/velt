@@ -151,7 +151,7 @@ impl FnCx<'_, '_> {
             let f = self.beside_f32s(&before, |s| branch(s, els, &when_false, h));
             self.meet_narrowing(&after);
             // Each is a member of the union expected.
-            apart |= exp.is_some_and(|e| self.members_apart((e, span), (then, t.ty), (els, f.ty)));
+            apart |= exp.is_some_and(|e| self.members_apart(e, t.ty, f.ty));
             (t, f)
         };
         // Two texts are a text, as under a condition that narrows nothing, not two values of the
@@ -397,7 +397,8 @@ impl FnCx<'_, '_> {
                 Some(_) => {}
             }
         }
-        Some(first.ty)
+        // One function may be called without a parameter that the other needs (`fn_array`).
+        Some(self.all_given(first.ty, 0))
     }
 
     /// Common type of two branches (coercing one to the other, or both to `exp`), else their
@@ -470,8 +471,8 @@ impl FnCx<'_, '_> {
         }
         // Promises join (`c ? Promise.reject(e) : Promise.resolve(1)`, `promise_array`).
         if let Some(j) = self.join_promises(tt, ft) {
-            let t = self.coerce(t, j);
-            let f = self.coerce(f, j);
+            let t = self.convert_literal(t, j, 0);
+            let f = self.convert_literal(f, j, 0);
             return (t, f, j);
         }
         let unit = self.cx.ty.unit;

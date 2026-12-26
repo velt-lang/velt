@@ -48,6 +48,7 @@ mod tests {
             generic: true,
             record: false,
             assign,
+            literal: !assign,
             callees: vec![],
         }
     }
@@ -65,7 +66,7 @@ mod tests {
         let mut r = Reader::new(&bytes, &files);
         for want in &copies {
             let got = Copy::dec(&mut r);
-            assert_eq!(got.assign, want.assign);
+            assert_eq!((got.assign, got.literal), (want.assign, want.literal));
             assert_eq!((got.from, got.to), (want.from, want.to));
             assert_eq!((&got.fields, &got.absent), (&want.fields, &want.absent));
             assert_eq!((got.span, &got.source), (want.span, &want.source));

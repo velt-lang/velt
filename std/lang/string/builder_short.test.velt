@@ -1,0 +1,55 @@
+// velt/lang/string (internal): appends to a builder whose text is still inline, at every length it
+// can have, run by `velt test std/`: a byte (builder_push.velt `pushByte`) and a word of digits
+// (`strbufPushAsciiWord`, which `${n}` appends with) write their text and the tag word, whose lower
+// bytes are text from the 17th byte on.
+import { describe, expect, it } from "velt/test";
+import { strbufPushAsciiWord, strWord2 } from "velt/lang/intrinsics";
+import { finishBuilder, newBuilder } from "velt/lang/string/builder";
+import { pushByte } from "velt/lang/string/builder_push";
+import { INLINE } from "velt/lang/string/value_bits";
+
+const LETTERS = "abcdefghijklmnopqrstuvwxyzABCDEF";
+
+/** The word of the digits "1", "12", up to "12345678". */
+function digits(n: usize): u64 {
+  let w: u64 = 0;
+  for (let i: usize = 0; i < n; i++) {
+    w = w | ((0x31 + (i as u64)) << ((i * 8) as u64));
+  }
+  return w;
+}
+
+/** A builder of the first `len` letters, pushed byte by byte. */
+function lettered(len: usize): string {
+  const b = newBuilder(0);
+  for (let i: usize = 0; i < len; i++) {
+    pushByte(b, LETTERS.charCodeAt(i as i64) as u8);
+  }
+  return b;
+}
+
+describe("a short builder", () => {
+  it("takes a byte at every length, inline up to 23", () => {
+    for (let len: usize = 0; len <= 30; len++) {
+      const b = lettered(len);
+      expect(b).toBe(LETTERS.slice(0, len as i64));
+      expect(b.length).toBe(len);
+      expect((strWord2(b) & INLINE) != 0).toBe(len <= 23);
+    }
+  });
+
+  it("takes a word of 1 to 8 bytes at every length, and a byte after it", () => {
+    for (let len: usize = 0; len <= 26; len++) {
+      for (let n: usize = 1; n <= 8; n++) {
+        const b = lettered(len);
+        strbufPushAsciiWord(b, digits(n), n);
+        const text = LETTERS.slice(0, len as i64) + "12345678".slice(0, n as i64);
+        expect(b).toBe(text);
+        expect(b.length).toBe(text.length);
+        pushByte(b, 0x2c);
+        strbufPushAsciiWord(b, digits(2), 2);
+        expect(finishBuilder(b)).toBe(text + ",12");
+      }
+    }
+  });
+});

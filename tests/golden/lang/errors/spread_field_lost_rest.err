@@ -1,0 +1,2 @@
+spread_field_lost_rest.velt:14:14: error: this object literal is a `U`, which has no field `x` that it spreads, and this program prints a `U`: Node would find it there
+spread_field_lost_rest.velt:5:17: error: this object literal is a `T`, which has no field `x` that it spreads, and this program spreads it into a `{ b: f64 }` and prints a `{ b: f64 }`: Node would find it there
