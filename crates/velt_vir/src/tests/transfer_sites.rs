@@ -213,8 +213,14 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
     ("slot.rs", "slot_transfer", ".transfer_value(", MOVED),
     (
         "spawn_args.rs",
-        "transfer_copies",
+        "transfer_arg",
         ".transfer_copy(",
+        Through(".transfer_copies("),
+    ),
+    (
+        "spawn_args.rs",
+        "transfer_arg",
+        ".transfer_root_in_place(",
         Through(".transfer_copies("),
     ),
     (
