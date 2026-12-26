@@ -61,7 +61,10 @@ impl Ctx<'_> {
         let to = self.union_members(w).unwrap_or_else(|| vec![w]);
         let mut parts = vec![];
         for h in of {
-            if to.iter().any(|&w| self.one_type(h, w)) {
+            if to
+                .iter()
+                .any(|&w| self.one_type(h, w) || self.holds_literals_of(w, h))
+            {
                 continue;
             }
             // An object of another type: each object type it may be seen as.

@@ -20,8 +20,8 @@
 //!   a class instance say. An object that has none of the type's fields is a view only where the
 //!   program writes one of them, and one that lacks a field that isn't optional only where it
 //!   writes that one (#5159);
-//! - of a type that holds the object's among others, where a copy could be told from the object
-//!   (view_refusal/wide.rs).
+//! - of a type that holds the object's among others (a `string` for an `"a" | "b"` too), where a
+//!   copy could be told from the object (view_refusal/wide.rs).
 //!
 //! A field of the object's type that a view can't write (`Ctx::view_writes`: one of a generic
 //! function) is one no write names either. A write to a getter without a setter is a `TypeError`: none
@@ -430,6 +430,16 @@ impl Ctx<'_> {
                 // (A record's writes stop on their own: `record_cast_views`.)
                 let tested =
                     here && record.is_none() && !never && !fits && !self.takes_symbol(*have);
+                // A value of the wider type, for the object's field of literals: one it can't
+                // hold is refused as it is written.
+                if tested
+                    && !w.delete
+                    && w.at.is_some()
+                    && self.literals_seen_wider(to, name, (*have, fit))
+                {
+                    known.tested.note((from, to), name);
+                    continue;
+                }
                 if tested && known.tested.takes(w, (from, to), name) {
                     continue;
                 }

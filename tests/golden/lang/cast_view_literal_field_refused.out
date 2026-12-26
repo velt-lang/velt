@@ -1,0 +1,5 @@
+kept b 2
+Cannot write 'kind': the object declares it as `"a" | "b"`, `{ kind: string; t: number }` as `string`. Declare it alike, or write a value both take b 2
+Cannot write 't': the object declares it as `1 | 2`, `{ kind: string; t: number }` as `number`. Declare it alike, or write a value both take a 2
+true
+a
