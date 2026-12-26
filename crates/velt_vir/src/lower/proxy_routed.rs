@@ -122,7 +122,8 @@ impl FnLower<'_, '_> {
     /// In `Glue::ProxyGetTry`: a read of the member whose key's string is at `key` of the `Proxy` at
     /// `u`, a view of a nothing, is Node's `TypeError` (any_view.rs `view_member_error`).
     fn view_read_error(&mut self, u: vir::Local, key: vir::Local) {
-        if self.cx.view_fn().is_none() {
+        // (Before a pass found that proxies are read there is no such view.)
+        if !self.cx.has_proxies() || self.cx.view_fn().is_none() {
             return;
         }
         let (pd, pty) = self.proxy_def();
