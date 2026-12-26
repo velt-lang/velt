@@ -1,0 +1,18 @@
+write: the value is not a number (it is a string)
+argument: the value is not a number (it is a string)
+deep: the value is not a number (it is a string)
+cast: the value is not a number (it is a string)
+write: the value is not a number (it is an object)
+argument: the value is not a number (it is an object)
+deep: the value is not a number (it is an object)
+cast: the value is not a number (it is an object)
+write: the number written through `any` doesn't fit the type i32
+argument: the number written through `any` doesn't fit the type i32
+deep: the number written through `any` doesn't fit the type i32
+cast 2
+d 7
+set 7
+7
+cast 7
+union: the number written through `any` doesn't fit the type i32
+20 [{"name":"a name that is too long to be held inline","n":"a text that is no number"},{"name":"b","n":{"of":"an object"}},{"name":"c","n":2.5},{"name":"d","n":7},{"flag":true,"one":2.5,"two":5}]
