@@ -442,3 +442,43 @@ fn an_error_in_a_package_s_body_is_told_once() {
     assert!(!ran.ok, "{}", ran.said);
     assert_eq!(ran.err.matches("error:").count(), 1, "{}", ran.said);
 }
+
+/// A function of a package that the program doesn't reach is checked all the same, so what it calls
+/// as a method counts (`units::has_code`): here a `run` no code reached calls, for which a list of
+/// functions read by a key is refused.
+#[test]
+fn what_an_unreached_function_of_a_package_calls_counts() {
+    let app = r#"import { named } from "lib";
+
+class Counter {
+  count = 0;
+  run(): number {
+    this.count += 1;
+    return this.count;
+  }
+}
+type Job = { name: string; run: () => number };
+const jobs: Job[] = [];
+function add(name: string, run: () => number): void {
+  jobs.push({ name, run });
+}
+add(named(), () => 7);
+const key: "run" | "name" = "run";
+for (const job of jobs) {
+  console.log(typeof job[key]);
+}
+console.log(new Counter().run());
+"#;
+    let calls = "export interface Runs { run(): number }\n\
+                 export function started(r: Runs): number { return r.run(); }\n";
+    for (helper, refused) in [("", false), (calls, true)] {
+        let dir = test_dir::TestDir::new();
+        let helper = format!("export function helper(n: number): number {{ return n; }}\n{helper}");
+        write(dir.path(), "lib", "n", app);
+        std::fs::write(dir.path().join("lib/src/helper.velt"), helper).unwrap();
+        let ran = same(dir.path());
+        assert_eq!(ran.ok, !refused, "{}{}", ran.out, ran.err);
+        let why = "a method named `run` may use `this`";
+        assert_eq!(ran.err.contains(why), refused, "{}", ran.err);
+    }
+}

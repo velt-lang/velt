@@ -495,9 +495,26 @@ impl Cx<'_> {
         out
     }
 
-    /// The counted types of `boxing`, those borrowed inside one, those a transfer copies and the
-    /// members' names called and written through `any`, by name.
-    fn names_of(&self, boxing: &super::Boxing) -> [(&'static str, Vec<String>); 7] {
+    /// The closures of `Boxing::env_traced`, each at the function type it is made at.
+    fn env_names(&self, envs: &super::EnvTraced) -> Vec<String> {
+        let of = |(key, made): (&super::CycleKey, &Vec<(DefId, Vec<TyId>)>)| {
+            let at: Vec<String> = key.tys().iter().map(|&t| self.type_name(t)).collect();
+            let name = |(d, targs): &(DefId, Vec<TyId>)| {
+                let name = crate::lower::closure::closure_name(self.hir, *d);
+                format!(
+                    "{} at ({})",
+                    self.instance_symbol(&name, targs),
+                    at.join(", ")
+                )
+            };
+            made.iter().map(name).collect::<Vec<_>>()
+        };
+        envs.iter().flat_map(of).collect()
+    }
+
+    /// The counted types of `boxing`, those borrowed inside one, those a transfer copies, the
+    /// members' names called and written through `any` and the closures traced, by name.
+    fn names_of(&self, boxing: &super::Boxing) -> [(&'static str, Vec<String>); 8] {
         let o = record::between();
         let class = |d: &DefId| match self.hir.def(*d) {
             velt_sema::hir::Def::Adt(a) => a.name.to_string(),
@@ -526,6 +543,7 @@ impl Cx<'_> {
             ),
             ("called", boxing.any_call_keys.all(o).map(name).collect()),
             ("written", boxing.any_write_keys.all(o).map(name).collect()),
+            ("closures", self.env_names(boxing.env_traced.whole(o))),
         ]
     }
 }

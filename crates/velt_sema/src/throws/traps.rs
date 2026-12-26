@@ -104,6 +104,19 @@ impl Ctx<'_> {
         }
     }
 
+    /// What a function type throws whose own error type is `t`: for a std trap's in a round of the
+    /// app's stage without error-set variables, what the seeds give its site
+    /// ([`Self::seed_trap_vars`]), as a whole-program check has in the type. Else `t`.
+    pub(super) fn app_trap_throws(&mut self, t: TyId) -> TyId {
+        if self.units_stage != crate::units::Stage::App || self.fn_sites.use_vars {
+            return t;
+        }
+        match self.trap_site_of_error(t) {
+            Some(site) => self.app_trap_error(Some(site)).unwrap_or(t),
+            None => t,
+        }
+    }
+
     /// In a round of the app's stage without error-set variables (the sets seeded from the
     /// round before), std's trap variables, which std's frozen types still hold, stand for what
     /// the seeds give their sites ([`Self::app_trap_error`]), `never` for a site without a seed:

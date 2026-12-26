@@ -1,2 +1,2 @@
-4 1
+4 2
 a closure that changes captured `box` went to another task, and the variable is still held by the task that made it

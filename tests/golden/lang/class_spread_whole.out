@@ -1,0 +1,58 @@
+{ q: 'q', y: 2, s: 1 }
+{"q":"q","y":2,"s":1} 3
+{ k: 1, q: 'q', y: 3, s: 1 } { q: 'z', y: 2, s: 1 }
+{ q: 'q', y: 2, s: 1 } { m: 1, q: 'q', y: 2, s: 1 }
+2 { q: 'q', s: 1 }
+{ q: 'q', y: 2, s: 1 } { q: 'q', s: 1 }
+{ q: 'a', y: 2, s: 1, last: true, t: [ 1 ], o: undefined }
+{"q":"a","y":2,"s":1,"last":true,"t":[1]} 6
+{ k: 1, q: 'a', y: 3, s: 1, last: true, t: [ 1 ], o: undefined } { q: 'z', y: 2, s: 1, last: true, t: [ 1 ], o: undefined }
+{ q: 'a', y: 2, s: 1, last: true, t: [ 1 ], o: undefined } { m: 1, q: 'a', y: 2, s: 1, last: true, t: [ 1 ], o: undefined }
+2 { q: 'a', s: 1, last: true, t: [ 1 ], o: undefined }
+{ q: 'a', y: 2, s: 1, last: true, t: [ 1 ], o: undefined } { q: 'a', s: 1, last: true, t: [ 1 ], o: undefined }
+{ q: 'q', y: 2, s: 1, last: true, t: [ 1 ], o: undefined, z: [ 1 ] }
+{"q":"q","y":2,"s":1,"last":true,"t":[1],"z":[1]} 7
+{
+  k: 1,
+  q: 'q',
+  y: 3,
+  s: 1,
+  last: true,
+  t: [ 1 ],
+  o: undefined,
+  z: [ 1 ]
+} { q: 'z', y: 2, s: 1, last: true, t: [ 1 ], o: undefined, z: [ 1 ] }
+{ q: 'q', y: 2, s: 1, last: true, t: [ 1 ], o: undefined, z: [ 1 ] } {
+  m: 1,
+  q: 'q',
+  y: 2,
+  s: 1,
+  last: true,
+  t: [ 1 ],
+  o: undefined,
+  z: [ 1 ]
+}
+2 { q: 'q', s: 1, last: true, t: [ 1 ], o: undefined, z: [ 1 ] }
+{ q: 'q', y: 2, s: 1, last: true, t: [ 1 ], o: undefined, z: [ 1 ] } { q: 'q', s: 1, last: true, t: [ 1 ], o: undefined, z: [ 1 ] }
+{ q: 'q', y: 2, s: 1, last: 's', n: null }
+{"q":"q","y":2,"s":1,"last":"s","n":null} 5
+{ k: 1, q: 'q', y: 3, s: 1, last: 's', n: null } { q: 'z', y: 2, s: 1, last: 's', n: null }
+{ q: 'q', y: 2, s: 1, last: 's', n: null } { m: 1, q: 'q', y: 2, s: 1, last: 's', n: null }
+2 { q: 'q', s: 1, last: 's', n: null }
+{ q: 'q', y: 2, s: 1, last: 's', n: null } { q: 'q', s: 1, last: 's', n: null }
+2{"q":"q","s":1,"last":true,"t":[1]} 2{"q":"q","s":1,"last":"s","n":null} 2{"q":"q","s":1}
+{ q: 'a', y: 2, s: 1, last: true, t: [ 1 ], o: undefined } { b: 2, q: 'c', y: 3, s: 1, last: true, t: [ 1 ], o: undefined }
+a,b,c
+[
+  { q: 'q', y: 2, s: 1, last: true, t: [ 1 ], o: undefined },
+  { q: 'q', y: 2, s: 1 }
+] { q: 'q', y: 2, s: 1, last: true, t: [ 1 ], o: undefined } [
+  { in: { q: 'q', y: 2, s: 1, last: true, t: [Array], o: undefined } }
+]
+2 7
+true 6
+{ name: 's', r: 2, area: 3 } { name: 's', r: 2, id: 1 }
+{ name: 's', side: 4, area: 4 } { name: 's', side: 4, id: 1 }
+{ a: 1, q: 'q', y: 2, s: 1, last: true, t: [ 1 ], o: undefined } { q: 'q', y: 2, s: 1, last: true, t: [ 1 ], o: undefined }
+{ q: 'q', y: 2, s: 1, last: true, t: [ 1 ], o: undefined } { q: 'q', y: 2, s: 1, last: true, t: [ 1 ], o: undefined }
+{ q: 'q', y: 2, s: 1 }

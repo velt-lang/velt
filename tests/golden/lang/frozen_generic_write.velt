@@ -1,0 +1,56 @@
+// check: no leaks
+// A write in generic code reaches a frozen object of an instance of its type: a generic function's, a
+// method's of a generic class and of a field of one. Node refuses it, and so does Velt.
+interface Box<T> {
+  items: T[];
+  tag: T;
+}
+
+interface Fixed<T> {
+  readonly items: readonly T[];
+  tag: T;
+  more?: T;
+}
+
+function set<T>(x: Box<T>, t: T): string {
+  try {
+    x.tag = t;
+    return "written";
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+function fixed<T>(x: Fixed<T>, t: T): string {
+  try {
+    x.more = t;
+    return "written";
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+class Holder<T> {
+  constructor(public box: Box<T>) {}
+  put(t: T): string {
+    try {
+      this.box.tag = t;
+      return "written";
+    } catch (e) {
+      return (e as Error).message;
+    }
+  }
+}
+
+const frozen: Box<number> = Object.freeze({ items: [1], tag: 3 });
+console.log(set(frozen, 9), frozen.tag);
+const holder = new Holder<number>(frozen);
+console.log(holder.put(5), frozen.tag, holder.box === frozen);
+
+const free: Box<number> = { items: [], tag: 1 };
+console.log(set(free, 2), free.tag, new Holder<number>(free).put(4), free.tag);
+const text: Box<string> = { items: [], tag: "a" };
+console.log(set(text, "b"), text.tag, new Holder<string>(text).put("c"), text.tag);
+
+const kept: Fixed<string> = Object.freeze({ items: ["i"], tag: "t" });
+console.log(fixed(kept, "u"), kept.more, fixed({ items: [], tag: "v" }, "w"));

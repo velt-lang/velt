@@ -1,0 +1,15 @@
+const s: unique symbol = Symbol("s");
+interface O {
+  a: number;
+  [s]: string;
+}
+const o: O = { a: 1, [s]: "sym" };
+const v: any = o;
+const name: string = ["dy", "n"].join("");
+const made: any = {
+  ...v,
+  get [name]() {
+    return 5;
+  },
+};
+console.log(made[s], made.a, made.dyn, Reflect.ownKeys(made).length);
