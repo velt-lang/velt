@@ -1,0 +1,22 @@
+// An object that has no field of an interface whose fields are all optional isn't one (as in
+// TypeScript, TS2559), and a struct is only an object made as one: nothing takes the value, with a
+// `Proxy` in the program too (#7635).
+struct Colour { r: number; g: number; }
+interface Sides { top?: Colour; }
+
+function kind(line: Colour | Sides): string {
+  return "r" in line ? `colour ${line.r}` : "sides";
+}
+function text(line: string | Sides): string {
+  return typeof line === "string" ? line : "sides";
+}
+
+const EDGE = { r: 0.5, g: 0.2 };
+console.log(kind(EDGE), text(EDGE));
+const list: (Colour | Sides)[] = [EDGE];
+
+const made: Colour = { r: 0.5, g: 0.2 };
+console.log(kind(made), kind({ r: 0.5, g: 0.2 }), kind({}), list.length);
+
+const watched = new Proxy({ n: 1 }, { get: (t, k, own) => Reflect.get(t, k, own) });
+console.log(watched.n);
