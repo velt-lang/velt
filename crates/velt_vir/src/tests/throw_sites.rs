@@ -331,7 +331,7 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
     ),
     (
         "callee.rs",
-        "call_ptr",
+        "call_entry_at",
         ".finish_call(",
         Scan("Callee::Indirect(f) =>"),
     ),
