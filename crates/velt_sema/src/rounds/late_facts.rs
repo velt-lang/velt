@@ -10,7 +10,7 @@ pub(super) struct Late {
 }
 
 /// Is each of [`late_facts`] to get a round of its own (`VELT_LATE_ALONE=1`)? For the test that the
-/// program comes out the same (velt's tests/late_facts.rs).
+/// program comes out the same (veltc's tests/late_facts.rs).
 fn alone() -> bool {
     std::env::var_os("VELT_LATE_ALONE").is_some_and(|v| v == "1")
 }

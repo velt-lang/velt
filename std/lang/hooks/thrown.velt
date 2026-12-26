@@ -7,7 +7,7 @@
 import { anyString } from "velt/lang/hooks/any_text";
 import { ERROR_NAME } from "velt/lang/hooks/error";
 import { INSPECT } from "velt/lang/hooks/keys";
-import { noteStdUse, stdUsed } from "velt/lang/intrinsics";
+import { stdUsed } from "velt/lang/intrinsics";
 
 /** What everything that throws throws. */
 export type Thrown = Error;
@@ -96,13 +96,19 @@ function ownText(value: any, key: string): string | null {
   }
 }
 
-/** The error that `throw value` throws: `value` when it is one. */
+/**
+ * The error that `throw value` throws: `value` when it is one. The compiler finds the programs that
+ * throw another value, or give std one to throw (velt_sema `values_thrown.rs`); no other has the
+ * class for them.
+ */
 export function thrownError(value: any): Thrown {
   if (value instanceof Error) {
     return value;
   }
-  noteStdUse("thrownValue");
-  return new ThrownValue(value);
+  if (stdUsed("thrownValue")) {
+    return new ThrownValue(value);
+  }
+  return new TypeError("a value that is no Error was thrown");
 }
 
 /**
