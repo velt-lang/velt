@@ -1,0 +1,9 @@
+[object Object] [object Zed] [object Object]
+[object Array] [object Function] [object Map]
+[object Object] [object Object] [object Object]
+[object Date] [object Error] [object RegExp] [object Array]
+[object Trap] [object Trap] [object Trap]
+[object Trap] [object In]
+[object Object] [object Object] [object Array]
+[object Zed] [ 'Symbol(Symbol.toStringTag)' ]
+no tag

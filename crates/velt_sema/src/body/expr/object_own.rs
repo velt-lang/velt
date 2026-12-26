@@ -469,9 +469,50 @@ impl FnCx<'_, '_> {
         self.mk(kind, ret, span)
     }
 
-    /// `Object.prototype.toString.call(v)` of an `any` or `object` `v`: the tag of its class,
-    /// else the hook `anyObjectTag(v)` (primitives, arrays, objects).
+    /// `Object.prototype.toString.call(v)` of an `any` or `object` `v`: for a proxy the tag read
+    /// through it, as its `get` trap gives it (std/lang/hooks/proxy_walk.velt), else
+    /// [`Self::target_tag`]'s.
     fn dynamic_to_string(&mut self, s: hir::Expr, span: Span) -> hir::Expr {
+        if !self.uses_proxy() || self.cx.scopes[self.module].is_std {
+            return self.target_tag(s, span);
+        }
+        let str_ = self.cx.ty.str_;
+        let any = self.any_ty().unwrap_or(s.ty);
+        let s = self.share_if_place(s);
+        let s = self.dynamic_operand(s, any);
+        let counts = self.proxy_iterable_counts(span);
+        self.with_temp("<tagged>", s, span, span, |lw, v| {
+            let of = ty::Any::of(v.clone());
+            let read = match counts {
+                true => hooks::proxy_tag(of).check(lw, span),
+                false => hooks::proxy_tag_uncaught(of).check(lw, span),
+            };
+            lw.with_temp("<tag>", read, span, span, |lw, tag| {
+                let none = synth(ast::ExprKind::Lit(ast::Lit::Str(String::new())), span);
+                let given = ast::ExprKind::Binary {
+                    op: ast::BinaryOp::StrictNotEq,
+                    lhs: Box::new(tag.clone()),
+                    rhs: Box::new(none),
+                };
+                let kind = H::If {
+                    cond: Box::new(lw.expr(&synth(given, span), None, Want::Move)),
+                    then: Box::new(lw.expr(tag, None, Want::Move)),
+                    els: Box::new({
+                        let held = lw.expr(v, None, Want::Borrow);
+                        let tag = lw.target_tag(held, span);
+                        let held = lw.expr(v, None, Want::Borrow);
+                        hooks::proxy_class_tag(ty::Any::of(held), ty::Str::of(tag))
+                            .emit(lw, str_, span)
+                    }),
+                };
+                lw.mk(kind, str_, span)
+            })
+        })
+    }
+
+    /// The tag of the class of the `any` or `object` `s`, else the hook `anyObjectTag(v)`
+    /// (primitives, arrays, objects).
+    fn target_tag(&mut self, s: hir::Expr, span: Span) -> hir::Expr {
         let str_ = self.cx.ty.str_;
         self.dynamic_class_match(
             s,

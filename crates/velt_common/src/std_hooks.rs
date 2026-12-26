@@ -712,6 +712,13 @@ with_outside_hooks! {
     /// The target of a proxy, or the value itself (`Object.getPrototypeOf`, `object_prototypes.rs`):
     /// also in a program that makes no proxy, whose casts make views.
     proxy_target_of => lang_hooks_proxy_walk, "proxyTargetOf", sig((move any) -> any);
+    /// `Object.prototype.toString.call(v)` of an `any` where proxies exist: the tag a proxy's own
+    /// `[Symbol.toStringTag]` gives, `""` for none (`velt_sema` `object_own.rs`).
+    proxy_tag => lang_hooks_proxy_walk, "proxyTag", sig((move any) -> string);
+    /// The same where an error has nowhere to go: it ends the process as uncaught.
+    proxy_tag_uncaught => lang_hooks_proxy_walk, "proxyTagUncaught", sig((move any) -> string);
+    /// The text for one that has none, by the text of the target's class.
+    proxy_class_tag => lang_hooks_proxy_walk, "proxyClassTag", sig((&any, move string) -> string);
     /// `Array.isArray(o)` of an `any` where proxies exist (`object_builtins.rs`, `dynamic*.rs`).
     any_is_array_proxy => lang_hooks_proxy, "anyIsArrayProxy", sig((&any) -> bool);
     /// `o[k] = v` of an `any` with a key that may be a symbol (`velt_sema` `dynamic_write.rs`).
