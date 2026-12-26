@@ -143,6 +143,9 @@ pub(crate) struct Views {
     /// The types of the values the program spreads (`{ ...x }`, a rest pattern,
     /// `FnCx::spread_fields`).
     pub spreads: Vec<TyId>,
+    /// The program's own code converts a dynamic value to object types, or to a type with elements
+    /// of one, other than a `new Proxy(..)` written there.
+    pub unboxed: bool,
     /// The types of `Object.assign`'s sources.
     pub assigned: Vec<TyId>,
     /// Those of `targets` a record is cast to (`crate::record_cast_views`).
@@ -226,7 +229,7 @@ impl Views {
 }
 
 crate::units::codec::structs! {
-    Views { targets, casts_from, members, given, fills, stopped, no_fills, deletes, deleted, absent, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, literals, literals_taken, literal_views, literal_casts, literal_pairs, literals_anywhere, pairs, fields, writes, write_backs, casts, getters, accepted, tested, tests, generator_holders, uncopied, extended, extends, added_classes, classes, ifaces, frozen, spreads, assigned, records, lost, late, built, record_stopped }
+    Views { targets, casts_from, members, given, fills, stopped, no_fills, deletes, deleted, absent, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, literals, literals_taken, literal_views, literal_casts, literal_pairs, literals_anywhere, pairs, fields, writes, write_backs, casts, getters, accepted, tested, tests, generator_holders, uncopied, extended, extends, added_classes, classes, ifaces, frozen, spreads, unboxed, assigned, records, lost, late, built, record_stopped }
 }
 
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that
@@ -558,6 +561,22 @@ impl FnCx<'_, '_> {
         self.note_view_cast_in(h, Target::Given);
     }
 
+    /// Is the dynamic value `v` a `new Proxy(..)` written there?
+    fn makes_proxy(&self, v: &hir::Expr) -> bool {
+        match &v.kind {
+            H::Block(b) => b.value.as_ref().is_some_and(|v| self.makes_proxy(v)),
+            H::ToDyn { expr, .. } => match self.cx.ty.kind(expr.ty) {
+                TyKind::Adt(d, _) => self.cx.prelude_adt("Proxy") == Some(*d),
+                _ => false,
+            },
+            H::Call {
+                callee: Callee::Def(d, _),
+                ..
+            } => self.cx.prelude_fn(velt_common::std_hook!(proxy_new_any)) == Some(*d),
+            _ => false,
+        }
+    }
+
     /// [`Self::note_view_cast`], `to`: a member of the union the cast is to, each converted where
     /// its test holds (`dynamic_to_members`), is noted as one.
     fn note_view_cast_in(&mut self, h: &hir::Expr, to: Target) {
@@ -595,6 +614,8 @@ impl FnCx<'_, '_> {
         if self.cx.scopes[self.module].is_std || value.span == Span::DUMMY {
             return;
         }
+        let made = self.makes_proxy(value);
+        self.cx.object_impls.views.unboxed |= !made && crate::extra_keys::may_keep(self.cx, h.ty);
         // The elements of an array, a tuple or a record converted (`xs as Row[]`, #5879), which its
         // view converts one at a time (std/lang/hooks/array_view.velt): a view of each object, as
         // one converted by itself.

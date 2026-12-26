@@ -179,9 +179,15 @@ impl FnCx<'_, '_> {
         self.intrinsic(Intrinsic::FieldPresent, vec![field], bool_, span)
     }
 
+    /// Is the place `x`, also a `struct`, which is none itself, read out of an object that may be a
+    /// proxy ([`Self::through_proxy`])?
+    pub(super) fn proxied_place(&mut self, x: &hir::Expr) -> bool {
+        self.program_makes_proxies() && self.through_proxy(x)
+    }
+
     /// Is the place `x` read out of an object that may be a proxy (`p.q`, `p.list[i]`), whose trap
     /// each read runs? Its indices don't count: a spread evaluates them once (`pin_indices`).
-    pub(super) fn through_proxy(&mut self, x: &hir::Expr) -> bool {
+    fn through_proxy(&mut self, x: &hir::Expr) -> bool {
         match &x.kind {
             H::Field { base, .. } => self.may_be_typed_proxy(base.ty) || self.through_proxy(base),
             H::Index { base, .. } | H::UnwrapSome(base, _) => self.through_proxy(base),
