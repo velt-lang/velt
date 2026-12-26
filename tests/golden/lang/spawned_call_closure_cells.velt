@@ -1,0 +1,56 @@
+// check: no leaks
+// `spawn(run())` where what `run` captured holds closures over a variable (#7276, #7455). What the
+// maker is done with moves: it is the task's, and a debug build's check of captured variables
+// (std/lang/hooks/sched_cells.velt) goes by that.
+type Counter = { inc: () => number; get: () => number };
+
+function counter(): Counter {
+  let count = 0;
+  return { inc: () => ++count, get: () => count };
+}
+
+class Failed extends Error {
+  tries = counter();
+}
+
+async function main(): Promise<void> {
+  // Nothing else holds it: it moves, and the task counts on.
+  const made = (): () => Promise<number> => {
+    const own = counter();
+    own.inc();
+    return async () => {
+      await null;
+      return own.inc() * 10 + own.get();
+    };
+  };
+  console.log(await spawn(made()()));
+
+  // The same with an argument, and a counter made for the call.
+  const adds = (): (c: Counter, k: number) => Promise<number> => {
+    const own = counter();
+    return async (c, k) => {
+      await null;
+      own.inc();
+      c.inc();
+      return own.inc() * 100 + c.inc() * 10 + k;
+    };
+  };
+  console.log(await spawn(adds()(counter(), 3)));
+
+  // An error made and thrown by the task, given to the maker.
+  const fail = async (): Promise<number> => {
+    const failed = new Failed("failed");
+    failed.tries.inc();
+    await null;
+    throw failed;
+  };
+  try {
+    await spawn(fail());
+  } catch (e) {
+    if (e instanceof Failed) {
+      console.log(e.message, e.tries.inc(), e.tries.get());
+    }
+  }
+}
+
+await main();

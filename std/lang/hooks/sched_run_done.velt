@@ -2,7 +2,7 @@
 // (sched_run.velt `pollRunning`, `runEnd`): the root's result to its join handle and its awaiter
 // woken; the task's last references given back.
 
-import { stateDrop } from "velt/lang/intrinsics";
+import { stateDrop, stdUsed } from "velt/lang/intrinsics";
 import * as cy from "./sched_cycles";
 import * as fg from "./sched_foreign";
 import * as jn from "./sched_join";
@@ -11,6 +11,7 @@ import * as me from "./sched_main_end";
 import * as mk from "./sched_make";
 import * as m from "./sched_mem";
 import * as micro from "./sched_micro";
+import * as nc from "./sched_node_catch";
 import * as node from "./sched_node";
 import * as loc from "./sched_node_loc";
 import * as ol from "./sched_order_list";
@@ -29,7 +30,11 @@ export function rootDone(e: usize, k: usize): void {
   // what awaits the task finds its garbage gone.
   cy.taskEnded(e, k);
   const tr = m.ld(k + t.T_TRANSFER);
-  if (tr !== 0) {
+  if (stdUsed("catchesPanics") && tr !== 0 && t.has(k, nc.T_CATCHES)) {
+    if (nc.caughtTransfer(e, tr, m.ld(k + t.T_ROOT))) {
+      return jn.rootPanicked(e, k, nc.caughtPanic(e));
+    }
+  } else if (tr !== 0) {
     // SAFETY: the finished root's result is at its state's offset 0; the glue transfers it in
     // place for the joining task (which may be on another worker), here, while promises the task
     // started (which may still use the result's objects) are on this thread.

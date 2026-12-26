@@ -402,6 +402,7 @@ fn make_view(
         self_ty: None,
         captures: vec![],
         shares_captures: false,
+        let_go: vec![],
         body: hir::Body {
             locals: frame.locals,
             block: hir::Block {

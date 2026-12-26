@@ -1,0 +1,48 @@
+goes
+used before 2
+used on another branch 2,0
+returned from a branch 3 1
+given again before 13
+a closure of a closure 6
+a name beside it 2
+a name for a part 3
+what holds it 2
+an object it changes 231
+a list it changes 4
+a literal 3
+the rest of a pattern 12
+a default in a pattern 7
+made in a loop 6
+in a try 3
+in a generator 0,1 2,3
+a parameter 3
+a function value 2
+goes on after 33
+given another value after 21
+earlier
+any 0
+a condition 2
+an operand 13
+both sides true
+an argument 21
+an element 0,2
+a text 0 2
+read
+the function called 102
+an async one 105
+one given to a task 22
+a plain part 2 6 2
+a plain element 2 7 2
+a plain part beside 522
+stays
+used after | reported
+in the next round | reported
+in a finally | reported
+in a catch | reported
+two names for a part | reported
+a part of it by another name | reported
+gone through by a loop | reported
+an operand before it | reported
+a weak reference to it 2 true
+closed 0
+its end is seen | reported

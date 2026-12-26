@@ -12,6 +12,7 @@
 mod again;
 mod elements;
 mod expr;
+mod going;
 mod keeps;
 mod kept;
 mod loops;
@@ -100,6 +101,21 @@ struct Moves<'a> {
     late: Vec<bool>,
     /// The use being checked is a closure's capture.
     capturing: bool,
+    /// The function's body, and the variables [`going`] found pinned in it at its first `spawn`.
+    body: &'a crate::hir::Block,
+    pinned: Option<going::Pinned>,
+    /// How many of the locals are its parameters.
+    params: usize,
+    /// What a `spawn` may let go of, unless it is used again.
+    let_go: Vec<(Span, LocalId)>,
+    /// The calls given to `spawn`, under whose spans those are moved.
+    spawned: FxHashSet<Span>,
+    /// The names bound by reference into those ([`going::with_names`]).
+    names: Vec<((Span, LocalId), Vec<LocalId>)>,
+    /// The variables known to live in a cell before the pass that reports ([`going::Going`]).
+    known_cells: FxHashSet<LocalId>,
+    /// The types of plain values: numbers, `boolean`, `void`.
+    plain: [TyId; 7],
     /// Late `const`s reported as not shareable.
     late_reported: FxHashSet<LocalId>,
 }
@@ -112,6 +128,8 @@ pub(crate) struct Outcome {
     pub reused: FxHashMap<DefId, FxHashSet<(Span, LocalId)>>,
     /// Per function: the variables that need a shared cell (`crate::ownership::cells`).
     pub boxed: FxHashMap<DefId, FxHashSet<LocalId>>,
+    /// Per function: what each `spawn` lets go of (`FnDef::let_go`), once the cells are known.
+    pub going: Vec<(DefId, going::Going)>,
 }
 
 /// Check every function body.
@@ -131,6 +149,8 @@ pub(crate) fn check_all(cx: &mut Ctx) -> Outcome {
         }
     }
     let never = cx.ty.never;
+    let t = &cx.ty;
+    let plain = [t.unit, t.bool_, t.i32, t.i64, t.u64, t.usize, t.f64];
     // A finished unit's are not read (reading one of its definitions decodes it).
     let local_tys: Vec<Vec<TyId>> = (0..cx.defs.len())
         .map(|i| match cx.of_unit(DefId(i as u32)).then(|| &cx.defs[i]) {
@@ -216,6 +236,7 @@ pub(crate) fn check_all(cx: &mut Ctx) -> Outcome {
         copy: &copy,
         promise: &promise,
         never,
+        plain,
     };
     let checked = crate::par::map(&inputs, weight, |input| check_fn(&shared_tables, input));
     for (input, c) in inputs.iter().zip(checked) {
@@ -230,6 +251,9 @@ pub(crate) fn check_all(cx: &mut Ctx) -> Outcome {
         }
         if !c.boxed.is_empty() {
             out.boxed.insert(def, c.boxed);
+        }
+        if !c.going.list.is_empty() {
+            out.going.push((def, c.going));
         }
     }
     drop(inputs);
@@ -395,6 +419,7 @@ impl Moves<'_> {
         let Some(s) = st else { return };
         let i = l.0 as usize;
         if self.watch_cell(s, i, closure) {
+            self.cell_used(l, s);
             s.clear(i);
         }
         if s.overlaps(i, path) {

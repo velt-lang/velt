@@ -297,6 +297,10 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
 - `JsonError` and `JsonValue` are the prelude's classes, found by qualified name. Optional fields
   are `T | undefined` fields (`T | null | undefined` for `a?: T | null`) with an `undefined`
   default (#930).
+- **`FnDef::let_go`** (#7455): pairs of the span of a call given to `spawn` (its first argument) and a
+  local that no path uses after it, a pattern's hidden one too.
+  Lowering releases these locals once the call's operands are evaluated, before it hands the call over,
+  in a program with a closure to report. The move pass finds them (`moves/going.rs`).
 - An async closure clones its owned captures into each promise it creates (it may be called many
   times, e.g. as an HTTP handler); borrowed captures are read from its env. A local async
   closure (`FnDef::shares_captures`, #208: sema proved it never reaches a thread boundary)

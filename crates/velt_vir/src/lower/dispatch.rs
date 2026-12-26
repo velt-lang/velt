@@ -160,14 +160,16 @@ impl FnLower<'_, '_> {
         // so it is stabilized as a class method's receiver is (`lower_args`): a receiver read
         // through a counted object, a cell or module state is shared for the call, then held
         // against the arguments.
-        let rv = match !super::moved_args::is_moved(recv) {
-            true => {
-                let reach = self.dispatched_recv_reach(args);
-                self.stable_borrow_in(recv, &args[1..], true, reach)
-            }
-            false => self.receiver(recv),
-        };
-        let rv = self.hold_receiver(rv, args);
+        let rv = self.given_on((transfer, cls), |lw| {
+            let rv = match !super::moved_args::is_moved(recv) {
+                true => {
+                    let reach = lw.dispatched_recv_reach(args);
+                    lw.stable_borrow_in(recv, &args[1..], true, reach)
+                }
+                false => lw.receiver(recv),
+            };
+            lw.hold_receiver(rv, args)
+        });
         let on = self.spawned_on(&rv, cls, transfer);
         let obj = self.rvalue_temp(Ty::Ptr, Rvalue::Use(rv));
         if self.cx.proxiable(cls) && !transfer {
@@ -296,12 +298,15 @@ impl FnLower<'_, '_> {
         // the call (receiver.rs): the method is only known at run time. So does one read beside
         // an argument that may hold its container, which the method may write through
         // (`a.y.len(a)`, `dispatched_recv_reach`).
-        let beside = !super::moved_args::is_moved(recv) && self.dispatched_recv_reach(args).sibling;
-        let rv = match beside || self.replaceable_receiver(recv) {
-            true => self.held_receiver(recv),
-            false => self.receiver(recv),
-        };
-        let rv = self.hold_receiver(rv, args);
+        let rv = self.given_on((transfer, dty), |lw| {
+            let beside =
+                !super::moved_args::is_moved(recv) && lw.dispatched_recv_reach(args).sibling;
+            let rv = match beside || lw.replaceable_receiver(recv) {
+                true => lw.held_receiver(recv),
+                false => lw.receiver(recv),
+            };
+            lw.hold_receiver(rv, args)
+        });
         let on = self.spawned_on(&rv, dty, transfer);
         let rp = self.place_of(rv, dty);
         let data = self.rvalue_temp(

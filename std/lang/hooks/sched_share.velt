@@ -231,7 +231,7 @@ export function schedShare(p: usize, size: u64, share: usize, rdrop: usize): usi
     // The driver's original holder is the leaf's role: the leaf forwards to it.
     m.st(h + H_LEAF, lf.forwardTo(leaf, f));
   }
-  return newHandle(h);
+  return hand.firstShared(newHandle(h), leaf, n, fl);
 }
 
 /**

@@ -1,0 +1,104 @@
+// check: no leaks
+// check: also with VELT_THREADS=1
+// A variable whose end a program can see keeps it where it is, after a `spawn` as anywhere: a
+// `[Symbol.dispose]`, also behind an interface, in an array or captured by a closure, and a `finally` of a
+// generator (#7455). Another closure is given to the task here.
+type Counter = { inc: () => number; get: () => number };
+
+function counter(): Counter {
+  let count = 0;
+  return { inc: () => ++count, get: () => count };
+}
+
+interface Ends {
+  c: Counter;
+  [Symbol.dispose](): void;
+}
+
+class Closes implements Ends {
+  constructor(public c: Counter) {}
+  [Symbol.dispose](): void {
+    console.log("closed");
+  }
+}
+
+class Holds {
+  constructor(public c: Counter) {}
+}
+
+function* ending(h: Holds): Generator<number> {
+  try {
+    yield h.c.inc();
+    yield h.c.inc();
+  } finally {
+    console.log("ended");
+  }
+}
+
+function job(): (n: number) => Promise<number> {
+  const c = counter();
+  return async (n: number): Promise<number> => c.inc() + n;
+}
+
+function closing(): { go: () => number } {
+  const d = new Closes(counter());
+  return { go: () => d.c.inc() };
+}
+
+async function byClass(): Promise<number> {
+  const d = new Closes(counter());
+  d.c.inc();
+  const n = await spawn(job()(1));
+  console.log("after");
+  return n;
+}
+
+async function byUsing(): Promise<number> {
+  using d: Ends = new Closes(counter());
+  d.c.inc();
+  const n = await spawn(job()(1));
+  console.log("after");
+  return n;
+}
+
+async function byInterface(): Promise<number> {
+  const d: Ends = new Closes(counter());
+  d.c.inc();
+  const n = await spawn(job()(1));
+  console.log("after");
+  return n;
+}
+
+async function inArray(): Promise<number> {
+  const all: Ends[] = [new Closes(counter())];
+  all[0]!.c.inc();
+  const n = await spawn(job()(1));
+  console.log("after");
+  return n;
+}
+
+async function byClosure(): Promise<number> {
+  const f = closing();
+  f.go();
+  const n = await spawn(job()(1));
+  console.log("after");
+  return n;
+}
+
+async function byGenerator(): Promise<number> {
+  const o = { it: ending(new Holds(counter())), c: counter() };
+  o.it.next();
+  o.c.inc();
+  const n = await spawn(job()(1));
+  console.log("after");
+  return n;
+}
+
+async function main() {
+  console.log("class", await byClass());
+  console.log("using", await byUsing());
+  console.log("interface", await byInterface());
+  console.log("array", await inArray());
+  console.log("closure", await byClosure());
+  console.log("generator", await byGenerator());
+}

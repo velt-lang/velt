@@ -20,6 +20,8 @@ pub(super) struct FlagScan<'h, 'p> {
     /// for a condition decided when the program runs. Without it both branches count as
     /// conditional regions.
     pick: Option<&'p mut Pick<'p>>,
+    /// What the body's `spawn`s let go of (`FnDef::let_go`): moves of these locals.
+    let_go: &'p [(velt_common::Span, LocalId)],
     depth: u32,
     decl: Vec<u32>,
     moved: Vec<bool>,
@@ -95,6 +97,7 @@ impl<'h, 'p> FlagScan<'h, 'p> {
         FlagScan {
             hir,
             pick,
+            let_go: &[],
             depth: 0,
             decl: vec![0; n],
             moved: vec![false; n],
@@ -133,10 +136,12 @@ impl<'h, 'p> FlagScan<'h, 'p> {
     pub(super) fn run_picking(
         hir: Whole<'h>,
         body: &hir::Body,
+        let_go: &'p [(velt_common::Span, LocalId)],
         pick: Option<&'p mut Pick<'p>>,
     ) -> Scan {
         let n = body.locals.len();
         let mut s = FlagScan::new(hir, pick, n);
+        s.let_go = let_go;
         s.block(&body.block);
         let flagged = s.flagged();
         let zero_parts = (0..n)
@@ -309,6 +314,16 @@ impl<'h, 'p> FlagScan<'h, 'p> {
         use hir::ExprKind as K;
         if let K::Local(id, _) = &e.kind {
             self.fate[id.0 as usize] |= NAMED;
+        }
+        if let K::Call {
+            callee: hir::Callee::Intrinsic(hir::Intrinsic::Spawn | hir::Intrinsic::SpawnHandled),
+            args,
+        } = &e.kind
+        {
+            let p = args.first().map(|p| p.span);
+            for (_, l) in self.let_go.iter().filter(|x| Some(x.0) == p) {
+                self.move_local(*l);
+            }
         }
         match &e.kind {
             K::Local(id, UseMode::Move) => self.move_local(*id),

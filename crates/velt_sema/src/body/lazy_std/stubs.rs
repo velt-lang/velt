@@ -109,6 +109,7 @@ pub(crate) fn fn_stub(cx: &Ctx, d: DefId) -> hir::Def {
             .map(|t| t.ty),
         captures: vec![],
         shares_captures: false,
+        let_go: vec![],
         body: hir::Body {
             locals,
             block: hir::Block {
