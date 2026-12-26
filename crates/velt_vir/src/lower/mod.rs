@@ -113,6 +113,8 @@ mod frozen_mark;
 mod kept;
 mod passes;
 mod view_record;
+#[cfg(test)]
+pub(crate) use boxing::needed::LEFT_OUT;
 pub use boxing::CountedSeed;
 pub use kept::{other_types, Delta, KeptLowering, Refused};
 use passes::lower_program_kept;
