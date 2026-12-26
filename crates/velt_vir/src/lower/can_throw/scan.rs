@@ -296,7 +296,11 @@ impl<'p> Scan<'p, '_> {
                 self.converted(e.ty);
             }
             // A write a view may refuse (any_set_tested.rs).
-            E::Assign { place, .. } if self.refused_write(place) => self.source(Source::Always),
+            E::Assign { place, .. } | E::CompoundAssign { place, .. }
+                if self.refused_write(place) =>
+            {
+                self.source(Source::Always)
+            }
             E::Closure(d) => self.closures.push((*d, e.ty)),
             E::FnRef(d, targs) => self.made.push((*d, targs.clone(), e.ty)),
             E::New { def, type_args, .. } => {

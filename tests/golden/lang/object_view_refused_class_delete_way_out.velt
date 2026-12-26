@@ -1,0 +1,12 @@
+// object_view_refused_class_delete's way out: the field set to `undefined`, or held in an object type
+// (#7576).
+class A { x = 1; y?: number = 2; }
+const o = new A();
+const v = o as unknown as { x: number; y?: number };
+v.y = undefined;
+console.log(v.y, o.y);
+interface Plain { x: number; y?: number; more: boolean }
+const p: Plain = { x: 1, y: 2, more: true };
+const w = p as unknown as { x: number; y?: number };
+delete w.y;
+console.log(w.y, "y" in p);

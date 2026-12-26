@@ -1,0 +1,93 @@
+// A write that an object can't hold, through a view, throws a `TypeError` from a function of any form, which
+// a `catch` around the call takes; the object keeps what it had (#7576).
+interface W {
+  x: number | string;
+  n?: number;
+}
+
+type T = { x: number; n: number; more: boolean };
+const mk = (): T => ({ x: 1, n: 1, more: true });
+const see = (o: T) => o as unknown as W;
+
+function set(w: W) {
+  w.x = "s";
+}
+
+const arrow = (w: W) => {
+  w.x = "s";
+};
+
+function add(w: W) {
+  w.x = `${w.x}s`;
+}
+
+function clear(w: W) {
+  w.n = undefined;
+}
+
+class K {
+  constructor(private w: W) {}
+  go() {
+    this.w.x = "s";
+  }
+  get g() {
+    this.w.x = "s";
+    return 1;
+  }
+}
+
+async function later(w: W) {
+  await null;
+  w.x = "s";
+}
+
+function* gen(w: W) {
+  yield 1;
+  w.x = "s";
+}
+
+function byKey<T, P extends keyof T>(t: T, k: P, v: T[P]) {
+  t[k] = v;
+}
+
+function tryIt(name: string, f: () => void) {
+  try {
+    f();
+    console.log(name, "no error");
+  } catch (e) {
+    console.log(name, e instanceof TypeError);
+  }
+}
+
+const o = mk();
+tryIt("fn", () => set(see(o)));
+tryIt("arrow", () => arrow(see(o)));
+tryIt("compound", () => add(see(o)));
+tryIt("undefined", () => clear(see(o)));
+tryIt("method", () => new K(see(o)).go());
+tryIt("getter", () => new K(see(o)).g);
+tryIt("generator", () => {
+  for (const _ of gen(see(o))) {
+    ;
+  }
+});
+tryIt("key", () => byKey(see(o), "x", "s"));
+tryIt(
+  "sort",
+  () => [2, 1].sort((a, b) => {
+    see(o).x = "s";
+    return a - b;
+  }),
+);
+try {
+  see(o).x = "s";
+} catch (e) {
+  console.log("top", e instanceof TypeError);
+}
+try {
+  await later(see(o));
+} catch (e) {
+  console.log("async", e instanceof TypeError);
+}
+await later(see(o)).catch((e) => console.log("catch", e instanceof TypeError));
+console.log(o);

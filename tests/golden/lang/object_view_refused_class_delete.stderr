@@ -1,0 +1,1 @@
+TypeError: Cannot delete a field of a class's instance. Set it to `undefined`, or hold it in an object type

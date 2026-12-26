@@ -23,6 +23,18 @@ impl Ctx<'_> {
         })
     }
 
+    /// The names of the fields the program writes of a value of object type `t` ([`Self::writes_one`]).
+    pub(super) fn written_names(&mut self, t: TyId, uses: &Uses) -> FxHashSet<String> {
+        let mut out = FxHashSet::default();
+        for w in uses.writes.iter().filter(|w| !w.delete) {
+            let of = |cx: &mut Self, at| at == t || cx.one_type(at, t) || cx.may_become(at, t);
+            if !out.contains(&w.name) && w.at.is_some_and(|at| of(self, at)) {
+                out.insert(w.name.clone());
+            }
+        }
+        out
+    }
+
     /// Is `at` an object type of a generic function (`Marked<T>`) that may be `t` where the function
     /// is instantiated?
     pub(crate) fn may_become(&self, at: TyId, t: TyId) -> bool {
@@ -40,9 +52,9 @@ impl Ctx<'_> {
         &mut self,
         (s, t): (TyId, TyId),
         from: &[Option<TyId>],
-        made: &mut FxHashMap<TyId, FxHashSet<TyId>>,
+        (made, known): (&mut FxHashMap<TyId, FxHashSet<TyId>>, &mut Known),
     ) -> Option<bool> {
-        let required = self.lacks_field_of(s, t)?;
+        let required = self.lacks_field_of(s, t, known)?;
         let known: Vec<Option<TyId>> = (from.iter().copied())
             .filter(|f| !required || f.is_some())
             .collect();
@@ -57,18 +69,19 @@ impl Ctx<'_> {
         fits: &[(String, TyId, Fit)],
         to: TyId,
         uses: &Uses,
+        known: &mut Known,
     ) -> bool {
         let required = |f: &&(String, TyId, Fit)| matches!(f.2, Fit::Missing { required: true });
         let lacks_all = fits.iter().all(|f| matches!(f.2, Fit::Missing { .. }));
         let all: Vec<&str> = fits.iter().map(|f| f.0.as_str()).collect();
         let mut names = fits.iter().filter(required).map(|f| f.0.as_str());
-        (!lacks_all || self.writes_one(to, &all, uses, false))
-            && names.all(|n| self.writes_one(to, &[n], uses, false))
+        (!lacks_all || known.writes_one(self, to, &all, uses))
+            && names.all(|n| known.writes_one(self, to, &[n], uses))
     }
 
     /// Has object type `to` a field the object of type `from` lacks: `Some`, whether a required one?
-    fn lacks_field_of(&mut self, from: TyId, to: TyId) -> Option<bool> {
-        let (have, want) = (self.view_fields(from)?, self.view_fields(to)?);
+    fn lacks_field_of(&mut self, from: TyId, to: TyId, known: &mut Known) -> Option<bool> {
+        let (have, want) = (known.fields_of(self, from)?, known.fields_of(self, to)?);
         let mut lacks = (want.iter()).filter(|w| !have.iter().any(|h| h.0 == w.0));
         let first = lacks.next()?;
         Some(!first.2 || lacks.any(|w| !w.2))

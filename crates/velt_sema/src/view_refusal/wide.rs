@@ -170,7 +170,7 @@ impl Ctx<'_> {
     }
 
     /// Is each value of type `t` a string, a number, a boolean, `null` or `undefined`?
-    fn only_primitives(&mut self, t: TyId) -> bool {
+    pub(super) fn only_primitives(&mut self, t: TyId) -> bool {
         let core = self.view_core(t);
         match self.union_members(core) {
             Some(members) => members.into_iter().all(|m| self.only_primitives(m)),

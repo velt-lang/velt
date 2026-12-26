@@ -1,4 +1,6 @@
-// A field the object always has, as an optional one that the program deletes: no views (#4709).
+// A field the object always has, though it may hold `undefined`, as an optional one that the program
+// deletes: the `delete` stops where it is made (#7576).
+// The way out: object_view_refused_delete_way_out.velt.
 interface Helper { isServer: boolean; ctx?: { url: string } }
 interface Q { h: Helper; x?: number }
 function main() {

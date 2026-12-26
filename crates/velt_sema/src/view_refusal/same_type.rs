@@ -10,6 +10,11 @@ impl Ctx<'_> {
             return true;
         }
         let (a, b) = (self.without_readonly(a), self.without_readonly(b));
+        // Most of those asked are of two kinds, which none of the rules below takes for one.
+        let kind = |t: TyId| std::mem::discriminant(self.ty.kind(t));
+        if kind(a) != kind(b) {
+            return false;
+        }
         self.one_shape(a, b, &mut vec![])
     }
 

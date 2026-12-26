@@ -1,4 +1,5 @@
-// `delete` of a dynamic field, which nothing deletes through `any` yet: no view (#4709).
+// A `delete` of an optional field that holds anything (`f?: unknown`), through the type of the cast:
+// the object loses it (#7576).
 function main() {
   const o: { f?: unknown; g: number; h: number } = { f: 1, g: 1, h: 0 };
   const v = o as unknown as { f?: unknown; g: number };

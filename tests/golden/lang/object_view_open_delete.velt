@@ -1,0 +1,14 @@
+// A `delete` of an optional field that holds anything (`f?: unknown`), through an `any` and through
+// the type of a cast: the object loses it (#7576).
+const open: { f?: unknown; g: number; h?: any } = { f: { a: [1] }, g: 1, h: "x" };
+const dyn: any = open;
+console.log("f" in open, delete dyn.f, "f" in open, open.f, JSON.stringify(open));
+const w = open as unknown as { f?: unknown; g: number };
+w.f = "again";
+console.log(open.f);
+delete w.f;
+delete dyn.h;
+console.log(open, "f" in w);
+console.log(Object.keys(dyn), JSON.stringify(open));
+open.f = 1;
+console.log(open);

@@ -1,5 +1,6 @@
-// A view's type may make a field optional that the object has as a required one. A program that
-// deletes it makes no views: the object has nowhere to put the missing field.
+// A view's type may make a field optional that the object has as a required one. The object has no
+// room for `undefined` there, so the write of it stops where it is made (#7576).
+// The way out: object_view_refused_delete_way_out.velt.
 interface Helper { isServer: boolean; ctx?: { url: string } }
 interface Q { h: Helper; x?: number }
 function main() {

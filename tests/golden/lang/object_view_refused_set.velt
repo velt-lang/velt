@@ -1,5 +1,5 @@
-// A field of a view's type given another object than the object's own field can hold: no views,
-// and the cast stops as it does without them.
+// A field of a view's type given another object: the object's own field gets it, also where the two
+// types aren't the same one (#7576).
 interface Helper { isServer: boolean; ctx?: { url: string } }
 interface P { h: Helper }
 function main() {

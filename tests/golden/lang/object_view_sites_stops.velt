@@ -1,0 +1,48 @@
+// A value an object can't hold, written where a conversion other than a cast shares it
+// (object_view_sites.velt): each write stops with a `TypeError` that a `catch` takes, and the object
+// keeps what it had. It was lost before, without a word (#7576).
+interface R { x?: number; q: number }
+interface W { x: number | string }
+function text(e: unknown): string {
+  return e instanceof TypeError ? e.message.split(":")[0] : "no TypeError";
+}
+function clear(a: R): void {
+  a.x = undefined;
+}
+async function main(): Promise<void> {
+  const item = { x: 1, q: 2 };
+  const l: unknown = [item];
+  try {
+    (l as R[])[0].x = undefined;
+  } catch (e) {
+    console.log("element", text(e));
+  }
+  try {
+    (l as W[])[0].x = "s";
+  } catch (e) {
+    console.log("wider", text(e));
+  }
+  const f: any = clear;
+  const held: any = item;
+  try {
+    f(held);
+  } catch (e) {
+    console.log("function", text(e));
+  }
+  const byKey: unknown = { a: item };
+  try {
+    (byKey as Record<string, R>)["a"].x = undefined;
+  } catch (e) {
+    console.log("value", text(e));
+  }
+  const p: any = Promise.resolve(item);
+  const a: R = await p;
+  try {
+    a.x = undefined;
+  } catch (e) {
+    console.log("awaited", text(e));
+  }
+  a.x = 5;
+  console.log(item);
+}
+main();

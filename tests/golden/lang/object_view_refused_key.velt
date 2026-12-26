@@ -1,4 +1,6 @@
-// A write through a key known only at run time, in a generic function: no views (#4709).
+// A write through a key known only at run time, in a generic function, of a value the object's own
+// field can't hold: it stops where it is made (#7576).
+// The way out: object_view_refused_wider_way_out.velt.
 interface Helper { isServer: boolean; ctx?: { url: string } }
 function set<T, K extends keyof T>(t: T, k: K, v: T[K]) { t[k] = v; }
 interface Q { h: Helper; x: number | string; y: number | string }

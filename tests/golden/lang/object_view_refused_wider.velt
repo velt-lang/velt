@@ -1,5 +1,6 @@
-// A view's type may make a field wider than the object's own. A program that stores a value only
-// the wider type has makes no views.
+// A view's type may make a field wider than the object's own. A write of a value only the wider type
+// has stops where it is made (#7576).
+// The way out: object_view_refused_wider_way_out.velt.
 interface Helper { isServer: boolean; ctx?: { url: string } }
 interface Q { h: Helper; x: number | string; y: unknown; n: number | null }
 function main() {

@@ -70,10 +70,10 @@ pub(crate) fn decide(cx: &mut Ctx) {
     let stops = crate::timings::pass("stopped fills: early", || {
         crate::object_copies::note_own_view_uses(cx);
         cx.views_early.ask_now(true);
-        let (accepted, all, _) = cx.accepted_views();
+        let found = cx.accepted_views();
         cx.views_early.ask_now(false);
         // With views the program is checked again, and has the slots.
-        (accepted.is_empty() || !all) && cx.object_impls.views.stopped
+        (found.pairs.is_empty() || !found.all) && cx.object_impls.views.stopped
     });
     if !stops {
         return set_members(cx, true);

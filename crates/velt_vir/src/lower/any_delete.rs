@@ -17,7 +17,7 @@
 //!   one is removed, `true`; one that is not is `false`, and the delete site throws Node's
 //!   `TypeError` (strict code, velt_sema `proxy.rs`).
 
-use velt_sema::hir::{DynMemberKind, TyId, TyKind};
+use velt_sema::hir::{DynMemberKind, Nothing, TyId, TyKind};
 
 use super::glue::Glue;
 use super::hook_calls::{self as hooks, ty, HookTy};
@@ -32,6 +32,8 @@ const DEL_TRUE: i128 = 1;
 const DEL_UNSUPPORTED: i128 = 2;
 /// A property of a fixed shape, which stays.
 const DEL_FIXED: i128 = 3;
+/// An optional field of a class, which can't be absent.
+const DEL_CLASS_FIELD: i128 = 4;
 
 impl FnLower<'_, '_> {
     /// `AnyDelete`: `delete o[k]` with a string key on a value that is not a proxy; `refuses`:
@@ -69,6 +71,30 @@ impl FnLower<'_, '_> {
         let (no, ok) = (self.new_block(), self.new_block());
         self.branch(bad, no, ok);
         self.switch_to(no);
+        if !refuses {
+            let whys = [
+                (
+                    DEL_FIXED,
+                    "TypeError: Cannot delete a property that the object's own type always has. \
+                     Declare it optional there (`x?: T`), or make a new object without it",
+                ),
+                (
+                    DEL_CLASS_FIELD,
+                    "TypeError: Cannot delete a field of a class's instance. Set it to \
+                     `undefined`, or hold it in an object type",
+                ),
+            ];
+            for (why, text) in whys {
+                let (here, other) = (self.new_block(), self.new_block());
+                let is = Rvalue::Binary(BinOp::Eq, st.clone(), cint(why, Ty::U8));
+                let is = self.rvalue_temp(Ty::Bool, is);
+                self.branch(is, here, other);
+                self.switch_to(here);
+                self.panic_msg(text);
+                self.terminate(Terminator::Unreachable);
+                self.switch_to(other);
+            }
+        }
         self.panic_msg(
             "TypeError: deleting a property of this value through `any` is not supported yet (#823)",
         );
@@ -139,9 +165,12 @@ impl FnLower<'_, '_> {
                 // But one it only declares, as the class of an object literal with `this` does, is no
                 // key once deleted.
                 let declared = class && self.cx.adt_def(d).fields[i].declared_only;
+                // One that holds anything (`f?: unknown`) is absent by its presence flag.
+                let dynamic =
+                    self.cx.is_dynamic(fty) && self.cx.presence_slot(ty, i as u32).is_some();
                 if *optional
                     && (!class || declared)
-                    && matches!(self.cx.kind(fty), TyKind::Option(..))
+                    && (dynamic || matches!(self.cx.kind(fty), TyKind::Option(..)))
                 {
                     let fp = self.field_place(&vp, ty, i as u32);
                     if let Some(slot) = self.cx.presence_slot(ty, i as u32) {
@@ -152,7 +181,15 @@ impl FnLower<'_, '_> {
                         let f = Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
                         self.assign(flag, Rvalue::Use(f));
                     }
-                    let none = self.none_value(fty);
+                    let none = match dynamic {
+                        true => {
+                            let vt = self.cx.ty(fty);
+                            let none = Place::local(self.temp(vt));
+                            self.any_nothing_into(Nothing::Undefined, &none);
+                            Operand::Copy(none)
+                        }
+                        false => self.none_value(fty),
+                    };
                     self.any_replace(fp.clone(), none, fty);
                     if declared {
                         self.class_order_deleted(&fp, ty, i as u32);
@@ -160,7 +197,10 @@ impl FnLower<'_, '_> {
                     self.extras_forget(&vp, ty, i as u32);
                     self.ret_status(DEL_TRUE);
                 } else {
-                    self.ret_status(DEL_FIXED);
+                    self.ret_status(match *optional && class {
+                        true => DEL_CLASS_FIELD,
+                        false => DEL_FIXED,
+                    });
                 }
                 self.switch_to(next);
             }

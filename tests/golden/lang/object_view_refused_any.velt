@@ -1,4 +1,5 @@
-// A write through `any` of a value the object's own field can't hold: no views (#4709).
+// A write through `any` of a value the object's own field can't hold stops where it is made (#7576).
+// The way out: object_view_refused_any_way_out.velt.
 interface Helper { isServer: boolean; ctx?: { url: string } }
 interface Q { h: Helper; x: number | string }
 function main() {

@@ -1,0 +1,1 @@
+TypeError: Cannot write 'r': `A` declares it `readonly`. Declare it without `readonly`, or make a new object

@@ -1,0 +1,1 @@
+TypeError: Cannot write 'x': the object declares it as `number`, `Q` as `string | number`. Declare it alike, or write a value both take

@@ -100,7 +100,8 @@ impl FnCx<'_, '_> {
     /// The write `at` to field `prop` of a value of object type `t` throws the `TypeError` of a value an
     /// object that `t` is a view of can't hold, where some object can't (`Views::tests`).
     pub(super) fn tested_write_src(&mut self, t: TyId, prop: &ast::Ident, at: Span) {
-        if self.cx.object_impls.views.tests.is_empty() {
+        // (With one error type lowering finds them: velt_vir can_throw/scan.rs `refused_write`.)
+        if self.cx.object_impls.views.tests.is_empty() || self.cx.ty.table.one_error.is_some() {
             return;
         }
         let key = self.cx.tested_key(t, &prop.name);

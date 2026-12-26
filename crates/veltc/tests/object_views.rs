@@ -168,21 +168,10 @@ fn stopped_fills_known_early_make_the_same_program() {
 #[test]
 fn a_refused_program_is_the_program_without_views() {
     for name in [
-        "object_view_refused_absent_delete",
-        "object_view_refused_any",
-        "object_view_refused_any_delete",
-        "object_view_refused_any_held",
-        "object_view_refused_class_delete",
-        "object_view_refused_delete",
         "object_view_refused_fn",
         "object_view_refused_getter",
-        "object_view_refused_key",
-        "object_view_refused_param",
-        "object_view_refused_readonly",
         "object_view_refused_record",
         "object_view_refused_record_delete",
-        "object_view_refused_set",
-        "object_view_refused_wider",
     ] {
         let (with, without) = (vir_of(name, true), vir_of(name, false));
         assert!(with == without, "{name} differs from itself without views");
@@ -190,18 +179,38 @@ fn a_refused_program_is_the_program_without_views() {
     }
 }
 
+/// An object that is a view (`P`), and values converted to `R` in other ways, which are only read.
+const OTHER_CONVERSIONS: &str = "
+interface Helper { isServer: boolean; ctx?: { url: string } }
+interface P { h: Helper }
+interface R { x?: number; q: number }
+const o = { h: { isServer: true, ctx: { url: \"/\" } }, pz: 1 };
+const u: unknown = o;
+const c = u as P;
+c.h.isServer = false;
+console.log(o.h.isServer);
+const l: unknown = [{ x: 1, q: 2 }];
+console.log((l as R[])[0].x);
+const f: any = (a: R) => console.log(a.x);
+f({ x: 1, q: 2 });
+const byKey: unknown = { a: { x: 1, q: 2 } };
+console.log((byKey as Record<string, R>)[\"a\"].x);
+";
+
 /// The functions called by the glue converting an `any` to the type `R` of the other conversions,
 /// in a program that makes a view elsewhere, are those without views; the glue of the view's own
 /// type calls one more. The quick tests of the source's type may differ: beside a view more types
 /// are held as `any` (`"x" in e`), and an object of one keeps its other keys (#5360). So may
 /// its key order: std's code for views lists an object's keys, and an object of `R` keeps the order
-/// of the source's then (velt_vir `key_order_word.rs`), read from the list of them.
+/// of the source's then (velt_vir `key_order_word.rs`), read from the list of them. And beside a view
+/// the error of a value that is no `R` may be thrown, which ends the program where nothing takes it.
 #[test]
 fn other_conversions_are_those_of_a_program_without_views() {
     let ordered = |f: &str| {
         f.contains("arrayViewSync")
             || f.starts_with("_Gdrop_12string_5b_5d")
             || f.ends_with("strEquals")
+            || f.starts_with("_Guncaught_")
     };
     let glue = |vir: &str, of: fn(&str) -> bool| -> Vec<BTreeSet<String>> {
         vir.split("\nfn#")
@@ -218,10 +227,8 @@ fn other_conversions_are_those_of_a_program_without_views() {
             })
             .collect()
     };
-    let (with, without) = (
-        vir_of("object_view_sites", true),
-        vir_of("object_view_sites", false),
-    );
+    let vir = |views: bool| vir_of_source("other conversions", OTHER_CONVERSIONS, views);
+    let (with, without) = (vir(true), vir(false));
     assert!(with.contains("proxyView") && !without.contains("proxyView"));
     let other = |head: &str| head.contains("x_3f") && !head.contains("isServer");
     let calls = glue(&with, other);

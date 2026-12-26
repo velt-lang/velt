@@ -20,7 +20,7 @@ function main(): void {
   const { a, ...rest } = bag;
   console.log("spread", Object.keys(spread).join(","), a, Object.keys(rest).join(","));
 
-  const l: unknown = [{ x: 1, q: 2 }];
+  const l: unknown = [{ x: 1 as number | undefined, q: 2 }];
   const e = (l as R[])[0];
   e.x = undefined;
   console.log("element", e.x);

@@ -59,14 +59,12 @@
 
 use crate::units::asked::Question;
 use rustc_hash::{FxHashMap, FxHashSet};
+use velt_common::{Diagnostic, Span};
 
 use crate::any_iface_sites::std_def;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
-use crate::hir::{
-    Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalDef, StmtKind, TyId, TyKind,
-};
-use crate::key_order::SPREAD_RESULT;
+use crate::hir::{Def, Expr, LocalDef, TyId, TyKind};
 use crate::object_copies::holders::{Held, Holders};
 use crate::visit_ref as visit;
 
@@ -76,8 +74,11 @@ pub(crate) mod early_fills;
 mod frozen;
 mod known;
 mod lists;
+mod lost;
 mod only_read;
 mod same_type;
+mod stops;
+mod stored;
 mod strings;
 mod tested;
 mod wide;
@@ -94,6 +95,10 @@ struct Write {
     value: Option<TyId>,
     /// `delete o.f`.
     delete: bool,
+    /// Where it is, if the scan read it.
+    span: Option<Span>,
+    /// The type of the object written, where it is told (view_refusal/stops.rs).
+    object: Option<TyId>,
 }
 
 /// What the program's own code does that a view could tell from a copy.
@@ -131,6 +136,20 @@ pub(crate) enum Fit {
     Wide(Vec<(TyId, TyId)>),
 }
 
+/// What [`Ctx::accepted_views`] finds.
+#[derive(Default)]
+struct Accepted {
+    pairs: Vec<(TyId, TyId)>,
+    /// Is every pair a getter reads one?
+    all: bool,
+    /// The object types that get a field through a view.
+    extended: Vec<TyId>,
+    /// Do views test a write of a value of their type (`Tested::typed`)?
+    typed: bool,
+    /// What the build says of writes (`Known::warnings`).
+    warnings: Vec<Diagnostic>,
+}
+
 impl Ctx<'_> {
     /// Once every body is checked: must the program be checked again, expecting views (a pair was
     /// accepted that the bodies weren't checked for), or with none (no pair was, or one an
@@ -144,14 +163,20 @@ impl Ctx<'_> {
         if !self.copies_checked || views.refused || !views.expected && !views.asked() {
             return false;
         }
-        let (accepted, all, extended) = self.accepted_views();
+        let Accepted {
+            pairs: accepted,
+            all,
+            extended,
+            typed,
+            warnings,
+        } = self.accepted_views();
         // The hooks that keep an added key are demanded in a round that knows of one.
         let late = !extended.is_empty() && !self.object_impls.views.extends;
         // `extends` may be on for a write that names its object, before a class is found.
         let classes = crate::extra_keys::added_classes(self, &extended);
         let late = late || classes.iter().any(|c| !assumed.added_classes.contains(c));
         let tested = self.tested_writes();
-        let new = tested.iter().any(|t| !assumed.view_tests.contains(t));
+        let new = self.tests_new(typed, &tested, assumed);
         self.object_impls.views.accepted = accepted;
         self.object_impls.views.extended = extended;
         let any = !self.object_impls.views.accepted.is_empty();
@@ -178,6 +203,7 @@ impl Ctx<'_> {
             self.object_impls.views.extended.clear();
             self.object_impls.views.tested.clear();
         }
+        warnings.into_iter().for_each(|d| self.error(d));
         false
     }
 
@@ -208,7 +234,7 @@ impl Ctx<'_> {
     /// and the object types converted to `any`, those the getters read, and those of their
     /// object fields. Whether every pair a getter reads is one. And the object types that get a
     /// field through one ([`Ctx::extended_by`]).
-    fn accepted_views(&mut self) -> (Vec<(TyId, TyId)>, bool, Vec<TyId>) {
+    fn accepted_views(&mut self) -> Accepted {
         self.object_impls.views.stopped = false;
         self.leave_read_only();
         let mut casts = self.object_impls.views.targets.clone();
@@ -233,10 +259,22 @@ impl Ctx<'_> {
         let mut sources = vec![];
         // Those that lack a required field, of an object no such cast is of: no view.
         let mut unmade: FxHashSet<(TyId, TyId)> = FxHashSet::default();
+        let mut known = Known {
+            frozen: Holders::default(),
+            dynamic: Held::of(&[]),
+            told: Holders::default(),
+            sources: None,
+            lists: None,
+            fields: FxHashMap::default(),
+            written: FxHashMap::default(),
+            decided: FxHashMap::default(),
+            list_all: false,
+            tested: Default::default(),
+            warnings: vec![],
+        };
+        let mut from: FxHashMap<TyId, Vec<Option<TyId>>> = FxHashMap::default();
         if given || !(casts.is_empty() && views.members.is_empty() && views.elements.is_empty()) {
             sources = self.view_sources();
-            // What the program's casts to each type are of.
-            let mut from: FxHashMap<TyId, Vec<Option<TyId>>> = FxHashMap::default();
             for (f, t) in self.object_impls.views.casts_from.clone() {
                 from.entry(t).or_default().push(f);
             }
@@ -247,7 +285,7 @@ impl Ctx<'_> {
             for &t in &casts {
                 let from = from.get(&t).map_or(&[][..], Vec::as_slice);
                 for &s in &sources {
-                    match self.adding_pair((s, t), from, &mut made) {
+                    match self.adding_pair((s, t), from, (&mut made, &mut known)) {
                         Some(false) => continue,
                         Some(true) => _ = unmade.insert((s, t)),
                         None => {}
@@ -266,18 +304,13 @@ impl Ctx<'_> {
         pairs.extend(cast);
         pairs.retain(|&(s, _)| self.view_record(s).is_some() || !self.declared_by_std(s));
         if pairs.is_empty() && !given {
-            return (vec![], true, vec![]);
+            return Accepted {
+                all: true,
+                ..Accepted::default()
+            };
         }
         let uses = self.view_uses();
-        let mut known = Known {
-            frozen: Holders::default(),
-            dynamic: Held::of(&uses.to_any),
-            told: Holders::default(),
-            sources: None,
-            lists: None,
-            fields: FxHashMap::default(),
-            tested: Default::default(),
-        };
+        known.dynamic = Held::of(&uses.to_any);
         sources.retain(|&s| !self.declared_by_std(s));
         pairs.extend(self.given_pairs(&sources, &mut |cx, t| known.dynamic.has(cx, t)));
         let mut found: FxHashSet<(TyId, TyId)> = FxHashSet::default();
@@ -286,7 +319,7 @@ impl Ctx<'_> {
         for (i, (s, t)) in pairs.into_iter().enumerate() {
             let (s, t) = (self.view_core(s), self.view_core(t));
             let getter = i < getters.len();
-            if s == t || found.contains(&(s, t)) || !getter && self.one_type(s, t) {
+            if s == t || found.contains(&(s, t)) || !getter && known.one_type(self, s, t) {
                 continue;
             }
             if getter && self.setter_stores(s, t, &uses) {
@@ -306,30 +339,45 @@ impl Ctx<'_> {
                 && !unmade.contains(&(s, t))
                 && !self.may_hold_frozen(s, &mut known)
                 && !self.may_hold_frozen(t, &mut known);
-            let mut fits = may && self.views_as(s, t, (&uses, &mut known, false), &mut seen);
+            // A write the object's field can't hold stops where it is made (view_refusal/tested.rs).
+            known.tested.on = !getter && !record;
+            known.list_all = copied.contains(&t) && !array;
+            let mut wide = false;
+            let mut fits = may && self.views_as(s, t, (&uses, &mut known, wide), &mut seen);
             // With fields of wider types where a copy could be told from the object.
             if may && !fits && !getter && !record && self.cast_told(s, t, &mut known) {
                 seen.clear();
-                known.tested.on = self.stops_otherwise(s, t);
-                fits = self.views_as(s, t, (&uses, &mut known, true), &mut seen);
+                wide = true;
+                fits = self.views_as(s, t, (&uses, &mut known, wide), &mut seen);
             }
             known.tested.end(fits);
             // An object with an array in a field, whose copy says the same.
-            fits &= !(copied.contains(&t) && !array && seen.iter().any(|p| self.is_list(p.0)));
+            fits &= !(known.list_all && seen.iter().any(|p| self.is_list(p.0)));
             if fits {
+                let decided = seen.iter().map(|p| (p.0, p.1, wide, !getter && !record));
+                known.decided.extend(decided.map(|p| (p, true)));
                 let mut seen: Vec<_> = seen.into_iter().collect();
                 seen.sort_unstable();
+                self.note_stops((s, t), &uses, &mut known);
                 out.extend(seen.into_iter().filter(|p| found.insert(*p)));
             } else {
                 all &= !getter;
+                self.note_lost((s, t), &uses, &mut known);
                 if self.stops_otherwise(s, t) {
                     self.object_impls.views.stopped |= self.cast_told(s, t, &mut known);
                 }
             }
         }
         let extended = self.extended_by(&out, &uses, &mut known);
-        self.object_impls.views.tested = known.tested.found;
-        (out, all, extended)
+        let typed = known.tested.typed;
+        self.object_impls.views.tested = known.tested.all();
+        Accepted {
+            pairs: out,
+            all,
+            extended,
+            typed,
+            warnings: stops::once(known.warnings),
+        }
     }
 
     /// May an object of type `from` be a view at `to` (module docs), with fields of wider types
@@ -346,12 +394,37 @@ impl Ctx<'_> {
         if !seen.insert((from, to)) {
             return true;
         }
+        let asked = (from, to, wide, known.tested.on);
+        match known.decided.get(&asked) {
+            Some(false) => return false,
+            Some(true) if !known.list_all => return true,
+            _ => {}
+        }
+        let fits = self.views_as_now((from, to), (uses, known, wide), seen);
+        // Of one that fits only [`Self::accepted_views`] knows: `seen` may hold one that doesn't yet.
+        if !fits {
+            known.decided.insert(asked, false);
+        }
+        fits
+    }
+
+    /// [`Self::views_as`] of a pair not decided yet.
+    fn views_as_now(
+        &mut self,
+        (from, to): (TyId, TyId),
+        (uses, known, wide): (&Uses, &mut Known, bool),
+        seen: &mut FxHashSet<(TyId, TyId)>,
+    ) -> bool {
+        // Of a type argument nothing says there is no object, and lowering has no such type.
+        if self.ty.has_error(from) || self.ty.has_error(to) {
+            return false;
+        }
         let Some(fits) = self.view_fits(from, to, (&mut *known, wide)) else {
             return false;
         };
         let names: Vec<&str> = fits.iter().map(|f| f.0.as_str()).collect();
         let held = known.fields_of(self, from).unwrap_or_default();
-        if !self.adds_written(&fits, to, uses) {
+        if !self.adds_written(&fits, to, uses, known) {
             return false;
         }
         // `Object.assign` lists the type's fields, where Node lists the object's own keys; and
@@ -370,7 +443,7 @@ impl Ctx<'_> {
         let undeletable = array || self.view_class(from) || self.literal_struct(from);
         for (name, have, fit) in &fits {
             // One a view added is kept beside the object's own (`crate::extra_keys`).
-            let own = undeletable && !matches!(fit, Fit::Missing { .. });
+            let own = undeletable && !matches!(fit, Fit::Missing { .. }) && !known.tested.on;
             if own
                 && (uses.writes.iter()).any(|w| w.delete && (w.name.is_empty() || w.name == *name))
             {
@@ -379,7 +452,8 @@ impl Ctx<'_> {
             let part = match fit {
                 // Nothing deletes a dynamic field through `any` yet.
                 Fit::Same if self.dynamic(self.view_core(*have)).is_some() => {
-                    if uses.writes.iter().any(|w| w.delete && w.name == *name) {
+                    let on = known.tested.on;
+                    if !on && uses.writes.iter().any(|w| w.delete && w.name == *name) {
                         return false;
                     }
                     continue;
@@ -419,8 +493,7 @@ impl Ctx<'_> {
                 };
                 let fits = !never && takes;
                 // (A record's writes stop on their own: `record_cast_views`.)
-                let tested =
-                    here && record.is_none() && !never && !fits && !self.takes_symbol(*have);
+                let tested = here && record.is_none() && !fits && !self.takes_symbol(*have);
                 if tested && known.tested.takes(w, (from, to), name) {
                     continue;
                 }
@@ -445,7 +518,10 @@ impl Ctx<'_> {
                 && through_any
                 && *dynamic.get_or_insert_with(|| known.dynamic.has(self, to))
             {
-                return false;
+                if !known.tested.on {
+                    return false;
+                }
+                known.tested.note((from, to), name);
             }
             parts.extend(part);
         }
@@ -624,7 +700,9 @@ impl Ctx<'_> {
         }
         // The writes that fill a spread's new object (`spread_posts.rs`): no view is it.
         let mut fresh: FxHashSet<(Option<TyId>, String)> = FxHashSet::default();
-        let mut scan = |e: &Expr, locals: &[LocalDef]| match self.field_write(e, locals) {
+        let mut scan = |e: &Expr, locals: &[LocalDef], at: &stops::Objects| match self
+            .field_write(e, locals, at)
+        {
             Some(Ok(w)) => {
                 out.names.insert(w.name.clone());
                 if w.at.is_none_or(|t| self.is_object_type(t)) {
@@ -636,14 +714,17 @@ impl Ctx<'_> {
             }
             None => {}
         };
+        let none = stops::Objects::default();
         // None of std's unit: reading a definition of it decodes it.
         for d in self.defs_past_std_unit(Question::Pass) {
             if std_def(self, d) {
                 continue;
             }
             match self.defs.get(d.0 as usize).and_then(|d| d.as_ref()) {
-                Some(Def::Fn(f)) => visit::exprs(&f.body.block, &mut |e| scan(e, &f.body.locals)),
-                Some(Def::Global(g)) => visit::exprs_in(&g.init, &mut |e| scan(e, &[])),
+                Some(Def::Fn(f)) => stops::exprs(&f.body.block, &f.body.locals, &mut |e, at| {
+                    scan(e, &f.body.locals, at)
+                }),
+                Some(Def::Global(g)) => visit::exprs_in(&g.init, &mut |e| scan(e, &[], &none)),
                 _ => {}
             }
         }
@@ -654,12 +735,12 @@ impl Ctx<'_> {
             match &self.info[d.0 as usize] {
                 DefInfo::Global(g) => {
                     if let Some(init) = &g.init {
-                        visit::exprs_in(init, &mut |e| scan(e, &[]));
+                        visit::exprs_in(init, &mut |e| scan(e, &[], &none));
                     }
                 }
                 DefInfo::Adt(a) => {
                     for e in a.fields.iter().filter_map(|f| f.default.as_ref()) {
-                        visit::exprs_in(e, &mut |e| scan(e, &[]));
+                        visit::exprs_in(e, &mut |e| scan(e, &[], &none));
                     }
                 }
                 _ => {}
@@ -681,113 +762,11 @@ impl Ctx<'_> {
                     name: name.clone(),
                     value: None,
                     delete: false,
+                    span: None,
+                    object: None,
                 });
             }
         }
         out
-    }
-
-    /// The write `e` makes, if it is one; `Err` for one that fills the new object of a spread
-    /// (`{ ...r }`, a local of `locals`), which nothing else holds yet (`spread_posts.rs`).
-    fn field_write(&self, e: &Expr, locals: &[LocalDef]) -> Option<Result<Write, Write>> {
-        let back = || self.object_impls.views.write_backs.contains(&e.span);
-        let (place, value) = match &e.kind {
-            E::Call { .. } if back() => return None,
-            E::Assign { place, value } => (place, stored(value)),
-            E::CompoundAssign { place, .. } => (place, place.ty),
-            E::Call {
-                callee: Callee::Dyn { slot, .. },
-                args,
-            } => {
-                let TyKind::Dyn(i, _) = self.ty.kind(args.first()?.ty) else {
-                    return None;
-                };
-                return self.setter_write(*i, *slot, args).map(Ok);
-            }
-            E::Call {
-                callee: Callee::ParamMethod { iface, slot, .. },
-                args,
-            } => return self.setter_write(*iface, *slot, args).map(Ok),
-            _ => return None,
-        };
-        let mut place = &**place;
-        while let E::UnwrapSome(x, _) | E::UnwrapVariant { expr: x, .. } | E::Downcast(x) =
-            &place.kind
-        {
-            place = x;
-        }
-        let E::Field { base, index, .. } = &place.kind else {
-            return None;
-        };
-        let mut t = base.ty;
-        while let Some(inner) = match self.ty.kind(t) {
-            TyKind::Option(inner, _) | TyKind::Shared(inner) => Some(*inner),
-            _ => None,
-        } {
-            t = inner;
-        }
-        let TyKind::Adt(d, _) = self.ty.kind(t) else {
-            return None;
-        };
-        let name = self.adt(*d)?.fields.get(*index as usize)?.name.clone();
-        let w = Write {
-            at: Some(t),
-            name,
-            value: Some(value),
-            delete: matches!(&e.kind, E::Assign { value, .. } if absent(value)),
-        };
-        let spread = matches!(&base.kind, E::Local(l, _)
-            if locals.get(l.0 as usize).is_some_and(|l| l.name == SPREAD_RESULT));
-        Some(if spread { Err(w) } else { Ok(w) })
-    }
-
-    /// A call of slot `slot` of interface `iface`: a write where it is a setter.
-    fn setter_write(&self, iface: DefId, slot: u32, args: &[Expr]) -> Option<Write> {
-        let (i, slot) = (self.iface(iface)?, slot as usize);
-        let name = match i.methods.get(slot) {
-            Some(m) => m.name.strip_prefix("set ")?.to_string(),
-            // A field's (`Ctx::setter_slot`).
-            None => {
-                let field = slot.checked_sub(i.methods.len() + i.fields.len())?;
-                i.fields.get(field)?.name.clone()
-            }
-        };
-        Some(Write {
-            at: None,
-            name,
-            value: Some(stored(args.last()?)),
-            delete: false,
-        })
-    }
-}
-
-/// Is `e` what `delete o.f` stores?
-fn absent(e: &Expr) -> bool {
-    matches!(
-        e.kind,
-        E::Call {
-            callee: Callee::Intrinsic(Intrinsic::FieldAbsent),
-            ..
-        }
-    )
-}
-
-/// The type of the value `e` stores, out of the option or the union it is wrapped in, and out of the
-/// temporary it waits in for the test of a frozen mark (`FnCx::frozen_after_value`).
-fn stored(e: &Expr) -> TyId {
-    match &e.kind {
-        E::Block(b) => match b.value.as_deref() {
-            Some(v) => {
-                let init = (b.stmts.iter()).find_map(|s| match (&s.kind, &v.kind) {
-                    (StmtKind::Let { local, init }, E::Local(l, _)) if local == l => init.as_ref(),
-                    _ => None,
-                });
-                stored(init.unwrap_or(v))
-            }
-            None => e.ty,
-        },
-        E::WrapSome(inner) => stored(inner),
-        E::Variant { args, .. } if args.len() == 1 => stored(&args[0]),
-        _ => e.ty,
     }
 }

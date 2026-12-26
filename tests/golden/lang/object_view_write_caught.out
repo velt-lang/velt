@@ -1,0 +1,13 @@
+fn true
+arrow true
+compound true
+undefined true
+method true
+getter true
+generator true
+key true
+sort true
+top true
+async true
+catch true
+{ x: 1, n: 1, more: true }

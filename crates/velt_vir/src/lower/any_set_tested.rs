@@ -28,12 +28,40 @@ impl FnLower<'_, '_> {
         let vp = self.any_out(v);
         let fits = self.new_block();
         self.when_fits(&vp, fty, Fits::Field, fits);
+        self.refuse_saying(v, &text);
+        self.switch_to(fits);
+    }
+
+    /// The same for a field no write through `any` reaches (`readonly`: it is declared so, of a
+    /// class): refused whatever the value. False where no view lets the program write it.
+    pub(super) fn refuse_readonly(
+        &mut self,
+        v: vir::Local,
+        ty: TyId,
+        (name, readonly): (&str, bool),
+    ) -> bool {
+        if !readonly || !self.cx.write_refusals() || self.cx.tested_for(ty, name).is_empty() {
+            return false;
+        }
+        let class = self.any_target_name(ty);
+        self.refuse_saying(
+            v,
+            &format!(
+                "Cannot write '{name}': `{class}` declares it `readonly`. \
+                 Declare it without `readonly`, or make a new object"
+            ),
+        );
+        true
+    }
+
+    /// Answers a write that is refused: `*v` becomes the message, for the write site to throw.
+    fn refuse_saying(&mut self, v: vir::Local, text: &str) {
+        let vp = self.any_out(v);
         let (any, str_) = (self.cx.any_ty(), self.cx.str_ty());
         self.drop_glue(vp.clone(), any);
-        let text = self.str_lit(&text);
+        let text = self.str_lit(text);
         self.any_box_into(text, str_, &vp);
         self.ret_status(ST_REFUSED);
-        self.switch_to(fits);
     }
 
     /// The first type a write to field `name` of an object of type `ty` is tested for, and its type

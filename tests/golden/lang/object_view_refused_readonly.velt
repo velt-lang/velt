@@ -1,6 +1,6 @@
-// A write to a class's `readonly` field through the type of the cast refuses the view: nothing
-// writes such a field through `any` yet (velt_sema `view_refusal.rs`), so the conversion is what
-// it is without views.
+// A write to a class's `readonly` field through the type of the cast stops where it is made: the
+// compiler takes it that such a field keeps its value (#7576).
+// The way out: object_view_refused_readonly_way_out.velt.
 const _q: any = { q: 1 }; _q.q;
 class A { x = 1; readonly r: number = 4; }
 const v = new A() as unknown as { x: number; r: number };

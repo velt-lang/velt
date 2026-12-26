@@ -1,0 +1,6 @@
+element Cannot write 'x'
+wider Cannot write 'x'
+function Cannot write 'x'
+value Cannot write 'x'
+awaited Cannot write 'x'
+{ x: 5, q: 2 }

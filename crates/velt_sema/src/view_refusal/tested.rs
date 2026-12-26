@@ -27,18 +27,23 @@ pub(super) struct Tested {
     /// Those of the pair looked at.
     here: Vec<(TyId, TyId, String)>,
     /// Those of the accepted ones.
-    pub found: Vec<(TyId, TyId, String)>,
+    found: Vec<(TyId, TyId, String)>,
+    /// Of the pair looked at, and of the accepted ones: is one a write of a value of the view's type?
+    /// Any other is one through `any`, which tests its value by itself.
+    typed_here: bool,
+    pub typed: bool,
 }
 
 impl Tested {
     /// Is the write `w` to field `name` of a view of `pair`, which the object's field may not hold,
     /// tested as it is made? One of a value of the view's type, whose value is known there.
     pub(super) fn takes(&mut self, w: &Write, pair: (TyId, TyId), name: &str) -> bool {
-        let tested = self.on && !w.delete && w.at.is_some();
-        if tested {
+        if self.on && !w.delete {
+            // (One the scan of the bodies didn't read has no value: it goes through `any`.)
+            self.typed_here |= w.value.is_some();
             self.note(pair, name);
         }
-        tested
+        self.on
     }
 
     /// Notes field `name` of a view of `pair`.
@@ -48,14 +53,21 @@ impl Tested {
         }
     }
 
+    /// [`Self::found`], each once and in order.
+    pub(super) fn all(mut self) -> Vec<(TyId, TyId, String)> {
+        self.found.sort_unstable();
+        self.found.dedup();
+        self.found
+    }
+
     /// The pair is looked at: a view, or not.
     pub(super) fn end(&mut self, accepted: bool) {
         self.on = false;
         let here = std::mem::take(&mut self.here);
+        let typed = std::mem::take(&mut self.typed_here);
         if accepted {
+            self.typed |= typed;
             self.found.extend(here);
-            self.found.sort_unstable();
-            self.found.dedup();
         }
     }
 }
@@ -167,6 +179,23 @@ impl Ctx<'_> {
         out.sort_unstable();
         out.dedup();
         out
+    }
+
+    /// Must the program be checked again for the writes `tested`? A round before may not have told the
+    /// functions that make one that it throws. With one error type every function may, and lowering
+    /// sees the writes themselves (velt_vir can_throw/scan.rs `refused_write`): only std's hooks of a
+    /// refused write must be there, which come with the first one known of a value of the view's type
+    /// (`typed`).
+    pub(super) fn tests_new(
+        &self,
+        typed: bool,
+        tested: &[String],
+        assumed: &crate::body::lazy_std::Assumed,
+    ) -> bool {
+        match self.ty.table.one_error.is_some() {
+            true => typed && !tested.is_empty() && self.object_impls.views.tests.is_empty(),
+            false => tested.iter().any(|t| !assumed.view_tests.contains(t)),
+        }
     }
 
     /// The key of a write to field `name` of a value of type `t` (`Self::tested_writes`).

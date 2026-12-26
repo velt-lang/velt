@@ -1,0 +1,6 @@
+// object_view_refused_readonly's way out: the field declared without `readonly` (#7576).
+class A { x = 1; r: number = 4; }
+const o = new A();
+const v = o as unknown as { x: number; r: number };
+v.r = 5;
+console.log(v.r, o.r, v.x);

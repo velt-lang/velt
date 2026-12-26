@@ -1,15 +1,18 @@
 view false true
 element undefined
-delete undefined false
-wider s
+delete undefined false false
+wider s s
 record [ 'a', 'b' ]
 function undefined
+given undefined
 method undefined
+given undefined
 function undefined
-value undefined
-nested undefined
+given undefined
+value undefined undefined
+nested undefined undefined
 for undefined
-map [ undefined ]
-generic undefined
-awaited undefined
-callback undefined
+map [ undefined ] undefined
+generic undefined undefined
+awaited undefined undefined
+callback undefined undefined

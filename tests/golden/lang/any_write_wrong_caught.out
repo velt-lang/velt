@@ -3,7 +3,7 @@
 2 the value is not a boolean (it is a string)
 3 the value is not a Point (it is a number)
 4 the value is not a number[] (it is a string)
-5 the value is not a string | f64 (it is an object)
+5 the value is not a string | number (it is an object)
 6 the value is not a number (it is a string)
 7 the value is not a number (it is a string)
 8 the value is not a number (it is a string)

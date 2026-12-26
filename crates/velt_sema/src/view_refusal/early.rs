@@ -145,13 +145,19 @@ pub(crate) fn decide(cx: &mut Ctx) {
 fn ask(cx: &mut Ctx) -> Found {
     crate::object_copies::note_view_uses(cx);
     cx.views_early.asking = true;
-    let (accepted, all, extended) = cx.accepted_views();
+    let found = cx.accepted_views();
     cx.views_early.asking = false;
-    match accepted.is_empty() || !all {
+    match found.pairs.is_empty() || !found.all {
         true => Found::None,
-        false => Found::Views {
-            extends: !extended.is_empty(),
-        },
+        false => {
+            // Those of the end of the round need no round of their own then (`Ctx::tests_new`).
+            if cx.ty.table.one_error.is_some() {
+                cx.object_impls.views.tests = cx.tested_writes();
+            }
+            Found::Views {
+                extends: !found.extended.is_empty(),
+            }
+        }
     }
 }
 
@@ -166,6 +172,10 @@ impl Ctx<'_> {
         if self.views_early.taken && self.copies_checked {
             assumed.views = true;
             assumed.view_extends |= self.object_impls.views.extends;
+            let tests = self.object_impls.views.tests.iter();
+            let new = tests.filter(|t| !assumed.view_tests.contains(t));
+            let new: Vec<String> = new.cloned().collect();
+            assumed.view_tests.extend(new);
         }
     }
 }

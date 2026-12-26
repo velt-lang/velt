@@ -268,7 +268,9 @@ impl FnLower<'_, '_> {
                 continue;
             }
             if !writable {
-                self.any_set_refuse(v, ST_UNSUPPORTED);
+                if !self.refuse_readonly(v, ty, (name, readonly.contains(name))) {
+                    self.any_set_refuse(v, ST_UNSUPPORTED);
+                }
             } else {
                 self.refuse_kept_nothing(v, fty, false);
                 self.refuse_tested(v, ty, (name, fty));

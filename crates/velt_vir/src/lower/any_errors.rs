@@ -7,6 +7,11 @@ use super::any::{FOUND, TAG_FUNCTION, TAG_OBJECT};
 use super::{cint, Cx, FnLower};
 use crate::vir::{self, BinOp, Operand, Place, Rvalue, Terminator, Ty};
 
+#[path = "any_errors_article.rs"]
+mod article;
+use article::article;
+pub(super) use article::article_of;
+
 /// Where a conversion out of `any` that fails goes (`cast_failed`, #4712).
 #[derive(Clone, Default)]
 pub(super) struct CastFail {
@@ -187,6 +192,15 @@ impl FnLower<'_, '_> {
                     })
                     .collect();
                 format!("({}) => {}", ps.join(", "), self.ts_name(ret, open))
+            }
+            // By its members, a number as `number`.
+            TyKind::Adt(d, _) if self.cx.is_union(ty) && !open.types.contains(&d) => {
+                open.types.push(d);
+                let n = self.cx.enum_def(d).variants.len() as u32;
+                let members: Vec<TyId> = (0..n).flat_map(|v| self.cx.variant_tys(ty, v)).collect();
+                let parts: Vec<String> = members.iter().map(|t| self.ts_name(*t, open)).collect();
+                open.types.pop();
+                parts.join(" | ")
             }
             TyKind::Adt(d, args) if self.is_anon(d) => {
                 if open.types.contains(&d) {
@@ -778,22 +792,5 @@ impl FnLower<'_, '_> {
         self.throw_type_error_text(slot);
         self.cast_fail.loc = None;
         self.scopes.extend(inner);
-    }
-}
-
-/// The words before the type name `want` in a `TypeError`: its article, or "an object" before
-/// an object type ("an object { n: number }").
-pub(super) fn article_of(want: &str) -> &'static str {
-    match want.starts_with('{') {
-        true => "an object",
-        false => article(want),
-    }
-}
-
-/// The indefinite article before `word` ("an Animal", "a Map").
-fn article(word: &str) -> &'static str {
-    match word.chars().next().map(|c| c.to_ascii_lowercase()) {
-        Some('a' | 'e' | 'i' | 'o' | 'u') => "an",
-        _ => "a",
     }
 }

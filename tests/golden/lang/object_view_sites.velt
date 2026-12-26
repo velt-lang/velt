@@ -1,9 +1,10 @@
-// Only the cast `u as P` makes a view (#4709): the other conversions of an `any` or `unknown` to
-// an object type (an array's elements, a record's values, a parameter, an awaited value) are
-// what they are in a program without views, and take every write.
+// The other conversions of an `any` or `unknown` to an object type than the cast `u as P` (an
+// array's elements, a record's values, a parameter, an awaited value) share the object as the cast
+// does: each write reaches it (#4709, #7576). A value it can't hold: object_view_sites_stops.velt.
 interface Helper { isServer: boolean; ctx?: { url: string } }
 interface P { h: Helper }
 interface R { x?: number; q: number }
+interface O { x?: number; q: number; z: number }
 interface W { x: number | string }
 interface D { r: Record<string, unknown> }
 class K {
@@ -22,15 +23,19 @@ async function main(): Promise<void> {
   c.h.isServer = false;
   console.log("view", o.h.isServer, c.h === c.h);
 
-  const l: unknown = [{ x: 1, q: 2 }];
+  const item: O = { x: 1, q: 2, z: 3 };
+  const l: unknown = [item];
   const e = (l as R[])[0];
   e.x = undefined;
   console.log("element", e.x);
   delete e.x;
-  console.log("delete", e.x, "x" in e);
-  const w = (l as W[])[0];
+  console.log("delete", e.x, "x" in e, "x" in item);
+  e.x = 4;
+  const either = { x: 1 as number | string, z: 3 };
+  const wide: unknown = [either];
+  const w = (wide as W[])[0];
   w.x = "s";
-  console.log("wider", w.x);
+  console.log("wider", w.x, either.x);
   const rs: unknown = [{ r: { a: 1 } as Record<string, number>, z: 2 }];
   const d = (rs as D[])[0];
   d.r["b"] = 2;
@@ -39,19 +44,28 @@ async function main(): Promise<void> {
     a.x = undefined;
     console.log("function", a.x);
   };
-  f({ x: 1, q: 2 });
+  const given: O = { x: 1, q: 2, z: 3 };
+  f(given);
+  console.log("given", given.x);
+  given.x = 1;
   const k: any = new K();
-  k.m({ x: 1, q: 2 });
+  k.m(given);
+  console.log("given", given.x);
+  given.x = 1;
   const held: any = { f };
-  held.f({ x: 1, q: 2 });
-  const byKey: unknown = { a: { x: 1, q: 2 } };
+  held.f(given);
+  console.log("given", given.x);
+  given.x = 1;
+  const byKey: unknown = { a: given };
   const v = (byKey as Record<string, R>)["a"];
   v.x = undefined;
-  console.log("value", v.x);
-  const rows: unknown = [[{ x: 1, q: 2 }]];
+  console.log("value", v.x, given.x);
+  given.x = 1;
+  const rows: unknown = [[given]];
   const cell = (rows as R[][])[0][0];
   cell.x = undefined;
-  console.log("nested", cell.x);
+  console.log("nested", cell.x, given.x);
+  given.x = 1;
   for (const i of l as R[]) {
     i.x = undefined;
     console.log("for", i.x);
@@ -60,18 +74,20 @@ async function main(): Promise<void> {
     i.x = undefined;
     return i.x;
   });
-  console.log("map", m);
-  const g = list<R>([{ x: 1, q: 2 }])[0];
+  console.log("map", m, item.x);
+  const g = list<R>([given])[0];
   g.x = undefined;
-  console.log("generic", g.x);
-  const p: any = Promise.resolve({ x: 1, q: 2 });
+  console.log("generic", g.x, given.x);
+  given.x = 1;
+  const p: any = Promise.resolve(given);
   const a: R = await p;
   a.x = undefined;
-  console.log("awaited", a.x);
-  const each: any = [{ x: 1, q: 2 }];
+  console.log("awaited", a.x, given.x);
+  given.x = 1;
+  const each: any = [given];
   each.forEach((i: R) => {
     i.x = undefined;
-    console.log("callback", i.x);
+    console.log("callback", i.x, given.x);
   });
 }
 main();

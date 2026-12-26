@@ -1,6 +1,6 @@
-// A delete through the type of the cast of a field of a class instance refuses the view: nothing
-// deletes a property of a class instance through `any` yet, so the conversion is what it is
-// without views.
+// A `delete` of a class's field through the type of the cast stops where it is made (#7576): an
+// instance always has its fields (#7596).
+// The way out: object_view_refused_class_delete_way_out.velt.
 const _q: any = { q: 1 }; _q.q;
 class A { x = 1; opt?: number; }
 const v = new A() as unknown as { x: number; opt?: number };

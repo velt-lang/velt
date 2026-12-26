@@ -1,0 +1,1 @@
+TypeError: Cannot delete a property that the object's own type always has. Declare it optional there (`x?: T`), or make a new object without it

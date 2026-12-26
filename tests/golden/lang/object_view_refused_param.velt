@@ -1,4 +1,4 @@
-// As in object_view_refused_delete, through a type parameter's bound.
+// As in object_view_refused_delete, through a type parameter's bound (#7576).
 interface Helper { isServer: boolean; ctx?: { url: string } }
 interface Q { h: Helper; x?: number }
 function clear<T extends { x?: number }>(t: T) {

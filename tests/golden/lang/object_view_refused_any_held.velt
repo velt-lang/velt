@@ -1,4 +1,5 @@
-// The same, of a view an `any` reaches through the object holding it (#4709).
+// A view held as `any`, written a value the object's own field can't hold: the write stops (#7576).
+// The way out: object_view_refused_any_way_out.velt.
 interface Helper { isServer: boolean; ctx?: { url: string } }
 interface Q { h: Helper; x: number | string }
 function main() {

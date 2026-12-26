@@ -1,4 +1,5 @@
-// A function with properties of another type than the object's: no views (#4709).
+// A function with properties of another type than the object's: no views of it, so the object is
+// copied and the write is lost, which the build warns of (#7576).
 interface Helper { isServer: boolean; ctx?: { url: string } }
 interface Q { h: Helper; f: { (x: number): number; tag?: string } }
 function main() {
