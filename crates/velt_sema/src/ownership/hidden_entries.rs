@@ -12,9 +12,14 @@ use crate::hir::{Def, DefId, FnWrapped, LocalId, PassMode};
 
 /// Give each rest entry its closure's capture modes, escaping and cells (module docs).
 pub(crate) fn sync_hidden_entries(cx: &mut Ctx) {
+    let base = match cx.units_stage {
+        crate::units::Stage::App => cx.unit_base,
+        _ => 0,
+    };
     let mut pairs: Vec<(DefId, DefId)> = (cx.generic_fns.wrappers.iter())
         .filter_map(|(e, w)| match w {
-            FnWrapped::Entry(s) => Some((*s, *e)),
+            // One of std's unit has them from that unit's own check, which wrote them down.
+            FnWrapped::Entry(s) if e.0 >= base => Some((*s, *e)),
             _ => None,
         })
         .collect();

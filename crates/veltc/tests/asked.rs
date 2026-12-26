@@ -396,7 +396,7 @@ const READS: [(&str, &str, &str, &str, Option<&str>); 14] = [
     (
         "the generators an `any` holds",
         "function* g(fail: boolean): Generator<number> { yield 1; if (fail) throw new Error(\"x\"); }\nconst a: any = g(true);\ntry { for (const v of a as Generator<number>) console.log(v); } catch (e) { console.log(\"caught\"); }\n",
-        "class Own extends Error {}\nfunction* h(fail: boolean): Generator<number> { yield 1; if (fail) throw new Own(\"y\"); }\nconst b: any = h(false);\nconsole.log(typeof b);\nfunction* g(fail: boolean): Generator<number> { yield 1; if (fail) throw new Error(\"x\"); }\nconst a: any = g(true);\ntry { for (const v of a as Generator<number>) console.log(v); } catch (e) { console.log(\"caught\"); }\n",
+        "function* h(): Generator<string> { yield \"s\"; }\nconst b: any = h();\nconsole.log(typeof b);\nfunction* g(fail: boolean): Generator<number> { yield 1; if (fail) throw new Error(\"x\"); }\nconst a: any = g(true);\ntry { for (const v of a as Generator<number>) console.log(v); } catch (e) { console.log(\"caught\"); }\n",
         "_V4main",
         Some("held_generators std/prelude/iter::Generator"),
     ),

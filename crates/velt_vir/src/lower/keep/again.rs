@@ -225,6 +225,7 @@ impl<'h> Cx<'h> {
             finally_may_throw: |d| DefId => cx.finally_may_throw(d);
             instance_throws: |d, ts| DefId, Vec<TyId> => cx.instance_throws(d, &ts);
             slot_can_throw: |d, slot| DefId, u32 => cx.slot_can_throw(d, slot);
+            promise_rejects: |t| TyId => cx.promise_rejects(t);
             value_throws: |t| TyId => cx.value_throws(t);
             closure_parent: |d| DefId => cx.closure_parent(d);
             cycle_class: |d| DefId => cx.cycle_root(d);
