@@ -10,7 +10,7 @@
 //! known once the rest of the program is built, so each access calls a small function
 //! (`Work::ModuleAccess`), built last (`Cx::drain`).
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_sema::hir::{self, ExprKind as E, StmtKind as S};
 
@@ -404,11 +404,7 @@ impl FnLower<'_, '_> {
         if self.slot_of(d).is_none() {
             return false;
         }
-        let hir = self.cx.hir;
-        self.cx
-            .reassigned_slots
-            .get_or_insert_with(|| reassigned_slots(hir))
-            .contains(&d)
+        self.cx.reassigned().contains(&d)
     }
 
     /// `(state: ptr)`: evaluate the initializers of slots `from..to` in order into their slots
@@ -539,33 +535,81 @@ fn ready_count(n: usize, len: usize) -> i128 {
 
 /// The globals some function body or global initializer assigns as a whole (one walk over the
 /// program, only for a program with module state).
-pub(super) fn reassigned_slots(hir: Whole<'_>) -> FxHashSet<hir::DefId> {
-    let mut out = FxHashSet::default();
-    if hir.module_state().is_none() {
-        return out;
+#[derive(Default)]
+pub(super) struct Reassigned {
+    all: FxHashSet<hir::DefId>,
+    /// Those the code of each definition assigns, for a reload to read some again.
+    by: FxHashMap<hir::DefId, Vec<hir::DefId>>,
+}
+
+/// The same globals, whoever assigns them.
+impl PartialEq for Reassigned {
+    fn eq(&self, other: &Reassigned) -> bool {
+        self.all == other.all
     }
-    walk_writes(hir, &mut |_, e| {
-        if let E::Assign { place, .. } | E::CompoundAssign { place, .. } = &e.kind {
-            if let E::Global(d) = place.kind {
-                out.insert(d);
-            }
+}
+
+impl Reassigned {
+    pub(super) fn of(hir: Whole<'_>) -> Reassigned {
+        let mut out = Reassigned::default();
+        let n = hir.all_defs().len() as u32;
+        out.read(hir, (0..n).map(hir::DefId));
+        out.all = out.by.values().flatten().copied().collect();
+        out
+    }
+
+    /// Of the program at hand, in which only the definitions `again` may do something else: are
+    /// they the same?
+    pub(super) fn read_again(&mut self, hir: Whole<'_>, again: &[hir::DefId]) -> bool {
+        again.iter().for_each(|d| {
+            self.by.remove(d);
+        });
+        self.read(hir, again.iter().copied());
+        let now: FxHashSet<_> = self.by.values().flatten().copied().collect();
+        now == self.all
+    }
+
+    fn read(&mut self, hir: Whole<'_>, defs: impl Iterator<Item = hir::DefId>) {
+        if hir.module_state().is_none() {
+            return;
         }
-    });
-    out
+        for d in defs {
+            walk_writes_of(hir, d, &mut |e| {
+                if let E::Assign { place, .. } | E::CompoundAssign { place, .. } = &e.kind {
+                    if let E::Global(g) = place.kind {
+                        self.by.entry(d).or_default().push(g);
+                    }
+                }
+            });
+        }
+    }
+}
+
+impl Cx<'_> {
+    /// The globals some code assigns as a whole ([`Reassigned`]), once asked.
+    pub(super) fn reassigned(&mut self) -> &FxHashSet<hir::DefId> {
+        let hir = self.hir;
+        &(self.reassigned_slots)
+            .get_or_insert_with(|| Reassigned::of(hir))
+            .all
+    }
 }
 
 /// Call `f` with every expression of every function body and global initializer that may
 /// write a place (an assignment, a compound assignment, a call, an `await`), and the definition it is in
 /// (each closure's body is a function of its own, walked with the others).
 pub(super) fn walk_writes(hir: Whole<'_>, f: &mut dyn FnMut(hir::DefId, &hir::Expr)) {
-    for (i, def) in hir.all_defs().iter().enumerate() {
-        let d = hir::DefId(i as u32);
-        let mut g = |e: &hir::Expr| f(d, e);
-        match def {
-            hir::Def::Fn(fd) => block(&fd.body.block, &mut g),
-            hir::Def::Global(gd) => expr(&gd.init, &mut g),
-            _ => {}
-        }
+    for d in (0..hir.all_defs().len() as u32).map(hir::DefId) {
+        walk_writes_of(hir, d, &mut |e| f(d, e));
+    }
+}
+
+/// [`walk_writes`] of the code of definition `d` alone.
+pub(super) fn walk_writes_of(hir: Whole<'_>, d: hir::DefId, f: &mut dyn FnMut(&hir::Expr)) {
+    match &hir.all_defs()[d.0 as usize] {
+        hir::Def::Fn(fd) => block(&fd.body.block, f),
+        hir::Def::Global(gd) => expr(&gd.init, f),
+        _ => {}
     }
 }
 
