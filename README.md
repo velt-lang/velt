@@ -1,0 +1,1 @@
+Programs over a package, run whole and with the package in std's unit (same.sh), and with a damaged unit (damaged.sh, which needs a run of same.sh first). In damaged.sh the three lines "edited" differ on purpose: the package was changed.

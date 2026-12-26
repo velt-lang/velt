@@ -1,0 +1,7 @@
+import { hit, hitNow, remember } from "lib";
+const tasks: Promise<number>[] = [];
+for (let i = 0; i < 6; i++) { tasks.push(spawn(hit())); }
+await Promise.all(tasks);
+console.log(hitNow() > 1);
+const more = await Promise.all([1, 2, 3].map((i) => spawn(async () => remember("k", () => i))));
+console.log(more[0] === more[1], more[1] === more[2]);

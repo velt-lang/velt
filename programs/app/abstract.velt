@@ -1,0 +1,5 @@
+import { Base } from "lib";
+class A extends Base { label(): string { return "a"; } }
+class B extends A { override label(): string { return "b" + super.label(); } }
+const xs: Base[] = [new A(), new B()];
+console.log(xs.map((x) => x.text()).join(), xs);

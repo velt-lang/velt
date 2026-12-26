@@ -1,0 +1,4 @@
+import { Bag } from "lib";
+class Loud<T> extends Bag<T> { override show(): string { return super.show().toUpperCase() + "!"; } override add(x: T): this { console.log("add"); return super.add(x); } }
+const l = new Loud<string>().add("a").add("b");
+console.log(l.show(), l.json(), l instanceof Bag, l);

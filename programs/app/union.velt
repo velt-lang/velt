@@ -1,0 +1,11 @@
+import { area, copyOf, Row, Shape, start, touch } from "lib";
+const s: Shape[] = [{ kind: "square", side: 2 }, { kind: "circle", r: 1 }];
+console.log(s.map(area), s);
+const p: Shape = JSON.parse<Shape>('{"kind":"circle","r":3}');
+console.log(area(p));
+const r: Row = { id: 1, tags: [] };
+const back = touch(r);
+back.tags.push("z");
+console.log(r, back === r, copyOf(r), copyOf({ id: 5, tags: ["q"], note: "n" }));
+let seen = 0;
+console.log(start(), start({ name: "x" }), start({ size: 4, on: (n) => { seen = n; } }), seen);

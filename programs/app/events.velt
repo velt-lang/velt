@@ -1,0 +1,6 @@
+import { emit, on } from "lib";
+let n = 0;
+on((s) => { n += s.length; });
+on((s) => { console.log("got", s); if (s === "x") { on((t) => { console.log("late", t); }); } });
+emit("ab"); emit("x"); emit("y");
+console.log(n);

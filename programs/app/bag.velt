@@ -1,0 +1,13 @@
+import { Bag } from "lib";
+class P { constructor(public x: number) {} toString(): string { return "P" + this.x; } toJSON(): any { return { p: this.x }; } }
+class D { n = 1; [Symbol.dispose](): void { console.log("gone", this.n); } }
+type T = { a: number; b?: string };
+const b = new Bag<P>().add(new P(1)).add(new P(2));
+console.log(b.show(), b.json(), b.first()?.x, [...b].length, b);
+const t = new Bag<T>().add({ a: 1 }).add({ a: 2, b: "x" });
+console.log(t.json(), t);
+{ const d = new Bag<D>().add(new D()); console.log(d.items.length); }
+const f = new Bag<() => number>().add(() => 7);
+console.log(f.first()?.());
+const m = new Bag<Map<string, number[]>>().add(new Map([["k", [1]]]));
+console.log(m, m.first()?.get("k"));

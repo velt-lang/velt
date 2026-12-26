@@ -1,0 +1,6 @@
+import { find, NotFound } from "lib";
+class Mine extends NotFound { code = 5; }
+try { find(["a"], "b"); } catch (e) { console.log(e instanceof NotFound, e instanceof Error, e instanceof Mine, String(e)); if (e instanceof NotFound) { console.log(e.what); } }
+try { throw new Mine("q"); } catch (e) { if (e instanceof NotFound) { console.log("nf", e.what, e.message, (e as Mine).code); } }
+function f(): number { return find(["a"], "z"); }
+console.log(f());

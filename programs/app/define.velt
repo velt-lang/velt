@@ -1,0 +1,4 @@
+import { Bag, describe } from "lib";
+const b: any = new Bag<number>().add(1);
+Object.defineProperty(b, "extra", { value: 5, enumerable: true });
+console.log(describe(b), b.extra, Object.keys(b));

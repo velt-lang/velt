@@ -1,0 +1,4 @@
+import { sum } from "lib";
+function never(): void { const x = 1; }
+const k = 2;
+console.log(sum([1, 2], (x) => x * k));

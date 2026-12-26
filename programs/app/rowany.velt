@@ -1,0 +1,7 @@
+import { copyOf, Row, touch } from "lib";
+const r: Row = { id: 1, tags: ["a"] };
+const a: any = r;
+a.tags.push("b");
+a.note = "added";
+console.log(r, touch(a as Row), copyOf(r), JSON.stringify(a));
+for (const k of Object.keys(a)) { console.log(k, a[k]); }

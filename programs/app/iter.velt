@@ -1,0 +1,5 @@
+import { sum } from "lib";
+const xs = [1, 2, 3];
+console.log(sum(xs, (x) => { if (x === 1) { xs.push(10); } return x; }), xs);
+const ys = [1, 2, 3, 4];
+console.log(sum(ys, (y) => { ys.length = 2; return y; }), ys);

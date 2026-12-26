@@ -1,0 +1,11 @@
+import { call, describe, member, setN } from "lib";
+class C { n = 1; get twice(): number { return this.n * 2; } go(k: number): number { return this.n * k; } toString(): string { return "C!" + this.n; } }
+class E extends C { override go(k: number): number { return super.go(k) + 100; } }
+const c = new C();
+console.log(describe(c), member(c, "twice"), member(c, "nope"), call(c));
+setN(c);
+console.log(c.n, c.twice, call(new E()));
+const o = { n: 3, go: (k: number) => "o" + k };
+setN(o);
+console.log(o.n, call(o), describe(o.n), describe([1, "a", null]), describe(undefined));
+console.log(describe(new Date(0)), describe(new Map([[1, 2]])), describe(() => 1).slice(0, 8));

@@ -1,0 +1,10 @@
+import { Bag, Row, touch } from "lib";
+const r: Row = { id: 1, tags: ["a"] };
+const c = structuredClone(r);
+touch(c);
+console.log(r, c);
+const p = await spawn(async () => touch({ id: 3, tags: [] }));
+console.log(p, new Bag<Row>().add(r).json());
+const l = new Mutex<Row>(r);
+l.with((x) => { touch(x); });
+console.log(l.with((x) => x.tags.length));

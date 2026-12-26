@@ -1,0 +1,123 @@
+// A package that many programs use.
+let hits = 0;
+export async function hit(): Promise<number> {
+  const at = hits;
+  await sleep(1);
+  hits = at + 1;
+  return hits;
+}
+export function hitNow(): number {
+  hits += 1;
+  return hits;
+}
+const cache = new Map<string, number>();
+export function remember(k: string, f: () => number): number {
+  const had = cache.get(k);
+  if (had !== undefined) {
+    return had;
+  }
+  const v = f();
+  cache.set(k, v);
+  return v;
+}
+export class Bag<T> {
+  items: T[] = [];
+  add(x: T): this {
+    this.items.push(x);
+    return this;
+  }
+  show(): string {
+    return this.items.map((x) => String(x)).join("|");
+  }
+  json(): string {
+    return JSON.stringify(this.items);
+  }
+  first(): T | undefined {
+    return this.items[0];
+  }
+  *[Symbol.iterator](): Generator<T> {
+    for (const x of this.items) {
+      yield x;
+    }
+  }
+}
+export function describe(x: any): string {
+  return `${typeof x} ${String(x)} ${JSON.stringify(x)}`;
+}
+export function member(x: any, k: string): any {
+  return x[k];
+}
+export function call(x: any): any {
+  return x.go(2);
+}
+export function setN(x: any): void {
+  x.n = 41;
+}
+export function sum(xs: number[], f: (x: number) => number): number {
+  let n = 0;
+  for (const x of xs) {
+    n += f(x);
+  }
+  return n;
+}
+export class NotFound extends Error {
+  constructor(public what: string) {
+    super("no " + what);
+  }
+}
+export function find(xs: string[], x: string): number {
+  const i = xs.indexOf(x);
+  if (i < 0) {
+    throw new NotFound(x);
+  }
+  return i;
+}
+export type Shape = { kind: "square"; side: number } | { kind: "circle"; r: number };
+export function area(s: Shape): number {
+  return s.kind === "square" ? s.side * s.side : 3 * s.r * s.r;
+}
+export interface Options {
+  name?: string;
+  size?: number;
+  on?: (n: number) => void;
+}
+export function start(o: Options = {}): string {
+  o.on?.(o.size ?? 1);
+  return `${o.name ?? "none"} ${o.size ?? 0}`;
+}
+export type Row = { id: number; tags: string[]; note?: string };
+export function touch(r: Row): Row {
+  r.tags.push("t" + r.id);
+  return r;
+}
+export function copyOf(r: Row): Row {
+  return { ...r, id: r.id + 1 };
+}
+const handlers: ((s: string) => void)[] = [];
+export function on(f: (s: string) => void): void {
+  handlers.push(f);
+}
+export function emit(s: string): void {
+  for (const h of handlers) {
+    h(s);
+  }
+}
+export abstract class Base {
+  abstract label(): string;
+  text(): string {
+    return "<" + this.label() + ">";
+  }
+}
+export function same<T>(a: T, b: T): boolean {
+  return a === b;
+}
+export function sorted<T>(xs: T[], by: (a: T, b: T) => number): T[] {
+  return [...xs].sort(by);
+}
+export function using1<T>(make: () => T, f: (x: T) => void): void {
+  const x = make();
+  f(x);
+}
+export async function all<T>(fs: (() => Promise<T>)[]): Promise<T[]> {
+  return await Promise.all(fs.map((f) => f()));
+}

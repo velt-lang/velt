@@ -1,0 +1,10 @@
+import { all, same, sorted, using1 } from "lib";
+class R { constructor(public n: number) {} [Symbol.dispose](): void { console.log("dispose", this.n); } }
+using1(() => new R(1), (r) => { console.log("use", r.n); });
+console.log(same({ a: 1 }, { a: 1 }), same("x", "x"), same(NaN, NaN), same<unknown>(1, "1"));
+console.log(sorted([{ k: 3 }, { k: 1 }], (a, b) => a.k - b.k), sorted(["b", "a"], (a, b) => (a < b ? -1 : 1)));
+const got = await all([async () => 1, async () => { await sleep(2); return 2; }]);
+console.log(got);
+let held: R | null = null;
+using1(() => new R(2), (r) => { held = r; });
+console.log("after", held !== null);

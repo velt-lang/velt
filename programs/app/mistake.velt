@@ -1,0 +1,3 @@
+import { area, find, Row } from "lib";
+const r: Row = { id: "1", tags: [] };
+console.log(area({ kind: "oval", r: 1 }), find("a", "b"), r);

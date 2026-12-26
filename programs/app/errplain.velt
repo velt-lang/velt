@@ -1,0 +1,6 @@
+import { find, NotFound } from "lib";
+try { find(["a"], "b"); } catch (e) { console.log(e instanceof NotFound, String(e)); if (e instanceof NotFound) { console.log(e.what, e); } }
+async function g(): Promise<number> { return find(["a"], "z"); }
+g().catch((e) => { console.log("caught", String(e)); });
+await sleep(1);
+console.log(find(["a"], "z"));
