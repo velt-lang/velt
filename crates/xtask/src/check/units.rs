@@ -1,5 +1,5 @@
 //! `--part units`: goldens built from std's unit on disk, as `velt cache warm` makes it and a
-//! user's debug builds take it. The unit is made here, in the job that uses it, never taken from
+//! user's debug builds take it with `VELT_UNITS=auto`. The unit is made here, in the job that uses it, never taken from
 //! another run's: one that another commit made could hide what this one breaks.
 
 use std::path::Path;
@@ -12,12 +12,12 @@ use super::{exe, target_dir, Gate};
 enum Shard {
     /// `sample`, a train's: the goldens std's unit changes most and a sixteenth of the others
     /// with async code, another one each day (`golden_units`): as a debug build makes them from the
-    /// unit, then again with nothing asked for, where the driver takes the unit if that pays.
+    /// unit, then again with `VELT_UNITS=auto`, where the driver takes the unit if that pays.
     Sample,
     /// `<i>/<n>`: the i-th of n shards of every golden, each program built from the unit.
     Every(String),
     /// `installed-<i>/<n>`: the i-th of n shards of every golden, as debug builds make them with an
-    /// installed `velt`: nothing asked for, the build cache filled by a whole `velt cache warm`, so
+    /// installed `velt` and `VELT_UNITS=auto`: the build cache filled by a whole `velt cache warm`, so
     /// that std's functions come from its objects, and each program built twice, from what the
     /// first build left too. The other runs start from an empty cache, and none of them sees a
     /// fault that needs a full one.
@@ -92,10 +92,11 @@ fn from_the_unit(goldens: &mut Command, shard: &Shard, modes: Option<&str>, unit
     };
 }
 
-/// Makes the golden test `goldens` ask nothing of its builds, which are made again.
+/// Makes the golden test `goldens` build as a user does who asks for the unit where it pays
+/// (`VELT_UNITS=auto`: with nothing set no build takes it), every program again.
 fn as_users_have_it(goldens: &mut Command) {
     goldens
-        .env_remove("VELT_UNITS")
+        .env("VELT_UNITS", "auto")
         // The program is compiled again, not the executable of the run before used.
         .env("VELT_BUILD_STAMP", "off");
 }
@@ -145,7 +146,7 @@ impl Gate<'_> {
             Shard::Every(_) => return first,
             Shard::Sample => {
                 as_users_have_it(&mut goldens);
-                "nothing asked for"
+                "where it pays"
             }
             Shard::Installed(_) => "built again",
         };
@@ -205,7 +206,7 @@ mod tests {
         assert_eq!(every("VELT_GOLDEN_SHARD").as_deref(), Some("2/4"));
         assert_eq!(every("VELT_GOLDEN_MODES").as_deref(), Some("release"));
         let installed = env(&Shard::Installed("1/2".into()), None);
-        assert_eq!(installed("VELT_UNITS"), None);
+        assert_eq!(installed("VELT_UNITS").as_deref(), Some("auto"));
         assert_eq!(installed("VELT_GOLDEN_UNITS").as_deref(), Some("all"));
         assert_eq!(installed("VELT_GOLDEN_SHARD").as_deref(), Some("1/2"));
         assert_eq!(installed("VELT_BUILD_STAMP").as_deref(), Some("off"));

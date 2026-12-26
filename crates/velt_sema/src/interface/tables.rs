@@ -31,6 +31,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         glue_bodies: _,         // Bodies, which summaries leave to the per-function hashes.
         null_proto_records,     // "flags"
         void_members_kept,      // "flags"
+        own_object_changes,     // "flags"
         record_fills,           // "flags"
         fn_shapes: _,           // Per function, through its span (`Hashing::function`).
         module_state,           // "module state"
@@ -256,7 +257,10 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         .collect();
     let uncopied: Vec<u64> = object_views.uncopied.iter().map(|&t| h.ty(t)).collect();
     let extended = h.sorted_names(object_views.extended.iter().copied());
-    let views = (views, objects, uncopied, extended);
+    let tested: Vec<(u64, u64, &String)> = (object_views.tested.iter())
+        .map(|(s, t, f)| (h.ty(*s), h.ty(*t), f))
+        .collect();
+    let views = (views, objects, tested, uncopied, extended);
     let dynamic = finish((
         members,
         array_methods_open,
@@ -298,7 +302,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
     let decorators = finish((unordered(uses), exports));
 
     let bits = (
-        (null_proto_records, void_members_kept),
+        (null_proto_records, void_members_kept, own_object_changes),
         record_fills,
         generator_throw,
         nothing_slots,

@@ -10,7 +10,7 @@
 //! reads each member through `AnyGet`, takes it. A program without such a call doesn't load the
 //! table, and the slots are the ones they were before.
 
-use super::any_member::{SLOT_APPLY, ST_OK};
+use super::any_member::ST_OK;
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::{cint, FnLower, ScopeKind};
 use crate::vir::{self, BinOp, BlockId, Operand, Place, Rvalue, Terminator, Ty};
@@ -70,8 +70,8 @@ impl FnLower<'_, '_> {
     /// Nothing in a program that adds no properties.
     pub(super) fn added_call(
         &mut self,
-        (data, key, argv, argc, out): (vir::Local, vir::Local, vir::Local, vir::Local, vir::Local),
-        ty: TyId,
+        (data, desc): (vir::Local, Operand),
+        (key, argv, argc, out): (vir::Local, vir::Local, vir::Local, vir::Local),
     ) {
         if !self.added_props() {
             return;
@@ -84,14 +84,7 @@ impl FnLower<'_, '_> {
         let any = self.cx.any_ty();
         let vt = self.cx.ty(any);
         let held = Place::local(self.copy_to_temp(v, vt));
-        let (fd, fdesc) = self.any_parts(Operand::Copy(held.clone()), any);
-        self.this_fn_method_call((&held, any, &fd, &fdesc), (data, argv, argc, out), ty);
-        let a = [argv, argc, out].map(|l| Operand::Copy(Place::local(l)));
-        let a = vec![fd, a[0].clone(), a[1].clone(), a[2].clone()];
-        let p = vec![Ty::Ptr, Ty::Ptr, Ty::U64, Ty::Ptr];
-        let st = self.any_slot(fdesc, SLOT_APPLY, a, p);
-        self.drop_glue(held, any);
-        self.terminate(Terminator::Return(st));
+        self.call_held_on((held, any), (data, desc), (argv, argc, out));
         self.switch_to(absent);
     }
 
@@ -119,18 +112,25 @@ impl FnLower<'_, '_> {
         self.switch_to(absent);
     }
 
-    /// Node's name of an object of type `ty` in its `TypeError`s: the class, or `Object`.
-    fn object_name(&self, ty: TyId) -> String {
-        match self.cx.is_class(ty) {
+    /// What Node's `TypeError` for a write of a property that can't be written says after its
+    /// name, of an object of type `ty`: the class, or `Object`.
+    pub(super) fn read_only_end(&self, ty: TyId) -> String {
+        let name = match self.cx.is_class(ty) {
             true => self.cx.type_name(ty),
             false => "Object".to_string(),
-        }
+        };
+        format!("' of object '#<{name}>'")
     }
 
     /// In the `AnySet` slot body of object type `ty`, after its members: the value at `*v`
     /// (owned) written to the property `key` added to the object at `data`, if it has one; Node's
     /// `TypeError` when that property is not writable; on in a new block if it has none.
-    pub(super) fn added_set(&mut self, data: vir::Local, key: vir::Local, v: vir::Local, ty: TyId) {
+    /// `after` is the address of the message's end ([`Self::read_only_end`]).
+    pub(super) fn added_set(
+        &mut self,
+        (data, key, v): (vir::Local, vir::Local, vir::Local),
+        after: Operand,
+    ) {
         let ((obj, i), absent) = self.added_find(data, key);
         let (o, i, val) = (
             ty::USize::arg(obj),
@@ -147,13 +147,11 @@ impl FnLower<'_, '_> {
         self.branch(ok, wrote, read_only);
         self.switch_to(read_only);
         // Class bodies and modules are strict code: Node throws.
-        let name = self.object_name(ty);
         let k = Operand::Copy(Place::local(key));
-        self.panic_with_key(
-            "TypeError: Cannot assign to read only property '",
-            &k,
-            &format!("' of object '#<{name}>'"),
-        );
+        let before = "TypeError: Cannot assign to read only property '";
+        // The process ends: the text is never freed.
+        let (_, all, _) = self.key_message_to(before, &k, after);
+        self.panic_call(all);
         self.terminate(Terminator::Unreachable);
         self.switch_to(wrote);
         self.ret_status(ST_OK);

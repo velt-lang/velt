@@ -138,6 +138,7 @@ impl FnCx<'_, '_> {
             }
             let (idx, fty) = match found {
                 Some(x) => {
+                    self.note_field_read(name.span);
                     self.check_field_private(ty, x.0, name);
                     // A typed proxy's field is read through its `get` trap (#4396).
                     self.proxy_field_src(ty, false, name.span);
@@ -216,6 +217,7 @@ impl FnCx<'_, '_> {
                         span,
                     });
                 }
+                self.note_pair_names(ty, &pats);
                 P::Tuple(pats)
             }
             TyKind::Array(e) => {

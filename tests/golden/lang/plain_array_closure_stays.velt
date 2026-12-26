@@ -1,0 +1,41 @@
+// Arrays of closures that change what they captured, no view of an array of `unknown`: they stay on
+// their task, and an object with an `unknown[]` crosses without them.
+import { installOnWorkers } from "velt/task";
+
+const workers = installOnWorkers({ n: 1 });
+
+class Tool {
+  n = 0;
+}
+
+type Undo = { undo: () => number };
+
+class Held {
+  list: unknown[] = [];
+}
+
+async function held(): Promise<Held> {
+  await null;
+  const e = new Held();
+  e.list.push("text");
+  return e;
+}
+
+const tool = new Tool();
+const all: Undo[] = [];
+all.push({ undo: () => (tool.n += 1) });
+all.unshift({ undo: () => (tool.n += 10) });
+all[1] = { undo: () => (tool.n += 100) };
+
+// Seen as arrays of other types, these take what can't change anything.
+const names = JSON.parse('["a"]') as string[];
+names.push("b");
+const seen = new Held();
+(seen.list as number[]).push(5);
+
+const pending = held();
+const got = await workers.spawnOn(0, async (x) => {
+  const e = await pending;
+  return `${e.list[0] as string}!`;
+});
+console.log(got, all[0].undo(), all[1].undo(), tool.n, names, seen.list);

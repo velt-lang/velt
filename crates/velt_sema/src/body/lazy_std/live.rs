@@ -414,6 +414,7 @@ fn walk_set(cx: &mut Ctx) {
                 pending.push(d);
                 continue;
             }
+            crate::body::recheck::once_done::no_orphans(cx, d, &w.refs[refs..]);
             crate::std_known::leave_out(cx, d, &mut w.refs, refs);
             roots::forget_own_atomic(cx, d, &mut w.types, start.0);
             super::hook_stubs::demand_hook_calls(cx, d);
@@ -756,7 +757,7 @@ mod roots;
 pub(super) use constructs::def_name;
 pub(crate) use constructs::{ask_hook, too_late, Assumed};
 use constructs::{demanded_for, evaluate, format_bit, hook_class};
-pub(crate) use extra_keys::{has_keyed_types, live_keepers};
+pub(crate) use extra_keys::{has_keyed_types, live_keepers, takes_dynamic};
 use impls::live_impls;
 use roots::{kind_bit, seed, DYNAMIC};
 #[path = "live_sets.rs"]

@@ -1,21 +1,18 @@
 //! TypeScript's `Object.keys`, `Object.values` and `Object.entries` (the prelude's `Object`,
 //! std/prelude/record.velt), checked here rather than as ordinary generic calls:
 //!
-//! - `Object.keys(x)` accepts any object, as in TypeScript (issue #230), and returns a
-//!   `string[]`: a record's keys in insertion order (`r[RECORD_KEY_NAMES]()`), or the field names of an
-//!   object type, struct or class instance in declaration order (base class fields first, as
-//!   JS defines them). The names are known statically; only an optional field of a struct or
-//!   object type (`b?: T`) is tested at run time, and listed while it is present, as
-//!   `JSON.stringify` writes it: not null, or for `b?: T | null` its presence flag (a present
-//!   `null` is listed). A class field is always listed, optional or not, as TS-compiled classes
-//!   define every field.
+//! - `Object.keys(x)` accepts any object, as in TypeScript (issue #230), and returns a `string[]`: a record's
+//!   keys in insertion order (`r[RECORD_KEY_NAMES]()`), or the field names of an object type, struct or class
+//!   instance in declaration order (base class fields first, as JS defines them). The names are known statically;
+//!   only an optional field of a struct or object type (`b?: T`) is tested at run time, and listed while it is
+//!   present, as `JSON.stringify` writes it: not null, or for `b?: T | null` its presence flag (a present `null`
+//!   is listed). A class field is always listed, optional or not, as TS-compiled classes define every field.
 //! - `Object.values(r)` / `Object.entries(r)` of a `Record` (an object literal is read as one,
 //!   `record_literal.rs`), and of another object (`object_values.rs`).
 //!
-//! A value of a class with subclasses may hold a subclass instance, whose own fields JS lists
-//! too: the names are chosen by the dynamic class, testing the subclasses deepest first
-//! (`PatKind::InstanceOf`, a vtable read; `expr::downcast`). An interface value is tested the
-//! same way against every class whose instances it can hold.
+//! A value of a class with subclasses may hold a subclass instance, whose own fields JS lists too: the names are
+//! chosen by the dynamic class, testing the subclasses deepest first (`PatKind::InstanceOf`, a vtable read;
+//! `expr::downcast`). An interface value is tested the same way against every class whose instances it can hold.
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
@@ -24,7 +21,6 @@ use super::setters::synth;
 use crate::body::{FnCx, Want};
 use crate::ctx::Item;
 use crate::hir::{self, AdtKind, DefId, ExprKind as H, PatKind as P, TyId, TyKind};
-use crate::hook_calls::{self as hooks, ty, HookTy};
 use crate::units::asked::Question;
 
 /// What `Object.values` and `Object.entries` take, for a value they don't.
@@ -403,35 +399,6 @@ impl FnCx<'_, '_> {
         self.note_dyn_members();
         let str_array = self.cx.ty.array(self.cx.ty.str_);
         self.any_op(hir::Intrinsic::AnyKeys, vec![obj], str_array, span)
-    }
-
-    /// `Object.values(x)` / `Object.entries(x)` (`helper`) of an `any`, `object` or `Function`
-    /// `x`: the hook `anyValues(x)` / `anyEntries(x)` (an `any[]` / `[string, any][]`,
-    /// as TypeScript types them). `None`: `x` is not dynamic.
-    pub(super) fn any_values(
-        &mut self,
-        helper: &str,
-        arg: &ast::Expr,
-        span: Span,
-    ) -> Option<hir::Expr> {
-        let t = self.trial_type(arg)?;
-        let t = self.cx.ty.core(t).unwrap_or(t);
-        let d = self.cx.dynamic(t)?;
-        if d == crate::any::Dynamic::Unknown {
-            self.expr(arg, None, Want::Borrow);
-            self.unknown_use_error(arg.span);
-            return Some(self.error_expr(span));
-        }
-        let x = ty::Any::of(arg.clone());
-        let call = match (helper, self.uses_proxy()) {
-            ("values", false) => hooks::any_values(x).ast(span),
-            ("values", true) => hooks::any_values_proxy(x).ast(span),
-            (_, false) => hooks::any_entries(x).ast(span),
-            (_, true) => hooks::any_entries_proxy(x).ast(span),
-        };
-        // The keys and values are read through the value's descriptor.
-        self.note_dyn_members();
-        Some(self.expr(&call, None, Want::Move))
     }
 
     /// `["a", "b"]`.

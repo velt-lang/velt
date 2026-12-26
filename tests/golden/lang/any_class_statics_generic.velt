@@ -1,0 +1,11 @@
+// A generic static method of a class held as `any` is not supported yet: its type arguments would
+// all be `any`. The class is there, and says so.
+class Shape {
+  static id<T>(x: T): T {
+    return x;
+  }
+}
+
+const k: any = Shape;
+console.log("id" in k, Shape.id(1));
+console.log(k.id("same"));

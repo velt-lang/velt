@@ -131,6 +131,13 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
             None => return Err(def),
         }
     }
+    // Defaults that one of them was the first to use, with functions made for them that would go
+    // with it (`once_done`), are checked by the cold check.
+    for (def, r) in &records {
+        if r.made.once.iter().any(|o| o.made) {
+            return Err(*def);
+        }
+    }
     // What the generated-code demand walked of the bodies (`generated::demand::Walked`) holds
     // these bodies' calls as they were: walked again.
     cx.rec.type_orders_at.clear(); // No try is on, and the lists' entries move.
@@ -259,7 +266,8 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
         cx.defs[def.0 as usize] = None;
         if let Some(stored) = cx
             .global(*def)
-            .map(|g| crate::collect::stored_from_start(cx, g))
+            // Or by a use of it whose check stays.
+            .map(|g| crate::collect::stored_from_start(cx, g) || cx.kept_consts.contains(def))
         {
             let error = cx.ty.error;
             if let crate::defs::DefInfo::Global(g) = &mut cx.info[def.0 as usize] {

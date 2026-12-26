@@ -34,7 +34,8 @@
 //! type it had where it flowed in, so a generic parameter that crosses brings its callers'
 //! concrete types. A boundary inside a library (std, a package) reaches the program's closures
 //! only through values the program hands to the library ([`heap_reaches`]): the types of what
-//! the library itself makes and sends to another thread stand for the library's own closures.
+//! the library itself makes and sends to another thread stand for the library's own closures. One
+//! inside std reaches a package's closures the same way: only through values the package hands std.
 //!
 //! A local async closure (`FnDef::shares_captures`) shares its by-value captures with each call
 //! (lowering's `take_capture`) and its assigned captured variables live in cells
@@ -48,9 +49,10 @@
 //!
 //! What a value of a dynamic type the program threw or rejected with holds (`catch (e)`, the
 //! error of a `Promise<T, any>`) is one of them: followed here it would be every value the program
-//! throws anywhere. A closure in it that changes what it captured (`Program::closure_changes`,
-//! record.rs) is reported where it crosses, when the task that made it still holds it or the
-//! variable (glue/closure_left.rs).
+//! throws anywhere. Others are a store through a type an object is seen as, and an element put in an
+//! `unknown[]` seen as another array. A closure that changes what it captured
+//! (`Program::closure_changes`, record.rs) is reported where it crosses, when the task that made it
+//! still holds it or the variable (glue/closure_left.rs).
 
 mod as_error;
 mod call_sites;
@@ -59,13 +61,16 @@ mod change_messages;
 mod changes;
 mod containers;
 mod dyn_fields;
+mod dynamic_classes;
 mod events;
 mod fed;
+mod fn_names;
 mod from_std;
 mod generic_closures;
 mod gives;
 mod graph;
 mod held_types;
+mod hits;
 mod holds;
 mod instances;
 mod keyed;
@@ -79,6 +84,7 @@ mod reports;
 mod rest_branches;
 mod settled;
 mod settles;
+mod share_advice;
 mod spawned;
 pub(in crate::ownership) mod targets;
 mod types;
@@ -100,15 +106,16 @@ mod worker_writes;
 
 pub(crate) use keyed::components;
 pub(super) use types::subclass_map;
-pub(crate) use types::subclasses_from;
+pub(crate) use types::{subclasses, subclasses_from};
 
 use rustc_hash::FxHashMap;
 
 use crate::ctx::Ctx;
 use crate::hir::{Def, DefId, TyId, TyKind};
 
-use graph::{Boundary, Graph, Node, Why, CROSSES, STORED};
-use instances::{class_insts, instances, method_class};
+use graph::{Boundary, Graph, Home, Node, Why, CROSSES, STORED};
+use hits::resolve_hits;
+use instances::instances;
 pub(in crate::ownership::local_async) use labels::{reaches, with_why};
 use reports::{report_atomics, report_generators, report_mutated};
 use why::heap_reaches;
@@ -166,6 +173,10 @@ fn infer_local_async_walked(cx: &mut Ctx) {
     let below = types::subclass_map(cx);
     graph::finish_fn_fields(cx, &mut g, &below);
     let g = g;
+    if cx.objects.static_tables.asks() {
+        let held = dynamic_classes::in_dynamic_values(cx, &g, &below);
+        cx.note_dynamic_classes(held);
+    }
     let mut p = Propagation::new(cx, &g);
     p.error_ty = as_error::class(cx);
     for &(n, f, why) in &g.seeds {
@@ -173,6 +184,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
     }
     // The values that settle promises: each crosses once its `transfer` may run off its task.
     let openers = settles::openers(cx, &g);
+    p.settlers = settles::literals(&openers);
     let mut settled = vec![false; g.settles.len()];
     let mut untyped = untyped_calls::Untyped::default();
     settles::open(&g, &openers, &mut settled, &mut p);
@@ -221,18 +233,21 @@ fn infer_local_async_walked(cx: &mut Ctx) {
             // that type is in the function's instantiations (`() => number` from a getter), which a
             // `() => void` can't hold. Looked up once per function and type, and only when its own
             // type matched something. A library function no call instantiates (a method reached
-            // only through an interface) gives none, and its generic type matches as before.
+            // only through an interface) gives none, and its generic type matches as before, but
+            // for what std itself shares: that holds closures of the types it names, not the
+            // getter of a `Record` which the compiler alone makes (`uncaughtGet`).
             if !found.is_empty() && types::mentions_param(cx, lit) {
                 let key = (outermost(&g, c), lit);
                 if let std::collections::hash_map::Entry::Vacant(e) = lit_insts.entry(key) {
-                    let mut insts = instances(cx, &g, c, lit);
-                    if insts.is_empty() {
-                        insts.push(lit);
-                    }
-                    e.insert(insts);
+                    e.insert(instances(cx, &g, c, lit));
                 }
                 let lits = &lit_insts[&key];
-                found.retain(|(t, _)| lits.iter().any(|l| lit_matches(cx, wrapped, sync, *l, *t)));
+                found.retain(|(t, w)| match lits.is_empty() {
+                    true => !w.std,
+                    false => (lits.iter())
+                        .filter(|l| !w.std || !types::mentions_param(cx, **l))
+                        .any(|l| lit_matches(cx, wrapped, sync, *l, *t)),
+                });
             }
             // Several crossing types may match: report one in user code, the earliest.
             // A crossing parameter of a generic type (`Graph::wild`) may carry any closure.
@@ -242,10 +257,13 @@ fn infer_local_async_walked(cx: &mut Ctx) {
                 .min_by_key(|w| w.rank(cx));
             let better = |w: &Why| known.is_none_or(|old| w.replaces(&old));
             if let Some(w) = why.filter(better) {
+                p.by_type = true;
                 p.set(n, CROSSES, Some(w));
+                p.by_type = false;
                 changed = true;
             }
         }
+        changed |= p.settle_by_type(cx, &g, &fns, &lit_insts);
         changed |= call_sites::crossing_params(cx, &g, &mut p);
         changed |= untyped.crossing_args(cx, &g, &mut p, &below);
         changed |= settles::open(&g, &openers, &mut settled, &mut p);
@@ -276,7 +294,8 @@ fn infer_local_async_walked(cx: &mut Ctx) {
             break;
         }
     }
-    record::record_closure_changes(cx, &g, &p.flags, !p.thrown.is_empty());
+    let leaves = !p.roots.is_empty() || p.flags.iter().any(|f| f & CROSSES != 0);
+    record::record_closure_changes(cx, &g, &p.flags, leaves);
     let reported = callbacks::check_crossing_callbacks(cx, &g, &p.flags);
     for &c in &g.skipped {
         finish(cx, c, true, None);
@@ -372,77 +391,6 @@ fn lit_matches(cx: &Ctx, wrapped: Option<TyId>, sync: bool, l: TyId, t: TyId) ->
         }
         None if sync => !types::mentions_param(cx, t) && types::may_be(cx, l, t),
         None => types::may_be(cx, l, t),
-    }
-}
-
-/// The crossing values of a generic type found since `done` (`Graph::wild`, `Graph::generic_roots`):
-/// each carries
-/// what its type is in the instantiations of its function, a crossing type for the heap rule
-/// (a closure in `Job[]` or `Box<Job>` too). The type in an instantiation that is unknown (no
-/// call gives the type arguments) stays generic, and the parameter may carry any closure.
-fn resolve_hits(cx: &mut Ctx, g: &Graph, p: &mut Propagation, done: &mut usize) {
-    while let Some(&(f, ty, w)) = p.hits.get(*done) {
-        *done += 1;
-        // A method a dispatched call may reach has instantiations no direct call shows (a
-        // `Runner<FnTask>` holding an `Sp<FnTask>`). Its class's type parameters are what every
-        // `new` of the class, and every subclass's `extends`, gives them ([`class_insts`]); its own
-        // type parameters (`run<U>`), which a dispatched call may give anything, and a class whose
-        // objects come from nowhere the graph shows, let the value carry any closure.
-        let owner = outermost(g, f);
-        if g.dispatched.binary_search_by_key(&owner.0, |d| d.0).is_ok() {
-            let insts = match method_class(cx, owner) {
-                Some((_, own)) if types::mentions_param_from(cx, ty, own) => None,
-                Some((class, _)) => class_insts(cx, g, class, 0),
-                None => None,
-            };
-            match insts {
-                Some(sites) => {
-                    for (caller, targs) in sites {
-                        let t = cx.subst(ty, &targs);
-                        for t in instances(cx, g, caller, t) {
-                            push_instance(cx, p, t, w);
-                        }
-                    }
-                    continue;
-                }
-                None => p.push_wild(w),
-            }
-        }
-        for t in instances(cx, g, f, ty) {
-            push_instance(cx, p, t, w);
-        }
-    }
-}
-
-/// What a crossing value of type `t` (an instantiation of a generic one) carries: `t` itself,
-/// for the heap rule, any closure when `t` is still generic, and what the program made dynamic
-/// when `t` mentions a dynamic type.
-fn push_instance(cx: &Ctx, p: &mut Propagation, t: TyId, w: Why) {
-    let Some(w) = as_error::at_type(cx, t, w) else {
-        return;
-    };
-    if types::throws_dynamic(cx, t) {
-        p.thrown.push(w);
-    }
-    // A type parameter may hold any closure; a dynamic type (`unknown`, `any`, `object`,
-    // `Function`) what the program made dynamic (#2865: `keepAndSpawn<unknown>(job)`).
-    if types::mentions_param(cx, t) {
-        // Its type, a type parameter, says nothing to the reader: the label names the boundary.
-        p.push_wild(w);
-    } else if types::is_dynamic(cx, t) && matches!(w.made_dyn, Some((_, None))) {
-        // Thrown again, what a `catch` took (std's report of an uncaught error): a value the
-        // program threw.
-        p.thrown.push(w);
-    } else if types::mentions_dynamic(cx, t) {
-        // A dynamic type holds what the program made dynamic (`Graph::dynamic`), not every type
-        // and closure there is; the rest of the type (`Box<unknown>`) is as any other. A bare
-        // `unknown` or `any` has no rest: as a heap root it would reach every type there is.
-        p.dynamic.push(w);
-        if !types::is_dynamic(cx, t) {
-            p.roots.push((t, w));
-        }
-    } else {
-        p.roots.push((t, w));
     }
 }
 
@@ -566,6 +514,15 @@ struct Propagation {
     reads: Vec<(usize, Why)>,
     /// The arguments std passes to crossing parameters, by both nodes (`from_std`).
     passed: rustc_hash::FxHashSet<(usize, usize, bool)>,
+    /// The closures that settle a promise off its task once they cross, by their node: which
+    /// types they cross as ([`Propagation::settle_by_type`]).
+    settlers: FxHashMap<usize, settles::As>,
+    /// Those that started to cross along the graph since that looked.
+    settlers_grew: Vec<usize>,
+    /// Per node: is it of a package's function? What crosses there crosses in the package.
+    packages: Vec<bool>,
+    /// What is set now crosses by its type alone.
+    by_type: bool,
 }
 
 impl Propagation {
@@ -604,6 +561,17 @@ impl Propagation {
             sent: vec![],
             reads: vec![],
             passed: Default::default(),
+            settlers: FxHashMap::default(),
+            settlers_grew: vec![],
+            packages: (g.nodes.iter())
+                .map(|n| match *n {
+                    Node::Local(d, _) | Node::Ret(d) => cx
+                        .try_fn(d)
+                        .is_some_and(|i| Home::of(cx, i.module) == Home::Package),
+                    _ => false,
+                })
+                .collect(),
+            by_type: false,
         }
     }
 
@@ -614,6 +582,17 @@ impl Propagation {
 
     /// [`Self::set`], or as an error alone (`Why::error`).
     fn put(&mut self, n: usize, f: u8, why: Option<Why>) {
+        let why = why.map(|w| Why {
+            std: w.std && !self.packages[n],
+            ..w
+        });
+        if let (CROSSES, false, Some(at)) = (f, self.by_type, self.settlers.get_mut(&n)) {
+            // Along the graph, which has one node for all promises.
+            if *at != settles::As::Any {
+                *at = settles::As::Any;
+                self.settlers_grew.push(n);
+            }
+        }
         if let (CROSSES, Some(w), None) = (f, why, self.shared[n]) {
             if w.boundary == Boundary::Shared && w.via.is_none() && !w.in_value {
                 self.shared[n] = Some(w);
@@ -635,8 +614,19 @@ impl Propagation {
                 // So does one that hands the value over a reason that doesn't (`Why::hands_over`).
                 let handed = new.replaces(&old);
                 let whole = old.error && !new.error;
-                if whole || handed || old.library && new.library && new.depth < old.depth {
-                    self.why[n] = Some(new);
+                let shallower = old.library && new.library && new.depth < old.depth;
+                // And so does one with a package's part in it: it reaches packages' closures by
+                // their types too (`heap_reaches`).
+                let package = old.std && !new.std;
+                if whole || handed || shallower || package {
+                    self.why[n] = Some(Why {
+                        std: old.std && new.std,
+                        ..if whole || handed || shallower {
+                            new
+                        } else {
+                            old
+                        }
+                    });
                     self.work.push((n, f));
                     // A shallower reason may step out of the library where the deeper one
                     // didn't (`Why::step`): `call_sites::crossing_params` has something new.
@@ -669,6 +659,9 @@ impl Propagation {
                 self.root(cx, g, n, f, w);
             }
             for &(m, site) in &g.srcs[n] {
+                if f == CROSSES && self.stays_wired(cx, g, m, n) {
+                    continue;
+                }
                 match why {
                     Some(w) => {
                         if let Some(w) = w.step(matches!(g.nodes[m], Node::Ret(_)), site) {

@@ -1,0 +1,16 @@
+// what `this` is, and who frees what, in calls of members held as any
+let log: string[] = [];
+class Base { v = 1; tag(): string { return "B" + this.v; } }
+class Derived extends Base { w = 2; f: any = function (this: any, n: number) { this.v += n; return this; }; override tag(): string { return "D" + this.v; } }
+const d = new Derived(); const a: any = d; const r = a.f(4); console.log(r === a, d.v, r.tag(), a.f(1).f(1).v);
+const u: unknown = d; const ob: object = d; console.log((u as any).f(1).v, (ob as any).f(1).v);
+const arr: any = [1, 2, 3]; const m: any = new Map<string, any>([["a", 1]]); const s: any = new Set<number>([1]);
+console.log(arr.push(4), arr.length, m.set("b", 2) === m, m.size, s.add(2).size);
+const nr: Record<string, any> = { inner: { k: 5, get: function (this: any) { return this.k; } }, k: 6 }; const nest: any = nr; console.log(nest.inner.get()); nest.get = nest.inner.get; console.log(nest.get());
+const boxed: any = { self: null, me: function (this: any) { return this.self === this; } }; boxed.self = boxed; console.log(boxed.me()); boxed.self = null;
+const bg: Record<string, any> = {}; const big: any = bg; for (let i = 0; i < 40; i++) big["k" + i] = i; big.sum = function (this: any) { let t = 0; for (const k of Object.keys(this)) if (typeof this[k] === "number") t += this[k]; return t; }; console.log(big.sum());
+const pr: any = new Proxy({ a: 1, f(this: any) { return this.a; } } as any, { get(t: any, k: any, rc: any): any { log.push(String(k)); return Reflect.get(t, k, rc); } }); console.log(pr.f(), log.join());
+class Acc { #n = 0; bump: any = function (this: any) { return ++this.count; }; count = 0; }
+const ac: any = new Acc(); for (let i = 0; i < 1000; i++) ac.bump(); console.log(ac.count);
+const wide: any = { a1: 1, a2: 2, a3: 3, a4: 4, a5: 5, a6: 6, a7: 7, a8: 8, a9: 9, thrower: () => { throw new RangeError("r"); } };
+try { wide.thrower(); } catch (e) { console.log((e as Error).name); } let t = 0; for (let i = 0; i < 5000; i++) { wide["a" + (i % 9 + 1)] += 1; t += wide["a" + (i % 9 + 1)]; } console.log(t);

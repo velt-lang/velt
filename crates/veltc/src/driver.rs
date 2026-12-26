@@ -191,6 +191,9 @@ pub struct Session {
     pub splice_files: Option<Vec<velt_common::FileId>>,
     /// Why the kept lowering could not take a warm reload.
     pub splice_refused: Option<String>,
+    /// A warm reload changed literals alone: the last version's finished program got the new
+    /// ones (`velt_sema::LiteralEdit`).
+    pub literals_only: bool,
     /// The last `velt dev` version's optimized program, which a splice changes.
     pub dev_program: Option<vir::Program>,
     /// What the debug pipeline kept of its run over [`Session::dev_program`].
@@ -377,7 +380,7 @@ fn compile_to_vir_linking(
     dest: VirFor,
 ) -> Result<vir::Program, BuildError> {
     let made = vir_linking(sess, opts, dest);
-    print_units_why(sess, || all_std::why_not(opts, None));
+    print_units_why(sess, || all_std::why_not(None));
     made
 }
 

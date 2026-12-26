@@ -53,3 +53,40 @@ fn a_golden_that_needs_an_os_is_skipped() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Goldens that call `catchPanic` and have no mark, with the reason.
+const CATCHES_UNMARKED: &[&str] = &[
+    // Nothing in it panics: it is about what a program that could catch a panic compiles to (#3180).
+    "catch_panic_unstarted_inputs",
+];
+
+/// A golden of the directories run on WebAssembly that catches a panic says so
+/// (`// requires: unwinding`, or the OS it is for): without the mark it stops there.
+#[test]
+fn a_golden_that_catches_a_panic_is_marked() {
+    let goldens = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden");
+    let mut missing = vec![];
+    let mut seen = 0;
+    for dir in crate::wasi_std::WASI_DIRS {
+        for e in std::fs::read_dir(goldens.join(dir)).unwrap().flatten() {
+            let p = e.path();
+            if p.extension().is_none_or(|x| x != "velt") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&p).unwrap();
+            if !text.contains("catchPanic(") {
+                continue;
+            }
+            seen += 1;
+            let name = p.file_stem().unwrap().to_string_lossy().into_owned();
+            if !needs_an_os(&p) && !CATCHES_UNMARKED.contains(&name.as_str()) {
+                missing.push(format!("{dir}/{name}.velt"));
+            }
+        }
+    }
+    assert!(seen > 0, "no golden calls `catchPanic`");
+    assert!(
+        missing.is_empty(),
+        "these catch a panic, which WebAssembly can't: write `// requires: unwinding` in their first lines: {missing:?}"
+    );
+}

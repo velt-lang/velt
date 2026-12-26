@@ -42,7 +42,7 @@ pub(super) fn check_recovering_loaded(
             .filter(|p| !scope.preload.contains(p))
             .collect();
         if fresh.is_empty() {
-            super::print_units_why(sess, || super::all_std::why_not(opts, Some(&scope)));
+            super::print_units_why(sess, || super::all_std::why_not(Some(&scope)));
             return Ok((loaded, checked));
         }
         sess.diagnostics.truncate(diags_before);

@@ -1,4 +1,4 @@
-//! A debug build takes std's unit only where that costs less than building whole
+//! A build with `VELT_UNITS=auto` takes std's unit only where that costs less than building whole
 //! (`driver::units_pay`, #7066). One program is edited across each of its limits and back, over one
 //! build cache that both kinds of build share: each build goes the way it should, and does what a
 //! build without the unit does.
@@ -68,7 +68,7 @@ try {
 /// What a build that starts from std's unit says with `VELT_UNITS_SAY`.
 const LOADED: &str = "std's unit loaded from disk";
 
-/// `velt` in `dir` over the build cache `cache`, `VELT_UNITS` as given.
+/// `velt` in `dir` over the build cache `cache`, `VELT_UNITS` as `units` says or `auto`.
 fn command(dir: &Path, cache: &str, args: &[&str], units: Option<&str>) -> std::process::Command {
     let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
     cmd.args(args)
@@ -88,7 +88,7 @@ fn command(dir: &Path, cache: &str, args: &[&str], units: Option<&str>) -> std::
     ] {
         cmd.env_remove(v);
     }
-    cmd.envs(units.map(|u| ("VELT_UNITS", u)));
+    cmd.env("VELT_UNITS", units.unwrap_or("auto"));
     cmd
 }
 
@@ -334,11 +334,18 @@ fn a_check_and_a_build_say_why_they_do_not_use_the_unit() {
             None,
             "it has no async code",
         ),
+        // Nothing set.
         (
             "cache",
-            &["build", "little.velt", "--release", "-o", "a"],
-            None,
-            "a release build",
+            &check,
+            Some(""),
+            "only when asked: VELT_UNITS=auto",
+        ),
+        (
+            "cache",
+            &["build", "much.velt", "-o", "a"],
+            Some(""),
+            "only when asked",
         ),
         ("cache", &check, Some("off"), "VELT_UNITS=off"),
         // Nothing warmed this one.
@@ -361,7 +368,7 @@ fn a_check_and_a_build_say_why_they_do_not_use_the_unit() {
     }
 }
 
-/// `velt check` of a package, with a module and tests nothing imports, goes by the unit too, and says
+/// `velt check` of a package, with a module and tests nothing imports, goes by the unit too when asked, and says
 /// what a whole check says of all of them.
 #[test]
 fn the_check_of_a_package_goes_by_the_unit() {

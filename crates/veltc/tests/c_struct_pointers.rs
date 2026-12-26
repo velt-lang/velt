@@ -13,10 +13,16 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 mod no_window;
+mod process_tree;
 #[allow(dead_code)]
 mod reload_support;
+mod step_output;
 mod test_dir;
+mod timed_output;
 mod zig_env;
+mod zig_home;
+
+use step_output::step_output;
 
 const SOURCE: &str = r#"#include <stdint.h>
 #include <stdlib.h>
@@ -205,25 +211,14 @@ fn project(dir: &Path, main: &str) -> PathBuf {
 }
 
 fn velt(dir: &Path, home: &Path, args: &[&str]) -> Output {
-    no_window::command(env!("CARGO_BIN_EXE_velt"))
-        .args(args)
-        .current_dir(dir)
-        .env("NO_COLOR", "1")
-        .env("VELT_HOME", home)
-        .env("VELT_REGISTRY", home.join("registry"))
-        .output()
-        .unwrap()
-}
-
-/// A home whose zig cache is shared across tests, as tests/c_sources.rs's.
-fn home(dir: &Path) -> PathBuf {
-    let home = dir.join("home");
-    let shared = std::env::temp_dir().join("velt-test-c-sources-zig-cache");
-    std::fs::create_dir_all(&shared).unwrap();
-    let cache = home.join("cache").join("zig");
-    std::fs::create_dir_all(&cache).unwrap();
-    let _ = std::os::unix::fs::symlink(&shared, cache.join("build-cache"));
-    home
+    step_output(
+        no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .args(args)
+            .current_dir(dir)
+            .env("NO_COLOR", "1")
+            .env("VELT_HOME", home)
+            .env("VELT_REGISTRY", home.join("registry")),
+    )
 }
 
 #[test]
@@ -232,7 +227,7 @@ fn structs_with_pointer_fields_cross_to_c_and_back() {
         return;
     };
     let dir = test_dir::TestDir::new();
-    let home = home(dir.path());
+    let home = zig_home::home(dir.path());
     let app = project(dir.path(), MAIN);
     for args in [&["run"][..], &["run", "--release"]] {
         let o = velt(&app, &home, args);
@@ -261,7 +256,7 @@ fn a_null_in_an_out_struct_stops_the_read_of_its_value() {
         return;
     };
     let dir = test_dir::TestDir::new();
-    let home = home(dir.path());
+    let home = zig_home::home(dir.path());
     let app = project(dir.path(), MAIN_NULL);
     for args in [&["run"][..], &["run", "--release"]] {
         let o = velt(&app, &home, args);

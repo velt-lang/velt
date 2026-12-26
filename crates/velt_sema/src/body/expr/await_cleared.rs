@@ -37,6 +37,8 @@ pub(crate) struct Tested {
     copies: FxHashSet<LocalId>,
     /// The names [`FnCx::loses_facts`] is true for, once asked.
     losing: Option<FxHashSet<String>>,
+    /// The names whose value goes on through another expression (`tested_uses`), once asked.
+    pub(super) goes_on: Option<FxHashSet<String>>,
 }
 
 /// Finds the names a body assigns, those it assigns by a pattern, and those its closures use.
@@ -109,7 +111,12 @@ impl<'a> visit::Visit<'a> for Effects {
         use ast::ExprKind as E;
         self.0 |= matches!(
             e.kind,
-            E::Call { .. } | E::New { .. } | E::Assign { .. } | E::Update { .. } | E::Await(_)
+            E::Call { .. }
+                | E::New { .. }
+                | E::Assign { .. }
+                | E::Update { .. }
+                | E::Await(_)
+                | E::Yield { .. }
         );
     }
 }
@@ -143,6 +150,11 @@ impl FnCx<'_, '_> {
         if effects.0 {
             (self.f.tested.stale).extend(facts.iter().map(Fact::local));
         }
+    }
+
+    /// [`Self::may_have_changed`], where that is asked at all.
+    pub(crate) fn changed_since_test(&self, l: LocalId) -> bool {
+        self.has_breakable_narrowing() && self.token_path(l).is_some() && self.may_have_changed(l)
     }
 
     /// May tested place `l` have changed since its test? Also in a loop the test is outside of,
@@ -435,6 +447,15 @@ impl FnCx<'_, '_> {
         (self.named_local(e)).is_some_and(|l| self.is_awaited_local(l))
     }
 
+    /// Is `h` a read of such a variable, or of its value beside the nothing?
+    pub(crate) fn reads_tested_copy(&self, h: &hir::Expr) -> bool {
+        match &h.kind {
+            H::Local(l, _) => self.is_awaited_local(*l),
+            H::UnwrapSome(x, _) | H::Downcast(x) => self.reads_tested_copy(x),
+            _ => false,
+        }
+    }
+
     pub(crate) fn is_awaited_local(&self, l: LocalId) -> bool {
         let mut l = l;
         for f in std::iter::once(&self.f).chain(self.outer.iter().rev()) {
@@ -451,8 +472,22 @@ impl FnCx<'_, '_> {
 
     /// The type of the visible local `name` in a `typeof name` type: of a copy of a place that may
     /// have been cleared since its test, what the test left, as TypeScript has it.
-    pub(crate) fn queried_local_ty(&self, name: &str) -> Option<TyId> {
+    pub(crate) fn queried_local_ty(&mut self, name: &str) -> Option<TyId> {
         let ty = self.peek_local_ty(name)?;
+        let (at, l) = self.peek_local(name)?;
+        if std::ptr::eq(at, &self.f) && self.f.tested.copies.contains(&l) {
+            if let Some(vs) = self.left_members(l) {
+                let all = self.cx.union_members(self.cx.ty.core(ty).unwrap_or(ty))?;
+                let left: Vec<TyId> = vs.iter().map(|v| all[*v as usize]).collect();
+                return Some(match left.as_slice() {
+                    [one] => *one,
+                    _ => {
+                        let span = self.f.locals[l.0 as usize].span;
+                        self.cx.union_of(&left, false, span)
+                    }
+                });
+            }
+        }
         let (at, mut l) = self.peek_local(name)?;
         // From the frame that has it, through its captures, to the one that declares it.
         let frames = std::iter::once(&self.f).chain(self.outer.iter().rev());

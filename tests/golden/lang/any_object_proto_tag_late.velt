@@ -1,0 +1,12 @@
+// A `Symbol.toStringTag` written to an object held as `any` is what its `toString()` shows. Nothing
+// else in the program names the symbol or asks for a method of every object, which would bring in
+// what reads the tag.
+const rec = (): any => {
+  const r: Record<string, any> = {};
+  return r;
+};
+const z: any = rec();
+z.a = 1;
+console.log(z.toString());
+z[Symbol.toStringTag] = "Late";
+console.log(z.toString());

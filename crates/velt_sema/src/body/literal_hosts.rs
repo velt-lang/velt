@@ -11,6 +11,9 @@
 //! unrelated one (it would find that one in progress, as if it were a recursion). Which bodies
 //! may hold one is read from the syntax: those with an object literal holding a method, a
 //! getter or setter, or a value that may be a function, recorded with the literals' member names.
+//! One that has its method from a spread (`{ ...methods, n }`) isn't found by the method's name.
+//! In std, whose bodies wait until they are live ([`ensure_all`]), no literal may be made so: what
+//! std spreads holds data alone.
 //!
 //! A literal in a body still being checked (the catching function holds one too, or its method
 //! calls the catching function) is not an implementation yet; while its methods' error types are
@@ -36,6 +39,13 @@ pub(crate) struct LiteralHosts {
     pub(crate) in_constants: u32,
 }
 
+impl LiteralHosts {
+    /// Is `d` one that waits ([`ensure_all`])?
+    pub(crate) fn waits(&self, d: DefId) -> bool {
+        self.pending.iter().any(|(p, _)| *p == d)
+    }
+}
+
 /// Records the function bodies that may hold such literals (before bodies are checked).
 pub(crate) fn find(cx: &mut Ctx, from: u32) {
     let mut pending = vec![];
@@ -54,13 +64,18 @@ pub(crate) fn find(cx: &mut Ctx, from: u32) {
     cx.literal_hosts.pending.extend(pending);
 }
 
-/// Checks every recorded body not checked yet, in order.
+/// Checks every recorded body not checked yet, in order, but std's deferred ones (`lazy_std`): one
+/// that no live code reaches makes no object, so nothing its literals' methods throw counts. The
+/// iterators of the prelude (`{ value, done }`) were checked in every program for it, with the
+/// string builder and the maps' cursors. They wait for [`ensure_named`], or until they are live.
 pub(crate) fn ensure_all(cx: &mut Ctx) {
     if cx.literal_hosts.in_constants > 0 {
         return;
     }
-    while !cx.literal_hosts.pending.is_empty() {
-        let (d, _) = cx.literal_hosts.pending.remove(0);
+    while let Some(i) =
+        (cx.literal_hosts.pending.iter()).position(|&(d, _)| !super::lazy_std::deferred(cx, d))
+    {
+        let (d, _) = cx.literal_hosts.pending.remove(i);
         super::ensure_body(cx, d);
     }
 }

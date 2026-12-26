@@ -6,6 +6,9 @@ use std::fmt::Write;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
+use crate::step_output::step_output;
+pub use crate::zig_home::home;
+
 /// A field type: its C spelling, its Velt type, and how a value is made from `base` (an `i64`)
 /// in C and in Velt.
 pub struct Field {
@@ -192,14 +195,14 @@ pub fn package(dir: &Path, (h, c): (&str, &str), lib: &str, main: &str) -> PathB
 }
 
 pub fn velt(dir: &Path, home: &Path, args: &[&str]) -> Output {
-    crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
-        .args(args)
-        .current_dir(dir)
-        .env("NO_COLOR", "1")
-        .env("VELT_HOME", home)
-        .env("VELT_REGISTRY", home.join("registry"))
-        .output()
-        .unwrap()
+    step_output(
+        crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .args(args)
+            .current_dir(dir)
+            .env("NO_COLOR", "1")
+            .env("VELT_HOME", home)
+            .env("VELT_REGISTRY", home.join("registry")),
+    )
 }
 
 /// `velt run` with `args`, or with `VELT_ABI_TARGET` set, the same program built for that target
@@ -235,7 +238,7 @@ pub fn run(app: &Path, home: &Path, args: &[&str]) -> Output {
         }
         None => crate::no_window::command(&exe),
     };
-    cmd.current_dir(app).env("NO_COLOR", "1").output().unwrap()
+    step_output(cmd.current_dir(app).env("NO_COLOR", "1"))
 }
 
 /// Can this host run what `velt run` builds and the test compares: is its C convention for
@@ -251,19 +254,6 @@ pub fn runs_here() -> bool {
         )
     ));
     native || std::env::var("VELT_ABI_TARGET").is_ok_and(|t| !t.is_empty())
-}
-
-pub fn home(dir: &Path) -> PathBuf {
-    let home = dir.join("home");
-    let shared = std::env::temp_dir().join("velt-test-c-sources-zig-cache");
-    std::fs::create_dir_all(&shared).unwrap();
-    let cache = home.join("cache").join("zig");
-    std::fs::create_dir_all(&cache).unwrap();
-    #[cfg(unix)]
-    let _ = std::os::unix::fs::symlink(&shared, cache.join("build-cache"));
-    #[cfg(not(unix))]
-    let _ = shared;
-    home
 }
 
 /// The types in `s` (attributes and names skipped), each as the registers it takes: an array or
@@ -384,12 +374,12 @@ pub fn run_wasm(
     }
     crate::wasm_tools::build_runtime(&root, target);
     let obj = work.join(format!("abi-{zig_target}.o"));
-    let o = crate::no_window::command(zig)
-        .args(["cc", "-target", zig_target, "-O1", "-c", "-o"])
-        .arg(&obj)
-        .arg(work.join("abi.c"))
-        .output()
-        .unwrap();
+    let o = step_output(
+        crate::no_window::command(zig)
+            .args(["cc", "-target", zig_target, "-O1", "-c", "-o"])
+            .arg(&obj)
+            .arg(work.join("abi.c")),
+    );
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let linker = work.join(format!("link-{zig_target}.sh"));
     let script = format!(
@@ -431,11 +421,11 @@ pub fn run_wasm(
 #[cfg(unix)]
 fn rust_lld(root: &Path) -> PathBuf {
     let rustc = |arg: &str| {
-        let o = crate::no_window::command("rustc")
-            .arg(arg)
-            .current_dir(root)
-            .output()
-            .unwrap();
+        let o = step_output(
+            crate::no_window::command("rustc")
+                .arg(arg)
+                .current_dir(root),
+        );
         String::from_utf8_lossy(&o.stdout).into_owned()
     };
     let vv = rustc("-vV");

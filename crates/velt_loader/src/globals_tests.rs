@@ -224,6 +224,39 @@ fn a_program_that_names_no_json_loads_no_json_modules() {
     assert!(json_modules(csv).contains(&"std/prelude/json/json".to_string()));
 }
 
+/// TypeScript's library names for what Velt has under another name (`ArrayLike`, `NodeJS`, …:
+/// std/lang/lib_types) load for a program that names one, each group on its own, and no other
+/// program loads any of them.
+#[test]
+fn a_program_that_names_no_library_type_loads_none() {
+    let types = |main: &str| std_modules(main, &["std/lang/lib_types/"]);
+    let none = Vec::<String>::new();
+    assert_eq!(types("console.log(\"hello, world\");\n"), none);
+    let says = "// an ArrayLike\nconsole.log(\"NodeJS.Timeout\");\n";
+    assert_eq!(types(says), none);
+    // The program's own declaration is the one it means.
+    let own = "type ArrayLike = i64;\nconst n: ArrayLike = 1;\nconsole.log(n);\n";
+    assert_eq!(types(own), none);
+    for (ty, module) in [
+        ("ArrayLike<number>", "shapes"),
+        ("NoInfer<number>", "shapes"),
+        ("WeakKey", "shapes"),
+        ("PromiseLike<number>", "promises"),
+        ("PromiseFulfilledResult<number>", "promises"),
+        ("PromiseRejectedResult", "promises"),
+        ("BufferEncoding", "buffer_encoding"),
+        ("NodeJS.Timeout", "node_js"),
+        ("RegExpMatchArray", "match_array"),
+    ] {
+        let main = format!("function f(x: {ty}) {{}}\nconsole.log(typeof f);\n");
+        assert_eq!(
+            types(&main),
+            [format!("std/lang/lib_types/{module}")],
+            "{ty}"
+        );
+    }
+}
+
 /// The ports behind `Math.exp`, `Math.sin` and the others (std/lang/math, 1,600 lines) load only
 /// for a program that calls one, and group by group (std/prelude/global/math_*.velt, one
 /// conditional global per group): hello world, and a program that only rounds, load of them only

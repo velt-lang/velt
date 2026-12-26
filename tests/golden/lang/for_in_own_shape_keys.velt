@@ -1,0 +1,57 @@
+// `for...in` over records whose shape is their own (the table of kept shapes is full, #379): the
+// loop goes over a copy of its keys, so a body that deletes from the record changes no key the
+// loop still has to give.
+type R = Record<string, number>;
+
+function keep(s: string): string {
+  return s;
+}
+
+function literal(): R {
+  const r: R = { aa: 1, b: 2, ccc: 3, d: 4, eeee: 5, f: 6, g: 7, h: 8 };
+  return r;
+}
+
+const names = ["aa", "b", "ccc", "d", "eeee", "f", "g", "h"];
+
+// More shapes than the table takes.
+let count = 0;
+for (let i = 0; i < 8; i++) {
+  for (let j = 0; j < 8; j++) {
+    for (let k = 0; k < 8; k++) {
+      for (let m = 0; m < 8; m++) {
+        const r = literal();
+        delete r[names[i]];
+        delete r[names[j]];
+        delete r[names[k]];
+        delete r[names[m]];
+        count += Object.keys(r).length;
+      }
+    }
+  }
+}
+
+// The body deletes every key but the current one and `h`.
+let wrong = 0;
+for (let i = 0; i < 8; i++) {
+  for (let j = 0; j < 8; j++) {
+    const r = literal();
+    delete r[names[i]];
+    delete r[names[j]];
+    let seen = "";
+    for (const k in r) {
+      seen += keep(k);
+      for (const z of names) {
+        if (z !== k && z !== "h") {
+          delete r[z];
+        }
+      }
+    }
+    const left = names.filter((_, x) => x !== i && x !== j);
+    const want = left[0] + (left.length > 1 && left[left.length - 1] === "h" ? "h" : "");
+    if (seen !== want) {
+      wrong++;
+    }
+  }
+}
+console.log(count, wrong);

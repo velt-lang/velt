@@ -1,0 +1,201 @@
+// velt/lang/hooks (tests): the report of closures two tasks would change (transfer_watch.velt): what
+// a transfer holds until it ends, on words this test lays out as an environment, its descriptor and counted
+// objects. The report itself stops the program: goldens (lang/crossing_closure_reported).
+
+import { describe, expect, it } from "velt/test";
+import { addressLoad, addressStore, fnAddress, rawAlloc, rawFree } from "velt/lang/intrinsics";
+import {
+  PARKED,
+  xferBegin,
+  xferDefer,
+  xferEnd,
+  xferSpawned,
+  xferUnpark,
+  xferUntold,
+} from "velt/lang/hooks/transfer";
+import { xferWatch } from "velt/lang/hooks/transfer_watch";
+
+/** What was given back, in order: a digit each. */
+const ORDER = new ThreadLocal<u64>(0);
+/** The object that the second variable's holds a reference to, or 0. */
+const INNER = new ThreadLocal<u64>(0);
+
+const BYTES: usize = 256;
+/** The environment, a count word in front: its drop function, two more entries, two variables. */
+const ENV: usize = 8;
+const FIRST: usize = 56;
+const SECOND: usize = 72;
+const OTHER: usize = 88;
+const DESC: usize = 96;
+
+function get(at: usize): u64 {
+  // SAFETY: `at` is in the block the test made.
+  return unsafe { addressLoad<u64>(at) };
+}
+
+function set(at: usize, v: u64): void {
+  // SAFETY: as `get`.
+  unsafe {
+    addressStore<u64>(at, v);
+  }
+}
+
+function note(digit: u64): void {
+  ORDER.set(ORDER.get() * 10 + digit);
+}
+
+function dropEnv(env: usize): void {
+  note(1);
+}
+
+function releaseFirst(slot: usize): void {
+  note(2);
+}
+
+/** Gives back the object `INNER` as well, which this one held. */
+function releaseSecond(slot: usize): void {
+  note(3);
+  const inner = INNER.get() as usize;
+  if (inner != 0) {
+    set(inner - 8, get(inner - 8) - 1);
+  }
+}
+
+/** The transfer's reference to the task's own holder of both variables. */
+function releaseHolder(slot: usize): void {
+  note(4);
+  const base = get(slot) as usize - OTHER;
+  set(base + FIRST - 8, get(base + FIRST - 8) - 2);
+  set(base + SECOND - 8, get(base + SECOND - 8) - 2);
+}
+
+/** The words, with a plain closure that changes two variables, each held here and by the closure. */
+function made(): usize {
+  const base = rawAlloc(BYTES);
+  for (let i: usize = 0; i < BYTES; i += 8) {
+    set(base + i, 0);
+  }
+  set(base + ENV - 8, 1);
+  set(base + ENV, fnAddress(dropEnv) as u64);
+  set(base + ENV + 24, (base + FIRST) as u64);
+  set(base + ENV + 32, (base + SECOND) as u64);
+  set(base + FIRST - 8, 2);
+  set(base + SECOND - 8, 2);
+  // Two variables, reported by itself; the entries after the head and the texts.
+  const d = base + DESC;
+  set(d, 2 * 64 + 32 + 2);
+  set(d + 24, fnAddress(releaseFirst) as u64);
+  set(d + 32, 24 | (24 << 40));
+  set(d + 48, fnAddress(releaseSecond) as u64);
+  set(d + 56, 32 | (48 << 40));
+  ORDER.set(0);
+  INNER.set(0);
+  return base;
+}
+
+function free(base: usize): void {
+  // SAFETY: `made` made it.
+  unsafe {
+    rawFree(base, BYTES);
+  }
+}
+
+describe("the report of closures two tasks would change", () => {
+  it("asks what a closure changes after all else is released", () => {
+    const base = made();
+    xferBegin();
+    xferWatch(base + ENV, base + DESC);
+    // Held for the question, once however often the closure is met.
+    expect(get(base + FIRST - 8)).toBe(3);
+    xferWatch(base + ENV, base + DESC);
+    expect(get(base + FIRST - 8)).toBe(3);
+    // The environment is the closure's alone.
+    expect(get(base + ENV - 8)).toBe(1);
+    expect(xferDefer(base + OTHER, fnAddress(releaseHolder))).toBe(1);
+    expect(ORDER.get()).toBe(0);
+    xferEnd();
+    expect(ORDER.get()).toBe(423);
+    free(base);
+  });
+
+  it("asks again once a watched object that held another is given back", () => {
+    const base = made();
+    INNER.set((base + FIRST) as u64);
+    set(base + FIRST - 8, 3);
+    xferBegin();
+    xferWatch(base + ENV, base + DESC);
+    xferDefer(base + OTHER, fnAddress(releaseHolder));
+    xferEnd();
+    expect(ORDER.get()).toBe(432);
+    free(base);
+  });
+
+  it("holds the environment where it is copied", () => {
+    const base = made();
+    set(base + FIRST - 8, 1);
+    set(base + SECOND - 8, 1);
+    xferBegin();
+    xferWatch((base + ENV) | 1, base + DESC);
+    expect(get(base + ENV - 8)).toBe(2);
+    // Its maker lets go of it.
+    set(base + ENV - 8, 1);
+    xferEnd();
+    expect(ORDER.get()).toBe(1);
+    free(base);
+  });
+
+  it("leaves a copy by design alone, until its transfer ends", () => {
+    const base = made();
+    xferSpawned(1);
+    xferBegin();
+    xferWatch(base + ENV, base + DESC);
+    expect(get(base + FIRST - 8)).toBe(2);
+    xferDefer(base + OTHER, fnAddress(releaseSecond));
+    xferEnd();
+    xferBegin();
+    xferWatch(base + ENV, base + DESC);
+    expect(get(base + FIRST - 8)).toBe(3);
+    xferDefer(base + OTHER, fnAddress(releaseHolder));
+    xferEnd();
+    expect(ORDER.get()).toBe(3423);
+    free(base);
+  });
+
+  it("is told of what an `any` holds in a copy by design", () => {
+    expect(xferUntold()).toBe(0);
+    const base = made();
+    xferSpawned(1);
+    xferBegin();
+    expect(xferUntold()).toBe(1);
+    expect(xferUntold()).toBe(0);
+    xferSpawned(1);
+    xferWatch(base + ENV, base + DESC);
+    expect(get(base + FIRST - 8)).toBe(2);
+    xferEnd();
+    // What `shared(...)` holds is a copy as a whole.
+    xferSpawned(2);
+    xferBegin();
+    expect(xferUntold()).toBe(0);
+    xferWatch(base + ENV, base + DESC);
+    expect(get(base + FIRST - 8)).toBe(2);
+    xferEnd();
+    expect(xferUntold()).toBe(0);
+    free(base);
+  });
+
+  it("is told of a copy by design in the call of a function whose own transfer is parked", () => {
+    const env: usize = 0x5000;
+    // The transfer that made the function is parked: the call's first transfer sets it aside.
+    PARKED.set(env as u64);
+    xferSpawned(1);
+    xferBegin();
+    expect(xferUntold()).toBe(1);
+    xferEnd();
+    xferBegin();
+    expect(xferUntold()).toBe(0);
+    xferEnd();
+    xferUnpark(env);
+    expect(xferUntold()).toBe(0);
+    expect(PARKED.get()).toBe(0);
+  });
+});

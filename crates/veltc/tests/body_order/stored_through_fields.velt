@@ -1,0 +1,33 @@
+// each store of a function value moves the set one step further
+class E1 extends Error {}
+
+type F = () => void;
+
+const s0: { f: F } = { f: () => {} };
+const s1: { f: F } = { f: () => {} };
+const s2: { f: F } = { f: () => {} };
+
+function a() {
+  s1.f = s0.f;
+}
+
+function b() {
+  s2.f = s1.f;
+}
+
+s0.f = () => {
+  throw new E1("deep");
+};
+a();
+b();
+
+function use(): string {
+  try {
+    s2.f();
+  } catch (e) {
+    return e instanceof E1 ? e.message : "?";
+  }
+  return "none";
+}
+
+console.log(use());

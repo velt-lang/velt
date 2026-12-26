@@ -8,8 +8,13 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 mod no_window;
+mod process_tree;
+mod step_output;
 mod test_dir;
+mod timed_output;
 mod zig_env;
+
+use step_output::step_output;
 
 /// A package `geo` whose C library `geo` has the header `header` and whose source is `lib`, and
 /// a program `app` that allows it.
@@ -46,14 +51,14 @@ fn project(dir: &Path, header: &str, lib: &str) {
 
 fn check(dir: &Path, target: &str) -> Output {
     let home = dir.join("home");
-    no_window::command(env!("CARGO_BIN_EXE_velt"))
-        .args(["check", "--target", target])
-        .current_dir(dir.join("app"))
-        .env("NO_COLOR", "1")
-        .env("VELT_HOME", &home)
-        .env("VELT_REGISTRY", home.join("registry"))
-        .output()
-        .unwrap()
+    step_output(
+        no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .args(["check", "--target", target])
+            .current_dir(dir.join("app"))
+            .env("NO_COLOR", "1")
+            .env("VELT_HOME", &home)
+            .env("VELT_REGISTRY", home.join("registry")),
+    )
 }
 
 fn output(o: &Output) -> String {
