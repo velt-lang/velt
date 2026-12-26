@@ -170,6 +170,7 @@ fn check_without_generators(
         known,
         same: Some(&same),
     });
+    crate::driver::check_starts();
     let (out, diags) =
         velt_sema::check_generating(modules, root, opts, &GenInput::default(), &[], None, loads);
     let (sess, _) = shared.into_inner().ok()?;
@@ -271,6 +272,7 @@ fn check_offered(
         same: Some(&same),
     });
     let keep = shared.lock().ok()?.0.keep_check;
+    crate::driver::check_starts();
     let ((out, diags), pending) = match keep {
         true => velt_sema::check_generating_kept(all, root, opts, &input, given, None, loads),
         false => (
@@ -362,6 +364,7 @@ fn rounds(
             same: Some(&same),
         });
         let (gen, srcs) = (&input, &sources[..]);
+        crate::driver::check_starts();
         let ((out, diags), pending) = if keep {
             velt_sema::check_generating_kept(current, root, opts, gen, srcs, Some(&generate), loads)
         } else {

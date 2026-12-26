@@ -39,6 +39,12 @@ pub use build::{build_options, exit_code, failure_code, report};
 /// Run `cmd` and return the process exit code (`velt run` exits directly with the program's code).
 pub fn execute(cmd: Command) -> ExitCode {
     velt_codegen_llvm::set_probe_memo(&crate::build_cache::ClangProbes);
+    if !matches!(cmd, Command::Version | Command::Ask(_)) {
+        if let Err(msg) = crate::driver::all_std::check_setting() {
+            style::error(&msg);
+            return ExitCode::from(2);
+        }
+    }
     let result = match cmd {
         Command::Version => {
             println!("{}", version::version_line());
@@ -52,6 +58,7 @@ pub fn execute(cmd: Command) -> ExitCode {
         Command::CacheWarm { background } => warm::warm_command(background),
         Command::CacheHooks { out, target } => warm::hooks_command(&out, target.as_deref()),
         Command::CacheStdSnapshot { out } => warm::std_snapshot_command(&out),
+        Command::CacheStdUnit { out } => warm::std_unit_command(&out),
         Command::CacheGeneratorHost { out } => crate::generate::ship_host(&out).map(|dir| {
             eprintln!("velt: wrote the generator host to {}", dir.display());
         }),

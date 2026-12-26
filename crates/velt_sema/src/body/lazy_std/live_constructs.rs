@@ -50,7 +50,7 @@ pub(super) fn evaluate(cx: &mut Ctx, w: &Walk) {
 
 /// Live code prints values of these types at the top level, as text (`String(x)`, a template) or
 /// inspected: line breaking is needed once one may hold containers. `thrown`: printed if uncaught.
-fn note_prints(cx: &mut Ctx, prints: impl Iterator<Item = (TyId, bool)>, thrown: bool) {
+pub(super) fn note_prints(cx: &mut Ctx, prints: impl Iterator<Item = (TyId, bool)>, thrown: bool) {
     for (t, text) in prints {
         cx.lazy.live.error_prints.note(t, text || thrown);
         if cx.lazy.live.prints_containers {
@@ -396,7 +396,7 @@ pub(super) fn demand_gated(cx: &mut Ctx) -> bool {
         return marked;
     }
     let assumed = cx.lazy.stubs.assumed(hook_index::inspect_enter);
-    if !assumed && !may_cycle(cx) {
+    if !assumed && (cx.units_walk.settled.none_circular || !may_cycle(cx)) {
         return marked;
     }
     cx.lazy.cycles = true;
@@ -771,7 +771,7 @@ pub(super) fn note_program_code(
 /// of what it puts into one, a member written or a method called through the `any` converting its
 /// value or arguments. A conversion to a scalar (`a as number`) makes none, and a scalar put
 /// into an `any` has no such glue.
-fn may_view(cx: &Ctx, conversions: &[TyId], into_any: &[(TyId, TyId)]) -> bool {
+pub(super) fn may_view(cx: &Ctx, conversions: &[TyId], into_any: &[(TyId, TyId)]) -> bool {
     let scalar = |t: TyId| {
         matches!(
             cx.ty.kind(t),
