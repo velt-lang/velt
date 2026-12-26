@@ -838,7 +838,7 @@ the program flushes first there (out_js.velt, exit_js.velt, the turns' `ended`).
 As emitted for WASI (a JS host's `velt_main` hands the root to `schedHostMain`, §2.5). On a
 native target the calls of `schedSleep`, `schedSpawn` and `schedBlockOn` are the
 executor's hooks `sched_sleep`, `sched_spawn` (the same arguments and the result's transfer glue,
-null here) and `sched_block_on` (the same arguments and whether tasks must stay on their worker).
+null here) and `sched_block_on` (the same arguments).
 
 ```c
 // async function add1After(a: i64, ms: i64): Promise<i64> { await sleep(ms); return a + 1; }

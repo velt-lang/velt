@@ -99,7 +99,7 @@ function monitorMain(arg: Ptr<u8> | null): Ptr<u8> | null {
   let close = false;
   while (true) {
     if (ms.allParked(g) && !ld.unled(g)) {
-      if (m.ld(g + t.E_RESCUE) !== 0 && m.ld(g + t.E_STAY) === 0 && rx.idleDuties(g)) {
+      if (m.ld(g + t.E_RESCUE) !== 0 && rx.idleDuties(g)) {
         // Spares asked to retire: their answers come within a tick.
         nap(g, TICK);
         continue;
@@ -127,7 +127,7 @@ function monitorMain(arg: Ptr<u8> | null): Ptr<u8> | null {
     }
     const nw = sp.now();
     // Passes a fast tick apart at least: a poll seen twice has lasted that long.
-    if (nw - lastPass >= FAST_TICK && m.ld(g + t.E_STAY) === 0) {
+    if (nw - lastPass >= FAST_TICK) {
       lastPass = nw;
       if (startFresh(g) > 0) {
         idleHurries = 0;
@@ -141,7 +141,7 @@ function monitorMain(arg: Ptr<u8> | null): Ptr<u8> | null {
     m.swap(g + t.E_TICKS, ticks);
     ld.tick(nw as u64);
     close = false;
-    if (m.ld(g + t.E_RESCUE) !== 0 && m.ld(g + t.E_STAY) === 0 && !rx.relaxDuties(g, ticks)) {
+    if (m.ld(g + t.E_RESCUE) !== 0 && !rx.relaxDuties(g, ticks)) {
       if (m.load(g + t.E_LAZY) !== 0) {
         close = lazy.lazyDuties(g, ticks);
       }
