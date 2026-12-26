@@ -149,6 +149,37 @@ fn a_second_build_of_a_server_lowers_it_once() {
     }
 }
 
+/// The second build of a program gives the code of its first, byte for byte: its functions in one order
+/// (std's instances that are looked for by a list), and no type counted that the first build held in
+/// place (accessors in object literals, in a program with weak references to any object).
+#[test]
+fn a_second_build_gives_the_code_of_the_first() {
+    let goldens = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/lang");
+    for program in [
+        "any_array_pattern_iterates",
+        "literal_accessor_contexts",
+        "literal_accessors_as_data",
+    ] {
+        let dir = test_dir::TestDir::new();
+        let object = || {
+            let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+                .arg("build")
+                .arg(goldens.join(program).with_extension("velt"))
+                .arg("-o")
+                .arg(dir.path().join("out"))
+                .env("VELT_BUILD_CACHE", dir.path().join("cache"))
+                .env("VELT_BUILD_STAMP", "off")
+                .env("VELT_LOWER_PROFILE", "1")
+                .output()
+                .unwrap();
+            lowerings(&out);
+            std::fs::read(dir.path().join("out.o")).unwrap()
+        };
+        let first = object();
+        assert!(object() == first, "{program}: another code");
+    }
+}
+
 /// Builds `src` as `file`, with a build cache in `dir`, and runs it: what it printed, the size of
 /// its executable, and the passes its lowering took.
 fn build(dir: &Path, file: &str, src: &str) -> (String, u64, usize) {
