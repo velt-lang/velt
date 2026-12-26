@@ -79,7 +79,7 @@ pub mod effects;
 mod element_flow;
 mod enum_keys;
 mod error_message;
-mod expansive_types;
+pub mod expansive_types;
 mod extra_keys;
 mod ffi_ptr;
 mod field_inference;
