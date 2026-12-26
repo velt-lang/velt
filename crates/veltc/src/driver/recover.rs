@@ -64,16 +64,17 @@ fn check_recovering_once(
     let files_before = sess.sm.files().count();
     let mut scope = scope.clone();
     let mut loaded = super::units_lowering::load_check(sess, opts, &mut scope)?;
-    let scope = &scope;
-    if (sess.stubbed || sess.units_unserved.is_some()) && sess.has_errors() {
+    while (sess.stubbed || sess.units_unserved.is_some()) && sess.has_errors() {
         // The check past syntax errors checks std from its modules, not stubs: loaded again for
         // the check std's unit can't serve (`all_std::unserved`), its syntax errors reported once.
         sess.units_unserved = None;
         sess.diagnostics.truncate(diags_before);
         sess.sm.truncate(files_before);
-        let instead = super::all_std::unserved(scope, opts)?;
-        return check_recovering_once(sess, opts, &instead);
+        // As this scope says: asked again, `load_check` would choose std's unit once more.
+        scope = super::all_std::unserved(&scope, opts)?;
+        loaded = super::load_modules(sess, opts, &scope)?;
     }
+    let scope = &scope;
     if !sess.has_errors() {
         let rounds = super::units_pay::Rounds::count(sess, opts, scope, &loaded);
         // `sema_stage` checks again itself.
