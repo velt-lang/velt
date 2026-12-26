@@ -120,3 +120,17 @@ async function main() {
   console.log(await inst.spawnOn(0, async (f: (k: string) => string): Promise<string> => f("k")));
 }
 await main();
+=== x3.velt (a compile error is expected)
+import { installOnWorkers } from "velt/task";
+let local = "a";
+async function tick(): Promise<void> { await Promise.resolve(); await Promise.resolve(); }
+function fail(): void { throw new Error("no"); }
+async function set(): Promise<void> { await tick(); local = "b"; }
+async function boot(): Promise<void> { const p = set(); fail(); await p; }
+function go(): Promise<void> { return boot(); }
+async function main() {
+  try { await go(); } catch (e) {}
+  const inst = installOnWorkers((k: string): string => `${local} ${k}`);
+  console.log(await inst.spawnOn(0, async (f: (k: string) => string): Promise<string> => f("k")));
+}
+await main();

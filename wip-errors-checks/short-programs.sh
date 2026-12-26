@@ -7,4 +7,6 @@ for g in proxy_array_alias_table array_trap_replaces_field proxy_reflect proxy_a
 for g in console_format_throws console_format_value hook_writes_borrowed_param_noinline; do echo "$g $G/std/$g.velt $G/std/$g.out"; done >> $W/list
 for p in u1 u5 u6 u7 y1 y4 y7 w1; do cp $R/er/sm/$p.velt $W/$p.mts; node --no-warnings --experimental-transform-types $W/$p.mts > $W/$p.node; echo "$p $R/er/sm/$p.velt $W/$p.node"; done >> $W/list
 sed 's/$/ fill/' $W/list | xargs -P3 -L1 bash -c 'one "$@"' _ > $W/res; sed 's/$/ 1/' $W/list | xargs -P3 -L1 bash -c 'one "$@"' _ >> $W/res
+refused() { mkdir -p $W/$1; cd $W/$1; timeout 100 $V run $R/er/sm/$1.velt > out 2> err; x=$?; if [ $x = 1 ] && grep -q "$2" err; then echo "$1 refused ok"; else echo "$1 BAD exit $x, wanted the error: $2"; fi; }
+for x in x1 x2 x3; do refused $x 'changes after the handler is installed'; done >> $W/res
 echo "ERRS $H short programs: $(grep -c ' ok$' $W/res) ok, $(grep -c BAD $W/res) bad: $(grep BAD $W/res | cut -c1-130 | tr '\n' ';')"
