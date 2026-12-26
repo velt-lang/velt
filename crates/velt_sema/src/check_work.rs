@@ -40,6 +40,7 @@ static HELD_TYPES: AtomicU64 = AtomicU64::new(0);
 static REPLACING_VISITS: AtomicU64 = AtomicU64::new(0);
 static RECORD_ORDER_STEPS: AtomicU64 = AtomicU64::new(0);
 static BOXED_TYPES: AtomicU64 = AtomicU64::new(0);
+static TYPE_WALKS: AtomicU64 = AtomicU64::new(0);
 static SOURCE_LISTS: AtomicU64 = AtomicU64::new(0);
 static ELEMENT_FLOW_STEPS: AtomicU64 = AtomicU64::new(0);
 static TYPE_SPELLING: AtomicU64 = AtomicU64::new(0);
@@ -193,6 +194,11 @@ pub(crate) fn add_record_order_steps(n: u64) {
     add(&RECORD_ORDER_STEPS, n);
 }
 
+/// A type was walked for a resource without `clone()` it holds (`Ctx::uncopyable_part`).
+pub(crate) fn add_type_walk() {
+    add(&TYPE_WALKS, 1);
+}
+
 /// A type was looked into, or carried to a caller, for the functions held as `any`.
 pub(crate) fn add_boxed_type() {
     add(&BOXED_TYPES, 1);
@@ -331,6 +337,8 @@ pub struct CheckWork {
     /// Types looked into, or carried to a caller of a generic body, for the functions held as `any`
     /// (`fn_hiding::boxed`).
     pub boxed_types: u64,
+    /// Types walked for a resource without `clone()` they hold (`Ctx::uncopyable_part`).
+    pub type_walks: u64,
     /// Lists made of the types of the objects held as `any`, each of which may walk the program
     /// (`view_classes`).
     pub source_lists: u64,
@@ -411,6 +419,7 @@ pub fn check_work() -> CheckWork {
         record_order_steps: RECORD_ORDER_STEPS.load(Ordering::Relaxed),
         impls_walked: IMPLS_WALKED.load(Ordering::Relaxed),
         boxed_types: BOXED_TYPES.load(Ordering::Relaxed),
+        type_walks: TYPE_WALKS.load(Ordering::Relaxed),
         source_lists: SOURCE_LISTS.load(Ordering::Relaxed),
         memo_trials: MEMO_TRIALS.load(Ordering::Relaxed),
         decorator_scope_steps: DECORATOR_SCOPE_STEPS.load(Ordering::Relaxed),
