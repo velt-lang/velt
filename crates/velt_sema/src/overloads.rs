@@ -592,7 +592,7 @@ pub(crate) fn signature_fn(
     sig.name.name = sig_name(name, k);
     ast::FnDecl {
         sig,
-        body: ast::Block { stmts, span },
+        body: ast::Block { stmts, span }.into(),
         overloads: vec![],
     }
 }

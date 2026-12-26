@@ -109,7 +109,9 @@ fn collect_with(
     // nothing for the program, as std lazy std doesn't load.
     crate::body::lazy_std::prepare_walk(cx);
     let walks = |d: DefId| crate::body::lazy_std::walks(cx, d);
-    let wanted = |d: DefId| only.is_none_or(|u| u.contains(&d)) && walks(d);
+    // Those asked for by name may be of std's code that only a package's code the program doesn't
+    // reach calls (`generated::demand`).
+    let wanted = |d: DefId| only.map_or_else(|| walks(d), |u| u.contains(&d));
     type News = Vec<(DefId, Vec<TyId>, Span, u64)>;
     let mut out: Vec<(DefId, Uses, News)> = vec![];
     let mut converts = cx.type_level.converts.clone();
@@ -606,7 +608,9 @@ pub(crate) fn resolve_param_calls(
         // The call may run the method of an instance of a generic implementation found later
         // (`type_level::instances`, which reports it as a change of the class).
         if let TyKind::Dyn(i, _) = cx.ty.kind(p.recv).clone() {
-            for imp in cx.impls.iter().filter(|m| m.iface == i && m.generics > 0) {
+            for imp in
+                (cx.impls.iter()).filter(|m| m.iface == i && m.generics > 0 && cx.has_impl(m))
+            {
                 if let TyKind::Adt(d, _) = cx.ty.kind(imp.ty) {
                     rounds.read(at, *d);
                 }

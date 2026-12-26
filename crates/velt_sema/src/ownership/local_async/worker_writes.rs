@@ -159,6 +159,8 @@ pub(super) fn isolate_from(
     stop: &FxHashSet<DefId>,
     mut holds: Option<Holds>,
 ) -> Isolate {
+    let by_name = targets::ByName::default();
+    let defs = cx.defs.len();
     let is_std = |cx: &Ctx, m: usize| cx.modules[m].is_std;
     let mut seen: FxHashSet<DefId> = stop.clone();
     let mut types: FxHashSet<TyId> = FxHashSet::default();
@@ -188,6 +190,11 @@ pub(super) fn isolate_from(
             continue;
         }
         out.fns.push(d);
+        debug_assert_eq!(
+            cx.defs.len(),
+            defs,
+            "ICE: a definition made after its methods were listed by name"
+        );
         let mut calls = Calls::default();
         if let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] {
             walk::block(&f.body.block, &mut calls);
@@ -217,7 +224,7 @@ pub(super) fn isolate_from(
         for (callee, args) in calls.slots {
             let recv = args.first().map(|a| a.ty);
             let t = targets::method_targets(cx, lits, &callee, &args)
-                .or_else(|| targets::targets_by_name(cx, lits, &callee, recv));
+                .or_else(|| targets::targets_by_name(cx, (lits, &by_name), &callee, recv));
             next.extend(t.into_iter().flatten().map(|(g, _)| g));
         }
         for (fv, args) in calls.values {

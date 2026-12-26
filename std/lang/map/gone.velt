@@ -1,0 +1,31 @@
+// velt/lang/map (internal): telling a deleted entry by its key, in a map whose values may be null
+// (std/prelude/map.velt). There a value that is null doesn't say whether the entry is deleted, which the
+// index knows (layout.velt). A walk that met deleted entries would ask it about each, all from the place
+// of one key, since a deleted key is taken out of the list. Where a key is a string, the list says it
+// itself: `arrayTake` leaves an empty string there that no key is.
+
+import { inline, strWord0, strWord2 } from "velt/lang/intrinsics";
+
+/** The address of the text `arrayTake` leaves for a string: it is empty, so nothing reads it. */
+const TAKEN: u64 = 1;
+
+/** The bytes of a string value (rt_abi.md "Strings"). */
+export const STRING_BYTES: usize = 24;
+
+@inline("always")
+function hasTakenWords(s: string): bool {
+  return strWord0(s) == TAKEN && strWord2(s) == 0;
+}
+
+/**
+ * Whether `key`, a string of a list of keys, is a deleted one's place. The type of a key is asked where
+ * it is needed (`holdsString(k) && !holdsDynamic(k) && slotSize<K>() == STRING_BYTES`: a union's has a
+ * tag too), as only the intrinsics don't read the `k` they are given, and a deleted object is none. A
+ * template gives a string itself: a cast of a type parameter's value, to a string or from one, would
+ * count every map's keys as values the program holds as an `any`.
+ */
+@inline("always")
+export function isGone<K>(key: K): bool {
+  const text = `${key}`;
+  return hasTakenWords(text);
+}

@@ -2,7 +2,8 @@
 //! `(x) => T | Promise<T, E>` (a sync-or-async callback), and `E` of a callback's `throws E`.
 //! Nothing in the arguments' types fixes `E` before the function is checked against the
 //! union, so a trial check of the argument finds it ([`FnCx::infer_union_error`]); one nothing
-//! fixes is `never` (`args::default_slots`).
+//! fixes is `never` (`args::default_slots`). Several arguments fix it together: `E` of `both(f: ()
+//! => Promise<T, E>, g: () => Promise<T, E>)` is what either rejects with (#7440).
 
 use rustc_hash::FxHashSet;
 use velt_syntax::ast;
@@ -141,6 +142,60 @@ impl FnCx<'_, '_> {
         }
         open
     }
+
+    /// The error type parameters of `pty`, the next argument's parameter type, that earlier
+    /// arguments fixed (not in `given`, those fixed before any argument), with what they fixed
+    /// them to: unknown again in `slots`, so that the argument is checked for errors of its own,
+    /// until [`Self::join_error_slots`].
+    pub(super) fn open_error_slots(
+        &mut self,
+        pty: TyId,
+        slots: &mut [Option<TyId>],
+        given: &[bool],
+    ) -> Vec<(usize, TyId)> {
+        if !self.cx.ty.mentions_param(pty) {
+            return vec![];
+        }
+        let mut opened = vec![];
+        for (k, slot) in slots.iter_mut().enumerate() {
+            let fixed = slot.filter(|_| !given.get(k).copied().unwrap_or(true));
+            if let Some(t) = fixed.filter(|_| error_only(self.cx, pty, k as u32)) {
+                *slot = None;
+                opened.push((k, t));
+            }
+        }
+        opened
+    }
+
+    /// The slots `opened` ([`Self::open_error_slots`]) hold the errors of the earlier arguments
+    /// and of the one checked since.
+    pub(super) fn join_error_slots(
+        &mut self,
+        opened: Vec<(usize, TyId)>,
+        slots: &mut [Option<TyId>],
+    ) {
+        for (k, before) in opened {
+            let more = slots[k].filter(|&t| t != self.cx.ty.never && t != before);
+            slots[k] = match more {
+                Some(t) if before == self.cx.ty.never => Some(t),
+                Some(t) if self.adds_errors(before, t) => {
+                    self.cx.join_errors(Some(before), Some(t)).or(Some(before))
+                }
+                _ => Some(before),
+            };
+        }
+    }
+
+    /// Has `t` an error `before` doesn't allow, or one not known yet (an error-set variable,
+    /// `throws::vars`, which [`Ctx::error_outside`](crate::ctx::Ctx::error_outside) takes for none)?
+    fn adds_errors(&mut self, before: TyId, t: TyId) -> bool {
+        let open = |cx: &mut crate::ctx::Ctx, m: TyId| cx.err_var(m).is_some();
+        let unknown = match self.cx.union_members(t) {
+            Some(ms) => ms.into_iter().any(|m| open(self.cx, m)),
+            None => open(self.cx, t),
+        };
+        unknown || self.cx.error_outside(Some(before), Some(t)).is_some()
+    }
 }
 
 /// Whether type parameter `k` occurs in `t`, and only as an error type (`Promise<T, E>`'s `E`,
@@ -151,7 +206,7 @@ pub(super) fn error_only(cx: &mut crate::ctx::Ctx, t: TyId, k: u32) -> bool {
 }
 
 /// Whether type parameter `k` occurs in `t` other than as an error type.
-pub(super) fn occurs_plain(cx: &mut crate::ctx::Ctx, t: TyId, k: u32) -> bool {
+pub(crate) fn occurs_plain(cx: &mut crate::ctx::Ctx, t: TyId, k: u32) -> bool {
     param_uses(cx, t, k).1
 }
 
@@ -181,6 +236,19 @@ pub(super) fn union_member_only(cx: &mut crate::ctx::Ctx, t: TyId, k: u32) -> Op
         }
     }
     Some(member)
+}
+
+/// Is type parameter `k` a member of the union one of `tys` is, and nothing else in them
+/// ([`union_member_only`])?
+pub(super) fn member_only(cx: &mut crate::ctx::Ctx, tys: &[TyId], k: u32) -> bool {
+    let mut any_member = false;
+    for t in tys {
+        match union_member_only(cx, *t, k) {
+            Some(m) => any_member |= m,
+            None => return false,
+        }
+    }
+    any_member
 }
 
 /// (occurs as an error type, occurs elsewhere) for type parameter `k` in `t`. A union is
@@ -213,9 +281,9 @@ fn param_uses_in(
         }
         return;
     }
-    // `k` as an error type (a promise's `E`, a function type's `throws`).
-    let error_pos =
-        |cx: &crate::ctx::Ctx, e: TyId| matches!(cx.ty.kind(e), TyKind::Param(n) if *n == k);
+    // `k` as an error type (a promise's `E`, a function type's `throws`), also beside the
+    // variables of the errors stored there (`Ctx::error_param`).
+    let error_pos = |cx: &mut crate::ctx::Ctx, e: TyId| cx.error_param(e) == Some(k);
     match cx.ty.kind(t).clone() {
         TyKind::Param(n) => acc.1 |= n == k,
         TyKind::Promise(v, e) => {

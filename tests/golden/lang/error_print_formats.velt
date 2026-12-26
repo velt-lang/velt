@@ -1,0 +1,18 @@
+// An error as an argument of a format (#4598): %o with its hidden properties, %O, %s, and the text
+// an error converts to, which stays `name: message`.
+
+class MyError extends Error {}
+class Coded extends Error {
+  code = 7;
+}
+
+console.log("%o", new Error("boom"));
+console.log("%o", new Coded("boom"));
+console.log("%o", new Error("out", { cause: "c" }));
+console.log("%O|%O", new Error("boom"), new Coded("boom"));
+console.log("%s|%s", new Error("boom"), new Coded("boom"));
+console.log("%s|%s", new MyError("boom"), 1);
+console.log("%j", new Coded("j"));
+console.log("rest", new Coded("boom"));
+console.log("%s", { e: new Coded("in") });
+console.log(`${new Coded("text")}`, String(new MyError("s")), "" + new TypeError("t"));

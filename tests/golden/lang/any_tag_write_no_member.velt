@@ -1,0 +1,16 @@
+// A tag written through `any` that no member the object can be has: the program stops where it reads
+// the value as the union (#7010). Until then it goes on.
+type A = { kind: "a"; n: number };
+type B = { kind: "b"; s: string };
+type U = A | B;
+
+const y: any = { kind: "b", s: "q" };
+const u: U = y;
+y.s = "r";
+console.log(u.kind === "b" ? u.s : "");
+y.kind = "c";
+console.log(y.kind, y.s);
+y.kind = "b";
+console.log(u.kind);
+y.kind = "c";
+console.log(u.kind);

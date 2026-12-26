@@ -309,11 +309,11 @@ fn program(extra: Extra, form: Form) -> Program {
         Extra::EscapesIndirect => {
             let (e, pe) = (f.local(Ty::Ptr), f.local(Ty::Ptr));
             f.assign(entry, pe, Rvalue::AddrOf(Place::local(e)));
-            let callee = Callee::Ptr {
-                target: Operand::Const(Const::Func(stash), Ty::Ptr),
-                params: vec![Ty::Ptr, Ty::Ptr],
-                ret: Ty::Unit,
-            };
+            let callee = Callee::ptr(
+                Operand::Const(Const::Func(stash), Ty::Ptr),
+                vec![Ty::Ptr, Ty::Ptr],
+                Ty::Unit,
+            );
             start = f.call(entry, callee, vec![copy_local(p), copy_local(pe)], None);
             f.assign(start, back, Rvalue::Use(copy_local(e)));
         }

@@ -120,9 +120,8 @@ fn steps(case: &Path) -> Vec<PathBuf> {
 /// Put a step's files (all but `expect`) into the program directory the way an editor saves:
 /// each file is written to a temporary name and renamed into place, so `velt dev` never sees
 /// it half-written, and files new to the directory come first, so a module exists before the
-/// files that import it change. Written now, they get the current time as their mtime (a copy
-/// would keep the source's, and two versions with the same length and checkout time would look
-/// unchanged).
+/// files that import it change. They get the current time as their mtime (a copy keeps the
+/// source's, and two versions with the same length and checkout time would look unchanged).
 /// The project the cases run in: their servers are packages/http-server's, a path dependency.
 fn manifest(dir: &Path) {
     let manifest = dir.join("package.velt");
@@ -491,6 +490,7 @@ reload_goldens! {
     struct_field
     swap_in_a_round
     text_between_tags
+    throwing_callback
     told_of_swaps
     type_changes
     view_shapes
