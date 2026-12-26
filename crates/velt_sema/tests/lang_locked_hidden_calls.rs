@@ -185,3 +185,90 @@ console.log(m.with((v) => {run} as string));
         );
     }
 }
+
+/// A callback that does `run` with `x`, an `any` or `unknown` that a function `f` is given and that
+/// holds an object of a class with `member`, whose `BODY` changes a module variable (#7588).
+fn dynamic(member: &str, body: &str, ty: &str, run: &str) -> String {
+    let member = member.replace("BODY", body);
+    format!(
+        "let calls = 0;
+class Item {{ n = 1; {member} }}
+const m = shared(new Mutex<{{ n: number }}>({{ n: 1 }}));
+function f(x: {ty}, k: string): void {{ m.with((v) => {{ {run} }}); }}
+const item: {ty} = {given};
+f(item, \"g\");
+console.log(typeof item);
+",
+        given = if ty.ends_with("[]") {
+            "[new Item()]"
+        } else {
+            "new Item()"
+        },
+    )
+}
+
+const STATE: &str = "calls += 1;";
+const NUMBER: &str = "valueOf(): number { BODY return 1; }";
+const PRIMITIVE: &str = "[Symbol.toPrimitive](hint: string): number { BODY return 1; }";
+const DISPOSE: &str = "[Symbol.dispose](): void { BODY }";
+const INSPECT: &str = "[Symbol.for(\"nodejs.util.inspect.custom\")](): string { BODY return 'i'; }";
+
+/// What runs a method of the object that `x` holds, by a name the callback doesn't say.
+const UNSAID: [(&str, &str, &str); 18] = [
+    (NUMBER, "any", "v.n += Number(x);"),
+    (NUMBER, "any", "v.n = x + v.n;"),
+    (NUMBER, "any", "if (x < v.n) v.n = 0;"),
+    (NUMBER, "any", "if (x == v.n) v.n = 0;"),
+    (NUMBER, "any", "v.n = -x;"),
+    (PRIMITIVE, "any", "v.n += Number(x);"),
+    (GETTER, "any", "console.log(x[k]);"),
+    (
+        GETTER,
+        "any",
+        "const o: any = { ...x }; console.log(typeof o);",
+    ),
+    (GETTER, "any", "v.n = JSON.stringify(x).length;"),
+    (SETTER, "any", "x[k] = 'q';"),
+    (JSON, "unknown", "v.n = JSON.stringify({ x }).length;"),
+    (TEXT, "unknown", "v.n = `${x}`.length;"),
+    (TEXT, "unknown[]", "v.n = x.map((y) => String(y)).length;"),
+    (INSPECT, "unknown", "console.log(x);"),
+    (INSPECT, "any", "console.log(x);"),
+    (DISPOSE, "unknown[]", "x.length = 0;"),
+    (DISPOSE, "any[]", "x.pop();"),
+    (DISPOSE, "unknown[]", "x[0] = null;"),
+];
+
+#[test]
+fn what_an_any_runs_without_being_asked_uses_no_module_state() {
+    for (member, ty, run) in UNSAID {
+        let e = err_src(&dynamic(member, STATE, ty, run));
+        assert!(
+            e.contains("may use module state: it uses `calls`"),
+            "{ty}, {run}: {e}"
+        );
+        ok_src(&dynamic(member, "this.n += 0;", ty, run));
+    }
+}
+
+/// A getter of an object literal is one too, and a class no `any` holds is none.
+#[test]
+fn only_what_an_any_can_hold_counts() {
+    let list = |given: &str| {
+        format!(
+            "let calls = 0;
+class Item {{ n = 1; valueOf(): number {{ calls += 1; return 1; }} }}
+const m = shared(new Mutex<{{ n: number }}>({{ n: 1 }}));
+function f(x: any): void {{ m.with((v) => {{ v.n = JSON.stringify(x).length + Number(x); }}); }}
+const item = new Item();
+f({given});
+console.log(item.valueOf(), calls);
+"
+        )
+    };
+    ok_src(&list("3"));
+    let e = err_src(&list("item"));
+    assert!(e.contains("may use module state: it uses `calls`"), "{e}");
+    let e = err_src(&list("{ a: 1, get b(): number { calls += 1; return 2; } }"));
+    assert!(e.contains("may use module state"), "{e}");
+}
