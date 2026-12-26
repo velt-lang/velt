@@ -463,6 +463,9 @@ impl<'h> Cx<'h> {
             }
             _ => super::FnLower::build(self, work),
         };
+        if cfg!(debug_assertions) {
+            self.same_header(work, &func);
+        }
         let func = self.finish_shared(fid, func, shared, deferred_mark);
         self.cur_mode = outer_mode;
         self.cur_def = outer;
