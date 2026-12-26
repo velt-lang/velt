@@ -135,7 +135,10 @@ pub(super) struct Asking {
 impl Asking {
     pub(super) fn new(lits: &Rc<Literals>) -> Asking {
         Asking {
-            any: asking(lits),
+            any: Memo {
+                any_field: true,
+                ..asking(lits)
+            },
             sure: None,
         }
     }
