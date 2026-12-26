@@ -1,8 +1,7 @@
 //! The syntax rules: one walk over each module ([`velt_syntax::visit`]) hands every node to the
 //! rules that look at its kind.
 //!
-//! - [`types`]: `velt-number-type`, `bool-type`, `promise-error-type`, and suffixes in literal
-//!   types (`number-suffix`);
+//! - [`types`]: `velt-number-type`, `bool-type`, and suffixes in literal types (`number-suffix`);
 //! - [`exprs`]: `number-suffix`, `int-cast`, named object literals (`struct`);
 //! - [`decls`]: `struct`, `extend`, `throws`, `interface-body`, `declare-fn`, `decorator`;
 //! - [`imports`]: `velt-import`, `outside-import`, `jsx-provider`;
@@ -28,16 +27,9 @@ pub(crate) fn lint_module(module: &LintModule, scope: &[&Path]) -> Vec<Finding> 
     let mut walk = Walk {
         cx: Cx::new(module.src),
         cast_targets: HashSet::new(),
-        bodied_returns: HashSet::new(),
     };
     visit::walk_module(module.ast, &mut walk);
     let mut cx = walk.cx;
-    for f in &mut cx.findings {
-        if f.code == types::PROMISE_ERROR && !walk.bodied_returns.contains(&(f.span.lo, f.span.hi))
-        {
-            types::promise_error_without_body(f);
-        }
-    }
     imports::check(module, scope, &mut cx);
     jsx_pragma::check(module, &mut cx);
     cx.findings
@@ -49,17 +41,6 @@ struct Walk<'a> {
     /// Targets of `as` casts to integer types, which `int-cast` reports as a whole (so
     /// `velt-number-type` skips them).
     cast_targets: HashSet<(u32, u32)>,
-    /// Return types of functions, methods and arrows with a body, where Velt infers what a
-    /// promise rejects with (so `promise-error-type` has a fix there only).
-    bodied_returns: HashSet<(u32, u32)>,
-}
-
-impl Walk<'_> {
-    fn bodied_return(&mut self, ret: Option<&ast::TypeExpr>) {
-        if let Some(t) = ret {
-            self.bodied_returns.insert((t.span.lo, t.span.hi));
-        }
-    }
 }
 
 impl<'a> Visit<'a> for Walk<'a> {
@@ -68,7 +49,6 @@ impl<'a> Visit<'a> for Walk<'a> {
     }
 
     fn function(&mut self, sig: &'a ast::FnSig, _body: &'a ast::Block) {
-        self.bodied_return(sig.ret.as_ref());
         if sig.is_unsafe {
             let at = self.cx.keyword(sig.span, "unsafe");
             unsafe_code(at, &mut self.cx);
@@ -108,8 +88,7 @@ impl<'a> Visit<'a> for Walk<'a> {
             let at = self.cx.keyword(e.span, "unsafe");
             unsafe_code(at, &mut self.cx);
         }
-        if let ast::ExprKind::Arrow { params, ret, .. } = &e.kind {
-            self.bodied_return(ret.as_ref());
+        if let ast::ExprKind::Arrow { params, .. } = &e.kind {
             // `walk_module` leaves arrow parameter defaults out.
             for default in params.iter().filter_map(|p| p.default.as_ref()) {
                 visit::walk_expr(default, self);

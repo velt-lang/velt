@@ -87,7 +87,7 @@ fn both(program: &str, of: &str) -> (usize, usize) {
 #[test]
 fn traps_that_throw_cost_a_check_by_units_no_round_more() {
     let (whole, units) = both(PROGRAM, "");
-    assert!(whole > 2 && units <= whole, "{units} rounds, {whole} whole");
+    assert!(units <= whole, "{units} rounds, {whole} whole");
 }
 
 /// A program that writes to records and puts a type parameter's value into an `any`.

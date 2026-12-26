@@ -167,6 +167,7 @@ fn note_std_subclasses(cx: &mut Ctx, new: &[bool]) -> Vec<DefId> {
         let noted = cx.lazy.subclasses.entry(*base).or_default();
         noted.extend(of_new);
     }
+    late.retain(|&s| super::std_uses::lives_with_its_base(cx, s));
     late.sort();
     late
 }

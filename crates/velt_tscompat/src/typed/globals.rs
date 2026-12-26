@@ -45,7 +45,7 @@ pub(super) fn ident(id: &ast::Ident, t: &mut Typed) {
 
 /// A written type naming a Velt-only prelude type (`JsonValue`, `Mutex<T>`, `shared<T>`).
 pub(super) fn ty(ty: &ast::TypeExpr, t: &mut Typed) {
-    let ast::TypeExprKind::Named { path, args } = &ty.kind else {
+    let ast::TypeExprKind::Named { path, .. } = &ty.kind else {
         return;
     };
     if let [ns, name] = path.as_slice() {
@@ -58,8 +58,6 @@ pub(super) fn ty(ty: &ast::TypeExpr, t: &mut Typed) {
     let [name] = path.as_slice() else { return };
     let def = t.def(name.span);
     let hint = match &def {
-        // TypeScript's own form, without Velt's second argument (the error type).
-        Some(_) if name.name == "PromiseSettledResult" && args.len() == 1 => None,
         Some(d) if t.is_std(d) && d.kind.is_type() => velt_global(&name.name),
         Some(_) => None,
         None => VELT_BUILTIN_TYPES
