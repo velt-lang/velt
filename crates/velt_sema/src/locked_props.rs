@@ -27,11 +27,96 @@ use crate::hir::{self, DefId, ExprKind as E, TyId, TyKind};
 thread_local! {
     /// The answers of [`holds_dynamic`] in this pass ([`reset`]).
     static MEMO: RefCell<FxHashMap<TyId, bool>> = RefCell::new(FxHashMap::default());
+    /// Those of [`may_hold_record`].
+    static RECORDS: RefCell<FxHashMap<TyId, bool>> = RefCell::new(FxHashMap::default());
 }
 
-/// Forget the answers of [`holds_dynamic`]: another program's types.
+/// Forget the answers of [`holds_dynamic`] and [`may_hold_record`]: another program's types.
 pub(crate) fn reset() {
     MEMO.with(|m| m.borrow_mut().clear());
+    RECORDS.with(|m| m.borrow_mut().clear());
+}
+
+/// May a value of type `t` be or hold a record (or be of any type: a type parameter)?
+fn may_hold_record(cx: &Ctx, t: TyId) -> bool {
+    if let Some(known) = RECORDS.with(|m| m.borrow().get(&t).copied()) {
+        return known;
+    }
+    let (mut todo, mut seen) = (vec![t], FxHashSet::default());
+    let mut found = false;
+    while let Some(x) = todo.pop() {
+        if !seen.insert(x) {
+            continue;
+        }
+        let known = RECORDS.with(|m| m.borrow().get(&x).copied());
+        let any = matches!(cx.ty.kind(x), TyKind::Param(_) | TyKind::Op(..));
+        found = known.unwrap_or(any || crate::body::lazy_std::record_args(cx, x).is_some());
+        if found {
+            break;
+        }
+        // (What an `any` holds is converted first, by itself.)
+        if known.is_none() && cx.dynamic(x).is_none() {
+            todo.extend(parts(cx, x));
+        }
+    }
+    RECORDS.with(|m| {
+        let mut m = m.borrow_mut();
+        match found {
+            true => _ = m.insert(t, true),
+            // None of those reached is or holds one either.
+            false => m.extend(seen.into_iter().map(|x| (x, false))),
+        }
+    });
+    found
+}
+
+/// May type `t` be or hold a record whose values may hold records in turn (or be of any type)? In a view of
+/// one a read converts the value it finds to a record.
+pub(crate) fn record_of_records(cx: &Ctx, t: TyId) -> bool {
+    let (mut todo, mut seen) = (vec![t], FxHashSet::default());
+    while let Some(x) = todo.pop() {
+        if !seen.insert(x) {
+            continue;
+        }
+        if matches!(cx.ty.kind(x), TyKind::Param(_) | TyKind::Op(..)) {
+            return true;
+        }
+        match crate::body::lazy_std::record_args(cx, x) {
+            Some((_, v)) if may_hold_record(cx, v) => return true,
+            Some(_) => {}
+            None if cx.dynamic(x).is_some() => {}
+            None => todo.extend(parts(cx, x)),
+        }
+    }
+    false
+}
+
+/// The types of the values a value of type `t` holds: elements, map keys and values, fields, a union's
+/// members, and for an interface the types that implement it.
+fn parts(cx: &Ctx, t: TyId) -> Vec<TyId> {
+    match cx.ty.kind(t).clone() {
+        TyKind::Array(x) | TyKind::Option(x, _) | TyKind::Shared(x) | TyKind::Promise(x, _) => {
+            vec![x]
+        }
+        TyKind::Map(k, v) | TyKind::Result(k, v) => vec![k, v],
+        TyKind::Tuple(xs) => xs,
+        TyKind::Adt(d, args) => (cx.adt(d).into_iter())
+            .flat_map(|a| a.fields.iter().map(|f| f.ty))
+            .chain(
+                (cx.enum_info(d).into_iter())
+                    .flat_map(|e| e.variants.iter().flat_map(|v| v.payload.iter().copied())),
+            )
+            // A field of a generic type names its parameter: `args` has the type.
+            .filter(|&f| !matches!(cx.ty.kind(f), TyKind::Param(_)))
+            .chain(args)
+            .collect(),
+        TyKind::Dyn(i, args) => (cx.impls.iter())
+            .filter(|x| x.iface == i)
+            .map(|x| x.ty)
+            .chain(args)
+            .collect(),
+        _ => vec![],
+    }
 }
 
 /// Does a value of type `t` hold an `any` / `unknown` by itself or through its parts? A type
@@ -246,6 +331,11 @@ impl Proxies {
             E::ToDyn { expr, .. } => self.dynamic.push(expr.ty),
             _ => {}
         }
+    }
+
+    /// The types the program converts an `any` to.
+    pub(crate) fn targets(&self) -> &[TyId] {
+        &self.targets
     }
 
     pub(crate) fn add(&mut self, o: Proxies) {

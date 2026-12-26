@@ -34,6 +34,7 @@ impl Boxing {
             any_try_writes,
             any_members,
             fn_props,
+            fn_views,
             any_has,
             any_delete,
             array_owners,

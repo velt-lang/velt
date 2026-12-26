@@ -110,6 +110,11 @@ pub(super) struct Boxing {
     /// and every `with`, `read` and `write` takes the module lock first
     /// (std/lang/hooks/sched_module.velt `withStart`), since a callback may reach them.
     pub(super) fn_props: Known<bool>,
+    /// The program converts an `any` to a record and holds functions as `any`: the record may be the
+    /// live view of a declared function, one for every task (record_view.rs `record_view_key`), and
+    /// module state as its properties are. A callback may make one, so the `with`s take the module
+    /// lock first, as for [`Boxing::fn_props`].
+    pub(super) fn_views: Known<bool>,
     /// The program tests `key in x` on an `any` (`AnyHas`): the `any` tables have the `has`
     /// slot (any_has.rs).
     pub(super) any_has: Known<bool>,
@@ -555,9 +560,9 @@ impl Cx<'_> {
         self.shared_locks.clear();
         // A function that may get properties through `any` needs an identity to carry them
         // (any_fn_props.rs): in a program that writes through `any` and holds functions there.
-        let fn_props = self.facts.any_set.get()
-            && (self.facts.dyn_types.iter())
-                .any(|t| matches!(self.kind(*t), TyKind::FnPtr { .. } | TyKind::Closure(_)));
+        let held_fn = (self.facts.dyn_types.iter())
+            .any(|t| matches!(self.kind(*t), TyKind::FnPtr { .. } | TyKind::Closure(_)));
+        let fn_props = self.facts.any_set.get() && held_fn;
         let callables = self.holds_callables();
         next.callable_anys |= callables;
         next.fn_identity |= self.facts.fn_compared.get() || fn_props;
@@ -624,6 +629,7 @@ impl Cx<'_> {
         self.close_item_views();
         // Before the proxies: a record view's type is not proxiable (`proxiable_in`).
         self.close_record_views(&mut next);
+        next.fn_views |= held_fn && !next.record_views.is_empty();
         self.close_record_shaped(&mut next);
         self.close_proxies(&mut next);
         self.close_array_views(&mut next);
