@@ -454,12 +454,13 @@ async function main() {
     }
 }
 
-/// What only the TLS client or server in Velt holds: their modules' definitions in the VIR.
+/// What only the TLS client or server in Velt holds: their modules' functions, by the symbols they
+/// have in the VIR (`each_end_of_tls_builds_none_of_the_other` finds each in a program that has it).
 const TLS_MARKERS: &[&str] = &[
-    "std/net/tls/fd_client::",
-    "std/net/tls/client_handshake::",
-    "std/net/tls/fd_server::",
-    "std/net/tls/server_handshake::",
+    "10fd__clientN",
+    "17client__handshakeN",
+    "10fd__serverN",
+    "17server__handshakeN",
 ];
 
 /// The TLS client's mark in a program's VIR.
@@ -472,6 +473,57 @@ fn assert_no_tls(program: &str, what: &str) {
             !program.contains(marker),
             "{marker}: {what} has the TLS code (#2392: loaded by reachability)"
         );
+    }
+}
+
+/// What only a TLS client has: its module, its handshake and the checks of a server's certificate.
+const CLIENT_CODE: &[&str] = &["10fd__clientN", "17client__handshakeN", "8verifierN"];
+/// What only a TLS server has.
+const SERVER_CODE: &[&str] = &["10fd__serverN", "17server__handshakeN"];
+
+/// A program that only listens with TLS builds none of the TLS client, and one that only connects
+/// none of the server: the engine both share drives a handshake through an interface
+/// (`ClientSteps`, `ServerSteps`).
+#[test]
+fn each_end_of_tls_builds_none_of_the_other() {
+    let dir = test_dir::TestDir::new();
+    let write = |name: &str, body: &str| {
+        let src = format!("import {{ connectTls, listenTls }} from \"velt/net\";\nimport {{ TEST_CA, TEST_CERT, TEST_KEY }} from \"./_tls\";\n\nasync function main() {{\n{body}}}\n");
+        std::fs::write(dir.path().join(format!("{name}.velt")), src).unwrap();
+    };
+    std::fs::write(dir.path().join("_tls.velt"), tls_material()).unwrap();
+    write(
+        "serves",
+        "  const l = await listenTls(\"127.0.0.1:0\", { cert: TEST_CERT, key: TEST_KEY });
+  const c = await l.accept();
+  await c.writeBytes(await c.read());
+  c.close();
+",
+    );
+    write(
+        "connects",
+        "  const c = await connectTls(\"localhost:1\", { ca: TEST_CA });
+  await c.write(await c.readString());
+  c.close();
+",
+    );
+    for (name, has, lacks) in [
+        ("serves", SERVER_CODE, CLIENT_CODE),
+        ("connects", CLIENT_CODE, SERVER_CODE),
+    ] {
+        let program = vir(dir.path(), Some(name));
+        for marker in has {
+            assert!(
+                program.contains(marker),
+                "{marker}: not in a program that {name}"
+            );
+        }
+        for marker in lacks {
+            assert!(
+                !program.contains(marker),
+                "{marker}: in a program that only {name}"
+            );
+        }
     }
 }
 
