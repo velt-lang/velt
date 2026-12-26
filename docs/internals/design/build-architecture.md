@@ -97,7 +97,7 @@ off. A program
 built from the unit does the same as one built without it but is not byte for byte the same, so
 debug builds of one source may differ between machines, or before and after the unit is made. A
 release build is the same for the same inputs, so it takes the unit only when asked to
-(`all_std::by_default`). The unit is made on the user's machine, by `velt cache warm`, which the installers start in the background; no release
+(`all_std::by_default`). The unit is made on the user's machine, by `velt cache warm`, which the installers start in the background, or in the background by the first debug build that lacks it (veltc `driver/units_background.rs`); no release
 carries one. It is in the build cache (`std-unit/`, the newest three), or in `VELT_UNITS_DISK`. A
 check never makes one and never waits for one. Its key has the compiler's executable, the contents
 of every std file, the build's conditions, what the source scans found and the unit's format, so

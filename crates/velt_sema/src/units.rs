@@ -25,6 +25,7 @@ pub(crate) mod codec;
 pub(crate) mod disk;
 pub(crate) mod glue;
 pub(crate) mod imports;
+pub(crate) mod made;
 pub(crate) mod modes;
 pub(crate) mod raised;
 pub(crate) mod std_calls;

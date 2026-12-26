@@ -159,13 +159,13 @@ pub(crate) fn keep(
         return;
     };
     let facts = of(call_sigs_input, loaded, overloads);
-    if read(&path).as_ref() != Some(&facts) {
-        write(&path, &facts);
+    if read(&path).as_ref() != Some(&facts) && !write(&path, &facts) {
+        super::made::have(false);
     }
 }
 
-/// Write `facts` to `path`: written to a temporary file, then renamed into place.
-fn write(path: &Path, facts: &StdFacts) {
+/// Write `facts` to `path`: written to a temporary file, then renamed into place. Did it work?
+fn write(path: &Path, facts: &StdFacts) -> bool {
     let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
     let written = path
         .parent()
@@ -175,6 +175,7 @@ fn write(path: &Path, facts: &StdFacts) {
     if !written {
         let _ = std::fs::remove_file(&tmp);
     }
+    written
 }
 
 #[cfg(test)]
