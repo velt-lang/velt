@@ -124,7 +124,6 @@ impl FnLower<'_, '_> {
                     "ICE: spawned call did not take transfer_call"
                 );
                 self.pop_scope();
-                self.cell_check_handing(false);
                 self.start_staying(p, &fut, pty);
                 fut
             }

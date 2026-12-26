@@ -18,7 +18,7 @@ use velt_sema::hir::{self, FnDef, PassMode};
 
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
-use super::{cint, FnLower};
+use super::FnLower;
 use crate::vir::{Operand, Place, Proj, Ty};
 
 /// What a cell check reports of a cell ([`FnLower::cell_check`]).
@@ -138,14 +138,6 @@ impl FnLower<'_, '_> {
                 };
             }
             _ => super::ice("a cell check with other arguments"),
-        }
-    }
-
-    /// Report that a call starts (`on`), or is over, whose promise goes to another task with what the
-    /// call was given: the call's copies of these cells are made here, and are that task's.
-    pub(super) fn cell_check_handing(&mut self, on: bool) {
-        if self.cells_checked() {
-            hooks::sched_cell_handing(self, ty::U8::arg(cint(i128::from(on), Ty::U8))).emit(self);
         }
     }
 
