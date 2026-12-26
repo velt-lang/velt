@@ -368,7 +368,7 @@ that a build from the unit runs as Node does: a `for...of` over `this.list` whos
 the program makes a changing one is an error in std's code there.
 
 `VELT_STD_KEEPS=<file>` writes how often each std function a program reaches keeps a value by a share
-or a copy. Kept less by the unit than in a whole build is a body that lends what the program may
+or a copy, and how many of its variables and loops hold nothing. Kept less, or lent more, by the unit than in a whole build is a body that lends what the program may
 replace: `crates/veltc/tests/units_keeps.rs` compares some goldens with every test run, and any shard of
 them with `VELT_UNITS_SHARD=<i>/<n>` and `--ignored`.
 
