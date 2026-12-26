@@ -64,7 +64,8 @@ pub(super) fn pays(sess: &Session, scope: &CheckScope, note: &Note, loaded: &Loa
     } else if let Some(why) = note.many_rounds(scope.check_only) {
         why
     } else if note.unknown(scope.check_only) && size > LARGE_PROGRAM {
-        format!("it has {size} bytes of source and no build before")
+        let what = if scope.check_only { "check" } else { "build" };
+        format!("it has {size} bytes of source and no {what} before")
     } else {
         velt_sema::units_say(format_args!(
             "std's unit costs less for a program with {std} modules of std"

@@ -18,7 +18,8 @@ const PAUSES: (usize, usize) = (3, 20);
 /// What the checks of a program leave for its next one.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Checks {
-    /// The rounds of the last whole check.
+    /// The rounds of the last whole check. They may be those of an earlier edit: where the whole
+    /// check takes fewer since, the program stays by the unit until that takes over twice these.
     whole: Option<usize>,
     /// The rounds of the last check by the unit that took too many.
     unit: usize,
