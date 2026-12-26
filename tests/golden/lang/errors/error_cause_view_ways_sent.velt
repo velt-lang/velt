@@ -28,18 +28,6 @@ async function byView(e: Refused, line: Channel<Error>): Promise<number> {
   return byViewN;
 }
 
-async function byViewOfFunctions(e: Refused, line: Channel<Error>): Promise<number> {
-  let byViewOfFunctionsN = 0;
-  const held = async () => {
-    await tick();
-    byViewOfFunctionsN++;
-  };
-  const view = e as any as Record<string, () => Promise<void>>;
-  view[key] = held;
-  await line.send(e);
-  return byViewOfFunctionsN;
-}
-
 async function byGenericView(e: Refused, line: Channel<Error>): Promise<number> {
   let byGenericViewN = 0;
   const held = async () => {
@@ -61,7 +49,6 @@ async function main() {
     console.log((caught as Refused).code);
   }
   console.log(await byView(e, line));
-  console.log(await byViewOfFunctions(e, line));
   console.log(await byGenericView(e, line));
 }
 

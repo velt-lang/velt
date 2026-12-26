@@ -223,7 +223,12 @@ impl Walk<'_, '_> {
         let read = !self.std && containers::reads_element(self.cx, e);
         match read {
             true => self.read(m, Read::At(self.d, e.span)),
-            false => self.mark_opaque(m),
+            false => {
+                if !self.std {
+                    self.g.origins.entry(m).or_default().insert((self.d, e.ty));
+                }
+                self.mark_opaque(m)
+            }
         }
         read
     }

@@ -182,6 +182,8 @@ pub(super) struct Graph {
     /// Per node, for what the program stores in a field of a dynamic type (`fields`): may a value
     /// the graph can't trace flow in (`fields::Walk::trace`)?
     pub opaque: Vec<bool>,
+    /// The nodes the program gives such a value: in which function, and its type there.
+    pub origins: FxHashMap<usize, FxHashSet<(DefId, TyId)>>,
     /// The same, for a value std's own code gives on (to a callback of the program's).
     pub std_opaque: Vec<bool>,
     /// The keys an object has beside its type's are spread into a record (`Intrinsic::SpreadExtra`).
@@ -277,6 +279,17 @@ impl Graph {
         self.std_opaque.push(false);
         self.inflows.push(vec![]);
         i
+    }
+}
+
+impl Graph {
+    /// A node, made once the graph is built, for a value it can't trace.
+    pub(super) fn untraced_node(&mut self, ty: TyId) -> usize {
+        let n = self.node(Node::Conv(self.nodes.len() as u32), ty);
+        self.unknown[n] = true;
+        self.opaque[n] = true;
+        self.untraced.push(false);
+        n
     }
 }
 

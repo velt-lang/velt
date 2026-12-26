@@ -19,8 +19,8 @@ pub(super) fn takes_out(cx: &crate::ctx::Ctx, e: &Expr) -> bool {
 
 impl Walk<'_, '_> {
     /// Does a call of std's `f` with `args` perhaps copy what one of them holds into the record it is
-    /// given first (`Object.assign(record, o)`)? Not a write of one key, nor a spread into a literal's
-    /// own record, which is no view of an object.
+    /// given first (`Object.assign(record, o)`), one of dynamic values? Not a write of one key, nor a
+    /// spread into a literal's own record, which is no view of an object.
     fn fills_record(&self, f: DefId, args: &[Expr]) -> bool {
         let [record, rest @ ..] = args else {
             return false;
@@ -36,7 +36,10 @@ impl Walk<'_, '_> {
             if !self.g.consts.is_empty()
                 || self.f.body.locals[l.0 as usize].name == crate::body::expr::FRESH_RECORD);
         !fresh
-            && crate::body::lazy_std::record_args(cx, record.ty).is_some()
+            && crate::body::lazy_std::record_args(cx, record.ty).is_some_and(|(_, v)| {
+                super::super::types::mentions_dynamic(cx, v)
+                    || super::super::types::mentions_param(cx, v)
+            })
             && rest.iter().any(|a| super::super::types::hands_fn(cx, a.ty))
             && (cx.try_fn(f)).is_some_and(|i| {
                 cx.scopes[i.module].is_std && !one.iter().any(|k| i.name.ends_with(k))

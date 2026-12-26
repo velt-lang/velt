@@ -9,6 +9,8 @@ use crate::ctx::Ctx;
 use crate::hir::{DefId, TyId};
 
 use super::graph::{Graph, Node};
+use super::instances::instances;
+use super::types;
 
 /// Is function `name` one of std's that write to the object a record is a view of?
 pub(super) fn is_write(name: &str) -> bool {
@@ -24,7 +26,10 @@ pub(super) fn is_write(name: &str) -> bool {
 /// field of a dynamic type, an error's `cause` too. (One written to a member of an `any` is counted by
 /// its name: `graph::fields::finish`.)
 pub(super) fn count_writes(cx: &mut Ctx, g: &mut Graph) {
-    let stores = written(cx, g, g.view_stores.clone());
+    let stores = {
+        let all = g.view_stores.clone();
+        written(cx, g, all)
+    };
     if stores.is_empty() || !g.writes_views && !may_be(cx, g) {
         return;
     }
@@ -35,39 +40,57 @@ pub(super) fn count_writes(cx: &mut Ctx, g: &mut Graph) {
     g.view_values = stores;
 }
 
-/// The values that reach the stores in `stores` from the program's code: std's writes to a record
-/// have theirs from their callers. What std itself copies into one (`Object.assign(record, o)`) may be
-/// anything, in a program that calls what does.
-fn written(cx: &Ctx, g: &Graph, stores: Vec<usize>) -> Vec<usize> {
-    let in_std = |n: usize| match g.nodes[n] {
-        Node::Local(d, _) | Node::Ret(d) => {
-            cx.try_fn(d).is_some_and(|i| cx.scopes[i.module].is_std)
-        }
-        Node::Dyn(k) => {
-            let owner = g.dynamic[k as usize].owner;
-            cx.try_fn(owner).is_some_and(|i| cx.scopes[i.module].is_std)
-        }
-        Node::Conv(_) => true,
-        _ => false,
-    };
+/// The values that reach the stores in `stores` and may be in an object's field of a dynamic type.
+/// Followed back through std's code, which has them from its callers, and through the parameters of
+/// generic functions, to what gives them:
+/// - a value made dynamic for the record it is written to counts, and one of a dynamic type;
+/// - one of any other type doesn't: it was written to a record whose type says what it holds
+///   (`Record<string, () => void>`);
+/// - what the program reads as a dynamic value from where the graph shows no origin (`view[k] =
+///   from[k]` of an `any`) may be any value made one, and so may what std copies into a record of
+///   dynamic values (`Object.assign(view, o)`): the node [`any_value`] stands for both.
+fn written(cx: &mut Ctx, g: &mut Graph, stores: Vec<usize>) -> Vec<usize> {
+    let is_std = |cx: &Ctx, d: DefId| cx.try_fn(d).is_some_and(|i| cx.scopes[i.module].is_std);
     let (mut out, mut work, mut seen) = (vec![], stores, FxHashSet::default());
+    let mut any = false;
+    let mut origins = vec![];
     while let Some(n) = work.pop() {
         if !seen.insert(n) {
             continue;
         }
-        // What the program gives from where the graph shows no origin, which a local of std's own
-        // that is no parameter never is.
-        let own = matches!(g.nodes[n], Node::Local(d, l) if !super::graph::is_param(cx, d, l));
-        let unknown = g.opaque[n] && !own;
-        let copied = g.fills_records && (g.opaque[n] || g.std_opaque[n]);
-        if !in_std(n) || unknown || copied {
-            out.push(n);
-        } else {
+        let (std, passed) = match g.nodes[n] {
+            Node::Local(d, l) => (is_std(cx, d), super::graph::is_param(cx, d, l)),
+            Node::Ret(d) => (is_std(cx, d), false),
+            Node::Dyn(k) => (is_std(cx, g.dynamic[k as usize].owner), false),
+            Node::Conv(_) => (true, false),
+            _ => (false, false),
+        };
+        origins.extend(g.origins.get(&n).into_iter().flatten().copied());
+        any |= std && g.fills_records && (g.opaque[n] || g.std_opaque[n]);
+        let ty = g.tys[n];
+        let open = types::mentions_param(cx, ty);
+        if std || open && passed && !g.srcs[n].is_empty() {
             work.extend(g.srcs[n].iter().map(|&(m, _)| m));
+        } else if open || matches!(g.nodes[n], Node::Dyn(_)) || types::mentions_dynamic(cx, ty) {
+            out.push(n);
         }
+    }
+    // A type parameter's value is one of a dynamic type where a call gives it that.
+    any |= origins.into_iter().any(|(d, t)| {
+        let types = instances(cx, g, d, t);
+        (types.into_iter()).any(|t| types::mentions_dynamic(cx, t) || types::mentions_param(cx, t))
+    });
+    if any {
+        out.extend(any_value(cx, g));
     }
     out.sort_unstable();
     out
+}
+
+/// A node for a value of a dynamic type that the graph can't trace.
+fn any_value(cx: &Ctx, g: &mut Graph) -> Option<usize> {
+    let ty = g.tys.iter().copied().find(|&t| types::is_dynamic(cx, t))?;
+    Some(g.untraced_node(ty))
 }
 
 /// Does the program's code convert an `any` to a type that holds a record, or to one of a type
