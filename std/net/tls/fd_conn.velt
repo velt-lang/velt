@@ -1,24 +1,41 @@
 // velt/net (internal): `FdTlsConn`, a TLS stream on one of the reactor's sockets under the executor
-// in Velt (#2649): the `TlsSession` a `listenTls` `TcpStream` handle stands
-// for there (std/net/tls/fd_ops.velt). It reads and writes the socket's descriptor
-// directly through `TcpStream`'s non-waiting operations, with no task in between: every
-// operation here returns at once, and the caller waits on the socket (readable, drained) without
-// holding the connection's lock. A server's handshake runs the same way, a step each time the
-// socket has something.
+// in Velt (#2649): the `TlsSession` a `listenTls` or `connectTls` `TcpStream` handle stands
+// for there (std/net/tls/fd_ops.velt). It moves bytes between the socket's descriptor and the TLS
+// engine behind its handle (std/net/tls/engine_handle.velt), straight from and to the engine's
+// buffers, with no task in between: every operation here returns at once, and the caller waits on
+// the socket (readable, drained) without holding the connection's lock. A handshake runs the same
+// way, a step each time the socket has something.
 
 import { IoError } from "velt/io/error";
 import { utf8DecodeLossy } from "velt/encoding/utf8";
+import { addressCopy } from "velt/lang/intrinsics";
+import { arrayReserve, arraySetLen } from "velt/lang/intrinsics/array";
+import { ioError } from "velt/native/error";
+import { tcpClose } from "#net-tcp";
 import { incompleteTail } from "velt/net/fd_utf8";
+import { CLOSE_NOTIFY, TlsFailure } from "velt/net/tls/alert";
+import { bytesAt } from "velt/net/tls/bytes_at";
+import * as eng from "velt/net/tls/engine_handle";
 import { READY, TlsSession, WAIT } from "velt/net/tls/fd_session";
-import { DATA, ENDED, NOTHING_YET, TlsEngine } from "velt/net/tls/tls_engine";
-import { ServerSteps } from "velt/net/tls/server_steps";
+import * as b from "velt/net/tls/handle_block";
+import { readAt, writeAt, writeLaterAt } from "velt/net/tls/transport_at";
+import { transportError } from "velt/net/tls/transport_error";
+
+// The operations of the engine that `run` runs.
+const STEP: i32 = 0;
+const LOOK: i32 = 1;
+const FILL: i32 = 2;
 
 /** A TLS stream over the reactor socket `fd`. */
 export class FdTlsConn implements TlsSession {
   private fd: u64;
-  private e: TlsEngine;
-  // The server's handshake until it is done.
-  private hs: ServerSteps | null;
+  // The engine's handle, freed with this object.
+  private e: u64;
+  // Whether the handshake is over.
+  private settled: bool = false;
+  // Whether the engine has nothing to look at before more bytes arrive: they belong where it said
+  // last, as writes don't touch what it reads, so the next try goes straight to the socket.
+  private wants: bool = false;
   // Plaintext written before the write keys, sealed once they are there.
   private pending: u8[] = [];
   // A UTF-8 character cut off at the end of the last `readString` chunk.
@@ -28,12 +45,18 @@ export class FdTlsConn implements TlsSession {
   // Why the connection failed, once it did.
   private failure: IoError | null = null;
 
-  /** The connection `e` on `fd`; `hs` is the server's handshake still to run, or null. */
-  constructor(fd: u64, e: TlsEngine, hs: ServerSteps | null, deadline: number) {
+  /**
+   * The connection of engine `e` on `fd`, which it owns from here on: its handshake runs with the
+   * first operations, until `deadline`.
+   */
+  constructor(fd: u64, e: u64, deadline: number) {
     this.fd = fd;
     this.e = e;
-    this.hs = hs;
-    this.due = hs == null ? 0 : deadline;
+    this.due = deadline;
+  }
+
+  [Symbol.dispose]() {
+    eng.free(this.e);
   }
 
   /** The socket's handle. */
@@ -48,7 +71,90 @@ export class FdTlsConn implements TlsSession {
 
   /** The protocol ALPN chose ("" for none). */
   alpn(): string {
-    return this.e.alpn ?? "";
+    return eng.alpn(this.e);
+  }
+
+  // Sends what the engine has for the socket: now as far as it takes it (`now`), the rest when the
+  // task next waits. The bytes the socket has left to send.
+  private send(now: bool): i64 {
+    const h = this.e as usize;
+    const first = b.load(h, b.OUT_LEN);
+    const n = b.load(h, b.BATCH_LEN);
+    b.sent(h);
+    let left: i64 = 0;
+    if (first > 0) {
+      left = this.sendAt(b.load(h, b.OUT), first, now);
+    }
+    if (n > 0) {
+      left = this.sendAt(b.load(h, b.BATCH), n, now);
+    }
+    return left;
+  }
+
+  private sendAt(p: usize, n: usize, now: bool): i64 {
+    const sent = now && n > 0 ? (writeAt(this.fd, p, n) as usize) : (0 as usize);
+    const r = writeLaterAt(this.fd, p + sent, n - sent);
+    if (r.code !== 0) {
+      throw this.lost(ioError(r.code, r.message));
+    }
+    return r.value as i64;
+  }
+
+  // The transport failed with `e`: so did the connection.
+  private lost(e: IoError): IoError {
+    const err = this.fail(e);
+    tcpClose(this.fd);
+    return err;
+  }
+
+  // Runs operation `op` of the engine, reading from the socket what it asks for: its result, or
+  // MORE while nothing more has arrived.
+  private run(op: i32): i64 {
+    const h = this.e as usize;
+    let got: i64 = 0;
+    while (true) {
+      if (!this.wants) {
+        const r =
+          op == FILL
+            ? eng.fill(this.e, got)
+            : op == STEP ? eng.step(this.e, got) : eng.ready(this.e, got);
+        if (r == eng.FAILED) {
+          throw this.failed();
+        }
+        this.send(false);
+        if (r != eng.MORE) {
+          return r;
+        }
+      }
+      const read = readAt(this.fd, b.load(h, b.WANT), b.load(h, b.WANT_LEN));
+      this.wants = read.code === 0 && read.value < 0;
+      if (read.code !== 0) {
+        throw this.lost(ioError(read.code, read.message));
+      }
+      if (this.wants) {
+        return eng.MORE;
+      }
+      got = read.value == 0 ? b.ENDED_NOW : read.value;
+    }
+  }
+
+  // The engine failed: its alert goes now as far as the socket takes it, which closes next.
+  private failed(): IoError {
+    const e = this.e;
+    const text = eng.errorText(e);
+    const err: IoError =
+      eng.errorIsCut(e)
+        ? new TlsFailure(CLOSE_NOTIFY, text.slice(5), false)
+        : new IoError(eng.errorCode(e), text);
+    if (b.load(e as usize, b.CLOSED) != 0) {
+      try {
+        this.send(true);
+      } catch (ignored) {
+        // The peer may be gone already; the engine's failure is what matters.
+      }
+      tcpClose(this.fd);
+    }
+    return this.fail(err);
   }
 
   /** Steps the handshake with what has arrived and seals what was held back: READY or WAIT. */
@@ -57,38 +163,48 @@ export class FdTlsConn implements TlsSession {
     if (f != null) {
       throw f;
     }
-    const h = this.hs;
-    if (h != null) {
-      try {
-        if (!this.e.tryServerHandshake(h)) {
-          return WAIT;
-        }
-      } catch (e) {
-        throw this.fail(e);
+    if (!this.settled) {
+      // What the client says first.
+      this.send(false);
+      if (this.run(STEP) == eng.MORE) {
+        return WAIT;
       }
-      this.hs = null;
+      this.settled = true;
       this.due = 0;
     }
     if (this.pending.length > 0) {
       const p = this.pending;
       this.pending = [];
-      this.e.out.writeLater(p, 0, p.length);
+      this.seal(bytesAt(p, 0), p.length, false);
     }
     return READY;
   }
 
+  // Seals the `n` bytes at `p` for the socket: the bytes it has left to send.
+  private seal(p: usize, n: usize, now: bool): i64 {
+    if (n == 0) {
+      return this.sendAt(0, 0, false);
+    }
+    let at: usize = 0;
+    let left: i64 = 0;
+    while (at < n) {
+      const took = eng.seal(this.e, p + at, n - at);
+      if (took == eng.FAILED) {
+        throw this.failed();
+      }
+      left = this.send(now);
+      at += took as usize;
+    }
+    return left;
+  }
+
   /** Records the failure `e` (an `IoError`, else EPROTO) and returns it. */
   fail(e: unknown): IoError {
-    const err = e instanceof IoError ? e : new IoError("EPROTO", `TLS: ${e}`);
+    const err = transportError(e);
     if (this.failure == null) {
       this.failure = err;
     }
     return err;
-  }
-
-  // Whether a `tryRead` has something to find that the socket won't announce.
-  private hasBuffered(): bool {
-    return this.failure != null || (this.hs == null && this.e.hasBuffered());
   }
 
   /**
@@ -97,27 +213,31 @@ export class FdTlsConn implements TlsSession {
    * bytes, not at once for bytes already read.
    */
   ready(): bool {
-    if (this.step() == WAIT) {
-      return false;
-    }
-    return this.hasBuffered() || this.e.tryFill() != NOTHING_YET;
+    return this.step() == READY && this.run(LOOK) != eng.MORE;
   }
 
-  /** Reads into `out[start..end]` now: the count, 0 at the end of the stream, -1 for nothing yet. */
-  tryRead(out: u8[], start: usize, end: usize): i64 {
+  // Copies `n` of the `have` bytes `run(FILL)` just found to `p`.
+  private take(p: usize, n: usize, have: i64) {
+    const h = this.e as usize;
+    // SAFETY: the engine has at least `n` bytes at `DATA`, and the caller room for them at `p`.
+    unsafe {
+      addressCopy(p, b.load(h, b.DATA), n);
+    }
+    b.store(h, b.TAKEN, n);
+    this.wants = (n as i64) == have && b.load(h, b.WANT_LEN) > 0;
+  }
+
+  /** Reads up to `room` bytes to `p` now: the count, 0 at the end, -1 for nothing yet. */
+  tryRead(p: usize, room: usize): i64 {
     if (this.step() == WAIT) {
       return -1;
     }
-    const found = this.e.tryFill();
-    if (found == ENDED) {
-      return 0;
+    const have = this.run(FILL);
+    if (have <= 0) {
+      return have;
     }
-    if (found != DATA) {
-      return -1;
-    }
-    const have = this.e.available();
-    const n = have < end - start ? have : end - start;
-    this.e.takeInto(out, start, n);
+    const n = (have as usize) < room ? (have as usize) : room;
+    this.take(p, n, have);
     return n as i64;
   }
 
@@ -126,15 +246,17 @@ export class FdTlsConn implements TlsSession {
     if (this.step() == WAIT) {
       return null;
     }
-    const found = this.e.tryFill();
-    if (found == ENDED) {
-      return [];
-    }
-    if (found != DATA) {
+    const have = this.run(FILL);
+    if (have < 0) {
       return null;
     }
-    const have = this.e.available();
-    return this.e.take(max == 0 || (max as usize) > have ? have : (max as usize));
+    if (have == 0) {
+      return [];
+    }
+    const n = max == 0 || max > (have as u64) ? (have as usize) : (max as usize);
+    const out = Buffer.allocUnsafe(n);
+    this.take(bytesAt(out, 0), n, have);
+    return out;
   }
 
   /**
@@ -162,30 +284,41 @@ export class FdTlsConn implements TlsSession {
     return utf8DecodeLossy(all);
   }
 
-  /** Seals `bytes[from..to]` for the task's next wait (held until the keys): the bytes left. */
-  writeLater(bytes: u8[], from: usize, to: usize): i64 {
+  /** Seals the `n` bytes at `p` for the task's next wait (held until the keys): the bytes left. */
+  writeLater(p: usize, n: usize): i64 {
     if (this.step() == WAIT) {
-      for (let i = from; i < to; i++) {
-        this.pending.push(bytes[i]);
+      const at = this.pending.length;
+      if (n > 0) {
+        // At least doubled, as `push` grows: `arrayReserve` reserves exactly what it is asked for.
+        arrayReserve(this.pending, n > at ? n : at);
+        arraySetLen(this.pending, at + n);
+        // SAFETY: the caller's `n` bytes, and the room just made for them.
+        unsafe {
+          addressCopy(bytesAt(this.pending, at), p, n);
+        }
       }
       return this.pending.length as i64;
     }
-    return this.e.out.writeLater(bytes, from, to);
+    return this.seal(p, n, false);
   }
 
-  /** Writes `bytes[from..to]` now, queueing what the socket doesn't take: 0 before the keys. */
-  tryWrite(bytes: u8[], from: usize, to: usize): i64 {
+  /** Writes the `n` bytes at `p` now, queueing what the socket doesn't take: 0 before the keys. */
+  tryWrite(p: usize, n: usize): i64 {
     if (this.step() == WAIT) {
       return 0;
     }
-    return this.e.out.tryWrite(bytes, from, to);
+    this.seal(p, n, true);
+    return n as i64;
   }
 
   /** Queues close_notify for the task's next wait, once the handshake is done (a failure is kept). */
   shutdown() {
-    if (this.failure == null && this.hs == null) {
+    if (this.failure == null && this.settled) {
       try {
-        this.e.out.shutdownNow();
+        if (eng.shut(this.e) == eng.FAILED) {
+          throw this.failed();
+        }
+        this.send(false);
       } catch (e) {
         this.fail(e);
       }

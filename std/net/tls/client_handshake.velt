@@ -102,6 +102,8 @@ export class ClientHandshake {
   retryHello: u8[];
   /** The client's last flight (Certificate when asked for, Finished), after `FINISHED_DONE`. */
   lastFlight: u8[];
+  /** A ChangeCipherSpec went out already (before the second ClientHello). */
+  ccsSent: bool = false;
   /** The rest of the handshake when the server chose TLS 1.2, else null. */
   tls12: ClientHandshake12 | null;
   // What verifies the server's certificates; null to keep them unchecked.
@@ -136,6 +138,11 @@ export class ClientHandshake {
     const m = clientHello(this.input, false, null, X25519, this.input.publicKey);
     this.add(m);
     return m;
+  }
+
+  /** Whether middlebox compatibility is on (RFC 8446 §D.4): the session id was not empty. */
+  compat(): bool {
+    return this.input.sessionId.length > 0;
   }
 
   /** Whether the server's Finished was checked. */
