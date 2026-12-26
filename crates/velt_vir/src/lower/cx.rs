@@ -130,6 +130,8 @@ pub(super) struct Cx<'h> {
     pub(super) reassigned_slots: Option<FxHashSet<hir::DefId>>,
     /// The fields of object types some code assigns, once asked (index_order.rs).
     pub(super) assigned_fields: Option<index_order::AssignedFields>,
+    /// The types of what the program's own closures captured, once asked (clone_ring.rs).
+    pub(super) captured_types: Option<FxHashSet<TyId>>,
     /// The types whose keys are listed in another order than declared, once asked (key_order.rs).
     pub(super) key_orders: Option<key_order::KeyOrders>,
     /// What each function may store, with what it calls, once asked (write_effects.rs).
@@ -218,6 +220,8 @@ pub(super) struct Cx<'h> {
     pub(super) quiet: FxHashMap<(DefId, quiet::Quiet), bool>,
     /// Memoized `returns_lazy` answers (async_fn/lazy_return.rs).
     pub(super) lazy_returns: FxHashMap<DefId, bool>,
+    /// Memoized `lazy_hands` answers (async_fn/hand.rs).
+    pub(super) lazy_hands: FxHashMap<DefId, u32>,
     /// The fields written after their object was made, once asked (replaceable.rs).
     pub(super) field_writes: Option<std::rc::Rc<replaceable::FieldWrites>>,
     /// The params that may reach a function value, once asked: the HIR doesn't change between
@@ -229,6 +233,9 @@ pub(super) struct Cx<'h> {
     pub(super) known_calls: Option<std::rc::Rc<super::known_calls::KnownCalls>>,
     /// What direct callees write, once asked (callee_stores.rs).
     pub(super) callee_stores: FxHashMap<u32, Option<std::rc::Rc<super::callee_stores::Stores>>>,
+    /// The functions built with each answer about what a function writes; `None` stands for a
+    /// question outside of any (kept_answers.rs `Cx::note_reader`).
+    pub(super) readers: FxHashMap<kept::About, FxHashSet<Option<FuncId>>>,
     /// Whether each tuple a function returns is one it just made, once asked (plain_tuples.rs).
     pub(super) plain_returns: FxHashMap<DefId, bool>,
     /// Whether a function returns nothing but tuple literals, once asked (apart_returns.rs).

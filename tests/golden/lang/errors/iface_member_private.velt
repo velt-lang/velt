@@ -1,0 +1,70 @@
+// The members of an interface are public: a class's private method, accessor or field, its own or a
+// base class's, doesn't stand in for one, with a default or without (#7232).
+interface Go {
+  go(): string;
+}
+
+interface Default {
+  go(): string {
+    return "default";
+  }
+}
+
+interface Named {
+  name: string;
+}
+
+interface Label {
+  get label(): string {
+    return "default";
+  }
+}
+
+class Base {
+  private go(): string {
+    return "private";
+  }
+  private name: string = "private";
+  private get label(): string {
+    return "private";
+  }
+  all(): string {
+    return this.go() + this.name + this.label;
+  }
+}
+
+class A extends Base implements Go {}
+
+class B extends Base implements Default {}
+
+class C extends Base implements Named {}
+
+class D extends Base implements Label {}
+
+class E implements Default {
+  private go(): string {
+    return "private";
+  }
+  all(): string {
+    return this.go();
+  }
+}
+
+class F implements Label {
+  constructor(private label: string) {}
+  all(): string {
+    return this.label;
+  }
+}
+
+// A `#go` is another member.
+class G implements Default {
+  #go(): string {
+    return "private";
+  }
+  all(): string {
+    return this.#go();
+  }
+}
+
+function main() {}

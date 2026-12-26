@@ -205,7 +205,7 @@ function runOther(e: usize, k: usize, fl: u32): void {
   if ((fl & t.TOUCHED) !== 0) {
     mod.enter();
   }
-  iso.enterIf(e, fl);
+  iso.enterIf(e, k, fl);
   if ((fl & t.CANCEL) !== 0 && lt.lastPoll(k)) {
     // Nothing can wake it: its root is dropped, not polled (sched_task_lost.velt).
   } else if ((fl & t.LOCALS) !== 0) {
@@ -331,6 +331,7 @@ function runEnd(e: usize, k: usize, mode: u32): void {
   } else if (t.has(k, t.ROOT_DONE) && m.ld(k + t.T_LOCALS) === 0) {
     // What its microtasks and promises recorded in the cycle collector's root set after its root
     // was done (`dn.rootDone` collected the rest).
+    iso.endedIf(e, k, end);
     cy.taskEnded(e, k);
     dn.finish(e, k);
     return;

@@ -119,9 +119,11 @@ pub(crate) struct Found {
 /// (`crate::par`).
 pub(crate) fn program(modules: &[crate::SourceModule]) -> Found {
     // Std is not scanned: neither weighed nor mapped, so a small program starts no threads.
-    let own: Vec<&crate::SourceModule> = modules.iter().filter(|m| !m.is_std).collect();
-    let weight = crate::par::module_weight(own.iter().copied());
-    let scans = crate::par::map(&own, weight, |m| {
+    let own: Vec<_> = (modules.iter().enumerate())
+        .filter(|(_, m)| !m.is_std)
+        .map(|(i, m)| (i, m, ()))
+        .collect();
+    let scans = crate::kept_scans::map("source_scans", &own, |(_, m, ())| {
         let mut scan = Scan::default();
         walk_module(&m.ast, &mut scan);
         let flags = [
@@ -130,20 +132,17 @@ pub(crate) fn program(modules: &[crate::SourceModule]) -> Found {
             scan.accessors,
             scan.throws,
         ];
-        (flags, scan.in_keys, scan.unions.found())
+        let keys: Vec<String> = scan.in_keys.iter().map(|k| k.to_string()).collect();
+        (flags, keys, scan.unions.found())
     });
-    let any = |k: usize| scans.iter().any(|(s, ..)| s[k]);
-    let keys = scans
-        .iter()
-        .flat_map(|(_, keys, _)| keys)
-        .map(|k| k.to_string())
-        .collect();
+    let any = |k: usize| scans.iter().any(|s| s.0[k]);
+    let keys = scans.iter().flat_map(|s| s.1.iter().cloned()).collect();
     Found {
         null_proto: any(0),
         ctor_reads: any(1),
         record_accessors: any(2),
         gen_throw: any(3),
-        void_members_kept: nullable_unions::keep_void(scans.iter().map(|(.., n)| n)),
+        void_members_kept: nullable_unions::keep_void(scans.iter().map(|s| &s.2)),
         in_keys: keys,
     }
 }

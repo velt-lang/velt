@@ -1,0 +1,49 @@
+// A function with properties of its own given to a task: an arrow in a class field, which holds its
+// object, and one that is a property of its own.
+class Counter {
+  n = 0;
+  add = (x: number): number => {
+    this.n += x;
+    return this.n;
+  };
+}
+
+async function run(f: (x: number) => number): Promise<number> {
+  return f(1) * 100 + f(1);
+}
+
+async function tag(f: any, g: any): Promise<string> {
+  return `${f.tag} ${g.tag} ${f(1)}`;
+}
+
+async function own(f: any): Promise<string> {
+  return `${f() + f.self() + f.self.self()} ${f.self === f} ${f.name2}`;
+}
+
+const c = new Counter();
+(c.add as any).tag = 5;
+console.log(await spawn(run(c.add)));
+console.log(await spawn(tag(c.add, c.add)), (c.add as any).tag);
+const copy = c.clone();
+console.log(copy.add(3), c.n, (copy.add as any).tag);
+
+const o = { k: 1 };
+const f = (): number => o.k;
+(f as any).self = f;
+(f as any).name2 = "f";
+console.log(await spawn(own(f)), (f as any).self === f);
+
+// Two functions, each a property of the other.
+const g = (): number => o.k + 1;
+const h = (): number => o.k + 2;
+(g as any).other = h;
+(h as any).other = g;
+
+async function both(a: any): Promise<string> {
+  return `${a()} ${a.other()} ${a.other.other === a}`;
+}
+
+console.log(await spawn(both(g)), await spawn(both(h)));
+
+const plain = (x: number): number => x + o.k;
+console.log(await spawn(run(plain)));

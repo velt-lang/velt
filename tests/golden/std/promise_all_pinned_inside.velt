@@ -29,17 +29,26 @@ async function round(how: number): Promise<number> {
     await Promise.all([spawn(other()), work()]);
   } else if (how === 3) {
     await Promise.allSettled([spawn(other()), work()]);
-  } else if (how === 1) {
-    await Promise.race([work(), spawn(never())]);
   } else {
-    await Promise.any([work(), spawn(never())]);
+    // Settled only after the combinator, so that it is `work` that settles that.
+    let open: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const late = spawn(after(gate));
+    if (how === 1) {
+      await Promise.race([work(), late]);
+    } else {
+      await Promise.any([work(), late]);
+    }
+    open();
+    await late;
   }
   return 1;
 }
 
-/** Later than `work`, so that it is `work` that settles the race. */
-async function never(): Promise<number> {
-  await sleep(20);
+async function after(gate: Promise<void>): Promise<number> {
+  await gate;
   return 0;
 }
 
