@@ -241,6 +241,7 @@ impl FnLower<'_, '_> {
             self.any_has_record_symbol(data, symbol, ty);
             return self.any_has_record(data, key, ty);
         }
+        self.class_static_in(data, key, ty, HAS_YES);
         if self.fn_props(ty) {
             return self.fn_prop_has(data, key, ty, HAS_YES, HAS_NO);
         }
