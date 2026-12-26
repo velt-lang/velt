@@ -759,3 +759,46 @@ fn generic_arrows_are_generic_function_values() {
     ok("function main() { const f = [<T,>(x: T): T => x]; console.log(f[0](1)); }");
     ok("function main() { const k = 1; const f = <T,>(x: T): i64 => k; console.log(f(1)); }");
 }
+
+/// The props object is a shaped record where its names are known (#379): as an object literal's, so
+/// that a runtime's rest patterns and spreads of it make no map.
+#[test]
+fn props_with_known_names_are_a_shaped_record() {
+    let shaped = |element: &str| {
+        let p = ok(&format!(
+            "// @jsxImportSource ./_jsx_props\n
+             const some = {{ a: 1, b: 2 }};\n
+             const maybe: {{ a: number; b?: number }} = {{ a: 1 }};\n
+             const record: Record<string, any> = {{}};\n
+             function id(): string {{ return \"x\"; }}\n
+             function page(): string {{ return {element}; }}\n
+             function main() {{ console.log(page()); }}"
+        ));
+        let made = |f: &str| {
+            callees(&p, "page")
+                .iter()
+                .filter(|c| c.ends_with(f))
+                .count()
+        };
+        (made("recordShapedNew"), made("recordSet"))
+    };
+    for one in [
+        "<p id=\"x\" />",
+        "<p id=\"x\" data-n={1}>text</p>",
+        "<p id=\"x\" key={id()} class=\"y\" />",
+        "<p a={1} b={2} c={3} d={4} e={5} f={6} g={7} h={8} />",
+    ] {
+        assert_eq!(shaped(one), (1, 0), "{one}");
+    }
+    // No props; a spread, whose object may have keys its type lacks; a name that may be missing;
+    // names only known at run time; more than a shape has.
+    for map in [
+        "<p />",
+        "<p {...some} class=\"y\" />",
+        "<p {...maybe} class=\"y\" />",
+        "<p {...record} class=\"y\" />",
+        "<p a={1} b={2} c={3} d={4} e={5} f={6} g={7} h={8} i={9} />",
+    ] {
+        assert_eq!(shaped(map).0, 0, "{map}");
+    }
+}

@@ -26,66 +26,79 @@
 // (read_mode.velt `lkLeave`). A thread keeps its transfer's block for the next one; the blocks
 // are the C library's, outside the leak counters (`#xfer-mem`).
 
-import { addressLoad, addressStore, noInline, stateDrop } from "velt/lang/intrinsics";
+import { inline, noInline, stateDrop } from "velt/lang/intrinsics";
 import { release, zeroed } from "#xfer-mem";
+import { CAP, clearMap, HEAD, KEEP, ld, lookup, note, st, TABLE, W } from "./transfer_table";
 
 /** What `xferFind` returns outside a transfer (never an object address: objects are aligned). */
 const NO_TRANSFER: usize = 1;
 
-/** Entries of the map, and deferred releases, a thread keeps room for between transfers. */
-const KEEP: usize = 1024;
-
-/** The bytes of a field: a word of 8 on every target (an address is 4 of them on wasm32). */
-const W: usize = 8;
-
-// A transfer's block: its fields, one word each.
-/** Entries the map has room for: 0 (no map yet) or a power of two. */
-const CAP: usize = 0;
-/** Entries in the map. */
-const LEN: usize = 8;
-/** The map: `CAP` pairs of words, a source (0: free) and its copy. */
-const TABLE: usize = 16;
-/** The deferred releases: `DEF_CAP` pairs of words, an object and its drop glue. */
-const DEF: usize = 24;
-const DEF_CAP: usize = 32;
-const DEF_LEN: usize = 40;
+// A transfer's block: its fields, one word each, after the map's (transfer_table.velt).
+/**
+ * The deferred releases: `DEF_CAP` pairs of words, an object and its drop glue (a watched one: what
+ * describes it, `xferWatch`).
+ */
+const DEF: usize = HEAD;
+const DEF_CAP: usize = HEAD + 8;
+const DEF_LEN: usize = HEAD + 16;
 /** What the outermost begin asked for: 0, `KEEPS_CALLERS` or `KEEPS_MADE` (`xferKeeps`). */
-const MODE: usize = 48;
+export const MODE: usize = HEAD + 24;
 /** The transfer suspended before this one (`SUSPENDED`), or 0. */
-const NEXT: usize = 56;
-/** Not 0: a watched object is among the deferred (`WATCHED`). */
-const WATCHES: usize = 64;
-const BLOCK: usize = 72;
+const NEXT: usize = HEAD + 32;
+/**
+ * The function that releases the deferred where an object among them is watched, `releaseWatched`
+ * (transfer_watch.velt), else 0: called by its address, so that a program whose closures change
+ * nothing has none of it.
+ */
+export const WATCHES: usize = HEAD + 40;
+/** Two words for `releaseWatched`, and for a question about an object a lock counts (`locked`). */
+export const ASK: usize = HEAD + 48;
+/** What is transferred, as `xferSpawned` was told: 0, or one of these. */
+export const GIVEN: usize = HEAD + 64;
+/** `PARKED` when this block's transfer was set aside for another's begin (`setAside`), or 0. */
+const ASIDE: usize = HEAD + 72;
+const BLOCK: usize = HEAD + 80;
+
+/** The program gave it its own `spawn`. */
+export const SPAWNED: usize = 1;
+/** Handed to a task by its type, or in an `any` of what a `spawn` was given. */
+export const HANDED: usize = 3;
 
 /** Started by `xferKeepBegin`. */
 const KEEPS_CALLERS: usize = 1;
 /** Started by `xferShareBegin`. */
 const KEEPS_MADE: usize = 2;
 
-/** Nested begins: 0 outside a transfer (the fast check). */
-const DEPTH = new ThreadLocal<u32>(0);
+/**
+ * Nested begins: 0 outside a transfer (the fast check); with `HERE` set where the outermost was
+ * `xferHereBegin`. Compiled code reads it in line (velt_vir lower/transfer_map.rs).
+ */
+export const DEPTH = new ThreadLocal<u32>(0);
+/** In `DEPTH`: the copy under way stays on this thread. */
+const HERE: u32 = 0x8000_0000;
+/**
+ * The environment of the function value that is all the outermost begin transfers, or 0. A function
+ * that captured nothing that may lead to a function is reached once then, and is not looked up:
+ * compiled code reads this in line, as `DEPTH`.
+ */
+export const FN = new ThreadLocal<u64>(0);
 /** This thread's transfer block, made on first use and kept, or 0. */
 const CURRENT = new ThreadLocal<u64>(0);
 /** The transfers suspended while user code runs: the innermost's block, or 0. */
 const SUSPENDED = new ThreadLocal<u64>(0);
+/**
+ * The environment of the function called for a task, or 0: the transfer that made it is parked for
+ * the call, in `CURRENT` still, with `DEPTH` 0. The program's own code runs outside it, and its first
+ * transfer sets the block aside (`setAside`). The constructor of an async closure's state goes on
+ * with it for what the closure captured, so that and the call's arguments are one copy. Compiled
+ * code reads and writes both in line (velt_vir lower/transfer_map.rs `park_transfer`).
+ */
+export const PARKED = new ThreadLocal<u64>(0);
 /** How many are suspended. */
 const SUSPENDED_N = new ThreadLocal<u32>(0);
 
-/** The word at `a`, a field of a block of this module's. */
-function ld(a: usize): usize {
-  // SAFETY: `a` is a field of a block `zeroed` made and not yet released.
-  return unsafe { addressLoad<u64>(a) } as usize;
-}
-
-function st(a: usize, v: usize): void {
-  // SAFETY: as `ld`.
-  unsafe {
-    addressStore<u64>(a, v as u64);
-  }
-}
-
 /** This thread's transfer block, made on first use. */
-function current(): usize {
+export function current(): usize {
   const t = CURRENT.get() as usize;
   if (t != 0) {
     return t;
@@ -93,143 +106,6 @@ function current(): usize {
   const made = zeroed(BLOCK);
   CURRENT.set(made as u64);
   return made;
-}
-
-/** Where `key` (an object address, aligned) starts its search in a map of `cap` entries. */
-function home(key: usize, cap: usize): usize {
-  const h = ((key as u64) >> 3) * 0x9e37_79b9_7f4a_7c15;
-  return ((h >> 32) as usize) & (cap - 1);
-}
-
-/** The copy the map of block `t` has for `key`, or 0. */
-function lookup(t: usize, key: usize): usize {
-  const cap = ld(t + CAP);
-  if (cap == 0) {
-    return 0;
-  }
-  const table = ld(t + TABLE);
-  let i = home(key, cap);
-  while (true) {
-    const at = table + i * 2 * W;
-    const k = ld(at);
-    if (k == key) {
-      return ld(at + W);
-    }
-    if (k == 0) {
-      return 0;
-    }
-    i = (i + 1) & (cap - 1);
-  }
-}
-
-/** Puts `key` -> `value` into `table` of `cap` entries; whether `key` is new there. */
-function place(table: usize, cap: usize, key: usize, value: usize): bool {
-  let i = home(key, cap);
-  while (true) {
-    const at = table + i * 2 * W;
-    const k = ld(at);
-    if (k == key || k == 0) {
-      st(at, key);
-      st(at + W, value);
-      return k == 0;
-    }
-    i = (i + 1) & (cap - 1);
-  }
-}
-
-/** `key` -> `value` in the map of block `t`, which grows past three quarters full. */
-function insert(t: usize, key: usize, value: usize): void {
-  let cap = ld(t + CAP);
-  const len = ld(t + LEN);
-  if ((len + 1) * 4 > cap * 3) {
-    const bigger = cap == 0 ? 16 : cap * 2;
-    const table = zeroed(bigger * 2 * W);
-    const old = ld(t + TABLE);
-    for (let i: usize = 0; i < cap; i++) {
-      const k = ld(old + i * 2 * W);
-      if (k != 0) {
-        place(table, bigger, k, ld(old + i * 2 * W + W));
-      }
-    }
-    release(old, cap * 2 * W);
-    st(t + TABLE, table);
-    st(t + CAP, bigger);
-    cap = bigger;
-  }
-  if (place(ld(t + TABLE), cap, key, value)) {
-    st(t + LEN, len + 1);
-  }
-}
-
-/** Forgets the copies of block `t`, keeping room for `KEEP` entries. */
-function clearMap(t: usize): void {
-  if (ld(t + LEN) == 0) {
-    return;
-  }
-  st(t + LEN, 0);
-  const cap = ld(t + CAP);
-  const table = ld(t + TABLE);
-  if (cap > KEEP) {
-    release(table, cap * 2 * W);
-    st(t + TABLE, 0);
-    st(t + CAP, 0);
-    return;
-  }
-  for (let i: usize = 0; i < cap * 2; i++) {
-    st(table + i * W, 0);
-  }
-}
-
-/**
- * The bit marking an object the transfer only holds to ask, when all else is released, whether
- * something still holds it (velt_vir glue/closure_left.rs). An object's address has it clear.
- */
-const WATCHED: usize = 1;
-
-/**
- * Releases the `n` pairs at `list`, watched objects among them, and then asks these. The glue
- * gives back one nothing else holds and clears its slot. One watched object may hold another, so
- * this goes on, there and back, until none is given back; then what is left is asked without the
- * mark, and its glue reports it.
- */
-@noInline
-function releaseWatched(list: usize, n: usize): void {
-  for (let i: usize = 0; i < n; i++) {
-    const at = list + i * 2 * W;
-    if ((ld(at) & WATCHED) == 0) {
-      // SAFETY: as in `releaseDeferred`.
-      unsafe {
-        stateDrop(ld(at + W), at);
-      }
-    }
-  }
-  let freed = true;
-  let up = true;
-  while (freed) {
-    freed = false;
-    for (let i: usize = 0; i < n; i++) {
-      const at = list + (up ? i : n - 1 - i) * 2 * W;
-      if ((ld(at) & WATCHED) != 0) {
-        // SAFETY: as in `releaseDeferred`.
-        unsafe {
-          stateDrop(ld(at + W), at);
-        }
-        freed = freed || ld(at) == 0;
-      }
-    }
-    up = !up;
-  }
-  for (let i: usize = 0; i < n; i++) {
-    const at = list + i * 2 * W;
-    const object = ld(at);
-    if ((object & WATCHED) != 0) {
-      st(at, object - WATCHED);
-      // SAFETY: as above.
-      unsafe {
-        stateDrop(ld(at + W), at);
-      }
-    }
-  }
 }
 
 /**
@@ -247,9 +123,15 @@ function releaseDeferred(t: usize): void {
   st(t + DEF, 0);
   st(t + DEF_CAP, 0);
   st(t + DEF_LEN, 0);
-  if (ld(t + WATCHES) != 0) {
+  const watched = ld(t + WATCHES);
+  if (watched != 0) {
     st(t + WATCHES, 0);
-    releaseWatched(list, n);
+    st(t + ASK, list);
+    st(t + ASK + W, n);
+    // SAFETY: transfer_watch.velt stored the address of `releaseWatched`, which takes the block's.
+    unsafe {
+      stateDrop(watched, t);
+    }
   } else {
     for (let i: usize = 0; i < n; i++) {
       // The pair's first word is a slot holding the object, as drop glue takes it.
@@ -271,6 +153,7 @@ function releaseDeferred(t: usize): void {
 /** The end of the transfer of block `t`: its copies forgotten, its deferred references released. */
 function finish(t: usize): void {
   st(t + MODE, 0);
+  st(t + GIVEN, 0);
   clearMap(t);
   releaseDeferred(t);
 }
@@ -290,10 +173,19 @@ export function xferActive(): bool {
   return DEPTH.get() !== 0;
 }
 
+/** One begin more than `outer`, the depth; the outermost sets a parked transfer aside first. */
+@inline("always")
+function deeper(outer: u32): void {
+  if (outer == 0 && PARKED.get() != 0) {
+    setAside();
+  }
+  DEPTH.set(outer + 1);
+}
+
 /** Starts transferring a value (nested calls nest). */
 @noInline
 export function xferBegin(): void {
-  DEPTH.set(DEPTH.get() + 1);
+  deeper(DEPTH.get());
 }
 
 /**
@@ -304,7 +196,7 @@ export function xferBegin(): void {
 @noInline
 export function xferKeepBegin(): void {
   const outer = DEPTH.get();
-  DEPTH.set(outer + 1);
+  deeper(outer);
   if (outer == 0) {
     st(current() + MODE, KEEPS_CALLERS);
   }
@@ -319,29 +211,74 @@ export function xferKeepBegin(): void {
 @noInline
 export function xferShareBegin(): void {
   const outer = DEPTH.get();
-  DEPTH.set(outer + 1);
+  deeper(outer);
   if (outer == 0) {
     st(current() + MODE, KEEPS_MADE);
   }
 }
 
-/** Is a value handed to a task as what it is, and not thrown (`xferSpawned`)? */
-const SPAWNED = new ThreadLocal<u32>(0);
-
 /**
- * A value handed to a task as what it is (given to `spawn`, sent, returned), and not thrown, is
- * transferred next (1), or no more (0): the task gets a copy of it, as documented (velt_vir
- * glue/closure_left.rs).
+ * What is transferred next, for the report of the closures in it that change a variable
+ * (transfer_watch.velt `xferWatch`). What the program gives its own `spawn` (`SPAWNED`), or puts in
+ * `shared(...)` (2), is a copy by design, as documented. What is handed to a task by its type, sent or
+ * returned, and not thrown (`HANDED`, unless something was said of it; until `xferEndHanded`), is
+ * told apart for an arrow that changes only its own object. No more: 0. A panic that ends the
+ * transfer clears it with the rest (`finish`).
  */
 @noInline
 export function xferSpawned(on: u8): void {
-  SPAWNED.set(on as u32);
+  const at = current() + GIVEN;
+  const told = on as usize;
+  if (told !== HANDED || ld(at) === 0) {
+    st(at, told);
+  }
 }
 
-/** 1 between `xferSpawned(1)` and `xferSpawned(0)`. */
+/**
+ * What an `any` or `unknown` holds is copied or transferred next, a value with functions in it that no
+ * type tells of: what a `spawn` was given is handed over there, and no copy by design. 1 if that was so
+ * until now, and `xferSpawned(1)` is to follow it.
+ */
 @noInline
-export function xferIsSpawned(): u8 {
-  return SPAWNED.get() as u8;
+export function xferUntold(): u8 {
+  const t = CURRENT.get() as usize;
+  if (t === 0 || ld(t + GIVEN) !== SPAWNED) {
+    return 0;
+  }
+  st(t + GIVEN, HANDED);
+  return 1;
+}
+
+/** Is the copy under way one that stays on this thread (`xferHereBegin`)? */
+export function xferHere(): bool {
+  return (DEPTH.get() & HERE) !== 0;
+}
+
+/**
+ * Starts a copy that uses the map and stays on this thread (an explicit `clone()`, the captures an
+ * async closure copies for a call): as `xferBegin`, and when it is the outermost one, the functions
+ * in the copy share their variables with the originals.
+ */
+@noInline
+export function xferHereBegin(): void {
+  const outer = DEPTH.get();
+  deeper(outer);
+  if (outer == 0) {
+    DEPTH.set(HERE + 1);
+  }
+}
+
+/**
+ * Starts transferring one function value, whose environment is `env`: as `xferBegin`, and when it is
+ * the outermost one, `env` is known as all there is (`FN`).
+ */
+@noInline
+export function xferBeginFn(env: usize): void {
+  const outer = DEPTH.get();
+  deeper(outer);
+  if (outer == 0) {
+    FN.set(env as u64);
+  }
 }
 
 /** 1 inside a transfer `xferKeepBegin` started, 2 inside one `xferShareBegin` started, else 0. */
@@ -354,18 +291,61 @@ export function xferKeeps(): u8 {
   return t == 0 ? 0 : ld(t + MODE) as u8;
 }
 
+/** `xferEnd`; `handed`: of a value handed to a task by its type (the outermost end clears that too). */
+@inline("always")
+function end(handed: bool): void {
+  const depth = DEPTH.get();
+  if ((depth & ~HERE) > 1) {
+    DEPTH.set(depth - 1);
+    if (handed) {
+      handedOver();
+    }
+    return;
+  }
+  DEPTH.set(0);
+  FN.set(0);
+  const t = CURRENT.get() as usize;
+  if (t != 0) {
+    finish(t);
+  }
+}
+
+/** What `xferSpawned(HANDED)` said of a value inside another's transfer is over. */
+@noInline
+function handedOver(): void {
+  const at = current() + GIVEN;
+  if (ld(at) === HANDED) {
+    st(at, 0);
+  }
+}
+
 /**
  * Done transferring a value: the outermost end releases the deferred references and forgets the
  * copies.
  */
 @noInline
 export function xferEnd(): void {
-  const depth = DEPTH.get();
-  if (depth > 1) {
-    DEPTH.set(depth - 1);
+  end(false);
+}
+
+/** `xferEnd` of a value handed to a task by its type (`xferSpawned(HANDED)`). */
+@noInline
+export function xferEndHanded(): void {
+  end(true);
+}
+
+/**
+ * Ends every transfer open on this thread, after a panic that left them (std/task/unwind.velt): as
+ * an `xferEnd` for each begin.
+ */
+export function xferEndAll(): void {
+  const parked = PARKED.get();
+  PARKED.set(0);
+  if (DEPTH.get() === 0 && parked === 0) {
     return;
   }
   DEPTH.set(0);
+  FN.set(0);
   const t = CURRENT.get() as usize;
   if (t != 0) {
     finish(t);
@@ -392,8 +372,7 @@ export function xferRecord(object: usize, copy: usize): void {
     return;
   }
   const t = current();
-  insert(t, object, copy);
-  insert(t, copy, copy);
+  note(t, object, copy);
 }
 
 /**
@@ -420,9 +399,6 @@ export function xferDefer(object: usize, drop: usize): u8 {
     st(t + DEF_CAP, bigger);
     cap = bigger;
   }
-  if ((object & WATCHED) != 0) {
-    st(t + WATCHES, 1);
-  }
   const at = ld(t + DEF) + n * 2 * W;
   st(at, object);
   st(at + W, drop);
@@ -442,6 +418,7 @@ export function xferSuspend(): u32 {
     return 0;
   }
   DEPTH.set(0);
+  FN.set(0);
   const t = current();
   st(t + NEXT, SUSPENDED.get() as usize);
   SUSPENDED.set(t as u64);
@@ -466,4 +443,52 @@ export function xferResume(depth: u32): void {
     CURRENT.set(saved as u64);
   }
   DEPTH.set(depth);
+}
+
+/** The parked transfer's block makes room for another transfer's, until `xferUnpark`. */
+@noInline
+function setAside(): void {
+  const t = current();
+  st(t + ASIDE, PARKED.get() as usize);
+  st(t + NEXT, SUSPENDED.get() as usize);
+  SUSPENDED.set(t as u64);
+  SUSPENDED_N.set(SUSPENDED_N.get() + 1);
+  CURRENT.set(0);
+  PARKED.set(0);
+  // What the program said of the value it hands over next (`xferSpawned`) is the new transfer's.
+  const given = ld(t + GIVEN);
+  if (given !== 0) {
+    st(t + GIVEN, 0);
+    st(current() + GIVEN, given);
+  }
+}
+
+/**
+ * The call of the function with environment `env` is over, and what it ran set the parked transfer
+ * aside: that ends. Above it may be what a panic left that the called code caught.
+ */
+@noInline
+export function xferUnpark(env: usize): void {
+  let t = SUSPENDED.get() as usize;
+  while (t != 0 && ld(t + ASIDE) != env) {
+    t = ld(t + NEXT);
+  }
+  if (t == 0) {
+    // A caught panic ended it (`xferEndAll`).
+    return;
+  }
+  while (true) {
+    const top = SUSPENDED.get() as usize;
+    SUSPENDED.set(ld(top + NEXT) as u64);
+    SUSPENDED_N.set(SUSPENDED_N.get() - 1);
+    st(top + NEXT, 0);
+    if (top == t) {
+      break;
+    }
+    discard(top);
+  }
+  discard(CURRENT.get() as usize);
+  CURRENT.set(t as u64);
+  st(t + ASIDE, 0);
+  finish(t);
 }

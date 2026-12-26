@@ -1,0 +1,15 @@
+// check: no leaks
+// `x!` of a member that holds JSON's `null` is the `JsonValue` that holds it, as before (#7383): the
+// `!` says that the member is there, which `get` says for it. (In Node the `null` itself has no
+// methods.)
+const doc = JSON.parseValue('{"nil":null,"o":{"nil":null}}');
+const nil = doc.get("nil")!;
+console.log(nil.isNull(), nil.toString(), nil === null, nil?.isBool());
+console.log(doc.get("o")!.get("nil")!.isNull(), doc.get("nil")!.isObject());
+const all = new Map<string, JsonValue>();
+all.set("a", nil);
+console.log(all.get("a")!.isNull(), all.get("a")?.isBool(), all.has("a"));
+function read(v: JsonValue | null): string {
+  return v!.stringify();
+}
+console.log(read(nil), read(doc.get("o")));

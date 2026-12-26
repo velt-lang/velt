@@ -1,0 +1,27 @@
+// velt/lang/hooks (internal): a spawn of std's own that leaves the worker's isolate it is made in
+// (sched_isolate.velt, #5224): the task runs std code alone, which reads no module state, and may
+// outlive every task of the program there (the timer of an `AbortSignal.timeout`). In the isolate
+// it would keep the worker's copy of module state until its delay is up. A module of its own, which
+// imports nothing of the executor, as fn_props_here.velt: only a program that installs values on
+// the workers (velt/task `installOnWorkers`, which notes the use "isolates") has the thread-local.
+
+import { inline, stdUsed } from "velt/lang/intrinsics";
+
+/** This thread's spawns are outside every isolate. */
+const OUTSIDE = new ThreadLocal<u32>(0);
+
+/**
+ * From here on (`on`), this thread's spawns are in no isolate, or as before again: the caller
+ * puts the two calls around its spawn, whether that one is pinned or not.
+ */
+@inline("always")
+export function spawnsOutside(on: bool): void {
+  if (stdUsed("isolates")) {
+    OUTSIDE.set(on ? 1 : 0);
+  }
+}
+
+/** Is the spawn made now such a one (sched_isolate_pin.velt `joins`)? */
+export function isOutside(): bool {
+  return stdUsed("isolates") && OUTSIDE.get() !== 0;
+}

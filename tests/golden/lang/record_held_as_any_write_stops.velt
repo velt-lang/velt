@@ -1,0 +1,109 @@
+// A record held as `any` and cast to a type that no view of it works for (here one with an array) is
+// a copy. A write to it stops with a `TypeError` where the program looks at the record again, and
+// goes on where it doesn't (#7056).
+
+type Out = { list: number[]; n: number; tag?: string };
+
+function tried(what: string, write: () => void): void {
+  try {
+    write();
+    console.log(what, "written");
+  } catch (e) {
+    console.log(what, e instanceof TypeError, (e as Error).message);
+  }
+}
+
+function parsed(): void {
+  const d: any = JSON.parse('{"list":[1,2],"n":2}');
+  const o = d as Out;
+  try {
+    o.n = 5;
+    console.log("written");
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+  console.log(o.list.length, d.n);
+}
+
+function record(): void {
+  const r: Record<string, any> = { list: [1], n: 1 };
+  const m: any = r;
+  const o = m as Out;
+  try {
+    o.n = 2;
+    console.log("written");
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+  console.log(r["n"]);
+}
+
+function load(s: string): Out {
+  const d: any = JSON.parse(s);
+  if (!Array.isArray(d.list)) {
+    throw new TypeError("no list");
+  }
+  const o = d as Out;
+  o.n = 5;
+  o.tag = "t";
+  return o;
+}
+
+parsed();
+record();
+tried("load", () => {
+  console.log(load('{"list":[1,2],"n":2}'));
+});
+let e: any = JSON.parse('{"list":[1],"n":1}');
+const p = e as Out;
+e = { other: 1 };
+p.n = 9;
+console.log(p.n, e);
+
+// Each of these uses may see the entry written: by a key known only at run time, in a closure, in
+// the next turn of a loop, by another cast, as a whole.
+function said(e: unknown): void {
+  console.log(e instanceof TypeError ? "stopped" : e);
+}
+
+function seen(k: string): void {
+  const v: any = JSON.parse('{"list":[1],"n":1}');
+  try {
+    (v as Out).n = 2;
+  } catch (e) {
+    said(e);
+  }
+  console.log(v[k]);
+  const w: any = JSON.parse('{"list":[1],"n":1}');
+  const read = () => w.n;
+  try {
+    (w as Out).n = 2;
+  } catch (e) {
+    said(e);
+  }
+  console.log(read());
+  const x: any = JSON.parse('{"list":[1],"n":1}');
+  try {
+    for (let i = 0; i < 2; i++) {
+      const o = x as Out;
+      o.n += 1;
+    }
+  } catch (e) {
+    said(e);
+  }
+  const y: any = JSON.parse('{"list":[1],"n":1}');
+  try {
+    (y as Out).n = 2;
+  } catch (e) {
+    said(e);
+  }
+  console.log((y as Out).n);
+  const z: any = JSON.parse('{"list":[1],"n":1}');
+  try {
+    (z as Out).n = 2;
+  } catch (e) {
+    said(e);
+  }
+  console.log(JSON.stringify(z));
+}
+seen("n");

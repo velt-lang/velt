@@ -183,6 +183,9 @@ pub struct Session {
     pub splice_files: Option<Vec<velt_common::FileId>>,
     /// Why the kept lowering could not take a warm reload.
     pub splice_refused: Option<String>,
+    /// A warm reload changed literals alone: the last version's finished program got the new
+    /// ones (`velt_sema::LiteralEdit`).
+    pub literals_only: bool,
     /// The last `velt dev` version's optimized program, which a splice changes.
     pub dev_program: Option<vir::Program>,
     /// What the debug pipeline kept of its run over [`Session::dev_program`].
@@ -536,6 +539,9 @@ fn lower_checked(
         }
         Some(warm::DevOpt::Whole) => warm::optimize_kept(sess, &mut program)?,
         None => std_cache::stage::optimize(sess, opts, &target, std_use, &mut program)?,
+    }
+    if let Some(kept) = &mut sess.kept_lowering {
+        kept.leave_numbers(&program);
     }
     // The JIT compiles for this machine's CPU, so `baseline` changes nothing there; marked again
     // once the allocator calls are std's hooks (`velt_opt::heap_calls`), a version is marked as

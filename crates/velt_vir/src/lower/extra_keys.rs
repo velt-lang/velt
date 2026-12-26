@@ -243,14 +243,20 @@ impl FnLower<'_, '_> {
                 .collect(),
             None => vec![],
         };
+        let names = self.listed_names(ty, &names);
+        self.name_array(&names)
+    }
+
+    /// The array of `names`, which the innermost scope drops.
+    pub(super) fn name_array(&mut self, names: &[String]) -> Place {
         let str_ = self.cx.str_ty();
         let sa = self.cx.intern(TyKind::Array(str_));
         let v = self.with_capacity(cint(names.len() as i128, Ty::U64), sa);
         let vt = self.cx.ty(sa);
         let out = Place::local(self.copy_to_temp(v, vt));
         let arr = self.content(&out, sa);
-        for n in self.listed_names(ty, &names) {
-            let n = self.str_lit(&n);
+        for n in names {
+            let n = self.str_lit(n);
             self.push_value(&arr, str_, n);
         }
         out
@@ -363,7 +369,7 @@ impl FnLower<'_, '_> {
 
     /// An `ExtraKeys` made for one question about the object in the `any` at `src`, which it
     /// shares; the caller drops it.
-    fn source_keys(&mut self, src: &Place) -> Place {
+    pub(super) fn source_keys(&mut self, src: &Place) -> Place {
         let any = self.cx.any_ty();
         let vt = self.cx.ty(any);
         let held = self.share_value(Operand::Copy(src.clone()), any);
@@ -398,8 +404,9 @@ impl FnLower<'_, '_> {
     }
 
     /// `Object.keys` through `any` of the object at `vp` of type `ty`: the array at `have`, its
-    /// type's keys it has, replaced by all its keys where it keeps others (`extraKeyNames`).
-    pub(super) fn extras_list(&mut self, vp: &Place, ty: TyId, have: &Place) {
+    /// type's keys it has, replaced by all its keys where it keeps others (`extraKeyNames`);
+    /// `symbols`: its symbol keys too.
+    pub(super) fn extras_list(&mut self, vp: &Place, ty: TyId, have: &Place, symbols: bool) {
         let Some(ep) = self.extras_place(vp, ty) else {
             return;
         };
@@ -407,7 +414,7 @@ impl FnLower<'_, '_> {
         let done = self.new_block();
         self.extras_source(e.clone(), done, |lw, held, _| {
             let made = lw.source_keys(&held);
-            lw.extras_names(Operand::Copy(made.clone()), ty, have);
+            lw.extras_names(Operand::Copy(made.clone()), ty, have, symbols);
             if let Some(t) = lw.cx.extras_ty() {
                 lw.drop_glue(made, t);
             }
@@ -417,13 +424,13 @@ impl FnLower<'_, '_> {
         let list = self.new_block();
         self.branch(some, list, done);
         self.switch_to(list);
-        self.extras_names(e, ty, have);
+        self.extras_names(e, ty, have, symbols);
         self.goto(done);
         self.switch_to(done);
     }
 
     /// The array at `have` replaced by `extraKeyNames` of it and the `ExtraKeys` `e`.
-    fn extras_names(&mut self, e: Operand, ty: TyId, have: &Place) {
+    fn extras_names(&mut self, e: Operand, ty: TyId, have: &Place, symbols: bool) {
         let str_ = self.cx.str_ty();
         let sa = self.cx.intern(TyKind::Array(str_));
         let vt = self.cx.ty(sa);
@@ -440,6 +447,7 @@ impl FnLower<'_, '_> {
             ty::ExtraKeys::arg(e),
             ty::Array::<ty::Str>::arg(names),
             ty::Array::<ty::Str>::arg(had),
+            ty::Bool::arg(cint(i128::from(symbols), Ty::Bool)),
         )
         .emit_to(self, all.clone());
         self.pop_scope();
