@@ -95,7 +95,10 @@ fn import_closure_of(cx: &Ctx, reached: &[bool]) -> Vec<bool> {
 pub(crate) fn units_loaded_modules(cx: &Ctx) -> Vec<bool> {
     let mut loaded = program_loaded_modules(cx);
     let proxy = crate::object_view_demand::proxy_demanded(cx);
+    // Where a write through a view is tested, also the hook that asks an array's elements.
+    let tested = proxy && !cx.object_impls.views.tests.is_empty();
     let proxy = proxy.then_some(crate::object_view_demand::PROXY_GLOBAL);
+    let tested = tested.then_some(velt_common::std_module!(lang_hooks_any_record));
     for path in [
         velt_common::std_module!(lang_hooks_heap),
         velt_common::std_module!(lang_hooks_any_methods),
@@ -104,6 +107,7 @@ pub(crate) fn units_loaded_modules(cx: &Ctx) -> Vec<bool> {
     ]
     .into_iter()
     .chain(proxy)
+    .chain(tested)
     {
         if let Some(m) = crate::collect::exports::std_module(cx, path) {
             loaded[m] = true;

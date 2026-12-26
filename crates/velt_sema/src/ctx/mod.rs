@@ -675,6 +675,9 @@ pub(crate) struct Ctx<'m> {
     /// The spans of `hir::Program::throwing_ops`, and of the `super.m(args)` calls (its `super_calls`).
     pub throwing_ops: rustc_hash::FxHashSet<velt_common::Span>,
     pub super_calls: rustc_hash::FxHashSet<velt_common::Span>,
+    /// Those of `throwing_ops` that throw for a proxy, a view or an iterable of the program
+    /// (`FnCx::note_throwing`): never a compile error, as nothing at the place says so.
+    pub hidden_throws: rustc_hash::FxHashSet<velt_common::Span>,
     /// Resolved type-parameter defaults (`crate::type_defaults`).
     pub type_defaults: crate::type_defaults::TypeDefaults,
     /// Protocol types' second arguments written before base classes were known (`ts_protocol`).
