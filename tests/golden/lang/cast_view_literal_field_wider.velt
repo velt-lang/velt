@@ -1,0 +1,92 @@
+// An object whose field is of literals, seen at a type where the field is a `string`, a `number` or
+// a `boolean` (#7508): one object, so a write through either name shows in the other. A value the
+// object's own field can't hold stops at the write (Node stores it).
+type A = { kind: "a"; n: number };
+type B = { kind: "b"; n: number };
+type Wide = { kind: string; t: number; n: number };
+
+class Item {
+  kind: "a" | "b" = "a";
+  t: 1 | 2 = 1;
+  n = 1;
+}
+
+function byClass(): void {
+  const item = new Item();
+  const wide = item as any as Wide;
+  wide.kind = "b";
+  wide.t = 2;
+  wide.n = 5;
+  console.log(item.kind, item.t, item.n);
+  item.kind = "a";
+  item.t = 1;
+  console.log(wide.kind, wide.t);
+}
+
+// One object by three names, one of them a union told by the field.
+function byTag(): void {
+  const item = new Item();
+  const u = item as any as A | B;
+  const wide = item as any as Wide;
+  console.log(u.kind, wide.kind);
+  wide.kind = "b";
+  console.log(item.kind, u.kind, u.kind === "b" ? "is b" : "is a");
+}
+
+interface Row {
+  state: "on" | "off";
+  deep: { level: 1 | 2 | 3 };
+  flag: true | false;
+}
+
+function byInterface(): void {
+  const row: Row = { state: "on", deep: { level: 1 }, flag: true };
+  const wide = row as unknown as { state: string; deep: { level: number }; flag: boolean };
+  wide.state = "off";
+  wide.deep.level = 3;
+  wide.flag = false;
+  console.log(row.state, row.deep.level, row.flag);
+  row.deep.level = 2;
+  const { state } = wide;
+  console.log(state.length, wide.deep.level + 1, JSON.stringify(wide));
+}
+
+function setKind(o: { kind: string }, kind: string): void {
+  o.kind = kind;
+}
+
+function byArgument(): void {
+  const item = new Item();
+  const wide = item as any as { kind: string };
+  setKind(wide, ["a", "b"][1]);
+  console.log(item.kind);
+}
+
+// Fields that may be absent or `null`, or hold another type too; elements of an array.
+function byParts(): void {
+  const o: { k?: "x" | "y"; m: "p" | "q" | null } = { m: "p" };
+  const wide = o as unknown as { k?: string; m: string | null };
+  wide.k = "y";
+  wide.m = null;
+  console.log(o.k, o.m);
+  o.m = "q";
+  delete wide.k;
+  console.log(wide.m, wide.k, "k" in o);
+  const item = new Item();
+  const either = item as any as { kind: string | number; n: number };
+  either.kind = "b";
+  console.log(item.kind, either.kind);
+  const list = [new Item(), new Item()];
+  const seen = list as any as { kind: string; n: number }[];
+  seen[1].kind = "b";
+  for (const x of seen) {
+    x.n = 9;
+  }
+  console.log(list[1].kind, list[0].n, list[1].n);
+}
+
+byClass();
+byTag();
+byParts();
+byInterface();
+byArgument();
