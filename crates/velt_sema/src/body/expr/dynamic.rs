@@ -84,6 +84,10 @@ impl FnCx<'_, '_> {
             if self.record_of_strings(exp) {
                 self.cx.object_copies.dynamic_records = true;
             }
+            self.cx.note_record_view(exp);
+        }
+        if from.is_none() && to.is_some() && !self.cx.scopes[self.module].is_std {
+            self.cx.fn_sites.record_views.hold(h.ty);
         }
         match (from, to) {
             (None, None) => Err(h),

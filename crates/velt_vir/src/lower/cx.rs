@@ -41,6 +41,9 @@ pub(super) struct Cx<'h> {
     pub(super) never_taken: std::cell::OnceCell<bool>,
     /// Report each use of a captured variable's cell to the debug runtime (`cell_checks`).
     pub(super) cell_checks: bool,
+    /// The build may link the executor's prebuilt object (`LowerOptions::executor_object`, and
+    /// every WebAssembly build).
+    pub(super) executor_object: bool,
     /// Lower std's allocator hooks with the first allocator call of each kind (`heap_hooks`).
     pub(super) heap_hooks: bool,
     /// End `velt_main` and every exit with the checking allocator's report (`heap_checks`).
@@ -99,6 +102,8 @@ pub(super) struct Cx<'h> {
     /// cycle analysis reads (closure environments by key, interface tables, generator states)
     /// are recorded in every pass (`Boxing::cycles`).
     pub(super) cycle_facts: bool,
+    /// The program has loaded the prelude's `Proxy`: it may make proxies.
+    pub(super) proxy_loaded: bool,
     /// The functions of this facts-only pass whose view loops are left to version once the
     /// counted types are complete, and those of the functions being built (deferred_versions.rs).
     pub(super) deferred: FxHashMap<FuncId, deferred_versions::Deferred>,
@@ -134,6 +139,8 @@ pub(super) struct Cx<'h> {
     /// The prelude's top-level `await` mark (async_fn/suspend.rs).
     pub(super) tla_mark: Option<Option<hir::DefId>>,
     pub(super) static_map: FxHashMap<(Vec<u8>, u32), StaticId>,
+    /// The unions a value may be `undefined` in, once asked for (undefined_union.rs).
+    pub(super) undefined_unions: Option<std::rc::Rc<super::undefined_union::UndefinedUnions>>,
     /// Each module constant table's stored elements (`table_read`): data and length, else `None`.
     pub(super) tables: FxHashMap<hir::DefId, Option<(StaticId, usize)>>,
     /// Each static atomic's data so far, `None` for a global that is not one (static_atomic.rs).
@@ -218,6 +225,8 @@ pub(super) struct Cx<'h> {
     pub(super) known_calls: Option<std::rc::Rc<super::known_calls::KnownCalls>>,
     /// What direct callees write, once asked (callee_stores.rs).
     pub(super) callee_stores: FxHashMap<u32, Option<std::rc::Rc<super::callee_stores::Stores>>>,
+    /// Whether each tuple a function returns is one it just made, once asked (plain_tuples.rs).
+    pub(super) plain_returns: FxHashMap<DefId, bool>,
     /// Direct callees asked about, by `replaceable::CalleeId`.
     pub(super) callees: Vec<(DefId, Vec<TyId>)>,
     /// Their ids, by definition and type arguments.

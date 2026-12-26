@@ -106,6 +106,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             part_written: false,
             part_private: 0,
             part_stores: None,
+            plain_tuples: FxHashSet::default(),
             instance: None,
             transfer_call: false,
             proxy_recv: None,
@@ -143,6 +144,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             spreads_late: vec![],
             spread_vars: vec![],
             any_call_routes: false,
+            other_key: false,
             cast_routes: false,
             refusing: false,
             slot_catch: false,
@@ -150,6 +152,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             carrying_exits: 0,
             held_targets: vec![],
             for_heads: vec![],
+            loop_conds: 0,
             pinned_base: None,
             user_body: false,
             uncaught_glue: super::frozen_mark::UncaughtVia::Inline,
@@ -175,11 +178,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
     /// The function `work` asks for; an internal error of it names the function or type.
     pub(super) fn build(cx: &'c mut Cx<'h>, work: &Work) -> Function {
-        velt_common::ice::noting(
+        let mut f = velt_common::ice::noting(
             cx,
             |cx| FnLower::build_work(cx, work),
             |cx| cx.place_of(work),
-        )
+        );
+        f.trim();
+        f
     }
 
     fn build_work(cx: &'c mut Cx<'h>, work: &Work) -> Function {
@@ -202,6 +207,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Work::EnvClone(def, targs) => Self::build_env_clone(cx, *def, targs),
             Work::EnvTrace(def, targs) => Self::build_env_trace(cx, *def, targs),
             Work::EnvTransfer(def, targs) => Self::build_env_transfer(cx, *def, targs),
+            Work::EnvLeft(def, targs, w) => Self::build_env_left(cx, *def, targs, *w),
             Work::FnRoot => Self::build_fn_root(cx),
             Work::FnSame => Self::build_fn_same(cx),
             Work::Oob(signed) => Self::build_oob(cx, *signed),

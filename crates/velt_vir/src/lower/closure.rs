@@ -725,15 +725,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if let Some(&(_, _, ty)) = uncopyable {
             lw.panic_cannot_copy("a function value that captured a", ty);
         }
-        for (field, mode, ty) in caps {
-            if mode == PassMode::Owned {
-                lw.clone_into(
-                    proj(&src, Proj::Field(field)),
-                    proj(&dst, Proj::Field(field)),
-                    ty,
-                );
-            }
-        }
+        lw.clone_captures(def, &src, &dst, &caps);
         // A copy of the closure still shares the captured variables' cells.
         for (field, _) in lw.cell_captures(def) {
             lw.retain_cell(Operand::Copy(proj(&dst, Proj::Field(field))));

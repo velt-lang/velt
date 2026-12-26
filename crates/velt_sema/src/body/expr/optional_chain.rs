@@ -51,7 +51,8 @@ impl FnCx<'_, '_> {
     /// test left, checked, where the chain's reader takes no `undefined` (`takes`): TypeScript
     /// gives the chain no `undefined` there.
     pub(super) fn chain_operand_of(&mut self, object: &ast::Expr, takes: bool) -> hir::Expr {
-        if !takes && self.names_element_copy(object) && self.narrowed_copy(object) {
+        let copy = self.names_element_copy(object) || self.is_awaited_copy(object);
+        if !takes && copy && self.narrowed_copy(object) {
             return self.payload_expr(object, None, Want::Borrow);
         }
         self.test_operand(object, None, Want::Borrow)

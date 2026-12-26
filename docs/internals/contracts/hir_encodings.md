@@ -938,6 +938,7 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   answer> : <the fold>`. Lowering compares the array's data pointer with the box's mark where its
   type may hold the box, and elsewhere makes it `false` and lowers only the fold of such an `If`:
   a program without an unset array field lowers as it did without it.
+  `xs` may also be a union's path (#4191): whether it has the tag of `undefined` below.
   `Intrinsic::FrameAddress()` (std only, additive, #4040): a `usize`, an address in the calling
   function's stack frame (in its caller's when inlined). Lowering takes a fresh local, stores 0
   in it and casts its `AddrOf` to the result, so the local lives in memory in that frame; no
@@ -1001,8 +1002,8 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   base constructor that does so while a subclass's own fields are unassigned. Only fields of a
   class instance, `Map`, function, interface value whose data pointer is never 0 once set (an
   interface, `object` or `Function`; #4273), `any` or `unknown` (#4285), array, tuple,
-  promise, `symbol` or shared cell (#4298) or type parameter; each subclass's entry is listed
-  too. Lowering tests an array, tuple or object type's slot only where the value is a pointer
+  promise, `symbol` or shared cell (#4298), union (#4191) or type parameter; each subclass's
+  entry is listed too. Lowering tests an array, tuple or object type's slot only where the value is a pointer
   there: a boxed array, tuple or object type by its box pointer; an inline tuple or object type
   by its first part (at any position or depth) of a type tested so; elsewhere its zero is a
   value and the field reads it. A closure a constructor makes lets `this` escape only when it
@@ -1010,6 +1011,11 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   (#4320): its reads aren't tested, and every use of an array that may be that box (its length,
   an element, `push`, iteration, element destructuring, a std method, printing, `any`) tests
   the array.
+  A union field (#4191) with a member of a type tested so, `Box` of `string | Box`, starts with a
+  tag of its own after the members' (velt_vir undefined_union.rs), which no value has: its reads
+  aren't tested, a test of a member is false for it, `MayBeUndefined` asks for it, and a use that
+  needs a member stops. An array member counts only where it is boxed. A union without such a
+  member (`string | number`) reads its zero.
   A constructor's `this.f ??= v` / `||=` on a field of any other type, which code before it may
   have left unassigned, tests a flag (velt_sema `set_flags`): a private `boolean` field named `#f is
   set` that sema gives the class beside `f`. No store of it is in the HIR: lowering sets it wherever
@@ -1042,10 +1048,18 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   `false` there instead. A key with only a getter refuses a write the same way (#6177). Of type `string`
   it is the message. The test before a typed write is
   `IsFrozen(o, true)`: `false` for a proxy with a `set` trap, which the write then runs. A trap may not
-  answer `true` for another value of a key a frozen target has: Node's `TypeError` too. The code for
-  refusals is in a program whose own code freezes objects or has a key with only a getter
-  (`Construct::Refusals`). A write through a proxy that such a target refuses, or a `set` trap, throws
-  the message std's `proxySetRefused` gives.
+  answer `true` for another value of a key a frozen target has: Node's `TypeError` too. So does a
+  write through `any` of a value that is not one of the member's type, and a call through `any` with
+  an argument that is not one of its parameter's (Velt's own check: Node has no such types). The slot
+  gives back `ST_REFUSED` with the message in the place of the value (of a call: of its result),
+  having dropped the arguments and changed nothing, and the site throws it as a runtime fault of
+  its function (`any_set.rs`, `any_errors.rs` `refusing_args`). An array, a tuple or a record of other
+  element types is still taken as a view, whose values are checked when they are read. The code
+  that gives a wrong value or argument back is only in a program that writes or calls through `any`
+  in a `try` with a `catch` (`Program::refusals_caught`); in another the slot stops the program with
+  the `TypeError`. Such a program, one whose own code freezes objects and one that has a key with
+  only a getter have std's code for refused writes (`Construct::Refusals`). A write through a proxy that such a target refuses, or a `set`
+  trap, throws the message std's `proxySetRefused` gives.
   `Intrinsic::Freeze(value)` (additive, units codec tag 230; `(T) -> T`, the value moved):
   `Object.freeze(value)` of a freezable type's value, the value with its mark set.
   `Intrinsic::IsFrozen(value)` (additive, tag 231; `(borrow T) -> bool`, `T` an object type):
@@ -1989,9 +2003,7 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   throws `any` (sema counts it as a throw source of the enclosing `try` or function), except
   outside a `try` with a `catch` in a closure whose function type can take no `any` error (one written with a `throws`, a typed `sort`) and in
   the methods glue calls (`toString`, `toJSON`, `get message()`), where it is reported as
-  uncaught as in another program. So does an `AnyGet` there, in a program with a getter that may throw by
-  what is written in it (`FnCx::count_any_read`, #3926); a typed value that is a view of an object
-  with accessors throws what they do as a typed proxy throws what its traps do. A program that converts an `any` to a promise type is one too when a
+  uncaught as in another program. A program that converts an `any` to a promise type is one too when a
   value converted to `any` holds a promise that rejects; the `Promise<T>` written without an
   error type an `any` is stored into then takes `any`'s errors (`Ctx::seed_any_promise`,
   #5489). Where the type that takes the promise is not known (a field of a returned object, the
@@ -2000,7 +2012,7 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   program is checked again without it. A comparator of a typed array's `sort` or `toSorted` that
   throws `any` through what it calls sorts through `sortDynamic` / `toSortedDynamic`
   (std/prelude/sort.velt), found by a check of the program and applied by the next one. The call
-  slots, and `AnyGet` and `AnySet` of an accessor, then return 4 (the function threw; `*out` holds its error boxed as an `any`), which a
+  slots then return 4 (the function threw; `*out` holds its error boxed as an `any`), which a
   call in a user function throws as `throw` does and any other caller reports as uncaught. In
   another program the slots run a throwing function so that its error ends the process with
   Node's `Uncaught …` report. These errors are never a compile error: an `any` leaving for an error type
@@ -2466,7 +2478,9 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   of `s` is one too, told by its class id. Any other conversion, and one of another
   object, is what it is in a program without views, but that a view the program holds, converted
   to `any` and back, is that view. Where a program constructs a `Proxy` or puts a nothing in a
-  slot, every conversion to a proxiable type makes a view instead (typed proxies).
+  slot, every conversion to a proxiable type makes a view instead (typed proxies). At a type of
+  `uncopied` an object that becomes no view is not copied either: the conversion fails, as a write
+  to the copy would be lost.
   An object literal with accessors where an object type or a fields-only interface is expected is
   such a pair too, of the literal's struct and that type, accepted without `view_refusal.rs`
   (velt_sema `object_view_cast.rs`): the check counts its program as one that makes proxies

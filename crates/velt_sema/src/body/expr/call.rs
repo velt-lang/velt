@@ -62,6 +62,10 @@ impl FnCx<'_, '_> {
             });
         }
         if !optional {
+            // `xs.splice(i, undefined)`: no element is deleted.
+            if let Some(args) = self.spliced_none(callee, args) {
+                return self.call(callee, type_args, &args, false, exp, span);
+            }
             // `xs.map((x, i, arr) => …)`: the callback's array parameter (#1441).
             let h = self.array_param_callback(callee, type_args, args, exp, span);
             if let Some(h) = h {
@@ -398,13 +402,7 @@ impl FnCx<'_, '_> {
         let closure = match &f.kind {
             H::Local(l, _) => self.f.closure_consts.get(l).copied(),
             // A module-level `const` holding the closure, called from a function.
-            H::Global(g) => match self.cx.global(*g) {
-                Some(g) if !g.mutable => match g.init.as_ref().map(|i| &i.kind) {
-                    Some(H::Closure(c)) => Some(*c),
-                    _ => None,
-                },
-                _ => None,
-            },
+            H::Global(g) => self.global_closure_const(*g),
             _ => None,
         };
         // `f(rq)` for `f: (rq: Ctx, ...args: A) => R` in a generic body: what `A` is is known

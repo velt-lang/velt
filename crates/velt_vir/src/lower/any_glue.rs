@@ -167,7 +167,10 @@ impl FnLower<'_, '_> {
         // through `any` throw, and as uncaught in another (any_threw.rs).
         let throws = self.cx.error_ty(Some(throws));
         self.any_fn_code = Some(Operand::Copy(proj(fp, Proj::Field(0))));
-        let slots = self.any_method_params(None, rest, (argv, argc), &params);
+        self.never_code_stop(fp, fty, &params);
+        let slots = self.refusing_args((argv, argc), out, |lw| {
+            lw.any_method_params(None, rest, (argv, argc), &params)
+        });
         self.any_fn_code = None;
         let held = field.then(|| {
             let v = self.share_value(Operand::Copy(fp.clone()), fty);
@@ -355,22 +358,17 @@ impl FnLower<'_, '_> {
                 match (m.kind, self.ready_with(ty, &m, throwing)) {
                     (DynMemberKind::Getter, Some(r)) => {
                         let this = self.any_this(data, ty);
-                        match self.slot_catches(r.throws) {
-                            // Its error boxed into `*out`, the slot returning `ST_THREW`
-                            // (any_threw.rs; #3926).
-                            Some(e) => {
-                                let v = self.call_catching(e, &outp, vec![], |s| {
-                                    s.invoke_ready(&r, this, vec![])
-                                });
-                                self.any_box_result(v, &r, &outp);
-                            }
-                            None => self.any_invoke(&r, this, vec![], &outp),
-                        }
+                        self.any_invoke(&r, this, vec![], &outp);
                         self.ret_status(ST_OK);
                     }
                     // A method read as a value: in a program with proxies, the unbound method
-                    // (proxy_method.rs); a bound function comes later.
-                    (DynMemberKind::Method, Some(r)) if self.method_value_into(&r, &outp) => {
+                    // (proxy_method.rs); a bound function comes later. Not one of a function held as
+                    // an object, whose `apply` a call of a proxy looks for itself (`proxy_fn_keys`).
+                    (DynMemberKind::Method, Some(r))
+                        if !self.cx.is_this_fn(ty)
+                            && !self.cx.is_array_method(ty)
+                            && self.method_value_into(&r, &outp) =>
+                    {
                         self.ret_status(ST_OK);
                     }
                     _ => self.ret_status(ST_UNSUPPORTED),
@@ -626,7 +624,9 @@ impl FnLower<'_, '_> {
                         .map(|t| self.cx.subst(t, &r.targs))
                         .collect();
                     let miss = self.any_lookup(r.def, &params);
-                    let args = self.any_method_params(Some(r.def), m.rest, (argv, argc), &params);
+                    let args = self.refusing_args((argv, argc), &outp, |lw| {
+                        lw.any_method_params(Some(r.def), m.rest, (argv, argc), &params)
+                    });
                     self.cast_fail.miss = None;
                     let this = self.any_this(data, ty);
                     match self.slot_catches(r.throws) {

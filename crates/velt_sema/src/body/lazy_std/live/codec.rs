@@ -11,7 +11,7 @@ crate::units::codec::structs! {
         ref_atomic, opened,
         waiting, texts, dynamic_classes, held, finishing, present, extra_targets, any_written, makes_proxies, assumed, late, demanded, int_text,
         prints_float, prints_containers, tasks, module_state, promises, host_text, std_noted,
-        std_guarded, acyclic, sets_held, sets_generic, sets_left,
+        std_guarded, cycles_asked, sets_held, sets_generic, sets_left,
         units, units_loaded,
     }
 }

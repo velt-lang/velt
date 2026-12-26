@@ -1,0 +1,40 @@
+0 the value is not a number (it is a string)
+1 the value is not a string (it is a number)
+2 the value is not a boolean (it is a string)
+3 the value is not a Point (it is a number)
+4 the value is not a number[] (it is a string)
+5 the value is not a string | f64 (it is an object)
+6 the value is not a number (it is a string)
+7 the value is not a number (it is a string)
+8 the value is not a number (it is a string)
+9 the value is not a number (it is a string)
+Box {
+  n: 1,
+  s: 's',
+  flag: true,
+  p: { x: 1, y: 2 },
+  xs: [ 1, 2 ],
+  u: 'u',
+  opt: undefined,
+  kept: 0
+}
+0 written
+1 written
+2 written
+3 written
+4 written
+5 written
+6 written
+7 written
+8 written
+9 written
+Box {
+  n: 2,
+  s: 't',
+  flag: false,
+  p: { x: 9, y: 4 },
+  xs: [ 10 ],
+  u: 6,
+  opt: 7,
+  kept: 16
+} 16

@@ -259,7 +259,10 @@ impl Cx<'_> {
                 w,
                 Work::StaticsDrop
                     | Work::Glue(
-                        super::Glue::FnLength | super::Glue::FnName | super::Glue::ArrowCode(_),
+                        super::Glue::FnLength
+                            | super::Glue::FnName
+                            | super::Glue::FnTakesValue
+                            | super::Glue::ArrowCode(_),
                         _
                     )
             )

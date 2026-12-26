@@ -111,8 +111,8 @@ pub(crate) struct Live {
     pub(crate) finishing: bool,
     /// The constructs met in live code.
     pub(super) present: ConstructSet,
-    /// The classes that lead to no cycle of classes ([`counted::note_class`]).
-    pub(super) acyclic: FxHashSet<DefId>,
+    /// What was live and held as `any` when [`counted::note_demand`] last asked for a cycle.
+    pub(super) cycles_asked: ((usize, usize, usize), (usize, ConstructSet)),
     /// The object types (or type parameters) the program's own code converts an `any` to, and
     /// the keys live code writes through one ([`extra_keys`]).
     pub(super) extra_targets: Vec<TyId>,
@@ -311,6 +311,7 @@ pub(crate) fn assume(cx: &mut Ctx, assumed: &Assumed) {
     cx.lazy.live.promises = assumed.promises;
     cx.lazy.live.host_text = assumed.host_text;
     cx.lazy.stubs.demand_at_check(&assumed.hooks);
+    cx.lazy.stubs.not_linked = assumed.own.clone();
 }
 
 /// The live definitions for lowering to check against (`hir::Program::live`), when it does, with
@@ -352,7 +353,7 @@ pub(crate) fn live_defs(cx: &mut Ctx, unchecked: &FxHashSet<DefId>) -> Option<Fx
 pub(super) fn step(cx: &mut Ctx) -> Vec<TyId> {
     loop {
         walk_set(cx);
-        extra_keys::note_demand(cx);
+        counted::note_demand(cx);
         if !(demand_hooks(cx) | constructs::demand_gated(cx) | super::literal_method::demand(cx)) {
             return std::mem::take(&mut cx.lazy.live.texts);
         }
@@ -387,7 +388,7 @@ fn demand_hooks(cx: &mut Ctx) -> bool {
     }
     let mut marked = false;
     for h in newly_demanded(before, now).filter(|h| !constructs::gated(h.name)) {
-        if super::hook_stubs::declared_lowered(cx, h) {
+        if super::hook_stubs::declared_lowered(cx, h) || crate::std_known::unneeded(cx, h) {
             continue;
         }
         cx.demand_std(&h.module());
@@ -497,9 +498,8 @@ fn add_walk(cx: &mut Ctx, w: Walk) {
     cx.lazy.live.held.roots.extend(&w.formats);
     cx.lazy.live.held.targs.extend(&w.targs);
     for &t in &w.conversions {
-        if !cx.lazy.record_conversion {
-            let holds = super::holds_string_record_once(cx, t);
-            cx.lazy.record_conversion = holds;
+        if !cx.lazy.record_to && super::holds_string_record_once(cx, t) {
+            (cx.lazy.record_conversion, cx.lazy.record_to) = (true, true);
         }
     }
     cx.lazy.live.kinds |= w.kinds;
