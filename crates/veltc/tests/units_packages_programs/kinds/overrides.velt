@@ -1,0 +1,31 @@
+import { Plugin, useAll } from "lib";
+
+class A extends Plugin {
+  run(x: number): number {
+    return x + 1;
+  }
+}
+
+class B extends Plugin {
+  override get label(): string {
+    return "B";
+  }
+  run(x: number): number {
+    if (x > 2) {
+      throw new RangeError("b" + x);
+    }
+    return x * 3;
+  }
+}
+
+class C extends A {
+  override base(x: number): number {
+    return 100 * x;
+  }
+  override async slow(x: number): Promise<number> {
+    return 7;
+  }
+}
+
+console.log(useAll([new A(), new B(), new C()], 1));
+console.log(new A().twice(1), await new A().slow(1), await new C().slow(1));
