@@ -225,7 +225,7 @@ impl Finder {
         let object = prebuilt::object_of(h.module_entry, wasm);
         // A JS host's turns are in the object for a JS host only (`prebuilt::HOST_MODULES`).
         let host_only = prebuilt::HOST_MODULES.contains(&h.module_entry);
-        let js_host = super::prebuilt_object::js_host(&self.target);
+        let js_host = super::shipped::js_host(&self.target);
         if !prebuilt::for_target(object, wasm, js_host) || host_only && !js_host {
             return false;
         }
@@ -744,7 +744,7 @@ pub(crate) fn warm(opts: &BuildOptions) -> Vec<(String, Result<bool, String>)> {
     // It links nothing: nothing to pin.
     finder.linking = false;
     let wasm = velt_codegen_llvm::is_wasm(&finder.target);
-    let host = super::prebuilt_object::js_host(&finder.target);
+    let host = super::shipped::js_host(&finder.target);
     let mut modules: Vec<&'static str> = (HOOKS.iter())
         .filter(|h| h.prebuilt)
         .map(|h| prebuilt::object_of(h.module_entry, wasm))
@@ -765,7 +765,10 @@ pub(crate) fn warm(opts: &BuildOptions) -> Vec<(String, Result<bool, String>)> {
         .collect()
 }
 
-pub(crate) use jit::{library_files, link_library, say_link, waits as library_waits, SAY};
+pub(crate) use jit::{
+    decline as decline_library, library_entries, library_file_changed, library_files, link_library,
+    runs as library_runs, say_link, waits as library_waits, SAY,
+};
 
 #[path = "prebuilt_defines.rs"]
 mod defines;

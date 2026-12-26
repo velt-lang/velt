@@ -17,7 +17,7 @@ fn sample(ops: &[&str]) -> Program {
     let lane = pb.ext("velt_simd_u64x2_lane", &[V128, U64], U64, false);
     let mut fb = FuncBuilder::export("velt_main", &[], I32);
     let (v, r, w) = (fb.local(V128), fb.local(U64), fb.local(I32));
-    let zero = Operand::Const(Const::Int(0), V128);
+    let zero = Operand::Const(Const::int(0), V128);
     let mut b = fb.block();
     fb.assign(b, v, Rvalue::Use(zero.clone()));
     for op in ops {
@@ -152,5 +152,41 @@ fn the_feature_word_is_one_per_program_on_every_object_format() {
             text.contains("@velt_cpu_word = linkonce_odr hidden global i64 0, align 8"),
             "{text}"
         );
+    }
+}
+
+/// A function several objects of a link define ([`crate::SHARED`]) is one of them: weak and hidden,
+/// in a comdat of its own on COFF, whose linkers refused the second definition as a duplicate
+/// symbol. Other exported functions stay the one definition they are.
+#[test]
+fn a_shared_function_is_one_per_program_on_every_object_format() {
+    let shared = format!("f$1{}", crate::SHARED);
+    let mut pb = ProgramBuilder::new();
+    for name in ["velt_main", shared.as_str()] {
+        let mut fb = FuncBuilder::export(name, &[], I32);
+        let b = fb.block();
+        let w = fb.local(I32);
+        fb.assign(b, w, Rvalue::Use(Operand::Const(Const::int(1), I32)));
+        fb.ret(b, copy_local(w));
+        pb.add(fb.finish());
+    }
+    let p = pb.finish();
+    let define = |text: &str, name: &str| {
+        let is = |l: &&str| l.starts_with("define") && l.contains(name);
+        text.lines().find(is).unwrap().to_string()
+    };
+    for coff in ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"] {
+        let text = ir(&p, coff);
+        let head = define(&text, &shared);
+        assert!(head.starts_with("define linkonce_odr hidden "), "{head}");
+        assert!(head.contains(" comdat"), "{head}");
+        assert_eq!(text.matches(" = comdat any").count(), 1, "{text}");
+        assert!(!define(&text, "velt_main").contains("comdat"), "{text}");
+    }
+    for elf_or_macho in ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"] {
+        let text = ir(&p, elf_or_macho);
+        let head = define(&text, &shared);
+        assert!(head.starts_with("define linkonce_odr hidden "), "{head}");
+        assert!(!text.contains("comdat"), "{text}");
     }
 }

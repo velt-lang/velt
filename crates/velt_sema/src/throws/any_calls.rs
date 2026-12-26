@@ -1,11 +1,10 @@
 //! Errors of functions called through `any` (#1938, #2353; hir_encodings.md "Member reads and
-//! calls"). A call through `any` (`AnyApply`, `AnyApplyThis`, `AnyCall`) runs whatever function the value holds,
-//! which may throw, as in JavaScript. Sema can't tell which, so in a program that converts to
-//! `any` a value holding a function that throws (a function value, a closure, a method or
-//! accessor of a class or object, in the value itself or in its fields, elements and options),
-//! every such call in a user module throws `any` ([`FnCx::any_call_op`], a
-//! `ThrowSrc::AnyCall`), and lowering carries the function's error back from the slot to the
-//! caller's `catch` (velt_vir `lower/any_member.rs`, status `ST_THREW`).
+//! calls"). A call through `any` (`AnyApply`, `AnyApplyThis`, `AnyCall`) runs whatever function the
+//! value holds, which may throw. Sema can't tell which, so in a program that converts to `any` a
+//! value holding a function that throws (a function value, a closure, a method or accessor of a
+//! class or object, in the value itself or in its fields, elements and options), every such call in
+//! a user module throws `any` ([`FnCx::any_call_op`], a `ThrowSrc::AnyCall`), and lowering carries
+//! the error from the slot to the caller's `catch` (velt_vir `lower/any_member.rs`, `ST_THREW`).
 //!
 //! Whether the program does is a fact of the whole program: what a function throws is known
 //! once inference ends. A type committed while bodies are checked (a `catch` variable's, a
@@ -284,6 +283,9 @@ impl Ctx<'_> {
         }
         if !crate::hooks::cannot_throw(self, d) {
             return t;
+        }
+        if super::common::common().sets {
+            return self.certain_error(d);
         }
         let at = self.fn_info(d).name_span;
         // `found` holds the seeds' and what this check's inference without the flag found.
@@ -639,7 +641,7 @@ fn holds(cx: &mut Ctx, held: &[TyId], now: bool, what: Holds) -> bool {
             }
             TyKind::Dyn(i, _) if cx.dynamic(t).is_none() => {
                 let impls: Vec<TyId> = (cx.impls.iter())
-                    .filter(|m| m.iface == *i)
+                    .filter(|m| m.iface == *i && cx.has_impl(m))
                     .map(|m| m.ty)
                     .collect();
                 todo.extend(impls);

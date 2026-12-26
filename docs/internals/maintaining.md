@@ -165,11 +165,18 @@ not a reason for another round.
   std/crypto or the check), the Cranelift memory
   stress run (`bench/compile/stress.sh`, `stress.ps1`: long_main_16000 under 2 GB) on Linux and
   Windows, the WebAssembly goldens on Windows and macOS (built once per OS, then run in shards,
-  as in the queue), every golden by units (`golden-units`: `VELT_UNITS=2`, #2943, in eight shards,
-  and the goldens of overrides and classes with `VELT_UNITS=1` in a ninth leg; the goldens listed
+  as in the queue), every golden built from std's unit on disk (`golden-units-every`, #2943: one
+  build per OS, then four shards that each make the unit, `cargo xtask check --part units`; Linux
+  every night, macOS and Windows on Saturdays in debug mode; a program built without the unit for no
+  known reason fails, `crates/veltc/tests/golden_units`), the goldens of overrides and classes with
+  `VELT_UNITS=1` (`golden-units`); the goldens listed
   `units` in `golden_known_failing.txt`, or `units=<mode>` for that mode, report how they fail and
-  fail the leg once they pass; a pull request checks the goldens it adds or edits by units in its
-  golden jobs, `crates/xtask/src/check/goldens.rs`), and the `tsc` oracle for
+  fail the leg once they pass; every golden in two more as an installed `velt` builds
+  it, on a build cache a whole `velt cache warm` filled, each twice; a train builds a sample from
+  the unit on every OS; a pull request checks the goldens it adds or edits by units in its
+  golden jobs, `crates/xtask/src/check/goldens.rs`), what the functions of a
+  third of the goldens asked while they were lowered against the code they got (`asked-goldens`,
+  #5249, another third each night: `crates/veltc/tests/asked.rs`), and the `tsc` oracle for
   `velt check --ts-compat` (`crates/velt_tscompat/tests/oracle.rs` against the `typescript`
   pinned in `tests/tscompat-oracle`), a Worker under workerd with its start-up and CPU budgets
   (`crates/veltc/tests/workerd.rs` with `VELT_WORKERD_TIMINGS=1`, the Miniflare pinned in
@@ -186,11 +193,13 @@ not a reason for another round.
   hook objects or std snapshot: std's parse and hook compile stay measured); and that host's
   own build, as a build without a shipped or cached host pays it, at 10k; and `velt check` and
   a debug build at 10k as a second run of a full release layout (prebuilt hooks, std snapshot,
-  the build cache on) meets them, for what the caches leave of std's cost per program; a
+  the build cache on) meets them, for what the caches leave of std's cost per program; and a
+  generated user interface (`bench/compile/scale/ui.py`), whose check takes several rounds:
+  `velt check`, a debug build again and one after a one-line edit; a
   stage, the functions or statements lowered, the IR lines or the peak memory growing more than
   2.1x per doubling of the lines, or anything past its budget in
   `bench/compile/scale/budgets.tsv` (instructions per line +3%, peak memory +10%, counts of the
-  code +1%), fails on `main` and opens, or comments on, the issue "nightly build-speed yardstick
+  code +1%, not one round of the check more), fails on `main` and opens, or comments on, the issue "nightly build-speed yardstick
   failed"; the budgets are written from the job's `yardstick` artifact with `yardstick.py
   --reuse --write-budgets`; `bench/compile/scale/yard_bisect.py <green> <red> --mode <mode>
   --size <size> --metric <row>` names the commits between two runs that grew a row, measuring
@@ -198,12 +207,17 @@ not a reason for another round.
   nightly" below). A dispatch on a branch
   files no issue for either guard. Pull requests that change velt_syntax, velt_sema, velt_vir,
   velt_opt, velt_codegen_cl or std run a part of it before merge (`pr-yardstick` in ci.yml,
-  `bench/compile/scale/yard_gate.py`, #5337): check and debug at 10k lines, head against base;
-  a stage more than 3% over the base fails, more than 0.5% warns, the budgets fail as in the
-  nightly, but only warn where the base is over them too (main's excess, the nightly's issue);
+  `bench/compile/scale/yard_gate.py`, #5337): check and debug at 10k lines and the user
+  interface after a one-line edit, head against base; a round of the check more than the base
+  fails, as do 1% more functions, 10% more memory and a stage more than 3% over the base; more
+  than 0.5% warns, the budgets fail as in the nightly, but only warn where the base is over them too (main's excess, the nightly's issue);
   the label `ci:yardstick-accepted`, which only the owner or a maintainer gives,
   accepts a head over the budgets when no stage grew more than 3% (re-run the job after adding
   it); a growth past 3% is the owner's call. `ci:yardstick-100k` adds the debug build at 100k.
+  That job, and the merge queue and every merge train on Linux, also run
+  `bench/compile/scale/growth.py`: `velt check` at 5k, 15k and 25k lines, where a line added to
+  the larger program may not cost more than one added to the smaller (12% over it fails). It has no
+  budgets, so nothing accepts a failure: some work is done over the whole program again and again.
   The same job runs the compile-stress build of the nightly on Linux (`bench/compile/stress.sh`:
   16,000 classes under 2 GB of peak memory); Windows' compile-stress and the run-time stress
   suite stay nightly-only (a randomized soak of 20 minutes per OS).

@@ -9,6 +9,7 @@ use super::any_ready::Ready;
 use super::instance_unions::VariantAt;
 use super::operand::proj;
 use super::{cint, ice, Cx, FnLower};
+use crate::lower::record::Overview;
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
 
 impl Cx<'_> {
@@ -26,12 +27,14 @@ impl Cx<'_> {
 
     /// The types of generator class `d` that this program has tables of, as an `any` that holds
     /// one does (all of them from the next pass on).
-    fn held_generators(&mut self, d: DefId) -> Vec<TyId> {
+    pub(super) fn held_generators(&mut self, d: DefId) -> Vec<TyId> {
         self.note_instances_asked(d);
-        let all: Vec<TyId> = self.boxing.class_instances.all().copied().collect();
-        (all.into_iter())
-            .filter(|&t| matches!(self.kind(t), TyKind::Adt(c, _) if c == d))
-            .collect()
+        super::record::answer("held_generators", d, |o| {
+            let all: Vec<TyId> = self.boxing.class_instances.all(o).copied().collect();
+            (all.into_iter())
+                .filter(|&t| matches!(self.kind(t), TyKind::Adt(c, _) if c == d))
+                .collect()
+        })
     }
 
     /// Is `ty` a generator type that throws `any` (what a cast of an `any` gives) of which no
@@ -83,14 +86,7 @@ impl FnLower<'_, '_> {
         if name != "return" || !self.is_generator_class(d) {
             return;
         }
-        if !self
-            .cx
-            .hir
-            .any_call_names()
-            .all()
-            .iter()
-            .any(|n| n == "return")
-        {
+        if !(self.cx.hir.any_call_names()).contains(&"return".to_string()) {
             return;
         }
         let sync = self.cx.adt_def(d).name == velt_common::std_item!(prelude_iter, "Generator");
@@ -243,10 +239,7 @@ impl FnLower<'_, '_> {
             (a.name.clone(), a.generics)
         };
         let full = format!("{class}.{member}");
-        let i = self.cx.hir.all_defs().iter().position(|f| match f {
-            hir::Def::Fn(f) => f.name == full && f.self_ty.is_some(),
-            _ => false,
-        })?;
+        let def = self.cx.method_named(&full)?;
         let args: Vec<TyId> = (0..generics)
             .map(|k| self.cx.intern(TyKind::Param(k)))
             .collect();
@@ -254,7 +247,7 @@ impl FnLower<'_, '_> {
         let m = DynMember {
             name: full,
             kind: DynMemberKind::Method,
-            def: DefId(i as u32),
+            def,
             owner,
             rest: false,
         };
@@ -325,12 +318,12 @@ impl Cx<'_> {
     /// would only add glue, as in a program whose proxies open every method but call none by
     /// name, or one that calls a `sort` through `any` and iterates arrays.
     pub(super) fn generic_union_boxed(&self, d: DefId) -> bool {
-        crate::lower::record::answer("generic_union_boxed", d, || {
-            self.find_generic_union_boxed(d)
+        crate::lower::record::answer("generic_union_boxed", d, |o| {
+            self.find_generic_union_boxed(d, o)
         })
     }
 
-    fn find_generic_union_boxed(&self, d: DefId) -> bool {
+    fn find_generic_union_boxed(&self, d: DefId, o: Overview<'_>) -> bool {
         if self.hir.any_generators() {
             return true;
         }
@@ -339,13 +332,13 @@ impl Cx<'_> {
             if self.hir.any_call_names().is_empty() {
                 return out;
             }
-            for def in self.hir.all_defs() {
+            for def in self.hir.all_defs(o) {
                 let hir::Def::Fn(f) = def else { continue };
                 if f.self_ty.is_none() {
                     continue;
                 }
                 let short = f.name.rsplit('.').next().unwrap_or(&f.name);
-                if !self.hir.any_call_names().all().iter().any(|n| n == short) {
+                if !self.hir.any_call_names().all(o).iter().any(|n| n == short) {
                     continue;
                 }
                 // An async method's result is boxed as the promise it is.

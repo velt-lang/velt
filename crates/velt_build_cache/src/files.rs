@@ -107,6 +107,9 @@ pub(crate) fn put_file(dir: &Path, key: &Key, src: &Path) -> Option<u64> {
 /// waited for rather than undone.
 pub(crate) fn path_of(dir: &Path, key: &Key) -> Option<PathBuf> {
     let path = path(dir, key);
+    if absent(&path) {
+        return None;
+    }
     if !check_file(&path) {
         let _lock = lock(dir).ok()?;
         if !check_file(&path) {
@@ -129,6 +132,60 @@ pub(crate) fn path_of(dir: &Path, key: &Key) -> Option<PathBuf> {
         mark_used(&side);
     }
     Some(path)
+}
+
+/// A file entry as [`look`] found it, for [`hand_out`].
+pub struct Looked {
+    path: PathBuf,
+    entry: Entry,
+}
+
+enum Entry {
+    /// There is none ([`absent`]).
+    Absent,
+    /// It fails its check.
+    Damaged,
+    /// It passes; whether its time of use is to be written.
+    Good { mark: bool },
+}
+
+/// The first half of [`path_of`], which reads the file of `key`'s entry: takes no lock and changes
+/// nothing, so many can be looked at at once.
+pub(crate) fn look(dir: &Path, key: &Key) -> Looked {
+    let path = path(dir, key);
+    let side = |path: &Path| check_file(path).then(|| fs::metadata(sidecar(path)).ok())?;
+    let entry = match absent(&path) {
+        true => Entry::Absent,
+        false => side(&path).map_or(Entry::Damaged, |side| Entry::Good {
+            mark: older_than(&side, MARK_EVERY),
+        }),
+    };
+    Looked { path, entry }
+}
+
+/// The second half: the paths of `keys`' entries as `looked` found them, all marked used under one
+/// lock (why under one: [`path_of`]).
+pub(crate) fn hand_out(dir: &Path, keys: &[Key], looked: Vec<Looked>) -> Vec<Option<PathBuf>> {
+    let mark = |l: &Looked| matches!(l.entry, Entry::Good { mark: true });
+    let held = looked.iter().any(mark).then(|| lock(dir));
+    let first: Vec<_> = (looked.into_iter())
+        .map(|l| match l.entry {
+            Entry::Absent => Ok(None),
+            Entry::Damaged => Err(()),
+            Entry::Good { mark: true } if !l.path.is_file() => Ok(None),
+            Entry::Good { mark } => {
+                if mark {
+                    mark_used(&sidecar(&l.path));
+                }
+                Ok(Some(l.path))
+            }
+        })
+        .collect();
+    drop(held);
+    // One that fails its check is looked at again under the lock, and removed.
+    (first.into_iter().zip(keys))
+        .map(|(found, key)| found.unwrap_or_else(|()| path_of(dir, key)))
+        .collect()
 }
 
 /// Whether the file entry whose file is `path` may be in the hands of a build that was given its
@@ -180,6 +237,18 @@ pub(crate) fn used(path: &Path, meta: &fs::Metadata) -> SystemTime {
     let side = fs::metadata(sidecar(path)).and_then(|m| m.modified());
     side.or_else(|_| meta.modified())
         .unwrap_or(SystemTime::UNIX_EPOCH)
+}
+
+/// Is there no file entry whose file is `path`: neither it nor its sidecar? Most of what a build asks
+/// for has none (std's functions that no warm-up program has), and then there is nothing to check,
+/// to wait for or to remove, so no lock to take. A store writes the file first: one in progress has
+/// it already.
+fn absent(path: &Path) -> bool {
+    let none = |p: &Path| match fs::symlink_metadata(p) {
+        Ok(_) => false,
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    };
+    none(path) && none(&sidecar(path))
 }
 
 /// Whether the file entry at `path` matches its sidecar.
@@ -258,6 +327,14 @@ fn mark_used(path: &Path) {
 
 /// Write `bytes` to a temporary file beside `path`, then rename it into place.
 fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_atomically_with(path, |f| f.write_all(bytes))
+}
+
+/// [`write_atomically`] of what `write` writes.
+pub(crate) fn write_atomically_with(
+    path: &Path,
+    write: impl FnOnce(&mut fs::File) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let dir = path.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(dir)?;
@@ -267,7 +344,7 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     // Not synced: a power loss can leave the renamed file empty, cut short or zeroed, which the
     // header's length and checksum make a miss. A sync per entry (`F_FULLFSYNC` on macOS) cost
     // a first build that stores a few dozen entries a fifth of its time.
-    let written = fs::File::create(&tmp).and_then(|mut f| f.write_all(bytes));
+    let written = fs::File::create(&tmp).and_then(|mut f| write(&mut f));
     let renamed = written.and_then(|()| fs::rename(&tmp, path));
     if renamed.is_err() {
         let _ = fs::remove_file(&tmp);

@@ -1,4 +1,5 @@
-//! The executor's native object in two versions, stored and shipped as one file: with cleanup pads,
+//! An object in two versions, stored and shipped as one file (the executor's native one, and the
+//! kept std functions' whose optimized code has pads, `compile::alone`): with cleanup pads,
 //! for a program that catches panics, whose frames drop what they own when one unwinds, and
 //! without, for any other. The pads name the unwinder's functions, which the link then takes
 //! from the C compiler's library (#5514), and are a tenth of the code; a program that catches
@@ -53,10 +54,7 @@ pub(super) fn compile(
     opts: &velt_codegen_cl::CodegenOptions,
 ) -> Result<Vec<u8>, String> {
     let Some(plain) = plain else {
-        let mut steps = vec![];
-        let (objects, _) =
-            velt_codegen_llvm::emit_objects_cached(program, opts, Some(1), &mut steps, None)?;
-        return Ok(objects.into_iter().next().ok_or("no object")?);
+        return velt_codegen_llvm::emit_hook_object(program, opts);
     };
     let parts = |p: &vir::Program| velt_codegen_llvm::emit_parts_object(p, opts);
     let (plain, catching) = std::thread::scope(|s| {
@@ -76,20 +74,41 @@ pub(super) fn put(
     objects: &[PathBuf],
     catches: bool,
 ) -> Result<Vec<PathBuf>, String> {
-    let one = |(n, from): (usize, &PathBuf)| {
-        let name = format!("hook{n}");
-        let failed = |e: std::io::Error| format!("{}: {e}", from.display());
-        if !is_pair(from).map_err(failed)? {
-            return place.put_named(&name, from);
-        }
-        let file = std::fs::read(from).map_err(failed)?;
-        let object = object_of(&file, catches);
-        place.put_bytes(
-            &name,
-            object.ok_or_else(|| format!("{}: cut short", from.display()))?,
+    let one = |(n, from): (usize, &PathBuf)| put_one(place, &format!("hook{n}"), from, catches);
+    objects.iter().enumerate().map(one).collect()
+}
+
+/// [`put`] of one object, as `name`.
+pub(super) fn put_one(
+    place: &super::Place,
+    name: &str,
+    from: &std::path::Path,
+    catches: bool,
+) -> Result<PathBuf, String> {
+    let failed = |e: std::io::Error| format!("{}: {e}", from.display());
+    if !is_pair(from).map_err(failed)? {
+        return place.put_named(name, from);
+    }
+    let file = std::fs::read(from).map_err(failed)?;
+    let object = object_of(&file, catches);
+    place.put_bytes(
+        name,
+        object.ok_or_else(|| format!("{}: cut short", from.display()))?,
+    )
+}
+
+/// Does a call in `program` go on in a cleanup pad when the callee panics?
+pub(super) fn has_pads(program: &vir::Program) -> bool {
+    let pad = |b: &vir::BasicBlock| {
+        matches!(
+            b.term,
+            Terminator::Call {
+                unwind: Some(_),
+                ..
+            }
         )
     };
-    objects.iter().enumerate().map(one).collect()
+    (program.funcs.iter()).any(|f| f.blocks.iter().any(pad))
 }
 
 /// Does `program` catch panics: do its frames have pads, or is one the catch?
@@ -129,7 +148,7 @@ pub(super) fn without_pads(program: &vir::Program) -> vir::Program {
             };
             *unwind = None;
             if raises(callee) {
-                let answer = Operand::Const(Const::Int(END_OF_STACK), Ty::I32);
+                let answer = Operand::Const(Const::int(END_OF_STACK), Ty::I32);
                 b.stmts
                     .extend(dest.take().map(|d| Stmt::Assign(d, Rvalue::Use(answer))));
                 b.term = Terminator::Goto(*next);

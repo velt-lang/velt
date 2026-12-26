@@ -1,40 +1,104 @@
 //! What translating a function reads of the module, as a copy that worker threads share while
 //! the module itself takes the compiled code (module.rs): the target ISA, what the declarations
-//! say about each function and data object, and the C library functions declared so far.
-
-use std::sync::OnceLock;
+//! say about each function and data object, and the C library functions it may call.
 
 use cranelift_codegen::ir;
-use cranelift_codegen::isa::{TargetFrontendConfig, TargetIsa};
-use cranelift_module::{DataId, FuncId, Module};
+use cranelift_codegen::isa::{CallConv, TargetFrontendConfig, TargetIsa};
+use rustc_hash::FxHashMap;
+use velt_vir::vir;
 
-/// The module's declarations as translation needs them. `declare_*_in_func` make what
-/// `cranelift_module::Module`'s do (which read only the declarations, but borrow the module).
+use crate::abi::func_signature;
+use crate::dev::notes::NoteCode;
+use crate::eh_pads::raise_signature;
+use crate::externs::Kind;
+use crate::ids::{Data, Func};
+use crate::module::{resume_signature, Naming};
+use crate::CodegenResult;
+
+/// The module's declarations as translation needs them, worked out from the program before
+/// anything is declared, by the ids of ids.rs. Of the program's functions it reads what is left
+/// of one whose code was freed (bodies.rs).
 pub(crate) struct Target<'a> {
     isa: &'a dyn TargetIsa,
-    /// Per function: its signature, and whether it is defined in this module (`colocated`).
-    funcs: Vec<(ir::Signature, bool)>,
-    /// Per data object: `colocated` and thread-local.
-    data: Vec<(bool, bool)>,
-    /// The C library functions declared after the copy was made, with their signatures.
-    libs: [OnceLock<(FuncId, ir::Signature)>; LibFunction::COUNT],
+    program: &'a vir::Program,
+    naming: &'a Naming<'a>,
+    /// Per extern of the program.
+    externs: Vec<Kind>,
+    /// The first extern of each `ThreadLocal` on thread-local storage, by the constant's id.
+    tls: FxHashMap<u64, u32>,
+    pub call_conv: CallConv,
+    /// Calls with an unwind edge are `try_call`s (vir.rs invariant 14): an object for a target
+    /// with the Itanium unwinder (eh.rs `catches`).
+    pub unwinds: bool,
+    /// They are plain calls and a check (Windows x64, eh_pads.rs), in a program with cleanup pads.
+    pub seh_pads: bool,
 }
 
 impl<'a> Target<'a> {
-    /// A copy of `module`'s declarations, for code generated for `isa` (the module's).
-    pub(crate) fn of<M: Module>(isa: &'a dyn TargetIsa, module: &M) -> Self {
-        let declarations = module.declarations();
-        let funcs = (declarations.get_functions())
-            .map(|(_, decl)| (decl.signature.clone(), decl.linkage.is_final()))
-            .collect();
-        let data = (declarations.get_data_objects())
-            .map(|(_, decl)| (decl.linkage.is_final(), decl.tls))
-            .collect();
+    /// The declarations of a module of `program` for `isa`.
+    pub(crate) fn of(
+        isa: &'a dyn TargetIsa,
+        program: &'a vir::Program,
+        naming: &'a Naming<'a>,
+    ) -> Self {
+        let kinds = (program.externs.iter()).map(|e| Kind::of(isa, naming, e));
+        let externs: Vec<Kind> = kinds.collect();
+        let mut tls = FxHashMap::default();
+        for (n, kind) in (0..).zip(&externs) {
+            if let Kind::Storage(call) = kind {
+                tls.entry(call.id()).or_insert(n);
+            }
+        }
         Target {
             isa,
-            funcs,
-            data,
-            libs: Default::default(),
+            program,
+            naming,
+            tls,
+            call_conv: isa.default_call_conv(),
+            unwinds: crate::eh::catches(isa),
+            seh_pads: crate::eh_seh::applies(isa) && externs.contains(&Kind::Resume),
+            externs,
+        }
+    }
+
+    /// What code calls extern `id`; `None` where it calls nothing (function/simd.rs, …).
+    pub(crate) fn extern_(&self, id: vir::ExternId) -> Option<Func> {
+        let kind = self.externs.get(id.0 as usize)?;
+        kind.defined().map(|_| Func::Extern(id.0))
+    }
+
+    /// The storage of the `ThreadLocal` with the id `key`, where the ISA has it (tls.rs).
+    pub(crate) fn tls(&self, key: u64) -> Option<Data> {
+        self.tls.get(&key).copied().map(Data::Tls)
+    }
+
+    /// The signature of `func`, and whether this module defines it (`colocated`).
+    fn callable(&self, func: Func) -> CodegenResult<(ir::Signature, bool)> {
+        let unknown = || format!("ICE: {func:?} is not declared");
+        Ok(match func {
+            Func::Vir(n) => {
+                let f = self.program.funcs.get(n as usize).ok_or_else(unknown)?;
+                let sig = func_signature(self.call_conv, self.program, f)?;
+                (sig, self.naming.defines(n as usize, f))
+            }
+            Func::Extern(n) => {
+                let e = self.program.externs.get(n as usize).ok_or_else(unknown)?;
+                let kind = self.externs[n as usize];
+                let sig = kind.signature(self.call_conv, self.program, e)?;
+                (sig, kind.defined().ok_or_else(unknown)?)
+            }
+            // Imports.
+            Func::Lib(lib) => (lib.signature(self.call_conv), false),
+            Func::Resume => (resume_signature(self.call_conv)?, false),
+            Func::Raise => (raise_signature(self.call_conv), false),
+        })
+    }
+
+    /// In a `velt dev` version, how code notes what an initializer reads (dev/notes.rs).
+    pub(crate) fn notes(&self) -> Option<&'a NoteCode> {
+        match self.naming {
+            Naming::Dev(_, _, notes) => Some(notes),
+            Naming::Program => None,
         }
     }
 
@@ -46,59 +110,46 @@ impl<'a> Target<'a> {
         self.isa.frontend_config()
     }
 
-    /// The id of C library function `lib`, once the module declared it.
-    pub(crate) fn lib(&self, lib: LibFunction) -> Option<FuncId> {
-        self.libs[lib as usize].get().map(|(id, _)| *id)
-    }
-
-    /// Record that the module declared `lib` as `id` with `signature` (an import).
-    pub(crate) fn add_lib(&self, lib: LibFunction, id: FuncId, signature: ir::Signature) {
-        let _ = self.libs[lib as usize].set((id, signature));
-    }
-
-    /// A reference to function `func_id` from `func`, as `Module::declare_func_in_func` makes it.
+    /// A reference to `name` from `func`, as `Module::declare_func_in_func` makes it.
     pub(crate) fn declare_func_in_func(
         &self,
-        func_id: FuncId,
+        name: Func,
         func: &mut ir::Function,
-    ) -> ir::FuncRef {
-        let (signature, colocated) = match self.funcs.get(func_id.as_u32() as usize) {
-            Some((signature, colocated)) => (signature.clone(), *colocated),
-            None => {
-                let lib = self.libs.iter().filter_map(OnceLock::get);
-                let found = lib.into_iter().find(|(id, _)| *id == func_id);
-                let Some((_, signature)) = found else {
-                    panic!("ICE: function {func_id} is not declared");
-                };
-                // An import: not defined in this module.
-                (signature.clone(), false)
-            }
-        };
+    ) -> CodegenResult<ir::FuncRef> {
+        let (signature, colocated) = self.callable(name)?;
         let signature = func.import_signature(signature);
         let user_name_ref = func.declare_imported_user_function(ir::UserExternalName {
             namespace: 0,
-            index: func_id.as_u32(),
+            index: name.id().as_u32(),
         });
-        func.import_function(ir::ExtFuncData {
+        Ok(func.import_function(ir::ExtFuncData {
             name: ir::ExternalName::user(user_name_ref),
             signature,
             colocated,
             patchable: false,
-        })
+        }))
     }
 
-    /// A global value of data object `data` in `func`, as `Module::declare_data_in_func` makes it.
+    /// A global value of `data` in `func`, as `Module::declare_data_in_func` makes it.
     pub(crate) fn declare_data_in_func(
         &self,
-        data: DataId,
+        data: Data,
         func: &mut ir::Function,
     ) -> ir::GlobalValue {
-        let Some(&(colocated, tls)) = self.data.get(data.as_u32() as usize) else {
-            panic!("ICE: data object {data} is not declared");
+        let (colocated, tls) = match data {
+            Data::Static(n) => {
+                let s = self.program.statics.get(n as usize);
+                (
+                    s.is_none_or(|s| self.naming.defines_static(n as usize, s)),
+                    false,
+                )
+            }
+            // Thread-local data the module defines itself.
+            Data::Tls(_) | Data::Slot => (true, true),
         };
         let user_name_ref = func.declare_imported_user_function(ir::UserExternalName {
             namespace: 1,
-            index: data.as_u32(),
+            index: data.id().as_u32(),
         });
         func.create_global_value(ir::GlobalValueData::Symbol {
             name: ir::ExternalName::user(user_name_ref),
@@ -110,22 +161,43 @@ impl<'a> Target<'a> {
 }
 
 /// A C library function that translation may call (Cranelift has no instruction for it). The
-/// module declares one when a function first needs it, so an object imports only those its code
-/// calls.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// module declares it when the first function calling it is defined, so an object imports only
+/// those its code calls, and its id there doesn't depend on which thread compiled what.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum LibFunction {
     Fmod,
     Fmodf,
 }
 
 impl LibFunction {
-    const COUNT: usize = 2;
+    const ALL: [LibFunction; 2] = [LibFunction::Fmod, LibFunction::Fmodf];
+
+    /// The library function that is number `n` (`lib as u32`).
+    pub(crate) fn of_number(n: u32) -> Option<LibFunction> {
+        LibFunction::ALL.get(n as usize).copied()
+    }
+
+    /// Two arguments and a result of its type.
+    pub(crate) fn signature(self, call_conv: CallConv) -> ir::Signature {
+        let ty = match self {
+            LibFunction::Fmod => ir::types::F64,
+            LibFunction::Fmodf => ir::types::F32,
+        };
+        let mut sig = ir::Signature::new(call_conv);
+        sig.params = vec![ir::AbiParam::new(ty); 2];
+        sig.returns = vec![ir::AbiParam::new(ty)];
+        sig
+    }
 
     pub(crate) fn name(self) -> &'static str {
         match self {
             LibFunction::Fmod => "fmod",
             LibFunction::Fmodf => "fmodf",
         }
+    }
+
+    pub(crate) fn of_name(name: &str) -> Option<LibFunction> {
+        (LibFunction::ALL.into_iter()).find(|lib| lib.name() == name)
     }
 
     /// Its parameters' and result's type.

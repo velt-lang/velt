@@ -13,6 +13,8 @@ use crate::defs::ThrowSrc;
 use crate::hir::{self, ExprKind as H, LocalId, StmtKind as S, TyId};
 use crate::throws::ThrowCheck;
 
+mod untested;
+
 impl FnCx<'_, '_> {
     pub(crate) fn throw_expr(&mut self, e: &ast::Expr, span: Span) -> hir::Expr {
         // `throw null` (or `undefined`), which no type of its own holds: an `unknown` value, as
@@ -29,13 +31,23 @@ impl FnCx<'_, '_> {
             self.cx.err("cannot throw a `void` value", h.span);
         }
         // Rethrowing a `catch` variable whose `try` cannot throw throws nothing.
-        if h.ty != self.cx.ty.never {
+        if h.ty != self.cx.ty.never && !self.keeps_set(&h) {
             if let Some(t) = self.beyond_faults(e, h.ty, span) {
                 self.throw_src(ThrowSrc::Direct(t, span));
             }
         }
         self.rethrown_srcs(&h);
         self.mk(H::Throw(Box::new(h)), self.cx.ty.never, span)
+    }
+
+    /// Is `h` a `catch` variable that reads as the common error type, whose set is kept beside it?
+    fn keeps_set(&mut self, h: &hir::Expr) -> bool {
+        let H::Local(l, _) = &h.kind else {
+            return false;
+        };
+        crate::throws::common::common().keep
+            && self.cx.is_common_error(h.ty)
+            && self.f.caught.iter().any(|(c, _, only)| c == l && *only)
     }
 
     pub(crate) fn try_stmt(
@@ -80,7 +92,7 @@ impl FnCx<'_, '_> {
         self.f.any_try_off = try_off;
         if catch.is_some() {
             if std::mem::replace(&mut self.f.any_off_seen, off_seen) {
-                self.cx.any_off_catches.insert(span);
+                self.cx.note_place(|p| p.catches_off.push(span));
             }
             self.close_try_kept();
         }
@@ -170,8 +182,22 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> (Option<LocalId>, hir::Block) {
         if !self.cx.scopes[self.module].is_std {
-            self.cx.catch_spans.insert(span);
+            self.cx.note_place(|p| p.catches.push(span));
             self.cx.fn_sites.takes_errors = true;
+        }
+        let read = pat.is_some_and(|p| match &p.kind {
+            ast::PatternKind::Ident(n) => !only_rethrown(blk, &n.name),
+            _ => true,
+        });
+        let common = crate::throws::common::common().catch && read;
+        let common = common
+            && self.cx.common_module(self.module)
+            && !self.catches_nothing(&srcs)
+            && (!crate::throws::common::common().by_value || self.cx.calls_by_value(&srcs));
+        if common {
+            if let Some(t) = self.cx.common_error() {
+                return self.handler(srcs, pat, blk, (t, false), span);
+            }
         }
         let thrown = self.catch_type(srcs.clone(), span);
         let ety = self.not_fn_catch_type(thrown, calls, pat, blk, &srcs, span);
@@ -213,9 +239,15 @@ impl FnCx<'_, '_> {
         let local = match pat.map(|p| (&p.kind, p.span)) {
             Some((ast::PatternKind::Ident(n), _)) => {
                 let l = self.declare_local(n, ety, LocalKind::Const);
-                let rethrown = only_rethrown(blk, &n.name);
+                let c = crate::throws::common::common();
+                let rethrown = only_rethrown(blk, &n.name)
+                    || c.catch && c.keep && !fault && self.cx.is_common_error(ety);
                 let std = self.cx.scopes[self.module].is_std;
-                if rethrown || !std && !self.cx.fn_sites.user_vars {
+                if !rethrown && !std && !untested::tested(blk, &n.name) {
+                    self.f.untested.push(l);
+                }
+                if rethrown || !std && (!self.cx.fn_sites.user_vars || self.f.untested.contains(&l))
+                {
                     self.f.caught.push((l, srcs, rethrown));
                 }
                 if self.cx.any_type() == Some(ety)
@@ -243,7 +275,7 @@ impl FnCx<'_, '_> {
         (local, hb)
     }
 
-    /// `throw e` of a `catch` variable `e` used only that way (so never narrowed: its type is
+    /// `throw e` of a `catch` variable `e` that nothing tests (so never narrowed: its type is
     /// what the `try` body throws, whatever the sets are in this check): besides the type of
     /// `e` (what the body was known to throw when it was checked), it throws what the body's
     /// sources throw in the final inference. The two agree once inference is done (the `catch`
@@ -255,7 +287,8 @@ impl FnCx<'_, '_> {
         let H::Local(l, _) = &h.kind else {
             return;
         };
-        let found = (self.f.caught.iter()).find(|(c, _, only)| c == l && *only);
+        let untested = self.f.untested.contains(l);
+        let found = (self.f.caught.iter()).find(|(c, _, only)| c == l && (*only || untested));
         let Some((_, srcs, _)) = found.cloned() else {
             return;
         };

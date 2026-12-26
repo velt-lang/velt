@@ -463,7 +463,7 @@ impl FnLower<'_, '_> {
         let (is, ts) = (self.expr(s), self.vty(s.ty));
         let is = self.freeze(is, s.ty);
         let (nv, nt) = (self.expr(n), self.vty(n.ty));
-        if !bytes && matches!(nv, Operand::Const(vir::Const::Int(1), _)) {
+        if !bytes && matches!(nv, Operand::Const(vir::Const::ONE, _)) {
             let pd = self.elem_place_checked(&darr, dty, id, td);
             let ps = self.elem_place_checked(&sarr, sty, is, ts);
             self.assign(pd, Rvalue::Use(Operand::Copy(ps)));
@@ -718,7 +718,8 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// `arrayTake(xs, i)`: element `i`, whose slot is left all zeros.
+    /// `arrayTake(xs, i)`: element `i`, whose slot is left all zeros, but for a string's: an empty one
+    /// whose text has the address 1, by which a map tells a deleted key (std/lang/map/gone.velt).
     fn take_elem(&mut self, arr: &Place, aty: TyId, idx: &hir::Expr) -> Operand {
         let elem = self.elem_ty(aty);
         let (iv, it) = (self.expr(idx), self.vty(idx.ty));
@@ -729,6 +730,9 @@ impl FnLower<'_, '_> {
         }
         let res = self.copy_to_temp(Operand::Copy(p.clone()), vt);
         self.zero_slot(&p, vt);
+        if vt == Ty::Agg(crate::vir::STR_AGG) {
+            self.assign(proj(&p, Proj::Field(0)), Rvalue::Use(cint(1, Ty::U64)));
+        }
         self.owned_result(Some(res), elem)
     }
 

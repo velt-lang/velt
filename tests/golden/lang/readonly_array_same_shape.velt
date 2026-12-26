@@ -1,0 +1,176 @@
+// check: no leaks
+// Interfaces that differ only in a readonly array are one type of object: a value of one beside
+// `null` or `undefined` in a conditional, in either order, as it is, nested, holding itself, generic,
+// in a tuple, with functions and in unions.
+const yes = Math.random() < 2;
+
+interface A {
+  list: readonly number[];
+  name: string;
+}
+
+interface B {
+  list: number[];
+  name: string;
+}
+
+interface B2 {
+  list: readonly number[];
+  name: string;
+}
+
+interface B3 {
+  readonly list: readonly number[];
+  readonly name: string;
+}
+
+function flat(): void {
+  const u: A | null = yes ? { list: [1], name: "a" } : null;
+  const v: B | null = yes ? { list: [2], name: "b" } : null;
+  const w: B2 | null = yes ? { list: [3], name: "c" } : null;
+  const x: B3 | undefined = yes ? { list: [4], name: "d" } : undefined;
+  console.log(u, v, w, x, u === null);
+  const c: A = { list: [5], name: "e" };
+  const y: A | null = yes ? c : null;
+  const z: A | null = yes ? null : c;
+  if (y !== null) {
+    y.name = "f";
+  }
+  console.log(c.name, y === c, z);
+  function f(p: A | null): string {
+    return p === null ? "-" : p.name + p.list.length;
+  }
+  console.log(f(yes ? { list: [1, 2], name: "g" } : null), f(v), f(null), f(c));
+  const b: B = { list: [6], name: "h" };
+  const ab: A = b;
+  b.list.push(7);
+  ab.name = "i";
+  console.log(ab.list, b.name, [ab, c, b].length);
+  const xs: A[] = yes ? [b, c] : [];
+  const m = new Map<string, A | null>([["k", yes ? b : null]]);
+  console.log(xs.length, m.get("k")?.name);
+}
+
+flat();
+
+interface N1 {
+  kids: readonly N1[];
+  n: number;
+}
+
+interface N2 {
+  kids: N2[];
+  n: number;
+}
+
+interface N3 {
+  n: number;
+  up: N3 | null;
+  tags: readonly string[];
+}
+
+interface N4 {
+  n: number;
+  up: N4 | null;
+  tags: string[];
+}
+
+function holdingItself(): void {
+  const a: N1 | null = yes ? { kids: [{ kids: [], n: 2 }], n: 1 } : null;
+  const b: N2 | null = yes ? { kids: [{ kids: [], n: 4 }], n: 3 } : null;
+  function sum(t: N1 | null): number {
+    return t === null ? 0 : t.n + t.kids.map((k) => sum(k)).reduce((p, q) => p + q, 0);
+  }
+  console.log(sum(a), sum(b), a, b);
+  const r4: N4 = { n: 1, up: null, tags: ["x"] };
+  const c: N3 | null = yes ? { n: 2, up: r4, tags: [] } : null;
+  const d: N4 | null = yes ? { n: 3, up: r4, tags: ["y"] } : null;
+  r4.n = 9;
+  console.log(c?.up?.n, d?.up?.n, c, d);
+}
+
+holdingItself();
+
+interface G<T> {
+  list: readonly T[];
+  v: T;
+}
+
+interface H<T> {
+  list: T[];
+  v: T;
+}
+
+interface O1 {
+  in: { xs: readonly number[] };
+  k: string;
+}
+
+interface O2 {
+  in: { xs: number[] };
+  k: string;
+}
+
+interface O3 {
+  in: I1;
+  k: string;
+}
+
+interface I1 {
+  xs: readonly number[];
+}
+
+interface I2 {
+  xs: number[];
+}
+
+interface F1 {
+  list: readonly number[];
+  f: (x: readonly number[]) => number;
+}
+
+interface F2 {
+  list: number[];
+  f: (x: number[]) => number;
+}
+
+interface T1 {
+  t: readonly [number, readonly string[]];
+  q?: readonly number[];
+}
+
+interface T2 {
+  t: [number, string[]];
+  q?: number[];
+}
+
+type U1 = O1 | N;
+type U2 = N | O1;
+
+interface N {
+  z: readonly number[];
+}
+
+interface M {
+  z: number[];
+}
+
+function inside(): void {
+  const g: G<number> | null = yes ? { list: [1], v: 2 } : null;
+  const h: H<string> | null = yes ? { list: ["a"], v: "b" } : null;
+  const o1: O1 | null = yes ? { in: { xs: [1] }, k: "o" } : null;
+  const o2: O2 | null = yes ? { in: { xs: [2] }, k: "p" } : null;
+  const o3: O3 | null = yes ? { in: { xs: [3] }, k: "q" } : null;
+  const f1: F1 | null = yes ? { list: [1], f: (x) => x.length } : null;
+  const f2: F2 | null = yes ? { list: [1], f: (x) => x.length + 1 } : null;
+  const t1: T1 | null = yes ? { t: [1, ["s"]] } : null;
+  const t2: T2 | null = yes ? { t: [2, ["u"]], q: [1] } : null;
+  console.log(g, h, o1, o2, o3, f1?.f([1, 2]), f2?.f([1, 2]), t1, t2);
+  const u1: U1 = yes ? { in: { xs: [1] }, k: "u" } : { z: [1] };
+  const u2: U2 = yes ? { z: [2] } : { in: { xs: [1] }, k: "u" };
+  const u3: M | O2 = yes ? { z: [3] } : { in: { xs: [1] }, k: "u" };
+  const u4: O2 | M | null = yes ? { z: [4] } : null;
+  console.log(u1, u2, u3, u4, "z" in u1, "z" in u2);
+}
+
+inside();

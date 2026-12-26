@@ -7,8 +7,7 @@
 //! target's default CPU (what `velt build` builds for). The build cache then holds std's
 //! functions, so a project's first build compiles little more than its own code; with clang, as
 //! objects optimized by LLVM (`VELT_STD_OBJECT_FILL`, `std_cache::serve`), so its debug builds
-//! run them too; and then each again in release, for the same two CPUs, which stores the objects
-//! of the std functions marked `@noInline` that release builds link (`std_cache::no_inline`).
+//! run them too. Not in release, whose builds link no function kept so (`std_cache::Use::Hooks`).
 //! With clang it then compiles the object of every prebuilt hook module (`std_cache::prebuilt`),
 //! and those WebAssembly builds link for each WebAssembly target (`WASM_HOOK_TARGETS`),
 //! the cache lacks, whether a warm-up program calls its hooks or not.
@@ -18,9 +17,10 @@
 //! start `velt cache warm --background` after installing a version, except in CI (`$CI` set),
 //! whose cache goes with the runner, and when `$VELT_CACHE_WARM` is `off`.
 //!
-//! With `VELT_UNITS` and `VELT_UNITS_DISK` set, or with `VELT_UNITS=auto` (in the build cache), it
-//! first makes std's unit on disk for the std it finds (velt_sema `units`, #2943), which a check by units that finds none doesn't make: it is a
-//! whole-program check instead (`all_std::making`). Made whether or not the build cache is warm:
+//! It first makes std's unit on disk for the std it finds (velt_sema `units`, #2943), in the build
+//! cache or `VELT_UNITS_DISK`, which builds of programs with async code start from with
+//! `VELT_UNITS=auto` (`units_lowering::load`). A build that finds none doesn't make it: it is a whole-program build
+//! instead. `VELT_UNITS=off` makes none. Made whether or not the build cache is warm:
 //! an edit of std needs a unit of its own.
 
 use std::path::{Path, PathBuf};
@@ -44,9 +44,12 @@ pub fn warm_command(background: bool) -> Result<(), String> {
         eprintln!("velt: the build cache is off ($VELT_BUILD_CACHE): nothing to warm");
         return Ok(());
     };
-    if !background {
-        make_std_known();
+    // Also with a warm cache: std's unit may be gone, or be another std's, which only the
+    // warm-up itself looks at. It ends at once when nothing is missing.
+    if background {
+        return start_in_background();
     }
+    make_std_known();
     let Some(dir) = warm_dir() else {
         return Err("no warm-up programs: this velt has no share/velt/warm/".into());
     };
@@ -55,9 +58,6 @@ pub fn warm_command(background: bool) -> Result<(), String> {
     if marker.is_file() {
         eprintln!("velt: the build cache is warm for this velt already");
         return Ok(());
-    }
-    if background {
-        return start_in_background();
     }
     std::fs::create_dir_all(marker.parent().unwrap_or(&root))
         .map_err(|e| format!("cannot create `{}`: {e}", root.display()))?;
@@ -84,15 +84,12 @@ pub fn warm_command(background: bool) -> Result<(), String> {
         false => vec![],
     };
     let mut failed = vec![];
-    // Release builds need clang, without which a release build stores nothing.
-    let modes: &[bool] = if clang { &[false, true] } else { &[false] };
-    for &release in modes {
-        for cpu in CPUS {
-            for program in &programs {
-                let name = program.display().to_string();
-                if !compile(program, cpu, release, &out) && !failed.contains(&name) {
-                    failed.push(name);
-                }
+    // Debug builds only: a release build links none of the functions one would store.
+    for cpu in CPUS {
+        for program in &programs {
+            let name = program.display().to_string();
+            if !compile(program, cpu, &out) && !failed.contains(&name) {
+                failed.push(name);
             }
         }
     }
@@ -243,10 +240,9 @@ fn wanted_in_background() -> bool {
     !set("CI") && !off
 }
 
-/// Build `program` as an executable in `out` for `cpu`, in release or debug, by a child `velt
-/// build`, so one program that fails stops nothing else. The build stamp is off: an unchanged
+/// Build `program` as a debug executable in `out` for `cpu`, by a child `velt build`, so one program that fails stops nothing else. The build stamp is off: an unchanged
 /// stamp would skip codegen.
-fn compile(program: &Path, cpu: Option<&str>, release: bool, out: &Path) -> bool {
+fn compile(program: &Path, cpu: Option<&str>, out: &Path) -> bool {
     let Ok(exe) = std::env::current_exe() else {
         return false;
     };
@@ -264,19 +260,16 @@ fn compile(program: &Path, cpu: Option<&str>, release: bool, out: &Path) -> bool
     if let Some(cpu) = cpu {
         cmd.args(["--cpu", cpu]);
     }
-    if release {
-        cmd.arg("--release").env_remove("VELT_STD_OBJECT");
-    }
     cmd.status().is_ok_and(|s| s.success())
 }
 
-/// Make std's unit on disk ([`std_unit`]) where checks by units look for it: in
-/// `VELT_UNITS_DISK` with `VELT_UNITS` set, or in the build cache with `VELT_UNITS=auto`.
+/// Make std's unit on disk ([`std_unit`]) where builds and checks look for it: in
+/// `VELT_UNITS_DISK`, or in the build cache. Not with `VELT_UNITS=off`, and in the build cache
+/// not for `VELT_UNITS=1` or `2`, which look only in `VELT_UNITS_DISK`.
 fn make_std_unit() -> Result<(), String> {
     use crate::driver::all_std;
-    let units = std::env::var_os("VELT_UNITS").is_some_and(|v| !v.is_empty());
-    let disk = std::env::var_os("VELT_UNITS_DISK").filter(|d| units && !d.is_empty());
-    if disk.is_none() && !all_std::auto() {
+    let disk = std::env::var_os("VELT_UNITS_DISK").filter(|d| !d.is_empty());
+    if all_std::off() || disk.is_none() && all_std::by_units() {
         return Ok(());
     }
     let Some(dir) = all_std::units_dir() else {

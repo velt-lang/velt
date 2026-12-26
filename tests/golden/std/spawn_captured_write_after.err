@@ -1,0 +1,4 @@
+spawn_captured_write_after.velt:11:3: error: cannot assign to `plain` after a stored closure captured it
+spawn_captured_write_after.velt:10:19: captured here
+spawn_captured_write_after.velt:15:3: error: cannot assign to `made` after a stored closure captured it
+spawn_captured_write_after.velt:14:19: captured here

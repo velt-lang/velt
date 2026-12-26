@@ -22,7 +22,7 @@ use velt_vir::vir::{
 };
 
 use super::statics::{self, Names};
-use super::{key, select, KIND};
+use super::{key, personality, prebuilt_pair, select, KIND};
 
 /// Compile each of `programs` (a function's program of its own, [`program_of`]) in parallel:
 /// its object, or why it could not be. `release`: the objects go into release builds, which
@@ -242,7 +242,7 @@ fn remap(
             Terminator::Call { callee, args, .. } => {
                 match callee {
                     Callee::Func(id) => *id = funcs[&(id.0 as usize)],
-                    Callee::Ptr { target, .. } => op(target),
+                    Callee::Ptr(through) => op(&mut through.target),
                     Callee::Extern(_) => {}
                 }
                 args.iter_mut().for_each(&mut op);
@@ -252,14 +252,36 @@ fn remap(
     }
 }
 
-/// A function's program of its own, optimized with unknown callers and compiled to an object
-/// (`release`: [`each`]).
+/// The file kept for a function: the object of `alone`, its program of its own, compiled as for a
+/// program that catches panics ([`as_if_catching`]). Where that has cleanup pads the function's own
+/// code doesn't ask for, the file has the object without them too (`prebuilt_pair::join`): the key
+/// is the same in a program that catches and in one that doesn't, and the pads name the unwinder,
+/// which the link of the second would take from the C compiler's library (#7417). A function
+/// lowered with pads is found by programs that catch only.
 fn alone(
     mut alone: vir::Program,
     cg: &velt_codegen_cl::CodegenOptions,
     release: bool,
 ) -> Result<Vec<u8>, String> {
+    let plain = (!prebuilt_pair::has_pads(&alone)).then(|| prebuilt_pair::without_pads(&alone));
     as_if_catching(&mut alone, &cg.target);
+    let object = optimized(alone, cg, release)?;
+    match plain {
+        Some(plain) if personality::names_personality(&object) => Ok(prebuilt_pair::join(
+            &optimized(plain, cg, release)?,
+            &object,
+        )),
+        _ => Ok(object),
+    }
+}
+
+/// `alone`, a function's program of its own, optimized with unknown callers and compiled to an
+/// object (`release`: [`each`]).
+fn optimized(
+    mut alone: vir::Program,
+    cg: &velt_codegen_cl::CodegenOptions,
+    release: bool,
+) -> Result<Vec<u8>, String> {
     velt_opt::optimize(&mut alone, velt_opt::OptLevel::Speed);
     // The entry stays declared (`dead_funcs` drops a declaration nothing calls).
     if !alone.funcs.iter().any(|f| f.symbol == "velt_main") {
@@ -280,10 +302,8 @@ fn alone(
 /// Make `alone` a program that catches, on a target whose calls get cleanup pads: it declares
 /// `velt_eh_resume`, from which velt_opt knows that the program has pads, and then keeps promoted
 /// memory current on unwind edges (`promote_memory`, `borrowed_copies`). The key doesn't hold
-/// whether the program that compiled an object catches, so every object is compiled as for one
-/// that does, which is right in both kinds of program (#4951). The pads it adds run only when a
-/// panic unwinds; a program that doesn't catch links them as well, and its unit of `velt_main`
-/// defines their personality (`velt_codegen_llvm::emit_served_object`).
+/// whether the program that compiled an object catches, so every one is compiled as for one that
+/// does (#4951); [`alone`] adds the object for a program that doesn't, where they differ.
 fn as_if_catching(alone: &mut vir::Program, target: &str) {
     let catches = velt_vir::eh::Catching::of_triple(target).catches();
     if !catches || (alone.externs.iter()).any(|e| velt_vir::eh::is_resume(&e.symbol)) {
@@ -338,7 +358,7 @@ mod tests {
     }
 
     fn int(n: i128) -> Operand {
-        Operand::Const(Const::Int(n), Ty::I64)
+        Operand::Const(Const::int(n), Ty::I64)
     }
 
     /// `count(p, q)` (std's, `@noInline`): `i = 0; while (i < (*p).0) { (*q).0 -= 1; i += 1 }`,

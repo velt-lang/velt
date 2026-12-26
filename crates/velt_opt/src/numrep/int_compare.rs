@@ -340,7 +340,7 @@ fn rewrite(func: &mut Function, bi: usize, plans: Vec<Plan>) {
             Place::local(cmp),
             Rvalue::Binary(op, x, at(yu)),
         ));
-        let zero = Operand::Const(Const::Int(0), Ty::I64);
+        let zero = Operand::Const(Const::int(0), Ty::I64);
         let (test, join) = sign_test(op);
         out.push(Stmt::Assign(
             Place::local(sign),

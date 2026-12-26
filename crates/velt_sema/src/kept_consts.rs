@@ -31,6 +31,7 @@ pub(crate) fn keep(cx: &mut Ctx, d: DefId) -> bool {
     if keepable {
         set_stored(cx, d, true);
         cx.kept_consts.push(d);
+        cx.made.consts.push(d);
     }
     keepable
 }

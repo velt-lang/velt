@@ -3,18 +3,20 @@
 // (cycles*.test.velt). An object is a count word (with its slot's number, cycles_slots.velt), a
 // kind word (1: its type has a dispose; 2: a block) and three strong reference fields (0: none);
 // `release` is the release lowering emits for a tracked class (velt_vir rc_tracked.rs
-// `release_tracked`, rt_abi.md "Cycle collector"), and `traceObj`, `disposeObj`, `dropFields` and
-// `freeObj` the glue its descriptor holds. Glue written in Velt takes 64-bit
+// `release_tracked`, rt_abi.md "Cycle collector"), and `traceObj`, `disposeObj` and `dropFields` the
+// glue its descriptor holds. Glue written in Velt takes 64-bit
 // words where the compiler's takes pointers, which is the same call on a 64-bit target only:
 // these tests run natively.
 
-import { addressCall3, fnAddress, rawAlloc, rawFree } from "velt/lang/intrinsics";
+import { addressCall3, fnAddress } from "velt/lang/intrinsics";
 import { cycleAdopt, cycleTableSet, cycleUntrack } from "./cycles";
 import { COUNT, numberOf, slotOfObject } from "./cycles_slots";
 import { BLOCK } from "./cycles_table";
+import { heapAlloc, heapFree } from "./heap";
 import { alloc, free, ld, ld64, st, st64 } from "./weak_mem";
 
-const SIZE: usize = 56;
+const SIZE: u64 = 56;
+const HEADER: u64 = 8;
 /** In a listed object (`listNew`), the next one of the list, and the one before it; 0: none. */
 const NEXT: usize = 32;
 const PREV: usize = 40;
@@ -68,7 +70,7 @@ function descriptor(trace: usize, dispose: usize): usize {
   st(d, trace);
   st(d + 8, dispose);
   st(d + 16, fnAddress(dropFields));
-  st(d + 24, fnAddress(freeObj));
+  st64(d + 24, (HEADER << 32) | SIZE);
   st(d + 32, 0);
   return d;
 }
@@ -89,7 +91,7 @@ export function newBlock(a: usize, b: usize, c: usize): usize {
 }
 
 function make(kind: usize, a: usize, b: usize, c: usize): usize {
-  const block = rawAlloc(SIZE);
+  const block = heapAlloc(SIZE, HEADER) as usize;
   st64(block, 1);
   st(block + 8, kind);
   st(block + 16, a);
@@ -143,7 +145,9 @@ export function freeListed(): void {
   const head = LIST.load() as usize;
   LIST.store(0);
   while (ld(head + NEXT) !== 0) {
-    freeObj(ld(head + NEXT) as u64);
+    const o = ld(head + NEXT);
+    gone(o);
+    freeObj(o as u64);
   }
   free(head);
 }
@@ -254,7 +258,7 @@ export function disposeObj(o: u64): void {
   }
 }
 
-/** The field drop glue. */
+/** The field drop glue, the last that runs of an object: it counts it as freed. */
 export function dropFields(o: u64): void {
   for (let i: usize = 0; i < 3; i++) {
     const f = field(o as usize, i);
@@ -263,18 +267,20 @@ export function dropFields(o: u64): void {
       release(f);
     }
   }
+  gone(o as usize);
 }
 
-/** The free glue: out of its set (as lowering's object free), and the block given back. */
-export function freeObj(o: u64): void {
-  cycleUntrack(o as usize);
-  unlink(o as usize);
-  st(o as usize, FREED_KIND);
-  // SAFETY: a block `make` made, freed once.
-  unsafe {
-    rawFree(o as usize - 8, SIZE);
-  }
+/** `o` is about to be freed: out of the list, and counted. */
+function gone(o: usize): void {
+  unlink(o);
+  st(o, FREED_KIND);
   LIVE.sub(1);
+}
+
+/** Out of its set (as lowering's object free), and the block given back. */
+function freeObj(o: u64): void {
+  cycleUntrack(o as usize);
+  heapFree(o - HEADER, SIZE, HEADER);
 }
 
 /** Makes `k` the object every dispose stores its object into (0: none). */

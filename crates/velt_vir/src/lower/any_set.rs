@@ -105,7 +105,8 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// The value of type `t` the `any` at `*v` holds (taken from it), checked. In a program that
+    /// The value of type `t` the `any` at `*v` holds (taken from it), checked: a view of an object
+    /// where the program could tell a copy (any_view.rs). In a program that
     /// takes refused writes, one of another type leaves the slot as [`ST_REFUSED`], the message of
     /// its `TypeError` in `*v` (#6622).
     pub(super) fn any_set_value(&mut self, v: vir::Local, t: TyId) -> Operand {
@@ -114,7 +115,7 @@ impl FnLower<'_, '_> {
         let avt = self.cx.ty(any);
         let tmp = Place::local(self.copy_to_temp(Operand::Copy(vp.clone()), avt));
         if !self.cx.hir.refusals_caught() {
-            return self.any_unbox_written(&tmp, t);
+            return self.any_unbox_view_kept(&tmp, t);
         }
         let outer = std::mem::replace(
             &mut self.cast_fail,
@@ -125,7 +126,7 @@ impl FnLower<'_, '_> {
                 ..Default::default()
             },
         );
-        let val = self.any_unbox_written(&tmp, t);
+        let val = self.any_unbox_view_kept(&tmp, t);
         self.cast_fail = outer;
         val
     }
@@ -272,7 +273,9 @@ impl FnLower<'_, '_> {
             } else {
                 self.refuse_kept_nothing(v, fty, false);
                 self.refuse_tested(v, ty, (name, fty));
+                let outer = std::mem::replace(&mut self.field_write, true);
                 let val = self.any_set_value(v, fty);
+                self.field_write = outer;
                 let fp = self.field_place(&vp, ty, i as u32);
                 let order = self.order_before_write(&fp, ty, i as u32);
                 // An optional field that keeps "absent" apart (`a?: T`) is present once written.
@@ -525,6 +528,7 @@ impl FnLower<'_, '_> {
     /// holds (`MAX_ARRAY_LEN`, with the limit's message, as the typed `length` setter); a longer
     /// one within it (holes) is not supported yet.
     fn any_set_array_length(&mut self, data: vir::Local, v: vir::Local, ty: TyId, elem: TyId) {
+        self.refuse_frozen_store(data, ty, None, v);
         let f64_ = self.cx.intern(TyKind::Float(velt_sema::hir::FloatTy::F64));
         let n = self.any_set_value(v, f64_);
         let n = self.rvalue_temp(Ty::F64, Rvalue::Use(n));
@@ -598,6 +602,7 @@ impl FnLower<'_, '_> {
             };
             return self.any_set_refuse(v, st);
         };
+        self.refuse_frozen_store(data, ty, Some(Operand::Copy(Place::local(i))), v);
         if !self.cx.any_unboxable(elem) {
             return self.any_set_refuse(v, ST_UNSUPPORTED);
         }

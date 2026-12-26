@@ -30,7 +30,7 @@ use velt_common::{Diagnostic, Span};
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::dispatch::{add_work, instantiate, Converted, Dispatch, Pass, Rounds};
-use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, TyId};
+use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, TyId, TyKind};
 use crate::inst_sites::{carry_guard, constructed, guards_of, ParamCall};
 use crate::object_copies::Seen;
 
@@ -205,7 +205,13 @@ pub(crate) fn check_json_types(cx: &mut Ctx) {
                         slot,
                         margs: vec![],
                     };
-                    for (m, args) in call.targets(cx) {
+                    // On an interface value it is a dispatch as any other: what the methods it may
+                    // run need is asked where a value is converted to the interface
+                    // ([`Converted`]). Not of every instance of an implementing class that some
+                    // code names (`Map<string, V>` of a `Set<string>`'s `union`).
+                    let dispatched = matches!(cx.ty.kind(t), TyKind::Dyn(..));
+                    let runs = (!dispatched).then(|| call.resolve(cx)).flatten();
+                    if let Some((m, args)) = runs {
                         rounds.read(i, m);
                         let of_m: Vec<(TyId, Need, u64)> =
                             needs.get(&m).into_iter().flatten().copied().collect();
@@ -316,10 +322,7 @@ fn collect(cx: &mut Ctx) -> (Vec<(DefId, Uses)>, Converted) {
     // In a check by units, of std's those the program has (`lazy_std::walks`, as
     // `generated::demand` asks), asked before a definition is read (reading decodes it).
     crate::body::lazy_std::prepare_walk(cx);
-    let generated: FxHashSet<DefId> = (0..cx.info.len() as u32)
-        .map(DefId)
-        .filter(|d| crate::body::lazy_std::walks(cx, *d) && cx.generator_of(*d).is_some())
-        .collect();
+    let generated: FxHashSet<DefId> = cx.generated_fns().collect();
     // `JSON.parse<T>` calls the generated `parseJsonTop<T>` (velt/encoding/json): its calls
     // decode `T`, which extended layouts need to know (`layouts.parsed`).
     let parsers: FxHashSet<DefId> = generated

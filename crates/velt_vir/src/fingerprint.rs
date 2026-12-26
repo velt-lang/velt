@@ -307,8 +307,9 @@ impl<'p> Canon<'p> {
         }
         let depth = path.len();
         path.push(id);
-        // Its bytes by their own hash: a program's images and fonts are megabytes of them.
-        let mut out = format!("{} {:x}", data.align, hash_twice(&data.bytes));
+        // The bytes by their hash: written out as text they were most of a build's time here.
+        let bytes = fingerprint_of(data.bytes.as_slice());
+        let mut out = format!("{} {} {bytes:x}", data.align, data.bytes.len());
         // Static atomics with the same starting value are different words.
         if let Some(id) = data.mutable {
             let _ = write!(out, " M{id:x}");
@@ -343,9 +344,7 @@ impl<'p> Canon<'p> {
     fn ty(&self, out: &mut String, ty: Ty) {
         match ty {
             Ty::Agg(id) => out.push_str(self.agg_name(id)),
-            scalar => {
-                let _ = write!(out, " {scalar:?}");
-            }
+            scalar => out.push_str(scalar_name(scalar)),
         }
     }
 
@@ -436,11 +435,13 @@ impl<'p> Canon<'p> {
     }
 
     fn place(&self, out: &mut String, place: &Place) {
-        let _ = write!(out, " _{}", place.local.0);
+        out.push_str(" _");
+        number(out, place.local.0);
         for proj in &place.proj {
             match proj {
                 Proj::Field(n) => {
-                    let _ = write!(out, ".{n}");
+                    out.push('.');
+                    number(out, *n);
                 }
                 Proj::Deref(ty) => {
                     out.push_str(".*");
@@ -586,11 +587,8 @@ impl<'p> Canon<'p> {
             Callee::Extern(e) => {
                 self.extern_ref(out, e.0);
             }
-            Callee::Ptr {
-                target,
-                params,
-                ret,
-            } => {
+            Callee::Ptr(through) => {
+                let (target, params, ret) = (&through.target, &through.params, &through.ret);
                 self.operand(out, target);
                 params.iter().for_each(|t| self.ty(out, *t));
                 self.ty(out, *ret);
@@ -655,8 +653,8 @@ pub fn operands(func: &Function) -> Vec<&Operand> {
             | Terminator::Switch { value: a, .. }
             | Terminator::Return(a) => out.push(a),
             Terminator::Call { callee, args, .. } => {
-                if let Callee::Ptr { target, .. } = callee {
-                    out.push(target);
+                if let Callee::Ptr(through) = callee {
+                    out.push(&through.target);
                 }
                 out.extend(args);
             }
@@ -664,6 +662,36 @@ pub fn operands(func: &Function) -> Vec<&Operand> {
         }
     }
     out
+}
+
+/// A space and `ty` as `{:?}` writes it, which every operand of a function's text ends with:
+/// through the formatter they were a third of its time.
+fn scalar_name(ty: Ty) -> &'static str {
+    match ty {
+        Ty::I8 => " I8",
+        Ty::I16 => " I16",
+        Ty::I32 => " I32",
+        Ty::I64 => " I64",
+        Ty::U8 => " U8",
+        Ty::U16 => " U16",
+        Ty::U32 => " U32",
+        Ty::U64 => " U64",
+        Ty::F32 => " F32",
+        Ty::F64 => " F64",
+        Ty::Bool => " Bool",
+        Ty::Ptr => " Ptr",
+        Ty::V128 => " V128",
+        Ty::Unit => " Unit",
+        Ty::Agg(_) => " Agg",
+    }
+}
+
+/// `n` in decimal, without the formatter.
+fn number(out: &mut String, n: u32) {
+    if n >= 10 {
+        number(out, n / 10);
+    }
+    out.push((b'0' + (n % 10) as u8) as char);
 }
 
 /// The static a relocation target names, if it is one (else an id no static has).
@@ -723,10 +751,11 @@ fn digest(text: &str) -> String {
 /// Two independent 64-bit hashes of `text` (std's SipHash with fixed keys, so the result is the
 /// same for one compiler binary).
 pub fn fingerprint(text: &str) -> Fingerprint {
-    hash_twice(text)
+    fingerprint_of(text)
 }
 
-fn hash_twice(value: &(impl Hash + ?Sized)) -> Fingerprint {
+/// [`fingerprint`] of any value.
+fn fingerprint_of(value: impl Hash) -> Fingerprint {
     let mut a = DefaultHasher::new();
     value.hash(&mut a);
     let mut b = DefaultHasher::new();

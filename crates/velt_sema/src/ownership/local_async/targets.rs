@@ -26,6 +26,14 @@ type TargetCache = FxHashMap<(u8, u32, u32), Option<Vec<Target>>>;
 /// [`value_targets`] found so far.
 type ValueCache = FxHashMap<(Vec<TyId>, Read), Option<Vec<Target>>>;
 
+/// [`targets_by_name`] found so far, and the methods of the program and its packages, both per
+/// method name.
+#[derive(Default)]
+pub(in crate::ownership) struct ByName {
+    found: std::cell::RefCell<FxHashMap<String, Option<Vec<Target>>>>,
+    methods: std::cell::OnceCell<FxHashMap<String, Vec<DefId>>>,
+}
+
 /// How a function value is read, which says what a call through it may run
 /// ([`value_targets`]).
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -86,6 +94,8 @@ pub(in crate::ownership) struct Literals {
     pub(super) through_values: Vec<DefId>,
     pub(super) through_any: Vec<DefId>,
     pub(super) store_sites: Vec<DefId>,
+    /// The function whose body makes each closure, of the unit being checked.
+    pub(super) made_in: FxHashMap<DefId, DefId>,
 }
 
 impl Literals {
@@ -121,13 +131,16 @@ impl Literals {
             match d {
                 Some(Def::Fn(f)) => {
                     let me = (!std).then_some(def);
-                    walk::block(&f.body.block, &mut Scan(cx, &mut out, std, me));
+                    let of = cx.of_unit(def).then_some(def);
+                    walk::block(&f.body.block, &mut Scan(cx, &mut out, std, me, of));
                 }
-                Some(Def::Global(g)) => walk::expr(&g.init, &mut Scan(cx, &mut out, std, None)),
+                Some(Def::Global(g)) => {
+                    walk::expr(&g.init, &mut Scan(cx, &mut out, std, None, None))
+                }
                 // A module constant's initializer is kept with its info until the end.
                 _ => {
                     if let Some(init) = cx.global(def).and_then(|g| g.init.as_ref()) {
-                        walk::expr(init, &mut Scan(cx, &mut out, std, None));
+                        walk::expr(init, &mut Scan(cx, &mut out, std, None, None));
                     }
                     if let Some(Def::ExternFn(x)) = d {
                         out.outside |= from_outside(cx, DefId(i as u32), x);
@@ -164,7 +177,7 @@ impl Literals {
             let own = (a.fields.iter().skip(a.own_fields_start)).filter_map(|f| f.default.as_ref());
             let redefined = a.redefined.iter().filter_map(|r| r.init.as_ref());
             for init in own.chain(redefined) {
-                walk::expr(init, &mut Scan(cx, self, std, None));
+                walk::expr(init, &mut Scan(cx, self, std, None, None));
             }
         }
     }
@@ -205,11 +218,20 @@ impl Literals {
 }
 
 /// The scan of one definition's body; `.2`: the definition is std's; `.3`: the function whose
-/// body it is, when it is the program's or a package's.
-struct Scan<'a>(&'a Ctx<'a>, &'a mut Literals, bool, Option<DefId>);
+/// body it is, when it is the program's or a package's; `.4`: the function, of the unit checked.
+struct Scan<'a>(
+    &'a Ctx<'a>,
+    &'a mut Literals,
+    bool,
+    Option<DefId>,
+    Option<DefId>,
+);
 
 impl Visit for Scan<'_> {
     fn expr(&mut self, e: &Expr) {
+        if let (E::Closure(k), Some(of)) = (&e.kind, self.4) {
+            self.1.made_in.insert(*k, of);
+        }
         if let Some(me) = self.3 {
             match &e.kind {
                 E::New { def, .. } => {
@@ -370,7 +392,7 @@ fn implementations(cx: &Ctx, lits: &Literals, iface: DefId, slot: u32) -> Option
     }
     let name = &cx.iface(iface)?.methods.get(slot as usize)?.name;
     let mut out = vec![];
-    for i in cx.impls.iter().filter(|i| i.iface == iface) {
+    for i in (cx.impls.iter()).filter(|i| i.iface == iface && cx.has_impl(i)) {
         let TyKind::Adt(d, _) = cx.ty.kind(i.ty) else {
             return None;
         };
@@ -381,6 +403,24 @@ fn implementations(cx: &Ctx, lits: &Literals, iface: DefId, slot: u32) -> Option
         out.extend(literal_fns(cx, lits, *d, name)?);
     }
     Some(out)
+}
+
+/// The methods classes have for a call of `callee` through an interface, for one whose targets
+/// aren't known completely: those of the classes are, also std's (`IterableObject`, what
+/// `{ [Symbol.iterator]() { … } }` is where an `Iterable` is expected).
+pub(super) fn class_methods(cx: &Ctx, callee: &Callee, recv: Option<TyId>) -> Vec<DefId> {
+    let (iface, slot) = match (callee, recv.map(|t| cx.ty.kind(t))) {
+        (Callee::ParamMethod { iface, slot, .. }, _) => (*iface, *slot),
+        (Callee::Dyn { slot, .. }, Some(TyKind::Dyn(iface, _))) => (*iface, *slot),
+        _ => return vec![],
+    };
+    (cx.impls.iter().filter(|i| i.iface == iface))
+        .filter(|i| match cx.ty.kind(i.ty) {
+            TyKind::Adt(d, _) => cx.adt(*d).is_some_and(|a| !object_type(a)),
+            _ => false,
+        })
+        .filter_map(|i| i.methods.get(slot as usize).copied())
+        .collect()
 }
 
 /// The functions the literals of object type `d` store in field `name`; `None` when they are
@@ -585,7 +625,7 @@ fn find_values(
 crate::units::codec::structs! {
     Literals {
         fields, spread, from_any, values, made, to_any, outside, stores_by_key, targets,
-        subclasses, by_shape, index, made_as, held, calls, dispatch, through_values, through_any,
+        subclasses, by_shape, index, made_as, held, calls, dispatch, through_values, through_any, made_in,
         store_sites,
     }
 }
@@ -606,19 +646,44 @@ crate::units::codec::enums! {
 /// either.
 pub(in crate::ownership) fn targets_by_name(
     cx: &Ctx,
-    lits: &Literals,
+    (lits, by_name): (&Literals, &ByName),
     callee: &Callee,
     recv: Option<TyId>,
 ) -> Option<Vec<Target>> {
     let (_, name) = method_name(cx, callee, recv)?;
-    let mut out: Vec<Target> = vec![];
+    if let Some(t) = by_name.found.borrow().get(&name) {
+        return t.clone();
+    }
+    let t = find_by_name(cx, lits, by_name.methods.get_or_init(|| methods(cx)), &name);
+    by_name.found.borrow_mut().insert(name, t.clone());
+    t
+}
+
+/// The methods of the program and its packages, by name.
+fn methods(cx: &Ctx) -> FxHashMap<String, Vec<DefId>> {
+    crate::check_work::add_lock_steps(cx.fn_defs.len() as u64);
+    let mut out: FxHashMap<String, Vec<DefId>> = FxHashMap::default();
     for &d in &cx.fn_defs {
         let info = cx.fn_info(d);
-        let named = info.name.rsplit_once('.').is_some_and(|(_, m)| m == name);
-        if info.this.is_some() && named && !cx.scopes[info.module].is_std {
-            out.push((d, 0));
+        if info.this.is_none() || cx.scopes[info.module].is_std {
+            continue;
+        }
+        if let Some((_, m)) = info.name.rsplit_once('.') {
+            out.entry(m.to_string()).or_default().push(d);
         }
     }
+    out
+}
+
+fn find_by_name(
+    cx: &Ctx,
+    lits: &Literals,
+    methods: &FxHashMap<String, Vec<DefId>>,
+    name: &str,
+) -> Option<Vec<Target>> {
+    let mut out: Vec<Target> = (methods.get(name).into_iter().flatten())
+        .map(|&d| (d, 0))
+        .collect();
     // The function types of the fields whose literals store another value (a parameter:
     // `{ fire: c }`): such a field may hold any function value of the program that fits it.
     let mut unknown: Vec<Vec<TyId>> = vec![];

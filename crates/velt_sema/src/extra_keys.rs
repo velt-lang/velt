@@ -7,12 +7,13 @@
 //! makes it, or a call or write through `any` does (`any_iface_sites::taken`), and the object types of their fields, which the same conversion fills (to the depth
 //! a fill goes, velt_vir `any_record::FILL_DEPTH`). A type is one only where a value the program holds as `any`, or
 //! writes through one, may have a key it lacks (`any_iface_sites::key_sources`). So are the types
-//! of the objects a view adds a field to (`crate::view_refusal`, #5791), and
-//! those the program writes such a key to through `(o as any).k` ([`named`]). A program with none
-//! has the slot nowhere.
+//! of the objects a view adds a field to (`crate::view_refusal`, #5791), those the program writes
+//! such a key to through `(o as any).k` ([`named`]), and those of the copies of class instances whose
+//! types hide keys (`object_copies::whole_copies`, #6860). A program with none has the slot nowhere.
 
 pub(crate) mod named;
 
+use crate::units::asked::Question;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::any_iface_sites::taken::Targets;
@@ -25,7 +26,7 @@ use crate::hir::{
 use crate::key_order::{plan_parts, PlanPart};
 use crate::visit_ref;
 
-mod alike;
+pub(crate) mod alike;
 
 /// How deep the fields of a target are followed: velt_vir's `FILL_DEPTH`.
 const FILL_DEPTH: u32 = 4;
@@ -59,8 +60,24 @@ pub(crate) fn keepers(
     let sources = KeySources::live(cx, held, written, keyed);
     targets.any |= targets.types.iter().any(|&t| cx.has_type_params(t));
     let all = targets_of(cx, targets).into_iter();
-    let all = all.filter(|&d| sources.may_exceed(cx, d)).collect();
+    let mut all: FxHashSet<DefId> = all.filter(|&d| sources.may_exceed(cx, d)).collect();
+    all.extend(whole(cx));
     with_spreads(cx, all).0
+}
+
+/// The types of the copies of class instances whose types hide keys, and those that take the keys
+/// ([`with_spreads`]).
+pub(crate) fn whole_keepers(cx: &mut Ctx) -> FxHashSet<DefId> {
+    let all = whole(cx).into_iter().collect();
+    with_spreads(cx, all).0
+}
+
+fn whole(cx: &Ctx) -> Vec<DefId> {
+    let def = |&t: &TyId| match cx.ty.kind(t) {
+        TyKind::Adt(d, _) => Some(*d),
+        _ => None,
+    };
+    cx.whole.to.iter().filter_map(def).collect()
 }
 
 /// The twin `readonly::erase` gives `d`, also one holding read-only arrays.
@@ -104,10 +121,7 @@ fn with_spreads(
     let mut spreads: Vec<(DefId, Vec<DefId>)> = vec![];
     // By units, those of the std code the program reaches: reading the others decodes them.
     for d in crate::body::lazy_std::walked(cx, cx.defs.len()) {
-        let Some(Def::Fn(f)) = &cx.defs[d] else {
-            continue;
-        };
-        visit_ref::exprs(&f.body.block, &mut |e: &Expr| {
+        visit_ref::def_exprs(cx, DefId(d as u32), &mut |e: &Expr| {
             if let E::AdtLit { def, spread, .. } = &e.kind {
                 let kept = spread.as_deref().map_or(&[][..], |s| &s.kept);
                 let into = [Some(*def), twin_of(cx, *def)].into_iter().flatten();
@@ -150,14 +164,7 @@ fn with_spreads(
 
 /// The object types of the program that can keep extra keys ([`keeps`]).
 fn program_objects(cx: &Ctx) -> Vec<DefId> {
-    // Of a finished unit, std's (`crate::units`), only the shapes the program has too: reading
-    // each of its definitions to be told it is std's would decode it.
-    let base = cx.unit_base;
-    let mut defs: Vec<DefId> = (cx.shared_shapes.iter().copied())
-        .filter(|d| d.0 < base)
-        .collect();
-    defs.sort_unstable();
-    defs.extend((base..cx.info.len() as u32).map(DefId));
+    let mut defs = cx.types_asked(Question::Pass);
     defs.retain(|&d| keeps(cx, d));
     defs
 }
@@ -260,7 +267,7 @@ pub(crate) fn added_classes(cx: &Ctx, types: &[TyId]) -> Vec<String> {
         let Some((d, _)) = cx.class_of(t).filter(|(d, _)| class_keeps(cx, *d)) else {
             continue;
         };
-        let all = std::iter::once(d).chain(crate::ownership::subclasses(cx, d));
+        let all = std::iter::once(d).chain(crate::ownership::subclasses_now(cx, d));
         out.extend(all.filter_map(|d| cx.adt(d).map(|a| a.qual_name.clone())));
     }
     out.sort_unstable();
@@ -280,7 +287,7 @@ impl Ctx<'_> {
     /// instance where no class extends it: the copy has the fields of the type written.
     pub(crate) fn spreads_extra_keys(&self, d: DefId) -> bool {
         may_get_keys(self, d)
-            || self.may_gain_field(d) && crate::ownership::subclasses(self, d).is_empty()
+            || self.may_gain_field(d) && crate::ownership::subclasses_now(self, d).is_empty()
     }
 }
 
@@ -360,7 +367,10 @@ pub(crate) fn program_types(
     extended.dedup();
     out.sort_unstable();
     out.dedup();
-    (out, sources.objects)
+    let mut objects = cx.whole.objects.clone();
+    let others = sources.objects.into_iter();
+    objects.extend(others.filter(|t| !cx.whole.objects.contains(t)));
+    (out, objects)
 }
 
 fn field_names(cx: &Ctx, d: DefId) -> Vec<String> {
@@ -370,18 +380,23 @@ fn field_names(cx: &Ctx, d: DefId) -> Vec<String> {
 }
 
 /// The definitions of the object types and classes that a view adds a field to (`Views::extended`)
-/// or a write that names the object does ([`named`]), with every one that is the same type once
-/// lowered, and every subclass, sorted.
+/// or a write that names the object does ([`named`]), and of the copies of class instances whose types
+/// hide keys (`object_copies::whole_copies`), with every one that is the same type once lowered, and
+/// every subclass, sorted.
 pub(crate) fn extended(cx: &mut Ctx) -> Vec<DefId> {
     let mut types = std::mem::take(&mut cx.object_impls.views.extended);
     types.extend(named::objects(cx));
+    types.extend(&cx.whole.to);
     let mut out: Vec<DefId> = vec![];
     if types.is_empty() {
         return out;
     }
     // The types that can keep keys, by the names of their fields.
     let mut alike: FxHashMap<Vec<String>, Vec<DefId>> = FxHashMap::default();
-    for d in (0..cx.info.len() as u32).map(DefId) {
+    // Of std's unit, those of the modules the program loads (reading another one decodes it).
+    crate::body::lazy_std::prepare_walk(cx);
+    for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT) {
+        let d = DefId(i as u32);
         if may_get_keys(cx, d) {
             alike.entry(field_names(cx, d)).or_default().push(d);
         }
@@ -393,7 +408,7 @@ pub(crate) fn extended(cx: &mut Ctx) -> Vec<DefId> {
         out.push(own);
         // An instance of a class may be one of a class that extends it.
         if class_keeps(cx, own) {
-            out.extend(crate::ownership::subclasses(cx, own));
+            out.extend(crate::ownership::subclasses_now(cx, own));
             continue;
         }
         for &d in alike.get(&field_names(cx, own)).into_iter().flatten() {
