@@ -589,7 +589,7 @@ an object is freed only if every reference to it is from objects freed with it. 
 garbage is not reached by the program, so nothing changes it while the search looks, and what became
 garbage later is found by the next search. An object that joins meanwhile takes no part.
 
-**A large set** (from 262,144 objects, those the last collection left and those that joined since) is
+**A large set** (where the last collection left 131,072 objects or more) is
 always collected in steps (`cycles_pace.velt`), so no `new` waits for all of it: whole, a set with
 1,000,000 live objects took 160 ms. Once it is due, the search does a share of its work each time 256
 more objects joined, 16 slots looked at for each: about 0.03 ms; the longest
