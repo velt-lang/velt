@@ -24,15 +24,13 @@
 //!
 //! A field of the object's type that a view can't write (`Ctx::view_writes`: one of an interface,
 //! say) is one no write names either. A write to a getter without a setter is a `TypeError`: none
-//! may name one either, nor a
-//! class's `readonly` field. A view of a class instance or of a literal with accessors goes
-//! through `any`, which doesn't delete such an object's properties yet, and whose accessor calls
-//! end the process on an error: no delete may name a field of one, and no accessor of one in the
-//! view's type may throw. A view converts itself to a string as the object it views does
-//! (velt_sema `object_text.rs` `view_text`).
+//! may name one either, nor a class's `readonly` field. A view of a class instance or of a literal
+//! with accessors goes through `any`, which doesn't delete such an object's properties yet, and
+//! whose accessor calls end the process on an error: no delete may name a field of one, and no
+//! accessor of one in the view's type may throw. A view converts itself to a string as the object
+//! it views does (velt_sema `object_text.rs` `view_text`).
 //!
-//! Any other field of another type would be converted at each read, so a write into it would
-//! go to a value nothing else holds.
+//! Another field of another type is converted at each read: a write goes to a value nothing holds.
 //!
 //! **An array** (or a tuple) is viewed at a type whose fields it has, which is `length` alone (`xs
 //! as { length: number }`): beside it only optional fields, which no write names ([`lists`]). So
@@ -51,8 +49,8 @@
 //! `Object.assign` from one copies the type's fields only: no pair whose object has fields the type
 //! lacks is one where the program does that ([`Ctx::assigned_at`]). The writes that fill a spread's
 //! new object (its optional fields, set once present) are no writes to a view: nothing else holds
-//! that object yet. The readers of a whole object (`Object.keys`, `in`,
-//! `for...in`, `JSON.stringify`, `structuredClone`, `console.log`) read a view's object itself.
+//! that object yet. The readers of a whole object (`Object.keys`, `in`, `for...in`,
+//! `JSON.stringify`, `structuredClone`, `console.log`) read a view's object itself.
 //!
 //! **Frozen objects.** A view's write goes to the object through `any`, which tests the mark of a
 //! frozen object of an object type (`crate::freezable`). It doesn't see that an array, a class's

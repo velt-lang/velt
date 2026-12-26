@@ -573,10 +573,8 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
             self.promise(used);
             // A named function passed as a value, or inside one (`[f]`, `{ cb: f }`), is given
             // what the other arguments reach (`super::promises`).
-            for (i, a) in args.iter().enumerate() {
-                if !self.names_fns {
-                    break;
-                }
+            let named = if self.names_fns { args } else { &[] };
+            for (i, a) in named.iter().enumerate() {
                 for g in passed_fns(a.borrow()) {
                     if self.s.get(g).is_some_and(|s| s.promises != 0) {
                         self.callees.insert(g);
