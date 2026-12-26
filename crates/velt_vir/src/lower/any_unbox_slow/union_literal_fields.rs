@@ -312,7 +312,8 @@ impl FnLower<'_, '_> {
         // A getter's, as the interface the literal was made with has it.
         let o = crate::lower::record::never_kept("the interfaces of a literal");
         for imp in self.cx.hir.all_impls(o) {
-            if self.cx.kind(imp.ty) != self.cx.kind(t) {
+            // As the value's type is, or as another definition of its shape (`Cx::impl_shape`).
+            if imp.ty != t && (imp.generics > 0 || self.cx.canon(imp.ty) != t) {
                 continue;
             }
             if let Def::Interface(i) = self.cx.hir.def(imp.iface) {

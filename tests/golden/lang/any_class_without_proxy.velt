@@ -1,0 +1,16 @@
+// What is asked of a value's class in a program that makes no proxy, whose std uses `Proxy` itself
+// (a property defined on a function).
+class Z {
+  v = 1;
+}
+function f(): number {
+  return 1;
+}
+Object.defineProperty(f, "k", { value: 5, enumerable: true });
+
+const a: any = f;
+const z: any = new Z();
+console.log(a.k, z.constructor.name, z.constructor === Z);
+const c: any = z.constructor;
+console.log(c.name, Object.getPrototypeOf(z) === Z.prototype);
+console.log(Object.prototype.toString.call(z), Object.prototype.toString.call(a.k));

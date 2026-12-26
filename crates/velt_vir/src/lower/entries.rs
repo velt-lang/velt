@@ -48,10 +48,13 @@ impl Cx<'_> {
         let own = crate::mangle::mangle(&f.name);
         let site = if sites { "_LA" } else { "" };
         let symbol = match self.hir.is_hook_entry(def) {
-            true => match HOOKS.iter().find(|h| h.qualified() == f.name) {
-                Some(h) => prebuilt::symbol(h),
-                None => super::ice(format_args!("`{}` is no hook", f.name)),
-            },
+            // The item first: a hook's whole name is made for the comparison.
+            true => {
+                match (HOOKS.iter()).find(|h| f.name.ends_with(h.item) && h.qualified() == f.name) {
+                    Some(h) => prebuilt::symbol(h),
+                    None => super::ice(format_args!("`{}` is no hook", f.name)),
+                }
+            }
             false => format!("{PREFIX}{own}{site}"),
         };
         Function::new(symbol, params, abi.ret, Linkage::Import)

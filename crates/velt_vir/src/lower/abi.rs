@@ -323,8 +323,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let mut lw = FnLower::bare(cx, targs.to_vec());
         lw.instance = instance;
         // The prologue (binding params and captures, copying modified params, making cells) has
-        // no source location: a debugger stopping at a function's first located code finds its
-        // params and captures bound. `lower_body` locates the code from there on.
+        // no source location: a debugger first stops where they are bound (`lower_body`).
         lw.loc = None;
         // A text helper writes its caller's site into its stops itself (track_caller.rs).
         lw.caller_loc = caller.or_else(|| {
