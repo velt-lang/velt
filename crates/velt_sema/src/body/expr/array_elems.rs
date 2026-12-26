@@ -3,6 +3,7 @@
 //! errors of promises and of functions returning promises, a function the never-ending ones
 //! convert to.
 
+use crate::body::defaults::without_undefined;
 use velt_syntax::ast;
 
 use crate::body::{FnCx, Want};
@@ -126,6 +127,58 @@ impl FnCx<'_, '_> {
         let to = self.cx.fn_sites.target;
         self.flow_into(&h, to);
         self.coerce(h, elem)
+    }
+
+    /// `elem`, the type of the first element of an array literal, where that is a function which may
+    /// be called without a parameter (`[add, sub]` with `add = (a: number, b = 10) => …`) and
+    /// another element is not: a function given it, as TypeScript finds the common type (#6766).
+    pub(super) fn common_fn_params(
+        &mut self,
+        elems: &[ast::Expr],
+        out: &mut [Option<hir::Expr>],
+        elem: TyId,
+    ) -> TyId {
+        let TyKind::FnPtr {
+            mut params,
+            ret,
+            throws,
+            rest,
+        } = self.cx.ty.kind(elem).clone()
+        else {
+            return elem;
+        };
+        if !params
+            .iter()
+            .any(|t| crate::body::defaults::takes_undefined(self.cx, *t))
+        {
+            return elem;
+        }
+        for (i, e) in elems.iter().enumerate() {
+            let typed = match &super::method_value::strip_parens(e).kind {
+                ast::ExprKind::Ident(_) => true,
+                ast::ExprKind::Arrow { params, .. } => params.iter().all(|p| p.ty.is_some()),
+                _ => false,
+            };
+            if out[i].is_none() && typed {
+                out[i] = Some(self.expr(e, None, Want::Move));
+            }
+            let Some(TyKind::FnPtr { params: own, .. }) =
+                out[i].as_ref().map(|h| self.cx.ty.kind(h.ty).clone())
+            else {
+                continue;
+            };
+            for (t, o) in params.iter_mut().zip(own) {
+                if without_undefined(self.cx, *t) == Some(o) {
+                    *t = o;
+                }
+            }
+        }
+        self.cx.ty.intern(TyKind::FnPtr {
+            params,
+            ret,
+            throws,
+            rest,
+        })
     }
 
     /// Element type of an array literal whose first element is a function returning a promise
