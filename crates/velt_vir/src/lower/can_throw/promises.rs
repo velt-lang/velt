@@ -203,17 +203,32 @@ impl Solver<'_, '_> {
                 _ => None,
             })
             .collect();
-        // An async function of std's that no code calls and no table has makes none. (Should lowering
-        // call one after all, the error it is found not to have asks for another pass, `missed`.)
-        let called: FxHashSet<Node> = (walked.iter().flat_map(|(_, w)| &w.calls))
-            .filter_map(|s| callee(s).map(|(n, _)| n))
+        // An async function of std's that nothing the program runs calls and no table has makes none:
+        // a reload keeps the code of std that only the version before used. (Should lowering call one
+        // after all, the error it is found not to have asks for another pass, `missed`.)
+        let std_fn = |n: &Node, a: bool| {
+            matches!(n, Node::Fn(d) if matches!(p.def(*d), Def::Fn(f)
+                if (f.is_async || !a) && super::solve::is_std(&f.name)))
+        };
+        let mut reached: FxHashSet<Node> = (walked.iter().map(|(n, _)| *n))
+            .filter(|n| !std_fn(n, false) || self.elsewhere(*n, &mut hooks))
             .collect();
+        let mut bodies: FxHashMap<Node, Vec<&Walked>> = FxHashMap::default();
+        for (n, w) in &walked {
+            bodies.entry(*n).or_default().push(w);
+        }
+        let mut open: Vec<Node> = reached.iter().copied().collect();
+        while let Some(n) = open.pop() {
+            for w in bodies.get(&n).into_iter().flatten() {
+                for (to, _) in w.calls.iter().filter_map(callee) {
+                    if reached.insert(to) {
+                        open.push(to);
+                    }
+                }
+            }
+        }
         let uncalled: FxHashSet<Node> = (walked.iter().map(|(n, _)| *n))
-            .filter(|n| {
-                let std = matches!(n, Node::Fn(d) if matches!(p.def(*d), Def::Fn(f)
-                    if f.is_async && super::solve::is_std(&f.name)));
-                std && !called.contains(n) && !self.elsewhere(*n, &mut hooks)
-            })
+            .filter(|n| std_fn(n, true) && !reached.contains(n))
             .collect();
         let mut own: FxHashMap<Node, Vec<TyId>> = FxHashMap::default();
         for (n, w) in &walked {

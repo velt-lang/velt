@@ -282,7 +282,14 @@ function main() {
         "g = (n: number) => { if (n > 0) throw new Error(\"x\"); return n; }",
         1,
     );
-    refused(&reloads(src, &[thrown]), "sees of");
+    // The type of `g` is the same: any function may throw. The program had no error before.
+    refused(&reloads(src, &[thrown.clone()]), "std");
+    // Where it had one, the reload is the program a cold build makes.
+    let h = "function h(n: number): number { if (n > 5) throw new Error(\"h\"); return n; }
+console.log(h(1));
+";
+    let out = reloads(&format!("{src}{h}"), &[format!("{thrown}{h}")]);
+    assert!(matches!(out[0], Reload::Warm), "{out:?}");
 }
 
 /// Expressions as bodies, whose end is their declaration's: without a semicolon, in a static field

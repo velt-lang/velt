@@ -89,7 +89,13 @@ function later(): Promise<number> {
 #[test]
 fn a_body_edit_reaching_std_code_first_refuses() {
     for (src, from, to) in FIRST_STD_USES {
-        refused(&edit(src, from, to), "std");
+        // A function given to `sort` may throw, so the edited one may now, which its callers see.
+        let why = if to.contains(".sort(") {
+            "sees of"
+        } else {
+            "std"
+        };
+        refused(&edit(src, from, to), why);
     }
 }
 
