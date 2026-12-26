@@ -26,8 +26,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// cycle is copied as a cycle.
     pub(super) fn transfer_root_body(&mut self, p: vir::Local, ty: TyId) {
         self.cx.note_transfer(ty);
-        self.xfer_begin();
         let place = self.deref_param(p, ty);
+        self.xfer_begin_root(&place, ty);
         // A value that holds an `any` may be a thrown one: `xfer_given` says which arrows count.
         match self.cx.holds_any(ty) {
             true => self.transfer_in_place(place, ty),
