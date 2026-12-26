@@ -30,4 +30,4 @@ http_handler_callback_assigns.velt:61:19: but it is stored in an `Input`, which 
   = note: then read it with `trail.with((v) => v.value)` and change it with `trail.with((v) => { v.value = … })`
 http_handler_callback_assigns.velt:20:5: error: this closure changes captured `n`, but each worker runs its own copy of it
 http_handler_callback_assigns.velt:61:19: but it is installed on the workers here, and each worker runs its own copy
-  = note: a change one worker makes would not be seen on the others: share it with `shared`: `const n = shared(...)` and `n.add(1)` / `n.set(v)`
+= note: a change one worker makes would not be seen on the others: share it with `shared`: `const n = shared(...)` and `n.add(1)` / `n.set(v)`

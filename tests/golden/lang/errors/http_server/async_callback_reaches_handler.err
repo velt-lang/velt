@@ -1,6 +1,6 @@
 async_callback_reaches_handler.velt:13:5: error: this async closure changes captured `last`, but each worker runs its own copy of it
 async_callback_reaches_handler.velt:20:19: what the workers run is installed here, and may call it
-  = note: a change one worker makes would not be seen on the others: share the value, `const last = shared(new Mutex(…))` changed with `last.with(…)`, or keep what changes in a `shared(...)` or an `Atomic`
+= note: a change one worker makes would not be seen on the others: share the value, `const last = shared(new Mutex(…))` changed with `last.with(…)`, or keep what changes in a `shared(...)` or an `Atomic`
 async_callback_reaches_handler.velt:18:5: error: this async closure changes captured `seen`, but each worker runs its own copy of it
 async_callback_reaches_handler.velt:20:19: what the workers run is installed here, and may call it
-  = note: a change one worker makes would not be seen on the others: share the value, `const seen = shared(new Mutex(…))` changed with `seen.with(…)`, or keep what changes in a `shared(...)` or an `Atomic`
+= note: a change one worker makes would not be seen on the others: share the value, `const seen = shared(new Mutex(…))` changed with `seen.with(…)`, or keep what changes in a `shared(...)` or an `Atomic`

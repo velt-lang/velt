@@ -10,4 +10,4 @@ spawn_changes_used_value.velt:89:22: error: the spawned task changes `n` of `one
 spawn_changes_used_value.velt:94:21: error: the spawned task changes `n` of a value reached from `jobs` (through `work(…)`), and `jobs` is used after the `spawn`: the change is lost
 spawn_changes_used_value.velt:59:26: error: the spawned task changes `n` of `passed` (through `work(…)`), and `passed` is used after the `spawn`: the change is lost
 spawn_changes_used_value.velt:55:15: error: the spawned task changes `n` of `wrapped` (through `work(…)`), and `wrapped` is used after the `spawn`: the change is lost
-  = note: the task works on its own copy of `argument`: return what it computes and use that, or share the object, `const argument = shared(new Mutex(new C(…)))` changed with `argument.with(…)`, or keep what changes in a `shared(...)` or an `Atomic`
+= note: the task works on its own copy of `argument`: return what it computes and use that, or share the object, `const argument = shared(new Mutex(new C(…)))` changed with `argument.with(…)`, or keep what changes in a `shared(...)` or an `Atomic`

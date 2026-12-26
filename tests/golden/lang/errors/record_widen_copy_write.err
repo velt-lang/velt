@@ -1,3 +1,3 @@
 record_widen_copy_write.velt:8:6: error: the function this `Record<string, string | undefined>` is given to writes a `boolean` to it, which a `Record<string, string | undefined>` cannot hold
 record_widen_copy_write.velt:5:3: written here
-  = note: TypeScript allows this and the record then holds a value its own type does not have; pass a copy, `{ ...x }`, or declare the record as
+= note: TypeScript allows this and the record then holds a value its own type does not have; pass a copy, `{ ...x }`, or declare the record as

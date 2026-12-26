@@ -1,9 +1,9 @@
-  = note: change it before the `spawn`, or share the object, `const field = shared(new Mutex(new C(…)))` changed with `field.with(…)`, or keep what changes in a `shared(...)` or an `Atomic`
-  = note: change it before the `spawn`, or share the object, `const method = shared(new Mutex(new C(…)))` changed with `method.with(…)`, or keep what changes in a `shared(...)` or an `Atomic`
-  = note: change it before the `spawn`, or share the object, `const receiver = shared(new Mutex(new C(…)))` changed with `receiver.with(…)`, or keep what changes in a `shared(...)` or an `Atomic`
-  = note: change it before the `spawn`, or share the object, `const state = shared(new Mutex(new State(…)))` changed with `state.with(…)`, or keep what changes in a `shared(...)` or an `Atomic`
-  = note: change it before the `spawn`, or share the value, `const list = shared(new Mutex(…))` changed with `list.with(…)`, or keep what changes in a `shared(...)` or an `Atomic`
-  = note: change it inside `with`, which gets the value itself
+= note: change it before the `spawn`, or share the object, `const field = shared(new Mutex(new C(…)))` changed with `field.with(…)`, or keep what changes in a `shared(...)` or an `Atomic`
+= note: change it before the `spawn`, or share the object, `const method = shared(new Mutex(new C(…)))` changed with `method.with(…)`, or keep what changes in a `shared(...)` or an `Atomic`
+= note: change it before the `spawn`, or share the object, `const receiver = shared(new Mutex(new C(…)))` changed with `receiver.with(…)`, or keep what changes in a `shared(...)` or an `Atomic`
+= note: change it before the `spawn`, or share the object, `const state = shared(new Mutex(new State(…)))` changed with `state.with(…)`, or keep what changes in a `shared(...)` or an `Atomic`
+= note: change it before the `spawn`, or share the value, `const list = shared(new Mutex(…))` changed with `list.with(…)`, or keep what changes in a `shared(...)` or an `Atomic`
+= note: change it inside `with`, which gets the value itself
 changes_after_handover.velt:39:3: error: `field` is changed after the `spawn` that gave a task a copy of it: the task goes on with the old `n`
 changes_after_handover.velt:44:3: error: `method` is changed after the `spawn` that gave a task a copy of it: the task goes on with the old `n`
 changes_after_handover.velt:49:3: error: `receiver` is changed after the `spawn` that gave a task a copy of it: the task goes on with the old `n`
