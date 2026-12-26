@@ -196,7 +196,9 @@ export function joinedPair(hi: usize, lo: usize): u32 {
  * byte first), then the `nb` bytes at `b`: `units` code units and `lone` lone surrogates in all.
  * Inline when it fits, else in a buffer of `cap` bytes (at least the text). The pieces are only
  * read, and lie outside the new string.
+ * Inlined: std's callers join on their hot paths (`appendSlow`, `concat`).
  */
+@inline("always")
 export function joinedText(
   a: usize,
   na: usize,
