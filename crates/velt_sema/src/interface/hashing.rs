@@ -234,6 +234,7 @@ impl<'p> Hashing<'p> {
         });
         wraps.hash(&mut s);
         p.lock_free_callbacks.contains(&d).hash(&mut s);
+        p.viewless_callbacks.contains(&d).hash(&mut s);
         p.kept_closures.contains(&d).hash(&mut s);
         p.cpu_targets.get(&d).hash(&mut s);
         let shape = p.fn_shapes.get(span);
