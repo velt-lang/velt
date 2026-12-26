@@ -1,0 +1,13 @@
+// The only thrown value that is no `Error` is what an executor's `reject` is given: the program has the
+// error that carries it.
+function main() {
+  const p = new Promise<number>((_, no) => {
+    no("x");
+  });
+  p.catch((e: unknown) => {
+    console.log(typeof e, e === "x");
+    return 0;
+  });
+}
+
+main();
