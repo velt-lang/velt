@@ -1,0 +1,7 @@
+no n
+no n
+{ part: { x: 4 }, list: [ 'a', 'b' ], n: 1 }
+[ { x: 4 }, 1 ]
+no list
+[ { x: 4 }, 1 ]
+[ { name: 'first14' }, 2 ] second
