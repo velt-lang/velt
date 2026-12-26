@@ -14,6 +14,10 @@ use std::path::{Path, PathBuf};
 /// The fields left out that a package's code fills, and why the program's check loses nothing.
 const KNOWN: &[(&str, &str)] = &[
     (
+        "by_place",
+        "of the body being checked: once it is, each of its lists goes into the one of the check, which is saved or named here (`Ctx::places_done`)",
+    ),
+    (
         "catch_spans",
         "read for the program's own `catch`es alone: one in a package's file is left out (`throws::any_missed`, `throws::proxy_fields`)",
     ),
