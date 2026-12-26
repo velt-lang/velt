@@ -122,6 +122,16 @@ fn function_key(isa: &dyn TargetIsa, func: &cranelift_codegen::ir::Function) -> 
 fn key_bytes(isa: &dyn TargetIsa, func: &cranelift_codegen::ir::Function) -> Vec<u8> {
     use std::hash::{Hash, Hasher};
     struct Bytes(Vec<u8>);
+    // The bytes `write` gets of a number by default, without its call: a program's functions give
+    // millions of them, which was a quarter of the time a key takes.
+    macro_rules! numbers {
+        ($($write:ident $t:ty),*) => {
+            $(#[inline]
+            fn $write(&mut self, n: $t) {
+                self.0.extend(n.to_ne_bytes());
+            })*
+        };
+    }
     impl Hasher for Bytes {
         fn finish(&self) -> u64 {
             // Only `write` is called: a `Hash` impl feeds a hasher, it doesn't read it.
@@ -130,6 +140,7 @@ fn key_bytes(isa: &dyn TargetIsa, func: &cranelift_codegen::ir::Function) -> Vec
         fn write(&mut self, bytes: &[u8]) {
             self.0.extend_from_slice(bytes);
         }
+        numbers!(write_u8 u8, write_u16 u16, write_u32 u32, write_u64 u64, write_usize usize);
     }
     let mut b = Bytes(Vec::with_capacity(16 << 10));
     func.stencil.hash(&mut b);
@@ -216,16 +227,53 @@ mod tests {
     #[test]
     fn the_key_holds_what_cranelifts_key_holds() {
         use sha2::Digest as _;
-        let f = empty_fn();
-        for isa in [
-            isa(false, None),
-            isa(true, None),
-            isa(false, Some("x86-64-v3")),
-        ] {
-            let ours: [u8; 32] = sha2::Sha256::digest(key_bytes(&*isa, &f)).into();
-            let theirs = cranelift_codegen::incremental_cache::compute_cache_key(&*isa, &f);
-            assert_eq!(format!("CacheKeyHash:{ours:?}"), theirs.to_string());
+        for f in [empty_fn(), full_fn()] {
+            for isa in [
+                isa(false, None),
+                isa(true, None),
+                isa(false, Some("x86-64-v3")),
+            ] {
+                let ours: [u8; 32] = sha2::Sha256::digest(key_bytes(&*isa, &f)).into();
+                let theirs = cranelift_codegen::incremental_cache::compute_cache_key(&*isa, &f);
+                assert_eq!(format!("CacheKeyHash:{ours:?}"), theirs.to_string());
+            }
         }
+    }
+
+    /// A function with numbers of every size in its IR: constants, a slot, a load, a branch.
+    fn full_fn() -> cranelift_codegen::ir::Function {
+        use cranelift_codegen::ir::{
+            types, AbiParam, Function, InstBuilder, MemFlags, Signature, StackSlotData,
+            StackSlotKind, UserFuncName,
+        };
+        use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
+        let mut sig = Signature::new(cranelift_codegen::isa::CallConv::SystemV);
+        sig.params.push(AbiParam::new(types::I64));
+        sig.returns.push(AbiParam::new(types::I64));
+        let mut f = Function::with_name_signature(UserFuncName::user(0, 7), sig);
+        let mut ctx = FunctionBuilderContext::new();
+        let mut b = FunctionBuilder::new(&mut f, &mut ctx);
+        let (entry, then, last) = (b.create_block(), b.create_block(), b.create_block());
+        b.append_block_params_for_function_params(entry);
+        b.switch_to_block(entry);
+        let slot =
+            b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 24, 3));
+        let p = b.block_params(entry)[0];
+        let big = b.ins().iconst(types::I64, 0x0123_4567_89ab_cdef);
+        let float = b.ins().f64const(-2.5);
+        let small = b.ins().iconst(types::I8, 3);
+        b.ins().stack_store(small, slot, 5);
+        b.ins().stack_store(float, slot, 8);
+        let read = b.ins().load(types::I64, MemFlags::trusted(), p, -40);
+        let sum = b.ins().iadd(read, big);
+        b.ins().brif(sum, then, &[], last, &[]);
+        b.switch_to_block(then);
+        b.ins().jump(last, &[]);
+        b.switch_to_block(last);
+        b.ins().return_(&[sum]);
+        b.seal_all_blocks();
+        b.finalize();
+        f
     }
 
     /// The flags and the CPU's features are in the key: code built for other settings is a miss.
