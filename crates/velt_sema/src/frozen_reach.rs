@@ -15,9 +15,9 @@ use std::collections::hash_map::Entry;
 use rustc_hash::FxHashMap;
 
 use crate::ctx::Ctx;
-use crate::freezable::one_object;
 use crate::hir::{DefId, TyId, TyKind};
 use crate::object_copies::holders::Holders;
+use crate::object_copies::related;
 
 /// The interfaces an object of each type may be seen as.
 #[derive(Default)]
@@ -27,7 +27,7 @@ pub(crate) struct Reach {
 
 impl Reach {
     /// May a write through interface `iface` reach an object of type `ft` (or of a type sharing
-    /// its storage, `freezable::one_object`)?
+    /// its storage, `object_copies::related`)?
     pub(crate) fn reaches(&mut self, cx: &mut Ctx, ft: TyId, iface: DefId) -> bool {
         let found = match self.known.entry(ft) {
             Entry::Occupied(e) => e.into_mut(),
@@ -53,9 +53,8 @@ fn ifaces_of(cx: &mut Ctx, ft: TyId) -> Vec<DefId> {
         }
         // An implementation for a type holding `ft` (a wrapper's) or a type parameter (a generic
         // one's, which may be instantiated with `ft`) may write it.
-        let mut is = |cx: &mut Ctx, x: TyId| {
-            matches!(cx.ty.kind(x), TyKind::Param(_)) || one_object(cx, x, ft)
-        };
+        let mut is =
+            |cx: &mut Ctx, x: TyId| matches!(cx.ty.kind(x), TyKind::Param(_)) || related(cx, x, ft);
         if holders.holds(cx, t, &mut is) {
             found.push(i);
         }
