@@ -1,0 +1,14 @@
+// A class's own method may be named by a symbol with the description of one of std's.
+const recorder = Symbol("recorder");
+const rec = Symbol("recordSet");
+class Tape {
+  [recorder](): number {
+    return 1;
+  }
+  [rec](k: string, v: number): number {
+    return v;
+  }
+}
+const t = new Tape();
+console.log(t[recorder](), t[rec]("a", 2));
+console.log(typeof recorder);
