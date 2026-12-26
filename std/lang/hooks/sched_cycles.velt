@@ -1,7 +1,7 @@
 // velt/lang/hooks (internal): the cycle collector at a task's end, as the executor in Velt calls
-// it: when its root is done, before its join completes (sched_run_done.velt `rootDone`), and when
-// the task finishes (sched_run.velt `runEnd`), for what its microtasks and promises recorded after
-// that. The executor reads no fact of the collector and never links it: its object is prebuilt
+// it: when its root is done, before its join completes (sched_run_done.velt `rootDone`), and in a
+// last poll before the task finishes (sched_run.velt `runEnd`), for what its microtasks and
+// promises recorded after that. The executor reads no fact of the collector and never links it: its object is prebuilt
 // for every program. It tests the task's root set (`T_CYCLES`, made by the task's first possible
 // root) and calls the collector's end of a task through the word the collector set with it
 // (`T_CYCLES_END`; cycles.velt `endOfTask`).
@@ -23,8 +23,30 @@ export function taskEnded(e: usize, k: usize): void {
 }
 
 /**
- * The collection at task `k`'s end, out of line, with `k` the running task while it runs (`runEnd`
- * comes after `ended` cleared `E_CURRENT`), so what a dispose releases goes to the task's own set.
+ * Has task `k`, its root done and no promise of it left, a root set to collect: what its
+ * microtasks and promises recorded since? Its next poll does (`lastPoll`), not its end: a dispose
+ * may start a promise, a microtask or a timer, which the task then runs.
+ */
+@inline("always")
+export function due(k: usize): bool {
+  return m.ld(k + t.T_CYCLES) !== 0 && isDue(k);
+}
+
+@noInline
+function isDue(k: usize): bool {
+  return t.has(k, t.ROOT_DONE) && m.ld(k + t.T_LOCALS) === 0 && m.ld(k + t.T_CYCLES_END) !== 0;
+}
+
+/** A poll of task `k` on worker `e` begins: what is `due` is collected first. */
+@inline("always")
+export function lastPoll(e: usize, k: usize): void {
+  if (due(k)) {
+    collectAtEnd(e, k);
+  }
+}
+
+/**
+ * The collection at task `k`'s end, out of line, with `k` the running task while it runs, so what a dispose releases goes to the task's own set.
  */
 @noInline
 function collectAtEnd(e: usize, k: usize): void {

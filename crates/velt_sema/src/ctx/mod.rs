@@ -519,7 +519,7 @@ pub(crate) struct Ctx<'m> {
     pub literal_orders: Vec<(velt_common::Span, Vec<u32>)>,
     /// `hir::Program::arrow_defaults`, made after the bodies (`any_defaults::arrows`).
     pub arrow_defaults: Vec<(velt_common::Span, u32, DefId)>,
-    /// What calls through `any` convert arguments to, without options (`dynamic_write_views`).
+    /// What calls and writes through `any` convert values to, without options (`dynamic_write_views`).
     pub(crate) any_arguments: FxHashSet<TyId>,
     /// For each item nested in a method (or constructor) of a class or struct: that type. Its
     /// body is inside the type's body, for `private` and `#x` (TypeScript).
@@ -673,14 +673,14 @@ pub(crate) struct Ctx<'m> {
     pub(crate) kept_lists: Vec<crate::body::expr::kept_lists::KeptList>,
     /// Objects converted by copying their fields, and telling writes (`crate::object_copies`).
     pub object_copies: crate::object_copies::Copies,
+    pub(crate) whole: crate::object_copies::whole_copies::Whole, // Copies of instances that hide keys.
     /// What bodies do that lets a program hold an array method under another name.
     pub(crate) method_facts: crate::body::expr::proxy_method_values::MethodFacts,
     /// Functions that write a type parameter's field (`struct_tuples::check_field_writes`).
     pub param_field_writes: Vec<(DefId, TyId)>,
     /// Functions that make a type parameter's `Proxy` (`struct_tuples::check_proxy_targets`).
     pub param_proxy_targets: Vec<(DefId, TyId)>,
-    /// The spans of `hir::Program::throwing_ops`.
-    pub throwing_ops: rustc_hash::FxHashSet<velt_common::Span>,
+    pub throwing_ops: rustc_hash::FxHashSet<velt_common::Span>, // `hir::Program::throwing_ops`
     /// The spans of the `super.m(args)` calls (`hir::Program::super_calls`).
     pub super_calls: rustc_hash::FxHashSet<velt_common::Span>,
     /// Resolved type-parameter defaults (`crate::type_defaults`).

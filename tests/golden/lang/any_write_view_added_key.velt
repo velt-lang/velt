@@ -1,0 +1,19 @@
+// An object held by a field that a write through `any` filled takes a key it lacks, written through
+// another `any` (#7321).
+
+type P = { id: number };
+
+class S {
+  held: P = { id: 0 };
+}
+
+function put(o: any, v: any): void {
+  o.held = v;
+}
+
+const g: any = { id: 1, x: 2 };
+const s = new S();
+put(s, g);
+const held: any = s.held;
+put(held, 3);
+console.log(held.id, held.held);

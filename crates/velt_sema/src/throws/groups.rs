@@ -26,7 +26,7 @@ use velt_common::Diagnostic;
 
 use crate::ctx::Ctx;
 use crate::defs::{DeclaredThrows, DefInfo};
-use crate::hir::{DefId, TyId};
+use crate::hir::{DefId, ImplDef, TyId};
 
 mod gain;
 
@@ -278,14 +278,43 @@ fn report(cx: &mut Ctx, d: Diagnostic) {
     }
 }
 
+/// The module of `velt/ops`'s interfaces, in a check by units whose program doesn't load it: a type
+/// with a `/` implements its `Div` only where the module is loaded (`collect::operators`), and
+/// std's unit holds every module. Then the operators of no two types share an error type: a
+/// vector's `/`, and what calls it, throws nothing of what `BigInt`'s does. std's own stage, which
+/// no program's modules may change, leaves them out too (none of std's other modules loads this
+/// one): a program that has it raises what they throw (`std_callers`).
+fn operators_left_out(cx: &Ctx) -> Option<usize> {
+    use crate::units::Stage;
+    let ops = crate::collect::exports::std_module(cx, velt_common::std_module!(ops_operators))?;
+    let extra = cx.modules.get(ops).is_some_and(|m| m.extra);
+    (cx.units_stage == Stage::Std || extra).then_some(ops)
+}
+
+/// The methods whose groups are left out ([`operators_left_out`]): what they throw is still a
+/// program's to say, one's that loads the module.
+pub(crate) fn operator_methods(cx: &Ctx) -> rustc_hash::FxHashSet<DefId> {
+    let Some(ops) = operators_left_out(cx) else {
+        return Default::default();
+    };
+    let of_ops = |i: DefId| cx.iface(i).is_some_and(|i| i.module == ops);
+    let impls = cx.impls.iter().filter(|imp| of_ops(imp.iface));
+    impls.flat_map(|imp| imp.methods.iter().copied()).collect()
+}
+
+/// Do the methods of `imp` join the groups of its interface's slots: is it of a module the program
+/// has (`lazy_std::exists`), and not of `left_out` ([`operators_left_out`])?
+fn joins(cx: &Ctx, imp: &ImplDef, left_out: Option<usize>) -> bool {
+    if left_out.is_some() && cx.iface(imp.iface).map(|i| i.module) == left_out {
+        return false;
+    }
+    (imp.methods.iter()).any(|&m| crate::body::lazy_std::exists(cx, m))
+}
+
 fn link_interfaces(cx: &mut Ctx, uf: &mut UnionFind, bounds: &mut Vec<(Node, GroupBound)>) {
-    // The implementations of the modules the program has (`lazy_std::exists`): by units, std's
-    // unit holds every module's, whose methods the program never calls.
+    let left_out = operators_left_out(cx);
     let impls: Vec<(DefId, Vec<DefId>)> = (cx.impls.iter())
-        .filter(|imp| {
-            imp.methods.is_empty()
-                || (imp.methods.iter()).any(|&m| crate::body::lazy_std::exists(cx, m))
-        })
+        .filter(|imp| imp.methods.is_empty() || joins(cx, imp, left_out))
         .map(|imp| (imp.iface, imp.methods.clone()))
         .collect();
     for (iface, methods) in impls {

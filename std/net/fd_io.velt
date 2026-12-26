@@ -341,6 +341,28 @@ export function shutdown(h: u64): IoStatus {
 }
 
 /**
+ * Stream `h` under a new handle: `h` is closed, as by `close` (what waits on it ends), and the
+ * socket stays open. 0 for one that is closed already, and for an end of a `streamPair`, whose
+ * `close` reads away what is unread itself (std/lang/hooks/sched_io_write.velt `drainInput`).
+ */
+export function renew(h: u64): u64 {
+  handOff();
+  const s = tb.enter(h);
+  if (s === 0) {
+    return 0;
+  }
+  if ((m.ld32(s + io.S_FLAGS) & io.F_PAIR) !== 0) {
+    tb.leave(s);
+    return 0;
+  }
+  tb.forget(h);
+  wa.wakeReady(s);
+  const own = tb.handleOf(s);
+  tb.leave(s);
+  return own;
+}
+
+/**
  * Fails what is in flight and everything after; the handle stays open until `close`. A
  * `streamPair` end's other end can't send to it from now on, as after a `close`.
  */

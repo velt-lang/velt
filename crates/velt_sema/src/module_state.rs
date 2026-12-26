@@ -16,6 +16,8 @@ use crate::hir::{self, DefId, ExprKind as E, TyKind};
 
 #[path = "module_state_reads.rs"]
 mod always;
+#[path = "module_state_any.rs"]
+mod any_uses;
 #[path = "module_state_facts.rs"]
 mod facts;
 #[path = "locked_props.rs"]

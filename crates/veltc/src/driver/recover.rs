@@ -76,8 +76,14 @@ fn check_recovering_once(
     }
     let scope = &scope;
     if !sess.has_errors() {
+        let rounds = super::units_pay::Rounds::count(sess, opts, scope, &loaded);
         // `sema_stage` checks again itself.
         let checked = sema_stage(sess, opts, scope, &mut loaded).map(std::mem::forget);
+        // One with errors took its rounds as any other.
+        let ended = matches!(checked, Ok(()) | Err(BuildError::Diagnostics));
+        if let (Some(rounds), true) = (rounds, ended) {
+            rounds.note(opts, checked.is_ok());
+        }
         return Ok((loaded, checked, vec![]));
     }
     let t = Instant::now();

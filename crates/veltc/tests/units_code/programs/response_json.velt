@@ -1,0 +1,38 @@
+// the same through `Response.json`
+class P {
+  n = 0;
+  toJSON(): any {
+    this.n++;
+    return { n: this.n };
+  }
+  toString(): string {
+    this.n += 10;
+    return "P" + this.n;
+  }
+}
+
+class V {
+  n = 0;
+  valueOf(): number {
+    this.n += 100;
+    return this.n;
+  }
+}
+
+class G {
+  c = 0;
+  get v(): number {
+    this.c++;
+    return this.c;
+  }
+}
+
+const p = new P();
+
+async function f(x: { p: P }): Promise<string> {
+  const b = x.p.n;
+  const t = await Response.json(x).text();
+  return `${b} ${t} ${x.p.n}`;
+}
+
+console.log(await f({ p }), await Response.json(p, { status: 201 }).text(), p.n);

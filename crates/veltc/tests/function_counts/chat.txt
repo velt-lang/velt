@@ -1,0 +1,106 @@
+7814 functions, 337468 statements
+22 6195 <generated>/std/encoding/json/generated
+2 20 all glue
+10 27 anyhash glue
+10 19 anysame glue
+10 49 anytruthy glue
+1 22 anyunbox glue
+2 18 array glue
+1 4 bitseq glue
+1 8 bitshash glue
+1 17 cellrelease glue
+12 1208 client
+192 2296 clone glue
+1 10 cycledispose glue
+3 131 cyclefields glue
+619 7175 drop glue
+16 76 dynclone glue
+43 159 dyndrop glue
+11 30 dynformat glue
+19 77 dynshare glue
+39 795 dyntransfer glue
+121 4482 env glue
+1 4 envreplaced glue
+1 52 fnkind glue
+1 142 fnname glue
+13 102 format glue
+146 11161 http-server
+221 16960 http-server/h2
+240 17427 http-server/http1
+23 1089 http-server/websocket
+1 21 key glue
+2 22 manyboxscoped glue
+47 322 manycheck glue
+47 556 manycheckscoped glue
+67 749 manycheckstrict glue
+4 25 module glue
+83 3277 objclone glue
+197 6674 objdrop glue
+1 10 objdropdisposed glue
+19 844 objformat glue
+25 321 objtrace glue
+122 6994 objtransfer glue
+1 51 oob glue
+32 335 other
+4 386 protocol
+111 654 queueddrop glue
+1 5 rc glue
+6 340 room
+5 49 same glue
+28 2271 server
+84 967 share glue
+1 2 sharepoll glue
+1 111 statics glue
+22 3204 std/cli
+267 24607 std/crypto
+13 981 std/dev
+23 1846 std/encoding
+74 6859 std/encoding/json
+9 382 std/ffi
+3 402 std/fs
+1 24 std/fs/fd
+1 23 std/io
+5 199 std/lang
+4 123 std/lang/array
+50 3073 std/lang/bytes
+18 669 std/lang/cpu
+2202 54819 std/lang/hooks
+16 21 std/lang/intrinsics
+1 5 std/lang/iterator
+141 14540 std/lang/map
+55 2852 std/lang/number
+3 52 std/lang/promise
+4 115 std/lang/random
+64 6244 std/lang/sort
+238 12783 std/lang/string
+31 1453 std/lang/typed_array
+6 167 std/math
+8 278 std/native
+159 8893 std/net
+10 242 std/net/http
+93 7516 std/net/http/fetch
+2 120 std/net/http/fetch/client
+52 3409 std/net/http/h2
+274 35029 std/net/tls
+58 5779 std/net/tls/x509
+65 7546 std/net/url
+136 8835 std/net/websocket
+1 4 std/os
+193 9575 std/prelude
+6 237 std/prelude/json
+37 2452 std/process
+12 244 std/simd
+73 1946 std/sync
+60 2612 std/sync/epoch
+96 4344 std/task
+1 12 std/text
+47 3000 std/time
+2 490 the program
+123 594 thunk glue
+37 962 trace glue
+14 144 tracein glue
+272 2459 transfer glue
+55 224 transferroot glue
+1 72 uncaught glue
+3 241 unclaimed glue
+2 25 widen glue

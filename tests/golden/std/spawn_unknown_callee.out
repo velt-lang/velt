@@ -1,0 +1,10 @@
+interface 1 1 2
+2
+nested 1 1 2
+2 2
+both 1 1 2
+class 1 2 2 2 3
+class 1 2 20 20 21
+value -4 208
+none 100
+plain 40

@@ -17,6 +17,8 @@ pub(crate) struct BodyRecord {
     made: Made,
     /// The definitions allocated meanwhile, by number.
     defs: Own,
+    /// How many function types waited for their conversion function before it (`Node::views`).
+    views: usize,
     checked: Checked,
 }
 
@@ -40,6 +42,7 @@ pub(super) fn record(cx: &mut Ctx, node: &Node) {
             segments,
             made,
             defs: (n.defs.0, n.defs.1, others),
+            views: n.views,
             checked: checked.clone(),
         };
         records.insert(*def, record);
@@ -165,6 +168,7 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
         .collect();
     cx.offer_again(defs_made.into_iter());
     cx.rec.again.ends = records.iter().map(|(d, r)| (*d, r.defs.1)).collect();
+    cx.rec.again.views_before = records.iter().map(|(d, r)| (*d, r.views)).collect();
     let mut made = Made::default();
     for (_, r) in &records {
         made.add(&r.made);
@@ -239,6 +243,7 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
     };
     let inside = |s: &velt_common::Span| within(s, &places) && !within(s, &declared.0);
     cx.offer_converts(inside);
+    cx.offer_views(inside);
     cx.fn_shapes.retain(|s, _| !inside(s));
     cx.frozen_elems.retain(|s| !inside(s));
     cx.loop_roots.retain(|s, _| !inside(s));

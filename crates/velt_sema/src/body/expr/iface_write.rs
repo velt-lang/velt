@@ -170,6 +170,10 @@ impl FnCx<'_, '_> {
     /// type a value of the interface (or generic code's type argument) is, an object made as one
     /// of the types converted to the interface (`crate::object_copies::Write::iface`).
     fn note_iface_write(&mut self, f: &IfaceField, prop: &ast::Ident) {
+        // One of a type parameter's value (`x: T`) is tested at each instance (`frozen_write_check`,
+        // which noted it just before).
+        let tested = (self.cx.object_copies.writes.last())
+            .is_some_and(|w| w.span == prop.span && w.ty.is_none() && !w.dynamic && w.checkable);
         self.cx
             .object_copies
             .writes
@@ -178,7 +182,7 @@ impl FnCx<'_, '_> {
                 name: prop.name.clone(),
                 span: prop.span,
                 dynamic: false,
-                checkable: false,
+                checkable: tested,
                 view: false,
                 iface: (!f.part).then_some(f.iface),
                 holder: None,

@@ -1,7 +1,7 @@
 //! The I/O budget of a task poll in the executor in Velt (std/lang/hooks/sched_budget.velt,
 //! #2815): a connection whose peer always has sent more completes every read without a wait, and
 //! used to keep its poll going for as long as that lasted, holding back the rest of its task (a
-//! server that drives every connection from one task, as http-server's `acceptAll`) and the rest
+//! server that drives every connection from one task) and the rest
 //! of its worker (a server task pinned beside it). No clock decides a verdict: a client first
 //! writes a backlog that sits in the socket buffers, a ping connects only after it, the server
 //! waits until the ping's bytes are readable, and records whether the ping was answered before its
@@ -145,7 +145,7 @@ async function main() {
 
 const WANT: &str = "ping answered before the backlog was read: true\n";
 
-/// Both connections are promises of the server's one task (http-server's `acceptAll`): the
+/// Both connections are promises of the server's one task: the
 /// draining one's reads spend the turn's budget, then it waits behind the ping's promise.
 #[test]
 fn a_connection_that_always_has_input_lets_the_other_promises_of_its_task_run() {
@@ -202,7 +202,7 @@ async function serve(l: TcpListener, pinged: Channel<i64>): Promise<void> {{
     assert_eq!(run_std("fair_tasks", &src), WANT);
 }
 
-/// An accept loop that starts a promise per connection (http-server's `acceptAll`): a started
+/// An accept loop that starts a promise per connection: a started
 /// promise's first run spends its starter's budget rather than refilling it, so the loop's turn
 /// ends after 128 socket operations (accepts and the connections' first reads) and a task pinned
 /// to the same worker runs before the queued connections are all accepted. 100 connections, as

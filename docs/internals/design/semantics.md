@@ -232,7 +232,9 @@ box, count and all, is made in the caller's frame (`frame_literals.rs`, #7470), 
 object costs no block because of code far from the call. Whether a function keeps a parameter is asked
 of the checked program (`kept_params.rs`): it may only read and write the object's fields, test it for
 `null`, and give it to functions that don't keep it either. The count starts at 2, so no release in
-the call is the last one; the caller drops the fields at the end of the statement. Not in `velt dev`,
+the call is the last one; the caller drops the fields at the end of the statement. That holds for a
+function that owns its parameter too (one that takes the object apart with default values): it
+releases the object once more than it retains it, and 1 is left. Not in `velt dev`,
 where an edit may give the caller a version of the function that keeps the object.
 
 **Why the count lives at `-8`:** a pointer to a boxed value is exactly the pointer the borrow
@@ -401,7 +403,9 @@ reaches it through one of the places above, never through a runtime hook of its 
 - **Module state** is not a boundary: a closure stored in a module-level variable is called by
   tasks on several workers and shares its captured cells with the task that stored it, as in
   Node. Every task that reaches module state holds the module lock for the whole of each poll
-  from its first access on (`std/lang/hooks/sched_module.velt`), so those uses never overlap;
+  from its first access on (`std/lang/hooks/sched_module.velt`), so those uses never overlap. So
+  does a foreign loop's code between its `runReady()`s and calls of C, and a task that it starts
+  while it holds the lock (a microtask, a `then`, a timer);
   the debug cell check (`std/lang/hooks/sched_cells.velt`) aborts on a use of a guarded cell
   without the lock.
 - **Isolates** (#5224). `installOnWorkers(value)` (velt/task) takes a snapshot of module state,
@@ -437,14 +441,16 @@ reaches it through one of the places above, never through a runtime hook of its 
   the transfer ends, a closure in it that changes a captured variable, itself or through a
   closure it captured, panics while the task that made it still holds the closure or the variable
   (`Program::closure_changes`, velt_vir `lower/glue/closure_left.rs`). Held is enough, also where
-  the task doesn't use it again. A variable the closure alone owns lies in its environment: then it is
+  the task doesn't use it again. A closure and an object, a list or a variable that holds it hold each
+  other: references from what the closure itself leads to don't count as held
+  (`std/lang/hooks/transfer_held.velt`, #7219). A variable the closure alone owns lies in its environment: then it is
   the closure that is asked about. A change is also one a captured object's method makes (`m.set(k, v)`),
   unless the analysis saw the closure cross. A plain closure in what the program gives its own `spawn`
   isn't reported at a place whose type says that there is a function, nor is one in what it puts in
   `shared(...)`: these are copies by design. One reached through an `any` or `unknown` is, whatever
   else the value holds. An arrow in a class field is reported for changing `this` only where the value
   crosses as an `any` (thrown, rejected with), and not given to the program's own `spawn`: the two
-  hold each other, so the counts don't tell whether anything else holds them. Where the analysis does not follow a path, the transfer at the boundary
+  hold each other, and the task works on a copy of the object, as with a method. Where the analysis does not follow a path, the transfer at the boundary
   still copies what is shared, and the many-threads check (`lower/glue/many.rs`) panics on the
   rest; a captured variable's cell that crosses through a spawn of a function value is guarded
   only by the analysis.
@@ -558,7 +564,9 @@ Valid TypeScript that shares objects, arrays, maps and closures behaves as in No
   is called first, as in Node, and an async call it returns runs where it was made, on `c` itself:
   a task of its own runs it in `spawn(async () => go(c))`, or with `go` async. One given nothing but
   numbers, strings and the like holds nothing of the first task, and the new task runs it
-  (`lower/async_fn/hand.rs`);
+  (`lower/async_fn/hand.rs`). It is the same where `go` is called through a function value, an
+  interface or a class with subclasses: whether the function called is async is asked as the
+  program runs, before anything is copied (`lower/async_fn/ask.rs`);
 - `Map` and `Set` keys of tuple type compare part by part (JavaScript compares arrays by
   identity).
 

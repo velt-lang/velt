@@ -113,8 +113,11 @@ cp "$repo/editors/lldb/velt_lldb.py" "$out/share/velt/lldb/"
 cp -R "$repo/share/velt/templates" "$repo/share/velt/playground" "$out/share/velt/"
 # The programs `velt cache warm` compiles std into the build cache with.
 # (A loop over the list, not a pipe, so a missing program fails the script under `set -e`.)
-for p in $(grep -v '^#' "$repo/share/velt/warm/programs.txt"); do
-    cp "$repo/share/velt/warm/$p" "$out/share/velt/warm/"
+for list in programs.txt all.txt; do
+    for p in $(grep -v '^#' "$repo/share/velt/warm/$list"); do
+        cp "$repo/share/velt/warm/$p" "$out/share/velt/warm/"
+        basename "$p" >>"$out/share/velt/warm/$list"
+    done
 done
 if [ -d "$std_dir" ]; then
     cp -R "$std_dir/." "$out/std/"
@@ -131,6 +134,10 @@ if [ -d "$std_dir" ]; then
     env -u VELT_STD VELT_BUILD_CACHE=off "$out/bin/veltc" cache generator-host --out "$out/lib/generate-host"
     # std's parsed files (velt_loader std_snapshot.rs), so that a first build does not parse std.
     env -u VELT_STD VELT_BUILD_CACHE=off "$out/bin/veltc" cache std-snapshot --out "$out/lib/std-snapshot"
+    # std checked as a unit of its own (veltc driver/units_key.rs), so that a first check or build
+    # does not check std. It fails where no unit comes out. Its key has the length of the executable:
+    # what changes that (signing, `strip`) has to come before this.
+    env -u VELT_STD VELT_BUILD_CACHE=off "$out/bin/veltc" cache std-unit --out "$out/lib/std-unit"
 else
     echo "error: no std sources at $std_dir (pass --std-dir)" >&2
     exit 1
@@ -208,7 +215,7 @@ if [ "$bundled" = 1 ]; then
         # The toolchain lists its packs' hashes (`velt target add` checks packs against them);
         # the release workflow replaces the list with every target's.
         (cd "$dist" && { command -v sha256sum >/dev/null && sha256sum "$file" || shasum -a 256 "$file"; }) \
-            >> "$out/lib/targets/PACKS.sha256"
+            >> "$out/lib/targets/PACKS.sha256" || exit 1
     done
     rm -rf "$packs"
 fi
@@ -218,11 +225,15 @@ fi
 # three copies of the unwind personality, which every codegen unit has (#4905).
 linker=${VELT_LINKER:-}
 case "$host" in *apple-darwin) linker=system ;; esac
+# A build that fails ends the script, also in bash 3.2 (macOS's `sh`), where a failed `( … )` doesn't
+# under `set -e`; and one left by an earlier packaging is never taken for this one's.
 velt_program() {
     echo "building $1..."
+    rm -f "$dist/programs/$2"
     (cd "$repo/packages/$1" && env -u VELT_STD -u VELT_CLI VELT_LINKER="$linker" \
-        "$out/bin/veltc" build --release -o "$dist/programs/$2")
-    cp "$dist/programs/$2" "$out/bin/$2"
+        "$out/bin/veltc" build --release -o "$dist/programs/$2") ||
+        { echo "error: packages/$1 doesn't build" >&2; exit 1; }
+    cp "$dist/programs/$2" "$out/bin/$2" || exit 1
 }
 mkdir -p "$dist/programs"
 # The launcher first: once `velt` is there, the compiler asks it about packages.

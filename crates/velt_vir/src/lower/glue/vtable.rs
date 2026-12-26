@@ -413,7 +413,8 @@ impl Cx<'_> {
             entries.push((SLOT_TO_STRING, f));
         }
         let tracked = self.tracked_class(cls);
-        if !tracked && (self.weak_graph() || self.collects_cycles()) && self.exact_refers(cls) {
+        let traces = self.weak_graph() || self.collects_cycles() || self.traces_closures();
+        if !tracked && traces && self.exact_refers(cls) {
             entries.push((SLOT_TRACE, self.func(Work::Glue(Glue::ObjTrace, cls))));
         }
         let name = self.type_name(cls);

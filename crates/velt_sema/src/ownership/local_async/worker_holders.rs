@@ -21,9 +21,9 @@ use crate::ownership::local_closures::walk::{self, Visit};
 use super::body_parts::{mentions, Parts};
 use super::changes::Memo;
 use super::confined::{Confined, Leaves};
-use super::held_types::can_hold;
+use super::held_types::{can_hold, shares};
 use super::module_installs::initializer;
-use super::reach::{constructor, plain, refers, sharing};
+use super::reach::{constructor, plain, refers};
 use super::shares::locals_of;
 use super::targets::{self, Literals, Read};
 use super::types;
@@ -295,7 +295,9 @@ impl<'a> Holders<'a> {
 
     /// May a value of type `t` be changed, or hold what may? A `shared` one is no copy.
     fn changeable(&self, cx: &mut Ctx, t: TyId) -> bool {
-        types::fn_like(cx, t) || !plain(cx, t) && !sharing(cx, t) || refers(cx, t).is_some()
+        types::fn_like(cx, t)
+            || !plain(cx, t) && !shares(cx, t, &self.memo)
+            || refers(cx, t).is_some()
     }
 
     /// May a value of one of the types be, or hold, a part of one of the other?

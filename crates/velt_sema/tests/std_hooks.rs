@@ -53,12 +53,12 @@ const LOADS_ALL: &str = "import \"velt/lang/this_fn\";\nimport \"velt/lang/this_
     const j = JSON.parse<i64>(\"1\");\n  const v: JsonValue = JsonValue.of(1);\n  \
     const f = (x: number) => x;\n}\n";
 
-/// The modules of the iterator helpers and of loops and spreads through `any`, which a check
-/// serves on demand and this test's loader does not: imported
-/// for the checks with every std body, which compare their rows.
+/// The modules of the iterator helpers, of loops and spreads through `any` and of the wrong
+/// arguments of its methods, which a check serves on demand and this test's loader does not:
+/// imported for the checks with every std body, which compare their rows.
 const ITERATION: &str = "import \"velt/lang/map/iterator_helpers\";\n\
     import \"velt/lang/map/iterator_helpers_throwing\";\nimport \"velt/lang/map/iterator_slices\";\n\
-    import \"velt/lang/hooks/range_iter\";\n\
+    import \"velt/lang/hooks/range_iter\";\nimport \"velt/lang/hooks/any_args\";\n\
     import \"velt/lang/hooks/any_walk\";\nimport \"velt/lang/hooks/any_values\";\n\
     import \"velt/lang/hooks/any_generators\";\nimport \"velt/lang/hooks/any_elements\";\n\
     import \"velt/lang/hooks/any_generator_view\";\n\
@@ -516,9 +516,12 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             "extra_taken",
             // Those spread into a record (`Construct::SpreadRecord`).
             "extra_into",
+            "extra_after",
+            "extra_whole",
             "extra_claims",
             "extra_claim",
             "extra_delete",
+            "extra_late",
             "extra_key_names",
             "extra_inspect",
             "extra_key_text",

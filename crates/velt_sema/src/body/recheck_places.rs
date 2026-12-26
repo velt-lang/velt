@@ -37,6 +37,7 @@ pub(super) fn each_list(cx: &mut Ctx, f: &mut impl PerList) {
     f.list(&mut cx.param_field_writes, &|l| l.param_writes as usize);
     f.list(&mut cx.param_proxy_targets, &|l| l.param_proxies as usize);
     f.list(&mut cx.fn_hiding, &|l| l.fn_hiding as usize);
+    f.list(&mut cx.whole.into, &|l| l.whole_into as usize);
     let c = &mut cx.object_copies;
     f.list(&mut c.copies, &|l| l.copies as usize);
     f.list(&mut c.writes, &|l| l.writes as usize);
