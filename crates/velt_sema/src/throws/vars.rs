@@ -576,14 +576,19 @@ impl Ctx<'_> {
         if !self.mentions_err_var(t) {
             return Some(t);
         }
-        let mut keep = vec![];
-        for m in self.error_members(t) {
+        let (members, mut keep) = (self.error_members(t), vec![]);
+        for &m in &members {
             match self.err_var(m) {
                 Some(v) if self.fn_sites.trap_vars.contains(&v) => {
                     self.fn_sites.var_sets.assumed.push((v, self.ty.never))
                 }
                 _ => keep.push(m),
             }
+        }
+        // `t` itself where it has no such variable: the set is flat, and an `E | V` at a nullable
+        // `V` is not (`Ctx::canon_union`), so what gets the one and what gives the other differ.
+        if keep.len() == members.len() {
+            return Some(t);
         }
         self.error_union(&keep)
     }

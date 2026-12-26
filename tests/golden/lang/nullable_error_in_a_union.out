@@ -1,0 +1,20 @@
+then s
+then s
+then undefined
+then null
+catch a,b
+through s
+await undefined
+await s
+then s
+await 3
+then Error: own
+await undefined
+then undefined
+await 3
+then Error: own
+Error: own a,b null
+sync s
+sync Error: sync
+sync undefined
+sync Error: sync
