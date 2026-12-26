@@ -25,8 +25,8 @@
 mod tests;
 
 use velt_vir::vir::{
-    AggId, BasicBlock, BinOp, BlockId, Callee, Const, FuncId, Function, Inline, Linkage, Local,
-    LocalDecl, Operand, Place, Program, Proj, Rvalue, Stmt, Terminator, Ty,
+    AggId, BasicBlock, BinOp, BlockId, Callee, Const, Function, Inline, Linkage, Local, LocalDecl,
+    Operand, Place, Program, Proj, Rvalue, Stmt, Terminator, Ty,
 };
 
 use rustc_hash::FxHashMap;
@@ -259,9 +259,13 @@ fn hand_on(f: &mut Function) {
             continue;
         };
         let (cond, then, els) = (cond.clone(), *then, *els);
-        // `failed = e != null; … cond = failed`.
+        // `failed = e != null; … cond = failed`. (Lowering writes each of these once; what is
+        // written again says nothing of the error any more.)
         let mut tested: Vec<(Local, Local)> = vec![];
         for s in &f.blocks[bi].stmts {
+            if let Stmt::Assign(to, _) = s {
+                tested.retain(|&(t, e)| t != to.local && e != to.local);
+            }
             match s {
                 Stmt::Assign(to, Rvalue::Binary(BinOp::Ne, Operand::Copy(e), n))
                     if to.proj.is_empty() && e.proj.is_empty() && *n == NONE =>
@@ -379,41 +383,52 @@ fn read_errors(f: &mut Function, gone: &FxHashMap<Local, (Local, Local)>) {
         }
         // The local that holds the tag read last, and what says the same.
         let mut tag: Option<(Local, Local)> = None;
-        rewrite_stmts(f, bi, |s, out| match &s {
-            Stmt::Assign(_, Rvalue::AddrOf(p)) if gone.contains_key(&p.local) => {}
-            Stmt::Assign(to, Rvalue::Use(Operand::Copy(p))) if gone.contains_key(&p.local) => {
-                let (error, failed) = gone[&p.local];
-                let value = match p.proj[..] {
-                    [Proj::Field(_)] => {
-                        out.push(test(failed, error));
-                        tag = to.proj.is_empty().then_some((to.local, failed));
-                        Rvalue::Cast(Operand::Copy(Place::local(failed)), Ty::U8)
-                    }
-                    _ => Rvalue::Cast(Operand::Copy(Place::local(error)), Ty::Ptr),
-                };
-                out.push(Stmt::Assign(to.clone(), value));
+        rewrite_stmts(f, bi, |s, out| {
+            let before = tag;
+            if let Stmt::Assign(to, _) = &s {
+                // Written again, it holds the tag no more.
+                tag = tag.filter(|&(t, _)| t != to.local);
             }
-            Stmt::Assign(to, Rvalue::Cast(Operand::Copy(p), _)) if gone.contains_key(&p.local) => {
-                let (error, failed) = gone[&p.local];
-                let value = match p.proj[..] {
-                    [Proj::Field(_)] => {
-                        out.push(test(failed, error));
-                        Rvalue::Cast(Operand::Copy(Place::local(failed)), Ty::U64)
-                    }
-                    _ => Rvalue::Use(Operand::Copy(Place::local(error))),
-                };
-                out.push(Stmt::Assign(to.clone(), value));
-            }
-            Stmt::Assign(to, Rvalue::Binary(BinOp::Ne, Operand::Copy(p), Operand::Const(c, _)))
-                if p.proj.is_empty()
-                    && tag.is_some_and(|(t, _)| t == p.local)
+            match &s {
+                Stmt::Assign(_, Rvalue::AddrOf(p)) if gone.contains_key(&p.local) => {}
+                Stmt::Assign(to, Rvalue::Use(Operand::Copy(p))) if gone.contains_key(&p.local) => {
+                    let (error, failed) = gone[&p.local];
+                    let value = match p.proj[..] {
+                        [Proj::Field(_)] => {
+                            out.push(test(failed, error));
+                            tag = to.proj.is_empty().then_some((to.local, failed));
+                            Rvalue::Cast(Operand::Copy(Place::local(failed)), Ty::U8)
+                        }
+                        _ => Rvalue::Cast(Operand::Copy(Place::local(error)), Ty::Ptr),
+                    };
+                    out.push(Stmt::Assign(to.clone(), value));
+                }
+                Stmt::Assign(to, Rvalue::Cast(Operand::Copy(p), _))
+                    if gone.contains_key(&p.local) =>
+                {
+                    let (error, failed) = gone[&p.local];
+                    let value = match p.proj[..] {
+                        [Proj::Field(_)] => {
+                            out.push(test(failed, error));
+                            Rvalue::Cast(Operand::Copy(Place::local(failed)), Ty::U64)
+                        }
+                        _ => Rvalue::Use(Operand::Copy(Place::local(error))),
+                    };
+                    out.push(Stmt::Assign(to.clone(), value));
+                }
+                Stmt::Assign(
+                    to,
+                    Rvalue::Binary(BinOp::Ne, Operand::Copy(p), Operand::Const(c, _)),
+                ) if p.proj.is_empty()
+                    && before.is_some_and(|(t, _)| t == p.local)
                     && *c == Const::int(0) =>
-            {
-                let failed = tag.map_or(p.local, |(_, failed)| failed);
-                let value = Rvalue::Use(Operand::Copy(Place::local(failed)));
-                out.push(Stmt::Assign(to.clone(), value));
+                {
+                    let failed = before.map_or(p.local, |(_, failed)| failed);
+                    let value = Rvalue::Use(Operand::Copy(Place::local(failed)));
+                    out.push(Stmt::Assign(to.clone(), value));
+                }
+                _ => out.push(s),
             }
-            _ => out.push(s),
         });
     }
 }

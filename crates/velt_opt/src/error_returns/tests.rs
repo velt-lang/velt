@@ -1,5 +1,7 @@
 //! Unit tests for functions that give their error back in a register.
 
+use velt_vir::vir::FuncId;
+
 use super::*;
 use crate::interp::{Interp, RecordingHost};
 use crate::testkit::builder::*;
@@ -229,4 +231,29 @@ fn a_slot_used_for_more_is_written() {
     });
     assert_eq!(func(&p, "hand").ret, Ty::U64);
     assert_eq!(addresses(func(&p, "main")), 1);
+}
+
+/// What a function does with a local that held the test of an error, once that is written again,
+/// says nothing of the error: `failed = e != 0; failed = x; if (failed) return e; return 0`.
+#[test]
+fn a_test_written_again_is_no_test_of_the_error() {
+    for again in [false, true] {
+        let mut fb = FuncBuilder::new("hand", &[Ty::U64, Ty::Bool], Ty::U64, Linkage::Internal);
+        let (e, x) = (fb.param(0), fb.param(1));
+        let (failed, error) = (fb.local(Ty::Bool), fb.local(Ty::U64));
+        let (b, bad, good) = (fb.block(), fb.block(), fb.block());
+        fb.push(b, test(failed, e));
+        if again {
+            fb.assign(b, failed, Rvalue::Use(copy_local(x)));
+        }
+        fb.branch(b, failed, bad, good);
+        fb.assign(bad, error, Rvalue::Use(copy_local(e)));
+        fb.ret(bad, copy_local(error));
+        fb.assign(good, error, Rvalue::Use(NONE));
+        fb.ret(good, copy_local(error));
+        let mut f = fb.finish();
+        hand_on(&mut f);
+        let tests = matches!(f.blocks[0].term, Terminator::Branch { .. });
+        assert_eq!(tests, again);
+    }
 }
