@@ -719,3 +719,50 @@ function main() { console.log(show()); }
     let out = d.reload(&[("main.velt", &src.replace("\"a\"", "\"b\""))]);
     assert!(matches!(out, Reload::Refused(_)), "{out:?}");
 }
+
+/// The initializer of a module-level value is lowered again when its own file is edited, or what it
+/// was lowered with is another, and by no other edit: a program has thousands.
+#[test]
+fn an_edit_lowers_the_initializers_of_its_own_file_alone() {
+    let store = "import { first, touch } from \"./lib\";
+export const seen: number[] = [first(1)];
+export const names = new Map<string, number>([[\"a\", first(2)]]);
+export const box = touch({ n: 1, s: \"x\" });
+export function put(n: number): void { seen.push(n); names.set(`k${n}`, n); }
+";
+    let lib = "export interface Box { n: number; s: string }
+export const log: string[] = [];
+export function first(n: number): number { return n + 1; }
+export function touch(b: Box): Box { log.push(b.s); return b; }
+";
+    let main = "import { box, names, put, seen } from \"./store\";
+function show(): string { return `${seen.length} ${names.size} ${box.n} ${box.s}`; }
+function main() { put(3); console.log(show()); }
+";
+    let files = [
+        ("main.velt", main),
+        ("store.velt", store),
+        ("lib.velt", lib),
+    ];
+    let mut d = Differential::start(&files).expect("the program builds");
+    let slots = |d: &Differential| -> usize {
+        assert_eq!(d.whole, None);
+        (d.again.iter().filter(|s| s.starts_with("_Gmodule_slot_"))).count()
+    };
+    let mut edit = |file: &str, text: &str, from: &str, to: &str| {
+        assert!(text.contains(from), "{from}");
+        let out = d.reload(&[(file, &text.replacen(from, to, 1))]);
+        assert!(matches!(out, Reload::Warm), "{to}: {out:?}");
+        slots(&d)
+    };
+    let shown = "${seen.length} ${names.size}";
+    assert_eq!(edit("main.velt", main, shown, "${names.size}"), 0);
+    // `log`, `lib`'s own, and none that calls its function.
+    assert_eq!(edit("lib.velt", lib, "n + 1", "n + 1000"), 1);
+    // `seen`, `names` and `box`; the edit of `lib` is undone with it.
+    assert!(edit("store.velt", store, "n); names", "n + 1); names") >= 3);
+    // `lib`'s is `log`; the edit of `store` is undone with it.
+    let twice = "log.push(b.s, b.s);";
+    let n = edit("lib.velt", lib, "log.push(b.s);", twice);
+    assert!(n <= 4, "{n}: both files at most");
+}
