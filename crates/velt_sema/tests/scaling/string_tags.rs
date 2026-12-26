@@ -18,14 +18,21 @@ fn texts(n: usize, anys: bool) -> String {
 }
 
 /// It was looked for in the whole program at every such call, also of a number's and in std's code,
-/// which don't need the answer. A program without a call on an `any` is looked through once, for what
-/// std's text of an object asks (`lazy_std::live_roots` `string_tag_root`).
+/// which don't need the answer. It is looked for once where live code of std makes the text of an
+/// `any`, which asks a record for its tag (`lazy_std::live_roots` `string_tag_root`), and not at all in
+/// a program that makes none.
 #[test]
 fn a_string_tag_is_looked_for_once_a_round() {
     let walks = || [check_work().tag_walks];
     let _serial = serial();
-    let work = |n, anys| counted_work(&load_src(&texts(n, anys)), &walks)[0];
-    assert_eq!(work(80, false), 1, "nothing calls `toString` of an `any`");
+    let looks = |src: &str| counted_work(&load_src(src), &walks)[0];
+    let numbers = texts(20, false);
+    let (proxy, uses) = (numbers.find("const p"), numbers.find("text0(0)"));
+    let no_any = [&numbers[..proxy.unwrap()], &numbers[uses.unwrap()..]].concat();
+    assert_eq!(looks(&no_any), 0, "nothing makes the text of an `any`");
+    let work = |n, anys| looks(&texts(n, anys));
+    assert_eq!(work(5, false), 1, "the text of an `any` asks for it");
+    assert_eq!(work(80, false), 1, "a number's `toString` asks for it");
     let (few, many) = (work(5, true), work(80, true));
     assert!(few > 0, "a call on an `any` doesn't ask");
     assert_eq!(few, many, "walks for 5 calls and for 80");
