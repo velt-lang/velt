@@ -4,8 +4,8 @@
 //
 // An object of a tracked cycle-capable class is made in no set. It joins its owner's tracked set
 // (cycles_roots.velt) at its first release that leaves it shared (`cycleAdopt`), and leaves it
-// when it is freed or sent to another task (lowering empties its slot inline; `cycleUntrack` in
-// std); its releases are the plain inline sequence and a compare. Every cyclic garbage group has
+// when it is freed (lowering empties its slot inline) or sent to another task (`cycleUntrack`);
+// its releases are the plain inline sequence and a compare. Every cyclic garbage group has
 // such a member: the release of its last reference from outside left it shared. While it
 // subtracts, a collection adds to the set every object in no set that the set reaches (`visit`),
 // so it counts the references among all of a group's members.
@@ -41,7 +41,7 @@ import { addPause, pauseEnds, pauseStarts, setClock, statOf } from "./cycles_sta
 import { dropSet, isEmpty, untrackAll } from "./cycles_walks";
 import * as ts from "./cycles_roots";
 import { numberOf, setWord } from "./cycles_slots";
-import { setTable } from "./cycles_table";
+import { envTrace, setTable } from "./cycles_table";
 import { DUE, isLocked, STATE } from "./cycles_due";
 import { xferActive } from "./transfer";
 import { ownerSet, setTaskEnd, takeTaskSet, taskSet } from "#cycles-owner";
@@ -58,7 +58,14 @@ export function cycleTableSet(src: usize, n: usize, slots: usize): void {
   setTable(src, n);
 }
 
-/** A tracked object `obj` is freed or sent to another task: its slot is emptied. */
+/** The trace glue of the environments whose drop entry is `drop`, or 0 (cycles_table.velt). */
+@noInline
+export function cycleEnvTrace(drop: usize): usize {
+  return envTrace(drop);
+}
+
+/** A tracked object `obj` is sent to another task: its slot, if it has one, is emptied. */
+@noInline
 export function cycleUntrack(obj: usize): void {
   if (numberOf(obj) !== 0) {
     ts.leave(obj);
@@ -214,7 +221,7 @@ function endOfTask(k: u64): void {
 }
 
 /** The running owner's set, made when it has none (with the task's end hook). */
-function ownSet(): usize {
+export function ownSet(): usize {
   const set = ownerSet();
   if (set !== 0) {
     return set;

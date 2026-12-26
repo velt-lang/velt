@@ -321,7 +321,6 @@ impl<'h> Cx<'h> {
     }
 
     fn find_func_in(&mut self, work: Work, mode: super::LkMode) -> FuncId {
-        use super::LkMode as M;
         let work = self.one_for_functions(work);
         // At a placeholder type inside a shared instance: a dictionary entry (shape/).
         if let Some(id) = self.shape_work(&work, mode) {
@@ -330,6 +329,46 @@ impl<'h> Cx<'h> {
         // A shared instance's work, kept to register it once it has its id (shape/).
         let shared =
             (!self.shapes.no_placeholders() && self.work_names_shared(&work)).then(|| work.clone());
+        let work = self.in_mode(work, mode);
+        if let Some(&id) = self.work_map.get(&work) {
+            return id;
+        }
+        let id = FuncId(self.funcs.len() as u32);
+        self.funcs.push(None);
+        self.work_map.insert(work.clone(), id);
+        if let Work::Checked(w) = &work {
+            // A program's function is called in its caller's mode; one of std's that asks calls
+            // the program's code through a pointer. Glue runs a dispose at most.
+            let runs = match **w {
+                Work::Fn(..) => false,
+                Work::Glue(_, ty) => self.drops_dispose(ty),
+                _ => true,
+            };
+            if runs {
+                self.asks_mode.insert(id);
+            }
+        }
+        if self.user_site != velt_common::Span::DUMMY {
+            self.fn_sites.insert(id, self.user_site);
+            self.inst.outer_sites.insert(id, self.inst.site);
+        }
+        self.queue.push_back((id, work));
+        if let Some(w) = shared {
+            self.register_inst(id, &w);
+        }
+        id
+    }
+
+    /// The function `func` gives for `work`, if something asked for it before: this never makes one.
+    pub(super) fn func_made(&mut self, work: Work) -> Option<FuncId> {
+        let work = self.one_for_functions(work);
+        let work = self.in_mode(work, super::LkMode::Checked);
+        self.work_map.get(&work).copied()
+    }
+
+    /// `work` as it is run in mode `mode`.
+    fn in_mode(&mut self, work: Work, mode: super::LkMode) -> Work {
+        use super::LkMode as M;
         // Without a lock set every function counts the same way: one version.
         let fixed = matches!(
             work,
@@ -360,39 +399,12 @@ impl<'h> Cx<'h> {
                 | Work::UndefinedIndex(..)
         ) || self.has_one_version(&work);
         let work = self.generated_instance(work);
-        let work = match (fixed, mode) {
+        match (fixed, mode) {
             (true, _) | (false, M::Plain) => work,
             (false, M::Read) => Work::Read(Box::new(work)),
             (false, M::Checked) => Work::Checked(Box::new(work)),
             (false, M::Deferred) => Work::Deferred(Box::new(work)),
-        };
-        if let Some(&id) = self.work_map.get(&work) {
-            return id;
         }
-        let id = FuncId(self.funcs.len() as u32);
-        self.funcs.push(None);
-        self.work_map.insert(work.clone(), id);
-        if let Work::Checked(w) = &work {
-            // A program's function is called in its caller's mode; one of std's that asks calls
-            // the program's code through a pointer. Glue runs a dispose at most.
-            let runs = match **w {
-                Work::Fn(..) => false,
-                Work::Glue(_, ty) => self.drops_dispose(ty),
-                _ => true,
-            };
-            if runs {
-                self.asks_mode.insert(id);
-            }
-        }
-        if self.user_site != velt_common::Span::DUMMY {
-            self.fn_sites.insert(id, self.user_site);
-            self.inst.outer_sites.insert(id, self.inst.site);
-        }
-        self.queue.push_back((id, work));
-        if let Some(w) = shared {
-            self.register_inst(id, &w);
-        }
-        id
     }
 
     /// Build the function for `work` now unless it is already built or being built (in which
