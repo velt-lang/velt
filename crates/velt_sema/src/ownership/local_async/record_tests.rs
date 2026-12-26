@@ -23,7 +23,10 @@ fn a_function_std_shares_for_the_program_counts() {
         inspect: Some(inspect),
         program_facts: false,
     };
-    let (program, diags) = check_by_units("console.log(1);", hook);
+    // The import loads `ForeignLoop`, whose `run` std's stage checks though nothing calls it.
+    let src = "import { ForeignLoopWake } from \"velt/task\";\n\
+               const wake = ForeignLoopWake.none();\nconsole.log(wake.a);\n";
+    let (program, diags) = check_by_units(src, hook);
     assert!(program.is_some(), "{diags:?}");
     let (loop_run, regexp) = found.lock().unwrap().take().unwrap();
     assert_eq!(loop_run, Some(true), "a holder of the program's `T`");
