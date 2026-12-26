@@ -335,7 +335,11 @@ function main() {{
             "{name}: {why:?}"
         );
         assert!(change(&after, &plain).is_some(), "{name}: the other way");
-        assert_eq!(change(&after, &after.replace("bump();", "")), None);
+        // An edit of code alone. (Without the call `main`, which hands on what a refused write in it
+        // throws, would have another signature.)
+        let edited = after.replace("o2.w += 1;", "o2.w += 2;");
+        assert_ne!(edited, after);
+        assert_eq!(change(&after, &edited), None);
     }
 }
 
@@ -534,7 +538,13 @@ fn a_seed_carries_the_types_that_may_hold_a_proxy() {
     assert!(cold_passes >= 3, "found a pass at a time: {cold_passes}");
     let (warm, again, warm_passes) = lower(PROXY_V1, Some(&seed));
     assert_eq!(warm_passes, 1, "the seed's types are the program's");
-    assert_eq!(again, seed);
+    assert_eq!(seed.representation_change(&again), None);
+    // But for the names of types only an earlier pass asked for (any_same_fn.rs), which count nothing.
+    let counted = |mut s: CountedSeed| {
+        s.known.clear();
+        s
+    };
+    assert_eq!(counted(again), counted(seed.clone()));
     assert!(warm == cold, "the same program with and without the seed");
     let v2 = PROXY_V1.replace("s.count += 1;", "s.count += 2;");
     let (cold, _, _) = lower(&v2, None);

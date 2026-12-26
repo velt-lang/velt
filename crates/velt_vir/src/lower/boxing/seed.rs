@@ -102,7 +102,7 @@ pub struct CountedSeed {
     /// Every type key and definition name the program has, counted or not: a name whose
     /// counting differs between two versions matters only when both have it (a new class has no
     /// live objects yet).
-    known: FxHashSet<String>,
+    pub(crate) known: FxHashSet<String>,
     /// The program's types and signatures, compared only.
     shapes: Shapes,
 }

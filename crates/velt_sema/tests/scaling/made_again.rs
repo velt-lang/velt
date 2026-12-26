@@ -1,5 +1,5 @@
-//! What a check asks in a round that is made again (#7066): while the error types aren't known, the
-//! check is thrown away once it has inferred them.
+//! What a check asks in a round that is made again (#7066): while what the functions throw isn't
+//! known, the check is thrown away once it has inferred it.
 
 use super::common::programs::load_src;
 use super::{check_work, serial};
@@ -20,16 +20,16 @@ fn callbacks(n: usize, body: &str) -> String {
     )
 }
 
-/// `program` with an error thrown by a closure kept in a field, which another one of that type throws
-/// on: what the field's functions throw is known once the bodies are checked.
+/// `program` with a callback that gives a value or a promise, by the type its call through `any` is
+/// found to have: what the functions throw is known once the bodies are checked.
 fn thrown_late(program: &str) -> String {
     program.replace(
         "function main() {",
-        "interface Job { run: () => void }\nclass Late extends Error {}\nconst jobs: Job[] = [];\n\
-         function wrap(j: Job): Job { return { run: () => { try { j.run(); } catch (e) { throw e; } } }; }\n\
-         function main() {\n  jobs.push(wrap({ run: () => { throw new Late(\"no\"); } }));\n  \
-         const all = jobs.map((j) => async () => { j.run(); return 1; });\n  \
-         for (const a of all) a().catch((e) => { console.log(e instanceof Late); return 0; });",
+        "class Late extends Error {}\n\
+         const lib: any = { load: (x: string): number => { if (x === \"\") throw new Late(x); return x.length; } };\n\
+         async function either<T>(body: () => T | Promise<T>): Promise<T> { return await body(); }\n\
+         async function loads() {\n  console.log(await either(() => lib.load(\"a\")), await either(async () => lib.load(\"b\")));\n}\n\
+         function main() {\n  loads().catch(() => {});",
     )
 }
 
