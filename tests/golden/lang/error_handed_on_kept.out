@@ -1,0 +1,41 @@
+ok 2 x! 1,2,3,4
+kept 2 x! 1,2,3,4 2
+kept 2 x! 1,2,3,4 0
+ok 3 x!! 2,3,4,5
+kept 3 x!! 2,3,4,5 3
+ok 2 y! 1,2,3,4
+finally 3 y!! 4
+kept 3 y!! 2,3,4,5 bad at 2
+finally 3 y!! 4
+kept 3 y!! 2,3,4,5
+kept 3 y!! 2,3,4,5 bad at 0
+finally 3 y!! 4
+kept 3 y!! 2,3,4,5
+ok 4 y!!! 3,4,5,6
+finally 5 y!!!! 4
+kept 5 y!!!! 4,5,6,7 bad at 3
+finally 5 y!!!! 4
+kept 5 y!!!! 4,5,6,7
+a00a01a02a03 4,8,12 18
+kept a00a01a02a03
+kept a00a01a02a03
+kept 4,8,12
+kept 4,8,12
+kept 18
+kept 18
+a00a01a02a03 4,8,12 18
+kept a00a01a02a03
+kept a00a01a02a03
+kept 4,8,12
+kept 4,8,12
+kept 18
+kept 18
+a00a01a02a03 4,8,12 18
+kept 54
+a00a01a02a03 16,32,48 54
+6 h!
+field kept 6 h! 4
+6 h!
+7 h!!
+kept 2 z! 1,2,3,4
+3 z!!
