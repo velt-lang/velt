@@ -609,8 +609,9 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   the program and goes into its callers' objects; marked `@noInline` is never small, nor
   compiled into another function's object. The JIT host and generator hosts never use the
   cache. The stamp's `outside` line is worked out before functions become declarations.
-- Std cache in release builds by default (`VELT_STD_OBJECT=0` turns it off,
-  `=1` is the path above). Release executables as above, without `VELT_STD_OBJECT`, look up the
+- Std cache in release builds: by default none of it but the prebuilt hook modules below, so that a
+  release program doesn't depend on what the cache holds (`VELT_STD_OBJECT=0` turns those off too,
+  `=1` is the path above). Release executables as above, with `VELT_STD_OBJECT=noinline`, look up the
   std functions marked `@noInline` (`vir::Inline::Never`) that the path above would serve (it
   serves a small `@noInline` function too, never compiled into another function's object), and
   that are not an ordinary function checking a CPU extension (`velt_simd_has_<ext>`) itself or
@@ -893,10 +894,10 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   relative to it; the directory is `$VELT_SHARE/warm`, else `share/velt/warm` beside the std
   root's directory: `<prefix>/share/velt/warm`, or the checkout's) with a child `velt build
   <file> -o <tmp>/warm[.exe]` (an executable; `VELT_BUILD_STAMP=off`, `VELT_STD_OBJECT_FILL=1`,
-  no `VELT_CPU`), once with `--cpu native` and once without, and with clang found the same again
-  with `--release` (no `VELT_STD_OBJECT`; a build with `VELT_STD_OBJECT_FILL` stores no LLVM
-  codegen units, only `stdfn` entries, and the `stdhook` objects of the prebuilt hook modules it
-  calls and misses), then with clang found compiles, itself, the object of every module with a
+  no `VELT_CPU`), once with `--cpu native` and once without (a build with `VELT_STD_OBJECT_FILL`
+  stores no LLVM codegen units, only `stdfn` entries, and the `stdhook` objects of the prebuilt
+  hook modules it calls and misses; none with `--release`, which links no `stdfn` entry by
+  default), then with clang found compiles, itself, the object of every module with a
   `prebuilt` hook whose object the cache lacks (`stdhook`, with its manifest; above), for
   `--release --cpu native` and for the target's default CPU (what debug builds and release builds
   without `--cpu` link), whether a warm-up program calls its hooks or not (a module that fails is

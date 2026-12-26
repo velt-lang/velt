@@ -86,7 +86,7 @@ fn world(
     heap: ObjectHeap,
 ) -> Result<(vir::Program, Option<vir::Program>, Built), String> {
     let wasm = velt_codegen_llvm::is_wasm(target);
-    let host = js_host(target);
+    let host = super::shipped::js_host(target);
     let hooks: Vec<usize> = prebuilt::of_object(module_entry, wasm, host)
         .map(|(i, _)| i)
         .collect();
@@ -183,6 +183,7 @@ fn world(
     drop(hir);
     program.files.clear();
     program.funcs.iter_mut().for_each(|f| f.locs.clear());
+    let code = super::share::code(&program);
     let mut entries = entry_points(
         &mut program,
         &hooks,
@@ -211,6 +212,9 @@ fn world(
     }
     // What the two say of themselves is one: they differ in the pads alone.
     let mut plain = with_entries.then(|| super::prebuilt_pair::without_pads(&program));
+    if !lock && !wasm {
+        super::share::by_meaning(&mut program, &code, target, cpu);
+    }
     let mut finish = |program: &mut vir::Program| -> Result<_, String> {
         velt_opt::optimize(program, velt_opt::OptLevel::Speed);
         // The start-up check's work is compiled for the baseline CPU, here as in a program
@@ -785,12 +789,6 @@ fn reached(program: &vir::Program) -> (Vec<usize>, Vec<usize>) {
         }
     }
     (externs.into_iter().collect(), statics.into_iter().collect())
-}
-
-/// Is `target` a JS host's (wasm32-unknown-unknown), whose executor's object also serves the
-/// turns the host drives (`prebuilt::HOST_MODULES`)?
-pub(super) fn js_host(target: &str) -> bool {
-    target.trim() == "wasm32-unknown-unknown"
 }
 
 #[cfg(test)]
