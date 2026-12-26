@@ -233,6 +233,7 @@ table! {
     lang_intrinsics => "lang/intrinsics",
     /// The compile-time decorators the compiler acts on (`@inline`, `@intrinsic`; #2203).
     lang_intrinsics_decorators => "lang/intrinsics/decorators",
+    lang_promise_settle => "lang/promise/settle",
     lang_proxy => "lang/proxy",
     lang_proxy_array => "lang/proxy/array",
     lang_proxy_array_apply => "lang/proxy/array_apply",

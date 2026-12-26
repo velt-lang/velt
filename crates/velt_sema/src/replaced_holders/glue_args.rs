@@ -173,6 +173,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::DropMayDispose
         | I::GeneratorClosing
         | I::ModuleStateUsed
+        | I::PromiseRejects
         | I::MayAlias
         | I::IsUnique
         | I::DropDisposed

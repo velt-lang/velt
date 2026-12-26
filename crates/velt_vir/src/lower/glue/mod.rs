@@ -732,6 +732,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         // Run for a proxy alone, out of the code that spreads a plain object (#5711), for an object
         // with kept keys alone (#5360), and for a key named as an inherited member (#6516).
+        // So is the report of an error nothing catches: every place one may arrive calls it.
         if matches!(
             g,
             Glue::SpreadCopy
@@ -739,6 +740,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 | Glue::ExtrasDrop
                 | Glue::KeptCopy
                 | Glue::AnyGetNamed
+                | Glue::Uncaught
         ) {
             f.inline = vir::Inline::Never;
             f.rare = true;

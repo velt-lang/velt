@@ -1,0 +1,94 @@
+// A handler's own object that holds a callback, a promise or an `Error` can't hold the captured
+// value for that: what a function or a promise may throw says nothing of what it holds. Each
+// request here makes a `Renderer`, gives it the captured `names` and changes its `Runtime`, which
+// is the request's own. Prints what Node prints.
+import { serve } from "http-server";
+
+type Names = { names: string[] };
+
+class Task {
+  run: () => void;
+  done: Promise<void> = Promise.resolve();
+  failed: Error | null = null;
+  constructor(run: () => void) {
+    this.run = run;
+  }
+}
+
+class Runtime {
+  active: Task | null = null;
+  started: number = 0;
+  start(t: Task): void {
+    const before = this.active;
+    this.active = t;
+    this.started += 1;
+    const run = t.run;
+    run();
+    this.active = before;
+  }
+}
+
+class Scope {
+  rt: Runtime;
+  constructor(rt: Runtime) {
+    this.rt = rt;
+  }
+  effect(fn: () => void): void {
+    this.rt.start(new Task(fn));
+  }
+}
+
+class View {
+  setup: (s: Scope) => string;
+  constructor(setup: (s: Scope) => string) {
+    this.setup = setup;
+  }
+}
+
+class Renderer {
+  rt: Runtime = new Runtime();
+  names: Names | null = null;
+  out: string[] = [];
+  render(view: View): void {
+    const setup = view.setup;
+    this.out.push(setup(new Scope(this.rt)));
+    const n = this.names;
+    if (n != null) {
+      this.out.push(n.names.join("+"));
+    }
+  }
+}
+
+function hello(): View {
+  return new View((s) => {
+    const seen: string[] = [];
+    s.effect(() => {
+      seen.push("first");
+    });
+    s.effect(() => {
+      seen.push("second");
+    });
+    return seen.join(",");
+  });
+}
+
+function page(names: Names | null): string {
+  const r = new Renderer();
+  r.names = names;
+  r.render(hello());
+  return `${r.out.join(" ")} ${r.rt.started} ${r.rt.active == null}`;
+}
+
+async function main() {
+  const names: Names | null = JSON.parse<Names>("{\"names\":[\"a\",\"b\"]}");
+  const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    return new Response(page(names));
+  });
+  for (let i = 0; i < 2; i++) {
+    const res = await fetch(`http://127.0.0.1:${server.port}/`);
+    console.log(await res.text());
+  }
+  await server.shutdown();
+}
+
+await main();

@@ -130,6 +130,13 @@ impl Cx<'_> {
         record::answer("body_throws", d, |o| self.can_throw(o).bodies.contains(&d))
     }
 
+    /// May a promise of a `t` reject, in a program with one error type for all (promises.rs)?
+    pub(in crate::lower) fn promise_rejects(&mut self, t: TyId) -> bool {
+        record::answer("promise_rejects", t, |o| {
+            (self.can_throw(o)).promise(self.hir.program(o), &self.types, t)
+        })
+    }
+
     /// Do the slots of an `any` carry the error of a function they call back to who asked
     /// (`Program::any_calls_throw`)? With one error type for all also that of an accessor, and
     /// velt_sema says yes of every program: whether an `any` of this one can hold such a function is

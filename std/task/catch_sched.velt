@@ -18,14 +18,7 @@
 // `velt dev` JIT; WebAssembly never runs this executor), `caughtPoll`
 // is a plain poll and a panic ends the process as an uncaught one does.
 
-import {
-  fnAddress,
-  promiseAt,
-  slotSize,
-  slotStore,
-  slotTake,
-  statePoll,
-} from "velt/lang/intrinsics";
+import { fnAddress, slotSize, slotStore, slotTake, statePoll } from "velt/lang/intrinsics";
 import { freePanic, panicText, raiseAgain } from "velt/lang/hooks/unwind";
 import * as m from "velt/lang/hooks/sched_mem";
 import * as node from "velt/lang/hooks/sched_node";
@@ -110,14 +103,14 @@ export function take(outer: u64): u64 {
 }
 
 /**
- * Waits until promise `h` finished, without claiming its result: true when it panicked. The
- * future is a header inside `h`'s node (sched_node_catch.velt `N_SETTLE`, written by `take`), so
- * nothing is allocated; `h`'s handle keeps the node alive while it is awaited.
+ * The heap future (its address, for `promiseAt<bool>`) that waits until promise `h` finished,
+ * without claiming its result: true when it panicked. It is a header inside `h`'s node
+ * (sched_node_catch.velt `N_SETTLE`, written by `take`), so nothing is allocated; `h`'s handle
+ * keeps the node alive while it is awaited. An address, not a promise: one handed on by a function
+ * is given room for an error where some `Promise<bool>` rejects, in a block of its own.
  */
-export function settled(h: u64): Promise<bool> {
-  // SAFETY: a heap future's header (poll, drop) with its result in the word after, inside the
-  // node, which outlives the promise: `catchPanic` frees `h` only after it is dropped.
-  return unsafe { promiseAt<bool>(node.nodeOf(h as usize) + nc.N_SETTLE) };
+export function settled(h: u64): usize {
+  return node.nodeOf(h as usize) + nc.N_SETTLE;
 }
 
 /** The panic message of promise `h` (it panicked). */
@@ -269,24 +262,24 @@ export function inlineHandle(): u64 {
 }
 
 /**
- * Polls the node of handle `h` (from `inlineNode`) until it finished (`INLINE_DONE`, or
- * `INLINE_PANICKED`). Its state is polled with the awaiter's own `cx` through the catch, as an
- * `await` of the body's call polls the state it embeds: the node is never started, so no task
- * bookkeeping, and its `await`s take their microtask step only as the awaiter's would, except in a
- * join's child's first run (`inlinePoll`). `p`'s handle keeps the node alive.
+ * The heap future (its address, for `promiseAt<u8>`, as `settled`'s) that polls the node of handle
+ * `h` (from `inlineNode`) until it finished (`INLINE_DONE`, or `INLINE_PANICKED`). Its state is
+ * polled with the awaiter's own `cx` through the catch, as an `await` of the body's call polls the
+ * state it embeds: the node is never started, so no task bookkeeping, and its `await`s take their
+ * microtask step only as the awaiter's would, except in a join's child's first run (`inlinePoll`).
+ * `p`'s handle keeps the node alive.
  */
-export function inline(h: u64): Promise<u8> {
-  m.st(node.nodeOf(h as usize) + N_REPORT, R_RUN);
-  // SAFETY: a heap future's header (poll, drop) with its result in the word after, inside the
-  // node, which outlives the promise: `catchPanic` drops `p` only after it.
-  return unsafe { promiseAt<u8>(node.nodeOf(h as usize) + N_INLINE) };
+export function inline(h: u64): usize {
+  const n = node.nodeOf(h as usize);
+  m.st(n + N_REPORT, R_RUN);
+  return n + N_INLINE;
 }
 
 /**
  * `inline`, calling `after` where the body's first run ends (`inlinePoll`): at its first wait,
  * at its end, at a panic, or at its first `await`'s step (sched.velt `schedAwaitTick`).
  */
-export function inlineFirst(h: u64, after: () => void): Promise<u8> {
+export function inlineFirst(h: u64, after: () => void): usize {
   const n = node.nodeOf(h as usize);
   if (slotSize<() => void>() > 16) {
     panic("ICE: a closure takes more than the two words an inline node keeps it in");
@@ -296,8 +289,7 @@ export function inlineFirst(h: u64, after: () => void): Promise<u8> {
   unsafe {
     slotStore<() => void>(n + nc.N_FIRST_DO, after);
   }
-  // SAFETY: as in `inline`.
-  return unsafe { promiseAt<u8>(n + N_INLINE) };
+  return n + N_INLINE;
 }
 
 /** Takes node `n`'s `afterFirstRun` (`inlineFirst`) and calls it (`t.E_FIRST_CALL`'s function). */

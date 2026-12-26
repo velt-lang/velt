@@ -23,7 +23,9 @@
 mod ask;
 #[cfg(test)]
 mod missing;
+mod promises;
 mod scan;
+mod settlers;
 mod shapes;
 mod solve;
 #[cfg(debug_assertions)]
@@ -57,6 +59,8 @@ enum Source {
     Fn(DefId, Vec<TyId>),
     /// An `await` of a call of this async function, whose body throws where it does.
     Body(DefId),
+    /// An `await` of a promise of this value type, whoever made it.
+    Promise(TyId),
     /// An operation on an `any` that may run an accessor or a trap of the program.
     Getter,
     /// The text of an object, which its `toString` may write.
@@ -113,6 +117,9 @@ pub(super) struct CanThrow {
     /// all, they throw, in the program and in the object, which know nothing of each other's
     /// functions.
     raw: Vec<TyId>,
+    /// The value types of the promises that may reject, some in type parameters (promises.rs);
+    /// `None`: any.
+    promises: Option<Vec<TyId>>,
     /// The function types asked about so far.
     values: RefCell<FxHashMap<TyId, bool>>,
 }
@@ -207,6 +214,7 @@ impl CanThrow {
             && self.closures == new.closures
             && self.made == new.made
             && self.raw == new.raw
+            && self.promises == new.promises
     }
 }
 

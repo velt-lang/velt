@@ -3,7 +3,14 @@
 // latch the awaiter waits on, and what happens when nothing settles it.
 
 import { Thrown, thrownError } from "velt/lang/hooks/thrown";
-import { anyIsPromise, holdsDynamic, inline, needsTransfer, transfer } from "velt/lang/intrinsics";
+import {
+  anyIsPromise,
+  holdsDynamic,
+  inline,
+  needsTransfer,
+  promiseRejectsOfFirst,
+  transfer,
+} from "velt/lang/intrinsics";
 import {
   ABANDONED,
   BlockRef,
@@ -42,8 +49,19 @@ export function settlers<T>(b: usize): Settlers<T> {
   // Kept in locals first: a helper's result stored straight into the record would be taken as
   // stored for every caller of the helper, `runExecutor` included.
   const resolve = resolver<T>(ref.clone(), home);
-  const reject = rejecter<T>(ref.clone(), home);
+  const reject = readRejecter<T>(ref, home);
   return { resolve: resolve, reject: reject };
+}
+
+// The `reject` a program is given; where nobody can reject a promise of a `T`, no code
+// reads it (velt_vir can_throw/settlers.rs), and it holds nothing.
+function readRejecter<T>(ref: shared<BlockRef<T>>, home: u64): (reason: any) => void {
+  if (promiseRejectsOfFirst()) {
+    return rejecter<T>(ref.clone(), home);
+  }
+  return () => {
+    panic("internal error: a promise nobody can reject was rejected");
+  };
 }
 
 // The promise's `resolve`, made on task `home`.
@@ -129,7 +147,7 @@ export function runExecutor<T>(
   const home = velt_sched_task_id();
   const ref = shared(new BlockRef<T>(b, true));
   const resolve = resolver<T>(ref.clone(), home);
-  const reject = rejecter<T>(ref.clone(), home);
+  const reject = readRejecter<T>(ref, home);
   try {
     executor(resolve, reject);
   } catch (e) {
@@ -138,11 +156,50 @@ export function runExecutor<T>(
   retain(ref.b);
 }
 
-/** The promise of block `b`, whose reference it takes. */
+/** `runExecutor` with an executor that takes no `reject`: only an error it throws rejects. */
+export function runResolving<T>(executor: (resolve: (value: T) => void) => void, b: usize) {
+  const home = velt_sched_task_id();
+  const ref = shared(new BlockRef<T>(b, true));
+  const resolve = resolver<T>(ref.clone(), home);
+  try {
+    executor(resolve);
+  } catch (e) {
+    openLatch(rejectWith(b, e));
+  }
+  retain(ref.b);
+}
+
+/**
+ * The promise of block `b`, whose reference it takes. Where nobody can reject a promise of a `T`
+ * (velt_vir can_throw/promises.rs), it is one that never does, whose awaiter has nothing to test.
+ */
 @inline("always")
 export function settlement<T>(b: usize): Promise<T> {
-  return settled<T>(new BlockRef<T>(b, false));
+  if (promiseRejectsOfFirst()) {
+    return settled<T>(new BlockRef<T>(b, false));
+  }
+  return fulfilled<T>(new BlockRef<T>(b, false));
 }
+
+// `settled` of a block nobody rejects.
+async function fulfilled<T>(ref: BlockRef<T>): Promise<T> {
+  const b = ref.b;
+  await velt_sched_latch_wait(latchOf(b));
+  const s = takeState(b);
+  if (s == FULFILLED) {
+    return taken<T>(b);
+  }
+  if (s != ABANDONED) {
+    panic("internal error: a promise nobody can reject was rejected");
+  }
+  // Never settles, as in `settled`; of a type no other promise has, which none rejects either.
+  const never: Promise<Nobody>[] = [];
+  await Promise.race(never);
+  panic("internal error: a promise nobody settles settled");
+}
+
+// (A class: an object type may be one with another of the program's.)
+class Nobody {}
 
 // Waits for the block of `ref` to be settled (holding only its reference, not the executor).
 async function settled<T>(ref: BlockRef<T>): Promise<T> {

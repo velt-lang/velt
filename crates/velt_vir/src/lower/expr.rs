@@ -429,6 +429,10 @@ impl FnLower<'_, '_> {
                 Some(self.holds_nothing(t))
             }
             hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::PromiseRejects),
+                ..
+            } => Some(self.first_rejects()),
+            hir::ExprKind::Call {
                 callee: hir::Callee::Intrinsic(hir::Intrinsic::IsExactClass),
                 args,
             } => {

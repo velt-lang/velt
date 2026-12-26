@@ -29,6 +29,7 @@ mod all_frame;
 mod all_order;
 mod all_settle;
 pub(crate) mod await_order;
+mod awaited_value;
 mod client_gone;
 mod context;
 mod ctor;
@@ -290,7 +291,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
             false => self.cx.async_result(f),
         };
         self.ret_ty = Some(self.sub(result));
-        self.throws = self.cx.fn_throws(def, &targs);
+        self.set_throws(def, &targs);
+        if !f.is_generator && self.throws.is_some() && !self.cx.body_throws(def) {
+            // Its promise has room for an error, for others of its type: who awaits a call of it
+            // looks for none (`calm_call`), so one that leaves it was missed all the same.
+            self.never_throws = self.cx.type_throws(def, &targs);
+        }
         self.entry_no_steps = self.cx.hir.is_entry(def) && self.cx.entry_takes_no_steps();
         self.out_ptr = Some(state);
         let start = self.new_block();

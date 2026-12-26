@@ -26,11 +26,13 @@ pub(super) struct Rejecting {
     types: rustc_hash::FxHashSet<TyId>,
     /// Every value type is one (a cast in a generic function).
     all: bool,
+    /// With one error type for all: can_throw/ says which reject.
+    found: bool,
 }
 
 impl Rejecting {
     pub(super) fn is_empty(&self) -> bool {
-        !self.all && self.types.is_empty()
+        !self.all && !self.found && self.types.is_empty()
     }
 }
 
@@ -40,8 +42,7 @@ impl Cx<'_> {
     pub(super) fn find_rejecting(&mut self) {
         let (hir, o) = (self.hir, super::record::between());
         if hir.types().one_error.is_some() {
-            // Every promise's type says it may reject: so are those std and C code make.
-            self.rejecting.all = true;
+            self.rejecting.found = true;
             return;
         }
         if hir.any_rejecting().is_empty() {
@@ -76,13 +77,14 @@ impl Cx<'_> {
     /// `any`, when a promise of the canonical type `value` rejects with it whatever its own error
     /// type is (module docs), or the one error type every promise has.
     fn rejects_with(&mut self, value: TyId) -> Option<TyId> {
+        if self.rejecting.found {
+            let e = self.hir.types().one_error;
+            return e.filter(|_| self.promise_rejects(value));
+        }
         let one = self.rejecting.all
             || !self.rejecting.is_empty()
                 && (self.rejecting.types).contains(&self.held_in_the_end(value));
-        one.then(|| match self.hir.types().one_error {
-            Some(e) => e,
-            None => self.any_ty(),
-        })
+        one.then(|| self.any_ty())
     }
 
     /// The canonical type of a promise of the canonical types `value` and `error`.
@@ -90,7 +92,11 @@ impl Cx<'_> {
         // One whose error is a type parameter is matched by it (`extend<V, E> Promise<V, E>`).
         let error = match self.mentions_params(error) {
             true => error,
-            false => self.rejects_with(value).unwrap_or(error),
+            false => match self.rejects_with(value) {
+                Some(e) => e,
+                None if self.rejecting.found => self.intern(TyKind::Never),
+                None => error,
+            },
         };
         TyKind::Promise(value, error)
     }
@@ -104,7 +110,10 @@ impl Cx<'_> {
         }
         let value = self.async_result(f);
         let value = self.subst(value, targs);
-        self.rejects_with(value).or(t)
+        match self.rejecting.found {
+            true => self.rejects_with(value),
+            false => self.rejects_with(value).or(t),
+        }
     }
 
     /// What the code of `f<targs>` throws by its own type.

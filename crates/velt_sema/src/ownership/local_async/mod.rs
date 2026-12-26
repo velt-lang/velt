@@ -79,6 +79,7 @@ mod module_installs;
 mod reach;
 mod readers;
 mod record;
+mod rejected;
 mod reports;
 mod rest_branches;
 mod settled;

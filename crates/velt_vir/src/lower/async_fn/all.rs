@@ -100,7 +100,7 @@ impl FnLower<'_, '_> {
         };
         // Calls that throw nothing, of a type whose promises all have an error
         // (promise_payloads.rs): a join that can't reject, of children that each leave an `Ok`.
-        let calm = rejects.is_some() && elems.iter().all(|e| self.calm_call(e));
+        let calm = rejects.is_some() && elems.iter().all(|e| self.fulfills(e));
         let (err, elem) = match calm {
             true => (None, slot),
             false => (rejects, value),
@@ -579,7 +579,7 @@ impl FnLower<'_, '_> {
                 let pty = self.sub(p.ty);
                 let quiet = matches!(self.cx.kind(pty), hir::TyKind::Promise(..))
                     && self.cx.promise_error(pty).is_none();
-                !(quiet || self.calm_call(p)) || self.may_throw(p)
+                !(quiet || self.fulfills(p)) || self.may_throw(p)
             }
             K::Unary { expr, .. }
             | K::Cast(expr)

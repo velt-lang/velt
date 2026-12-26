@@ -29,7 +29,7 @@ impl FnCx<'_, '_> {
             Ok(done) => return done,
             Err(h) => h,
         };
-        self.await_throws(&h);
+        self.await_shown(&h);
         if let Some(d @ (Dynamic::Any | Dynamic::Unknown)) = self.cx.dynamic(h.ty) {
             return self.await_dynamic(h, d, span);
         }
@@ -71,7 +71,7 @@ impl FnCx<'_, '_> {
                 if !t.is_some_and(|t| matches!(self.cx.ty.kind(t), TyKind::Promise(..))) =>
             {
                 self.awaited_using_shares(&h);
-                self.await_throws(&h);
+                self.await_shown(&h);
                 self.mk(H::Await(Box::new(h)), v, span)
             }
             _ if t.is_some_and(|t| self.yields_promise(t)) => h,
@@ -217,6 +217,16 @@ impl FnCx<'_, '_> {
     /// Awaiting rethrows the promise's rejection: a directly awaited async call throws what the
     /// function throws (inferred with it); any other promise what its type says.
     pub(crate) fn await_throws(&mut self, h: &hir::Expr) {
+        self.await_src(h, false);
+    }
+
+    /// [`Self::await_throws`] of a promise the body has an `await` of: with one error type for all,
+    /// lowering finds there whether it can reject (velt_vir can_throw/promises.rs).
+    pub(super) fn await_shown(&mut self, h: &hir::Expr) {
+        self.await_src(h, crate::throws::common::common().types);
+    }
+
+    fn await_src(&mut self, h: &hir::Expr, shown: bool) {
         if let H::Call {
             callee: Callee::Def(d, targs),
             ..
@@ -229,7 +239,10 @@ impl FnCx<'_, '_> {
         }
         if let Some(e) = self.cx.ty.promise_error(h.ty) {
             if e != self.cx.ty.never {
-                self.throw_src(ThrowSrc::Direct(e, h.span));
+                match shown {
+                    true => self.throw_by_value(e, h.span),
+                    false => self.throw_src(ThrowSrc::Direct(e, h.span)),
+                }
             }
             self.await_origins(h);
         }

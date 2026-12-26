@@ -1,0 +1,25 @@
+resolves 1
+throws rejected x
+without parameters rejected none
+deep rejected deep
+by a type parameter rejected deep
+a value rejected 5
+takes a reject rejected no
+reads no reject 23
+a rest parameter rejected both
+resolved 8
+read rejected read
+taken apart rejected 3
+rest rejected 4
+field rejected field
+any rejected a
+list 0 rejected list
+list 1 rejected list
+interface rejected interface
+another type rejected type
+generic rejected generic
+callback rejected callback
+spread rejected spread
+a parameter's pattern rejected pattern
+beside one never settled 21
+reaction throws rejected then

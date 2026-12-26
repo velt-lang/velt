@@ -166,6 +166,9 @@ pub(super) fn lower_program_kept<'h>(
         lower_profile::start_pass();
         let pass_start = std::time::Instant::now();
         let mut cx = Cx::new(Whole::new(hir), types, counted.clone());
+        // Types are asked for from here on, which depend on what throws.
+        cx.can_throw = handed.can_throw.clone();
+        cx.counted_missed = handed.counted_missed.clone();
         cx.find_rejecting();
         cx.find_answered_shapes();
         cx.proxy_loaded = cx.find_proxy_class().is_some();

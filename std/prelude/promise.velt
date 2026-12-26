@@ -7,6 +7,7 @@ import { adopted, notAdopted, settledOf } from "velt/lang/promise/steps";
 import {
   newBlock,
   runExecutor,
+  runResolving,
   settledAtCall,
   settlement,
   settlers,
@@ -79,6 +80,18 @@ export function promiseNew<T>(
 ): Promise<T> {
   const b = newBlock<T>(1);
   runExecutor<T>(executor, b);
+  return settlement<T>(b);
+}
+
+/**
+ * `promiseNew` for an executor written without a `reject`: the promise rejects only with an error
+ * the executor throws, and where none of a `T` does, its result has no room for one.
+ */
+export function promiseNewResolving<T>(
+  executor: (resolve: (value: T) => void) => void,
+): Promise<T> {
+  const b = newBlock<T>(1);
+  runResolving<T>(executor, b);
   return settlement<T>(b);
 }
 
