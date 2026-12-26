@@ -90,6 +90,11 @@ export function lingers(of: u64): bool {
   return WAITING.load("acquire") != null && waiting().with((map) => map.has(of));
 }
 
+/** The closed streams whose sockets wait, the oldest first. */
+export function lingering(): u64[] {
+  return WAITING.load("acquire") == null ? [] : waiting().with((map) => [...map.keys()]);
+}
+
 /** Closes the socket of the closed stream `of` now, if it waits. */
 export function end(of: u64): void {
   const own = waiting().with((map) => {

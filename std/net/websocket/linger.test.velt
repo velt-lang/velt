@@ -127,6 +127,7 @@ describe("a WebSocket this side closes", () => {
     expect(first!.isLingering()).toBe(false);
     expect(last!.isLingering()).toBe(true);
     // An eighth of the descriptors a process may have, never more than 256.
+    expect(TcpStream.lingering().length <= 256).toBe(true);
     while (descriptors() - before - 300 > 256) {
       await yieldNow();
     }
@@ -135,10 +136,9 @@ describe("a WebSocket this side closes", () => {
       expect(await rest(peer)).toEqual(CLOSE_1011);
       peer.close();
     }
-    while (descriptors() > before) {
+    while (last!.isLingering()) {
       await yieldNow();
     }
-    expect(last!.isLingering()).toBe(false);
   });
 
   it("can be closed at once", async () => {

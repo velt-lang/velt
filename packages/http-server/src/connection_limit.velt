@@ -4,6 +4,8 @@ import { TcpStream } from "velt/net";
 
 /** How often the server looks which connections it gave away have ended, at the most (ms). */
 const LOOK_MS = 100;
+/** How many of them it looks at for each connection it would refuse meanwhile. */
+const LOOK_AT = 4;
 
 /** The connections of a server with `maxConnections`, whichever worker serves them. */
 export class ConnectionLimit {
@@ -12,7 +14,7 @@ export class ConnectionLimit {
   /** How many connections a task of the server serves. */
   private served: number = 0;
   /** Those a handler took over (`upgradeConnection`, a WebSocket): open until they are closed. */
-  private taken: TcpStream[] = [];
+  private taken: Map<u64, TcpStream> = new Map<u64, TcpStream>();
   /** When `taken` was last looked at. */
   private looked: number = -LOOK_MS;
 
@@ -24,13 +26,13 @@ export class ConnectionLimit {
   enter(): bool {
     if (this.full() && !this.endOne()) {
       // Nothing tells the server when a stream it gave away has ended: it looks when it is full, but
-      // not for each connection it refuses.
+      // at all of them not for each connection it refuses.
       const now = performance.now();
-      if (this.taken.length == 0 || now - this.looked < LOOK_MS) {
-        return false;
+      const all = now - this.looked >= LOOK_MS;
+      if (all) {
+        this.looked = now;
       }
-      this.looked = now;
-      this.taken = this.taken.filter(isOpen);
+      this.dropEnded(all ? this.taken.size : LOOK_AT);
       if (this.full()) {
         return false;
       }
@@ -44,17 +46,33 @@ export class ConnectionLimit {
    * client that doesn't keeps no other out.
    */
   private endOne(): bool {
-    const at = this.taken.findIndex((c) => c.isLingering());
-    if (at < 0) {
-      return false;
+    for (const id of TcpStream.lingering()) {
+      const conn = this.taken.get(id);
+      if (conn != null) {
+        conn.endLingering();
+        this.taken.delete(id);
+        return !this.full();
+      }
     }
-    this.taken[at].endLingering();
-    this.taken.splice(at, 1);
-    return !this.full();
+    return false;
+  }
+
+  /** Looks at the next `n` it gave away, in turn, and drops those that have ended. */
+  private dropEnded(n: number) {
+    for (let i = Math.min(n, this.taken.size); i > 0; i--) {
+      for (const [id, conn] of this.taken) {
+        this.taken.delete(id);
+        if (isOpen(conn)) {
+          // To the end: the others come first the next time.
+          this.taken.set(id, conn);
+        }
+        break;
+      }
+    }
   }
 
   private full(): bool {
-    return this.served + (this.taken.length as number) >= this.max;
+    return this.served + (this.taken.size as number) >= this.max;
   }
 
   /** The task of a connection has ended. */
@@ -68,7 +86,7 @@ export class ConnectionLimit {
    */
   take(conn: TcpStream) {
     this.served--;
-    this.taken.push(conn);
+    this.taken.set(conn.id(), conn);
   }
 }
 

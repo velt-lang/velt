@@ -15,6 +15,7 @@ import {
   tcpEndLingering,
   tcpDrained,
   tcpDrainedWithin,
+  tcpLingering,
   tcpLingers,
   tcpPark,
   tcpPeerAddr,
@@ -314,7 +315,23 @@ export struct TcpStream implements TryStream {
     return tcpLingers(this.handle);
   }
 
-  /** Closes the socket left open by `closeLingering()` now. */
+  /**
+   * The streams of the process whose sockets are open after `closeLingering()`, by their `id()`, the
+   * oldest first: at most 256.
+   */
+  static lingering(): u64[] {
+    return tcpLingering();
+  }
+
+  /** What tells this stream from every other of the process, also once it is closed. */
+  id(): u64 {
+    return this.handle;
+  }
+
+  /**
+   * Closes the socket left open by `closeLingering()` now, as `close()` would have: with input unread
+   * it resets the connection, and what is still queued may not arrive.
+   */
   endLingering() {
     tcpEndLingering(this.handle);
   }

@@ -146,6 +146,10 @@ export function tcpLingers(s: u64): bool {
   return false;
 }
 
+export function tcpLingering(): u64[] {
+  return [];
+}
+
 export function tcpEndLingering(s: u64) {}
 
 export function tcpPark(s: u64, key: string) {}

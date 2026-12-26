@@ -386,6 +386,11 @@ export function tcpLingers(s: u64): bool {
   return linger.lingers(s);
 }
 
+/** The streams whose sockets are open so, the oldest first. */
+export function tcpLingering(): u64[] {
+  return linger.lingering();
+}
+
 /** Closes that socket now. */
 export function tcpEndLingering(s: u64) {
   linger.end(s);
