@@ -64,14 +64,19 @@ pub(crate) fn stage2() -> bool {
     AUTO.get().is_some() || std::env::var_os("VELT_UNITS").is_some_and(|v| v == "2")
 }
 
-/// `VELT_UNITS_PACKAGES=1`: the packages of the package store that the program depends on
-/// ([`UnitPackages`]) are checked with std, in its unit, before the program (#7066 part B).
+/// The packages of the package store that the program depends on ([`UnitPackages`]) are checked with
+/// std, in its unit, before the program (#7066 part B): where checks and builds start from std's unit
+/// by themselves ([`units_auto`]), and with `VELT_UNITS_PACKAGES=1`; not with `off`.
 /// That unit is kept under a key of the packages' code too (`disk::packages_key`), so another
 /// program with the same packages takes it. `all`: also those whose files can be edited, for
 /// measuring and tests: an edit of one makes the unit again.
 fn packages() -> Option<Packages> {
-    let of = std::env::var_os("VELT_UNITS_PACKAGES").filter(|_| stage2())?;
+    if !stage2() {
+        return None;
+    }
+    let of = std::env::var_os("VELT_UNITS_PACKAGES").unwrap_or_default();
     match of.to_str() {
+        Some("") => AUTO.get().map(|_| Packages::Stored),
         Some("1") => Some(Packages::Stored),
         Some("all") => Some(Packages::All),
         _ => None,
