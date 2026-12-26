@@ -1,0 +1,23 @@
+// A regular expression over 120 KB of text, for the warm-up (programs.txt): `replace` with a group,
+// `exec` in a loop, `split` and `test`. Debug programs match twice as fast for it.
+function main() {
+  let text = "";
+  for (let i = 0; i < 4096; i++) {
+    text += `row ${i * 7919 % 1000}, name-${i % 97} = "v${i}"; é\n`;
+  }
+  let total = 0;
+  for (let round = 0; round < 8; round++) {
+    total += text.replace(/row (\d+)/g, "r$1").length;
+    const pair = /(\w+)-(\d+) = "([^"]*)"/g;
+    let m = pair.exec(text);
+    while (m !== null) {
+      total += m[3].length + m.index % 7;
+      m = pair.exec(text);
+    }
+    total += text.split(/[;\n]\s*/).length;
+    total += /V4095/i.test(text) ? 1 : 0;
+  }
+  console.log(total);
+}
+
+main();

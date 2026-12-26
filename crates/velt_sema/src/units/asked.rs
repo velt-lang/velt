@@ -7,7 +7,8 @@
 //!
 //! A new question of this kind is a new [`Question`]: what gives the definitions of the whole
 //! program to a body's check ([`Ctx::classes_asked`], [`Ctx::types_asked`],
-//! [`Ctx::impls_asked`]) takes one, and `changed` has a line for each.
+//! [`Ctx::impls_asked`]) takes one, and `changed` has a line for each. Its test is a program that
+//! comes out wrong with the question left unheard (`planted`, `veltc/tests/units_questions.rs`).
 //!
 //! What a body leaves open instead, for the program to settle, is not asked:
 //!
@@ -32,6 +33,8 @@ use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{AdtKind, DefId, TyKind};
 use crate::units::{kind, Stage, NO_MODULE};
+
+mod planted;
 
 /// A question of the whole program, asked by the check of a body.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -113,6 +116,14 @@ crate::units::codec::enums! {
 impl Question {
     /// Is the program's answer another than the unit's, which its function `d` was checked with?
     fn changed(self, cx: &Ctx, d: DefId, own: &OwnTypes) -> bool {
+        let changed = self.answer_differs(cx, d, own);
+        if changed && cfg!(debug_assertions) {
+            return !planted::unheard(self, cx, d);
+        }
+        changed
+    }
+
+    fn answer_differs(self, cx: &Ctx, d: DefId, own: &OwnTypes) -> bool {
         match self {
             Question::Proxy => super::glue::proxy_differs(cx, d),
             Question::TypedProxies => {
@@ -231,6 +242,9 @@ pub(crate) fn answered_otherwise(cx: &mut Ctx) -> Vec<DefId> {
     // Found once, for [`Question::TypedProxies`].
     cx.program_constructs_proxies();
     let cx = &*cx;
+    if cfg!(debug_assertions) {
+        planted::say_asked(cx);
+    }
     let own = OwnTypes::of(cx);
     let changed = |d: DefId, qs: &[Question]| qs.iter().any(|q| q.changed(cx, d, &own));
     let mut out: Vec<DefId> = (cx.unit_sums.asked.iter())

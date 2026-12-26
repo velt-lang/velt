@@ -1,0 +1,33 @@
+// an error made of an object that changes
+class P {
+  n = 0;
+  toJSON(): any {
+    this.n++;
+    return { n: this.n };
+  }
+  toString(): string {
+    this.n += 10;
+    return "P" + this.n;
+  }
+}
+
+class V {
+  n = 0;
+  valueOf(): number {
+    this.n += 100;
+    return this.n;
+  }
+}
+
+class G {
+  c = 0;
+  get v(): number {
+    this.c++;
+    return this.c;
+  }
+}
+
+const p = new P();
+const e = new Error(`${p}`, { cause: p });
+console.log(e.message, (e.cause as P).n, String(e), p.n);
+console.log(JSON.stringify({ e: e.message, p }), p.n);

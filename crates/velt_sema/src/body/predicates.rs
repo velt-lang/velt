@@ -349,6 +349,9 @@ impl FnCx<'_, '_> {
         if !is_plain_name(arg) {
             return None;
         }
+        if let Some(l) = self.named_local(arg) {
+            self.f.untested.retain(|u| *u != l);
+        }
         let when_true = match target {
             None => self.narrowing(arg).0,
             Some(target) => {

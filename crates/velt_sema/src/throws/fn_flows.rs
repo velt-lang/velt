@@ -74,7 +74,8 @@ impl Ctx<'_> {
             return None;
         }
         let have = self.join_errors(Some(e), re);
-        let want = self.join_errors(Some(f), se);
+        let want = self.app_trap_throws(f);
+        let want = self.join_errors(Some(want), se);
         if self.error_outside(want, have).is_none() {
             return Some(true);
         }

@@ -50,6 +50,9 @@ pub(crate) fn compile_cached(
         args.extend(["-ffunction-sections", "-fdata-sections"].map(String::from));
     } else if optimize && target.function_sections() {
         args.push("-ffunction-sections".into());
+        if target.data_sections {
+            args.push("-fdata-sections".into());
+        }
     }
     args.extend(["-", "-o", "-"].map(String::from));
     let key = cache.map(|_| object_key(&clang, clang_version().as_deref(), &args, &ir));

@@ -234,6 +234,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         hooks::ffi_callback_leave(&mut lw, hooks::Construct::NativeCallback, ty::USize::arg(r))
             .emit(&mut lw);
+        lw.foreign_called_back();
         let v = match vret {
             Ty::Unit => unit(),
             _ if c_call::narrow(cret, wasm) => lw.rvalue_temp(vret, Rvalue::Cast(value, vret)),
