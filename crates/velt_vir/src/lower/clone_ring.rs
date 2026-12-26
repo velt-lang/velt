@@ -7,14 +7,15 @@
 use rustc_hash::FxHashSet;
 use velt_sema::hir::{self, DefId, PassMode, TyId, TyKind};
 
+use super::record::Overview;
 use super::whole::Whole;
 use super::Cx;
 
 /// The types of what the program's own closures keep (one walk over the definitions, once): std's
 /// closures are over the values it is given, which its types leave open.
-pub(super) fn captured_types(hir: Whole<'_>) -> FxHashSet<TyId> {
+pub(super) fn captured_types(hir: Whole<'_>, o: Overview<'_>) -> FxHashSet<TyId> {
     let mut out = FxHashSet::default();
-    for d in hir.all_defs() {
+    for d in hir.all_defs(o) {
         let hir::Def::Fn(f) = d else { continue };
         if velt_common::std_modules::is_std(&f.name) {
             continue;
@@ -50,16 +51,16 @@ impl Led {
 impl Cx<'_> {
     /// May a value of `t` hold itself through what a function in it captured (module docs)?
     pub(super) fn clone_rings(&mut self, t: TyId) -> bool {
-        super::record::answer("clone_rings", t, || self.find_clone_rings(t))
+        super::record::answer("clone_rings", t, |o| self.find_clone_rings(t, o))
     }
 
-    fn find_clone_rings(&mut self, t: TyId) -> bool {
+    fn find_clone_rings(&mut self, t: TyId, o: Overview<'_>) -> bool {
         if !self.reaches_fn(t) {
             return false;
         }
         let hir = self.hir;
         let captured: Vec<TyId> = (self.captured_types)
-            .get_or_insert_with(|| captured_types(hir))
+            .get_or_insert_with(|| captured_types(hir, o))
             .iter()
             .copied()
             .collect();

@@ -16,7 +16,7 @@ use crate::defs::FnSource;
 #[derive(Clone, Copy)]
 enum Raw {
     Decl(*const ast::FnDecl),
-    Default(*const ast::FnSig, *const ast::Block),
+    Default(*const ast::FnSig, *const ast::Body),
 }
 
 /// An `Option<FnSource<'m>>` ([`LazySource::get`]): the source itself, or the numbers of its
