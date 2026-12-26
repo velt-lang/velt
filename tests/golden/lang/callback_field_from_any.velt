@@ -1,0 +1,19 @@
+// An object of a class held as `any` and taken as an object type: its method, read as that type's
+// property and kept in another object, stops when it is called (#7409). Node calls it with the
+// other object as `this` and prints 102.
+class Book {
+  k = 3;
+  name = "book";
+
+  page(n: number): number {
+    return n + this.k;
+  }
+}
+
+type Kind = { name: string; page: (n: number) => number; k?: number };
+
+const x: unknown = new Book();
+const kind = x as Kind;
+const again: Kind = { name: "b", k: 100, page: kind.page };
+console.log(again.name);
+console.log(again.page(2));
