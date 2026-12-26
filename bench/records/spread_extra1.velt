@@ -1,0 +1,13 @@
+// Row for #7311: a state with 1 key its type lacks, replaced by a spread of itself 100,000 times,
+// as a state store does. Count instructions (cachegrind), base and head compiler with their std.
+type State = { x: number; y: number };
+
+function state(from: any): State {
+  return from as State;
+}
+
+let s = state({ x: 1, y: 2, key0: 0 });
+for (let i = 0; i < 100000; i++) {
+  s = { ...s, y: s.y + 1 };
+}
+console.log(s.y, Object.keys(s).length);
