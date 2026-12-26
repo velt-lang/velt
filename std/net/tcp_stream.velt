@@ -11,8 +11,12 @@ import {
   tcpAbort,
   tcpAlpn,
   tcpClose,
+  tcpCloseLingering,
+  tcpEndLingering,
   tcpDrained,
   tcpDrainedWithin,
+  tcpLingering,
+  tcpLingers,
   tcpPark,
   tcpPeerAddr,
   tcpRead,
@@ -281,6 +285,55 @@ export struct TcpStream implements TryStream {
    */
   close() {
     tcpClose(this.handle);
+  }
+
+  /**
+   * `close()` for a connection this side ends first, where the peer may still be sending: closed
+   * then, it would be reset, and the peer may lose what it hasn't read yet. The handle is released
+   * as by `close()`; the writing side is shut down (`shutdown()`, if it wasn't), and the socket
+   * reads on, and drops what comes, until the peer closes its side. Bounded: 2 seconds without
+   * input, 10 in all, 16 MiB, and an eighth of the descriptors the process may have open, at most
+   * 256 at once; the oldest is closed for a new one, and where a connection can't be accepted for
+   * lack of descriptors. A program doesn't stay alive for it.
+   */
+  closeLingering() {
+    try {
+      this.shutdown();
+    } catch (e) {
+      // Aborted, or closed already.
+    }
+    this.endLater();
+  }
+
+  /** `closeLingering()` of a stream whose writing side is shut down (std only). */
+  private endLater() {
+    tcpCloseLingering(this.handle);
+  }
+
+  /** Whether the socket is still open after `closeLingering()`. */
+  isLingering(): bool {
+    return tcpLingers(this.handle);
+  }
+
+  /**
+   * The streams of the process whose sockets are open after `closeLingering()`, by their `id()`, the
+   * oldest first: at most 256.
+   */
+  static lingering(): u64[] {
+    return tcpLingering();
+  }
+
+  /** What tells this stream from every other of the process, also once it is closed. */
+  id(): u64 {
+    return this.handle;
+  }
+
+  /**
+   * Closes the socket left open by `closeLingering()` now, as `close()` would have: with input unread
+   * it resets the connection, and what is still queued may not arrive.
+   */
+  endLingering() {
+    tcpEndLingering(this.handle);
   }
 
   /**
