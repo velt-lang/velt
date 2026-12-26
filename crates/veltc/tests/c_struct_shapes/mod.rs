@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 use crate::step_output::step_output;
+pub use crate::zig_home::home;
 
 /// A field type: its C spelling, its Velt type, and how a value is made from `base` (an `i64`)
 /// in C and in Velt.
@@ -253,19 +254,6 @@ pub fn runs_here() -> bool {
         )
     ));
     native || std::env::var("VELT_ABI_TARGET").is_ok_and(|t| !t.is_empty())
-}
-
-pub fn home(dir: &Path) -> PathBuf {
-    let home = dir.join("home");
-    let shared = std::env::temp_dir().join("velt-test-c-sources-zig-cache");
-    std::fs::create_dir_all(&shared).unwrap();
-    let cache = home.join("cache").join("zig");
-    std::fs::create_dir_all(&cache).unwrap();
-    #[cfg(unix)]
-    let _ = std::os::unix::fs::symlink(&shared, cache.join("build-cache"));
-    #[cfg(not(unix))]
-    let _ = shared;
-    home
 }
 
 /// The types in `s` (attributes and names skipped), each as the registers it takes: an array or

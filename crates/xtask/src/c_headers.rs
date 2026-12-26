@@ -29,6 +29,7 @@ const PATHS: &[&str] = &[
     "crates/veltc/src/commands/native_headers.rs",
     // The zig the TESTS run, and their guard that fails in CI without it.
     "crates/veltc/tests/zig_env/",
+    "crates/veltc/tests/zig_home/",
     // `velt`, which fetches and publishes the packages of the TESTS.
     "crates/veltc/tests/velt_cli/",
     "crates/veltc/tests/c_struct_shapes/",
