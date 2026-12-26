@@ -300,6 +300,7 @@ fn build(
         true => None,
         false => body::lazy_std::live_defs(&mut cx, &unchecked),
     };
+    body::lazy_std::say_live(&cx);
     let mut any_call_names = any_call_names;
     any_call_names.extend(body::lazy_std::program_notes(&cx));
     let any_calls_throw = cx.any_calls_flagged();

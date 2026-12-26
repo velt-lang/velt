@@ -751,7 +751,8 @@ mod impls;
 pub(crate) mod kept;
 pub(crate) use again::reach_again;
 pub(crate) use class_methods::by_owner as methods_by_owner;
-pub(crate) use defs::live_defs;
+pub(crate) use defs::{live_defs, say_live};
+pub use defs::LIVE_SAID;
 #[path = "live_methods.rs"]
 mod class_methods;
 #[path = "live_roots.rs"]

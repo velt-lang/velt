@@ -38,6 +38,15 @@ impl Cx<'_> {
         }
     }
 
+    /// TRIAL: what `b` has that this pass's facts don't ask for, by field and by name.
+    pub(in crate::lower) fn surplus(&mut self, b: &Boxing) -> Option<String> {
+        let mut needs = self.needed();
+        needs.env_traced.clone_from(&b.env_traced);
+        needs.built_classes.clone_from(&b.built_classes);
+        needs.iface_traced.clone_from(&b.iface_traced);
+        (needs != *b).then(|| format!("{}: {}", needs.changes(b), self.found_names(&needs, b).join("; ")))
+    }
+
     /// What this pass's facts ask for by themselves, with values held as the pass held them.
     fn needed(&mut self) -> Boxing {
         // Closing notes more of some facts, and where shares come from for the messages.

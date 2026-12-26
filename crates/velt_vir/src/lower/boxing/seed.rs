@@ -637,7 +637,7 @@ impl Cx<'_> {
         let mut defs: FxHashMap<String, Vec<DefId>> = FxHashMap::default();
         let mentioned = self.mentioned(seed.def_names());
         for d in (0..self.hir.all_defs(record::between()).len()).map(|i| DefId(i as u32)) {
-            if !mentioned.has(d) {
+            if !mentioned.has(d) || !self.lives(d) {
                 continue;
             }
             if let Some(name) = self.seed_def_name(d, &names) {
@@ -645,6 +645,21 @@ impl Cx<'_> {
             }
         }
         let tys = self.seed_types(seed, &defs, &names);
+        // The number of an implementation is each program's own.
+        let mut placed: Vec<(DefId, u32, TyId)> = vec![];
+        for (d, i, t) in &seed.iface_tables {
+            let (Some([d]), Some([t])) = (
+                defs.get(d).map(Vec::as_slice),
+                tys.get(t).map(Vec::as_slice),
+            ) else {
+                continue;
+            };
+            let fit: Vec<u32> = (self.impls_of(*d).iter().copied())
+                .filter(|&i| self.implementor(i, *t).is_some())
+                .collect();
+            let same = fit.contains(i).then_some(*i);
+            placed.extend((same.or(fit.first().copied())).map(|i| (*d, i, *t)));
+        }
         let named = |names: Option<&BTreeSet<String>>, what: Holds| -> Vec<TyId> {
             (names.into_iter().flatten())
                 .filter_map(|n| tys.get(n))
@@ -682,13 +697,8 @@ impl Cx<'_> {
             built.sort_by_key(|t| t.0);
             b.built_classes.set(built);
             let mut tables: FxHashMap<DefId, Vec<(u32, TyId)>> = FxHashMap::default();
-            for (d, i, t) in &seed.iface_tables {
-                if let (Some([d]), Some([t])) = (
-                    defs.get(d).map(Vec::as_slice),
-                    tys.get(t).map(Vec::as_slice),
-                ) {
-                    tables.entry(*d).or_default().push((*i, *t));
-                }
+            for (d, i, t) in placed {
+                tables.entry(d).or_default().push((i, t));
             }
             for of in tables.values_mut() {
                 of.sort_by_key(|&(i, t)| (i, t.0));
@@ -739,10 +749,13 @@ impl Cx<'_> {
             &mut b.any_never_calls,
             &mut b.callable_anys,
         ];
-        for (flag, &seeded) in flags.into_iter().zip(&seed.flags) {
-            *flag |= seeded;
+        // Those of what starts a transfer to another thread: only where something of this program does.
+        let many = (self.hir.hooks_demanded()).contains(velt_common::std_hooks::hook_index::many_push);
+        for (i, (flag, &seeded)) in flags.into_iter().zip(&seed.flags).enumerate() {
+            let transfers = matches!(FLAGS[i], "the transfer entries of environments" | "the scoped many-threads walk of values that can hold cycles");
+            *flag |= seeded && (many || !transfers);
         }
-        b.any_call_keys.extend(seed.any_call_keys.iter().cloned());
+        (b.any_call_keys).extend(self.called_of(seed).into_iter().cloned());
         b.any_write_keys.extend(seed.any_write_keys.iter().cloned());
         if seed.for_build {
             b.weak
@@ -776,6 +789,39 @@ impl Cx<'_> {
             }
         }
         b
+    }
+
+    /// Is `d` no class that live code never meets?
+    pub(in crate::lower) fn lives(&self, d: DefId) -> bool {
+        use velt_sema::hir::{AdtKind, Def};
+        let class = matches!(self.hir.def(d), Def::Adt(a) if a.kind != AdtKind::Anon);
+        let said = velt_sema::LIVE_SAID.lock().expect("ICE: LIVE_SAID");
+        !class || said.as_ref().is_none_or(|(_, live)| live.contains(&d))
+    }
+
+    /// The names of `seed` called through `any`; of those std's code notes for itself (after U+0001) the
+    /// ones live code of this program notes.
+    fn called_of<'s>(&self, seed: &'s CountedSeed) -> Vec<&'s String> {
+        let said = velt_sema::LIVE_SAID.lock().expect("ICE: LIVE_SAID");
+        let noted = |n: &str| said.as_ref().is_none_or(|(names, _)| names.iter().any(|x| x == n));
+        (seed.any_call_keys.iter())
+            .filter(|k| k.strip_prefix('\u{1}').is_none_or(noted))
+            .collect()
+    }
+
+    /// Are all classes `t` names met by live code?
+    pub(in crate::lower) fn type_lives(&self, t: TyId) -> bool {
+        match self.raw_kind(t) {
+            TyKind::Adt(d, xs) => self.lives(*d) && xs.iter().all(|&x| self.type_lives(x)),
+            TyKind::Dyn(_, xs) | TyKind::Tuple(xs) => xs.iter().all(|&x| self.type_lives(x)),
+            TyKind::Array(x) | TyKind::Option(x, _) | TyKind::Shared(x) | TyKind::Ptr(x) => {
+                self.type_lives(*x)
+            }
+            TyKind::Map(a, b) | TyKind::Result(a, b) | TyKind::Promise(a, b) => {
+                self.type_lives(*a) && self.type_lives(*b)
+            }
+            _ => true,
+        }
     }
 
     /// Whether the lowering of this pass, started from a seed, has to be done again without it: a

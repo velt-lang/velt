@@ -35,3 +35,13 @@ pub(crate) fn live_defs(cx: &mut Ctx, unchecked: &FxHashSet<DefId>) -> Option<Fx
     }
     Some(cx.lazy.live.live.difference(unchecked).copied().collect())
 }
+
+/// TRIAL (a field of `hir::Program` when it stays): the classes and the `stdUsed` names live code has.
+pub static LIVE_SAID: std::sync::Mutex<Option<(Vec<String>, FxHashSet<DefId>)>> =
+    std::sync::Mutex::new(None);
+
+pub(crate) fn say_live(cx: &Ctx) {
+    let live = &cx.lazy.live;
+    let said = (live.std_noted.iter().cloned().collect(), live.adts.clone());
+    *LIVE_SAID.lock().expect("ICE: LIVE_SAID") = Some(said);
+}

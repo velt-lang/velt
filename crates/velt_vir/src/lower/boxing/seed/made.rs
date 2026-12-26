@@ -41,7 +41,7 @@ impl Cx<'_> {
         let named: Vec<(String, TyId)> = (0..self.types.len())
             .map(|i| TyId(i as u32))
             .filter(|&t| self.types.get(self.raw_kind(t)) == Some(t))
-            .filter(|&t| self.may_be_named(&mentioned, t))
+            .filter(|&t| self.may_be_named(&mentioned, t) && self.type_lives(t))
             .map(|t| (self.seed_type_name(t, names), t))
             .filter(|(name, _)| wanted.contains(&name))
             .collect();

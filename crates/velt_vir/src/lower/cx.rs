@@ -187,6 +187,8 @@ pub(super) struct Cx<'h> {
     /// `hook_declared`): a scan per string copy and drop took 3% of a large debug build.
     pub(super) hook_externs: std::cell::OnceCell<FxHashMap<&'h str, DefId>>,
     pub(super) held: Option<Vec<(FuncId, Work)>>, // module state's accesses, until main is built (drain)
+    /// The trace glue, built last of all (late_traces.rs).
+    pub(super) traces: super::late_traces::Traces,
     pub(super) statics_table: Option<StaticId>, // the process statics' table, its release to fill in
     /// The cycle collector's descriptor of each cycle-capable class a release site needed
     /// (glue/cycle_desc.rs), and the table `main` registers them in, filled in last.

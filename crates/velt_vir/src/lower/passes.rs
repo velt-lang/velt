@@ -229,6 +229,11 @@ fn lower_passes<'h>(
         cx.entry_no_steps = entry_no_steps;
         cx.facts_only = facts_only;
         cx.may_sketch = facts_only && may_sketch;
+        cx.traces.on = facts_only
+            && !keep
+            && !want_seed
+            && opts.asked.is_none()
+            && std::env::var_os("VELT_TRACES_LATE").is_none_or(|v| v != "0");
         cx.late.on = facts_only;
         // The collector's lowering reads the cycle-capable set (`Cx::tracked_class`): a program
         // that has it computes the set on every pass (`ClosedCycles`).
@@ -278,6 +283,11 @@ fn lower_passes<'h>(
         while cx.build_iface_glues() {
             cx.drain(true);
         }
+        cx.traces.last = true;
+        cx.drain(true);
+        while cx.build_iface_glues() {
+            cx.drain(true);
+        }
         cx.build_fn_tables();
         lower_profile::end_pass(pass, pass_start.elapsed());
         cx.shapes_close();
@@ -291,6 +301,10 @@ fn lower_passes<'h>(
             continue;
         }
         let mut next = cx.close_boxing();
+        cx.with_traced(&mut counted, &next);
+        if let (true, Some(e)) = (profile, cx.traces.changed) {
+            eprintln!("velt-lower: pass {pass}: the trace glue's facts changed an answer: {e:?}");
+        }
         // Not where the pass's context or its types are kept for a later version.
         if next != counted && !keep && !want_seed && !seeded {
             if let Some(complete) = cx.kept_but_interior(&next) {
@@ -382,6 +396,12 @@ fn lower_passes<'h>(
                 None => "not computed",
             };
             eprintln!("velt-lower: pass {pass}: cycle-capable set {cycles}");
+        }
+        if next == counted && profile {
+            match cx.surplus(&next) {
+                Some(s) => eprintln!("velt-lower: pass {pass} SURPLUS {s}"),
+                None => eprintln!("velt-lower: pass {pass} EXACT"),
+            }
         }
         if next == counted {
             // A lock shared by value is never counted: it is reported below.

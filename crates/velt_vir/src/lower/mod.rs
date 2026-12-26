@@ -261,6 +261,7 @@ mod key_rows;
 mod keys;
 mod kinds;
 mod late_answers;
+mod late_traces;
 mod layout;
 mod lazy_parts;
 mod leave_levels;

@@ -256,7 +256,7 @@ mod whole_check;
 mod written_types;
 
 pub use body::expr::kept_lists::{lists_kept, KEPT_LIST};
-pub use body::lazy_std::{ANY_BIGINT, ANY_COLLECTIONS, FN_METHODS, OWN_TO_JSON};
+pub use body::lazy_std::{ANY_BIGINT, ANY_COLLECTIONS, FN_METHODS, LIVE_SAID, OWN_TO_JSON};
 use velt_common::{Diagnostic, Diagnostics, Span};
 
 /// The names of Node's globals `globalThis.<name>` reads (for tests).

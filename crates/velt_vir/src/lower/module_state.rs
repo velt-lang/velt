@@ -91,6 +91,10 @@ impl Cx<'_> {
                     }
                     continue;
                 }
+                if self.holds_trace(&work) {
+                    self.traces.held.push((fid, work));
+                    continue;
+                }
                 self.build_now(fid, &work);
             }
             match (main, self.held.take()) {
@@ -101,6 +105,8 @@ impl Cx<'_> {
                     self.queue.extend(held);
                 }
                 (true, None) if self.statics_drop() => {}
+                (true, None) if self.traces.waits() => return,
+                (true, None) if !self.traces.held.is_empty() => self.start_traces(),
                 (true, None) => {
                     // Every function is built: every descriptor a release site needed is made. The
                     // table names trace glue that no function asked for (of what a class refers to

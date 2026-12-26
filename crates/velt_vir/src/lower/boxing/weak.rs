@@ -143,6 +143,9 @@ impl Cx<'_> {
         let TyKind::Adt(d, _) = self.kind(t) else {
             return vec![];
         };
+        if b.is_none() {
+            self.traces.asks(super::super::late_traces::Early::Hierarchy(t));
+        }
         record::answer("hierarchy", t, |o| {
             let built = b.unwrap_or(&self.boxing).built_classes.whole(o).clone();
             (built.into_iter())
@@ -212,6 +215,16 @@ impl Cx<'_> {
         out
     }
 
+    /// The classes and the implementations whose tables the program built so far, into `next`.
+    pub(in crate::lower) fn trace_tables(&mut self, next: &mut Boxing) {
+        let mut classes: Vec<TyId> = (self.facts.vtable_types.iter().copied())
+            .filter(|&t| self.is_class(t))
+            .collect();
+        classes.sort_by_key(|t| t.0);
+        next.built_classes.set(classes);
+        next.iface_traced.set(self.iface_tables());
+    }
+
     /// Fill `next`'s weak-capable types from this pass's seeds.
     pub(super) fn close_weak(&mut self, next: &mut Boxing) {
         // In a program with weak maps, the trace glue looks into the environments of the
@@ -231,12 +244,7 @@ impl Cx<'_> {
         // What the trace glue asks of an object whose static type doesn't say its class, also in a
         // program with the cycle collector.
         if next.weak_graph.get() || self.collects_cycles() {
-            let mut classes: Vec<TyId> = (self.facts.vtable_types.iter().copied())
-                .filter(|&t| self.is_class(t))
-                .collect();
-            classes.sort_by_key(|t| t.0);
-            next.built_classes.set(classes);
-            next.iface_traced.set(self.iface_tables());
+            self.trace_tables(next);
         }
         if next.weak_graph.get() {
             next.gen_types.set(self.gen_frame_types());
