@@ -121,10 +121,11 @@ pub(crate) struct Views {
     /// The object types among them that a write through a view adds a field to, which keep the
     /// keys their type lacks (`crate::extra_keys`, #5791).
     pub extended: Vec<TyId>,
-    /// A round before found one (`Assumed::view_extends`): the hooks that keep such keys are
-    /// demanded.
+    /// A round before found one, or a write that names the object and a key its type lacks
+    /// (`Assumed::view_extends`): the hooks that keep such keys are demanded.
     pub extends: bool,
-    /// The classes whose instances are converted to `any`.
+    /// The classes whose instances are converted to `any`, and the object types with type arguments
+    /// whose objects are.
     pub classes: Vec<TyId>,
     /// The program's interfaces whose values are converted to `any`: the objects are of the object
     /// types that implement one (`Ctx::iface_objects`).
@@ -182,6 +183,7 @@ impl Views {
         if self.accepted.is_empty() && self.literal_casts.is_empty() {
             return hir::ObjectViews {
                 uncopied,
+                extended,
                 strings,
                 ..hir::ObjectViews::default()
             };
@@ -279,7 +281,7 @@ impl Ctx<'_> {
         self.object_impls.views.lost = assumed.record_lost.clone();
         self.object_impls.views.built = assumed.records_built;
         self.object_impls.views.record_stopped = assumed.record_stopped.clone();
-        self.object_impls.views.extends = assumed.view_extends && !assumed.no_views;
+        self.object_impls.views.extends = assumed.view_extends;
         self.object_impls.views.no_fills = assumed.no_fills;
         self.object_impls.views.absent = assumed.deleted.clone();
         // `VELT_NO_OBJECT_VIEWS=1` (for the tests): as with none accepted.
