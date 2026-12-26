@@ -67,6 +67,8 @@ fn a_class_no_any_reaches_is_called_by_the_program_alone() {
         for read in [
             "const x: any = new Other(); console.log(x.constructor === Other);",
             "const x: any = { a: 1 }; console.log(x.constructor === Object);",
+            // A factory in a record of anything, as a registry of components has.
+            "const reg: Record<string, any> = { o: () => new Other() }; const x: any = reg.o(); console.log(x.constructor === Other);",
         ] {
             assert_eq!(rounds(host, read), plain, "{host} {read}");
         }

@@ -22,7 +22,11 @@ pub(super) fn in_dynamic_values(
     let mut done = FxHashSet::default();
     for c in &g.dynamic {
         if done.insert((c.owner, c.from)) {
-            work.extend(instances(cx, g, c.owner, c.from));
+            let mut held = instances(cx, g, c.owner, c.from);
+            if steps_dynamic(cx, c.owner) {
+                held.retain(|&t| !types::mentions_param(cx, t));
+            }
+            work.extend(held);
         }
     }
     let mut out: FxHashSet<DefId> = FxHashSet::default();
@@ -65,6 +69,18 @@ pub(super) fn in_dynamic_values(
         work.retain(|t| !seen_types.contains(t));
     }
     Some(out)
+}
+
+/// Is `f` std's method that gives the value an iterator is at to a loop through `any`
+/// (std/lang/hooks/any_walker.velt)? Only an iterator held as an `any` is asked, so what it gives is
+/// of the type arguments of one there, which count as its own do. A record has such an iterator
+/// in every program: nothing calls the method by name, which would say what it is one of.
+fn steps_dynamic(cx: &Ctx, f: DefId) -> bool {
+    let owner = cx.try_fn(f).and_then(|i| i.owner);
+    owner.and_then(|d| cx.adt(d)).is_some_and(|a| {
+        cx.scopes[a.module].is_std
+            && (a.methods.get(velt_common::std_key!(any_value))).is_some_and(|m| m.def == f)
+    })
 }
 
 /// The types the methods of class `d`, one of the program's, take and give, but for those that are
