@@ -35,6 +35,7 @@ use velt_sema::hir::{DefId, Program, TyId, TyKind, TyTable};
 
 use types::{alike, fill};
 
+pub(super) use ask::explains;
 pub(super) use scan::finally_may_throw;
 pub(super) use shapes::AnsweredShapes;
 

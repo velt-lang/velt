@@ -77,13 +77,9 @@ pub(in crate::lower) fn finally_may_throw(p: &Program, b: &Block) -> bool {
     w.finally_throws
 }
 
-/// The classes of std no proxy stands in for, whose methods lowering calls where an expression has
-/// no call: a bigint is a value (compared, tested, a key of a `Map`), and what C is given is asked
-/// to be no proxy (c_call.rs).
-const NO_PROXY: [&str; 2] = [
-    velt_common::std_item!(math_bigint, "BigInt"),
-    velt_common::std_item!(ffi_c_string, "CString"),
-];
+/// The class of std no proxy stands in for, whose methods lowering calls where an expression has
+/// no call: a bigint is a value (compared, tested, a key of a `Map`).
+const NO_PROXY: &str = velt_common::std_item!(math_bigint, "BigInt");
 
 impl<'p> Scan<'p, '_> {
     pub(super) fn new(p: &'p Program) -> Self {
@@ -286,7 +282,7 @@ impl<'p> Scan<'p, '_> {
         // (A `struct` is a value of its own, never a proxy.)
         let object = |t| match self.p.types.kind(t) {
             TyKind::Adt(d, _) => !matches!(self.p.def(*d), Def::Adt(a) if a.kind == AdtKind::Struct
-                    || NO_PROXY.contains(&a.name.as_str())),
+                    || a.name == NO_PROXY),
             TyKind::Dyn(..) => true,
             _ => false,
         };

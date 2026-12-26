@@ -11,7 +11,7 @@ use crate::lower::{ice, Cx, FnLower, ThunkKind, Work};
 use crate::vir::FuncId;
 
 /// `VELT_CAN_THROW=why`: each instance's answer, as it is asked.
-pub(super) fn explains() -> bool {
+pub(in crate::lower) fn explains() -> bool {
     static WHY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *WHY.get_or_init(|| std::env::var_os("VELT_CAN_THROW").is_some_and(|v| v == "why"))
 }

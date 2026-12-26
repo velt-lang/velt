@@ -44,6 +44,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             ret_ty: None,
             throws: None,
             never_throws: None,
+            asked_from: velt_common::Span::DUMMY,
             div_zero_bbs: vec![],
             ref_bindings: FxHashSet::default(),
             held_fns: FxHashMap::default(),
