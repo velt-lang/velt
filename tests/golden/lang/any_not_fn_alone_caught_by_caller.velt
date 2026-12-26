@@ -3,9 +3,11 @@
 function member(a: any): void {
   a.nope();
 }
+
 function value(a: any): void {
   a(1);
 }
+
 for (const f of [member, value]) {
   try {
     f({});
