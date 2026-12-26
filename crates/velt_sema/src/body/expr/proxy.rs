@@ -344,6 +344,9 @@ impl FnCx<'_, '_> {
         if target.is_some_and(|t| self.proxy_target(t)) {
             return self.proxy_of_struct(span);
         }
+        if target.is_some_and(|t| self.cx.dynamic(t).is_some()) {
+            self.cx.object_impls.views.targets_unboxed.1 = true;
+        }
         let Some(defs) = self.cx.any else {
             return h;
         };
