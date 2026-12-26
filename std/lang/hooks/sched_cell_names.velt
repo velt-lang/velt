@@ -1,0 +1,64 @@
+// velt/lang/hooks (internal): the names of the variables whose cells the debug check follows
+// (sched_cells.velt), kept outside the program's memory as its table is.
+
+import { addressLoad, strByteLen, strDataAddress } from "velt/lang/intrinsics";
+import * as m from "./sched_mem";
+
+/** A copy of `name`'s bytes (its byte length, then the bytes), outside the program's memory. */
+export function nameCopy(name: string): usize {
+  const len = strByteLen(name);
+  const p = m.lastingZeroed(8 + len);
+  m.st(p, len);
+  m.copy(p + 8, strDataAddress(name), len);
+  return p;
+}
+
+/** Gives back the name copy at `p` (0: none). */
+export function nameFree(p: usize): void {
+  if (p !== 0) {
+    m.lastingRelease(p);
+  }
+}
+
+/** The name copy at `p` as a string (`?` for none). */
+export function nameText(p: usize): string {
+  if (p === 0) {
+    return "?";
+  }
+  // The name is a variable's, valid UTF-8 from the source: decoded here by hand, since the
+  // encoding module (its `Error` classes) can't be loaded under the hooks.
+  const len = m.ld(p);
+  let text = "";
+  let i: usize = 0;
+  while (i < len) {
+    // SAFETY: `p` holds `len` bytes after its length word.
+    const b = unsafe { addressLoad<u8>(p + 8 + i) } as u32;
+    let n: usize = 1;
+    let cp = b;
+    if (b >= 0xf0) {
+      n = 4;
+      cp = b & 0x07;
+    } else if (b >= 0xe0) {
+      n = 3;
+      cp = b & 0x0f;
+    } else if (b >= 0xc0) {
+      n = 2;
+      cp = b & 0x1f;
+    }
+    if (i + n > len) {
+      break;
+    }
+    for (let k: usize = 1; k < n; k++) {
+      // SAFETY: as above; `i + k < len`.
+      cp = (cp << 6) | ((unsafe { addressLoad<u8>(p + 8 + i + k) } as u32) & 0x3f);
+    }
+    if (cp >= 0x10000) {
+      text += String.fromCharCode((0xd800 + ((cp - 0x10000) >> 10)) as number);
+      text += String.fromCharCode((0xdc00 + ((cp - 0x10000) & 0x3ff)) as number);
+    } else {
+      text += String.fromCharCode(cp as number);
+    }
+    i += n;
+  }
+  return text;
+}
