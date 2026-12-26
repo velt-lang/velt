@@ -16,6 +16,8 @@
 //!
 //! What an initializer reads of `this` right away must be initialized by then ([`early_reads`]).
 
+use std::sync::Arc;
+
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast::{self, ExprKind as E};
 use velt_syntax::visit::{self, Visit};
@@ -45,7 +47,7 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Vec<SourceModule>> {
     }
     let mut out: Vec<SourceModule> = modules.to_vec();
     for (m, _) in out.iter_mut().zip(found).filter(|(_, f)| *f) {
-        for i in &mut m.ast.items {
+        for i in &mut Arc::make_mut(&mut m.ast).items {
             Rw.item(i);
         }
     }

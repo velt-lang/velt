@@ -89,29 +89,10 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Copied> {
     }
     let work: Vec<(&SourceModule, bool)> = modules.iter().zip(found).collect();
     let done = crate::par::map(&work, crate::par::module_weight(modules), |&(m, found)| {
-        let mut items = m.ast.items.clone();
         let mut rw = Rw::default();
-        if found {
-            for i in &mut items {
-                rw.item(i);
-            }
-        }
-        let module = SourceModule {
-            path: m.path.clone(),
-            is_std: m.is_std,
-            package: m.package.clone(),
-            worker_class: m.worker_class,
-            extra: m.extra,
-            file: m.file,
-            ast: ast::Module {
-                items,
-                span: m.ast.span,
-                jsx_import_source: m.ast.jsx_import_source.clone(),
-                fn_names: m.ast.fn_names.clone(),
-            },
-            imports: m.imports.clone(),
-            jsx_runtime: m.jsx_runtime.clone(),
-            lazy_bodies: m.lazy_bodies.clone(),
+        let module = match found {
+            true => m.changed(|items| items.iter_mut().for_each(|i| rw.item(i))),
+            false => m.clone(),
         };
         (module, rw.renamed)
     });

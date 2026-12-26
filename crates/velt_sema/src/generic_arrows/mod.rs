@@ -90,24 +90,13 @@ pub(crate) fn lift(modules: &[SourceModule]) -> Option<Lifted> {
     let modules = modules
         .iter()
         .enumerate()
-        .map(|(k, m)| SourceModule {
-            path: m.path.clone(),
-            is_std: m.is_std,
-            package: m.package.clone(),
-            worker_class: m.worker_class,
-            extra: m.extra,
-            file: m.file,
-            ast: ast::Module {
-                items: (m.ast.items.iter().enumerate())
+        .map(|(k, m)| match scanned[k].2 {
+            false => m.clone(),
+            true => m.with_items(
+                (m.ast.items.iter().enumerate())
                     .map(|(j, i)| lift_item(k, j, i))
                     .collect(),
-                span: m.ast.span,
-                jsx_import_source: m.ast.jsx_import_source.clone(),
-                fn_names: m.ast.fn_names.clone(),
-            },
-            imports: m.imports.clone(),
-            jsx_runtime: m.jsx_runtime.clone(),
-            lazy_bodies: m.lazy_bodies.clone(),
+            ),
         })
         .collect();
     let unsafe_fns = locals.unsafe_lifted.into_iter().collect();
@@ -283,12 +272,12 @@ mod tests {
             worker_class: Default::default(),
             extra: false,
             file: FileId(0),
-            ast,
+            ast: ast.into(),
             imports: vec![],
             jsx_runtime: None,
             lazy_bodies: Default::default(),
         };
-        lift(&[m]).map(|mut l| l.modules.remove(0).ast.items.remove(0).kind)
+        lift(&[m]).map(|l| l.modules[0].ast.items[0].kind.clone())
     }
 
     #[test]
@@ -345,13 +334,13 @@ mod tests {
                 worker_class: Default::default(),
                 extra: false,
                 file: FileId(0),
-                ast,
+                ast: ast.into(),
                 imports: vec![],
                 jsx_runtime: None,
                 lazy_bodies: Default::default(),
             };
-            let mut l = lift(&[m])?;
-            match l.modules.remove(0).ast.items.remove(at).kind {
+            let l = lift(&[m])?;
+            match l.modules[0].ast.items[at].kind.clone() {
                 ast::ItemKind::Function(f) => Some(f),
                 _ => None,
             }

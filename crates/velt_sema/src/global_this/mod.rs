@@ -33,6 +33,8 @@ mod walk;
 
 pub(crate) use walk::{DEFINE_KEY_CHECK, DELETE_KEY_CHECK, KEY_CHECK};
 
+use std::sync::Arc;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
@@ -136,25 +138,14 @@ pub(crate) fn rewrite(
         .iter()
         .map(|m| keys::string_consts(&m.ast))
         .collect();
-    let mut out: Vec<SourceModule> = modules
-        .iter()
-        .map(|m| SourceModule {
-            path: m.path.clone(),
-            is_std: m.is_std,
-            package: m.package.clone(),
-            worker_class: m.worker_class,
-            extra: m.extra,
-            file: m.file,
-            ast: m.ast.clone(),
-            imports: m.imports.clone(),
-            jsx_runtime: m.jsx_runtime.clone(),
-            lazy_bodies: m.lazy_bodies.clone(),
-        })
-        .collect();
+    let mut out = modules.to_vec();
     // The types of `declare global { var K: T }`, which the loader gives as type aliases.
     let mut globals: FxHashMap<String, (usize, ast::TypeExpr)> = FxHashMap::default();
     for (i, m) in out.iter_mut().enumerate() {
-        m.ast.items.retain(|item| match declared_type(item) {
+        if !typed(m) {
+            continue;
+        }
+        (Arc::make_mut(&mut m.ast).items).retain(|item| match declared_type(item) {
             Some((k, t)) => {
                 globals.entry(k.to_string()).or_insert((i, t.clone()));
                 false
@@ -169,7 +160,7 @@ pub(crate) fn rewrite(
         let keys = keys::visible_consts(m, modules, &consts, i);
         let aliases = keys::type_aliases(&m.ast);
         let mut w = walk::Walk::new(i, &keys, &aliases);
-        w.module_items(&mut m.ast);
+        w.module_items(Arc::make_mut(&mut m.ast));
         props.sites.append(&mut w.sites);
         diags.append(&mut w.diags);
     }
@@ -225,7 +216,9 @@ pub(crate) fn rewrite(
         }
     }
     for (m, key, ty, span) in declared {
-        out[m].ast.items.push(slot_item(&key, ty, span));
+        Arc::make_mut(&mut out[m].ast)
+            .items
+            .push(slot_item(&key, ty, span));
     }
     (props, diags, Some(out))
 }

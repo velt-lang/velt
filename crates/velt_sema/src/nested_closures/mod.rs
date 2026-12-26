@@ -89,8 +89,12 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Rewritten> {
         return None;
     }
     // Each module on its own (`crate::par`), the rewriter's findings merged in module order.
-    let done = crate::par::map(modules, crate::par::module_weight(modules), |m| {
+    let work: Vec<(&SourceModule, bool)> = modules.iter().zip(nested).collect();
+    let done = crate::par::map(&work, crate::par::module_weight(modules), |&(m, nested)| {
         let mut rw = Rw::default();
+        if !nested {
+            return (m.clone(), rw);
+        }
         let mut items = m.ast.items.clone();
         for i in &mut items {
             rw.item(i, &FxHashSet::default());
@@ -99,23 +103,12 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Rewritten> {
         let mut fn_names = m.ast.fn_names.clone();
         fn_names.append(&mut rw.named);
         fn_names.sort_by_key(|(s, _)| (s.lo, s.hi));
-        let m = SourceModule {
-            path: m.path.clone(),
-            is_std: m.is_std,
-            package: m.package.clone(),
-            worker_class: m.worker_class,
-            extra: m.extra,
-            file: m.file,
-            ast: ast::Module {
-                items,
-                span: m.ast.span,
-                jsx_import_source: m.ast.jsx_import_source.clone(),
-                fn_names,
-            },
-            imports: m.imports.clone(),
-            jsx_runtime: m.jsx_runtime.clone(),
-            lazy_bodies: m.lazy_bodies.clone(),
-        };
+        let m = m.with_ast(ast::Module {
+            items,
+            span: m.ast.span,
+            jsx_import_source: m.ast.jsx_import_source.clone(),
+            fn_names,
+        });
         (m, rw)
     });
     let mut rw = Rw::default();
