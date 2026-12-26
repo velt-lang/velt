@@ -425,6 +425,9 @@ impl Cx<'_> {
         if self.funcs.iter().any(Option::is_none) {
             return Err("a function was left unlowered".into());
         }
+        if !self.missed.is_empty() {
+            return Err("a function throws that was found not to".into());
+        }
         let built = self.built_log.take().unwrap_or_default();
         Ok(built.into_iter().map(|f| f.0 as usize).collect())
     }

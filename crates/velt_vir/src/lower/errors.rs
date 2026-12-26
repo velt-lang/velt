@@ -86,6 +86,9 @@ impl FnLower<'_, '_> {
             return;
         }
         let Some(to) = self.throws else {
+            if self.cx.cur_def.is_some_and(|d| self.cx.missed.contains(&d)) {
+                return self.uncaught_error(err, from);
+            }
             let name = match self.cx.cur_def.map(|d| self.cx.hir.def(d)) {
                 Some(hir::Def::Fn(f)) => f.name.as_str(),
                 _ => "?",
@@ -112,21 +115,17 @@ impl FnLower<'_, '_> {
             Some(_) => None,
             None => self.cx.type_throws(def, targs),
         };
+        self.asked_from = self.cx.user_site;
     }
 
     /// The error type of this function, for an error (of type `err` where that is known) that may
     /// leave it here. A function found to throw nothing (can_throw/) whose type says it throws
-    /// such an error would lose it: the compiler stops instead.
+    /// such an error would lose it: it is lowered again as one that throws, with its callers
+    /// (passes.rs), and what this pass makes of the error is not used.
     pub(super) fn own_error(&mut self, err: Option<TyId>) -> Option<TyId> {
         if let Some(says) = self.never_throws {
             if err.is_none_or(|e| self.takes_error(says, e)) {
-                let name = match self.cx.cur_def {
-                    Some(d) => self.cx.fn_def(d).name.as_str(),
-                    None => "?",
-                };
-                ice(format_args!(
-                    "`{name}` throws, which can_throw did not find"
-                ));
+                self.cx.miss();
             }
         }
         self.throws
