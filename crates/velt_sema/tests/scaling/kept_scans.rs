@@ -208,3 +208,27 @@ fn what_closures_call_is_walked_once() {
         "no function is walked"
     );
 }
+
+/// A generic function that converts objects of its own to `any`, called `n` times with one type, in a
+/// program that stores a function held as `any` as a type and widens that.
+fn called_with_one_type(n: usize) -> String {
+    let calls: String = (0..n).map(|_| "  sum += hold(\"a\");\n").collect();
+    format!(
+        "function hold<T>(x: T): number {{\n  const h: any = {{ v: x, run: () => x }};\n  \
+         return h === null ? 1 : 0;\n}}\n\
+         function calls(): number {{\n  let sum = 0;\n{calls}  return sum;\n}}\n\
+         const a: any = () => 9;\nconst f = a as () => number;\n\
+         const g: (x: number) => number = f;\nconsole.log(g(5) + calls());\n"
+    )
+}
+
+/// The types a generic body holds are made once for the same type arguments, not at each call.
+#[test]
+fn types_held_in_a_generic_body_are_made_once_for_the_same_arguments() {
+    let steps = || [check_work().boxed_types];
+    let _serial = serial();
+    let work = |n| counted_work(&load_src(&called_with_one_type(n)), &steps)[0];
+    let (few, many) = (work(5), work(100));
+    assert!(few > 0, "no type is looked into");
+    assert_eq!(few, many, "types made for 5 calls and for 100");
+}

@@ -135,6 +135,35 @@ pub(super) fn of(
     out
 }
 
+/// The types that types with type parameters are at the type arguments of calls, each made once:
+/// many calls of a program give the same ones.
+#[derive(Default)]
+struct Made<'a> {
+    args: FxHashMap<&'a [TyId], u32>,
+    /// By the type and the number of the arguments: the type made, and does it still mention a
+    /// type parameter?
+    types: FxHashMap<(TyId, u32), (TyId, bool)>,
+}
+
+impl<'a> Made<'a> {
+    /// The number of `args`, for [`Self::of`].
+    fn args(&mut self, args: &'a [TyId]) -> u32 {
+        let next = self.args.len() as u32;
+        *self.args.entry(args).or_insert(next)
+    }
+
+    fn of(&mut self, cx: &mut Ctx, t: TyId, args: &[TyId], at: u32) -> (TyId, bool) {
+        *self.types.entry((t, at)).or_insert_with(|| {
+            crate::check_work::add_boxed_type();
+            let s = match args {
+                [] => t,
+                _ => cx.subst(t, args),
+            };
+            (s, has_param(cx, s))
+        })
+    }
+}
+
 /// The concrete types the instantiations make of all of `items` together, and those as they are
 /// whose instantiations can't all be followed (their parameters stand for any type then). A type
 /// carried to a function for several items is carried on once, where [`of`] tells them apart.
@@ -167,6 +196,7 @@ pub(super) fn of_all(
     // Per unit, how many of each callee's types its calls were carried already: a visit after the
     // first carries the new ones only.
     let mut carried: Vec<Vec<usize>> = vec![vec![]; uses.len()];
+    let mut made = Made::default();
     let mut work = 0u64;
     while let Some(i) = rounds.pop() {
         let (f, u) = &uses[i];
@@ -183,14 +213,14 @@ pub(super) fn of_all(
             }
             let new = ns[done[k]..].to_vec();
             done[k] = ns.len();
+            if new.is_empty() {
+                continue;
+            }
+            let at = made.args(args);
             for t in new {
                 work += 1;
-                crate::check_work::add_boxed_type();
-                let s = match args {
-                    [] => t,
-                    _ => cx.subst(t, args),
-                };
-                if !has_param(cx, s) {
+                let (s, open_still) = made.of(cx, t, args, at);
+                if !open_still {
                     out.insert(s);
                 } else if !needs.get(f).is_some_and(|n| n.contains(&s)) {
                     let n = needs.entry(*f).or_default();
