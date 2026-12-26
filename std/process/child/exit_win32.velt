@@ -12,7 +12,7 @@
 import { export as cExport } from "velt/ffi/export";
 import { Ptr } from "velt/ffi/ptr";
 import { Out } from "velt/ffi/out";
-import { exportedAddress, slotPut, slotSize, slotTake } from "velt/lang/intrinsics";
+import { exportedAddress, slotPut, slotSize, slotTake, promiseAt } from "velt/lang/intrinsics";
 import * as dbg from "velt/lang/hooks/sched_debug";
 import * as end from "velt/lang/hooks/sched_end";
 import * as m from "velt/lang/hooks/sched_mem";
@@ -74,7 +74,8 @@ export async function signaled(h: usize): Promise<bool> {
     end.keepRelease(g);
     return false;
   }
-  await parkAfterWake<bool>(done);
+  // SAFETY: a new heap future of a unit result, awaited once.
+  await unsafe { promiseAt<void>(parkAfterWake<bool>(done)) };
   const wait = w.value;
   if (wait != null) {
     // SAFETY: the registered wait, which has run its callback; unregistered once.

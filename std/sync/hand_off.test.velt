@@ -5,6 +5,7 @@
 // whose item was already given at its first poll at the next one, after a wake, so a promise
 // settled by then wins a race against it (#2820).
 import { describe, expect, it } from "velt/test";
+import { promiseAt } from "velt/lang/intrinsics";
 import { HandOff, parkAfterWake } from "./hand_off";
 
 class Conn {
@@ -30,6 +31,12 @@ class Res {
 
 /** Done at its first poll. */
 async function done(): Promise<void> {}
+
+/** `parkAfterWake`'s wait as a promise. */
+function afterWake<T>(h: shared<HandOff<T>>): Promise<void> {
+  // SAFETY: a new heap future of a unit result, given up to the promise.
+  return unsafe { promiseAt<void>(parkAfterWake<T>(h)) };
+}
 
 async function parked(p: Promise<void>): Promise<i64> {
   await p;
@@ -201,14 +208,14 @@ describe("velt/sync HandOff", () => {
     const h = shared(new HandOff<Conn>());
     expect(h.give(new Conn(13))).toBe(null);
     // Its first poll finds the item and defers it; the race then drops the park.
-    await Promise.race<void>([parkAfterWake(h), done()]);
+    await Promise.race<void>([afterWake(h), done()]);
     expect(h.claim()).toBe(null);
     expect(h.takeBack()?.id).toBe(13);
     expect(h.takeBack()).toBe(null);
     // Dropped before its first poll: it was waiting too, and leaves the item behind.
     const g = shared(new HandOff<Conn>());
     {
-      const p = parkAfterWake(g);
+      const p = afterWake(g);
       expect(g.give(new Conn(14))).toBe(null);
     }
     expect(g.takeBack()?.id).toBe(14);
@@ -217,7 +224,7 @@ describe("velt/sync HandOff", () => {
     {
       const r = shared(new HandOff<Res>());
       expect(r.give(new Res(15))).toBe(null);
-      await Promise.race<void>([parkAfterWake(r), done()]);
+      await Promise.race<void>([afterWake(r), done()]);
       expect(r.claim() == null).toBe(true);
     }
     expect(DROPPED.load("seqcst") - before).toBe(1);

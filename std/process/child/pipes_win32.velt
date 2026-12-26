@@ -27,7 +27,7 @@ import { IoStatus } from "velt/native/status";
 import { utf8DecodeLossy } from "velt/encoding/utf8";
 import { Out } from "velt/ffi/out";
 import { Ptr } from "velt/ffi/ptr";
-import { arrayTruncate, slotPut, slotSize, slotTake } from "velt/lang/intrinsics";
+import { arrayTruncate, slotPut, slotSize, slotTake, promiseAt } from "velt/lang/intrinsics";
 import * as bl from "velt/lang/hooks/sched_blocking";
 import * as m from "velt/lang/hooks/sched_mem";
 import { incompleteTail } from "velt/net/fd_utf8";
@@ -252,7 +252,8 @@ function endTurn(p: usize): void {
 /** The turn of an operation that joined as `h` (`waits`: not at once). */
 async function turn(h: shared<HandOff<bool>>, waits: bool): Promise<void> {
   if (waits) {
-    await parkAfterWake<bool>(h);
+    // SAFETY: a new heap future of a unit result, awaited once.
+    await unsafe { promiseAt<void>(parkAfterWake<bool>(h)) };
   }
 }
 

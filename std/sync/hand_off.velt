@@ -223,11 +223,12 @@ export function waiting<T>(h: shared<HandOff<T>>): bool {
  * `h.park()`, but an item already given at its first poll ends the wait at the next one, after a
  * wake: a blocking pool's result is an I/O event, which JS handles after the reactions of the
  * promises settled by then (a race against a settled promise, #2820;
- * std/lang/hooks/sched_blocking.velt). A runtime wait, dropped as a race loser.
+ * std/lang/hooks/sched_blocking.velt). A runtime wait, dropped as a race loser. It is the address
+ * of a new heap future of a unit result, for the one `promiseAt<void>` that is awaited: as a promise
+ * it would get room for an error, in a block of its own, where some `Promise<void>` rejects.
  */
-export function parkAfterWake<T>(h: shared<HandOff<T>>): Promise<void> {
-  // SAFETY: `parkFuture` makes a heap future of this block, given up to the promise.
-  return unsafe { promiseAt<void>(parkFuture(h.block, true)) };
+export function parkAfterWake<T>(h: shared<HandOff<T>>): usize {
+  return parkFuture(h.block, true);
 }
 
 /** `HandOff.wait` on block `b`, which holds a count for it (given back even when dropped). */
