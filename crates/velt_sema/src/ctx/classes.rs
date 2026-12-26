@@ -63,6 +63,7 @@ impl Ctx<'_> {
             true => self.defs_past_std_unit(q).next().map_or(0, |d| d.0),
             false => 0,
         };
+        crate::check_work::add_unit_defs(first);
         let packages = (0..first).filter(of_package).map(DefId);
         packages.chain(self.defs_past_std_unit(q))
     }
