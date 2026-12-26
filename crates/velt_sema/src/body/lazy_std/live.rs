@@ -418,6 +418,27 @@ fn walk_set(cx: &mut Ctx) {
                 continue;
             }
             crate::body::recheck::once_done::no_orphans(cx, d, &w.refs[refs..]);
+            if std::env::var_os("VELT_WHY_LIVE").is_some() {
+                let has = w.types[start.0..].iter().chain(&w.formats[formats..]).any(|&t| {
+                    let mut todo = vec![t];
+                    while let Some(t) = todo.pop() {
+                        if cx.dynamic(t).is_some() {
+                            return true;
+                        }
+                        todo.extend(crate::types::contents(cx.ty.kind(t)));
+                    }
+                    false
+                });
+                let refs: Vec<_> = (w.refs[refs..].iter())
+                    .filter_map(|&r| constructs::def_name(cx, r))
+                    .collect();
+                eprintln!(
+                    "LIVE {}{} -> {}",
+                    if has { "ANY " } else { "" },
+                    constructs::def_name(cx, d).unwrap_or_default(),
+                    refs.join(", ")
+                );
+            }
             crate::std_known::leave_out(cx, d, &mut w.refs, refs);
             roots::forget_own_atomic(cx, d, &mut w.types, start.0);
             super::hook_stubs::demand_hook_calls(cx, d);
