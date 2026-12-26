@@ -1,0 +1,23 @@
+// A runtime whose factories are constants that hold functions, which may throw.
+export type Node = { type: string; props: Record<string, any> };
+
+const make = (type: string, props: Record<string, any>): Node => {
+  if (type === "bad") throw new Error("no element " + type);
+  return { type, props: { ...props, made: true } };
+};
+
+export const jsx = make;
+export const jsxs = Object.assign((type: string, props: Record<string, any>): Node => make(type, { ...props, many: true }), {
+  runtime: "value",
+});
+export const Fragment = "fragment";
+
+declare global {
+  namespace JSX {
+    type Element = Node;
+    interface IntrinsicElements {
+      box: { a?: string; children?: any };
+      bad: { a?: string; children?: any };
+    }
+  }
+}

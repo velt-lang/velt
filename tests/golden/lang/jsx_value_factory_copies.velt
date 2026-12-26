@@ -1,0 +1,17 @@
+/** @jsxImportSource ./_jsx_value_copies */
+// check: no leaks
+// A factory that is a constant holding a function: a copy of the props may throw, so an element may,
+// in the module's own code and in a function, with props and without.
+const none = <box />;
+console.log(JSON.stringify(none));
+
+function empty(): string {
+  return JSON.stringify(<box />);
+}
+
+function given(): string {
+  return JSON.stringify(<box a="1" />) + JSON.stringify(<box>{"a"}{"b"}</box>);
+}
+
+console.log(empty());
+console.log(given());
