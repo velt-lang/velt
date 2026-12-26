@@ -69,6 +69,13 @@ macro_rules! with_weak_hooks {
             /// running owner's set. It never collects.
             cycle_adopt => lang_hooks_cycles, "cycleAdopt", sig((usize, usize) -> void), lowered,
                 constructs(Cycles), prebuilt;
+            /// A tracked object `(obj)` is sent to another task: out of its set, if it is in one.
+            cycle_untrack => lang_hooks_cycles, "cycleUntrack", sig((usize) -> void), lowered,
+                constructs(Cycles), prebuilt;
+            /// The trace glue of the environments with drop entry `(drop)`, or 0: for a function type
+            /// that many closures have.
+            cycle_env_trace => lang_hooks_cycles, "cycleEnvTrace", sig((usize) -> usize), lowered,
+                constructs(Cycles), prebuilt;
             /// The collection a safe point found due (cycles_due.velt).
             cycle_collect_due => lang_hooks_cycles, "cycleCollectDue", sig(() -> void), prebuilt;
             // velt/mem `cycles` calls the next ones; the collector itself has no clock.

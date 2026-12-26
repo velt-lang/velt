@@ -215,7 +215,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             self.leave_read(o.clone(), ty);
             // Moved to another task: out of this task's tracked set (std's cycles.velt).
             if self.cx.tracked_class(ty) {
-                self.untrack(o.clone(), true);
+                self.untrack_sent(o.clone());
             }
             self.unless_kept_before(o.clone(), done, entered);
         }
@@ -306,7 +306,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.leave_read(p.clone(), ty);
         // Moved to another task: out of this task's tracked set (std's cycles.velt).
         if self.cx.tracked_class(ty) {
-            self.untrack(p.clone(), true);
+            self.untrack_sent(p.clone());
         }
         self.unless_kept_before(p.clone(), done, entered);
         let pp = self.operand_place(p, Ty::Ptr);

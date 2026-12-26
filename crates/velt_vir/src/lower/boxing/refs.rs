@@ -29,6 +29,17 @@ pub(in crate::lower) enum Node {
     Below(DefId, bool),
 }
 
+/// A node leads to another directly.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::lower) struct Link {
+    pub(in crate::lower) from: Node,
+    pub(in crate::lower) to: Node,
+    /// The reference may be written once others see what holds it. Any other (a field only
+    /// constructors write, a value a closure captures) is to an object that was there before its
+    /// holder was known, so a cycle has at least one later reference.
+    pub(in crate::lower) later: bool,
+}
+
 /// Closures, each at its type arguments.
 type Closures = std::rc::Rc<[(DefId, Vec<TyId>)]>;
 
@@ -68,7 +79,9 @@ pub(in crate::lower) struct RefsWalk {
     /// was reached from.
     memo: Option<Reached>,
     /// For the cycle analysis ([`Cx::ref_links`]): each node and one it leads to directly.
-    links: Option<Vec<(Node, Node)>>,
+    links: Option<Vec<Link>>,
+    /// The part being walked may be written once others see what holds it ([`Link::later`]).
+    later: bool,
     /// Those links are for the collector's table ([`Cx::ways_to_tracked`]): what the glue of this pass
     /// visits, not what it would once the analysis says so.
     as_built: bool,
@@ -94,7 +107,11 @@ impl RefsWalk {
     /// The node being visited leads to `n`.
     fn link(&mut self, n: Node) {
         if let (Some(links), Some(at)) = (&mut self.links, self.at) {
-            links.push((at, n));
+            links.push(Link {
+                from: at,
+                to: n,
+                later: self.later,
+            });
             #[cfg(test)]
             crate::lower::lower_profile::cycle_edges(0, 1);
         }
@@ -190,13 +207,19 @@ impl Cx<'_> {
             return;
         }
         let from = w.at.replace(Node::Ty(t));
+        let later = std::mem::replace(&mut w.later, false);
         self.walk_ref_parts(b, t, w);
+        w.later = later;
         w.at = from;
     }
 
     fn walk_ref_parts(&mut self, b: Option<&Boxing>, t: TyId, w: &mut RefsWalk) {
         match self.kind(t) {
-            TyKind::Option(e, _) | TyKind::Array(e) => self.walk_refs(b, e, w),
+            TyKind::Option(e, _) => self.walk_refs(b, e, w),
+            TyKind::Array(e) => {
+                w.later = true;
+                self.walk_refs(b, e, w);
+            }
             // A dynamic value may hold any counted type a dynamic value holds (issue #926);
             // the trace glue asks its descriptor (weak_object.rs). So may an interface value
             // whose tables keep `any` tables.
@@ -220,6 +243,7 @@ impl Cx<'_> {
                 }
                 if (weak || cycles) && self.enter_ref(w, Node::Held) {
                     let from = w.at.replace(Node::Held);
+                    w.later = false;
                     self.walk_held(b, w);
                     w.at = from;
                 }
@@ -231,7 +255,8 @@ impl Cx<'_> {
             TyKind::FnPtr { .. } => {
                 let closures = self.traced_closures(b, t);
                 for (def, targs) in closures {
-                    for (ct, _) in self.env_owned(def, &targs) {
+                    for (ct, cell) in self.env_owned(def, &targs) {
+                        w.later = cell;
                         self.walk_refs(b, ct, w);
                     }
                 }
@@ -249,16 +274,14 @@ impl Cx<'_> {
             TyKind::Adt(..) if self.is_class(t) => {
                 for c in self.classes_to_walk(b, t, false, w) {
                     let from = self.at_class(t, c, false, w);
-                    for f in self.adt_edge_tys(c) {
-                        self.walk_refs(b, f, w);
-                    }
+                    let parts = self.adt_edge_tys(c);
+                    self.walk_parts(b, c, parts, w);
                     w.at = from;
                 }
             }
             TyKind::Adt(..) | TyKind::Tuple(_) | TyKind::Result(..) => {
-                for p in self.part_types(t) {
-                    self.walk_refs(b, p, w);
-                }
+                let parts = self.part_types(t);
+                self.walk_parts(b, t, parts, w);
             }
             _ => {}
         }
@@ -272,6 +295,25 @@ impl Cx<'_> {
             tys.sort_by_key(|t| t.0);
             tys
         })
+    }
+
+    /// The `parts` of a value of type `t`, each told whether it may be written later: the fields
+    /// first, in order (none is left out before the last field's), then what is no field.
+    fn walk_parts(&mut self, b: Option<&Boxing>, t: TyId, parts: Vec<TyId>, w: &mut RefsWalk) {
+        let fields = match w.links {
+            Some(_) => self.edge_fields(t),
+            None => vec![],
+        };
+        let older = self.holds_older(t);
+        for (i, p) in parts.into_iter().enumerate() {
+            w.later = match fields.get(i) {
+                _ if older => false,
+                Some(&f) => self.field_rewritten(t, f),
+                None => true,
+            };
+            self.walk_refs(b, p, w);
+        }
+        w.later = false;
     }
 
     /// The types a dynamic value may hold.
@@ -333,12 +375,13 @@ impl Cx<'_> {
     ) {
         for c in self.classes_to_walk(b, t, true, w) {
             let from = self.at_class(t, c, true, w);
-            for p in self.object_parts(b, c) {
-                self.walk_refs(b, p, w);
-            }
+            let parts = self.object_parts(b, c);
+            self.walk_parts(b, c, parts, w);
+            w.later = !self.holds_older(c);
             for p in self.proxy_traced_as(b, c) {
                 w.found(p);
             }
+            w.later = false;
             w.at = from;
         }
     }
@@ -395,7 +438,7 @@ impl Cx<'_> {
         roots: Vec<TyId>,
         enters: impl Fn(&mut Self, TyId) -> bool,
         as_built: bool,
-    ) -> Vec<(Node, Node)> {
+    ) -> Vec<Link> {
         debug_assert!(
             record::table(|o| self
                 .boxing
@@ -440,7 +483,7 @@ impl Cx<'_> {
         of: Vec<TyId>,
     ) -> (Vec<TyId>, FxHashSet<Node>) {
         let mut holders: FxHashMap<Node, Vec<Node>> = FxHashMap::default();
-        for (from, to) in self.ref_links(of, |_, _| true, true) {
+        for Link { from, to, .. } in self.ref_links(of, |_, _| true, true) {
             holders.entry(to).or_default().push(from);
         }
         let mut met: Vec<TyId> = (holders.keys())
