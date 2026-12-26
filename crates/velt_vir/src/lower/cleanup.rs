@@ -292,6 +292,7 @@ impl FnLower<'_, '_> {
             }
             DropEntry::Temp(p, ty) => write!(key, "T{p}:{}", ty.0),
             DropEntry::HalfBuilt(p, ty) => write!(key, "H{p}:{}", ty.0),
+            DropEntry::Framed(p, ty) => write!(key, "B{p}:{}", ty.0),
             DropEntry::Disposing(p, ty, from) => write!(key, "D{p}:{}:{from}", ty.0),
             DropEntry::Flagged(p, ty, flag) => write!(key, "F{p}:{}:{}", ty.0, flag.0),
             DropEntry::Rest(p, ty, pat) => {

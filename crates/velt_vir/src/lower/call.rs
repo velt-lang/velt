@@ -413,6 +413,10 @@ impl FnLower<'_, '_> {
                 argv.push(v);
                 continue;
             }
+            self.framed = callee.is_some_and(|d| {
+                let first = self.cx.fn_def(d).params.len().saturating_sub(modes.len());
+                self.frame_literal(a, *mode, d, first + i)
+            });
             match (self.vty(a.ty), mode) {
                 (Ty::Unit, _) => {
                     self.expr(a);
