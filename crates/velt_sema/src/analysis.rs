@@ -302,12 +302,17 @@ fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::U
     });
     let moved = timings::pass("moves::check_all", || moves::check_all(cx));
     timings::pass("ownership::clone_reused", || {
-        ownership::clone_reused(cx, &moved.reused)
+        ownership::clone_reused(cx, &moved.reused);
     });
     timings::pass("atomic_copies::check", || atomic_copies::check(cx));
     timings::pass("thread_locals::check", || thread_locals::check(cx));
     timings::pass("ownership::box_cells", || {
-        ownership::box_cells(cx, &moved.boxed)
+        ownership::box_cells(cx, &moved.boxed);
+        for (d, going) in moved.going {
+            if let Some(hir::Def::Fn(f)) = &mut cx.defs[d.0 as usize] {
+                f.let_go = going.settled(&f.body.locals);
+            }
+        }
     });
     timings::pass("ownership::check_exclusive", || {
         ownership::check_exclusive(cx)

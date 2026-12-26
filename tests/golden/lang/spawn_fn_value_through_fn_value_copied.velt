@@ -8,15 +8,15 @@ class Counter {
 
 async function main() {
   const c = new Counter();
+  c.n = 7;
   const fs: (() => i64)[] = [];
   fs.push((): i64 => {
-    c.n += 1;
     return c.n;
   });
   const run = async (f: () => i64): Promise<i64> => {
     let s = 0;
     for (let i = 0; i < 200000; i++) {
-      s = f();
+      s += f();
     }
     return s;
   };

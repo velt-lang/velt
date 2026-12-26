@@ -4,15 +4,7 @@
 
 import { describe, expect, it } from "velt/test";
 import { addressLoad, addressStore, fnAddress, rawAlloc, rawFree } from "velt/lang/intrinsics";
-import {
-  PARKED,
-  xferBegin,
-  xferDefer,
-  xferEnd,
-  xferSpawned,
-  xferUnpark,
-  xferUntold,
-} from "velt/lang/hooks/transfer";
+import { xferBegin, xferDefer, xferEnd, xferSpawned } from "velt/lang/hooks/transfer";
 import { xferWatch } from "velt/lang/hooks/transfer_watch";
 
 /** What was given back, in order: a digit each. */
@@ -146,7 +138,7 @@ describe("the report of closures two tasks would change", () => {
 
   it("leaves a copy by design alone, until its transfer ends", () => {
     const base = made();
-    xferSpawned(1);
+    xferSpawned(2);
     xferBegin();
     xferWatch(base + ENV, base + DESC);
     expect(get(base + FIRST - 8)).toBe(2);
@@ -159,43 +151,5 @@ describe("the report of closures two tasks would change", () => {
     xferEnd();
     expect(ORDER.get()).toBe(3423);
     free(base);
-  });
-
-  it("is told of what an `any` holds in a copy by design", () => {
-    expect(xferUntold()).toBe(0);
-    const base = made();
-    xferSpawned(1);
-    xferBegin();
-    expect(xferUntold()).toBe(1);
-    expect(xferUntold()).toBe(0);
-    xferSpawned(1);
-    xferWatch(base + ENV, base + DESC);
-    expect(get(base + FIRST - 8)).toBe(2);
-    xferEnd();
-    // What `shared(...)` holds is a copy as a whole.
-    xferSpawned(2);
-    xferBegin();
-    expect(xferUntold()).toBe(0);
-    xferWatch(base + ENV, base + DESC);
-    expect(get(base + FIRST - 8)).toBe(2);
-    xferEnd();
-    expect(xferUntold()).toBe(0);
-    free(base);
-  });
-
-  it("is told of a copy by design in the call of a function whose own transfer is parked", () => {
-    const env: usize = 0x5000;
-    // The transfer that made the function is parked: the call's first transfer sets it aside.
-    PARKED.set(env as u64);
-    xferSpawned(1);
-    xferBegin();
-    expect(xferUntold()).toBe(1);
-    xferEnd();
-    xferBegin();
-    expect(xferUntold()).toBe(0);
-    xferEnd();
-    xferUnpark(env);
-    expect(xferUntold()).toBe(0);
-    expect(PARKED.get()).toBe(0);
   });
 });

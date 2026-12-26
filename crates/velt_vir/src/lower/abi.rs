@@ -120,7 +120,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             part_stores: None,
             plain_tuples: FxHashSet::default(),
             instance: None,
-            transfer_call: false,
+            spawning: Default::default(),
             proxy_recv: None,
             super_call: false,
             tla_site: None,
@@ -352,7 +352,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             .name
             .starts_with(super::any_proxy::PRELUDE_REFLECT_METHODS);
         let mut pick = |c: &hir::Expr| lw.const_cond(c);
-        let scan = FlagScan::run_picking(hir_prog, &f.body, Some(&mut pick));
+        let scan = FlagScan::run_picking(hir_prog, &f.body, &f.let_go, Some(&mut pick));
         lw.ref_bindings = scan.ref_bindings.iter().copied().collect();
         let found = super::frame_envs::scan(hir_prog, f);
         (lw.frame_closures, lw.direct_siblings) = (found.frame, found.siblings);
@@ -622,6 +622,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// Allocate drop flags (initialized to `false` in the entry block so they are always defined)
     /// and record which locals zero their moved-out fields (`LInfo::zero_parts`).
     pub(super) fn declare_drop_flags(&mut self, f: &FnDef, scan: &super::flags::Scan) {
+        self.spawning.let_go.clone_from(&f.let_go);
         for (i, &zero) in scan.zero_parts.iter().enumerate() {
             self.info[i].zero_parts = zero;
             self.info[i].fate = scan.fate[i];

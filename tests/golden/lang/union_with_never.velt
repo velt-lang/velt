@@ -59,7 +59,8 @@ console.log(
 console.log("all", await Promise.all([run(async () => k(1), true)]).then(() => "", (e) => `${e}`));
 console.log("race", await Promise.race([run(async () => k(1), true)]).catch((e) => `${e}`));
 console.log("any", await Promise.any([run(async () => k(1), true), run(async () => 4, false)]));
-console.log("spawn", await spawn(run(async () => k(1), true)).then((v) => v, () => -2));
+const same: (x: number) => number = (x) => x;
+console.log("spawn", await spawn(run(async () => same(1), true)).then((v) => v, () => -2));
 const held: Promise<number, Error>[] = [run(async () => k(1), true)];
 console.log("held", await held[0].catch((e) => `${e}`));
 try {

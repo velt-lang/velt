@@ -64,6 +64,24 @@ export function lookup(t: usize, key: usize): usize {
   return 0;
 }
 
+/** Is `a` or `b` a copy in the map of block `t`? */
+@inline("always")
+export function holdsEither(t: usize, a: usize, b: usize): bool {
+  const n = ld(t + LISTED);
+  if (n > FEW) {
+    return inTable(t, a) == a || inTable(t, b) == b;
+  }
+  let at = t + LIST + n * 2 * W;
+  while (at > t + LIST) {
+    at -= 2 * W;
+    const copy = ld(at + W);
+    if (copy == a || copy == b) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** Notes that `copy` is the copy of `source` in block `t`, and its own. */
 @inline("always")
 export function note(t: usize, source: usize, copy: usize): void {

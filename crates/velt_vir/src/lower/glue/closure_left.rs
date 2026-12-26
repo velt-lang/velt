@@ -13,9 +13,8 @@
 //! that cross together, their maker done, share one variable there too, and a closure nothing else
 //! holds moves: neither is reported. Nor is an arrow in a field of its object that changes only that
 //! object, where it is handed over as what it is (`FnLower::xfer_handed`): the two hold each other, also
-//! where nothing else holds either, which the counts don't tell (#7219). Nor is a plain closure in what the program gives its own `spawn`,
-//! where the type of its place tells of it (`FnLower::xfer_given`), not one reached through an `any`
-//! or `unknown` (`Glue::UntoldTransfer`): the task works on a copy, as documented.
+//! where nothing else holds either, which the counts don't tell (#7219). What the program gives its own
+//! `spawn` is reported as anything else (`FnLower::xfer_given`).
 //!
 //! The closure's transfer and clone entries say so to std's map with one call each (`xferWatch`),
 //! with a static descriptor: which captured variables the closure changes, how a reference to each

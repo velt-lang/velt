@@ -1,6 +1,6 @@
 // A function called for a task (`spawn(start(box, job))`) gives a closure to a `spawn` of its own
-// while the transfer of what it was called with is open: at a typed place the closure is a copy by
-// design there too, and one in an `unknown` is reported (#7121, #7291).
+// while the transfer of what it was called with is open: it is reported, at a typed place as in an
+// `unknown` (#7121, #7291, #7455).
 // requires: unwinding
 import { catchPanic } from "velt/task";
 
@@ -36,10 +36,11 @@ async function main() {
     f();
     return other;
   };
-  console.log(await spawn(typed(held)), held.n);
-  try {
-    console.log(await catchPanic(async () => await spawn(hidden(held))));
-  } catch (p) {
-    console.log((p as Error).message.replace(/ \(at [^)]*\)/, "").replace(/: each.*/, ""));
+  for (const way of [typed, hidden]) {
+    try {
+      console.log(await catchPanic(async () => await spawn(way(held))));
+    } catch (p) {
+      console.log((p as Error).message.replace(/ \(at [^)]*\)/, "").replace(/: each.*/, ""));
+    }
   }
 }

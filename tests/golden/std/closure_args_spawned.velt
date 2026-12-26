@@ -1,8 +1,7 @@
 // check: also with VELT_THREADS=4
 // Two closures given to one call capture the same object, one changing its inside (#4967), and
-// the call is spawned: the task gets its own copy of the object (spawn transfers what crosses,
-// copying what the program still uses), which both closures share; the caller's object is not
-// changed. JS has no threads: Node, running the call in place, prints `12 2`.
+// the call is spawned: the object goes to the task with both, which share it there. The caller is done
+// with it (were it not, the closure that changes it would be reported, #7455).
 class Bag {
   items: i64[] = [];
 }
@@ -23,5 +22,5 @@ async function main() {
       },
     ),
   );
-  console.log(got, bag.items.length);
+  console.log(got);
 }

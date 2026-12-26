@@ -103,6 +103,7 @@ impl FnCx<'_, '_> {
             self_ty: None,
             captures,
             shares_captures: false,
+            let_go: vec![],
             body: hir::Body { locals, block },
             throws: None,
             span,

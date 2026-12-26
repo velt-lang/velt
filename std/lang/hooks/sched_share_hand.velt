@@ -9,7 +9,8 @@
 // (#160). The holder forwards to the proxy from then on: the other task awaits a copy made here
 // and never uses the result object this task's holders see.
 
-import { fnAddress, futDrop, futPoll } from "velt/lang/intrinsics";
+import { fnAddress, futDrop, futPoll, inline, noInline } from "velt/lang/intrinsics";
+import { HANDING } from "./cell_handing";
 import * as al from "./sched_share_alias";
 import * as loc from "./sched_node_loc";
 import * as m from "./sched_mem";
@@ -68,6 +69,38 @@ export function handOver(f: usize, glue: usize): void {
   }
   // `f`'s own role ends here; the proxy's keeps the promise alive.
   sd.release(h, f);
+}
+
+/**
+ * The holder `g`, which the first share of a promise made: node `n` (its flags `fl`), or the leaf
+ * `leaf` it drives (0: none).
+ */
+@inline("always")
+export function firstShared(g: usize, leaf: usize, n: usize, fl: u32): usize {
+  if (HANDING.get() !== 0) {
+    bothLeave(leaf, g, n, fl);
+  }
+  return g;
+}
+
+/**
+ * A call for another task (cell_handing.velt) took the first share `g` of a promise. One that was
+ * handed over with what the call is given goes there with both holders: the one the call was given,
+ * and the one its state has (#7486). It is shared on this task now, so each is handed over as a
+ * holder is.
+ */
+@noInline
+function bothLeave(leaf: usize, g: usize, n: usize, fl: u32): void {
+  let glue: usize = 0;
+  if (leaf === 0) {
+    // (Also one that came from another task: a proxy there, which this task hands on.)
+    if ((fl & tr.HANDED_OVER) === 0) {
+      return;
+    }
+    glue = (fl & x.EXT) !== 0 ? m.ld(x.get(n) + x.X_TRANSFER) : 0;
+  }
+  tr.schedTransfer(leaf !== 0 ? leaf : n + nd.N_HEAD, glue);
+  handOver(g, glue);
 }
 
 /**

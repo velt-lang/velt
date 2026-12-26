@@ -10,22 +10,27 @@ import {
   addressStore,
   fnAddress,
   noInline,
+  noteStdUse,
   stateDrop,
   strBorrowedWords,
 } from "velt/lang/intrinsics";
 import {
   ASK,
+  CAPTURED,
   current,
+  deferIn,
   GIVEN,
   HANDED,
   MODE,
+  ONE,
+  ONE_CELL,
   WATCHES,
   xferActive,
-  xferDefer,
   xferHere,
   xferRecord,
 } from "velt/lang/hooks/transfer";
-import { ld, lookup, st, W } from "velt/lang/hooks/transfer_table";
+import { release } from "#xfer-mem";
+import { holdsEither, ld, lookup, note, st, W } from "velt/lang/hooks/transfer_table";
 
 // Keys of the map that are no object's address, nor one with `WATCHED`.
 /** An async closure that may change something through a closure it captured is among what crosses. */
@@ -147,21 +152,23 @@ function reportHeld(v: usize): void {
   const line = textAt(text, from, true);
   const place = line === "" ? "" : ` (at ${textAt(d + D_FILE, d, false)}:${line})`;
   const still = whole ? "the closure" : "the variable";
-  // A copy of the closure alone may be what is meant: `spawn` makes one where the type tells of it.
-  const copy = whole ? ", or give it to `spawn` where its type is a function for a copy" : "";
   panic(
-    `a closure that changes captured \`${name}\`${place} went to another task, and ${still} is still held by the task that made it: each would change a copy of its own; let go of it before, or share \`${name}\` with \`shared(...)\`${copy}`,
+    `a closure that changes captured \`${name}\`${place} went to another task, and ${still} is still held by the task that made it: each would change a copy of its own. Return what the task computes and use that, share what changes (a \`shared(new Mutex(...))\` or an \`Atomic\`), or keep this work on one task`,
   );
 }
 
-/** Holds object `p` until the transfer of block `t` ends and asks then, once for each object. */
+/**
+ * Holds object `p` until the transfer of block `t` ends and asks then, once for each object. Not one
+ * this transfer made: with the environment's copy it is not the maker's.
+ */
 function hold(t: usize, p: usize, v: usize): void {
   if (t == 0) {
     // Outside a transfer nothing is released later.
     return reportHeld(v);
   }
   const key = p | WATCHED;
-  if (lookup(t, key) != 0) {
+  const one = ld(t + ONE);
+  if (one == key || holdsEither(t, p, key)) {
     return;
   }
   if ((v & 1) == 0 && (word(v + V_PLACE) & V_LOCKED) != 0) {
@@ -172,9 +179,44 @@ function hold(t: usize, p: usize, v: usize): void {
       addressStore<u64>(p - W, word(p - W) + 1);
     }
   }
-  xferRecord(key, key);
-  xferDefer(key, v);
-  st(t + WATCHES, fnAddress(releaseWatched));
+  if (one == 0) {
+    st(t + ONE, key);
+    st(t + ONE + W, v);
+    if ((v & 1) == 0 && (word(v + V_PLACE) & V_CELL) != 0) {
+      st(t + ONE_CELL, p);
+    }
+    st(t + WATCHES, fnAddress(releaseWatched));
+    return;
+  }
+  note(t, key, key);
+  deferIn(t, key, v);
+}
+
+/**
+ * Is a closure whose descriptor starts with `head` asked about in the transfer of block `t` (0: none),
+ * of what isn't the function value of a spawned call? `own`: it changes only its own object.
+ */
+function asked(t: usize, head: usize, own: bool): bool {
+  if (t != 0) {
+    if ((head & D_CARRIES) != 0) {
+      xferRecord(WATCHING, WATCHING);
+    }
+    // What a `read` callback's caller holds stays on this thread; copies made by design are silent.
+    if (ld(t + MODE) != 0 || lookup(t, COPIED) != 0) {
+      return false;
+    }
+  }
+  const given = t == 0 ? 0 : ld(t + GIVEN);
+  // An arrow and its own object hold each other, so handed over as what it is it isn't asked about.
+  const plain = given == 0 || (given == HANDED && !own);
+  if (own) {
+    return plain;
+  }
+  return (
+    (head & D_ASYNC) != 0 ||
+    ((head & D_ALONE) != 0 && plain) ||
+    (t != 0 && lookup(t, WATCHING) != 0)
+  );
 }
 
 /**
@@ -186,29 +228,26 @@ function hold(t: usize, p: usize, v: usize): void {
  */
 @noInline
 export function xferWatch(env: usize, d: usize): void {
+  noteStdUse("watchedClosures");
+  // Not a copy that stays on this thread, where a copy of a closure shares its variables.
+  if ((env & 1) == 0 || (xferActive() && !xferHere())) {
+    watch(env, d);
+  }
+}
+
+/** `xferWatch` of one that leaves this thread, or is copied on its way. */
+@noInline
+function watch(env: usize, d: usize): void {
   const t = xferActive() ? current() : 0;
   const copied = (env & 1) != 0;
-  // Not a copy that stays on this thread, where a copy of a closure shares its variables.
-  if (copied && (t == 0 || xferHere())) {
-    return;
-  }
   const at = env & ~WATCHED;
   const head = ld(d);
-  if (t != 0) {
-    if ((head & D_CARRIES) != 0) {
-      xferRecord(WATCHING, WATCHING);
-    }
-    // What a `read` callback's caller holds stays on this thread; copies made by design are silent.
-    if (ld(t + MODE) != 0 || lookup(t, COPIED) != 0) {
+  const own = (head & D_OWN) != 0;
+  if (t != 0 && ld(t + GIVEN) == CAPTURED) {
+    if (own || (head & D_SELF) == 0) {
       return;
     }
-  }
-  const given = t == 0 ? 0 : ld(t + GIVEN);
-  const own = (head & D_OWN) != 0;
-  // An arrow and its own object hold each other, so handed over as what it is it isn't asked about.
-  const plain = given == 0 || (given == HANDED && !own);
-  const asked = own ? plain : (head & D_ASYNC) != 0 || ((head & D_ALONE) != 0 && plain);
-  if (!asked && (own || t == 0 || lookup(t, WATCHING) == 0)) {
+  } else if (!asked(t, head, own)) {
     return;
   }
   const ring = copied && (head & D_RING) != 0;
@@ -219,87 +258,123 @@ export function xferWatch(env: usize, d: usize): void {
       continue;
     }
     const p = ld(at + ((word(v + V_PLACE) & 0xffff_ffff) as usize));
-    // One this transfer made, with the environment's copy, is not the maker's.
-    if (p != 0 && !heldOnce(p, v) && (t == 0 || lookup(t, p) != p)) {
+    if (p != 0 && !heldOnce(p, v)) {
       hold(t, p, v);
     }
   }
   // One that changes something only through a closure it captured leaves the report to that.
-  if (
-    (head & D_SELF) != 0 &&
-    !ring &&
-    (copied || !heldOnce(at, d | 1)) &&
-    (t == 0 || lookup(t, at) != at)
-  ) {
+  if ((head & D_SELF) != 0 && !ring && (copied || !heldOnce(at, d | 1))) {
     hold(t, at, d | 1);
   }
 }
 
 /**
- * Gives back the watched object in the pair at `at`, and clears its word, where nothing else holds
- * it; where something does, reports its closure if this is the `last` time it is asked.
+ * Gives back object `p`, watched for `v`, where nothing else holds it: whether it did. Its drop glue
+ * reads it from the word at `at`.
  */
-function askWatched(at: usize, last: bool): void {
-  const p = ld(at) & ~WATCHED;
-  const v = ld(at + W);
+function giveBack(p: usize, v: usize, at: usize): bool {
   if (!heldOnce(p, v)) {
-    if (last) {
-      reportHeld(v);
-    }
-    return;
+    return false;
   }
-  st(at, p);
   if ((v & 1) == 0 && (word(v + V_PLACE) & V_LOCKED) != 0) {
     locked(current(), ld(v), p, GIVE);
-  } else {
-    // SAFETY: an environment starts with its drop function; a variable's glue takes the word that
-    // holds the reference.
-    unsafe {
-      if ((v & 1) != 0) {
-        stateDrop(ld(p), p);
-      } else {
-        stateDrop(ld(v), at);
-      }
+    return true;
+  }
+  st(at, p);
+  // SAFETY: an environment starts with its drop function; a variable's glue takes the word that
+  // holds the reference.
+  unsafe {
+    if ((v & 1) != 0) {
+      stateDrop(ld(p), p);
+    } else {
+      stateDrop(ld(v), at);
     }
   }
-  st(at, 0);
+  return true;
+}
+
+/** Gives up the reference to object `p`, watched for `v`, that something else holds too. */
+function letGo(p: usize, v: usize): void {
+  if ((v & 1) == 0 && (word(v + V_PLACE) & V_LOCKED) != 0) {
+    locked(current(), ld(v), p, GIVE);
+    return;
+  }
+  // SAFETY: the count word that `hold` counted up.
+  unsafe {
+    addressStore<u64>(p - W, word(p - W) - 1);
+  }
 }
 
 /**
- * Releases the pairs block `t` deferred (their list and number at `ASK`), watched objects among
- * them, and then asks these (`askWatched`). One watched object may hold another, so this goes on,
- * there and back, until none is given back; then what is left is reported.
+ * Releases the pairs block `t` deferred (their list and number at `ASK`), and then asks the watched
+ * objects, the one at `ONE` and those among the pairs (`giveBack`). One may hold another, so this
+ * goes on, there and back, until none is given back; then the first that is left is reported.
  */
 @noInline
 function releaseWatched(t: usize): void {
   const list = ld(t + ASK);
   const n = ld(t + ASK + W);
+  // Taken out of the block first: the drop glue may transfer a value itself.
+  let one = ld(t + ONE) & ~WATCHED;
+  const v = ld(t + ONE + W);
+  st(t + ONE, 0);
+  st(t + ONE_CELL, 0);
+  let left: usize = 0;
   for (let i: usize = 0; i < n; i++) {
     const at = list + i * 2 * W;
-    if ((ld(at) & WATCHED) == 0) {
+    if ((ld(at) & WATCHED) != 0) {
+      left++;
+    } else {
       // SAFETY: `xferDefer` stored the object and its drop glue, a reference the transfer owns.
       unsafe {
         stateDrop(ld(at + W), at);
       }
     }
   }
-  let freed = true;
+  if (giveBack(one, v, t + ASK)) {
+    one = 0;
+  }
   let up = true;
-  while (freed) {
-    freed = false;
+  while (left != 0) {
+    const before = left;
     for (let i: usize = 0; i < n; i++) {
       const at = list + (up ? i : n - 1 - i) * 2 * W;
-      if ((ld(at) & WATCHED) != 0) {
-        askWatched(at, false);
-        freed = freed || ld(at) == 0;
+      const p = ld(at);
+      if ((p & WATCHED) != 0 && giveBack(p & ~WATCHED, ld(at + W), at)) {
+        st(at, 0);
+        left--;
       }
     }
+    if (one != 0 && giveBack(one, v, t + ASK)) {
+      one = 0;
+    } else if (left == before) {
+      break;
+    }
     up = !up;
+  }
+  if (one != 0 || left != 0) {
+    leftHeld(list, n, one, v);
+  }
+}
+
+/**
+ * Reports the first of the watched objects something else holds: `one`, for `v` (0: none), or one of
+ * the `n` pairs at `list`. The transfer lets go of them and of its list before.
+ */
+@noInline
+function leftHeld(list: usize, n: usize, one: usize, v: usize): void {
+  let held: usize = 0;
+  if (one != 0) {
+    held = v;
+    letGo(one, v);
   }
   for (let i: usize = 0; i < n; i++) {
     const at = list + i * 2 * W;
     if ((ld(at) & WATCHED) != 0) {
-      askWatched(at, true);
+      held = held == 0 ? ld(at + W) : held;
+      letGo(ld(at) & ~WATCHED, ld(at + W));
     }
   }
+  release(list, n * 2 * W);
+  reportHeld(held);
 }

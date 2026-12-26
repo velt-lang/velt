@@ -184,6 +184,7 @@ fn signature(f: &FnDef, w: &mut Writer) {
         self_ty,
         captures,
         shares_captures,
+        let_go: _, // Of the body.
         body: Body { locals, block: _ },
         throws,
         span: _,

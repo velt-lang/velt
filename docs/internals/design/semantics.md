@@ -435,12 +435,16 @@ reaches it through one of the places above, never through a runtime hook of its 
   the transfer ends, a closure in it that changes a captured variable, itself or through a
   closure it captured, panics while the task that made it still holds the closure or the variable
   (`Program::closure_changes`, velt_vir `lower/glue/closure_left.rs`). Held is enough, also where
-  the task doesn't use it again. A variable the closure alone owns lies in its environment: then it is
+  the task doesn't use it again; but what it names on no path after a `spawn` is let go of there
+  (`FnDef::let_go`, velt_sema `moves/going.rs`), a pattern's hidden variable too. Not one whose end the program may see (velt_vir
+  `lower/end_seen.rs`), nor one a
+  name, a loop or a closure refers into. A variable the closure alone owns lies in its environment: then it is
   the closure that is asked about. A change is also one a captured object's method makes (`m.set(k, v)`),
-  unless the analysis saw the closure cross. A plain closure in what the program gives its own `spawn`
-  isn't reported at a place whose type says that there is a function, nor is one in what it puts in
-  `shared(...)`: these are copies by design. One reached through an `any` or `unknown` is, whatever
-  else the value holds. An arrow in a class field is reported for changing `this` only where the value
+  unless the analysis saw the closure cross. What a spawned call
+  captured, and the object a method is called on, are asked about whatever the arguments are (#7455): `spawn(run(1))` and `spawn(run(counter()))`
+  report a closure `run` captured alike, before the call makes the task's state of it (velt_vir
+  `lower/spawn_args.rs`). An argument the program gives its own `spawn` is reported as
+  anything else that crosses; what it puts in `shared(...)` isn't: that is a copy by design. An arrow in a class field is reported for changing `this` only where the value
   crosses as an `any` (thrown, rejected with), and not given to the program's own `spawn`: the two
   hold each other, so the counts don't tell whether anything else holds them. Where the analysis does not follow a path, the transfer at the boundary
   still copies what is shared, and the many-threads check (`lower/glue/many.rs`) panics on the
@@ -448,8 +452,8 @@ reaches it through one of the places above, never through a runtime hook of its 
   only by the analysis.
 - **Changes lost to a copy are errors.** A sync closure that changes what it captured and is sent
   to another task on a channel would run on a copy, so it is an error, as for an async closure,
-  and a library's spawn is checked the same way. A closure the program spawns itself runs on its
-  own copy and may change it. What is installed on the workers is checked further (#5224,
+  and a library's spawn is checked the same way. A closure the program gives its own `spawn`
+  may change what it captured: it moves there, or is reported where its maker still has that. What is installed on the workers is checked further (#5224,
   #5423): a function value that code calls may be one the program keeps in a field, an array, a
   map or a module variable, so one of those that changes what it captured is an error too
   (`ownership/local_async/worker_held.rs`), when it may get to a worker (`holds.rs`). A worker has

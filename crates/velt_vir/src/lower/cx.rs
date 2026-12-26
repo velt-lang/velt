@@ -47,6 +47,9 @@ pub(super) struct Cx<'h> {
     /// The generic unions a method called through `any` by name returns, built on first use
     /// (any_generator.rs `generic_union_boxed`).
     pub(super) any_call_unions: std::cell::OnceCell<FxHashSet<DefId>>,
+    /// Does a closure of the program capture what may lead to a promise (spawn_reach.rs
+    /// `captures_promise`)? Once asked.
+    pub(super) promise_captured: Option<bool>,
     /// Does a function of the program take kept `never` arguments (never_args.rs)?
     pub(super) never_taken: std::cell::OnceCell<bool>,
     /// Report each use of a captured variable's cell to the debug runtime (`cell_checks`).
@@ -307,6 +310,8 @@ pub(super) struct Cx<'h> {
     /// Has the program a `[Symbol.dispose]` whose code may look at a container of its own
     /// (`drop_may_dispose`, disposes.rs), found on first use.
     pub(super) program_disposes: Option<bool>,
+    /// Does a closure of the program capture a value whose end it may see (end_seen.rs)?
+    pub(super) captured_ends: Option<bool>,
     /// The tags one error union's members have in another, where only these differ (widen.rs).
     pub(super) new_tags: FxHashMap<(TyId, TyId), Option<Rc<[u32]>>>,
     /// Memoized `reaches_dispose` answers per type (disposes.rs).

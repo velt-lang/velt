@@ -693,6 +693,7 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
             .map(|t| t.ty),
         captures: vec![],
         shares_captures: false,
+        let_go: vec![],
         body: hir::Body {
             locals: frame.locals,
             block,

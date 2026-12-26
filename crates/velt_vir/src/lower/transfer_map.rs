@@ -16,11 +16,10 @@
 use velt_common::std_hooks::hook_index;
 use velt_sema::hir::TyId;
 
-use super::glue::Glue;
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
-use super::{cint, Cx, FnLower};
+use super::{cint, FnLower};
 use crate::tls::TlsCall;
-use crate::vir::{BinOp, BlockId, Local, Operand, Place, Rvalue, Terminator, Ty};
+use crate::vir::{BinOp, BlockId, Operand, Place, Rvalue, Ty};
 
 /// What `xferFind` returns outside a transfer.
 pub(in crate::lower) const NO_TRANSFER: i128 = 1;
@@ -30,30 +29,9 @@ const STAYS: i128 = 0x8000_0000;
 
 // What `xferSpawned` is told (std's `GIVEN`).
 const ENDED: i128 = 0;
-const SPAWNED: i128 = 1;
 const WHOLE: i128 = 2;
 const HANDED: i128 = 3;
-
-impl Cx<'_> {
-    /// `glue`, one that clones or transfers what an `any` holds, in the `any` table of `ty`: a value
-    /// with functions in it is reached there by a type that doesn't tell of them, so they are
-    /// reported also in what the program gives its own `spawn` ([`FnLower::xfer_given`]).
-    pub(in crate::lower) fn untold_glue(&mut self, glue: Glue, ty: TyId) -> Glue {
-        let to = match glue {
-            Glue::DynClone => Glue::UntoldClone,
-            Glue::DynTransfer => Glue::UntoldTransfer,
-            _ => return glue,
-        };
-        let told = self.hir.closure_changes().is_empty()
-            || !(self.hir.hooks_demanded()).contains(hook_index::xfer_begin)
-            || !self.reaches_fn(ty);
-        if told {
-            glue
-        } else {
-            to
-        }
-    }
-}
+const CAPTURED: i128 = 4;
 
 impl FnLower<'_, '_> {
     /// Can a transfer be open where this call runs? Not in a program built without std, nor in
@@ -142,17 +120,14 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// Is a value of type `ty` that the program gives its own `spawn` a copy by design? The task
-    /// works on a copy of it, as documented, and so do the plain functions in it: a change one
-    /// makes is the copy's. So is what an arrow in a class field changes of its own object. Of
-    /// what lies in an `any` or `unknown` in it, which doesn't say that there is a function, only
-    /// the latter (`Cx::untold_glue`).
+    /// Is something said of a value of type `ty` that the program gives its own `spawn`? Where it may
+    /// hold a function.
     fn given(&mut self, ty: TyId) -> bool {
         self.cx.reaches_fn(ty)
     }
 
-    /// Says what is transferred next: a copy by design ([`SPAWNED`], [`WHOLE`]), or no more
-    /// ([`ENDED`]). Std's own code gives nothing by design.
+    /// Says what is transferred next: a copy by design ([`WHOLE`]), what a task gets
+    /// ([`HANDED`], [`CAPTURED`]), or no more ([`ENDED`]). Std's own code says nothing.
     fn xfer_spawned(&mut self, on: i128) {
         if !self.in_std() {
             self.xfer_say(on);
@@ -174,10 +149,30 @@ impl FnLower<'_, '_> {
         let ty = self.sub(ty);
         let given = self.given(ty);
         if given {
-            self.xfer_spawned(SPAWNED);
+            self.xfer_spawned(HANDED);
         }
         f(self);
         if given {
+            self.xfer_spawned(ENDED);
+        }
+    }
+
+    /// Of what is transferred from here on (`on`) no closure is reported, or from here on they are
+    /// again.
+    pub(in crate::lower) fn xfer_quiet(&mut self, on: bool) {
+        self.xfer_spawned(if on { WHOLE } else { ENDED });
+    }
+
+    /// `f`, inside a transfer, transfers the function value of type `ty` a spawned call runs: a closure
+    /// it captured that its maker still holds is reported, whatever the call is given (#7455).
+    pub(in crate::lower) fn xfer_captured(&mut self, ty: TyId, f: impl FnOnce(&mut Self)) {
+        let ty = self.sub(ty);
+        let tells = self.given(ty);
+        if tells {
+            self.xfer_spawned(CAPTURED);
+        }
+        f(self);
+        if tells {
             self.xfer_spawned(ENDED);
         }
     }
@@ -207,7 +202,16 @@ impl FnLower<'_, '_> {
     pub(in crate::lower) fn transfer_spawned(&mut self, v: Operand, ty: TyId) -> Operand {
         let ty = self.sub(ty);
         if !self.dead() && self.given(ty) && self.cx.root_transfers(ty) {
-            self.xfer_spawned(SPAWNED);
+            self.xfer_spawned(HANDED);
+        }
+        self.transfer_value(v, ty)
+    }
+
+    /// [`Self::transfer_value`] of a value a spawned async literal captured ([`Self::xfer_captured`]).
+    pub(in crate::lower) fn transfer_captured(&mut self, v: Operand, ty: TyId) -> Operand {
+        let ty = self.sub(ty);
+        if !self.dead() && self.given(ty) && self.cx.root_transfers(ty) {
+            self.xfer_spawned(CAPTURED);
         }
         self.transfer_value(v, ty)
     }
@@ -219,24 +223,6 @@ impl FnLower<'_, '_> {
             self.xfer_spawned(WHOLE);
         }
         self.transfer_value(v, ty)
-    }
-
-    /// `Glue::UntoldClone` and `Glue::UntoldTransfer`: `glue` of the data pointer `data` of an `any`
-    /// that holds a `ty`, in which nothing is a copy by design because a `spawn` was given it.
-    pub(in crate::lower) fn untold_body(&mut self, glue: Glue, data: Local, ty: TyId) {
-        let was = hooks::xfer_untold(self, Construct::Transfer).emit(self);
-        let was = self.rvalue_temp(Ty::U8, Rvalue::Use(was.op()));
-        let data = Operand::Copy(Place::local(data));
-        let out = self.call_glue(glue, ty, vec![data]);
-        let out = self.rvalue_temp(Ty::Ptr, Rvalue::Use(out));
-        let on = Rvalue::Binary(BinOp::Ne, was, cint(0, Ty::U8));
-        let on = self.rvalue_temp(Ty::Bool, on);
-        let done = self.new_block();
-        self.when(on, done);
-        self.xfer_spawned(SPAWNED);
-        self.goto(done);
-        self.switch_to(done);
-        self.terminate(Terminator::Return(out));
     }
 
     /// The closure whose environment is at `env` is transferred, described by `d`
