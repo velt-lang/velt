@@ -637,6 +637,12 @@ impl<'p, 't> Solver<'p, 't> {
             Source::Slot(d, k) => self.yes.contains(&Node::Slot(*d, *k)),
             _ => false,
         });
+        if super::ask::explains() {
+            eprintln!(
+                "can_throw: accessors read through a view: {} of {:?}",
+                self.out.views, self.views
+            );
+        }
         self.out.held = self.held();
         self.out.texts = self.yes.contains(&Node::Text);
         for d in self.out.plain.clone() {

@@ -1,0 +1,19 @@
+// An error of std's own class, caught and thrown again, is reported by the name of the class Node
+// throws: `TypeError`, not `UrlError [TypeError]`.
+class Mine extends SyntaxError {}
+try {
+  throw new Mine("own");
+} catch (e) {
+  console.log((e as Error).name);
+}
+try {
+  JSON.parse("[1 2]");
+} catch (e) {
+  console.log(e instanceof SyntaxError);
+}
+try {
+  new URL("x y");
+} catch (e) {
+  console.log(e instanceof TypeError);
+  throw e;
+}
