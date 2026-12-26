@@ -286,3 +286,67 @@ fn a_constant_of_a_pure_hook_is_no_module_state_with_the_library() {
 fn a_static_field_of_a_pure_hook_is_no_module_state_with_the_library() {
     counts_on_through_the_reload_that_takes_the_library(STATIC_WATCHED, "std/lang/string/fill");
 }
+
+/// A count in module state, and a `main` that calls std's string hooks and can throw, for which the
+/// program unwinds: a call of a hook compiled in may too, and one through the library's entry can't,
+/// so `main` is other code with the library, as is std's report of what it throws.
+const MAIN_WATCHED: &str = r#"let n: i64 = 0;
+
+async function main() {
+  const args = [" ", process.argv.length.toString(), " a "].join("").trim().toUpperCase();
+  if (process.argv.length > 99) throw new Error(args);
+  console.log(`main ${args}`);
+  setInterval(() => {
+    n += 1;
+    console.log(`A ${n}`);
+  }, 100);
+  await sleep(1_000_000_000);
+}
+"#;
+
+/// A reload that takes the library would restart this program (`main` changed), though the edit
+/// leaves `main` alone: it is built again with the modules compiled in, and the count goes on
+/// (`driver::decline_library`). Every save after it swaps too, and one that edits `main` restarts.
+#[test]
+fn a_reload_the_library_would_restart_goes_without_it() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    std::fs::write(dir.join("main.velt"), MAIN_WATCHED).unwrap();
+    fill(
+        dir,
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std"),
+    );
+    let cache = dir.join("cache").display().to_string();
+    // Every save is checked cold, as one that adds a declaration is.
+    let env = [
+        ("VELT_BUILD_CACHE", cache.as_str()),
+        ("VELT_DEV_WARM", "off"),
+    ];
+    let dev = reload_support::Dev::start_with_env(dir, &["-v"], &env);
+    dev.wait_stderr(Default::default(), "hook library is linked and open")
+        .unwrap();
+    let count = |tag: &str| -> u64 { dev.stdout_after(tag).unwrap().trim().parse().unwrap() };
+    let mut before = count("A ");
+    for tag in ["B ", "C "] {
+        let mark = dev.mark();
+        let next = MAIN_WATCHED.replace("`A ", &format!("`{tag}"));
+        std::fs::write(dir.join("main.velt"), next).unwrap();
+        dev.wait_stderr(mark, "velt dev: hot-swapped").unwrap();
+        let after = count(tag);
+        assert!(
+            after > before,
+            "{tag}{after} after {before}:\n{}",
+            dev.transcript()
+        );
+        before = after;
+    }
+    let said = dev.stderr_since(Default::default());
+    let without = |l: &&String| l.contains("hook library the program would restart: again");
+    assert_eq!(said.iter().filter(without).count(), 1, "{said:?}");
+    assert!(!said.iter().any(|l| l.contains("restarted")), "{said:?}");
+    let mark = dev.mark();
+    let edited = MAIN_WATCHED.replace("main ${", "now ${");
+    std::fs::write(dir.join("main.velt"), edited).unwrap();
+    dev.wait_stderr(mark, "velt dev: restarted (main changed")
+        .unwrap();
+}
