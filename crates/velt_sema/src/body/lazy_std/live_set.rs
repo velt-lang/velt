@@ -31,7 +31,9 @@ impl LiveSet {
 
     #[inline]
     pub(crate) fn contains(&self, d: &DefId) -> bool {
-        (self.0.bits.get(d.0 as usize / 64)).is_some_and(|w| w >> (d.0 % 64) & 1 != 0)
+        let is = (self.0.bits.get(d.0 as usize / 64)).is_some_and(|w| w >> (d.0 % 64) & 1 != 0);
+        debug_assert_eq!(is, self.0.set.contains(d), "ICE: a live set's bits: {d:?}");
+        is
     }
 
     pub(crate) fn set(&self) -> &FxHashSet<DefId> {

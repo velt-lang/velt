@@ -147,7 +147,8 @@ pub(crate) fn erase(
         object_impls,
         ..
     } = cx;
-    for def in defs.iter_mut().flatten() {
+    let renumbers = !merged.is_empty();
+    for def in (renumbers.then(|| defs.iter_mut()).into_iter().flatten()).flatten() {
         match def {
             Def::Fn(f) => crate::union_layouts::renumber_block(&mut f.body.block, ty, &merged),
             Def::Global(g) => crate::union_layouts::renumber_expr(&mut g.init, ty, &merged),

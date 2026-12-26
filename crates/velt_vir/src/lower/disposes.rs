@@ -88,7 +88,7 @@ impl Cx<'_> {
         let hir::Def::Adt(a) = self.hir.def(d) else {
             return false;
         };
-        let Some(m) = a.dispose.filter(|_| !a.absent) else {
+        let Some(m) = a.dispose else {
             return false;
         };
         let std = match self.hir.def(m) {

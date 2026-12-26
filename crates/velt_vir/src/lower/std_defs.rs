@@ -97,7 +97,7 @@ impl<'h> Cx<'h> {
             for (i, d) in hir.all_defs(o).iter().enumerate() {
                 let name = match d {
                     hir::Def::Fn(f) => f.name.as_str(),
-                    hir::Def::Adt(a) if !a.absent => a.name.as_str(),
+                    hir::Def::Adt(a) => a.name.as_str(),
                     _ => continue,
                 };
                 defs.by_name.entry(name).or_insert(DefId(i as u32));
@@ -182,20 +182,10 @@ impl<'h> Cx<'h> {
         })
     }
 
-    /// The type with fields and the qualified name `name`, loaded or not.
+    /// The type with fields and the qualified name `name`, if the program has it.
     pub(in crate::lower) fn class_named(&self, name: &str) -> Option<DefId> {
         super::record::answer("class_named", name, |o| {
             self.def_where(o, |d| matches!(d, hir::Def::Adt(a) if a.name == name))
-        })
-    }
-
-    /// [`Self::class_named`] whose module the program loads.
-    pub(in crate::lower) fn class_loaded(&self, name: &str) -> Option<DefId> {
-        super::record::answer("class_loaded", name, |o| {
-            self.def_where(
-                o,
-                |d| matches!(d, hir::Def::Adt(a) if !a.absent && a.name == name),
-            )
         })
     }
 

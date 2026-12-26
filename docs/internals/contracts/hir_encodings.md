@@ -2823,13 +2823,14 @@ The full contract of the `Intrinsic` variants whose doc in `hir/intrinsic.rs` is
 
 ## Absent definitions (additive)
 
-`Def::Absent` stands in `Program::defs` for a function or module constant of std's unit in a std
+`Def::Absent` stands in `Program::defs` for a definition of std's unit in a std
 module the program doesn't load, in a build by units (`VELT_UNITS=2`;
 docs/internals/design/build-architecture.md "Units in sema"). std's unit holds every std module,
 and a build with std loaded on demand has none of these definitions: no code the program has calls
-or reads one. Types stay, whatever their module: the program's tables name types of every module
-(`Program::impls` among them), and an implementation for a type of such a module may list absent
-methods, which lowering never builds (the program has no value of that type). Sema marks them
+or reads one, and no value is of such a type. The program's tables name them all the same:
+`Program::impls` lists what every type of std implements, by absent types, for absent interfaces and
+with absent methods, and the type table has types of absent definitions. Lowering asks nothing of
+those but what it looks for them by, and never builds them. Sema marks them
 without decoding them from the unit (`finalize::mark_absent`). Lowering and every other reader of
 `Program::defs` skip them like a definition of a kind they don't handle; reaching one through a
 call or a read is an internal error.

@@ -21,20 +21,13 @@ fn mark_absent(cx: &mut Ctx) -> Vec<bool> {
         return vec![];
     }
     let base = (cx.unit_base as usize).min(cx.defs.len());
-    // Functions and constants only: the program's tables name types of every module (an
-    // implementation's type, which lowering's scans of `Program::impls` read), so types stay,
-    // but in a check nothing lowers (`CheckOptions::check_only`).
-    let types = cx.lazy.check_only;
-    let code = |i: usize| {
-        use crate::units::kind;
-        match cx.unit_sums.places.get(i).map(|p| p.0) {
-            Some(kind::FN | kind::GLOBAL) => true,
-            Some(kind::ADT | kind::ENUM) => types,
-            _ => false,
-        }
-    };
+    // Types too: `Program::impls` still lists what they implement, but no value is of one. An object
+    // type without a name is of the first of std's modules that writes it, and another may too: one
+    // that live code has stays, whatever its module.
+    let named = live_types(cx);
     let absent: Vec<bool> = (0..base)
-        .map(|i| code(i) && !crate::body::lazy_std::exists(cx, DefId(i as u32)))
+        .map(|i| DefId(i as u32))
+        .map(|d| !crate::body::lazy_std::exists(cx, d) && !named.contains(&d))
         .collect();
     let show = std::env::var_os("VELT_UNITS_ABSENT").is_some();
     for (i, _) in absent.iter().enumerate().filter(|(_, a)| **a) {
@@ -43,12 +36,48 @@ fn mark_absent(cx: &mut Ctx) -> Vec<bool> {
             match &cx.info[i] {
                 DefInfo::Fn(f) => eprintln!("velt-units: absent {i} {}", f.name),
                 DefInfo::Global(g) => eprintln!("velt-units: absent {i} {}", g.qual_name),
+                DefInfo::Adt(a) => eprintln!("velt-units: absent {i} {}", a.qual_name),
+                DefInfo::Iface(a) => eprintln!("velt-units: absent {i} {}", a.qual_name),
                 _ => {}
             }
         }
         cx.defs.mark_absent(i);
     }
     absent
+}
+
+/// The types of std's unit that the program's code has values of, as the live walk found them, with
+/// those they are made of: the members of a union and the fields' types.
+fn live_types(cx: &Ctx) -> rustc_hash::FxHashSet<DefId> {
+    let mut named = rustc_hash::FxHashSet::default();
+    let mut seen = rustc_hash::FxHashSet::default();
+    let mut todo: Vec<DefId> = crate::body::lazy_std::live_defs_of_unit(cx);
+    while let Some(d) = todo.pop() {
+        let mut tys: Vec<hir::TyId> = match &cx.info[d.0 as usize] {
+            DefInfo::Adt(a) => a.fields.iter().map(|f| f.ty).chain(a.base).collect(),
+            DefInfo::Enum(e) => (e.variants.iter())
+                .flat_map(|v| v.payload.iter().copied())
+                .collect(),
+            DefInfo::Iface(i) => i.fields.iter().map(|f| f.ty).collect(),
+            DefInfo::Fn(_) | DefInfo::Global(_) => continue,
+        };
+        if !named.insert(d) {
+            continue;
+        }
+        while let Some(t) = tys.pop() {
+            if !seen.insert(t) {
+                continue;
+            }
+            let kind = cx.ty.kind(t);
+            if let hir::TyKind::Adt(d, _) | hir::TyKind::Dyn(d, _) = kind {
+                if d.0 < cx.unit_base && !named.contains(d) {
+                    todo.push(*d);
+                }
+            }
+            tys.extend(crate::types::contents(kind));
+        }
+    }
+    named
 }
 
 /// Returns the deferred std definitions nothing reached (`hir::Program::unchecked`), whose stubs
@@ -89,13 +118,7 @@ pub(crate) fn build_defs(cx: &mut Ctx) -> rustc_hash::FxHashSet<DefId> {
         }
         let def = match &cx.info[i] {
             DefInfo::Fn(_) | DefInfo::Global(_) => fixed_def(cx, i),
-            DefInfo::Adt(_) => {
-                let mut a = adt_def(cx, d, &mut memo);
-                if a.kind == hir::AdtKind::Class && !crate::body::lazy_std::exists(cx, d) {
-                    without_values(&mut a);
-                }
-                Some(Def::Adt(a))
-            }
+            DefInfo::Adt(_) => Some(Def::Adt(adt_def(cx, d, &mut memo))),
             DefInfo::Enum(_) => Some(Def::Enum(enum_def(cx, d))),
             DefInfo::Iface(_) => Some(Def::Interface(iface_def(cx, d))),
         };
@@ -134,19 +157,6 @@ pub(crate) fn finish_fn(cx: &mut Ctx, i: usize) {
             f.ret = r;
         }
     }
-}
-
-/// Class `a`, one of std's modules the program doesn't load (`mark_absent`), stays a type for the
-/// tables that name it, but no value is of it: no subclass of another class, whose objects'
-/// dispatch would otherwise call its methods, which are absent.
-fn without_values(a: &mut AdtDef) {
-    a.absent = true;
-    a.base = None;
-    a.inherited_inits.clear();
-    a.accessors.clear();
-    a.vtable.clear();
-    (a.ctor, a.dispose) = (None, None);
-    (a.to_string, a.to_json, a.inspect) = (None, None, None);
 }
 
 /// The definition of declared function or constant `i` that has no body (`None` for one without
@@ -439,7 +449,6 @@ fn adt_def(cx: &mut Ctx, d: DefId, memo: &mut FxHashMap<DefId, Vec<Option<hir::E
         declared_struct,
         c_struct,
         c_type,
-        absent: false,
         private_fields,
         opaque,
         base,

@@ -338,9 +338,6 @@ impl Cx<'_> {
             let hir::Def::Adt(a) = self.hir.def(s) else {
                 continue;
             };
-            if a.absent {
-                continue;
-            }
             if a.generics != 0 {
                 return None;
             }

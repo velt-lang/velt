@@ -378,7 +378,6 @@ impl<'p> Hashing<'p> {
             declared_struct,
             c_struct,
             c_type,
-            absent: _,
             private_fields,
             opaque,
             base,

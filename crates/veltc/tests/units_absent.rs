@@ -139,3 +139,65 @@ fn a_class_only_std_or_a_package_makes_objects_of_is_told() {
         );
     }
 }
+
+/// Programs whose code has values of object types that std writes without a name. Such a type is of the
+/// first of std's modules that writes it, which the program may not load, though another that it does
+/// load writes it too: `removeSync`'s options are of one the program has none of.
+const UNNAMED_TYPES: &[(&str, &str)] = &[
+    (
+        "import { removeSync } from \"velt/fs\";\n\
+         try { removeSync(\"no-such-file\"); } catch (e) { console.log((e as Error).name); }\n",
+        "Error\n",
+    ),
+    (
+        "import { mkdirSync, existsSync, removeSync } from \"velt/fs\";\n\
+         mkdirSync(\"made/in\", { recursive: true });\n\
+         console.log(existsSync(\"made/in\"));\n\
+         removeSync(\"made\", { recursive: true });\n\
+         console.log(existsSync(\"made\"));\n",
+        "true\nfalse\n",
+    ),
+    (
+        "const r = new Response(\"a\", { status: 201, headers: { b: \"c\" } });\n\
+         console.log(r.status, r.headers.get(\"b\"), await r.text());\n",
+        "201 c a\n",
+    ),
+    (
+        "const it = [1, 2][Symbol.iterator]();\n\
+         const first: any = it.next();\n\
+         console.log(first.value, structuredClone({ a: [new Date(0)] }).a[0].getTime());\n",
+        "1 0\n",
+    ),
+];
+
+/// None of them is refused by lowering, which would build it once more, whole, and say nothing of it to
+/// the user but the time.
+#[test]
+fn a_type_that_live_code_names_is_there_whatever_its_module() {
+    let dir = test_dir::TestDir::new();
+    let run = |args: &[&str], units: &str| {
+        let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .args(args)
+            .current_dir(dir.path())
+            .env("VELT_BUILD_CACHE", "off")
+            .env("VELT_UNITS", units)
+            .env("VELT_UNITS_DISK", dir.path().join("units"))
+            .env("VELT_UNITS_MAKE", "1")
+            .env("VELT_UNITS_SAY", "1")
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "{args:?}: {err}");
+        (String::from_utf8_lossy(&out.stdout).into_owned(), err)
+    };
+    let write = |text: &str| std::fs::write(dir.path().join("main.velt"), text).unwrap();
+    write("console.log(1);\n");
+    run(&["check", "main.velt"], "2");
+    for (src, prints) in UNNAMED_TYPES {
+        write(src);
+        let (out, err) = run(&["run", "main.velt"], "always");
+        assert!(err.contains("std's unit loaded from disk"), "{src}\n{err}");
+        assert!(!err.contains("built whole-program"), "{src}\n{err}");
+        assert_eq!(&out, prints, "{src}");
+    }
+}
