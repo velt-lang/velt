@@ -1,0 +1,18 @@
+// The program calls only `first` and `size`: a whole check checks the others all the same.
+export type Row = { name: string; fire: () => string };
+export type Opt = { a: number; b?: string };
+export function first(rows: Row[]): string {
+  return rows[0].name;
+}
+export function fireAll(rows: Row[]): void {
+  for (const row of rows) {
+    console.log(row.fire());
+  }
+}
+export function size(x: any): number {
+  return Object.keys(x).length;
+}
+export function look(x: any): string | undefined {
+  const o = x as Opt;
+  return o.b;
+}
