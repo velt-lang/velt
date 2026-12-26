@@ -5,16 +5,9 @@
 // with TLS.
 
 import { IoError } from "velt/io/error";
-import { noteStdUse } from "velt/lang/intrinsics";
+import { hookCall, noteStdUse } from "velt/lang/intrinsics";
 import { IoResult } from "velt/native/result";
 import * as fs from "velt/net/fd_socket";
-import {
-  freeServer,
-  newServer,
-  openServer,
-  serverError,
-  serverReady,
-} from "velt/net/tls/engine_server";
 import { FdTlsConn } from "velt/net/tls/fd_conn";
 import { installReactorOps, status } from "velt/net/tls/fd_reactor";
 import { TlsSession, TlsSessions } from "velt/net/tls/fd_session";
@@ -36,12 +29,12 @@ export class FdServerSessions implements TlsSessions {
   }
 
   [Symbol.dispose]() {
-    freeServer(this.server);
+    hookCall("tls_free_server", this.server);
   }
 
   /** The session of accepted socket `fd`; its handshake runs with its first operations. */
   open(fd: u64): TlsSession {
-    return new FdTlsConn(fd, openServer(this.server), (Date.now() as number) + HANDSHAKE_MS);
+    return new FdTlsConn(fd, hookCall("tls_open_server", this.server), (Date.now() as number) + HANDSHAKE_MS);
   }
 }
 
@@ -59,10 +52,10 @@ export async function listenTls(
   alpn: string,
   handed: u64,
 ): Promise<IoResult<u64> | null> throws IoError {
-  const server = newServer(cert, key, alpn);
+  const server = hookCall("tls_new_server", cert, key, alpn);
   const sessions = new FdServerSessions(server);
-  if (!serverReady(server)) {
-    const why = serverError(server);
+  if (!hookCall("tls_server_ready", server)) {
+    const why = hookCall("tls_server_error", server);
     if (why == "") {
       return null;
     }
