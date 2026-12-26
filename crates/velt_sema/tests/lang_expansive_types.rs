@@ -186,3 +186,54 @@ fn a_deep_type_that_does_not_grow_is_walked_to_its_end() {
          function main() {{ console.log(1); }}"
     ));
 }
+
+/// A method of the type itself runs only on its values, which are reported where they are made; a
+/// static one runs without any, so what it makes is reported there.
+#[test]
+fn a_static_member_that_makes_a_value_of_its_class_is_reported() {
+    let endless = "class N<X> { v: X | null = null; next: N<{ x: X }> | null = null; }\n";
+    for (class, main) in [
+        (
+            "class Host { n: N<number> | null = null;
+               static run(): void { const h = new Host(); console.log(h.n === null); } }",
+            "Host.run();",
+        ),
+        (
+            "class Host { n: N<number> | null = null;
+               static get one(): boolean { const h = new Host(); return h.n === null; } }",
+            "console.log(Host.one);",
+        ),
+        (
+            "class Host { n: N<number> | null = null;
+               static run(): boolean { const h = new Sub(); return h.n === null; } }
+             class Sub extends Host {}",
+            "console.log(Host.run());",
+        ),
+        (
+            "class Host { n: N<number> | null = null; run(): number { return 1; }
+               static run(): number { const h = new Host(); return h.run(); } }",
+            "console.log(Host.run());",
+        ),
+        (
+            "class Self<X> { v: X | null = null; next: Self<{ x: X }> | null = null;
+               static mk(): boolean { const h = new Self<number>(); return h.v === null; } }",
+            "console.log(Self.mk());",
+        ),
+    ] {
+        let e = err_src(&format!("{endless}{class}\n{main}\n"));
+        assert!(
+            e.contains("refers to itself at a growing type argument"),
+            "{class}\n{e}"
+        );
+        assert_eq!(e.matches("error:").count(), 1, "{class}\n{e}");
+    }
+    // Its own methods, accessors and constructor are none, where nothing makes a value.
+    ok_src(&format!(
+        "{endless}class Host {{ n: N<number> | null = null;
+           constructor() {{ this.n = null; }}
+           get empty(): boolean {{ return this.n === null; }}
+           other(): Host {{ return new Host(); }}
+           static none(): number {{ return 1; }} }}
+         console.log(Host.none());\n"
+    ));
+}

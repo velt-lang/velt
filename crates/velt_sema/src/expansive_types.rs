@@ -23,7 +23,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{Diagnostic, Span};
 
 use crate::ctx::Ctx;
-use crate::defs::DefInfo;
+use crate::defs::{DefInfo, FnKind};
 use crate::hir::{
     Callee, Def, DefId, Expr, ExprKind as E, Mentions, Program, TyId, TyKind, TyTable,
 };
@@ -59,11 +59,15 @@ fn check_with(cx: &mut Ctx, members: Vec<(DefId, Vec<TyId>)>) -> bool {
     }
     let bad = expansive.keys().map(|d| (*d, *d)).collect();
     let bad = reaching(&cx.ty.table, &members, bad);
-    // The methods of an expansive type itself (and the closures in them) run only on its
-    // values, which are reported where they are made.
+    // The methods and the constructor of an expansive type itself (and the closures in them) run
+    // only on its values, which are reported where they are made. A static one runs without any.
     let own_methods: FxHashSet<String> = (cx.info.iter())
         .filter_map(|i| match i {
-            DefInfo::Fn(f) if f.owner.is_some_and(|o| bad.contains_key(&o)) => Some(f.name.clone()),
+            DefInfo::Fn(f)
+                if f.kind != FnKind::Static && f.owner.is_some_and(|o| bad.contains_key(&o)) =>
+            {
+                Some(f.name.clone())
+            }
             _ => None,
         })
         .collect();
@@ -73,7 +77,7 @@ fn check_with(cx: &mut Ctx, members: Vec<(DefId, Vec<TyId>)>) -> bool {
         match &cx.info[i] {
             DefInfo::Fn(f) => {
                 let enclosing = f.name.split("::{closure").next().unwrap_or(&f.name);
-                if own_methods.contains(enclosing) {
+                if f.kind != FnKind::Static && own_methods.contains(enclosing) {
                     continue;
                 }
             }
