@@ -1,0 +1,7 @@
+copy_in_field_initializer.velt:14:14: error: a value of type `Wide` converts to `Name` by copying its fields, and this program lists the keys of an `any`: Node would show the original object's fields, in its order
+copy_in_field_initializer.velt:17:31: error: a value of type `Wide` converts to `Name` by copying its fields, and this program lists the keys of an `any`: Node would show the original object's fields, in its order
+copy_in_field_initializer.velt:20:15: error: a value of type `Wide` converts to `Name` by copying its fields, and this program lists the keys of an `any`: Node would show the original object's fields, in its order
+copy_in_field_initializer.velt:26:14: error: a value of type `Wide` converts to `Name` by copying its fields, and this program lists the keys of an `any`: Node would show the original object's fields, in its order
+copy_in_field_initializer.velt:30:14: error: a value of type `Wide` converts to `Name` by copying its fields, and this program lists the keys of an `any`: Node would show the original object's fields, in its order
+copy_in_field_initializer.velt:33:26: error: a value of type `Wide` converts to `Name` by copying its fields, and this program lists the keys of an `any`: Node would show the original object's fields, in its order
+copy_in_field_initializer.velt:36:19: error: a value of type `Wide` converts to `Name` by copying its fields, and this program lists the keys of an `any`: Node would show the original object's fields, in its order

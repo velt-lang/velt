@@ -5,7 +5,7 @@ use rustc_hash::FxHashSet;
 use crate::ctx::Ctx;
 use crate::hir::{Conversion, TyId};
 
-/// The types of the object literals (`AdtLit`) in the program's bodies and constants. Generated
+/// The types of the object literals (`AdtLit`) in the program's bodies and initializers. Generated
 /// code is left out: the objects a generator builds (a value `JSON.parse` decodes) are made as
 /// the compiler's own glue made them, which no literal of the program built.
 #[derive(Default)]
@@ -44,12 +44,8 @@ impl Built {
                 }
             }
         }
-        for i in cx.info.iter() {
-            if let crate::defs::DefInfo::Global(g) = i {
-                if let Some(e) = &g.init {
-                    crate::visit_ref::expr(e, &mut v);
-                }
-            }
+        for e in cx.info.iter().flat_map(crate::inst_sites::inits_of) {
+            crate::visit_ref::expr(e, &mut v);
         }
         Built {
             all: v.0.into_iter().collect(),

@@ -363,7 +363,7 @@ fn add_subclasses(
 
 /// Every class that extends `d`, directly or not: a walk over every definition, so what asks it of
 /// each type the program holds takes [`subclass_map`] once instead.
-pub(super) fn subclasses(cx: &Ctx, d: crate::hir::DefId) -> Vec<crate::hir::DefId> {
+pub(crate) fn subclasses(cx: &Ctx, d: crate::hir::DefId) -> Vec<crate::hir::DefId> {
     if cx.units_stage == crate::units::Stage::App {
         // From std's summary and the app's definitions ([`subclass_map`]).
         let mut out = cx.unit_sums.subclasses.get(&d).cloned().unwrap_or_default();
