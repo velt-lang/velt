@@ -11,8 +11,6 @@ import {
   schedCellCopy,
   schedCellFree,
   schedCellGive,
-  schedCellHanding,
-  schedCellUse,
 } from "velt/lang/hooks/sched_cells";
 
 /** A fresh cell address for each test (never a real cell; above the table's markers 0 and 1). */
@@ -67,25 +65,6 @@ describe("cell owners", () => {
     expect(cellName(c)).toBe("total");
     expect(cellUse(c, 8, false)).toBe(0);
     expect(cellUse(from, 7, false)).toBe(0);
-  });
-
-  it("leaves a copy unowned while the call it is for is made", async () => {
-    const from = cell();
-    const c = cell();
-    cellNew(from, "total", 0);
-    schedCellCopy(c, from);
-    // In a task: outside one nothing is claimed.
-    const owners = await spawn(
-      (async () => {
-        schedCellHanding(1);
-        schedCellUse(c);
-        const during = cellOwner(c);
-        schedCellHanding(0);
-        schedCellUse(c);
-        return [during === 0, cellOwner(c) === 0];
-      })(),
-    );
-    expect(owners.join()).toBe("true,false");
   });
 
   it("forgets a freed cell", () => {

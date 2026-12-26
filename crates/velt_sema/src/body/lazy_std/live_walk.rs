@@ -524,6 +524,7 @@ pub(super) fn defaults(cx: &mut Ctx, d: DefId) {
             crate::visit_ref::exprs_in(e, &mut |e| walk_expr(ty, e, &mut w));
         }
     }
+    crate::body::recheck::once_done::no_orphans(cx, d, &w.refs);
     cx.lazy.live.texts.extend(&w.texts);
     let boxed = sets::boxed(cx, &w, (0, 0));
     sets::note_held(cx, (&w.formats, &boxed), &w.targs, true);
