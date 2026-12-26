@@ -69,7 +69,8 @@ pub(crate) struct ModuleState {
     /// drop the block) and the fingerprints of those functions, which spell the block's layout
     /// and the initializers, a std hook's call the same through its function or its entry in
     /// the hook library (`Canon::function_hooks_as_entries`): two versions with the same key can
-    /// share one block.
+    /// share one block. The initializers are functions each (`velt_vir::SLOT_INIT`), which the
+    /// one of the whole block only calls: they are not in the key ([`super::refresh`]).
     pub key: Vec<Fingerprint>,
     /// Keys of the functions that reach the block (pass the descriptor to the runtime: a slot's
     /// address, or the whole block's).

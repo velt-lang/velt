@@ -64,7 +64,7 @@ pub use interface_enum::{EnumDef, InterfaceDef, InterfaceMethodDef, VariantDef};
 pub use intrinsic::Intrinsic;
 pub use local_def::LocalDef;
 pub use modes::{failed_conversion, Conversion, PassMode, ThisUse, UseMode};
-pub use module_state::{CConst, CGlobal, CValue, GlobalDef, ModuleState};
+pub use module_state::{is_made, CConst, CGlobal, CValue, GlobalDef, ModuleState};
 pub use nothing::Nothing;
 pub use numeric::{
     arch_check, cpu_check, cpu_check_call, CpuTarget, CpuTargets, FloatTy, IntTy, SimdTy,

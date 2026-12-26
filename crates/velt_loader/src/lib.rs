@@ -404,8 +404,8 @@ impl Loader<'_, '_> {
             worker_class: locate::workers::class(self.opts.packages, path, &origin),
             extra: is_std && self.std_extras,
             file,
-            ast,
-            imports: vec![],
+            ast: ast.into(),
+            imports: Default::default(),
             jsx_runtime: None,
             lazy_bodies,
         });
@@ -511,7 +511,8 @@ impl Loader<'_, '_> {
             return;
         }
         for (i, vars) in vars {
-            ambient::declare_global_types(&mut self.modules[i].ast, &vars);
+            let ast = std::sync::Arc::make_mut(&mut self.modules[i].ast);
+            ambient::declare_global_types(ast, &vars);
         }
     }
 

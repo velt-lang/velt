@@ -136,6 +136,7 @@ impl<'h> Cx<'h> {
             dispose_types: FxHashMap::default(),
             known_calls: None,
             callee_stores: FxHashMap::default(),
+            readers: FxHashMap::default(),
             plain_returns: FxHashMap::default(),
             literal_returns: FxHashMap::default(),
             callees: vec![],
@@ -318,6 +319,8 @@ impl<'h> Cx<'h> {
                 | Work::Deferred(_)
                 | Work::Main
                 | Work::ModuleInit(..)
+                | Work::ModuleSlot(_)
+                | Work::Constant(_)
                 | Work::ModuleDrop
                 | Work::ModuleCopy
                 | Work::StaticsDrop

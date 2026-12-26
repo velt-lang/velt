@@ -474,6 +474,63 @@ export const pkg: Package = { name: \"kit\", version: \"0.1.0\", native: { c: {}
     refused(&[start().reload(&[("app/main.velt", &raw)])], "unsafe code");
 }
 
+/// A constant that is an object or a call is made by a function of its own: an edit of its
+/// initializer, whatever its length, changes that function and no user of the constant, in its file
+/// or another, `main` included.
+#[test]
+fn an_edited_constant_reloads_warm() {
+    let lib = "type Color = { r: number; g: number };
+export type Style = { gap: number; color: Color; name: string };
+function rgb(n: number): Color { return { r: Math.floor(n / 256), g: n % 256 }; }
+export const RED = rgb(0xaa00);
+export const CARD: Style = { gap: 5, color: RED, name: \"card\" };
+export const BIG: Style = { ...CARD, gap: 9 };
+export const list = Object.freeze({ n: [1, 2].map((x) => x * CARD.gap) });
+export class Theme { static readonly dark: Style = { gap: 1, color: RED, name: \"dark\" }; }
+";
+    let main = "import { BIG, CARD, list, RED, Theme } from \"./lib\";
+import { width } from \"./other\";
+function main() {
+  console.log(RED.r, CARD.gap, CARD.color.g, BIG.gap, BIG.name, list.n[1], Theme.dark.gap, width());
+}
+";
+    let other = "import { CARD } from \"./lib\";
+export function width(): number { return CARD.gap * 2; }
+";
+    let files = [
+        ("main.velt", main),
+        ("lib.velt", lib),
+        ("other.velt", other),
+    ];
+    let mut d = Differential::start(&files).expect("the program builds");
+    let mut now = lib.to_string();
+    for (from, to) in [
+        ("rgb(0xaa00)", "rgb(0x1)"),
+        ("gap: 5, color: RED", "gap: 1005, color: RED"),
+        (
+            "{ ...CARD, gap: 9 }",
+            "{ ...CARD, gap: 9, name: \"big one\" }",
+        ),
+        ("x * CARD.gap", "x * CARD.gap + CARD.color.r"),
+        ("{ gap: 1, color: RED", "{ gap: 2, color: RED"),
+        ("rgb(0x1)", "rgb(0xbeef)"),
+    ] {
+        assert!(now.contains(from), "{from}");
+        now = now.replacen(from, to, 1);
+        let out = d.reload(&[("lib.velt", &now)]);
+        assert!(matches!(out, Reload::Warm), "{to}: {out:?}");
+        assert_eq!(d.whole, None, "{to}: only what changed is lowered again");
+    }
+    // Another type is what others see of it.
+    let other_type = now.replacen(
+        "export const RED = rgb(0xbeef)",
+        "export const RED = { r: 4 }",
+        1,
+    );
+    let out = d.reload(&[("lib.velt", &other_type)]);
+    assert!(matches!(out, Reload::Refused(_)), "{out:?}");
+}
+
 /// What a call's function is known to be is asked of the edited program: a call that now names
 /// another closure, one that writes the field a local was read from, at the place of the old one.
 #[test]
@@ -553,4 +610,24 @@ function main() {
         assert!(matches!(out, Reload::Warm), "{to}: {out:?}");
         assert_eq!(d.whole, None, "{to}: only what changed is lowered again");
     }
+}
+
+/// What a round before the last decided of an expression (a variable with room for what its literal
+/// spreads) holds for that expression alone: an edit of it is checked cold.
+#[test]
+fn an_edit_of_what_an_earlier_round_decided_of_is_checked_cold() {
+    let main = "function main(): void {
+  type A = { a: number };
+  const n = { b: 3 };
+  const passed: A = { a: 2, ...n };
+  console.log(passed);
+  const all: A[] = [];
+  const pushed: A = { a: 3, ...n };
+  all.push(pushed);
+  console.log(all.length, all[0].a);
+}
+";
+    refused(&edit(main, "a: 3", "a: 37"), "an earlier round");
+    let out = edit(main, "all.length, ", "");
+    assert!(out.iter().all(|r| matches!(r, Reload::Warm)), "{out:?}");
 }
