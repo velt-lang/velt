@@ -10,8 +10,7 @@
 // result, and the handshake and each post-handshake message allocate.
 
 import { IoError } from "velt/io/error";
-import { ByteStream } from "velt/net/byte_stream";
-import { DirectStream } from "velt/net/direct_stream";
+import { ByteStream, TryStream } from "velt/net/byte_stream";
 import { TlsFailure, UNEXPECTED_MESSAGE } from "velt/net/tls/alert";
 import * as ch from "velt/net/tls/client_handshake";
 import * as cs from "velt/net/tls/client_steps";
@@ -48,10 +47,10 @@ export class TlsEngine {
   /** Whether the handshake chose TLS 1.2. */
   tls12: bool = false;
 
-  /** A connection over `t`, or over `direct` alone, before its handshake. */
-  constructor(t: ByteStream | null, direct: DirectStream | null = t?.tryStream() ?? null) {
+  /** A connection over `t`, before its handshake. */
+  constructor(t: ByteStream) {
     this.r = new rr.RecordReader(t);
-    this.out = new RecordWriter(t, direct);
+    this.out = new RecordWriter(t);
     this.hs = new HandshakeBuffer();
   }
 
@@ -343,7 +342,7 @@ export class TlsEngine {
   }
 
   // Reads what `t` has now: false for nothing. Its end is a failure (`after`: after the handshake).
-  private tryMore(t: DirectStream, after: bool): bool {
+  private tryMore(t: TryStream, after: bool): bool {
     const got = this.r.tryMore(t);
     if (got == null) {
       this.r.cut(after);

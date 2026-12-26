@@ -2,7 +2,6 @@
 // a `TcpStream`, a `TlsStream`, or a program's own transport (#2392).
 
 import { Uint8Array } from "velt/lang/typed_array/uint8_array";
-import { DirectStream } from "velt/net/direct_stream";
 
 /**
  * A duplex byte stream: what `startTls` runs over and what `TcpStream` and `TlsStream` both
@@ -30,4 +29,14 @@ export interface ByteStream {
  * A `ByteStream` that also reads and writes without waiting, as a `TcpStream` does. A `TlsStream`
  * over one has `tryRead`, `writeBytesLater` and `tryWrite`.
  */
-export interface TryStream extends ByteStream, DirectStream {}
+export interface TryStream extends ByteStream {
+  /**
+   * Reads what has arrived into `buf[start..end]`: the number of bytes, 0 when nothing has yet, or
+   * null at the end of the stream.
+   */
+  tryRead(buf: u8[] | Uint8Array, start: number, end?: number): number | null;
+  /** Writes what can go now of `data[start..end]`, and returns how many bytes that was. */
+  tryWrite(data: u8[] | Uint8Array, start: number, end?: number): i64;
+  /** Queues `data[start..end]`, copied, for the task's next wait: the bytes left to send. */
+  writeBytesLater(data: u8[] | Uint8Array, start: number, end?: number): i64;
+}

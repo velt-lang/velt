@@ -16,6 +16,13 @@ import { HeldEngine, letGo, withHeld } from "velt/net/tls/held_engine";
 import { BUFFER } from "velt/net/tls/record_reader";
 import { DATA, ENDED, NOTHING_YET, TlsEngine } from "velt/net/tls/tls_engine";
 
+/** The operation is done. */
+export const DONE: i64 = 0;
+/** The operation needs more bytes from the socket. */
+export const MORE: i64 = -1;
+/** The connection failed (`errorCode`, `errorText`). */
+export const FAILED: i64 = -2;
+
 // Runs `f` on the engine of `h`, `got` bytes having arrived; its failure becomes `FAILED`.
 function run(h: u64, got: i64, f: (x: HeldEngine) => i64 throws Error): i64 {
   b.sent(h as usize);
@@ -25,21 +32,21 @@ function run(h: u64, got: i64, f: (x: HeldEngine) => i64 throws Error): i64 {
       return f(x);
     } catch (e) {
       x.fail(e);
-      return b.FAILED;
+      return FAILED;
     }
   });
 }
 
 /** Runs the handshake as far as what arrived allows: DONE, MORE or FAILED. */
 export function step(h: u64, got: i64): i64 {
-  return run(h, got, (x) => (x.settled() ? b.DONE : b.MORE));
+  return run(h, got, (x) => (x.settled() ? DONE : MORE));
 }
 
 /** Whether a read finds something now, once the handshake is done: 1 when it does, MORE or FAILED. */
 export function ready(h: u64, got: i64): i64 {
   return run(h, got, (x) => {
     const e = taken(h, x);
-    return e.hasBuffered() || e.tryFill() != NOTHING_YET ? (1 as i64) : b.MORE;
+    return e.hasBuffered() || e.tryFill() != NOTHING_YET ? (1 as i64) : MORE;
   });
 }
 
@@ -54,7 +61,7 @@ export function fill(h: u64, got: i64): i64 {
     const e = taken(h, x);
     const found = e.tryFill();
     if (found != DATA) {
-      return found == ENDED ? b.DONE : b.MORE;
+      return found == ENDED ? DONE : MORE;
     }
     b.store(h as usize, b.DATA, e.r.dataAt());
     const next = e.r.nextAt();
@@ -101,7 +108,7 @@ export function shut(h: u64): i64 {
     if (e != null && x.code == "" && x.server == null && x.client == null) {
       e.out.shutdownNow();
     }
-    return b.DONE;
+    return DONE;
   });
 }
 

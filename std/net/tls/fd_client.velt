@@ -8,11 +8,12 @@
 // can connect with TLS.
 
 import { IoError } from "velt/io/error";
-import { hookCall, noteStdUse } from "velt/lang/intrinsics";
+import { noteStdUse } from "velt/lang/intrinsics";
 import { errorCodeName, ioError } from "velt/native/error";
 import { IoResult } from "velt/native/result";
 import { tcpClose, tcpConnect, tcpReadable } from "#net-tcp";
 import * as fs from "velt/net/fd_socket";
+import { openClient } from "velt/net/tls/engine_client";
 import { FdTlsConn } from "velt/net/tls/fd_conn";
 import { installReactorOps, status } from "velt/net/tls/fd_reactor";
 import { TlsSession, WAIT } from "velt/net/tls/fd_session";
@@ -81,7 +82,7 @@ async function attempt(
   a: Attempt,
 ) {
   try {
-    const c = new FdTlsConn(fd, hookCall("tls_open_client", serverName, ca, alpn, who), 0);
+    const c = new FdTlsConn(fd, openClient(serverName, ca, alpn, who), 0);
     while (c.step() == WAIT) {
       const st = await tcpReadable(fd);
       if (st.code !== 0) {

@@ -79,12 +79,12 @@ function drive(x: End, y: End, most: usize, op: (h: u64, got: i64) => i64): i64 
   while (true) {
     const r = op(x.h, got);
     y.inbox = y.inbox.concat(x.take());
-    if (r != b.MORE) {
+    if (r != eng.MORE) {
       return r;
     }
     got = x.give(most);
     if (got == 0) {
-      return b.MORE;
+      return eng.MORE;
     }
   }
 }
@@ -93,13 +93,13 @@ function pair(server: u64, ca: string, name: string, most: usize): [End, End, i6
   const c = new End(openClient(name, ca, "h2,http/1.1", "test"));
   const s = new End(openServer(server));
   s.inbox = c.take();
-  let rs: i64 = b.MORE;
-  let rc: i64 = b.MORE;
-  for (let i = 0; i < 8 && (rs == b.MORE || rc == b.MORE); i++) {
-    if (rs == b.MORE) {
+  let rs: i64 = eng.MORE;
+  let rc: i64 = eng.MORE;
+  for (let i = 0; i < 8 && (rs == eng.MORE || rc == eng.MORE); i++) {
+    if (rs == eng.MORE) {
       rs = drive(s, c, most, eng.step);
     }
-    if (rc == b.MORE) {
+    if (rc == eng.MORE) {
       rc = drive(c, s, most, eng.step);
     }
   }
@@ -139,7 +139,7 @@ describe("a TLS engine behind a handle", () => {
     expect(serverReady(server)).toBe(true);
     for (const most of [1 as usize, 7 as usize, 100000 as usize]) {
       const [c, s, rc, rs] = pair(server, TEST_CA, "localhost", most);
-      expect([rc, rs]).toEqual([b.DONE, b.DONE]);
+      expect([rc, rs]).toEqual([eng.DONE, eng.DONE]);
       expect([eng.alpn(c.h), eng.alpn(s.h)]).toEqual(["http/1.1", "http/1.1"]);
       const data = Buffer.alloc(100000);
       for (let i: usize = 0; i < data.length; i++) {
@@ -158,8 +158,8 @@ describe("a TLS engine behind a handle", () => {
   it("ends with close_notify, and says when the end came without it", () => {
     const server = newServer(TEST_CERT, TEST_KEY, "");
     const [c, s, rc, rs] = pair(server, TEST_CA, "localhost", 4096);
-    expect([rc, rs]).toEqual([b.DONE, b.DONE]);
-    expect(eng.shut(c.h)).toBe(b.DONE);
+    expect([rc, rs]).toEqual([eng.DONE, eng.DONE]);
+    expect(eng.shut(c.h)).toBe(eng.DONE);
     s.inbox = s.inbox.concat(c.take());
     expect(drive(s, c, 4096, eng.fill)).toBe(0);
     c.ended = true;
@@ -176,15 +176,15 @@ describe("a TLS engine behind a handle", () => {
     const server = newServer(TEST_CERT, TEST_KEY, "");
     // Nobody the client trusts signed the certificate.
     const [c, s, rc, rs] = pair(server, "", "localhost", 4096);
-    expect(rc).toBe(b.FAILED);
+    expect(rc).toBe(eng.FAILED);
     expect(eng.errorCode(c.h)).toBe("EPROTO");
     expect(eng.errorText(c.h).startsWith("TLS: ")).toBe(true);
     expect(b.load(c.h as usize, b.CLOSED)).toBe(1);
     // The server read the alert.
-    expect(rs).toBe(b.FAILED);
+    expect(rs).toBe(eng.FAILED);
     expect(eng.errorText(s.h).includes("the client sent the alert")).toBe(true);
     // A failure stays.
-    expect(eng.step(c.h, 0)).toBe(b.FAILED);
+    expect(eng.step(c.h, 0)).toBe(eng.FAILED);
     eng.free(c.h);
     eng.free(s.h);
     freeServer(server);
@@ -196,7 +196,7 @@ describe("a TLS engine behind a handle", () => {
     expect(serverError(bad)).toBe("no certificate found in the certificate PEM");
     freeServer(bad);
     const h = openClient("", "", "", "connectTls");
-    expect(eng.step(h, 0)).toBe(b.FAILED);
+    expect(eng.step(h, 0)).toBe(eng.FAILED);
     expect(eng.errorCode(h)).toBe("EINVAL");
     expect(eng.errorText(h).startsWith("connectTls: `serverName` is needed")).toBe(true);
     eng.free(h);
