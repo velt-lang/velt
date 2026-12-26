@@ -81,6 +81,11 @@ impl Ctx<'_> {
         false
     }
 
+    /// May the callers of the function at `at` leave out its defaulted parameters in this round?
+    pub(crate) fn takes_left_out(&self, at: Span) -> bool {
+        self.objects.kept_literals.left_out.taken.contains(&at)
+    }
+
     /// A function of `params` parameters is called with `given` arguments.
     pub(crate) fn ask_left_out(&mut self, params: usize, given: usize) {
         let asked = &mut self.objects.kept_literals.left_out.asked;

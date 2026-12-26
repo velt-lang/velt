@@ -120,6 +120,7 @@ fn run_from<'m>(
     let mut settled_sets = None;
     let mut any_first = AnyFirst::default();
     let mut retries = body::kept_literals::retries::Retries::default();
+    let mut asked_first = AskedFirst::default();
     let generated = 'check: loop {
         loop {
             // A refused demand throws the check away (`Ctx::load_refused`): no more rounds.
@@ -151,6 +152,8 @@ fn run_from<'m>(
                 timings::pass("views", || cx.views_changed(&mut assumed.borrow_mut()));
             // The names of properties that may be deleted: assumed from the next round on too.
             let deleted = cx.deleted_grown(&mut assumed.borrow_mut());
+            // And that interfaces' objects may get keys no type of theirs has.
+            let named = crate::extra_keys::named::grown(&cx, &mut assumed.borrow_mut());
             if object_views && assumed.borrow().no_views {
                 let literal_views = assumed.borrow().literal_views;
                 *assumed.borrow_mut() = Assumed::without_views();
@@ -227,13 +230,29 @@ fn run_from<'m>(
                 // Object literals that lost a field of a spread, which the program could see.
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx("round: left out fields", held, &seeds, last, &views);
+            } else if error_count(&cx) == 0 && cx.build_records(&mut assumed.borrow_mut()) {
+                // Copies of records, known once views and writes are.
+                let last = rounds == FN_SITE_ROUNDS;
+                (cx, entry) = new_cx("round: copies of records", held, &seeds, last, &views);
             } else if object_views {
                 late_views = late_views_round(late_views);
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx("round: views known too late", held, &seeds, last, &views);
-            } else if deleted {
+            } else if error_count(&cx) == 0
+                && cx.lost_record_writes(&mut assumed.borrow_mut().record_lost)
+            {
+                // Writes to a copy of a record, which stop from the next round on.
                 let last = rounds == FN_SITE_ROUNDS;
-                (cx, entry) = new_cx("round: deleted properties", held, &seeds, last, &views);
+                (cx, entry) = new_cx("round: writes a record loses", held, &seeds, last, &views);
+            } else if deleted || named {
+                let last = rounds == FN_SITE_ROUNDS;
+                (cx, entry) = new_cx(
+                    "round: deleted or added properties",
+                    held,
+                    &seeds,
+                    last,
+                    &views,
+                );
             } else if cx.fills_stopped(&mut assumed.borrow_mut()) {
                 // A conversion of an object with more fields, which can't be a view and would lose
                 // a write as a copy: it stops, without the member slots only it needed.
@@ -279,6 +298,40 @@ fn run_from<'m>(
             (first, kept_first) = (None, false);
             (cx, entry) = new_cx("round: no kept functions", held, &seeds, false, &views);
             continue 'check;
+        }
+        // With the literal types that all of its errors ask for, before anything is given up for
+        // them; without them again when errors are left.
+        if !recovered && all_off.is_none() && before_kept.is_none() && error_count(&cx) > 0 {
+            match std::mem::take(&mut asked_first) {
+                AskedFirst::No if gives_up(&cx) => {
+                    if let Some((round, kept)) = body::kept_literals::retries::asked_first(&mut cx)
+                    {
+                        let before = (
+                            seeds.clone(),
+                            views.clone(),
+                            rounds,
+                            assumed.borrow().clone(),
+                        );
+                        asked_first = AskedFirst::Trying(Box::new(before));
+                        assumed.borrow_mut().kept_literals = kept;
+                        (first, kept_first) = (None, false);
+                        let last = rounds == FN_SITE_ROUNDS;
+                        (cx, entry) = new_cx(round, held, &seeds, last, &views);
+                        continue 'check;
+                    }
+                }
+                AskedFirst::Trying(before) => {
+                    let a;
+                    (seeds, views, rounds, a) = *before;
+                    assumed.replace(a);
+                    (first, kept_first) = (None, false);
+                    asked_first = AskedFirst::Failed;
+                    let last = rounds == FN_SITE_ROUNDS;
+                    (cx, entry) = new_cx("round: literals not kept", held, &seeds, last, &views);
+                    continue 'check;
+                }
+                other => asked_first = other,
+            }
         }
         // With the `catch`es that took a check's error as written given it by the strict rule
         // alone: first, as each step below gives up errors that a `catch` could take. After them
@@ -548,6 +601,24 @@ fn of_threads(diags: &[Diagnostic]) -> bool {
     };
     let mut errors = diags.iter().filter(|d| d.is_error()).peekable();
     errors.peek().is_some() && errors.all(about)
+}
+
+/// Whether a check was made with the literal types all errors asked for before anything was given up
+/// for them (`retries::asked_first`).
+#[derive(Default)]
+enum AskedFirst {
+    #[default]
+    No,
+    /// It was, and this is what the check before it had: goes on from there if errors are left.
+    Trying(Box<(throws::FnTypeSeeds, union_views::Families, usize, Assumed)>),
+    Failed,
+}
+
+/// Has a check with errors something to start over without ([`give_up`])?
+fn gives_up(cx: &Ctx) -> bool {
+    cx.without_proxy_fields().is_some()
+        || cx.without_any_calls().is_some()
+        || cx.without_views_from_any().is_some()
 }
 
 /// Is a check whose error sets stand still sure to be started over: does it have an error of what

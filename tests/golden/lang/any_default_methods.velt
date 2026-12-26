@@ -1,0 +1,73 @@
+// The default methods a class takes over from the interfaces it implements are members of its
+// values held as `any`: called and read by name, after the class's own and before its base class's.
+interface Store<T> {
+  raw(): T;
+  get(): T {
+    return this.raw();
+  }
+  get label(): string {
+    return "store";
+  }
+  add(a: number, b: number = 2): number {
+    return a + b;
+  }
+  all(...xs: number[]): number {
+    return xs.length;
+  }
+  fail(): void {
+    throw new RangeError("from the default");
+  }
+  async later(): Promise<string> {
+    await null;
+    return `later ${this.raw()}`;
+  }
+  own(): string {
+    return "the interface's";
+  }
+}
+
+class S implements Store<number> {
+  n = 1;
+  raw(): number {
+    return this.n;
+  }
+  own(): string {
+    return "the class's";
+  }
+}
+
+class Sub extends S {
+  override raw(): number {
+    return 10;
+  }
+}
+
+class Pair<T> implements Store<T> {
+  constructor(public v: T) {}
+  raw(): T {
+    return this.v;
+  }
+}
+
+const s: any = new S();
+console.log(s.get(), s.label, s.own());
+console.log(s.add(1), s.add(1, 5), s.all(1, 2, 3));
+s.n = 4;
+console.log(s.get());
+try {
+  s.fail();
+} catch (e) {
+  console.log((e as Error).name, (e as Error).message);
+}
+console.log(await s.later());
+
+const sub: any = new Sub();
+console.log(sub.get(), sub.label, sub.own());
+const p: any = new Pair("text");
+console.log(p.get(), await p.later());
+
+const mixed: any[] = [new S(), new Sub(), new Pair([1, 2])];
+for (const m of mixed) {
+  console.log(m.get());
+}
+console.log("get" in s, "label" in s, "none" in s, Object.keys(s));
