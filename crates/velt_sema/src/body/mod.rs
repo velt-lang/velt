@@ -542,6 +542,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The left operands of the `||` and `??` being checked, innermost last, and the type each
     /// checked to (`widening_consts`: `m ?? "z"` gives `"z"` only when `m` can be nullish).
     pub logical_lhs: Vec<Span>,
+    /// The `&&` and `||` around whose falsy value is never used: what is left of a `||`
+    /// (`body::expr::and_value`).
+    pub falsy_unused: Vec<Span>,
     pub logical_lhs_tys: rustc_hash::FxHashMap<Span, TyId>,
     /// The fixed parameters at a rest position the next `forwarding` passes (`fn_value_as_generic`).
     pub forwarding_items: std::cell::Cell<usize>,
@@ -659,6 +662,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             in_as_const: false,
             fresh_call: false,
             logical_lhs: vec![],
+            falsy_unused: vec![],
             logical_lhs_tys: Default::default(),
             forwarding_items: Default::default(),
             dyn_fn: Default::default(),
