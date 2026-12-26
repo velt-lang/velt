@@ -130,3 +130,45 @@ async function more() {
         assert!(promise_may_reject(more), "{more}");
     }
 }
+
+/// A program with a proxy whose trap throws. A field of a class or an object type no proxy stands
+/// in for runs no trap, nor does one of the `this` a constructor makes: `ObjectPrototype`'s
+/// constructor counted as throwing, and with it every arm of an `Object.getPrototypeOf` (#7066).
+#[test]
+fn a_field_throws_only_where_a_proxy_may_stand_in() {
+    let dir = test_dir::TestDir::new();
+    let src = "class Point {
+  constructor(public x: number) { this.x = x + 1; this.x += 1; }
+  twice(): number { return this.x * 2; }
+}
+class Plain { constructor(public x: number) {} }
+function watched(p: Point): Point {
+  return new Proxy(p, {
+    get(t: any, k: string | symbol): any {
+      if (k === \"x\" && t.x > 6) { throw new Error(\"no\"); }
+      return Reflect.get(t, k);
+    },
+  }) as Point;
+}
+function isPlain(v: any): boolean { return Object.getPrototypeOf(v) === Object.prototype; }
+function main() {
+  try { console.log(watched(new Point(9)).twice()); } catch (e) { console.log(\"caught\"); }
+  console.log(isPlain({ a: 1 }), isPlain(new Plain(1)));
+}
+";
+    std::fs::write(dir.path().join("main.velt"), src).unwrap();
+    let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["build", "main.velt", "--emit", "vir"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    let vir = String::from_utf8_lossy(&out.stdout);
+    let throws = |name: &str| {
+        let mut fns = vir.split("\nfn#").skip(1);
+        let f = fns.find(|f| f.lines().next().is_some_and(|l| l.contains(name)));
+        f.expect("the function is lowered").contains("// ret.out")
+    };
+    assert!(!throws("ObjectPrototypeM11constructor"), "no proxy is one");
+    assert!(!throws("PointM11constructor"), "its `this` is new");
+    assert!(throws("PointM5twice"), "its `this` may be a proxy");
+}
