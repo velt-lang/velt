@@ -299,7 +299,8 @@ fn a_program_with_executor_internals_calls_the_object_too() {
             let with = functions(&err);
             assert!(with * 3 < without, "{with} functions, {without} without");
             // The server is larger with the objects: 574,190 bytes on Linux, 534,270 without
-            // (7.5 %), and more on Windows, by how much isn't measured (both sizes are printed). Its own debug code got 9 % smaller, the object's
+            // (7.5 %), and more on Windows: a fifth is a guess, both sizes are printed. Its own debug
+            // code got 9 % smaller, the object's
             // didn't, and some functions are in both. Once std's functions have one name each
             // (#7417) those copies go: then this is to be `size_without` again.
             let most = match (src == SERVER, cfg!(windows)) {
