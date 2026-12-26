@@ -508,10 +508,23 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 proj: vec![Proj::Deref(Ty::Agg(crate::vir::STR_AGG))],
             }
         } else {
-            let name = std_class.unwrap_or_else(|| self.cx.type_name(err));
+            let name = self.error_shown_class(err);
             let s = self.str_lit(&name);
             Place::local(self.copy_to_temp(s, Ty::Agg(crate::vir::STR_AGG)))
         }
+    }
+
+    /// The name of error class `err` as an error of exactly that class shows it: a standard
+    /// library class stands for the error Node throws ([`Self::error_class_name`]).
+    pub(super) fn error_shown_class(&mut self, err: TyId) -> String {
+        if self.is_json_error(err) {
+            return "SyntaxError".to_string();
+        }
+        let std_class = match self.cx.kind(err) {
+            TyKind::Adt(d, _) => self.cx.std_error_class(d),
+            _ => None,
+        };
+        std_class.unwrap_or_else(|| self.cx.type_name(err))
     }
 
     /// The hook `uncaughtHeader(e, cls)` of the error at `ep` (a class extending `Error`),

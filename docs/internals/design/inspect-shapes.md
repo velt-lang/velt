@@ -57,6 +57,27 @@ starts a fresh context per `console.log`) and the outer value's state comes back
 caught by `catchPanic` leaves the thread at that empty state, and `inspectBegin` forgets any
 object a panic left marked, so the next value is numbered from 1.
 
+### Errors
+
+An error prints as Node prints it, without the call places Velt doesn't keep: the first line of its
+stack, then its own fields, `[cause]` and an `AggregateError`'s `[errors]` in braces (`Coded
+[Error]: boom { code: 7 }`). `std/lang/hooks/inspect_error.velt` writes what every error has;
+lowering's `glue/format_error.rs` writes the class's fields.
+
+| Hook | Writes |
+|---|---|
+| `inspectErrorHead(e, cls)` | the first line, with the class where the name doesn't say it (Node's `improveStack`) |
+| `inspectErrorHasCause(e)`, `inspectErrorCause(buf, e, depth)` | `[cause]: …`, in a program that names a `cause` |
+| `inspectErrorHidden(buf, e)` | `[stack]` and `[message]` at `%o`'s depth |
+
+The first line is one piece for the line breaking, as a custom inspect's text is, with an empty
+piece after it (`inspectErrorAtom`): Node writes a stack without call places in brackets, and the
+two columns they take count where it decides to break a line, though Velt leaves them off.
+
+Nearly every program has the class `Error` and its format function, as std throws. So sema checks
+these hooks only once a value live code prints may hold an error (`live_errors.rs`): a walk from the
+types printed over what printing shows of each. Elsewhere that function is any other object's.
+
 ### What stays in lowering
 
 `Map`, `Set` and their subclasses, `Record`, tuples, options and unions (which are dispatch, not
@@ -150,11 +171,12 @@ compiling the quoting.
 Each hook is checked only where a program may need it; the list is `INSPECT_SHAPES` in
 `crates/velt_common/src/std_hooks/on_demand.rs`. The hooks are demanded by the `Format` and
 `Dynamic` constructs, but `Format` is present for any array, struct or class in live code, printed
-or not, so sema narrows two groups further (`crates/velt_sema/src/body/lazy_std/
+or not, so sema narrows three groups further (`crates/velt_sema/src/body/lazy_std/
 live_constructs.rs`):
 
 - `inspectArray` is checked only once an array type is live: its `E[]` parameter would otherwise
   make the `Array` class live in a program without arrays.
+- An error's hooks are checked only once a printed value may hold an error ("Errors" above).
 - The cycle hooks are checked only once a live type can hold itself. A walk over the live types
   looks for a path from a class or struct instance, a `Map` or a `Set` back to itself, through
   fields, elements, entries, union members and each live subclass of a class (a generic class as
@@ -162,7 +184,7 @@ live_constructs.rs`):
   parameters). For an `any` or an interface value it follows the types live code puts into one,
   and anything once the program's own generic code puts a type parameter's value into one.
 
-Every hook in both groups has a fallback: where it is unchecked, lowering writes an array with its
+Every hook in these groups has a fallback: where it is unchecked, lowering writes an array with its
 own glue, opens an object with `openPlain` (the depth limit only) and tracks no cycle. A program
 that prints `{ a: 1 }` or a class of scalars checks `openPlain` and nothing of
 `inspect_cycles.velt`, and does not load that module. Both modules are in `ON_DEMAND_MODULES`: a
