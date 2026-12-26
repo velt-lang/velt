@@ -1,5 +1,6 @@
 // A `read` that makes a cycle around what the lock holds can be nested, or left by a panic, and
 // leaves the cycle collector as it was: garbage made after it is given back.
+// requires: unwinding
 import { cycles } from "velt/mem";
 import { catchPanic } from "velt/task";
 
