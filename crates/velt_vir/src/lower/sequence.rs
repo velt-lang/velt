@@ -435,6 +435,14 @@ impl FnLower<'_, '_> {
                 callee: hir::Callee::Intrinsic(_),
                 args,
             } => args.iter().any(|a| self.reads_proxy_or_view(a)),
+            // `a ?? b` among them.
+            K::Match { scrutinee, arms } => {
+                self.reads_proxy_or_view(scrutinee)
+                    || arms.iter().any(|a| {
+                        (a.guard.as_ref()).is_some_and(|g| self.reads_proxy_or_view(g))
+                            || self.reads_proxy_or_view(&a.body)
+                    })
+            }
             _ => false,
         }
     }

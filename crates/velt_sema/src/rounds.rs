@@ -158,6 +158,7 @@ fn run_from<'m>(
                 (seeds, views, settled_sets) = (first_seeds(off), first_views(off), None);
                 (view_rounds, rounds, held) = (0, 0, true);
                 (first, kept_first) = (None, false);
+                (missed, at_limit) = (None, None);
                 (cx, entry) = new_cx("round: no views", held, &seeds, false, &views);
                 continue;
             }
@@ -192,6 +193,15 @@ fn run_from<'m>(
                 }
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx("round: grown throws sets", held, &seeds, last, &views);
+            } else if starts_over(&cx, &assumed.borrow())
+                && !(object_views && !lasting_errors(&cx, early.clone()).is_empty())
+            {
+                // What the steps below would each check the program again for is only noted: the
+                // check that starts over begins with it. (Not with an error of the first round that
+                // may last, which the next round decides above, once it has the views.)
+                timings::mark("mark: started over with the ladder's later steps left out");
+                note_late(&mut cx, &mut assumed.borrow_mut());
+                break;
             } else if held && retry_sharing(&cx) {
                 held = false;
                 let last = rounds == FN_SITE_ROUNDS;
@@ -324,6 +334,19 @@ fn run_from<'m>(
             (view_rounds, rounds, held) = (0, 0, true);
             (first, kept_first) = (None, false);
             (cx, entry) = new_cx("round: left out fields", held, &seeds, false, &views);
+            continue 'check;
+        }
+        // Errors are left with all of that given up: as if it had come first.
+        if body::expr::catch_as_written::retry(&cx, &mut assumed.borrow_mut().strict_catches) {
+            (seeds, views, settled_sets) = (
+                first_seeds(all_off.is_some()),
+                first_views(all_off.is_some()),
+                None,
+            );
+            (missed, at_limit) = (None, None);
+            (view_rounds, rounds, held) = (0, 0, true);
+            (first, kept_first) = (None, false);
+            (cx, entry) = new_cx("round: strict catches", held, &seeds, false, &views);
             continue 'check;
         }
         if let Some((f, e)) = first.take().filter(|(f, _)| throws::adds_errors(f, &cx)) {
