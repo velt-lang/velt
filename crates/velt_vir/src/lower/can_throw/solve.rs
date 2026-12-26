@@ -159,6 +159,7 @@ impl<'p, 't> Solver<'p, 't> {
                     #[cfg(debug_assertions)]
                     super::stored::check(p, self.types, f);
                     let traps = traps && is_std(&f.name);
+                    let ctor = super::standing::constructs(p, d, f);
                     // (A module of entries may be compiled into an object of its own.)
                     let shared = (p.types.one_error.is_some())
                         .then(|| f.name.split("::").next())
@@ -167,6 +168,7 @@ impl<'p, 't> Solver<'p, 't> {
                     let mut raw = vec![];
                     let mut found = self.body(Node::Fn(d), |w| {
                         w.traps = traps;
+                        w.ctor = ctor;
                         if let Some(k) = &mut w.walked {
                             k.reject = reject_param(p, f);
                         }

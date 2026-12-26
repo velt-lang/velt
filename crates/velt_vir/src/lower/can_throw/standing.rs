@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 
 use rustc_hash::FxHashSet;
-use velt_sema::hir::{AdtKind, Def, DefId, Program, TyKind};
+use velt_sema::hir::{self, AdtKind, Def, DefId, Program, TyKind};
 
 use super::CanThrow;
 use crate::lower::record::Overview;
@@ -29,6 +29,15 @@ pub(super) fn never_proxies(p: &Program, roots: &BTreeSet<DefId>) -> FxHashSet<D
             root.is_none_or(|r| !roots.contains(&r))
         })
         .collect()
+}
+
+/// Is `f`, the function `d`, the constructor of its class? Its `this` is no proxy
+/// (`FnLower::is_new_this`).
+pub(super) fn constructs(p: &Program, d: DefId, f: &hir::FnDef) -> bool {
+    f.self_ty.is_some_and(|t| match p.types.kind(t) {
+        TyKind::Adt(c, _) => matches!(p.def(*c), Def::Adt(a) if a.ctor == Some(d)),
+        _ => false,
+    })
 }
 
 impl Cx<'_> {

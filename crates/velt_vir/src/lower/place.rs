@@ -57,7 +57,8 @@ impl FnLower<'_, '_> {
             return self.set_fn_read(base, bty);
         }
         self.cx.note_proxy_read(bty, index);
-        if self.cx.trapped_field(bty, index) && !self.is_spread_source(base) {
+        let trapped = self.cx.trapped_field(bty, index) && !self.is_new_this(base);
+        if trapped && !self.is_spread_source(base) {
             return match self.is_unit_field(bty, index) {
                 true => self.proxy_unit_field_read(base, bty, index),
                 false => self.proxy_field_read(base, bty, index, mode),

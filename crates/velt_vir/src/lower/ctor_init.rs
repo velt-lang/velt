@@ -33,6 +33,20 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// Is `e` the `this` of the constructor being lowered: a new object, which no proxy stands in
+    /// for (a constructor can't return another one)?
+    pub(super) fn is_new_this(&self, e: &hir::Expr) -> bool {
+        self.ctor_self.is_some()
+            && self.init_locals.is_none()
+            && matches!(e.kind, hir::ExprKind::Local(LocalId(0), _))
+    }
+
+    /// Is `p` the pointer that [`is_new_this`](Self::is_new_this)?
+    pub(super) fn is_new_this_place(&self, p: &Place) -> bool {
+        let this = self.info.first().and_then(|i| i.vir);
+        self.ctor_self.is_some() && this == Some(p.local) && p.proj.is_empty()
+    }
+
     /// The constructor `super(...)` calls in a constructor of class `ty`, if any.
     fn base_ctor(&mut self, ty: TyId) -> Option<DefId> {
         let TyKind::Adt(d, args) = self.cx.kind(ty) else {

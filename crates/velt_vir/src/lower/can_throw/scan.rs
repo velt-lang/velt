@@ -4,7 +4,7 @@
 use rustc_hash::FxHashSet;
 use velt_sema::hir::{
     AdtKind, Block, Callee, Def, DefId, DynMemberKind, Expr, ExprKind as E, Intrinsic as I,
-    Mentions, Pat, PatKind, Program, StmtKind as S, TyId, TyKind,
+    LocalId, Mentions, Pat, PatKind, Program, StmtKind as S, TyId, TyKind,
 };
 
 use super::super::any_proxy::PRELUDE_PROXY;
@@ -58,6 +58,8 @@ pub(super) struct Scan<'p, 'v> {
     /// May a field read here run a proxy's trap that throws, with nothing of velt_sema's at the
     /// place to say so (std's code)?
     pub traps: bool,
+    /// Is it a constructor's body?
+    pub ctor: bool,
     /// What a `==` of an `any` may call, which velt_sema counts as nothing: std's `anyLooseEq`.
     pub loose_eq: Option<DefId>,
     pub found: Vec<Source>,
@@ -96,6 +98,7 @@ impl<'p> Scan<'p, '_> {
             views: None,
             never_proxies: None,
             traps: false,
+            ctor: false,
             loose_eq: None,
             found: vec![],
             made: vec![],
@@ -273,7 +276,12 @@ impl<'p> Scan<'p, '_> {
             E::Await(x) => {
                 self.awaited(x);
             }
-            E::Field { base, .. } => self.viewed(Some(base.ty)),
+            // (`this` in a constructor is a new object, no proxy.)
+            E::Field { base, .. } => {
+                if !(self.ctor && matches!(base.kind, E::Local(LocalId(0), _))) {
+                    self.viewed(Some(base.ty));
+                }
+            }
             E::Closure(d) => self.closures.push((*d, e.ty)),
             E::FnRef(d, targs) => self.made.push((*d, targs.clone(), e.ty)),
             E::New { def, type_args, .. } => {
