@@ -98,9 +98,9 @@ fn vir_with(name: &str, src: &str, set: &[(&str, &str)]) -> String {
     ] {
         cmd.env_remove(var);
     }
-    // Unset, a program is built whole; any value builds it by units.
+    // Whole, but where a variable below says otherwise.
     if (set.iter()).any(|v| matches!(v.0, "VELT_VIEWS_ROUND" | "VELT_FILLS_ROUND")) {
-        cmd.env_remove("VELT_UNITS");
+        cmd.env("VELT_UNITS", "off");
     }
     cmd.envs(set.iter().copied());
     let out = cmd.output().unwrap();
