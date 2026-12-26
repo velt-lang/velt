@@ -10,7 +10,7 @@ import { WebSocket, WsMessage, publish } from "velt/net/websocket";
 import { isWebSocketRequest, upgradeWebSocket } from "http-server/websocket";
 import { hmacSha256 } from "velt/crypto";
 import { hexEncode, utf8Encode } from "velt/encoding";
-import { open, Database } from "sqlite";
+import { open, Database } from "velt/db/sqlite";
 import { args } from "velt/process";
 import { existsSync, readFileSync, removeSync } from "velt/fs";
 

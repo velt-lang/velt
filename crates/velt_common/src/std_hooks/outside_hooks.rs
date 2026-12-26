@@ -16,6 +16,8 @@ macro_rules! with_outside_hooks {
             array_method => lang_proxy_array, "ArrayMethod", class, lowered;
             /// `Array.prototype[key]` read through `any` (`velt_vir` `any_get_body`).
             array_prototype_member => lang_proxy_array_apply, "arrayPrototypeMember", sig((move string) -> any), lowered;
+            /// A method of a `Map`, or with `true` of a `Set`, read as a value through `any` (`velt_vir` `any_collection_methods.rs`).
+            collection_method => lang_proxy_collection, "collectionMethod", sig((bool, move string) -> any), lowered;
 
             // lang/this_fn: a function whose `this` is bound at the call (a global loaded on demand).
             /// `o.m(...args)` of a member read other than as a slot (`object_call_on.rs`, `this_fn_call.rs`).

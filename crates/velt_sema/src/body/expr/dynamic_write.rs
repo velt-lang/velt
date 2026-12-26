@@ -399,7 +399,13 @@ impl FnCx<'_, '_> {
                 if self.may_refuse_writes() || added {
                     self.note_frozen_fault();
                 }
-                self.any_call_op(Intrinsic::AnySet, vec![obj, k, v], unit, span)
+                if name_of(&k) != "length" {
+                    return self.any_call_op(Intrinsic::AnySet, vec![obj, k, v], unit, span);
+                }
+                let (obj, v, stmts) = self.range_checked(obj, ("length", &[]), vec![v], span);
+                let all = (vec![obj, k].into_iter()).chain(v).collect();
+                let set = self.any_call_op(Intrinsic::AnySet, all, unit, span);
+                self.with_temps(stmts, set)
             }
             WriteKey::Num(k) => self.any_op(Intrinsic::AnySetIndex, vec![obj, k, v], unit, span),
             WriteKey::Sym(n, k) => {
@@ -466,7 +472,7 @@ impl FnCx<'_, '_> {
         index: &ast::Expr,
     ) -> Result<WriteKey, Option<hir::Expr>> {
         // A symbol constant (`o[KEY] = v`) names the member it keys.
-        if let Some(name) = self.symbol_key_of(index) {
+        if let Some(name) = self.symbol_const_of(index) {
             self.note_dynamic_write(&name, index.span);
             let str_ = self.cx.ty.str_;
             let k = self.mk(H::Lit(Lit::Str(name)), str_, index.span);
@@ -478,7 +484,7 @@ impl FnCx<'_, '_> {
             let sym = self.expr(index, None, Want::Borrow);
             return Ok(WriteKey::Sym(k, sym));
         }
-        let k = self.expr(index, None, Want::Borrow);
+        let k = self.dynamic_key(index);
         if self.cx.ty.is_bottom(k.ty) {
             return Err(Some(k));
         }

@@ -73,6 +73,9 @@ pub(crate) struct Found {
     /// The interfaces (by their span) whose values the program converts to their `Partial`,
     /// which is an interface then (`crate::synth_ifaces::partial`).
     partials: Rc<FxHashSet<Span>>,
+    /// Whether the calls through `any` threw (`throws::any_calls`) as these of them were found, which
+    /// may be in their types: found again in a check for which it is the other way round.
+    told: Rc<FxHashMap<Span, bool>>,
 }
 
 impl Found {
@@ -85,6 +88,14 @@ impl Found {
                 ..Found::default()
             };
         }
+    }
+
+    /// Is the type of the field at `at` to be found again in this check ([`Found::told`])?
+    fn is_stale(&self, cx: &Ctx, at: Span) -> bool {
+        self.told.get(&at).is_some_and(|&throw| match throw {
+            true => cx.any_calls_off(),
+            false => cx.any_calls_flagged(),
+        })
     }
 }
 
@@ -225,6 +236,7 @@ pub(crate) fn converted_partials(cx: &mut Ctx) {
             types: cx.field_inference.found.types.clone(),
             functions: cx.field_inference.found.functions.clone(),
             partials: Rc::new(partials),
+            told: cx.field_inference.found.told.clone(),
         });
     }
 }
@@ -240,13 +252,13 @@ pub(crate) fn field_type<'m>(
     if let Some(t) = crate::field_literals::as_const_type(cx, f) {
         return t;
     }
-    let known = cx.field_inference.found.types.clone();
-    if let Some(t) = known
-        .get(&f.name.span)
+    let found = cx.field_inference.found.clone();
+    if let Some(t) = (found.types.get(&f.name.span))
+        .filter(|_| !found.is_stale(cx, f.name.span))
         .and_then(|k| cx.read_kept(k, module))
     {
         // A function field may be assigned a closure that throws, as a `let` without a type.
-        return cx.untyped_let_site(t, f.ty.span, module);
+        return cx.untyped_field_site(t, f.ty.span, module);
     }
     cx.field_inference.pending.push(Pending { class, field: f });
     cx.ty.error
@@ -263,22 +275,45 @@ pub(crate) fn infer(cx: &mut Ctx) {
     }
     let pending = std::mem::take(&mut cx.field_inference.pending);
     let mut checked = std::mem::take(&mut cx.field_inference.checked);
-    let mut types: FxHashMap<Span, Kept> = (*cx.field_inference.found.types).clone();
+    let found = cx.field_inference.found.clone();
+    let mut types: FxHashMap<Span, Kept> = (*found.types).clone();
+    let mut told = (*found.told).clone();
+    for at in pending.iter().map(|p| p.field.name.span) {
+        if found.is_stale(cx, at) {
+            types.remove(&at);
+            told.remove(&at);
+        }
+    }
+    // Known from the first of them on: the type one initializer commits (a `const`'s) is the one the
+    // next reads.
+    let dead = cx.fn_sites.any_now.dead;
+    let throw = !dead && (cx.any_calls_flagged() || cx.fn_sites.any_now.live);
     let had = types.len();
     let mut open = vec![];
     for p in &pending {
         match checked.remove(&p.field.name.span) {
-            Some(Checked::Found(k)) => drop(types.insert(p.field.name.span, k)),
+            Some(Checked::Found(k)) => {
+                types.insert(p.field.name.span, k);
+                if throw || dead || cx.any_calls_off() {
+                    told.insert(p.field.name.span, throw);
+                }
+            }
             Some(Checked::Open(errors)) => open.push((p, errors)),
             Some(Checked::Now) | None => open.push((p, vec![])),
         }
     }
-    // Each start finds a type at least, so there are no more of them than fields.
+    // Each start finds a type at least, so there are no more of them than fields, and as many each
+    // time the calls through `any` turn out to throw, or are left out.
     if types.len() > had {
+        // Those of the fields found before too, which this check may not have looked at.
+        let mut functions = cx.objects.kept_literals.left_out.candidates.clone();
+        let known: FxHashSet<Span> = functions.iter().map(|f| f.at).collect();
+        functions.extend((found.functions.iter().filter(|f| !known.contains(&f.at))).cloned());
         cx.field_inference.next = Some(Found {
             types: Rc::new(types),
-            functions: Rc::new(cx.objects.kept_literals.left_out.candidates.clone()),
+            functions: Rc::new(functions),
             partials: cx.field_inference.found.partials.clone(),
+            told: Rc::new(told),
         });
         return;
     }

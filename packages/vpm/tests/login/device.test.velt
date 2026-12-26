@@ -16,7 +16,7 @@ function repeated(word: string, count: i64): string[] {
 }
 
 /** The seconds waited by a sign-in that expires, and its message. */
-async function waits(registry: SignInRegistry, word: string): Promise<i64[], Error> {
+async function waits(registry: SignInRegistry, word: string): Promise<i64[]> throws Error {
   registry.polls = repeated(word, 1000);
   const user = new User(false);
   expect(await fails(() => signInWithDevice(registry.url, user))).toBe(

@@ -117,7 +117,7 @@ impl Untyped {
                     false => call.args.get(k),
                 };
                 let Some(&a) = a else { continue };
-                if p.flags[a] & CROSSES != 0 {
+                if !p.may_add(a, p.why[n]) {
                     continue;
                 }
                 let reached = match method {
@@ -146,8 +146,7 @@ impl Untyped {
                     },
                     None => None,
                 };
-                p.set(a, CROSSES, w);
-                changed = true;
+                changed |= p.flow_from(cx, g, a, n, w);
             }
         }
         changed
