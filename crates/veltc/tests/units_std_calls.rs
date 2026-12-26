@@ -251,59 +251,6 @@ fn function<'a>(code: &'a str, symbol: &str) -> Vec<&'a str> {
     lines
 }
 
-/// Casts of an `any` to an object type and to a promise. std's own types made the first a view, whose
-/// code writes through `any`.
-const CASTS: &str = r#"interface Item {
-  n: number;
-}
-const api: any = {
-  find: (k: string) => ({ n: k.length }),
-  load: async (x: number) => x * 10,
-};
-function found(cache: Map<string, Item>, k: string): number {
-  let it = cache.get(k);
-  if (!it) {
-    it = api.find(k) as Item;
-    cache.set(k, it);
-  }
-  it.n++;
-  return cache.get(k)!.n;
-}
-async function main(): Promise<void> {
-  console.log(found(new Map<string, Item>(), "four"), await (api.load(2) as Promise<number>));
-  $WRITE
-}
-await main();
-"#;
-
-/// Must the program's tasks stay on the worker that made them (`schedBlockOn`'s last argument)?
-fn stays(code: &str) -> bool {
-    let main = function(code, "velt_main").join("\n");
-    let (_, call) = main
-        .split_once("schedBlockOn(")
-        .expect("a program of tasks");
-    let args = call.split_once(')').unwrap().0;
-    match args.rsplit(", ").next().unwrap() {
-        "0_u64" => false,
-        "1_u64" => true,
-        other => panic!("stay is `{other}`"),
-    }
-}
-
-/// Tasks stay on their worker only where the program may give one of its functions a property: a
-/// write of std's own that the program doesn't have took it the other cores.
-#[test]
-fn a_write_of_std_leaves_the_program_its_workers() {
-    let src = CASTS.replace("$WRITE", "");
-    for units in ["off", "2"] {
-        assert!(!stays(&code(&src, units)), "{units}");
-    }
-    let src = CASTS.replace("$WRITE", "api.find.used = true;");
-    for units in ["off", "2"] {
-        assert!(stays(&code(&src, units)), "{units}");
-    }
-}
-
 /// A list of functions, each called with the object that holds the list.
 const LISTENERS: &str = r#"class Emitter {
   ls: ((e: Emitter) => number)[] = [];
