@@ -15,7 +15,7 @@ use crate::ownership::local_closures::walk::{self, Visit};
 
 use super::changes::{callee_name, in_library, Memo, Root, Roots};
 use super::fed::field_of;
-use super::held_types::{can_hold, held_types};
+use super::held_types::{can_hold, held_types, shares};
 use super::settled::{body, give_back};
 
 /// Calls that return a new value, not one reached from their arguments.
@@ -125,7 +125,7 @@ fn returned_by(cx: &mut Ctx, k: DefId, taint: &Roots, memo: &mut Memo) -> Option
     }
     let ret = cx.fn_info(k).ret;
     let ret = cx.ty.promise_payload(ret).unwrap_or(ret);
-    if plain(cx, ret) || sharing(cx, ret) {
+    if plain(cx, ret) || shares(cx, ret, memo) {
         return None;
     }
     let f = body(cx, k, memo)?;
@@ -299,7 +299,7 @@ pub(super) fn reaches(
 
 /// [`reaches`], a function captured like any other value.
 fn reached(cx: &mut Ctx, e: &Expr, taint: &Roots, memo: &mut Memo) -> Option<(Root, bool)> {
-    if plain(cx, e.ty) || sharing(cx, e.ty) {
+    if plain(cx, e.ty) || shares(cx, e.ty, memo) {
         return None;
     }
     if let Some(x) = viewed_buffer(cx, e).or_else(|| buffer_of(cx, e)) {
