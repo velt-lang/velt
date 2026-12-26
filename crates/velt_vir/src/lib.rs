@@ -237,6 +237,8 @@ pub fn compiler_symbol(symbol: &str) -> bool {
 }
 
 pub mod mangle;
+/// Where the locals in memory are alive, for the backends.
+pub mod memory_lives;
 
 /// Where an internal error of a stage working on `f` is (`velt_common::ice`).
 pub fn working_on(doing: &'static str, f: &vir::Function) -> velt_common::ice::Place {

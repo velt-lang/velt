@@ -13,6 +13,7 @@ pub(crate) use tls::tls_globals;
 mod cast;
 mod funclets;
 mod lanes;
+mod lifetimes;
 mod loop_exits;
 mod ops;
 mod place;
@@ -152,6 +153,8 @@ struct Emitter<'a> {
     slots: lanes::Slots,
     /// The integer this function returns is frozen (`loop_exits::Frozen::ret`).
     freeze_return: bool,
+    /// Where the slots of its locals start and end.
+    marks: lifetimes::Marks,
 }
 
 /// The code of block `bi` after its label: its statements (the lane `runs` that start in it as
@@ -170,6 +173,8 @@ fn emit_block(
     while si < block.stmts.len() {
         // The runs that start here (several for a strided group), in order.
         let mut covered = 0;
+        let here = runs.clone().take_while(|r| r.start == si).map(|r| r.len);
+        emitter.slot_marks(bi, si, here.max().unwrap_or(1))?;
         while let Some(run) = runs.next_if(|r| r.start == si) {
             covered = covered.max(run.len);
             emitter.set_location(function.loc(bi, si + covered - 1));
@@ -178,6 +183,9 @@ fn emit_block(
                 .map_err(|e| format!("bb{bi} stmts {si}..{} ({run:?}): {e}", si + covered))?;
         }
         if covered > 0 {
+            for i in si + 1..si + covered {
+                emitter.slot_ends(bi, i)?;
+            }
             si += covered;
             continue;
         }
@@ -190,6 +198,7 @@ fn emit_block(
     }
     emitter.set_location(function.term_loc(bi));
     emitter.block = bi;
+    emitter.slot_marks(bi, si, 1)?;
     emitter
         .terminator(&block.term)
         .map_err(|e| format!("bb{bi} terminator ({:?}): {e}", block.term))?;
@@ -272,6 +281,7 @@ pub(crate) fn emit_function(
         funclet: None,
         slots: Default::default(),
         freeze_return: false,
+        marks: Default::default(),
     };
     let lanes = match target.lanes {
         true => lanes::analyze(program, function, target.vector_dots()),
@@ -280,6 +290,15 @@ pub(crate) fn emit_function(
     emitter.slots = lanes.slots;
     if emitter.unwinds && catching == velt_vir::eh::Catching::Seh && has_unwind_edges(function) {
         emitter.funclets = Some(funclets::Funclets::of(program, function)?);
+    }
+    // A block of a funclet may be written more than once, and LLVM's own rules for slots across
+    // funclets are others: no marks there.
+    if emitter.funclets.is_none() {
+        let slots = &emitter.slots;
+        emitter.marks = lifetimes::of(program, function, &|i| {
+            slots.of.get(i).copied().flatten().is_some()
+        });
+        emitter.need_marks();
     }
     emitter.set_location(function.first_loc());
     emitter.entry_block(&lanes.poison)?;
@@ -462,6 +481,7 @@ impl Emitter<'_> {
             // Where a landing block keeps the exception for `velt_eh_resume`.
             self.line("%velt.exn = alloca ptr, align 8");
         }
+        self.entry_marks()?;
         self.line("br label %bb0");
         Ok(())
     }
