@@ -199,6 +199,7 @@ impl FnCx<'_, '_> {
             let fault = self.catches_nothing(&srcs);
             match (self.cx.common_error(), value) {
                 (Some(t), Some((p, ty))) => {
+                    self.note_value_catch(p, blk);
                     let (whole, blk) = value_bound(p, ty, blk);
                     return self.handler(srcs, Some(&whole), &blk, (t, fault), span);
                 }

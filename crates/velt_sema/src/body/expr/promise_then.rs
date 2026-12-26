@@ -420,7 +420,7 @@ impl FnCx<'_, '_> {
             };
             let handler = !(method == "finally" || method == "then" && i == 0);
             let given = match handler {
-                true => self.handled(reason),
+                true => self.handled(reason, a),
                 false => params.clone(),
             };
             let hint = self.cx.ty.intern(TyKind::FnPtr {

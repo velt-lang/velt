@@ -323,6 +323,9 @@ impl FnCx<'_, '_> {
             if rejection && p.ty.is_none() && self.is_plain_error(*ty) {
                 self.f.plain_catch.push(l);
             }
+            if rejection && self.cx.dynamic(*ty).is_some() {
+                self.f.value_catch.push(p.name.span);
+            }
             if std_int && p.ty.is_none() && self.cx.ty.is_int(*ty) {
                 locals.push(self.number_shadow(l));
             }

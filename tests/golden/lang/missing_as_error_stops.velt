@@ -1,0 +1,4 @@
+// `null` or `undefined` held as an `any` and asserted to an `Error` in a TypeScript file is a `TypeError`.
+import { required } from "./_missing_as_error_stops";
+
+required();

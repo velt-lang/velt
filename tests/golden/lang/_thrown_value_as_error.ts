@@ -16,7 +16,7 @@ function asserted(): void {
   try {
     thrower(real);
   } catch (e) {
-    console.log((e as Error).message, (e as Error) === real, (e as Error | undefined) === real);
+    console.log((e as Error).message, (e as Error) === real, (e as (Error | undefined)) === real);
   }
   try {
     thrower("a");
@@ -26,7 +26,7 @@ function asserted(): void {
     console.log(x === e, e === x);
     show("variable", x);
     show("argument", f(e));
-    show("or undefined", e as Error | undefined);
+    show("or undefined", e as (Error | undefined));
     show("or null", e as Error | null);
   }
   try {

@@ -14,7 +14,7 @@ use velt_common::std_hooks::{hook_index as ix, HOOKS};
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
-use crate::body::{FnCx, Want};
+use crate::body::{FnCx, LocalKind, Want};
 use crate::hir::{self, DefId, ExprKind as H, TyId, TyKind};
 use crate::hook_calls::{self as hooks, ty, HookTy};
 
@@ -70,18 +70,79 @@ impl FnCx<'_, '_> {
     }
 
     /// The dynamic value `h` as an `Error` in a `.ts` file ([`Self::takes_any_thrown`]): itself, or the
-    /// error that carries it. `Err` gives `h` back for any other type `exp`.
+    /// error that carries it. A `null` or `undefined` is none, as `if (err)` tests: only what a `catch`
+    /// took may be one that was thrown. `Err` gives `h` back for any other type `exp`.
     pub(super) fn dynamic_as_error(
         &mut self,
         h: hir::Expr,
         exp: TyId,
     ) -> Result<hir::Expr, hir::Expr> {
-        if !self.takes_any_thrown(exp) {
+        let boxed = crate::weak_threads::peel(&h);
+        if matches!(boxed.kind, H::Lit(hir::Lit::Null)) || !self.takes_any_thrown(exp) {
             return Err(h);
         }
-        let span = h.span;
+        let (span, ty) = (h.span, h.ty);
+        let thrown = self.holds_thrown(&h);
         let h = self.share_if_place(h);
-        Ok(self.thrown_value(h, span))
+        if thrown {
+            return Ok(self.thrown_value(h, span));
+        }
+        let tmp = self.new_local("<any>", ty, false, span, LocalKind::Temp);
+        let read = |s: &mut Self| s.mk(H::Local(tmp, hir::UseMode::Borrow), ty, span);
+        let x = read(self);
+        let nil = self.dynamic_null_compare(x, "null", false, true, span);
+        // A `TypeError`, as in a `.velt` file.
+        self.note_cast_fault();
+        let x = read(self);
+        let x = self.share_if_place(x);
+        let none = self.any_to_kept(x, exp, span);
+        let x = read(self);
+        let x = self.share_if_place(x);
+        let some = self.thrown_value(x, span);
+        let kind = H::If {
+            cond: Box::new(nil),
+            then: Box::new(none),
+            els: Box::new(some),
+        };
+        let value = self.mk(kind, exp, span);
+        let init = hir::StmtKind::Let {
+            local: tmp,
+            init: Some(h),
+        };
+        Ok(self.with_temps_value(vec![hir::Stmt { kind: init, span }], value))
+    }
+
+    /// Is `h` the variable of a `catch` or of a rejection's handler that holds the thrown value, or an
+    /// `any` that was tested for `null` (`dynamic_to_optional`)?
+    fn holds_thrown(&self, h: &hir::Expr) -> bool {
+        let H::Local(l, _) = crate::weak_threads::peel(h).kind else {
+            return false;
+        };
+        let local = &self.f.locals[l.0 as usize];
+        let frames = self.outer.iter().chain([&self.f]);
+        local.name == "<any>"
+            || frames
+                .into_iter()
+                .any(|f| f.value_catch.contains(&local.span))
+    }
+
+    /// The `catch` variable `p` holds the thrown value, unless its block `blk` assigns it.
+    pub(super) fn note_value_catch(&mut self, p: &ast::Pattern, blk: &ast::Block) {
+        struct Assigned<'n>(&'n str, bool);
+        impl<'a> velt_syntax::visit::Visit<'a> for Assigned<'_> {
+            fn expr(&mut self, e: &'a ast::Expr) {
+                if let ast::ExprKind::Assign { target, .. } = &e.kind {
+                    self.1 |= matches!(&target.kind, ast::ExprKind::Ident(n) if n.name == self.0);
+                }
+            }
+        }
+        if let ast::PatternKind::Ident(n) = &p.kind {
+            let mut found = Assigned(&n.name, false);
+            velt_syntax::visit::walk_block(blk, &mut found);
+            if !found.1 {
+                self.f.value_catch.push(n.span);
+            }
+        }
     }
 
     /// `h as MyError` of a dynamic value in a `.ts` file: a `TypeError` with the value as its `cause`
@@ -203,24 +264,7 @@ impl FnCx<'_, '_> {
         if !self.is_plain_error(reason) {
             return None;
         }
-        let (written, ty) = match super::args::as_arrow(a).map(|e| &e.kind) {
-            Some(ast::ExprKind::Arrow { params, .. }) => {
-                let written = params.first().filter(|p| !p.rest)?.ty.as_ref()?;
-                // Its errors are the arrow's own to report.
-                let before = self.cx.diags.len();
-                let ty = self.resolve(written);
-                self.cx.diags.truncate(before);
-                (vec![written.clone()], ty)
-            }
-            _ if super::callback::is_name(a) => {
-                let t = self.trial_type(a)?;
-                let TyKind::FnPtr { params, rest, .. } = self.cx.ty.kind(t) else {
-                    return None;
-                };
-                (vec![], *params.first().filter(|_| !rest)?)
-            }
-            _ => return None,
-        };
+        let (written, ty) = self.handler_param(a)?;
         let takes = |cx: &mut Self, t: TyId| cx.cx.dynamic(t).is_some() || cx.is_plain_error(t);
         let members = self.cx.union_members(ty).unwrap_or_else(|| vec![ty]);
         if self.cx.ty.has_error(ty) || members.into_iter().any(|t| takes(self, t)) {
@@ -264,10 +308,40 @@ impl FnCx<'_, '_> {
         Some(synth(arrow, span))
     }
 
+    /// The type the handler `a` of a rejection writes for its parameter, or that of the function it
+    /// names (which has nothing written here).
+    fn handler_param(&mut self, a: &ast::Expr) -> Option<(Vec<ast::TypeExpr>, TyId)> {
+        let param = match super::args::as_arrow(a).map(|e| &e.kind) {
+            Some(ast::ExprKind::Arrow { params, .. }) => {
+                let written = params.first().filter(|p| !p.rest)?.ty.as_ref()?;
+                // Its errors are the arrow's own to report.
+                let before = self.cx.diags.len();
+                let ty = self.resolve(written);
+                self.cx.diags.truncate(before);
+                (vec![written.clone()], ty)
+            }
+            _ if super::callback::is_name(a) => {
+                let t = self.trial_type(a)?;
+                let TyKind::FnPtr { params, rest, .. } = self.cx.ty.kind(t) else {
+                    return None;
+                };
+                (vec![], *params.first().filter(|_| !rest)?)
+            }
+            _ => return None,
+        };
+        Some(param)
+    }
+
     /// What a handler of a rejection gets for `reason` where its parameter has no type: an `any` in
-    /// a `.ts` file, as a `catch` does.
-    pub(super) fn handled(&mut self, reason: TyId) -> Vec<TyId> {
+    /// a `.ts` file, as a `catch` does. The `Error` itself where it takes one (`(e: Error) => …`).
+    pub(super) fn handled(&mut self, reason: TyId, a: &ast::Expr) -> Vec<TyId> {
         let ts = self.cx.modules[self.module].ast.typescript;
+        if ts && self.is_plain_error(reason) {
+            let param = self.handler_param(a).map(|(_, t)| t);
+            if param.is_some_and(|t| self.may_be_caught(t)) {
+                return vec![reason];
+            }
+        }
         let any = (ts && self.is_plain_error(reason)).then(|| self.cx.any_type());
         vec![any.flatten().unwrap_or(reason)]
     }

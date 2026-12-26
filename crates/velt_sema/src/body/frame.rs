@@ -281,6 +281,9 @@ pub(crate) struct Frame {
     /// The variables of plain `catch (e)` clauses where a caught error is an `Error`
     /// (`expr/thrown_values.rs`).
     pub plain_catch: Vec<LocalId>,
+    /// Where the variables are declared that hold a thrown value as an `any` or `unknown` and are never
+    /// assigned: a `catch`'s, a rejection handler's parameter.
+    pub value_catch: Vec<Span>,
     /// Where the errors that come with the values of `const` locals declared without a type come
     /// from (`throws::value_origins`).
     pub origins: Vec<(LocalId, crate::throws::Origins)>,
@@ -577,6 +580,7 @@ impl Frame {
             any_caught: vec![],
             fault_catch: vec![],
             plain_catch: vec![],
+            value_catch: vec![],
             chain_texts: vec![],
             json_chains: vec![],
             any_calls: 0,
