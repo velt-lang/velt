@@ -1,0 +1,10 @@
+<a> <a> <a> <a> "json a" {"a":["json a"]}
+<b> own <g 3> <a>,<b>
+<a> <a>! "json a"
+<b> <b>! "json b"
+own own! "json a"
+<g x> <g x>! "json g x"
+word,loud,<quiet> <quiet> <quiet>
+<rich> <rich> "json rich"
+4 8 true true 5
+7 string default 6
