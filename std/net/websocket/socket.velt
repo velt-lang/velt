@@ -251,7 +251,9 @@ export struct WebSocket implements AsyncIterable<WsMessage, IoError> {
   /**
    * Sends a close frame (`code` 1000 = normal closure; 1000-1003, 1007-1014 or 3000-4999, else
    * `IoError` "EINVAL", nothing is sent and the connection stays open) after everything queued,
-   * waits until it is written, and releases the handle. Closing a connection the peer already closed,
+   * waits until it is written, and releases the handle. The connection itself stays open until the
+   * peer has closed its side too (at most 10 seconds, and 2 in which it sends nothing), so that it
+   * gets the close frame whatever it was sending. Closing a connection the peer already closed,
    * or closing twice, is fine. Afterwards, through any copy of the handle, `send` and `subscribe` do
    * nothing and `receive` gives null.
    */
@@ -275,7 +277,12 @@ export struct WebSocket implements AsyncIterable<WsMessage, IoError> {
     for (const topic of topics) {
       leave(tx, topic);
     }
-    stream.close();
+    if (tx.with((q) => q.rx.over)) {
+      stream.close();
+    } else {
+      // The writer shut it down after the close frame.
+      stream.endLater();
+    }
   }
 }
 

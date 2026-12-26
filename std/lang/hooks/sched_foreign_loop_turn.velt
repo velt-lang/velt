@@ -47,8 +47,8 @@ export function runReady(): i64 {
   // The loop's code hands over to the tasks, as `main`'s does when the executor starts: the
   // module lock its access of module state took goes, so worker 0's tasks take it for their
   // polls as every other worker's do, and those wait for it only while the loop's code runs (its
-  // next access takes it again). Kept, the others would wait for it for good.
-  mod.handOver();
+  // code after this holds it again). Kept, the others would wait for it for good.
+  const had = mod.lend();
   fl.turnBegin();
   pk.resumed(e);
   while (!fl.wentBack()) {
@@ -62,5 +62,7 @@ export function runReady(): i64 {
       loop.turn(e);
     }
   }
-  return fl.turnEnd();
+  const ms = fl.turnEnd();
+  mod.takeBack(had);
+  return ms;
 }

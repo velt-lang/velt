@@ -239,6 +239,51 @@ fn std_s_unit_on_disk_serves_another_program() {
     assert_eq!(error_lines(&whole), error_lines(&fourth));
 }
 
+/// A vector's `/` and `*` throw nothing: the `RangeError` of `BigInt`'s is none of theirs where the
+/// program doesn't load `velt/ops`, whose `Div` and `Mul` both implement in std's unit, which has
+/// every module. Correct code was refused, by a unit made in the same process and by one on disk.
+#[test]
+fn a_vector_s_operators_throw_nothing_with_std_s_unit() {
+    let src = r#"import { gpu, gpuCode, GpuCode, vec2f, Vec2f, vec2i, vec4f, WritableTexture2D } from "velt/gpu";
+
+function split(f: f32): Vec2f {
+  const sum = vec2f(1.0 - f, f);
+  return (sum / 4.0) * 2.0;
+}
+
+// std's own calls of the operators.
+function thrown_back(v: Vec2f): Vec2f throws never {
+  return v.normalize().reflect(vec2f(0, 1));
+}
+
+@gpu
+function all(into: WritableTexture2D): void {
+  const s = thrown_back(split(0.5));
+  into.store(vec2i(0, 0), vec4f(s.x, s.y, 0.0, 1.0));
+}
+
+const ALL: GpuCode<(into: WritableTexture2D) => void> = gpuCode(all);
+console.log(ALL.items.length > 0);
+"#;
+    // Beside it, a division that does throw.
+    let big = format!(
+        "{src}const over = (n: bigint, m: bigint): bigint => n / m;\n\
+         console.log(over(BigInt(6), BigInt(3)));\n"
+    );
+    for src in [src, &big] {
+        let whole = check_in(None, src);
+        assert!(whole.status.success(), "{:?}", error_lines(&whole));
+        let dir = test_dir::TestDir::new();
+        let disk = dir.path().join("units");
+        for loaded in [None, Some(true)] {
+            let o = check_on_disk(&disk, src);
+            assert_eq!(from_disk(&o), loaded);
+            let said = String::from_utf8_lossy(&o.stderr);
+            assert!(o.status.success(), "unit from disk {loaded:?}:\n{said}");
+        }
+    }
+}
+
 /// std's unit on disk is the same for every program under one key (#3907): not numbered in the
 /// order the program's imports, or `JSON.parse<T>` of a type of its own, load std's modules, nor
 /// its maps sorted by the ids the session gave std's files in that order.

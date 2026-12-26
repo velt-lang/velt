@@ -69,6 +69,8 @@ export const N_CX: usize = 64;
  * (sched_node_transfer.velt `schedPromiseStays`).
  */
 export const STAYS: usize = 1;
+/** There too: it holds nothing of that task, so another may run it (`schedCallFree`). */
+export const FREE: usize = 2;
 export const N_TAKEN_NEXT: usize = 80;
 /**
  * The state's drop glue: read before the start, and when a started node is given up (sched_node_lost.velt).

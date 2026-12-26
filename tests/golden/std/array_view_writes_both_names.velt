@@ -1,0 +1,95 @@
+// Writes through an array and through the type an `any` gave it (`a as (number | string)[]`) are seen by
+// both, element by element, in loops, with `fill`, a swap and an append; a plain array of such a type
+// needs no test after a write (#7515). The same as in Node.
+function both(k: number): void {
+  const xs: number[] = [1, 2, 3];
+  const a: any = xs;
+  const u = a as (number | string)[];
+  u[0] = 10;
+  xs[1] = 20;
+  a[2] = 30;
+  console.log(xs.join(), u.join(), (a as number[]).join());
+  for (let i = 0; i < u.length; i++) {
+    u[i] = (u[i] as number) + k;
+  }
+  console.log(xs.join(), u.join());
+  for (let i = 0; i < xs.length; i++) {
+    xs[i] += 1;
+  }
+  console.log(xs.join(), u.join());
+  u[u.length] = 7;
+  xs[xs.length] = 8;
+  console.log(xs.join(), u.join(), a.length);
+  u.fill(5, 1, 3);
+  xs.fill(6, 3);
+  console.log(xs.join(), u.join());
+  u[1] = u[2] = 9;
+  [u[0], u[4]] = [u[4], u[0]];
+  console.log(xs.join(), u.join());
+}
+
+class P {
+  n = 1;
+}
+
+function objects(): void {
+  const ps: P[] = [new P(), new P()];
+  const a: any = ps;
+  const q = a as (P | null)[];
+  q[0]!.n = 5;
+  q[1] = new P();
+  q[1]!.n += 3;
+  ps[0].n += 1;
+  console.log(
+    ps.map((p) => p.n).join(),
+    q.map((p) => (p === null ? 0 : p.n)).join(),
+    ps[1] === q[1],
+  );
+  const plain: (P | null)[] = [null, null];
+  for (let i = 0; i < 2; i++) {
+    plain[i] = ps[i];
+    plain[i]!.n *= 2;
+  }
+  console.log(ps[0].n, plain[1]!.n);
+}
+
+function nested(): void {
+  const g: number[][] = [
+    [1, 2],
+    [3, 4],
+  ];
+  const a: any = g;
+  const h = a as (number | null)[][];
+  h[1][0] = 9;
+  g[0][1] = 8;
+  h[0] = [7, 7];
+  g[1][1] += 1;
+  console.log(JSON.stringify(g), JSON.stringify(h));
+  let s = 0;
+  const ks: (number | null)[] = new Array<number | null>(5).fill(1);
+  for (let i = 0; i < 5; i++) {
+    ks[i] = i;
+    ks[i]! += 1;
+    s += ks[i]!;
+  }
+  console.log(s, ks.join());
+}
+
+function swap(k: number): void {
+  let v: (number | string)[] = [0, 0, 0];
+  const src: number[] = [4, 5, 6];
+  const a: any = src;
+  for (let i = 0; i < 3; i++) {
+    if (i === k) {
+      v = a as (number | string)[];
+    }
+    v[i] = i * 100;
+  }
+  console.log(v.join(), src.join());
+}
+
+both(1);
+objects();
+nested();
+swap(1);
+swap(5);

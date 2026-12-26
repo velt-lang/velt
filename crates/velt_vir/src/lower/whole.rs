@@ -149,6 +149,7 @@ questions! {
         cpu_targets: CpuTargets,
         fresh_closures: FreshClosure,
         fn_wrappers: FnWrapped,
+        whole_copies: (DefId, bool, Vec<String>),
         dyn_bounds: Vec<(DefId, Vec<TyId>)>,
     }
     facts {

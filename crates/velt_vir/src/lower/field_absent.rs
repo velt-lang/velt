@@ -84,7 +84,7 @@ impl FnLower<'_, '_> {
         if let Some(gives) = self.source_gives(base, *index) {
             return Some(gives);
         }
-        let proxy = self.cx.proxiable(bt) && !self.is_spread_source(base);
+        let proxy = self.cx.trapped_field(bt, *index) && !self.is_spread_source(base);
         proxy.then(|| self.proxy_field_present(base, bt, *index))
     }
 

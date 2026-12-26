@@ -1,7 +1,7 @@
 //! The notes of the refusals of a write to a frozen object (`object_views::check_frozen`,
 //! `object_views::check_frozen_dynamic`) name what Velt doesn't test a frozen mark at yet: an
 //! object type's objects carry the mark (#2623), so a write `o.f = v` of the type and a write
-//! through `any` are tested, and only the other writes are refused.
+//! through `any` are tested, in generic code too, and only the other writes are refused.
 
 mod common;
 
@@ -25,12 +25,12 @@ console.log(s.aborted);",
 }
 
 #[test]
-fn a_write_by_generic_code_is_named() {
+fn a_write_by_a_key_in_generic_code_is_named() {
     let r = err_src(
         "interface Desc { kind: string; anon: boolean; }
 const d: Desc = Object.freeze({ kind: \"fn\", anon: true });
-function clear<T extends { anon: boolean }>(t: T): void { t.anon = false; }
-clear(d);
+function set<T, K extends keyof T>(t: T, k: K, v: T[K]): void { t[k] = v; }
+set(d, \"anon\", false);
 console.log(d.anon);",
     );
     let want = format!("{TESTED} a write through an interface or a type parameter");

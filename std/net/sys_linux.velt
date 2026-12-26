@@ -102,3 +102,11 @@ export const ACKED_NAME: i32 = 11;
 export const ACKED_AT: usize = 120;
 /** Whether that is what is still to be acknowledged instead. */
 export const ACKED_LEFT: bool = false;
+
+/** Whether `errno` `e` says that no more descriptors can be opened (`EMFILE`, `ENFILE`). */
+export function noDescriptors(e: i32): bool {
+  return e === 24 || e === 23;
+}
+
+/** `sysconf`'s name of the most descriptors a process may have open (`_SC_OPEN_MAX`; 0: none). */
+export const SC_OPEN_MAX: i32 = 4;

@@ -1,7 +1,7 @@
 // The binding of the foreign loop in fl.c: its handlers, which C calls by name, and the calls a
 // program makes.
 import * as ffi from "velt/ffi";
-import { Ptr } from "velt/ffi";
+import { CallbackContext, CFunction, NativeCallback, Ptr } from "velt/ffi";
 import {
   currentWorker,
   ForeignLoop,
@@ -18,6 +18,11 @@ declare c("fl") function fl_modal_fd(): i32;
 declare c("fl") function fl_run_modal(): i64;
 declare c("fl") function fl_quit_modal(): void;
 declare c("fl") function fl_modal_turns(): i64;
+declare c("fl") function fl_nap(): void;
+declare c("fl") function fl_wait_for(
+  ready: CFunction<(context: CallbackContext) => i32>,
+  context: CallbackContext,
+): i32;
 declare c("fl") function fl_run_ready_now(): i64;
 declare c("fl") function fl_post_from_thread(n: i32): i32;
 declare c("fl") function fl_call_from_thread(n: i32): i32;
@@ -174,4 +179,19 @@ export function callFromThread(n: i32): void {
 export function runReadyFromThread(): void {
   // SAFETY: starts and joins a thread that calls back into Velt.
   const r = unsafe { fl_run_ready_from_thread() };
+}
+
+/** 10 ms in C. */
+export function nap(): void {
+  // SAFETY: no precondition.
+  unsafe {
+    fl_nap();
+  }
+}
+
+/** C waits until `ready` says so, which it calls every 10 ms: false after 10 s. */
+export function waitFor(ready: () => bool): bool {
+  const callback = new NativeCallback<(context: CallbackContext) => i32>(() => (ready() ? 1 : 0));
+  // SAFETY: C calls the callback during this call only, with its own context.
+  return unsafe { fl_wait_for(callback.fn, callback.context) } === 1;
 }
