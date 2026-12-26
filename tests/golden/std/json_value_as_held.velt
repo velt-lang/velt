@@ -1,3 +1,4 @@
+// check: no leaks
 // A `JsonValue` answers `typeof`, `== null`, `===`, truthiness and arithmetic as the value it holds
 // (#6589), directly and through `any`, and an `any` given to a `JsonValue` keeps its value.
 type D = { v: JsonValue };
@@ -75,4 +76,3 @@ console.log(sum);
 
 const nan: JsonValue = NaN as any;
 console.log(nan ? "t" : "f", !nan, nan || "none", typeof nan, nan === nan);
-// check: no leaks

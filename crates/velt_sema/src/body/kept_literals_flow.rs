@@ -104,6 +104,8 @@ struct Found<'a> {
     /// The expressions (a function's or class's: its declaration) a name may be the value of,
     /// with where the name is written.
     given: Vec<(&'a str, Span, Span)>,
+    /// The literals under an `as const` that are members of object literals, with their names.
+    members: Vec<(Span, &'a str)>,
 }
 
 /// The array literals values may come from (a place in the list [`Flow::of`] is given), and
@@ -117,6 +119,8 @@ pub(super) struct Flow<'a> {
     given: FxHashMap<Name<'a>, Vec<Span>>,
     /// The array literals asked for, by where they start.
     arrays: Vec<(Span, usize)>,
+    /// The members literals are written for ([`Found::members`]).
+    members: FxHashMap<Span, &'a str>,
     /// What a name's value may come from, once asked for: many mismatches are of one name.
     known: FxHashMap<Name<'a>, Rc<From>>,
 }
@@ -144,8 +148,14 @@ impl<'a> Flow<'a> {
             spreads: f.spreads,
             given,
             arrays,
+            members: f.members.into_iter().collect(),
             known: FxHashMap::default(),
         }
+    }
+
+    /// Is the literal at `at` written for a member `name` of an object literal?
+    pub(super) fn is_member(&self, at: Span, name: &str) -> bool {
+        self.members.get(&at).is_some_and(|m| *m == name)
     }
 
     /// The array literals the value at `at` may come from, in the order of the list.
@@ -224,6 +234,18 @@ impl<'a> Found<'a> {
 
     fn give_pattern(&mut self, p: &'a ast::Pattern, from: Span) {
         bound(p, &mut |n| self.give(n, from));
+    }
+
+    /// The literals `v` may be, written for member `name`.
+    fn member(&mut self, name: &'a str, v: &'a ast::Expr) {
+        match &v.kind {
+            ast::ExprKind::Paren(x) | ast::ExprKind::Cast { expr: x, .. } => self.member(name, x),
+            ast::ExprKind::Cond { then, els, .. } => {
+                self.member(name, then);
+                self.member(name, els);
+            }
+            _ => self.members.push((v.span, name)),
+        }
     }
 
     fn declare(&mut self, name: &'a ast::Ident) {
@@ -327,8 +349,10 @@ impl<'a> Visit<'a> for Found<'a> {
             ast::ExprKind::Spread(_) => self.spreads.push(e.span),
             ast::ExprKind::Object(ps) => {
                 for p in ps {
-                    if let ast::ObjectProp::Shorthand(n) = p {
-                        self.names.push((n.span, &n.name));
+                    match p {
+                        ast::ObjectProp::Shorthand(n) => self.names.push((n.span, &n.name)),
+                        ast::ObjectProp::KeyValue(k, v) => self.member(&k.name, v),
+                        _ => {}
                     }
                 }
             }

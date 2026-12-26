@@ -59,6 +59,9 @@ pub(super) fn report(
     if let Some(made) = x.made_dyn {
         d = d.with_label(made, "made a dynamic value here");
     }
+    if let Some(note) = &x.given {
+        d = d.with_note(note.clone());
+    }
     if let Some(s) = site {
         d = d.with_label(s.span, format!("stored here: {}", s.text));
     }

@@ -1,0 +1,11 @@
+static_accessor_errors.velt:26:3: error: cannot assign to `only`: it is a getter
+= note: define a setter `static set only(v)` to make it assignable
+static_accessor_errors.velt:27:3: error: cannot assign to `both`: it is a getter
+= note: define a setter `static set both(v)` to make it assignable
+static_accessor_errors.velt:28:10: error: mismatched types
+= note: expected string, found f64
+static_accessor_errors.velt:29:3: error: `only` is a getter, not a method
+static_accessor_errors.velt:30:15: error: `hidden` is private
+= note: it can only be used inside the body of `A`
+static_accessor_errors.velt:30:23: error: `A.text` is not a value; static members must be called
+static_accessor_errors.velt:30:39: error: `only` is a static method; call it on the type

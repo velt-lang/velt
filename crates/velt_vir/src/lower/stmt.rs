@@ -5,6 +5,7 @@
 use velt_sema::hir::{self, LocalId, TyKind};
 
 use super::drops::Carried;
+use super::error_exits::ExitTo;
 use super::operand::proj;
 use super::{cint, ice, unit, FnLower, LkMode, ScopeKind};
 use crate::vir::{BlockId, Const, Operand, Place, Proj, Rvalue, Terminator, Ty};
@@ -97,13 +98,11 @@ impl FnLower<'_, '_> {
             } => self.try_stmt(body, catch.as_ref(), finally.as_ref()),
             S::Break(label) => {
                 let (depth, brk, _) = self.find_loop(label);
-                self.emit_drops_from(depth + 1);
-                self.goto(brk);
+                self.jump_out(depth + 1, brk);
             }
             S::Continue(label) => {
                 let (depth, _, cont) = self.find_loop(label);
-                self.emit_drops_from(depth + 1);
-                self.goto(cont);
+                self.jump_out(depth + 1, cont);
             }
             S::Block(b) => {
                 let head = velt_sema::for_head::for_head(b);
@@ -163,6 +162,9 @@ impl FnLower<'_, '_> {
     pub(super) fn let_value(&mut self, local: LocalId, init: Option<&hir::Expr>) {
         if let Some(place) = init.and_then(|e| self.lent_read(local, e)) {
             return self.lend(local, place);
+        }
+        if init.is_some_and(|e| self.lent_text(local, e)) {
+            return;
         }
         if let Some(bare) = self.info[local.0 as usize].cursor {
             if let Some(e) = init {
@@ -237,7 +239,13 @@ impl FnLower<'_, '_> {
                         let p = self.local_place(local);
                         self.store(p, v);
                     }
-                    false => self.store(Place::local(l), v),
+                    false => {
+                        self.store(Place::local(l), v);
+                        let held = &self.info[local.0 as usize];
+                        if held.fixed {
+                            self.note_plain_tuple(l, e, held.ty);
+                        }
+                    }
                 }
             }
             self.pop_scope();
@@ -269,6 +277,14 @@ impl FnLower<'_, '_> {
                 None => self.mark_uninit(local),
             }
             self.register_local_drop(local);
+        }
+    }
+
+    /// Leaves the scopes from `depth` on for block `to`.
+    fn jump_out(&mut self, depth: usize, to: BlockId) {
+        if !self.finally_exit(depth, ExitTo::Block(to), None) {
+            self.emit_drops_from(depth);
+            self.goto(to);
         }
     }
 
@@ -333,7 +349,7 @@ impl FnLower<'_, '_> {
             (Operand::Copy(_), Some(ty)) if finally => {
                 // In a place of its own: a `finally` block may change the one it was read from.
                 let vt = self.cx.ty(ty);
-                let place = Place::local(self.copy_to_temp(ret_op, vt));
+                let place = self.exit_value(ret_op, vt);
                 carried = Some(Carried {
                     place: place.clone(),
                     ty,
@@ -343,6 +359,9 @@ impl FnLower<'_, '_> {
             }
             _ => ret_op,
         };
+        if self.finally_exit(0, ExitTo::Return(ret_op.clone()), carried.as_ref()) {
+            return;
+        }
         self.emit_exit(0, carried);
         self.exit_return(ret_op);
     }
@@ -460,7 +479,9 @@ impl FnLower<'_, '_> {
         self.goto(cond_bb);
         self.switch_to(cond_bb);
         self.push_scope(ScopeKind::Temps);
+        self.loop_conds += 1;
         let c = self.expr(cond);
+        self.loop_conds -= 1;
         let c = self.pop_temps(c, Ty::Bool);
         self.branch(c, body_bb, exit);
         self.switch_to(body_bb);

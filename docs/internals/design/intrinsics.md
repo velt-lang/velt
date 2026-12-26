@@ -234,6 +234,9 @@ comment. velt/ffi's unsafe functions are the public surface ([c-ffi.md](c-ffi.md
   storing the result starts nothing either (velt_vir `async_fn/tasks.rs`, `take_promise`).
   `catchPanic` holds an async body's promise so and polls it itself, through the catch, with its
   own `cx` (std/task/catch_sched.velt `inline`): no started node per call (#4535).
+- `promisesHandled(ps)` (std/lang/intrinsics/task.velt) marks the promises of `ps` as handled, as
+  `Promise.race` does its inputs, and leaves them in the array. `Promise.any` races an unstarted
+  promise around each input, which notes its reason, so the race's own marking reaches only those.
 
 ## Compilation
 

@@ -184,8 +184,11 @@ pub(crate) fn load(
     sess.sm.truncate(before.1);
     let all = with_all_std(scope.clone(), opts)?;
     let load = super::load_options(sess.generator_build, opts, &all);
-    velt_loader::load_program(&mut sess.sm, &opts.input, load, &mut sess.diagnostics)
-        .map_err(BuildError::Failed)
+    let all = velt_loader::load_program(&mut sess.sm, &opts.input, load, &mut sess.diagnostics)
+        .map_err(BuildError::Failed)?;
+    // What the program's own load left out, its generated code doesn't see here either.
+    let later = loaded.later;
+    Ok(velt_loader::Loaded { later, ..all })
 }
 
 /// With [`CheckScope::std_stubs`], a stub for every module of std's unit on disk for this

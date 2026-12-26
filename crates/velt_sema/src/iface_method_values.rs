@@ -99,6 +99,11 @@ pub(crate) struct StoredRead {
     /// The literal is of an object type, not an interface's: only a call the program writes
     /// passes it as `this`, so a property the program never calls as a method is no difference.
     pub plain: bool,
+    /// A spread or `...rest` of a `Partial` of this interface copies its method `name`
+    /// (`body/expr/partial_own.rs`), an own property of an object literal: no difference unless
+    /// one written as the interface, or one converting to it, has a method of that name reading
+    /// `this`.
+    pub partial_of: Option<DefId>,
 }
 
 /// The methods Node's runtime calls on an object without the program writing the call: string
@@ -115,6 +120,9 @@ pub(crate) fn check(cx: &mut Ctx) {
     if reads.is_empty() {
         return;
     }
+    let (copied, stored) = reads.into_iter().partition(|r| r.partial_of.is_some());
+    reads = stored;
+    check_copied(cx, copied);
     let (names, mut sigs) = this_methods(cx);
     if names.is_empty() {
         return;
@@ -160,6 +168,33 @@ pub(crate) fn check(cx: &mut Ctx) {
         };
         let d = crate::body::expr::stored_method_error(&r.name, why, r.read.as_deref(), r.span);
         cx.error(d);
+    }
+}
+
+/// Report the methods of a `Partial` a spread copies where an object literal's reads `this`
+/// ([`StoredRead::partial_of`]).
+fn check_copied(cx: &mut Ctx, reads: Vec<StoredRead>) {
+    let mut seen = FxHashSet::default();
+    for r in reads {
+        let Some(of) = r.partial_of else { continue };
+        let mut from = cx.converting_to(of);
+        from.push(of);
+        let slots = &cx.object_impls.method_values.this_slots;
+        let reads_this = slots.iter().any(|(d, slot)| {
+            from.contains(d)
+                && (cx.iface(*d)).is_some_and(|i| i.methods[*slot as usize].name == r.name)
+        });
+        if reads_this && seen.insert((r.span.file, r.span.lo, r.span.hi)) {
+            let (name, iname) = (&r.name, cx.iface_name(of));
+            cx.error(
+                velt_common::Diagnostic::error(
+                    format!("a copy of a `Partial<{iname}>` is not supported yet where the method `{name}` of an object literal uses `this`"),
+                    r.span,
+                )
+                .with_note("Node calls the copied method with the new object as `this`, while Velt keeps the object it was read from")
+                .with_note(format!("write `{name}` in that literal without `this`, or give the copy a method of its own")),
+            );
+        }
     }
 }
 
@@ -353,5 +388,5 @@ fn this_methods(cx: &Ctx) -> (MethodNames, Vec<(String, Span, Sig)>) {
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     MethodValues { this_slots, reads, called, called_computed, read_computed, record_read_computed }
-    StoredRead { name, read, span, methods, sig, dynamic, plain }
+    StoredRead { name, read, span, methods, sig, dynamic, plain, partial_of }
 }

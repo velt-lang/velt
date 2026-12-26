@@ -1,0 +1,17 @@
+// The awaited value of a promise cleared since its test, where it is needed: a `TypeError`, as in
+// JavaScript (#6601), after what other tasks do meanwhile.
+class C {
+  q: Promise<{ n: number }> | null = Promise.resolve({ n: 1 });
+  clear() {
+    this.q = null;
+  }
+  async go() {
+    if (this.q) {
+      this.clear();
+      Promise.resolve().then(() => console.log("another task"));
+      console.log((await this.q).n);
+    }
+  }
+}
+
+await new C().go();
