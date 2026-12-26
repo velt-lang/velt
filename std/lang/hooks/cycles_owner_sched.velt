@@ -1,5 +1,5 @@
 // velt/lang/hooks (internal): whose root set a possible root of the cycle collector goes to, under
-// the executor in Velt (`#cycles-owner`; cycles_roots.velt): the running task's (its `T_CYCLES`
+// the executor in Velt (cycles_roots.velt): the running task's (its `T_CYCLES`
 // word, found through this worker's current task at every call and never kept across polls, so a
 // task that another worker takes brings its set), else this thread's (code outside every task:
 // `main` before its first `await`, a C library's thread).
