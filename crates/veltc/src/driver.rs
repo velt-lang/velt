@@ -32,7 +32,7 @@ mod sema_stage;
 pub(crate) mod std_known;
 mod std_load;
 mod std_summary;
-mod units_key;
+pub(crate) mod units_key;
 mod units_lowering;
 mod units_pay;
 mod verify_stage;
@@ -43,6 +43,7 @@ use sema_stage::{check_loaded, sema_stage};
 use std_load::load_options;
 pub(crate) use std_load::{Served, StdLoad};
 mod warm;
+pub(crate) use units_pay::{apart as rounds_apart, check_starts};
 pub use warm::{compile_for_jit_warm, copy_files};
 pub(crate) mod stamp;
 pub(crate) mod std_cache;
@@ -392,7 +393,7 @@ fn compile_to_vir_linking(
     let rounds = units_pay::Rounds::count(sess, opts, &scope, &loaded);
     let checked = check_loaded(sess, opts, &scope, loaded, before.1)?;
     if let Some(rounds) = rounds {
-        rounds.note(opts);
+        rounds.note(opts, true);
     }
     let mut refused = None;
     let lowered = lower_checked(sess, opts, dest, checked, units.then_some(&mut refused));

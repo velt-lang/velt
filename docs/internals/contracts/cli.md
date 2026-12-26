@@ -21,6 +21,7 @@ velt cache warm [--background]
 velt cache hooks --out <dir> [--target <triple>]   # packaging: a toolchain's lib/hooks
 velt cache generator-host --out <dir>              # packaging: a toolchain's lib/generate-host
 velt cache std-snapshot --out <dir>                # packaging: a toolchain's lib/std-snapshot
+velt cache std-unit --out <dir>                    # packaging: a toolchain's lib/std-unit
 velt completions bash|zsh|fish|powershell
 velt help  [<command>]                 # = velt <command> --help
 velt add   <pkg>[@<req>] [--path <dir>]
@@ -960,6 +961,12 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   It also checks that std and writes what its functions throw to `<dir>/std.known`, then `velt:
   wrote what std's functions throw to <path> (<n> KB)`: `velt check` looks at fewer of std's
   bodies with it ([lazy std](../design/lazy-std.md)). A std that doesn't check is an error, exit 1.
+- `cache std-unit --out <dir>` (additive; for packaging a release, not in `velt help`): checks std as
+  a unit of its own and writes it to `<dir>`, a toolchain's `lib/std-unit`, under this `velt`'s
+  version line and length, the target's conditions and the contents of std's files, removing one that was there;
+  then `velt: wrote std's unit to <dir>` on stderr. No unit is an error, exit 1. An installed `velt`
+  whose build cache has no unit of `<prefix>/std` as it is reads this one in place, wherever a check
+  or build looks for std's unit (not with the build cache off). `cache warm` then makes none.
 - `completions <shell>`: prints a completion script for bash, zsh, fish or PowerShell
   (`pwsh` accepted) covering commands, options, `--template`/`--editor`/`--backend`/`--emit`
   values, the actions of `registry` and `owner`, and files. The scripts are generated from the
