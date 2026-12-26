@@ -45,7 +45,7 @@ use super::worker_implicit::{
     any_member, any_targets, classes_in, hook_fields, hook_methods, initializers, with_bases,
     Member,
 };
-use super::worker_roots::{app_fn, app_slot, rooted, Returns};
+use super::worker_roots::{app_fn, app_props, app_slot, rooted, Returns};
 use super::worker_uses::{made, Uses};
 use super::Crossing;
 
@@ -137,6 +137,10 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
             for f in targets::program_values(cx, &lits, &params, Read::Typed) {
                 if !roots.contains(&f) && !library_fn(cx, f) && holds.may_get_there(cx, f) {
                     roots.push(f);
+                    // The flow didn't find it: what it assigns is checked with the closures kept.
+                    if app_props(cx, f) && !list.iter().any(|x| x.closure == f) {
+                        list.push(Crossing::kept(f, first));
+                    }
                 }
             }
         }
@@ -193,7 +197,15 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
     }
     let e1: FxHashSet<DefId> = order.into_iter().collect();
     let app = app.unwrap_or_else(|| run_by_program(cx, &isolate, &roots, (&lits, &uses)));
+    // One the workers' code makes itself is of a call there, unless one of `main`'s gets there too.
+    let ran: FxHashSet<DefId> = isolate.fns.iter().copied().collect();
+    let made_there = |d: &DefId| holds.parents().get(d).is_some_and(|p| ran.contains(p));
+    let copied: Vec<DefId> = (isolate.fns.iter().copied())
+        .filter(|d| !made_there(d) || holds.on_worker(cx, *d))
+        .collect();
     let installed = super::worker_late::Installed {
+        copied: &copied,
+        parents: holds.parents(),
         isolate: &isolate,
         app: &app,
         values: &values,

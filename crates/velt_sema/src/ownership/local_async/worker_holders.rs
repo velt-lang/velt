@@ -101,11 +101,11 @@ impl Visit for CallsAt {
 }
 
 impl<'a> Holders<'a> {
-    /// The holders for the functions `isolate` the workers run and the values of `values`.
+    /// The holders for the functions `copied` the workers have and the values of `values`.
     pub(super) fn find(
         cx: &mut Ctx,
         (lits, uses): (&'a Rc<Literals>, &'a Uses),
-        (isolate, workers): (&[DefId], &'a FxHashSet<DefId>),
+        (copied, workers): (&[DefId], &'a FxHashSet<DefId>),
         parents: &'a FxHashMap<DefId, DefId>,
         (values, spans): (&[ValueInstall], &[Span]),
     ) -> Holders<'a> {
@@ -127,7 +127,7 @@ impl<'a> Holders<'a> {
             },
             slots: FxHashSet::default(),
         };
-        for &k in isolate {
+        for &k in copied {
             let (Some(&p), Some(Def::Fn(f))) = (parents.get(&k), &cx.defs[k.0 as usize]) else {
                 continue;
             };

@@ -50,7 +50,6 @@ use super::worker_awaits::{call_at, held_calls, Call, Held, HeldCalls, Mode};
 use super::worker_callbacks::{named_fn, only_stores};
 use super::worker_captured::check_captured;
 use super::worker_caught::{holds_promise, Caught};
-use super::worker_held::parents;
 use super::worker_holders::Holders;
 use super::worker_implicit::{as_function, called_by_std, initializers, method_key};
 use super::worker_line::installs;
@@ -68,6 +67,10 @@ use super::ValueInstall;
 #[derive(Clone, Copy)]
 pub(super) struct Installed<'a> {
     pub(super) isolate: &'a Isolate,
+    /// Those of its functions that an install copied, or may have.
+    pub(super) copied: &'a [DefId],
+    /// The function whose body makes each closure.
+    pub(super) parents: &'a FxHashMap<DefId, DefId>,
     /// The functions the program runs itself.
     pub(super) app: &'a FxHashSet<DefId>,
     pub(super) values: &'a [ValueInstall],
@@ -89,12 +92,11 @@ pub(super) fn check_late_writes(
     let workers: FxHashSet<DefId> = (isolate.fns.iter().copied())
         .filter(|d| !installed.app.contains(d))
         .collect();
-    let parents = parents(cx);
     let holders = Holders::find(
         cx,
         (lits, &uses),
-        (&isolate.fns, &workers),
-        &parents,
+        (installed.copied, &workers),
+        installed.parents,
         (installed.values, spans),
     );
     read.extend(&holders.slots);

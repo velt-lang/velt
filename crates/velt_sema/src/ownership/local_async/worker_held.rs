@@ -73,17 +73,24 @@ pub(super) fn held(
         if crosses && !generator || !crosses && !seen[n] {
             continue;
         }
-        out.push(Crossing {
-            closure: c,
+        out.push(Crossing::kept(c, at));
+    }
+    out
+}
+
+impl Crossing {
+    /// Closure `closure`, kept where the code installed at `at` may find it.
+    pub(super) fn kept(closure: DefId, at: Span) -> Crossing {
+        Crossing {
+            closure,
             at,
             label: "what the workers run is installed here, and may call it".to_string(),
             made_dyn: None,
             given: None,
             installed: true,
             held: Some(vec![]),
-        });
+        }
     }
-    out
 }
 
 /// Keeps in `list` the kept closures the workers' code may run, with the captures that are the
@@ -101,7 +108,7 @@ pub(super) fn check_held(
     if list.iter().all(|x| x.held.is_none()) {
         return None;
     }
-    let parents = parents(cx);
+    let parents = holds.parents();
     let app = run_by_program(cx, isolate, roots, (lits, uses));
     // The closures made outside the workers' code that they may find.
     let mut elsewhere: FxHashSet<DefId> = FxHashSet::default();
@@ -121,7 +128,7 @@ pub(super) fn check_held(
         };
         let mut known: FxHashSet<LocalId> = FxHashSet::default();
         for c in &f.captures {
-            let Some((made_in, through)) = declared_in(cx, &parents, x.closure, c.inner) else {
+            let Some((made_in, through)) = declared_in(cx, parents, x.closure, c.inner) else {
                 continue;
             };
             // A function both run has a variable for each call: the workers have one of `main`'s

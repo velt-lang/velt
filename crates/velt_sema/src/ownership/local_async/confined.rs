@@ -53,7 +53,7 @@ pub(super) struct Confined {
     /// The types of the parameters of std's closures.
     std_closures: FxHashSet<Vec<TyId>>,
     /// The function whose body makes each closure.
-    parents: FxHashMap<DefId, DefId>,
+    pub(super) parents: FxHashMap<DefId, DefId>,
     /// The packages' functions that may install, and those of their packages that keep functions.
     installers: FxHashSet<DefId>,
     packages: FxHashSet<Option<String>>,
