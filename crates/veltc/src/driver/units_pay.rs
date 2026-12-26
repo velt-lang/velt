@@ -179,7 +179,13 @@ impl Note {
         opts: &BuildOptions,
         check_only: bool,
     ) -> Option<PathBuf> {
-        let input = std::fs::canonicalize(&opts.input).ok()?;
+        let input = match &opts.root_source {
+            // The root of `velt test`'s program is on no disk, but lies in a directory that is.
+            Some(_) => std::fs::canonicalize(opts.input.parent()?)
+                .ok()?
+                .join(opts.input.file_name()?),
+            None => std::fs::canonicalize(&opts.input).ok()?,
+        };
         let mut name = velt_build_cache::KeyHasher::new();
         name.part(input.as_os_str().as_encoded_bytes());
         name.part(&[u8::from(check_only)]);

@@ -360,3 +360,37 @@ fn a_large_program_of_many_rounds_never_goes_by_the_unit() {
         goes(&check, true, "");
     }
 }
+
+/// The program `velt test` makes of a test file is known as any other: a large one goes whole the
+/// first time and by the unit once it took few rounds, also after a test is added.
+#[test]
+fn a_large_test_goes_by_the_unit_after_a_whole_build() {
+    let tmp = with_unit();
+    let dir = tmp.path();
+    std::fs::write(
+        dir.join("package.velt"),
+        "import type { Package } from \"velt/package\";\n\
+         export const pkg: Package = { name: \"app\", version: \"0.1.0\" };\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("steps.velt"), large_module()).unwrap();
+    let test = |name: &str| {
+        format!(
+            "export async function {name}(): Promise<void> {{\n  \
+             await sleep(1);\n  assertEqual(step7(1), 8);\n}}\n"
+        )
+    };
+    let head = "import { assertEqual } from \"velt/test\";\nimport { step7 } from \"./steps\";\n";
+    let mut text = format!("{head}{FETCHES}{}", test("test_step"));
+    for (build, by_unit) in [false, true, true].into_iter().enumerate() {
+        if build == 2 {
+            text += &test("test_step_again");
+        }
+        std::fs::write(dir.join("a.test.velt"), &text).unwrap();
+        let (ok, _, said) = velt(dir, "cache", &["test", "--no-run", "a.test.velt"], None);
+        assert!(ok, "build {build}: {said}");
+        assert_eq!(said.contains(LOADED), by_unit, "build {build}: {said}");
+        let unknown = said.contains("no whole build or check before");
+        assert_eq!(unknown, !by_unit, "build {build}: {said}");
+    }
+}
