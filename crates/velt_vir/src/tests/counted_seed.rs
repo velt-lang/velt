@@ -99,6 +99,20 @@ fn a_seed_names_a_type_and_not_its_twin() {
     assert!(warm == cold, "the same program with and without the seed");
 }
 
+/// A `new` whose collection may run code of the program: a function holds what it read before it.
+const COLLECTED: &str = include_str!("../../../../tests/golden/lang/new_may_collect.velt");
+
+/// A seed says which classes the collector tracks and whether a collection may run code: one
+/// pass, and the functions hold those values.
+#[test]
+fn a_seeded_program_holds_what_it_read_before_a_collection() {
+    let (cold, seed, _) = lower(COLLECTED, None);
+    let (warm, again, passes) = lower(COLLECTED, Some(&seed));
+    assert_eq!(passes, 1, "the seed says all the program needs");
+    assert_eq!(again, seed);
+    assert!(warm == cold, "the same program with and without the seed");
+}
+
 /// [`V1`] after an edit that stops sharing `Node`: one binding, no closure.
 const V3: &str = "class Node { v: number = 0; next: Node | null = null; }
 function main() {
@@ -729,4 +743,35 @@ function main() {
     let (warm, _, passes) = lower(&edited, Some(&seed));
     assert_eq!(passes, 1, "an edit of code");
     assert!(warm == cold, "the edited program with and without the seed");
+}
+
+/// A program that writes through an `any`, and a class whose field no code gives another value. The
+/// objects are counted already, which alone would restart.
+const WRITES_ANY: &str = "class Leaf { name: string = \"leaf\"; }
+class Holder { leaf: Leaf = new Leaf(); }
+class Other { n: number = 0; }
+function write(o: any): void { o.n = 2; }
+function main() {
+  const h = new Holder();
+  const same = h;
+  const leaf = h.leaf;
+  const show = () => same.leaf.name + leaf.name;
+  const other = new Other();
+  write(other);
+  console.log(show(), h.leaf.name, other.n);
+}
+";
+
+/// A class that an `any` holds from this version on: its fields may get other values by names no
+/// code says, which the old version's functions took to stay (lent_read.rs).
+#[test]
+fn a_class_newly_held_as_an_any_that_is_written_through_restarts() {
+    let held = WRITES_ANY.replace("  write(other);", "  write(other);\n  write(h);");
+    let now = change(WRITES_ANY, &held).unwrap_or_default();
+    assert!(
+        now.starts_with("class Holder is now held as an `any`"),
+        "{now:?}"
+    );
+    // Both hold it already.
+    assert_eq!(change(&held, &held.replace("= 2;", "= 3;")), None);
 }

@@ -1,0 +1,7 @@
+parameter: the value is not a Q (it is an object)
+a field's value: the value is not a Q (it is an object)
+destructured: the value is not a Q (it is an object)
+in a field: the value is not a Q (it is an object)
+in an array: the value is not a Q (it is an object)
+through the record: the value is not a Q (it is an object)
+an array's elements: the value is not a Xs (it is an object)

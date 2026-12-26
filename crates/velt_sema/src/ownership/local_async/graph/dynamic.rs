@@ -151,8 +151,9 @@ impl Walk<'_, '_> {
                 E::New { .. } | E::AdtLit { .. } | E::ArrayLit(_) | E::Tuple(_) | E::Lit(_)
             ),
         });
-        // A number or a string (`m.data = await p.then(() => 1)`) takes no function along.
-        if !super::super::types::carries_fn(self.cx, x.ty) {
+        // A number or a string (`m.data = await p.then(() => 1)`) takes no function along, nor does a
+        // promise of one: it runs on the task that started it, and what it gives is handed over.
+        if !super::super::types::hands_fn(self.cx, x.ty) {
             self.value(x, To::Drop);
             return self.connect(n, to);
         }

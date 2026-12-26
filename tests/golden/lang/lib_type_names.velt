@@ -1,0 +1,43 @@
+// TypeScript's library names for types Velt has under another name (#7031): `ArrayLike`,
+// `NoInfer`, `WeakKey` and Node's `NodeJS.Timeout`, as annotations in ordinary programs.
+function sum(xs: ArrayLike<number>): number {
+  let s = 0;
+  for (let i = 0; i < xs.length; i++) s += xs[i];
+  return s;
+}
+
+function last<T>(xs: ArrayLike<T>): T | undefined {
+  return xs[xs.length - 1];
+}
+
+const fixed: readonly number[] = [4, 5];
+console.log(sum([1, 2, 3]), sum(fixed), sum([]));
+console.log(last(["a", "b"]), last<string>([]));
+console.log(Array.from([1, 2] as ArrayLike<number>).map((x) => x * 2));
+
+function pick<C extends string>(colors: C[], fallback: NoInfer<C>): C {
+  return colors.length > 5 ? colors[0] : fallback;
+}
+console.log(pick(["red", "green"], "green"));
+
+const seen = new WeakSet<WeakKey>();
+function visit(k: WeakKey): boolean {
+  if (seen.has(k)) return false;
+  seen.add(k);
+  return true;
+}
+const node = { a: 1 };
+console.log(visit(node), visit(node), visit({ a: 1 }));
+
+class Debounce {
+  private timer: NodeJS.Timeout | null = null;
+  call(f: () => void) {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(f, 1);
+  }
+}
+const d = new Debounce();
+d.call(() => console.log("dropped"));
+d.call(() => console.log("called"));
+const now: NodeJS.Immediate = setImmediate(() => console.log("not called"));
+clearImmediate(now);
