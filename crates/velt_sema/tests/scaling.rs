@@ -25,6 +25,8 @@ mod concat_operands;
 mod copy_flow;
 #[path = "scaling/crossing_rounds.rs"]
 mod crossing_rounds;
+#[path = "scaling/dropped_interfaces.rs"]
+mod dropped_interfaces;
 #[path = "scaling/held_stores.rs"]
 mod held_stores;
 #[path = "scaling/held_types.rs"]
