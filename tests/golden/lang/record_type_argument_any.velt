@@ -1,0 +1,153 @@
+// A record with string keys as what a type parameter stands for, where generic code converts it to and
+// from an `any`: given in a call, a function value, a class that extends one, an interface's method, a
+// generator and an async function, and inside another type; and one that only a class extending the
+// type argument has, or one implementing it, or one extending the class whose `this` is the `any`.
+function un<T>(a: any): T {
+  return a as T;
+}
+function box<T>(x: T): any {
+  return x;
+}
+
+// In a call, and inside an object's field, written through the `any`.
+console.log(un<Record<string, number>>({ k: 5 }).k);
+const held = box({ r: { p: 1 } as Record<string, number> });
+held.r = { q: 2, z: 3 };
+console.log(held.r.q, Object.keys(held.r));
+
+// A function value, and through another generic function.
+const text: (a: any) => Record<string, string> = un;
+console.log(text({ s: "x" }).s);
+function list<T>(a: any): T[] {
+  return un<T[]>(a);
+}
+console.log(list<Record<string, number>>([{ a: 1 }, { a: 2 }]).map((r) => r.a));
+
+// The type a class gives the one it extends, two classes up.
+abstract class Repo<T> {
+  load(a: any): T {
+    return a as T;
+  }
+}
+class Mid<U> extends Repo<{ data: U }> {}
+class Leaf extends Mid<Record<string, number>> {}
+class Leaf2 extends Leaf {}
+console.log(new Leaf2().load({ data: { j: 7 } }).data.j);
+
+// A generic method called through an interface.
+interface Conv {
+  to<T>(a: any): T;
+}
+class Plain implements Conv {
+  to<T>(a: any): T {
+    return a as T;
+  }
+}
+const conv: Conv = new Plain();
+console.log(conv.to<Record<string, number>>({ w: 8 }).w);
+
+// A class whose field, and one whose method's parameter, is a record.
+class Config {
+  env: Record<string, string> = { a: "1" };
+}
+class Store<S> {
+  constructor(private s: S) {}
+  get raw(): any {
+    return this.s;
+  }
+  state(): S {
+    return this.s;
+  }
+}
+const store = new Store(new Config());
+store.raw.env = { b: "2" };
+console.log(store.state().env.b, Object.keys(store.state().env));
+class Sink {
+  got = 0;
+  put(m: Record<string, number>): void {
+    this.got = m.n;
+  }
+}
+function call<T>(x: T): any {
+  const a: any = x;
+  a.put({ n: 6 });
+  return a.got;
+}
+console.log(call(new Sink()));
+
+// A union's member, a generator, an async function, a default.
+type Part = { kind: "a"; m: Record<string, number> } | { kind: "b"; s: string };
+const part = un<Part>(box<Part>({ kind: "a", m: { q: 1 } }));
+if (part.kind === "a") {
+  console.log(part.m.q);
+}
+function* each<T>(x: any): Generator<T> {
+  yield x as T;
+}
+for (const r of each<Record<string, string>>({ t: "u" })) {
+  console.log(r.t);
+}
+async function later<T>(x: any): Promise<T> {
+  await null;
+  return x as T;
+}
+console.log((await later<Record<string, number>>({ z: 4 })).z);
+const other = <T = Record<string, number>>(a: any): T => a as T;
+console.log(other({ k: 2 }).k);
+
+// A record of a class that extends the type argument, and of one that implements it.
+class Animal {
+  name = "x";
+}
+class Dog extends Animal {
+  env: Record<string, string> = { a: "1" };
+}
+const dog = new Dog();
+const pet: Animal = dog;
+box(pet).env = { b: "2" };
+console.log(dog.env.b, Object.keys(dog.env));
+interface Named {
+  title(): string;
+}
+class Page implements Named {
+  meta: Record<string, number> = {};
+  title(): string {
+    return "page";
+  }
+}
+const page = new Page();
+const named: Named = page;
+box(named).meta = { n: 7 };
+console.log(page.meta.n, named.title());
+
+// `this` of a class, generic or not, whose subclass has the record; an error's subclass.
+class Base<T> {
+  constructor(public v: T) {}
+  raw(): any {
+    return this;
+  }
+}
+class Conf extends Base<number> {
+  env: Record<string, string> = { a: "1" };
+}
+const conf = new Conf(3);
+conf.raw().env = { b: "4" };
+console.log(conf.v, conf.env.b);
+class Node0 {
+  raw(): any {
+    return this;
+  }
+}
+class Leaf0 extends Node0 {
+  attrs: Record<string, string> = {};
+}
+const leaf = new Leaf0();
+leaf.raw().attrs = { id: "l" };
+console.log(leaf.attrs.id);
+class Failure extends Error {
+  info: Record<string, number> = { a: 1 };
+}
+const failure = new Failure("f");
+const error: Error = failure;
+box(error).info = { b: 5 };
+console.log(failure.info.b, failure.message);

@@ -1,6 +1,6 @@
 // Routing: method + path + query + body in, status + JSON body out. No sockets and no files of
 // its own (only the store's), so the tests call it directly; src/server.velt puts it behind
-// std/http. Generic over the store, so it works on the JSON and the SQLite one alike.
+// std/http. Generic over the store (src/repository.velt).
 import { TodoRepository, must } from "./repository";
 import { Todo, NewTodoBody, TodoPatchBody, ApiError } from "./model";
 import { decodeURIComponent } from "velt/net/url";
@@ -17,6 +17,13 @@ function json<T>(status: i64, value: T, changed: bool = false): ApiResponse {
 function failure(status: i64, code: string, message: string): ApiResponse {
   const body: ErrorBody = { error: { code, message } };
   return json(status, body);
+}
+
+// The answer for an error a handler threw: an `ApiError`'s own status and code, else a 500.
+function refused(e: Error): ApiResponse {
+  return e instanceof ApiError
+    ? failure(e.status, e.code, e.message)
+    : failure(500, "internal", e.message);
 }
 
 // `JSON.parse<T>`, with malformed or mistyped JSON reported as a 400.
@@ -128,6 +135,6 @@ export function route<S extends TodoRepository>(
   try {
     return dispatch(store, method, path, q, body);
   } catch (e) {
-    return failure(e.status, e.code.clone(), e.message.clone());
+    return refused(e);
   }
 }

@@ -1,0 +1,37 @@
+// velt/lang/promise (internal): `AggregateError`, a global loaded where a program names it or calls
+// `Promise.any` (std/prelude/global/promise_any.velt).
+
+import { ERROR_NAME, noMessage } from "velt/lang/hooks/error";
+import { own } from "velt/lang/intrinsics/decorators";
+
+/**
+ * Several errors in one: what `Promise.any` rejects with when no promise fulfills, with what
+ * each was rejected with in `errors`.
+ */
+export class AggregateError extends Error {
+  // `errors`, kept out of what `Object.keys` and `JSON.stringify` list, as in JavaScript.
+  #errors: any[] = [];
+
+  /**
+   * An error with the values of `errors` (copied), the given `message` and `options.cause`:
+   * `new AggregateError(failures, "nothing worked")`.
+   */
+  constructor(errors: Iterable<any>, message: string = noMessage(), options?: ErrorOptions) {
+    super(message, options);
+    // Its `name`, as on its prototype in JavaScript: written to `Error`'s `#name`, never through
+    // the accessor a subclass may override.
+    this[ERROR_NAME]("AggregateError");
+    this.#errors = [...errors];
+  }
+
+  /** The errors, in order: of `Promise.any`, what each promise was rejected with. */
+  @own()
+  get errors(): any[] {
+    return this.#errors;
+  }
+
+  /** Replaces the errors. */
+  set errors(value: any[]) {
+    this.#errors = value;
+  }
+}

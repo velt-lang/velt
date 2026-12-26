@@ -1,0 +1,42 @@
+// check: no leaks
+// New elements `push` through `any` adds to arrays of other types: converted once, a getter among them
+// run once, and none added where one doesn't convert (#6622).
+interface P {
+  x: number;
+  tag?: string;
+}
+
+type U = string | i32;
+
+let reads = 0;
+
+class Src {
+  get x(): number {
+    reads++;
+    return 5;
+  }
+}
+
+function push(a: any, ...vs: any[]): string {
+  try {
+    a.push(...vs);
+    return "ok " + a.length;
+  } catch (e) {
+    return "caught " + (e as Error).message;
+  }
+}
+
+const us: U[] = ["a"];
+const os: (number | null)[] = [1];
+const ls: ("l" | "r")[] = ["l"];
+const ps: P[] = [{ x: 1 }];
+const ns: number[][] = [[1]];
+const is: i32[] = [1];
+const fs: ((n: number) => number)[] = [(n) => n];
+console.log(push(us, 2, 2.5), push(us, 3, "b"), push(us, true), us);
+console.log(push(os, null, "x"), push(os, null, 4), push(os, undefined), os);
+console.log(push(ls, "r", "q"), push(ls, "r"), ls);
+console.log(push(ps, { x: 2 }, 7), push(ps, new Src() as any), reads, ps.length, ps[1].x);
+console.log(push(ns, [2], "s"), push(ns, [3]), ns);
+console.log(push(is, 2, 2.5), push(is, "x"), push(is, 7), is);
+console.log(push(fs, 1), push(fs, (n: number) => n + 1), fs[1](1));

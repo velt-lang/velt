@@ -245,6 +245,9 @@ pub(super) fn lower_kept(
                     *hir = Some(program);
                 }
             }
+        } else if !ready {
+            let why = "the save before failed, and the program's code was not kept";
+            sess.splice_refused = Some(why.into());
         }
     }
     sess.dev_program = None;

@@ -28,7 +28,7 @@ async function add(
   entries: ArchiveEntry[],
   token: string,
   path: string = `lib/1.0.0/native/${LINUX}`,
-): Promise<Answer, Error> {
+): Promise<Answer> throws Error {
   return await registry.upload(path, rawArchive(entries), contentChecksum(entries), token);
 }
 

@@ -1,0 +1,142 @@
+// check: no leaks
+// An object held as `any`, given without a cast where a type with fewer fields is expected, is that
+// one object (#5908): what is written through the type reaches it. Before, it was a copy, or the
+// program stopped with "the value is not a Row (it is an object)".
+interface Row {
+  m: number;
+}
+
+function set(row: Row, m: number): void {
+  row.m = m;
+}
+
+const o: any = { m: 1, n: 2 };
+set(o, 5);
+console.log(o.m);
+
+// A declared type, a value assigned later, a field, a result, an element and a `Map`'s value.
+const declared: Row = o;
+declared.m++;
+let later: Row;
+later = o;
+later.m++;
+const held: { row: Row } = { row: o };
+held.row.m++;
+const back = (x: any): Row => x;
+back(o).m++;
+const rows: Row[] = [o];
+rows[0].m++;
+const byName = new Map<string, Row>();
+byName.set("a", o);
+byName.get("a")!.m++;
+console.log(o.m, declared.m, declared === later, back(o) === rows[0], (later as unknown) === o);
+
+class Holder {
+  row: Row;
+  constructor(x: any) {
+    this.row = x;
+  }
+}
+
+new Holder(o).row.m = 20;
+o.n = 3;
+console.log(JSON.stringify(declared), o, Object.keys(declared), "n" in declared);
+
+for (const k of ["m", "n", "z", "toString"]) {
+  console.log(k, k in declared);
+}
+
+// The elements of an array, and what is within an object.
+function bump(list: Row[]): void {
+  for (const row of list) {
+    row.m *= 2;
+  }
+}
+
+const xs: any = [
+  { m: 1, n: "a" },
+  { m: 2, n: "b" },
+];
+bump(xs);
+console.log(xs);
+
+function shift(s: { at: Row }): void {
+  s.at.m += 100;
+}
+
+const outer: any = { at: { m: 1, k: "k" }, z: 0 };
+shift(outer);
+console.log(JSON.stringify(outer));
+
+// A class's object, and one in a promise.
+class Point {
+  m = 1;
+  label = "p";
+  get twice(): number {
+    return this.m * 2;
+  }
+}
+
+const point = new Point();
+const hidden: any = point;
+set(hidden, 21);
+console.log(point.twice);
+
+// Its accessors run for it.
+class Gauge {
+  m = 0;
+  high = 1;
+  get kind(): string {
+    return "g";
+  }
+  set level(x: number) {
+    this.high = x;
+  }
+}
+
+function pass(x: Row): any {
+  return x;
+}
+
+const gauge = pass(new Gauge() as any);
+gauge.high = 7;
+console.log(gauge.high, gauge.kind);
+gauge.level = 5;
+console.log(gauge.high);
+
+async function wait(x: any): Promise<Row> {
+  return x;
+}
+
+(await wait(o)).m = 9;
+console.log(o.m);
+
+// Fields that hold values typed `any` (#6448).
+interface Item {
+  id: string;
+  list: number[];
+  maybe: string | null;
+  n: number;
+}
+
+const id: any = "x";
+const list: any = [1, 2];
+const nothing: any = null;
+const item: any = { id, list, maybe: nothing, n: 1 };
+
+function change(i: Item): void {
+  i.id += "y";
+  i.list.push(3);
+  i.maybe = "set";
+  i.n = 4;
+}
+
+change(item);
+console.log(item, list);
+
+const open: any = { list: [1, 2] as any[], mixed: [1, "x"] as any[], n: 1 };
+const typed: { list: number[]; mixed: (number | string)[]; n: number } = open;
+typed.n = 9;
+typed.list.push(3);
+typed.mixed[0] = "y";
+console.log(JSON.stringify(open));

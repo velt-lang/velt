@@ -34,7 +34,8 @@ use velt_common::std_hooks::{prebuilt, HOOKS};
 use velt_vir::vir::{self, Callee, Const, Linkage, Operand, Terminator, Ty};
 
 use crate::driver::heap_hooks::ObjectHeap;
-use crate::driver::{check_program, BuildOptions, CheckScope, Session};
+use crate::driver::sema_stage::check_program;
+use crate::driver::{BuildOptions, CheckScope, Session};
 
 /// A compiled object, its entry points' signatures and the std files it was compiled from.
 pub(super) struct Built {
@@ -113,7 +114,8 @@ fn world(
     let hir =
         checked.map_err(|_| format!("its world does not check:\n{}", sess.render_diagnostics()))?;
     let names = state_names(&hir);
-    let own = own_state(&names, prebuilt::private(module_entry));
+    let mut own = own_state(&names, prebuilt::private(module_entry));
+    own.extend(own_state(&names, prebuilt::copied(module_entry)));
     // Thread-local values the program shares, under the same symbols (`prebuilt.rs` "State").
     let mut own_tls = own_state(&names, prebuilt::thread_shared(module_entry));
     own_tls.extend(own.iter().copied());
@@ -140,6 +142,7 @@ fn world(
         heap_checks: heap == ObjectHeap::Checks,
         cycle_sites: false,
         debug_report: false,
+        executor_object: module_entry == prebuilt::EXECUTOR,
         asked: None,
     };
     let mut program = velt_vir::lower_checked(&hir, &lower).map_err(|d| {
@@ -157,7 +160,13 @@ fn world(
     import_process_statics(&mut program);
     // Every object calls the program's writer, whose buffers are the program's (#2196), and its
     // end of a panic: their copies would be state of their own.
-    let calls = declare_calls_out(&mut program)?;
+    let mut calls = declare_calls_out(&mut program)?;
+    let lock = module_entry == prebuilt::EXECUTOR;
+    // What other objects keep, it calls at their entry points.
+    for other in prebuilt::calls_objects(module_entry, wasm) {
+        let hooks = prebuilt::of_module(other).map(|(_, h)| (h, prebuilt::symbol(h)));
+        calls.extend(declare(&mut program, hooks)?);
+    }
     velt_opt::optimize(&mut program, velt_opt::OptLevel::Speed);
     // The start-up check's work is compiled for the baseline CPU, here as in a program
     // (`velt_vir::start_up`).
@@ -171,7 +180,6 @@ fn world(
     shares_nothing(&program, &own, &own_tls, &names)?;
     calls_nothing_else(&program, &calls)?;
     calls_out_are_externs(&program, &calls)?;
-    let lock = module_entry == prebuilt::EXECUTOR;
     holds_no_module_state(&program, prebuilt::private(module_entry), lock)?;
     let tls = thread_locals(&program);
     let statics = process_statics(&program);
@@ -417,10 +425,19 @@ pub(in crate::driver) fn export_calls_out(sess: &Session, program: &mut vir::Pro
 /// symbol to the loader, which finds `velt`'s forward to the running program (src/dev/
 /// host.c). A program's link resolves it to the program's exported definition as before.
 pub(super) fn declare_calls_out(program: &mut vir::Program) -> Result<Vec<String>, String> {
+    let out = prebuilt::calls_out().map(|h| (h, velt_vir::mangle::mangle(&h.qualified())));
+    declare(program, out)
+}
+
+/// Make each of `hooks` that the world lowered a declaration under the symbol beside it.
+fn declare(
+    program: &mut vir::Program,
+    hooks: impl Iterator<Item = (&'static velt_common::std_hooks::Hook, String)>,
+) -> Result<Vec<String>, String> {
     let mut calls = vec![];
-    for h in prebuilt::calls_out() {
-        let symbol = velt_vir::mangle::mangle(&h.qualified());
-        let Some(at) = (program.funcs.iter()).position(|f| f.symbol == symbol) else {
+    for (h, symbol) in hooks {
+        let own = velt_vir::mangle::mangle(&h.qualified());
+        let Some(at) = (program.funcs.iter()).position(|f| f.symbol == own) else {
             continue;
         };
         let f = &mut program.funcs[at];
@@ -437,6 +454,7 @@ pub(super) fn declare_calls_out(program: &mut vir::Program) -> Result<Vec<String
         f.locs.clear();
         f.locals.truncate(f.params.len());
         f.linkage = Linkage::Import;
+        f.symbol = symbol.clone();
         unknown_callers(f);
         let extern_fn = vir::ExternFn {
             symbol: symbol.clone(),
@@ -646,9 +664,9 @@ fn holds_no_module_state(
     }
     let entry = format!("{}module_", prebuilt::PREFIX);
     let (externs, _) = reached(program);
-    if let Some(e) =
-        (externs.iter().map(|&e| &program.externs[e])).find(|e| e.symbol.starts_with(&entry))
-    {
+    let calls =
+        (externs.iter().map(|&e| &program.externs[e])).find(|e| e.symbol.starts_with(&entry));
+    if let Some(e) = calls.filter(|_| !lock) {
         return Err(format!("its code reaches module state (`{}`)", e.symbol));
     }
     Ok(())

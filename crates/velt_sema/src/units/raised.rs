@@ -2,7 +2,8 @@
 //! the app's code can raise the pass modes of a std method it overrides or of a std generated
 //! function it instantiates (`ownership::mutation`'s groups), the modes of a std interface's slot
 //! it implements, the throws of a std function whose throw group it joins (`throws::infer`),
-//! and the vtable slots its overrides add to a std class (`collect::program_slots`, #3684). In a
+//! the vtable slots its overrides add to a std class (`collect::program_slots`, #3684), and which
+//! std functions its implementations call with an interface's modes ([`Ctx::fix_modes`]). In a
 //! whole-program check those write the definitions; in the app's stage of a check by units std's
 //! definitions are frozen, so the raised values are kept here, read in their place while the
 //! app's passes run ([`Ctx::raised_modes_of`], [`Ctx::slot_modes`], [`Ctx::fn_throws`],
@@ -39,6 +40,10 @@ pub struct Raised {
     /// (`collect::program_slots`): std's calls that leave out the arguments it fills take it
     /// once the freeze lifts (`units::std_calls`, #3789).
     pub(crate) added_fills: rustc_hash::FxHashSet<(DefId, String)>,
+    /// The functions an implementation of the program's calls with an interface's modes: a method
+    /// or an accessor of a std class that a class of the program inherits
+    /// ([`Ctx::fix_modes`]).
+    pub(crate) fixed: rustc_hash::FxHashSet<DefId>,
 }
 
 /// A class's vtable entries and the slot of each method key, as `AdtInfo` holds them.
@@ -55,7 +60,8 @@ impl super::codec::Codec for Raised {
                 && self.demoted.is_empty()
                 && self.vtables.is_empty()
                 && self.added.is_empty()
-                && self.added_fills.is_empty(),
+                && self.added_fills.is_empty()
+                && self.fixed.is_empty(),
             "ICE: a unit saved with raised definitions"
         );
     }
@@ -148,6 +154,25 @@ impl Ctx<'_> {
             return;
         }
         write_modes(self, d, &modes);
+    }
+
+    /// Function `d`'s modes stay as its signature has them (`FnInfo::fixed_modes`): what calls it
+    /// passes an interface's. Written, or kept when `d` is frozen.
+    #[track_caller]
+    pub(crate) fn fix_modes(&mut self, d: DefId) {
+        if self.has_fixed_modes(d) {
+            return;
+        }
+        if self.is_frozen(d) {
+            self.unit_sums.raised.fixed.insert(d);
+            return;
+        }
+        self.fn_info_mut(d).fixed_modes = true;
+    }
+
+    /// Do function `d`'s modes stay as its signature has them ([`Ctx::fix_modes`])?
+    pub(crate) fn has_fixed_modes(&self, d: DefId) -> bool {
+        self.fn_info(d).fixed_modes || self.unit_sums.raised.fixed.contains(&d)
     }
 
     /// Interface slot `(iface, slot)` takes `mut_this` and `params`: written, or kept when the
@@ -246,6 +271,9 @@ pub(crate) fn apply(cx: &mut Ctx) {
     for ((iface, slot), (mut_this, params)) in slots {
         write_slot(cx, iface, slot as usize, mut_this, &params);
     }
+    for d in raised.fixed {
+        cx.fn_info_mut(d).fixed_modes = true;
+    }
     for (d, t) in raised.throws {
         cx.fn_info_mut(d).throws = t;
         // Its definition's error type too, which lowering reads: `finalize::build_defs` builds
@@ -274,6 +302,9 @@ fn report(cx: &Ctx, raised: &Raised) {
         keys.sort_unstable();
         let name = cx.adt(*d).map_or("?", |a| a.qual_name.as_str());
         lines.push(format!("vtable {name} {}", keys.join(",")));
+    }
+    for d in &raised.fixed {
+        lines.push(format!("fixed {}", cx.fn_info(*d).name));
     }
     // Std's calls no program slot can give an override's default (#3789): none in std today.
     for s in &cx.unit_sums.left_out_general {

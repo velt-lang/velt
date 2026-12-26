@@ -21,11 +21,11 @@ import { Locations } from "../registry/locations";
 import { VpmError } from "../vpm_error";
 import { findWorkspaceRoot } from "../workspace/find";
 import { FetchedTree, GraphPackage, Installed, InstallOptions } from "./installed";
-import { fromSourceAllowed } from "./native_libraries";
+import { fromSourceSetting } from "./native_libraries";
 import { checkToolchain } from "./settle_lock";
 
 /** The version of the record's format: another one is no record. */
-export const RECORD_FORMAT: i64 = 1;
+export const RECORD_FORMAT: i64 = 3;
 
 /** The record of the package in `root` for `target` (null for none). */
 export function recordFile(root: string, target: string | null): string {
@@ -109,7 +109,7 @@ export function writeRecord(
       jsonField("target", nullable(options.target)),
       jsonField("registry", jsonString(loc.describe())),
       jsonField("cache", jsonString(loc.cache)),
-      jsonField("fromSource", `${fromSourceAllowed()}`),
+      jsonField("fromSource", jsonString(fromSourceSetting())),
       jsonField("locked", `${lockedIsFine(installed, options.toolchain)}`),
       jsonField("workspace", nullable(workspace)),
       jsonField("members", jsonArray(installed.members.map(jsonString), 1)),

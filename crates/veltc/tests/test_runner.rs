@@ -236,7 +236,13 @@ fn shared_harness_parallel_files_and_failures() {
     );
     assert!(stdout.contains("7 passed; 7 failed"), "{stdout}");
     let stderr = String::from_utf8_lossy(&o.stderr);
-    assert_eq!(stderr.matches("d.test.velt:1:").count(), 1, "{stderr}");
+    // Reported once, by d's own build, after the line that says why it has one (test_fallback.rs).
+    let reports = "expected f64, found string";
+    assert_eq!(stderr.matches(reports).count(), 1, "{stderr}");
+    let (apart, own): (Vec<&str>, Vec<&str>) = (stderr.lines())
+        .filter(|l| l.contains("d.test.velt:1:"))
+        .partition(|l| l.contains("as one program"));
+    assert_eq!((apart.len(), own.len()), (1, 1), "{stderr}");
 }
 
 /// Imports a module whose top-level code fails: its own harness, and only its tests fail.

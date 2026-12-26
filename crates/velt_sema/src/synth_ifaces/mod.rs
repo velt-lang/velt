@@ -8,6 +8,9 @@
 //! - `Pick<I, K>` and `Omit<I, K>` of such an interface is an interface with the members named
 //!   (or not named) by `K`.
 //!
+//! - `Partial<I>` of one the program declares, without type parameters, is an interface with every
+//!   member an optional field (`partial.rs`).
+//!
 //! Each is made once per form, over the type parameters its parts mention (its arguments), and
 //! its members are filled once interfaces are flattened (`collect::iface_extends`), so a part
 //! declared later in the program is complete. An object literal implements it like any
@@ -45,6 +48,8 @@ pub(super) enum Form {
         keys: Vec<String>,
         omit: bool,
     },
+    /// `Partial<I>`; `object` is the object type with its members.
+    Partial { iface: TyId, object: TyId },
 }
 
 /// The interfaces made here.
@@ -312,6 +317,7 @@ impl Ctx<'_> {
         let parts: Vec<TyId> = match &form {
             Form::Meet { ifaces, object } => ifaces.iter().chain(object).copied().collect(),
             Form::Pick { iface, .. } => vec![*iface],
+            Form::Partial { iface, object } => vec![*iface, *object],
         };
         for &p in &parts {
             crate::types::collect_params(&self.ty, p, &mut params);
@@ -332,6 +338,10 @@ impl Ctx<'_> {
                 iface: renumber(self, iface),
                 keys,
                 omit,
+            },
+            Form::Partial { iface, object } => Form::Partial {
+                iface: renumber(self, iface),
+                object: renumber(self, object),
             },
         };
         // Its parameters are named as where it is written (`G<T> & M`, not `G<T0> & M`).
@@ -410,6 +420,7 @@ impl Ctx<'_> {
                 let keys: Vec<String> = keys.iter().map(|k| format!("{k:?}")).collect();
                 format!("{op}<{}, {}>", show(*iface), keys.join(" | "))
             }
+            Form::Partial { iface, .. } => format!("Partial<{}>", show(*iface)),
         })
     }
 
@@ -440,6 +451,7 @@ impl Ctx<'_> {
                 let keys: Vec<String> = keys.iter().map(|k| format!("{k:?}")).collect();
                 format!("{op}<{}, {}>", self.display(*iface), keys.join(" | "))
             }
+            Form::Partial { iface, .. } => format!("Partial<{}>", self.display(*iface)),
         }
     }
 
@@ -594,6 +606,11 @@ impl Ctx<'_> {
                 let keep = |n: &str| keys.iter().any(|k| k == n || n == format!("set {k}")) != omit;
                 crate::collect::iface_extends::inherit_from(self, d, &b, &keep);
             }
+            Form::Partial { object, .. } => {
+                let fields = self.public_fields(object);
+                let fields = fields.iter().map(|f| self.iface_field(f)).collect();
+                iface_mut(self, d).fields = fields;
+            }
         }
     }
 
@@ -691,5 +708,6 @@ crate::units::codec::enums! {
     @fielded Form {
         0 => Meet { ifaces, object },
         1 => Pick { iface, keys, omit },
+        2 => Partial { iface, object },
     }
 }

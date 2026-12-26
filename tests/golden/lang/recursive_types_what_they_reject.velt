@@ -1,0 +1,7 @@
+// What the promises of two interfaces that name themselves reject with is one set (#6357).
+interface C { load: () => Promise<C | null> }
+interface D { load: () => Promise<D | null> }
+const c: C = { load: async () => { throw new Error("load"); } };
+const d: D = c;
+d.load().then(() => console.log("loaded"), (e: unknown) => console.log("rejected", (e as Error).message));
+console.log(c === d);
