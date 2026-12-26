@@ -427,9 +427,44 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// The call given to `spawn` is handed over, its operands evaluated: what the function is done
+    /// with is let go of (velt_sema `moves::going`), where a closure in it could be reported as held
+    /// here. Not a value whose end the program can see.
+    pub(super) fn let_go_now(&mut self) {
+        let going = std::mem::take(&mut self.spawning.going);
+        if self.dead() || !self.has_xfer() || self.cx.hir.closure_changes().is_empty() {
+            return;
+        }
+        for id in going {
+            let info = &self.info[id.0 as usize];
+            let (ty, cell) = (info.ty, info.cell);
+            let plain = info.droppable && info.weak.is_none() && info.gen.is_none();
+            if !plain || info.gen_object.is_some() || info.state == LState::Moved {
+                continue;
+            }
+            // (A closure changes an object as well as a variable: `c.n++`.)
+            if !cell && !self.cx.root_holds_counted(ty)
+                || self.cx.end_is_seen(ty)
+                || self.cx.weak_capable(ty)
+            {
+                continue;
+            }
+            self.drop_local(id);
+            self.mark_moved(id);
+        }
+    }
+
+    /// The call `p` is given to `spawn`: what goes there (`let_go_now`). Gives what was to go before.
+    pub(super) fn start_going(&mut self, p: &velt_sema::hir::Expr) -> Vec<LocalId> {
+        let at = |x: &&(velt_common::Span, LocalId)| x.0 == p.span;
+        let going = self.spawning.let_go.iter().filter(at).map(|x| x.1);
+        let going = going.collect();
+        std::mem::replace(&mut self.spawning.going, going)
+    }
+
     fn drop_local(&mut self, id: LocalId) {
         if self.info[id.0 as usize].cell {
-            return self.release_cell(id);
+            return self.drop_cell_local(id);
         }
         if let Some(read) = self.info[id.0 as usize].weak {
             let place = self.local_place(id);
@@ -469,6 +504,28 @@ impl FnLower<'_, '_> {
             drop_whole(self, place);
         } else if state == LState::Init {
             self.drop_fields_except(place, ty, &moved);
+        }
+    }
+
+    /// The function's reference to the cell of local `id`, unless a `spawn` let go of it.
+    fn drop_cell_local(&mut self, id: LocalId) {
+        if !self.spawning.let_go.iter().any(|x| x.1 == id) {
+            return self.release_cell(id);
+        }
+        match (
+            self.info[id.0 as usize].flag,
+            self.info[id.0 as usize].state,
+        ) {
+            (Some(flag), _) => {
+                let (held, done) = (self.new_block(), self.new_block());
+                self.branch(Operand::Copy(Place::local(flag)), held, done);
+                self.switch_to(held);
+                self.release_cell(id);
+                self.goto(done);
+                self.switch_to(done);
+            }
+            (None, LState::Moved) => {}
+            (None, _) => self.release_cell(id),
         }
     }
 

@@ -176,6 +176,7 @@ impl<'h> Cx<'h> {
             honoured_clones: FxHashMap::default(),
             reaches_fn_memo: FxHashMap::default(),
             program_disposes: None,
+            captured_ends: None,
             reaches_dispose_memo: FxHashMap::default(),
             new_tags: FxHashMap::default(),
             fn_replaceable_memo: FxHashMap::default(),

@@ -202,6 +202,7 @@ fn make_value_entry(cx: &mut Ctx, def: DefId, ret: TyId) -> DefId {
         self_ty: None,
         captures: vec![],
         shares_captures: false,
+        let_go: vec![],
         body: hir::Body {
             locals,
             block: hir::Block {

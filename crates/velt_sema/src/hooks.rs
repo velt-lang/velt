@@ -388,6 +388,7 @@ fn adapter(
         self_ty: Some(self_ty),
         captures: vec![],
         shares_captures: false,
+        let_go: vec![],
         body: hir::Body {
             locals,
             block: hir::Block {

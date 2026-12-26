@@ -164,6 +164,7 @@ pub(super) fn as_function(cx: &Ctx, name: String, this: TyId, run: Vec<Expr>, sp
         self_ty: Some(this),
         captures: vec![],
         shares_captures: false,
+        let_go: vec![],
         body: Body {
             locals: vec![local; top.0 as usize + 1],
             block: Block {

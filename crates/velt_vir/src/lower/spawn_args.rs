@@ -62,6 +62,7 @@ impl FnLower<'_, '_> {
         owned: &[Option<TyId>],
         captured: impl Fn(usize) -> bool,
     ) {
+        self.let_go_now();
         if self.dead() {
             return;
         }
@@ -205,6 +206,7 @@ impl FnLower<'_, '_> {
     /// value `on` is, moved when this was its last use. As one transfer where two of them may
     /// reach one object (spawn_reach.rs).
     pub(super) fn transfer_copies(&mut self, on: &mut SpawnedOn, args: &mut [(Operand, TyId)]) {
+        self.let_go_now();
         if self.dead() {
             return;
         }

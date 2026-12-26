@@ -175,6 +175,7 @@ mod dispatch;
 mod disposes;
 mod drops;
 mod drops_dispose;
+mod end_seen;
 pub(crate) mod entries;
 mod entry;
 mod entry_foreign;
