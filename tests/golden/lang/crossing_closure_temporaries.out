@@ -1,0 +1,28 @@
+alone map 1
+alone set 1
+alone entries 1
+alone slice 1
+alone filter 1
+alone concat 1
+alone part 1
+two map 2
+two set 2
+two entries 2
+two slice 2
+two filter 2
+two concat 2
+two part 2
+alone function value 10
+alone function value, map 10
+alone function value, last use 10
+alone interface 10
+alone interface, slice 10
+alone interface, last use 10
+two function value 20
+two function value, map 20
+two function value, last use 20
+two interface 20
+two interface, slice 20
+two interface, last use 20
+held a closure that changes captured `n` went to another task, and the closure is still held by the task that made it: each would change a copy of its own; let go of it before, or share `n` with `shared(...)`, or give it to `spawn` where its type is a function for a copy
+held, function value a closure that changes captured `n` went to another task, and the closure is still held by the task that made it: each would change a copy of its own; let go of it before, or share `n` with `shared(...)`, or give it to `spawn` where its type is a function for a copy

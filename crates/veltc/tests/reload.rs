@@ -462,6 +462,7 @@ reload_goldens! {
     counted_change
     counted_seed
     fatal_keeps_stdout
+    first_std_module
     fn_identity_change
     generator_expressions
     generic_edit
@@ -485,6 +486,7 @@ reload_goldens! {
     signature_change
     struct_field
     swap_in_a_round
+    text_between_tags
     told_of_swaps
     type_changes
     view_shapes
