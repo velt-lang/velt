@@ -118,11 +118,11 @@ export function last(xs: number[]): number { return xs[7]; }
         now = now.replacen(from, to, 1);
         let out = d.reload(&[("app.velt", &now)]);
         assert!(matches!(out, Reload::Warm), "{from}: {out:?}");
-        // (One more function passed to `map` is one more its parameter may be: lowered whole.)
+        // (One more function passed to `map` is one more instance of it: lowered whole.)
         let whole = d.whole.clone().unwrap_or_default();
         match to.contains("map") {
             true => assert!(
-                whole.contains("may reach a function value"),
+                whole.contains("tells lowering something new"),
                 "{from}: {whole}"
             ),
             false => assert_eq!(whole, "", "{from}: lowered whole"),

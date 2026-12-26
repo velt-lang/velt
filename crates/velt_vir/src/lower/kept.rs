@@ -11,9 +11,12 @@
 //! closure of an edited file, types counted otherwise once the functions are lowered again, or a
 //! diagnostic. A refused splice leaves no context: the next version is lowered cold and kept.
 
+use std::sync::Arc;
+
 use rustc_hash::FxHashSet;
 use velt_common::FileId;
 use velt_sema::hir::{self, DefId};
+use velt_sema::interface::{Change, Summary};
 
 use super::whole::Whole;
 use super::work_defs::work_def;
@@ -23,6 +26,8 @@ use crate::LowerOptions;
 
 #[path = "kept_answers.rs"]
 mod answers;
+#[path = "reread.rs"]
+mod reread;
 pub(super) use answers::About;
 
 #[path = "kept_places.rs"]
@@ -39,6 +44,10 @@ pub struct KeptLowering {
     seed: super::CountedSeed,
     /// The files each function's code has places of.
     places: Places,
+    /// The interfaces of `hir`, when known ([`Self::with_interfaces`]).
+    interfaces: Option<Arc<Summary>>,
+    /// The program lowered before `hir`, which nothing reads any more ([`Self::settle`]).
+    replaced: Option<Box<hir::Program>>,
 }
 
 impl Drop for KeptLowering {
@@ -130,8 +139,22 @@ impl KeptLowering {
             hir: Some(program),
             seed: seed.clone(),
             places,
+            interfaces: None,
+            replaced: None,
         };
         Ok((p, seed, kept))
+    }
+
+    /// Gives it the interfaces of its program (`Summary::of`), for the next splice to compare with.
+    pub fn with_interfaces(mut self, of: Option<Arc<Summary>>) -> KeptLowering {
+        self.interfaces = of;
+        self
+    }
+
+    /// Drops the program the last splice replaced: the dev host calls this once it has answered
+    /// the reload, when nobody waits for it.
+    pub fn settle(&mut self) {
+        self.replaced = None;
     }
 
     /// The counted types of the lowering, which a splice keeps (`crate::lower_seeded`'s seed).
@@ -193,11 +216,12 @@ impl KeptLowering {
     /// Lower `program`, a reload whose edits are in function bodies of `files` alone, into the
     /// kept context: the functions defined in `files` again, and those elsewhere whose code has
     /// places of `files` (a body edit moves the lines and columns after it), with what they newly
-    /// reach. Refused, nothing is kept and the
+    /// reach. `interfaces`: those of `program`, when known. Refused, nothing is kept and the
     /// program comes back, to be lowered whole.
     pub fn splice(
         mut self,
         program: Box<hir::Program>,
+        interfaces: Option<Arc<Summary>>,
         files: &[FileId],
         opts: &LowerOptions,
     ) -> Result<(Delta, KeptLowering), Refused> {
@@ -206,9 +230,19 @@ impl KeptLowering {
         let mut files = files.to_vec();
         if let Some(old) = self.hir.as_deref() {
             files = with_shaders(old, &program, &files);
-            if let Some(why) = refuse(old, &program, &files) {
+            let of = |known: Option<Arc<Summary>>, p: &hir::Program| {
+                debug_assert!(
+                    known.as_ref().is_none_or(|s| **s == Summary::of(p)),
+                    "ICE: the interfaces of another program"
+                );
+                known.unwrap_or_else(|| Arc::new(Summary::of(p)))
+            };
+            let was = of(self.interfaces.take(), old);
+            let is = of(interfaces, &program);
+            if let Some(why) = refuse((old, &was), (&program, &is), &files) {
                 return Err((why, program));
             }
+            self.interfaces = Some(is);
         }
         let files = &files[..];
         let Some(cx) = self.cx.as_mut() else {
@@ -222,12 +256,16 @@ impl KeptLowering {
         cx.prelude_defs = std::cell::OnceCell::new();
         // Keyed by this program's types and definitions.
         cx.fn_views = None;
-        cx.known_calls = None;
         cx.hook_externs = std::cell::OnceCell::new();
-        drop(self.hir.replace(program));
-        cx.locs = (opts.source_map).map(|sm| super::srcloc::LocMap::new(sm, opts.std_root));
+        let again =
+            (self.hir.as_deref()).map_or(vec![], |old| reread::others(old, &program, files));
+        self.replaced = self.hir.replace(program);
+        cx.locs = opts.source_map.map(|sm| match cx.locs.take() {
+            Some(locs) => locs.again(sm, opts.std_root),
+            None => super::srcloc::LocMap::new(sm, opts.std_root),
+        });
         let holds = self.places.of(files);
-        match cx.relower(files, &holds, literals) {
+        match cx.relower(files, &again, &holds, literals) {
             Ok(built) => {
                 let delta = cx.delta(built.into_iter());
                 for (i, f) in &delta.funcs {
@@ -293,7 +331,11 @@ pub fn other_types(old: &hir::Program, new: &hir::Program) -> Option<String> {
 }
 
 /// Why `new` cannot be spliced into the lowering of `old`, if it cannot.
-fn refuse(old: &hir::Program, new: &hir::Program, files: &[FileId]) -> Option<String> {
+fn refuse(
+    (old, was): (&hir::Program, &Summary),
+    (new, is): (&hir::Program, &Summary),
+    files: &[FileId],
+) -> Option<String> {
     if let Some(which) = other_types(old, new) {
         return Some(format!("the edit makes other types: {which}"));
     }
@@ -311,8 +353,7 @@ fn refuse(old: &hir::Program, new: &hir::Program, files: &[FileId]) -> Option<St
         .collect();
     let closure_of_own =
         |name: &str| (name.find("::{closure#")).is_some_and(|at| own.contains(&name[..at]));
-    use velt_sema::interface::{Change, Summary};
-    let changes = Summary::of(old).changes(&Summary::of(new));
+    let changes = was.changes(is);
     let other = changes.iter().find(|c| match c {
         Change::Fn(name) => !closure_of_own(name),
         Change::Fact(_) => true,
@@ -323,10 +364,12 @@ fn refuse(old: &hir::Program, new: &hir::Program, files: &[FileId]) -> Option<St
 impl Cx<'_> {
     /// Lower the functions defined in `files` again and those at `holds`, then what they reach that
     /// is not lowered yet, and the functions built from everything else (`velt_main`, the function
-    /// tables). `literals`: only values of literals changed.
+    /// tables). `again`: the definitions whose code may be another ([`reread::others`]).
+    /// `literals`: only values of literals changed.
     fn relower(
         &mut self,
         files: &[FileId],
+        again: &[DefId],
         holds: &FxHashSet<u32>,
         literals: bool,
     ) -> Result<Vec<usize>, String> {
@@ -389,7 +432,8 @@ impl Cx<'_> {
         self.tables.retain(|d, _| !edited_constant(*d));
         // What lowering memoized of an edited function's body, which callers in other files read
         // when they were lowered: answered again, and compared below.
-        let asked = self.forget_answers(files, literals);
+        let same_callees = self.read_again(again)?;
+        let asked = self.forget_answers(files, literals, same_callees);
         self.built_log = Some(vec![]);
         for (id, work) in &redo {
             self.build_now(*id, work);

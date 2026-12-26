@@ -131,7 +131,7 @@ pub struct Carried {
     pub own: Option<super::edits::Snapshot>,
     /// The checked program's interfaces (velt_sema `interface`): a body edit that changes another
     /// function's, or a fact of the whole program, is checked cold.
-    pub interfaces: Option<velt_sema::interface::Summary>,
+    pub interfaces: Option<std::sync::Arc<velt_sema::interface::Summary>>,
     /// The last cold build's kept check (velt_sema `KeptCheck`, dev-warm-front-end.md step 3):
     /// a save that edits function bodies alone is checked from it (`driver::compile_for_jit_warm`).
     pub kept: Option<velt_sema::KeptCheck>,
@@ -158,9 +158,9 @@ pub struct Carried {
 impl Carried {
     /// What the next reload needs and can be made while nobody waits: after the program started
     /// and after each reload was answered.
-    fn prepare(&self) {
-        if let Some(kept) = self.kept.as_ref().filter(|_| self.warm) {
-            kept.prepare();
+    fn prepare(&mut self) {
+        if self.warm {
+            driver::between_saves(self.kept.as_mut(), self.kept_lowering.as_mut());
         }
     }
 

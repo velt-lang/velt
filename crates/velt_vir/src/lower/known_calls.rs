@@ -5,11 +5,13 @@
 //! (`xs.map((x) => …)`, callee_stores.rs). A `let`, a field, an element or a value chosen at run
 //! time may hold any function.
 
-use rustc_hash::FxHashMap;
+use std::cell::RefCell;
+
+use rustc_hash::{FxHashMap, FxHashSet};
+use velt_common::{FileId, Span};
 use velt_sema::hir::{self, Callee, DefId, ExprKind as K, Intrinsic, LocalId, StmtKind as S};
 
 use super::frame_envs::children;
-use super::module_state::reassigned_slots;
 use super::record::{Said, Say};
 use super::whole::Whole;
 
@@ -32,23 +34,55 @@ impl Say for Held {
 
 /// What the callee expression and the arguments of each call hold, by the address of the
 /// expression: the program is not changed while it is lowered, and a copy of a call made
-/// meanwhile is one not known.
-#[derive(Default)]
+/// meanwhile is one not known. The functions of a file are walked when it is first asked about one:
+/// a reload of `velt dev` asks about few.
 pub(super) struct KnownCalls {
-    by_expr: FxHashMap<usize, Held>,
-    /// The same by place, as a function's questions name them (keep/again.rs).
-    at: FxHashMap<velt_common::Span, Held>,
+    found: RefCell<Found>,
+    /// The module constants that hold one closure.
+    constants: FxHashMap<DefId, DefId>,
     /// The address of the program they were found in, which alone they are asked of.
     program: usize,
 }
 
+#[derive(Default)]
+struct Found {
+    by_expr: FxHashMap<usize, Held>,
+    /// The same by place, as a function's questions name them (keep/again.rs).
+    at: FxHashMap<Span, Held>,
+    /// The functions of each file not walked yet.
+    left: FxHashMap<FileId, Vec<DefId>>,
+}
+
 impl KnownCalls {
-    pub(super) fn get(&self, e: &hir::Expr) -> Option<Held> {
-        self.by_expr.get(&key(e)).copied()
+    pub(super) fn get(&self, hir: Whole<'_>, e: &hir::Expr) -> Option<Held> {
+        self.look(hir, e.span.file);
+        self.found.borrow().by_expr.get(&key(e)).copied()
     }
 
-    pub(super) fn at(&self, at: velt_common::Span) -> Option<Held> {
-        self.at.get(&at).copied()
+    pub(super) fn at(&self, hir: Whole<'_>, at: Span) -> Option<Held> {
+        self.look(hir, at.file);
+        self.found.borrow().at.get(&at).copied()
+    }
+
+    /// Walks the functions of `file`, if none asked for them yet. An expression may be of another
+    /// file than the function it is in (a default argument, at each call that leaves it out): who
+    /// asks about one looks at its function's file too (`Cx::look_for_calls`). A constant's,
+    /// evaluated where it is used, holds no call of what it captures.
+    pub(super) fn look(&self, hir: Whole<'_>, file: FileId) {
+        let mut found = self.found.borrow_mut();
+        let Some(fns) = found.left.remove(&file) else {
+            return;
+        };
+        let mut w = Walk {
+            hir,
+            constants: &self.constants,
+            out: &mut found,
+        };
+        for d in fns {
+            if let hir::Def::Fn(f) = &hir.all_defs()[d.0 as usize] {
+                w.block(&f.body.block, f, &mut params(f));
+            }
+        }
     }
 
     /// Are these the calls of `hir`? A reload replaces the program, and the expressions of another
@@ -57,31 +91,32 @@ impl KnownCalls {
         self.program == std::ptr::from_ref(hir.program()) as usize
     }
 
-    pub(super) fn of(hir: Whole<'_>) -> KnownCalls {
-        let reassigned = reassigned_slots(hir);
-        let mut globals = FxHashMap::default();
+    /// Does each constant hold the function it holds in `other`?
+    pub(super) fn same_constants(&self, other: &KnownCalls) -> bool {
+        self.constants == other.constants
+    }
+
+    /// Those of `hir`, whose code assigns the module variables `reassigned` as a whole.
+    pub(super) fn of(hir: Whole<'_>, reassigned: &FxHashSet<DefId>) -> KnownCalls {
+        let mut constants = FxHashMap::default();
+        let mut found = Found::default();
         for (i, def) in hir.all_defs().iter().enumerate() {
             let d = DefId(i as u32);
-            if let hir::Def::Global(g) = def {
-                if let (Some(c), false) = (literal(&g.init), reassigned.contains(&d)) {
-                    globals.insert(d, c);
+            match def {
+                hir::Def::Global(g) => {
+                    if let (Some(c), false) = (literal(&g.init), reassigned.contains(&d)) {
+                        constants.insert(d, c);
+                    }
                 }
+                hir::Def::Fn(f) => found.left.entry(f.span.file).or_default().push(d),
+                _ => {}
             }
         }
-        let mut w = Walk {
-            hir,
-            globals,
-            out: KnownCalls {
-                program: std::ptr::from_ref(hir.program()) as usize,
-                ..KnownCalls::default()
-            },
-        };
-        for def in hir.all_defs() {
-            if let hir::Def::Fn(f) = def {
-                w.block(&f.body.block, f, &mut params(f));
-            }
+        KnownCalls {
+            found: RefCell::new(found),
+            constants,
+            program: std::ptr::from_ref(hir.program()) as usize,
         }
-        w.out
     }
 }
 
@@ -102,10 +137,10 @@ fn params(f: &hir::FnDef) -> Names {
     .collect()
 }
 
-struct Walk<'h> {
+struct Walk<'h, 'k> {
     hir: Whole<'h>,
-    globals: FxHashMap<DefId, DefId>,
-    out: KnownCalls,
+    constants: &'k FxHashMap<DefId, DefId>,
+    out: &'k mut Found,
 }
 
 /// The closure `e` makes: a literal, or a function converted to another function type that calls
@@ -117,13 +152,13 @@ fn literal(e: &hir::Expr) -> Option<DefId> {
     }
 }
 
-impl Walk<'_> {
+impl Walk<'_, '_> {
     /// What `e` holds: a literal, or a name or module constant holding one.
     fn holds(&self, e: &hir::Expr, names: &Names) -> Option<Held> {
         match &e.kind {
             K::Closure(d) => Some(Held::Closure(*d)),
             K::Local(l, _) => names.get(l).copied(),
-            K::Global(d) => self.globals.get(d).copied().map(Held::Closure),
+            K::Global(d) => self.constants.get(d).copied().map(Held::Closure),
             K::Call {
                 callee: Callee::Intrinsic(Intrinsic::Share),
                 args,

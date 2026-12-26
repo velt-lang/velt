@@ -9,11 +9,11 @@
 
 mod users;
 
-use std::path::{Path, PathBuf};
-
 use std::cell::LazyCell;
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
 use velt_common::{FileId, Span};
 use velt_sema::interface::Change;
 use velt_syntax::ast;
@@ -286,6 +286,10 @@ pub fn located(old: &Snapshot, new: &Snapshot) -> Result<Vec<(PathBuf, String)>,
         let (Some(a), Some(b)) = (old.files.get(&path), new.files.get(&path)) else {
             return Err(format!("{} was added or removed", path.display()));
         };
+        // Taken from the snapshot before: the same text.
+        if Arc::ptr_eq(a, b) {
+            continue;
+        }
         if a.rest != b.rest || a.defs.len() != b.defs.len() {
             return Err(format!(
                 "{}: a definition, comment or import outside the functions changed",
