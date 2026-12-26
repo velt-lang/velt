@@ -1,0 +1,25 @@
+TypeError Method Map.prototype.entries called on incompatible receiver #<Map>
+TypeError
+TypeError
+TypeError
+TypeError Method Set.prototype.values called on incompatible receiver #<Set>
+TypeError
+TypeError
+TypeError
+5 6
+5 6
+5
+5
+[ 'a', 1 ] [ 'b', 2 ]
+[ 'a', 1 ] [ 'b', 2 ]
+[ 'a', 1 ]
+[ 'a', 1 ]
+[ 'a', 1 ] [ 'b', 2 ]
+[ 'a', 1 ] [ 'b', 2 ]
+[ 'a', 1 ]
+[ 'a', 1 ]
+x y
+x y
+x
+x
+[ 3, 7 ]

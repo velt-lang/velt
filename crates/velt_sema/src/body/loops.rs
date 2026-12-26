@@ -222,6 +222,7 @@ impl FnCx<'_, '_> {
         let it = self.for_of_source(iter);
         let (frozen, first) = (frozen_source(self.cx, &it), self.f.locals.len());
         let root = source_root(self.cx, &it);
+        self.note_loop_misses(p.pattern.span, iter);
         if !self.for_of_map(iter, &it, p, out) && !self.for_of_entries(iter, &it, p, out) {
             self.for_of(it, p, out)
         }

@@ -212,6 +212,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Work::EnvClone(def, targs) => Self::build_env_clone(cx, *def, targs),
             Work::EnvTrace(def, targs) => Self::build_env_trace(cx, *def, targs),
             Work::EnvTransfer(def, targs) => Self::build_env_transfer(cx, *def, targs),
+            Work::EnvLeft(def, targs, w) => Self::build_env_left(cx, *def, targs, *w),
             Work::FnRoot => Self::build_fn_root(cx),
             Work::FnSame => Self::build_fn_same(cx),
             Work::Oob(signed) => Self::build_oob(cx, *signed),
@@ -635,7 +636,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         };
         self.proxy_routes = self.user_body || in_module(&velt_common::std_modules::PROXY_MODULES);
         self.any_call_routes =
-            self.user_body || in_module(velt_common::std_modules::ANY_CALL_MODULES);
+            self.user_body || velt_common::std_modules::calls_any_for_caller(&f.name);
         self.cast_routes = in_module(&velt_common::std_modules::CAST_CATCH_MODULES);
         // Before a param moves into its cell: a state dropped unstarted still holds the value.
         if self.asyncx.is_some() {

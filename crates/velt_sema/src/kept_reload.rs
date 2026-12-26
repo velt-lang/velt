@@ -13,6 +13,7 @@ use crate::ctx::Ctx;
 use crate::defs::{DefInfo, FnSource};
 use crate::hir::{DefId, TyId, TyKind};
 use crate::SourceModule;
+use velt_common::Span;
 
 /// What the source rewrites and scans found of a program (`check_timed`), as hashes: of each
 /// rewritten module's syntax tree, and of everything else they hand the check (the scans'
@@ -338,6 +339,8 @@ pub(crate) struct Signature {
     /// What tells whether a function may give back a wrapper as the type of a function it is given,
     /// which decides what the function it gives back throws (`throws::wrappers`).
     wraps: (bool, Vec<String>),
+    /// The same as the types tell it ([`Ctx::wrappers_by`]).
+    wrappers: Vec<(Span, Option<Span>)>,
     /// Of a variable: kept in the module state, or evaluated where it is used, and then its
     /// value, which the code that uses it holds a copy of.
     stored: bool,
@@ -422,6 +425,7 @@ pub(crate) fn signature(cx: &mut Ctx, def: DefId) -> Signature {
             thrown: None,
             inherits_this: false,
             wraps: Default::default(),
+            wrappers: vec![],
             stored: g.stored,
             value: (!g.stored).then(|| value_of(g.init.as_ref())),
             widening: (g.src.init).and_then(|e| cx.widening_values.get(&e.span).copied()),
@@ -439,6 +443,7 @@ pub(crate) fn signature(cx: &mut Ctx, def: DefId) -> Signature {
                 thrown: thrown(cx, def),
                 inherits_this,
                 wraps,
+                wrappers: cx.wrappers_by(def),
                 stored: false,
                 value: None,
                 widening: None,
