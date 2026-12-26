@@ -193,6 +193,9 @@ impl super::Cx<'_> {
     /// value's type is canonical: `pat` may name another definition of the same shape (`Job<T>`
     /// beside `Job<number>`), and is that type then too.
     fn fits(&mut self, pat: TyId, ty: TyId, binds: &mut Vec<Option<TyId>>) -> bool {
+        if self.other_nominal(pat, ty) {
+            return false;
+        }
         let before = binds.clone();
         if self.match_ty(pat, ty, binds) {
             return true;
@@ -210,6 +213,22 @@ impl super::Cx<'_> {
         let unknown = self.intern(TyKind::Error);
         let known: Vec<TyId> = binds.iter().map(|b| b.unwrap_or(unknown)).collect();
         self.subst(pat, &known) == ty
+    }
+
+    /// Are `pat` and `ty` two classes, or two interfaces? Neither has another definition of its
+    /// shape, so nothing makes them one type; most implementations asked are for another class.
+    fn other_nominal(&self, pat: TyId, ty: TyId) -> bool {
+        match (self.raw_kind(pat), self.raw_kind(ty)) {
+            (TyKind::Adt(a, _), TyKind::Adt(b, _)) => {
+                let class = |d: DefId| match self.hir.def(d) {
+                    hir::Def::Adt(a) => a.kind == hir::AdtKind::Class,
+                    _ => false,
+                };
+                a != b && class(*a) && class(*b)
+            }
+            (TyKind::Dyn(a, _), TyKind::Dyn(b, _)) => a != b,
+            _ => false,
+        }
     }
 
     /// Binds the parameters of `pat` not yet bound to the parts of `ty` in their places.
