@@ -109,14 +109,18 @@ pub(crate) fn assume(cx: &mut Ctx, strict: bool) {
 /// written (the functions around that one included), or does such a `catch` reach its function's
 /// callers, by what it throws or as a part of a result that isn't written?
 pub(crate) fn may_mend(cx: &Ctx) -> bool {
+    if cx.catches_as_written.taken.is_empty() || crate::error_count(cx) == 0 {
+        return false;
+    }
     let errors: Vec<Span> = (cx.diags.iter())
         .filter(|d| d.is_error())
         .filter_map(|d| d.labels.first().map(|l| l.span))
         .collect();
     let taken = &cx.catches_as_written.taken;
     let inside = |f: Span, at: Span| f.file == at.file && f.lo <= at.lo && at.hi <= f.hi;
-    cx.info.iter().any(|d| {
-        let DefInfo::Fn(f) = d else {
+    // Of the unit being checked: std's unit has none of these `catch`es.
+    cx.unit_defs().into_iter().any(|d| {
+        let DefInfo::Fn(f) = &cx.info[d] else {
             return false;
         };
         let throws = (f.throw_srcs.iter())

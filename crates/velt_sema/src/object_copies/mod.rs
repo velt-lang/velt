@@ -328,6 +328,7 @@ pub(crate) fn check(cx: &mut Ctx) {
             .map(|w| (w.ty, w.name.clone(), w.dynamic || w.view))
             .collect();
         cx.note_looked(&seen);
+        cx.note_written_records(&record_writes, &writes);
         cx.note_uncopied();
         if !cx.object_impls.views.elements.is_empty()
             || !crate::element_flow::rows_targets(cx).is_empty()
@@ -389,7 +390,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         flow: &flow,
         held: Default::default(),
         dynamic: Default::default(),
-        generic: Default::default(),
+        reaches: Default::default(),
     };
     left_out::find_shown(cx, &mut left_out, (&seen, &in_keys), (&spreads, &looks));
     cx.object_copies.left_out = left_out;
@@ -697,35 +698,9 @@ pub(crate) fn holds_by(
     if is(cx, t) {
         return true;
     }
-    held_parts(cx, t)
+    holders::held_parts(cx, t)
         .into_iter()
         .any(|p| holds_by(cx, p, is, seen))
-}
-
-/// The types of what a value of type `t` holds itself: its elements, members or fields.
-fn held_parts(cx: &mut Ctx, t: TyId) -> Vec<TyId> {
-    crate::check_work::add_held_type();
-    // A brand (a record view, `crate::index_signatures`) holds what its base holds.
-    if let Some(base) = cx.brand_base(t) {
-        return vec![base];
-    }
-    let kind = cx.ty.kind(t).clone();
-    // Its fields never end: the program is refused for it (`crate::expansive_types`).
-    if matches!(&kind, TyKind::Adt(d, args) if cx.cut_growing(*d, args)) {
-        return vec![];
-    }
-    let mut parts = crate::types::contents(&kind);
-    if let Some(members) = cx.union_members(t) {
-        parts.extend(members);
-    }
-    if let TyKind::Adt(d, args) = kind {
-        let fields: Vec<TyId> = cx
-            .adt(d)
-            .map(|a| a.fields.iter().map(|f| f.ty).collect())
-            .unwrap_or_default();
-        parts.extend(fields.into_iter().map(|f| cx.subst(f, &args)));
-    }
-    parts
 }
 
 /// Is `t` an anonymous object type?
