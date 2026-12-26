@@ -1,6 +1,7 @@
 // `maxConnections`: a client that has read its connection to the end finds the place free.
 import { connect, connectTls, listen, TcpStream } from "velt/net";
 import { connectWebSocket } from "velt/net/websocket";
+import { channel } from "velt/sync";
 import { describe, expect, it } from "velt/test";
 import { ConnectionLimit, ENTERS, LEAVES, STAYS, TAKEN } from "../src/connection_limit";
 import { HttpRequest, HttpResponse, serveHttp } from "../src/lib";
@@ -162,6 +163,30 @@ describe("maxConnections", () => {
       expect(got.startsWith("HTTP/1.1 426 ")).toBe(true);
       await ws.close(1000);
     }
+    await server.shutdown();
+  });
+
+  it("lets a client in while the handler of a closed WebSocket goes on", async () => {
+    const closed = channel<bool>(1);
+    const done = channel<bool>(1);
+    const server = await serveHttp({ port: 0, maxConnections: 1 }, async (
+      req: HttpRequest,
+      res: HttpResponse,
+    ) => {
+      const ws = acceptWebSocket(req, res);
+      if (ws != null) {
+        await ws.close(1000);
+        closed.trySend(true);
+        await done.receive();
+      }
+    });
+    // It doesn't close its side, so the server's socket waits.
+    const ws = await connectWebSocket(`ws://127.0.0.1:${server.port}/`);
+    await closed.receive();
+    const got = await answer(server.port, false);
+    done.close();
+    expect(got != null && got.startsWith("HTTP/1.1 426 ")).toBe(true);
+    await ws.close(1000);
     await server.shutdown();
   });
 });
