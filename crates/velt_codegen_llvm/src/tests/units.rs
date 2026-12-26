@@ -6,7 +6,7 @@ use velt_vir::vir::*;
 
 use crate::module::emit_unit;
 use crate::target::normalize;
-use crate::units::{count_for, plan, plan_placed, unit_count, Unit};
+use crate::units::{by_content, count_for, plan, plan_placed, unit_count, Unit};
 
 /// `a` (tiny), `b` (calls `a`), `c` (calls `b`; returns a vtable static holding `a`'s address)
 /// and `velt_main` (calls `c` and `a`, reads the vtable): 2 + 62 + 63 + 65 weight.
@@ -223,11 +223,12 @@ fn unit_count_from_size_unless_requested() {
     // Never more units than functions.
     assert_eq!(unit_count(&p, Some(64)), 4);
     assert_eq!(plan(&p, 64).units.len(), 4);
-    // One unit below 80 000 statements, 4 from there on (one per 16 000, at most 4); a request
+    // One unit below 32 000 statements, 4 from there on, by content from 80 000; a request
     // overrides it.
     assert_eq!(unit_count(&sized(31), None), 1);
-    assert_eq!(unit_count(&sized(79), None), 1);
-    assert_eq!(unit_count(&sized(80), None), 4);
+    assert_eq!(unit_count(&sized(32), None), 4);
+    assert!(!by_content(&sized(79)));
+    assert!(by_content(&sized(80)));
     assert_eq!(unit_count(&sized(200), None), 4);
     assert_eq!(unit_count(&sized(200), Some(1)), 1);
     assert_eq!(unit_count(&sized(200), Some(12)), 12);
@@ -237,8 +238,8 @@ fn unit_count_from_size_unless_requested() {
 /// the count is as for any program.
 #[test]
 fn large_programs_get_bounded_units() {
-    assert_eq!(count_for(79_999), 1);
-    assert_eq!(count_for(80_000), 4);
+    assert_eq!(count_for(31_999), 1);
+    assert_eq!(count_for(32_000), 4);
     assert_eq!(count_for(800_000), 4);
     assert_eq!(count_for(800_001), 5);
     assert_eq!(count_for(2_000_000), 10);

@@ -10,8 +10,8 @@
 //! from the build cache. The changed functions are those whose code changed after inlining: in a
 //! program past the inliner's knee (`velt_opt::inline`), as nearly every split one is, library
 //! functions too, so an edit of examples/http_hello's entry file recompiles between a quarter and
-//! most of its units. The contiguous split below (`plan_apart`, `VELT_CODEGEN_GROUPS=0`, or
-//! `plan` with `VELT_CODEGEN_UNITS`) cuts units of similar size:
+//! most of its units. The contiguous split below (`plan`, of a small program with tasks or with
+//! `VELT_CODEGEN_UNITS`; `plan_apart`, `VELT_CODEGEN_GROUPS=0`) cuts units of similar size:
 //! - placement (`place`) keeps call chains together: mutually recursive functions and small
 //!   callees go to the unit of their first caller, larger callees next to it, and units are
 //!   contiguous runs of such groups;
@@ -40,7 +40,7 @@
 //!
 //! The rest of cross-unit optimization is lost (inlining of larger callees and interprocedural
 //! analyses of the functions made external). With placement keeping hot call chains together,
-//! split programs run as fast as unsplit ones, but small programs are one unit (`unit_count`).
+//! split programs run as fast as unsplit ones; the smallest programs are one unit (`unit_count`).
 //!
 //! Modules: `graph` (references, the reference graph and its components), `place` (which unit
 //! defines each function).
@@ -111,18 +111,17 @@ pub(crate) struct Plan {
     pub shared: Shared,
 }
 
-/// Statements (VIR, after `velt_opt`) per unit when the count is chosen from the program's size.
-const MIN_UNIT_WEIGHT: usize = 16_000;
-/// A program below this many statements is one unit. Small programs build fast in one unit and
-/// lose the most to a split: cross-unit calls in their hot loops, and the entry file's code alone
-/// in a unit ([`plan_apart`]), where its callees are other modules' symbols (the awaits of
-/// bench/async/await_chain.velt cost one more instruction each on x86-64, 3.6 %). Since the
-/// executor is std code, every program with a task carries about 31 000 statements of it (more
-/// on Windows), so the bound leaves room for std to grow without moving a small program across
-/// it. (It was 32 000, then 64 000; bench/async rows crossed each as std grew: five at 32 000,
-/// #3097, and race_select on Windows at 64 000 with the parked-task work of #3126.) A split saves
-/// no build time worth having below it.
-const ONE_UNIT_BELOW: usize = 5 * MIN_UNIT_WEIGHT;
+/// A program below this many statements (VIR, after `velt_opt`) is one unit: clang takes at most
+/// about 1.5 s on it, and a hot loop loses the most to a split.
+const ONE_UNIT_BELOW: usize = 32_000;
+/// From [`ONE_UNIT_BELOW`] up to this many statements a program is [`MAX_UNITS`] contiguous units
+/// ([`plan`]), above it units by content ([`plan_groups`]). Since the executor is std code, a small
+/// program with a task carries about 31 000 statements of it (more on Windows) and is in between:
+/// in one unit clang took 4 to 5 s on it, in four about half of that on four cores. The contiguous
+/// split keeps the program's call chains with what they call, so bench/async runs as in one unit;
+/// the entry file's code in units of its own ([`plan_apart`], [`plan_groups`]) cost the awaits of
+/// bench/async/await_chain.velt one more instruction each on x86-64, 3.6 %.
+const BY_CONTENT_FROM: usize = 80_000;
 /// At most this many units when the count is chosen from the size, up to `MAX_UNIT_WEIGHT`
 /// statements per unit. Programs split into 4 run as fast as in one unit (within ±3 %,
 /// bench/RESULTS.md); in 8, binary-trees and fib ran 5 % slower (the same machine code, placed
@@ -137,14 +136,23 @@ const MAX_UNIT_WEIGHT: usize = 200_000;
 const MAX_LARGE_UNITS: usize = 16;
 
 /// Number of units for `program`: `requested` (at least 1, at most one per function), else one
-/// below `ONE_UNIT_BELOW` statements, from there one per `MIN_UNIT_WEIGHT`, at most `MAX_UNITS`
-/// (which a program at the bound has: there is no count in between); a program too
+/// below `ONE_UNIT_BELOW` statements, from there `MAX_UNITS`; a program too
 /// large for `MAX_UNITS` units of `MAX_UNIT_WEIGHT` gets units of that weight, at most
 /// `MAX_LARGE_UNITS`. The count depends on the program only, never on the machine, so the objects
 /// are the same everywhere.
 pub(crate) fn unit_count(program: &vir::Program, requested: Option<usize>) -> usize {
-    let count = requested.unwrap_or_else(|| count_for(program.funcs.iter().map(weight).sum()));
+    let count = requested.unwrap_or_else(|| count_for(statements(program)));
     count.min(program.funcs.len()).max(1)
+}
+
+/// Is `program` large enough for units by content ([`plan_groups`]) when no count is requested?
+pub(crate) fn by_content(program: &vir::Program) -> bool {
+    statements(program) >= BY_CONTENT_FROM
+}
+
+/// The weight of the whole program.
+fn statements(program: &vir::Program) -> usize {
+    program.funcs.iter().map(weight).sum()
 }
 
 /// [`unit_count`] of a program of `total` statements.
@@ -152,7 +160,7 @@ pub(crate) fn count_for(total: usize) -> usize {
     if total < ONE_UNIT_BELOW {
         1
     } else if total <= MAX_UNITS * MAX_UNIT_WEIGHT {
-        (total / MIN_UNIT_WEIGHT).min(MAX_UNITS)
+        MAX_UNITS
     } else {
         total.div_ceil(MAX_UNIT_WEIGHT).min(MAX_LARGE_UNITS)
     }
