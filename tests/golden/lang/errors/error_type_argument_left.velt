@@ -14,7 +14,7 @@ async function read(n: number): Promise<number, Failed | string> {
 }
 
 class Store<T, E> {
-  constructor(public held: T) {}
+  constructor(public held: T, public last: E) {}
   async load(): Promise<T, E> {
     return this.held;
   }

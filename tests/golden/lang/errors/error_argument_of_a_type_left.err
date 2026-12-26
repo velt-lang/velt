@@ -1,0 +1,14 @@
+error_argument_of_a_type_left.velt:6:36: error: type `Promise` takes 1 type argument(s) but 2 were supplied
+write `Promise<number>` (`Promise<number> throws E` as the result of an async function): every error is an `Error`, and a `catch` tests its class (`if (e instanceof MyError)`)
+error_argument_of_a_type_left.velt:10:6: error: type `Promise` takes 1 type argument(s) but 2 were supplied
+write `Promise<number>` (`Promise<number> throws E` as the result of an async function): every error is an `Error`, and a `catch` tests its class (`if (e instanceof MyError)`)
+error_argument_of_a_type_left.velt:17:26: error: `E` is no error, and this type argument of `H` names what is thrown
+only an `Error` can be thrown: write a class that extends `Error`, or leave the type parameter out of the declaration
+error_argument_of_a_type_left.velt:19:12: error: `string` is no error, and this type argument of `H` names what is thrown
+only an `Error` can be thrown: write a class that extends `Error`, or leave the type parameter out of the declaration
+error_argument_of_a_type_left.velt:20:12: error: `IoErr | string` is no error, and this type argument of `H` names what is thrown
+only an `Error` can be thrown: write a class that extends `Error`, or leave the type parameter out of the declaration
+error_argument_of_a_type_left.velt:22:20: error: `T` is no error, and this type argument of `H` names what is thrown
+only an `Error` can be thrown: write a class that extends `Error`, or leave the type parameter out of the declaration
+error_argument_of_a_type_left.velt:25:19: error: `number` is no error, and this type argument of `C` names what is thrown
+only an `Error` can be thrown: write a class that extends `Error`, or leave the type parameter out of the declaration

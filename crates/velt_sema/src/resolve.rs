@@ -301,6 +301,11 @@ impl Ctx<'_> {
         if name == crate::generated::UNION && self.in_generated_file(t.span) {
             return self.resolve_generated_union(t, args, env);
         }
+        if self.said_as_error(t.span) && env.params.iter().any(|p| p == name) {
+            if let Some(e) = self.common_error() {
+                return e;
+            }
+        }
         if let Some(i) = env.params.iter().rposition(|p| p == name) {
             if !args.is_empty() {
                 self.err(
@@ -629,6 +634,7 @@ impl Ctx<'_> {
             self.arity_error(name, arity, args.len(), t);
             return self.ty.error;
         }
+        self.error_param_args(DefaultsOf::Def(d), name, &mut args, t);
         // `Record<K, V>`: a concrete `K` must be a key here, a type parameter per instantiation.
         if Some(d) == self.prelude_adt("Record") {
             args[0] = self.number_key_as_string(args[0]);

@@ -8,7 +8,8 @@
 //! files are not the user's to mend, the driver leaves one line ([`one_a_package`]).
 //!
 //! A type parameter there that nothing else says ([`error_only`]: the `E` of
-//! `transaction<T, E>(f: () => Promise<T, E>): Promise<T> throws DbError | E`) is `Error`.
+//! `transaction<T, E>(f: () => Promise<T, E>): Promise<T> throws DbError | E`) is `Error`. One of a
+//! class, an interface or an alias: `crate::error_params`.
 
 use rustc_hash::FxHashMap;
 
@@ -20,6 +21,7 @@ use crate::ctx::{Ctx, Item};
 use crate::defs::DefInfo;
 use crate::hir::TyId;
 use crate::resolve::TyEnv;
+use crate::type_defaults::DefaultsOf;
 
 /// The message of each place, before [`merge`] says how many there are.
 const WARNED: &str =
@@ -30,8 +32,8 @@ const WARNED: &str =
 pub(crate) struct ErrorArgument {
     pub ty: TyId,
     pub span: Span,
-    /// What to write.
-    pub note: String,
+    /// What to write; `None` where an error may stand (`crate::error_params`).
+    pub note: Option<String>,
     /// The report where it is no error.
     pub refused: Diagnostic,
 }
@@ -48,6 +50,16 @@ fn takes(name: &str) -> Option<usize> {
         "TaskScope" => 0,
         _ => return None,
     })
+}
+
+/// Of the type arguments `args` of std's type `name`, the one that names its errors, which it takes no
+/// more.
+pub(crate) fn named_errors<'a>(name: &str, args: &'a [TypeExpr]) -> Option<&'a TypeExpr> {
+    match (takes(name), crate::ts_protocol::is_protocol(name)) {
+        (Some(n), _) if args.len() == n + 1 => args.last(),
+        (None, true) => args.get(1),
+        _ => None,
+    }
 }
 
 /// The note for std's type `name` written with `args`, one more than it takes: the exact type to
@@ -101,9 +113,10 @@ impl Ctx<'_> {
         if !self.shapes_done {
             self.deferred_arguments.errors.push(a);
         } else if a.ty != self.ty.error {
-            let d = match self.names_only_errors(a.ty) {
-                true => warned(a.span, a.note),
-                false => a.refused,
+            let d = match (self.names_only_errors(a.ty), a.note) {
+                (true, None) => return,
+                (true, Some(note)) => warned(a.span, note),
+                (false, _) => a.refused,
             };
             // An alias's type is resolved at each use.
             let told = |x: &Diagnostic| x.message == d.message && at(x) == at(&d);
@@ -138,7 +151,7 @@ impl Ctx<'_> {
             ty,
             span: t.span,
             refused: Diagnostic::error(refused, t.span).with_note(note.clone()),
-            note,
+            note: Some(note),
         });
         true
     }
@@ -210,6 +223,14 @@ impl Ctx<'_> {
                 std_type: &|n, at| {
                     (self.lookup_type_item_at(module, n, at)).is_none_or(|i| self.item_of_std(i))
                 },
+                error_param: &|n, at, k| {
+                    let of = match self.lookup_type_item_at(module, n, at) {
+                        Some(Item::Alias(a)) => DefaultsOf::Alias(a),
+                        Some(Item::Def(d)) => DefaultsOf::Def(d),
+                        None => return false,
+                    };
+                    self.is_error_param(of, k)
+                },
             };
             let params = sig.params.iter().map(|p| &p.ty);
             for t in params.chain(&sig.ret).chain(sig.this_param.as_deref()) {
@@ -236,6 +257,8 @@ struct Mentions<'m> {
     all: usize,
     /// Is the type of this name here std's?
     std_type: &'m dyn Fn(&str, Span) -> bool,
+    /// Does this type argument of the type of this name only name errors (`crate::error_params`)?
+    error_param: &'m dyn Fn(&str, Span, usize) -> bool,
 }
 
 impl Mentions<'_> {
@@ -262,13 +285,15 @@ impl<'a> Visit<'a> for Mentions<'_> {
             K::Named { path, args } if path.len() == 1 => {
                 let name = path[0].name.as_str();
                 self.all += usize::from(args.is_empty() && name == self.name);
-                let errors = match (takes(name), crate::ts_protocol::is_protocol(name)) {
-                    (Some(n), _) if args.len() == n + 1 => args.last(),
-                    (None, true) => args.get(1),
-                    _ => None,
-                };
+                let errors = named_errors(name, args);
                 if let Some(e) = errors.filter(|_| (self.std_type)(name, t.span)) {
                     self.as_errors += self.within(e);
+                } else {
+                    for (i, a) in args.iter().enumerate() {
+                        if (self.error_param)(name, t.span, i) {
+                            self.as_errors += self.within(a);
+                        }
+                    }
                 }
             }
             K::Function {
