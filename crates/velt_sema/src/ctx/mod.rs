@@ -517,7 +517,7 @@ pub(crate) struct Ctx<'m> {
     pub literal_orders: Vec<(velt_common::Span, Vec<u32>)>,
     /// `hir::Program::arrow_defaults`, made after the bodies (`any_defaults::arrows`).
     pub arrow_defaults: Vec<(velt_common::Span, u32, DefId)>,
-    /// What calls through `any` convert arguments to, without options (`dynamic_write_views`).
+    /// What calls and writes through `any` convert values to, without options (`dynamic_write_views`).
     pub(crate) any_arguments: FxHashSet<TyId>,
     /// For each item nested in a method (or constructor) of a class or struct: that type. Its
     /// body is inside the type's body, for `private` and `#x` (TypeScript).
@@ -591,8 +591,7 @@ pub(crate) struct Ctx<'m> {
     pub in_shared: Vec<DefId>,
     /// The lists and unions whose text is being written in place (body/expr/to_primitive_text.rs).
     pub texts_written: Vec<TyId>,
-    /// Callbacks a library runs on other threads, checked for changes through calls once
-    /// mutation inference is done (`ownership::local_async::changes`).
+    /// Callbacks a library runs on other threads, checked later (`local_async::changes`).
     pub crossing_callbacks: Vec<crate::ownership::Crossing>,
     /// The calls that install a value on the workers.
     pub value_installs: Vec<crate::ownership::ValueInstall>,
@@ -610,9 +609,10 @@ pub(crate) struct Ctx<'m> {
     /// The classes extending each class, directly or not (`ownership::locked::regions`), built
     /// on first use once every class is known.
     pub subclasses: Option<FxHashMap<DefId, Vec<DefId>>>,
-    /// The defs that are object types, kept up to date as defs are made (`ctx/classes.rs`): a
-    /// cache, not saved with a unit.
+    /// The defs that are object types (`ctx/classes.rs`): a cache, not saved with a unit.
     pub(crate) adt_defs: std::cell::RefCell<classes::AdtDefs>,
+    /// What a pass of `ownership::local_async` looks up in the whole program: a cache of the pass.
+    pub(crate) local_async: crate::ownership::WholeProgram,
     /// The member names symbols give (`crate::symbols`).
     pub symbol_keys: crate::symbols::KeyNames,
     /// The symbol constants that name members (`body/expr/spread_symbols.rs`), once asked for.
@@ -668,6 +668,7 @@ pub(crate) struct Ctx<'m> {
     pub(crate) kept_lists: Vec<crate::body::expr::kept_lists::KeptList>,
     /// Objects converted by copying their fields, and telling writes (`crate::object_copies`).
     pub object_copies: crate::object_copies::Copies,
+    pub(crate) whole: crate::object_copies::whole_copies::Whole, // Copies of instances that hide keys.
     /// What bodies do that lets a program hold an array method under another name.
     pub(crate) method_facts: crate::body::expr::proxy_method_values::MethodFacts,
     /// Functions that write a type parameter's field (`struct_tuples::check_field_writes`).

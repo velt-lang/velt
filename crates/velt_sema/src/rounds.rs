@@ -17,6 +17,7 @@ use late_facts::{late_facts, Late};
 use crate::ctx::Ctx;
 use crate::hir::DefId;
 use crate::object_copies::left_out;
+use crate::view_refusal::ViewsFound;
 use crate::{
     body, error_count, generated, generating, retry_sharing, script_locals, throws, timings,
     union_views, Checked,
@@ -105,8 +106,6 @@ fn run_from<'m>(
     let (mut first, mut kept_first) = (None, false);
     // A check with sharing may grow the sets too: the checks after it share as well.
     let (mut rounds, mut held) = (0, true);
-    // The round that takes views of objects found too late, once taken (`late_views_round`).
-    let mut late_views = 0;
     // What the first check with errors reported, and what the ones after it are to assume.
     let mut before_kept = None;
     // Why the errors of calls through `any` were not followed everywhere any more, and the first
@@ -154,8 +153,9 @@ fn run_from<'m>(
             // round on, whatever starts it (`Ctx::views_changed`). Refused by a
             // round that expected them: the check starts over, with nothing those rounds
             // assumed.
-            let object_views =
+            let views_found =
                 timings::pass("views", || cx.views_changed(&mut assumed.borrow_mut()));
+            let object_views = views_found != ViewsFound::Assumed;
             // The names of properties that may be deleted: assumed from the next round on too.
             let deleted = cx.deleted_grown(&mut assumed.borrow_mut());
             // And that interfaces' objects may get keys no type of theirs has.
@@ -231,8 +231,7 @@ fn run_from<'m>(
             } else {
                 let found = late_facts(
                     &mut cx,
-                    (object_views, deleted || named, statics),
-                    &mut late_views,
+                    (views_found, deleted || named, statics),
                     &mut assumed.borrow_mut(),
                 );
                 // What takes no error away starts no round of a check that has errors and is
@@ -631,18 +630,18 @@ fn first_views(all_off: bool) -> union_views::Families {
     }
 }
 
-/// The rounds that take views of objects found too late (`Ctx::views_changed`), `taken` so far:
-/// two per check at most, one for the views and one for fields they add to their objects
-/// (`Assumed::view_extends`), since every round after them assumes both (`Ctx::assume_views`).
-/// A third means a round didn't take them, and each round would find them again without end,
-/// growing as it goes: an internal error instead.
-fn late_views_round(taken: u32) -> u32 {
+/// A round is to take views of objects found too late (`Ctx::views_changed`): as many do as find more
+/// than is assumed (`ViewsFound::More`), which every later round assumes (`Ctx::assume_views`). A
+/// check that starts over, or goes back to what was assumed before, may need more of them. One that
+/// finds the same again didn't take it, and so would each after it, without end: an internal error
+/// instead.
+fn late_views_round(found: ViewsFound) {
     assert!(
-        taken < 2,
-        "ICE: views of objects found too late a third time: a round didn't take them \
-         (`Ctx::assume_views`)"
+        found == ViewsFound::More,
+        "ICE: views of objects found too late again: a round didn't take them \
+         (`Ctx::assume_views`), after {}",
+        timings::lately()
     );
-    taken + 1
 }
 
 /// Starts a round with what the rounds before found, also one of the app's stage, which starts
@@ -675,16 +674,19 @@ fn never_made_grown(cx: &mut Ctx, a: &mut Assumed) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::late_views_round;
+    use super::{late_views_round, timings, ViewsFound};
 
     #[test]
-    fn the_first_two_late_views_rounds_are_taken() {
-        assert_eq!(late_views_round(late_views_round(0)), 2);
+    fn a_round_that_finds_more_views_is_taken() {
+        late_views_round(ViewsFound::More);
     }
 
     #[test]
-    #[should_panic(expected = "ICE: views of objects found too late a third time")]
-    fn a_third_late_views_round_is_an_internal_error() {
-        late_views_round(2);
+    #[should_panic(
+        expected = "a round didn't take them (`Ctx::assume_views`), after `round: first`"
+    )]
+    fn a_round_that_finds_the_same_views_again_is_an_internal_error() {
+        timings::Rounds::default().start("round: first");
+        late_views_round(ViewsFound::Again);
     }
 }

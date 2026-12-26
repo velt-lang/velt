@@ -259,6 +259,7 @@ impl FnCx<'_, '_> {
             ast::ExprKind::Assign { .. } | ast::ExprKind::Update { .. }
         ) {
             self.note_effect();
+            self.note_assigning(e);
         }
         match &e.kind {
             ast::ExprKind::Update { .. } | ast::ExprKind::Assign { op: Some(_), .. }
@@ -489,6 +490,7 @@ impl FnCx<'_, '_> {
         }
         if let ast::PatternKind::Object { fields, rest: None } = &v.pattern.kind {
             if self.reads_properties(init.ty, fields) {
+                self.note_getters_run();
                 if let Some(src) = self.method_source(fields, e, init.clone(), out) {
                     return self.object_decls(v.kind, fields, None, &src, out);
                 }

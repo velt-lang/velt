@@ -86,6 +86,14 @@ impl FnLower<'_, '_> {
         }
         let hop = self.retained_hop(place, ty);
         let ptr = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(hop)));
+        // One of no size, a literal type's (`{ kind: "a" }`) or a `void`: nothing to load.
+        if self.is_unit_field(ty, index) {
+            let (name, _) = self.proxy_field(ty, index);
+            if !name.starts_with('#') {
+                self.proxy_unit_read_at(&ptr, &name);
+            }
+            return self.unguarded_field_place(place, ty, index);
+        }
         self.proxy_read_at(&ptr, ty, index)
     }
 

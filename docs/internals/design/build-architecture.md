@@ -92,7 +92,8 @@ With `VELT_UNITS=auto` a check or build goes by units where a unit of std kept o
 program and that pays (below), and as a whole program otherwise, with the same answer and without a
 word about it (`VELT_UNITS_SAY=1` says which). With nothing set every check and build is
 whole-program. `VELT_UNITS=always` is `auto`, also where it costs more, which tests of this way ask
-for; with `VELT_UNITS=off` `velt cache warm` makes no unit either. A program built from the unit does
+for, and says on the error output when no unit is on disk; with `VELT_UNITS=off` (or `0`, `no`,
+`false`) `velt cache warm` makes no unit either. `velt` refuses any other value. A program built from the unit does
 the same as one built without it but is not byte for byte the same, so builds of one source may
 differ between machines, or before and after the unit is made: a release build is not to take it with
 nothing asked for. The unit is made on the user's machine, by `velt cache warm`, which the installers start in the background; no release
@@ -102,15 +103,16 @@ of every std file, the build's conditions, what the source scans found and the u
 an upgrade makes its own; it is written beside its place and renamed there, and a file that fails
 its checksum is none.
 
-With `VELT_UNITS=auto` `velt check` asks for the unit whatever the program is; `velt build`,
-`run` and `test` only where it pays (`driver/units_pay.rs`, measured on #7066): for a program whose
-own code, outside std, has an `async` function, that loads more of std than the smallest do, and
-whose last check took few rounds. It runs on the executor, whose part of std costs more to check
-than reading the unit does; one without is built sooner with only the std it reaches checked,
-however large it is (#5249). A check that starts over reads the unit again each time, so many rounds
-cost more by the unit; a build leaves a note of them in the build cache (`rounds/`) for the next.
-The program's own load tells the rest, and the two builds load std differently: a build guesses by
-words in the root file's text, and loads a program it guessed wrong a second time. A build by units
+Whether it pays is one rule for builds and checks (`driver/units_pay.rs`, measured on #7066). What
+the unit saves is the check of the std a program reaches: less than reading it takes where the
+program loads little of std. A build of a program without an `async` function outside std costs less
+with only the std it reaches checked, however large it is (#5249): it doesn't run on the executor.
+And one whose check starts over many times costs more by the unit, a check alone when it takes over
+twice the rounds of a whole one, so a build or check leaves a note of its rounds in the build cache (`rounds/`) for the
+next. A large program goes by the unit only once such a note says that its last whole check took
+few. The program's own load tells the rest, and
+the two ways load std differently: which it is to be is guessed by words in the root file's text, a
+program guessed wrong is loaded a second time, and the note tells the next one. A build by units
 links none of std's prebuilt hook objects, and one whose lowering meets what the unit left out is
 built again whole-program.
 

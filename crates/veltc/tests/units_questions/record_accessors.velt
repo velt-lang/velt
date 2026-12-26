@@ -1,0 +1,11 @@
+import { gpuPassed } from "velt/gpu";
+import type { GpuField, GpuType } from "velt/gpu";
+
+function type(name: string, size: i64, fields: GpuField[]): GpuType {
+  return { name, stored: name, size, align: 4, stride: size, sameInMemory: true, fields };
+}
+
+const side: GpuField = { name: "side", symbol: "side", type: type("f32", 4, []), offset: 0, memoryOffset: 0 };
+const mix: Record<string, string> = {};
+Object.defineProperty(mix, "side", { get: () => "flat", enumerable: false, configurable: true });
+console.log(gpuPassed(type("Corner", 4, [side]), { mix }).members);

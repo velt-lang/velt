@@ -17,7 +17,7 @@ fn alone() -> bool {
 
 /// What a round whose sets are settled found that the next is to assume, all of it at once, as
 /// each round after the sets are settled runs every pass: why there is another round, the first of
-/// them. `object_views`: views of objects were found (`Ctx::views_changed`);
+/// them. `views_found`: views of objects were found (`Ctx::views_changed`);
 /// `deleted`: names of properties that may be deleted (`Ctx::deleted_grown`), or that
 /// interfaces' objects may get keys no type of theirs has (`crate::extra_keys::named`); `statics`:
 /// classes an `any` can reach (`crate::static_tables`).
@@ -26,11 +26,11 @@ fn alone() -> bool {
 /// has found all of it, in whatever order ([`alone`]).
 pub(super) fn late_facts(
     cx: &mut Ctx,
-    (object_views, deleted, statics): (bool, bool, bool),
-    late_views: &mut u32,
+    (views_found, deleted, statics): (ViewsFound, bool, bool),
     a: &mut Assumed,
 ) -> Option<Late> {
     let no_errors = error_count(cx) == 0;
+    let object_views = views_found != ViewsFound::Assumed;
     let mut late: Option<Late> = None;
     for fact in Fact::ALL {
         let (why, mends) = fact.round();
@@ -44,7 +44,7 @@ pub(super) fn late_facts(
             Fact::Copies => no_errors && late.is_none() && cx.build_records(a),
             Fact::Views => {
                 if object_views && late.is_none() {
-                    *late_views = late_views_round(*late_views);
+                    late_views_round(views_found);
                 }
                 object_views
             }

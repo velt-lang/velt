@@ -1,0 +1,8 @@
+import type { Package } from "velt/package";
+
+// Packages with module constants that the programs here don't read, or do.
+export const pkg: Package = {
+  name: "unread-constants",
+  version: "0.1.0",
+  dependencies: { menus: { path: "_menus" }, tools: { path: "_tools" } },
+};

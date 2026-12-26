@@ -47,16 +47,28 @@ export function anyStrArg(args: any[], k: i64): string {
 export function anyFnArg(args: any[], k: i64): any {
   const f = anyArg(args, k);
   if (typeof f !== "function") {
-    const t = typeof f;
-    const what =
-      f === undefined || f === null
-        ? anyText(f, "")
-        : t === "object"
-          ? "#<Object>"
-          : t === "string" ? `${t} "${anyText(f, "")}"` : `${t} ${anyText(f, "")}`;
-    panic(`TypeError: ${what} is not a function`);
+    panic(`TypeError: ${anyCallbackText(f)} is not a function`);
   }
   return f;
+}
+
+/** A callback `f` that is no function as Node's `… is not a function` names it (`number 3`). */
+export function anyCallbackText(f: any): string {
+  const t = typeof f;
+  if (f === null || t === "number" || t === "boolean") {
+    return `${t} ${anyText(f, "")}`;
+  }
+  return t === "string" ? `string "${anyText(f, "")}"` : t;
+}
+
+/** The message of Node's `TypeError` for a comparison `f` of `sort` that is no function. */
+export function anyComparatorError(f: any): string {
+  return `The comparison function must be either a function or undefined: ${anyText(f, "")}`;
+}
+
+/** That of string method `method` for a regular expression, which it doesn't search for. */
+export function anyNoRegExpError(method: string): string {
+  return `First argument to String.prototype.${method} must not be a regular expression`;
 }
 
 // Strings.
@@ -113,9 +125,7 @@ export function anyStr_lastIndexOf(s: string, args: any[]): any {
 /** Node's `TypeError` of `method` for a regular expression, which it doesn't search for. */
 function noRegExp(args: any[], method: string) {
   if (anyIsRegExp(anyArg(args, 0))) {
-    panic(
-      `TypeError: First argument to String.prototype.${method} must not be a regular expression`,
-    );
+    panic(`TypeError: ${anyNoRegExpError(method)}`);
   }
 }
 

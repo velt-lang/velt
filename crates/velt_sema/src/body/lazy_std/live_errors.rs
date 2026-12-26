@@ -6,7 +6,7 @@ use rustc_hash::FxHashSet;
 use velt_common::std_hooks::hook_index as h;
 use velt_common::std_hooks::HookSet;
 
-use super::cycles::{held, live_insts};
+use super::circular::{held, live_insts};
 use super::{mark_hook, note_prints};
 use crate::body::lazy_std::{hook_stubs, lowers};
 use crate::ctx::Ctx;
@@ -63,6 +63,9 @@ pub(in crate::body::lazy_std) fn note_thrown(cx: &mut Ctx, thrown: &[TyId]) {
 pub(super) fn demand(cx: &mut Ctx, demanded: &HookSet) -> bool {
     // A check nothing lowers has no use for them, nor for what a further round would find.
     if !demanded.contains(h::inspect_error_head) || !lowers(cx) {
+        return false;
+    }
+    if cx.units_walk.settled.no_error {
         return false;
     }
     let assumed = |cx: &Ctx, i| cx.lazy.stubs.assumed(i);

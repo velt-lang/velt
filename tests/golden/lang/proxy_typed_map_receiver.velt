@@ -14,4 +14,7 @@ const plain = target as Map<string, number>;
 plain.set("b", 2);
 plain.delete("a");
 console.log(plain.size, plain.get("b"), seen.length);
+// The `size` of a proxied object that is no `Map` is its own.
+const other: any = new Proxy({ size: 4 }, {});
+console.log((other as Map<string, number>).size);
 console.log(typed.get("b"));

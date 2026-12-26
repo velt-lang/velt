@@ -7,6 +7,7 @@
 // when the signal aborts (`settled`), and the wait throws the signal's `AbortError`. Nothing
 // waits on the signal in between, so a response nobody reads keeps no task alive.
 
+import { FetchedBody } from "velt/net/http/fetch/fetched_body";
 import { IoError } from "velt/io/error";
 import { AbortController, AbortError, AbortSignal } from "velt/task";
 import { HostRef } from "velt/host/host_ref";
@@ -68,7 +69,7 @@ function hostDecodes(c: string): bool {
 }
 
 /** A response `fetch` received from the host. */
-export class Fetched {
+export class Fetched implements FetchedBody {
   status: i64;
   url: string;
   redirected: bool;

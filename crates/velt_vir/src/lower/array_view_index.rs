@@ -1,7 +1,8 @@
 //! Element access on a view type (array_view.rs): an index read or an assignment target,
 //! with only the element it reaches brought up to date on a view. A view's own header has
 //! length 0, so an index below the header's length is a plain array's element, reached as in
-//! any array, and only past it is the view bit tested.
+//! any array, and only past it is the view bit tested. So it is after a write into the element: a
+//! plain array stays one, and has nothing to write back.
 
 use velt_sema::hir::{self, TyId};
 
@@ -146,6 +147,29 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// Of the write into the element that [`Self::view_write_at`] was told of: the local that says
+    /// whether the access went past the header's length, without which there is nothing to write
+    /// back.
+    fn view_write_past(&mut self, reach: Reach, t: TyId) -> Option<vir::Local> {
+        let mark = reach.mark()?;
+        let w = self.view_writes.as_ref()?;
+        if self.dead() || w.len() != mark + 1 || w[mark].1 != t {
+            return None;
+        }
+        let past = self.temp(Ty::Bool);
+        let at = &mut self.view_writes.as_mut()?[mark].2;
+        let what = std::mem::replace(at, ViewFlush::All);
+        *at = ViewFlush::Past(past, Box::new(what));
+        Some(past)
+    }
+
+    fn went_past(&mut self, past: Option<vir::Local>, went: bool) {
+        if let Some(past) = past {
+            let went = Operand::Const(vir::Const::Bool(went), Ty::Bool);
+            self.assign(Place::local(past), Rvalue::Use(went));
+        }
+    }
+
     /// The contents of the array at `arr` of type `t` for a read (or, as `reach` says, an
     /// assignment target) of element `index`, whose value `given` may hold already: the index
     /// is evaluated first (as JavaScript does, so `v[i++]` too), then a view brings only that
@@ -236,6 +260,7 @@ impl FnLower<'_, '_> {
         let len = Operand::Copy(proj(&hdr, Proj::Field(1)));
         let inb = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Lt, iu.clone(), len));
         let ep = Place::local(self.temp(Ty::Ptr));
+        let past = self.view_write_past(reach, t);
         let (fast, slow, done) = (self.new_block(), self.new_block(), self.new_block());
         self.note_view_slow(&hdr, &inb);
         self.branch(inb, fast, slow);
@@ -243,8 +268,10 @@ impl FnLower<'_, '_> {
         let p = self.elem_place(&hdr, iu.clone(), e);
         let a = self.addr(p);
         self.assign(ep.clone(), Rvalue::Use(a));
+        self.went_past(past, false);
         self.goto(done);
         self.switch_to(slow);
+        self.went_past(past, true);
         if reach.mark().is_some() {
             self.undefined_set_at(&hdr, t, i.clone(), ity);
         }

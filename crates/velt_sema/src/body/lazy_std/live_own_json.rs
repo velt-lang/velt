@@ -54,7 +54,7 @@ pub(super) fn own_json_root(cx: &mut Ctx, from: usize) {
     }
 }
 
-/// [`OWN_TO_JSON`], [`FN_METHODS`] and that a thrown value may be no `Error` where they were noted, as lowering keeps the `stdUsed` names
+/// [`OWN_TO_JSON`], [`FN_METHODS`] `STRING_TAG` and that a thrown value may be no `Error` where they were noted, as lowering keeps the `stdUsed` names
 /// among those called through `any` (`Program::any_call_names`). By units it is the walk of the
 /// program's code that notes them (`units_live_set`), whose state is its own.
 pub(crate) fn program_notes(cx: &Ctx) -> Vec<String> {
@@ -70,9 +70,15 @@ pub(crate) fn program_notes(cx: &Ctx) -> Vec<String> {
         }
         _ => lives.iter().any(|l| l.std_noted.contains(n)),
     };
-    [OWN_TO_JSON, FN_METHODS, THROWN_MADE, THROWN_CALLED]
-        .into_iter()
-        .filter(|n| noted(n))
-        .map(|n| format!("\u{1}{n}"))
-        .collect()
+    [
+        OWN_TO_JSON,
+        FN_METHODS,
+        THROWN_MADE,
+        THROWN_CALLED,
+        super::roots::STRING_TAG,
+    ]
+    .into_iter()
+    .filter(|n| noted(n))
+    .map(|n| format!("\u{1}{n}"))
+    .collect()
 }

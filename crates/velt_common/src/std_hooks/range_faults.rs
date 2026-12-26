@@ -39,7 +39,7 @@ const fn first(min: u128, max: u128) -> Option<ArgRange> {
 }
 
 /// The functions, with their variants.
-pub const RANGE_FAULTS: [RangeFault; 21] = [
+pub const RANGE_FAULTS: [RangeFault; 22] = [
     fault(
         "std/prelude/string::string.repeat",
         "std/lang/hooks/range_text::repeatOrThrow",
@@ -147,6 +147,11 @@ pub const RANGE_FAULTS: [RangeFault; 21] = [
     fault(
         "std/lang/hooks/any_range::anyEmptyPass",
         "std/lang/hooks/any_range::anyEmptyOrThrow",
+        None,
+    ),
+    fault(
+        "std/lang/hooks/any_args::anyArgPass",
+        "std/lang/hooks/any_args::anyArgOrThrow",
         None,
     ),
     fault(

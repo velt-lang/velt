@@ -123,3 +123,22 @@ fn a_view_of_an_object_as_a_record_is_told_as_in_a_whole_check() {
         assert_eq!((whole, units), (1, 1), "{made}");
     }
 }
+
+/// Views found one after another, a round each (#7578): as many by units as whole, with std's unit
+/// made by that check, and with the one kept, each time.
+#[test]
+fn views_that_need_a_round_each_get_it_by_units_too() {
+    let program = include_str!("../../../tests/golden/lang/any_given_view_write_catches.velt");
+    let late = "views known too late";
+    let dir = test_dir::TestDir::new();
+    let whole = rounds(program, late, dir.path(), None);
+    assert!(whole > 2, "{whole}");
+    let disk = dir.path().join("units");
+    for unit in ["fresh", "kept", "kept again"] {
+        assert_eq!(
+            rounds(program, late, dir.path(), Some(&disk)),
+            whole,
+            "{unit}"
+        );
+    }
+}
