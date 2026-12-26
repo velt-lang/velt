@@ -217,6 +217,9 @@ fn check_renaming(
     // No check waits for the unit with the program's packages to be made: until it is on disk
     // they are checked with the program, over std's unit.
     let packages = |o: &Option<units::Order>| o.as_ref().is_some_and(|o| o.has_packages(modules));
+    if let Some(path) = disk.as_ref().filter(|_| packages(&order)) {
+        units::carried::bring(path, opts, voids);
+    }
     let kept = disk.as_ref().is_some_and(|p| p.is_file());
     if packages(&order) && !kept && !units::at::making() {
         units::at::units_say(format_args!(

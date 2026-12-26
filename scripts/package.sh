@@ -137,7 +137,10 @@ if [ -d "$std_dir" ]; then
     # std checked as a unit of its own (veltc driver/units_key.rs), so that a first check or build
     # does not check std. It fails where no unit comes out. Its key has the length of the executable:
     # what changes that (signing, `strip`) has to come before this.
-    env -u VELT_STD VELT_BUILD_CACHE=off "$out/bin/veltc" cache std-unit --out "$out/lib/std-unit"
+    # Beside it the one with http-server too, as its difference to std's (velt_sema
+    # units/carried.rs), for the first build of a server.
+    env -u VELT_STD VELT_BUILD_CACHE=off "$out/bin/veltc" cache std-unit --out "$out/lib/std-unit" \
+        --package "http-server=$repo/packages/http-server"
 else
     echo "error: no std sources at $std_dir (pass --std-dir)" >&2
     exit 1

@@ -159,7 +159,9 @@ if (Test-Path $StdDir -PathType Container) {
     # does not check std. It fails where no unit comes out. Its key has the length of the executable:
     # what changes that (signing, `strip`) has to come before this.
     if ($HooksExit -eq 0) {
-        & (Join-Path $Out "bin\veltc.exe") cache std-unit --out (Join-Path $Out "lib\std-unit")
+        # Beside it the one with http-server too, as its difference to std's (velt_sema
+        # units/carried.rs), for the first build of a server.
+        & (Join-Path $Out "bin\veltc.exe") cache std-unit --out (Join-Path $Out "lib\std-unit") --package "http-server=$(Join-Path $Repo 'packages\http-server')"
         if ($LASTEXITCODE -ne 0) { $HooksExit = $LASTEXITCODE; Write-Warning "velt cache std-unit failed" }
     }
     if ($null -ne $SavedStd) { $env:VELT_STD = $SavedStd }

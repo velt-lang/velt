@@ -339,6 +339,15 @@ the files this program loads. Those follow from the entries it imports, so progr
 imports share a unit: of the example servers all but the chat take one, and it the second, as it
 imports `http-server/websocket` too. A package has as many units as sets of its entries are imported.
 
+**In the download.** A toolchain carries the unit with http-server beside its std's, for the first
+check or build of a server (`units::carried`): as its difference to std's unit, which is a tenth of its
+size, as the two are the same for the most part, in pieces that moved (`units::difference`). The first
+check of a program whose packages have that key puts the unit together in the directory of units,
+against the checksum of the whole; one that is damaged is as none. A program that imports
+`http-server/websocket` too has another key and its unit made in the background. The unit is made by
+the compiler it is packed with (`velt cache std-unit --package`, `scripts/package.sh`): both keys
+are the ones that compiler looks for.
+
 **What a unit leaves open.** A pass that decides over the whole program sees only the unit when the
 unit is made. For std that is enough where std's code has nothing the program answers; a package's
 often has: which of the program's objects an `any` it converts holds, whether the program's class has

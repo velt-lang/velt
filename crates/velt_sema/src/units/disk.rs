@@ -24,12 +24,17 @@ pub(crate) fn path(opts: CheckOptions, voids: bool, modules: &[SourceModule]) ->
         None => opts.std_key?,
     };
     let voids = voids && super::at::may_have_packages();
+    let key = key(std_key, opts, voids);
+    let packages = packages.map_or(String::new(), |k| format!("-{k:032x}"));
+    super::at::path(std_key, &format!("{key:016x}{packages}.unit"))
+}
+
+/// The key a check's unit is kept under, of the std of `std_key`, before that of its packages.
+pub(super) fn key(std_key: u64, opts: CheckOptions, voids: bool) -> u64 {
     let mut h = rustc_hash::FxHasher::default();
     std::hash::Hash::hash(&(std_key, opts.eager_std, opts.jit, voids), &mut h);
     std::hash::Hash::hash(codec::FORMAT.as_slice(), &mut h);
-    let key = std::hash::Hasher::finish(&h);
-    let packages = packages.map_or(String::new(), |k| format!("-{k:032x}"));
-    super::at::path(std_key, &format!("{key:016x}{packages}.unit"))
+    std::hash::Hasher::finish(&h)
 }
 
 /// Why no unit is at the [`path`] of `found`, for `VELT_UNITS_SAY`: `velt cache warm` makes the
@@ -246,8 +251,22 @@ impl OnDisk {
     }
 }
 
-/// Keep std's unit `cx` at `path`, whole: written to a temporary file, then renamed into place,
-/// so a check that reads it meanwhile reads the old unit or the new one. Not in a toolchain's
+/// Write the unit `bytes` at `path`, whole: to a temporary file, then renamed into place, so a
+/// check that reads it meanwhile reads the old unit or the new one. Is it there?
+pub(super) fn write(path: &Path, bytes: &[u8]) -> bool {
+    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+    let written = path
+        .parent()
+        .is_some_and(|d| std::fs::create_dir_all(d).is_ok())
+        && std::fs::write(&tmp, bytes).is_ok()
+        && std::fs::rename(&tmp, path).is_ok();
+    if !written {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    written
+}
+
+/// Keep std's unit `cx` at `path` ([`write`]). Not in a toolchain's
 /// directory (`at::read_only`). Gives the unit as it is there.
 pub(crate) fn save(path: &Path, cx: &Ctx) -> OnDisk {
     super::at::say_taken(cx);
@@ -258,19 +277,13 @@ pub(crate) fn save(path: &Path, cx: &Ctx) -> OnDisk {
             opened: None,
         };
     }
-    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-    let written = path
-        .parent()
-        .is_some_and(|d| std::fs::create_dir_all(d).is_ok())
-        && std::fs::write(&tmp, bytes.as_slice()).is_ok()
-        && std::fs::rename(&tmp, path).is_ok();
+    let written = write(path, &bytes);
     match written {
         true => super::made::have_at(path),
         false => super::made::have(false),
     }
-    match written {
-        true => super::at::units_say(format_args!("std's unit written to disk")),
-        false => _ = std::fs::remove_file(&tmp),
+    if written {
+        units_say(format_args!("std's unit written to disk"));
     }
     OnDisk {
         bytes,

@@ -187,12 +187,54 @@ pub fn std_snapshot_command(out: &Path) -> Result<(), String> {
 }
 
 /// `velt cache std-unit --out <dir>`: std checked as a unit of its own, for this `velt`'s version and
-/// its std, in `<dir>`, a toolchain's `lib/std-unit` (`driver::units_key`).
-pub fn std_unit_command(out: &Path) -> Result<(), String> {
-    let env = crate::driver::units_key::ship(out).map_err(|e| format!("{}: {e}", out.display()))?;
-    std_unit(out, true, Some(env))?;
+/// its std, in `<dir>`, a toolchain's `lib/std-unit` (`driver::units_key`). With `packages`, by name
+/// and directory, std's unit with each of them too, as its difference to std's.
+pub fn std_unit_command(out: &Path, packages: &[(String, PathBuf)]) -> Result<(), String> {
+    let failed = |e| format!("{}: {e}", out.display());
+    let env = crate::driver::units_key::ship(out).map_err(failed)?;
+    std_unit(out, true, &[env])?;
     eprintln!("velt: wrote std's unit to {}", out.display());
+    if packages.is_empty() {
+        return Ok(());
+    }
+    for (name, dir) in packages {
+        with_package(out, name, dir, env)?;
+    }
+    let n = velt_sema::units_as_differences(out).map_err(failed)?;
+    if n != packages.len() {
+        return Err(format!(
+            "{n} units with packages came out of {}",
+            packages.len()
+        ));
+    }
+    eprintln!("velt: wrote the units of {n} packages beside it");
     Ok(())
+}
+
+/// Make in `out` std's unit with the package `name` of the directory `dir`, by a check of a program
+/// that depends on it. The unit is of the package's code, not of where it came from.
+fn with_package(out: &Path, name: &str, dir: &Path, ship: (&str, &str)) -> Result<(), String> {
+    let dir = (dir.canonicalize()).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let json = |s: &str| serde_json::Value::from(s).to_string();
+    let (named, at) = (
+        json(name),
+        json(
+            &vpm::relpath::plain(&dir)
+                .display()
+                .to_string()
+                .replace('\\', "/"),
+        ),
+    );
+    let manifest = format!(
+        "import type {{ Package }} from \"velt/package\";\n\nexport const pkg: Package = {{ \
+         name: \"warm\", version: \"0.1.0\", dependencies: {{ {named}: {{ path: {at} }} }} }};\n"
+    );
+    let program = [
+        ("package.velt", manifest),
+        ("main.velt", format!("import {named};\n")),
+    ];
+    let env = [ship, ("VELT_UNITS_PACKAGES", "all")];
+    unit_of(out, &program, true, &env).map_err(|e| format!("with `{name}`: {e}"))
 }
 
 /// What a warm-up that had failures says: the programs that did not compile, then the prebuilt
@@ -344,12 +386,12 @@ fn make_std_unit() -> Result<(), String> {
         }
     }
     // The toolchain's own serves as well, unless it is damaged or std was edited.
-    if crate::driver::units_key::carried() && std_unit(&dir, false, None).is_ok() {
+    if crate::driver::units_key::carried() && std_unit(&dir, false, &[]).is_ok() {
         return Ok(());
     }
     // One started in the background may be at work on it: then it is there soon.
     let _lock = crate::driver::units_background::lock(&dir);
-    std_unit(&dir, true, None)?;
+    std_unit(&dir, true, &[])?;
     if disk.is_none() {
         crate::driver::units_dir::keep_newest(&dir);
     }
@@ -359,11 +401,23 @@ fn make_std_unit() -> Result<(), String> {
 /// The directory, in the units' directory `disk` and of this run's own, of `main.velt`: a program
 /// whose check makes std's unit, as it asks nothing of std.
 pub(crate) fn unit_program(disk: &Path) -> Result<PathBuf, String> {
+    write_program(disk, &[plain_program()])
+}
+
+/// The file of a program that asks nothing of std, and its text.
+fn plain_program() -> (&'static str, String) {
+    ("main.velt", "console.log(\"units\");\n".into())
+}
+
+/// A directory of this run's own in `disk`, with `files`.
+fn write_program(disk: &Path, files: &[(&str, String)]) -> Result<PathBuf, String> {
     let dir = disk.join(format!("warm-{}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create `{}`: {e}", dir.display()))?;
-    let program = dir.join("main.velt");
-    std::fs::write(&program, "console.log(\"units\");\n")
-        .map_err(|e| format!("cannot write `{}`: {e}", program.display()))?;
+    for (name, text) in files {
+        let file = dir.join(name);
+        std::fs::write(&file, text)
+            .map_err(|e| format!("cannot write `{}`: {e}", file.display()))?;
+    }
     Ok(dir)
 }
 
@@ -371,15 +425,25 @@ pub(crate) fn unit_program(disk: &Path) -> Result<PathBuf, String> {
 /// program that shapes nothing of std's unit (`units::disk::shaped_by_program`), allowed to make
 /// it (`VELT_UNITS_MAKE`) where `make`. A unit there already serves the check, which then makes
 /// nothing, as the toolchain's does a check that may not. `env`: set for the check besides.
-fn std_unit(disk: &Path, make: bool, env: Option<(&str, &str)>) -> Result<(), String> {
-    let dir = unit_program(disk)?;
+fn std_unit(disk: &Path, make: bool, env: &[(&str, &str)]) -> Result<(), String> {
+    unit_of(disk, &[plain_program()], make, env)
+}
+
+/// [`std_unit`], of the program with these `files`, `main.velt` among them.
+fn unit_of(
+    disk: &Path,
+    files: &[(&str, String)],
+    make: bool,
+    env: &[(&str, &str)],
+) -> Result<(), String> {
+    let dir = write_program(disk, files)?;
     let program = dir.join("main.velt");
     let exe = std::env::current_exe().map_err(|e| format!("cannot find this velt: {e}"))?;
     let started = std::time::Instant::now();
     let made = Command::new(exe)
         .arg("check")
         .arg(&program)
-        .envs(env)
+        .envs(env.iter().copied())
         .env("VELT_UNITS", "2")
         .env("VELT_UNITS_DISK", disk)
         .env("VELT_UNITS_MAKE", if make { "1" } else { "0" })

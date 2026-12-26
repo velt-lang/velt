@@ -187,7 +187,12 @@ pub enum Command {
     CacheStdSnapshot { out: PathBuf },
     /// `velt cache std-unit --out <dir>`: write std checked as a unit of its own into `<dir>`, as a
     /// toolchain carries it in `lib/std-unit` (for packaging a release).
-    CacheStdUnit { out: PathBuf },
+    /// With `--package <name>=<dir>`, for each such package std's unit with it too, as the
+    /// difference (velt_sema `units::carried`).
+    CacheStdUnit {
+        out: PathBuf,
+        packages: Vec<(String, PathBuf)>,
+    },
     /// `velt cache make-std-unit --mark <file>` (internal, not in the help): make std's unit in the
     /// directory of the mark, started detached by a build that found none
     /// (`driver::units_background`).
@@ -337,10 +342,13 @@ fn parse_cache(rest: Vec<OsString>) -> Result<Command, String> {
             _ => Err("usage: `velt cache std-snapshot --out <dir>`".into()),
         },
         Some((action, rest)) if action == "std-unit" => match rest {
-            [o, out] if o == "--out" => Ok(Command::CacheStdUnit {
-                out: PathBuf::from(out),
-            }),
-            _ => Err("usage: `velt cache std-unit --out <dir>`".into()),
+            [o, out, more @ ..] if o == "--out" => std_unit_packages(more)
+                .map(|packages| Command::CacheStdUnit {
+                    out: PathBuf::from(out),
+                    packages,
+                })
+                .ok_or_else(|| STD_UNIT_USAGE.into()),
+            _ => Err(STD_UNIT_USAGE.into()),
         },
         // Internal: started by a build with arguments it made (`MakeStdUnit`).
         Some((action, rest)) if action == "make-std-unit" => match rest {
@@ -444,6 +452,17 @@ fn strings(args: Vec<OsString>) -> Result<Vec<String>, String> {
         .collect()
 }
 
+const STD_UNIT_USAGE: &str = "usage: `velt cache std-unit --out <dir> [--package <name>=<dir>]...`";
+
+/// The `--package <name>=<dir>` of `velt cache std-unit`.
+fn std_unit_packages(args: &[String]) -> Option<Vec<(String, PathBuf)>> {
+    let package = |two: &[String]| {
+        let (name, dir) = two.get(1)?.split_once('=')?;
+        (two[0] == "--package").then(|| (name.to_string(), PathBuf::from(dir)))
+    };
+    args.chunks(2).map(package).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -535,12 +554,22 @@ mod tests {
         assert_eq!(
             p(&["cache", "std-unit", "--out", "d"]).unwrap(),
             Command::CacheStdUnit {
-                out: PathBuf::from("d")
+                out: PathBuf::from("d"),
+                packages: vec![],
+            }
+        );
+        assert_eq!(
+            p(&["cache", "std-unit", "--out", "d", "--package", "a/b=../c=d"]).unwrap(),
+            Command::CacheStdUnit {
+                out: PathBuf::from("d"),
+                packages: vec![("a/b".into(), PathBuf::from("../c=d"))],
             }
         );
         for bad in [
             &["cache", "std-unit"][..],
             &["cache", "std-unit", "--out", "d", "x"],
+            &["cache", "std-unit", "--out", "d", "--package"],
+            &["cache", "std-unit", "--out", "d", "--package", "a"],
             &["cache", "std-snapshot"],
             &["cache", "std-snapshot", "--out", "d", "x"],
             &["cache", "make-std-unit", "--mark"],
