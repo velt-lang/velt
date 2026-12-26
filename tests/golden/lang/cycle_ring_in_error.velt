@@ -1,0 +1,50 @@
+// check: no leaks
+// Rings of classes that extend others and implement interfaces, through a map, a tuple and an
+// object type of interface values, and through an error class of the program (#3119).
+class Kid {
+  boss: Boss;
+  constructor(b: Boss) { this.boss = b; }
+}
+interface Named { name(): string; }
+class Boss implements Named {
+  kids: Kid[] = [];
+  held: Map<string, Named> = new Map();
+  pair: [Named, number] | null = null;
+  name(): string { return "boss" + this.kids.length; }
+}
+class Vice extends Boss {
+  deputy: Named | null = null;
+  override name(): string { return "vice/" + super.name(); }
+}
+interface Has { b: Named; }
+class Top { h: Has | null = null; it: Named | null = null; }
+class Tn extends Top implements Named { name(): string { return "tn"; } }
+class MyErr extends Error {
+  from: MyErr | null = null;
+  ctx: Named | null = null;
+}
+function round(i: number): string {
+  const b: Boss = i % 2 === 0 ? new Boss() : new Vice();
+  b.kids.push(new Kid(b));
+  b.held.set("me", b);
+  b.pair = [b, i];
+  if (b instanceof Vice) b.deputy = b;
+  const t = new Tn();
+  t.it = t;
+  t.h = { b: t };
+  try {
+    const e = new MyErr("bad" + i);
+    e.from = e;
+    e.ctx = b;
+    throw e;
+  } catch (e) {
+    if (e instanceof MyErr) return e.message + e.ctx!.name() + t.h!.b.name();
+  }
+  return "";
+}
+function main() {
+  let n = 0;
+  for (let i = 0; i < 9000; i++) n += round(i).length;
+  console.log(n, round(1), round(2));
+}
+main();

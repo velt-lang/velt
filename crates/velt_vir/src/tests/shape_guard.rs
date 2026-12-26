@@ -11,6 +11,7 @@ const BY_DEF: &[&str] = &[
     "weak_roots",
     "lock_roots",
     "proxy_roots",
+    "any_held",
     "dyn_to_any",
 ];
 
