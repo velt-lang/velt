@@ -44,12 +44,14 @@ pub(super) fn default_cpu_runs(opts: &BuildOptions, target: &str) -> bool {
     }
 }
 
-/// Take what the cache holds out of `program` (lowered, not optimized): the objects to link.
+/// Take what the cache holds out of `program` (lowered, not optimized): the objects to link. The
+/// functions `kept` names have no body here, so no key could have it (`kept_whole`).
 pub(in crate::driver) fn serve(
     program: &mut vir::Program,
     opts: &BuildOptions,
     cg: &velt_codegen_cl::CodegenOptions,
     place: &Place,
+    kept: &velt_opt::KeptCalls,
 ) -> Vec<PathBuf> {
     let Some(cache) = crate::build_cache::cache() else {
         return vec![];
@@ -58,12 +60,13 @@ pub(in crate::driver) fn serve(
     if !(fill || cache.has_files(KIND)) || !default_cpu_runs(opts, &cg.target) {
         return vec![];
     }
-    let helpers = velt_opt::debug_inlined(&program.funcs, &Default::default());
+    let helpers = velt_opt::debug_inlined(&program.funcs, kept);
     let user_sites = select::user_sites(program);
     let rule = select::Rule::Debug {
         helpers: &helpers,
         thread_data: velt_codegen_cl::has_thread_local_data(&cg.target),
         user_sites: &user_sites,
+        kept,
     };
     let canon = Canon::new(program, Mode::Link);
     let names = statics::Names::new(program, &canon);

@@ -56,11 +56,13 @@ pub(super) enum Rule<'a> {
     /// its code, so what serves them can only make it faster. `thread_data`: the program's
     /// thread-local values are data that an object can share
     /// (`velt_codegen_cl::has_thread_local_data`); else code reaching one stays in the program too.
-    /// `user_sites`: [`user_sites`] of the program.
+    /// `user_sites`: [`user_sites`] of the program. `kept`: the functions of earlier builds it took,
+    /// by symbol, which have their code and no body.
     Debug {
         helpers: &'a [bool],
         thread_data: bool,
         user_sites: &'a [bool],
+        kept: &'a velt_opt::KeptCalls,
     },
 }
 
@@ -90,7 +92,15 @@ pub(super) fn inlines(f: &vir::Function, depth: Depth) -> bool {
     f.inline != Inline::Never && compiled_in
 }
 
+/// Whether the objects of a debug build's std functions that call `f` hold its body.
+pub(in crate::driver) fn held_by_callers(f: &vir::Function) -> bool {
+    !f.blocks.is_empty() && inlines(f, Rule::DEBUG_DEPTH)
+}
+
 impl Rule<'_> {
+    /// What a debug build's objects are compiled with.
+    const DEBUG_DEPTH: Depth = Depth::Small;
+
     /// A release build's rule: the optimizer inlines and specializes across functions.
     fn release(self) -> bool {
         matches!(self, Rule::Release | Rule::NoInline { .. })
@@ -117,7 +127,7 @@ const GENERATED_STD: &str = "<generated>/std/";
 /// Whether `f` is std's code: defined in std, or written for this program by one of std's
 /// generators (`JSON.parse<T>`'s reader of `T`). Generated code is served like a generic
 /// instance: its key is its code, so a program that generates the same code links it.
-fn is_std(f: &vir::Function) -> bool {
+pub(in crate::driver) fn is_std(f: &vir::Function) -> bool {
     is_std_name(&velt_vir::mangle::demangle(&f.symbol))
 }
 
@@ -185,6 +195,7 @@ fn reason(program: &vir::Program, names: &Names, rule: Rule, i: usize) -> Option
         return Some("never served");
     }
     match rule {
+        Rule::Debug { kept, .. } if kept.calls.contains_key(&f.symbol) => return Some("kept"),
         Rule::NoInline { .. } if f.inline != Inline::Never => return Some("inlinable"),
         Rule::Release if inlines(f, Depth::Small) => return Some("small"),
         Rule::Debug { helpers, .. } if helpers.get(i) == Some(&true) => return Some("small"),
@@ -452,7 +463,7 @@ fn calls_through_pointer(f: &vir::Function) -> bool {
 }
 
 /// The functions `f` calls or takes the address of.
-pub(super) fn referenced(f: &vir::Function) -> Vec<usize> {
+pub(in crate::driver) fn referenced(f: &vir::Function) -> Vec<usize> {
     let mut out = vec![];
     visit(f, &mut |op| {
         if let Operand::Const(Const::Func(id), _) = op {

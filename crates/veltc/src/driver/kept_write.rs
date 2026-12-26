@@ -12,13 +12,14 @@ use super::kept_passed::PASSED;
 
 impl Lowered {
     /// What is kept of the function `made` beside its signature and code: its state, the externs
-    /// it names, whether it is trivial, what it passes, what it is passed, and the names of its
-    /// statics. `None`: an extern of a kind no native program has.
+    /// it names, whether it is trivial, what it passes, what it is passed, whether others hold its
+    /// body, and the names of its statics. `None`: an extern of a kind no native program has.
     pub(super) fn extra(&self, made: &MadeFunction, symbol: &str, code: &Code) -> Option<Vec<u8>> {
         let externs = velt_codegen_cl::externs_to_bytes(&made.externs)?;
         let trivial = vec![1; usize::from(self.trivial.contains(symbol))];
         let [passes, passed] = self.passes.get(symbol)?;
-        let own = [&made.frame, &externs, &trivial, passes, passed];
+        let small = vec![1; usize::from(self.small.contains(symbol))];
+        let own = [&made.frame, &externs, &trivial, passes, passed, &small];
         Some(joined(own.into_iter().chain(&code.tables)))
     }
 

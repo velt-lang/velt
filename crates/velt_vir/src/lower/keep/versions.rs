@@ -42,6 +42,9 @@ pub trait KeptFunctions {
     /// what the whole program says of them, which is known now that every function is there: they are
     /// lowered.
     fn unfit(&self, pass: &PassEnd) -> Vec<FuncId>;
+    /// The functions of `pass` that were taken and that the build needs the body of, as others have
+    /// it in theirs: they are lowered, and it is asked again until there are none.
+    fn needed_whole(&self, pass: &PassEnd) -> Vec<FuncId>;
 }
 
 /// A pass whose functions are all there, the kept ones as stand-ins.

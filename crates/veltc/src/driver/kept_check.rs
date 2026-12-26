@@ -173,6 +173,7 @@ impl Lowered {
                 (2, "whether it is trivial"),
                 (3, "what it passes"),
                 (4, "what it is passed"),
+                (5, "whether others hold its body"),
                 (EXTRA, "statics"),
             ] {
                 let (was, now) = (part(&was, i), part(&own, i));

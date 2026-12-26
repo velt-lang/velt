@@ -25,6 +25,7 @@ mod kept_fns;
 mod kept_marks;
 mod kept_passed;
 mod kept_scope;
+mod kept_whole;
 mod kept_write;
 mod last_counted;
 pub(crate) mod memory;

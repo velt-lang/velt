@@ -225,6 +225,7 @@ fn a_debug_build_serves_small_functions_but_not_what_it_inlines() {
         helpers: &helpers,
         thread_data: true,
         user_sites: &[],
+        kept: &Default::default(),
     };
     assert_eq!(candidates(&p, &names(&p), rule), [0, 2]);
     assert_eq!(cands(&p), Vec::<usize>::new(), "release keeps all three");
@@ -272,6 +273,7 @@ fn code_reaching_a_thread_local_stays_where_it_has_no_data_to_share() {
         helpers: &helpers,
         thread_data,
         user_sites: &[],
+        kept: &Default::default(),
     };
     assert_eq!(candidates(&p, &names(&p), rule(true)), [0, 1, 2]);
     assert_eq!(candidates(&p, &names(&p), rule(false)), [2]);
@@ -332,6 +334,7 @@ fn code_showing_a_place_in_the_program_stays_in_the_program() {
         helpers: &helpers,
         thread_data: true,
         user_sites: &sites,
+        kept: &Default::default(),
     };
     assert_eq!(candidates(&p, &names(&p), rule), [2, 3, 4]);
 }
