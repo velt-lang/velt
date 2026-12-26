@@ -14,6 +14,7 @@
 //! the constants kept in the module state) is not in such a list; which of it a body made is
 //! ([`Made`]).
 
+use super::recheck::once_done::OnceDone;
 use crate::ctx::Ctx;
 use crate::hir::{DefId, LocalId, TyId};
 
@@ -210,6 +211,8 @@ pub(crate) struct Made {
     pub values: Vec<DefId>,
     /// Of the functions reported to need a return type (`recursion`).
     pub reported: Vec<DefId>,
+    /// The defaults checked (`once_done`).
+    pub once: Vec<OnceDone>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
@@ -218,6 +221,7 @@ pub(super) struct MadeLens {
     consts: u32,
     values: u32,
     reported: u32,
+    once: u32,
 }
 
 impl MadeLens {
@@ -228,6 +232,7 @@ impl MadeLens {
             consts: f(self.consts, o.consts),
             values: f(self.values, o.values),
             reported: f(self.reported, o.reported),
+            once: f(self.once, o.once),
         }
     }
 }
@@ -239,16 +244,20 @@ impl Made {
             consts: self.consts.len() as u32,
             values: self.values.len() as u32,
             reported: self.reported.len() as u32,
+            once: self.once.len() as u32,
         }
     }
 
     fn since(&mut self, at: &MadeLens) -> Made {
-        let tail = |v: &mut Vec<DefId>, at: u32| v.split_off((at as usize).min(v.len()));
+        fn tail<T>(v: &mut Vec<T>, at: u32) -> Vec<T> {
+            v.split_off((at as usize).min(v.len()))
+        }
         Made {
             fns: tail(&mut self.fns, at.fns),
             consts: tail(&mut self.consts, at.consts),
             values: tail(&mut self.values, at.values),
             reported: tail(&mut self.reported, at.reported),
+            once: tail(&mut self.once, at.once),
         }
     }
 
@@ -257,6 +266,7 @@ impl Made {
         self.consts.extend(&o.consts);
         self.values.extend(&o.values);
         self.reported.extend(&o.reported);
+        self.once.extend(&o.once);
     }
 }
 

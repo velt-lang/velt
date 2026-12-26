@@ -601,8 +601,8 @@ fn generated_module(
         path: path.to_string(),
         is_std: false,
         file,
-        ast,
-        imports: imports.to_vec(),
+        ast: ast.into(),
+        imports: imports.to_vec().into(),
         jsx_runtime: None,
         lazy_bodies: Default::default(),
         // The program's, as for a std generator's module (`is_std: false`): lowering builds what a
@@ -629,7 +629,7 @@ fn want_globals(
 ) {
     if !declaring.starts_with(velt_common::std_modules::CANONICAL_PREFIX) {
         let own = modules.modules.iter().find(|m| m.path == declaring);
-        let used = (sess.later_globals).used_by(text, ast, own.map(|m| &m.ast));
+        let used = (sess.later_globals).used_by(text, ast, own.map(|m| &*m.ast));
         sess.globals_wanted.extend(used);
     }
 }

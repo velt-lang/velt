@@ -10,7 +10,7 @@ use crate::ownership::local_closures::walk::{self, Visit};
 
 use super::super::changes::{unconverted, Memo};
 use super::super::fed::{adt_of, own};
-use super::super::labels::callee_name;
+use super::super::fn_names::callee_name;
 use super::super::reach::{constructor, plain};
 use super::super::targets::{
     any_apply_skip, held_adts, method_targets, methods_of, targets_for, Literals,

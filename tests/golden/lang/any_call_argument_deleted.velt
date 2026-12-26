@@ -1,0 +1,11 @@
+// A key deleted between two calls through `any` (#7010).
+
+type P = { id: number };
+const g: any = { id: 1, x: 2 };
+const f: any = (p: P) => {
+  p.id++;
+};
+f(g);
+delete g.x;
+f(g);
+console.log(g);

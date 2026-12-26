@@ -1,0 +1,177 @@
+// check: no leaks
+// A field is the property of an object, whichever type it is read through, also where an interface
+// has a default getter or setter of the name (#7232): the class's own field, a base class's, and one
+// a class declares below a base class that got the default. The twin has a class between for each
+// default, whose accessors a field hides as it does in Node.
+interface Label {
+  get label(): string {
+    return "default";
+  }
+}
+
+interface Pair {
+  get value(): number {
+    return -1;
+  }
+  set value(v: number) {
+    console.log("default setter", v);
+  }
+}
+
+class Own implements Label {
+  label: string = "own";
+}
+
+class Base {
+  label: string = "base";
+}
+
+class FromBase extends Base implements Label {}
+
+// Read only, so it may be narrower than the interface's.
+class Narrow implements Label {
+  label: "a" | "b" = "a";
+}
+
+class Fixed implements Label {
+  readonly label = "fixed";
+}
+
+class Param implements Label {
+  constructor(public label: string) {}
+}
+
+class Taken implements Label {}
+
+class Below extends Taken {
+  label: string = "below";
+}
+
+class Lower extends Below {}
+
+class Again extends Taken implements Label {
+  label: string = "again";
+}
+
+class Over extends Taken {
+  override get label(): string {
+    return "override";
+  }
+}
+
+class Held implements Pair {
+  value: number = 1;
+}
+
+class Default implements Pair {}
+
+class HeldBelow extends Default {
+  value: number = 2;
+}
+
+class Cell<T> {
+  constructor(public item: T) {}
+}
+
+interface Item<T> {
+  get item(): T;
+  get twice(): string {
+    return `${this.item} ${this.item}`;
+  }
+}
+
+class Shown<T> extends Cell<T> implements Item<T> {
+  twice: string = "field";
+}
+
+function through<T extends Label>(t: T): string {
+  return t.label;
+}
+
+function show(own: string, l: Label, any: any): void {
+  console.log(own, l.label, any.label, through(l));
+}
+
+const own = new Own();
+show(own.label, own, own);
+own.label = "changed";
+show(own.label, own, own);
+const from = new FromBase();
+show(from.label, from, from);
+console.log((from as Base).label);
+const narrow = new Narrow();
+show(narrow.label, narrow, narrow);
+const fixed = new Fixed();
+show(fixed.label, fixed, fixed);
+const param = new Param("param");
+show(param.label, param, param);
+const below = new Below();
+show(below.label, below, below);
+console.log((below as Taken).label);
+const lower = new Lower();
+lower.label = "lower";
+show(lower.label, lower, lower);
+console.log((lower as Taken).label, (lower as Below).label);
+const again = new Again();
+show(again.label, again, again);
+console.log((again as Taken).label);
+const over = new Over();
+show(over.label, over, over);
+console.log((over as Taken).label, through(new Taken()), new Taken().label);
+
+const held = new Held();
+const pair: Pair = held;
+pair.value = 5;
+console.log(held.value, pair.value, (held as any).value);
+held.value += 1;
+console.log(held.value, pair.value, (held as any).value);
+const heldBelow = new HeldBelow();
+const inBase: Default = heldBelow;
+inBase.value = 6;
+console.log(heldBelow.value, inBase.value, (heldBelow as Pair).value, (heldBelow as any).value);
+(heldBelow as Pair).value = 7;
+console.log(heldBelow.value, inBase.value, (heldBelow as Pair).value, (heldBelow as any).value);
+const plain: Pair = new Default();
+plain.value = 8;
+console.log(plain.value);
+
+const shown = new Shown<number>(4);
+const item: Item<number> = shown;
+console.log(shown.item, item.item, shown.twice, item.twice);
+
+// A function in a field is the method, too.
+interface Go {
+  go(n: number): string {
+    return `default ${n}`;
+  }
+}
+
+class Runs implements Go {
+  go: (n: number) => string = (n) => `field ${n}`;
+}
+
+class HasRun {
+  go: (n: number) => string = (n) => `base ${n}`;
+}
+
+class RunsBase extends HasRun implements Go {}
+
+class Goes implements Go {}
+
+class RunsBelow extends Goes {
+  go = (n: number): string => `below ${n}`;
+}
+
+function call(own: string, g: Go, any: any): void {
+  console.log(own, g.go(2), any.go(3));
+}
+
+const runs = new Runs();
+call(runs.go(1), runs, runs);
+runs.go = (n) => `other ${n}`;
+call(runs.go(1), runs, runs);
+const runsBase = new RunsBase();
+call(runsBase.go(1), runsBase, runsBase);
+const runsBelow = new RunsBelow();
+call(runsBelow.go(1), runsBelow, runsBelow);
+console.log((runsBelow as Goes).go(4), new Goes().go(5));

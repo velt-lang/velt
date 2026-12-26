@@ -184,7 +184,7 @@ impl FnLower<'_, '_> {
         if vt != Ty::Unit {
             self.drop_glue(p, from);
         }
-        self.exit_uncaught();
+        self.exit_initializer();
         self.uncaught_glue = via;
     }
 

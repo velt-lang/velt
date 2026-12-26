@@ -481,6 +481,9 @@ impl FnCx<'_, '_> {
                 self.class_proto(d)
             }
             None if matches!(global_spelling(&id.name), "Array" | "Promise") => {
+                if global_spelling(&id.name) == "Array" {
+                    self.note_array_prototype();
+                }
                 Proto::builtin(global_spelling(&id.name))
             }
             _ => return None,

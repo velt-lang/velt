@@ -79,24 +79,12 @@ pub(crate) fn flatten(
         .iter()
         .map(|m| {
             let mut p = Private::default();
-            let mut ast = m.ast.clone();
-            if has(m) {
+            let new = has(m).then(|| {
                 import_conflicts(&m.ast.items, &mut diags);
-                ast.items = flatten_items(std::mem::take(&mut ast.items), &globals, &mut p);
-            }
+                flatten_items(m.ast.items.clone(), &globals, &mut p)
+            });
             private.push(p);
-            SourceModule {
-                path: m.path.clone(),
-                is_std: m.is_std,
-                package: m.package.clone(),
-                worker_class: m.worker_class,
-                extra: m.extra,
-                file: m.file,
-                ast,
-                imports: m.imports.clone(),
-                jsx_runtime: m.jsx_runtime.clone(),
-                lazy_bodies: m.lazy_bodies.clone(),
-            }
+            new.map_or_else(|| m.clone(), |items| m.with_items(items))
         })
         .collect();
     (Some(out), private, diags)

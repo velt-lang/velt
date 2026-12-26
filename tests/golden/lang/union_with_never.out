@@ -1,0 +1,24 @@
+then -1
+reason 7
+catch a,b
+finally Error: own
+no error 1
+allSettled Error: own,2
+all Error: own
+race Error: own
+any 4
+spawn -2
+held Error: own
+await 7
+0 3 Error: own
+1 Error: other Error: own
+2 RangeError: range Error: own
+own 7 3
+Error: sync 7
+each 5
+Error: each
+4 6 x,y
+2 p,q
+nothing
+c undefined
+null d

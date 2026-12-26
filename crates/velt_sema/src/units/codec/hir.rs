@@ -671,8 +671,9 @@ enums! {
         279 => PromisesHandled,
         280 => AnyAccessor,
         281 => AnyHasAccessor,
-        282 => PromiseRejects,
-        // The next new one is 283 (a tag is a `u16`, #4702).
+        282 => SpreadExtra,
+        283 => PromiseRejects,
+        // The next new one is 284 (a tag is a `u16`, #4702).
     }
 }
 

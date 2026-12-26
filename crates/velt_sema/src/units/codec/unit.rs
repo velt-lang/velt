@@ -22,7 +22,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\xb7";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\xba";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -121,7 +121,7 @@ unit_fields! {
         unit_objects,
         // Of the program's classes: a std field without a stated type has it written.
         field_inference,
-        loads_added, unit_base, app_modules, both_std_end, program_walk, copies_checked, fills_early, views_early, takes_never, unit_glue, units_stage,
+        loads_added, unit_base, app_modules, both_std_end, program_walk, copies_checked, fills_early, views_early, added_keys, takes_never, unit_glue, units_stage,
         stack_base, stack_budget, held_borrows, settled_errors, ide, for_reload, body_records, std_missed,
         // std has none.
         protected_names,
@@ -131,7 +131,7 @@ unit_fields! {
         generic_defaults, defaults_open, adding,
         write_refusals, refusals_caught,
         // Made after the bodies of every check of a program (`any_defaults::arrows`).
-        arrow_defaults,
+        arrow_defaults, any_arguments,
         // What the source rewrites found, installed again by every check.
         promoted_consts, asserted_rmw, read_bases, wider_bases, global_props, generic_arrow_fns, generic_arrow_all,
         unsafe_arrow_fns, c_async_fns, alias_blocked, kept_nested, closure_groups, group_names,
@@ -250,6 +250,11 @@ mod fresh {
         }
     }
 
+    impl Fresh for crate::infer::Matching {
+        fn shape(&self) -> String {
+            matches!(self, crate::infer::Matching::No).to_string()
+        }
+    }
     impl Fresh for crate::infer::MatchWalk {
         fn shape(&self) -> String {
             self.known.shape()

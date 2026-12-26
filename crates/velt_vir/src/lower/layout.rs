@@ -74,6 +74,8 @@ pub(super) struct Layouts {
     pub(super) laying: Vec<TyId>,
     /// Whether an aggregate's layout leaves bytes out, and its scalars (zero.rs).
     pub(super) untold: FxHashMap<AggId, bool>,
+    /// Per object type, each field's presence flag ([`Cx::presence_slot`]).
+    pub(super) presence: FxHashMap<TyId, std::rc::Rc<[Option<u32>]>>,
     pub(super) scalars: FxHashMap<AggId, u32>,
     array: Option<AggId>,
     text: Option<AggId>,

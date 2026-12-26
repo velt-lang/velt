@@ -18,7 +18,8 @@ fn alone() -> bool {
 /// What a round whose sets are settled found that the next is to assume, all of it at once, as
 /// each round after the sets are settled runs every pass: why there is another round, the first of
 /// them. `object_views`: views of objects were found (`Ctx::views_changed`);
-/// `deleted`: names of properties that may be deleted (`Ctx::deleted_grown`).
+/// `deleted`: names of properties that may be deleted (`Ctx::deleted_grown`), or that
+/// interfaces' objects may get keys no type of theirs has (`crate::extra_keys::named`).
 ///
 /// Each only adds to what is assumed, and none takes away what another found: the round after them
 /// has found all of it, in whatever order ([`alone`]).
@@ -83,7 +84,7 @@ enum Fact {
     Views,
     /// Writes to a copy of a record, which stop from the next round on; as [`Fact::Copies`].
     Lost,
-    /// Properties that may be deleted, by name (`crate::deleted_props`).
+    /// Properties that may be deleted, by name (`crate::deleted_props`), or added.
     Deleted,
     /// Conversions of an object with more fields, which can't be views and would lose a write as
     /// copies: they stop, without the member slots only they needed.
@@ -123,7 +124,7 @@ impl Fact {
             Fact::Copies => ("round: copies of records", false),
             Fact::Views => ("round: views known too late", true),
             Fact::Lost => ("round: writes a record loses", false),
-            Fact::Deleted => ("round: deleted properties", true),
+            Fact::Deleted => ("round: deleted or added properties", true),
             Fact::Fills => ("round: stopped fills", false),
             Fact::Made => ("round: made interfaces", true),
             Fact::Returned => ("round: returned objects", true),
