@@ -1,0 +1,24 @@
+field: the number written through `any` doesn't fit the type i32
+nested: the number written through `any` doesn't fit the type i32
+inner: the number written through `any` doesn't fit the type i32
+push: the number written through `any` doesn't fit the type i32
+map: the number written through `any` doesn't fit the type i32
+argument: the number written through `any` doesn't fit the type i32
+now [null,null,null,[],null]
+1
+1
+set
+now [[{"k":3},"b"],[1,[[{"k":3},"b"],1]],{"t":[{"k":3},"b"],"u":[{"k":3},"b"]},[[{"k":3},"b"]],[{"k":3},"b"]]
+field: the number written through `any` doesn't fit the type i32
+nested: the number written through `any` doesn't fit the type i32
+inner: the number written through `any` doesn't fit the type i32
+push: the number written through `any` doesn't fit the type i32
+map: the number written through `any` doesn't fit the type i32
+argument: the number written through `any` doesn't fit the type i32
+now [[{"k":3},"b"],[1,[[{"k":3},"b"],1]],{"t":[{"k":3},"b"],"u":[{"k":3},"b"]},[[{"k":3},"b"]],[{"k":3},"b"]]
+7
+seen: the number written through `any` doesn't fit the type i32
+after [[{"k":3},"b"],[1,[[{"k":3},"b"],1]],{"t":[{"k":3},"b"],"u":[{"k":3},"b"]},[[{"k":3},"b"]],[{"k":3},"b"]]
+a text that is long enough for the heap
+3 changed
+4 changed

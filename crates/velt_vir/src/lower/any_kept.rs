@@ -21,6 +21,9 @@
 //! write itself, as `o.n = 2.5` does (`keeps_members`, and the glue `AnyUnboxKept`, whose slow
 //! path builds the object). Where the conversion makes a view of the object instead
 //! (any_view.rs), the view is noted (`#kept` of std's `Proxy`) and its reads stop.
+//!
+//! A tuple's elements are converted when its view is made (tuple_view.rs): one that is such an object
+//! stops the write too. Its numbers stop where a read reaches them, as an array's do.
 
 use rustc_hash::FxHashSet;
 use velt_sema::hir::{self, TyId, TyKind};
@@ -222,8 +225,8 @@ impl FnLower<'_, '_> {
         Some(self.field_place(&src, class, RECORD_KEPT))
     }
 
-    /// Does the conversion of an `any` to `t` build an object with an integer in it (one or-null,
-    /// or a union's member, too)?
+    /// Does the conversion of an `any` to `t` build an object with an integer in it (one or-null, a
+    /// union's member, or an element of a tuple, too)?
     pub(super) fn builds_integers(&mut self, t: TyId) -> bool {
         if let TyKind::Option(x, _) = self.cx.kind(t) {
             return self.builds_integers(x);
@@ -234,6 +237,9 @@ impl FnLower<'_, '_> {
                 let members: Vec<TyId> = (0..n).flat_map(|k| self.cx.variant_tys(t, k)).collect();
                 return members.into_iter().any(|m| self.builds_integers(m));
             }
+        }
+        if let TyKind::Tuple(es) = self.cx.kind(t) {
+            return self.cx.tuple_view(t) && es.into_iter().any(|e| self.builds_integers(e));
         }
         let mut seen = FxHashSet::from_iter([t]);
         let fields = self.object_fields(t);
