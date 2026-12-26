@@ -7,6 +7,6 @@
 export function idle(): void {}
 
 /** The I/O tick of worker `e`: nothing is held back here (0). */
-export function due(e: usize, round: bool): usize {
+export function due(e: usize): usize {
   return 0;
 }

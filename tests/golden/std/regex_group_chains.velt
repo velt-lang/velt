@@ -149,3 +149,52 @@ function u9(): void {
 }
 
 u9();
+
+// A variable beside a call, and beside a group that is always there and matched nothing.
+function u10(): void {
+  const m = /(x*)(y)?(z{0,1})/.exec("")!;
+  const w = m[2];
+  const [, v = "P", u] = m;
+  const same = (s: string) => s;
+  console.log(1, w === m[3], m[3] === w, w !== m[3], w === m[1]);
+  console.log(2, w === "".trim(), w === same(""), same("") !== w);
+  console.log(3, u === m[3], u === v, v);
+  let c = "xy".replace(/(x)/, "$1") === "xy" ? m[2] : m[1];
+  console.log(4, c === same(""), c === (c = "q"), c === same(c = "z"), c);
+}
+
+u10();
+
+// Checked once per level, however deep.
+function u11(): void {
+  const m = /(a)?(b)?(c)/.exec("c")!;
+  const a = m[1];
+  const b = m[2];
+  let w = /(x)(y)?/.exec("xy")![2];
+  console.log(1, w === (w = "q"), w, (w = "r") === w);
+  // prettier-ignore
+  console.log(2, a ?? (b ?? (a ?? (b ?? (a ?? (b ?? (a ?? (b ?? (a ?? (b ?? (a ?? (b ?? (a ?? (b ?? (a ?? (b ?? (a ?? (b ?? (a ?? (b ?? (a ?? (b ?? (a ?? (b ?? (a ?? (b ?? (a ?? (b ?? (a ?? (b ?? (a ?? (b ?? (a ?? (b ?? (a ?? (b ?? (a ?? (b ?? (a ?? (b ?? (m[3])))))))))))))))))))))))))))))))))))))))));
+}
+
+u11();
+
+// `??` nested left, right and both ways, of variables, direct reads and others that may be missing.
+function u12(): void {
+  const m = /(\d*)(-(\d+))?/.exec("")!;
+  const a = m[3];
+  const b = m[2];
+  const e = m[1];
+  const mp = new Map<string, string>();
+  const xs: string[] = [];
+  const y: any = undefined;
+  console.log(1, (a ?? (m[2] ?? m[3])) ?? "t", (a ?? (b ?? m[3])) ?? "t", (a ?? (m[2] ?? b)) ?? "t");
+  console.log(2, (a ?? m[2]) ?? (m[3] ?? "t"), (m[2] ?? a) ?? (b ?? "t"));
+  console.log(3, a ?? ((m[2] ?? m[3]) ?? "t"), a ?? ((b ?? m[2]) ?? "t"), a ?? (m[2] ?? (b ?? "t")));
+  console.log(4, (a ?? mp.get("k")) ?? "t", a ?? (mp.get("k") ?? "t"));
+  console.log(5, (a ?? (xs[4] ?? m[3])) ?? "t", (a ?? (b ?? xs[4])) ?? "t", (xs[4] ?? (a ?? m[2])) ?? "t");
+  console.log(6, (a ?? (y ?? m[3])) ?? "t", (y ?? (a ?? b)) ?? "t");
+  console.log(8, m[1] ?? (a ?? mp.get("k")), m[2] ?? (a ?? mp.get("k")), (m[3] ?? (b ?? mp.get("k"))) ?? "t");
+  console.log(7, [(a ?? (m[2] ?? e)) ?? "t", (e ?? (m[2] ?? a)) ?? "t", (a ?? (b ?? m[1])) ?? "t"]);
+}
+
+u12();
