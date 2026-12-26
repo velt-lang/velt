@@ -1,0 +1,41 @@
+// velt/encoding/json (tests): what a generated decoder stops with is an `Error`, as everything
+// std throws, and `jsonError` reports it as the decoder's path and expectation.
+
+import { jsonError, jsonFailed, jsonFailedIn, jsonMissing } from "velt/encoding/json/fail";
+import { Reader } from "velt/encoding/json/reader";
+import { describe, expect, it } from "velt/test";
+
+/** What `f` throws, as a function that knows only errors has it. */
+function thrown(f: () => void throws Error): Error | null {
+  try {
+    f();
+  } catch (e) {
+    return e;
+  }
+  return null;
+}
+
+describe("a JSON decoder's failure", () => {
+  it("is an Error whose message is what was expected", () => {
+    const e = thrown(() => {
+      throw jsonFailed("number");
+    });
+    expect(e?.message).toBe("number");
+    expect(jsonMissing([false, true], ["field `a`", "field `b`"]).message).toBe("field `b`");
+  });
+
+  it("becomes a JsonError that names the path of every level it passed", () => {
+    const r = Reader.of(`{"a":[1,"2"]}`, 0, 128);
+    const e = jsonFailed("number");
+    jsonFailedIn(e, "[1]");
+    jsonFailedIn(e, ".a");
+    expect(jsonError(r, e).message).toBe("expected number at $.a[1]");
+    expect(jsonError(r, jsonFailed("array")).message).toBe("expected array at $");
+  });
+
+  it("keeps the message of an error of another class", () => {
+    const e: Error = new RangeError("odd");
+    jsonFailedIn(e, ".a");
+    expect(jsonError(Reader.of("1", 0, 128), e).message).toBe("expected odd at $");
+  });
+});

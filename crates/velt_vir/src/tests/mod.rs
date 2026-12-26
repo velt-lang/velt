@@ -81,6 +81,7 @@ mod store_hold;
 mod table_marks;
 mod transfer_passes;
 mod transfer_sites;
+mod trimmed_lists;
 mod unknown_call_shares;
 mod verifier;
 mod vir_ext;

@@ -150,11 +150,16 @@ fn check_without_generators(
         let (sess, more) = &mut *guard;
         Some(more.as_mut()?.serve(sess, demanded))
     };
+    let same = |module: &str| {
+        let guard = shared.lock().ok();
+        guard.is_some_and(|mut g| g.1.as_mut().is_some_and(|m| m.is_same(module)))
+    };
     let loads = has_more.then_some(velt_sema::Loads {
         run: &serve,
         kept,
         prebuilt,
         known,
+        same: Some(&same),
     });
     let (out, diags) =
         velt_sema::check_generating(modules, root, opts, &GenInput::default(), &[], None, loads);
@@ -237,11 +242,16 @@ fn check_offered(
         let (sess, more) = &mut *guard;
         Some(more.as_mut()?.serve(sess, demanded))
     };
+    let same = |module: &str| {
+        let guard = shared.lock().ok();
+        guard.is_some_and(|mut g| g.1.as_mut().is_some_and(|m| m.is_same(module)))
+    };
     let loads = has_more.then_some(velt_sema::Loads {
         run: &serve,
         kept,
         prebuilt,
         known,
+        same: Some(&same),
     });
     let keep = shared.lock().ok()?.0.keep_check;
     let ((out, diags), pending) = match keep {
@@ -332,11 +342,16 @@ fn rounds(
             let (sess, _, _, more) = &mut *guard;
             Some(more.as_mut()?.serve(sess, demanded))
         };
+        let same = |module: &str| {
+            let guard = shared.lock().ok();
+            guard.is_some_and(|mut g| g.3.as_mut().is_some_and(|m| m.is_same(module)))
+        };
         let loads = has_more.then_some(velt_sema::Loads {
             run: &serve,
             kept,
             prebuilt,
             known,
+            same: Some(&same),
         });
         // The first check of the program's own modules, with nothing generated yet, can be
         // kept (`velt_sema::kept`).
