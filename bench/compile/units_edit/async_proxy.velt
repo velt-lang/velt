@@ -1,0 +1,29 @@
+interface Item {
+  id: number;
+  name: string;
+}
+
+class Store {
+  seen: string[] = [];
+  watch<T extends object>(o: T): T {
+    return new Proxy<T>(o, {
+      get: (t: any, k: string | symbol): any => {
+        this.seen.push(String(k));
+        return t[k];
+      },
+    });
+  }
+}
+
+async function load(id: number): Promise<Item> {
+  await sleep(1);
+  return { id, name: `item ${id}` };
+}
+
+const store = new Store();
+const items = await Promise.all([1, 2, 3].map((i) => load(i)));
+for (const it of items) {
+  const p = store.watch(it);
+  console.log(p.id, p.name);
+}
+console.log(store.seen.join());

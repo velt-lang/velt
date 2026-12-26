@@ -1,0 +1,66 @@
+// Rounds: getters and callbacks that throw, called through any; closures that hold what they change.
+class Row {
+  constructor(public id: number, public label: string) {}
+  get size(): number {
+    if (this.id > 3) {
+      throw new RangeError("row " + this.id);
+    }
+    return this.label.length;
+  }
+  toJSON(): any {
+    return { id: this.id, size: this.size };
+  }
+}
+
+class Late extends Row {
+  override get size(): number {
+    return super.size + 1;
+  }
+}
+
+type Fn = (r: any) => any;
+const steps: Fn[] = [
+  (r) => r.size,
+  (r) => JSON.stringify(r),
+  (r) => {
+    if (r.label === "x") {
+      throw new TypeError("x");
+    }
+    return r.label;
+  },
+];
+
+function run(all: any, fs: any[]): string[] {
+  const out: string[] = [];
+  for (const r of all) {
+    for (const f of fs) {
+      try {
+        out.push(`${f(r)}`);
+      } catch (e) {
+        out.push(`${(e as Error).name}: ${(e as Error).message}`);
+      }
+    }
+  }
+  return out;
+}
+
+let seen = 0;
+const counted = (f: Fn): Fn => (r: any): any => {
+  seen++;
+  return f(r);
+};
+const rows: Row[] = [new Row(1, "a"), new Late(2, "bb"), new Row(4, "x"), new Late(5, "y")];
+console.log(run(rows, steps.map(counted)).join("|"), seen);
+
+async function later(r: Row): Promise<number> {
+  await sleep(1);
+  return r.size;
+}
+
+for (const r of rows) {
+  try {
+    console.log(await later(r));
+  } catch (e) {
+    console.log(`${e}`);
+  }
+}
