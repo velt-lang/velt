@@ -100,7 +100,14 @@ fn the_stamp_has_the_package_files_a_check_read() {
     stamp_inputs(&checked, &mut inputs);
     let hash = vpm::probe::content_hash(b"int f(int a);\n");
     let path = vpm::relpath::absolute(&header);
-    assert_eq!(inputs, [format!("file {hash}\t{}", path.display())]);
+    assert_eq!(inputs, [format!("c-file {hash}\t{}", path.display())]);
+    assert!(inputs_hold(&inputs) && stamp_entry_holds(&path, &hash));
+    // Another text of the same length, with the time it had: only the contents tell.
+    let time = std::fs::metadata(&header).unwrap().modified().unwrap();
+    std::fs::write(&header, "int g(int a);\n").unwrap();
+    let file = std::fs::File::options().write(true).open(&header);
+    file.unwrap().set_modified(time).unwrap();
+    assert!(!inputs_hold(&inputs) && !stamp_entry_holds(&path, &hash));
 }
 
 #[test]
