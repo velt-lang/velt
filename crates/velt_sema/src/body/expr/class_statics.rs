@@ -6,12 +6,16 @@
 //! ```text
 //! (key, op, v) =>
 //!   op === 3 ? "count\0" :                         // the names of its own static fields
+//!   key === "\0methods" ? (op === 1 ? true : "make\0") :    // of its own methods and accessors
+//!   key === "\0inherited" ? (op === 1 ? true : "") :        // of its base classes' static fields
 //!   key === "make" ? (op === 1 ? true : op === 2 ? false : C.make) :
 //!   key === "count" ? (op === 1 ? true : op === 2 ? written(C.count = v) : C.count) :
 //!   op === 0 ? undefined : false
 //! ```
 //!
-//! `op` 0 reads, 1 asks whether the class has the member, 2 writes it. The class itself stays the
+//! `op` 0 reads, 1 asks whether the class has the member, 2 writes it. The two keys that no program
+//! writes are std's: a read of one through `any` gives the names (`Object.hasOwn`,
+//! `Reflect.ownKeys` and `for…in`, #7414). The class itself stays the
 //! one place of each value. A base class's statics are the class's own members too, as in
 //! JavaScript, but not among its own names: read and called on the class itself, which is the
 //! `this` of the method. A write of a base class's field would give the class one of its own,
@@ -35,6 +39,10 @@ use crate::hook_calls::{self as hooks, ty, HookTy};
 /// The parameter `key` of the function above: no name the program can write, so code that sees it
 /// is the function's own.
 const KEY: &str = "#key";
+
+/// The keys std reads the names by (std/lang/hooks/keys.velt `CLASS_METHODS`, `CLASS_INHERITED`).
+const METHODS: &str = "\0methods";
+const INHERITED: &str = "\0inherited";
 
 /// A static member of a class, as its object answers for it.
 struct Static {
@@ -127,6 +135,16 @@ impl FnCx<'_, '_> {
     /// Is the code being checked the function that answers for a class's static members?
     pub(super) fn asks_static(&self) -> bool {
         self.is_local_name(KEY)
+    }
+
+    /// Has a class of the program a static field of a base class, which `for…in` of the class lists?
+    pub(in crate::body) fn inherits_static_fields(&mut self) -> bool {
+        // (A check by units: the app's definitions follow std's.)
+        let program = self.cx.unit_base..self.cx.info.len() as u32;
+        let classes: Vec<DefId> = (program.map(DefId))
+            .filter(|&d| self.cx.adt(d).is_some_and(|a| a.base.is_some()))
+            .collect();
+        (classes.into_iter()).any(|d| self.static_members(d).iter().any(|m| m.field && !m.own))
     }
 
     /// The public and private static members of class `d` and of the program's classes it extends.
@@ -222,9 +240,20 @@ fn answer(members: &[Static], span: Span) -> ast::Expr {
         let hit = equal(ident_expr(KEY, span), text(&m.name), span);
         out = cond(hit, ops, out, span);
     }
-    let names: String = (members.iter().filter(|m| m.own && m.field))
-        .map(|m| format!("{}\0", m.name))
-        .collect();
+    let names = |of: &dyn Fn(&Static) -> bool| -> String {
+        let of = members.iter().filter(|m| of(m));
+        of.map(|m| format!("{}\0", m.name)).collect()
+    };
+    let listed = [
+        (METHODS, names(&|m| m.own && !m.field)),
+        (INHERITED, names(&|m| !m.own && m.field)),
+    ];
+    for (key, names) in listed {
+        let hit = equal(ident_expr(KEY, span), text(key), span);
+        let ops = cond(is_op(1), bool_lit(true), text(&names), span);
+        out = cond(hit, ops, out, span);
+    }
+    let names = names(&|m| m.own && m.field);
     // One text: an array would make every `string[]` of the program one that an `any` may hold.
     let body = cond(is_op(3), text(&names), out, span);
     let params = [(KEY, "string"), ("op", "number"), ("v", "any")]

@@ -75,6 +75,14 @@ export const MAP_STORE = Symbol("mapStore");
 export const ANY_NEXT = Symbol("anyNext");
 /** The same: the value `ANY_NEXT` moved to, as an `any`. */
 export const ANY_VALUE = Symbol("anyValue");
+
+/**
+ * What the object of a class with static members answers a read of these keys through `any` with
+ * (velt_sema `class_statics.rs`): the names of its own static methods and accessors, and of the
+ * static fields of its base classes, a NUL after each.
+ */
+export const CLASS_METHODS = "\0methods";
+export const CLASS_INHERITED = "\0inherited";
 /** `Generator`, `AsyncGenerator`: `return(value)` called through `any`, closing with `value`. */
 export const GENERATOR_RETURN_VALUE = Symbol("generatorReturnValue");
 /** `Map`: `set(key, value)`, and whether it added the key. */

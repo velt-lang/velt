@@ -3,10 +3,11 @@
 
 import { ArrayMethod, proxyArrayMethod } from "velt/lang/proxy/array";
 import { inheritedMethod } from "velt/lang/proxy/inherited";
-import { anyTrySet, share } from "velt/lang/intrinsics";
+import { anyTrySet, share, stdUsed } from "velt/lang/intrinsics";
 import { cutHoles, forgetHole, recordHole } from "velt/lang/proxy/holes";
 import { anyDeletePlain, keySpellsSymbol } from "velt/lang/hooks/any_object";
 import {
+  CLASS_METHODS,
   PROXY_ARRAY_CALL,
   PROXY_DEFINE_PROPERTY,
   PROXY_DEFINES,
@@ -225,6 +226,9 @@ export class Reflect {
       }
       return out;
     }
+    if (stdUsed("classStatics") && typeof target === "function") {
+      classKeys(target, out);
+    }
     for (const k of Object.keys(target)) {
       out.push(k);
     }
@@ -401,5 +405,18 @@ export function reflectDefinePropertyOrThrow(
 function targetOrThrow(op: string, target: any): void {
   if (target === null || (typeof target !== "object" && typeof target !== "function")) {
     throw new TypeError(`Reflect.${op} called on non-object`);
+  }
+}
+
+// The own keys of a class with static members that are not enumerable, before its static fields.
+function classKeys(target: any, out: (string | symbol)[]): void {
+  const names = target[CLASS_METHODS];
+  if (typeof names === "string") {
+    out.push("length", "name", "prototype");
+    const each = (names as string).split("\0");
+    each.pop();
+    for (const k of each) {
+      out.push(k);
+    }
   }
 }
