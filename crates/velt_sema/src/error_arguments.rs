@@ -1,18 +1,62 @@
-//! What to write for a std type whose last type argument named the errors (`Promise<T, E>`), where
-//! one is still written: no type names them any more.
+//! A std type whose last type argument named the errors (`Promise<T, E>`), where one is still written: no
+//! type names them any more. One that is an error (a class extending `Error`, a union of them, `never`) is
+//! left out with a warning, so that a package can be written for the version that has it and for this
+//! one; the next version refuses it. Anything else is refused, as before.
+//!
+//! Each place gives a warning of its own ([`WARNED`]) and [`merge`] leaves one a file, with how many
+//! places it has: a check may be made again, or kept, in parts.
+//!
+//! A type parameter there that nothing else says ([`error_only`]: the `E` of
+//! `transaction<T, E>(f: () => Promise<T, E>): Promise<T> throws DbError | E`) is `Error`.
 
-use velt_syntax::ast::{TypeExpr, TypeExprKind as K};
+use rustc_hash::FxHashMap;
+
+use velt_common::{Diagnostic, FileId, Severity, Span};
+use velt_syntax::ast::{self, TypeExpr, TypeExprKind as K};
+use velt_syntax::visit::{walk_type_expr, Visit};
+
+use crate::ctx::{Ctx, Item};
+use crate::defs::DefInfo;
+use crate::hir::TyId;
+use crate::resolve::TyEnv;
+
+/// The message of each place, before [`merge`] says how many there are.
+const WARNED: &str =
+    "no type names its errors any more: the error written as a type argument here is left out";
+
+/// The type argument that named the errors, checked once base classes are known.
+#[derive(Clone)]
+pub(crate) struct ErrorArgument {
+    pub ty: TyId,
+    pub span: Span,
+    /// What to write.
+    pub note: String,
+    /// The report where it is no error.
+    pub refused: Diagnostic,
+}
+
+/// How many type arguments std's type `name` takes now, where it took one more, the errors.
+fn takes(name: &str) -> Option<usize> {
+    Some(match name {
+        "Promise"
+        | "PromiseLike"
+        | "PromiseSettledResult"
+        | "PromiseWithResolvers"
+        | "Promise.withResolvers"
+        | "IteratorHelper" => 1,
+        "TaskScope" => 0,
+        _ => return None,
+    })
+}
 
 /// The note for std's type `name` written with `args`, one more than it takes: the exact type to
 /// write there. `None` for any other type.
 pub(crate) fn note(name: &str, args: &[TypeExpr]) -> Option<String> {
-    let (kept, last) = match (name, args) {
-        ("Promise" | "PromiseSettledResult" | "PromiseWithResolvers", [t, e])
-        | ("Promise.withResolvers", [t, e]) => (Some(t), e),
-        ("TaskScope", [e]) => (None, e),
-        _ => return None,
-    };
-    let left = match kept {
+    let (last, kept) = args.split_last()?;
+    if takes(name)? != kept.len() {
+        return None;
+    }
+    let left = match kept.first() {
         Some(t) => format!("{name}<{}>", written(t).unwrap_or_else(|| "T".into())),
         None => name.to_string(),
     };
@@ -47,4 +91,229 @@ pub(crate) fn written(t: &TypeExpr) -> Option<String> {
         K::Void => "void".into(),
         _ => return None,
     })
+}
+
+impl Ctx<'_> {
+    /// `a` is written where a type took its errors: a warning, or what refuses it, once base classes
+    /// are known.
+    pub(crate) fn error_argument(&mut self, a: ErrorArgument) {
+        if !self.shapes_done {
+            self.deferred_arguments.errors.push(a);
+        } else if a.ty != self.ty.error {
+            let d = match self.names_only_errors(a.ty) {
+                true => warned(a.span, a.note),
+                false => a.refused,
+            };
+            // An alias's type is resolved at each use.
+            let told = |x: &Diagnostic| x.message == d.message && at(x) == at(&d);
+            if !self.all_diags().any(told) {
+                self.error(d);
+            }
+        }
+    }
+
+    /// Is `t`, std's type `name` written with `args`, one with its errors last, which it takes no more
+    /// ([`takes`])? They are reported, and the type is what it is without them.
+    pub(crate) fn errors_left_out(
+        &mut self,
+        name: &str,
+        want: usize,
+        args: &[TyId],
+        t: &TypeExpr,
+    ) -> bool {
+        let K::Named { args: given, .. } = &t.kind else {
+            return false;
+        };
+        let (Some(note), Some(&ty)) = (note(name, given), args.last()) else {
+            return false;
+        };
+        if args.len() != want + 1 || !crate::throws::common::common().types {
+            return false;
+        }
+        let got = args.len();
+        let refused =
+            format!("type `{name}` takes {want} type argument(s) but {got} were supplied");
+        self.error_argument(ErrorArgument {
+            ty,
+            span: t.span,
+            refused: Diagnostic::error(refused, t.span).with_note(note.clone()),
+            note,
+        });
+        true
+    }
+
+    /// The arguments written before base classes were known.
+    pub(crate) fn check_deferred_error_arguments(&mut self) {
+        for a in std::mem::take(&mut self.deferred_arguments.errors) {
+            self.error_argument(a);
+        }
+    }
+
+    /// Is `t` `never`, a class extending `Error`, or a union of such classes?
+    pub(crate) fn names_only_errors(&mut self, t: TyId) -> bool {
+        let of = self.union_members(t).unwrap_or_else(|| vec![t]);
+        let class = |m: &TyId| crate::error_message::error_class(self, *m).is_some();
+        self.ty.is_bottom(t) || !of.is_empty() && of.iter().all(class)
+    }
+
+    /// `sig`'s type parameters that only say what is thrown ([`error_only`]) read as `Error` in `env`,
+    /// which is also what a call that doesn't say them has: `defaults`, by type parameter.
+    pub(crate) fn error_params(
+        &mut self,
+        sig: &ast::FnSig,
+        env: &mut TyEnv,
+        defaults: Option<&mut Vec<Option<TyId>>>,
+    ) {
+        if self.scopes[env.module].is_std || !crate::throws::common::common().types {
+            return;
+        }
+        let names = self.error_only(sig, env.module);
+        if names.is_empty() {
+            return;
+        }
+        let error = self.common_error();
+        let Some(error) = error else { return };
+        let at = |n: &String| env.params.iter().rposition(|p| p == n);
+        if let Some(defaults) = defaults {
+            defaults.resize(env.params.len(), None);
+            for i in names.iter().filter_map(at) {
+                defaults[i] = Some(error);
+            }
+        }
+        env.locals.extend(names.into_iter().map(|n| (n, error)));
+    }
+
+    /// Is `item` a type that std declares?
+    fn item_of_std(&self, item: Item) -> bool {
+        let module = match item {
+            Item::Alias(a) => self.aliases[a as usize].module,
+            Item::Def(d) => match &self.info[d.0 as usize] {
+                DefInfo::Adt(a) => a.module,
+                DefInfo::Iface(i) => i.module,
+                _ => return false,
+            },
+        };
+        self.scopes[module].is_std
+    }
+
+    /// The type parameters of `sig` written as a std type's errors, and else only in `throws`.
+    fn error_only(&self, sig: &ast::FnSig, module: usize) -> Vec<String> {
+        let free = |g: &&ast::GenericParam| g.default.is_none();
+        let mut names = vec![];
+        for g in sig.generics.iter().filter(free) {
+            let mut m = Mentions {
+                name: &g.name.name,
+                as_errors: 0,
+                thrown: 0,
+                all: 0,
+                std_type: &|n, at| {
+                    (self.lookup_type_item_at(module, n, at)).is_none_or(|i| self.item_of_std(i))
+                },
+            };
+            let params = sig.params.iter().map(|p| &p.ty);
+            for t in params.chain(&sig.ret).chain(sig.this_param.as_deref()) {
+                m.walk(t);
+            }
+            for t in sig.generics.iter().flat_map(|o| &o.bounds) {
+                m.walk(t);
+            }
+            if m.as_errors > 0 && m.all == m.as_errors + m.thrown {
+                names.push(g.name.name.clone());
+            }
+        }
+        names
+    }
+}
+
+/// How often a signature's types say the type parameter `name`.
+struct Mentions<'m> {
+    name: &'m str,
+    /// As the errors of a std type.
+    as_errors: usize,
+    /// In a function type's `throws`.
+    thrown: usize,
+    all: usize,
+    /// Is the type of this name here std's?
+    std_type: &'m dyn Fn(&str, Span) -> bool,
+}
+
+impl Mentions<'_> {
+    fn walk(&mut self, t: &TypeExpr) {
+        walk_type_expr(t, self);
+    }
+
+    /// The mentions in `t` alone.
+    fn within(&self, t: &TypeExpr) -> usize {
+        let mut m = Mentions {
+            as_errors: 0,
+            thrown: 0,
+            all: 0,
+            ..*self
+        };
+        m.walk(t);
+        m.all
+    }
+}
+
+impl<'a> Visit<'a> for Mentions<'_> {
+    fn ty(&mut self, t: &'a TypeExpr) {
+        match &t.kind {
+            K::Named { path, args } if path.len() == 1 => {
+                let name = path[0].name.as_str();
+                self.all += usize::from(args.is_empty() && name == self.name);
+                let errors = match (takes(name), crate::ts_protocol::is_protocol(name)) {
+                    (Some(n), _) if args.len() == n + 1 => args.last(),
+                    (None, true) => args.get(1),
+                    _ => None,
+                };
+                if let Some(e) = errors.filter(|_| (self.std_type)(name, t.span)) {
+                    self.as_errors += self.within(e);
+                }
+            }
+            K::Function {
+                throws: Some(e), ..
+            } => self.thrown += self.within(e),
+            _ => {}
+        }
+    }
+}
+
+/// The warning of one place.
+pub(crate) fn warned(span: Span, note: String) -> Diagnostic {
+    let next = "The next version refuses it";
+    Diagnostic::warning(WARNED, span).with_note(format!("{note}. {next}"))
+}
+
+fn at(d: &Diagnostic) -> Option<Span> {
+    d.labels.first().map(|l| l.span)
+}
+
+/// One warning a file of those of each place, at the first, with their number.
+pub(crate) fn merge(diags: &mut Vec<Diagnostic>) {
+    let place = |d: &Diagnostic| {
+        let ours = d.severity == Severity::Warning && d.message == WARNED;
+        at(d).filter(|_| ours)
+    };
+    let mut files: FxHashMap<FileId, Vec<Span>> = FxHashMap::default();
+    for s in diags.iter().filter_map(place) {
+        files.entry(s.file).or_default().push(s);
+    }
+    for spans in files.values_mut() {
+        spans.sort_unstable_by_key(|s| (s.lo, s.hi));
+        spans.dedup();
+    }
+    diags.retain_mut(|d| {
+        let Some(s) = place(d) else { return true };
+        let spans = files.get_mut(&s.file);
+        let Some(spans) = spans.filter(|v| v.first() == Some(&s)) else {
+            return false;
+        };
+        d.message = match spans.len() - 1 {
+            0 => WARNED.to_string(),
+            1 => format!("{WARNED}, and in 1 other place of this file"),
+            n => format!("{WARNED}, and in {n} other places of this file"),
+        };
+        spans.clear();
+        true
+    });
 }

@@ -210,6 +210,8 @@ pub(super) fn fill_sig(cx: &mut Ctx, d: DefId, sig: &ast::FnSig, owner: &Generic
     }
     let mut env = TyEnv::new(module, &generics.names);
     env.this_ty = cx.fn_info(d).this_type();
+    let mut errors = vec![];
+    cx.error_params(sig, &mut env, Some(&mut errors));
     let own = resolve_bounds(cx, &sig.generics, &env);
     generics.bounds.truncate(owner.len());
     generics.bounds.extend(own.bounds);
@@ -223,6 +225,12 @@ pub(super) fn fill_sig(cx: &mut Ctx, d: DefId, sig: &ast::FnSig, owner: &Generic
         defaults.resize(owner.len(), None);
         defaults.extend(cx.fn_param_defaults(&sig.generics, &env));
         generics.defaults = defaults;
+    }
+    if !errors.is_empty() {
+        generics.defaults.resize(errors.len(), None);
+        for (d, e) in generics.defaults.iter_mut().zip(errors) {
+            *d = d.or(e);
+        }
     }
     let kind = cx.fn_info(d).kind;
     // `function f(this: T, ...)`: `this` is a leading parameter (`body::expr::this_param`).

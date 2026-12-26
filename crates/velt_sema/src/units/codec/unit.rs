@@ -181,7 +181,7 @@ unit_fields! {
         checking, ret_checks,
         moved_consts, borrow_pass_errors, body_errors, throws_errors, fresh_checks, fn_hiding, param_field_writes,
         any_calls_off_at, own_catches, returns_caught, catch_spans, any_off_catches, any_off_fns, any_kept_fns,
-        param_proxy_targets, deferred_ts_returns, deferred_return_types, rechecks, literal_types,
+        param_proxy_targets, deferred_arguments, rechecks, literal_types,
         literal_found, number_joins, any_uses, any_uses_found, late_returns, key_bodies, late_consts, group_defs, readonly_widening,
         recursive,
         // The app's alone: empty in std's unit.
@@ -236,6 +236,12 @@ mod fresh {
     impl Fresh for crate::throws::recursive_types::Recursive {
         fn shape(&self) -> String {
             format!("{} {}", self.same.len(), self.wrapping.len())
+        }
+    }
+    impl Fresh for crate::ts_protocol::DeferredArguments {
+        fn shape(&self) -> String {
+            let (r, t) = (self.ts_returns.len(), self.return_types.len());
+            format!("{r} {t} {}", self.errors.len())
         }
     }
     impl Fresh for crate::body::expr::jsx::Runtimes {

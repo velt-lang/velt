@@ -1,10 +1,4 @@
-generator_second_argument.velt:12:34: error: an error isn't named in a generator's or an iterator's type
+generator_second_argument.velt:12:34: warning: no type names its errors any more: the error written as a type argument here is left out, and in 3 other places of this file
 write `Generator<number>`: every error is an `Error`
-generator_second_argument.velt:13:34: error: an error isn't named
-write `Generator<number, void, number>`
-generator_second_argument.velt:14:45: error: an error isn't named
-write `AsyncGenerator<string>`
-generator_second_argument.velt:15:35: error: an error isn't named
-write `Iterable<number[]>`
 generator_second_argument.velt:16:34: error: the type of a generator's return value isn't kept yet
 write `Generator<number>`, and deliver a final value some other way

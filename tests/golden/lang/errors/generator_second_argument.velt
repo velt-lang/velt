@@ -1,6 +1,6 @@
 // The second type argument of a generator's or an iterator's type is TypeScript's: the type of the
-// value a generator returns. What says that it returns nothing is taken, an error is refused, and
-// so is another type, which no type keeps yet.
+// value a generator returns. What says that it returns nothing is taken, an error is left out with a
+// warning, and another type is refused, which no type keeps yet.
 class Failed extends Error {}
 
 function* a(): Generator<number, void, unknown> { yield 1; }

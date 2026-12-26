@@ -1,0 +1,2 @@
+error_argument_type_parameter.velt:8:45: warning: no type names its errors any more: the error written as a type argument here is left out, and in 4 other places of this file
+write `Promise<T>` (`Promise<T> throws E` as the result of an async function): every error is an `Error`, and a `catch` tests its class (`if (e instanceof MyError)`). The next version refuses it

@@ -1,5 +1,5 @@
-//! A type argument that named the errors (`Promise<T, E>`) is reported once where it is written, and
-//! nothing else is for it: the program is checked on as if it weren't there.
+//! A type argument that named the errors (`Promise<T, E>`) is left out with one warning a file, and
+//! nothing else is said of it: the program is checked as if it weren't there.
 
 mod common;
 
@@ -26,17 +26,63 @@ async function main() {
 }
 ";
 
+/// The places of the merged warning in `err`: the first one's and the others it counts.
+fn places(err: &str) -> usize {
+    let warned = |l: &&str| l.contains("warning: no type names its errors any more");
+    let mut lines = err.lines().filter(warned);
+    let line = lines.next().unwrap_or_else(|| panic!("no warning: {err}"));
+    assert_eq!(lines.next(), None, "{err}");
+    let others = line.split("and in ").nth(1);
+    1 + others.map_or(0, |o| o.split(' ').next().unwrap().parse().unwrap())
+}
+
 #[test]
-fn an_error_argument_is_reported_once_and_alone() {
-    let err = err_src(PROGRAM);
-    let at = |l: &&str| l.contains(": error: ");
-    let lines: Vec<&str> = err.lines().filter(at).collect();
-    let takes = "type `Promise` takes 1 type argument(s) but 2 were supplied";
-    let promises = lines.iter().filter(|l| l.contains(takes)).count();
-    // One for each `Promise<_, Failed>` written, and the task scope's.
-    assert_eq!(
-        (promises, lines.len()),
-        (PROGRAM.matches(", Failed>").count() - 1, promises + 1),
-        "{err}"
+fn an_error_argument_is_warned_of_once_a_file() {
+    let err = err_src(&format!("{PROGRAM}\nconst wrong: number = \"\";\n"));
+    // Each `Promise<_, Failed>` written, and the task scope's.
+    assert_eq!(places(&err), PROGRAM.matches(", Failed>").count(), "{err}");
+    // Nothing else is said but for the line that is wrong.
+    let errors = err.lines().filter(|l| l.contains(": error: ")).count();
+    assert_eq!(errors, 1, "{err}");
+}
+
+/// The same place counts once, however often it is resolved: an alias's type is at each use.
+#[test]
+fn a_place_counts_once() {
+    let err = err_src(
+        "class Failed extends Error {}
+type Read = Promise<number, Failed>;
+async function a(x: Read): Promise<number> { return await x; }
+async function b(x: Read, y: Read): Promise<number> { return (await x) + (await y); }
+const wrong: number = \"\";
+function main() { console.log(a, b); }",
     );
+    assert_eq!(places(&err), 1, "{err}");
+}
+
+/// What is no error there is refused, and so is a type parameter that something else says too.
+#[test]
+fn what_is_no_error_is_refused() {
+    for (arg, program) in [
+        (
+            "Promise<number, string>",
+            "async function f(): Promise<number, string> { return 1; }",
+        ),
+        (
+            "Promise<number, Failed | string>",
+            "async function f(): Promise<number, Failed | string> { return 1; }",
+        ),
+        (
+            "Promise<T, E>",
+            "function f<T, E>(p: Promise<T, E>, e: E): void {}",
+        ),
+        ("Promise<T, E>", "type Load<T, E> = () => Promise<T, E>;"),
+    ] {
+        let err = err_src(&format!(
+            "class Failed extends Error {{}} {program} function main() {{}}"
+        ));
+        let refused = "error: type `Promise` takes 1 type argument(s) but 2 were supplied";
+        assert!(err.contains(refused), "{arg}: {err}");
+        assert!(!err.contains("warning: "), "{arg}: {err}");
+    }
 }
