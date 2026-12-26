@@ -34,7 +34,7 @@ Own { message: 'own message', name: 'Own' }
 true true true object
 object own message
 failed: TypeError: t TypeError: t failed: TypeError: t
-TypeError { message: 't' }
+TypeError: t
 {}
 true true true object
 object t
