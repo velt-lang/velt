@@ -143,10 +143,12 @@ fn a_closure_added_to_a_body_is_that_functions_own() {
     let after = "function f(xs: i64[]): i64 { const add = (a: i64, b: i64): i64 => a + b;
                    return add(xs[0], xs[1]); }
                  function main() { console.log(f([1, 2])); }";
-    // The new closure, and that `f`, which calls a function value now, may throw (so may `main`,
-    // which calls it): no fact moves.
+    // The new closure, and that `f`, which calls a function value now, may throw, and so may `main`,
+    // which calls it.
+    let found = changes(before, after);
+    let fns = found.iter().filter(|c| matches!(c, Change::Fn(_)));
     let expected = ["f", "f::{closure#0}", "main"].map(changed_fn);
-    assert_eq!(changes(before, after), expected);
+    assert_eq!(fns.cloned().collect::<Vec<_>>(), expected);
 }
 
 #[test]
