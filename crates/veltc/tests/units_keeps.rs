@@ -25,9 +25,10 @@ const ALWAYS: [&str; 6] = [
     "std/url_subclass.velt",
 ];
 
-/// Per function of std's: how often it keeps a value, and how many it takes over from its callers
-/// (`VELT_STD_KEEPS`), for each function of the name in order.
-type Keeps = HashMap<String, Vec<(usize, usize)>>;
+/// Per function of std's: how often it keeps a value, how many it takes over from its callers, and how
+/// many of its variables and loops hold nothing (`VELT_STD_KEEPS`), for each function of the name in
+/// order.
+type Keeps = HashMap<String, Vec<(usize, usize, usize)>>;
 
 /// Builds `file` with `VELT_UNITS=<units>`: its [`Keeps`], or what the build reported.
 fn keeps(file: &Path, units: &str, dir: &Path, disk: &Path) -> Result<Keeps, String> {
@@ -51,19 +52,25 @@ fn keeps(file: &Path, units: &str, dir: &Path, disk: &Path) -> Result<Keeps, Str
         let mut parts = line.split('\t');
         let name = parts.next().unwrap().to_string();
         let mut number = || parts.next().unwrap().parse().unwrap();
-        found.entry(name).or_default().push((number(), number()));
+        found
+            .entry(name)
+            .or_default()
+            .push((number(), number(), number()));
     }
     std::fs::remove_file(&lines).unwrap();
     Ok(found)
 }
 
-/// The functions of `unit` that keep a value less than in `whole`, and don't take it over instead: a
-/// parameter the unit's method owns and an overridden one only borrows is kept by the caller.
+/// The functions of `unit` that lend more than in `whole`, or keep a value less and don't take it over
+/// instead: a parameter the unit's method owns and an overridden one only borrows is kept by the caller.
 fn lent(whole: &Keeps, unit: &Keeps) -> Vec<String> {
     let mut out = vec![];
     for (name, all) in whole {
         let with = unit.get(name).into_iter().flatten();
-        for (&(kept, taken), &(by_unit, over)) in all.iter().zip(with) {
+        for (&(kept, taken, lent), &(by_unit, over, more)) in all.iter().zip(with) {
+            if more > lent {
+                out.push(format!("{name} lends {more} by the unit, {lent} whole"));
+            }
             if by_unit < kept && over <= taken {
                 out.push(format!("{name} keeps {by_unit} by the unit, {kept} whole"));
             }
@@ -136,10 +143,11 @@ fn std_s_unit_lends_nothing_a_whole_build_keeps() {
 #[test]
 fn a_value_kept_less_is_found() {
     let of = |n| Keeps::from([("std/a::f".to_string(), vec![n])]);
-    assert_eq!(lent(&of((2, 0)), &of((1, 0))).len(), 1);
-    assert!(lent(&of((1, 0)), &of((2, 0))).is_empty());
+    assert_eq!(lent(&of((2, 0, 0)), &of((1, 0, 0))).len(), 1);
+    assert_eq!(lent(&of((1, 0, 0)), &of((1, 0, 1))).len(), 1);
+    assert!(lent(&of((1, 0, 1)), &of((2, 0, 0))).is_empty());
     // Taken over from the caller, which keeps it.
-    assert!(lent(&of((1, 0)), &of((0, 1))).is_empty());
+    assert!(lent(&of((1, 0, 0)), &of((0, 1, 0))).is_empty());
 }
 
 fn all(dir: &Path, out: &mut Vec<PathBuf>) {
