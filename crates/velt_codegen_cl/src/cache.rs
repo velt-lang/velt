@@ -6,9 +6,14 @@
 //! machine however many programs contain it (std's functions and generic instances); the key
 //! covers the target and every setting, and Cranelift rejects entries of another version.
 
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::sync::{Mutex, PoisonError};
+
 use cranelift_codegen::control::ControlPlane;
 use cranelift_codegen::isa::TargetIsa;
 use cranelift_codegen::{CompiledCode, Context};
+use rustc_hash::FxHashMap;
 
 use crate::CodegenResult;
 
@@ -98,6 +103,58 @@ pub(crate) fn compile_cached(
     Ok((stencil.apply_params(&ctx.func.params), false))
 }
 
+/// The code of a program's functions by their IR, while it is compiled: a generic function's instances
+/// and closures often are the same IR (a quarter of a server's functions). For the functions stored
+/// under the key of their lowered code (ready.rs), which aren't in a [`CodeCache`].
+#[derive(Default)]
+pub(crate) struct Twins(Mutex<FxHashMap<u128, Vec<u8>>>);
+
+/// Two hashes of 64 bits side by side, which start apart.
+struct Wide(DefaultHasher, DefaultHasher);
+
+impl Hasher for Wide {
+    fn finish(&self) -> u64 {
+        self.0.finish()
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        self.0.write(bytes);
+        self.1.write(bytes);
+    }
+}
+
+impl Twins {
+    /// `ctx`'s function compiled, and whether the program has another of the same IR whose code this
+    /// is. Of what Cranelift keys by, all but the ISA goes in: the caller names it (`isa_number`).
+    pub(crate) fn compile(
+        &self,
+        (isa, isa_number): (&dyn TargetIsa, u8),
+        ctx: &mut Context,
+        symbol: &str,
+    ) -> CodegenResult<(CompiledCode, bool)> {
+        use cranelift_codegen::incremental_cache::{serialize_compiled, try_finish_recompile};
+        let mut h = Wide(DefaultHasher::new(), DefaultHasher::new());
+        h.1.write_u8(1);
+        h.write_u8(isa_number);
+        ctx.func.stencil.hash(&mut h);
+        let key = u128::from(h.0.finish()) << 64 | u128::from(h.1.finish());
+        let of = || self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(blob) = of().get(&key).cloned() {
+            if let Ok(code) = try_finish_recompile(&ctx.func, &blob) {
+                return Ok((code, true));
+            }
+        }
+        let mut plane = ControlPlane::default();
+        let stencil = ctx
+            .compile_stencil(isa, &mut plane)
+            .map_err(|e| failed(&ctx.func, symbol, e))?;
+        let (stencil, blob) = serialize_compiled(stencil);
+        if let Ok(blob) = blob {
+            of().insert(key, blob);
+        }
+        Ok((stencil.apply_params(&ctx.func.params), false))
+    }
+}
+
 /// The keys [`compile_cached`] makes: BLAKE3 of what Cranelift's own key hashes. Different from
 /// those of `compile_with_cache` (SHA-256), so an old entry is never taken for a new one.
 const KEY_KIND: &[u8] = b"velt-blake3-1";
@@ -120,7 +177,6 @@ fn function_key(isa: &dyn TargetIsa, func: &cranelift_codegen::ir::Function) -> 
 /// (a test checks SHA-256 of them is Cranelift's own `compute_cache_key`, so a Cranelift that
 /// adds to its key fails the test instead of sharing code built for other settings).
 fn key_bytes(isa: &dyn TargetIsa, func: &cranelift_codegen::ir::Function) -> Vec<u8> {
-    use std::hash::{Hash, Hasher};
     struct Bytes(Vec<u8>);
     // The bytes `write` gets of a number by default, without its call: a program's functions give
     // millions of them, which was a quarter of the time a key takes.
@@ -169,7 +225,6 @@ fn failed(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
 
     #[derive(Default)]
     struct Map(Mutex<std::collections::HashMap<Vec<u8>, Vec<u8>>>);

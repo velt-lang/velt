@@ -34,28 +34,35 @@ function main() {
 }
 "#;
 
-/// `PROGRAM` with one thing changed, and what.
-const EDITS: [(&str, &str, &str); 7] = [
+/// `PROGRAM` with one thing changed: what, how many functions are compiled for it at most, and how.
+const EDITS: [(&str, usize, &str, &str); 7] = [
     (
         "a line more above everything",
+        0,
         "class Row {",
         "// rows\nclass Row {",
     ),
-    ("another constant", "s = -s", "s = 5 - s"),
-    ("another constant passed", "sum(rows, 0)", "sum(rows, 700)"),
-    ("another text", "no row ", "no such row "),
+    ("another constant", 1, "s = -s", "s = 5 - s"),
+    (
+        "another constant passed",
+        2,
+        "sum(rows, 0)",
+        "sum(rows, 700)",
+    ),
+    ("another text", 2, "no row ", "no such row "),
     (
         "a variable's name",
+        1,
         "let s = from;\n  for (const r of rows) s += r.n;\n  if (from > 100) s = -s;\n  return s;",
         "let t = from;\n  for (const r of rows) t += r.n;\n  if (from > 100) t = -t;\n  return t;",
     ),
-    ("a field's type", "public n: number", "public n: i32"),
-    ("a function less", "names(rows)", "rows.length"),
+    ("a field's type", 20, "public n: number", "public n: i32"),
+    ("a function less", 5, "names(rows)", "rows.length"),
 ];
 
 /// Builds `program` in `dir` to an object: its bytes, and how many of its functions came from the
-/// build cache.
-fn build(dir: &Path, program: &str, kept: &str) -> (Vec<u8>, usize) {
+/// build cache, and of how many.
+fn build(dir: &Path, program: &str, kept: &str) -> (Vec<u8>, usize, usize) {
     std::fs::write(dir.join("main.velt"), program).unwrap();
     // What Cranelift made of the same IR is a cache of its own: without it, a function that comes
     // from the cache was found by its lowered code.
@@ -77,32 +84,33 @@ fn build(dir: &Path, program: &str, kept: &str) -> (Vec<u8>, usize) {
     assert!(out.status.success(), "{said}");
     let line = said.lines().find(|l| l.contains("from the build cache"));
     let line = line.unwrap_or_else(|| panic!("{said}"));
-    let found = line
-        .split('(')
-        .next_back()
-        .and_then(|l| l.split(' ').next());
-    let found = found.and_then(|n| n.parse().ok());
-    (
-        std::fs::read(&object).unwrap(),
-        found.unwrap_or_else(|| panic!("{line}")),
-    )
+    let mut words = line.split('(').next_back().unwrap_or("").split(' ');
+    let found = words.next().and_then(|n| n.parse().ok());
+    let _of = words.next();
+    let of = words.next().and_then(|n| n.parse().ok());
+    let (Some(found), Some(of)) = (found, of) else {
+        panic!("{line}")
+    };
+    (std::fs::read(&object).unwrap(), found, of)
 }
 
 #[test]
 fn an_object_with_kept_functions_is_the_one_compiled_whole() {
     let dir = test_dir::TestDir::new();
-    let (first, found) = build(dir.path(), PROGRAM, "on");
+    let (first, found, _) = build(dir.path(), PROGRAM, "on");
     // Functions of one program that are the same IR are compiled once in any case.
     assert!(found < 100, "{found} from an empty cache");
-    let (whole, found) = build(dir.path(), PROGRAM, "off");
+    let (whole, found, _) = build(dir.path(), PROGRAM, "off");
     assert!(found < 100, "{found}, asked to compile everything");
     assert!(first == whole);
-    for (what, from, to) in EDITS {
+    for (what, most, from, to) in EDITS {
         let program = PROGRAM.replace(from, to);
         assert_ne!(program, PROGRAM, "{what}");
-        let (kept, found) = build(dir.path(), &program, "on");
-        let (whole, _) = build(dir.path(), &program, "off");
-        assert!(found > 100, "{what}: only {found} functions were taken");
+        let (kept, found, of) = build(dir.path(), &program, "on");
+        let (whole, ..) = build(dir.path(), &program, "off");
+        // All but the ones whose code is another, wherever the edit moved the others.
+        let compiled = of - found;
+        assert!(compiled <= most, "{what}: {compiled} functions compiled");
         assert!(kept == whole, "{what}: another object");
     }
 }

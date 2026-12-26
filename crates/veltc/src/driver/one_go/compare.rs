@@ -12,7 +12,6 @@ use std::sync::Mutex;
 
 use velt_codegen_cl::{Finished, Refs};
 use velt_opt::DebugPlan;
-use velt_vir::fingerprint::{Canon, Mode};
 use velt_vir::vir::{FuncId, Function, Program};
 
 use super::key::{Parts, Table, PARTS};
@@ -46,9 +45,6 @@ impl Compare {
         let (parts, refs) = Parts::of(&self.table, program, plan, id, func);
         let mut row = func.symbol.clone();
         parts.each().for_each(|p| hash(&mut row, p));
-        // The parts in words other code spells: a difference the key misses shows as well.
-        let canon = Canon::with(program, Mode::Link, &self.table.names);
-        hash(&mut row, canon.text(func).as_bytes());
         lock(&self.rows).insert(id.0, (row, refs));
     }
 
@@ -77,7 +73,7 @@ impl Compare {
 
     /// Write the rows. A check that can't leave its result is no check, so this is an error.
     pub fn write(&self) -> Result<(), String> {
-        let mut out = format!("symbol {} | text made\n", PARTS.join(" "));
+        let mut out = format!("symbol {} | made\n", PARTS.join(" "));
         for row in self.rows() {
             out.push_str(&row);
             out.push('\n');

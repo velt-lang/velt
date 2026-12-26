@@ -60,9 +60,9 @@ impl Parts {
         p.end();
         p.names(func);
         p.end();
-        p.vars(table, program, func);
+        p.vars(table, program, func, refs.start());
         p.end();
-        p.lines(table, program, func);
+        p.lines(table, program, func, refs.start());
         p.end();
         p.asked(&asked);
         p.end();
@@ -136,7 +136,12 @@ impl Parts {
         let flags = [is_poll, baseline, cold, rare, stops_unwind, called_by_name];
         self.bytes.extend(flags.map(|&f| u8::from(f)));
         self.bytes.extend([*linkage as u8, *inline as u8]);
-        self.text(&format!("{target:?} {c_abi:?}"));
+        // Few functions have either.
+        let rare = target.is_empty() && c_abi.is_none();
+        self.bytes.push(u8::from(rare));
+        if !rare {
+            self.text(&format!("{target:?} {c_abi:?}"));
+        }
         self.number(param_attrs.len() as u32);
         for a in param_attrs {
             let flags = [a.noalias, a.readonly, a.frozen, a.nonnull];
@@ -149,7 +154,7 @@ impl Parts {
     }
 
     /// How something it names, or may name once the passes are through, is declared; of a static,
-    /// all that is in it.
+    /// all that is in it, but for a place in the source.
     fn named(&mut self, table: &Table, program: &Program, c: &Const) {
         match c {
             Const::Func(f) => {
@@ -158,23 +163,28 @@ impl Parts {
                 self.digest(made);
             }
             Const::Extern(e) => self.digest(&table.externs[e.0 as usize]),
+            // Code takes only the address of a text that says where in the source something is.
+            Const::Static(s) if program.statics[s.0 as usize].position => self.digest(&1),
             Const::Static(s) => self.digest(&table.names.static_fingerprint(*s)),
             _ => {}
         }
     }
 
+    /// The names a debugger shows, and those of the parameters (the out-pointer's says what it is).
     fn names(&mut self, func: &Function) {
-        for l in &func.locals {
-            self.bytes.extend([l.lent, l.counts_live].map(u8::from));
-            match &l.name {
-                Some(name) => self.text(name),
-                None => self.number(u32::MAX),
+        for (i, l) in func.locals.iter().enumerate() {
+            let name = l.name.as_ref();
+            let name = name.filter(|_| i < func.params.len() || l.debug.is_some());
+            let said = u8::from(l.lent) | u8::from(l.counts_live) << 1;
+            self.bytes.push(said | u8::from(name.is_some()) << 2);
+            if let Some(name) = name {
+                self.text(name);
             }
         }
     }
 
     /// The variables a debugger shows: the types by their keys, which hold what they are made of.
-    fn vars(&mut self, table: &Table, program: &Program, func: &Function) {
+    fn vars(&mut self, table: &Table, program: &Program, func: &Function, start: Option<SrcLoc>) {
         for (i, l) in (0..).zip(&func.locals) {
             let Some(d) = &l.debug else {
                 continue;
@@ -182,8 +192,8 @@ impl Parts {
             self.number(i);
             self.debug_ty(program, d.ty);
             self.bytes.extend([d.by_ref, d.param].map(u8::from));
-            self.at(table, Some(d.decl));
-            self.at(table, d.end);
+            self.at(table, Some(d.decl), start);
+            self.at(table, d.end, start);
         }
     }
 
@@ -197,9 +207,12 @@ impl Parts {
         }
     }
 
-    /// Runs of statements are at one place, which is said once.
-    fn lines(&mut self, table: &Table, program: &Program, func: &Function) {
+    /// By the file the function starts in, and each from there: the code of a function that only moved is
+    /// as it was. Runs of statements are at one place, which is said once.
+    fn lines(&mut self, table: &Table, program: &Program, func: &Function, start: Option<SrcLoc>) {
         self.bytes.push(u8::from(program.files.is_empty()));
+        let file = start.and_then(|at| table.files.get(at.file as usize));
+        self.digest(file.unwrap_or(&0));
         let mut run: Option<(Option<SrcLoc>, u32)> = None;
         for block in &func.locs {
             self.number(block.len() as u32);
@@ -210,7 +223,7 @@ impl Parts {
                         if let Some((_, n)) = run.replace((at, 1)) {
                             self.number(n);
                         }
-                        self.at(table, at);
+                        self.at(table, at, start);
                     }
                 }
             }
@@ -220,14 +233,24 @@ impl Parts {
         }
     }
 
-    fn at(&mut self, table: &Table, at: Option<SrcLoc>) {
+    /// A place: one in the file the function starts in by how far below `start` it is.
+    fn at(&mut self, table: &Table, at: Option<SrcLoc>, start: Option<SrcLoc>) {
         let Some(SrcLoc { file, line, col }) = at else {
             self.bytes.push(0);
             return;
         };
-        self.bytes.push(1);
-        self.digest(table.files.get(file as usize).unwrap_or(&0));
-        self.numbers(&[line, col]);
+        match start.filter(|s| s.file == file) {
+            Some(start) => {
+                self.bytes.push(2);
+                self.number(line.wrapping_sub(start.line));
+            }
+            None => {
+                self.bytes.push(1);
+                self.digest(table.files.get(file as usize).unwrap_or(&0));
+                self.number(line);
+            }
+        }
+        self.number(col);
     }
 
     fn asked(&mut self, asked: &Asked) {

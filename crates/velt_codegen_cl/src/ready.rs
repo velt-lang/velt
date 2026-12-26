@@ -14,7 +14,7 @@ use velt_vir::vir;
 
 use crate::abi::validate_aggregates;
 use crate::bodies::Program;
-use crate::cache::{CacheStats, CodeCache};
+use crate::cache::{CacheStats, CodeCache, Twins};
 use crate::compile::{baseline_isa, compile_function, Compiled, Compiling};
 use crate::debug_info::Types;
 use crate::finished::Finished;
@@ -151,8 +151,10 @@ pub fn compile_functions(
     let with = Compiling {
         program,
         cache,
+        twins: None,
         types: &types,
     };
+    let twins = Twins::default();
     let size = numbers.len().div_ceil(GROUPS).clamp(1, GROUP);
     let groups: Vec<&[vir::FuncId]> = numbers.chunks(size).collect();
     let target_of = |func: &vir::Function| match (func.baseline, &base_target) {
@@ -199,6 +201,12 @@ pub fn compile_functions(
         let mut keys = keys.into_iter();
         for (at, func) in funcs.into_iter().take(fine) {
             let target = target_of(&func);
+            let key = keys.next().flatten();
+            // One stored under the key of its lowered code isn't stored by its IR too.
+            let with = Compiling {
+                twins: key.is_some().then_some(&twins),
+                ..with
+            };
             let compiled = compile_function(target, &with, at, None, &func, builder_ctx)?;
             let notes = FnNotes::of(&func);
             let finished = Finished {
@@ -209,7 +217,7 @@ pub fn compile_functions(
                 notes: &notes,
             };
             prepare.finished(&finished);
-            if let (Some(before), Some((key, refs))) = (before, keys.next().flatten()) {
+            if let (Some(before), Some((key, refs))) = (before, key) {
                 // One that can't be stored is compiled in every build.
                 if let Some(bytes) = finished.stored(&refs).ok().and_then(|s| s.to_bytes()) {
                     before.put(&key, &bytes);
