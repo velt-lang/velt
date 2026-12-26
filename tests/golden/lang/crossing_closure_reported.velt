@@ -1,0 +1,131 @@
+// A closure that changes a variable goes to another task inside an object, on ways the check doesn't
+// follow, while the task that made it still uses the variable: each task would change a copy of its
+// own, so the program is told where that happens (#6990, #7121, #7177). After each report the next
+// transfer starts afresh.
+// requires: unwinding
+import { catchPanic } from "velt/task";
+
+class Tool {
+  n = 0;
+}
+
+type Undo = { undo: () => number };
+type Inner = { data: unknown };
+
+interface Props {
+  label?: string;
+  [key: string]: any;
+}
+
+class Held {
+  data: unknown = null;
+  list: unknown[] = [];
+  inner: Inner = { data: null };
+  props: Record<string, any> = {};
+}
+
+function put<T>(xs: T[], v: T): void {
+  xs.push(v);
+}
+
+function store<V>(x: unknown, v: V): void {
+  (x as Record<string, V>)["data"] = v;
+}
+
+function given(props: Props | null): Record<string, any> {
+  return props ?? {};
+}
+
+const ways: [string, (e: Held, t: Tool) => void][] = [
+  // Through a record or an object type the object is seen as.
+  [
+    "record",
+    (e, t) => {
+      (e as unknown as { [k: string]: Undo })["data"] = { undo: () => (t.n += 1) };
+    },
+  ],
+  [
+    "key",
+    (e, t) => {
+      const r = e as unknown as Record<string, Undo>;
+      r["da" + "ta"] = { undo: () => (t.n += 1) };
+    },
+  ],
+  [
+    "assign",
+    (e, t) => {
+      Object.assign(e as unknown as Record<string, Undo>, { data: { undo: () => (t.n += 1) } });
+    },
+  ],
+  ["generic", (e, t) => store<Undo>(e, { undo: () => (t.n += 1) })],
+  [
+    "part",
+    (e, t) => {
+      (e as unknown as { inner: { data: Undo } }).inner.data = { undo: () => (t.n += 1) };
+    },
+  ],
+  // Into an `unknown[]` through another array type.
+  [
+    "push",
+    (e, t) => {
+      (e.list as Undo[]).push({ undo: () => (t.n += 1) });
+    },
+  ],
+  [
+    "unshift",
+    (e, t) => {
+      (e.list as Undo[]).unshift({ undo: () => (t.n += 1) });
+    },
+  ],
+  ["put", (e, t) => put(e.list as Undo[], { undo: () => (t.n += 1) })],
+  [
+    "functions",
+    (e, t) => {
+      (e.list as (() => number)[]).push(() => (t.n += 1));
+    },
+  ],
+  // Out of an object with an index signature, through `??`.
+  [
+    "props",
+    (e, t) => {
+      e.props = given({ label: "l", go: () => (t.n += 1) });
+    },
+  ],
+];
+
+async function look(e: Held): Promise<number> {
+  return e.list.length;
+}
+
+for (const [name, fill] of ways) {
+  const t = new Tool();
+  const e = new Held();
+  fill(e, t);
+  let told = "not told";
+  try {
+    await catchPanic(async () => await spawn(look(e)));
+  } catch (p) {
+    told = (p as Error).message.replace(/ \(at [^)]*\)/, "").replace(/: each.*/, "");
+  }
+  t.n += 1;
+  console.log(name, "|", told);
+}
+
+// One whose maker let go of the variable moves with it, and one that changes nothing is a copy.
+function alone(): Held {
+  const t = new Tool();
+  const e = new Held();
+  (e as unknown as Record<string, Undo>)["data"] = { undo: () => (t.n += 1) };
+  return e;
+}
+
+async function twice(e: Held): Promise<number> {
+  const u = e.data as Undo;
+  return u.undo() * 10 + u.undo();
+}
+
+console.log(await spawn(twice(alone())));
+const kept = new Tool();
+const reads = new Held();
+(reads as unknown as Record<string, Undo>)["data"] = { undo: () => kept.n + 7 };
+console.log(await spawn(twice(reads)), kept.n);
