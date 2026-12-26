@@ -64,6 +64,18 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// The type to test `lhs` as in `bools[i] || b`, a `bool`: it is `b` where there is no element,
+    /// as where that is `false`.
+    pub(super) fn bool_element(
+        &mut self,
+        is_and: bool,
+        lhs: &ast::Expr,
+        exp: Option<TyId>,
+    ) -> Option<TyId> {
+        let b = self.cx.ty.bool_;
+        (!is_and && exp.is_none() && self.element_type(lhs) == Some(b)).then_some(b)
+    }
+
     /// `xs[i] as T | undefined` says that the element may be missing.
     pub(super) fn cast_asks(&mut self, e: &ast::Expr, ty: &ast::TypeExpr) {
         use ast::TypeExprKind as T;
@@ -124,6 +136,10 @@ impl FnCx<'_, '_> {
     /// `f`, in which the element read at `span` is of one that is there.
     pub(super) fn reading<R>(&mut self, span: Span, f: impl FnOnce(&mut Self) -> R) -> R {
         let asked = self.index_reads.values.remove(&span);
+        // Asked for by the `||` it is the left side of, too (`left_asks`).
+        if self.index_reads.open == Some(span) {
+            self.index_reads.open = None;
+        }
         let r = f(self);
         if asked {
             self.index_reads.values.insert(span);

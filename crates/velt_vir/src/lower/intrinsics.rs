@@ -186,7 +186,9 @@ impl FnLower<'_, '_> {
                 }
                 match self.presence_place(f, &p) {
                     Some(fp) => Operand::Copy(fp),
-                    None => ice("`FieldPresent` of a field without a presence flag"),
+                    // Asked of a spread's source of a type no proxy or view is of, which sema
+                    // can't tell (`source_gives`): a field its type requires is there.
+                    None => Self::ctrue(),
                 }
             }
             (I::PrintErr, _) => self.print(2, args),

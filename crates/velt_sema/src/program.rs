@@ -99,6 +99,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         freezable,
         disposed_explicitly,
         changes_held,
+        closure_changes,
         runs_code,
         code_written,
         code_writes_values,
@@ -121,6 +122,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         generator_throw,
         nothing_slots,
         any_calls_throw,
+        refusals_caught,
         proxy_field_errors,
         any_generators,
         any_generator_casts,
@@ -172,6 +174,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("freezable", set(freezable)),
         ("disposed_explicitly", set(disposed_explicitly)),
         ("changes_held", set(changes_held)),
+        ("closure_changes", set(closure_changes)),
         ("runs_code", set(runs_code)),
         ("code_written", set(code_written)),
         ("code_writes_values", one(code_writes_values)),
@@ -191,7 +194,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("generator_throw", one((generator_throw, nothing_slots))),
         (
             "any_calls_throw",
-            one((any_calls_throw, proxy_field_errors)),
+            one((any_calls_throw, proxy_field_errors, refusals_caught)),
         ),
         ("any_generators", one(any_generators)),
         ("any_generator_casts", one(any_generator_casts)),
@@ -278,7 +281,9 @@ fn build(
     let c_callbacks = c_callbacks(&cx);
     let string_sites = cx.string_sites();
     let code_written = crate::ownership::code_written(&cx);
-    let (extra_keys, extra_sources) = crate::extra_keys::program_types(&mut cx, &hooks_demanded);
+    let extended = crate::extra_keys::extended(&mut cx);
+    let (extra_keys, extra_sources) =
+        crate::extra_keys::program_types(&mut cx, &hooks_demanded, &extended);
     let source_members = match (&dyn_members, extra_keys.is_empty()) {
         (Some(m), false) => crate::extra_keys::source_members(&cx, m, &extra_keys),
         _ => vec![],
@@ -306,6 +311,7 @@ fn build(
         disposed_explicitly,
         unset_fields,
         changes_held,
+        closure_changes,
         reaches_writes,
         weak_crossed,
         glue_bodies,
@@ -324,7 +330,7 @@ fn build(
         ..
     } = cx;
     let any_fn_views = fn_views.into_program();
-    let object_views = object_impls.views.into_program(string_sites);
+    let object_views = (object_impls.views).into_program(extended, string_sites);
     let mut program = hir::Program {
         types: ty.table,
         defs: (defs.into_vec().into_iter())
@@ -342,6 +348,7 @@ fn build(
         freezable: objects.freezable.iter().copied().collect(),
         disposed_explicitly: disposed_explicitly.into_iter().collect(),
         changes_held: changes_held.into_iter().collect(),
+        closure_changes: closure_changes.into_iter().collect(),
         runs_code: reaches_writes.into_iter().collect(),
         code_written: code_written.classes.into_iter().collect(),
         code_writes_values: code_written.values,
@@ -363,6 +370,7 @@ fn build(
         generator_throw: gen_throw,
         nothing_slots: cx.nothing_slots,
         any_calls_throw,
+        refusals_caught: cx.refusals_caught,
         proxy_field_errors,
         any_generators,
         any_generator_casts,

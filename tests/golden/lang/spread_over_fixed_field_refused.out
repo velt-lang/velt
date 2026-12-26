@@ -1,0 +1,9 @@
+s: the value is not a "yes" (it is a string)
+n: the value is not a 5 (it is a number)
+b: the value is not a true (it is a boolean)
+z: the value is not a null (it is a number)
+w: the value is not a null (it is undefined)
+u: the value is not an undefined (it is null)
+v: the value is not a null | undefined (it is a number)
+e: the value is not an Only (it is a number)
+yes no

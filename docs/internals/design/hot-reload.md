@@ -211,6 +211,11 @@ optionally *code* to define:
 `velt_vir::fingerprint`, `Mode::HotReload`): each function key gets a 128-bit fingerprint of its
 code that does not depend on ids (async state aggregates are fingerprinted by name, so code
 embedding a child's state is recompiled through its reference to the child's pinned `poll` instead).
+A text that says where in the source something is (`StaticData::position`: the place an index error
+names, say) counts as a text and not by what it says, so an edit that only moves a function's lines
+leaves its code alone, `main`'s too. The code reads such a text through an object of its own, which a
+version of `velt dev` makes writable, and the swap writes the moved places into the objects of the
+running code (`dev/positions.rs`): its messages name the lines the source has now.
 Before classification, the `veltc` host compares lowering's counted types and the weak and proxy
 sets, and the types, it records for this comparison (`CountedSeed::representation_change`: `class
 Node is now counted`, `the identity of function values changed`). Then the restart rules run in
@@ -266,7 +271,7 @@ runtime keeps.
 - the reload tests in `tests/reload/`, run by `crates/veltc/tests/reload.rs` in JIT and `--exe`
   mode, with a probe asserting that no connection is refused. Each case is a sequence of saves
   with the expected outcome: swaps that keep state (`shared_counter`'s count continues,
-  `module_state_kept`), restarts with their reasons (`struct_field`, `signature_change`,
+  `module_state_kept`; `moved_lines` adds lines above a running `main`), restarts with their reasons (`struct_field`, `signature_change`,
   `closure_captures`, `counted_change`, `fn_identity_change`), a fix after a failed build, and
   `in_flight` (a slow request started before the swap answers from the old code while new
   requests get the new code).

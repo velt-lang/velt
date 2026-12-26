@@ -403,9 +403,9 @@ pub(crate) fn link_library(
     let key = parse_key(key).ok_or_else(|| format!("not a key: `{key}`"))?;
     let cache = crate::build_cache::cache().ok_or("the build cache is off")?;
     let root = crate::build_cache::root().ok_or("the build cache is off")?;
-    let dir = root.join("warm").join("hooks");
+    let dir = velt_build_cache::hooks_dir(&root);
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let lock_path = dir.join(format!("{}.lock", key.hex()));
+    let lock_path = velt_build_cache::hook_manifest(&dir, &key).with_extension("lock");
     let lock = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)

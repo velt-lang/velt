@@ -1,0 +1,105 @@
+// check: no leaks
+// A property of an object literal held as `any` that the module deletes may be absent (#6781): the
+// `delete` takes it off the object, through the `any` and through a cast, and the writes before it
+// reach the object too.
+type Tagged = { tag?: string };
+type Item = { tag?: string; n: number };
+type Always = { tag: string; n: number };
+type Kind = { tag: "x" | "y"; n: number };
+
+const a: any = { tag: "a", n: 9, z: 1 };
+const v = a as Tagged;
+v.tag = "q";
+console.log(a);
+delete v.tag;
+console.log(a, "tag" in a, Object.keys(a).length);
+
+const b: any = { tag: "b", n: 9 };
+delete b.tag;
+console.log(b, b.tag);
+b.tag = "again";
+console.log(b, JSON.stringify(b));
+delete b["tag"];
+console.log("tag" in b);
+
+// Within an object, in an array, of a function's result and in a class's field.
+const deep: any = { meta: { tag: "m", k: 1 }, list: [{ tag: "l", k: 2 }, { k: 3 }] };
+delete deep.meta.tag;
+for (const x of deep.list) {
+  delete x.tag;
+}
+console.log(JSON.stringify(deep));
+
+function load(): any {
+  return { id: 1, tag: "x", num: 2, flag: true, when: { y: 1 }, xs: [1] };
+}
+
+const row = load();
+delete row.num;
+delete row.flag;
+delete row.when;
+delete row.xs;
+console.log(row, row.num === undefined);
+row.num = 5;
+console.log(row.num + 1, row);
+
+class Holder {
+  held: any = { tag: "c", n: 1 };
+  drop(): void {
+    delete this.held.tag;
+  }
+}
+
+const holder = new Holder();
+holder.drop();
+console.log(holder.held);
+
+// What is given on after the `delete` is the one object.
+function send(i: Item): void {
+  console.log(JSON.stringify(i));
+}
+
+const raw: any = { tag: "a", n: 1, e: 0 };
+const item = raw as Item;
+delete item.tag;
+send(item);
+send(raw);
+console.log((raw as unknown) === (item as unknown));
+
+// Of an object within the one cast, and of the rows of an array in it.
+type Inner = { a?: number; b: number };
+type Outer = { in: Inner; rows: Inner[]; may?: Inner };
+const whole: any = { in: { a: 1, b: 2 }, rows: [{ a: 3, b: 4 }], may: { a: 5, b: 6 }, more: 0 };
+const outer = whole as Outer;
+outer.in.b = 7;
+delete outer.in.a;
+delete outer.rows[0].a;
+if (outer.may) {
+  delete outer.may.a;
+}
+console.log(JSON.stringify(whole));
+
+// Others with a property of the name are what they were, also at a type that always has it.
+const kept: any = { tag: "k", n: 1 };
+const always = kept as Always;
+always.tag = "l";
+always.n++;
+console.log(kept, always.tag.length, (always as unknown) === (kept as unknown));
+const some: any = { tag: "x", n: 1 };
+const kind = some as Kind;
+if (kind.tag === "x") {
+  kind.n = 4;
+}
+console.log(some);
+const { tag, ...rest } = kept;
+const copy = { ...kept };
+delete copy.tag;
+console.log(tag, rest, copy, kept);
+
+// A field that is always there and may hold `undefined` is none that may be absent: the object of a
+// declared type keeps it, and what is seen through the cast is without it.
+const fixed = { x: 1 as (number | undefined), y: { on: true } };
+const held: unknown = fixed;
+const loose = held as { x?: number; y: { on: boolean } };
+delete loose.x;
+console.log(Object.keys(loose), fixed.y.on);
