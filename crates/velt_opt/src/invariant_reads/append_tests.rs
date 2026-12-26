@@ -38,8 +38,8 @@ fn appending_loop(pad: usize) -> Program {
     let [i, s, l, r] = [(); 4].map(|_| fb.local(u));
     let c = fb.local(Ty::Bool);
     let [b0, head, body, app, latch, exit] = [(); 6].map(|_| fb.block());
-    let zero = |t| Operand::Const(Const::Int(0), t);
-    let three = Operand::Const(Const::Int(3), u);
+    let zero = |t| Operand::Const(Const::int(0), t);
+    let three = Operand::Const(Const::int(3), u);
     fb.assign(
         b0,
         h,
@@ -161,8 +161,8 @@ fn field_appending_loop() -> Program {
     let [i, s, l, r] = [(); 4].map(|_| fb.local(u));
     let c = fb.local(Ty::Bool);
     let [b0, head, body, app, latch, exit] = [(); 6].map(|_| fb.block());
-    let zero = |t| Operand::Const(Const::Int(0), t);
-    let three = Operand::Const(Const::Int(3), u);
+    let zero = |t| Operand::Const(Const::int(0), t);
+    let three = Operand::Const(Const::int(3), u);
     let xs = Rvalue::Aggregate(hdr, vec![zero(Ty::Ptr), three, zero(u)]);
     let h = fb.local(Ty::Agg(hdr));
     fb.assign(b0, h, xs);
@@ -253,8 +253,8 @@ fn nested_appending_loop() -> Program {
     let [k, i, s, l, r] = [(); 5].map(|_| fb.local(u));
     let c = fb.local(Ty::Bool);
     let [b0, oh, ob, ih, ib, app, il, ol, exit] = [(); 9].map(|_| fb.block());
-    let zero = |t| Operand::Const(Const::Int(0), t);
-    let three = Operand::Const(Const::Int(3), u);
+    let zero = |t| Operand::Const(Const::int(0), t);
+    let three = Operand::Const(Const::int(3), u);
     fb.assign(
         b0,
         h,

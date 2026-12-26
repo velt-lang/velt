@@ -26,6 +26,14 @@ type TargetCache = FxHashMap<(u8, u32, u32), Option<Vec<Target>>>;
 /// [`value_targets`] found so far.
 type ValueCache = FxHashMap<(Vec<TyId>, Read), Option<Vec<Target>>>;
 
+/// [`targets_by_name`] found so far, and the methods of the program and its packages, both per
+/// method name.
+#[derive(Default)]
+pub(in crate::ownership) struct ByName {
+    found: std::cell::RefCell<FxHashMap<String, Option<Vec<Target>>>>,
+    methods: std::cell::OnceCell<FxHashMap<String, Vec<DefId>>>,
+}
+
 /// How a function value is read, which says what a call through it may run
 /// ([`value_targets`]).
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -384,7 +392,7 @@ fn implementations(cx: &Ctx, lits: &Literals, iface: DefId, slot: u32) -> Option
     }
     let name = &cx.iface(iface)?.methods.get(slot as usize)?.name;
     let mut out = vec![];
-    for i in cx.impls.iter().filter(|i| i.iface == iface) {
+    for i in (cx.impls.iter()).filter(|i| i.iface == iface && cx.has_impl(i)) {
         let TyKind::Adt(d, _) = cx.ty.kind(i.ty) else {
             return None;
         };
@@ -703,19 +711,44 @@ crate::units::codec::enums! {
 /// either.
 pub(in crate::ownership) fn targets_by_name(
     cx: &Ctx,
-    lits: &Literals,
+    (lits, by_name): (&Literals, &ByName),
     callee: &Callee,
     recv: Option<TyId>,
 ) -> Option<Vec<Target>> {
     let (_, name) = method_name(cx, callee, recv)?;
-    let mut out: Vec<Target> = vec![];
+    if let Some(t) = by_name.found.borrow().get(&name) {
+        return t.clone();
+    }
+    let t = find_by_name(cx, lits, by_name.methods.get_or_init(|| methods(cx)), &name);
+    by_name.found.borrow_mut().insert(name, t.clone());
+    t
+}
+
+/// The methods of the program and its packages, by name.
+fn methods(cx: &Ctx) -> FxHashMap<String, Vec<DefId>> {
+    crate::check_work::add_lock_steps(cx.fn_defs.len() as u64);
+    let mut out: FxHashMap<String, Vec<DefId>> = FxHashMap::default();
     for &d in &cx.fn_defs {
         let info = cx.fn_info(d);
-        let named = info.name.rsplit_once('.').is_some_and(|(_, m)| m == name);
-        if info.this.is_some() && named && !cx.scopes[info.module].is_std {
-            out.push((d, 0));
+        if info.this.is_none() || cx.scopes[info.module].is_std {
+            continue;
+        }
+        if let Some((_, m)) = info.name.rsplit_once('.') {
+            out.entry(m.to_string()).or_default().push(d);
         }
     }
+    out
+}
+
+fn find_by_name(
+    cx: &Ctx,
+    lits: &Literals,
+    methods: &FxHashMap<String, Vec<DefId>>,
+    name: &str,
+) -> Option<Vec<Target>> {
+    let mut out: Vec<Target> = (methods.get(name).into_iter().flatten())
+        .map(|&d| (d, 0))
+        .collect();
     // The function types of the fields whose literals store another value (a parameter:
     // `{ fire: c }`): such a field may hold any function value of the program that fits it.
     let mut unknown: Vec<Vec<TyId>> = vec![];

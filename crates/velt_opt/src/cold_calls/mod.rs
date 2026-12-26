@@ -51,7 +51,7 @@ impl NoReturn {
         match callee {
             Callee::Func(f) => self.funcs.get(f.0 as usize)?.as_deref(),
             Callee::Extern(e) => self.externs.get(e.0 as usize)?.as_deref(),
-            Callee::Ptr { .. } => None,
+            Callee::Ptr(_) => None,
         }
     }
 }
@@ -87,7 +87,7 @@ pub(crate) fn run(no_return: &NoReturn, func: &mut Function) -> bool {
         let key = match callee {
             Callee::Func(f) => (Key::Func(f.0), *unwind, in_pad),
             Callee::Extern(e) => (Key::Extern(e.0), *unwind, in_pad),
-            Callee::Ptr { .. } => continue,
+            Callee::Ptr(_) => continue,
         };
         let after = &func.blocks[next.0 as usize];
         let dead_end = after.stmts.is_empty() && matches!(after.term, Terminator::Unreachable);
