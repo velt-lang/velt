@@ -23,8 +23,62 @@ use super::this_alias;
 use super::uses::{bind_aliases, inner_aliases, Access, Aliases, Collector, Place, Proj, Use};
 use rustc_hash::{FxHashMap, FxHashSet};
 
+thread_local! {
+    /// While a unit's bodies are looked at again for what a program could change
+    /// ([`says_what_is_open`]): 1, a call of an interface's method or of an overridden one may
+    /// replace what its arguments own; 2, one of any method a class of the program could override;
+    /// 3, any call.
+    static OPEN: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
+fn overridable(cx: &crate::ctx::Ctx, d: DefId) -> bool {
+    cx.try_fn(d)
+        .is_some_and(|f| f.owner.is_some() && f.kind == crate::defs::FnKind::Method)
+}
+
+/// With `VELT_UNITS_OPEN`, name function `d` of a unit when a `const` of `before` that is borrowed
+/// in `after` would be a share if a program supplied the methods it calls.
+fn says_what_is_open(
+    col: &Collector,
+    d: DefId,
+    locals: &[LocalDef],
+    shared: &[bool],
+    (before, after): (&Block, &Block),
+) {
+    let decided = format!("{after:?}");
+    for level in [1, 2, 3] {
+        OPEN.set(level);
+        let mut again = before.clone();
+        check_body(col, locals, shared, &mut again, &mut vec![]);
+        OPEN.set(0);
+        if format!("{again:?}") != decided {
+            let name = &col.cx.fn_info(d).name;
+            crate::units::at::units_say(format_args!("open {level} {name}"));
+            break;
+        }
+    }
+}
+
+/// [`check_body`] of function `d`, whose body is `body`; a check that makes a unit says with
+/// `VELT_UNITS_OPEN` whether a program could change the answer.
+pub(super) fn check_fn(
+    col: &Collector,
+    d: DefId,
+    shared: &[bool],
+    body: &mut Block,
+    out: &mut Vec<Diagnostic>,
+) {
+    let says = col.cx.units_stage == crate::units::Stage::Std
+        && std::env::var_os("VELT_UNITS_OPEN").is_some();
+    let before = says.then(|| body.clone());
+    check_body(col, col.locals, shared, body, out);
+    if let Some(before) = before {
+        says_what_is_open(col, d, col.locals, shared, (&before, body));
+    }
+}
+
 /// Check every by-reference `const` in function body `body` (nested blocks included).
-pub(super) fn check_body(
+fn check_body(
     col: &Collector,
     locals: &[LocalDef],
     shared: &[bool],
@@ -703,7 +757,23 @@ impl VisitMut for ValueCalls<'_, '_, '_> {
         if let Some(def) = self.col.held_call(callee) {
             self.captures(def, e.span);
         }
+        let open = OPEN.get();
         match callee {
+            Callee::Dyn { .. } | Callee::ParamMethod { .. } | Callee::Virtual { .. }
+                if open > 0 =>
+            {
+                self.arguments(args, u64::MAX)
+            }
+            Callee::Def(d, _) if open > 1 && overridable(self.col.cx, *d) => {
+                self.arguments(args, u64::MAX)
+            }
+            // A conversion, a print, a comparison: a `toString`, `valueOf` or `toJSON` of the
+            // program's, a trap or a getter.
+            Callee::Intrinsic(_) if open > 2 => {
+                let objects = (args.iter()).filter(|a| !primitive(self.col.cx, a.ty));
+                objects.for_each(|a| self.argument(a));
+            }
+            Callee::Def(..) if open > 2 => self.arguments(args, u64::MAX),
             Callee::Indirect(_) => args.iter().for_each(|a| self.argument(a)),
             Callee::Def(d, _) => {
                 let bits = self.col.value_params.of_args(*d, args.len());

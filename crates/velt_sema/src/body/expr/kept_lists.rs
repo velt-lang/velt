@@ -40,7 +40,6 @@ pub(crate) struct KeptLists {
     pub(super) open: Vec<super::jsx::open_spread::OpenAttrs>,
 }
 
-#[cfg(test)]
 impl KeptLists {
     pub(crate) fn len(&self) -> usize {
         self.lists.len() + self.open.len()
@@ -415,4 +414,12 @@ fn to_fill(cx: &mut Ctx) -> Vec<usize> {
         .filter(|(_, l)| matches!(cx.ty.kind(l.object), TyKind::Adt(d, _) if keeps(*d, l.spread)))
         .map(|(i, _)| i)
         .collect()
+}
+
+// The encoding of a finished unit (`units::codec`). Those of a package in std's unit are all written,
+// as the unit has `Proxy`, with which `to_fill` finds each, but for the spreads into a host element. A
+// program's own lists of the same type take them.
+crate::units::codec::structs! {
+    KeptList { def, object, out, entries, span, filled, spread }
+    KeptLists { lists, open }
 }

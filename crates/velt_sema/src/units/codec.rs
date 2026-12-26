@@ -585,6 +585,9 @@ pub(crate) trait Codec: Sized {
     fn enc(&self, w: &mut Writer);
     /// The value, or (once the reader failed) any value.
     fn dec(r: &mut Reader) -> Self;
+    /// How many entries each list in it holds, `at` being its place (`unit::saved_lists`): of a
+    /// struct's fields, not of a list's entries.
+    fn lists(&self, _at: &str, _out: &mut Vec<(String, usize)>) {}
 }
 
 /// `Codec` for structs: `Name { field, … }`, in declaration order (`Name<'_> { … }` for one
@@ -600,6 +603,13 @@ macro_rules! structs {
             fn dec(r: &mut $crate::units::codec::Reader) -> Self {
                 // Struct expression fields are evaluated in the order written.
                 $ty { $($f: $crate::units::codec::Codec::dec(r)),* }
+            }
+            fn lists(&self, at: &str, out: &mut Vec<(String, usize)>) {
+                let $ty { $($f),* } = self;
+                $(
+                    let at_field = format!("{at}.{}", stringify!($f));
+                    $crate::units::codec::Codec::lists($f, &at_field, out);
+                )*
             }
         }
     )*};
