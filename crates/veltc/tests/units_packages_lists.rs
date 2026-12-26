@@ -229,6 +229,9 @@ fn what_a_package_s_code_notes_is_saved_or_known_not_to_matter() {
         };
         let dir = tmp.join("libs").join(folder.file_name().unwrap());
         put(&dir.join("src/lib.velt"), &lib);
+        // Its other file, as in units_packages.rs.
+        let helper = "export function helper(n: number): number {\n  return n;\n}\n";
+        put(&dir.join("src/helper.velt"), helper);
         let name = folder.file_name().unwrap().to_string_lossy().into_owned();
         put(&dir.join("package.velt"), &format!("import type {{ Package }} from \"velt/package\";\n\nexport const pkg: Package = {{ name: \"{name}\", version: \"0.1.0\" }};\n"));
         libs.push(dir);
