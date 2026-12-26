@@ -52,7 +52,7 @@ async function main() {
   let replaced = true;
   try {
     await rename(other, path);
-  } catch (e) {
+  } catch (e: any) {
     if (e.code != "EPERM") {
       throw e;
     }
@@ -71,7 +71,7 @@ async function main() {
   try {
     const missing = await openRead(path, { start: 1 });
     missing.close();
-  } catch (e) {
+  } catch (e: any) {
     console.log(e.code);
   }
 }

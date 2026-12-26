@@ -1,6 +1,7 @@
 // velt/generate (internal): the generator host's loop (`serve`).
 
 import { readAllSync } from "velt/process";
+import { thrownMessage } from "velt/lang/hooks/thrown";
 import { JsonValue } from "velt/prelude/json/json_value";
 import { EnumMember } from "velt/generate/enum_member";
 import { Field } from "velt/generate/field";
@@ -194,7 +195,7 @@ export function serve(generators: GeneratorEntry[]): void {
       try {
         g.run(req, out);
       } catch (e) {
-        s.report("error", p.name, -1, `the generator of \`${p.fn}\` threw: ${e.message}`);
+        s.report("error", p.name, -1, `the generator of \`${p.fn}\` threw: ${thrownMessage(e)}`);
       }
       s.frame(`body ${p.name}`, out.takeBody());
       const helpers = out.takeHelpers();

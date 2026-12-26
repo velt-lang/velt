@@ -1,0 +1,2 @@
+caught_error_member.velt:4:42: error: no field `code` on type `Error`
+  = note: a caught error is an `Error`: test its class before reading more, `if (e instanceof HttpError)`

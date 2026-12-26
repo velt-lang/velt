@@ -92,6 +92,10 @@ pub(crate) fn check_locked(cx: &mut Ctx) -> WeakCrossings {
             named_callback(cx, &summaries, g, span);
         }
     }
+    // Asked now: `check_callback` takes the bodies it looks at out of their definitions.
+    if !reads.is_empty() {
+        crate::names_errors::carries_values(cx);
+    }
     let lock_tys = program_lock_types(cx, &reads);
     let mut done = FxHashSet::default();
     let mut reported = FxHashSet::default();

@@ -7,12 +7,14 @@
 //!   and in a `.ts` file, `e` is the thrown value: `const e: unknown = <caught>`.
 //! - An `Error` that becomes an `unknown` or `any` is the value it holds (`thrownInside`), so a
 //!   promise's handler or a function that takes an `unknown` gets the value too.
+//! - `e.message` of an `Error` is `thrownMessage(e)`: the value is asked for its text when somebody
+//!   reads it, not when it is thrown.
 
 use velt_common::std_hooks::{hook_index as ix, HOOKS};
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
-use crate::body::FnCx;
+use crate::body::{FnCx, Want};
 use crate::hir::{self, ExprKind as H, TyId, TyKind};
 
 impl FnCx<'_, '_> {
@@ -51,11 +53,26 @@ impl FnCx<'_, '_> {
         let Some(any) = self.cx.any_type() else {
             return h;
         };
-        // Its message is the value's text, which reads members through `any` as `String(value)`
-        // does (`any_text.rs`).
-        self.note_dyn_members();
+        // Its text, which a plain `catch` may read, calls its `toString` through an `any`.
+        if !self.is_primitive(h.ty) {
+            self.note_dyn_members();
+        }
         let h = self.coerce(h, any);
         self.std_call(&HOOKS[ix::thrown_error], h, span)
+    }
+
+    /// `obj.message` of an `Error`, which may stand for a thrown value. `Err` gives any other `obj`
+    /// back.
+    pub(super) fn thrown_message(
+        &mut self,
+        obj: hir::Expr,
+        want: Want,
+        span: Span,
+    ) -> Result<hir::Expr, hir::Expr> {
+        if want == Want::BorrowMut || !self.is_plain_error(obj.ty) {
+            return Err(obj);
+        }
+        Ok(self.std_call(&HOOKS[ix::thrown_message], obj, span))
     }
 
     /// The note of a member `name` that `Error` (`t`) doesn't have: a caught error is an `Error`, whose
@@ -80,7 +97,7 @@ impl FnCx<'_, '_> {
     }
 
     /// Is `t` the class `Error` itself, where a caught error is one?
-    pub(super) fn is_plain_error(&mut self, t: TyId) -> bool {
+    pub(crate) fn is_plain_error(&mut self, t: TyId) -> bool {
         self.error_rules() && Some(t) == self.error_ty()
     }
 
@@ -105,6 +122,74 @@ impl FnCx<'_, '_> {
             (l, frame) = (c.outer, up);
         }
         frame.plain_catch.contains(&l)
+    }
+
+    /// The handler `a` of a rejection whose parameter has a type of its own (`(e: MyError) => …`, or
+    /// the name of such a function), as TypeScript takes it: `(r) => a(reasonAs<MyError>(r))`, which
+    /// rejects with a `TypeError` when the `reason` is another value.
+    pub(super) fn typed_handler(&mut self, a: &ast::Expr, reason: TyId) -> Option<ast::Expr> {
+        if !self.is_plain_error(reason) {
+            return None;
+        }
+        let (written, ty) = match super::args::as_arrow(a).map(|e| &e.kind) {
+            Some(ast::ExprKind::Arrow { params, .. }) => {
+                let written = params.first().filter(|p| !p.rest)?.ty.as_ref()?;
+                // Its errors are the arrow's own to report.
+                let before = self.cx.diags.len();
+                let ty = self.resolve(written);
+                self.cx.diags.truncate(before);
+                (vec![written.clone()], ty)
+            }
+            _ if super::callback::is_name(a) => {
+                let t = self.trial_type(a)?;
+                let TyKind::FnPtr { params, rest, .. } = self.cx.ty.kind(t) else {
+                    return None;
+                };
+                (vec![], *params.first().filter(|_| !rest)?)
+            }
+            _ => return None,
+        };
+        let takes = |cx: &mut Self, t: TyId| cx.cx.dynamic(t).is_some() || cx.is_plain_error(t);
+        let members = self.cx.union_members(ty).unwrap_or_else(|| vec![ty]);
+        if self.cx.ty.has_error(ty) || members.into_iter().any(|t| takes(self, t)) {
+            return None;
+        }
+        let span = a.span;
+        let name = ast::Ident {
+            name: "<reason>".into(),
+            span,
+        };
+        let synth = super::callback::synth;
+        let read = synth(ast::ExprKind::Ident(name.clone()), span);
+        let call = |callee: ast::Expr, type_args, arg| ast::ExprKind::Call {
+            callee: Box::new(callee),
+            type_args,
+            args: vec![arg],
+            optional: false,
+        };
+        let hook = ast::Ident {
+            name: HOOKS[ix::reason_as].qualified().to_string(),
+            span,
+        };
+        let hook = synth(ast::ExprKind::Ident(hook), span);
+        let typed = synth(call(hook, written, read), span);
+        let param = ast::ArrowParam {
+            name,
+            pattern: None,
+            ty: None,
+            default: None,
+            optional: false,
+            rest: false,
+        };
+        let arrow = ast::ExprKind::Arrow {
+            type_params: vec![],
+            params: vec![param],
+            ret: None,
+            throws: None,
+            body: ast::ArrowBody::Expr(Box::new(synth(call(a.clone(), vec![], typed), span))),
+            is_async: false,
+        };
+        Some(synth(arrow, span))
     }
 
     /// What a handler of a rejection gets for `reason` where its parameter has no type: an `any` in
@@ -209,7 +294,7 @@ impl FnCx<'_, '_> {
         if none || !self.error_rules() || !matches!(e.kind, ast::ExprKind::Ident(_)) {
             return false;
         }
-        let h = self.expr(e, None, crate::body::Want::Borrow);
+        let h = self.expr(e, None, Want::Borrow);
         self.tests_caught(&h, what, span)
     }
 

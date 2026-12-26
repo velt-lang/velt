@@ -74,6 +74,9 @@ impl Ctx<'_> {
             TyKind::Dyn(..) | TyKind::FnPtr { .. } | TyKind::Closure(_) | TyKind::Param(_) => {
                 return false
             }
+            // The error of a promise that says nothing: what a spawned call is known to throw
+            // crosses by itself (`crate::spawned_errors`).
+            TyKind::Promise(v, e) if self.ty.table.one_error == Some(e) => vec![(v, walk)],
             // Every copy of a `shared` shares its lock.
             TyKind::Shared(_) if walk == LockWalk::Unshared => return false,
             TyKind::Adt(d, _) if Some(d) == self.mutex_ty() || Some(d) == self.rwlock_ty() => {

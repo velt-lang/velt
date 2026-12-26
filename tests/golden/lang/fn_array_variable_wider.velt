@@ -1,0 +1,32 @@
+// An array of async arrows held in a variable that reject with one class, passed where another call
+// passes arrows that reject with another: it is the same array, and each call's rejection arrives.
+function all(fns: (() => Promise<number>)[]): Promise<number[]> {
+  return Promise.all(fns.map((f) => f()));
+}
+
+async function main() {
+  const fs = [
+    async () => 5,
+    async () => {
+      throw new RangeError("r");
+    },
+  ];
+  try {
+    await all(fs);
+  } catch (e) {
+    console.log(e.name, e.message);
+  }
+  try {
+    await all([
+      async () => {
+        throw new Error("e");
+      },
+    ]);
+  } catch (e) {
+    console.log(e.name, e.message);
+  }
+  fs.pop();
+  console.log(await all(fs));
+}
+
+main();

@@ -139,13 +139,13 @@ function main() {
     for (const line of new File("failing", ["x", "y", "z"], 2)) {
       console.log("read", line);
     }
-  } catch (e) {
+  } catch (e: any) {
     console.log("caught", e.message, e.line);
   }
   try {
     console.log("count", count(file("count")));
     console.log("count", count(new File("bad", ["x"], 0)));
-  } catch (e) {
+  } catch (e: any) {
     console.log("count failed at line", e.line);
   }
 }

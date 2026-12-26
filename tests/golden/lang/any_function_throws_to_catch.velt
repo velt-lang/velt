@@ -1,0 +1,20 @@
+// A `catch` takes what a throwing function called through an `any` throws, at the call and through a
+// function around it (#7066).
+function positive(n: number): number {
+  if (n < 0) {
+    throw new Error("negative: " + n);
+  }
+  return n;
+}
+const f: any = positive;
+try {
+  f(-4);
+} catch (e) {
+  console.log("direct", e.message);
+}
+function g(n: number): number { return f(n) as number; }
+try {
+  g(-4);
+} catch (e) {
+  console.log("g", e.message);
+}

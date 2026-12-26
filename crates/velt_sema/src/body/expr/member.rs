@@ -99,7 +99,8 @@ impl FnCx<'_, '_> {
             Err(obj) => obj,
         };
         if prop.name == "message" {
-            match self.error_message_read(obj, want, span) {
+            let read = self.thrown_message(obj, want, span);
+            match read.or_else(|obj| self.error_message_read(obj, want, span)) {
                 Ok(h) => return Some(h),
                 Err(o) => obj = o,
             }

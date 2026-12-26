@@ -1,0 +1,14 @@
+// A field of a function type declared again in a subclass, in a program with a `try`: a function type
+// has no error type of its own (#7360).
+class Base {
+  by: (x: number) => number = (x) => x;
+}
+
+class Later extends Base {
+  by: (x: number) => number = (x) => x + 1;
+}
+
+try {
+  console.log("t");
+} catch {}
+console.log(new Later().by(1));

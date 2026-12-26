@@ -15,59 +15,59 @@ type N = Num | number;
 
 function fail(k: number): void throws Str | string {
   if (k === 1) {
-    throw Str.Off;
+    throw Str.Off as any;
   }
-  throw "text";
+  throw "text" as any;
 }
 
 for (const k of [0, 1]) {
   try {
     fail(k);
-  } catch (e) {
+  } catch (e: any) {
     console.log(e, e === Str.Off, e === "text");
   }
 }
 
 async function g(k: number): Promise<number> throws Str | string {
   if (k) {
-    throw Str.Off;
+    throw Str.Off as any;
   }
-  throw "text";
+  throw "text" as any;
 }
 
 for (const k of [0, 1]) {
   try {
     await g(k);
-  } catch (e) {
+  } catch (e: any) {
     console.log(e, e === Str.Off);
   }
 }
 
 function failN(k: number): void throws N | Error {
   if (k === 1) {
-    throw Num.B;
+    throw Num.B as any;
   }
   if (k === 2) {
     throw new Error("q");
   }
-  throw 9;
+  throw 9 as any;
 }
 
 for (const k of [0, 1, 2]) {
   try {
     failN(k);
-  } catch (e) {
+  } catch (e: any) {
     console.log(String(e), e === Num.B);
   }
 }
 
 function failS(k: number): void throws string {
-  throw "s";
+  throw "s" as any;
 }
 
 function both(k: number): void throws Str | string {
   if (k) {
-    throw Str.On;
+    throw Str.On as any;
   }
   failS(k);
 }

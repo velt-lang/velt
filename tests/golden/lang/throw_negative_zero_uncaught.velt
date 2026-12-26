@@ -3,5 +3,5 @@
 // (#1265): `throw -0` reports `Uncaught 0`, though `console.log(-0)` prints `-0`.
 function main() {
   console.log(-0);
-  throw -0;
+  throw -0 as any;
 }

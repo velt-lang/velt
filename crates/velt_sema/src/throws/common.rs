@@ -126,6 +126,15 @@ pub(crate) fn thrown_error(cx: &Ctx) -> Option<crate::hir::DefId> {
     }
 }
 
+/// `thrownInside`, in a program that has it.
+pub(crate) fn thrown_inside(cx: &Ctx) -> Option<crate::hir::DefId> {
+    use velt_common::std_hooks::{hook_index as ix, HOOKS};
+    match common().rules {
+        true => cx.prelude_fn(&HOOKS[ix::thrown_inside].qualified()),
+        false => None,
+    }
+}
+
 /// The argument of `x` where it is a call of `wrap`, else `x`.
 pub(crate) fn unwrapped(
     x: &crate::hir::Expr,

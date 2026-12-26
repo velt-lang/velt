@@ -8,7 +8,7 @@ function report(what: string, dir: string, run: () => void) {
   try {
     run();
     console.log(what, "ok");
-  } catch (e) {
+  } catch (e: any) {
     console.log(what, e.code, e.message.replace(dir, "<dir>"));
   }
 }
@@ -30,13 +30,13 @@ async function main() {
 
   try {
     await fs.rm(`${dir}/a`);
-  } catch (e) {
+  } catch (e: any) {
     console.log("async", e.code);
   }
   await fs.rm(`${dir}/a`, { recursive: true });
   try {
     await fs.rm(`${dir}/a`);
-  } catch (e) {
+  } catch (e: any) {
     console.log("async", e.code);
   }
   await fs.rm(`${dir}/a`, { recursive: true, force: true });

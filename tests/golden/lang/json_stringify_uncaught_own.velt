@@ -6,7 +6,7 @@ class Mine {
 }
 class C {
   toJSON(): string {
-    throw new Mine();
+    throw new Mine() as any;
   }
 }
 console.log("before");

@@ -1,6 +1,7 @@
-// A written `throws` clause (on a function, an interface method, a base method or a function
-// type) bounds what may be thrown.
+// A written `throws` clause (on a function, an interface method or a base method) bounds what may be
+// thrown. On a function type it only tells the reader: `narrow` may throw a `Forbidden`.
 class NotFound extends Error {}
+
 class Forbidden extends Error {}
 
 function load(id: string): string throws NotFound {

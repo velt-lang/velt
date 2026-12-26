@@ -48,7 +48,7 @@ run(
   "strings",
   () => strs.map((s: any) => {
     if (s === "b") {
-      throw "text";
+      throw "text" as any;
     }
     return s + s;
   }),
@@ -173,7 +173,7 @@ sorts(
   "str",
   () => ws.sort((a: any, b: any) => {
     if (a === "c" || b === "c") {
-      throw "C";
+      throw "C" as any;
     }
     return a < b ? -1 : 1;
   }),

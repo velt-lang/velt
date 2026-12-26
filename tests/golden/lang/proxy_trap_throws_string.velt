@@ -3,7 +3,7 @@
 const p: any = new Proxy({ a: 1 }, {
   get(t, k, r) {
     if (k === "bad") {
-      throw "a string";
+      throw "a string" as any;
     }
     return Reflect.get(t, k, r);
   },

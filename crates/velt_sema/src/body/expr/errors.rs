@@ -191,15 +191,19 @@ impl FnCx<'_, '_> {
             ast::PatternKind::Ident(n) => !only_rethrown(blk, &n.name),
             _ => true,
         });
-        if self.error_rules() && read && !self.catches_nothing(&srcs) {
-            if let Some(t) = self.cx.common_error() {
-                return match pat.and_then(|p| Some((p, self.catches_value(p)?))) {
-                    Some((p, ty)) => {
-                        let (whole, blk) = value_bound(p, ty, blk);
-                        self.handler(srcs, Some(&whole), &blk, (t, false), span)
-                    }
-                    None => self.handler(srcs, pat, blk, (t, false), span),
-                };
+        if self.error_rules() && read {
+            // `e: unknown` is the thrown value whatever is known to throw (a runtime fault too).
+            let value = pat.and_then(|p| Some((p, self.catches_value(p)?)));
+            let fault = self.catches_nothing(&srcs);
+            match (self.cx.common_error(), value) {
+                (Some(t), Some((p, ty))) => {
+                    let (whole, blk) = value_bound(p, ty, blk);
+                    return self.handler(srcs, Some(&whole), &blk, (t, fault), span);
+                }
+                (Some(t), None) if !fault => {
+                    return self.handler(srcs, pat, blk, (t, false), span);
+                }
+                _ => {}
             }
         }
         // (With one error type for all also one without a variable: what it catches isn't known.)
