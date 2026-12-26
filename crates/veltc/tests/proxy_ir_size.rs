@@ -186,8 +186,11 @@ const PRINTS_ANY: &str = "const a: any = { a: 1 };\nconsole.log(a.a);\n";
 /// Windows (80,189 before), 78,242 on Linux (77,376 before). About 660 more since an error prints as
 /// in Node, without the call places (#7478): inspect_layout_parse's `container` +730 and `entry` -468,
 /// and inspect_layout_width's `utf16Units` (276), a function of its own: 81,822 on Windows, 79,021 on
-/// Linux (78,361 before). A real build links them prebuilt.
-const PRINTS_ANY_BUDGET: usize = 82_600;
+/// Linux (78,361 before). 1,653 more on Windows since std's callers of `joinedText`
+/// (std/lang/string/text_parts.velt) always have it inlined, so that a program is the same whatever
+/// the build cache holds (#7569): 83,475 there. LLVM inlined it on Linux before too, which stays at 79,021.
+/// A real build links them prebuilt.
+const PRINTS_ANY_BUDGET: usize = 84_200;
 
 #[test]
 fn printing_an_any_stays_within_its_budget() {
