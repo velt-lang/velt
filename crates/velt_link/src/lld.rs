@@ -51,7 +51,10 @@ fn coff_args(req: &LinkRequest, kit: &Kit) -> Result<Vec<OsString>, String> {
     if req.release {
         args.extend(["/OPT:REF", "/OPT:ICF"].map(OsString::from));
     } else {
-        args.extend(["/DEBUG", "/OPT:REF", "/IGNORE:longsections"].map(OsString::from));
+        // Without folding, which `/OPT:REF` brings along: the cycle collector tells types apart
+        // by the addresses of their trace glue (velt_vir `glue/cycle_desc.rs`).
+        let args_of = ["/DEBUG", "/OPT:REF", "/OPT:NOICF", "/IGNORE:longsections"];
+        args.extend(args_of.map(OsString::from));
     }
     args.push(path_arg("/OUT:", req.output));
     args.push(path_arg("/LIBPATH:", &kit.dir));
@@ -258,6 +261,7 @@ mod tests {
             "/NODEFAULTLIB",
             crate::WINDOWS_STACK,
             "/DEBUG",
+            "/OPT:NOICF",
             // Cranelift's DWARF stays in the executable, beside the PDB.
             "/IGNORE:longsections",
             "/OUT:out",
