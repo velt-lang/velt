@@ -12,8 +12,7 @@
 //! - Drop elaboration: a droppable local whose ownership changes inside a conditional region gets
 //!   a Bool drop flag (flags.rs); all others are tracked statically during lowering.
 //! - Async functions (M3) become poll/drop state machines (async_fn/); JSON glue lives in json/.
-//! - Source locations (srcloc.rs): with a source map every statement records its HIR node's
-//!   location, and panics name theirs (track_caller.rs for std helpers such as `unwrap`).
+//! - Locations (srcloc.rs) of statements, with a source map; panics name theirs (track_caller.rs).
 
 mod abi;
 mod adapters;
