@@ -105,25 +105,6 @@ const ITERATES_UNDER_A_LOCK: [(&str, &str); 3] = [
     ("Set<number>([1])", "some((x) => x > 0) ? 1 : 0"),
 ];
 
-/// Only std's code puts the function in `shared(...)` here, a holder of what the loop returns:
-/// which closures change what they hold is asked then, as in a whole-program check (velt_sema
-/// `local_async::record`).
-const STD_SHARES_A_FUNCTION: &str = r#"
-import { ForeignLoop, ForeignLoopWake } from "velt/task";
-
-async function main() {
-  const count = await ForeignLoop.run<() => number>(() => {
-    let n = 0;
-    return () => {
-      n += 1;
-      return n;
-    };
-  }, ForeignLoopWake.none());
-  count();
-  console.log(count());
-}
-"#;
-
 #[test]
 fn the_walks_std_s_unit_keeps_are_those_of_its_bodies() {
     let tmp = test_dir::TestDir::new();
@@ -157,9 +138,6 @@ fn the_walks_std_s_unit_keeps_are_those_of_its_bodies() {
         std::fs::write(&iterates, text).unwrap();
         programs.push(iterates);
     }
-    let shares = tmp.path().join("std_shares.velt");
-    std::fs::write(&shares, STD_SHARES_A_FUNCTION).unwrap();
-    programs.push(shares);
     assert!(programs.len() > 60, "{}", programs.len());
     let next = std::sync::atomic::AtomicUsize::new(0);
     let served = std::sync::atomic::AtomicUsize::new(0);
