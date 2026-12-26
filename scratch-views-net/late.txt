@@ -1,0 +1,15 @@
+array_rest_generic_write_refused.velt
+call_signature_set_generic_identity_error.velt
+errors/define_property_any_cast_lacks_other.velt
+errors/generic_fn_value_compared.velt
+errors/lock_hidden_param_any.velt
+errors/lock_shared_by_value.velt
+errors/lock_shared_by_value_generic.velt
+errors/mutex_with_generic_resource_from_caller.velt
+errors/object_is_frozen_generic_refused.velt
+errors/spread_type_param_instance.velt
+errors/type_too_large.velt
+errors/undefined_lowering.velt
+generic_cast_lacks_member.velt
+generic_cast_lacks_nested.velt
+generic_cast_lacks_optional.velt
