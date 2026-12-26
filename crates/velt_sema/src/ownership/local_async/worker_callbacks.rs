@@ -47,6 +47,22 @@ pub(super) fn named_fn(cx: &Ctx, b: &Block, e: &Expr) -> Option<DefId> {
     }
 }
 
+/// [`named_fn`], with the functions the constants of `b` hold in `constants` once one is asked for:
+/// a body with many calls is walked for them once.
+pub(super) fn named_fn_in(
+    cx: &Ctx,
+    b: &Block,
+    e: &Expr,
+    constants: &mut Option<rustc_hash::FxHashMap<crate::hir::LocalId, DefId>>,
+) -> Option<DefId> {
+    match shared(e).kind {
+        E::Local(l, _) => (constants.get_or_insert_with(|| named(cx, b)))
+            .get(&l)
+            .copied(),
+        _ => named_fn(cx, b, e),
+    }
+}
+
 /// Is `callee` a std collection's method that runs its callback before it returns
 /// (`items.forEach((x) => …)`), or `new Promise`, whose executor it runs at once?
 pub(super) fn runs_callbacks_now(cx: &Ctx, callee: &Callee) -> bool {
