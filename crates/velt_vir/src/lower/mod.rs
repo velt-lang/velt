@@ -251,6 +251,7 @@ mod param_attrs;
 mod part_copies;
 mod pattern;
 mod place;
+mod plain_tuples;
 mod primitive_guard;
 mod program;
 mod promise_payloads;
@@ -515,9 +516,6 @@ struct FnLower<'c, 'h> {
     /// The closure literal a `with`, `write` or `read` is about to call, and the read mode its
     /// code runs in.
     lock_callback: Option<(DefId, LkMode)>,
-    /// The function value of the adapter being made for a borrowed argument, which the adapter's
-    /// environment refers to and doesn't own (closure/lent_adapter.rs).
-    lent_capture: Option<crate::vir::Operand>,
     /// The owned arguments being lowered go into the caller's containers in a `read` callback
     /// (call.rs `call_def`, caller_stores.rs `keep_for_caller`).
     args_to_caller: bool,
@@ -587,6 +585,8 @@ struct FnLower<'c, 'h> {
     /// While binding a pattern: what the code that runs while its names live writes (`None`:
     /// anything, replaceable.rs).
     part_stores: Option<std::rc::Rc<callee_stores::Stores>>,
+    /// The variables that hold tuples known not to be views (plain_tuples.rs).
+    plain_tuples: FxHashSet<vir::Local>,
     /// The function instance lowered, for what it writes (none for a closure, an async function
     /// or a generator, which others' code runs between the parts of).
     instance: Option<replaceable::CalleeId>,
@@ -710,6 +710,8 @@ struct FnLower<'c, 'h> {
     held_targets: Vec<(usize, Operand)>,
     /// The `for (let …)` loops around the code (loop_cells.rs).
     for_heads: Vec<velt_sema::for_head::ForHead>,
+    /// How many loop conditions the code is in (async_fn/suspend.rs `awaits_anew`).
+    loop_conds: u32,
     /// The object the target being formed again lies in, read before the right-hand side, by the
     /// address of its HIR expression (assign_target.rs `place_after`).
     pinned_base: Option<(usize, Place)>,

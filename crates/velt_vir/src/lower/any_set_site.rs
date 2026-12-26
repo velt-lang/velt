@@ -333,6 +333,16 @@ impl FnLower<'_, '_> {
         true
     }
 
+    /// The `TypeError` with the message in the `any` at `text`, thrown to a `catch` of this function
+    /// that takes it, or reported as uncaught. Ends the block.
+    pub(super) fn write_refused(&mut self, text: &Place) {
+        if !self.throw_write_refused(text.clone()) {
+            // A string in an `any`: its data is the string's address.
+            let text = Operand::Copy(proj(text, Proj::Field(0)));
+            self.type_error_key_fault("", &text, "");
+        }
+    }
+
     /// `written`, a `bool`, made `false`.
     fn set_refused(&mut self, written: Option<&Place>) {
         if let Some(w) = written {
@@ -370,11 +380,7 @@ impl FnLower<'_, '_> {
             }
             self.goto(good);
         } else {
-            if !self.throw_write_refused(vp.clone()) {
-                // A string in an `any`: its data is the string's address.
-                let text = Operand::Copy(proj(vp, Proj::Field(0)));
-                self.type_error_key_fault("", &text, "");
-            }
+            self.write_refused(vp);
         }
         self.switch_to(no);
     }

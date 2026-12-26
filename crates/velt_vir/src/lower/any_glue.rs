@@ -167,7 +167,9 @@ impl FnLower<'_, '_> {
         // through `any` throw, and as uncaught in another (any_threw.rs).
         let throws = self.cx.error_ty(Some(throws));
         self.any_fn_code = Some(Operand::Copy(proj(fp, Proj::Field(0))));
-        let slots = self.any_method_params(None, rest, (argv, argc), &params);
+        let slots = self.refusing_args((argv, argc), out, |lw| {
+            lw.any_method_params(None, rest, (argv, argc), &params)
+        });
         self.any_fn_code = None;
         let held = field.then(|| {
             let v = self.share_value(Operand::Copy(fp.clone()), fty);
@@ -355,17 +357,7 @@ impl FnLower<'_, '_> {
                 match (m.kind, self.ready_with(ty, &m, throwing)) {
                     (DynMemberKind::Getter, Some(r)) => {
                         let this = self.any_this(data, ty);
-                        match self.slot_catches(r.throws) {
-                            // Its error boxed into `*out`, the slot returning `ST_THREW`
-                            // (any_threw.rs; #3926).
-                            Some(e) => {
-                                let v = self.call_catching(e, &outp, vec![], |s| {
-                                    s.invoke_ready(&r, this, vec![])
-                                });
-                                self.any_box_result(v, &r, &outp);
-                            }
-                            None => self.any_invoke(&r, this, vec![], &outp),
-                        }
+                        self.any_invoke(&r, this, vec![], &outp);
                         self.ret_status(ST_OK);
                     }
                     // A method read as a value: in a program with proxies, the unbound method
@@ -626,7 +618,9 @@ impl FnLower<'_, '_> {
                         .map(|t| self.cx.subst(t, &r.targs))
                         .collect();
                     let miss = self.any_lookup(r.def, &params);
-                    let args = self.any_method_params(Some(r.def), m.rest, (argv, argc), &params);
+                    let args = self.refusing_args((argv, argc), &outp, |lw| {
+                        lw.any_method_params(Some(r.def), m.rest, (argv, argc), &params)
+                    });
                     self.cast_fail.miss = None;
                     let this = self.any_this(data, ty);
                     match self.slot_catches(r.throws) {

@@ -57,6 +57,13 @@ impl super::Cx<'_> {
             .collect()
     }
 
+    /// Is no object of another type copied to `ty` (`ObjectViews::uncopied`)?
+    pub(super) fn uncopied(&mut self, ty: TyId) -> bool {
+        let hir = self.hir;
+        let ty = self.canon(ty);
+        (hir.object_views().uncopied.iter()).any(|&t| self.canon(t) == ty)
+    }
+
     /// Is the conversion of a value written at `span`, in the function being lowered, one of
     /// `Program::object_views`?
     pub(super) fn view_site(&self, span: Span) -> bool {

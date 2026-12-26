@@ -61,8 +61,6 @@ impl<'a> visit::Visit<'a> for MayThrow {
 const OWN_JSON_THROWS: u16 = 1 << 14;
 const OWN_GETTER_THROWS: u16 = 1 << 13;
 const GETTER_THROWS: u16 = 1 << 12;
-/// A setter of an object or a class may throw.
-const SETTER_THROWS: u16 = 1 << 11;
 
 /// What the code gives objects that `JSON.stringify` runs and that may throw, as the bits above: a
 /// member `toJSON` of an object's own (in an object literal, as a class's field, by an assignment,
@@ -107,16 +105,11 @@ impl OwnCode {
 
 /// The function of `get k() { … }` in an object literal, whose value the parser gives.
 fn getter_fn(value: &ast::Expr) -> Option<&ast::Expr> {
-    accessor_fn(value, ast::OBJECT_GET_FN)
-}
-
-/// The function of the accessor in an object literal that the parser writes as a call of `named`.
-fn accessor_fn<'e>(value: &'e ast::Expr, named: &str) -> Option<&'e ast::Expr> {
     let ast::ExprKind::Call { callee, args, .. } = &value.kind else {
         return None;
     };
-    let is = matches!(&callee.kind, ast::ExprKind::Ident(f) if f.name == named);
-    args.first().filter(|_| is)
+    let get = matches!(&callee.kind, ast::ExprKind::Ident(f) if f.name == ast::OBJECT_GET_FN);
+    args.first().filter(|_| get)
 }
 
 /// The `get` functions of the property descriptors in an argument of `Object.defineProperty`.
@@ -127,8 +120,6 @@ impl<'a> visit::Visit<'a> for Descriptors<'_> {
         if let ast::ExprKind::Object(props) = &e.kind {
             let throws = props.iter().any(|p| self.0.member(p, "get") == Some(true));
             self.0.note(OWN_GETTER_THROWS | GETTER_THROWS, throws);
-            let throws = props.iter().any(|p| self.0.member(p, "set") == Some(true));
-            self.0.note(SETTER_THROWS, throws);
         }
     }
 }
@@ -142,9 +133,6 @@ impl<'a> visit::Visit<'a> for OwnCode {
             }
             for m in c.methods.iter().filter(|m| m.is_getter) {
                 self.note(GETTER_THROWS, MayThrow::block(&m.decl.body, self.reads));
-            }
-            for m in c.methods.iter().filter(|m| m.is_setter) {
-                self.note(SETTER_THROWS, MayThrow::block(&m.decl.body, self.reads));
             }
         }
     }
@@ -168,10 +156,6 @@ impl<'a> visit::Visit<'a> for OwnCode {
                     if let Some(f) = getter {
                         self.note(OWN_GETTER_THROWS | GETTER_THROWS, self.value(f));
                     }
-                    if let ast::ObjectProp::KeyValue(_, v) = p {
-                        let setter = accessor_fn(v, ast::OBJECT_SET_FN);
-                        self.note(SETTER_THROWS, setter.is_some_and(|f| self.value(f)));
-                    }
                     self.note(OWN_JSON_THROWS, self.member(p, TO_JSON) == Some(true));
                 }
             }
@@ -190,17 +174,6 @@ impl<'a> visit::Visit<'a> for OwnCode {
 }
 
 impl FnCx<'_, '_> {
-    /// Has the program a getter, of an object or a class, that may throw?
-    pub(crate) fn program_getter_throws(&mut self) -> bool {
-        self.program_facts() & GETTER_THROWS != 0
-    }
-
-    /// Has the program an accessor of that kind that may throw? A typed value that is a view of an
-    /// object with accessors runs them.
-    pub(super) fn program_accessor_throws(&mut self, write: bool) -> bool {
-        self.program_facts() & if write { SETTER_THROWS } else { GETTER_THROWS } != 0
-    }
-
     /// What [`OwnCode`] finds, looked for once per check with the program's traps
     /// ([`Self::program_facts`]).
     pub(super) fn find_json_code(&self) -> u16 {

@@ -1,3 +1,4 @@
+// check: no leaks
 // The ways out of a function an error takes share the code that gives back what it owns: every
 // place that throws leaves with the same order of `using` disposals, the same `finally` blocks
 // and the same error as before, whatever was made by then.

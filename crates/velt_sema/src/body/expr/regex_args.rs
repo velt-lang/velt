@@ -169,7 +169,7 @@ impl FnCx<'_, '_> {
     /// once, as the hook's argument or the method's): an arrow; a variable or a path of fields
     /// holding a function; a call of such a variable or path whose result is a function
     /// (`mk()`); or a conditional of two of these (`c ? f : g`).
-    fn is_function_valued(&mut self, e: &ast::Expr) -> bool {
+    pub(super) fn is_function_valued(&mut self, e: &ast::Expr) -> bool {
         match &strip_parens(e).kind {
             E::Arrow { .. } => true,
             E::Cond { then, els, .. } => {
@@ -193,7 +193,7 @@ impl FnCx<'_, '_> {
     }
 
     /// Is `t` the type of a function value?
-    fn is_function_type(&self, t: TyId) -> bool {
+    pub(super) fn is_function_type(&self, t: TyId) -> bool {
         matches!(
             self.cx.ty.kind(t),
             TyKind::FnPtr { .. } | TyKind::Closure(_)
@@ -202,7 +202,7 @@ impl FnCx<'_, '_> {
 
     /// Is `e` a `RegExp` (`regexp_arg_ty`)? Other expressions take the string method (and its
     /// type errors).
-    fn is_regexp_arg(&mut self, e: &ast::Expr) -> bool {
+    pub(super) fn is_regexp_arg(&mut self, e: &ast::Expr) -> bool {
         let ty = self.regexp_arg_ty(e);
         // A class that extends `RegExp` is one too: the hooks take it as a `RegExp`, and its
         // own `exec` is called as JavaScript calls it (std/text/regex/exec_calls.velt).
@@ -757,7 +757,7 @@ pub(super) fn call_method(
     )
 }
 
-fn named_type(name: &str, span: Span) -> ast::TypeExpr {
+pub(super) fn named_type(name: &str, span: Span) -> ast::TypeExpr {
     ast::TypeExpr {
         kind: ast::TypeExprKind::Named {
             path: vec![ast::Ident {
