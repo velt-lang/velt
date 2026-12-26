@@ -22,7 +22,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\xc0";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\xc1";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -161,7 +161,7 @@ unit_fields! {
         canon_memo, canon_errors, error_member_memo, error_outside_memo, canon_keys, canon_parts, primitive_statics, classes_below, groups,
         shared_memo, pure_fns, subclasses, native_libraries, element_movers, tag_written, cause_written, cause_given, any_reasons, value_of_classes, to_primitive_classes,
         decorator_scopes, export_memo, crossing_seen, units_walk, asking, erase_twins, without_readonly, short_texts,
-        prelude_classes, adt_defs, ordered_classes, key_order_seen, erasure,
+        prelude_classes, adt_defs, local_async, ordered_classes, key_order_seen, erasure,
         written_literals,
         // The program's constants are not known while std is checked.
         symbol_members, list_view_holders,
@@ -186,7 +186,7 @@ unit_fields! {
         recursive,
         // The app's alone: empty in std's unit.
         jsx, once_diags, poisoned, added_defs, union_written, decl_spelling,
-        shared_shapes, never_seen, kept_lists,
+        shared_shapes, never_seen, kept_lists, whole,
     ],
 }
 

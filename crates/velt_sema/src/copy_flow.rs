@@ -178,6 +178,7 @@ pub(crate) fn keeps_nothing(i: Intrinsic) -> bool {
             | Intrinsic::KeptKey
             | Intrinsic::SpreadClaims
             | Intrinsic::SpreadExtra
+            | Intrinsic::WholeSource
             | Intrinsic::IsExactClass
             | Intrinsic::AnyReflectInfo
             | Intrinsic::AnyReflectCount

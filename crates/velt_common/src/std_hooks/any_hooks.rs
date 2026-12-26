@@ -115,6 +115,12 @@ macro_rules! with_any_hooks {
             /// `(r, e, own, have)`: the keys `extra_key_names` gives set in the record `r`, in their
             /// order: those that aren't of the type to their values.
             extra_into => lang_hooks_extra_into, "extraInto", sig((&mut Record(string, any), &ExtraKeys, &[string], &[string]) -> void), lowered, constructs(SpreadRecord);
+            /// `(e, before, gone)`: the keys of the only object spread that may have some its type lacks
+            /// are the new object's, after its fields `before`, without the keys `gone`.
+            extra_after => lang_hooks_extra_keys, "extraAfter", sig((&mut ExtraKeys, move [string], move [string]) -> void), lowered, constructs(ExtraKeys);
+            /// `(e, gone, fields, from)`: the next part is the object `from` is made of, without the keys
+            /// `gone`; the new object's type's are `fields`.
+            extra_whole => lang_hooks_extra_keys, "extraWhole", sig((&mut ExtraKeys, &[string], &[string], &ExtraKeys) -> void), lowered, constructs(ExtraKeys);
             /// `(e, key)`: whether a key taken gives that field of the new type its value.
             extra_claims => lang_hooks_extra_keys, "extraClaims", sig((&ExtraKeys, &string) -> bool), lowered, constructs(ExtraKeys);
             /// `(e, key)`: that value, which is the field's now.
