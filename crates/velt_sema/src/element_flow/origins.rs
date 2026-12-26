@@ -9,8 +9,8 @@ use super::edges::{self, Edges};
 use super::{count, std_files, Place};
 use crate::body::lazy_std::record_args;
 use crate::ctx::Ctx;
-use crate::defs::{is_setter_key, key_member_name, MethodRef};
-use crate::hir::{Callee, Expr, ExprKind as E, TyId, TyKind};
+use crate::defs::{is_setter_key, key_member_name, FieldInfo, MethodRef};
+use crate::hir::{AdtKind, Callee, Expr, ExprKind as E, TyId, TyKind};
 use crate::object_copies::Write;
 
 /// The names of those of `writes`, all through `any`, that may add a key to an object. One doesn't
@@ -57,7 +57,8 @@ pub(crate) fn added_keys(cx: &Ctx, writes: &[&Write], records: bool) -> Vec<Stri
     out
 }
 
-/// Has every object of type `t`, a class or an object type, a field or a setter `name`?
+/// Has every object of type `t`, a class or an object type, a field or a setter `name`? Not an
+/// optional field of an object type: the object may be a view of one without it.
 fn declares(cx: &Ctx, t: TyId, name: &str) -> bool {
     let mut at = Some(t);
     while let Some(TyKind::Adt(d, _)) = at.map(|t| cx.ty.kind(t)) {
@@ -67,7 +68,9 @@ fn declares(cx: &Ctx, t: TyId, name: &str) -> bool {
         let sets = |(key, m): (&String, &MethodRef)| {
             !m.is_static && is_setter_key(key) && key_member_name(key) == name
         };
-        if a.fields.iter().any(|f| f.name == name) || a.methods.iter().any(sets) {
+        let class = a.kind == AdtKind::Class;
+        let has = |f: &FieldInfo| f.name == name && (class || !f.optional);
+        if a.fields.iter().any(has) || a.methods.iter().any(sets) {
             return true;
         }
         at = a.base;
