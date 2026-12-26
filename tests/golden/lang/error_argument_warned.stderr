@@ -1,0 +1,2 @@
+error_argument_warned.velt:9:51: warning: no type names its errors any more: the error written as a type argument here is left out, and in 12 other places of this file
+write `IterableIterator<number>`: every error is an `Error`, and a `catch` tests its class (`if (e instanceof MyError)`). The next version refuses it
