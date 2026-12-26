@@ -359,7 +359,8 @@ function dropValues(p: usize, n: usize, copy: usize): void {
  */
 export function dropAtExit(): void {
   let s = newest();
-  const n = m.ld(t.main() + t.E_COUNT);
+  // Without a snapshot no worker has a copy, and the executor may not have started.
+  const n = s === 0 ? 0 : m.ld(t.main() + t.E_COUNT);
   // Only the blocks of the code that runs now are dropped (the last snapshot's descriptor): those
   // of code `velt dev` swapped out keep their values.
   const desc = s === 0 ? 0 : m.ld(s + S_DESC);

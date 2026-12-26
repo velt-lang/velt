@@ -1,0 +1,25 @@
+// Another module of `isolate_installs_imported`: a value whose own `clone()` asks for the workers
+// while the snapshot is taken.
+import { installOnWorkers, workerCount } from "velt/task";
+
+class Pool {
+  size: number;
+
+  constructor(size: number) {
+    this.size = size;
+  }
+
+  clone(): Pool {
+    return new Pool(workerCount() > 0 ? 3 : 0);
+  }
+
+  [Symbol.dispose]() {}
+}
+
+const pool = installOnWorkers({ pool: new Pool(1) });
+
+export const size = (n: number): Promise<number> => pool.spawnWith(
+  0,
+  n,
+  async (v, m) => v.pool.size * m,
+);

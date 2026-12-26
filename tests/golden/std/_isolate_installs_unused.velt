@@ -1,0 +1,5 @@
+// The module of `isolate_installs_no_tasks`.
+import { installOnWorkers } from "velt/task";
+
+export const made: string[] = ["made"];
+const kept = installOnWorkers(made);

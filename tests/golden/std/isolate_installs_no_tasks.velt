@@ -1,0 +1,11 @@
+// check: no leaks
+// check: also with VELT_THREADS=1
+// A program that installs values on the workers and has no async code (#5224): no task can start,
+// so nothing is copied, whether the root file installs or an imported module.
+import { installOnWorkers } from "velt/task";
+import { made } from "./_isolate_installs_unused";
+
+const names = ["a", "b"];
+const one = installOnWorkers({ names });
+const two = installOnWorkers(() => names.length);
+console.log(names.length, made.join(), "no task");

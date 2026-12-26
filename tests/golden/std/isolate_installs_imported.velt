@@ -1,0 +1,15 @@
+// check: no leaks
+// check: also with VELT_THREADS=1
+// check: also with VELT_THREADS=4
+// Values installed on the workers by constants of imported modules (#5224), which are made before
+// the root file's code runs and before anything else started the executor.
+import { everywhere, rest } from "./_isolate_installs_jobs";
+import { size } from "./_isolate_installs_pool";
+
+async function main(): Promise<void> {
+  console.log(await everywhere(2));
+  console.log(await size(5));
+  console.log(await rest());
+}
+
+main();

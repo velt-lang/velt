@@ -1,0 +1,11 @@
+// check: only with VELT_THREADS=4
+// A task of an install that an imported module's constant made, for a worker there isn't: the
+// panic of a spawn, with the number of workers.
+import { run } from "./_isolate_installs_range";
+
+async function main(): Promise<void> {
+  console.log(await run(3));
+  console.log(await run(5000));
+}
+
+main();
