@@ -1,0 +1,77 @@
+// check: no leaks
+// A subclass gives a field of a function type (or a promise's, or one holding functions) again, in a
+// program that catches errors: each place's function type has its own errors, and is one type.
+class Base {
+  by: (x: number) => number = (x) => x;
+  list: (() => string)[] = [];
+  late: Promise<number> = Promise.resolve(1);
+  opts: { on: (x: number) => void } = { on: (_x) => {} };
+  pair: [() => number, string] = [() => 1, "a"];
+  use(x: number): number {
+    return this.by(x);
+  }
+}
+
+class Later extends Base {
+  by: (x: number) => number = (x) => x + 1;
+  list: (() => string)[] = [() => "later"];
+  late: Promise<number> = Promise.resolve(2);
+  opts: { on: (x: number) => void } = { on: (x) => console.log("on", x) };
+  pair: [() => number, string] = [() => 2, "b"];
+}
+
+class Last extends Later {
+  by: (x: number) => number = (x) => {
+    if (x > 5) {
+      throw new RangeError(`too big: ${x}`);
+    }
+    return x * 10;
+  };
+}
+
+class Box<T> {
+  map: (x: T) => T = (x) => x;
+}
+
+class NumBox extends Box<number> {
+  map: (x: number) => number = (x) => x + 100;
+}
+
+class Same<T> extends Box<T> {
+  map: (x: T) => T = (x) => {
+    console.log("same");
+    return x;
+  };
+}
+
+class Named {
+  constructor(public f: () => string) {}
+}
+
+class Again extends Named {
+  constructor(public f: () => string) {
+    super(() => "base");
+  }
+}
+
+try {
+  console.log("t");
+} catch {}
+for (const b of [new Base(), new Later(), new Last()]) {
+  console.log(
+    b.by(2),
+    b.use(3),
+    b.list.map((f) => f()).join(),
+    await b.late,
+    b.pair[0](),
+    b.pair[1],
+  );
+  b.opts.on(4);
+}
+const l: Base = new Last();
+try {
+  console.log(l.by(9));
+} catch (e) {
+  console.log((e as Error).name, (e as Error).message);
+}
+console.log(new NumBox().map(1), new Same<string>().map("s"), new Again(() => "own").f());
