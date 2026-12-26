@@ -90,14 +90,23 @@ impl Ctx<'_> {
             };
             return self.pick_iface(tys[0], keys, name == "Omit", env.module, t.span);
         }
-        let fields = match self.record_type_args(tys[0]) {
-            Some((k, v)) => {
-                match self.record_utility(name, (tys[0], k, v), &tys[1..], args[0].span) {
-                    RecordUtility::Type(t) => return t,
-                    RecordUtility::Fields(fields) => Some(fields),
+        // Of a record with named members: of those members and of the record.
+        let view = self.record_view(tys[0]);
+        let of = view.map_or(tys[0], |(record, members)| match name {
+            "Pick" | "Omit" => record,
+            _ => members,
+        });
+        let fields = match self.record_type_args(of) {
+            Some((k, v)) => match self.record_utility(name, (of, k, v), &tys[1..], args[0].span) {
+                RecordUtility::Type(t) => return t,
+                RecordUtility::Fields(mut fields) => {
+                    if let Some((_, members)) = view {
+                        self.as_named_members(&mut fields, members);
+                    }
+                    Some(fields)
                 }
-            }
-            None => self.object_fields(name, tys[0], written, args[0].span),
+            },
+            None => self.object_fields(name, of, written, args[0].span),
         };
         let Some(mut fields) = fields else {
             return self.ty.error;
@@ -120,7 +129,30 @@ impl Ctx<'_> {
                 fields.retain(|f| keys.contains(&f.name) == pick);
             }
         }
-        self.anon_type_with(&fields, env.module)
+        let object = self.anon_type_with(&fields, env.module);
+        let Some((record, k, v)) = view
+            .filter(|_| !matches!(name, "Pick" | "Omit"))
+            .and_then(|(record, _)| self.record_type_args(record).map(|(k, v)| (record, k, v)))
+        else {
+            return object;
+        };
+        match self.record_utility(name, (record, k, v), &[], args[0].span) {
+            RecordUtility::Type(record) => {
+                self.record_view_type(record, object, env.module, t.span)
+            }
+            RecordUtility::Fields(_) => object,
+        }
+    }
+
+    /// `Pick` of a record with named members: those of `fields` that are one of the object type
+    /// `members` are that member, any other a value of the record.
+    fn as_named_members(&mut self, fields: &mut [ShapeField], members: TyId) {
+        let named = self.relatable_fields(members).unwrap_or_default();
+        for f in fields {
+            if let Some(member) = named.iter().find(|m| m.name == f.name) {
+                *f = member.clone();
+            }
+        }
     }
 
     /// `name<Record<K, V>, …>`, `record` being the record type with its `K` and `V` (#5677). With
