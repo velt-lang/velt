@@ -5,7 +5,6 @@
 
 use velt_sema::hir::{DefId, LocalId, PassMode, TyId};
 
-use super::closure_left::Watched;
 use super::transfer::NO_TRANSFER;
 use crate::lower::any::TAG_OBJECT;
 use crate::lower::cells::CellCheck;
@@ -269,9 +268,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             lw.switch_to(go);
         }
         // What it changes would be changed on a copy here (closure_left.rs).
-        let left = lw.changed_captures(def, &caps, &cells);
-        lw.watch_captured(def, &caps);
-        lw.watch_changed(def, targs, env, ea, &left);
+        let watched = lw.watched(def, targs, &caps, &cells, false);
+        lw.watch(env, watched, false);
         let (unique, shared) = (lw.new_block(), lw.new_block());
         let one = lw.count_is_one(Operand::Copy(Place::local(env)));
         lw.branch(one, unique, shared);
@@ -355,7 +353,6 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         lw.terminate(Terminator::Return(Operand::Copy(Place::local(env))));
         lw.switch_to(cloning);
-        lw.watch_env(def, targs, env, !left.is_empty());
         if let Some(t) = uncopyable {
             // The function value is still used here (or held elsewhere), so the task would
             // need a copy of its environment.
@@ -376,7 +373,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // Given twice, it is looked up twice: the count stays above 1 until the transfer ends.
         let twice = lw.keeps_changed(def);
         let found = lw.return_env_copy_then(ev, &base, way, drop, |lw| match twice {
-            true => lw.release_env_later(def, targs, give),
+            true => lw.release_env_later(give),
             false => lw.release_count(give),
         });
         let clone = cfunc(lw.cx.func(Work::EnvClone(def, targs.to_vec())));
@@ -390,7 +387,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             let (later, now) = (lw.new_block(), lw.new_block());
             lw.branch(known, later, now);
             lw.switch_to(later);
-            lw.release_env_later(def, targs, ev.clone());
+            lw.release_env_later(ev.clone());
             lw.goto(unique);
             lw.switch_to(now);
         }
@@ -615,19 +612,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         ring: bool,
     ) {
         let cells = self.cell_captures(def);
-        let mut left = self.changed_captures(def, caps, &cells);
-        if ring {
-            left.retain(|w| matches!(w, Watched::Cell(_)));
-        }
-        if left.is_empty() && !self.watches_captured(def, caps) {
-            return;
-        }
-        let ea = self.cx.env_agg(def, targs);
-        self.when_leaving(|lw| {
-            lw.watch_captured(def, caps);
-            lw.watch_changed(def, targs, env, ea, &left);
-            lw.unless_kept(|lw| lw.watch_env(def, targs, env, !ring && !left.is_empty()));
-        });
+        let watched = self.watched(def, targs, caps, &cells, ring);
+        self.watch(env, watched, true);
     }
 
     /// The cell pointer at `slot` (holding a `ty`), made this env's own: transferred in place

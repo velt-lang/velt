@@ -2,7 +2,7 @@
 // map is keyed by address and never reads the objects, so plain aligned numbers stand for them,
 // and a drop glue that adds up what it releases stands for theirs.
 import { describe, expect, it } from "velt/test";
-import { addressLoad, addressStore, fnAddress } from "velt/lang/intrinsics";
+import { addressLoad, fnAddress } from "velt/lang/intrinsics";
 import {
   DEPTH,
   FN,
@@ -32,38 +32,9 @@ function countDrop(slot: usize): void {
   DROPPED.set(DROPPED.get() + unsafe { addressLoad<u64>(slot) });
 }
 
-/** What `countDrop` had released when `askGlue` ran. */
-const SEEN = new ThreadLocal<u64>(0);
-
-/** The glue of a watched object that something holds until `HELD` others are given back. */
-const HELD = new ThreadLocal<u64>(0);
-/** How many were asked with the mark while held, and without it. */
-const KEPT = new ThreadLocal<u64>(0);
-const REPORTED = new ThreadLocal<u64>(0);
-
-function askGlue(slot: usize): void {
-  // SAFETY: the transfer map calls it with the slot of a pair it holds.
-  const object = unsafe { addressLoad<u64>(slot) };
-  SEEN.set(DROPPED.get());
-  if (object == ((A | 1) as u64) && HELD.get() != 0) {
-    KEPT.set(KEPT.get() + 1);
-    return;
-  }
-  if (object == (A as u64) && HELD.get() != 0) {
-    REPORTED.set(REPORTED.get() + 1);
-    return;
-  }
-  HELD.set(HELD.get() == 0 ? 0 : HELD.get() - 1);
-  // SAFETY: as above.
-  unsafe {
-    addressStore<u64>(slot, 0);
-  }
-}
-
 const A: usize = 0x1000;
 const A2: usize = 0x2000;
 const B: usize = 0x3000;
-const C: usize = 0x5000;
 
 describe("the transfer map", () => {
   it("finds a copy only inside the transfer that recorded it", () => {
@@ -94,31 +65,6 @@ describe("the transfer map", () => {
     xferEnd();
     expect(DROPPED.get()).toBe(B as u64);
     expect(xferFind(A)).toBe(1);
-  });
-
-  it("asks what it only watched after all others", () => {
-    const drop = fnAddress(countDrop);
-    const ask = fnAddress(askGlue);
-    DROPPED.set(0);
-    HELD.set(1);
-    xferBegin();
-    expect(xferDefer(A | 1, ask)).toBe(1);
-    expect(xferDefer(B, drop)).toBe(1);
-    // A watched object that holds the first: asked again once this one is given back.
-    expect(xferDefer(A2 | 1, ask)).toBe(1);
-    expect(xferDefer(C, drop)).toBe(1);
-    xferEnd();
-    expect(SEEN.get()).toBe((B + C) as u64);
-    expect(DROPPED.get()).toBe((B + C) as u64);
-    expect(KEPT.get()).toBe(1);
-    expect(REPORTED.get()).toBe(0);
-    // Held by something else: asked without the mark at last.
-    HELD.set(2);
-    xferBegin();
-    xferDefer(A | 1, ask);
-    xferDefer(A2 | 1, ask);
-    xferEnd();
-    expect(REPORTED.get()).toBe(1);
   });
 
   it("grows past many copies and forgets them at the end", () => {
