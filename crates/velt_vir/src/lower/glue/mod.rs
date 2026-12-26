@@ -60,6 +60,7 @@ mod demand;
 mod dispose_keeps;
 mod drop;
 mod drop_chain;
+mod drop_code;
 mod drop_depth;
 mod eq;
 mod eq_cycles;

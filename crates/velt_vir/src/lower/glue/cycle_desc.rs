@@ -117,19 +117,25 @@ impl FnLower<'_, '_> {
         if self.dead() || !self.cx.collects_cycles() || !self.has_cycle_roots() {
             return run(self);
         }
-        hooks::cycle_hold(self, Construct::Cycles).emit(self);
+        let before = self.temp(vir::Ty::U64);
+        hooks::cycle_hold(self, Construct::Cycles).emit_to(self, Place::local(before));
         let key = self.temp(vir::Ty::U8);
-        let let_go: crate::lower::cleanup::Awaited = std::rc::Rc::new(|lw| {
-            hooks::cycle_unhold(lw, Construct::Cycles).emit(lw);
-        });
+        let let_go: crate::lower::cleanup::Awaited =
+            std::rc::Rc::new(move |lw| lw.cycle_unhold(before));
         let held = self.pads.popped.len();
         let entry = super::super::DropEntry::Run(key, let_go.clone(), let_go);
         self.pads.popped.push(entry);
         run(self);
         self.pads.popped.truncate(held);
         if !self.dead() {
-            hooks::cycle_unhold(self, Construct::Cycles).emit(self);
+            self.cycle_unhold(before);
         }
+    }
+
+    /// Std's `cycleUnhold`, given what `cycleHold` gave.
+    fn cycle_unhold(&mut self, before: vir::Local) {
+        let before = ty::U64::arg(Operand::Copy(Place::local(before)));
+        hooks::cycle_unhold(self, Construct::Cycles, before).emit(self);
     }
 
     /// At the program's normal end: std's `cyclesExit`, where the end can tell that cyclic
@@ -173,8 +179,9 @@ impl super::super::Cx<'_> {
     /// hides, gone }`, `dispose` 0 for a class without a `[Symbol.dispose]()`, `block` the bytes and
     /// the header of its counted block (`counted_block`; a number, where a function to free it would be
     /// one more per class), `hides` 1 for one
-    /// whose objects may hold references its trace glue does not report ([`Self::hides`]), `gone` 0 for one no
-    /// weak reference refers to.
+    /// whose objects may hold references its trace glue does not report ([`Self::hides`]), and 2 (a
+    /// bit of its own, filled in with the table: drop_code.rs) for one whose drop may run code of the program, `gone` 0 for one no weak reference
+    /// refers to.
     pub(in crate::lower) fn cycle_desc(&mut self, ty: TyId) -> StaticId {
         record::named("cycle_desc", || ty.say());
         let _apart = record::apart();
@@ -367,8 +374,11 @@ impl super::super::Cx<'_> {
         let mut descs: Vec<(TyId, StaticId)> =
             self.cycle_descs.iter().map(|(&t, &d)| (t, d)).collect();
         descs.sort_by_cached_key(|&(t, d)| (self.type_key(t), d.0));
+        let types: Vec<TyId> = descs.iter().map(|&(t, _)| t).collect();
+        let runs = self.drops_run_code(&types);
         let mut relocs = vec![];
         for (i, (t, d)) in descs.iter().enumerate() {
+            self.statics[d.0 as usize].bytes[32] |= u8::from(runs.contains(t)) << 1;
             let own = self.own_trace(*t);
             let trace = self.func(Work::Glue(own, *t));
             relocs.push(((8 + i * 16) as u32, Const::Func(trace)));
