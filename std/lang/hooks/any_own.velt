@@ -23,6 +23,14 @@ export function anyOwnHas(o: any, args: any[]): any {
   return anyHasOwn(o, anyOwnKey(args));
 }
 
+/**
+ * `o.hasOwnProperty("k")`, in a program that calls it with text alone. `anyOwnKey` calls the
+ * `toString()` and `valueOf()` of an object given as a key, which every class would answer then.
+ */
+export function anyOwnHasNamed(o: any, args: any[]): any {
+  return anyHasOwn(o, args[0] as string);
+}
+
 /** `o.propertyIsEnumerable(k)`. */
 export function anyOwnListed(o: any, args: any[]): any {
   return anyOwnEnumerable(o, anyOwnKey(args));
