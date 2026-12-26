@@ -209,7 +209,7 @@ impl FnLower<'_, '_> {
             let (_, view) = lw.array_view_of_hdr(&hdr);
             let last = Operand::Const(Const::Bool(false), Ty::Bool);
             let (vw, last) = (ty::ArrayView::arg(view.clone()), ty::Bool::arg(last));
-            match lw.user_body && lw.cast_error_caught() {
+            match lw.user_body && lw.cast_error_taken() {
                 // Where an element is not of the view's type, the value isn't pushed.
                 true => {
                     let ok = hooks::array_view_check_len(lw, [e], vw, last).emit(lw).op();

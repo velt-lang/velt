@@ -21,6 +21,7 @@ mod executable;
 mod heap_hooks;
 mod host_modules;
 pub(crate) mod memory;
+mod one_go;
 mod optimize;
 mod options;
 mod output;
@@ -33,6 +34,7 @@ mod std_load;
 mod std_summary;
 mod units_key;
 mod units_lowering;
+mod units_pay;
 mod verify_stage;
 mod vir_key;
 pub(crate) use debug_runtime::debug_runtime;
@@ -131,10 +133,15 @@ pub struct Session {
     /// This check, of all of std, keeps what it finds of its functions (`std_known::made`).
     pub make_std_known: bool,
     pub entry_world: bool, // `velt_sema::CheckOptions`
+    /// The prebuilt objects a check by units may call ([`sema_stage`]).
+    pub(crate) unit_objects: Option<std::sync::Arc<std_cache::Finder>>,
     /// The load of a check by units found no std unit on disk to serve it, and doesn't make one
     /// (`all_std::load`): the check is a whole-program check instead (`CheckScope::whole`), whose
     /// load reports again what that one did. The number of diagnostics before that load.
     pub units_unserved: Option<usize>,
+    /// Which of the session's diagnostics the last load of the program reported: a check thrown
+    /// away for a load again (`sema_stage`) takes them out, as that load reports them again.
+    pub load_reported: std::ops::Range<usize>,
     /// The globals the program's load left out ([`velt_loader::LaterGlobals`]), and those of them
     /// the code its generators wrote uses, which `sema_stage` loads up front.
     pub(crate) later_globals: velt_loader::LaterGlobals,
@@ -190,6 +197,10 @@ pub struct Session {
     /// The functions a splice changed in the program the build gives (a JIT reload compares
     /// only those with the running version).
     pub dev_changed: Option<Vec<usize>>,
+    /// The program being compiled goes to an object function by function (`one_go`), whose code is
+    /// then here.
+    one_go: bool,
+    ready: Option<velt_codegen_cl::Ready>,
     /// The check's kept check and what it borrows, until the driver hands them over.
     pub(crate) pending_kept: Option<KeptHandover>,
     /// `-v`: say at once that the build waits for another of its output (`std_cache::Place::lock`).
@@ -315,7 +326,9 @@ fn load_modules(
 ) -> Result<loader::Loaded, BuildError> {
     stamp::check_fetched(opts).map_err(BuildError::Failed)?;
     let t = Instant::now();
+    let reported = sess.diagnostics.len();
     let loaded = all_std::load(sess, opts, scope)?;
+    sess.load_reported = reported..sess.diagnostics.len();
     sess.record("parse", t);
     Ok(loaded)
 }
@@ -373,7 +386,11 @@ fn compile_to_vir_linking(
     let before = (sess.sm.files().count(), sess.diagnostics.len());
     let loaded = units_lowering::load(sess, opts, &mut scope)?;
     let units = scope.units;
+    let rounds = units_pay::Rounds::count(sess, opts, &scope, &loaded);
     let checked = check_loaded(sess, opts, &scope, loaded, before.1)?;
+    if let Some(rounds) = rounds {
+        rounds.note(opts);
+    }
     let mut refused = None;
     let lowered = lower_checked(sess, opts, dest, checked, units.then_some(&mut refused));
     match refused {
@@ -423,6 +440,8 @@ fn lower_checked(
         target: Some(&target),
         // Generic instances shared by shape: debug builds only, for now (shape-sharing.md).
         shapes: !opts.release,
+        // For builds that keep code (#5249), of which there are none yet; `VELT_UNWIND_PADS=1`.
+        pads: false,
         no_cpu_extensions: Backend::of_build(opts) == Backend::Cranelift,
         counted_seed: seed_in.as_ref(),
         jit: dest == VirFor::Jit,
@@ -538,6 +557,9 @@ fn lower_checked(
         }
         Some(warm::DevOpt::Whole) => warm::optimize_kept(sess, &mut program)?,
         None => std_cache::stage::optimize(sess, opts, &target, std_use, &mut program)?,
+    }
+    if let Some(kept) = &mut sess.kept_lowering {
+        kept.leave_numbers(&program);
     }
     // The JIT compiles for this machine's CPU, so `baseline` changes nothing there; marked again
     // once the allocator calls are std's hooks (`velt_opt::heap_calls`), a version is marked as

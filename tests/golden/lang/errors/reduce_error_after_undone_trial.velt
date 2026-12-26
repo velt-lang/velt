@@ -1,0 +1,25 @@
+// A type's error that a trial reported first, in a function that compiles without it (the overload
+// tried is not the one taken), is reported where another function uses that type.
+type Mapped<T> = { readonly [K in keyof T]: T[K] };
+
+function view<T>(value: T): Mapped<T> {
+  return value as Mapped<T>;
+}
+
+function pick(k: number, f: (x: number[]) => void): string;
+function pick(k: string, f: (x: { a: number }) => void): string;
+function pick(k: any, f: any): string {
+  return typeof k;
+}
+
+function first(items: number[]): string {
+  return pick("s", (x) => {
+    view(x);
+  });
+}
+
+function second(items: number[]): string {
+  return String((view(items) as any)[0]);
+}
+
+console.log(first([1, 2]), second([3]));

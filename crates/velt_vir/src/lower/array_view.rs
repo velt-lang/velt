@@ -367,7 +367,7 @@ impl FnLower<'_, '_> {
         let view = || ty::ArrayView::arg(v.clone());
         // Where a `catch` of this function takes a `TypeError`, an element that is not of the
         // view's type throws it here (#5314); converted in std's code it would stop the program.
-        let caught = self.user_body && self.cast_error_caught();
+        let caught = self.user_body && self.cast_error_taken();
         match sync {
             ViewSync::Store(i) => self.view_store_sync(v.clone(), e, i, caught),
             ViewSync::All if caught => {

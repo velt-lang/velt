@@ -80,7 +80,7 @@ pub(crate) use infer::{infer_all, slot_group_final as slot_throws, srcs_final};
 pub(crate) use inits::InitsSeen;
 pub(crate) use promise_sites::written_init_type;
 pub(crate) use recheck::{adds_errors, first_check_only};
-pub(crate) use value_origins::Origins;
+pub(crate) use value_origins::{Origins, ValueStore};
 
 use crate::ctx::Ctx;
 use crate::defs::ThrowSrc;
@@ -233,6 +233,10 @@ fn own_now(cx: &mut Ctx, d: DefId, visited: &mut Visited) -> Option<TyId> {
     if in_progress {
         crate::body::recheck::read_throws(cx, d);
         common::note_open();
+    }
+    // Of a function of std whose errors are the same in every program, what its unit has.
+    if crate::std_known::settled(cx, d) {
+        return cx.fn_throws(d);
     }
     crate::units::glue::before_throws(cx, d);
     crate::body::ensure_body(cx, d);

@@ -94,7 +94,7 @@ pub(super) struct CanThrow {
     plain: FxHashSet<DefId>,
     /// May an accessor of an object the program has a view of throw?
     views: bool,
-    /// May a function of the program throw that an `any` can hold, or a member of what one holds?
+    /// May a function throw that an `any` can hold, or a member of what one holds?
     held: bool,
     /// May what writes an object's text throw?
     texts: bool,
@@ -118,11 +118,6 @@ impl CanThrow {
     /// Of `p`, where the functions `missed` throw whatever is found in them.
     pub(super) fn of(p: &Program, types: &mut TyTable, missed: &BTreeSet<DefId>) -> CanThrow {
         solve::Solver::new(p, types).solve(missed)
-    }
-
-    /// The function type of closure `d`, in its own terms.
-    pub(super) fn closure_type(&self, d: DefId) -> Option<TyId> {
-        self.closures.get(&d).copied()
     }
 
     fn throws(&self, d: DefId) -> bool {

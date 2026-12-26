@@ -115,9 +115,7 @@ impl Translator<'_, '_> {
                 Inlined::Value(self.builder.ins().iconst(types::I32, 0))
             }
             // On x86-64 a call of the function the module defines (cpuid.rs), elsewhere zeros.
-            SimdCall::Cpuid | SimdCall::Xgetbv
-                if matches!(self.decls.externs.get(id.0 as usize), Some(Some(_))) =>
-            {
+            SimdCall::Cpuid | SimdCall::Xgetbv if self.module.extern_(*id).is_some() => {
                 return None
             }
             SimdCall::Inst(_) | SimdCall::Cpuid => Inlined::Value(self.zero_vector()),

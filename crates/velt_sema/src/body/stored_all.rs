@@ -22,12 +22,11 @@
 //! other children run on, handled, as with the stored array.
 
 use rustc_hash::FxHashMap;
-use velt_syntax::ast;
-use velt_syntax::visit::{walk_block, Visit};
 
 use crate::ctx::Ctx;
 use crate::defs::FnSource;
 use crate::hir::{self, Block, Callee, Expr, ExprKind as E, LocalId, Stmt, StmtKind as S};
+use crate::units::body_facts;
 use crate::visit::{self, VisitMut};
 
 /// Rewrites the stored joins of the body `body` of an async function (`is_async`; module docs).
@@ -113,7 +112,8 @@ impl Pass<'_, '_> {
         let info = self.cx.fn_info(*d);
         info.is_async
             && !info.is_async_gen
-            && matches!(info.source.get(), Some(FnSource::Decl(f)) if !awaits(&f.body))
+            && matches!(info.source.get(), Some(FnSource::Decl(_)))
+            && body_facts::of(info).is_some_and(|f| !f.awaits)
             && args.iter().all(plain_arg)
     }
 }
@@ -163,26 +163,6 @@ fn plain_arg(a: &Expr) -> bool {
         } => matches!(expr.kind, E::Lit(_)),
         _ => false,
     }
-}
-
-/// Does body `b` have an `await` (also `for await`, `await using`, whose disposal is awaited at
-/// the end of its block, and one in a function it holds)?
-fn awaits(b: &ast::Block) -> bool {
-    struct Awaits(bool);
-    impl<'a> Visit<'a> for Awaits {
-        fn stmt(&mut self, s: &'a ast::Stmt) {
-            self.0 |= matches!(s.kind, ast::StmtKind::ForOf { is_await: true, .. });
-        }
-        fn var_decl(&mut self, v: &'a ast::VarDecl) {
-            self.0 |= v.kind == ast::VarKind::AwaitUsing;
-        }
-        fn expr(&mut self, e: &'a ast::Expr) {
-            self.0 |= matches!(e.kind, ast::ExprKind::Await(_));
-        }
-    }
-    let mut v = Awaits(false);
-    walk_block(b, &mut v);
-    v.0
 }
 
 /// The argument of the `await Promise.all(x)` that statement `s` starts with.

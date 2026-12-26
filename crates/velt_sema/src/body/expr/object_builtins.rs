@@ -40,6 +40,7 @@ use crate::body::{FnCx, LocalKind, Want};
 use crate::ctx::{Ctx, Item};
 use crate::hir::{self, DefId, ExprKind as H, Intrinsic, TyId, TyKind};
 use crate::hook_calls::{self as hooks, ty, HookTy};
+use crate::units::asked::Question;
 
 /// The functions of JavaScript's `Object` that Velt doesn't have yet (`keys`, `values`,
 /// `entries` and the ones here are handled).
@@ -284,9 +285,8 @@ impl FnCx<'_, '_> {
         let [arg] = args else {
             return self.arity_error("Array.isArray", 1, args, span);
         };
-        if self.caught_named(arg, "`Array.isArray`", span) {
-            return self.error_expr(span);
-        }
+        let caught = self.caught_named(arg, "`Array.isArray`", span);
+        let arg = caught.as_ref().unwrap_or(arg);
         let json = |s: &Self, t: TyId| matches!(s.cx.ty.kind(t), TyKind::Adt(d, _) if s.cx.is_json_value(*d));
         if let Some(t) = self.trial_type(arg) {
             let nullable = self.cx.ty.opt_payload(t);
@@ -559,7 +559,10 @@ impl FnCx<'_, '_> {
         let TyKind::Dyn(i, _) = *self.cx.ty.kind(t) else {
             return false;
         };
-        let impls: Vec<(TyId, DefId)> = self.cx.impls.iter().map(|m| (m.ty, m.iface)).collect();
+        let impls: Vec<(TyId, DefId)> = (self.cx.impls_asked(Question::Implementers(i)).iter())
+            .filter(|m| self.cx.loads_impl(m))
+            .map(|m| (m.ty, m.iface))
+            .collect();
         let mut any = false;
         for (m, j) in impls {
             if !(j == i || self.cx.iface_extends_def(j, i, 0)) {
@@ -731,7 +734,7 @@ impl FnCx<'_, '_> {
         // `in`, printing and `structuredClone` test the mark only when the scan of the modules
         // (`source_scans`) found this call.
         // A form the scan doesn't see would make a record those don't tell apart.
-        if !self.cx.objects.null_proto_records && !self.cx.scopes[self.module].is_std {
+        if !self.cx.has_null_prototypes() && !self.cx.scopes[self.module].is_std {
             self.cx.err(
                 "`Object.create(null)` written this way is not supported yet: write `Object.create(null)`",
                 span,

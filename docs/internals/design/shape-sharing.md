@@ -50,7 +50,6 @@ type classes but the answers to a closed list of **shape questions**
 | class object | parameter shape |
 | boxed, counted | count increments and decrements inline |
 | proxiable | typed-proxy tests at reads and drops |
-| interior (`unique_refs`) | `noalias` (vir.rs invariant 9) |
 | lock set (`lock_counted`, `reaches_lock_set`, `shared_reads`) | lock-set counting, read-mode pinning at stores and calls |
 | weak-capable | the three-way release |
 | union | truthiness and narrowing of the value |
@@ -59,7 +58,10 @@ type classes but the answers to a closed list of **shape questions**
 | atomic (`holds_atomic`), shares as counted (`shares_as_counted`) | whether, and how, an operand is copied before a later one is evaluated |
 | array view | the view sync at every access |
 
-and membership in each of the counted-types sets of `Boxing`. A new inline dependency is one more
+and membership in each of the counted-types sets of `Boxing`, except the set of types borrowed
+inside counted objects: it says only that references to a value may be unique (`unique_refs`), and
+shared code never takes them to be. Its parameters get no `noalias`, `readonly` or `frozen`, which
+costs nothing: only release builds read those, and they share no body. A new inline dependency is one more
 row, not a new class. So `Map<string, A>` and `Map<string, B>` share an instance when A and B
 answer every row alike; a weak-capable A against a plain B, or an A in the lock set, splits them.
 

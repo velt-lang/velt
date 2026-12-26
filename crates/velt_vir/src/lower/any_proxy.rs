@@ -287,13 +287,8 @@ impl FnLower<'_, '_> {
         if !self.cx.std_used("arrayMethod") {
             return None;
         }
-        let d = self
-            .cx
-            .hir
-            .all_defs()
-            .iter()
-            .position(|d| matches!(d, hir::Def::Adt(a) if a.name == PRELUDE_ARRAY_METHOD))?;
-        Some(self.cx.intern(TyKind::Adt(hir::DefId(d as u32), vec![])))
+        let d = self.cx.class_named(PRELUDE_ARRAY_METHOD)?;
+        Some(self.cx.intern(TyKind::Adt(d, vec![])))
     }
 
     /// In `proxy_call_body`, after the `get` trap answered `f` (descriptor `fdesc`): when `f` is

@@ -2,6 +2,7 @@
 //! std does for one it leaves out of a program that names none: there no code reads an error's
 //! cause unless through an `any`.
 
+use crate::units::asked::Question;
 use velt_syntax::ast::{self, Expr, ExprKind as E, ItemKind as I, Lit, ObjectProp as P};
 use velt_syntax::ast::{Pattern, PatternKind, StmtKind as S, TypeExpr, TypeExprKind as T};
 use velt_syntax::visit::{walk_module, Visit};
@@ -35,9 +36,18 @@ pub(crate) fn holds_cause(cx: &Ctx, d: DefId) -> bool {
 /// takes nothing from it, where the `unknown` of a cause would stand for every dynamic value of the
 /// program, and every value with an error in it (an `AbortSignal`'s reason) would hold them.
 pub(crate) fn holds_no_cause(cx: &Ctx, d: DefId) -> bool {
-    let holder = holds_cause(cx, d)
-        || cx.adt(d).is_some_and(|a| a.name == OPTIONS) && options(cx) == Some(d);
-    holder && !gives_cause(cx)
+    is_holder(cx, d) && !gives_cause(cx)
+}
+
+/// [`holds_no_cause`] for the walk of live code, by what the program's text writes alone
+/// ([`writes_cause`]).
+pub(crate) fn holds_no_written_cause(cx: &Ctx, d: DefId) -> bool {
+    is_holder(cx, d) && !writes_cause(cx)
+}
+
+/// Is `d` what holds an error's `cause`, or the options it is given in?
+fn is_holder(cx: &Ctx, d: DefId) -> bool {
+    holds_cause(cx, d) || cx.adt(d).is_some_and(|a| a.name == OPTIONS) && options(cx) == Some(d)
 }
 
 /// Does `d`, a class of std's, keep dynamic values as part of an error: its `cause`, or the `errors` of
@@ -99,14 +109,15 @@ pub(crate) fn field_types(cx: &Ctx, d: DefId) -> Vec<TyId> {
     fields.iter().filter(held).map(|f| f.ty).collect()
 }
 
-/// Does code or a type of the program name a `cause`: a property or a member, or the text?
-pub(crate) fn names_cause(cx: &Ctx) -> bool {
-    named(cx, true)
+/// Does code or a type of the program name a `cause`, in its modules from `from` on: a property or
+/// a member, or the text?
+pub(crate) fn names_cause(cx: &Ctx, from: usize) -> bool {
+    named(cx, from, true)
 }
 
 /// [`names_cause`], `reads`: also where it is only read.
-fn named(cx: &Ctx, reads: bool) -> bool {
-    let mut own = cx.modules.iter().filter(|m| !m.is_std);
+fn named(cx: &Ctx, from: usize, reads: bool) -> bool {
+    let mut own = cx.modules.iter().skip(from).filter(|m| !m.is_std);
     own.any(|m| {
         let mut v = Named {
             found: false,
@@ -115,6 +126,15 @@ fn named(cx: &Ctx, reads: bool) -> bool {
         walk_module(&m.ast, &mut v);
         v.found
     })
+}
+
+/// Does the program's text name a `cause` other than to read it, or what writes keys it is given? The
+/// part of [`gives_cause`] that can be asked while bodies are still being checked: it reads the
+/// program's own modules alone, and no definition of std. A program may still give one without
+/// writing its name so (`JSON.parse(text) as ErrorOptions`, `[e.cause] = list`), so it is for a
+/// question where `false` costs no more than memory.
+fn writes_cause(cx: &Ctx) -> bool {
+    *cx.cause_written.get_or_init(|| named(cx, 0, false))
 }
 
 /// May the program give an error a `cause`? Reading one (`e.cause`, `const { cause } = e`) gives
@@ -138,7 +158,7 @@ pub(crate) fn gives_cause(cx: &Ctx) -> bool {
 }
 
 fn find_given(cx: &Ctx) -> bool {
-    if named(cx, false) {
+    if writes_cause(cx) {
         return true;
     }
     // Not found: std's error is another than this knows, whose cause may be anything.
@@ -175,7 +195,9 @@ fn find_given(cx: &Ctx) -> bool {
         Stage::App => cx.unit_sums.gives_options.clone(),
         _ => vec![],
     };
-    let defs = of_unit.into_iter().chain(cx.defs_past_std_unit());
+    let defs = of_unit
+        .into_iter()
+        .chain(cx.defs_past_std_unit(Question::Pass));
     each_expr(cx, defs, &mut look);
     found
 }
@@ -335,6 +357,12 @@ impl<'a> Visit<'a> for Named {
     fn expr(&mut self, e: &'a Expr) {
         match &e.kind {
             E::Member { prop, .. } => self.member(prop),
+            // Also what no type of the program declares: an error's own setter.
+            E::Assign { target, .. } => {
+                if let E::Member { prop, .. } = &target.kind {
+                    self.name(prop);
+                }
+            }
             E::Lit(Lit::Str(s)) => self.found |= s == CAUSE,
             E::Object(props) => props.iter().for_each(|p| match p {
                 P::KeyValue(k, _) | P::Shorthand(k) => self.name(k),

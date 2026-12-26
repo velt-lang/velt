@@ -10,6 +10,7 @@
 //! A program that reads or writes a member by a key known only at run time, of an `any` or of a
 //! record (which may view an error), may get at the array: then the field may hold anything.
 
+use crate::units::asked::Question;
 use velt_syntax::ast::{self, Expr, ExprKind as E, Lit, ObjectProp as P, TypeExpr};
 use velt_syntax::ast::{TypeExprKind as T, VarDecl};
 use velt_syntax::visit::{walk_module, Visit};
@@ -99,7 +100,7 @@ fn find_reasons(cx: &Ctx) -> Option<Vec<TyId>> {
 /// Every expression of the program's own code, with the function whose body it is in.
 pub(crate) fn each_expr(cx: &Ctx, look: &mut dyn FnMut(Option<&hir::FnDef>, &hir::Expr)) {
     // None of std's unit: reading a definition of it decodes it.
-    for d in cx.defs_past_std_unit() {
+    for d in cx.defs_past_std_unit(Question::Pass) {
         if !std_def(cx, d) {
             exprs_of(cx, d, look);
         }

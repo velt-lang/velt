@@ -61,31 +61,15 @@ impl FnLower<'_, '_> {
     /// Is `d` a std class that a typed array extends but is none itself (`BufferView`, which
     /// `ArrayBufferView` names, and the abstract `TypedArray`)? `x[i]` of one held as `any` is
     /// read by the glue of the object's own class.
-    pub(in crate::lower) fn typed_array_base(&self, d: DefId) -> bool {
+    pub(in crate::lower) fn typed_array_base(&mut self, d: DefId) -> bool {
         let std = velt_common::std_modules::CANONICAL_PREFIX;
-        if !self.cx.adt_def(d).name.starts_with(std) || self.reflect_typed_array(d) {
+        if !self.cx.adt_def(d).name.starts_with(std) {
             return false;
         }
-        (0..self.cx.hir.all_defs().len()).any(|i| {
-            let s = DefId(i as u32);
-            matches!(self.cx.hir.def(s), hir::Def::Adt(a) if a.kind == hir::AdtKind::Class)
-                && s != d
-                && self.extends(s, d)
-                && self.reflect_typed_array(s)
+        crate::lower::record::answer("typed_array_base", d, |_| {
+            !self.reflect_typed_array(d)
+                && (self.cx.subclasses(d).into_iter()).any(|s| self.reflect_typed_array(s))
         })
-    }
-
-    /// Does the class `s` extend `d` (through any number of bases)?
-    fn extends(&self, s: DefId, d: DefId) -> bool {
-        let mut cur = self.cx.adt_def(s).base;
-        while let Some(b) = cur {
-            match self.cx.kind(b) {
-                TyKind::Adt(c, _) if c == d => return true,
-                TyKind::Adt(c, _) => cur = self.cx.adt_def(c).base,
-                _ => return false,
-            }
-        }
-        false
     }
 
     /// The entries of the typed array class `d` (the type `ty`): the std class's elements, then
@@ -281,12 +265,8 @@ impl FnLower<'_, '_> {
         while let Some(c) = cur {
             let a = self.cx.adt_def(c);
             let full = format!("{}.{name}", a.name);
-            let found = self.cx.hir.all_defs().iter().position(|x| match x {
-                hir::Def::Fn(f) => f.name == full && f.self_ty.is_some(),
-                _ => false,
-            });
-            if let Some(i) = found {
-                return Some(DefId(i as u32));
+            if let Some(m) = self.cx.method_named(&full) {
+                return Some(m);
             }
             cur = match a.base.map(|b| self.cx.kind(b)) {
                 Some(TyKind::Adt(b, _)) => Some(b),

@@ -9,6 +9,7 @@
 //! type with a field of such a type. The copy reads the members by name, so the
 //! program's `any` tables need them for it ([`FnCx::note_list_view`]).
 
+use crate::units::asked::Question;
 use rustc_hash::FxHashSet;
 
 use velt_common::Span;
@@ -150,7 +151,7 @@ impl Ctx<'_> {
         with.retain(|&t| known.holds(self, t, &mut is));
         let with = &with[..];
         // None of std's unit: reading a definition of it decodes it.
-        for d in self.defs_past_std_unit() {
+        for d in self.defs_past_std_unit(Question::Pass) {
             match self.defs.get(d.0 as usize).and_then(|d| d.as_ref()) {
                 _ if std_def(self, d) => {}
                 Some(Def::Fn(f)) => {
@@ -162,7 +163,7 @@ impl Ctx<'_> {
                 _ => {}
             }
         }
-        for d in self.defs_past_std_unit() {
+        for d in self.defs_past_std_unit(Question::Pass) {
             match &self.info[d.0 as usize] {
                 _ if std_def(self, d) => {}
                 DefInfo::Global(g) => {

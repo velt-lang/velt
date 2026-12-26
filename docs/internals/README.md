@@ -140,6 +140,10 @@ and the test tiers, see [CONTRIBUTING.md](../../CONTRIBUTING.md).
 
    Debug builds run only the cheap part: the int32 helpers and std's forwarders inlined, CFG
    simplification, `numrep`, and removal of unused functions (`dead_funcs`).
+   What these need of the whole program is found out first (`DebugPlan`); then the functions go
+   through them, the verifier and Cranelift in groups of up to 256 and are freed (`veltc`'s `driver/one_go.rs`,
+   `velt_codegen_cl`'s `ready.rs`). What it calls and uses stays as its notes (`velt_vir::notes`),
+   which tell the unused functions; the object is declared and written when all are compiled.
 6. **Generate code**: Cranelift for debug builds and the `velt dev` JIT (its IR verifier runs in
    the compiler's own debug builds or with `VELT_CL_VERIFY=1`; `VELT_CL_REGALLOC=single_pass`
    trades slower programs for faster builds; a struct of up to four numbers whose address goes
@@ -257,8 +261,9 @@ whether it is implemented, partly implemented, accepted or proposed.
   `keyof T`, `T[K]` and `T & U` in generic code.
 - [`Record<K, V>`](design/record.md): TypeScript object syntax over an insertion-ordered
   dictionary.
-- [Iteration, generators and `for await`](design/iteration.md): the iterator protocol with typed
-  errors.
+- [Errors](design/errors.md): every error is an `Error`, thrown values that are none, and which
+  functions can throw.
+- [Iteration, generators and `for await`](design/iteration.md): the iterator protocol.
 - [Operator overloading](design/operators.md): operators as methods with well-known symbol keys.
 - [TSX for server-side rendering](design/tsx.md) and
   [typed causes of render errors](design/jsx-render-errors.md).
@@ -324,7 +329,8 @@ whether it is implemented, partly implemented, accepted or proposed.
   failures fail the run only with `VELT_GOLDEN_STRICT=1`. An entry marked `units` fails only in a
   run by units (`VELT_UNITS=2` or `1`, the nightly's `golden-units`, #2943), `units=2` or `units=1`
   only in that mode: there it is reported with how it failed, and it fails the run once it passes,
-  to be taken off the list. The WebAssembly goldens
+  to be taken off the list. With `VELT_UNITS=always` only the goldens with async code run, started
+  from std's unit in `VELT_UNITS_DISK`, and none may differ. The WebAssembly goldens
   (`crates/veltc/tests/wasm_goldens.rs`) run most of the M1-M4 and `lang` goldens on WebAssembly.
 - **Documentation tests**: every `ts` code block in the repository's own user-facing Markdown (the
   README, the docs of `packages/http-server` and `packages/web`) is compiled

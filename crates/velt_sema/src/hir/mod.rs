@@ -151,6 +151,18 @@ pub enum TyKind {
 
 // ─────────────────────────── Program & defs ───────────────────────────
 
+/// How a program calls a function of std that a prebuilt object the build links defines
+/// (`Program::entries`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Entry {
+    /// A plain function (`velt_obj_…`).
+    Plain,
+    /// One that takes its caller's site as its last parameter.
+    Sites,
+    /// A prebuilt hook (`velt_hook_…`), in a check by units, whose std has the hook itself.
+    Hook,
+}
+
 #[derive(Clone, Debug)]
 pub struct Program {
     pub types: TyTable,
@@ -368,6 +380,10 @@ pub struct Program {
     pub extra_sources: Vec<TyId>,
     /// Value types whose promises, whatever they reject with, are one type (a type parameter: all).
     pub any_rejecting: Vec<TyId>,
+    /// The class, object and function types a value of which an `any` of the program can hold
+    /// (velt_sema `any_held.rs`), where one error type makes `any_calls_throw` true of every program;
+    /// `None`: any type. Additive.
+    pub any_held: Option<Vec<TyId>>,
     /// The members of the program's own types that matter where an object keeps its source's keys
     /// (velt_vir `extra_members.rs`): the accessors, and the methods using `this`. Sorted.
     pub source_members: Vec<(DefId, ThisUse)>,
@@ -403,7 +419,7 @@ pub struct Program {
     pub named_errors: HashMap<DefId, TyId>,
     /// Std's functions the build calls in its prebuilt object, and whether each takes its caller's
     /// site (hir_encodings.md "Entries"), and the facts that object notes. Additive.
-    pub entries: HashMap<DefId, bool>,
+    pub entries: HashMap<DefId, Entry>,
     pub entry_facts: Vec<String>,
     /// The hooks lowering may call (velt_common `hook_demand.rs`): those the constructs of live
     /// code demand, and those no construct lists (hir_encodings.md "Unchecked definitions").

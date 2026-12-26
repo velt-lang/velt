@@ -108,18 +108,16 @@ match JavaScript.
   finishes first, the set moves to an orphan task that keeps the process alive until it is done
   (as Node waits for pending work). Only a cancelled task (an HTTP request whose client left)
   cancels its unfinished local promises.
-- Errors are typed ([TypeScript alignment](ts-alignment.md#errors-typed-throw-try-and-catch)).
-  A started promise keeps its result or error, so `await p` rethrows. A rejection nobody can
+- Every error is an `Error` ([Errors](errors.md)). A started promise keeps its result or error, so `await p` rethrows. A rejection nobody can
   observe (the promise was dropped unawaited) is reported when it happens, like an unhandled
   rejection (`Uncaught X: msg`, exit code 1).
 - `new Promise((resolve, reject) => …)` compiles to the prelude's `promiseNew`: a settle-once
   slot in `shared<Mutex<…>>` plus a latch; `resolve` and `reject` are heap closures over
   it, which sema lets a literal executor keep (`FnInfo::keeps_fn_params`). A promise abandoned
   unsettled never settles, and a direct `await` of it is reported with the `new Promise` site
-  (`Intrinsic::SourceLocation`). Written without an error type, it rejects with what `reject`
-  is called with and what the executor throws (ignored once the promise is settled), which
-  sema adds to the promise's site (`FnCx::open_reject`, `Ctx::throws_into_promise`).
-  `Promise.withResolvers<T, E>()` is the prelude's
+  (`Intrinsic::SourceLocation`). It rejects with what `reject` is called with and what the
+  executor throws (ignored once the promise is settled).
+  `Promise.withResolvers<T>()` is the prelude's
   `promiseWithResolvers`: the same slot, with `resolve` and `reject` returned as fields.
 
 ### `null`, `undefined` and truthiness
@@ -411,7 +409,9 @@ reaches it through one of the places above, never through a runtime hook of its 
   the transfer ends, a closure in it that changes a captured variable, itself or through a
   closure it captured, panics while the task that made it still holds the closure or the variable
   (`Program::closure_changes`, velt_vir `lower/glue/closure_left.rs`). Held is enough, also where
-  the task doesn't use it again. Where the analysis does not follow a path, the transfer at the boundary
+  the task doesn't use it again. An arrow in a class field is reported for changing `this` only where the value
+  crosses as an `any` (thrown, rejected with), and not given to the program's own `spawn`: the two
+  hold each other, so the counts don't tell whether anything else holds them. Where the analysis does not follow a path, the transfer at the boundary
   still copies what is shared, and the many-threads check (`lower/glue/many.rs`) panics on the
   rest; a captured variable's cell that crosses through a spawn of a function value is guarded
   only by the analysis.

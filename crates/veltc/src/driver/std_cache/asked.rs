@@ -7,6 +7,8 @@
 //! it told the counted types>`, the code `-` in the passes that only find those types, and with
 //! `VELT_ASKED_TEXTS=1` each text by its print under `<dir>/texts` (5 MB a program).
 //! `VELT_ASKED_NAME` names the file, else its contents do. `scripts/asked.py` compares the programs.
+//! `VELT_ASKED_OPTIMIZED=1` prints the code as the debug optimizer leaves it, which is what is
+//! compiled: it looks at a function's callers and callees too, which no question covers.
 //! For a compiler built with debug assertions or with the cargo feature `asked`; any other refuses.
 
 use std::fmt::Write as _;
@@ -43,6 +45,9 @@ pub(in crate::driver) fn write(program: &vir::Program, asked: AskedProgram) -> R
     };
     // A table that is one per program is meant by what it is, not by what it holds here.
     let mut meant = program.clone();
+    if std::env::var_os("VELT_ASKED_OPTIMIZED").is_some() {
+        velt_opt::optimize(&mut meant, velt_opt::OptLevel::None);
+    }
     for (i, role) in &asked.statics {
         if let Some(s) = meant.statics.get_mut(*i as usize) {
             (s.bytes, s.relocs) = (role.clone().into_bytes(), vec![]);

@@ -173,6 +173,9 @@ pub type EntryFn<'a> = dyn Fn(&str) -> Option<bool> + Sync + 'a;
 pub struct Loads<'a> {
     pub run: &'a LoadFn<'a>,
     pub kept: &'a StdLoads,
+    /// Whether `run` serves modules. A check by units has every std module, and nothing serves it
+    /// more: its loads only tell the objects the build links.
+    pub serves: bool,
     /// Which prebuilt hooks the build calls in their objects (`None`: none).
     pub prebuilt: Option<&'a PrebuiltFn<'a>>,
     /// Which plain functions of std the build calls in its objects (`None`: none).
@@ -411,6 +414,7 @@ impl<'m> Ctx<'m> {
         }
         let ms: Vec<usize> = (first..self.modules.len()).collect();
         let from = crate::collect::collect_added(self, &ms);
+        crate::body::iface_defaults(self, from.defs);
         crate::decorators::check(self, from.defs);
         crate::std_known::refuse_proxy(self);
         crate::body::lazy_std::plan_added(self, &ms, from.defs);

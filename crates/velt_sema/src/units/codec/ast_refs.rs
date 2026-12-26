@@ -3,9 +3,10 @@
 //! library. Each node is stored once as a fragment ([`velt_syntax::encode_fragment`]) with its
 //! spans in its own file (an index into the unit's file table, like a [`velt_common::Span`]'s),
 //! and every later reference to the same node (the same address and type: a static method's
-//! copies share their method's declaration) as its number. A function's body is stored empty: no
-//! later unit's stage reads a finished unit's bodies from source (their checked HIR is kept), so
-//! a unit keeps only what its declarations' signatures need ([`AstNode::kept`]).
+//! copies share their method's declaration) as its number. A function's body is left out
+//! ([`ast::Body::left_out`]): no later unit's stage reads a finished unit's bodies from source
+//! (their checked HIR is kept, and what a check asks of them besides, `units::body_facts`), so a
+//! unit keeps only what its declarations' signatures need ([`AstNode::kept`]).
 //!
 //! Decoded nodes live in an [`Arena`] the caller owns, under the contract on [`Arena`].
 
@@ -125,18 +126,18 @@ pub(crate) fn keep_bodies(addresses: rustc_hash::FxHashSet<usize>) {
     KEEP_BODIES.with(|k| *k.borrow_mut() = addresses);
 }
 
-/// A function's body as a unit keeps it: empty, at its place.
-pub(super) fn no_body(b: &ast::Block) -> ast::Block {
-    ast::Block {
-        stmts: vec![],
-        span: b.span,
+/// The body `b` of function `name` as a unit keeps it: left out, unless it is empty.
+fn no_body(b: &ast::Body, name: &str) -> ast::Body {
+    match b.left_out_of().is_none() && b.stmts.is_empty() {
+        true => b.clone(),
+        false => ast::Body::left_out(name, b.span),
     }
 }
 
 fn kept_fn(d: &ast::FnDecl) -> ast::FnDecl {
     ast::FnDecl {
         sig: d.sig.clone(),
-        body: no_body(&d.body),
+        body: no_body(&d.body, &d.sig.name.name),
         overloads: d.overloads.clone(),
     }
 }
@@ -191,15 +192,19 @@ impl AstNode for ast::FnSig {
     }
 }
 
-impl AstNode for ast::Block {
+impl AstNode for ast::Body {
     fn file(&self) -> FileId {
         self.span.file
     }
     fn kept(&self) -> Cow<'_, Self> {
-        Cow::Owned(no_body(self))
+        // As a function's ([`keep_bodies`]).
+        match KEEP_BODIES.with(|k| k.borrow().contains(&(self as *const _ as usize))) {
+            true => Cow::Borrowed(self),
+            false => Cow::Owned(no_body(self, "an interface's method")),
+        }
     }
     fn placeholder() -> Self {
-        no_body(&ast::FnDecl::placeholder().body)
+        ast::FnDecl::placeholder().body
     }
 }
 
@@ -210,10 +215,11 @@ impl AstNode for ast::TypeDecl {
     fn kept(&self) -> Cow<'_, Self> {
         let mut d = self.clone();
         if let Some(c) = &mut d.constructor {
-            c.body = no_body(&c.body);
+            c.body = no_body(&c.body, &format!("{}.constructor", d.name.name));
         }
         for m in &mut d.methods {
-            m.decl.body = no_body(&m.decl.body);
+            let name = format!("{}.{}", d.name.name, m.decl.sig.name.name);
+            m.decl.body = no_body(&m.decl.body, &name);
         }
         Cow::Owned(d)
     }
@@ -230,7 +236,7 @@ impl AstNode for ast::InterfaceDecl {
         let mut d = self.clone();
         for m in &mut d.methods {
             if let Some(b) = &mut m.body {
-                *b = no_body(b);
+                *b = no_body(b, &format!("{}.{}", d.name.name, m.sig.name.name));
             }
         }
         Cow::Owned(d)

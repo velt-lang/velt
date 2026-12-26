@@ -19,7 +19,7 @@ impl PassTimings {
     }
 
     /// Run `f`, adding its time to pass `name`.
-    pub(crate) fn time<T>(&mut self, name: &'static str, f: impl FnOnce() -> T) -> T {
+    pub fn time<T>(&mut self, name: &'static str, f: impl FnOnce() -> T) -> T {
         let start = Instant::now();
         let r = f();
         let d = start.elapsed();
@@ -31,7 +31,7 @@ impl PassTimings {
     }
 
     /// Add `other`'s times (another thread's share of the same passes).
-    pub(crate) fn add(&mut self, other: &PassTimings) {
+    pub fn add(&mut self, other: &PassTimings) {
         for &(name, d) in &other.totals {
             match self.totals.iter_mut().find(|(n, _)| *n == name) {
                 Some((_, total)) => *total += d,

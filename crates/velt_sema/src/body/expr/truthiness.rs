@@ -70,9 +70,7 @@ impl FnCx<'_, '_> {
     /// `h` tested for truthiness, as a `bool` (an error if its type cannot be tested).
     pub(crate) fn truthy(&mut self, h: hir::Expr) -> hir::Expr {
         let (b, span) = (self.cx.ty.bool_, h.span);
-        if self.tests_caught(&h, "this condition", span) {
-            return self.error_expr(span);
-        }
+        let h = self.value_of_caught(h, "this condition", span);
         match self.test_of(h.ty) {
             Test::Bool => self.coerce(h, b),
             Test::Int => {
@@ -370,9 +368,8 @@ impl FnCx<'_, '_> {
     ) -> hir::Expr {
         let b = self.cx.ty.bool_;
         let is_and = op == ast::BinaryOp::And;
-        if self.decides_by_caught(lhs, if is_and { "&&" } else { "||" }, lhs.span) {
-            return self.error_expr(span);
-        }
+        let caught = self.decided_by_caught(lhs, if is_and { "&&" } else { "||" }, lhs.span);
+        let lhs = caught.as_ref().unwrap_or(lhs);
         // `a || b || c` is `a || (b || c)`, the same value: the inner chain gets the expected
         // type, and each left side is one operand, narrowed as it is tested (#3370).
         if let ast::ExprKind::Binary {

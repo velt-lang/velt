@@ -22,6 +22,7 @@ fn the_warm_up_stores_what_debug_builds_link() {
     let mut cmd = crate::no_window::command(env!("CARGO_BIN_EXE_velt"));
     let warm = (cmd.args(["cache", "warm"]))
         .current_dir(dir)
+        .env("VELT_UNITS", "off")
         .env("VELT_BUILD_CACHE", &cache)
         .env("VELT_SHARE", &share)
         .output()
@@ -49,6 +50,7 @@ fn a_failed_warm_up_program_is_not_warmed_again() {
         let mut cmd = crate::no_window::command(env!("CARGO_BIN_EXE_velt"));
         (cmd.args(["cache", "warm"]))
             .current_dir(dir)
+            .env("VELT_UNITS", "off")
             .env("VELT_BUILD_CACHE", &cache)
             .env("VELT_SHARE", &share)
             .output()
@@ -79,6 +81,7 @@ fn the_warm_up_stores_what_release_builds_link() {
     let mut cmd = crate::no_window::command(env!("CARGO_BIN_EXE_velt"));
     let warm = (cmd.args(["cache", "warm"]))
         .current_dir(dir)
+        .env("VELT_UNITS", "off")
         .env("VELT_BUILD_CACHE", &cache)
         .env("VELT_SHARE", &share)
         .env_remove("VELT_STD_OBJECT")

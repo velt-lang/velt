@@ -17,7 +17,7 @@ pub(super) struct CastFail {
     /// In a slot of a write through `any` (any_set.rs): the status it returns with the message at
     /// `msg`, instead of `Glue::AnyUnboxTry`'s `false`.
     pub status: Option<i128>,
-    /// In such a slot, or `Glue::AnyUnboxTryWritten`: a view the conversion makes converts its
+    /// In such a slot, `Glue::AnyUnboxTryWritten` or `AnyUnboxTryLazy`: a view the conversion makes converts its
     /// values when they are read, as without a `catch` (#5849), not all of them now.
     pub written: bool,
     /// While a call slot converts its arguments: what it owes where one doesn't convert.
@@ -242,7 +242,9 @@ impl FnLower<'_, '_> {
         let imp = self
             .cx
             .hir
-            .all_impls()
+            .all_impls(crate::lower::record::never_kept(
+                "the literal an interface was made for",
+            ))
             .iter()
             .find(|m| m.iface == d && m.generics == 0);
         let defs = imp.map(|m| m.methods.clone()).unwrap_or_default();
@@ -389,9 +391,19 @@ impl FnLower<'_, '_> {
     }
 
     /// Does a conversion here convert every value of a view it makes, for whoever takes its
-    /// `TypeError` (`cast_error_caught`)?
+    /// `TypeError` (`cast_error_caught`)? Not where the error leaves the function: that reads the
+    /// whole of what the view is of, and runs its traps, for each function the value goes through.
+    /// The view converts its values when they are read then.
     pub(super) fn checks_views(&mut self) -> bool {
-        !self.cast_fail.written && self.cast_error_caught()
+        !self.cast_fail.written && self.cast_error_taken()
+    }
+
+    /// Is a conversion's `TypeError` taken here: by a `catch` around it in this function, or by who
+    /// asked for the conversion ([`cast_error_caught`](Self::cast_error_caught) but for an error
+    /// that leaves the function)?
+    pub(super) fn cast_error_taken(&mut self) -> bool {
+        let asked = self.cast_fail.miss.is_some() || self.cast_fail.msg.is_some();
+        asked || self.in_try() && self.routes_type_error()
     }
 
     /// A failed conversion of a lookup's key (`cast_fail.miss`): what the conversion owes goes,

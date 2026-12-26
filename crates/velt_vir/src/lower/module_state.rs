@@ -21,6 +21,7 @@ use super::operand::proj;
 use super::record::{self, Say as _};
 use super::whole::Whole;
 use super::{Cx, FnLower, ScopeKind, Work};
+use crate::lower::record::Overview;
 use crate::vir::{
     self, Const, Function, Operand, Place, Proj, Rvalue, StaticData, StaticId, Terminator, Ty,
 };
@@ -265,7 +266,8 @@ impl FnLower<'_, '_> {
         };
         let name = name.map_or_else(|| format!("init.{i}"), str::to_string);
         let vir = (t != Ty::Unit).then(|| self.new_local(t, Some(name)));
-        let droppable = vir.is_some() && !by_ref && self.cx.tracked(ty);
+        let lent = self.init_lent.remove(&local);
+        let droppable = vir.is_some() && !by_ref && !lent && self.cx.tracked(ty);
         let li = super::LInfo::new(vir, ty, indirect, droppable, super::LState::Uninit);
         if self.info.len() <= i {
             self.info.resize_with(i + 1, || {
@@ -352,7 +354,10 @@ impl FnLower<'_, '_> {
 
     /// The slot of global `d` when it is a module-level `let`.
     pub(super) fn slot_of(&self, d: hir::DefId) -> Option<u32> {
-        crate::lower::record::answer("slot", d, || self.find_slot_of(d))
+        if !matches!(self.cx.hir.def(d), hir::Def::Global(g) if g.is_slot) {
+            return None;
+        }
+        crate::lower::record::answer("slot", d, |_| self.find_slot_of(d))
     }
 
     fn find_slot_of(&self, d: hir::DefId) -> Option<u32> {
@@ -376,17 +381,17 @@ impl FnLower<'_, '_> {
     /// nothing reassigns (a module `const`, or a `let` only changed in place) keeps its value
     /// while any call runs: only what lies inside it may be replaced.
     pub(super) fn slot_reassigned(&mut self, d: hir::DefId) -> bool {
-        crate::lower::record::answer("slot_reassigned", d, || self.find_slot_reassigned(d))
+        crate::lower::record::answer("slot_reassigned", d, |o| self.find_slot_reassigned(d, o))
     }
 
-    fn find_slot_reassigned(&mut self, d: hir::DefId) -> bool {
+    fn find_slot_reassigned(&mut self, d: hir::DefId, o: Overview<'_>) -> bool {
         if self.slot_of(d).is_none() {
             return false;
         }
         let hir = self.cx.hir;
         self.cx
             .reassigned_slots
-            .get_or_insert_with(|| reassigned_slots(hir))
+            .get_or_insert_with(|| reassigned_slots(hir, o))
             .contains(&d)
     }
 
@@ -421,6 +426,8 @@ impl FnLower<'_, '_> {
                 Some((_, n)) => FlagScan::flagged_in(lw.cx.hir, &g.init, n as usize),
                 None => vec![],
             };
+            // Each initializer numbers its locals from 0.
+            lw.init_lent.clear();
             let v = lw.consume(&g.init);
             // A `weak` module `let`'s slot takes its value's slot (weak_globals.rs); the block
             // starts zeroed, a null slot.
@@ -539,12 +546,12 @@ fn ready_count(n: usize, len: usize) -> i128 {
 
 /// The globals some function body or global initializer assigns as a whole (one walk over the
 /// program, only for a program with module state).
-pub(super) fn reassigned_slots(hir: Whole<'_>) -> FxHashSet<hir::DefId> {
+pub(super) fn reassigned_slots(hir: Whole<'_>, o: Overview<'_>) -> FxHashSet<hir::DefId> {
     let mut out = FxHashSet::default();
     if hir.module_state().is_none() {
         return out;
     }
-    walk_writes(hir, &mut |_, e| {
+    walk_writes(hir, o, &mut |_, e| {
         if let E::Assign { place, .. } | E::CompoundAssign { place, .. } = &e.kind {
             if let E::Global(d) = place.kind {
                 out.insert(d);
@@ -557,8 +564,12 @@ pub(super) fn reassigned_slots(hir: Whole<'_>) -> FxHashSet<hir::DefId> {
 /// Call `f` with every expression of every function body and global initializer that may
 /// write a place (an assignment, a compound assignment, a call, an `await`), and the definition it is in
 /// (each closure's body is a function of its own, walked with the others).
-pub(super) fn walk_writes(hir: Whole<'_>, f: &mut dyn FnMut(hir::DefId, &hir::Expr)) {
-    for (i, def) in hir.all_defs().iter().enumerate() {
+pub(super) fn walk_writes(
+    hir: Whole<'_>,
+    o: Overview<'_>,
+    f: &mut dyn FnMut(hir::DefId, &hir::Expr),
+) {
+    for (i, def) in hir.all_defs(o).iter().enumerate() {
         let d = hir::DefId(i as u32);
         let mut g = |e: &hir::Expr| f(d, e);
         match def {

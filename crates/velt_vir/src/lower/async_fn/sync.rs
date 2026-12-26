@@ -349,6 +349,7 @@ impl FnLower<'_, '_> {
             hir::ExprKind::Closure(d) => {
                 let key = (*d, self.targs.clone());
                 record::named("by_ref_param", || key.say());
+                debug_assert!(self.cx.is_closure_literal(*d));
                 self.cx.by_ref_params.insert(key);
                 true
             }
@@ -451,6 +452,11 @@ impl FnLower<'_, '_> {
                 None
             }
         };
+        // Objects behind an `RwLock` that its readers share are tracked by no collector.
+        let no_joins = !shared_read && self.lock_keeps_tracked(vty);
+        if no_joins {
+            hooks::cycle_locked(self, Construct::Cycles).emit(self);
+        }
         let throws = match self.cx.kind(fty) {
             TyKind::FnPtr { throws, .. } => self.cx.error_ty(Some(throws)),
             _ => None,
@@ -463,6 +469,9 @@ impl FnLower<'_, '_> {
             let key = self.temp(Ty::U8);
             let (lock, how, took) = (lock.clone(), how.clone(), module_took.clone());
             let unlock: Awaited = Rc::new(move |lw| {
+                if no_joins {
+                    hooks::cycle_unlocked(lw, Construct::Cycles).emit(lw);
+                }
                 if !rw {
                     lw.count_held(false);
                 }
@@ -541,6 +550,9 @@ impl FnLower<'_, '_> {
         if let Some(key) = unlock_key {
             self.take_run(key);
         }
+        if no_joins && !self.dead() {
+            hooks::cycle_unlocked(self, Construct::Cycles).emit(self);
+        }
         if !rw {
             self.count_held(false);
         }
@@ -590,6 +602,13 @@ impl FnLower<'_, '_> {
             true => self.own_value(v, ret),
             false => v,
         }
+    }
+
+    /// May an object the cycle collector tracks be behind a lock of a `vty`: in a program with such
+    /// classes, a value with a counted part? Its `with` is then between std's `cycleLocked` and
+    /// `cycleUnlocked`, so that no object that another task may change next is in a set.
+    fn lock_keeps_tracked(&mut self, vty: TyId) -> bool {
+        self.cx.collects_cycles() && self.has_cycle_roots() && self.cx.holds_counted(vty)
     }
 
     /// Under `velt dev` (`LowerOptions::jit`): the `Mutex` a `with` holds counted for the

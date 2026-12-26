@@ -56,8 +56,8 @@
 //! - `tables`, `static_atomics`, `module_desc`: from the module globals and the slots sema gave
 //!   them (a changed slot is a changed declaration).
 //! - `dyn_modes_memo`: an interface slot's pass modes, which the interface check compares.
-//! - `iface_impls`, `lay.adapters`: from `hir::Program::impls`, which the interface check
-//!   compares.
+//! - `iface_impls`, `impl_indexes`, `lay.adapters`: from `hir::Program::impls`, which the
+//!   interface check compares.
 //! - `new_tags`, `ext_memo`, `exists_memo`, `own_clones`, `honoured_clones`, `dispose_types`, `value_ids`,
 //!   `anon`, `rejecting`, `shapes`, `reaches_fn_memo`, `reenters_memo`: from types, `extend` blocks and class
 //!   methods.
@@ -84,6 +84,8 @@
 //! - `locs`: source locations, from the source map and std's root; handed from pass to pass
 //!   (passes.rs `Handed`).
 //!
+//! **Brought up to date at each use**: `held_types`, from `facts.dyn_types` (held_types.rs).
+//!
 //! **Lowering's own state** of the functions it builds, rebuilt with them or emptied once a
 //! pass ends: `funcs`, `work_map`, `queue`, `held` (module state's accesses until `velt_main`
 //! is built; empty in a kept lowering), `statics_table` (taken once the release is filled in), `iface_glues`, `fn_tables`, `building`,
@@ -99,6 +101,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{DefId, TyId};
 
 use super::super::boxing::refs::RefsMemo;
+use super::super::record::between;
 use super::super::{
     async_fn, index_order, key_order, module_state, quiet, replaceable, write_effects, Cx,
 };
@@ -112,7 +115,7 @@ pub(super) struct Asked {
     envs: Vec<((DefId, Vec<TyId>), Shape)>,
     by_ref: FxHashSet<(DefId, Vec<TyId>)>,
     cpu_checks: FxHashMap<DefId, Option<bool>>,
-    plain_returns: FxHashMap<DefId, bool>,
+    plain_returns: Vec<(DefId, bool)>,
     /// The runtime functions that observe `await` steps the program called (`no_await_steps`).
     observers: usize,
     whole: Whole,
@@ -181,17 +184,17 @@ impl Cx<'_> {
     /// whole program (module docs), so that lowering the edited files again answers anew.
     pub(super) fn forget_answers(&mut self, files: &[velt_common::FileId]) -> Asked {
         let hir = self.hir;
-        let edited = |d: DefId| edited(hir.program(), files, d);
+        let edited = |d: DefId| edited(hir.program(between()), files, d);
         let quiet: Vec<_> = (self.quiet.iter())
             .filter(|((d, _), _)| edited(*d))
             .map(|(k, v)| (*k, *v))
             .collect();
-        self.quiet.retain(|(d, _), _| !edited(*d));
-        let lazy_returns: Vec<_> = (self.lazy_returns.iter())
+        self.quiet.retain(|(d, _)| !edited(*d));
+        let lazy_returns: Vec<_> = (self.started_returns.iter())
             .filter(|(d, _)| edited(**d))
-            .map(|(d, r)| (*d, *r))
+            .map(|(d, started)| (*d, !*started))
             .collect();
-        self.lazy_returns.retain(|d, _| !edited(*d));
+        self.started_returns.retain(|d| !edited(*d));
         let states: Vec<_> = (self.asyncs.iter())
             .filter(|((d, _), _)| edited(*d))
             .map(|(k, info)| (k.clone(), self.state_shape(info)))
@@ -210,7 +213,10 @@ impl Cx<'_> {
         // Asked of a closure before it is made (keep_pretest.rs): not known yet, as in a cold build.
         self.closure_parents.retain(|d, _| !edited(*d));
         let cpu_checks = std::mem::take(&mut self.cpu_checks.known);
-        let plain_returns = std::mem::take(&mut self.plain_returns);
+        let plain_returns = (self.plain_returns.iter())
+            .map(|(d, plain)| (*d, *plain))
+            .collect();
+        self.plain_returns = Default::default();
         let observers = self.observers();
         self.lay.value_wraps.retain(|(d, _), _| !edited(*d));
         self.lay.gen_tables.retain(|(d, _), _| !edited(*d));
@@ -272,7 +278,7 @@ impl Cx<'_> {
         }
         let hir = self.hir;
         let now: FxHashSet<_> = (self.by_ref_params.iter())
-            .filter(|(d, _)| edited(hir.program(), &asked.files, *d))
+            .filter(|(d, _)| edited(hir.program(between()), &asked.files, *d))
             .cloned()
             .collect();
         if now != asked.by_ref {
@@ -318,29 +324,31 @@ impl Cx<'_> {
         }
         if let Some(was) = was.reassigned_slots {
             let now = (self.reassigned_slots.take())
-                .unwrap_or_else(|| module_state::reassigned_slots(hir));
+                .unwrap_or_else(|| module_state::reassigned_slots(hir, between()));
             if now != was {
                 return differs("which module slots code assigns as a whole");
             }
             self.reassigned_slots = Some(now);
         }
         if let Some(was) = was.assigned_fields {
-            let now =
-                (self.assigned_fields.take()).unwrap_or_else(|| index_order::assigned_fields(hir));
+            let now = (self.assigned_fields.take())
+                .unwrap_or_else(|| index_order::assigned_fields(hir, between()));
             if now != was {
                 return differs("which fields code assigns");
             }
             self.assigned_fields = Some(now);
         }
         if let Some(was) = was.key_orders {
-            let now = (self.key_orders.take()).unwrap_or_else(|| key_order::key_orders(hir));
+            let now =
+                (self.key_orders.take()).unwrap_or_else(|| key_order::key_orders(hir, between()));
             if now != was {
                 return differs("the order a type's keys are listed in");
             }
             self.key_orders = Some(now);
         }
         if let Some(was) = was.fn_writes {
-            let now = (self.fn_writes.take()).unwrap_or_else(|| write_effects::fn_writes(hir));
+            let now =
+                (self.fn_writes.take()).unwrap_or_else(|| write_effects::fn_writes(hir, between()));
             if !now.same(&was, hir) {
                 return differs("what a function stores");
             }
@@ -349,7 +357,7 @@ impl Cx<'_> {
         if let Some(was) = was.field_writes {
             let now = match self.field_writes.take() {
                 Some(now) => now,
-                None => std::rc::Rc::new(self.scan_field_writes()),
+                None => std::rc::Rc::new(self.scan_field_writes(between())),
             };
             if *now != *was {
                 return differs("which fields are written after their object is made");
@@ -359,7 +367,9 @@ impl Cx<'_> {
         if let Some(was) = was.value_params {
             let now = match self.value_params.take() {
                 Some(now) => now,
-                None => std::rc::Rc::new(velt_sema::value_params::of_program(hir.program())),
+                None => {
+                    std::rc::Rc::new(velt_sema::value_params::of_program(hir.program(between())))
+                }
             };
             if *now != *was {
                 return differs("which params may reach a function value");

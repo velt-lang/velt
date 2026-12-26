@@ -136,7 +136,7 @@ fn run_src(src: &str, units: Option<&std::path::Path>) -> String {
         .current_dir(dir.path())
         .stdin(std::process::Stdio::null())
         .env("VELT_BUILD_CACHE", "off")
-        .env_remove("VELT_UNITS")
+        .env("VELT_UNITS", "off")
         .env_remove("VELT_UNITS_FREEZE")
         .env_remove("VELT_STD_SUMMARY_EAGER");
     if let Some(disk) = units {
@@ -184,7 +184,7 @@ fn errors_by_units(goldens: &[&str]) {
             cmd.arg("check")
                 .arg(file.file_name().unwrap())
                 .current_dir(file.parent().unwrap())
-                .env_remove("VELT_UNITS")
+                .env("VELT_UNITS", "off")
                 .env("VELT_BUILD_CACHE", "off");
             if units {
                 cmd.env("VELT_UNITS", "2")

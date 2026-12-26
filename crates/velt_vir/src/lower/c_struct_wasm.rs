@@ -16,7 +16,7 @@ impl FnLower<'_, '_> {
     /// The aggregate C lays C struct `t` out as on wasm32, where it isn't Velt's: `None` when `t`
     /// holds no pointer, `usize` or `isize`.
     pub(super) fn wasm_twin(&mut self, t: TyId) -> Option<AggId> {
-        super::record::answer("wasm_twin", t, || self.find_wasm_twin(t))
+        super::record::answer("wasm_twin", t, |_| self.find_wasm_twin(t))
     }
 
     fn find_wasm_twin(&mut self, t: TyId) -> Option<AggId> {

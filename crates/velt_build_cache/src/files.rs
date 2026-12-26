@@ -131,6 +131,48 @@ pub(crate) fn path_of(dir: &Path, key: &Key) -> Option<PathBuf> {
     Some(path)
 }
 
+/// A file entry as [`look`] found it, for [`hand_out`].
+pub struct Looked {
+    path: PathBuf,
+    /// Whether it passes its check, and then whether its time of use is to be written.
+    good: Option<bool>,
+}
+
+/// The first half of [`path_of`], which reads the file of `key`'s entry: takes no lock and changes
+/// nothing, so many can be looked at at once.
+pub(crate) fn look(dir: &Path, key: &Key) -> Looked {
+    let path = path(dir, key);
+    let good = check_file(&path)
+        .then(|| fs::metadata(sidecar(&path)).ok())
+        .flatten()
+        .map(|side| older_than(&side, MARK_EVERY));
+    Looked { path, good }
+}
+
+/// The second half: the paths of `keys`' entries as `looked` found them, all marked used under one
+/// lock (why under one: [`path_of`]).
+pub(crate) fn hand_out(dir: &Path, keys: &[Key], looked: Vec<Looked>) -> Vec<Option<PathBuf>> {
+    let mark = looked.iter().any(|l| l.good == Some(true));
+    let held = mark.then(|| lock(dir));
+    let first: Vec<_> = (looked.into_iter())
+        .map(|l| match l.good {
+            None => Err(()),
+            Some(true) if !l.path.is_file() => Ok(None),
+            Some(old) => {
+                if old {
+                    mark_used(&sidecar(&l.path));
+                }
+                Ok(Some(l.path))
+            }
+        })
+        .collect();
+    drop(held);
+    // One that fails its check is looked at again under the lock, and removed.
+    (first.into_iter().zip(keys))
+        .map(|(found, key)| found.unwrap_or_else(|()| path_of(dir, key)))
+        .collect()
+}
+
 /// Whether the file entry whose file is `path` may be in the hands of a build that was given its
 /// path, by its time of use.
 pub(crate) fn in_use(used: SystemTime) -> bool {

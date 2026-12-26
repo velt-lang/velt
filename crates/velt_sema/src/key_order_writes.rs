@@ -75,7 +75,8 @@ pub(crate) fn dynamic_orders(cx: &mut Ctx) -> Vec<DefId> {
     let through_iface: Vec<&Write> = (cx.object_copies.writes.iter())
         .filter(|w| !w.dynamic && w.ty.is_none())
         .collect();
-    let implementing = cx.impls.iter().filter_map(|i| match *cx.ty.kind(i.ty) {
+    let impls = cx.impls.iter().filter(|i| cx.has_impl(i));
+    let implementing = impls.filter_map(|i| match *cx.ty.kind(i.ty) {
         TyKind::Adt(d, _) => Some(d),
         _ => None,
     });
@@ -97,7 +98,7 @@ pub(crate) fn dynamic_orders(cx: &mut Ctx) -> Vec<DefId> {
 /// types on the way too.
 fn within_dynamic(cx: &Ctx, converted: Vec<TyId>) -> FxHashSet<DefId> {
     let mut wider: FxHashMap<DefId, Vec<TyId>> = FxHashMap::default();
-    for i in &cx.impls {
+    for i in cx.impls.iter().filter(|i| cx.has_impl(i)) {
         wider.entry(i.iface).or_default().push(i.ty);
     }
     let mut subclasses: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();

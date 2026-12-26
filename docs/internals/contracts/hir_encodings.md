@@ -776,6 +776,11 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   Payload variants exist only in compiler-generated enums (unions).
 
 ## Errors
+In a program every error is of the class `Error` ([design](../design/errors.md)): `throws` is
+`Some(Error)` or `None`, a catch local is an `Error`, and whether a function's code has a place for
+an error is velt_vir's `can_throw`. The rules below for unions and other classes hold for std's own
+functions with a written clause.
+
 - `FnDef::throws` is the function's error type: one type, or a union (canonical, see "Union
   types") when several can be thrown. It may mention type params (`function run<E>(f: () => T
   throws E): T throws E`); after substitution, `Some(Never)` — or a union whose members are all
@@ -2490,7 +2495,8 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   type of another layout (velt_vir `lower/any_view.rs`): an `AnyTo` of a value at one of `casts`
   (the value's span), or in one of the interface-field getters `getters`, and a field read through
   such a view. It makes one of an object of type `s` converted to `t` for a pair `(s, t)` of
-  `pairs`, which velt_sema `view_refusal.rs` accepts; an object of class `s` held as a base class
+  `pairs`, which velt_sema `view_refusal.rs` accepts (`s` may be a record with string keys,
+  whose entries the fields are, `record_cast_views.rs`); an object of class `s` held as a base class
   of `s` is one too, told by its class id. Any other conversion, and one of another
   object, is what it is in a program without views, but that a view the program holds, converted
   to `any` and back, is that view. Where a program constructs a `Proxy` or puts a nothing in a

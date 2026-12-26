@@ -292,9 +292,7 @@ impl FnLower<'_, '_> {
         }
         let cret = c_vir(c.ret, wasm);
         let link = base_symbol(&symbol);
-        let decl = (self.cx.locs.as_ref())
-            .and_then(|m| m.loc(x.span).map(|l| m.describe(l)))
-            .unwrap_or_else(|| link.to_string());
+        let decl = (self.cx.described_at(x.span)).unwrap_or_else(|| link.to_string());
         let shown = shown_signature(&symbol, &c);
         let sig = CSig::of(&c);
         // Another declaration of the symbol (or the compiler's own use) may have fixed its
@@ -525,7 +523,7 @@ impl FnLower<'_, '_> {
 
     /// The definition of std hook `qualified`.
     pub(super) fn ffi_hook(&mut self, qualified: &'static str) -> DefId {
-        crate::lower::record::answer("ffi_hook", qualified, || {
+        crate::lower::record::answer("ffi_hook", qualified, |_| {
             let known = self.cx.ffi_hooks.get(qualified).copied();
             let d = known.unwrap_or_else(|| self.cx.std_hook(qualified));
             self.cx.ffi_hooks.insert(qualified, d);

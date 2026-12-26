@@ -13,6 +13,7 @@ use crate::body::defaults::takes_undefined;
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, DefInfo, FnKind};
 use crate::hir::{self, Def, DefId, LocalId};
+use crate::units::asked::Question;
 
 /// Makes the functions of the program's arrows' defaults (module docs).
 pub(crate) fn default_fns(cx: &mut Ctx) {
@@ -20,14 +21,9 @@ pub(crate) fn default_fns(cx: &mut Ctx) {
     if cx.any.is_none() || cx.units_stage == crate::units::Stage::Std {
         return;
     }
-    // By units, the arrows of a user module come after std's unit, whose records stay unread.
-    let first = match cx.units_stage {
-        crate::units::Stage::App => cx.unit_base,
-        _ => 0,
-    };
-    let fns = crate::body::lazy_std::defs_of(cx, crate::units::kind::FN);
-    let fns = (fns.into_iter().map(|i| DefId(i as u32))).filter(|d| d.0 >= first);
-    for d in fns {
+    // std's arrows are left out below, and reading one of std's unit decodes it.
+    let own: Vec<DefId> = cx.defs_outside_std_unit(Question::Pass).collect();
+    for d in own {
         let DefInfo::Fn(f) = &cx.info[d.0 as usize] else {
             continue;
         };

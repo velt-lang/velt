@@ -80,7 +80,7 @@ impl FnLower<'_, '_> {
         let p = self.any_value_place(data, ty);
         let held = self.share_value(Operand::Copy(p), ty);
         let to = self.cx.awaited_any_promise();
-        let w = self.widen_fut(held, ty, to, false);
+        let w = self.widen_fut(held, ty, to, false, None);
         let at = proj(&Place::local(out), Proj::Deref(Ty::Ptr));
         if let Operand::Copy(pl) = &w {
             self.take_temp(pl);

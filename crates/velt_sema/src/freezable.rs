@@ -34,6 +34,7 @@
 //! too, and those it is seen as test it. They are keyed apart ([`PEER`]): a write of one that
 //! can't be tested goes on untested, as in a program that doesn't freeze them.
 
+use crate::units::asked::Question;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ctx::Ctx;
@@ -63,14 +64,15 @@ impl Ctx<'_> {
     /// Is `t` (an object type, or the payload of `T | null` of one) one this round tests the
     /// writes of: a freezable type (module docs)?
     pub(crate) fn frozen_checked(&mut self, t: TyId) -> bool {
-        if self.objects.frozen_keys.is_empty() {
-            return false;
-        }
         let t = self.ty.opt_payload(t).unwrap_or(t);
         let TyKind::Adt(d, _) = *self.ty.kind(t) else {
             return false;
         };
         if !self.is_object_type(t) && !self.marked_literal(t) {
+            return false;
+        }
+        self.ask(Question::Freezes);
+        if self.objects.frozen_keys.is_empty() {
             return false;
         }
         let Some(key) = self.frozen_key(d) else {

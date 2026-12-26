@@ -103,7 +103,8 @@ impl FnLower<'_, '_> {
     /// program that only calls the function makes no `new` a collection could run at. The callee's
     /// own first statement might be one, so the same holds here as there.
     pub(in crate::lower) fn cycle_safepoint_copying(&mut self) {
-        if self.dead() || !self.cx.collects_cycles() || !self.has_cycle_roots() || self.in_std() {
+        // (Std's own code first: it is the same in a program that collects.)
+        if self.dead() || self.in_std() || !self.cx.collects_cycles() || !self.has_cycle_roots() {
             return;
         }
         hooks::cycle_safepoint(self, Construct::Cycles).emit(self);
@@ -152,7 +153,7 @@ impl FnLower<'_, '_> {
     /// The class hierarchies the last pass closed as on a cycle the collector can walk (none where
     /// the set was not computed).
     pub(in crate::lower) fn cycle_roots(&self) -> Vec<DefId> {
-        record::answer("cycle_roots", (), || {
+        record::answer("cycle_roots", (), |_| {
             let mut all = (self.cx.boxing.cycles.0.as_ref())
                 .map_or_else(Vec::new, |c| c.walked.iter().copied().collect());
             all.sort_unstable();
@@ -161,7 +162,7 @@ impl FnLower<'_, '_> {
     }
 
     pub(in crate::lower) fn has_cycle_roots(&self) -> bool {
-        record::answer("has_cycle_roots", (), || {
+        record::answer("has_cycle_roots", (), |_| {
             (self.cx.boxing.cycles.0.as_ref()).is_some_and(|c| !c.walked.is_empty())
         })
     }

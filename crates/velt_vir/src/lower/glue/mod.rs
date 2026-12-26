@@ -273,6 +273,8 @@ pub(crate) enum Glue {
     /// `AnyUnboxTryKept` in a slot of a write or a call through `any` (any_errors.rs
     /// `CastFail::written`): an array's or a record's view converts its values when they are read.
     AnyUnboxTryWritten,
+    /// `AnyUnboxTry` where the error leaves the caller: a view is as in `AnyUnboxTryWritten`.
+    AnyUnboxTryLazy,
     /// `(argv, argc, from, out) -> status`: the new elements among the arguments of an array's
     /// method called through `any`, converted, or refused (any_builtin.rs `refuse_elements`).
     AnyElements,
@@ -413,6 +415,7 @@ impl Glue {
             Glue::AnyUnboxKept => "anyunboxkept",
             Glue::AnyUnboxTryKept => "anyunboxtrykept",
             Glue::AnyUnboxTryWritten => "anyunboxtrywritten",
+            Glue::AnyUnboxTryLazy => "anyunboxtrylazy",
             Glue::AnyElements => "anyelements",
             Glue::AnyItemsFit => "anyitemsfit",
             Glue::AnyMembersFit => "anymembersfit",
@@ -518,9 +521,10 @@ impl Glue {
             // The `any`'s data and descriptor, the target, and the memo's word (any_memo.velt).
             Glue::AnyUnbox | Glue::AnyUnboxKept => (vec![Ptr, Ptr, Ptr, Ptr], Unit),
             // As `AnyUnbox`, then where the message goes: `false` when the conversion failed.
-            Glue::AnyUnboxTry | Glue::AnyUnboxTryKept | Glue::AnyUnboxTryWritten => {
-                (vec![Ptr, Ptr, Ptr, Ptr, Ptr], Bool)
-            }
+            Glue::AnyUnboxTry
+            | Glue::AnyUnboxTryKept
+            | Glue::AnyUnboxTryWritten
+            | Glue::AnyUnboxTryLazy => (vec![Ptr, Ptr, Ptr, Ptr, Ptr], Bool),
             Glue::AnyItemsFit => (vec![Ptr, Ptr], Bool),
             Glue::AnyMembersFit => (vec![Ptr, U64], Bool),
             Glue::AnyElements => (vec![Ptr, U64, U64, Ptr], U8),
@@ -643,9 +647,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 lw.keeps_members = g == Glue::AnyUnboxKept;
                 lw.any_unbox_body(args[0], args[1], (args[2], args[3]), ty)
             }
-            Glue::AnyUnboxTry | Glue::AnyUnboxTryKept | Glue::AnyUnboxTryWritten => {
-                lw.keeps_members = g != Glue::AnyUnboxTry;
-                lw.cast_fail.written = g == Glue::AnyUnboxTryWritten;
+            Glue::AnyUnboxTry
+            | Glue::AnyUnboxTryKept
+            | Glue::AnyUnboxTryWritten
+            | Glue::AnyUnboxTryLazy => {
+                lw.keeps_members = matches!(g, Glue::AnyUnboxTryKept | Glue::AnyUnboxTryWritten);
+                lw.cast_fail.written =
+                    matches!(g, Glue::AnyUnboxTryWritten | Glue::AnyUnboxTryLazy);
                 lw.any_unbox_try_body(&args, ty)
             }
             Glue::AnyItemsFit => lw.items_fit_body(args[0], args[1], ty),
@@ -691,6 +699,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::AnyUnboxTry,
             Glue::AnyUnboxTryKept,
             Glue::AnyUnboxTryWritten,
+            Glue::AnyUnboxTryLazy,
             Glue::AnyElements,
         ];
         if tries.contains(&g) {

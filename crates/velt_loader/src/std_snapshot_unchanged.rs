@@ -13,7 +13,7 @@ impl StdSnapshot {
     pub(crate) fn unchanged_hash(&self, path: &Path) -> Option<String> {
         let rel = self.rel(path)?;
         let entry = self.entries.get(&rel).filter(|e| !e.shipped)?;
-        let now = vpm::probe::stat(path)?;
+        let now = vpm::steady::stat(path)?;
         if now != (entry.size, entry.time) {
             return None;
         }

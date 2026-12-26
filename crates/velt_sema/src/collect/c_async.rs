@@ -252,7 +252,7 @@ fn wrapper(item: &ast::Item, sig: &ast::FnSig, import: &ast::Ident, handles: boo
                 c: None,
                 ..out.clone()
             },
-            body,
+            body: body.into(),
             overloads: vec![],
         }),
         // The wrapper that takes handles is called only through `handles_name`.
@@ -454,7 +454,7 @@ fn completed(
                 c: None,
                 ..out.clone()
             },
-            body,
+            body: body.into(),
             overloads: vec![],
         }),
         // The wrapper that takes handles is called only through `handles_name`.

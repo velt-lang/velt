@@ -170,10 +170,14 @@ impl FnLower<'_, '_> {
         out: &Place,
         done: BlockId,
     ) {
+        let taken = self.cast_error_taken();
         let glue = match self.keeps_members && self.builds_integers(ty) {
+            false if self.cast_fail.written && !self.keeps_members => Glue::AnyUnboxTryLazy,
             _ if self.cast_fail.written => Glue::AnyUnboxTryWritten,
-            true => Glue::AnyUnboxTryKept,
-            false => Glue::AnyUnboxTry,
+            true if taken => Glue::AnyUnboxTryKept,
+            false if taken => Glue::AnyUnboxTry,
+            true => Glue::AnyUnboxTryWritten,
+            false => Glue::AnyUnboxTryLazy,
         };
         let f = self.cx.func_direct(Work::Glue(glue, ty), self.mode);
         let vt = self.cx.ty(ty);

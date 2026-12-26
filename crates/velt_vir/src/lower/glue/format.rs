@@ -683,10 +683,10 @@ impl Cx<'_> {
         let TyKind::Adt(d, args) = self.kind(m) else {
             return None;
         };
-        if self.adt_def(d).name != velt_common::std_hook!(class_marker) {
-            return None;
-        }
-        args.first().copied()
+        // The rest's elements may be of a union too (`...values: (string | number)[]`).
+        let marker = matches!(self.hir.def(d),
+            crate::hir::Def::Adt(a) if a.name == velt_common::std_hook!(class_marker));
+        marker.then(|| args.first().copied()).flatten()
     }
 }
 
@@ -723,12 +723,6 @@ impl FnLower<'_, '_> {
     /// (velt_sema `recheck.rs`, #1838).
     pub(in crate::lower) fn prelude_closure(&self, f: &str) -> Option<DefId> {
         let name = format!("{f}::{{closure#0}}");
-        let at = self
-            .cx
-            .hir
-            .all_defs()
-            .iter()
-            .position(|d| matches!(d, velt_sema::hir::Def::Fn(def) if def.name == name))?;
-        Some(DefId(at as u32))
+        self.cx.fn_named(&name)
     }
 }

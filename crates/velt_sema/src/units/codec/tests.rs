@@ -116,7 +116,8 @@ fn ast_references_come_back_as_nodes_of_the_arena() {
     assert!(std::ptr::eq(f1, f2), "one node for both references");
     assert_eq!(arena.len(), 2, "each node is kept once");
     assert_eq!(format!("{:?}", f1.sig), format!("{:?}", f.sig));
-    assert!(f1.body.stmts.is_empty(), "a unit keeps no body");
+    assert_eq!(f1.body.left_out_of(), Some("f"), "a unit keeps no body");
+    assert_eq!(f1.body.span, f.body.span);
     assert_eq!(format!("{alias1:?}"), format!("{alias:?}"));
     // Without an arena there is nowhere to keep a node: the decode fails.
     let mut r = Reader::new(&bytes, &files);
@@ -618,11 +619,15 @@ fn class_and_interface_references_keep_no_method_bodies() {
     let (c, i): (&TypeDecl, &InterfaceDecl) = Codec::dec(&mut r);
     assert!(r.done());
     assert_eq!(c.methods.len(), 1);
-    assert!(c.methods[0].decl.body.stmts.is_empty(), "a method's body");
+    assert_eq!(
+        c.methods[0].decl.body.left_out_of(),
+        Some("C.m"),
+        "a method's body"
+    );
     assert!(
         c.constructor
             .as_ref()
-            .is_some_and(|k| k.body.stmts.is_empty()),
+            .is_some_and(|k| k.body.left_out_of() == Some("C.constructor")),
         "the constructor's"
     );
     assert_eq!(
@@ -634,7 +639,7 @@ fn class_and_interface_references_keep_no_method_bodies() {
         i.methods[0]
             .body
             .as_ref()
-            .is_some_and(|b| b.stmts.is_empty()),
+            .is_some_and(|b| b.left_out_of() == Some("I.d")),
         "a default method's body"
     );
     assert!(i.methods[1].body.is_none());

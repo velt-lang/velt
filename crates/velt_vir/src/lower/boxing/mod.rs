@@ -33,6 +33,8 @@ mod tuples;
 mod weak;
 
 use crate::lower::fresh_fns::FnKey;
+use crate::lower::record;
+use crate::lower::record::Overview;
 use crate::vir::FuncId;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -62,7 +64,7 @@ pub(super) struct Boxing {
     pub(super) boxes: Set<TyId>,
     /// Types of values borrowed in place inside a counted object: a pointer to one may have
     /// other owners, so params of these types are never `noalias`.
-    interior: Set<TyId>,
+    pub(super) interior: Set<TyId>,
     /// Interface types whose values are compared by identity: an object type converted to one
     /// is counted, so the interface value points at the object itself (`make_dyn`).
     identity_dyns: Set<TyId>,
@@ -294,13 +296,33 @@ impl Boxing {
         a == *next
     }
 
+    /// Does `next` differ in no more than the types borrowed inside a counted object?
+    pub(in crate::lower) fn same_but_interior(&self, next: &Boxing) -> bool {
+        let mut a = self.clone();
+        a.interior.clone_from(&next.interior);
+        a == *next
+    }
+
+    /// No type is known to be borrowed inside a counted object (`VELT_LOWER_LATE_INTERIOR`).
+    pub(in crate::lower) fn forget_interior(&mut self) {
+        self.interior = Set::default();
+    }
+
+    /// The types `next` has among those and this set lacks.
+    pub(in crate::lower) fn new_interior(&self, next: &Boxing) -> Vec<TyId> {
+        let new = |t: &&TyId| !self.interior.contains(*t);
+        let all = next.interior.all(record::between());
+        all.filter(new).copied().collect()
+    }
+
     pub(super) fn initial(hir: Whole<'_>) -> Boxing {
-        let mut recursive = recursive_objects(hir);
+        let o = record::between();
+        let mut recursive = recursive_objects(hir, o);
         // A class whose dispose hook may keep `this` is counted: its drop gives the hook a
         // reference of its own (glue/dispose_keeps.rs).
-        let mut roots = super::type_kinds::keeping_roots(hir);
+        let mut roots = super::type_kinds::keeping_roots(hir, o);
         let mut boxes = FxHashSet::default();
-        for &t in hir.counted_objects().all() {
+        for &t in hir.counted_objects().all(o) {
             match hir.types().kind(t) {
                 // One an assignment holds while its array moves it (sema's `replaced_holders`).
                 TyKind::Adt(d, _) if matches!(hir.def(*d), hir::Def::Adt(a) if a.kind == AdtKind::Class) =>
@@ -319,7 +341,7 @@ impl Boxing {
             boxes.insert(t);
         }
         Boxing {
-            any_call_keys: hir.any_call_names().all().iter().cloned().collect(),
+            any_call_keys: hir.any_call_names().all(o).iter().cloned().collect(),
             recursive: recursive.into(),
             boxes: boxes.into_iter().collect(),
             roots: roots.into(),
@@ -342,8 +364,8 @@ pub(super) fn hir_class_root(hir: Whole<'_>, mut d: DefId) -> DefId {
 /// Object types (anonymous ones, which field-only interfaces are by now) that reach themselves
 /// through fields stored inline: nested object types, nullable values, tuples and union
 /// payloads, not arrays, classes or other pointers.
-fn recursive_objects(hir: Whole<'_>) -> FxHashSet<DefId> {
-    let objects: Vec<DefId> = (0..hir.all_defs().len() as u32)
+fn recursive_objects(hir: Whole<'_>, o: Overview<'_>) -> FxHashSet<DefId> {
+    let objects: Vec<DefId> = (0..hir.all_defs(o).len() as u32)
         .map(DefId)
         .filter(|d| matches!(hir.def(*d), hir::Def::Adt(a) if a.kind == AdtKind::Anon))
         .collect();
@@ -643,7 +665,7 @@ impl Cx<'_> {
         // The array type of a field a constructor may leave unset is counted: only a boxed
         // array's slot holds the `undefined` box, which the program's tests of it find
         // (undefined_array.rs), whether or not the program shares such an array.
-        work.extend(self.undefined_array_types());
+        work.extend(self.undefined_array_types(record::between()));
         // A weak key of type `object` (issue #926) is any dynamic value's object: each type
         // dynamic values hold is counted, so its data pointer is the object itself.
         next.weak_object |= self.facts.weak_object.get();
@@ -655,7 +677,7 @@ impl Cx<'_> {
                 false => &self.facts.object_types,
             };
             next.dyn_types.extend(reach.iter().copied());
-            work.extend(next.dyn_types.all().copied());
+            work.extend(next.dyn_types.all(record::between()).copied());
         }
         let mut seen = FxHashSet::default();
         loop {

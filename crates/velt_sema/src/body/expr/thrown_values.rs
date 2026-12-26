@@ -257,16 +257,6 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// Reports the test `what` of a plain `catch`'s variable `h`, which only a thrown value that is no
-    /// `Error` could pass: JavaScript would see that value, and `h` is an `Error`.
-    pub(crate) fn tests_caught(&mut self, h: &hir::Expr, what: &str, span: Span) -> bool {
-        if !self.is_plain_catch(h) {
-            return false;
-        }
-        self.cx.error(told_nothing(what, span));
-        true
-    }
-
     /// Is `h` what a plain `catch (e)` gave as one of several values (what a function returns that
     /// returns `e` or an object)?
     pub(super) fn part_caught(&mut self, h: &hir::Expr) -> bool {
@@ -308,28 +298,57 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// Reports `op` (`||`, `&&`, `??`) and `switch` of a caught error `e`, whose outcome is known.
-    pub(crate) fn decides_by_caught(&mut self, e: &ast::Expr, op: &str, span: Span) -> bool {
+    /// The operand `e` of `op` (`||`, `&&`, `??`) or `switch` where it is a caught error, or the
+    /// `typeof` of one: `e as any`, with a warning.
+    pub(crate) fn decided_by_caught(
+        &mut self,
+        e: &ast::Expr,
+        op: &str,
+        span: Span,
+    ) -> Option<ast::Expr> {
         let e = super::object_builtins::strip_parens(e);
-        let of = match &e.kind {
+        let what = format!("`{op}`");
+        if let (
             ast::ExprKind::Unary {
                 op: ast::UnaryOp::TypeOf,
                 expr,
-            } if op == "switch" => super::object_builtins::strip_parens(expr),
-            _ => e,
-        };
-        self.caught_named(of, &format!("`{op}`"), span)
+            },
+            "switch",
+        ) = (&e.kind, op)
+        {
+            let of = super::object_builtins::strip_parens(expr);
+            let tag = ast::ExprKind::Unary {
+                op: ast::UnaryOp::TypeOf,
+                expr: Box::new(self.caught_named(of, &what, span)?),
+            };
+            return Some(super::setters::synth(tag, e.span));
+        }
+        self.caught_named(e, &what, span)
     }
 
-    /// [`Self::tests_caught`] of the argument `e`, not checked yet.
-    pub(super) fn caught_named(&mut self, e: &ast::Expr, what: &str, span: Span) -> bool {
+    /// `e as any` where the operand `e`, not checked yet, names a caught error, with a warning that
+    /// the test `what` of it tells nothing.
+    pub(super) fn caught_named(
+        &mut self,
+        e: &ast::Expr,
+        what: &str,
+        span: Span,
+    ) -> Option<ast::Expr> {
         let none =
             self.f.plain_catch.is_empty() && self.outer.iter().all(|f| f.plain_catch.is_empty());
-        if none || !self.error_rules() || !matches!(e.kind, ast::ExprKind::Ident(_)) {
-            return false;
+        if none
+            || !self.error_rules()
+            || !matches!(e.kind, ast::ExprKind::Ident(_))
+            || self.any_ty().is_none()
+        {
+            return None;
         }
         let h = self.expr(e, None, Want::Borrow);
-        self.tests_caught(&h, what, span)
+        if !self.is_plain_catch(&h) {
+            return None;
+        }
+        self.cx.error(warned(told_nothing(what, span)));
+        Some(as_any(e))
     }
 
     /// `h`, or the thrown value it stands for where it is an `Error` that becomes part of an `any`.
@@ -410,8 +429,8 @@ impl FnCx<'_, '_> {
     }
 
     /// The type a `catch` clause gives its variable when it isn't `Error`: `any` or `unknown`. A plain
-    /// `catch (e)` with a `switch (typeof e)` asks for the thrown value, as JavaScript has it: an
-    /// `any`, with a warning.
+    /// `catch (e)` with a `switch (typeof e)` or a `typeof e === "string"` asks for the thrown value, as
+    /// JavaScript has it: an `any`, with a warning.
     pub(super) fn catches_value(
         &mut self,
         pat: &ast::Pattern,
@@ -421,9 +440,8 @@ impl FnCx<'_, '_> {
             Some(true) => "any",
             Some(false) => "unknown",
             None => {
-                let at = switches_on(pat, blk)?;
-                self.cx
-                    .error(warned(told_nothing("a `switch` on its `typeof`", at)));
+                let (what, at) = asks_typeof(pat, blk)?;
+                self.cx.error(warned(told_nothing(&what, at)));
                 "any"
             }
         };
@@ -493,26 +511,54 @@ pub(super) fn as_any(e: &ast::Expr) -> ast::Expr {
     super::setters::synth(cast, e.span)
 }
 
-/// Where `blk` has a `switch (typeof e)` of the variable `e` that `pat` is.
-fn switches_on(pat: &ast::Pattern, blk: &ast::Block) -> Option<Span> {
-    struct Switches<'n> {
+/// The first `switch (typeof e)` or `typeof e === "string"` (any type's name no `Error` has) in `blk`
+/// of the variable `e` that `pat` is, and where it is.
+fn asks_typeof(pat: &ast::Pattern, blk: &ast::Block) -> Option<(String, Span)> {
+    struct Asks<'n> {
         name: &'n str,
-        at: Option<Span>,
+        found: Option<(String, Span)>,
     }
-    impl<'a> velt_syntax::visit::Visit<'a> for Switches<'_> {
+    impl Asks<'_> {
+        /// Is `e` the `typeof` of the variable?
+        fn typeof_it(&self, e: &ast::Expr) -> bool {
+            let ast::ExprKind::Unary {
+                op: ast::UnaryOp::TypeOf,
+                expr,
+            } = &super::object_builtins::strip_parens(e).kind
+            else {
+                return false;
+            };
+            let of = super::object_builtins::strip_parens(expr);
+            matches!(&of.kind, ast::ExprKind::Ident(i) if i.name == self.name)
+        }
+    }
+    impl<'a> velt_syntax::visit::Visit<'a> for Asks<'_> {
         fn stmt(&mut self, s: &'a ast::Stmt) {
             let ast::StmtKind::Switch { discriminant, .. } = &s.kind else {
                 return;
             };
-            let of = super::object_builtins::strip_parens(discriminant);
-            if let ast::ExprKind::Unary {
-                op: ast::UnaryOp::TypeOf,
-                expr,
-            } = &of.kind
-            {
-                let e = super::object_builtins::strip_parens(expr);
-                if matches!(&e.kind, ast::ExprKind::Ident(i) if i.name == self.name) {
-                    self.at.get_or_insert(discriminant.span);
+            if self.typeof_it(discriminant) {
+                let what = || ("a `switch` on its `typeof`".to_string(), discriminant.span);
+                self.found.get_or_insert_with(what);
+            }
+        }
+
+        fn expr(&mut self, e: &'a ast::Expr) {
+            let ast::ExprKind::Binary { op, lhs, rhs } = &e.kind else {
+                return;
+            };
+            use ast::BinaryOp as B;
+            if !matches!(op, B::Eq | B::NotEq | B::StrictEq | B::StrictNotEq) {
+                return;
+            }
+            for (of, tag) in [(lhs, rhs), (rhs, lhs)] {
+                let tag = super::object_builtins::strip_parens(tag);
+                let ast::ExprKind::Lit(ast::Lit::Str(tag)) = &tag.kind else {
+                    continue;
+                };
+                if tag.as_str() != "object" && self.typeof_it(of) {
+                    let what = || (typeof_compared(tag.as_str()), e.span);
+                    self.found.get_or_insert_with(what);
                 }
             }
         }
@@ -520,10 +566,15 @@ fn switches_on(pat: &ast::Pattern, blk: &ast::Block) -> Option<Span> {
     let ast::PatternKind::Ident(n) = &pat.kind else {
         return None;
     };
-    let mut s = Switches {
+    let mut s = Asks {
         name: &n.name,
-        at: None,
+        found: None,
     };
     velt_syntax::visit::walk_block(blk, &mut s);
-    s.at
+    s.found
+}
+
+/// The test `typeof e === tag`, for [`told_nothing`].
+pub(super) fn typeof_compared(tag: &str) -> String {
+    format!("`typeof` compared with \"{tag}\"")
 }

@@ -3,12 +3,14 @@
 
 use velt_sema::hir::{DefId, TyId, TyKind};
 
+use super::record::never_kept;
 use super::Cx;
 
 impl Cx<'_> {
     /// The generic adapter sema made to `iface<to>`: its implementation and its struct.
     pub(super) fn dynamic_adapter(&self, iface: DefId, to: &[TyId]) -> Option<(u32, DefId)> {
-        (self.hir.all_impls().iter().enumerate()).find_map(|(k, a)| {
+        let o = never_kept("the adapter to an interface");
+        (self.hir.all_impls(o).iter().enumerate()).find_map(|(k, a)| {
             if a.iface != iface || a.generics == 0 || a.iface_args != to || !self.is_adapter(a.ty) {
                 return None;
             }
@@ -65,7 +67,7 @@ impl Cx<'_> {
         if !from.iter().any(|f| self.is_never(*f)) || from.len() != to.len() {
             return None;
         }
-        let imps = self.hir.all_impls();
+        let imps = (self.hir).all_impls(never_kept("the adapter of a `never`"));
         let (k, d) = (imps.iter().enumerate()).find_map(|(k, a)| {
             let TyKind::Adt(d, _) = self.kind(a.ty) else {
                 return None;

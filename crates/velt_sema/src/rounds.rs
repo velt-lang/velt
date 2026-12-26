@@ -22,6 +22,9 @@ use crate::{
     union_views, Checked,
 };
 
+mod unfinished;
+pub(crate) use unfinished::unfinished;
+
 /// How many times at most a program is checked again for the error types of function types
 /// written without `throws`. The sets are propagated within one check's inference, so one more
 /// check is usually enough (a `catch` that rethrows its variable throws what its `try` body's
@@ -58,7 +61,8 @@ pub(crate) type NewCx<'a, 'm> = dyn Fn(
 
 /// The rounds of a check, each started by `new_cx`, until none finds more: the last round's
 /// context, entry and bound generated code, or the check's result when it stops early (errors,
-/// a generator that stopped, a demand for generated code).
+/// a generator that stopped, a demand for generated code). A round's context is dropped before the
+/// next one's is made, unless it is asked again: two at once are twice the memory.
 pub(crate) fn run<'m>(
     new_cx: &NewCx<'_, 'm>,
     doubt: &dyn Fn(&Ctx) -> bool,
@@ -126,12 +130,14 @@ fn run_from<'m>(
             if let Some(found) = crate::field_inference::next(&mut cx) {
                 assumed.borrow_mut().field_types = found;
                 let last = rounds == FN_SITE_ROUNDS;
+                drop(cx);
                 (cx, entry) = new_cx("round: field types", held, &seeds, last, &views);
                 continue;
             }
             // A literal with accessors where data is expected: checked again as a view.
             if cx.literal_views_asked(&mut assumed.borrow_mut()) {
                 let last = rounds == FN_SITE_ROUNDS;
+                drop(cx);
                 (cx, entry) = new_cx("round: literals with accessors", held, &seeds, last, &views);
                 continue;
             }
@@ -139,6 +145,7 @@ fn run_from<'m>(
             // the throws sets, in one round.
             let grown_views = cx.union_views_grown().filter(|_| view_rounds < VIEW_ROUNDS);
             let grown_seeds = cx.fn_sites.grown();
+            cx.note_early_views(&mut assumed.borrow_mut());
             // Views of objects turned on once the bodies were checked: assumed from the next
             // round on, whatever starts it (`Ctx::views_changed`). Refused by a
             // round that expected them: the check starts over, with nothing those rounds
@@ -155,6 +162,7 @@ fn run_from<'m>(
                 (view_rounds, rounds, held) = (0, 0, true);
                 (first, kept_first) = (None, false);
                 (missed, at_limit) = (None, None);
+                drop(cx);
                 (cx, entry) = new_cx("round: no views", held, &seeds, false, &views);
                 continue;
             }
@@ -194,7 +202,9 @@ fn run_from<'m>(
                     seeds = g;
                 }
                 let last = rounds == FN_SITE_ROUNDS;
-                (cx, entry) = new_cx(timings::grown_round(sets), held, &seeds, last, &views);
+                let round = timings::grown_round(sets);
+                drop(cx);
+                (cx, entry) = new_cx(round, held, &seeds, last, &views);
             } else if starts_over(&cx, &assumed.borrow())
                 && !(object_views && !lasting_errors(&cx, early.clone()).is_empty())
             {
@@ -207,6 +217,7 @@ fn run_from<'m>(
             } else if held && retry_sharing(&cx) {
                 held = false;
                 let last = rounds == FN_SITE_ROUNDS;
+                drop(cx);
                 (cx, entry) = new_cx("round: sharing retry", false, &seeds, last, &views);
             } else {
                 let found = late_facts(
@@ -241,6 +252,7 @@ fn run_from<'m>(
             (seeds, views, settled_sets) = (first_seeds(off), first_views(off), None);
             (view_rounds, rounds, held) = (0, 0, true);
             (first, kept_first) = (None, false);
+            drop(cx);
             (cx, entry) = new_cx("round: no kept functions", held, &seeds, false, &views);
             continue 'check;
         }
@@ -261,6 +273,7 @@ fn run_from<'m>(
                         assumed.borrow_mut().kept_literals = kept;
                         (first, kept_first) = (None, false);
                         let last = rounds == FN_SITE_ROUNDS;
+                        drop(cx);
                         (cx, entry) = new_cx(round, held, &seeds, last, &views);
                         continue 'check;
                     }
@@ -272,6 +285,7 @@ fn run_from<'m>(
                     (first, kept_first) = (None, false);
                     asked_first = AskedFirst::Failed;
                     let last = rounds == FN_SITE_ROUNDS;
+                    drop(cx);
                     (cx, entry) = new_cx("round: literals not kept", held, &seeds, last, &views);
                     continue 'check;
                 }
@@ -289,6 +303,7 @@ fn run_from<'m>(
             (seeds, views) = given_up.clone();
             (view_rounds, rounds, held) = (0, 0, true);
             (first, kept_first) = (None, false);
+            drop(cx);
             (cx, entry) = new_cx("round: strict catches", held, &seeds, false, &views);
             continue 'check;
         }
@@ -313,6 +328,7 @@ fn run_from<'m>(
             assumed.borrow_mut().strict_catches = false;
             given_up = (seeds.clone(), views.clone());
             timings::started_over_for(&cx.diags);
+            drop(cx);
             (cx, entry) = new_cx("round: without any_calls", held, &seeds, false, &views);
             continue 'check;
         }
@@ -325,6 +341,7 @@ fn run_from<'m>(
                 given_up = (seeds.clone(), views.clone());
                 (view_rounds, rounds, held) = (0, 0, true);
                 (first, kept_first) = (None, false);
+                drop(cx);
                 (cx, entry) = new_cx("round: no views from any", held, &seeds, false, &views);
                 continue 'check;
             }
@@ -336,6 +353,7 @@ fn run_from<'m>(
             given_up = Default::default();
             (view_rounds, rounds, held) = (0, 0, true);
             (first, kept_first) = (None, false);
+            drop(cx);
             (cx, entry) = new_cx("round: left out fields", held, &seeds, false, &views);
             continue 'check;
         }
@@ -349,6 +367,7 @@ fn run_from<'m>(
             (missed, at_limit) = (None, None);
             (view_rounds, rounds, held) = (0, 0, true);
             (first, kept_first) = (None, false);
+            drop(cx);
             (cx, entry) = new_cx("round: strict catches", held, &seeds, false, &views);
             continue 'check;
         }
@@ -384,6 +403,7 @@ fn run_from<'m>(
                 drop(a);
                 (first, kept_first) = (None, false);
                 let last = rounds == FN_SITE_ROUNDS;
+                drop(cx);
                 (cx, entry) = new_cx(round, held, &seeds, last, &views);
                 continue 'check;
             }
@@ -418,11 +438,13 @@ fn run_from<'m>(
             (first, kept_first) = (None, false);
             (seeds, rounds, held) = (s, 0, true);
             timings::started_over_for(&cx.diags);
+            drop(cx);
             (cx, entry) = new_cx("round: without any_calls", held, &seeds, false, &views);
             continue 'check;
         }
         if let Some(s) = cx.checked_again(doubt(&cx) && !kept_first) {
             seeds = s;
+            drop(cx);
             (cx, entry) = new_cx(doubted, held, &seeds, rounds == FN_SITE_ROUNDS, &views);
             continue 'check;
         }
@@ -442,57 +464,6 @@ fn run_from<'m>(
         cx.diags.push(w);
     }
     Some(Ok((cx, entry, generated)))
-}
-
-/// What [`run`] would make another round for after the check of `cx`, which has no error and began
-/// with `a`, or a warning it would add: a reload from a kept check makes one round alone
-/// (`crate::kept_reload`). The questions of [`run`]'s loop, each of which also leaves in `cx` what
-/// the program is built from ([`Ctx::views_changed`] the views it may make).
-pub(crate) fn unfinished(cx: &mut Ctx, a: &mut Assumed) -> Option<&'static str> {
-    if cx.literal_views_asked(a) {
-        return Some("literals with accessors");
-    }
-    if cx.views_changed(a) {
-        return Some("other views of objects");
-    }
-    if cx.deleted_grown(a) {
-        return Some("deleted properties");
-    }
-    if cx.union_views_grown().is_some() || cx.fn_sites.grown().is_some() {
-        return Some("another round");
-    }
-    if cx.held_borrows && retry_sharing(cx) {
-        return Some("the sharing retry");
-    }
-    if crate::freezable::grown(cx, &mut a.frozen) {
-        return Some("freezable types");
-    }
-    if crate::object_copies::record_views::grown(cx, &mut a.record_views) {
-        return Some("record views");
-    }
-    if left_out::grown(cx, &mut a.left_out) {
-        return Some("left out fields");
-    }
-    if cx.fills_stopped(a) {
-        return Some("stopped fills");
-    }
-    if never_made_grown(cx, a) {
-        return Some("made interfaces");
-    }
-    if body::literal_unions::grown(cx, &mut a.literal_unions) {
-        return Some("returned objects");
-    }
-    if cx.record_views_late(a) {
-        return Some("a view of an object as a record");
-    }
-    if body::lazy_std::too_late(cx, a) {
-        return Some("std it now needs");
-    }
-    if cx.without_proxy_fields().is_some() || cx.without_any_calls().is_some() {
-        return Some("errors to follow no more");
-    }
-    let warning = cx.missed_by_clause();
-    warning.map(|_| "a warning of its rounds")
 }
 
 /// Whether the errors of calls through `any` are turned off before those of proxies' traps

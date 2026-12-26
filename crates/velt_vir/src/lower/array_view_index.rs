@@ -284,7 +284,7 @@ impl FnLower<'_, '_> {
         self.branch(is, view, exit);
         self.switch_to(view);
         let (_, v) = self.array_view_of_hdr(&hdr);
-        match self.user_body && self.cast_error_caught() {
+        match self.user_body && self.cast_error_taken() {
             true => self.view_check_at(v.clone(), e, k.clone()),
             false => {
                 let (vw, slot) = (ty::ArrayView::arg(v.clone()), ty::USize::arg(k.clone()));

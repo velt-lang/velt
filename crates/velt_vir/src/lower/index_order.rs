@@ -18,6 +18,7 @@ use super::async_fn::BoxHold;
 use super::sequence::{any_operand, assigns_local, root_local};
 use super::whole::Whole;
 use super::FnLower;
+use crate::lower::record::Overview;
 use crate::vir::Operand;
 
 /// A link of a place: a field of a value of the type, an element, a module global.
@@ -420,9 +421,9 @@ impl FnLower<'_, '_> {
 /// The fields the program assigns (one walk over every body, once). A constructor's
 /// assignments to its own object's fields (`this.xs = xs`) don't count: the object is new, so no
 /// read of it is under way.
-pub(super) fn assigned_fields(hir: Whole<'_>) -> AssignedFields {
+pub(super) fn assigned_fields(hir: Whole<'_>, o: Overview<'_>) -> AssignedFields {
     let mut out = AssignedFields::default();
-    let ctors: FxHashSet<hir::DefId> = (hir.all_defs().iter())
+    let ctors: FxHashSet<hir::DefId> = (hir.all_defs(o).iter())
         .filter_map(|d| match d {
             hir::Def::Adt(a) => a.ctor,
             _ => None,
@@ -432,7 +433,7 @@ pub(super) fn assigned_fields(hir: Whole<'_>) -> AssignedFields {
         hir::Def::Fn(f) if ctors.contains(&d) => f.params.first().map(|p| p.local),
         _ => None,
     };
-    super::module_state::walk_writes(hir, &mut |d, e| match &e.kind {
+    super::module_state::walk_writes(hir, o, &mut |d, e| match &e.kind {
         hir::ExprKind::Assign { place, .. } | hir::ExprKind::CompoundAssign { place, .. } => {
             let mut p = place.as_ref();
             // `o.f!.g = v` assigns `g`; a narrowed or cast place assigns the field under it.
@@ -480,9 +481,9 @@ pub(super) fn root_of(hir: Whole<'_>, mut d: hir::DefId) -> hir::DefId {
 impl super::Cx<'_> {
     /// Does an assignment of the program name field `index` of `d`?
     pub(super) fn place_names_field(&mut self, d: hir::DefId, index: u32) -> bool {
-        super::record::answer("field_assigned", (d, index), || {
+        super::record::answer("field_assigned", (d, index), |o| {
             let hir = self.hir;
-            let af = (self.assigned_fields).get_or_insert_with(|| assigned_fields(hir));
+            let af = (self.assigned_fields).get_or_insert_with(|| assigned_fields(hir, o));
             af.any_key || af.fields.contains(&(d, index))
         })
     }

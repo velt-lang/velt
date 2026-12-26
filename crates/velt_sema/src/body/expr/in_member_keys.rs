@@ -13,6 +13,7 @@ use super::in_keys::{InKey, OBJECT_PROTOTYPE};
 use crate::body::{FnCx, Want};
 use crate::hir::{self, AdtKind, DefId, TyId, TyKind};
 use crate::symbols::Presence;
+use crate::units::asked::Question;
 
 impl FnCx<'_, '_> {
     /// `k in o` (`lhs`, `rhs`) for a string key known only at run time, where `o`'s type `t`
@@ -123,12 +124,12 @@ impl FnCx<'_, '_> {
     /// an object (`Views::extends`, #5791)? One of its objects may have a key no type of the
     /// interface's declares.
     pub(super) fn may_gain_keys(&self, t: TyId) -> bool {
-        self.cx.object_impls.views.extends
-            && match self.cx.ty.kind(t) {
-                TyKind::Dyn(i, _) => (self.cx.iface(*i))
-                    .is_some_and(|x| !x.methods.is_empty() && !self.cx.scopes[x.module].is_std),
-                _ => false,
-            }
+        let own = match self.cx.ty.kind(t) {
+            TyKind::Dyn(i, _) => (self.cx.iface(*i))
+                .is_some_and(|x| !x.methods.is_empty() && !self.cx.scopes[x.module].is_std),
+            _ => false,
+        };
+        own && crate::view_refusal::early::extends(self.cx, "mark: views asked: gained keys")
     }
 
     /// The names a value of type `t` may have as members: `Object.prototype`'s, its type's,
@@ -153,7 +154,7 @@ impl FnCx<'_, '_> {
                     return None;
                 }
                 iface_names(self.cx, i, &mut names);
-                for d in (self.cx.unit_base..self.cx.info.len() as u32).map(DefId) {
+                for d in self.cx.types_asked(Question::Implementers(i)) {
                     if let Some(x) = self.cx.iface(d) {
                         // Not one the program makes no value of (`crate::never_made`).
                         if !self.cx.scopes[x.module].is_std

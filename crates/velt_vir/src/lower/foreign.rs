@@ -36,7 +36,7 @@ impl ForeignBuf {
 impl Cx<'_> {
     /// The layout runtime externs use for `t` (as if no type were boxed).
     pub(super) fn foreign_ty(&mut self, t: TyId) -> Ty {
-        crate::lower::record::answer("foreign", t, || self.find_foreign_ty(t))
+        crate::lower::record::answer("foreign", t, |_| self.find_foreign_ty(t))
     }
 
     fn find_foreign_ty(&mut self, t: TyId) -> Ty {

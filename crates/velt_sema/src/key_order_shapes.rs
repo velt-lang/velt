@@ -153,17 +153,30 @@ impl Ctx<'_> {
     /// (`{ ...p, a: 1 }` with `p: P`, `crate::generic_spread`): object type `into`, from its
     /// parts' types, as `note_spread_plan` notes a spread's whose sources' types are known.
     /// Lowering reads the parts themselves (velt_vir `parts_word`).
+    ///
+    /// The type is reduced once for the program, wherever it is first met. So the order is the
+    /// type's: it stays when that is in a trial that is undone, or in a body checked again, whose
+    /// next check finds the type reduced.
     pub(crate) fn note_parts_order(&mut self, parts: &[TyId], into: TyId) {
+        let orders = self.parts_order(parts, into);
+        match self.rechecks.is_empty() {
+            true => self.add_type_orders(orders),
+            false => self.rec.type_orders.extend(orders),
+        }
+    }
+
+    /// The entries of `Ctx::key_orders` for an object of type `into` built from `parts`.
+    pub(crate) fn parts_order(&mut self, parts: &[TyId], into: TyId) -> Vec<(DefId, Vec<u32>)> {
         use crate::key_order::{NO_LOCAL, OPTIONAL_WRITE, PLAN_SOURCE, SPREAD_PLAN};
         let TyKind::Adt(r, _) = *self.ty.kind(into) else {
-            return;
+            return vec![];
         };
         let Some(n) = self.adt(r).filter(|a| a.kind != AdtKind::Class) else {
-            return;
+            return vec![];
         };
         let names: Vec<String> = n.fields.iter().map(|f| f.name.clone()).collect();
         if names.len() < 2 {
-            return;
+            return vec![];
         }
         let mut out = vec![SPREAD_PLAN];
         // The keys an earlier part may lack, and whether a later one adds such a key.
@@ -197,9 +210,10 @@ impl Ctx<'_> {
                 out.extend(pairs);
             }
         }
-        self.key_orders.push((r, out));
+        let mut orders = vec![(r, out)];
         if varies {
-            self.key_orders.push((r, OPTIONAL_WRITE.to_vec()));
+            orders.push((r, OPTIONAL_WRITE.to_vec()));
         }
+        orders
     }
 }

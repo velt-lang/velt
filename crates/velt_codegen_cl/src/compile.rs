@@ -10,9 +10,10 @@ use velt_vir::vir;
 
 use crate::cache::{compile_one, CodeCache};
 use crate::debug_info::{finished, frame_of, FunctionLines, Types};
-use crate::function::{translate_function, LibFunction, Target, Translation};
+use crate::function::{translate_function, Target};
+use crate::ids::Func;
 use crate::kept::{Code, CodeLines, Extent};
-use crate::module::{Declarations, Naming};
+use crate::module::Naming;
 use crate::unwind::FunctionUnwind;
 use crate::CodegenResult;
 
@@ -80,8 +81,6 @@ pub(crate) struct Compiled {
 
 pub(crate) enum Outcome<'a> {
     Compiled(Box<Compiled>),
-    /// It calls a C library function the module has not declared yet.
-    NeedsLib(LibFunction),
     /// Compiled by an earlier build (kept/).
     Kept(&'a Code),
 }
@@ -90,7 +89,6 @@ pub(crate) enum Outcome<'a> {
 #[derive(Clone, Copy)]
 pub(crate) struct Compiling<'a> {
     pub program: &'a vir::Program,
-    pub decls: &'a Declarations,
     pub cache: Option<&'a dyn CodeCache>,
     pub types: &'a Types<'a>,
 }
@@ -102,31 +100,27 @@ const NOWHERE: vir::SrcLoc = vir::SrcLoc {
     col: 0,
 };
 
-/// Translate and compile `func` (declared as `id`), whose definition is at `extent` if that is known, on any
-/// thread.
+/// Translate and compile `func` (function `at` of the program), whose definition is at `extent`
+/// if that is known, on any thread. The code names everything, itself too, by the ids of ids.rs.
 pub(crate) fn compile_function(
     target: &Target,
     of: &Compiling<'_>,
-    id: FuncId,
+    at: vir::FuncId,
     extent: Option<Extent>,
     func: &vir::Function,
     builder_ctx: &mut FunctionBuilderContext,
-) -> CodegenResult<Outcome<'static>> {
+) -> CodegenResult<Compiled> {
     let Compiling {
         program,
-        decls,
         cache,
         types,
     } = *of;
+    let id = Func::Vir(at.0).id();
     let mut ctx = Context::new();
-    ctx.func.signature = crate::abi::func_signature(decls.call_conv, program, func)?;
+    ctx.func.signature = crate::abi::func_signature(target.call_conv, program, func)?;
     ctx.func.name = UserFuncName::user(0, id.as_u32());
-    let translated = translate_function(target, program, decls, func, &mut ctx.func, builder_ctx)
+    let srclocs = translate_function(target, program, func, &mut ctx.func, builder_ctx)
         .map_err(|e| format!("codegen: in function `{}`: {e}", func.symbol))?;
-    let srclocs = match translated {
-        Translation::Done(srclocs) => srclocs,
-        Translation::NeedsLib(lib) => return Ok(Outcome::NeedsLib(lib)),
-    };
     let (code, hit) = match cache {
         Some(cache) => crate::cache::compile_cached(target.isa(), &mut ctx, &func.symbol, cache)?,
         None => {
@@ -155,15 +149,15 @@ pub(crate) fn compile_function(
         (rows.iter().flat_map(FunctionLines::locs)).all(|at| extent.is_some_and(|e| e.has(at)));
     let frame = frame_of(target.isa().triple());
     let lines = rows.map(|l| finished(&l, &program.files, start, types, frame));
-    let sites = match decls.unwinds {
+    let sites = match target.unwinds {
         true => crate::eh::sites(&code, false),
         false => vec![],
     };
-    let seh_rets = match decls.seh_pads {
-        Some(_) => crate::eh_pads::return_offsets(&code),
-        None => vec![],
+    let seh_rets = match target.seh_pads {
+        true => crate::eh_pads::return_offsets(&code),
+        false => vec![],
     };
-    Ok(Outcome::Compiled(Box::new(Compiled {
+    Ok(Compiled {
         code: Machine::new(id, &code, &ctx.func),
         sites,
         seh_rets,
@@ -172,7 +166,7 @@ pub(crate) fn compile_function(
         lines,
         start,
         contained,
-    })))
+    })
 }
 
 /// Compile `ctx`'s function and define it as `id` in `module`.

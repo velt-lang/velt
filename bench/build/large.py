@@ -2,7 +2,7 @@
 """What large programs cost to build with one or more compilers: the first build on a machine, the
 same build again, and a build after an edit of one line (#7066).
 
-    large.py <work dir> [--runs 5] [--release] [--programs a,b] [--sigx <checkout>] <label>=<dir> ...
+    large.py <work dir> [--runs 5] [--release] [--warm] [--programs a,b] [--sigx <checkout>] <label>=<dir> ...
 
 <dir> holds a compiler as an installed toolchain does: `velt`, `libvelt_support.a` and `std/`. The
 first one is the base that the others are compared with; naming it twice (`base=X again=X`) shows the
@@ -13,12 +13,17 @@ noise. The programs:
     service  scale/app.py 10000: a service of 10,000 lines
     page     bench/sigx_page/page.tsx, with sigx's sources (needs --sigx, a checkout of signalxjs/core
              at the commit that sigx_page/check.sh names)
+    hello    examples/http_hello.velt, a small server
+    chat     bench/chat/velt/server.velt, a server with websockets and SQLite (fetches velt-lang/db)
 
 The states, each from the one before, in a VELT_HOME of their own:
 
     first   nothing kept: std's objects and hooks are made as well
     second  the same command again, nothing changed (VELT_BUILD_STAMP=off, so it builds)
     edit    one line of one function's body changed
+
+With --warm, the first build starts from what `velt cache warm` kept, which an installer starts (made
+once per compiler). It needs the warm-up programs: VELT_SHARE=<checkout>/share/velt.
 
 Compilers take turns within a run. Prints per program and state the median of the wall time and of
 the CPU time, the instructions of all processes in user mode (the hardware counter, Linux; `?`
@@ -38,6 +43,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCALE = os.path.join(HERE, "..", "compile", "scale")
 PAGE = os.path.join(HERE, "..", "sigx_page")
+REPO = os.path.join(HERE, "..", "..")
 STATES = ["first", "second", "edit"]
 # program: (main file, the file edited, the text replaced there, by what)
 PROGRAMS = {
@@ -45,6 +51,8 @@ PROGRAMS = {
     "rounds": ("main.velt", "ui/c0.velt", 'q === "" ||', 'q === "%d" ||'),
     "service": ("main.velt", "f0.velt", "let score = 0;", "let score = %d;"),
     "page": ("check/page.tsx", "check/page.tsx", "<p>error {", "<p>error %d {"),
+    "hello": ("examples/http_hello.velt",) * 2 + ('Response("Hello', 'Response("%d Hello'),
+    "chat": ("bench/chat/velt/server.velt",) * 2 + ("bad message", "bad message %d"),
 }
 PERF_EVENT_OPEN = {"x86_64": 298, "aarch64": 241}.get(os.uname().machine)
 
@@ -108,6 +116,11 @@ def sources(program, to, sigx):
         shutil.copy(os.path.join(PAGE, "package.velt"), to)
         shutil.copy(os.path.join(PAGE, "page.tsx"), os.path.join(to, "check"))
         return
+    if program in ("hello", "chat"):
+        ignore = shutil.ignore_patterns("node_modules", "target", ".velt")
+        for part in ("packages", "examples", "bench/chat/velt"):
+            shutil.copytree(os.path.join(REPO, part), os.path.join(to, part), ignore=ignore)
+        return
     script, args = {
         "ui": ("ui.py", ["100", to, "--settled"]),
         "rounds": ("ui.py", ["24", to]),
@@ -135,8 +148,8 @@ def main():
     work = os.path.abspath(args.pop(0))
     while args:
         a = args.pop(0)
-        if a == "--release":
-            opt["release"] = "1"
+        if a in ("--release", "--warm"):
+            opt[a[2:]] = "1"
         elif a in ("--runs", "--programs", "--sigx"):
             opt[a[2:]] = args.pop(0)
         else:
@@ -146,7 +159,7 @@ def main():
         sys.exit("no compiler given: <label>=<dir>")
     programs = [p for p in opt["programs"].split(",") if p != "page" or "sigx" in opt]
     os.makedirs(work, exist_ok=True)
-    got = {}
+    got, warmed = {}, set()
     raw = open(os.path.join(work, "raw.txt"), "a")
     for program in programs:
         main_file, edited, old, new = PROGRAMS[program]
@@ -168,7 +181,14 @@ def main():
                         open(path, "w").write(text.replace(old, new % (i + 1), 1))
                     env = {k: v for k, v in os.environ.items() if not k.startswith("VELT_BUILD")}
                     env.update(VELT_HOME=home, VELT_STD=at + "/std", VELT_BUILD_STAMP="off")
-                    env.update(VELT_SEMA_TIMINGS="1")
+                    env.update(VELT_SEMA_TIMINGS="1", VELT_NATIVE_FROM_SOURCE="1")
+                    if state == "first" and "warm" in opt:
+                        warm = os.path.join(work, "warm-" + label + ".home")
+                        if label not in warmed:
+                            subprocess.run([at + "/velt", "cache", "warm"], check=True,
+                                           env={**env, "VELT_HOME": warm}, stdout=subprocess.DEVNULL)
+                            warmed.add(label)
+                        shutil.copytree(warm, home, symlinks=True)
                     cmd = [at + "/velt", "build", main_file, "-o", src + ".exe"]
                     cmd[2:2] = ["--release"] if "release" in opt else []
                     code, wall, cpu, ins, peak = run(cmd, src, env, err)
