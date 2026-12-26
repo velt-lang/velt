@@ -102,8 +102,9 @@ pub(crate) fn make_unit(cx: &mut Ctx, fns: &[DefId]) {
 fn found(cx: &mut Ctx, fns: &[DefId]) -> (Made, Vec<(DefId, Record)>) {
     let mut seen: FxHashMap<DefId, Seen> = FxHashMap::default();
     let mut holds = HoldsCode::default();
+    let operators = crate::throws::operator_methods(cx);
     for &d in fns {
-        let s = look(cx, d, &mut holds);
+        let s = look(cx, d, &operators, &mut holds);
         seen.insert(d, s);
     }
     let mut within = seen.clone();
@@ -146,9 +147,10 @@ fn found(cx: &mut Ctx, fns: &[DefId]) -> (Made, Vec<(DefId, Record)>) {
 }
 
 /// What the check of `d` alone shows.
-fn look(cx: &mut Ctx, d: DefId, holds: &mut HoldsCode) -> Seen {
+fn look(cx: &mut Ctx, d: DefId, operators: &FxHashSet<DefId>, holds: &mut HoldsCode) -> Seen {
     let mut s = Seen {
-        open: cx.throw_groups().group_of(d).is_some(),
+        // One a program that loads `velt/ops` has in a group, too.
+        open: cx.throw_groups().group_of(d).is_some() || operators.contains(&d),
         ..Seen::default()
     };
     let mut todo = cx.fn_info(d).throw_srcs.clone();
