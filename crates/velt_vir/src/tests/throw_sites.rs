@@ -188,6 +188,13 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
         ".finish_call(",
         OF_ANY,
     ),
+    (
+        "any_set_site.rs",
+        "type_error_with_key",
+        ".throw_type_error_key(",
+        OF_ANY,
+    ),
+    ("any_set_site.rs", "not_added", ".throw_type_error(", OF_ANY),
     ("any_threw.rs", "any_threw_check", ".route_error(", OF_ANY),
     (
         "any_unbox_slow.rs",
