@@ -376,7 +376,7 @@ impl FnLower<'_, '_> {
             true => self.own_error(Some(err)),
             false => {
                 self.say_lost("what a proxy's trap throws");
-                self.throws
+                self.leaves_to()
             }
         }
     }

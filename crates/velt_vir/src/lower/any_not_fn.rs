@@ -270,7 +270,7 @@ impl FnLower<'_, '_> {
     /// #5474). With one error type for all every fault may, out of a function found to throw
     /// (can_throw/ counts what is done with an `any`).
     pub(super) fn leaves_with_faults(&mut self) -> Option<TyId> {
-        let throws = self.throws?;
+        let throws = self.leaves_to()?;
         let any = self.cx.hir.types().one_error.is_some();
         (any || self.cx.trap_errors()).then_some(throws)
     }

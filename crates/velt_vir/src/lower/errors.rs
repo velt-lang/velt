@@ -150,9 +150,15 @@ impl FnLower<'_, '_> {
     /// one error type for every function the type doesn't say, and what is found is the answer.
     pub(super) fn may_leave(&mut self, err: Option<TyId>) -> Option<TyId> {
         match self.cx.hir.types().one_error {
-            Some(_) => self.throws,
+            Some(_) => self.leaves_to(),
             None => self.own_error(err),
         }
+    }
+
+    /// The error type of this function, where it was found to throw: not that of an async function
+    /// whose promise has room for an error, for others of its type, but which never rejects.
+    pub(super) fn leaves_to(&self) -> Option<TyId> {
+        self.throws.filter(|_| self.never_throws.is_none())
     }
 
     /// An error that leaves a module state initializer (`ScopeKind::Uncaught`): print
@@ -173,7 +179,7 @@ impl FnLower<'_, '_> {
         if one || self.uncaught_glue != UncaughtVia::Inline {
             // (Nor does one get here that the program threw: can_throw/ says so of this function.)
             let std = self.uncaught_glue == UncaughtVia::StdErrorGlue
-                || self.throws.is_none() && !self.in_try() && !self.user_throws();
+                || self.leaves_to().is_none() && !self.in_try() && !self.user_throws();
             if std && from == self.cx.any_ty() {
                 return self.uncaught_std_error(p);
             }

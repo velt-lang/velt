@@ -68,7 +68,7 @@ impl FnLower<'_, '_> {
         // function that throws. Glue has neither; a function that has neither either was found to
         // throw nothing (can_throw/), and says so with `VELT_CAN_THROW=why`.
         if self.cx.hir.types().one_error.is_some() {
-            if self.throws.is_some() || self.in_try() {
+            if self.leaves_to().is_some() || self.in_try() {
                 return self.finish_call(callee, argv, r.ret, r.throws);
             }
             self.say_lost(&self.cx.fn_def(r.def).name);
