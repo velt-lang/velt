@@ -119,7 +119,12 @@ impl Ctx<'_> {
     /// object within, by a look at the member ([`Self::looked_at`]), or by code of the object's own
     /// ([`Self::runs_own_code`]). A program that only reads the fields of plain objects copies
     /// them, which costs less.
-    pub(crate) fn member_pairs(&mut self, sources: &[TyId]) -> Vec<(TyId, TyId)> {
+    /// `may`: which of them may be a view at a type.
+    pub(crate) fn member_pairs(
+        &mut self,
+        sources: &[TyId],
+        may: &mut dyn FnMut(&mut Self, TyId) -> Vec<usize>,
+    ) -> Vec<(TyId, TyId)> {
         let views = &self.object_impls.views;
         if views.members.is_empty() {
             return vec![];
@@ -138,7 +143,7 @@ impl Ctx<'_> {
                 continue;
             }
             let any = looked.contains(&t) || told(self, t);
-            for &s in sources {
+            for s in may(self, t).into_iter().map(|i| sources[i]) {
                 if s != t && (any || told(self, s)) {
                     out.push((s, t));
                 }
@@ -150,11 +155,12 @@ impl Ctx<'_> {
     /// The pairs of `sources` and the types dynamic values are given to without a cast
     /// (`Views::given`), as [`Self::member_pairs`], but for what a copy does and a view can't yet:
     /// none at a type with functions in it, and none where the program deletes a key, or writes one
-    /// the object lacks, through an `any` that may hold it (#5791). `held`: may a value of a type
-    /// have become an `any`? The other types' places become places of a view (`Views::casts`).
+    /// the object lacks, through an `any` that may hold it (#5791). `may`: which of them may be a view at a
+    /// type. `held`: may a value of a type have become an `any`? The other types' places become places of a view (`Views::casts`).
     pub(crate) fn given_pairs(
         &mut self,
         sources: &[TyId],
+        may: &mut dyn FnMut(&mut Self, TyId) -> Vec<usize>,
         held: &mut dyn FnMut(&mut Self, TyId) -> bool,
     ) -> Vec<(TyId, TyId)> {
         let views = &self.object_impls.views;
@@ -178,13 +184,17 @@ impl Ctx<'_> {
         // Of each object: could the program tell a copy of it, and has it each key written through
         // an `any`? A plain object without one keeps what is written beside its fields, as a copy
         // does; an instance of a class never does.
-        let of: Vec<(TyId, bool, bool)> = (sources.iter())
+        // (Not of a record type of std's.)
+        let of: Vec<Option<(TyId, bool, bool)>> = (sources.iter())
             .map(|&s| {
+                if self.declared_by_std(s) {
+                    return None;
+                }
                 let tells =
                     self.runs_own_code(s, &mut own) || self.holds_written(s, &writes, &mut told);
                 let keeps =
                     self.class_of(s).is_some() || dynamic.iter().all(|n| self.holds_key(s, n));
-                (s, tells, keeps)
+                Some((s, tells, keeps))
             })
             .collect();
         let mut out = vec![];
@@ -198,13 +208,14 @@ impl Ctx<'_> {
                 continue;
             }
             let looked = looked.contains(&t) || self.holds_written(t, &writes, &mut told);
-            let before = out.len();
-            out.extend(
-                (of.iter())
-                    .filter(|&&(s, tells, keeps)| s != t && (looked || tells) && (keeps || !held))
-                    .map(|&(s, ..)| (s, t)),
-            );
-            if out.len() > before {
+            let taken = |of: &Option<(TyId, bool, bool)>| {
+                let (s, tells, keeps) = (*of)?;
+                (s != t && (looked || tells) && (keeps || !held)).then_some((s, t))
+            };
+            let pairs = may(self, t).into_iter().filter_map(|i| taken(&of[i]));
+            out.extend(pairs);
+            // (Also where none of them may be a view: the place is one of a conversion all the same.)
+            if of.iter().any(|of| taken(of).is_some()) {
                 let places = sites.iter().filter(|s| s.0 == t).map(|s| s.1);
                 let places = places.filter(|&at| at != Span::DUMMY);
                 self.object_impls.views.casts.extend(places);

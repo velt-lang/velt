@@ -266,6 +266,8 @@ use velt_common::{Diagnostic, Diagnostics, Span};
 pub fn node_global_names() -> impl Iterator<Item = &'static str> {
     body::expr::NODE_GLOBALS.iter().map(|(n, _)| *n)
 }
+#[cfg(debug_assertions)]
+pub use check_work::compare_views;
 pub use check_work::{check_work, CheckWork};
 pub use closure_names::ClosureNames;
 pub use def_digest::{sets_of_defs, Digest, Digests, Files, Own};
