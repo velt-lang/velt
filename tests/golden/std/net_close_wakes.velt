@@ -3,6 +3,7 @@
 // bound and the process alive), and so does a pending read or `readable()` of a stream closed
 // meanwhile; a write in flight still goes out. `readableWithin` waits with a limit and a
 // signal, leaving nothing behind.
+import { IoError } from "velt/io";
 import { connect, listen } from "velt/net";
 import { AbortController } from "velt/task";
 
@@ -14,7 +15,7 @@ async function main() {
       await waiting.accept();
       return "accepted";
     } catch (e) {
-      return `accept: ${e.code}`;
+      return `accept: ${(e as IoError).code}`;
     }
   });
   await sleep(10);
@@ -33,7 +34,7 @@ async function main() {
       const data = await reader.read();
       return `read ${data.length} bytes`;
     } catch (e) {
-      return `read: ${e.code}`;
+      return `read: ${(e as IoError).code}`;
     }
   });
   await sleep(10);

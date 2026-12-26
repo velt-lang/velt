@@ -81,19 +81,19 @@ async function tcp() {
   try {
     await lcopy.accept();
   } catch (e) {
-    report("tcp accept:", e);
+    report("tcp accept:", e as IoError);
   }
   const scopy = s;
   s.close();
   try {
     await scopy.write("x");
   } catch (e) {
-    report("tcp write:", e);
+    report("tcp write:", e as IoError);
   }
   try {
     await scopy.readString();
   } catch (e) {
-    report("tcp read:", e);
+    report("tcp read:", e as IoError);
   }
   scopy.close();
   c.close();
@@ -106,7 +106,7 @@ async function udp() {
   try {
     await copy.sendTextTo("x", "127.0.0.1:9");
   } catch (e) {
-    report("udp send:", e);
+    report("udp send:", e as IoError);
   }
   copy.close();
 }
@@ -120,7 +120,7 @@ async function files() {
   try {
     await wcopy.write("more");
   } catch (e) {
-    report("file write:", e);
+    report("file write:", e as IoError);
   }
   await wcopy.close();
   const r = await openRead(path);
@@ -129,7 +129,7 @@ async function files() {
   try {
     await rcopy.readLine();
   } catch (e) {
-    report("file read:", e);
+    report("file read:", e as IoError);
   }
   removeSync(path);
 }
