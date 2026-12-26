@@ -411,6 +411,7 @@ impl<'m> Ctx<'m> {
         }
         let ms: Vec<usize> = (first..self.modules.len()).collect();
         let from = crate::collect::collect_added(self, &ms);
+        crate::body::iface_defaults(self, from.defs);
         crate::decorators::check(self, from.defs);
         crate::std_known::refuse_proxy(self);
         crate::body::lazy_std::plan_added(self, &ms, from.defs);

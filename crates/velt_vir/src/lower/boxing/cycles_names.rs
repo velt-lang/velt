@@ -17,6 +17,7 @@ impl Cx<'_> {
             Node::Closures(k) => self.closure_set_name(k),
             Node::Iface(t) => format!("`{}` interface values", self.type_name(*t)),
             Node::Dynamics => "dynamic values".into(),
+            Node::Below(d) => self.class_name(*d),
         }
     }
 

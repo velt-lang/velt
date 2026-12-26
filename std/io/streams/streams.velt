@@ -273,7 +273,7 @@ class BodyBytes<R> implements AsyncIterator<u8[], IoError | AbortError> {
     this.stream = stream;
   }
 
-  async next(): Promise<IteratorResult<u8[]>, IoError | AbortError> {
+  async next(): Promise<IteratorResult<u8[]>> throws IoError | AbortError {
     if (this.ended) {
       return iteratorDone();
     }

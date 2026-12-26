@@ -90,7 +90,10 @@ impl Ctx<'_> {
             let told = match at {
                 // Through a type parameter or an interface: whatever has the field.
                 None => name.is_empty() || self.has_field(from, &name) || self.has_field(to, &name),
-                Some(t) => self.either(t, from, to),
+                // Of a generic function: at each type it is called with.
+                Some(t) => {
+                    self.either(t, from, to) || self.may_become(t, from) || self.may_become(t, to)
+                }
             };
             if told {
                 return true;
