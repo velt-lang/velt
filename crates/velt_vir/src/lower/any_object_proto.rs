@@ -30,16 +30,18 @@ impl FnLower<'_, '_> {
         out: &Place,
         ty: TyId,
     ) -> bool {
-        let hook = match name {
-            "hasOwnProperty" => [
+        // The first of these that is live.
+        let hook: &[&str] = match name {
+            "hasOwnProperty" => &[
                 velt_common::std_hook!(any_own_has_proxy),
                 velt_common::std_hook!(any_own_has),
+                velt_common::std_hook!(any_own_has_named),
             ],
-            "propertyIsEnumerable" => [
+            "propertyIsEnumerable" => &[
                 velt_common::std_hook!(any_own_listed_proxy),
                 velt_common::std_hook!(any_own_listed),
             ],
-            "toString" => [velt_common::std_hook!(any_tag_text); 2],
+            "toString" => &[velt_common::std_hook!(any_tag_text)],
             "valueOf" => {
                 self.any_drop_args(argv, 0, argc);
                 let vp = self.any_value_place(data, ty);
@@ -50,8 +52,7 @@ impl FnLower<'_, '_> {
             }
             _ => return false,
         };
-        let mut hooks = hook.into_iter();
-        let hook = hooks.find_map(|h| self.cx.std_hook_live(h));
+        let hook = hook.iter().find_map(|h| self.cx.std_hook_live(h));
         match hook.filter(|_| name != "toString" || self.has_string_tag(ty)) {
             Some(def) => {
                 self.push_scope(ScopeKind::Temps);
