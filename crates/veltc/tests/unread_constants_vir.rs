@@ -20,7 +20,10 @@ export function used(): number { return 1; }
 ";
 
 fn vir(part: &str, main: &str, units: bool) -> String {
-    let dir = test_dir::TestDir::new();
+    vir_in(&test_dir::TestDir::new(), part, main, units)
+}
+
+fn vir_in(dir: &test_dir::TestDir, part: &str, main: &str, units: bool) -> String {
     std::fs::write(dir.path().join("part.velt"), part).unwrap();
     std::fs::write(dir.path().join("main.velt"), main).unwrap();
     let mut cmd = crate::no_window::command(env!("CARGO_BIN_EXE_velt"));
@@ -80,11 +83,29 @@ fn a_constant_whose_making_does_something_stays() {
         "export const unread = { deep: again(3), run: () => heavy(9) };\nexport const same = unread;",
         // Its dispose runs at exit where the program drops its module state.
         "export const unread: Held[] = [new Held()];",
+        "class Sub extends Held {}\nexport const unread: Sub[] = [new Sub()];",
     ] {
         let v = vir(&format!("{PART}{constant}\n"), MAIN, false);
         assert!(has(&v, "heavy"), "{constant}");
         assert!(has(&v, "_Gmodule_init"), "{constant}");
     }
+}
+
+/// A C function may do anything. Only a package may declare one.
+#[test]
+fn a_constant_made_by_a_c_function_stays() {
+    let part = "declare c(\"c\") function abs(n: i32): i32;
+// SAFETY: `abs` reads its argument alone.
+function fromLibc(): i32 { return unsafe { abs(1) }; }
+export const unread = [fromLibc()];
+export function used(): number { return 1; }
+";
+    let dir = test_dir::TestDir::new();
+    let package = "import type { Package } from \"velt/package\";
+export const pkg: Package = { name: \"p\", version: \"0.1.0\", native: { c: { c: { unchecked: true } } } };
+";
+    std::fs::write(dir.path().join("package.velt"), package).unwrap();
+    assert!(has(&vir_in(&dir, part, MAIN, false), "fromLibc"));
 }
 
 /// A chain of constants that only the one before reads, and the names of an `import *`.
