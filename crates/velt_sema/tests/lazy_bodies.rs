@@ -53,7 +53,7 @@ fn check(impl_src: &str, lazy: bool) -> (String, Vec<String>, usize) {
             extra: false,
             file,
             ast: ast.into(),
-            imports: vec![],
+            imports: Default::default(),
             jsx_runtime: None,
             lazy_bodies,
         });
