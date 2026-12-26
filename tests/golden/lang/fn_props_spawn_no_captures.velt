@@ -1,0 +1,35 @@
+// A function that captured nothing, with a property that leads back to it, given to a task.
+const z = (): number => 1;
+(z as any).self = z;
+
+async function own(f: any): Promise<string> {
+  return `${f.self === f} ${f.self.self()} ${Object.keys(f).join()}`;
+}
+
+console.log(await spawn(own(z)), (z as any).self === z);
+const a = (): number => 1;
+const b = (): number => 2;
+(a as any).other = b;
+(b as any).other = a;
+
+async function both(x: any): Promise<string> {
+  return `${x()} ${x.other()} ${x.other.other === x}`;
+}
+
+console.log(await spawn(both(a)), await spawn(both(b)));
+
+async function list(fs: any[]): Promise<string> {
+  return `${fs[0] === fs[1]} ${fs[0].other === fs[2]} ${new Set(fs).size}`;
+}
+
+console.log(await spawn(list([a, a, b])));
+const holder: any = { f: z };
+(z as any).holder = holder;
+
+async function held(h: any): Promise<string> {
+  return `${h.f.holder === h} ${h.f.self === h.f}`;
+}
+
+console.log(await spawn(held(holder)));
+const back = await spawn((async (f: any): Promise<any> => f)(a));
+console.log(back(), back.other.other === back);

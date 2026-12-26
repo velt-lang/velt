@@ -163,6 +163,26 @@ function frozenSplice(len: number, a: number, b: number, argc: number): void {
   readOnly("length");
 }
 
+/**
+ * The message of `frozenArrayWrite`'s `TypeError`, or an empty one where Node's algorithm writes
+ * nothing: a write through `any` is refused with it (velt_vir `any_frozen_array.rs`).
+ */
+export function frozenArrayRefusal(
+  op: string,
+  len: number,
+  a: number,
+  b: number,
+  c: number,
+  argc: number,
+): string {
+  try {
+    frozenArrayWrite(op, len, a, b, c, argc);
+  } catch (e) {
+    return e.message;
+  }
+  return "";
+}
+
 /** [`frozenArrayWrite`] of a write that always fails: Node's `TypeError`. */
 export function frozenArrayFail(
   op: string,

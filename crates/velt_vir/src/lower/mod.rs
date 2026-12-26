@@ -41,6 +41,7 @@ mod any_exact;
 mod any_field;
 mod any_fits;
 mod any_fn_props;
+mod any_frozen_array;
 mod any_generator;
 mod any_generic_fn;
 mod any_get_builtin;

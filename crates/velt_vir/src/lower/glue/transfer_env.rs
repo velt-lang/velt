@@ -371,7 +371,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let base = proj(&Place::local(env), Proj::Deref(Ty::Agg(ea)));
         let drop = cfunc(lw.cx.func(Work::EnvDrop(def, targs.to_vec())));
         // Given twice, it is looked up twice: the count stays above 1 until the transfer ends.
-        let twice = lw.keeps_changed(def);
+        let twice = lw.known_twice(def);
         let found = lw.return_env_copy_then(ev, &base, way, drop, |lw| match twice {
             true => lw.release_env_later(give),
             false => lw.release_count(give),

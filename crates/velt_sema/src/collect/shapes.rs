@@ -611,12 +611,14 @@ fn layout_fields(cx: &mut Ctx, d: DefId, stack: &mut Vec<DefId>) {
                 cx.site_flow(a, b);
                 cx.site_flow(b, a);
             }
+            // Equal but for what the functions in them throw is one type (`Ctx::same_ty`).
+            let same = cx.same_ty(f.declared, g.declared);
             if f.has_default
                 && !f.optional
                 && !g.optional
                 && g.private_to.is_none()
                 && f.private_to.is_none()
-                && f.declared == g.declared
+                && same
             {
                 redefined.push(crate::defs::Redefined {
                     field: i,
@@ -628,7 +630,7 @@ fn layout_fields(cx: &mut Ctx, d: DefId, stack: &mut Vec<DefId>) {
                 continue;
             }
             // `constructor(public n: number)`: the constructor sets the inherited field.
-            if f.declared == g.declared
+            if same
                 && g.private_to.is_none()
                 && f.private_to.is_none()
                 && is_param_property(cx, d, f.span)

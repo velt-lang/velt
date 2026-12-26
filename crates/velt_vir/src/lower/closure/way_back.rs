@@ -15,7 +15,7 @@ pub(in crate::lower) enum WayBack {
     /// Only through its properties (any_fn_props.rs), when it has some: std's entries stand in its
     /// header then, before its own (std/lang/hooks/fn_props_env.velt).
     Props,
-    /// No, but it may be reached twice, and keeps a variable the function changes. Once where it
+    /// No, but it may be reached twice, and is one function then (`known_twice`). Once where it
     /// is all that is transferred (`FnLower::xfer_is_fn`): nothing it captured leads to a function.
     Twice,
 }
@@ -67,11 +67,11 @@ impl FnLower<'_, '_> {
     }
 
     /// How a copy of an environment of closure `def` is looked up in the transfer map: where it may
-    /// lead back to itself ([`Self::env_ring`]), or keeps a variable the function changes: given
-    /// twice, it is one function there too, with one variable.
+    /// lead back to itself ([`Self::env_ring`]), or is one function there too when it is given twice
+    /// ([`Self::known_twice`]).
     pub(in crate::lower) fn env_way_back(&mut self, def: DefId) -> WayBack {
         let ring = self.env_ring(def);
-        if matches!(ring, WayBack::Maybe) || !self.keeps_changed(def) {
+        if matches!(ring, WayBack::Maybe) || !self.known_twice(def) {
             return ring;
         }
         // A function with properties leads to them, a proxy of any type to its handler.
@@ -125,6 +125,12 @@ impl FnLower<'_, '_> {
             true => WayBack::Never,
             false => WayBack::Objects(dynamic),
         }
+    }
+
+    /// Is an environment of closure `def` given twice one there too: it keeps a variable the function
+    /// changes, or tells the function from others (`===`)?
+    pub(in crate::lower) fn known_twice(&mut self, def: DefId) -> bool {
+        self.cx.fn_identity() || self.cx.fn_def(def).captures.is_empty() || self.keeps_changed(def)
     }
 
     /// Does closure `def` change a variable its environment holds itself? One in a cell is

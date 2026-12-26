@@ -525,6 +525,7 @@ impl FnLower<'_, '_> {
     /// holds (`MAX_ARRAY_LEN`, with the limit's message, as the typed `length` setter); a longer
     /// one within it (holes) is not supported yet.
     fn any_set_array_length(&mut self, data: vir::Local, v: vir::Local, ty: TyId, elem: TyId) {
+        self.refuse_frozen_store(data, ty, None, v);
         let f64_ = self.cx.intern(TyKind::Float(velt_sema::hir::FloatTy::F64));
         let n = self.any_set_value(v, f64_);
         let n = self.rvalue_temp(Ty::F64, Rvalue::Use(n));
@@ -598,6 +599,7 @@ impl FnLower<'_, '_> {
             };
             return self.any_set_refuse(v, st);
         };
+        self.refuse_frozen_store(data, ty, Some(Operand::Copy(Place::local(i))), v);
         if !self.cx.any_unboxable(elem) {
             return self.any_set_refuse(v, ST_UNSUPPORTED);
         }
