@@ -63,6 +63,7 @@ pub(in crate::driver::std_cache) const FACTS: &[&str] = &[
     "nodeTimers",
     "reactorTls",
     "recordAccessors",
+    "thrownValue",
 ];
 
 /// The facts only std's own tests note, off in the object: what they switch on makes a program
