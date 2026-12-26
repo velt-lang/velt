@@ -1,0 +1,24 @@
+import { helper } from "./helper";
+
+export interface Named {
+  name: string;
+}
+
+const names: string[] = [];
+export let started = 0;
+
+export function register(name: string): number {
+  names.push(name);
+  return names.length;
+}
+
+console.log("lib starts");
+started += 1;
+register("lib");
+if (helper(2) > 1) {
+  register("helped");
+}
+
+export function registered(): string {
+  return names.join();
+}

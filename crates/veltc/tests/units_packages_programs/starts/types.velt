@@ -1,0 +1,4 @@
+import type { Named } from "lib";
+
+const n: Named = { name: "none of its statements" };
+console.log(n.name);

@@ -547,6 +547,13 @@ fn a_package_s_uncalled_function_counts_as_a_whole_check_counts_it() {
     check_programs("copies", &programs);
 }
 
+/// A package's top-level statements run once, before the program's, and not at all for a program that
+/// takes only its types.
+#[test]
+fn a_package_s_top_level_statements_run_once() {
+    check_programs("starts", &[("once", None), ("types", None)]);
+}
+
 /// A record cast to an object type that a package's functions take: a view of it, or an object built
 /// from its entries.
 #[test]

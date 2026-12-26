@@ -52,11 +52,13 @@ pub(crate) fn is_root_script(cx: &Ctx, m: usize) -> bool {
 }
 
 /// Give each imported module's top-level statements a module state slot (module docs); after
-/// the bodies are checked, so the generated function's result type is known.
+/// the bodies are checked, so the generated function's result type is known. By units, those of a
+/// package in the unit have theirs from it: with a second one they would run twice.
 pub(crate) fn declare(cx: &mut Ctx) {
     let (modules, root) = (cx.modules.clone(), cx.root);
+    let app = cx.units_stage == crate::units::Stage::App;
     for (m, module) in modules.iter().enumerate() {
-        if m == root {
+        if m == root || (app && cx.in_first_unit(m)) {
             continue;
         }
         for script in script_fns(module) {

@@ -1,0 +1,5 @@
+import { register, registered, started } from "lib";
+
+console.log("main starts", started, registered());
+register("main");
+console.log(registered());
