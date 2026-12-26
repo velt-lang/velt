@@ -144,8 +144,9 @@ fn writes_cause(cx: &Ctx) -> bool {
 ///   an initializer, and where the class is called as a value;
 /// - an assignment: the setter, or a write through an `any` by that name;
 /// - what writes keys it is given (`Object.assign`, `Object.defineProperty`);
-/// - an assertion of an error to a class it may not be of (`e as MyError`, std's `errorNotAs`), and a
-///   handler of a rejection with a type of its own (`reasonAs`): what those throw has it as its cause;
+/// - an assertion of an error to a class it may not be of (`e as MyError`, std's `errorNotAs`), one
+///   of any value in a `.ts` file, and a handler of a rejection with a type of its own (`reasonAs`):
+///   what those throw has it as its cause;
 /// - anything else that names a `cause` other than to read it: a literal's member may get to a
 ///   constructor through an `any`.
 ///
@@ -209,6 +210,12 @@ fn find_given(cx: &Ctx) -> bool {
     found
 }
 
+/// Is `d` std's `reasonAs`?
+fn is_reason_as(cx: &Ctx, d: DefId) -> bool {
+    let name = velt_common::std_hook!(reason_as);
+    matches!(&cx.defs[d.0 as usize], Some(Def::Fn(f)) if f.name == name)
+}
+
 /// The types of the causes the program's code gives its errors; `None` where one may be anything.
 pub(crate) fn causes_given(cx: &Ctx) -> Option<Vec<TyId>> {
     if !gives_cause(cx) {
@@ -218,7 +225,9 @@ pub(crate) fn causes_given(cx: &Ctx) -> Option<Vec<TyId>> {
     let mut out = vec![];
     let mut known = true;
     let mut give = |x: &hir::Expr| out.push(crate::weak_threads::peel(x).ty);
-    crate::names_errors::each_expr(cx, &mut |_, e| match &e.kind {
+    // Whether one is what a `catch` took, which is one of the values the program throws.
+    let mut caught = false;
+    crate::names_errors::each_expr(cx, &mut |f, e| match &e.kind {
         hir::ExprKind::AdtLit { fields, .. } if is_options(cx, e.ty, options) => {
             fields.iter().for_each(&mut give)
         }
@@ -227,10 +236,19 @@ pub(crate) fn causes_given(cx: &Ctx) -> Option<Vec<TyId>> {
             Callee::Intrinsic(Intrinsic::AnySet) if args.get(1).is_some_and(is_cause) => {
                 args.iter().skip(2).for_each(&mut give)
             }
+            Callee::Def(m, _) if is_reason_as(cx, *m) => {
+                let (again, others): (Vec<_>, Vec<_>) =
+                    (args.iter()).partition(|x| crate::values_thrown::was_caught(cx, f, x));
+                caught |= !again.is_empty();
+                others.into_iter().for_each(&mut give);
+            }
             _ => known &= !to_options(cx, e, options),
         },
         _ => {}
     });
+    if caught {
+        out.extend(crate::values_thrown::values_thrown(cx)?);
+    }
     // A cause that is an error itself holds what the errors of the program do.
     let error = cx.prelude_adt("Error");
     let is_error = |t: TyId| {

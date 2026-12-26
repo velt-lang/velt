@@ -531,6 +531,10 @@ impl FnCx<'_, '_> {
     /// A dynamic value as `exp`: checked at run time (`Intrinsic::AnyTo`).
     pub(super) fn unbox_dynamic(&mut self, h: hir::Expr, exp: TyId) -> hir::Expr {
         let span = h.span;
+        let h = match self.dynamic_as_error(h, exp) {
+            Ok(e) => return e,
+            Err(h) => h,
+        };
         self.overload_any.unboxed.push(span);
         // `Partial<I>` of an interface with methods: the value would be copied into a new
         // object, where JavaScript keeps the one value (`utility_partial.rs`).
@@ -579,6 +583,7 @@ impl FnCx<'_, '_> {
                 || self.cx.lit_value(core).is_some()
                 || self.plain_enum(core).is_some()
                 || matches!(self.cx.ty.kind(core), TyKind::FnPtr { .. })
+                || self.takes_any_thrown(core)
             {
                 return self.dynamic_to_optional(h, exp, payload);
             }
