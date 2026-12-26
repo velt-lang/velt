@@ -144,6 +144,8 @@ fn writes_cause(cx: &Ctx) -> bool {
 ///   an initializer, and where the class is called as a value;
 /// - an assignment: the setter, or a write through an `any` by that name;
 /// - what writes keys it is given (`Object.assign`, `Object.defineProperty`);
+/// - an assertion of an error to a class it may not be of (`e as MyError`, std's `errorNotAs`): what
+///   that throws has the error as its cause;
 /// - anything else that names a `cause` other than to read it: a literal's member may get to a
 ///   constructor through an `any`.
 ///
@@ -165,6 +167,8 @@ fn find_given(cx: &Ctx) -> bool {
     let (Some(options), Some(set)) = (options(cx), of_error(cx, SETTER)) else {
         return true;
     };
+    let not_as = velt_common::std_hook!(error_not_as);
+    let not_as = |d: DefId| matches!(&cx.defs[d.0 as usize], Some(Def::Fn(f)) if f.name == not_as);
     let mut found = false;
     // `std`: in a function or a type of std, which gives none of its own; but the compiler makes
     // functions there for the program too (an error's class as a value, called with an `any`).
@@ -175,7 +179,7 @@ fn find_given(cx: &Ctx) -> bool {
             hir::ExprKind::Call { callee, args } => {
                 is_options(cx, e.ty, options)
                     || match callee {
-                        Callee::Def(m, _) => *m == set,
+                        Callee::Def(m, _) => *m == set || not_as(*m),
                         // Through the table where a class has a `cause` of its own (`AbortError`).
                         Callee::Virtual { slot } => {
                             let class = args.first().and_then(|a| cx.class_of(a.ty));

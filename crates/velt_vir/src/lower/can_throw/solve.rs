@@ -69,7 +69,7 @@ pub(super) struct Solver<'p, 't> {
     pub(super) proxies: bool,
     /// And a handler that may have a trap (`has_trap`)?
     pub(super) trapped: bool,
-    /// Does the program's own code make a proxy of a handler that is an `any`?
+    /// Does the program make a proxy whose handler std writes (`makes_handler`)?
     pub(super) any_handler: bool,
     pub(super) makers: Makers,
     /// Who throws when the node does.
@@ -209,14 +209,7 @@ impl<'p, 't> Solver<'p, 't> {
                     if missed.contains(&d) {
                         found.push(Source::Always);
                     }
-                    self.any_handler |= !is_std(&f.name)
-                        && found.iter().any(|s| match s {
-                            Source::Fn(d, _) => {
-                                matches!(p.def(*d), Def::Fn(g) if g.name.starts_with(
-                                velt_common::std_item!(lang_hooks_proxy, "proxyNewAny")))
-                            }
-                            _ => false,
-                        });
+                    self.any_handler |= !is_std(&f.name) && self.makes_handler(&found);
                     if f.is_async || f.is_generator {
                         // Its errors are its promise's or its generator's, whose types say so.
                         self.fixed.insert(d);
@@ -715,9 +708,7 @@ impl<'p, 't> Solver<'p, 't> {
                 self.out.views, self.views
             );
         }
-        // (A program pays for its reads of typed fields only where a `get` or `set` trap may throw.)
-        let reads = self.trapped && self.has_trap(&["get", "set"]);
-        self.out.traps = reads && self.yes.contains(&Node::Getter);
+        self.finish_traps();
         self.out.texts = self.yes.contains(&Node::Text);
         for d in self.out.plain.clone() {
             self.yes.remove(&Node::Fn(d));

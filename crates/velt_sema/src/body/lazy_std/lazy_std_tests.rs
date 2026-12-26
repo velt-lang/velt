@@ -166,7 +166,8 @@ fn every_std_definition_lowering_names_is_a_root() {
     // keep its cursor across calls of them; `ClientGoneError` and `BodyTooLarge`: the classes of an
     // uncaught error that ends only its task, async_fn/client_gone.rs; `reportHeld`: its panic names a
     // place of the program itself, srcloc.rs; `promiseNew` and the like: who may reject a promise the
-    // program settles, can_throw/settlers.rs), never looks up: a call of one is checked code calling
+    // program settles, can_throw/settlers.rs; `proxyNewAny` and `literalObject`: which code makes a
+    // proxy whose traps run the program's, can_throw/traps.rs), never looks up: a call of one is checked code calling
     // a checked function.
     const RECOGNIZED: &[(&str, &str)] = &[
         ("std/lang/string/positions", "sliceWide"),
@@ -184,6 +185,8 @@ fn every_std_definition_lowering_names_is_a_root() {
         ("std/prelude/promise", "promiseNewResolving"),
         ("std/prelude/promise", "promiseWithResolvers"),
         ("std/lang/promise/settle", "settled"),
+        ("std/lang/hooks/proxy", "proxyNewAny"),
+        ("std/lang/hooks/proxy_literal", "literalObject"),
     ];
     let missing: Vec<_> = (names.iter())
         .filter(|(m, name)| !RECOGNIZED.contains(&(m.as_str(), name.as_str())))

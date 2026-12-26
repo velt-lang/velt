@@ -44,7 +44,7 @@ impl FnLower<'_, '_> {
         // error made here, eight times for one read of a member, kept it from being inlined.
         let hook = velt_common::std_hook!(text_type_error);
         let one = self.cx.hir.types().one_error.is_some();
-        if let Some(h) = one.then(|| self.cx.std_hook_if_loaded(hook)).flatten() {
+        if let Some(h) = one.then(|| self.cx.std_hook_live(hook)).flatten() {
             let text = self.str_lit(msg);
             let text = self.operand_addr(text, Ty::Agg(STR_AGG));
             self.call_type_error(h, vec![text], te);
@@ -177,7 +177,7 @@ impl FnLower<'_, '_> {
     /// Can [`throw_type_error_text`](Self::throw_type_error_text) throw here?
     pub(super) fn throws_type_error_text(&mut self) -> bool {
         let hook = velt_common::std_hook!(text_type_error);
-        self.type_error_routed().is_some() && self.cx.std_hook_if_loaded(hook).is_some()
+        self.type_error_routed().is_some() && self.cx.std_hook_live(hook).is_some()
     }
 
     /// `throw new TypeError(msg)` of the string `msg` (taken) held as `any`, made at run time, to
@@ -190,7 +190,7 @@ impl FnLower<'_, '_> {
             return false;
         };
         let hook = velt_common::std_hook!(text_type_error);
-        let Some(h) = self.cx.std_hook_if_loaded(hook) else {
+        let Some(h) = self.cx.std_hook_live(hook) else {
             return false;
         };
         // Read where the `any` holds it, unchecked: it was boxed here.

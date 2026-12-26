@@ -7,7 +7,7 @@ use velt_sema::hir::{self, Def, DefId, TyId, TyKind};
 
 use super::solve::{is_std, Node, Solver};
 use super::types::{alike, fill, Binds};
-use super::{may_throw, Made};
+use super::{may_throw, Made, Source};
 use crate::lower::any_proxy::PRELUDE_PROXY;
 
 impl Solver<'_, '_> {
@@ -50,6 +50,41 @@ impl Solver<'_, '_> {
         false
     }
 
+    /// [`CanThrow::traps`](super::CanThrow::traps) and `trapped`, once all is solved. A proxy also runs
+    /// the getters and setters of the object behind it, whatever its handler has. (A program pays
+    /// for its reads of typed fields only where a `get` or `set` trap or a getter may throw.)
+    pub(super) fn finish_traps(&mut self) {
+        use hir::DynMemberKind::{Getter, Setter};
+        self.out.trapped = self.proxies && self.yes.contains(&Node::Getter);
+        if !self.out.trapped {
+            return;
+        }
+        let p = self.p;
+        let own = |d: DefId| matches!(p.def(d), Def::Fn(f) if !is_std(&f.name));
+        let mut members = (p.dyn_members.iter()).flat_map(|m| m.values().flatten());
+        let accessor = members.any(|m| {
+            matches!(m.kind, Getter | Setter)
+                && own(m.def)
+                && (self.yes.contains(&Node::Fn(m.def)) || self.by.contains_key(&Node::Fn(m.def)))
+        });
+        self.out.traps = accessor || self.trapped && self.has_trap(&["get", "set"]);
+    }
+
+    /// Do the calls among `found`, of a function of the program, make a proxy whose traps are std's and
+    /// run what the program gives: of a handler that is an `any`, or of an object literal with an
+    /// accessor whose key is known only at run time (std/lang/hooks/proxy_literal.velt)?
+    pub(super) fn makes_handler(&self, found: &[Source]) -> bool {
+        const MAKERS: [&str; 2] = [
+            velt_common::std_item!(lang_hooks_proxy, "proxyNewAny"),
+            velt_common::std_item!(lang_hooks_proxy_literal, "literalObject"),
+        ];
+        let makes = |d: DefId| match self.p.def(d) {
+            Def::Fn(g) => MAKERS.iter().any(|m| g.name.starts_with(m)),
+            _ => false,
+        };
+        (found.iter()).any(|s| matches!(s, Source::Fn(d, _) if makes(*d)))
+    }
+
     /// The members std or lowering's own code runs for whoever asks: the getters an `any` can hold
     /// (any_threw.rs `getter_catches`) and what writes an object's text (hooks.rs). With an error
     /// type of its own for each function, what one throws ends the program.
@@ -59,7 +94,6 @@ impl Solver<'_, '_> {
         }
         // (std's views of the program's objects are proxies too, with their accessors for traps.)
         self.trapped = self.proxies && (!self.views.is_empty() || self.has_trap(&[]));
-        self.out.trapped = self.trapped;
         for (d, ms) in self.p.dyn_members.iter().flatten() {
             // A proxy's methods run its traps.
             let proxy = matches!(self.p.def(*d), Def::Adt(a) if a.name == PRELUDE_PROXY);
