@@ -66,3 +66,11 @@ export const ACKED_LEVEL: i32 = 0;
 export const ACKED_NAME: i32 = 0;
 export const ACKED_AT: usize = 0;
 export const ACKED_LEFT: bool = false;
+
+/** Whether `errno` `e` says that no more descriptors can be opened (never here). */
+export function noDescriptors(e: i32): bool {
+  return false;
+}
+
+/** `sysconf`'s name of the most descriptors a process may have open (`_SC_OPEN_MAX`; 0: none). */
+export const SC_OPEN_MAX: i32 = 0;
