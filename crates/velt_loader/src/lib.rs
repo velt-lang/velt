@@ -119,8 +119,14 @@ pub struct Loaded {
 /// the load as it was. `None` when the load would have read more from the parse than the module
 /// (ambient declarations) or when it has syntax errors:
 /// the caller loads the program again. The program's `defines` are not applied: the caller
-/// checks that the file's previous text parses this way to its loaded module.
-pub fn reparse(path: &Path, file: FileId, src: &str, main: bool) -> Option<ast::Module> {
+/// checks that the file's previous text parses this way to its loaded module. With it come the
+/// parser's warnings, which the load reports.
+pub fn reparse(
+    path: &Path,
+    file: FileId,
+    src: &str,
+    main: bool,
+) -> Option<(ast::Module, Diagnostics)> {
     let opts = velt_syntax::ParseOptions {
         plain_ts: vpm::sources::is_plain_ts(path),
         tsx: path.extension().is_some_and(|e| e == "tsx"),
@@ -132,7 +138,7 @@ pub fn reparse(path: &Path, file: FileId, src: &str, main: bool) -> Option<ast::
     }
     let mut ast = parsed.module;
     import_meta::fill(&mut ast, path, main);
-    Some(ast)
+    Some((ast, parsed.diags))
 }
 
 pub fn load_program(

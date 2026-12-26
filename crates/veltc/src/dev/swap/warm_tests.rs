@@ -6,14 +6,17 @@
 
 use std::path::Path;
 
-use crate::dev::edits::{located, located_since, Snapshot};
+use crate::dev::edits::{located, Snapshot};
 use crate::driver::{self, BuildOptions, Session};
 
-use super::warm_harness::{by_content, lines, mutate, Rng};
+use super::warm_harness::{mutate, Rng};
 
 mod bodies;
 mod c_constants;
+mod differential;
+mod found;
 mod lazy_return;
+mod plain_tuples;
 
 /// A cold build kept, and the reloads of edits from it, each compared with a cold build.
 struct Differential {
@@ -462,6 +465,71 @@ fn random_body_edits_reload_warm_to_the_cold_program() {
     assert!(spliced > 0, "{warm} warm, none spliced");
 }
 
+/// `edits` random body edits of the golden `name`, one after the other, by the generator `seed`
+/// gives; without `guard`, also those the interface guard would send to the cold front end. How
+/// many reloaded warm, were refused, and were spliced; `None` when no check of it is kept.
+fn random_edits(
+    name: &str,
+    seed: usize,
+    edits: usize,
+    guard: bool,
+) -> Option<((usize, usize), usize)> {
+    let src = golden(name);
+    let mut d = Differential::start(&[("main.velt", &src)])?;
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15 ^ ((seed as u64 + 1) * 0x1234_5678));
+    let (mut now, mut done) = (src.clone(), (0, 0));
+    for _ in 0..edits {
+        let Some(next) = mutate(&now, &mut rng) else {
+            continue;
+        };
+        now = next;
+        d.interfaces = d.interfaces.take().filter(|_| guard);
+        match d.reload(&[("main.velt", &now)]) {
+            Reload::Warm => done.0 += 1,
+            Reload::Refused(_) => done.1 += 1,
+        }
+    }
+    Some((done, d.spliced))
+}
+
+/// [`random_body_edits_reload_warm_to_the_cold_program`] over the `lang` goldens: every one whose
+/// place in the sorted list is `VELT_WARM_SHARD` (`<k>/<n>`, all without it), `VELT_WARM_EDITS`
+/// edits each (6). Prints how many reloads were warm and spliced. About 3 s an edit on one core.
+/// `VELT_WARM_GUARD=off` leaves out the interface summaries, which send a warm check that is wrong
+/// about the whole program to the cold one: what the check itself misses shows then.
+#[test]
+#[ignore = "long: hours on one core, run by shards"]
+fn random_body_edits_of_the_goldens_reload_warm_to_the_cold_program() {
+    let var = |name: &str| std::env::var(name).ok();
+    let shard = var("VELT_WARM_SHARD").and_then(|s| {
+        let (k, n) = s.split_once('/')?;
+        Some((k.parse::<usize>().ok()?, n.parse::<usize>().ok()?))
+    });
+    let (k, n) = shard.unwrap_or((0, 1));
+    let guard = var("VELT_WARM_GUARD").is_none_or(|v| v != "off");
+    let edits: usize = (var("VELT_WARM_EDITS").and_then(|e| e.parse().ok())).unwrap_or(6);
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/lang");
+    let mut names: Vec<_> = (std::fs::read_dir(dir).expect("the goldens"))
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|e| e == "velt") && p.with_extension("out").exists())
+        .filter_map(|p| Some(p.file_stem()?.to_string_lossy().into_owned()))
+        .collect();
+    names.sort();
+    let (mut warm, mut spliced, mut refused, mut bad) = (0, 0, 0, vec![]);
+    for (at, name) in names.iter().enumerate().filter(|(i, _)| i % n == k) {
+        let run = std::panic::AssertUnwindSafe(|| random_edits(name, at, edits, guard));
+        match std::panic::catch_unwind(run) {
+            Ok(Some(((w, r), s))) => {
+                (warm, refused, spliced) = (warm + w, refused + r, spliced + s)
+            }
+            Ok(None) => {}
+            Err(_) => bad.push(name.clone()),
+        }
+    }
+    println!("{warm} warm reloads ({spliced} spliced), {refused} refused; wrong: {bad:?}");
+    assert!(bad.is_empty(), "{bad:?}");
+}
+
 /// A generator with an `any` default used as a value goes through a wrapper made by the reading
 /// body's check (`gen_value.rs`): an edit of that body makes the wrapper again, with the copy of
 /// its argument's coercion (once the kept wrapper was reused without it).
@@ -673,9 +741,13 @@ export function peek(): number { note(); return 0; }
             .expect("the program builds");
         assert!(util.contains(from), "{from}");
         // Compared with the cold build (`Differential::reload`): warm, spliced or lowered whole.
+        // Without the summary, which says that the program's declarations changed (a field is
+        // assigned now) and leaves the save to the cold front end: this is about the lowering.
+        d.interfaces = None;
         let out = d.reload(&[("util.velt", &util.replacen(from, to, 1))]);
         assert!(matches!(out, Reload::Warm), "{out:?}");
         reasons.push(d.whole.clone().unwrap_or_default());
+        d.interfaces = None;
         assert!(matches!(d.reload(&[("util.velt", util)]), Reload::Warm));
     }
     // The array element's case: what `idx` stores is all that changes for lowering.

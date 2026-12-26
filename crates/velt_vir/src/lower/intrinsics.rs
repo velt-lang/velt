@@ -510,7 +510,7 @@ impl FnLower<'_, '_> {
             (I::Truthy, [a]) => self.truthy_intrinsic(a),
             (I::IsNull, [a]) => self.null_intrinsic(a, false),
             (I::IsNullish, [a]) => self.null_intrinsic(a, true),
-            (I::LooseEq, [a, b]) => self.loose_eq_intrinsic(a, b),
+            (I::LooseEq, [a, b]) => self.compared(true, (a, b), |lw| lw.loose_eq_intrinsic(a, b)),
             (I::MayHoldPrimitive, [a]) => {
                 let t = self.sub(a.ty);
                 Operand::Const(crate::vir::Const::Bool(!self.cx.object_only(t)), Ty::Bool)
@@ -608,6 +608,7 @@ impl FnLower<'_, '_> {
             }
             (I::KeepsKeys, [x]) => self.keeps_keys(x),
             (I::SpreadClaims, [x, fields @ ..]) => self.spread_claims_after(x, fields),
+            (I::SpreadExtra, [r, x]) => self.spread_into_record(r, x),
             (I::KeptKey, [x, k, rest @ ..]) => self.kept_key(x, k, rest.first()),
             (I::AnyIsArray, [a]) => self.any_is_array(a),
             (I::AnyKeys, [o]) => self.any_keys(o, ty),
@@ -641,8 +642,10 @@ impl FnLower<'_, '_> {
             (I::Same, [a, b]) => {
                 self.check_set_identity(a.ty, a.span.to(b.span));
                 let t = self.sub(a.ty);
-                let (pa, pb) = self.two_places(a, b);
-                self.same_values(&pa, &pb, t)
+                self.compared(true, (a, b), |lw| {
+                    let (pa, pb) = lw.two_places(a, b);
+                    lw.same_values(&pa, &pb, t)
+                })
             }
             (I::IncludesEq, [a, b]) => {
                 self.check_set_identity(a.ty, a.span.to(b.span));
@@ -659,8 +662,10 @@ impl FnLower<'_, '_> {
             (I::SameValue, [a, b]) => {
                 self.check_set_identity(a.ty, a.span.to(b.span));
                 let t = self.sub(a.ty);
-                let (pa, pb) = self.two_places(a, b);
-                self.same_value_values(&pa, &pb, t)
+                self.compared(true, (a, b), |lw| {
+                    let (pa, pb) = lw.two_places(a, b);
+                    lw.same_value_values(&pa, &pb, t)
+                })
             }
             (I::Hash, [a]) => {
                 let t = self.sub(a.ty);

@@ -1,6 +1,6 @@
 // A `const` that holds an element of an array and is only written back, or read number by number, holds
 // it as it lies in memory: a swap and a filter change nothing over.
-import { gpu, gpuBlock, gpuCode, index, Vec2f, vec2f, Vec3f, vec3f } from "velt/gpu";
+import { gpu, gpuBlock, gpuCode, index, Vec2f, vec2f, Vec3f, vec3f, Vec4f, vec4f } from "velt/gpu";
 import type { GpuCode } from "velt/gpu";
 import { show } from "./_gpu_shown";
 
@@ -37,6 +37,30 @@ function taken(out: Body[], pairs: readonly Pair[], least: f32): void {
   }
 }
 
+/** 32 bytes: an array has `color` as the graphics card's own, and `way`, at 20, as its numbers. */
+struct Spot {
+  color: Vec4f;
+  weight: f32;
+  way: Vec3f;
+}
+
+/** Here `spot` lies at 4, so it is all its numbers. */
+struct Lamp {
+  kind: u32;
+  spot: Spot;
+}
+
+/** `out` has `Spot` in another form than `lamp` has it, so that one is changed over. */
+@gpu
+function other(out: Spot[], lamps: readonly Lamp[]): void {
+  for (let i = 0; i < out.length; i++) {
+    const lamp = lamps[i];
+    if (lamp.kind > 0) {
+      out[i] = lamp.spot;
+    }
+  }
+}
+
 /** A vector of it is calculated with, or it is changed: a value. */
 @gpu
 function moved(out: Body[], all: readonly Body[], @index i: u32): void {
@@ -68,9 +92,17 @@ const pairs: Pair[] = all.map((one, i) => ({ weight: i as f32, one, size: vec2f(
 const out = [body(7), body(7), body(7), body(7)];
 taken(out, pairs, 3);
 console.log(out.map((b) => `${b.at.x} ${b.speed.y} ${b.kind}`));
+const spot: Spot = { color: vec4f(1, 2, 3, 4), weight: 0.5, way: vec3f(5, 6, 7) };
+const spots = [spot, spot];
+other(spots, [
+  { kind: 0, spot: { ...spot, weight: 8 } },
+  { kind: 1, spot: { ...spot, weight: 9 } },
+]);
+console.log(spots.map((s) => `${s.color.w} ${s.weight} ${s.way.z}`));
 moved(out, all, 0);
 moved(out, all, 1);
 console.log(out.map((b) => `${b.at.x} ${b.at.y} ${b.kind}`));
 text(gpuCode(swapped));
 text(gpuCode(taken));
+text(gpuCode(other));
 text(gpuCode(moved));

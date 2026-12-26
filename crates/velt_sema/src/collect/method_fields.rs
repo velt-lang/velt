@@ -23,7 +23,9 @@ use crate::hir::{
 /// field `index`, named `key`, in the place of.
 fn replaced(cx: &Ctx, d: DefId, index: usize, key: &str) -> Option<DefId> {
     let own = index >= cx.adt(d)?.own_fields_start;
-    if !own || cx.declared_in_std(d) || crate::decorators::own::marks(cx, d, key) {
+    // A `#x` is each class's own: no base class's stands in its place.
+    let private = key.starts_with(ast::PRIVATE_NAME_PREFIX);
+    if !own || private || cx.declared_in_std(d) || crate::decorators::own::marks(cx, d, key) {
         return None;
     }
     inherited(cx, d, key).filter(|m| !cx.abstract_methods.contains(m))
@@ -47,8 +49,9 @@ fn generic(cx: &Ctx, m: DefId) -> bool {
     f.generics.len() > class
 }
 
-/// Reports the fields of class `d` in the place of a member they can't stand for: an accessor
-/// (TypeScript's TS2610), and a generic method, which has no vtable slot.
+/// Reports the fields of class `d` in the place of a generic method, which has no vtable slot for
+/// them to fill. (One in the place of an accessor, which TypeScript refuses (TS2610), is taken: the
+/// object has the field, as in JavaScript.)
 pub(super) fn check(cx: &mut Ctx, d: DefId) {
     let Some(a) = cx.adt(d) else { return };
     let fields: Vec<(usize, String, Span)> = (a.fields.iter().enumerate())
@@ -56,22 +59,8 @@ pub(super) fn check(cx: &mut Ctx, d: DefId) {
         .map(|(i, f)| (i, f.name.clone(), f.span))
         .collect();
     for (i, name, span) in fields {
-        let member = [name.clone(), format!("set {name}")]
-            .iter()
-            .find_map(|key| replaced(cx, d, i, key).map(|m| (m, key.starts_with("set "))));
-        let Some((m, setter)) = member else { continue };
-        let info = cx.fn_info(m);
-        let accessor = info.is_getter || setter;
-        let std = info.owner.is_some_and(|o| cx.declared_in_std(o));
-        if accessor && !std {
-            cx.error(
-                Diagnostic::error(
-                    format!("field `{name}` takes the place of an accessor of the base class (TypeScript's TS2610)"),
-                    span,
-                )
-                .with_note(format!("declare it as the base class does: `get {name}() {{ … }}`")),
-            );
-        } else if !accessor && generic(cx, m) {
+        let method = replaced(cx, d, i, &name).filter(|m| !cx.fn_info(*m).is_getter);
+        if method.is_some_and(|m| generic(cx, m)) {
             cx.error(
                 Diagnostic::error(
                     format!("a field can't take the place of the generic method `{name}` yet"),

@@ -422,7 +422,7 @@ impl Walk<'_, '_> {
     /// dynamic one, or an object it holds.
     pub(super) fn converted(&mut self, e: &Expr, x: &Expr, to: To) {
         let dynamic = |t| types::is_dynamic(self.cx, t);
-        if !dynamic(e.ty) && types::carries_fn(self.cx, e.ty) {
+        if !dynamic(e.ty) && types::carries_fn(self.cx, e.ty) && may_hold_fn(self.cx, x) {
             self.g.fn_fields.converted.push((self.d, e.ty));
         }
         let mut fields = vec![];
@@ -457,6 +457,15 @@ impl Walk<'_, '_> {
             self.g.srcs[f].push((n, None));
         }
         self.unknown(e, to);
+    }
+}
+
+/// May `x`, a value of a dynamic type, hold a function, itself or in what it holds? Not a text or a
+/// number made dynamic to be taken as a type parameter (`"" as K`).
+fn may_hold_fn(cx: &crate::ctx::Ctx, x: &Expr) -> bool {
+    match &x.kind {
+        E::ToDyn { expr, .. } => may_hold_fn(cx, expr),
+        _ => types::carries_fn(cx, x.ty),
     }
 }
 

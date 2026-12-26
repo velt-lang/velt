@@ -31,12 +31,14 @@ mod any_builtin;
 mod any_call_field;
 mod any_cast_lacks;
 mod any_checks;
+mod any_collection_methods;
 mod any_delete;
 mod any_enum;
 mod any_eq;
 mod any_eq_unboxed;
 mod any_errors;
 mod any_exact;
+mod any_field;
 mod any_fits;
 mod any_fn_props;
 mod any_generator;
@@ -55,12 +57,14 @@ mod any_known_source;
 mod any_length;
 mod any_literal;
 mod any_member;
+mod any_named_get;
 mod any_not_fn;
 mod any_nullish;
 mod any_number;
 mod any_object_fill;
 mod any_own;
 mod any_promise_cast;
+mod any_proto_key;
 mod any_proxy;
 mod any_ready;
 mod any_receiver;
@@ -78,8 +82,10 @@ mod any_to_record;
 mod any_try_set;
 mod any_tuple;
 mod any_unbox_slow;
+mod any_unbox_union;
 mod any_union_object;
 mod any_view;
+mod apart_returns;
 mod app_fn_values;
 mod append;
 mod array;
@@ -136,6 +142,7 @@ mod cfg;
 mod checked_place;
 mod class_ids;
 mod class_order;
+mod class_statics;
 mod class_test;
 mod cleanup;
 mod closure;
@@ -156,6 +163,7 @@ mod dispatch;
 mod disposes;
 mod drops;
 mod drops_dispose;
+pub(crate) mod entries;
 mod entry;
 mod entry_foreign;
 mod epoch_sections;
@@ -186,6 +194,7 @@ mod native_threads;
 mod never_args;
 mod never_operand;
 mod never_receiver;
+mod never_seen;
 mod ptr_memory;
 mod raw_memory;
 mod scan_intrinsics;
@@ -220,6 +229,7 @@ mod index_order;
 mod instance_unions;
 mod intrinsic_parts;
 mod intrinsics;
+mod item_views;
 mod job;
 mod js_string;
 mod json;
@@ -251,6 +261,7 @@ mod param_attrs;
 mod part_copies;
 mod pattern;
 mod place;
+mod plain_tuples;
 mod primitive_guard;
 mod program;
 mod promise_payloads;
@@ -336,6 +347,7 @@ mod type_spelling;
 mod type_tests;
 mod types;
 mod undefined_array;
+mod undefined_union;
 mod unset_reads;
 mod upcast;
 mod view_options;
@@ -542,6 +554,10 @@ struct FnLower<'c, 'h> {
     /// The next call lowered is awaited or spawned right away: its promise is not started
     /// (async_fn/start.rs).
     lazy_call: bool,
+    /// The function called next for a tuple that is taken apart at once, and what the instance being
+    /// lowered returns when it is one of those (apart_returns.rs).
+    apart_callee: Option<DefId>,
+    apart_ret: Option<TyId>,
     /// The next call of the executor's own promises leaves its plain result (`awaited_leaf`).
     raw_leaf: bool,
     /// The error routed is what an awaited promise rejected with (any_promise_cast.rs
@@ -587,6 +603,8 @@ struct FnLower<'c, 'h> {
     /// While binding a pattern: what the code that runs while its names live writes (`None`:
     /// anything, replaceable.rs).
     part_stores: Option<std::rc::Rc<callee_stores::Stores>>,
+    /// The variables that hold tuples known not to be views (plain_tuples.rs).
+    plain_tuples: FxHashSet<vir::Local>,
     /// The function instance lowered, for what it writes (none for a closure, an async function
     /// or a generator, which others' code runs between the parts of).
     instance: Option<replaceable::CalleeId>,
@@ -691,6 +709,9 @@ struct FnLower<'c, 'h> {
     /// through `any` on its caller's behalf (`ANY_CALL_MODULES`): its calls through `any` throw
     /// what the callee throws, as velt_sema counts them (any_threw.rs).
     any_call_routes: bool,
+    /// Lowering a read through `any` by a name of the source that no object inherits
+    /// (any_named_get.rs `any_get_name`).
+    other_key: bool,
     /// The body of a function of a standard library module whose `catch` takes a conversion's
     /// `TypeError` (`CAST_CATCH_MODULES`), routed as in a user body (any_not_fn.rs).
     cast_routes: bool,
@@ -710,6 +731,8 @@ struct FnLower<'c, 'h> {
     held_targets: Vec<(usize, Operand)>,
     /// The `for (let …)` loops around the code (loop_cells.rs).
     for_heads: Vec<velt_sema::for_head::ForHead>,
+    /// How many loop conditions the code is in (async_fn/suspend.rs `awaits_anew`).
+    loop_conds: u32,
     /// The object the target being formed again lies in, read before the right-hand side, by the
     /// address of its HIR expression (assign_target.rs `place_after`).
     pinned_base: Option<(usize, Place)>,

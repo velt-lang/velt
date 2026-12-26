@@ -144,17 +144,28 @@ fn check_without_generators(
     let known = more.as_ref().and_then(|m| m.known);
     let linked = |hook: usize| finder.is_some_and(|f| f.linked(hook));
     let prebuilt = finder.map(|_| &linked as &velt_sema::PrebuiltFn);
+    let entry = |name: &str| finder.and_then(|f| f.entry(name));
+    let entries = finder.map(|_| &entry as &velt_sema::EntryFn);
+    let facts = || finder.map_or_else(Vec::new, |f| f.entry_facts());
+    let entry_facts = finder.map(|_| &facts as &(dyn Fn() -> Vec<String> + Sync));
     let shared = std::sync::Mutex::new((&mut *sess, more));
     let serve = |demanded: &[String]| {
         let mut guard = shared.lock().ok()?;
         let (sess, more) = &mut *guard;
         Some(more.as_mut()?.serve(sess, demanded))
     };
+    let same = |module: &str| {
+        let guard = shared.lock().ok();
+        guard.is_some_and(|mut g| g.1.as_mut().is_some_and(|m| m.is_same(module)))
+    };
     let loads = has_more.then_some(velt_sema::Loads {
         run: &serve,
         kept,
         prebuilt,
+        entries,
+        entry_facts,
         known,
+        same: Some(&same),
     });
     let (out, diags) =
         velt_sema::check_generating(modules, root, opts, &GenInput::default(), &[], None, loads);
@@ -231,17 +242,28 @@ fn check_offered(
     let known = more.as_ref().and_then(|m| m.known);
     let linked = |hook: usize| finder.is_some_and(|f| f.linked(hook));
     let prebuilt = finder.map(|_| &linked as &velt_sema::PrebuiltFn);
+    let entry = |name: &str| finder.and_then(|f| f.entry(name));
+    let entries = finder.map(|_| &entry as &velt_sema::EntryFn);
+    let facts = || finder.map_or_else(Vec::new, |f| f.entry_facts());
+    let entry_facts = finder.map(|_| &facts as &(dyn Fn() -> Vec<String> + Sync));
     let shared = std::sync::Mutex::new((&mut *sess, more));
     let serve = |demanded: &[String]| {
         let mut guard = shared.lock().ok()?;
         let (sess, more) = &mut *guard;
         Some(more.as_mut()?.serve(sess, demanded))
     };
+    let same = |module: &str| {
+        let guard = shared.lock().ok();
+        guard.is_some_and(|mut g| g.1.as_mut().is_some_and(|m| m.is_same(module)))
+    };
     let loads = has_more.then_some(velt_sema::Loads {
         run: &serve,
         kept,
         prebuilt,
+        entries,
+        entry_facts,
         known,
+        same: Some(&same),
     });
     let keep = shared.lock().ok()?.0.keep_check;
     let ((out, diags), pending) = match keep {
@@ -308,6 +330,10 @@ fn rounds(
     let known = more.as_ref().and_then(|m| m.known);
     let linked = |hook: usize| finder.is_some_and(|f| f.linked(hook));
     let prebuilt = finder.map(|_| &linked as &velt_sema::PrebuiltFn);
+    let entry = |name: &str| finder.and_then(|f| f.entry(name));
+    let entries = finder.map(|_| &entry as &velt_sema::EntryFn);
+    let facts = || finder.map_or_else(Vec::new, |f| f.entry_facts());
+    let entry_facts = finder.map(|_| &facts as &(dyn Fn() -> Vec<String> + Sync));
     let keep = sess.keep_check;
     let mut owned: Option<Vec<SourceModule>> = None;
     for round in 1..=MAX_ROUNDS + 1 {
@@ -332,11 +358,18 @@ fn rounds(
             let (sess, _, _, more) = &mut *guard;
             Some(more.as_mut()?.serve(sess, demanded))
         };
+        let same = |module: &str| {
+            let guard = shared.lock().ok();
+            guard.is_some_and(|mut g| g.3.as_mut().is_some_and(|m| m.is_same(module)))
+        };
         let loads = has_more.then_some(velt_sema::Loads {
             run: &serve,
             kept,
             prebuilt,
+            entries,
+            entry_facts,
             known,
+            same: Some(&same),
         });
         // The first check of the program's own modules, with nothing generated yet, can be
         // kept (`velt_sema::kept`).

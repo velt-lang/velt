@@ -17,7 +17,11 @@ use crate::ctx::Ctx;
 impl Ctx<'_> {
     /// Is the parameter declared at `param` only called (module docs)?
     pub(crate) fn only_called(&mut self, param: Span) -> bool {
-        if self.called_params.is_none() {
+        // std's stage of a check by units: the program isn't there yet, and std's constants aren't kept.
+        if self.units_stage == crate::units::Stage::Std {
+            return false;
+        }
+        if self.for_fns.called.is_none() {
             let mut found = Functions::default();
             for m in self.modules.iter().filter(|m| !m.is_std) {
                 visit::walk_module(&m.ast, &mut found);
@@ -26,9 +30,9 @@ impl Ctx<'_> {
             let methods = (found.methods.into_iter()).filter(|(c, _)| !extended(c));
             let mut all = found.only_called;
             all.extend(methods.flat_map(|(_, params)| params));
-            self.called_params = Some(all);
+            self.for_fns.called = Some(all);
         }
-        (self.called_params.as_ref()).is_some_and(|all| all.contains(&param))
+        (self.for_fns.called.as_ref()).is_some_and(|all| all.contains(&param))
     }
 }
 

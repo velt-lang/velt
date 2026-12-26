@@ -25,6 +25,7 @@ import { proxyApply, proxyCallee, proxyFnMethod, proxyIsFunction } from "velt/la
 import {
   PROXY_APPLY,
   PROXY_ARRAY_CALL,
+  THIS_FN_APPLY,
   PROXY_CALLEE,
   PROXY_DEFINE_PROPERTY,
   PROXY_DEFINES,
@@ -257,9 +258,14 @@ export class Proxy {
     return viewGet(this.#target, key as string);
   }
 
+  // A view needs no receiver: an accessor of its target runs on the target, the one object there is
+  // in Node (only that one has the private fields its class declares).
   #trapGet(key: any, receiver: any): any {
     const trap = this.#handler.get;
     if (trap == null) {
+      if (this.#view) {
+        return viewGet(this.#target, key as string);
+      }
       return Reflect.get(this.#target, key, receiver);
     }
     if (typeof key === "string") {
@@ -284,6 +290,9 @@ export class Proxy {
   #trapSet(key: any, value: any, receiver: any): boolean {
     const trap = this.#handler.set;
     if (trap == null) {
+      if (this.#view) {
+        return viewSet(this.#target, key as string, value);
+      }
       return Reflect.set(this.#target, key, value, receiver);
     }
     if (stdUsed("frozenTarget")) {
@@ -398,6 +407,9 @@ export class Proxy {
    */
   [PROXY_ARRAY_CALL](m: any, args: any[], receiver: any): any {
     if (stdUsed("proxy") && m instanceof ArrayMethod) {
+      if (stdUsed("fnMethods") && m.apart) {
+        return m[THIS_FN_APPLY](receiver, args);
+      }
       return proxyArrayInvoke(this, m.name, args, receiver);
     }
     return undefined;

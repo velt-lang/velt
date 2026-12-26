@@ -31,7 +31,13 @@ function otherWalk(x: any, helper: bool): AnyWalk {
     return new AnyWalk(x, false);
   }
   if (typeof x === "string") {
-    return new AnyWalk([...x], true);
+    // Not `[...x]`: a `string[]` held in an `any` gives every one of the program's a counted box
+    // (`typeOf` makes two for each value `JSON.stringify` writes).
+    const chars: any[] = [];
+    for (const c of x as string) {
+      chars.push(c);
+    }
+    return new AnyWalk(chars, true);
   }
   if (x instanceof Map) {
     return new AnyWalk(x[MAP_WALK](), false);

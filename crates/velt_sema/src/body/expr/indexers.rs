@@ -131,6 +131,7 @@ impl FnCx<'_, '_> {
         index: &ast::Expr,
         span: Span,
     ) -> hir::Expr {
+        self.index_reads.groups |= self.is_regexp_match(obj.ty);
         self.read_through(obj, &[index], INDEX, span)
     }
 
@@ -191,6 +192,9 @@ impl FnCx<'_, '_> {
             || self.cx.scopes[self.module].is_std
             || want == Want::BorrowMut
             || self.cx.ty.is_bottom(elem)
+            // `xs["a"]`: refused as any other read is ("array index must be an integer").
+            || matches!(&super::object_builtins::strip_parens(index).kind,
+                ast::ExprKind::Lit(l) if !matches!(l, ast::Lit::Int { .. } | ast::Lit::Float { .. }))
             || self
                 .peek_ty(index)
                 .is_some_and(|t| !self.cx.ty.is_numeric(t))

@@ -49,9 +49,8 @@ cache key or format version.
 
 ### When a save takes the warm path
 
-Warm reloads are off by default in `velt dev` until #3822 is fixed (a JIT host that reloads warm
-now and then crashes in the reload's check); `VELT_DEV_WARM=1` turns them on. Every cold build
-in `velt dev` keeps its state for the next save. The warm path helps only while the program keeps
+`VELT_DEV_WARM=off` takes the cold front end for every save. Every cold build in `velt dev` keeps
+its state for the next save. The warm path helps only while the program keeps
 running: a program that exits is started again as a new process, with a full build.
 
 A save takes the cold front end when:
@@ -102,8 +101,12 @@ and is the only one when the edit counts the same types.
 Counted sets only grow within a lowering, so a type an edit stops needing stays counted until the
 host restarts: a representation the cold build would not pick, with the same behavior. The one
 counted fact that is behavior, whether an `RwLock`'s `read` is exclusive (`lock_exclusive`), is
-never seeded, nor the weak and proxy sets it is computed from; a seeded lowering that ends with a
-lock value and any weak or proxy fact is done again without the seed. `velt build` and `velt run`
+never seeded, nor the weak sets it is computed from; a seeded lowering that ends with a
+lock value and any weak or proxy fact is done again without the seed. The types that may hold a
+proxy are carried in a program without a lock value: each pass finds the ones that the types of the
+pass before lead to, so a program that proxies its state took three passes and more to find them
+again. A version that makes no proxy any more is lowered without the seed. Also carried is that
+nothing observes the program's `await` steps, which only a whole pass can tell. `velt build` and `velt run`
 never use a seed. The same seed tells the host whether the running program's values fit the next
 version's code (`CountedSeed::representation_change`, hot-reload.md "Classification").
 
@@ -210,6 +213,8 @@ statics and indexes over its facts (`dev/kept.rs`, made after a swap, when nobod
 the changed functions are fingerprinted and classified; where the program's tables did more than
 grow, the facts are gathered whole again (`Facts::update`). `VELT_DEV_VERIFY=1` does both and
 compares. The code is compiled from the part of the program it names (`dev/part.rs`).
+A save that does not compile leaves all of this as it was, so the save that mends it lowers only
+its own functions again.
 
 The splice is refused, and the program lowered whole (still from the warm check), when the type
 table differs; an interface other than that of a closure of an edited file changes; lowering
@@ -230,11 +235,22 @@ lowering for the next save.
 
 ### Testing
 
+`VELT_DEV_VERIFY=1` also builds every warm version cold in the host and compares the two, with their
+diagnostics (`crates/veltc/src/dev/swap/compare.rs`). Where they differ `velt dev` says so and goes
+on with the cold one. The reload goldens run in this mode and fail on such a line. One difference is
+no fault: what a check found the whole program to need only grows in a kept check (std's `Construct`s,
+such as a `%o`; the types frozen or read through views), so after an edit takes the last use away the
+code still allows for it, as in a program that has the use elsewhere.
+
+The random edits also run without the interface guard (`VELT_WARM_GUARD=off`), which is stricter than
+`velt dev`. One edit is known to need the guard: a body with an object literal that has methods makes
+the literal's type again, and the tables of its keys then differ from a cold build's.
+
 `crates/veltc/src/dev/swap/warm_tests.rs` runs the whole warm path version after version, as the
 dev loop carries it, and compares each program and its diagnostics with a cold build of the same
 sources (aggregates, externs, statics and functions named by content): hand-written edits for
 each refusal and random body edits of programs from the golden tests
-(`warm_harness.rs`). `crates/veltc/src/dev/swap/tests.rs` checks that the spliced and
+(`warm_harness.rs`), of a few in every run and of all `lang` goldens in an ignored test, by shards. `crates/veltc/src/dev/swap/tests.rs` checks that the spliced and
 delta-optimized program equals a cold build's VIR and that the warm path parses nothing again;
 `crates/velt_sema/tests/kept_check.rs` checks a kept check's ownership.
 
@@ -281,6 +297,3 @@ memory.
   newly reaches ([build-architecture.md](build-architecture.md) describes the unit split). Each
   whole-program pass states what it reads of other definitions, with a test comparing its output
   after an app edit with the cold build's; a pass that cannot state it stays whole-program.
-- **Verify mode.** `VELT_DEV_VERIFY=1` also runs the cold front end on every reload and compares
-  the swapped functions' VIR fingerprints and the diagnostics; the reload tests run in this mode
-  in CI.

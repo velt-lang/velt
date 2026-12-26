@@ -159,7 +159,7 @@ impl FnLower<'_, '_> {
                         }
                     }
                 }
-                None => self.any_get_str(&data, &desc, ka, ta),
+                None => self.any_get_name(&data, &desc, name, (ka, ta)),
             }
             if !optional {
                 let mut v = self.any_unbox_member(&tmp, fty);
@@ -430,6 +430,7 @@ impl FnLower<'_, '_> {
         // has no view (`add_proxiable`): it is filled from the function.
         let viewless = value || function || self.cx.is_function_object(ty);
         !((self.cx.hir.dyn_members().is_none() && !direct)
+            || self.cx.uncopied(ty)
             || (self.cx.boxing.proxies_anywhere.get() && !viewless)
             || self.record_fill >= super::any_record::FILL_DEPTH
             || !(a.kind == hir::AdtKind::Anon || value)

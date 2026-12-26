@@ -23,6 +23,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         freezable,              // "declarations" (with `assigned_objects`)
         disposed_explicitly,    // "declarations" (with `assigned_objects`)
         changes_held: _,        // Per function (`Hashing::function`).
+        closure_changes: _,     // Per function (`Hashing::function`).
         runs_code: _,           // Per function (`Hashing::function`).
         code_writes_values,     // "declarations" (with `code_written`)
         code_written,           // "declarations" (a flag sema infers from the hooks' bodies)
@@ -45,6 +46,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         generator_throw,        // "flags"
         nothing_slots,          // "flags"
         any_calls_throw,        // "flags"
+        refusals_caught,        // "flags"
         proxy_field_errors,     // "flags"
         any_generators,         // "flags"
         any_generator_casts,    // "flags"
@@ -60,25 +62,28 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         extension_impls,        // "implementations"
         dyn_bounds,             // "implementations"
         lock_free_callbacks: _, // Per function.
-        unchecked,              // "reached std"
-        hooks_demanded,         // "flags"
-        live: _,                // Debug compilers only: what lazy std reached, as `unchecked` says.
-        any_fn_views,           // "dynamic members"
-        object_views,           // "dynamic members"
-        generated,              // "generated instances"
-        decorators,             // "decorators"
-        c_exports,              // "decorators"
-        c_callbacks,            // "flags"
-        key_orders,             // "type tables"
-        literal_orders: _,      // Per function.
-        arrow_defaults: _,      // Per function (`Hashing::function`).
-        fn_wrappers: _,         // Per function.
-        added_keys,             // "dynamic members"
-        extra_keys,             // "type tables"
-        extra_sources,          // "type tables"
-        any_rejecting,          // "type tables"
-        source_members,         // "type tables"
-        symbol_members,         // "type tables"
+        gpu_code: _, // Text in the functions' bodies: the files it changed are lowered again.
+        unchecked,   // "reached std"
+        hooks_demanded, // "flags"
+        entries: _,  // stubs of std's, as `unchecked`
+        entry_facts: _,
+        live: _,      // Debug compilers only: what lazy std reached, as `unchecked` says.
+        any_fn_views, // "dynamic members"
+        object_views, // "dynamic members"
+        generated,    // "generated instances"
+        decorators,   // "decorators"
+        c_exports,    // "decorators"
+        c_callbacks,  // "flags"
+        key_orders,   // "type tables"
+        literal_orders: _, // Per function.
+        arrow_defaults: _, // Per function (`Hashing::function`).
+        fn_wrappers: _, // Per function.
+        added_keys,   // "dynamic members"
+        extra_keys,   // "type tables"
+        extra_sources, // "type tables"
+        any_rejecting, // "type tables"
+        source_members, // "type tables"
+        symbol_members, // "type tables"
     } = h.p;
     let declarations = (defs.iter()).filter_map(|d| h.declaration(d)).collect();
     // Which object types have a field assigned: a flag of each declaration until it became a table
@@ -248,8 +253,9 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
     let objects: Vec<(u64, u64)> = (object_views.pairs.iter())
         .map(|&(s, t)| (h.ty(s), h.ty(t)))
         .collect();
+    let uncopied: Vec<u64> = object_views.uncopied.iter().map(|&t| h.ty(t)).collect();
     let extended = h.sorted_names(object_views.extended.iter().copied());
-    let views = (views, objects, extended);
+    let views = (views, objects, uncopied, extended);
     let dynamic = finish((
         members,
         array_methods_open,
@@ -295,7 +301,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         record_fills,
         generator_throw,
         nothing_slots,
-        any_calls_throw,
+        (any_calls_throw, refusals_caught),
         proxy_field_errors,
         any_generators,
         any_generator_casts,

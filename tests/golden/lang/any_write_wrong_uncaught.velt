@@ -1,0 +1,18 @@
+// A write of the wrong type through `any` in a function without a `catch` ends the program, also in
+// one that takes such an error elsewhere (#6622).
+function put(o: any): void {
+  o.n = "x";
+}
+
+function safe(o: any): void {
+  try {
+    o.n = "y";
+  } catch {
+    console.log("caught");
+  }
+}
+
+const o = { n: 1 };
+safe(o);
+console.log(o.n);
+put(o);

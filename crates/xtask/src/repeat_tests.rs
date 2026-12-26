@@ -251,6 +251,14 @@ fn every_run_is_told_it_runs_under_load_and_the_generator_host_gets_the_runs_lim
         let cmd = run_command(root, &target, dir);
         assert_eq!(env(&cmd, UNDER_LOAD).as_deref(), Some("1"));
         assert_eq!(env(&cmd, GENERATOR_TIMEOUT), limit);
+        // No run inherits a compiler wrapper: an sccache server a run starts would keep the run's
+        // temporary directory, which `run_one` deletes, and fail every later run's cargo build.
+        for var in WRAPPERS {
+            assert!(
+                cmd.get_envs().any(|(k, v)| k == var && v.is_none()),
+                "{var} is not removed from a run's environment"
+            );
+        }
     }
     // A limit the environment sets is not replaced.
     let mut cmd = Command::new("t");
