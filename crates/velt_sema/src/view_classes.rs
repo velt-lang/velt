@@ -18,6 +18,7 @@ impl Ctx<'_> {
         crate::check_work::add_source_list();
         let mut sources = self.object_impls.sources.clone();
         sources.extend(self.object_impls.views.classes.iter().copied());
+        self.own_sources(&mut sources);
         sources.extend(self.noted_subclasses());
         let literal = |cx: &Self, t: TyId| matches!(cx.ty.kind(t), TyKind::Dyn(..));
         if sources
