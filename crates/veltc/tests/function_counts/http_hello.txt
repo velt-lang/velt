@@ -1,0 +1,96 @@
+5845 functions
+1 _3cgenerated_3e/std/encoding/json/generated
+6 anyhash glue
+6 anysame glue
+6 anytruthy glue
+1 anyunbox glue
+2 array glue
+1 cellrelease glue
+153 clone glue
+1 cycledispose glue
+3 cyclefields glue
+3 cyclefree glue
+418 drop glue
+10 dynclone glue
+18 dyndrop glue
+7 dynformat glue
+11 dynshare glue
+14 dyntransfer glue
+79 env glue
+1 envreplaced glue
+1 fnkind glue
+1 fnname glue
+9 format glue
+144 http-server
+217 http-server/h2
+239 http-server/http1
+2 http-server/websocket
+1 key glue
+4 main
+1 manyboxscoped glue
+24 manycheck glue
+24 manycheckscoped glue
+4 module glue
+69 objclone glue
+135 objdrop glue
+1 objdropdisposed glue
+12 objformat glue
+17 objtrace glue
+84 objtransfer glue
+1 oob glue
+32 other
+85 queueddrop glue
+1 rc glue
+4 same glue
+69 share glue
+1 sharepoll glue
+1 statics glue
+1 std/compress
+51 std/compress/brotli
+39 std/compress/inflate
+13 std/dev
+10 std/encoding
+12 std/encoding/json
+9 std/ffi
+1 std/io
+5 std/lang
+3 std/lang/array
+49 std/lang/bytes
+18 std/lang/cpu
+2127 std/lang/hooks
+15 std/lang/intrinsics
+1 std/lang/iterator
+70 std/lang/map
+53 std/lang/number
+3 std/lang/promise
+4 std/lang/random
+33 std/lang/sort
+237 std/lang/string
+5 std/lang/typed_array
+7 std/native
+103 std/net
+10 std/net/http
+87 std/net/http/fetch
+45 std/net/http/fetch/client
+8 std/net/http/fetch/client/h2
+52 std/net/http/h2
+63 std/net/url
+55 std/net/websocket
+123 std/prelude
+1 std/prelude/json
+10 std/process
+10 std/simd
+77 std/sync
+26 std/sync/epoch
+96 std/task
+1 std/text
+45 std/time
+1 the program
+58 thunk glue
+52 trace glue
+12 tracein glue
+182 transfer glue
+32 transferroot glue
+1 uncaught glue
+3 unclaimed glue
+2 widen glue
