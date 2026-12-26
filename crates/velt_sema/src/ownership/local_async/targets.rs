@@ -94,6 +94,8 @@ pub(in crate::ownership) struct Literals {
     pub(super) through_values: Vec<DefId>,
     pub(super) through_any: Vec<DefId>,
     pub(super) store_sites: Vec<DefId>,
+    /// The function whose body makes each closure, of the unit being checked.
+    pub(super) made_in: FxHashMap<DefId, DefId>,
 }
 
 impl Literals {
@@ -129,13 +131,16 @@ impl Literals {
             match d {
                 Some(Def::Fn(f)) => {
                     let me = (!std).then_some(def);
-                    walk::block(&f.body.block, &mut Scan(cx, &mut out, std, me));
+                    let of = cx.of_unit(def).then_some(def);
+                    walk::block(&f.body.block, &mut Scan(cx, &mut out, std, me, of));
                 }
-                Some(Def::Global(g)) => walk::expr(&g.init, &mut Scan(cx, &mut out, std, None)),
+                Some(Def::Global(g)) => {
+                    walk::expr(&g.init, &mut Scan(cx, &mut out, std, None, None))
+                }
                 // A module constant's initializer is kept with its info until the end.
                 _ => {
                     if let Some(init) = cx.global(def).and_then(|g| g.init.as_ref()) {
-                        walk::expr(init, &mut Scan(cx, &mut out, std, None));
+                        walk::expr(init, &mut Scan(cx, &mut out, std, None, None));
                     }
                     if let Some(Def::ExternFn(x)) = d {
                         out.outside |= from_outside(cx, DefId(i as u32), x);
@@ -172,7 +177,7 @@ impl Literals {
             let own = (a.fields.iter().skip(a.own_fields_start)).filter_map(|f| f.default.as_ref());
             let redefined = a.redefined.iter().filter_map(|r| r.init.as_ref());
             for init in own.chain(redefined) {
-                walk::expr(init, &mut Scan(cx, self, std, None));
+                walk::expr(init, &mut Scan(cx, self, std, None, None));
             }
         }
     }
@@ -213,11 +218,20 @@ impl Literals {
 }
 
 /// The scan of one definition's body; `.2`: the definition is std's; `.3`: the function whose
-/// body it is, when it is the program's or a package's.
-struct Scan<'a>(&'a Ctx<'a>, &'a mut Literals, bool, Option<DefId>);
+/// body it is, when it is the program's or a package's; `.4`: the function, of the unit checked.
+struct Scan<'a>(
+    &'a Ctx<'a>,
+    &'a mut Literals,
+    bool,
+    Option<DefId>,
+    Option<DefId>,
+);
 
 impl Visit for Scan<'_> {
     fn expr(&mut self, e: &Expr) {
+        if let (E::Closure(k), Some(of)) = (&e.kind, self.4) {
+            self.1.made_in.insert(*k, of);
+        }
         if let Some(me) = self.3 {
             match &e.kind {
                 E::New { def, .. } => {
@@ -389,6 +403,24 @@ fn implementations(cx: &Ctx, lits: &Literals, iface: DefId, slot: u32) -> Option
         out.extend(literal_fns(cx, lits, *d, name)?);
     }
     Some(out)
+}
+
+/// The methods classes have for a call of `callee` through an interface, for one whose targets
+/// aren't known completely: those of the classes are, also std's (`IterableObject`, what
+/// `{ [Symbol.iterator]() { … } }` is where an `Iterable` is expected).
+pub(super) fn class_methods(cx: &Ctx, callee: &Callee, recv: Option<TyId>) -> Vec<DefId> {
+    let (iface, slot) = match (callee, recv.map(|t| cx.ty.kind(t))) {
+        (Callee::ParamMethod { iface, slot, .. }, _) => (*iface, *slot),
+        (Callee::Dyn { slot, .. }, Some(TyKind::Dyn(iface, _))) => (*iface, *slot),
+        _ => return vec![],
+    };
+    (cx.impls.iter().filter(|i| i.iface == iface))
+        .filter(|i| match cx.ty.kind(i.ty) {
+            TyKind::Adt(d, _) => cx.adt(*d).is_some_and(|a| !object_type(a)),
+            _ => false,
+        })
+        .filter_map(|i| i.methods.get(slot as usize).copied())
+        .collect()
 }
 
 /// The functions the literals of object type `d` store in field `name`; `None` when they are
@@ -593,7 +625,7 @@ fn find_values(
 crate::units::codec::structs! {
     Literals {
         fields, spread, from_any, values, made, to_any, outside, stores_by_key, targets,
-        subclasses, by_shape, index, made_as, held, calls, dispatch, through_values, through_any,
+        subclasses, by_shape, index, made_as, held, calls, dispatch, through_values, through_any, made_in,
         store_sites,
     }
 }

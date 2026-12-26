@@ -1,0 +1,18 @@
+import { installOnWorkers, type Installed } from "velt/task";
+
+export type Element = { view: () => string };
+type Handler = (path: string) => Promise<string>;
+
+export async function page(template: string, e: Element): Promise<string> {
+  return template.replace("*", e.view());
+}
+
+// Nothing the program runs calls it: only `startAgain` does, which nothing calls.
+export function start(template: string, elements: Element[]): Installed<Handler> {
+  const h: Handler = async (path) => path + (await page(template, elements[0]));
+  return installOnWorkers(h);
+}
+
+export function startAgain(elements: Element[]): Installed<Handler> {
+  return start("*", elements);
+}
