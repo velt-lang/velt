@@ -461,11 +461,24 @@ pub(crate) fn units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {
     let mut std_defs: Vec<usize> = (set.iter())
         .filter(|d| d.0 < base)
         .map(|d| d.0 as usize)
+        .chain(packages_defs(cx))
         .collect();
     std_defs.sort_unstable();
+    std_defs.dedup();
     cx.units_walk.defs = Some(((sizes.0, sizes.1, set.len()), std_defs));
     cx.lazy.units_live_memo = Some((sizes.0, sizes.1, set.clone()));
     set
+}
+
+/// The definitions of the packages in the unit ([`walks`]).
+fn packages_defs(cx: &Ctx) -> Vec<usize> {
+    let unit = &cx.modules[..cx.app_modules.min(cx.modules.len())];
+    if unit.iter().all(|m| m.is_std) {
+        return vec![];
+    }
+    (0..cx.unit_base as usize)
+        .filter(|&i| cx.of_unit_package(DefId(i as u32)))
+        .collect()
 }
 
 /// The units walk leaves the bodies `held` unread, though live, until they are checked for the
@@ -509,10 +522,12 @@ pub(crate) fn prepare_walk(cx: &mut Ctx) {
 /// Does an analysis whose answer depends on the std code a program has read definition `d`'s
 /// body? In the app's stage of a check by units std's unit holds all of std, of which only what
 /// lazy std would have checked is the program's ([`units_live_set`], found by
-/// [`prepare_walk`]); otherwise every body the check has.
+/// [`prepare_walk`]) and every body of the packages checked with it, which a whole-program check
+/// has checked whether or not the program reaches them; otherwise every body the check has.
 pub(crate) fn walks(cx: &Ctx, d: DefId) -> bool {
     walk_base(cx).is_none_or(|base| {
         d.0 >= base
+            || cx.of_unit_package(d)
             || (cx.lazy.units_live_memo.as_ref()).is_none_or(|(_, _, live)| live.contains(&d))
     })
 }

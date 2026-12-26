@@ -218,6 +218,16 @@ impl Ctx<'_> {
         })
     }
 
+    /// Is `d` a definition of a package that is checked with std, in its unit? In the app's stage
+    /// alone, by the unit's summary: reading the definition would decode it.
+    pub(crate) fn of_unit_package(&self, d: DefId) -> bool {
+        self.units_stage == crate::units::Stage::App
+            && d.0 < self.unit_base
+            && (self.unit_sums.places.get(d.0 as usize))
+                .and_then(|(_, m)| self.modules.get(m as usize))
+                .is_some_and(|m| !m.is_std)
+    }
+
     /// Is `d` a finished unit's definition (`crate::units`), which nothing writes any more?
     pub(crate) fn is_frozen(&self, d: DefId) -> bool {
         self.info.is_frozen(d.0 as usize)
