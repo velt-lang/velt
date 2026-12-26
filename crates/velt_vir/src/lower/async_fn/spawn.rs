@@ -115,16 +115,16 @@ impl FnLower<'_, '_> {
                 // The callee keeps a share of each argument: they are copies for the task,
                 // whose other references are released before it starts (transfer.rs).
                 self.push_scope(ScopeKind::Temps);
-                self.transfer_call = true;
+                self.spawning.transfer_call = true;
                 let fut = self.take_promise(p);
                 // The spawned call took the flag (call.rs `call_expr`); it must not leak to a
                 // later call.
                 debug_assert!(
-                    !self.transfer_call,
+                    !self.spawning.transfer_call,
                     "ICE: spawned call did not take transfer_call"
                 );
                 self.pop_scope();
-                self.cell_check_handing(false);
+                self.call_handed();
                 self.start_staying(p, &fut, pty);
                 fut
             }

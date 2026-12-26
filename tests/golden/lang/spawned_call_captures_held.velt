@@ -1,3 +1,4 @@
+// check: no leaks
 // What a spawned call captured, whatever it is given (#7455): a closure in it that changes a variable is
 // reported where the task that made it still holds that, in debug and in release alike. What its maker
 // is done with moves: spawned_call_captures.velt.
@@ -16,6 +17,13 @@ function alone(): () => number {
     n += 1;
     return n;
   };
+}
+
+class Holds {
+  constructor(public c: Counter) {}
+  async go(k: number): Promise<number> {
+    return this.c.inc() + k;
+  }
 }
 
 async function tried(name: string, run: () => Promise<unknown>): Promise<void> {
@@ -86,6 +94,10 @@ async function main() {
       return (await spawn(run(1))) + kept.get();
     });
   }
+  await tried("the object of a method", async () => {
+    const h = new Holds(counter());
+    return (await spawn(h.go(1))) * 10 + h.c.get();
+  });
   // What was reported has changed nothing here.
   const c = counter();
   await tried("given to another task, then used", async () => {

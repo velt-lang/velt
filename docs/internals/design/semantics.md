@@ -438,7 +438,7 @@ reaches it through one of the places above, never through a runtime hook of its 
   the task doesn't use it again. A variable the closure alone owns lies in its environment: then it is
   the closure that is asked about. A change is also one a captured object's method makes (`m.set(k, v)`),
   unless the analysis saw the closure cross. What a spawned call
-  captured is asked about whatever its arguments are (#7455): `spawn(run(1))` and `spawn(run(counter()))`
+  captured, and the object a method is called on, are asked about whatever the arguments are (#7455): `spawn(run(1))` and `spawn(run(counter()))`
   report a closure `run` captured alike, before the call makes the task's state of it (velt_vir
   `lower/spawn_args.rs`). A plain closure in an argument the program gives its own `spawn`
   isn't reported at a place whose type says that there is a function, nor is one in what it puts in

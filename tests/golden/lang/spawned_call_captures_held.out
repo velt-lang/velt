@@ -11,5 +11,6 @@ a function value | reported: a closure that changes captured `count` went to ano
 the one of three at 0 | reported: a closure that changes captured `count` went to another task, and the variable is still held by the task that made it
 the one of three at 1 | reported: a closure that changes captured `count` went to another task, and the variable is still held by the task that made it
 the one of three at 2 | reported: a closure that changes captured `count` went to another task, and the variable is still held by the task that made it
+the object of a method | reported: a closure that changes captured `count` went to another task, and the variable is still held by the task that made it
 given to another task, then used | reported: a closure that changes captured `count` went to another task, and the variable is still held by the task that made it
 1 1

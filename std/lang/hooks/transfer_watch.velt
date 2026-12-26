@@ -29,6 +29,7 @@ import {
   xferHere,
   xferRecord,
 } from "velt/lang/hooks/transfer";
+import { release } from "#xfer-mem";
 import { holdsEither, ld, lookup, note, st, W } from "velt/lang/hooks/transfer_table";
 
 // Keys of the map that are no object's address, nor one with `WATCHED`.
@@ -292,6 +293,18 @@ function giveBack(p: usize, v: usize, at: usize): bool {
   return true;
 }
 
+/** Gives up the reference to object `p`, watched for `v`, that something else holds too. */
+function letGo(p: usize, v: usize): void {
+  if ((v & 1) == 0 && (word(v + V_PLACE) & V_LOCKED) != 0) {
+    locked(current(), ld(v), p, GIVE);
+    return;
+  }
+  // SAFETY: the count word that `hold` counted up.
+  unsafe {
+    addressStore<u64>(p - W, word(p - W) - 1);
+  }
+}
+
 /**
  * Releases the pairs block `t` deferred (their list and number at `ASK`), and then asks the watched
  * objects, the one at `ONE` and those among the pairs (`giveBack`). One may hold another, so this
@@ -339,12 +352,29 @@ function releaseWatched(t: usize): void {
     }
     up = !up;
   }
-  if (one != 0) {
-    reportHeld(v);
+  if (one != 0 || left != 0) {
+    leftHeld(list, n, one, v);
   }
-  for (let i: usize = 0; left != 0; i++) {
-    if ((ld(list + i * 2 * W) & WATCHED) != 0) {
-      reportHeld(ld(list + i * 2 * W + W));
+}
+
+/**
+ * Reports the first of the watched objects something else holds: `one`, for `v` (0: none), or one of
+ * the `n` pairs at `list`. The transfer lets go of them and of its list before.
+ */
+@noInline
+function leftHeld(list: usize, n: usize, one: usize, v: usize): void {
+  let held: usize = 0;
+  if (one != 0) {
+    held = v;
+    letGo(one, v);
+  }
+  for (let i: usize = 0; i < n; i++) {
+    const at = list + i * 2 * W;
+    if ((ld(at) & WATCHED) != 0) {
+      held = held == 0 ? ld(at + W) : held;
+      letGo(ld(at) & ~WATCHED, ld(at + W));
     }
   }
+  release(list, n * 2 * W);
+  reportHeld(held);
 }

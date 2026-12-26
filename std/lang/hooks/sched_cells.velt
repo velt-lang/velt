@@ -256,7 +256,7 @@ function ownerId(): usize {
  * are that task's already.
  */
 export function schedCellHanding(on: u8): void {
-  HANDING.set(on);
+  HANDING.set(on as u32);
 }
 
 /** This task uses `cell` (changes its count, or calls a closure assigning it). */

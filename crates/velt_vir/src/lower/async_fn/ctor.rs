@@ -395,7 +395,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let owned: Vec<Option<TyId>> = (args.iter().zip(&modes))
             .map(|(a, m)| self.state_owns(a, *m).then_some(a.ty))
             .collect();
-        self.transfer_given(&mut vals, &owned, false);
+        // (The object of a method is no argument: nothing at the call shows that it is copied.)
+        let method = self.cx.fn_def(def).self_ty.is_some();
+        self.transfer_given(&mut vals, &owned, |i| method && i == 0);
         let s = self.temp(Ty::Agg(info.state));
         self.init_state(&info, &Place::local(s), vals, true);
         Some((info, s))
@@ -470,7 +472,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }));
         }
         // The task may run on another thread: its captures are transferred.
-        self.transfer_given(&mut vals, &owned, true);
+        self.transfer_given(&mut vals, &owned, |_| true);
         let s = self.temp(Ty::Agg(info.state));
         self.init_state(&info, &Place::local(s), vals, true);
         Some((info, s))

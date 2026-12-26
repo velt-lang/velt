@@ -8,7 +8,19 @@ a literal 2
 in a loop 6
 generic a b 2, 1 2 2
 three at once 122
+the object of a method 11
 only read 4
+parts
+one of an object 2
+renamed 2
+the first of an array 2
+nested 2
+a field 2
+a parameter 2
+a parameter by name 22
+a parameter of a function 2
+a literal 1
+a default 7
 temporaries
 a function made for the call 2
 an interface 101
