@@ -733,22 +733,9 @@ impl FnCx<'_, '_> {
                 object,
                 prop,
                 optional,
-            } => match self.prototype_read(object, prop, *optional, span) {
-                Some(h) => h,
-                None => match self
-                    .ctor_name_read(object, prop, span)
-                    .or_else(|| self.ctor_value_read(object, prop, *optional, span))
-                {
-                    Some(h) => h,
-                    None if prop.name.starts_with("[Symbol.") => {
-                        match self.symbol_record_member(object, prop, span) {
-                            Some(h) => h,
-                            None => self.member(object, prop, *optional, exp, want, span),
-                        }
-                    }
-                    None => self.member(object, prop, *optional, exp, want, span),
-                },
-            },
+            } => self.field_read_or_not(prop.span, |s| {
+                s.member_expr(object, prop, *optional, exp, want, span)
+            }),
             A::Index {
                 object,
                 index,
