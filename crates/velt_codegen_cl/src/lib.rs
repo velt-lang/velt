@@ -89,7 +89,7 @@ pub use kept::{
     call_shape, Code, CodeData, CodeLines, CodePosition, CodeReloc, CodeUnwind, Extent, Hole,
     KeptCode, Placed, Refs, SharedStatic, Stored, Target as CodeTarget, TypeName,
 };
-pub use ready::{compile_functions, emit_ready, Prepare, Ready};
+pub use ready::{compile_functions, emit_ready, Before, Keyed, Prepare, Ready};
 
 /// Internal result type: errors are human-readable messages.
 pub(crate) type CodegenResult<T> = Result<T, String>;

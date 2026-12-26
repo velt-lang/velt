@@ -12,17 +12,16 @@ use std::sync::Mutex;
 
 use velt_codegen_cl::{Finished, Refs};
 use velt_opt::DebugPlan;
-use velt_vir::fingerprint::{Canon, Mode, Names};
+use velt_vir::fingerprint::{Canon, Mode};
 use velt_vir::vir::{FuncId, Function, Program};
 
-use super::key::{Parts, PARTS};
+use super::key::{Parts, Table, PARTS};
 use super::lock;
 
 /// The rows of one build.
 pub(super) struct Compare {
     dir: PathBuf,
-    build: String,
-    names: Names,
+    table: Table,
     /// A function's parts until it is compiled, then its whole row.
     rows: Mutex<BTreeMap<u32, (String, Refs)>>,
 }
@@ -31,16 +30,26 @@ impl Compare {
     /// `None` unless the build was asked to.
     pub fn wanted(program: &Program, build: &dyn Fn() -> String) -> Option<Compare> {
         let dir = std::env::var_os("VELT_KEPT_COMPARE").filter(|v| !v.is_empty())?;
-        Some(Compare::new(program, build(), dir.into()))
+        Some(Compare::new(program, &build(), dir.into()))
     }
 
-    pub fn new(program: &Program, build: String, dir: PathBuf) -> Compare {
+    pub fn new(program: &Program, build: &str, dir: PathBuf) -> Compare {
         Compare {
             dir,
-            build,
-            names: Canon::new(program, Mode::Link).into_names(),
+            table: Table::new(program, build),
             rows: Mutex::default(),
         }
+    }
+
+    /// `func` as the passes get it.
+    pub fn before(&self, program: &Program, id: FuncId, func: &Function, plan: &DebugPlan) {
+        let (parts, refs) = Parts::of(&self.table, program, plan, id, func);
+        let mut row = func.symbol.clone();
+        parts.each().for_each(|p| hash(&mut row, p));
+        // The parts in words other code spells: a difference the key misses shows as well.
+        let canon = Canon::with(program, Mode::Link, &self.table.names);
+        hash(&mut row, canon.text(func).as_bytes());
+        lock(&self.rows).insert(id.0, (row, refs));
     }
 
     /// Each function's row: its name, its parts and what was made, a space between each two.
@@ -49,19 +58,6 @@ impl Compare {
             .values()
             .map(|(row, _)| row.clone())
             .collect()
-    }
-
-    /// `func` as the passes get it.
-    pub fn before(&self, program: &Program, id: FuncId, func: &Function, plan: &DebugPlan) {
-        let canon = Canon::with(program, Mode::Link, &self.names);
-        let asked = plan.asked(id, func);
-        let mut makes = asked.makes.clone();
-        makes.sort_by(|a, b| program.func(*a).symbol.cmp(&program.func(*b).symbol));
-        let refs = Refs::of(id, func, &makes);
-        let parts = Parts::of(&self.build, program, &canon, func, &asked, &refs);
-        let mut row = func.symbol.clone();
-        parts.0.iter().for_each(|p| hash(&mut row, p.as_bytes()));
-        lock(&self.rows).insert(id.0, (row, refs));
     }
 
     /// The function is compiled: what would be stored of it, which has to make it again.
@@ -81,7 +77,7 @@ impl Compare {
 
     /// Write the rows. A check that can't leave its result is no check, so this is an error.
     pub fn write(&self) -> Result<(), String> {
-        let mut out = format!("symbol {} | made\n", PARTS.join(" "));
+        let mut out = format!("symbol {} | text made\n", PARTS.join(" "));
         for row in self.rows() {
             out.push_str(&row);
             out.push('\n');

@@ -3,6 +3,7 @@
 //! them optimized side by side. Everything that needs the program as a whole comes before it or
 //! reads the notes the functions leave.
 
+mod before;
 mod compare;
 mod key;
 #[cfg(test)]
@@ -12,9 +13,11 @@ use std::collections::BTreeMap;
 use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
-use velt_codegen_cl::{CodeCache, Ready};
+use velt_build_cache::Key;
+use velt_codegen_cl::{CodeCache, Keyed, Ready};
 use velt_vir::vir;
 
+use before::Before;
 use compare::Compare;
 
 use super::{cpu_check, memory, vir_key, BuildError, BuildOptions, Emit, Session};
@@ -69,12 +72,19 @@ fn run_with(
         plan.run_now(program, id, &mut passes);
     });
     sess.record("optimize", t);
+    let t = Instant::now();
     let build = || {
         let compiler = crate::build_cache::compiler_identity();
         let cpu = (&target, &opts.cpu, required, cg.optimize);
         format!("{compiler:?} {cpu:?}")
     };
     let compare = comparing(program, &build);
+    // A comparison is of what is compiled, so it takes nothing.
+    let before = match &compare {
+        Some(_) => None,
+        None => Before::wanted(program, &build),
+    };
+    sess.record("function keys", t);
 
     let t = Instant::now();
     memory::give_back_sooner();
@@ -86,6 +96,7 @@ fn run_with(
         passes: Mutex::new(passes),
         failed: Mutex::default(),
         compare,
+        before,
     };
     let cache = crate::build_cache::cache().map(crate::build_cache::Functions);
     let cache = cache.as_ref().map(|c| c as &dyn CodeCache);
@@ -116,6 +127,7 @@ struct Steps {
     /// What the verifier has to say, by function.
     failed: Mutex<BTreeMap<u32, String>>,
     compare: Option<Compare>,
+    before: Option<Before>,
 }
 
 impl velt_codegen_cl::Prepare for Steps {
@@ -152,6 +164,27 @@ impl velt_codegen_cl::Prepare for Steps {
     fn finished(&self, made: &velt_codegen_cl::Finished<'_>) {
         if let Some(compare) = &self.compare {
             compare.finished(made);
+        }
+    }
+
+    fn before(&self) -> Option<&dyn velt_codegen_cl::Before> {
+        self.before.as_ref().map(|_| self as _)
+    }
+}
+
+impl velt_codegen_cl::Before for Steps {
+    fn key(&self, program: &vir::Program, id: vir::FuncId, func: &vir::Function) -> Option<Keyed> {
+        let (key, refs) = self.before.as_ref()?.key(self, program, id, func);
+        Some((key.0, refs))
+    }
+
+    fn get(&self, key: &[u8; 32]) -> Option<Vec<u8>> {
+        self.before.as_ref()?.get(&Key(*key))
+    }
+
+    fn put(&self, key: &[u8; 32], stored: &[u8]) {
+        if let Some(before) = &self.before {
+            before.put(&Key(*key), stored);
         }
     }
 }
