@@ -9,7 +9,7 @@ use crate::ownership::local_closures::walk;
 
 use super::changes::{Memo, Root, Roots};
 use super::events::Event;
-use super::reach::{plain, reached_locals, reaches, sharing, Bind, Binds};
+use super::reach::{no_part, reached_locals, reaches, Bind, Binds};
 use super::settled::{body, give_back};
 use super::worker_callbacks::only_stores;
 
@@ -108,7 +108,7 @@ fn put_out(cx: &mut Ctx, k: DefId, reached: &Roots, memo: &mut Memo) -> Roots {
                         continue;
                     };
                     let t = f.body.locals[l.0 as usize].ty;
-                    if plain(cx, t) || sharing(cx, t) {
+                    if no_part(cx, t, memo) {
                         continue;
                     }
                     if let Some((r, direct)) = reaches(cx, from, &taint, memo) {
