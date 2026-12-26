@@ -156,24 +156,27 @@ describe("connections that wait for their clients to close", () => {
     const before = descriptors();
     const strangers: TcpStream[] = [];
     let most = 0;
-    for (let i = 0; i < 60; i++) {
-      // It reads the close frame, and neither closes nor stops sending.
-      const c = await connect(`127.0.0.1:${server.port}`);
-      await c.write(HANDSHAKE);
-      expect(text(await readAll(c)).startsWith("HTTP/1.1 101 ")).toBe(true);
-      strangers.push(c);
-      await takes(c, "x");
-      const other = await connect(`127.0.0.1:${server.port}`);
-      await other.write("GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
-      expect(text(await readAll(other)).startsWith("HTTP/1.1 426 ")).toBe(true);
-      other.close();
-      most = Math.max(most, descriptors() - before - strangers.length);
+    try {
+      for (let i = 0; i < 60; i++) {
+        // It reads the close frame, and neither closes nor stops sending.
+        const c = await connect(`127.0.0.1:${server.port}`);
+        await c.write(HANDSHAKE);
+        expect(text(await readAll(c)).startsWith("HTTP/1.1 101 ")).toBe(true);
+        strangers.push(c);
+        await takes(c, "x");
+        const other = await connect(`127.0.0.1:${server.port}`);
+        await other.write("GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+        expect(text(await readAll(other)).startsWith("HTTP/1.1 426 ")).toBe(true);
+        other.close();
+        most = Math.max(most, descriptors() - before - strangers.length);
+      }
+      // The server's ends, and the few the process opens for itself meanwhile.
+      expect(most <= MAX + 8).toBe(true);
+    } finally {
+      for (const c of strangers) {
+        c.close();
+      }
+      await server.shutdown();
     }
-    // The server's ends, and the few the process opens for itself meanwhile.
-    expect(most <= MAX + 8).toBe(true);
-    for (const c of strangers) {
-      c.close();
-    }
-    await server.shutdown();
   });
 });

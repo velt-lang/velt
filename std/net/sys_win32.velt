@@ -165,12 +165,10 @@ export const ACKED_NAME: i32 = 0;
 export const ACKED_AT: usize = 0;
 export const ACKED_LEFT: bool = false;
 
-/** The most descriptors this process may have open: 0, there is no such limit to ask for. */
-export function descriptorLimit(): u64 {
-  return 0;
-}
-
 /** Whether `errno` `e` says that no more descriptors can be opened (`WSAEMFILE`). */
 export function noDescriptors(e: i32): bool {
   return e === 10024;
 }
+
+/** `sysconf`'s name of the most descriptors a process may have open (`_SC_OPEN_MAX`; 0: none). */
+export const SC_OPEN_MAX: i32 = 0;

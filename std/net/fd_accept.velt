@@ -4,7 +4,7 @@
 // only for a moment.
 
 import { IoResult } from "velt/native/result";
-import { promiseAt, stdUsed } from "velt/lang/intrinsics";
+import { addressCall, promiseAt } from "velt/lang/intrinsics";
 import * as r from "#reactor";
 import * as sys from "#net-sys";
 import * as bd from "velt/lang/hooks/sched_budget";
@@ -13,11 +13,23 @@ import * as m from "velt/lang/hooks/sched_mem";
 import * as tb from "velt/lang/hooks/sched_io_table";
 import * as wt from "velt/lang/hooks/sched_io_wait";
 import * as wa from "velt/lang/hooks/sched_io_waiter";
-import { endOldest } from "velt/net/fd_linger";
 import { adopt, closed, closeFd, discard, failed, osError, setOn } from "velt/net/fd_socket";
 
 const IPPROTO_TCP: i32 = 6;
 const TCP_NODELAY: i32 = 1;
+
+/**
+ * The address of a function that closes a socket worth less than a new connection, and returns
+ * whether there was one (1, 0; its argument is nothing): std/net/fd_linger.velt's, which sets it with its first socket, so that a program
+ * without any has none of its code (0: none).
+ */
+export const GIVES_WAY = new Atomic<u64>(0);
+
+function givesWay(): bool {
+  const f = GIVES_WAY.load("acquire") as usize;
+  // SAFETY: the address of a function of one word that returns one.
+  return f !== 0 && unsafe { addressCall(f, 0) } !== 0;
+}
 
 /**
  * The next connection of listener `l`: its stream's handle. Once the poll's budget is spent
@@ -71,7 +83,7 @@ export async function accept(l: u64): Promise<IoResult<u64>> {
     if (e === r.EAGAIN) {
       // SAFETY: `waitFor` makes a heap future, given up to the promise.
       await unsafe { promiseAt<void>(wt.waitFor(l, io.K_READ, 0, 0)) };
-    } else if (sys.noDescriptors(e) && stdUsed("net-linger") && endOldest()) {
+    } else if (sys.noDescriptors(e) && givesWay()) {
       // One of the sockets that only wait for their peers is closed: tried again.
       continue;
     } else if (e !== r.EINTR && sys.codeOf(e) !== 8) {

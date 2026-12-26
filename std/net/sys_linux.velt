@@ -4,8 +4,6 @@
 // (std/native/error.velt).
 
 import { addressLoad, addressStore } from "velt/lang/intrinsics";
-import { Ptr } from "velt/ffi/ptr";
-import * as m from "velt/lang/hooks/sched_mem";
 
 /** `AF_INET6`. */
 export const AF_INET6: i32 = 10;
@@ -105,20 +103,10 @@ export const ACKED_AT: usize = 120;
 /** Whether that is what is still to be acknowledged instead. */
 export const ACKED_LEFT: bool = false;
 
-declare c("c") function getrlimit(resource: i32, limit: Ptr<void> | null): i32;
-
-/** The most descriptors this process may have open (`RLIMIT_NOFILE`); 0 when not known. */
-export function descriptorLimit(): u64 {
-  // `struct rlimit`: two `rlim_t`s, the soft limit first.
-  const at = m.alloc(16);
-  // SAFETY: `at` holds a `struct rlimit`.
-  const known = unsafe { getrlimit(7, m.ptrTo<void>(at)) } === 0;
-  const most = known ? (m.ld(at) as u64) : 0;
-  m.release(at, 16);
-  return most;
-}
-
 /** Whether `errno` `e` says that no more descriptors can be opened (`EMFILE`, `ENFILE`). */
 export function noDescriptors(e: i32): bool {
   return e === 24 || e === 23;
 }
+
+/** `sysconf`'s name of the most descriptors a process may have open (`_SC_OPEN_MAX`; 0: none). */
+export const SC_OPEN_MAX: i32 = 4;

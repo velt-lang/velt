@@ -11,14 +11,16 @@
 // nothing of the connection it was. Its wait is an idle one (sched_io_wait.velt `waitIdle`): the
 // program doesn't stay alive for it.
 
-import { noteStdUse, promiseAt } from "velt/lang/intrinsics";
+import { fnAddress, promiseAt } from "velt/lang/intrinsics";
+import { sysconf$net } from "#net-calls";
 import * as sys from "#net-sys";
 import * as io from "velt/lang/hooks/sched_io";
 import * as wt from "velt/lang/hooks/sched_io_wait";
+import { GIVES_WAY } from "velt/net/fd_accept";
 import * as fio from "velt/net/fd_io";
+import * as table from "velt/net/fd_linger_table";
 
-/** The most sockets that wait at once, and the part of the process's descriptors they may be. */
-const MAX_SOCKETS: u64 = 256;
+/** The part of the process's descriptors that may wait at once, at most `table.PLACES`. */
 const PART: u64 = 8;
 /** The longest pause in what the peer sends, and the longest it all lasts, in nanoseconds. */
 const PAUSE_NS: u64 = 2000000000;
@@ -29,26 +31,6 @@ const MAX_BYTES: i64 = 16777216;
 const FIRST: usize = 64;
 const CHUNK: usize = 16384;
 
-/** The sockets that wait, the oldest first: the handle each stream had, and the socket's own. */
-type Waiting = Mutex<Map<u64, u64>>;
-
-/** The process's, made on first use. */
-const WAITING = new Atomic<shared<Waiting> | null>(null);
-
-function waiting(): shared<Waiting> {
-  const found = WAITING.load("acquire");
-  if (found != null) {
-    return found;
-  }
-  // Two first calls race: one value wins, the other is dropped.
-  WAITING.compareExchange(null, shared(new Mutex<Map<u64, u64>>(new Map<u64, u64>())), "acqrel");
-  const made = WAITING.load("acquire");
-  if (made == null) {
-    panic("ICE: the lingering sockets are set once and never cleared");
-  }
-  return made;
-}
-
 /** The most that may wait; asked once (0: not yet). */
 const MOST = new Atomic<u64>(0);
 
@@ -57,8 +39,13 @@ function most(): u64 {
   if (known !== 0) {
     return known;
   }
-  const part = sys.descriptorLimit() / PART;
-  const n = part === 0 || part > MAX_SOCKETS ? MAX_SOCKETS : part;
+  let part = 0u64;
+  if (sys.SC_OPEN_MAX !== 0) {
+    // SAFETY: no precondition. -1: there is no limit, or none is known.
+    const limit = unsafe { sysconf$net(sys.SC_OPEN_MAX) };
+    part = limit < 0 ? 0 : (limit as u64) / PART;
+  }
+  const n = part === 0 || part > (table.PLACES as u64) ? (table.PLACES as u64) : part;
   MOST.store(n, "relaxed");
   return n;
 }
@@ -74,54 +61,41 @@ export function closeLingering(h: u64, of: u64): void {
     return;
   }
   // An accept without a descriptor asks for these.
-  noteStdUse("net-linger");
-  const full = waiting().with((map) => {
-    map.set(of, own);
-    return (map.size as u64) > most();
-  });
-  if (full) {
-    endOldest();
+  GIVES_WAY.store(fnAddress(giveWay) as u64, "release");
+  const oldest = table.put(of, own, most() as u32);
+  if (oldest !== 0) {
+    // Its task finds it closed.
+    fio.close(oldest);
   }
   spawn(linger(own, of));
 }
 
 /** Whether the socket of the closed stream `of` still waits. */
 export function lingers(of: u64): bool {
-  return WAITING.load("acquire") != null && waiting().with((map) => map.has(of));
+  return table.has(of);
 }
 
 /** The closed streams whose sockets wait, the oldest first. */
 export function lingering(): u64[] {
-  return WAITING.load("acquire") == null ? [] : waiting().with((map) => [...map.keys()]);
+  return table.handles();
 }
 
 /** Closes the socket of the closed stream `of` now, if it waits. */
 export function end(of: u64): void {
-  const own = waiting().with((map) => {
-    const found = map.get(of) ?? 0;
-    map.delete(of);
-    return found;
-  });
+  const own = table.take(of);
   if (own !== 0) {
-    // Its task finds it closed.
     fio.close(own);
   }
 }
 
-/** Closes the socket that waits longest: false when none does. */
-export function endOldest(): bool {
-  const own = waiting().with((map) => {
-    for (const [of, own] of map) {
-      map.delete(of);
-      return own;
-    }
-    return 0;
-  });
+/** `GIVES_WAY`: closes the socket that waits longest. */
+function giveWay(_: usize): usize {
+  const own = table.takeOldest();
   if (own === 0) {
-    return false;
+    return 0;
   }
   fio.close(own);
-  return true;
+  return 1;
 }
 
 async function linger(h: u64, of: u64): Promise<void> {
