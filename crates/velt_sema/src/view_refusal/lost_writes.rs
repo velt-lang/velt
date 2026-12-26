@@ -12,13 +12,19 @@
 //! only where the code runs once: at the top of a module, or in a function called there in one
 //! place, the write in no loop. Elsewhere what is read may be an object of an earlier call or
 //! round, but not where it is a constant the literal was just given to
-//! ([`Read::fresh`]). Anything read in another function may be read after the write.
+//! ([`Read::fresh`]), nor where it is a variable's of the round the write is in ([`Read::of`]: the
+//! elements of a list are taken for different objects). What another function reads is read where
+//! that is called.
+//!
+//! Nor is one of another object ([`Objects`]).
 
 use std::cell::RefCell;
+use std::rc::Rc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 
+use super::which_object::Objects;
 use super::{Known, Uses};
 use crate::any_iface_sites::std_def;
 use crate::ctx::Ctx;
@@ -59,9 +65,11 @@ pub(super) struct Reads {
     calls: Vec<Span>,
     /// Its functions, `main`s apart, and its loops.
     functions: Vec<(DefId, Span)>,
-    /// Where a function is called or taken as a value.
-    used: Vec<(DefId, Span)>,
+    /// Where a function is called (`true`) or taken as a value.
+    used: Vec<(DefId, Span, bool)>,
     loops: Vec<Span>,
+    /// Which objects the places have, once asked for.
+    objects: Option<Rc<Objects>>,
 }
 
 /// Where a field is read.
@@ -70,6 +78,8 @@ struct Read {
     at: Span,
     /// The literal, where it is read of a constant that is given one in the same function.
     fresh: Option<Span>,
+    /// Where the variable it is read of is declared.
+    of: Option<Span>,
 }
 
 /// The reads through an `any`, and the looks at a whole value (`Views::reads`).
@@ -105,6 +115,8 @@ struct Gather<'a, 'c, 'm> {
     /// The body's variables, and the literals of its constants.
     locals: &'a [LocalDef],
     made: FxHashMap<LocalId, Span>,
+    /// Where each variable is declared.
+    declared: FxHashMap<LocalId, Span>,
 }
 
 impl Gather<'_, '_, '_> {
@@ -113,11 +125,11 @@ impl Gather<'_, '_, '_> {
         while let E::Upcast(x) | E::Cast(x) | E::UnwrapSome(x, _) = &base.kind {
             base = x;
         }
-        let fresh = match &base.kind {
-            E::Local(l, _) => self.made.get(l).copied(),
-            _ => None,
+        let (fresh, of) = match &base.kind {
+            E::Local(l, _) => (self.made.get(l).copied(), self.declared.get(l).copied()),
+            _ => (None, None),
         };
-        Read { at, fresh }
+        Read { at, fresh, of }
     }
 }
 
@@ -139,6 +151,11 @@ impl Visit for Gather<'_, '_, '_> {
         if matches!(s.kind, StmtKind::While { .. } | StmtKind::ForOf { .. }) {
             self.out.loops.push(s.span);
         }
+        if let StmtKind::ForOf { binding, .. } = &s.kind {
+            if let PatKind::Binding(l, _) = binding.kind {
+                self.declared.insert(l, s.span);
+            }
+        }
         let (local, init) = match &s.kind {
             StmtKind::Let {
                 local,
@@ -152,6 +169,7 @@ impl Visit for Gather<'_, '_, '_> {
             }
             _ => return,
         };
+        self.declared.insert(*local, s.span);
         let constant = (self.locals.get(local.0 as usize)).is_some_and(|l| !l.mutable);
         if constant && matches!(init.kind, E::AdtLit { .. }) {
             self.made.insert(*local, init.span);
@@ -167,6 +185,7 @@ impl Visit for Gather<'_, '_, '_> {
             Read {
                 at: p.span,
                 fresh: None,
+                of: None,
             },
         );
     }
@@ -191,14 +210,14 @@ impl Visit for Gather<'_, '_, '_> {
                     self.based.push(x);
                 }
             }
-            E::FnRef(d, _) | E::Closure(d) => self.out.used.push((*d, e.span)),
+            E::FnRef(d, _) | E::Closure(d) => self.out.used.push((*d, e.span, false)),
             E::Local(..) | E::Global(_) | E::Call { .. } => {
                 if let E::Call {
                     callee: Callee::Def(d, _),
                     ..
                 } = &e.kind
                 {
-                    self.out.used.push((*d, e.span));
+                    self.out.used.push((*d, e.span, true));
                 }
                 let named = match &e.kind {
                     E::Local(l, _) => (self.locals.get(l.0 as usize))
@@ -273,7 +292,9 @@ impl Ctx<'_> {
     fn gather_reads(&self) -> Reads {
         let mut out = Reads::default();
         for (i, d) in self.defs.iter().enumerate() {
-            if std_def(self, DefId(i as u32)) {
+            // What a generator wrote (`JSON.stringify`'s writer of a type) looks where it is called.
+            let written = |d: &Def| matches!(d, Def::Fn(f) if self.in_generated_file(f.span));
+            if std_def(self, DefId(i as u32)) || d.as_ref().is_some_and(written) {
                 continue;
             }
             let locals = match d {
@@ -288,6 +309,7 @@ impl Ctx<'_> {
                 noted: vec![],
                 locals,
                 made: FxHashMap::default(),
+                declared: FxHashMap::default(),
             };
             match d {
                 Some(Def::Fn(f)) => {
@@ -377,17 +399,25 @@ impl Ctx<'_> {
         if casts.is_empty() || views.targets.contains(&to) || views.members.contains(&to) {
             casts.extend(&views.casts);
         }
-        let reads = self.reads(known);
+        let mut reads = self.reads(known);
+        let objects = self.objects(&mut reads);
         let unknown = String::new();
-        let after = shared.iter().any(|(from, _, names)| {
-            (names.iter().chain([&unknown]))
+        let mut after = false;
+        for (from, _, names) in shared {
+            for w in (names.iter().chain([&unknown]))
                 .flat_map(|n| reads.writes.get(n).into_iter().flatten())
-                .filter(|w| match w.0 {
+            {
+                let is = match w.0 {
                     None => any,
                     Some(t) => t == *from || self.one_type(t, *from),
-                })
-                .any(|w| !casts.iter().all(|&c| reads.before(w.1, c)))
-        });
+                };
+                after |= is
+                    && casts.iter().any(|&c| {
+                        !reads.before(w.1, c)
+                            && objects.may_be_one(w.1, c, &mut |t| self.made_as(t, *from))
+                    });
+            }
+        }
         known.reads = Some(reads);
         after
     }
@@ -401,9 +431,38 @@ impl Ctx<'_> {
             let at = self.read_at(key.clone(), &mut reads);
             reads.read.insert(key.clone(), at);
         }
-        let lost = reads.read[&key].iter().any(|&r| !reads.earlier(r, w));
+        let objects = self.objects(&mut reads);
+        let lost = (reads.read[&key].iter()).any(|&r| {
+            !reads.earlier(r, w) && objects.may_be_one(r.at, w, &mut |t| self.made_as(t, from))
+        });
         known.reads = Some(reads);
         lost
+    }
+
+    /// Is an object made as a `t` one of type `from`?
+    fn made_as(&mut self, t: TyId, from: TyId) -> bool {
+        let t = self.view_core(t);
+        t == from || self.one_type(t, from)
+    }
+
+    /// Which objects the places of the program have ([`Objects`]), worked out once.
+    fn objects(&self, reads: &mut Reads) -> Rc<Objects> {
+        let views = &self.object_impls.views;
+        let asked = || {
+            let any = &reads.any;
+            let mut out: FxHashSet<Span> = any.names.iter().map(|n| n.1).collect();
+            out.extend(any.looks.iter().map(|l| l.1));
+            out.extend(reads.writes.values().flatten().map(|w| w.1));
+            out.extend(views.casts.iter().copied());
+            out.extend(views.given.iter().map(|g| g.1));
+            out
+        };
+        let objects = match &reads.objects {
+            Some(known) => known.clone(),
+            None => Rc::new(Objects::of(self, &asked())),
+        };
+        reads.objects = Some(objects.clone());
+        objects
     }
 
     /// The program's reads, gathered once.
@@ -415,7 +474,11 @@ impl Ctx<'_> {
     fn read_at(&mut self, (from, name): (TyId, String), reads: &mut Reads) -> Vec<Read> {
         let of = self.class_chain(from);
         let mut at: Vec<Read> = vec![];
-        let look = |at: Span| Read { at, fresh: None };
+        let look = |at: Span| Read {
+            at,
+            fresh: None,
+            of: None,
+        };
         for (t, span) in reads.fields.get(&name).into_iter().flatten() {
             if of.iter().any(|&x| x == *t || self.one_type(x, *t)) {
                 at.push(*span);
@@ -447,7 +510,7 @@ impl Ctx<'_> {
 impl Reads {
     /// Is `r` plainly read before the write at `w` (module docs)?
     fn earlier(&self, r: Read, w: Span) -> bool {
-        if self.before(r.at, w) {
+        if self.before(r.at, w) || self.called_before(r.at, w) || self.round_before(r, w, 0) {
             return true;
         }
         // Of an object just made here, with no call between that may have written it, and in each
@@ -458,6 +521,54 @@ impl Reads {
         self.home(r.at).map(|h| h.0) == self.home(w).map(|h| h.0)
             && (self.loops.iter()).all(|&l| !within(w, l) || within(lit, l))
             && !(self.calls.iter()).any(|c| c.file == lit.file && lit.hi <= c.lo && c.hi <= r.at.lo)
+    }
+
+    /// Does all that runs the code at `r` plainly come before all that runs the write at `w`?
+    fn called_before(&self, r: Span, w: Span) -> bool {
+        let (mut reads, mut writes) = (vec![], vec![]);
+        self.runs(r, 0, &mut reads)
+            && self.runs(w, 0, &mut writes)
+            && (reads.iter())
+                .all(|r| (writes.iter()).all(|w| r != w && r.file == w.file && r.hi <= w.hi))
+    }
+
+    /// Adds to `out` where the top of a module runs the code at `at`, itself or by a call; `false`
+    /// where that isn't plain.
+    fn runs(&self, at: Span, depth: u32, out: &mut Vec<Span>) -> bool {
+        if at == Span::DUMMY || self.looped(at) && self.home(at).is_none() || depth > 8 {
+            return false;
+        }
+        let Some((f, _)) = self.home(at) else {
+            out.push(at);
+            return true;
+        };
+        let mut calls = self.used.iter().filter(|u| u.0 == f).peekable();
+        calls.peek().is_some() && calls.all(|&(_, at, call)| call && self.runs(at, depth + 1, out))
+    }
+
+    /// Is `r` read of a variable of the round of each loop the write at `w` is in, before it, in code
+    /// that runs once otherwise?
+    fn same_round(&self, r: Read, w: Span) -> bool {
+        let Some(of) = r.of.filter(|_| r.at.file == w.file && r.at.hi <= w.hi) else {
+            return false;
+        };
+        let home = self.home(r.at);
+        home.map(|h| h.0) == self.home(w).map(|h| h.0)
+            && home.is_none_or(|h| self.once(h.0))
+            && (self.loops.iter()).all(|&l| !within(w, l) || l == of || within(of, l))
+    }
+
+    /// [`Self::same_round`], where the write may be in a function that is called there.
+    fn round_before(&self, r: Read, w: Span, depth: u32) -> bool {
+        if depth > 8 || self.same_round(r, w) {
+            return depth <= 8;
+        }
+        let Some((f, _)) = self.home(w).filter(|_| w != Span::DUMMY) else {
+            return false;
+        };
+        let mut calls = self.used.iter().filter(|u| u.0 == f).peekable();
+        calls.peek().is_some()
+            && calls.all(|&(_, at, call)| call && self.round_before(r, at, depth + 1))
     }
 
     /// Does the code at `r` run before that at `w`, and neither again?
@@ -480,7 +591,7 @@ impl Reads {
     fn once(&self, f: DefId) -> bool {
         let mut used = self.used.iter().filter(|u| u.0 == f);
         match (used.next(), used.next()) {
-            (Some(&(_, at)), None) => self.home(at).is_none() && !self.looped(at),
+            (Some(&(_, at, _)), None) => self.home(at).is_none() && !self.looped(at),
             _ => false,
         }
     }

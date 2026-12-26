@@ -80,6 +80,7 @@ mod only_read;
 pub(crate) mod open_fields;
 mod same_type;
 mod strings;
+mod which_object;
 mod wide;
 mod writes;
 
