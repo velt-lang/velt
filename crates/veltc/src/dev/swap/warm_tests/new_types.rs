@@ -29,6 +29,7 @@ function main() { console.log(show(items()), rest()); }
 fn with_lines(lines: &[&str]) -> Vec<Option<String>> {
     let files = [("main.velt", MAIN), ("lib.velt", LIB)];
     let mut d = Differential::start(&files).expect("the program builds");
+    d.seeded = true;
     let mut whole = vec![];
     for line in lines.iter().chain(&["// here"]) {
         let now = MAIN.replace("// here", line);
@@ -39,7 +40,8 @@ fn with_lines(lines: &[&str]) -> Vec<Option<String>> {
     whole
 }
 
-/// The number the first new type has is another type in each version.
+/// The number the first new type has is another type in each version, and the first one writes a tuple's
+/// element as no code did before: no function was told otherwise of what it asked.
 #[test]
 fn an_edit_that_uses_a_new_type_is_spliced() {
     let whole = with_lines(&[
@@ -61,7 +63,7 @@ fn an_edit_that_adds_a_function_literal_reloads_warm() {
         "const long = (s: string): boolean => s.length > 1; return all[0].tags.filter(long).join() + all.map((i) => i.n).join();",
         "return all.map((i) => i.n).join() + all.filter((i) => i.n > 1).length;",
     ]);
-    eprintln!("NEWTYPES literal {whole:#?}");
+    assert_eq!(whole.last(), Some(&None), "back as it was: {whole:#?}");
 }
 
 /// A `Map` the program had none of brings std's code for it.
@@ -73,5 +75,5 @@ fn an_edit_that_uses_a_new_instance_of_std_reloads_warm() {
         "const s = new Set<number>([1, 2]); return `${s.size}`;",
         "const p = new Map<string, [number, string]>(); p.set(\"t\", [all[0].n, \"t\"]); return `${p.size}`;",
     ]);
-    eprintln!("NEWTYPES instance {whole:#?}");
+    assert_eq!(whole.last(), Some(&None), "back as it was: {whole:#?}");
 }

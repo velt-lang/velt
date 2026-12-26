@@ -27,6 +27,9 @@ use super::known_calls::{Held, KnownCalls};
 use super::scan_intrinsics::{changes_array, runs_nothing};
 use super::Cx;
 
+#[path = "field_scans.rs"]
+mod field_scans;
+
 /// The fields some code writes outside constructors.
 #[derive(Default, PartialEq, Eq)]
 pub(super) struct Written {

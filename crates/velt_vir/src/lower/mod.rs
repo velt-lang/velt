@@ -179,7 +179,6 @@ mod error_message;
 mod errors;
 mod expr;
 mod ext_exists;
-mod field_scans;
 mod flags;
 mod for_of;
 mod for_of_shared;

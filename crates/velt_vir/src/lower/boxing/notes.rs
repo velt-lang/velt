@@ -3,6 +3,7 @@
 
 use velt_sema::hir::{self, DefId, TyId, TyKind};
 
+use super::Facts;
 use crate::lower::{record, Cx};
 
 impl Facts {
@@ -12,13 +13,6 @@ impl Facts {
         was.shares = self.shares.clone();
         was.projections = self.projections.clone();
         was.parts_out = self.parts_out.clone();
-        if *self != was {
-            let (a, b) = (format!("{was:#?}"), format!("{self:#?}"));
-            let a: std::collections::HashSet<&str> = a.lines().collect();
-            for l in b.lines().filter(|l| !a.contains(l)) {
-                eprintln!("NEWTYPES fact {l}");
-            }
-        }
         *self == was
     }
 }

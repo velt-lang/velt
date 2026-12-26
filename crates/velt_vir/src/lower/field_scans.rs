@@ -4,13 +4,13 @@
 
 use velt_sema::hir::{self, DefId};
 
-use super::ctor_writes::LateWrites;
-use super::replaceable::{ctor_this, FieldWrites, Scan};
-use super::{loose, Cx};
+use super::super::ctor_writes::LateWrites;
+use super::super::{loose, Cx};
+use super::{ctor_this, FieldWrites, Scan};
 
 impl Cx<'_> {
     /// The writes to fields of the whole program: of every body, also what no code of it needs.
-    pub(super) fn scan_field_writes(&mut self) -> FieldWrites {
+    pub(in crate::lower) fn scan_field_writes(&mut self) -> FieldWrites {
         self.asking(Self::scan_all_field_writes)
     }
 
@@ -23,7 +23,11 @@ impl Cx<'_> {
 
     /// `was`, of the program before, made that of the program at hand, in which only the
     /// definitions `again` may do something else: is it the same?
-    pub(super) fn field_writes_again(&mut self, was: &mut FieldWrites, again: &[DefId]) -> bool {
+    pub(in crate::lower) fn field_writes_again(
+        &mut self,
+        was: &mut FieldWrites,
+        again: &[DefId],
+    ) -> bool {
         self.asking(|cx| cx.scan_field_writes_again(was, again))
     }
 
