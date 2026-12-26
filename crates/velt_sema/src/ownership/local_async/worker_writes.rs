@@ -44,6 +44,7 @@ use super::worker_implicit::{
     any_member, any_targets, classes_in, hook_fields, hook_methods, initializers, with_bases,
     Member,
 };
+use super::worker_line::never_made;
 use super::worker_roots::{app_fn, app_slot, rooted, Returns};
 use super::worker_uses::{made, Uses};
 use super::Crossing;
@@ -63,21 +64,31 @@ pub(super) struct Site {
 /// Of the closures kept where that code may find them, those it may run stay in `list`
 /// (`super::worker_held`).
 pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
+    let mut values = std::mem::take(&mut cx.value_installs);
+    let at = |x: &Crossing| (x.held.is_none() && x.installed).then_some(x.at);
+    let all: Vec<Span> = (list.iter().filter_map(at))
+        .chain(values.iter().map(|x| x.at))
+        .collect();
+    if all.is_empty() {
+        return;
+    }
+    let lits = super::WholeProgram::literals(cx);
+    let uses = Uses::scan(cx, &lits);
+    let never = never_made(cx, &uses, &all);
+    list.retain(|x| at(x).is_none_or(|s| !never.contains(&s)));
+    values.retain(|x| !never.contains(&x.at));
     let known: Vec<Crossing> = list.iter().filter(|x| x.held.is_none()).cloned().collect();
     let installed: Vec<&Crossing> = known.iter().filter(|x| x.installed).collect();
-    let values = std::mem::take(&mut cx.value_installs);
     let objects = values.iter().filter(|x| x.object).map(|x| x.at);
     let spans: Vec<Span> = (installed.iter().map(|x| x.at)).chain(objects).collect();
     let Some(&first) = spans.first() else {
         return;
     };
-    let lits = super::WholeProgram::literals(cx);
     let of_types: FxHashSet<DefId> = installed.iter().map(|x| x.closure).collect();
     let mut roots: Vec<DefId> = installed.iter().map(|x| x.closure).collect();
     // A library's own calls run what it installed: the methods of an object it was given.
     roots.extend(spawn_on_runs(cx, &lits, values.iter().any(|x| x.object)));
     roots.extend(values.iter().filter_map(|x| x.package));
-    let uses = Uses::scan(cx, &lits);
     // Every install of the program says which functions it installs, and with what captured.
     let given = || values.iter().filter(|x| x.package.is_none());
     let traced = traced_installs(cx, given());

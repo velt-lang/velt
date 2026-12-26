@@ -6,14 +6,15 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 
 use crate::ctx::Ctx;
+use crate::defs::FnKind;
 use crate::hir::{Def, DefId, Expr, ExprKind as E};
 use crate::ownership::local_closures::walk::{self, Visit};
 
-use super::worker_late::{body, in_entry, Before};
+use super::worker_late::{body, entry, in_entry, Before};
 use super::worker_nested::first_use;
 use super::worker_places::{in_loop, statement_start};
 use super::worker_roots::{app_fn, app_slot};
-use super::worker_uses::{Code, Way};
+use super::worker_uses::{Code, Uses, Way};
 
 /// Functions above this many in a chain from the entry to the install are not followed.
 const MAX_CHAIN: usize = 16;
@@ -158,6 +159,52 @@ pub(super) fn installs(cx: &mut Ctx, spans: &[Span]) -> Vec<(Code, Span)> {
         }
     }
     installs
+}
+
+/// Those of the installs at `spans` that are never made: each is in a function of another module
+/// than the root's that nothing the program runs names. A root without an entry or tests is a
+/// library's, whose functions its users call.
+pub(super) fn never_made(cx: &mut Ctx, uses: &Uses, spans: &[Span]) -> FxHashSet<Span> {
+    let test = |d: &DefId| {
+        let i = cx.fn_info(*d);
+        let name = i.name.rsplit(['.', ':']).next().unwrap_or_default();
+        i.module == cx.root && i.kind == FnKind::Free && name.starts_with("test_")
+    };
+    if entry(cx).is_none() && !cx.unit_fns().iter().any(test) {
+        return FxHashSet::default();
+    }
+    let mut out = FxHashSet::default();
+    let mut kept = FxHashSet::default();
+    for (code, span) in installs(cx, spans) {
+        match unused(cx, uses, code) {
+            true => out.insert(span),
+            false => kept.insert(span),
+        };
+    }
+    out.retain(|s| !kept.contains(s));
+    out
+}
+
+/// Does no code that may run name `code`'s function?
+fn unused(cx: &Ctx, uses: &Uses, code: Code) -> bool {
+    let mut seen: FxHashSet<Code> = FxHashSet::default();
+    let mut work = vec![code];
+    while let Some(c) = work.pop() {
+        let Code::Fn(d) = c else { return false };
+        if !seen.insert(c) {
+            continue;
+        }
+        let Some(i) = cx.try_fn(d) else { return false };
+        let run = i.module == cx.root
+            || i.owner.is_some()
+            || (i.kind == FnKind::Closure && uses.of(c).is_empty())
+            || cx.c_exports.iter().any(|e| e.def == d);
+        if run {
+            return false;
+        }
+        work.extend(uses.of(c).iter().map(|u| u.from));
+    }
+    true
 }
 
 /// A body's installs: the calls at the spans given.
