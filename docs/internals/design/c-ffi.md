@@ -1039,6 +1039,9 @@ native: {
   declarations, with a
   digest of every file the parse read, so clang runs again only when one changes. The package's
   files among them are build-stamp inputs, so a changed header rebuilds the program.
+- **Hashed once**: the digest of a header is kept (`$VELT_HOME/cache/header-digests/`) with the file's
+  size and times and, but for Windows, its number: a check of a program with a C library reads no header that is
+  as it was. A header changed in the last two seconds is read each time (`headers/digest.rs`).
 - **Installs check what was checked.** `velt native headers` checks a package on every target
   with C headers (macOS, Linux gnu and musl, Windows; x86_64 and aarch64) and writes
   `c-headers.json` at the package root: per target and library, a digest of each declaration, of
