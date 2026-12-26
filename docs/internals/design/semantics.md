@@ -55,10 +55,11 @@ an object still held lives on, and its last drop doesn't run the hook again.
   `[Symbol.dispose]` and no `Name { … }` literal (an object literal where the type is known, or
   `{ … } as Name`). A struct has no identity: `==`, `===`, `includes` and `Map`/`Set` keys
   compare its content (numbers by their bits, so a `NaN` equals itself when the bits match and
-  `-0` is not `0`; strings by text; objects inside by identity), and the hash agrees. A struct
-  whose fields are all Copy is Copy. The prelude's `Mutex`, `RwLock`, `Atomic` and `ThreadLocal`
-  are declared with `struct` to be stored inline but are places, not values: none of this
-  applies to them.
+  `-0` is not `0`; strings by text; objects inside by identity), and the hash agrees. An optional
+  field that is there and holds `undefined` differs from one left out, as `in` and `Object.keys`
+  tell them apart; so it is for a struct held as `any`. A struct whose fields are all Copy is Copy.
+  The prelude's `Mutex`, `RwLock`, `Atomic` and `ThreadLocal` are declared with `struct` to be
+  stored inline but are places, not values: none of this applies to them.
 
 ### Strings
 
@@ -253,7 +254,10 @@ place reached through a counted object or a cell has other owners: the callee ma
 object another way and replace or free what the borrow points to. Such borrows are
 **stabilized** (`crates/velt_vir/src/lower/stabilize.rs`):
 
-- A counted value is shared into a statement temporary. Any other value is shared (a string
+- A counted value is shared into a statement temporary, except an object that what it is read from
+  holds for the call (`lent_read.rs` `held_for_call`): the path starts at a variable or param that
+  keeps its value, or at a module's `const`, and neither the callee nor the arguments evaluated
+  later can write a field on the way. Any other value is shared (a string
   clone, a copy for plain values) only where the call can replace it, so the callee keeps what
   it was passed, as in JavaScript: any callee for a value in an array's buffer or a module slot,
   a callee that can run a closure for one in a cell, and a callee that can write the field for
@@ -419,9 +423,9 @@ reaches it through one of the places above, never through a runtime hook of its 
   the transfer ends, a closure in it that changes a captured variable, itself or through a
   closure it captured, panics while the task that made it still holds the closure or the variable
   (`Program::closure_changes`, velt_vir `lower/glue/closure_left.rs`). Held is enough, also where
-  the task doesn't use it again. An arrow in a class field given to the program's own `spawn`, by itself or in its
-  object, isn't reported for changing `this`: the two hold each other, so the counts don't tell
-  whether anything else holds them. Where the analysis does not follow a path, the transfer at the boundary
+  the task doesn't use it again. An arrow in a class field is reported for changing `this` only where the value
+  crosses as an `any` (thrown, rejected with), and not given to the program's own `spawn`: the two
+  hold each other, so the counts don't tell whether anything else holds them. Where the analysis does not follow a path, the transfer at the boundary
   still copies what is shared, and the many-threads check (`lower/glue/many.rs`) panics on the
   rest; a captured variable's cell that crosses through a spawn of a function value is guarded
   only by the analysis.

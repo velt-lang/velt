@@ -56,6 +56,11 @@ impl Settled {
         Some(None)
     }
 
+    /// Is it settled that there is no change for `key`?
+    pub(super) fn unchanged(&self, key: &Key) -> bool {
+        matches!(self.done.get(key), Some(None))
+    }
+
     /// The walk under way was cut short.
     pub(super) fn cut(&mut self) {
         self.read(0);
@@ -169,6 +174,7 @@ impl Asking {
             let keyed = super::keyed::keyed_fields(cx, &lits, &code);
             Memo {
                 fed: Rc::new(super::WholeProgram::fed(cx, keyed.keys().copied())),
+                types: self.any.types.clone(),
                 ..asking(&lits)
             }
         });
@@ -180,6 +186,7 @@ impl Asking {
         let of = self.sure.as_ref().unwrap_or(&self.any);
         Memo {
             lits: of.lits.clone(),
+            types: of.types.clone(),
             held: true,
             every,
             fed: of.fed.clone(),

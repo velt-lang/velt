@@ -33,6 +33,9 @@
 //!   `velt_main`), `facts`, `boxing` (kept.rs `relower`): whether a task is started, whether the
 //!   program runs on the executor, what lowering learned of the program, the counted types.
 //!
+//! **Taken out** and found again in the new program when asked: `known_calls`, by the address and
+//! the place of each call (known_calls.rs).
+//!
 //! `velt_main` (entry.rs) is the one function a splice never builds again, so its inputs are
 //! named here: `reaches_tasks` (compared), `no_await_steps` (refused when
 //! it would change), the module state's slots (declarations), and `main`'s
@@ -53,14 +56,15 @@
 //! - `tables`, `static_atomics`, `module_desc`: from the module globals and the slots sema gave
 //!   them (a changed slot is a changed declaration).
 //! - `dyn_modes_memo`: an interface slot's pass modes, which the interface check compares.
-//! - `iface_impls`, `lay.adapters`: from `hir::Program::impls`, which the interface check
-//!   compares.
-//! - `ext_memo`, `exists_memo`, `own_clones`, `honoured_clones`, `dispose_types`, `value_ids`,
+//! - `iface_impls`, `impl_indexes`, `lay.adapters`: from `hir::Program::impls`, which the
+//!   interface check compares.
+//! - `new_tags`, `ext_memo`, `exists_memo`, `own_clones`, `honoured_clones`, `dispose_types`, `value_ids`,
 //!   `anon`, `rejecting`, `shapes`, `reaches_fn_memo`, `reenters_memo`: from types, `extend` blocks and class
 //!   methods.
 //! - `fn_replaceable_memo`: from types and `hir::Program::code_written`, which the interface check
 //!   compares with the declarations.
 //! - `generated_canon`: `hir::Program::generated`, which warm sema keeps equal.
+//! - `literal_returns`: never asked in a dev build (apart_returns.rs).
 //! - `glue_slots`: a dev build keeps every table entry (`GlueSlots::keep_all`).
 //! - `lay` but the three above: layouts per type and class hierarchy (`value`, `views`,
 //!   `objs`, `boxes`, `headers`, `extended`, `class_ids`, `class_displays`, `empty_display`,
@@ -80,12 +84,15 @@
 //! - `locs`: source locations, from the source map and std's root; handed from pass to pass
 //!   (passes.rs `Handed`).
 //!
+//! **Brought up to date at each use**: `held_types`, from `facts.dyn_types` (held_types.rs).
+//!
 //! **Lowering's own state** of the functions it builds, rebuilt with them or emptied once a
 //! pass ends: `funcs`, `work_map`, `queue`, `held` (module state's accesses until `velt_main`
 //! is built; empty in a kept lowering), `statics_table` (taken once the release is filled in), `iface_glues`, `fn_tables`, `building`,
 //! `built_log`, `unique_params`, `declared_unique`, `deferred`, `deferred_new`, `versioned`,
-//! `cur_*`, `user_site`, `fn_sites`, `inst` (its sites), `closure_parents` (each closure's entry is written again
-//! when it is lowered again), `debug`, `map_fields`, `unwinding`. And what feeds
+//! `cur_*`, `user_site`, `fn_sites`, `inst` (its sites), `closure_parents` (each closure's entry
+//! is forgotten, and written again when it is made again), `debug`, `map_fields`, `unwinding`.
+//! And what feeds
 //! diagnostics (any one refuses the splice): `unavailable`, `unreduced`, `c_clashes`,
 //! `c_clashes_reported`, `std_calls`, `nothing_clashes`, `too_large`, `atomic_copies`, `share_sites`,
 //! `shared_locks`, `share_from`, `inst`'s filled and written object types.
@@ -202,6 +209,8 @@ impl Cx<'_> {
             .cloned()
             .collect();
         self.by_ref_params.retain(|(d, _)| !edited(*d));
+        // Asked of a closure before it is made (keep_pretest.rs): not known yet, as in a cold build.
+        self.closure_parents.retain(|d, _| !edited(*d));
         let cpu_checks = std::mem::take(&mut self.cpu_checks.known);
         let plain_returns = std::mem::take(&mut self.plain_returns);
         let observers = self.observers();

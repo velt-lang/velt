@@ -66,7 +66,7 @@ impl FnLower<'_, '_> {
             self.switch_to(yes);
             let data = Operand::Copy(proj(p, Proj::Field(0)));
             let fut = self.dyn_box_take(data, plain);
-            let w = self.widen_fut(fut, plain, ty, false);
+            let w = self.widen_fut(fut, plain, ty, false, None);
             self.move_into(w, out);
             self.goto(done);
             self.switch_to(no);
@@ -84,7 +84,7 @@ impl FnLower<'_, '_> {
         // The slot's promise holds a share of the held one: the `any` is released.
         self.drop_glue(p.clone(), from);
         let held = self.cx.awaited_any_promise();
-        let w = self.widen_fut(Operand::Copy(Place::local(fut)), held, ty, false);
+        let w = self.widen_fut(Operand::Copy(Place::local(fut)), held, ty, false, None);
         self.move_into(w, out);
         self.goto(done);
         self.switch_to(no);

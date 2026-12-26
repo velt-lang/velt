@@ -1,6 +1,6 @@
 // TypeScript generator forms Velt rejects, each with an error saying why and what to write:
 // using the value of `yield` or `yield*` (a return value), `next(value)` without a `TNext`
-// type, a missing result type, `return value`, and `yield`, `throw` or `break` in a `finally`
+// type, `return value`, and `yield`, `throw` or `break` in a `finally`
 // block.
 function* inner(): Generator<i64> {
   yield 1;
@@ -34,10 +34,6 @@ class Boom extends Error {}
 function main(): void {
   const it = inner();
   it.next(5);
-}
-
-function* noType() {
-  yield 1;
 }
 
 function* returns(): Generator<i64> {

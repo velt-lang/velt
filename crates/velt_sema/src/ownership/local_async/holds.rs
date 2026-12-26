@@ -17,6 +17,8 @@
 //! code names. Functions made by code on the workers run where it runs: this is about those it is
 //! not seen to make.
 
+use std::rc::Rc;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_common::Span;
@@ -84,6 +86,10 @@ pub(super) struct Holds {
     args: Vec<TyId>,
     /// The functions seen never to get to a worker.
     confined: Confined,
+    /// The classes that extend each class ([`types::subclass_map`]).
+    below: Rc<FxHashMap<DefId, Vec<DefId>>>,
+    /// The implementations of each interface, by their places in `Ctx::impls`.
+    impls: FxHashMap<DefId, Vec<usize>>,
 }
 
 /// Which of [`Holds`]' sets.
@@ -194,7 +200,12 @@ impl Holds {
             converted,
             args,
             confined,
+            below: cx.local_async.below(cx),
+            impls: FxHashMap::default(),
         };
+        for (k, i) in cx.impls.iter().enumerate() {
+            out.impls.entry(i.iface).or_default().push(k);
+        }
         for (given, set) in [
             (handed, Set::Handed),
             (to_packages, Set::HandedPackages),
@@ -372,7 +383,7 @@ impl Holds {
                         parts
                     }
                 };
-                for s in types::subclasses(cx, d) {
+                for &s in self.below.get(&d).into_iter().flatten() {
                     if given(cx, s) {
                         continue;
                     }
@@ -385,8 +396,8 @@ impl Holds {
                 out
             }
             TyKind::Dyn(iface, args) => {
-                let impls: Vec<_> = (cx.impls.iter())
-                    .filter(|i| i.iface == iface)
+                let impls: Vec<_> = (self.impls.get(&iface).into_iter().flatten())
+                    .map(|&k| &cx.impls[k])
                     .map(|i| (i.ty, i.generics as usize, i.iface_args.clone()))
                     .collect();
                 let mut out = vec![];

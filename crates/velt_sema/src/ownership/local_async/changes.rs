@@ -119,11 +119,14 @@ pub(crate) fn check_crossing_changes(cx: &mut Ctx) {
         }
         cx.defs[x.closure.0 as usize] = None;
         // One per callback: an answer found while another body was being walked (a recursive
-        // call) is not reused for the next callback.
+        // call) is not reused for the next callback. What the question settled is: that a function
+        // changes nothing holds wherever it is asked.
         let mut memo = Memo {
             fed: fed.clone(),
             fed_sites: fed_sites.clone(),
             lits: lits.clone(),
+            types: ask.types.clone(),
+            before: ask.settled.take(),
             held: true,
             ..Memo::default()
         };
@@ -137,6 +140,7 @@ pub(crate) fn check_crossing_changes(cx: &mut Ctx) {
             &mut memo,
             &mut found,
         );
+        ask.settled = memo.before.take();
         let what = if f.is_async {
             "async closure"
         } else {
@@ -209,8 +213,9 @@ pub(super) fn changes(
     let mut constants = None;
     let wanted: FxHashSet<LocalId> = roots.values().map(|r| r.0.local).collect();
     for ev in events {
-        // The first change of each root is what is asked for.
-        if memo.settled.is_some() && !out.is_empty() {
+        // The first change is what is asked for; in the closure itself that of each root, so that the
+        // walk for the message finds the functions without one answered.
+        if memo.settled.is_some() && depth > 0 && !out.is_empty() {
             break;
         }
         if !memo.every && wanted.iter().all(|&l| out.iter().any(|x| x.0 == l)) {
@@ -661,6 +666,9 @@ pub(super) fn callee_changes(
             s.leave(r.clone());
         }
         return r;
+    }
+    if memo.before.as_ref().is_some_and(|s| s.unchanged(&key)) {
+        return None;
     }
     if let Some(r) = memo.calls.get(&key) {
         return r.clone();

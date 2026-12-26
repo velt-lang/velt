@@ -17,7 +17,7 @@ VELT_NATIVE_FROM_SOURCE=1 velt build --release bench/feed/velt/server.velt -o fe
 bench/feed/measure.py --seed challenge/seed rust=<a Rust submission's binary> velt=./feed-velt
 ```
 
-The package `velt/db/sqlite` comes from [velt-lang/db](https://github.com/velt-lang/db) at the commit `package.velt` pins (named `sqlite` there). An
+The package `velt/db/sqlite` comes from [velt-lang/db](https://github.com/velt-lang/db) at the commit `package.velt` pins. An
 installed velt fetches it; for a `velt` that cargo built, `. bench/velt_cli.sh <that velt>` (from the
 repository's root) builds the command that does and names it in `VELT_CLI`. Its C sources build here
 with `VELT_NATIVE_FROM_SOURCE=1`, which the script sets too.

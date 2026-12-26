@@ -56,6 +56,14 @@ pub(super) fn compares_doubles(f: &Function) -> bool {
     })
 }
 
+/// Whether `f` converts a double back to an integer.
+fn converts_back(f: &Function) -> bool {
+    f.blocks.iter().flat_map(|b| &b.stmts).any(|s| {
+        matches!(s, Stmt::Assign(_, Rvalue::Cast(a, to))
+            if to.is_int() && super::super::flow::operand_ty(f, a) == Ty::F64)
+    })
+}
+
 const OPS: [BinOp; 6] = [
     BinOp::Lt,
     BinOp::Le,
@@ -72,10 +80,11 @@ fn ys() -> Vec<i64> {
 }
 
 /// Runs `p` and the pass's output on every `x` and bound; with `rewritten`, checks that no
-/// comparison of doubles is left.
+/// comparison of doubles is left, and that the bound is the integer it was converted from.
 fn agree(p: &Program, xs: &[u64], ys: &[i64], rewritten: bool, what: &str) {
     let q = narrowed(p);
     assert_eq!(!compares_doubles(&q.funcs[0]), rewritten, "{what}");
+    assert!(!converts_back(&q.funcs[0]), "{what}: {:?}", q.funcs[0]);
     for &x in xs {
         for &y in ys {
             let args = [x, y as u64];
@@ -329,6 +338,36 @@ fn a_conversion_whose_integer_changed_is_not_compared_as_the_integer() {
         for args in [[0, u64::MAX], [0, 3], [9, 0], [9, 3], [3, 9]] {
             assert_eq!(call(&q, &args), call(&p, &args), "{change:?}: f{args:?}");
         }
+    }
+}
+
+#[test]
+fn a_bound_whose_integer_changed_is_not_compared_as_the_integer() {
+    // `f(x, y, w)`: `j = y; n = j as f64; j = w; x < n` compares with the old `j`.
+    let mut pb = ProgramBuilder::new();
+    let mut fb = FuncBuilder::export("f", &[Ty::U64, Ty::U32, Ty::U32], Ty::F64);
+    let (x, y, w) = (fb.param(0), fb.param(1), fb.param(2));
+    let (j, n, xf, c) = (
+        fb.local(Ty::U32),
+        fb.local(Ty::F64),
+        fb.local(Ty::F64),
+        fb.local(Ty::Bool),
+    );
+    let (entry, yes, no) = (fb.block(), fb.block(), fb.block());
+    fb.assign(entry, j, Rvalue::Use(copy_local(y)));
+    fb.assign(entry, n, Rvalue::Cast(copy_local(j), Ty::F64));
+    fb.assign(entry, j, Rvalue::Use(copy_local(w)));
+    fb.assign(entry, xf, Rvalue::Cast(copy_local(x), Ty::F64));
+    fb.assign(entry, c, bin(BinOp::Lt, copy_local(xf), copy_local(n)));
+    fb.branch(entry, c, yes, no);
+    fb.ret(yes, Operand::Copy(Place::local(xf)));
+    fb.ret(no, float(-1.0, Ty::F64));
+    pb.add(fb.finish());
+    let p = as_intrinsics(pb.finish());
+    let q = narrowed(&p);
+    assert!(!compares_doubles(&q.funcs[0]));
+    for args in [[3, 5, 0], [3, 0, 5], [5, 5, 9], [5, 9, 5]] {
+        assert_eq!(call(&q, &args), call(&p, &args), "f{args:?}");
     }
 }
 
