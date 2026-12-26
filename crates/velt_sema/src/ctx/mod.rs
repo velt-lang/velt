@@ -670,7 +670,7 @@ pub(crate) struct Ctx<'m> {
     /// Functions hidden into types listing fewer parameters, and widenings (`crate::fn_hiding`).
     pub fn_hiding: Vec<crate::fn_hiding::Event>,
     /// The functions listing the values of objects with keys their types lack (`body/expr/kept_lists.rs`).
-    pub(crate) kept_lists: Vec<crate::body::expr::kept_lists::KeptList>,
+    pub(crate) kept_lists: crate::body::expr::kept_lists::KeptLists,
     /// Objects converted by copying their fields, and telling writes (`crate::object_copies`).
     pub object_copies: crate::object_copies::Copies,
     pub(crate) whole: crate::object_copies::whole_copies::Whole, // Copies of instances that hide keys.

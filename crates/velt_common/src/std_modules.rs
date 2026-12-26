@@ -118,6 +118,7 @@ table! {
     lang_hooks_array_view_bytes => "lang/hooks/array_view_bytes",
     lang_hooks_array_view_sort => "lang/hooks/array_view_sort",
     lang_hooks_async_iter => "lang/hooks/async_iter",
+    lang_hooks_attrs_spread => "lang/hooks/attrs_spread",
     lang_hooks_class_object => "lang/hooks/class_object",
     lang_hooks_class_statics => "lang/hooks/class_statics",
     lang_hooks_cycles => "lang/hooks/cycles",
