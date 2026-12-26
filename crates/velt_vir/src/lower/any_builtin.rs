@@ -17,8 +17,9 @@ use velt_sema::hir::{self, DefId, PassMode, TyId, TyKind};
 
 use super::any_member::{ST_NOT_FN, ST_OK, ST_UNSUPPORTED};
 use super::any_ready::Ready;
+use super::glue::Glue;
 use super::FnLower;
-use crate::vir::{self, Operand, Place, Ty};
+use crate::vir::{self, BinOp, Operand, Place, Rvalue, Ty};
 
 impl FnLower<'_, '_> {
     /// The receiver of std's methods for values of the concrete type `ty`, if it has built-in
@@ -107,6 +108,9 @@ impl FnLower<'_, '_> {
                 }
                 _ => self.builtin_this(data, ty, def),
             };
+            if let (TyKind::Array(e), Some(from)) = (self.cx.kind(ty), new_elements(name)) {
+                self.refuse_elements((argv, argc), from, e, out);
+            }
             self.call_builtin(def, &targs, this, (argv, argc), &outp, None);
             self.switch_to(next);
         }
@@ -121,7 +125,109 @@ impl FnLower<'_, '_> {
     }
 }
 
+/// The first argument of the array method `name` that is a new element, for the methods that
+/// convert theirs to the array's element type.
+fn new_elements(name: &str) -> Option<u64> {
+    match name {
+        "push" | "unshift" => Some(0),
+        "splice" => Some(2),
+        _ => None,
+    }
+}
+
 impl FnLower<'_, '_> {
+    /// In a program that takes refused writes (#6622): the arguments of `argv` past the first `from`,
+    /// new elements of an array of `elem`, converted before std's method runs
+    /// (`Glue::AnyElements`); one that doesn't convert leaves the slot as `ST_REFUSED`. One value of
+    /// the element's own type, what a loop pushes, costs a comparison here.
+    fn refuse_elements(
+        &mut self,
+        (argv, argc): (vir::Local, vir::Local),
+        from: u64,
+        elem: TyId,
+        out: vir::Local,
+    ) {
+        let converts = self.cx.any_unboxable(elem) && self.cx.any_boxable(elem);
+        if !self.cx.hir.refusals_caught() || self.cx.is_dynamic(elem) || !converts {
+            return;
+        }
+        let [n, args, outp] = [argc, argv, out].map(|l| Operand::Copy(Place::local(l)));
+        let first = super::cint(from as i128, Ty::U64);
+        let (look, call, done) = (self.new_block(), self.new_block(), self.new_block());
+        if from == 0 && self.has_own_descriptor(elem) {
+            let one = Rvalue::Binary(BinOp::Eq, n.clone(), super::cint(1, Ty::U64));
+            let one = self.rvalue_temp(Ty::Bool, one);
+            self.branch(one, look, call);
+            self.switch_to(look);
+            let any = self.cx.any_ty();
+            let ap = self.any_arg_place(argv, super::cint(0, Ty::U64));
+            let own = self.any_holds_own(&ap, any, elem);
+            self.branch(own, done, call);
+        } else {
+            self.goto(look);
+            self.switch_to(look);
+            let more = Rvalue::Binary(BinOp::Gt, n.clone(), first.clone());
+            let more = self.rvalue_temp(Ty::Bool, more);
+            self.branch(more, call, done);
+        }
+        self.switch_to(call);
+        let st = self.call_glue(Glue::AnyElements, elem, vec![args, n, first, outp]);
+        let ok = Rvalue::Binary(BinOp::Eq, st.clone(), super::cint(ST_OK, Ty::U8));
+        let ok = self.rvalue_temp(Ty::Bool, ok);
+        let refused = self.new_block();
+        self.branch(ok, done, refused);
+        self.switch_to(refused);
+        self.terminate(vir::Terminator::Return(st));
+        self.switch_to(done);
+    }
+
+    /// Has a value of type `t` held as `any` a descriptor of its own, which `any_holds_own` compares?
+    fn has_own_descriptor(&mut self, t: TyId) -> bool {
+        !matches!(self.cx.kind(t), TyKind::Option(..) | TyKind::Literal(_))
+            && !self.cx.is_union(t)
+            && self.any_unboxes_enum(t).is_none()
+    }
+
+    /// `Glue::AnyElements` of `elem` (`refuse_elements`): each argument of `argv` from `from` on
+    /// converted in its place, so std's method finds a value of the element's own type. `ST_REFUSED`
+    /// for one that doesn't convert: the arguments dropped, the message in the `any` at `out`.
+    pub(super) fn any_elements_body(
+        &mut self,
+        [argv, argc, from, out]: [vir::Local; 4],
+        elem: TyId,
+    ) {
+        let any = self.cx.any_ty();
+        let avt = self.cx.ty(any);
+        let own = self.has_own_descriptor(elem);
+        let outp = self.any_out(out);
+        self.push_scope(super::ScopeKind::Block);
+        self.refusing_args((argv, argc), &outp, |lw| {
+            let k = lw.temp(Ty::U64);
+            let start = Rvalue::Use(Operand::Copy(Place::local(from)));
+            lw.assign(Place::local(k), start);
+            lw.count_loop(k, Operand::Copy(Place::local(argc)), |lw, k| {
+                let ap = lw.any_arg_place(argv, k);
+                let done = lw.new_block();
+                if own {
+                    let is = lw.any_holds_own(&ap, any, elem);
+                    let other = lw.new_block();
+                    lw.branch(is, done, other);
+                    lw.switch_to(other);
+                }
+                let held = Place::local(lw.copy_to_temp(Operand::Copy(ap.clone()), avt));
+                // Every argument is still the call's to drop: this one is `undefined` meanwhile.
+                lw.any_nothing_into(hir::Nothing::Undefined, &ap);
+                lw.converting_arg(super::cint(0, Ty::U64), |_| ());
+                let v = lw.any_unbox_written(&held, elem);
+                lw.any_into(v, elem, any, &ap);
+                lw.goto(done);
+                lw.switch_to(done);
+            });
+        });
+        self.ret_status(ST_OK);
+        self.scopes.pop();
+    }
+
     /// The `AnyCall` slot body of a `Record<string, V>`: std's methods of a record, the hook
     /// table's `Receiver::Rec` rows (std/lang/record/reflect.velt's `anyRec_<name>`), each called
     /// for the key of std's symbol `record<Name>` (std/lang/hooks/keys.velt: `r[RECORD_SYM_GET](s)`,

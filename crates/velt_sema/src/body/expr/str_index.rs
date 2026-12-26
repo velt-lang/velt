@@ -263,6 +263,10 @@ impl FnCx<'_, '_> {
 
     /// `h` as a `string | undefined` where it may be missing, else `h`.
     pub(crate) fn missing_option(&mut self, h: hir::Expr) -> hir::Expr {
+        let h = match self.match_group_as(h, "indexOrUndefined") {
+            Ok(group) => return group,
+            Err(h) => h,
+        };
         if !self.maybe_missing(&h) {
             return h;
         }
@@ -272,6 +276,10 @@ impl FnCx<'_, '_> {
 
     /// `h` as JavaScript writes it in text: `undefined` where it is missing.
     pub(crate) fn missing_text(&mut self, h: hir::Expr) -> hir::Expr {
+        let h = match self.match_group_as(h, "indexText") {
+            Ok(text) => return text,
+            Err(h) => h,
+        };
         self.missing_word(h, "undefined")
     }
 

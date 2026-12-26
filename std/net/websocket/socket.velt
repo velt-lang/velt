@@ -122,7 +122,7 @@ export struct WebSocket implements AsyncIterable<WsMessage, IoError> {
    * more (closed by either side, or broken: `closeCode` tells) it does nothing, as in JavaScript: a loop
    * that sends and doesn't receive ends with `while (ws.closeCode == 0)`.
    */
-  async send(text: string): Promise<void, IoError> {
+  async send(text: string): Promise<void> throws IoError {
     const r = pushText(this, text);
     if (r != QUEUED && !begun(this, r)) {
       const waiting = settle(this.stream(), queueOf(this), r);
@@ -131,7 +131,7 @@ export struct WebSocket implements AsyncIterable<WsMessage, IoError> {
   }
 
   /** Sends a binary message, queued like `send`. */
-  async sendBytes(data: u8[]): Promise<void, IoError> {
+  async sendBytes(data: u8[]): Promise<void> throws IoError {
     const r = pushBytes(this, data);
     if (r != QUEUED && !begun(this, r)) {
       const waiting = settle(this.stream(), queueOf(this), r);
@@ -146,7 +146,7 @@ export struct WebSocket implements AsyncIterable<WsMessage, IoError> {
    * last case the handle is released already, the topics are left, and `close()` does nothing.
    * After `close()`, by any task, there are no more either.
    */
-  async receive(): Promise<WsMessage | null, IoError> {
+  async receive(): Promise<WsMessage | null> throws IoError {
     const tx = queueOf(this);
     let step = firstStep(tx);
     // The read is the only thing awaited in place: a task that waits here is what an idle
@@ -195,7 +195,7 @@ export struct WebSocket implements AsyncIterable<WsMessage, IoError> {
    * until `unsubscribe(topic)` or the connection closes. Subscribing twice does nothing, nor does
    * subscribing a connection that isn't open any more.
    */
-  async subscribe(topic: string): Promise<void, IoError> {
+  async subscribe(topic: string): Promise<void> throws IoError {
     const tx = this.tx;
     if (tx != null) {
       subscribe(this.handle, tx, topic);

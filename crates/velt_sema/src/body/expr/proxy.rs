@@ -210,7 +210,7 @@ impl FnCx<'_, '_> {
 
     /// Does what a proxy's traps throw here count as thrown by the body ([`Self::proxy_field_src`])?
     /// Else it ends the process as uncaught.
-    pub(super) fn proxy_errors_count(&mut self) -> bool {
+    pub(crate) fn proxy_errors_count(&mut self) -> bool {
         let m = self.module;
         if self.cx.fn_sites.seeds.proxy_fields_off || self.cx.scopes[m].is_std {
             return false;

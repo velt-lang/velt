@@ -79,7 +79,7 @@ function split(res: Response, r: Response, chunks: AsyncIterator<u8[], IoError |
 }
 
 /** `res.text()`: the body as text (invalid UTF-8 becomes U+FFFD, as in JS). */
-export async function responseText(r: Response): Promise<string, IoError | AbortError> {
+export async function responseText(r: Response): Promise<string> throws IoError | AbortError {
   r.claim();
   const f = r.cell.fetched;
   if (r.cell.source == RUNTIME && f != null) {
@@ -101,7 +101,7 @@ export async function responseText(r: Response): Promise<string, IoError | Abort
 }
 
 /** The body of `r` as Velt's byte array. */
-export async function responseBytes(r: Response): Promise<u8[], IoError | AbortError> {
+export async function responseBytes(r: Response): Promise<u8[]> throws IoError | AbortError {
   r.claim();
   const f = r.cell.fetched;
   if (r.cell.source == RUNTIME && f != null) {
@@ -161,7 +161,7 @@ class ResponseChunks implements AsyncIterator<u8[], IoError | AbortError> {
     return opened;
   }
 
-  async next(): Promise<IteratorResult<u8[]>, IoError | AbortError> {
+  async next(): Promise<IteratorResult<u8[]>> throws IoError | AbortError {
     const r = await this.open().next();
     if (r.done) {
       this.body.drained = true;
