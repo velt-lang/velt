@@ -690,8 +690,7 @@ struct FnLower<'c, 'h> {
     replacing: Vec<(LocalId, Local)>,
     /// The `const`s that hold a closure made in this function (write_effects.rs).
     const_closures: FxHashMap<LocalId, DefId>,
-    /// `Intrinsic::ClosureSibling` locals only ever called: calls go straight to the member
-    /// (frame_envs.rs).
+    /// `Intrinsic::ClosureSibling` locals only ever called: calls go to the member (frame_envs.rs).
     direct_siblings: FxHashMap<LocalId, DefId>,
     /// Closures of this body only ever called while it runs, the frame ones among them
     /// (frame_envs.rs `Found::called_here`).
@@ -739,8 +738,7 @@ struct FnLower<'c, 'h> {
     /// through `any` on its caller's behalf (`ANY_CALL_MODULES`): its calls through `any` throw
     /// what the callee throws, as velt_sema counts them (any_threw.rs).
     any_call_routes: bool,
-    /// Lowering a read through `any` by a name of the source that no object inherits
-    /// (any_named_get.rs `any_get_name`).
+    /// Lowering a read through `any` by a name no object inherits (`any_get_name`).
     other_key: bool,
     /// The body of a function of a standard library module whose `catch` takes a conversion's
     /// `TypeError` (`CAST_CATCH_MODULES`), routed as in a user body (any_not_fn.rs).
@@ -781,8 +779,7 @@ struct FnLower<'c, 'h> {
     string_site: bool,
     /// The object `any_object_fill` makes is of a string.
     string_fill: bool,
-    /// The element of the innermost loop over a shared array its conversion may take
-    /// (loop_element.rs).
+    /// What a conversion may take of the innermost loop over a shared array (loop_element.rs).
     element: Option<loop_element::Element>,
     /// In `Glue::AnyUnbox`, the address of its memo's word (any_memo.velt), shared with callees.
     any_memo: Option<vir::Local>,
