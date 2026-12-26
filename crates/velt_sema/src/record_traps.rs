@@ -13,15 +13,23 @@ pub fn std_method<'n>(full: &'n str, class: &str) -> Option<&'n str> {
     (owner == class).then_some(method)
 }
 
-/// [`std_method`] of `Record`. The symbols that name its methods for the compiler (`[RECORD_GET]`)
-/// are no other type's: one on another owner would be a method that lowering passes over.
+/// [`std_method`] of `Record`. A function of std's that has the name of one of `Record`'s methods for
+/// the compiler (`[RECORD_GET]`) under another owner is one that lowering would pass over. (A
+/// program's own class may have a method by a symbol of the same description.)
 pub fn record_method(full: &str) -> Option<&str> {
     let method = std_method(full, "Record");
     debug_assert!(
-        method.is_some() || !full.contains(".\u{FFFF}Symbol(record"),
+        method.is_some() || !full.starts_with("std/") || !named_as_record_method(full),
         "ICE: `{full}` is named as a method of `Record` and is none"
     );
     method
+}
+
+fn named_as_record_method(full: &str) -> bool {
+    let symbol = full.rsplit_once('.').map_or("", |(_, method)| method);
+    let description = (symbol.strip_prefix("\u{FFFF}Symbol(")).and_then(|s| s.strip_suffix(')'));
+    (velt_common::std_hooks::KEYS.iter())
+        .any(|k| k.name.starts_with("record_") && Some(k.description) == description)
 }
 
 /// The `Proxy` method that `Record`'s method `method`, with a string key or none, runs on a view
@@ -95,6 +103,14 @@ mod tests {
     #[cfg(debug_assertions)]
     #[should_panic(expected = "ICE:")]
     fn a_record_method_on_another_type() {
-        record_method(concat!("Other.", std_key!(record_loop_keys)));
+        record_method(concat!("std/a::Other.", std_key!(record_loop_keys)));
+    }
+
+    /// A program's own class may name a method by a symbol of any description.
+    #[test]
+    fn a_symbol_of_the_program() {
+        assert_eq!(record_method("Tape.\u{FFFF}Symbol(recorder)"), None);
+        assert_eq!(record_method(concat!("Tape.", std_key!(record_set))), None);
+        assert_eq!(record_method("std/a::Tape.\u{FFFF}Symbol(recorder)"), None);
     }
 }
