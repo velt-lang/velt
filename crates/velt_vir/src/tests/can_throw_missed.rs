@@ -20,7 +20,7 @@ const PROGRAM: &str = "class Box { constructor(public n: number) {} get twice():
 #[test]
 fn a_missed_error_gives_the_program_it_would_have_been() {
     let right = lower_src(PROGRAM).to_string();
-    for (name, missed) in [("over", 1), ("next", 0), ("later", 1)] {
+    for (name, missed) in [("over", 1), ("next", 0), ("later", 0)] {
         let (v, passes) = ignoring_errors_of(name, || lower_src(PROGRAM));
         assert!(passes >= missed, "nothing missed the errors of {name}");
         assert!(

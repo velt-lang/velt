@@ -282,7 +282,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             false => self.cx.async_result(f),
         };
         self.ret_ty = Some(self.sub(result));
-        self.throws = self.cx.fn_throws(def, &targs);
+        self.set_throws(def, &targs);
         self.entry_no_steps = self.cx.hir.is_entry(def) && self.cx.entry_takes_no_steps();
         self.out_ptr = Some(state);
         let start = self.new_block();

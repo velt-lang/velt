@@ -181,7 +181,12 @@ impl Solver<'_, '_> {
             w.viewed(p, t);
             w.any || !w.values.is_empty()
         });
-        if viewed || walked.iter().any(|(_, w)| w.any) {
+        let any = walked.iter().find(|(_, w)| w.any).map(|(n, _)| *n);
+        if viewed || any.is_some() {
+            if super::ask::explains() {
+                let by = any.map_or("a view", |n| self.named(n));
+                eprintln!("can_throw: any promise may reject: {by}");
+            }
             self.walked = walked;
             self.out.promises = None;
             return;
@@ -269,13 +274,7 @@ impl Solver<'_, '_> {
                     && !self.elsewhere(n, &mut hooks);
                 if !known && !all.contains(&t) {
                     if super::ask::explains() {
-                        let of = match n {
-                            Node::Fn(d) => match p.def(d) {
-                                Def::Fn(f) => f.name.as_str(),
-                                _ => "?",
-                            },
-                            _ => "a class's fields",
-                        };
+                        let of = self.named(n);
                         eprintln!(
                             "can_throw: {of} makes promises that reject: {:?}",
                             self.types.kind(t)
@@ -300,6 +299,16 @@ impl Solver<'_, '_> {
             .filter(|(_, d)| d.is_none_or(throws))
             .map(|&(t, _)| held_in_the_end(self.types, t))
             .collect()
+    }
+
+    fn named(&self, n: Node) -> &'_ str {
+        match n {
+            Node::Fn(d) => match self.p.def(d) {
+                Def::Fn(f) => f.name.as_str(),
+                _ => "?",
+            },
+            _ => "a class's fields",
+        }
     }
 
     /// Is `n` called from where no body says it: through a table, or by lowering?

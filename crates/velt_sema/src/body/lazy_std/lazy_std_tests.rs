@@ -162,7 +162,8 @@ fn every_std_definition_lowering_names_is_a_root() {
     // `letGo`: velt_opt's module_state.rs finds the functions that may hand the module lock over
     // by their calls of them; `sliceWide` and `cutWide`: velt_opt's char_cursor.rs lets a loop
     // keep its cursor across calls of them; `ClientGoneError` and `BodyTooLarge`: the classes of an
-    // uncaught error that ends only its task, async_fn/client_gone.rs), never looks up: a call of one is checked code calling
+    // uncaught error that ends only its task, async_fn/client_gone.rs; `promiseNew` and the like:
+    // who may reject a promise the program settles, can_throw/settlers.rs), never looks up: a call of one is checked code calling
     // a checked function.
     const RECOGNIZED: &[(&str, &str)] = &[
         ("std/lang/string/positions", "sliceWide"),
@@ -175,6 +176,10 @@ fn every_std_definition_lowering_names_is_a_root() {
         ("std/lang/hooks/sched_foreign_loop", "letGo"),
         ("std/net/http/client_gone", "ClientGoneError"),
         ("std/net/http/body_too_large", "BodyTooLarge"),
+        ("std/prelude/promise", "promiseNew"),
+        ("std/prelude/promise", "promiseNewResolving"),
+        ("std/prelude/promise", "promiseWithResolvers"),
+        ("std/lang/promise/settle", "settled"),
     ];
     let missing: Vec<_> = (names.iter())
         .filter(|(m, name)| !RECOGNIZED.contains(&(m.as_str(), name.as_str())))

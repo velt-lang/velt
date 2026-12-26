@@ -622,7 +622,7 @@ impl<'p, 't> Solver<'p, 't> {
     }
 
     /// Finds what makes a value of the function type `t` throw.
-    pub(super) fn value(&mut self, t: TyId, chain: u32) {
+    fn value(&mut self, t: TyId, chain: u32) {
         if !self.values.insert(t) {
             return;
         }

@@ -797,8 +797,5 @@ pub enum Intrinsic {
     /// string literal sema writes in an async C function's wrapper (`collect/c_async.rs`), and
     /// any other argument gives 0. Additive.
     NativeThreads,
-    /// std only: `promiseRejectsOfFirst() -> bool`, behind `new Promise`'s promise
-    /// (std/lang/promise/settle.velt): may a promise of the enclosing instance's first type argument
-    /// reject, so that its result slot has room for an error? Known when lowering. Additive.
-    PromiseRejects,
+    PromiseRejects, // std's `promiseRejectsOfFirst` (std/lang/intrinsics/slot.velt).
 }

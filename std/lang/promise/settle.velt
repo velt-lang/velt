@@ -49,8 +49,19 @@ export function settlers<T>(b: usize): Settlers<T> {
   // Kept in locals first: a helper's result stored straight into the record would be taken as
   // stored for every caller of the helper, `runExecutor` included.
   const resolve = resolver<T>(ref.clone(), home);
-  const reject = rejecter<T>(ref.clone(), home);
+  const reject = readRejecter<T>(ref, home);
   return { resolve: resolve, reject: reject };
+}
+
+// The `reject` of `Promise.withResolvers()`; where nobody can reject a promise of a `T`, no code
+// reads it (velt_vir can_throw/settlers.rs), and it holds nothing.
+function readRejecter<T>(ref: shared<BlockRef<T>>, home: u64): (reason: any) => void {
+  if (promiseRejectsOfFirst()) {
+    return rejecter<T>(ref.clone(), home);
+  }
+  return () => {
+    panic("internal error: a promise nobody can reject was rejected");
+  };
 }
 
 // The promise's `resolve`, made on task `home`.
@@ -146,10 +157,7 @@ export function runExecutor<T>(
 }
 
 /** `runExecutor` with an executor that takes no `reject`: only an error it throws rejects. */
-export function runResolving<T>(
-  executor: (resolve: (value: T) => void) => void,
-  b: usize,
-) {
+export function runResolving<T>(executor: (resolve: (value: T) => void) => void, b: usize) {
   const home = velt_sched_task_id();
   const ref = shared(new BlockRef<T>(b, true));
   const resolve = resolver<T>(ref.clone(), home);
