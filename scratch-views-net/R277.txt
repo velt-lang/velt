@@ -1,0 +1,45 @@
+import { channel } from "velt/sync";
+import { installOnWorkers } from "velt/task";
+
+const workers = installOnWorkers({ n: 1 });
+
+class Tool {
+  n = 0;
+}
+
+type Run = () => number;
+type Undo = { run: Run };
+
+class Held {
+  data: unknown = null;
+  more: any = null;
+}
+
+class Bad extends Error {
+  code = "B";
+}
+function put<V>(r: Record<string, V>, k: string, v: V): void {
+  r[k] = v;
+}
+
+async function main() {
+  const tool = new Tool();
+  const all: Record<string, Undo> = {};
+  put<Undo>(all, "cause", { run: () => (tool.n += 1) });
+  const src: any = { a: 1 };
+  const seen = src as Record<string, unknown>;
+  seen["a"] = 2;
+  console.log(seen["a"] as number);
+  const e = new Error("m");
+  e.cause = "why";
+  const line = channel<Error>(1);
+  const other = spawn(async () => {
+    const e = (await line.receive())!;
+    return `${e.message} ${e.cause as string}`;
+  });
+  await line.send(e);
+  const got = await other;
+  console.log(got, all["cause"].run(), tool.n);
+}
+
+await main();
