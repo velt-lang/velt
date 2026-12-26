@@ -97,7 +97,12 @@ fn a_function_put_where_something_else_reaches_it_is_refused() {
         // A caught error's.
         "class E extends Error { constructor(readonly b: Bx) { super(\"e\"); } } try { throw new E(box); } catch (e) { if (e instanceof E) e.b.cb = h; } installOnWorkers(box.cb!);",
     ];
-    check(true, bodies.into_iter().map(|b| (b, program(b))));
+    // The workers run what is installed: one that nothing runs changes nothing.
+    let run = |b: &str| {
+        let kept = b.replacen("installOnWorkers(", "const inst = installOnWorkers(", 1);
+        format!("{kept} await inst.spawnOn(0, async (f: Handler): Promise<string> => await f(1));")
+    };
+    check(true, bodies.into_iter().map(|b| (b, program(&run(b)))));
 }
 
 #[test]
