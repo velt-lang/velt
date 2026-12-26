@@ -32,11 +32,15 @@ const HOOKED: &[&str] = &[
 /// walk, for std's unit (`units::Summaries::body_spans`). Not those lowering and the generators
 /// call by name, which the walk doesn't follow and a whole-program check has checked: the
 /// functions of the prelude and the hooks, and the free functions of the modules lowering looks
-/// into (`lazy_std::named_module`). What std recorded in them stays.
+/// into (`lazy_std::named_module`). What std recorded in them stays. Nor those of the packages in the
+/// unit: a whole-program check has checked every one of theirs, called or not.
 pub(crate) fn body_spans(cx: &Ctx) -> Vec<(DefId, Span)> {
     let mut out = vec![];
     for (i, info) in cx.info.iter().enumerate() {
         let DefInfo::Fn(f) = info else { continue };
+        if !cx.modules[f.module].is_std {
+            continue;
+        }
         let path = cx.modules[f.module].path.as_str();
         let free = f.kind == crate::defs::FnKind::Free;
         if HOOKED.iter().any(|d| path.starts_with(d))

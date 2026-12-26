@@ -192,6 +192,10 @@ impl Assumed {
         let Assumed {
             frozen,
             record_views,
+            record_lost,
+            records_built,
+            // Comes with `records_built`: which casts stop where the others are built.
+            record_stopped: _,
             left_out,
             made_ifaces,
             // How `made_ifaces` was found.
@@ -225,6 +229,8 @@ impl Assumed {
         let all = [
             (!frozen.is_empty(), "freezes a type"),
             (!record_views.is_empty(), "sees an object as a record"),
+            (!record_lost.is_empty(), "writes to a copy of a record"),
+            (*records_built, "builds an object of a record's entries"),
             (!left_out.is_none(), "leaves out a spread's field"),
             (!made_ifaces.is_empty(), "makes an interface's value"),
             (*made_off, "makes interfaces' values"),

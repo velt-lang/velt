@@ -1,0 +1,6 @@
+import { put, sum } from "lib";
+
+type Size = { x: number; w: number };
+const size: Size = { x: 4, w: 2 };
+put(size);
+console.log(sum(size), size.w, size.x);

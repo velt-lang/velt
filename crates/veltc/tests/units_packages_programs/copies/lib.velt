@@ -1,0 +1,9 @@
+export type Point = { x: number };
+
+export function put(o: Point): void {
+  o.x = 3;
+}
+
+export function sum(o: Point): number {
+  return o.x + 1;
+}

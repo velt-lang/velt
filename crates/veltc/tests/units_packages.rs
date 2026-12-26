@@ -536,6 +536,28 @@ fn objects_of_a_type_a_package_has_too_keep_their_properties() {
     check_programs("shapes", &programs);
 }
 
+/// A program that has an object type's values copied to a package's type is refused for a write to that
+/// field in the package, in a function nobody calls too.
+#[test]
+fn a_package_s_uncalled_function_counts_as_a_whole_check_counts_it() {
+    let programs = [
+        ("called", Some("it has errors")),
+        ("uncalled", Some("it has errors")),
+    ];
+    check_programs("copies", &programs);
+}
+
+/// A record cast to an object type that a package's functions take: a view of it, or an object built
+/// from its entries.
+#[test]
+fn a_record_cast_to_a_package_s_type_is_what_it_is_whole() {
+    let programs = [
+        ("built", Some("it builds an object of a record's entries")),
+        ("viewed", Some("it sees objects as other types")),
+    ];
+    check_programs("entries", &programs);
+}
+
 /// Small programs with a package each, by what was wrong of it by units once.
 #[test]
 fn programs_that_differed_by_units_do_what_they_do_whole() {

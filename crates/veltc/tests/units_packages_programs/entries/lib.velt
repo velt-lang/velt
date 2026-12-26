@@ -1,0 +1,15 @@
+export type Point = { x: number };
+export type Flags = { p: number; s?: number };
+
+export function set(o: Flags): string {
+  try {
+    o.p = 5;
+  } catch (e) {
+    return (e as Error).name;
+  }
+  return "set";
+}
+
+export function sum(o: Point): number {
+  return o.x + 1;
+}
