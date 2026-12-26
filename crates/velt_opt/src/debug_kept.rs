@@ -199,10 +199,15 @@ fn is_inlined(funcs: &[vir::Function], helpers: &[bool], i: usize) -> bool {
 
 /// The debug pipeline's last step over a program [`optimize_debug_delta`] changed: its allocator
 /// calls become std's hooks (`heap_calls`), once the driver marked what the start-up check
-/// reaches, as the whole pipeline's last step does after that marking. Only the changed functions
+/// reaches, as the whole pipeline's last step does after that marking. Only the functions `changed`
 /// still call an allocator extern.
-pub fn debug_delta_heap_calls(program: &mut vir::Program) {
-    heap_calls::run(program, false);
+pub fn debug_delta_heap_calls(program: &mut vir::Program, changed: &[usize]) {
+    let of: Vec<_> = changed.iter().map(|&i| vir::FuncId(i as u32)).collect();
+    heap_calls::run_in(program, false, &of);
+    debug_assert!(
+        !heap_calls::run(program, false),
+        "ICE: a kept function calls the allocator"
+    );
 }
 
 /// [`is_inlined`] as the whole run answers it: which of the functions `changed` [`debug_inlined`] would make helpers, the others' as

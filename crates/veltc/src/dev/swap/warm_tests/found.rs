@@ -241,3 +241,21 @@ fn random_edits_that_once_gave_another_program_give_the_cold_one() {
     }
     assert!(warm > 0, "every edit was refused");
 }
+
+/// What a reload leaves for after its answer (`driver::between_saves`) copies and drops programs on
+/// a thread with the compiler's stack: an expression nested deeper than the stack of the thread that asks for it takes.
+#[test]
+fn a_deeply_nested_expression_is_copied_between_saves() {
+    let sum = " + k".repeat(3000);
+    let src = format!(
+        "function deep(k: number): number {{ return k{sum}; }}
+function small(): number {{ return 1; }}
+function main() {{ console.log(deep(1), small()); }}
+"
+    );
+    let mut d = Differential::start(&[("main.velt", &src)]).expect("the program builds");
+    for body in ["return 2 + 1;", "return 3;"] {
+        let out = d.reload(&[("main.velt", &src.replace("return 1;", body))]);
+        assert!(matches!(out, Reload::Warm), "{out:?}");
+    }
+}

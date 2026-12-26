@@ -43,7 +43,7 @@ use sema_stage::{check_loaded, sema_stage};
 use std_load::load_options;
 pub(crate) use std_load::{Served, StdLoad};
 mod warm;
-pub use warm::{compile_for_jit_warm, copy_files};
+pub use warm::{between_saves, compile_for_jit_warm, copy_files};
 pub(crate) mod stamp;
 pub(crate) mod std_cache;
 pub(crate) use std_cache::{
@@ -168,9 +168,9 @@ pub struct Session {
     pub counted_seed: Option<velt_vir::CountedSeed>,
     /// `velt dev`: `Some` asks for the checked program's interface summary, which replaces it
     /// (`velt_sema::interface`). `None`: none is made.
-    pub interfaces: Option<velt_sema::interface::Summary>,
+    pub interfaces: Option<std::sync::Arc<velt_sema::interface::Summary>>,
     /// The running version's, which a warm reload may change by the edited functions alone.
-    pub running: Option<velt_sema::interface::Summary>,
+    pub running: Option<std::sync::Arc<velt_sema::interface::Summary>>,
     /// `velt dev`: keep the check of the program (`velt_sema::KeptCheck`, in [`Session::kept`]),
     /// when it can be kept (dev-warm-front-end.md step 3, "C2").
     pub keep_check: bool,
@@ -555,7 +555,7 @@ fn lower_checked(
     };
     match dev_opt {
         Some(warm::DevOpt::Done(changed)) => {
-            velt_opt::debug_delta_heap_calls(&mut program);
+            velt_opt::debug_delta_heap_calls(&mut program, &changed);
             sess.dev_changed = Some(changed);
         }
         Some(warm::DevOpt::Whole) => warm::optimize_kept(sess, &mut program)?,

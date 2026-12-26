@@ -72,14 +72,14 @@ pub(crate) fn exit_pair(program: &Program) -> Option<(FuncId, FuncId)> {
     Some((find(velt_common::std_hook!(process_exit))?, check))
 }
 
-/// Every call of `endProcess` but `heapExit`'s own becomes a call of `heapExit` ([`exit_pair`]).
-fn exit_calls(program: &mut Program) -> bool {
+/// Every call of `endProcess` in the functions `of` but `heapExit`'s own becomes a call of `heapExit` ([`exit_pair`]).
+fn exit_calls(program: &mut Program, of: &[FuncId]) -> bool {
     let Some((exit, check)) = exit_pair(program) else {
         return false;
     };
     let mut changed = false;
-    for (i, f) in program.funcs.iter_mut().enumerate() {
-        changed |= i != check.0 as usize && exit_calls_in(f, (exit, check));
+    for &i in of.iter().filter(|&&i| i != check) {
+        changed |= exit_calls_in(&mut program.funcs[i.0 as usize], (exit, check));
     }
     changed
 }
@@ -123,22 +123,27 @@ pub(crate) fn pairs(program: &Program) -> Vec<(ExternId, FuncId)> {
 /// the hooks, in an optimized program (`speed`), sends the run-time sizes through the runtime's
 /// own wrapper (module docs). Whether any changed.
 pub(crate) fn run(program: &mut Program, speed: bool) -> bool {
-    let exits = exit_calls(program);
+    let all: Vec<FuncId> = (0..program.funcs.len() as u32).map(FuncId).collect();
+    run_in(program, speed, &all)
+}
+
+/// [`run`] where only the functions `of` may still call an allocator extern: those a reload of
+/// `velt dev` changed, in a program the last run left without such calls.
+pub(crate) fn run_in(program: &mut Program, speed: bool, of: &[FuncId]) -> bool {
+    let exits = exit_calls(program, of);
     let pairs = pairs(program);
     if pairs.is_empty() {
         return (speed && runtime_wrapper(program)) || exits;
     }
     let hooks: Vec<FuncId> = pairs.iter().map(|&(_, h)| h).collect();
     // A hook's own calls stay (it is what they become).
-    let callers = |p: &Program| {
-        (0..p.funcs.len() as u32)
-            .map(FuncId)
-            .filter(|f| !hooks.contains(f))
-            .collect::<Vec<_>>()
-    };
+    let callers: Vec<FuncId> = (of.iter().copied())
+        .filter(|f| !hooks.contains(f))
+        .collect();
+    let before = program.funcs.len() as u32;
     // The wrappers the calls need, made first (they call the hooks, not the externs).
     let mut wrappers = Wrappers::default();
-    for f in callers(program) {
+    for f in &callers {
         for b in &program.funcs[f.0 as usize].blocks {
             if let Some((e, hook)) = paired(&pairs, &b.term) {
                 match wrapped(&program.externs[e.0 as usize], &b.term) {
@@ -158,12 +163,13 @@ pub(crate) fn run(program: &mut Program, speed: bool) -> bool {
         .map(|(e, h)| wrapper_of(program, e, h, ALLOC_WRAPPER));
     let realloc = (wrappers.realloc).map(|(e, h)| wrapper_of(program, e, h, REALLOC_WRAPPER));
     let mut changed = false;
-    for f in callers(program) {
+    for f in &callers {
         let func = &mut program.funcs[f.0 as usize];
         changed |= hook_calls_in(func, &program.externs, &pairs, (alloc, realloc));
     }
     if !speed {
-        let own = hooks.iter().copied().chain(alloc).chain(realloc);
+        let own = (hooks.iter().copied().chain(alloc).chain(realloc))
+            .filter(|f| f.0 >= before || of.contains(f));
         for f in own.collect::<Vec<_>>() {
             flatten(program, f);
         }

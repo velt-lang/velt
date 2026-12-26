@@ -34,7 +34,9 @@ pub fn mark_baseline(program: &mut Program) {
 /// [`mark_baseline`], with `reached` called for each function the check reaches before it is asked
 /// what it reaches itself: a caller that hasn't optimized the program yet does it there.
 pub fn mark_baseline_with(program: &mut Program, reached: &mut dyn FnMut(&mut Program, FuncId)) {
-    let entry = |symbol: &str| crate::mangle::demangle(symbol) == ENTRY;
+    // (Every reload of `velt dev` asks every symbol: the name is looked for before it is demangled.)
+    let entry =
+        |symbol: &str| symbol.contains("cpuStart") && crate::mangle::demangle(symbol) == ENTRY;
     mark_from(program, &entry, reached);
 }
 

@@ -218,9 +218,9 @@ fn warm_inner(
 
 /// The interface summary of `checked`, where the session asks for one and has none yet.
 pub(super) fn summarize(sess: &mut Session, checked: &hir::Program) {
-    if (sess.interfaces.as_ref()).is_some_and(|s| *s == Default::default()) {
+    if (sess.interfaces.as_ref()).is_some_and(|s| **s == Default::default()) {
         let t = Instant::now();
-        sess.interfaces = Some(velt_sema::interface::Summary::of(checked));
+        sess.interfaces = Some(velt_sema::interface::Summary::of(checked).into());
         sess.record("interfaces", t);
     }
 }
@@ -326,6 +326,30 @@ pub(super) enum DevOpt {
     Done(Vec<usize>),
 }
 
+/// What a reload leaves for after its answer, when nobody waits: the copy of the kept check for the
+/// next one, and the checked programs it is done with to drop. On a thread with the compiler's
+/// stack: copying and dropping go down a program's expressions as deep as they nest.
+pub fn between_saves(
+    kept: Option<&mut velt_sema::KeptCheck>,
+    lowering: Option<&mut velt_vir::KeptLowering>,
+) {
+    let work = || {
+        if let Some(lowering) = lowering {
+            lowering.settle();
+        }
+        if let Some(kept) = kept {
+            kept.prepare();
+        }
+    };
+    // Without a thread the next reload does it.
+    let _ = std::thread::scope(|s| {
+        (std::thread::Builder::new().name("velt-between-saves".into()))
+            .stack_size(super::pipeline::PIPELINE_STACK_BYTES)
+            .spawn_scoped(s, work)
+            .map(|t| t.join())
+    });
+}
+
 /// Lowering for `velt dev` (dev-warm-front-end.md step 3 "E"): a warm reload's program into the
 /// kept lowering (`Session::splice_files`), applied to the last version's optimized program
 /// (`Session::dev_program`), whose changed functions alone are optimized; or a program lowered
@@ -340,7 +364,7 @@ pub(super) fn lower_kept(
     let ready = sess.dev_program.is_some() && sess.debug_kept.is_some();
     if let Some((files, kept)) = (sess.splice_files.take()).zip(sess.kept_lowering.take()) {
         if let Some(program) = hir.take_if(|_| ready) {
-            match kept.splice(program, &files, lower_opts) {
+            match kept.splice(program, sess.interfaces.clone(), &files, lower_opts) {
                 Ok((delta, kept)) => match apply(sess, delta) {
                     Ok((p, changed)) => {
                         sess.counted_seed = Some(kept.seed().clone());
@@ -373,7 +397,7 @@ pub(super) fn lower_kept(
     };
     let (p, seed, kept) = velt_vir::KeptLowering::lower(program, lower_opts)?;
     sess.counted_seed = Some(seed);
-    sess.kept_lowering = Some(kept);
+    sess.kept_lowering = Some(kept.with_interfaces(sess.interfaces.clone()));
     Ok(Some((p, DevOpt::Whole)))
 }
 

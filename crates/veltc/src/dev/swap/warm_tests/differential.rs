@@ -28,7 +28,7 @@ pub(super) struct Differential {
     /// The symbols of the functions the last warm reload lowered again, when it was spliced.
     pub(super) again: Vec<String>,
     /// The running version's interfaces (`Carried::interfaces`).
-    pub(super) interfaces: Option<velt_sema::interface::Summary>,
+    pub(super) interfaces: Option<std::sync::Arc<velt_sema::interface::Summary>>,
     /// The running version's sources (`Carried::own`): a body edited back to the kept check's
     /// text is still lowered again (`edits::located_since`).
     pub(super) last_own: Option<Snapshot>,
@@ -195,6 +195,17 @@ impl Differential {
         self.last = warm.debug_kept.take().map(|k| (program.clone(), k));
         let prev = self.last_own.as_ref().or(Some(&self.base));
         self.last_own = Some(Snapshot::of_build_after(&warm, &self.opts.input, prev));
+        // The reload after this one takes the copy made between saves; the first made its own.
+        // Asked for by a thread with little stack, as a program's main thread may have.
+        let (kept, lowering) = (self.kept.as_mut(), self.lowering.as_mut());
+        std::thread::scope(|s| {
+            (std::thread::Builder::new().stack_size(256 << 10))
+                .spawn_scoped(s, || driver::between_saves(kept, lowering))
+                .expect("a thread")
+                .join()
+                .expect("no panic");
+        });
+        assert!((self.kept.as_ref()).is_some_and(velt_sema::KeptCheck::is_prepared));
         let mut cold = Session::new();
         // As the dev loop builds it: a lowering that is kept makes one pass less (`passes.rs`).
         cold.keep_lowering = true;
