@@ -681,4 +681,5 @@ console.log(g(), await all[0]());
     assert_eq!(String::from_utf8_lossy(&out.stdout), "1 2\n", "{said}");
     assert!(said.contains("std's unit loaded from disk"), "{said}");
     assert!(!said.contains("whole-program"), "{said}");
+    assert!(!said.contains("can't serve"), "{said}");
 }

@@ -330,9 +330,8 @@ fn moves_in_loops_and_branches() {
 #[test]
 fn try_catch_moves_are_joined() {
     let p = ok_src(
-        "class E { m: string = \"e\"; }
-         function take(s: i64[]): i64[] { return s; }
-         function risky(): i64 { throw new E(); }
+        "function take(s: i64[]): i64[] { return s; }
+         function risky(): i64 { throw new Error(\"e\"); }
          function main() { const s: i64[] = [1]; try { take(s); risky(); } catch (e) { console.log(s); } }",
     );
     assert_eq!(shares(func(&p, "main")), 1);

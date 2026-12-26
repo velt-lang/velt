@@ -139,11 +139,6 @@ fn each_construct_is_found_where_live_code_has_it() {
             &[Format],
         ),
         (
-            "a class thrown and not caught",
-            "class P { x = 1; }\nfunction main() { throw new P(); }",
-            &[Format],
-        ),
-        (
             "a class printed",
             "class P { x = 1; }\nfunction main() { console.log(new P()); }",
             &[Format],
@@ -170,31 +165,6 @@ fn each_construct_is_found_where_live_code_has_it() {
             "function t<T extends { x: i64 }>(v: T[\"x\"]): string { return `${v}`; }\n\
              function main() { const s = t<{ x: i64 }>(1); if (s == \"\") { return; } }",
             &[TextInt, TextUint, Format],
-        ),
-        (
-            "a promise that may reject with an integer, with no `throws` written on a function",
-            "function f(p: Promise<string, i32>) { }\nfunction main() { }",
-            &[Format],
-        ),
-        (
-            "an integer thrown and not caught",
-            "function main() { throw 5 as i32; }",
-            &[Format],
-        ),
-        (
-            "an integer thrown and not caught, in an async function",
-            "async function main() { throw 5 as i32; }",
-            &[Format],
-        ),
-        (
-            "a function declared to throw an integer, whose body doesn't",
-            "function f(): void throws i32 {}\nfunction main() { f(); }",
-            &[Format],
-        ),
-        (
-            "main declared to throw an integer, whose body doesn't",
-            "function main(): void throws i32 {}",
-            &[Format],
         ),
     ] {
         let present = after_check(src, || BEFORE_HOOKS.get());

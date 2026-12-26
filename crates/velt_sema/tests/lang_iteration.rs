@@ -58,43 +58,33 @@ fn bool_discriminants_narrow_as_conditions() {
 fn for_of_over_an_iterable_throws_what_next_throws() {
     ok_src(&format!(
         "{RANGE}
-         function sum<E>(xs: Iterable<i64, E>): i64 throws E {{
+         function sum(xs: Iterable<i64>): i64 {{
            let s = 0; for (const x of xs) {{ s += x; }} return s; }}
          function main() {{ for (const x of new Range(3)) {{ console.log(x); }} console.log(sum(new Range(2))); }}"
     ));
     let r = err_src(
         "class Bad extends Error {}
-         class It implements Iterator<i64, Bad> {
+         class It implements Iterator<i64> {
            next(): IteratorResult<i64> throws Bad { throw new Bad(\"x\"); } }
-         class Src implements Iterable<i64, Bad> {
-           [Symbol.iterator](): Iterator<i64, Bad> { return new It(); } }
+         class Src implements Iterable<i64> {
+           [Symbol.iterator](): Iterator<i64> { return new It(); } }
          function f(s: Src): i64 throws never { let n = 0; for (const x of s) { n += x; } return n; }
          function main() {}",
     );
-    assert!(r.contains("`f` throws `Bad`"), "{r}");
+    assert!(
+        r.contains("`f` is written `throws never`, but what this calls may throw"),
+        "{r}"
+    );
 }
 
 #[test]
-fn interface_throws_may_name_the_interface_parameters_only() {
-    let r = err_src(
+fn a_class_may_throw_where_its_interface_says_nothing() {
+    ok_src(
         "class Bad extends Error {}
          class It implements Iterator<i64> {
            next(): IteratorResult<i64> throws Bad { throw new Bad(\"x\"); } }
          function main() {}",
     );
-    assert!(
-        r.contains("`It.next` throws `Bad`, but `Iterator.next` does not allow it"),
-        "{r}"
-    );
-    assert!(r.contains("implement `Iterator` with `Bad` as `E`"), "{r}");
-    let r = err_src(
-        "class Base<E> { m(): void throws E {} }
-         class Sub extends Base<i64> { override m(): void {} }
-         function main() {}",
-    );
-    // Once, though the groups are built again after the check (`throws::infer_all`).
-    let msg = "the `throws` clause of an overridden method cannot mention type parameters";
-    assert_eq!(r.matches(msg).count(), 1, "{r}");
 }
 
 #[test]
@@ -176,30 +166,6 @@ fn iterator_result_takes_no_return_type() {
     );
 }
 
-#[test]
-fn a_plain_next_returning_a_promise_implements_async_iterator() {
-    // `next()` without `async`, returning its promise as Node's stream iterator does: the
-    // interface's promise error is its `E` in the implementing type (`Error` here).
-    const IT: &str = "class It implements AsyncIterator<i64, Error> {
-           n: i64 = 0;
-           next(): Promise<IteratorResult<i64>, ERR> {
-             this.n += 1;
-             if (this.n > 2) { return Promise.resolve<IteratorResult<i64>>({ done: true }); }
-             return Promise.resolve<IteratorResult<i64>>({ done: false, value: this.n });
-           } }
-         class Src implements AsyncIterable<i64, Error> {
-           [Symbol.asyncIterator](): AsyncIterator<i64, Error> { return new It(); } }
-         async function main(): Promise<void> {
-           for await (const x of new Src()) { console.log(x); } }";
-    ok_src(&IT.replace("ERR", "Error"));
-    // Another error type than the interface's is still a different signature.
-    let r = err_src(&IT.replace("ERR", "string"));
-    assert!(
-        r.contains("method `next` has a different signature than required by `AsyncIterator`"),
-        "{r}"
-    );
-}
-
 /// A value implementing the expected interface with other type arguments is named in a note, with
 /// the article its type takes; for `Set`'s algebra the note names the limit (#3820).
 #[test]
@@ -209,7 +175,7 @@ fn another_element_type_is_named_in_the_note() {
          function main() { console.log(sum(new Set<string>([\"a\"]))); }",
     );
     assert!(
-        r.contains("`Set<string>` is an `Iterable<string, never>`, not an `Iterable<f64, never>`"),
+        r.contains("`Set<string>` is an `Iterable<string>`, not an `Iterable<f64>`"),
         "{r}"
     );
     let r = err_src(

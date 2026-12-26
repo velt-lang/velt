@@ -288,17 +288,17 @@ fn a_function_is_skipped_unless_a_program_could_tell() {
         ("callsOne", both, &["ProbeError"]),
         ("callsOther", both, &["OtherError"]),
         ("recursive", both, &["ProbeError"]),
-        ("usesBase", both, &["ProbeError"]),
+        ("usesBase", both, &["Error"]),
         ("changes", both, &[]),
-        ("awaitsOwn", both, &[]),
+        ("awaitsOwn", both, &["Error"]),
         // It runs a hook (of `[...s]`), whose module nothing imports.
         ("points", CLOSED_BEYOND | SKIPS_BEYOND, &[]),
         ("callsPoints", CLOSED_BEYOND | SKIPS_BEYOND, &[]),
         // What it throws is a program's to say.
-        ("throughInterface", 0, &["ProbeError"]),
-        ("throughValue", 0, &[]),
-        ("walks", 0, &[]),
-        ("awaits", 0, &[]),
+        ("throughInterface", 0, &["Error"]),
+        ("throughValue", 0, &["Error"]),
+        ("walks", 0, &["Error"]),
+        ("awaits", 0, &["Error"]),
         // What it throws is known, but its body is looked at: it holds code of the program.
         ("generic", closed, &[]),
         // In std, a call through `any` throws nothing but in the modules `any_calls` lists.
@@ -423,7 +423,7 @@ fn a_program_that_brings_code_std_runs_is_checked_with_the_bodies() {
     ] {
         for base in ["Error", "ProbeError"] {
             let some = extends(base, body);
-            assert!(has(&some, "textOfError"), "{base} {body}: {some:?}");
+            assert!(all.iter().all(|f| has(&some, f)), "{base} {body}: {some:?}");
         }
     }
     for body in [

@@ -237,7 +237,7 @@ const PROXY_GET: &str = r#"
 const p: any = new Proxy({ a: 1 }, {
   get(t, k, r) {
     if (k === "bad") {
-      throw "a string";
+      throw new Error("a string");
     }
     return Reflect.get(t, k, r);
   },
@@ -245,7 +245,7 @@ const p: any = new Proxy({ a: 1 }, {
 try {
   console.log(p.bad);
 } catch (e) {
-  console.log("caught", e);
+  console.log("caught", e.message);
 }
 "#;
 
@@ -371,7 +371,7 @@ const OVERRIDES_REJECT: &str = r#"
 class IoError extends Error {}
 
 abstract class Source {
-  abstract read(): Promise<number[], IoError>;
+  abstract read(): Promise<number[]>;
   abstract text(): Promise<string>;
 }
 
@@ -381,7 +381,7 @@ class Disk extends Source {
     super();
     this.fail = fail;
   }
-  async read(): Promise<number[], IoError> {
+  async read(): Promise<number[]> {
     if (this.fail) {
       throw new IoError("read failed");
     }
@@ -403,8 +403,7 @@ async function show(s: Source, text: bool): Promise<void> {
       console.log((await s.read()).length);
     }
   } catch (e) {
-    const io: IoError = e;
-    console.log(`caught ${io.message}`);
+    console.log(`caught ${e instanceof IoError ? e.message : "another"}`);
   }
 }
 

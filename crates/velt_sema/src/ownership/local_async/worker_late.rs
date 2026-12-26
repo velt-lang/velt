@@ -46,7 +46,7 @@ use super::settled::asking;
 use super::targets::{held_adts, Literals};
 use super::worker_awaits::{call_at, held_calls, Call, Held, HeldCalls, Mode};
 use super::worker_callbacks::named_fn;
-use super::worker_caught::{holds_promise, Caught};
+use super::worker_caught::{holds_promise, says_no_error, Caught};
 use super::worker_implicit::{as_function, called_by_std, initializers, method_key};
 use super::worker_places::{in_loop, place, statement_start};
 use super::worker_roots::{app_fn, app_props, app_slot, call_targets, Returns};
@@ -536,7 +536,7 @@ impl Before {
             if !seen.insert(c) || self.cuts.contains_key(&c) {
                 continue;
             }
-            if matches!(c, Code::Fn(d) if cx.throws_unsaid(d)) {
+            if matches!(c, Code::Fn(d) if says_no_error(cx, d)) {
                 continue;
             }
             for u in self.uses.of(c).to_vec() {

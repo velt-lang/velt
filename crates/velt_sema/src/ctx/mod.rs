@@ -732,8 +732,8 @@ pub(crate) struct Ctx<'m> {
     pub cause_given: std::cell::OnceCell<bool>,
     /// What the program's `Promise.any` calls may be rejected with (`names_errors.rs`).
     pub any_reasons: std::cell::OnceCell<Option<Vec<TyId>>>,
-    /// May a `throw` of the program be given a value that is no error (`names_errors.rs`)?
-    pub values_thrown: std::cell::OnceCell<bool>,
+    /// The types of the values that are no errors and that the program throws (`names_errors.rs`).
+    pub values_thrown: std::cell::OnceCell<Option<Vec<TyId>>>,
     /// The program's functions that may move elements (`body::element_movers`): found when first
     /// asked.
     pub(crate) element_movers: std::cell::OnceCell<crate::body::element_movers::Movers>,

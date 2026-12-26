@@ -1,0 +1,26 @@
+// A value that is no error, given to a generator's `throw`, may be a part of what the `RwLock`
+// holds: no caught `Error` leaves the `read` callback of such a program (#7066).
+class Store {
+  xs: number[] = [1];
+}
+
+function* steps(): Generator<number> {
+  yield 1;
+}
+
+function main() {
+  const lk = new RwLock(new Store());
+  const errs: Error[] = [];
+  lk.read((s) => {
+    const g = steps();
+    try {
+      g.next();
+      g.throw(s.xs);
+    } catch (e) {
+      errs.push(e);
+    }
+  });
+  console.log(errs.length, errs[0].message);
+}
+
+main();

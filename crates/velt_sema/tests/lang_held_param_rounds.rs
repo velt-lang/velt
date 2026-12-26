@@ -9,7 +9,7 @@ mod common;
 use common::programs::ok_src;
 
 const PROGRAM: &str = r#"
-async function there<T>(work: () => T throws Error): Promise<T, Error> { return work(); }
+async function there<T>(work: () => T): Promise<T> { return work(); }
 async function id<T>(v: T): Promise<T> { return v; }
 async function through<T>(v: T): Promise<T> { return await id(v); }
 class Box<T> {

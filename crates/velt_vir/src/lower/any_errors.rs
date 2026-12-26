@@ -252,18 +252,24 @@ impl FnLower<'_, '_> {
                         let n = f.body.locals[p.local.0 as usize].name.clone();
                         (n, p.ty)
                     });
-                    Some((ps.collect::<Vec<_>>(), f.ret))
+                    Some((ps.collect::<Vec<_>>(), f.ret, f.is_async && !f.is_generator))
                 }
                 _ => None,
             });
-            let Some((ps, ret)) = sig else {
+            let Some((ps, ret, is_async)) = sig else {
                 parts.push(format!("{name}(...args: any[]): any"));
                 continue;
             };
             let ps: Vec<String> = (ps.into_iter())
                 .map(|(n, t)| format!("{n}: {}", self.ts_name(t, open)))
                 .collect();
-            let ret = self.ts_name(ret, open);
+            let ret = match (is_async, self.cx.kind(ret)) {
+                // An async function's `ret` is what its promise resolves to.
+                (true, k) if !matches!(k, TyKind::Promise(..)) => {
+                    format!("Promise<{}>", self.ts_name(ret, open))
+                }
+                _ => self.ts_name(ret, open),
+            };
             parts.push(format!("{name}({}): {ret}", ps.join(", ")));
         }
         match parts.is_empty() {

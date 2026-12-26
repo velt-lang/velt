@@ -285,20 +285,17 @@ for (const i of [0, 1]) {
 
 #[test]
 fn rejecting_promises_stored_into_promise_types_written_without_errors_take_one_round() {
-    // Checked again with the solved sets: the `new Promise` one as often as without variables.
-    for (i, (p, n)) in REASONS.into_iter().zip([2, 3, 2, 2]).enumerate() {
-        assert_eq!(rounds(p), n, "reasons program {i}");
+    for (i, p) in REASONS.into_iter().enumerate() {
+        assert_eq!(rounds(p), 1, "reasons program {i}");
     }
     for (i, p) in [P0, P1, P2, P3, P4].into_iter().enumerate() {
         assert_eq!(rounds(p), 1, "program P{i}");
     }
-    // The callbacks' reasons are values of the variables' type ([`REASONS`]): as often as
-    // without variables.
-    assert_eq!(rounds(P5), 3);
+    assert_eq!(rounds(P5), 1);
     for (i, p) in [C0, C1, C2, C3].into_iter().enumerate() {
         assert_eq!(rounds(p), 1, "program C{i}");
     }
-    assert_eq!(rounds(GROWS), 2);
+    assert_eq!(rounds(GROWS), 1);
     // A handler casting the reason of a promise that never rejects: its set is solved empty, as
     // the one round assumed (#3924).
     assert_eq!(rounds(NEVER_REASON), 1);

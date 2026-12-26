@@ -20,8 +20,14 @@ pub(crate) fn default_fns(cx: &mut Ctx) {
     if cx.any.is_none() || cx.units_stage == crate::units::Stage::Std {
         return;
     }
+    // By units, the arrows of a user module come after std's unit, whose records stay unread.
+    let first = match cx.units_stage {
+        crate::units::Stage::App => cx.unit_base,
+        _ => 0,
+    };
     let fns = crate::body::lazy_std::defs_of(cx, crate::units::kind::FN);
-    for d in fns.into_iter().map(|i| DefId(i as u32)) {
+    let fns = (fns.into_iter().map(|i| DefId(i as u32))).filter(|d| d.0 >= first);
+    for d in fns {
         let DefInfo::Fn(f) = &cx.info[d.0 as usize] else {
             continue;
         };
