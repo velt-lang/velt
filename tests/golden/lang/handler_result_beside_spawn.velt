@@ -1,0 +1,47 @@
+// An async handler that changes what it captured, given where a function returning `unknown` is
+// expected, and a promise of nothing held as `unknown`: neither goes to the task spawned beside
+// them, which gets functions of its own. The program was refused.
+// Node twin: handler_result_beside_spawn.mjs.
+type Attr = string | number | null | ((e: number) => unknown);
+
+class View {
+  constructor(readonly attrs: Map<string, Attr>) {}
+
+  press(): unknown {
+    const f = this.attrs.get("onPress");
+    return typeof f === "function" ? f(1) : null;
+  }
+}
+
+async function work(f: (n: number) => number): Promise<number> {
+  return f(1);
+}
+
+async function text(f: (n: number) => string): Promise<string> {
+  return f(2);
+}
+
+async function kind(v: any): Promise<string> {
+  return typeof v;
+}
+
+async function main(): Promise<void> {
+  const waiting: string[] = [];
+  const view = new View(
+    new Map<string, Attr>([
+      [
+        "onPress",
+        async () => {
+          waiting.push("pressed");
+          await null;
+        },
+      ],
+    ]),
+  );
+  const pressed = view.press();
+  console.log(await spawn(work((n) => n + 1)), await spawn(text((n) => `n${n}`)));
+  await (pressed as Promise<void>);
+  console.log(waiting, await spawn(kind({ a: 1 })));
+}
+
+await main();
