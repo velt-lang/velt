@@ -1,0 +1,35 @@
+// Row for #7470: as counted.velt, given on by a function that calls itself.
+interface Look {
+  intensity?: number;
+  size?: number;
+}
+
+function give(l: Light, p: Look, times: number): void {
+  if (times > 1) {
+    give(l, p, times - 1);
+  }
+  l.set(p);
+}
+
+class Light {
+  intensity = 0;
+  size = 0;
+  set(p: Look): void {
+    if (p.intensity !== undefined) {
+      this.intensity = p.intensity;
+    }
+    if (p.size !== undefined) {
+      this.size += p.size;
+    }
+  }
+}
+
+const seen: any = { intensity: 2, more: 1 };
+const view: Look = seen;
+view.intensity = 3;
+
+const l = new Light();
+for (let i = 0; i < 10000000; i++) {
+  give(l, { intensity: i }, 2);
+}
+console.log(l.intensity, l.size, seen.intensity);

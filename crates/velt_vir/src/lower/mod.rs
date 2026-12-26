@@ -113,6 +113,7 @@ mod fault_variants;
 mod field_absent;
 mod frozen_mark;
 mod kept;
+mod kept_params;
 mod passes;
 mod view_record;
 pub use boxing::CountedSeed;
@@ -185,6 +186,7 @@ mod for_of;
 mod for_of_shared;
 mod foreign;
 mod frame_envs;
+mod frame_literals;
 mod keep_pretest;
 mod known_branch;
 mod known_calls;
@@ -468,11 +470,9 @@ struct FnLower<'c, 'h> {
     /// While lowering the arguments of a call to a `Work::Frozen` instance: frozen arguments
     /// are borrowed as they are (frozen.rs).
     frozen_args: bool,
-    /// The `BoxHold` the projection being lowered hands to the projection site lowered next
-    /// (async_fn/sync.rs `projection_base`), which takes it.
+    /// The `BoxHold` a projection hands to the site lowered next (sync.rs `projection_base`).
     proj_hold: Option<async_fn::BoxHold>,
-    /// The element read lowered next was tested for being there: the address of its index
-    /// expression (tested_element.rs).
+    /// The address of the index expression of a tested element read next (tested_element.rs).
     element_there: Option<usize>,
     /// The use of the field read lowered next, by its span, for the message of its slot test, and
     /// (`unset_deref`) the field read lowered next whose use reads through it (unset_reads.rs).
@@ -559,6 +559,8 @@ struct FnLower<'c, 'h> {
     /// The arguments being lowered (bit `i`: `args[i]`) that are the reader's containers a
     /// call changing the caller's containers changes (caller_stores.rs `kept_args_of`).
     kept_args: u64,
+    /// The literal lowered next has its box in the frame (frame_literals.rs).
+    framed: bool,
     /// The arguments being lowered (bit `i`: `args[i]`) the callee may change although they are
     /// passed `Borrow` (a modified param of a function also used as a value, call.rs
     /// `call_def`): they stay where they are, not held against later arguments.
@@ -584,8 +586,7 @@ struct FnLower<'c, 'h> {
     apart_ret: Option<TyId>,
     /// The next call of the executor's own promises leaves its plain result (`awaited_leaf`).
     raw_leaf: bool,
-    /// The error routed is what an awaited promise rejected with (any_promise_cast.rs
-    /// `mistyped_reason`).
+    /// The error routed is an awaited promise's rejection (any_promise_cast.rs `mistyped_reason`).
     awaited_error: bool,
     /// The function is `Glue::AnyErrorInto`, whose tests are its code (widen.rs).
     in_any_error_glue: bool,
@@ -601,8 +602,7 @@ struct FnLower<'c, 'h> {
     /// The next promise conversion lowered is an operand's before a later one that awaits: its
     /// wrapper awaits a view of the promise (async_fn/widen.rs, all_early.rs `converted_early`).
     view_widen: bool,
-    /// The last argument of the call lowered next is a generic rest's tuple, passed as its
-    /// elements (`rest_tuple_args.rs`).
+    /// The next call's last argument is a generic rest's tuple, by element (rest_tuple_args.rs).
     spread_last: bool,
     /// While lowering a stabilized borrow (stabilize.rs): every counted object a place
     /// projection goes through is retained until the end of the statement.
