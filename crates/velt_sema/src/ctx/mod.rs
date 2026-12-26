@@ -269,8 +269,7 @@ pub(crate) struct Ctx<'m> {
     /// The classes that declare a `valueOf()` of their own, found when there were this many
     /// definitions (body/expr/concat_sub_value_of.rs).
     pub value_of_classes: (usize, Vec<DefId>),
-    /// The classes of the program that declare a `[Symbol.toPrimitive]`, found when there were
-    /// this many definitions (body/expr/to_primitive_text.rs).
+    /// The same of a `[Symbol.toPrimitive]` (body/expr/to_primitive_text.rs).
     pub to_primitive_classes: (usize, Vec<DefId>),
     /// The functions that may run code of the program not known where they are called, and the
     /// classes whose conversion to text, a number or JSON may run a hook (`toString`, `valueOf`,
@@ -289,6 +288,7 @@ pub(crate) struct Ctx<'m> {
     pub var_union_matches: bool,
     pub module_slots: Vec<DefId>, // module state, in initialization order (module_state.rs)
     pub lock_free_callbacks: FxHashSet<DefId>, // locked_props.rs
+    pub viewless_callbacks: FxHashSet<DefId>, // locked_plain.rs
     pub module_scripts: Vec<DefId>, // imported modules' top-level statements (module_scripts.rs)
     pub promoted_consts: FxHashSet<Span>, // `const`s kept in module state (module_chunks.rs)
     pub asserted_rmw: FxHashSet<Span>, // `e! op= v` / `e!++` whose read is `e!` (asserted_targets.rs)

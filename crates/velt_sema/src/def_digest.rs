@@ -374,7 +374,7 @@ impl Ty {
 pub type DefSet = std::collections::HashSet<DefId>;
 
 /// The program's sets of definitions that say something of each: part of its digest.
-pub fn sets_of_defs(p: &Program) -> [(&'static str, &DefSet); 11] {
+pub fn sets_of_defs(p: &Program) -> [(&'static str, &DefSet); 12] {
     [
         ("assigned_objects", &p.assigned_objects),
         ("kept_closures", &p.kept_closures),
@@ -386,6 +386,7 @@ pub fn sets_of_defs(p: &Program) -> [(&'static str, &DefSet); 11] {
         ("weak_crossed", &p.weak_crossed),
         ("arg_free_generic_fns", &p.arg_free_generic_fns),
         ("lock_free_callbacks", &p.lock_free_callbacks),
+        ("viewless_callbacks", &p.viewless_callbacks),
         ("unchecked", &p.unchecked),
     ]
 }
