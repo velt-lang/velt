@@ -1,0 +1,46 @@
+// What is changed before the install, only read after it, or of an object no installed handler
+// has, isn't a change the workers miss (#7376). `node` prints the same.
+import { installOnWorkers } from "velt/task";
+
+type Cfg = { v: number };
+type Handler = (n: number) => Promise<string>;
+
+class App {
+  cfgs: Cfg[] = [];
+  use(c: Cfg): App {
+    this.cfgs.push(c);
+    return this;
+  }
+  *all(): Generator<Cfg> {
+    yield* this.cfgs;
+  }
+  handler(): Handler {
+    return async (n: number) => {
+      let sum = n;
+      for (const c of this.all()) sum += c.v;
+      return `${sum}`;
+    };
+  }
+}
+
+function handlerOf(app: App): Handler {
+  return app.handler();
+}
+
+async function main() {
+  const app = new App();
+  const first: Cfg = { v: 1 };
+  app.use(first).use({ v: 10 });
+  first.v = 2;
+  const installed = installOnWorkers(handlerOf(app));
+  console.log(await installed.spawnOn(0, async (h: Handler): Promise<string> => await h(100)));
+  console.log(app.cfgs.length, first.v);
+
+  // Its handler is called here and never installed.
+  const other = new App();
+  const h = handlerOf(other);
+  console.log(await h(1));
+  other.use({ v: 5 });
+  console.log(await h(1));
+}
+main();
