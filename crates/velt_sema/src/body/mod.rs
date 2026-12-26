@@ -192,7 +192,9 @@ use crate::hir::{self, DefId, LocalDef, LocalId, TyId};
 use crate::resolve::TyEnv;
 
 pub(crate) use added_bodies::check_added;
-pub(crate) use defaults::{gives_nothing, iface_defaults, param_defaults};
+pub(crate) use defaults::{
+    gives_nothing, iface_defaults, iface_defaults_before_bodies, param_defaults,
+};
 pub(crate) use driver::{check_bodies, ensure_body, ensure_global, finish_bodies, printable};
 pub(crate) use expr::proxy_field_errors::settle_program_facts;
 pub(crate) use expr::{arrays_written_again, REPORTED};

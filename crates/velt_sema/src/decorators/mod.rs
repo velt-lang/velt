@@ -112,7 +112,19 @@ pub(crate) fn decl_of<'m>(f: &FnInfo<'m>) -> Option<&'m ast::FnSig> {
 
 /// Check every declaration of a decorator, and every use, of the definitions from `from` on (a
 /// whole program's from 0, std modules added during the check from where they start).
-pub(crate) fn check<'m>(cx: &mut Ctx<'m>, from: u32) {
+pub(crate) fn check(cx: &mut Ctx, from: u32) {
+    check_from(cx, from, false);
+}
+
+/// Checks the uses on the functions from `from` on before a signature asks for the result of a
+/// function (`ReturnType<typeof f>`), whose body is checked then: it reads what they say (the CPU
+/// features of a function it calls, a function marked `@gpu`, the variant a call takes). Not those
+/// on a function whose own signature waits: [`check`] does them, with the rest.
+pub(crate) fn check_before_bodies(cx: &mut Ctx, from: u32) {
+    check_from(cx, from, true);
+}
+
+fn check_from<'m>(cx: &mut Ctx<'m>, from: u32, before_bodies: bool) {
     let mut properties = AbstractProperties::default();
     let roles = known::Roles::find(cx);
     let export_role = export::role(cx);
@@ -129,7 +141,10 @@ pub(crate) fn check<'m>(cx: &mut Ctx<'m>, from: u32) {
                 };
                 let decorated = !sig.decorators.is_empty()
                     || sig.params.iter().any(|p| !p.decorators.is_empty());
-                if sig.is_decorator {
+                if before_bodies && cx.sigq.deferred_sigs.contains_key(&d) {
+                    continue;
+                }
+                if sig.is_decorator && !before_bodies {
                     check_declaration(cx, d, module, sig);
                 }
                 if decorated
@@ -147,7 +162,7 @@ pub(crate) fn check<'m>(cx: &mut Ctx<'m>, from: u32) {
                     crate::gpu::check_mark(cx, gpu_roles, d, sig);
                 }
             }
-            DefInfo::Adt(a) => {
+            DefInfo::Adt(a) if !before_bodies => {
                 let (module, Some(decl)) = (a.module, a.decl.get()) else {
                     continue;
                 };
@@ -163,7 +178,7 @@ pub(crate) fn check<'m>(cx: &mut Ctx<'m>, from: u32) {
                     acyclic::check(cx, d);
                 }
             }
-            DefInfo::Enum(e) => {
+            DefInfo::Enum(e) if !before_bodies => {
                 let Some(decl) = e.decl.filter(|e| !e.decorators.is_empty()) else {
                     continue;
                 };
