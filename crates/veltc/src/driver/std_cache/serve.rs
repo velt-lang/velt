@@ -111,7 +111,9 @@ pub(in crate::driver) fn serve(
         compiled = stored.len();
         found.extend(stored);
         let symbols = found.iter().map(|(i, _)| program.funcs[*i].symbol.as_str());
-        made::add(cache, &cg.target, symbols);
+        if !made::add(cache, &cg.target, symbols) {
+            UNSTORED.fetch_add(compiled.max(1), Ordering::Relaxed);
+        }
     }
     let catches = super::prebuilt_pair::catches(program);
     place.clear();

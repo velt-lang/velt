@@ -212,6 +212,54 @@ fn a_warm_up_whose_objects_are_not_stored_is_made_again() {
     assert!(!entries(&cache).is_empty(), "{err}");
 }
 
+/// A program that fails because the disk is full is no program that doesn't compile: the next warm-up
+/// builds it. Files may be 4 MB here, as on a disk with no more room, which the program whose text is
+/// longer doesn't get by with, and the small one does.
+#[cfg(unix)]
+#[test]
+fn a_warm_up_without_room_is_made_again() {
+    use std::os::unix::process::CommandExt;
+    const MOST: libc::rlim_t = 4 << 20;
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    let cache = dir.join("cache");
+    std::fs::create_dir_all(dir.join("share/warm")).unwrap();
+    std::fs::write(dir.join("share/warm/a.velt"), PROGRAM).unwrap();
+    let long = format!("console.log(\"{}\".length);\n", "long ".repeat(1 << 20));
+    std::fs::write(dir.join("share/warm/b.velt"), long).unwrap();
+    let warm = |full: bool| {
+        let mut cmd = crate::no_window::command(env!("CARGO_BIN_EXE_velt"));
+        cmd.args(["cache", "warm"])
+            .current_dir(dir)
+            .env("VELT_UNITS", "off")
+            .env("VELT_BUILD_CACHE", &cache)
+            .env("VELT_SHARE", dir.join("share"));
+        if full {
+            // SAFETY: both calls are async-signal-safe and touch no memory of the parent.
+            unsafe {
+                cmd.pre_exec(|| {
+                    let most = libc::rlimit {
+                        rlim_cur: MOST,
+                        rlim_max: MOST,
+                    };
+                    // A write past it fails then, and doesn't end the process.
+                    libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+                    libc::setrlimit(libc::RLIMIT_FSIZE, &most);
+                    Ok(())
+                });
+            }
+        }
+        let out = cmd.output().unwrap();
+        (out.status.success(), text(&out.stderr))
+    };
+    let (fine, err) = warm(true);
+    assert!(!fine && err.contains("is the disk full?"), "{err}");
+    let (fine, err) = warm(false);
+    assert!(fine && !err.contains("warm for this velt already"), "{err}");
+    let (_, err) = warm(false);
+    assert!(err.contains("warm for this velt already"), "{err}");
+}
+
 /// Copies the files of `from` and its directories, but no tests, to `to`.
 fn copy_tree(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();

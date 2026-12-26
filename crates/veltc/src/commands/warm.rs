@@ -135,7 +135,7 @@ pub fn warm_command(background: bool, all: bool) -> Result<(), String> {
     let _ = std::fs::remove_dir_all(&out);
     if lost {
         return Err(format!(
-            "some of std's objects {} (is the disk full?); the next `velt cache warm` makes them",
+            "some of what was compiled {} (is the disk full?); the next `velt cache warm` makes it",
             crate::driver::NOT_STORED
         ));
     }
@@ -310,7 +310,7 @@ fn wanted_in_background() -> bool {
 enum Done {
     Compiled,
     Failed,
-    /// It compiled objects of std the cache didn't take.
+    /// The cache didn't take all it compiled, or can't have: the disk is full ([`has_room`]).
     NotStored,
 }
 
@@ -374,13 +374,27 @@ fn compile(program: &Path, cpu: Option<&str>, how: Builds, out: &Path) -> Done {
         // As `velt run` and `velt test` build: their code has no variables for a debugger.
         cmd.args(["--cpu", cpu]).env("VELT_DEBUG_VARS", "off");
     }
-    match cmd.output() {
+    let done = match cmd.output() {
         Ok(o) if String::from_utf8_lossy(&o.stderr).contains(crate::driver::NOT_STORED) => {
             Done::NotStored
         }
         Ok(o) if o.status.success() => Done::Compiled,
         _ => Done::Failed,
+    };
+    // Without room a program fails that is right, and one that builds may have kept nothing.
+    match has_room(&out.with_extension("room")) {
+        true => done,
+        false => Done::NotStored,
     }
+}
+
+/// Whether as much as a program's build writes fits on the disk of `file`, which is written for it and
+/// removed.
+fn has_room(file: &Path) -> bool {
+    const ROOM: usize = 8 << 20;
+    let fits = std::fs::write(file, vec![1; ROOM]).is_ok();
+    let _ = std::fs::remove_file(file);
+    fits
 }
 
 /// Make std's unit on disk ([`std_unit`]) where builds and checks look for it: in

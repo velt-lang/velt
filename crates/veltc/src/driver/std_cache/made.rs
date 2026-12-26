@@ -33,21 +33,21 @@ pub(super) fn symbols(cache: &Cache, target: &str) -> HashSet<String> {
 }
 
 /// Objects of the functions `more` names are in the cache now. Processes that add at once each append
-/// in one write, so none loses the other's; a symbol may be there twice.
-pub(super) fn add<'a>(cache: &Cache, target: &str, more: impl Iterator<Item = &'a str>) {
+/// in one write, so none loses the other's; a symbol may be there twice. Whether they are in the file:
+/// no build looks for an object it doesn't name.
+pub(super) fn add<'a>(cache: &Cache, target: &str, more: impl Iterator<Item = &'a str>) -> bool {
     let known = symbols(cache, target);
     let new: String = more
         .filter(|s| !known.contains(*s))
         .flat_map(|s| [s, "\n"])
         .collect();
     if new.is_empty() {
-        return;
+        return true;
     }
-    let Ok(dir) = cache.own_dir_for_write(KIND) else {
-        return;
+    let append = |dir: PathBuf| {
+        let mut open = std::fs::OpenOptions::new();
+        let mut f = open.create(true).append(true).open(file(&dir, target))?;
+        f.write_all(new.as_bytes())
     };
-    let mut open = std::fs::OpenOptions::new();
-    if let Ok(mut f) = open.create(true).append(true).open(file(&dir, target)) {
-        let _ = f.write_all(new.as_bytes());
-    }
+    cache.own_dir_for_write(KIND).and_then(append).is_ok()
 }
