@@ -1,0 +1,2 @@
+type A = { kind: "a"; n: number }; type B = { kind: "b"; n: number }; type U = A | B; const raw: any = { kind: "a", n: 1 };
+function f(x: U): string { switch (x.kind) { case "a": return "A"; case "b": return "B"; } return "past"; } const u = raw as U; raw.kind = "zzz"; console.log(f(u));

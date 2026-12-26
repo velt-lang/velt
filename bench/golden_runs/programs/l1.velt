@@ -1,0 +1,3 @@
+type A = { kind: "a"; n: number }; type B = { kind: "b"; n: number }; type U = A | B;
+class Str { kind: string = "a"; n = 1; }
+const it = new Str(); const u = (it as any) as U; it.kind = "b"; console.log(u.kind);

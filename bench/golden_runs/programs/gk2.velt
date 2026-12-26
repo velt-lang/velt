@@ -1,0 +1,4 @@
+function put<T extends Record<string, any>, K extends keyof T>(x: T, k: K, v: T[K]): void { x[k] = v; }
+const r: Record<string, any> = { a: 1 };
+put(r, "b", "two");
+console.log(Object.keys(r).join(","));

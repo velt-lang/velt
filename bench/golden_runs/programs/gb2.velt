@@ -1,0 +1,4 @@
+type Small = { a: { n: number } }; class In { n = 1; k = 2; } class Out { a = new In(); z = 1; }
+function put(s: Small): void { s.a = { n: 5 }; }
+function given(x: any): string { const s: Small = x; try { put(s); return "written"; } catch (e) { return "stopped"; } }
+console.log(given(new Out()));

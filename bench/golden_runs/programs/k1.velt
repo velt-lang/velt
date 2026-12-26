@@ -1,0 +1,4 @@
+type A = { kind: "a"; n: number }; type B = { kind: "b"; n: number }; type U = A | B;
+class Item { kind: "a" | "b" = "a"; n = 1; }
+function main() { const it = new Item(); const u = (it as any) as U; it.kind = "b"; console.log(u.kind); }
+main();

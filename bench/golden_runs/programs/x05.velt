@@ -1,0 +1,3 @@
+class Failure extends Error { code = 41; }
+const p: any = new Proxy(new Failure("m"), { get(t: any, k: any): any { return t[k]; } });
+try { throw p; } catch (e) { console.log(e instanceof Failure, e.message); }

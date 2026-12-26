@@ -1,0 +1,11 @@
+function first<T, U>(ts: T[], u: U): T | U { return ts.length > 0 ? ts[0] : u; }
+function orNull<T, U>(ts: T[], u: U): T | U | null { return ts.length > 0 ? ts[0] : u; }
+function orUndef<T, U>(ts: T[], u: U): T | U | undefined { return ts.length > 0 ? ts[0] : u; }
+const none: never[] = [];
+const su = (b: boolean): string | undefined => (b ? "s" : undefined);
+const sn = (b: boolean): string | null => (b ? "s" : null);
+const sb = (n: number): string | null | undefined => (n === 0 ? "s" : n === 1 ? null : undefined);
+const v: (string | undefined)[] = [first(none, su(true))];
+function both<E, A>(a: A, e: E[]): (E | A)[] { return [a, ...e]; }
+const l: (string | undefined)[] = both(su(false), none);
+console.log(v, l);

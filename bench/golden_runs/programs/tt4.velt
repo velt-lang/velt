@@ -1,0 +1,7 @@
+const bad: any = { toString() { throw new Error("t"); } };
+function f(s: string, b: any): string { return s + b; }
+try { console.log(f("a", bad)); } catch (e) { console.log("in a function", e.message); }
+class Bad { toString(): string { throw new RangeError("c"); } }
+const c: any = new Bad();
+try { console.log("a" + c); } catch (e) { console.log("class", e.message, e instanceof RangeError); }
+try { console.log(["a", bad].join("-")); } catch (e) { console.log("join", e.message); }

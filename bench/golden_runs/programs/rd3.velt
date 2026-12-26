@@ -1,0 +1,3 @@
+import { catchPanic } from "velt/task";
+async function bad(n: number): Promise<number> { for (let i = 0; i < n; i++) { await yieldNow(); } panic("p"); }
+try { console.log(await catchPanic(async () => { const rs = await Promise.all([bad(2), bad(0)]); return rs[0]; })); } catch (e) { console.log("caught"); }

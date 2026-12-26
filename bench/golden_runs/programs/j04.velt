@@ -1,0 +1,3 @@
+type A = { kind: "a"; n: number }; type B = { kind: "b"; n: number }; type U = A | B;
+class Item { kind: "a" | "b" = "a"; n = 1; }
+const it = new Item(); const a = it as any as U; it.kind = "b"; const b = it as any as U; console.log(a === b, new Set([a, b]).size, [a].indexOf(b), [a].includes(b)); const o = new Item(); const c = o as any as U; console.log(a === c); const wm = new Map<U, string>([[a, "v"]]); console.log(wm.get(b)); const nl: U | null = Math.random() < 2 ? b : null; console.log(nl === a);

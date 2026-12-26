@@ -1,0 +1,3 @@
+import { catchPanic } from "velt/task";
+async function steps(l: string): Promise<string> { await null; return l; }
+console.log(await catchPanic(async () => await steps("a"), () => console.log("first run")));

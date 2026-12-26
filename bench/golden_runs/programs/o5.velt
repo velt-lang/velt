@@ -1,0 +1,2 @@
+const st = shared(new RwLock<number[]>([1, 2]));
+console.log(st.read((s) => { const h: number[] = [...s]; h.sort((a, b) => b - a); return h[0]; }));

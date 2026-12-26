@@ -1,0 +1,2 @@
+type On = { st: "on"; n: number }; type Off = { st: "off"; n: number }; type S = On | Off;
+const raw: any = { st: "off", n: 1 }; const u: S = new Proxy(raw, {}) as S; raw.st = "on"; console.log(u.st, u.n);

@@ -1,0 +1,7 @@
+class T {
+  private n = 1;
+  get v(): number { return this.n; }
+  set v(x: number) { if (x < 0) { throw new Error("neg"); } this.n = x; }
+}
+const m = new T() as unknown as { v: number };
+try { m.v = -1; } catch (e) { console.log("caught", e.message); }

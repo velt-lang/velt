@@ -1,0 +1,3 @@
+const o: any = { n: 4, get() { return this.n; } };
+const g = o.get;
+try { console.log(g()); } catch (e) { console.log("caught", e.message); }

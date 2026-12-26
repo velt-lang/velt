@@ -1,0 +1,4 @@
+type A = { kind: "a"; n: number }; type B = { kind: "b"; n: number }; type U = A | B;
+class Item { kind: "a" | "b" = "a"; n = 1; }
+const it = new Item(); const us = [it, new Item()] as any as U[]; it.kind = "b"; console.log(us.map((u) => u.kind).join(), us.filter((u) => u.kind === "b").length); us.forEach((u) => { if (u.kind === "b") u.n += 5; }); console.log(it.n);
+const m = new Map<string, Item>([["x", it]]); const mu = m as any as Map<string, U>; it.kind = "a"; console.log(mu.get("x")?.kind); const box = { item: it }; const bu = box as any as { item: U }; it.kind = "b"; console.log(bu.item.kind);
