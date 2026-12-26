@@ -6,7 +6,7 @@ use super::*;
 use crate::interp::{Interp, RecordingHost, Trap};
 use crate::testkit::builder::*;
 use crate::testkit::validate::assert_valid;
-use velt_vir::vir::{AggId, BinOp, Callee, Const, Program, UnOp};
+use velt_vir::vir::{AggId, BinOp, BlockId, Callee, Const, Program, UnOp};
 
 /// What the inner loop's body does besides reading the view.
 #[derive(Clone, Copy, PartialEq)]
@@ -209,7 +209,7 @@ fn program(extra: Extra) -> (Program, Aggs) {
     fb.assign(
         start,
         v,
-        Rvalue::Use(Operand::Const(Const::Int(0), Ty::V128)),
+        Rvalue::Use(Operand::Const(Const::int(0), Ty::V128)),
     );
     fb.assign(start, s, Rvalue::Use(int(0, Ty::U64)));
     fb.assign(start, r, Rvalue::Use(int(0, Ty::U64)));
@@ -395,7 +395,7 @@ fn optimize(p: &mut Program) -> bool {
 fn reads_in_loops(f: &Function) -> usize {
     let preds = predecessors(f);
     let doms = Dominators::new(f, &preds);
-    let loops = natural_loops(f, &preds, &doms).expect("reducible");
+    let (loops, _) = loops_of(f, &preds, &doms);
     let mut count = 0;
     for (bi, b) in f.blocks.iter().enumerate() {
         if !loops.iter().any(|lp| lp.body[bi]) {
@@ -682,5 +682,51 @@ fn a_store_through_a_pointer_into_the_header_is_a_write() {
     let mut after = before.clone();
     assert!(!optimize(&mut after));
     assert_eq!(reads_in_loops(&after.funcs[1]), 2);
+    same_behaviour(&before, &after);
+}
+
+#[test]
+fn a_cycle_entered_at_two_places_keeps_no_other_loops_reads() {
+    // As the loop kept for views is entered from its copy (`velt_vir` view_unswitch): it is no
+    // natural loop, and the function's other loops lose nothing by it.
+    let (mut before, _) = program(Extra::Nothing);
+    let main = &mut before.funcs[1];
+    let (n, at) = (main.blocks.len() as u32, main.locals.len() as u32);
+    main.locals.push(LocalDecl::new(Ty::I64, None));
+    main.locals.push(LocalDecl::new(Ty::Bool, None));
+    let (k, more) = (Local(at), Local(at + 1));
+    let copy = |l: Local| Operand::Copy(Place::local(l));
+    let set = |l: Local, rv: Rvalue| Stmt::Assign(Place::local(l), rv);
+    let int = |i: i128| Operand::Const(Const::Int(i), Ty::I64);
+    let step = |by: i128| set(k, Rvalue::Binary(BinOp::Add, copy(k), int(by)));
+    let less = |than: i128| set(more, Rvalue::Binary(BinOp::Lt, copy(k), int(than)));
+    let (one, other, first) = (BlockId(n), BlockId(n + 1), BlockId(n + 2));
+    let to = |then: BlockId, els: BlockId| Terminator::Branch {
+        cond: copy(more),
+        then,
+        els,
+    };
+    let entry = BasicBlock {
+        stmts: vec![set(k, Rvalue::Use(int(0))), less(0)],
+        term: to(one, other),
+    };
+    let entry = std::mem::replace(&mut main.blocks[0], entry);
+    main.blocks.push(BasicBlock {
+        stmts: vec![step(1)],
+        term: Terminator::Goto(other),
+    });
+    main.blocks.push(BasicBlock {
+        stmts: vec![step(1), less(6)],
+        term: to(one, first),
+    });
+    main.blocks.push(entry);
+    let func = &before.funcs[1];
+    let preds = predecessors(func);
+    let doms = Dominators::new(func, &preds);
+    assert!(natural_loops(func, &preds, &doms).is_none());
+    assert_eq!(reads_in_loops(func), 2);
+    let mut after = before.clone();
+    assert!(optimize(&mut after));
+    assert_eq!(reads_in_loops(&after.funcs[1]), 0);
     same_behaviour(&before, &after);
 }

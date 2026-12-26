@@ -51,7 +51,7 @@ impl FnCx<'_, '_> {
             return false;
         }
         self.cx.fn_sites.proxy_fields = true;
-        self.proxy_field_spans.insert(span);
+        self.note_throwing(span);
         true
     }
 

@@ -18,6 +18,7 @@ use crate::body::{FnCx, Want};
 use crate::hir::{self, AdtKind, DefId, TyId, TyKind};
 use crate::hook_calls::{self as hooks, ty, HookTy};
 use crate::symbols::Presence;
+use crate::units::asked::Question;
 
 /// The members of `Object.prototype`, which `k in o` finds on every object (Node 22).
 pub(super) const OBJECT_PROTOTYPE: [&str; 12] = [
@@ -205,6 +206,9 @@ impl FnCx<'_, '_> {
         else {
             return (vec![], vec![]);
         };
+        if self.guard_left_one(l) {
+            return (vec![], vec![]);
+        }
         let (mut yes, mut no) = (vec![], vec![]);
         for (i, m) in members.into_iter().enumerate() {
             // A value whose class is known only at run time may have it (`in_test`).
@@ -284,7 +288,7 @@ impl FnCx<'_, '_> {
         let TyKind::Dyn(i, _) = self.cx.ty.kind(t).clone() else {
             return None;
         };
-        for d in (self.cx.unit_base..self.cx.info.len() as u32).map(DefId) {
+        for d in self.cx.types_asked(Question::Implementers(i)) {
             if let Some(x) = self.cx.iface(d) {
                 if d == i || self.cx.scopes[x.module].is_std {
                     continue;
@@ -320,14 +324,14 @@ impl FnCx<'_, '_> {
         let classes: Vec<DefId> = match self.cx.ty.kind(t).clone() {
             TyKind::Adt(..) => self.class_subclasses(t).unwrap_or_default(),
             TyKind::Dyn(i, _) => {
-                let user_classes: Vec<DefId> = (self.cx.unit_base..self.cx.info.len() as u32)
-                    .map(DefId)
-                    .filter(|&d| {
-                        self.cx.adt(d).is_some_and(|a| {
-                            a.kind == AdtKind::Class && !self.cx.scopes[a.module].is_std
+                let user_classes: Vec<DefId> =
+                    (self.cx.types_asked(Question::Implementers(i)).into_iter())
+                        .filter(|&d| {
+                            self.cx.adt(d).is_some_and(|a| {
+                                a.kind == AdtKind::Class && !self.cx.scopes[a.module].is_std
+                            })
                         })
-                    })
-                    .collect();
+                        .collect();
                 user_classes
                     .into_iter()
                     .filter(|&d| self.holds_class(d, i))
@@ -397,7 +401,7 @@ impl FnCx<'_, '_> {
         let symbolic = kind == KeyKind::Symbol && self.symbolic_key_type(key_ty);
         // `PropertyKey` (`string | number | symbol`): through `__propertyKey(k)`.
         let numbered = kind == KeyKind::Symbol && !symbolic && self.number_property_key(key_ty);
-        let accessors = self.cx.objects.record_accessors && kind == KeyKind::Str;
+        let accessors = self.cx.defines_accessors() && kind == KeyKind::Str;
         if open
             && (symbolic || numbered || accessors)
             && self.has_record_method(velt_common::std_key!(record_in_keyed))
@@ -495,7 +499,7 @@ impl FnCx<'_, '_> {
         }
         // A record made by `Object.create(null)` inherits nothing (`hir::Program::null_proto_records`).
         let (key, r) = (ty::Str::of(key), ty::Record::of(r.clone()));
-        match self.cx.objects.null_proto_records {
+        match self.cx.has_null_prototypes() {
             true => hooks::record_in_maybe_null_proto(vec![], key, r),
             false => hooks::record_in(vec![], key, r),
         }

@@ -132,7 +132,7 @@ impl Cx<'_> {
         let roots = self
             .boxing
             .proxy_roots
-            .all()
+            .all(super::record::between())
             .map(|d| match self.hir.def(*d) {
                 hir::Def::Adt(a) => format!("class {} (and its subclasses)", a.name),
                 _ => "?".into(),
@@ -140,7 +140,7 @@ impl Cx<'_> {
         let types = self
             .boxing
             .proxy_types
-            .all()
+            .all(super::record::between())
             .map(|&t| match self.raw_kind(t) {
                 TyKind::Adt(d, _) => match self.hir.def(*d) {
                     hir::Def::Adt(a) => a.name.clone(),
@@ -325,13 +325,19 @@ impl FnLower<'_, '_> {
         }
         let bp = self.place_of(v, bty);
         let ptr = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(bp)));
+        self.proxy_unit_read_at(&ptr, &name);
+        super::unit()
+    }
+
+    /// [`Self::proxy_unit_field_read`] of field `name` of the value at `ptr`.
+    pub(super) fn proxy_unit_read_at(&mut self, ptr: &Operand, name: &str) {
         let any = self.cx.any_ty();
         self.proxy_split(
-            &ptr,
+            ptr,
             |lw, u| {
                 let avt = lw.cx.ty(any);
                 let slot = Place::local(lw.temp(avt));
-                let key = lw.proxy_key_addr(&name);
+                let key = lw.proxy_key_addr(name);
                 let out = lw.addr(slot.clone());
                 let f = lw.cx.func(Work::Glue(Glue::ProxyGet, any));
                 lw.call(Callee::Func(f), vec![u, key, out], None, false);
@@ -339,7 +345,6 @@ impl FnLower<'_, '_> {
             },
             |_| {},
         );
-        super::unit()
     }
 
     /// The value of field `index` of the `bty` value at `ptr`, in a temporary (borrowed; a

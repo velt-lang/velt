@@ -1,0 +1,155 @@
+// check: no leaks
+// A `using` is disposed at the end of its block, also where a closure that the object holds has
+// captured it and a field is written after that.
+let log = "";
+
+class Res {
+  n: number;
+  f: () => number = () => 0;
+  fs: Array<() => number> = [];
+  by: Map<string, () => number> = new Map();
+  constructor(n: number) {
+    this.n = n;
+  }
+  [Symbol.dispose](): void {
+    log += `d${this.n} `;
+  }
+}
+
+class Sub extends Res {
+  extra = 1;
+}
+
+class Later {
+  n: number;
+  f: () => number = () => 0;
+  constructor(n: number) {
+    this.n = n;
+  }
+  async [Symbol.asyncDispose](): Promise<void> {
+    await Promise.resolve();
+    log += `a${this.n} `;
+  }
+}
+
+function told(what: string): void {
+  console.log(`${what}: ${log}`);
+  log = "";
+}
+
+function plain(i: number): number {
+  using r = new Res(i);
+  r.f = () => r.n;
+  return r.f();
+}
+
+log += `${plain(1)} `;
+log += `${plain(2)} `;
+told("plain");
+
+function loop(): void {
+  for (let i = 0; i < 3; i++) {
+    using r = new Res(i);
+    r.f = () => r.n;
+    if (i === 1) {
+      continue;
+    }
+    log += `b${r.f()} `;
+  }
+}
+
+loop();
+told("loop");
+
+function early(i: number): number {
+  using r = new Res(i);
+  r.f = () => r.n;
+  if (i > 3) {
+    return r.f();
+  }
+  log += "on ";
+  return 0;
+}
+
+early(5);
+early(1);
+told("early");
+
+function throwing(): void {
+  using r = new Res(6);
+  r.f = () => r.n;
+  throw new Error("x");
+}
+
+try {
+  throwing();
+} catch (e) {
+  log += "caught ";
+}
+told("throw");
+
+function two(): void {
+  using a = new Res(7);
+  using b = new Res(8);
+  a.f = () => b.n;
+  b.f = () => a.n;
+  log += `${a.f()} ${b.f()} `;
+}
+
+two();
+told("two");
+
+function nested(): void {
+  using a = new Res(1);
+  a.f = () => a.n;
+  {
+    using b = new Res(2);
+    b.f = () => a.f() + b.n;
+    log += `${b.f()} `;
+  }
+  log += "after ";
+}
+
+nested();
+told("nested");
+
+function inherited(): void {
+  using s = new Sub(3);
+  s.f = () => s.n + s.extra;
+  log += `${s.f()} `;
+}
+
+inherited();
+told("inherited");
+
+function held(): void {
+  using a = new Res(4);
+  a.fs.push(() => a.n);
+  a.by.set("k", () => a.n + 1);
+  a.n = 5;
+  log += `${a.fs[0]()} ${a.by.get("k")!()} `;
+}
+
+held();
+told("array and map");
+
+async function later(): Promise<void> {
+  using r = new Res(1);
+  r.f = () => r.n;
+  await Promise.resolve();
+  log += `${r.f()} `;
+}
+
+await later();
+told("async");
+
+async function asyncDispose(): Promise<void> {
+  await using r = new Later(2);
+  r.f = () => r.n;
+  await using s = new Res(3);
+  s.f = () => s.n;
+  log += `${r.f() + s.f()} `;
+}
+
+await asyncDispose();
+told("await using");

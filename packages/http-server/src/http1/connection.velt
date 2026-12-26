@@ -11,8 +11,7 @@ import { ConnectionLimit } from "../connection_limit";
 import { closeFailedSocket } from "../websocket/failed";
 import { LentValue, statusText } from "velt/net/http";
 import { BadRequest } from "./bad_request";
-import { H2Options } from "../h2/options";
-import { serveH2 } from "../h2/serve";
+import { H2Options, Http2 } from "../h2/options";
 import { linger } from "../linger";
 import { takenOrDropped } from "../unsent";
 import { ReadDeadline } from "../read_deadline";
@@ -52,7 +51,7 @@ export struct Limits {
   classes: shared<u8[]>;
 }
 
-export async function connection<E>(
+export async function connection<E, H extends Http2>(
   conn: TcpStream,
   handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
   maxHead: i64,
@@ -60,13 +59,14 @@ export async function connection<E>(
   idle: i64,
   limits: Limits,
   stopped: AbortSignal,
-  h2: H2Options | null = null,
-  tls: bool = false,
+  h2: H2Options | null,
+  http2: H,
+  tls: bool,
 ): Promise<bool> {
   if (h2 != null && tls) {
     try {
       if ((await conn.alpnProtocol()) == "h2") {
-        await serveH2(conn, [], h2, stopped, handler);
+        await http2.serve(conn, [], h2, stopped, handler);
         return false;
       }
     } catch (e) {
@@ -164,7 +164,7 @@ export async function connection<E>(
         if (h2 != null && first && parser.available() >= 3) {
           if (parser.buf.utf8Equals("PRI", parser.pos, parser.pos + 3)) {
             waits.close();
-            await serveH2(conn, parser.take(parser.available()), h2, stopped, handler);
+            await http2.serve(conn, parser.take(parser.available()), h2, stopped, handler);
             return false;
           }
           first = false;

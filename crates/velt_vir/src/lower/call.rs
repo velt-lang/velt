@@ -110,6 +110,7 @@ impl FnLower<'_, '_> {
                 let (def, mut targs) = self.resolve_param_method(*iface, &iargs, *slot, recv_ty);
                 // A generic method's own type args follow its owner's.
                 targs.extend(method_type_args.iter().map(|&t| self.sub(t)));
+                self.same_function_type(def, &targs, ty);
                 self.call_def(def, targs, vec![], args)
             }
         }
@@ -125,7 +126,7 @@ impl FnLower<'_, '_> {
     ) -> Operand {
         let f = self.cx.fn_def(def);
         let modes: Vec<PassMode> = f.params[pre.len()..].iter().map(|p| p.mode).collect();
-        let (ret, throws) = self.cx.call_sig(f);
+        let (ret, throws) = self.cx.call_sig(def, &targs);
         // Its result is taken apart at once (apart_returns.rs).
         let apart = self.apart_callee.take() == Some(def);
         let lent = self.frozen_shares_lent(args, &modes);
@@ -165,7 +166,7 @@ impl FnLower<'_, '_> {
                 (i == 0 && f.self_ty.is_some() || *m == PassMode::BorrowMut)
                     && self.captured_root(a)
             });
-        let rty = self.cx.subst(ret, &targs);
+        let rty = ret;
         let plain = changes_captured && self.hand_result_ok(rty, args, &modes);
         let own = matches!(work, Work::Apart(..));
         let mode = match plain {
@@ -179,7 +180,6 @@ impl FnLower<'_, '_> {
             let rty = self.sub(args[0].ty);
             if self.cx.is_class(rty) && self.cx.proxiable(rty) && !self.slots_call(def) {
                 if let Some(name) = self.accessor_name(def, args.len()) {
-                    let ret = self.cx.subst(ret, &targs);
                     let v = self.proxy_accessor_call((def, targs), args, (&name, ret));
                     return match apart.then(|| self.cx.apart_ty(ret)).flatten() {
                         Some(to) => self.apart_made(v, ret, to),
@@ -228,11 +228,9 @@ impl FnLower<'_, '_> {
         self.kept_args = kept;
         self.args_to_caller = to_caller;
         self.frozen_args = outer;
-        let whole = self.cx.subst(ret, &targs);
+        let whole = ret;
         let parts = apart.then(|| self.cx.apart_ty(whole)).flatten();
         let ret = parts.filter(|_| own).unwrap_or(whole);
-        let throws = throws.map(|e| self.cx.subst(e, &targs));
-        let throws = self.cx.error_ty(throws);
         let view_sort = self.view_sort_branch(def, &targs, &argv);
         let refusable = self.refusable_set(def, &modes, args, &argv);
         let routed = match &refusable {
@@ -415,6 +413,7 @@ impl FnLower<'_, '_> {
                 argv.push(v);
                 continue;
             }
+            self.framed = self.frames_arg(a, *mode, callee, (i, modes.len()));
             match (self.vty(a.ty), mode) {
                 (Ty::Unit, _) => {
                     self.expr(a);

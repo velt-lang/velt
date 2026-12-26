@@ -307,12 +307,27 @@ impl Ctx<'_> {
         }
     }
 
+    /// The program's generated functions; in a check by units, of std's those the program has
+    /// (`lazy_std::walks`, whose walk is prepared), told by the unit's summary.
+    pub(crate) fn generated_fns(&self) -> impl Iterator<Item = DefId> + '_ {
+        (self.all_generated_fns()).filter(|d| crate::body::lazy_std::walks(self, *d))
+    }
+
+    /// Every generated function there is, in the order of their definitions; std's unit's as its
+    /// summary tells, without reading its other definitions.
+    fn all_generated_fns(&self) -> impl Iterator<Item = DefId> + '_ {
+        let std = &self.unit_sums.generated_fns;
+        let own = (self.unit_base..self.info.len() as u32).map(DefId);
+        (std.iter().copied().filter(|d| d.0 < self.unit_base))
+            .chain(own.filter(|d| self.generator_of(*d).is_some()))
+    }
+
     /// Does the program declare a generated function? (No cost for programs without one.)
     pub(crate) fn has_generated_fns(&self) -> bool {
         // A unit's functions as its summary tells (a std module may be only a stub, with no
         // items, `units::disk`; reading every record would decode it). Below the unit's base
         // there are none outside a check by units.
-        let unit = self.unit_base > 0 && self.unit_sums.generated_fns;
+        let unit = self.unit_base > 0 && !self.unit_sums.generated_fns.is_empty();
         unit || self.modules.iter().any(|m| {
             m.ast.items.iter().any(|i| {
                 matches!(&i.kind, velt_syntax::ast::ItemKind::Function(f) if f.sig.generator.is_some())
@@ -621,6 +636,8 @@ fn check_throws(cx: &mut Ctx, bound: &bind::Bound) {
         if cx.fn_info(*g).declared_throws.is_some() {
             continue;
         }
+        // What it may throw through values leaves no generated function.
+        cx.keep_generated(*body);
         let Some(t) = cx.fn_info(*body).throws.filter(|t| !cx.ty.is_bottom(*t)) else {
             continue;
         };
@@ -637,7 +654,8 @@ fn check_throws(cx: &mut Ctx, bound: &bind::Bound) {
 fn functions(cx: &mut Ctx) -> (Vec<GenFunction>, rustc_hash::FxHashMap<DefId, usize>) {
     let mut out = vec![];
     let mut index = rustc_hash::FxHashMap::default();
-    for d in (0..cx.info.len() as u32).map(DefId) {
+    let all: Vec<DefId> = cx.all_generated_fns().collect();
+    for d in all {
         let Some(f) = gen_function(cx, d) else {
             continue;
         };

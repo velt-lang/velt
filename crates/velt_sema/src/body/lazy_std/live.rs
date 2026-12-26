@@ -9,16 +9,15 @@
 //! that extends it, constructed or not, `velt_vir` `any_subclass_dispatch`, `json_descendants`):
 //! its table, constructor, accessors and the methods glue calls by name or key, and every method
 //! once the program reads a member of an `any` ([`class_methods`]; a method with a plain name is
-//! otherwise live where live code names it), and the
-//! interface implementations of the live types, and every module slot, whose initializer lowering
-//! runs whether or not code reads it. A type argument of a checked call is a live type:
-//! monomorphization builds the methods the callee calls on it. Three more rules are about what
-//! lowering makes that no code in the program names: a generator function's value is a `Generator`
-//! or `AsyncGenerator`, whatever its written result says; a call of an async host function is
-//! awaited through a `HostSettled`; an `any` may become an `ArrayView` and may hold an `Error`
-//! ([`dynamic::dynamic_classes`]); and what sema makes once the bodies are checked (the implementations
-//! of interfaces through `any`, the conversions of its functions, the adapters of `toString`
-//! and `toJSON`) is added by [`finish`].
+//! otherwise live where live code names it), and the interface implementations of the live types,
+//! and every module slot, whose initializer lowering runs whether or not code reads it. A type
+//! argument of a checked call is a live type: monomorphization builds the methods the callee
+//! calls on it. Three more rules are about what lowering makes that no code in the program names:
+//! a generator function's value is a `Generator` or `AsyncGenerator`, whatever its written result
+//! says; a call of an async host function is awaited through a `HostSettled`; an `any` may become
+//! an `ArrayView` and may hold an `Error` ([`dynamic::dynamic_classes`]); and what sema makes
+//! once the bodies are checked (the implementations of interfaces through `any`, the conversions
+//! of its functions, the adapters of `toString` and `toJSON`) is added by [`finish`].
 //!
 //! [`step`] checks each deferred definition as it enters the set, then walks its code once: being
 //! live is what gets a std body checked, so a gap in these rules leaves a stub that lowering
@@ -112,9 +111,10 @@ pub(crate) struct Live {
     /// The constructs met in live code.
     pub(super) present: ConstructSet,
     /// What was live and held as `any` when [`counted::note_demand`] last asked for a cycle.
-    pub(super) cycles_asked: ((usize, usize, usize), (usize, ConstructSet)),
-    /// The object types (or type parameters) the program's own code converts an `any` to, and
-    /// the keys live code writes through one ([`extra_keys`]).
+    pub(super) cycles_asked: ((usize, usize, usize), (usize, usize, ConstructSet)),
+    /// The types that the live closures capture: a function value may hold each of them.
+    pub(super) captured: FxHashSet<TyId>,
+    /// What the program's own code converts an `any` to, and the keys it writes ([`extra_keys`]).
     pub(super) extra_targets: Vec<TyId>,
     pub(super) any_written: Vec<Option<String>>,
     /// The program's own code makes a proxy: every conversion of an object to an object type is a view then.
@@ -129,9 +129,10 @@ pub(crate) struct Live {
     pub(super) int_text: FxHashMap<TyId, bool>,
     /// Live code prints a float: `console.log`'s float writer is needed (`number_text.rs`).
     pub(super) prints_float: bool,
-    /// Live code prints a value that may hold containers at the top level: `console.log`'s line
-    /// breaking is needed ([`super::live_constructs::demand_gated`]).
+    /// Live code prints a value that may hold containers at the top level (`demand_gated`).
     pub(super) prints_containers: bool,
+    /// What live code prints, and whether that may hold an error (live_errors.rs).
+    pub(super) error_prints: constructs::ErrorPrints,
     /// Live code runs on the executor ([`Walk::tasks`]): its hooks are needed (#2649 P3(a)).
     pub(super) tasks: bool,
     /// The program has module state (a live stored global): on a native target lowering calls
@@ -194,8 +195,8 @@ enum Gate {
 }
 
 /// What walking live code found.
-#[derive(Default)]
-struct Walk {
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Walk {
     /// A function of the program's own holds a promise ([`Live::promises`]).
     promises: bool,
     refs: Vec<DefId>,
@@ -319,39 +320,6 @@ pub(crate) fn assume(cx: &mut Ctx, assumed: &Assumed) {
     cx.lazy.stubs.not_linked = assumed.own.clone();
 }
 
-/// The live definitions for lowering to check against (`hir::Program::live`), when it does, with
-/// the definitions made since [`finish`]: the forwarders of an interface converted to another
-/// (`Ctx::upcast_tables`), made once ownership is settled, so that a hook can no longer be
-/// checked. Each reads a field or a getter and calls what it holds, so they demand nothing; this
-/// asserts it. A release compiler doesn't walk them.
-pub(crate) fn live_defs(cx: &mut Ctx, unchecked: &FxHashSet<DefId>) -> Option<FxHashSet<DefId>> {
-    // A build by units: std's definitions the units walk finds (`units_live_set`), and every
-    // definition of the app's stage, so lowering checks it builds no std code that walk missed.
-    let asked = std::env::var_os("VELT_LIVE_CHECK").is_some_and(|v| v != "0");
-    if cx.units && cx.units_stage == crate::units::Stage::App && asked {
-        let mut live = units_walk::units_live_set(cx);
-        live.extend((cx.unit_base..cx.info.len() as u32).map(DefId));
-        return Some(live.difference(unchecked).copied().collect());
-    }
-    if !cx.lazy.live.check || cx.lazy.modules.is_empty() {
-        return None;
-    }
-    // A stub has a signature and no code. Not walked, and not live.
-    let live = &mut cx.lazy.live;
-    live.todo.retain(|d| !unchecked.contains(d));
-    live.live.extend(unchecked);
-    live.opened = None;
-    walk_set(cx);
-    let (before, now) = (cx.lazy.live.demanded, cx.lazy.live.present);
-    if let Some(h) = newly_demanded(before, now).next() {
-        panic!(
-            "ICE: a definition made after ownership demands the hook `{}`",
-            h.name
-        );
-    }
-    Some(cx.lazy.live.live.difference(unchecked).copied().collect())
-}
-
 /// Work out what is live since the last step, checking what enters the set, and demand and check
 /// the hooks its constructs need, and what they reach. Gives the operands of the text conversions
 /// that count for the float hooks ([`constructs::note_program_code`]).
@@ -430,6 +398,13 @@ fn walk_set(cx: &mut Ctx) {
         }
         let mut w = Walk::default();
         for d in todo {
+            if crate::entries::take_from_unit(cx, d) {
+                continue;
+            }
+            if cx.units_walk.held.contains(&d) {
+                pending.push(d);
+                continue;
+            }
             if !cx.lazy.live.waiting.contains(&d) {
                 super::check_found(cx, d);
             }
@@ -460,8 +435,7 @@ fn walk_set(cx: &mut Ctx) {
                     || super::share_off::holds_promise(cx, &w.types[start.0..], &mut no_promise);
                 constructs::note_program_code(cx, &mut w, start, targs);
                 super::demand_record_module(cx);
-                let thrown = w.thrown[thrown..].to_vec();
-                constructs::note_prints(cx, thrown.into_iter().map(|t| (t, false)));
+                constructs::note_thrown(cx, &w.thrown[thrown..]);
             }
         }
         evaluate(cx, &w);
@@ -757,24 +731,29 @@ mod own_json;
 
 #[path = "live_std_uses.rs"]
 mod std_uses;
-pub(crate) use std_uses::{note_facts, walk_again};
+pub(crate) use std_uses::{mark_hooks, note_facts, note_new_facts, walk_again};
 
 #[path = "live_collections.rs"]
 mod collections;
 #[path = "live_constructs.rs"]
 mod constructs;
+#[path = "live_defs.rs"]
+mod defs;
 #[path = "live_dynamic.rs"]
 mod dynamic;
 #[path = "live_extra_keys.rs"]
 mod extra_keys;
 #[path = "live_impls.rs"]
 mod impls;
-pub(crate) use again::reach_again;
+#[path = "live_kept.rs"]
+pub(crate) mod kept;
+pub(crate) use again::{mark_live, reach_again};
 pub(crate) use class_methods::by_owner as methods_by_owner;
+pub(crate) use defs::live_defs;
 #[path = "live_methods.rs"]
 mod class_methods;
 #[path = "live_roots.rs"]
-mod roots;
+pub(super) mod roots;
 pub(super) use constructs::def_name;
 pub(crate) use constructs::{ask_hook, too_late, Assumed};
 use constructs::{demanded_for, evaluate, format_bit, hook_class};
@@ -787,9 +766,11 @@ mod sets;
 mod units_walk;
 #[path = "live_walk.rs"]
 mod walk;
+pub(in crate::body::lazy_std) use units_walk::{as_walked, ByKind};
 pub(crate) use units_walk::{
-    first_loaded, forget_walk, prepare_walk, program_walk, std_then_program, units_live_set,
-    walk_base, walk_throws, walks, UnitsWalk,
+    bodies_taken, first_loaded, forget_walk, hold_bodies, leave_out_code, note_replaced,
+    prepare_walk, program_walk, put_bodies_back, std_then_program, types_erased, units_live_set,
+    walk_base, walk_bodies_again, walk_check, walk_throws, walks, UnitsWalk,
 };
 use walk::{defaults, walk_def};
 #[path = "live_counted.rs"]

@@ -1,0 +1,48 @@
+// An object given to an interface that also has an optional field is copied, and a write to either
+// would not reach the other: refused, also where the interface's arrays are readonly. As an
+// argument, in a variable, returned and in an array.
+interface Labels {
+  list: readonly number[];
+  name: string;
+  more?: ReadonlyArray<string>;
+}
+
+function rename(l: Labels): void {
+  l.name = "x";
+}
+
+const made = { list: [1], name: "n", more: ["q"] };
+rename(made);
+console.log(made.name);
+
+interface Kept {
+  kinds: readonly number[];
+  title: string;
+  more?: ReadonlyArray<string>;
+}
+const held = { kinds: [1], title: "n", more: ["q"] };
+const kept: Kept = held;
+kept.title = "x";
+console.log(held.title);
+
+interface Given {
+  sizes: readonly number[];
+  label: string;
+  more?: ReadonlyArray<string>;
+}
+const source = { sizes: [1], label: "n", more: ["q"] };
+function give(): Given {
+  return source;
+}
+give().label = "x";
+console.log(source.label);
+
+interface Item {
+  parts: readonly number[];
+  text: string;
+  more?: ReadonlyArray<string>;
+}
+const one = { parts: [1], text: "n", more: ["q"] };
+const items: Item[] = [one];
+items[0].text = "x";
+console.log(one.text);

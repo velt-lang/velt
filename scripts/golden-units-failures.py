@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
-"""The goldens that failed in the nightly's `golden-units` job, one per line as JSON.
+"""The goldens that failed in the nightly's `golden-units` jobs, one per line as JSON.
 
   scripts/golden-units-failures.py LOGDIR
 
-LOGDIR holds one log per failed shard, `units-<shard>.log` (the shard `1/8` as `1of8`, `one
-context` as `one-context`): the output of `cargo test --test golden` there. The harness
+LOGDIR holds one log per failed shard, `units-<shard>.log` (`one context` as `one-context`,
+`installed-1/2` as `installed-1of2`, a shard of every golden with its OS as `ubuntu-latest-1of4`): the output of the
+golden test there. The harness
 (crates/veltc/tests/golden.rs) starts each failure of a golden on a line of its own,
 `tests/golden/<path>.velt [mode]: ...` or `tests/golden/<path>.velt: ...`, and a golden listed
 `units` in golden_known_failing.txt that passes as `tests/golden/<path>.velt passes: take it off
 golden_known_failing.txt`. Each golden is printed once per shard:
 
-  {"golden": "tests/golden/<path>.velt", "shard": "1/8", "excerpt": "<its failures>", "passes": false}
+  {"golden": "tests/golden/<path>.velt", "shard": "ubuntu latest 1/4", "excerpt": "<its failures>", "passes": false}
 
 the excerpt being its failures' lines (each up to the next failure's line, at most 15 lines a
 failure and 40 in all), `passes` true when every one of them is a `passes:` line (the golden is
@@ -35,9 +36,7 @@ FAILURE = re.compile(r"^(tests[\\/]golden[\\/]\S+?\.velt)(?: \[[^\]\n]*\])?(:| p
 
 def shard_name(file_name):
     stem = file_name[len("units-"):-len(".log")]
-    if re.fullmatch(r"\d+of\d+", stem):
-        return stem.replace("of", "/")
-    return stem.replace("-", " ")
+    return re.sub(r"\b(\d+)of(\d+)$", r"\1/\2", stem.replace("-", " "))
 
 
 def failures(text):

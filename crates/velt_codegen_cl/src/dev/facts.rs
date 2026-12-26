@@ -708,7 +708,7 @@ fn constants(func: &Function, visit: &mut impl FnMut(&Const, bool)) {
             Terminator::Call { callee, args, .. } => {
                 match callee {
                     Callee::Func(f) => visit(&Const::Func(*f), false),
-                    Callee::Ptr { target, .. } => operand(target, visit),
+                    Callee::Ptr(through) => operand(&through.target, visit),
                     Callee::Extern(_) => {}
                 }
                 args.iter().for_each(|a| operand(a, visit));

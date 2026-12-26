@@ -83,7 +83,6 @@ pub(crate) struct Notes {
 }
 
 /// What code is compiled with to make notes: addresses.
-#[derive(Clone)]
 pub(crate) struct NoteCode {
     pub now: i64,
     pub base: i64,
@@ -122,7 +121,7 @@ impl NoteCode {
         match callee {
             Callee::Func(f) => self.going_on.0.contains(&f.0),
             Callee::Extern(e) => self.going_on.1.contains(&e.0),
-            Callee::Ptr { .. } => false,
+            Callee::Ptr(_) => false,
         }
     }
 }

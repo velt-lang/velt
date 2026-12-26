@@ -166,7 +166,8 @@ function firstKey<K extends Comparable<K>, V>(p: Pool<K, V>, node: u32, height: 
 function checkUnused<K extends Comparable<K>, V>(p: Pool<K, V>): string {
   for (let leaf: usize = 0; leaf < p.leafNext.length; leaf++) {
     for (let i = p.leafCount(leaf as u32); i < F; i++) {
-      if (p.cmpKey(p.fill[0], leaf * F + i) != 0 || !(p.valAt(leaf * F + i) == p.valFill[0])) {
+      const fill = p.fill[0];
+      if (p.cmpKey(fill, leaf * F + i) != 0 || !(p.valAt(leaf * F + i) == p.valFill[0])) {
         return `leaf ${leaf}: unused slot ${i} holds an old entry`;
       }
     }
