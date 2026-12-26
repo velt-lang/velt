@@ -1,6 +1,7 @@
 // velt/net (tests): the client's handshake with a `CertificateVerifier`, against the TLS server
 // in Velt in the same process, in TLS 1.3 and in TLS 1.2: a server with the certificate's key, a
 // server that has the certificate and signs with another key, and a chain to no trusted root.
+import { ClientHandshake } from "velt/net/tls/client_handshake";
 import { describe, expect, it } from "velt/test";
 import { randomBytes } from "velt/crypto/random";
 import { x25519PublicKey } from "velt/crypto/x25519";
@@ -144,20 +145,22 @@ async function handshake(serverKey: string, ca: string, tls12: bool): Promise<st
     verifier = new CertificateVerifier(anchors, "localhost", true, NOW);
   }
   try {
-    await engine.handshake(
-      {
-        random: randomBytes(32),
-        sessionId: [],
-        publicKey: x25519PublicKey(key),
-        serverName: "localhost",
-        alpn: [],
-        fixed: null,
-        fixedRetry: null,
-        suites: preferredSuites(),
-        retryKey: null,
-        verifier: verifier ?? undefined,
-      },
-      key,
+    await engine.connect(
+      new ClientHandshake(
+        {
+          random: randomBytes(32),
+          sessionId: [],
+          publicKey: x25519PublicKey(key),
+          serverName: "localhost",
+          alpn: [],
+          fixed: null,
+          fixedRetry: null,
+          suites: preferredSuites(),
+          retryKey: null,
+          verifier: verifier ?? undefined,
+        },
+        key,
+      ),
     );
   } catch (e) {
     return e instanceof IoError ? e.message : `${e}`;

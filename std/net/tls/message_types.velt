@@ -1,0 +1,12 @@
+// velt/net (internal): the numbers of the TLS handshake messages both ends of a connection send or
+// read (RFC 8446 §4, RFC 5246 §7.4). In a file of their own, so that reading one loads neither end.
+
+export const CLIENT_HELLO: u8 = 1;
+export const SERVER_HELLO: u8 = 2;
+export const NEW_SESSION_TICKET: u8 = 4;
+export const ENCRYPTED_EXTENSIONS: u8 = 8;
+export const CERTIFICATE: u8 = 11;
+export const CERTIFICATE_REQUEST: u8 = 13;
+export const CERTIFICATE_VERIFY: u8 = 15;
+export const FINISHED: u8 = 20;
+export const KEY_UPDATE: u8 = 24;
