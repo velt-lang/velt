@@ -3,7 +3,7 @@
 
 use velt_common::Span;
 
-use super::spread::{chain, Value};
+use super::spread::Value;
 use crate::body::{FnCx, LocalKind};
 use crate::hir::{self, ExprKind as H, Intrinsic, StmtKind as S, TyId, TyKind, UseMode};
 
@@ -177,6 +177,19 @@ impl FnCx<'_, '_> {
             kind: S::Expr(set),
             span,
         }
+    }
+}
+
+/// The parts of a field's spread value, earliest first (an `Over` unfolds into what it is
+/// over, then itself).
+fn chain(v: Value) -> Vec<Value> {
+    match v {
+        Value::Over(h, src, prev) => {
+            let mut out = chain(*prev);
+            out.push(Value::Read(h, src));
+            out
+        }
+        v => vec![v],
     }
 }
 

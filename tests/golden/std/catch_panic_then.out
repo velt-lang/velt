@@ -1,0 +1,11 @@
+then -1
+goes 102
+name PanicError
+message true
+allSettled rejected,fulfilled
+race PanicError
+any 109
+all PanicError
+finally PanicError
+spawn PanicError
+await PanicError

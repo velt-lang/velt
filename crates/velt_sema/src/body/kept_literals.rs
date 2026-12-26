@@ -72,6 +72,13 @@ impl Kept {
                 .all(|s| s.is_empty())
             && !all_groups
     }
+
+    /// Every place in it.
+    pub(crate) fn places(&self) -> impl Iterator<Item = Span> + '_ {
+        let literals = self.literals.iter().map(|(s, _)| s);
+        let more = self.guards.iter().chain(&self.tuples).chain(&self.left_out);
+        literals.chain(more).chain(&self.groups).copied()
+    }
 }
 
 /// Array literals and literals, each with the literals its type has besides its own.

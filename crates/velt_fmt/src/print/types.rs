@@ -37,8 +37,8 @@ impl<'a> Printer<'a> {
                     .iter()
                     .map(|e| {
                         let ty = self.ty(e);
-                        match fn_type_param_name(self.src, e.span.lo) {
-                            Some(label) => cat![label.to_string(), ": ", ty],
+                        match fn_type_param_name(self.code, e.span.lo) {
+                            Some(label) => cat![self.label(label, e.span.lo), ": ", ty],
                             None => ty,
                         }
                     })
@@ -71,12 +71,12 @@ impl<'a> Printer<'a> {
                 };
                 cat![kw, self.ty(ty)]
             }
-            TypeExprKind::TupleRest(ty) => match fn_type_param_name(self.src, ty.span.lo) {
-                Some(label) => cat!["...", label.to_string(), ": ", self.ty(ty)],
+            TypeExprKind::TupleRest(ty) => match fn_type_param_name(self.code, ty.span.lo) {
+                Some(label) => cat!["...", self.label(label, ty.span.lo), ": ", self.ty(ty)],
                 None => cat!["...", self.ty_operand(ty)],
             },
-            TypeExprKind::TupleOptional(ty) => match optional_label(self.src, ty.span.lo) {
-                Some(label) => cat![label.to_string(), "?: ", self.ty(ty)],
+            TypeExprKind::TupleOptional(ty) => match optional_label(self.code, ty.span.lo) {
+                Some(label) => cat![self.label(label, ty.span.lo), "?: ", self.ty(ty)],
                 None => cat![self.ty_operand(ty), "?"],
             },
             TypeExprKind::Union(members) => {
@@ -362,7 +362,7 @@ impl<'a> Printer<'a> {
             | TypeExprKind::Construct { .. } => cat!["(", self.ty(t), ")"],
             // `(readonly T[])[]`
             TypeExprKind::Tuple { readonly: true, .. } => cat!["(", self.ty(t), ")"],
-            TypeExprKind::Named { .. } if is_readonly_op(slice(self.src, t.span)) => {
+            TypeExprKind::Named { .. } if is_readonly_op(slice(self.code, t.span)) => {
                 cat!["(", self.ty(t), ")"]
             }
             _ => self.ty(t),
@@ -378,7 +378,7 @@ impl<'a> Printer<'a> {
         optional: bool,
         ty: &TypeExpr,
     ) -> Option<Doc> {
-        let after = chars_after(self.src, name.span.hi);
+        let after = chars_after(self.code, name.span.hi);
         let is_sig = match after {
             (Some('?'), Some('(' | '<')) => optional,
             (Some('(' | '<'), _) => !optional,
@@ -443,8 +443,8 @@ impl<'a> Printer<'a> {
         match &t.kind {
             TypeExprKind::Function { params, ret, .. } => {
                 let unnamed = params.first().is_some_and(|p| {
-                    let named = fn_type_param_name(self.src, p.span.lo).is_some()
-                        || optional_label(self.src, p.span.lo).is_some();
+                    let named = fn_type_param_name(self.code, p.span.lo).is_some()
+                        || optional_label(self.code, p.span.lo).is_some();
                     let name = matches!(&p.kind, TypeExprKind::Named { path, args }
                         if path.len() == 1 && args.is_empty());
                     !named && !name
@@ -477,13 +477,27 @@ impl<'a> Printer<'a> {
             .collect()
     }
 
+    /// The name or pattern `label` before the type at `type_lo`, as written. The comments in a
+    /// pattern (`([a, /* x */ b]: T) => R`) are printed on their own, and leave one space.
+    fn label(&self, label: &str, type_lo: u32) -> String {
+        let written = self.src.get(..type_lo as usize).unwrap_or("");
+        match label.contains(char::is_whitespace) && !written.contains(label) {
+            true => label.split_whitespace().collect::<Vec<_>>().join(" "),
+            false => label.to_string(),
+        }
+    }
+
     fn fn_type_param(&mut self, t: &TypeExpr) -> Doc {
-        if let Some(name) = optional_label(self.src, t.span.lo) {
-            return cat![name.to_string(), "?: ", self.ty_optional_field(t)];
+        if let Some(name) = optional_label(self.code, t.span.lo) {
+            return cat![
+                self.label(name, t.span.lo),
+                "?: ",
+                self.ty_optional_field(t)
+            ];
         }
         let ty = self.ty(t);
-        match fn_type_param_name(self.src, t.span.lo) {
-            Some(name) => cat![name.to_string(), ": ", ty],
+        match fn_type_param_name(self.code, t.span.lo) {
+            Some(name) => cat![self.label(name, t.span.lo), ": ", ty],
             None => ty,
         }
     }

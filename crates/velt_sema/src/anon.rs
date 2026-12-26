@@ -60,6 +60,8 @@ pub(crate) struct ObjectState {
     pub frozen_found: FxHashSet<String>,
     /// The interfaces the program never makes a value of (`crate::never_made`).
     pub never_made: crate::never_made::NeverMade,
+    /// The classes whose objects answer for their static members (`crate::static_tables`).
+    pub static_tables: crate::static_tables::StaticTables,
     /// Array literals that keep their elements' literal types (`crate::body::kept_literals`).
     pub kept_literals: crate::body::kept_literals::KeptLiterals,
     /// The types of the values given to `Object.isFrozen` (`freezable` module docs).
@@ -733,7 +735,7 @@ pub(crate) fn absent_is_null(ty: &crate::types::Types, kind: AdtKind, f: &FieldI
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     ObjectState {
-        frozen, frozen_defs, freezable, frozen_keys, frozen_found, never_made, kept_literals, is_frozen_types, partial_types, null_proto_records, record_accessors, ctor_reads, record_fills,
+        frozen, frozen_defs, freezable, frozen_keys, frozen_found, never_made, static_tables, kept_literals, is_frozen_types, partial_types, null_proto_records, record_accessors, ctor_reads, record_fills,
         brands, hidden, layouts, class_values, expansive_cut, endless,
     }
     ShapeField {

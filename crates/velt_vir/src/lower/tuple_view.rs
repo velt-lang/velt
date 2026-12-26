@@ -200,7 +200,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The place of the original (an `any`) of the `TupleView` object `v` (untagged).
-    fn tuple_view_target(&mut self, v: &Operand) -> Place {
+    pub(super) fn tuple_view_target(&mut self, v: &Operand) -> Place {
         let cls = self.tuple_view_class();
         self.proxy_hot_place(v, cls, 0)
     }
@@ -238,16 +238,16 @@ impl FnLower<'_, '_> {
         let (yes, no) = (self.new_block(), self.new_block());
         self.branch(is, yes, no);
         self.switch_to(yes);
-        let v = self.tuple_view_new(p, ty);
+        let v = self.tuple_view_new(p, ty, false);
         self.assign(out.clone(), Rvalue::Use(v));
         self.goto(done);
         self.switch_to(no);
     }
 
     /// The view of type `ty` of the value the `any` at `p` holds (moved in): its live view of
-    /// that type (a new reference to it; the `any` is released), or a new one, its elements
-    /// converted, which becomes its live view.
-    fn tuple_view_new(&mut self, p: &Place, ty: TyId) -> Operand {
+    /// that type (a new reference to it; the `any` is released), or a new one, which becomes its live
+    /// view, its elements converted, or each where a read reaches it (`lazy`, lazy_parts.rs).
+    pub(super) fn tuple_view_new(&mut self, p: &Place, ty: TyId, lazy: bool) -> Operand {
         let data = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(proj(p, Proj::Field(0)))));
         let out = Place::local(self.temp(Ty::Ptr));
         let live = Place::local(self.temp(Ty::Ptr));
@@ -265,6 +265,10 @@ impl FnLower<'_, '_> {
         let kept = self.share_value(Operand::Copy(live), ty);
         let any = self.cx.any_ty();
         self.drop_glue(p.clone(), any);
+        let kept = match lazy {
+            true => kept,
+            false => self.all_parts_read(kept, ty),
+        };
         self.assign(out.clone(), Rvalue::Use(kept));
         self.goto(join);
         self.switch_to(miss);
@@ -285,6 +289,15 @@ impl FnLower<'_, '_> {
         let mut owed = vec![self.owe_drop(Place::local(r), class)];
         let mut parts = vec![self.proxy_tag(v.clone())];
         for (i, e) in self.tuple_elems(ty).into_iter().enumerate() {
+            if lazy {
+                if !self.cx.is_unit(e) {
+                    let et = self.cx.ty(e);
+                    let none = Place::local(self.temp(et));
+                    self.zero_slot(&none, et);
+                    parts.push(Operand::Copy(none));
+                }
+                continue;
+            }
             let cur = self.tuple_view_at(&v, i);
             let x = self.any_unbox_view(&cur, any, e);
             if !self.cx.is_unit(e) {
@@ -292,6 +305,9 @@ impl FnLower<'_, '_> {
             }
         }
         self.keeps_members = members;
+        if !lazy {
+            self.note_all_read(&v);
+        }
         for key in owed {
             self.take_run(key);
         }
@@ -312,7 +328,7 @@ impl FnLower<'_, '_> {
     }
 
     /// Element `i` of the original of the view object `v` (untagged), an owned `any`.
-    fn tuple_view_at(&mut self, v: &Operand, i: usize) -> Place {
+    pub(super) fn tuple_view_at(&mut self, v: &Operand, i: usize) -> Place {
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
         let cur = Place::local(self.temp(avt));
@@ -381,6 +397,16 @@ impl FnLower<'_, '_> {
         let cur = self.tuple_view_at(v, i);
         let fp = proj(hdr, Proj::Field(self.cx.vir_field(t, i as u32)));
         let keeps = Place::local(self.temp(Ty::Bool));
+        let (test, keep, take, join) = (
+            self.new_block(),
+            self.new_block(),
+            self.new_block(),
+            self.new_block(),
+        );
+        // Nothing is there yet to keep.
+        let read = self.part_read(v, i);
+        self.branch(read, test, take);
+        self.switch_to(test);
         let cur_at = self.addr(cur.clone());
         hooks::tuple_view_keeps(
             self,
@@ -390,7 +416,6 @@ impl FnLower<'_, '_> {
             ty::Any::arg(cur_at),
         )
         .emit_to(self, keeps.clone());
-        let (keep, take, join) = (self.new_block(), self.new_block(), self.new_block());
         self.branch(Operand::Copy(keeps), keep, take);
         self.switch_to(keep);
         self.drop_glue(cur.clone(), any);
@@ -404,6 +429,7 @@ impl FnLower<'_, '_> {
         let x = Place::local(self.copy_to_temp(x, et));
         self.drop_glue(fp.clone(), e);
         self.assign(fp, Rvalue::Use(Operand::Copy(x)));
+        self.note_part_read(v, i);
         self.goto(join);
         self.switch_to(join);
     }

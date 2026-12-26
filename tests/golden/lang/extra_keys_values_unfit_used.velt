@@ -1,0 +1,62 @@
+// A value of none of the list's types, where the program uses it as one: a `catch` of the function
+// takes the `TypeError`. (Node goes on with the value.)
+type D = { y: number };
+const a: any = { y: 1, s: "str" };
+const d: D = a;
+
+function sum(): number {
+  let n = 0;
+  try {
+    for (const [k, v] of Object.entries(d)) {
+      console.log(k);
+      n += v;
+    }
+  } catch (e) {
+    console.log(`${e}`);
+  }
+  return n;
+}
+console.log(sum());
+
+// The `catch` right around the use, too, and one in an arrow that runs later.
+function each(): number {
+  let n = 0;
+  for (const [k, v] of Object.entries(d)) {
+    try {
+      n += v;
+    } catch (e) {
+      console.log(k, (e as Error).name);
+    }
+  }
+  return n;
+}
+console.log(each());
+
+const later = Object.entries(d).map(([k, v]) => () => {
+  try {
+    return v + 1;
+  } catch (e) {
+    console.log("later", k, (e as Error).name);
+    return 0;
+  }
+});
+console.log(later.map((f) => f()).join());
+
+function second(): string {
+  const e = Object.entries(d)[1]!;
+  try {
+    return `${e[0]} ${e[1].toFixed(1)}`;
+  } catch (x) {
+    return `${e[0]}: ${(x as Error).name}`;
+  }
+}
+console.log(second());
+
+// A cast checks the parts at once, as before.
+const raw: any = ["s", "str"];
+try {
+  const pair = raw as [string, number];
+  console.log("not here", pair.length);
+} catch (e) {
+  console.log(`${e}`);
+}

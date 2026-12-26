@@ -143,10 +143,25 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if lw.copies_captures(def) {
             lw.cycle_safepoint_copying();
         }
+        // Called for a task: a capture and an argument that reach one object or function get one
+        // copy of it, the transfer's that made this environment and the arguments (#7291).
+        let given = match env {
+            Some(env)
+                if lw.copied_captures(def) > 0 && lw.has_xfer() && lw.captures_meet_args(def) =>
+            {
+                Some(lw.xfer_parked_for(Operand::Copy(Place::local(env))))
+            }
+            _ => None,
+        };
+        if let (Some(given), Some(env)) = (&given, env) {
+            let env = Operand::Copy(Place::local(env));
+            lw.when_given(given, |lw| lw.park_transfer(env, false));
+        }
         // Two captures that reach one object get one copy of it (#6555).
         let as_one = lw.copied_captures(def) > 1;
         if as_one {
-            lw.xfer_begin();
+            let fns = lw.value_captures(def).iter().any(|c| lw.cx.reaches_fn(c.2));
+            lw.xfer_begin_here(fns);
         }
         let mut vals = vec![];
         for (k, (p, inc)) in f.params.iter().zip(incoming).enumerate() {
@@ -167,9 +182,22 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if as_one {
             lw.xfer_end();
         }
+        if let (Some(given), Some(env)) = (&given, env) {
+            let env = Operand::Copy(Place::local(env));
+            lw.when_given(given, |lw| lw.park_transfer(env, true));
+        }
         let s = lw.temp(Ty::Agg(info.state));
         lw.init_state(&info, &Place::local(s), vals, false);
         (lw, params, info, s, out)
+    }
+
+    /// `f`, where the condition `given` holds.
+    fn when_given(&mut self, given: &Operand, f: impl FnOnce(&mut Self)) {
+        let next = self.new_block();
+        self.when(given.clone(), next);
+        f(self);
+        self.goto(next);
+        self.switch_to(next);
     }
 
     /// Does a call of async closure `def` copy an object it captured ([`take_capture`](Self::take_capture)'s
@@ -354,7 +382,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     ) -> Option<(AsyncInfo, Local)> {
         let info = self.cx.async_info(def, targs)?;
         let modes: Vec<PassMode> = self.cx.fn_def(def).params.iter().map(|p| p.mode).collect();
-        let mut vals = self.async_args(args, &modes);
+        let mut vals = self.spawned_args(args, &modes);
         // The task may run on another thread: its arguments are transferred.
         let owned: Vec<Option<TyId>> = (args.iter().zip(&modes))
             .map(|(a, m)| self.state_owns(a, *m).then_some(a.ty))
@@ -363,6 +391,30 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let s = self.temp(Ty::Agg(info.state));
         self.init_state(&info, &Place::local(s), vals, true);
         Some((info, s))
+    }
+
+    /// The arguments `args` of a spawned call of an async function, as
+    /// [`async_args`](Self::async_args) gives them for its state, without the temporaries made
+    /// for them.
+    fn spawned_args(&mut self, args: &[hir::Expr], modes: &[PassMode]) -> Vec<Option<Operand>> {
+        self.start_given();
+        let mut vals = self.async_args(args, modes);
+        let mut tied = false;
+        for ((v, a), mode) in vals.iter_mut().zip(args).zip(modes) {
+            let Some(v) = v else { continue };
+            let borrowed = matches!(mode, PassMode::Borrow | PassMode::BorrowMut);
+            if borrowed && (self.needs_drop(a.ty) || !self.vty(a.ty).is_scalar()) {
+                tied = true;
+            } else if !self.dead() && self.temps_owned() > 0 {
+                let ty = self.sub(a.ty);
+                *v = self.read_given(v, ty);
+            }
+        }
+        let given: Vec<_> = (vals.iter().zip(args))
+            .filter_map(|(v, a)| Some((v.clone()?, a.ty)))
+            .collect();
+        self.end_given(&given, &[], tied);
+        vals
     }
 
     /// Initial state of a spawned async closure literal `def` taking no arguments, filled directly
@@ -378,6 +430,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
         for p in &f.params {
             let cap = f.captures.iter().find(|c| c.inner == p.local);
             let v = cap.and_then(|c| {
+                if let Some(v) = self.captured_part(f, c) {
+                    return Some(v);
+                }
                 let outer = self.local_target(c.outer)?;
                 let ty = self.info[c.outer.0 as usize].ty;
                 if c.counted {

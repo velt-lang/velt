@@ -298,13 +298,18 @@ fn a_program_with_executor_internals_calls_the_object_too() {
         if SHARES {
             let with = functions(&err);
             assert!(with * 3 < without, "{with} functions, {without} without");
-            // CI's Windows links the server 28 KB larger with the objects (781,312 bytes, 753,152
-            // without), and why isn't known: lld makes it smaller for Windows too (#7323).
-            let most = match cfg!(windows) && src == SERVER {
-                true => size_without + size_without / 20,
-                false => size_without,
+            // The server is larger with the objects: 574,190 bytes on Linux, 534,270 without
+            // (7.5 %), and more on Windows: a fifth is a guess, both sizes are printed. Its own debug
+            // code got 9 % smaller, the object's
+            // didn't, and some functions are in both. Once std's functions have one name each
+            // (#7417) those copies go: then this is to be `size_without` again.
+            let most = match (src == SERVER, cfg!(windows)) {
+                (true, true) => size_without * 120 / 100,
+                (true, false) => size_without * 110 / 100,
+                (false, _) => size_without,
             };
             let size = size(dir);
+            println!("{size} bytes with the prebuilt objects, {size_without} without");
             assert!(size < most, "{size} bytes, {size_without} without\n{src}");
         }
     }

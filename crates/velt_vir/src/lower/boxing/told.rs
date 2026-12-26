@@ -76,6 +76,10 @@ impl Facts {
             unmet
             lock_values
             read_indirect
+            made_in_read
+            made_asked
+            read_asks
+            gens_ask
             closure_envs
             iface_impls
             alloc_sites

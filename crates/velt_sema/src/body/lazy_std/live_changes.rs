@@ -22,6 +22,7 @@ impl Assumed {
             // When `no_fills` was found.
             fills_late: _,
             made_off,
+            static_tables,
             kept_literals,
             field_types,
             literal_unions,
@@ -29,6 +30,9 @@ impl Assumed {
             no_fn_keeps,
             views,
             view_extends,
+            // Come with `view_extends`.
+            added_classes: _,
+            view_tests,
             no_views,
             literal_views,
             no_fills,
@@ -59,6 +63,11 @@ impl Assumed {
             (*strict_catches, "reads `catch`es by the strict rule"),
             (*no_fn_keeps, "keeps no constant for a function"),
             (*views || *view_extends, "sees objects as other types"),
+            (!view_tests.is_empty(), "tests writes through other types"),
+            (
+                !static_tables.is_empty(),
+                "reaches a class's static members through an `any`",
+            ),
             (*no_views, "can't see objects as other types"),
             (*literal_views, "has a literal with accessors as data"),
             (*no_fills, "would lose a write to a copy"),

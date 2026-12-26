@@ -21,8 +21,12 @@ pub(super) struct Differential {
     pub(super) last: Option<(velt_vir::vir::Program, velt_opt::DebugKept)>,
     /// How many warm reloads were spliced into the kept lowering (the rest lowered whole).
     pub(super) spliced: usize,
+    /// How many warm reloads took an edit of literals alone (`velt_sema::LiteralEdit`).
+    pub(super) literals: usize,
     /// Why the last warm reload lowered the program whole, if it did.
     pub(super) whole: Option<String>,
+    /// The symbols of the functions the last warm reload lowered again, when it was spliced.
+    pub(super) again: Vec<String>,
     /// The running version's interfaces (`Carried::interfaces`).
     pub(super) interfaces: Option<velt_sema::interface::Summary>,
     /// The running version's sources (`Carried::own`): a body edited back to the kept check's
@@ -121,7 +125,9 @@ impl Differential {
             lowering: sess.kept_lowering.take(),
             last,
             spliced: 0,
+            literals: 0,
             whole: None,
+            again: vec![],
             interfaces: sess.interfaces.take(),
             last_own: None,
             roomless: false,
@@ -146,7 +152,9 @@ impl Differential {
         let (base, input) = (self.base.clone(), self.opts.input.clone());
         let last_own = self.last_own.clone();
         let edited = move |s: &Session| {
-            located_since(&base, last_own.as_ref(), &Snapshot::of_build(s, &input))
+            let prev = last_own.as_ref().or(Some(&base));
+            let now = Snapshot::of_build_after(s, &input, prev);
+            located_since(&base, last_own.as_ref(), &now)
         };
         let out = driver::compile_for_jit_warm(&mut warm, &self.opts, &self.cold_files, edited);
         let out = out.unwrap_or_else(|e| panic!("{e:?}"));
@@ -174,13 +182,19 @@ impl Differential {
             return Reload::Refused(why);
         };
         let whole = warm.splice_refused.take();
+        let again = warm.dev_changed.take().unwrap_or_default();
+        self.again = (again.iter())
+            .map(|&i| program.funcs[i].symbol.clone())
+            .collect();
         self.spliced += usize::from(whole.is_none());
         self.whole = whole;
+        self.literals += usize::from(warm.literals_only);
         // What the next version starts from, as `swap::reload_with` carries it.
         self.lowering = warm.kept_lowering.take();
         self.interfaces = warm.interfaces.take();
         self.last = warm.debug_kept.take().map(|k| (program.clone(), k));
-        self.last_own = Some(Snapshot::of_build(&warm, &self.opts.input));
+        let prev = self.last_own.as_ref().or(Some(&self.base));
+        self.last_own = Some(Snapshot::of_build_after(&warm, &self.opts.input, prev));
         let mut cold = Session::new();
         // As the dev loop builds it: a lowering that is kept makes one pass less (`passes.rs`).
         cold.keep_lowering = true;

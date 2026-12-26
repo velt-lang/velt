@@ -376,7 +376,8 @@ fn the_counters_report_the_blocks() {
 /// A debug build links std functions compiled once, from the build cache (`velt cache warm`'s
 /// objects, `VELT_STD_OBJECT_FILL`): their blocks come from the program's allocator too, through
 /// the hooks they declare, so the program frees them, checks and counts them. An object that
-/// called the runtime's allocator instead would not link.
+/// called the runtime's allocator instead would not link. `process.exit` reports there as at the end
+/// of `main`: std's own function that ends the process is one of those linked.
 #[test]
 fn served_std_functions_allocate_from_the_programs_heap() {
     if std::process::Command::new("clang")
@@ -388,10 +389,12 @@ fn served_std_functions_allocate_from_the_programs_heap() {
         return;
     }
     let dir = test_dir::TestDir::new();
-    let main = "function main() {\n  const parts: string[] = [];\n  \
+    let source = |end: &str| {
+        let main = "function main() {\n  const parts: string[] = [];\n  \
                 for (let i = 0; i < 2000; i++) {\n    parts.push(`n${i}`.padStart(12, \"-\"));\n  }\n  \
-                const text = parts.join(\",\");\n  console.log(text.split(\",\").length, text.length);\n}\n";
-    std::fs::write(dir.path().join("served.velt"), main).unwrap();
+                const text = parts.join(\",\");\n  console.log(text.split(\",\").length, text.length);\n";
+        std::fs::write(dir.path().join("served.velt"), format!("{main}{end}}}\n")).unwrap();
+    };
     let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
     let velt = |args: &[&str], vars: &[(&str, &str)]| {
         let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
@@ -410,40 +413,44 @@ fn served_std_functions_allocate_from_the_programs_heap() {
     let exe = dir
         .path()
         .join(format!("served{}", std::env::consts::EXE_SUFFIX));
-    let built = velt(&["build", "served.velt", "-o", exe.to_str().unwrap()], &[]);
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let stats = [("VELT_STD_OBJECT_STATS", "1")];
-    let linked = velt(
-        &["build", "served.velt", "-o", exe.to_str().unwrap()],
-        &stats,
-    );
-    let said = String::from_utf8_lossy(&linked.stderr);
-    assert!(
-        said.contains("std cache: links"),
-        "no std function served:\n{said}"
-    );
-    let ran = no_window::command(&exe)
-        .env("VELT_DEBUG_ALLOC", "1")
-        .env("VELT_RC_STATS", "1")
-        .output()
-        .unwrap();
-    let stderr = String::from_utf8_lossy(&ran.stderr);
-    assert!(ran.status.success(), "{stderr}");
-    assert_eq!(String::from_utf8_lossy(&ran.stdout), "2000 25999\n");
-    let line = (stderr.lines())
-        .find(|l| l.starts_with("rc stats: retain="))
-        .unwrap_or_default();
-    let blocks = line
-        .split_once("blocks=")
-        .map(|(_, b)| b)
-        .unwrap_or_default();
-    let (a, f) = blocks.split_once('/').unwrap_or(("0", "1"));
-    assert_eq!(a, f, "{stderr}");
-    assert!(a.parse::<u64>().unwrap() > 0, "{stderr}");
+    for end in ["", "  process.exit(0);\n"] {
+        source(end);
+        let built = velt(&["build", "served.velt", "-o", exe.to_str().unwrap()], &[]);
+        assert!(
+            built.status.success(),
+            "{}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        let stats = [("VELT_STD_OBJECT_STATS", "1")];
+        let linked = velt(
+            &["build", "served.velt", "-o", exe.to_str().unwrap()],
+            &stats,
+        );
+        let said = String::from_utf8_lossy(&linked.stderr);
+        assert!(
+            said.contains("std cache: links"),
+            "no std function served:\n{said}"
+        );
+        let ran = no_window::command(&exe)
+            .env("VELT_DEBUG_ALLOC", "1")
+            .env("VELT_RC_STATS", "1")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&ran.stderr);
+        assert!(ran.status.success(), "{stderr}");
+        assert_eq!(String::from_utf8_lossy(&ran.stdout), "2000 25999\n");
+        let line = (stderr.lines())
+            .find(|l| l.starts_with("rc stats: retain="))
+            .unwrap_or_default();
+        let blocks = line
+            .split_once("blocks=")
+            .map(|(_, b)| b)
+            .unwrap_or_default();
+        let (a, f) = blocks.split_once('/').unwrap_or(("0", "1"));
+        // What the frames hold at `process.exit` stays, as in Node.
+        assert!(a == f || !end.is_empty(), "{stderr}");
+        assert!(a.parse::<u64>().unwrap() > 0, "{stderr}");
+    }
 }
 
 /// What a debug build with std functions from the build cache (as the test above) finds of a misused
@@ -620,6 +627,64 @@ fn every_end_reports_the_heap_with_linked_std_functions() {
             .output()
             .unwrap();
         let said = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            said.matches("rc stats: retain=").count(),
+            1,
+            "{name}: {said}"
+        );
+    }
+}
+
+/// The same of a release build, which links of the stored objects those it calls and those they call:
+/// the exits of a panic and of an allocation that fails, each in an object of its own, call the
+/// report's, though nothing in the program does.
+#[test]
+fn a_release_build_links_the_report_the_objects_it_links_call() {
+    if std::process::Command::new("clang")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("skipped: no clang to compile std's functions with");
+        return;
+    }
+    let dir = test_dir::TestDir::new();
+    let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+    let ends = [
+        ("stops", "panic(\"stop\");", "stop"),
+        (
+            "fails",
+            "new Uint8Array(2 ** 47);",
+            "panic: memory allocation of 140737488355328 bytes failed",
+        ),
+        ("returns", "", ""),
+    ];
+    for (name, end, says) in ends {
+        let file = format!("{name}.velt");
+        let main = format!("function main() {{\n  console.log(\"hi\");\n  {end}\n}}\n");
+        std::fs::write(dir.path().join(&file), main).unwrap();
+        let built = no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .args(["build", &file, "--release", "-o", name])
+            .env("VELT_STD", &std)
+            .env("VELT_BUILD_CACHE", dir.path().join("cache"))
+            .env("VELT_STD_OBJECT", "1")
+            .env("VELT_STD_OBJECT_MIN_MISSES", "0")
+            .env("VELT_STD_OBJECT_STATS", "1")
+            // As objects of their own, not from the prebuilt modules'.
+            .env("VELT_PREBUILT_HOOKS", "0")
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&built.stderr);
+        assert!(built.status.success(), "{name}: {said}");
+        assert!(said.contains("heapExit"), "not linked: {said}");
+        let exe = dir.path().join(name);
+        let out = no_window::command(exe.with_extension(std::env::consts::EXE_EXTENSION))
+            .env("VELT_RC_STATS", "1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(said.contains(says), "{name}: {said}");
         assert_eq!(
             said.matches("rc stats: retain=").count(),
             1,

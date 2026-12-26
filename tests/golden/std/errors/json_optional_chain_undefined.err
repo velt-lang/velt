@@ -1,0 +1,7 @@
+json_optional_chain_undefined.velt:4:24: error: mismatched types
+  = note: expected boolean, found boolean | undefined
+  = note: a `JsonValue` may hold JSON's `null`, and `?.` gives `undefined` for it; write `v.m()` where the value answers for itself, or a default: `v?.m() ?? …`
+
+json_optional_chain_undefined.velt:5:34: error: mismatched types
+  = note: expected JsonValue | null, found JsonValue | null | undefined
+  = note: a `JsonValue` may hold JSON's `null`, and `?.` gives `undefined` for it; write `v.m()` where the value answers for itself, or a default: `v?.m() ?? …`

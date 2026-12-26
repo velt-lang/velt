@@ -4,15 +4,14 @@
 //! bodies known too late (`body::lazy_std`), and doubted error-set variables (`FnSites`).
 //! Factored out so a check by units (`crate::units`) can run the rounds of one unit.
 
-use std::cell::RefCell;
+mod errors;
 
-use velt_common::{Diagnostic, Span};
+use std::cell::RefCell;
 
 use crate::body::lazy_std::Assumed;
 use crate::ctx::Ctx;
 use crate::hir::DefId;
 use crate::object_copies::left_out;
-use crate::ownership::{MUST_STAY, RUNS_ELSEWHERE};
 use crate::{
     body, error_count, generated, generating, retry_sharing, script_locals, throws, timings,
     union_views, Checked,
@@ -20,6 +19,9 @@ use crate::{
 
 mod unfinished;
 pub(crate) use unfinished::unfinished;
+
+use errors::{errors_of, have, lasting_errors, of_threads};
+pub(crate) use errors::{plain_errors, Error};
 
 /// How many times at most a program is checked again for the error types of function types
 /// written without `throws`. The sets are propagated within one check's inference, so one more
@@ -159,6 +161,11 @@ fn run_from<'m>(
                 timings::pass("views", || cx.views_changed(&mut assumed.borrow_mut()));
             // The names of properties that may be deleted: assumed from the next round on too.
             let deleted = cx.deleted_grown(&mut assumed.borrow_mut());
+            // And that interfaces' objects may get keys no type of theirs has.
+            let named = crate::extra_keys::named::grown(&cx, &mut assumed.borrow_mut());
+            // The classes an `any` can reach, whose objects are to answer for their static members:
+            // too, so that they start a round only where nothing else does.
+            let statics = crate::static_tables::grown(&cx, &mut assumed.borrow_mut().static_tables);
             if object_views && assumed.borrow().no_views {
                 let literal_views = assumed.borrow().literal_views;
                 *assumed.borrow_mut() = Assumed::without_views();
@@ -221,6 +228,10 @@ fn run_from<'m>(
                 // Types whose values may be frozen at run time, known once every body was
                 // checked (`crate::freezable`): their writes are checked against the mark.
                 stop_fills(&cx, object_views, &mut assumed.borrow_mut());
+                // So is what only the passes after the bodies' check reached.
+                if error_count(&cx) == 0 {
+                    body::lazy_std::too_late(&mut cx, &mut assumed.borrow_mut());
+                }
                 let last = rounds == FN_SITE_ROUNDS;
                 drop(cx);
                 (cx, entry) = new_cx("round: freezable types", held, &seeds, last, &views);
@@ -256,16 +267,26 @@ fn run_from<'m>(
                 // Writes to a copy of a record, which stop from the next round on.
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx("round: writes a record loses", held, &seeds, last, &views);
-            } else if deleted {
+            } else if deleted || named {
                 let last = rounds == FN_SITE_ROUNDS;
                 drop(cx);
-                (cx, entry) = new_cx("round: deleted properties", held, &seeds, last, &views);
+                (cx, entry) = new_cx(
+                    "round: deleted or added properties",
+                    held,
+                    &seeds,
+                    last,
+                    &views,
+                );
             } else if cx.fills_stopped(&mut assumed.borrow_mut()) {
                 // A conversion of an object with more fields, which can't be a view and would lose
                 // a write as a copy: it stops, without the member slots only it needed.
                 let last = rounds == FN_SITE_ROUNDS;
                 drop(cx);
                 (cx, entry) = new_cx("round: stopped fills", held, &seeds, last, &views);
+            } else if statics {
+                let last = rounds == FN_SITE_ROUNDS;
+                drop(cx);
+                (cx, entry) = new_cx("round: static members", held, &seeds, last, &views);
             } else if never_made_grown(&mut cx, &mut assumed.borrow_mut()) {
                 // An interface an `in` took as never made was made (`crate::never_made`).
                 let last = rounds == FN_SITE_ROUNDS;
@@ -521,6 +542,7 @@ fn run_from<'m>(
         cx.for_reload.rounds_warned = true;
         cx.diags.push(w);
     }
+    throws::thrown_sets::write(&mut cx);
     Some(Ok((cx, entry, generated)))
 }
 
@@ -562,17 +584,6 @@ impl AnyFirst {
             _ => None,
         }
     }
-}
-
-/// Are the errors among `diags`, one or more, all about what crosses to another thread?
-fn of_threads(diags: &[Diagnostic]) -> bool {
-    let about = |d: &Diagnostic| {
-        [MUST_STAY, RUNS_ELSEWHERE]
-            .iter()
-            .any(|a| d.message.contains(a))
-    };
-    let mut errors = diags.iter().filter(|d| d.is_error()).peekable();
-    errors.peek().is_some() && errors.all(about)
 }
 
 /// Whether a check was made with the literal types all errors asked for before anything was given up
@@ -661,64 +672,6 @@ fn first_views(all_off: bool) -> union_views::Families {
     }
 }
 
-/// An error by its place and message.
-pub(crate) type Error = (Option<Span>, String);
-
-/// Has `errors` one of `lasting`?
-fn have(errors: &[Error], lasting: &[Error]) -> bool {
-    lasting.iter().any(|e| errors.contains(e))
-}
-
-/// The errors among `diags` that turning things off is not for: those that say nothing about what
-/// is thrown, or an `any`. (Only a guess: a check with everything off decides.)
-pub(crate) fn plain_errors(diags: &[Diagnostic]) -> Vec<Error> {
-    let word = |c: char| !c.is_alphanumeric() && c != '_';
-    let about = |text: &String| text.contains("throw") || text.split(word).any(|w| w == "any");
-    let plain = |d: &&Diagnostic| !about(&d.message) && !d.notes.iter().any(about);
-    errors_in(diags.iter().filter(plain))
-}
-
-/// The errors among `diags`, by place and message.
-fn errors_of(diags: &[Diagnostic]) -> Vec<Error> {
-    errors_in(diags.iter())
-}
-
-fn errors_in<'a>(diags: impl Iterator<Item = &'a Diagnostic>) -> Vec<Error> {
-    (diags.filter(|d| d.is_error()))
-        .map(|d| (d.labels.first().map(|l| l.span), d.message.clone()))
-        .collect()
-}
-
-/// The errors of `early`, those of the first round, that `cx` reports too, whose error sets have
-/// settled, when a check with errors is started over with less of what throws or converts
-/// through `any` (`Ctx::without_proxy_fields`, `Ctx::without_any_calls`,
-/// `Ctx::without_views_from_any`).
-///
-/// The sets only grow, from none in the first round to all of them in `cx`, and each check that
-/// is started over has sets in between. So one of these errors that is also there with everything
-/// off is there in each of those checks, however many they are, and the check with everything off
-/// is the last one of them: its errors are the program's.
-fn lasting_errors(cx: &Ctx, early: Vec<Error>) -> Vec<Error> {
-    let starts_over = cx.fn_sites.proxy_fields_on()
-        || cx.any_calls_flagged()
-        || cx.without_views_from_any().is_some();
-    if !starts_over {
-        return vec![];
-    }
-    let now = &cx.body_errors;
-    // A retry (kept literals, `f32`s, left out fields) gives values other types.
-    let retried = body::kept_literals::retries::may_ask(cx) || left_out::may_retry(cx);
-    (early.into_iter())
-        .filter(|e| now.contains(e) && !(retried && of_value_types(&e.1)))
-        .collect()
-}
-
-/// May the error `message` come from the type of a value? Not one about a name that isn't there
-/// or something Velt doesn't have.
-fn of_value_types(message: &str) -> bool {
-    !message.starts_with("cannot find ") && !message.contains("not supported yet")
-}
-
 /// The rounds that take views of objects found too late (`Ctx::views_changed`), `taken` so far:
 /// two per check at most, one for the views and one for fields they add to their objects
 /// (`Assumed::view_extends`), since every round after them assumes both (`Ctx::assume_views`).
@@ -741,6 +694,7 @@ pub(crate) fn assume(cx: &mut Ctx, a: &Assumed) {
     crate::object_copies::record_views::assume(cx, &a.record_views);
     left_out::assume(cx, &a.left_out);
     crate::never_made::assume(cx, &a.made_ifaces, a.made_off);
+    crate::static_tables::assume(cx, &a.static_tables);
     body::kept_literals::assume(cx, &a.kept_literals);
     body::literal_unions::assume(cx, &a.literal_unions);
     body::expr::catch_as_written::assume(cx, a.strict_catches);
@@ -762,19 +716,7 @@ fn never_made_grown(cx: &mut Ctx, a: &mut Assumed) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use velt_common::{Diagnostic, Span};
-
-    use super::{late_views_round, of_threads};
-    use crate::ownership::{MUST_STAY, RUNS_ELSEWHERE};
-
-    #[test]
-    fn errors_about_threads_are_known_when_they_are_the_only_ones() {
-        let error = |text: &str| Diagnostic::error(format!("this {text}"), Span::default());
-        let (stay, runs) = (error(MUST_STAY), error(RUNS_ELSEWHERE));
-        let other = error("mismatched types");
-        assert!(of_threads(&[stay.clone(), runs]));
-        assert!(!of_threads(&[stay, other]) && !of_threads(&[]));
-    }
+    use super::late_views_round;
 
     #[test]
     fn the_first_two_late_views_rounds_are_taken() {

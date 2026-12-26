@@ -1,0 +1,33 @@
+11 y
+1 1 1
+22 w
+2 2 2
+1,2,1,2,3,2
+1 1 1 1 1
+1
+2 2 2 2 2
+2
+1 1 1
+2 2 2
+2,1,2,4,2,3
+4,8
+x 1 xx
+yy 2 yyyy
+x,xa,yy,yyb
+p 3
+q 4
+3,3,4,4 10 2,1,2,4,2,3,4,6,5,8
+a { n: 1 } { n: 1 }
+s a text of its own, number 1 a text of its own, number 1
+a { n: 2 } { n: 2 }
+s a text of its own, number 2 a text of its own, number 2
+[
+  { n: 1 },
+  { n: 1 },
+  'a text of its own, number 1',
+  'a text of its own, number 1'
+] 4
+t 1
+u 1
+t 2
+u 2

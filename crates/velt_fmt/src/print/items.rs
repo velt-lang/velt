@@ -426,7 +426,7 @@ impl<'a> Printer<'a> {
         if var.kind != VarKind::Let {
             return var.kind.keyword();
         }
-        let written = crate::source::slice(self.src, var.span);
+        let written = crate::source::slice(self.code, var.span);
         let starts = |kw: &str| {
             written
                 .strip_prefix(kw)
@@ -443,7 +443,7 @@ impl<'a> Printer<'a> {
 
     /// Is the declarator starting at `lo` a further declarator (after a comma) of a `var`?
     fn follows_var(&self, lo: u32) -> bool {
-        let before = self.src[..lo as usize].trim_end();
+        let before = self.code[..lo as usize].trim_end();
         let Some(before) = before.strip_suffix(',') else {
             return false;
         };
@@ -456,7 +456,7 @@ impl<'a> Printer<'a> {
         let mut lhs = self.pattern(&var.pattern);
         // `let x!: T` (TypeScript's definite assignment assertion; the AST does not keep it).
         if var.ty.is_some()
-            && crate::source::chars_after(self.src, var.pattern.span.hi) == (Some('!'), Some(':'))
+            && crate::source::chars_after(self.code, var.pattern.span.hi) == (Some('!'), Some(':'))
         {
             lhs = cat![lhs, "!"];
         }

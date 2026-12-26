@@ -14,6 +14,10 @@ use std::path::{Path, PathBuf};
 /// The fields left out that a package's code fills, and why the program's check loses nothing.
 const KNOWN: &[(&str, &str)] = &[
     (
+        "added_keys",
+        "a package with such a write is not taken (`units::fit`); the casts are for checking the body they are in",
+    ),
+    (
         "by_place",
         "of the body being checked: once it is, each of its lists goes into the one of the check, which is saved or named here (`Ctx::places_done`)",
     ),

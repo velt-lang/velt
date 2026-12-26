@@ -7,7 +7,9 @@
 use velt_syntax::ast;
 
 use crate::body::{FnCx, Want};
-use crate::hir::{self, DefId, ExprKind as H, Nothing, PatKind as P, TyId, TyKind, UseMode};
+use crate::hir::{
+    self, DefId, ExprKind as H, Nothing, PassMode, PatKind as P, TyId, TyKind, UseMode,
+};
 
 /// The temporary holding the argument (no source name can be this).
 const ARG: &str = "<maybe undefined arg>";
@@ -24,6 +26,46 @@ pub(crate) enum ArgNote {
 }
 
 impl FnCx<'_, '_> {
+    /// The argument `h`, an `any`, for a parameter of type `target` with the default `default`: the
+    /// default where it holds `undefined`, else the value converted to `target` as an argument
+    /// without a default is.
+    fn default_where_any(
+        &mut self,
+        h: hir::Expr,
+        (target, mode): (TyId, PassMode),
+        default: &hir::Expr,
+        type_args: &[TyId],
+    ) -> hir::Expr {
+        let (from, span) = (h.ty, h.span);
+        let mut stmts = vec![];
+        self.push_scope();
+        let arg = self.bind_temp(ARG, h, &mut stmts);
+        let name = super::setters::synth(
+            ast::ExprKind::Ident(ast::Ident {
+                name: ARG.into(),
+                span,
+            }),
+            span,
+        );
+        let test = crate::body::defaults::undefined_test(name, span);
+        let cond = self.cond(&test);
+        let d = self.placed_default(default, type_args, span);
+        let value = self.read_temp(arg, from, span);
+        let els = match mode {
+            PassMode::Owned => self.coerce(value, target),
+            _ => self.object_arg_coerce(value, target),
+        };
+        self.pop_scope();
+        let pick = H::If {
+            cond: Box::new(cond),
+            then: Box::new(d),
+            els: Box::new(els),
+        };
+        let pick = self.mk(pick, target, span);
+        let b = super::accessor_rmw::block(stmts, Some(pick), span);
+        self.mk(H::Block(b), target, span)
+    }
+
     /// JavaScript applies a parameter's default to a passed `undefined` too. A function with a
     /// body does that itself for a parameter of a dynamic type (`defaults::in_callee`); for one
     /// that does not (an interface method's own default, a generator's), an argument that may
@@ -109,14 +151,14 @@ impl FnCx<'_, '_> {
         self.adopt_detached(d)
     }
 
-    /// The argument `h` for a parameter of type `target` with the call-site default `default`,
-    /// when `h` may be `undefined` and `target` cannot hold it; `Err(h)` otherwise. A
-    /// `T | null | undefined` argument for a `T | null` parameter keeps the error: `!` would
-    /// drop its `null` too.
+    /// The argument `h` for a parameter of type `target`, passed as `mode`, with the call-site
+    /// default `default`, when `h` may be `undefined` and `target` cannot hold it; `Err(h)`
+    /// otherwise. A `T | null | undefined` argument for a `T | null` parameter keeps the error: `!`
+    /// would drop its `null` too.
     pub(super) fn default_where_undefined(
         &mut self,
         h: hir::Expr,
-        target: TyId,
+        (target, mode): (TyId, PassMode),
         default: &hir::Expr,
         type_args: &[TyId],
     ) -> Result<hir::Expr, hir::Expr> {
@@ -145,6 +187,10 @@ impl FnCx<'_, '_> {
             && self.cx.ty.nothing_of(target) == Some(Nothing::Null)
         {
             return Ok(self.default_where_three_state(h, target, default, type_args));
+        }
+        // An `any` that holds `undefined` (`f(v.missing)`). Std gives none to such a parameter.
+        if takes_default && self.cx.dynamic(h.ty).is_some() && !self.cx.scopes[self.module].is_std {
+            return Ok(self.default_where_any(h, (target, mode), default, type_args));
         }
         let applies = self.cx.dynamic(target).is_none()
             && self.cx.dynamic(h.ty).is_none()

@@ -88,16 +88,14 @@ ownership, throws) run once over every definition with the freeze lifted; with `
 std's unit is finished first and the app's stage runs them over the app with std's definitions
 frozen.
 
-A debug build (`velt build`, `run` and `test` for this machine) goes by units where a unit of std
-kept on disk serves the program and that pays (below), and as a whole program otherwise, with the
-same answer and without a word about it (`VELT_UNITS_SAY=1` says which). `VELT_UNITS=auto` asks
-the same of `velt check`, release builds and `--emit`; `VELT_UNITS=always`
-as `auto`, also where it costs more, which tests of this way ask for; `VELT_UNITS=off` turns it
-off. A program
-built from the unit does the same as one built without it but is not byte for byte the same, so
-debug builds of one source may differ between machines, or before and after the unit is made. A
-release build is the same for the same inputs, so it takes the unit only when asked to
-(`all_std::by_default`). The unit is made on the user's machine, by `velt cache warm`, which the installers start in the background; no release
+With `VELT_UNITS=auto` a check or build goes by units where a unit of std kept on disk serves the
+program and that pays (below), and as a whole program otherwise, with the same answer and without a
+word about it (`VELT_UNITS_SAY=1` says which). With nothing set every check and build is
+whole-program. `VELT_UNITS=always` is `auto`, also where it costs more, which tests of this way ask
+for; with `VELT_UNITS=off` `velt cache warm` makes no unit either. A program built from the unit does
+the same as one built without it but is not byte for byte the same, so builds of one source may
+differ between machines, or before and after the unit is made: a release build is not to take it with
+nothing asked for. The unit is made on the user's machine, by `velt cache warm`, which the installers start in the background; no release
 carries one. It is in the build cache (`std-unit/`, the newest three), or in `VELT_UNITS_DISK`. A
 check never makes one and never waits for one. Its key has the compiler's executable, the contents
 of every std file, the build's conditions, what the source scans found and the unit's format, so
@@ -162,7 +160,7 @@ The nightly's `golden-units` runs every end-to-end test this way, and those of o
 classes with std and the program in one context (`VELT_UNITS=1`); the goldens that fail only by
 units are listed `units` in `crates/veltc/tests/golden_known_failing.txt` (#2943's U6 list), or
 `units=<mode>` when they fail in one mode only. Two more legs build the tests with async code as
-debug builds do once the unit is on disk (`VELT_UNITS=always`); none may differ there.
+debug builds with `VELT_UNITS=auto` do once the unit is on disk (`VELT_UNITS=always`); none may differ there.
 
 The definition table (`crates/velt_sema/src/ctx/def_table.rs`) is indexed by `DefId` with a
 frozen prefix: a finished unit's definitions. Every way to write checks the mark. A write below

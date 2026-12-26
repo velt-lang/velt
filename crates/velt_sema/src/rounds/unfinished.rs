@@ -18,6 +18,9 @@ pub(crate) fn unfinished(cx: &mut Ctx, a: &mut Assumed) -> Option<&'static str> 
     if cx.deleted_grown(a) {
         return Some("deleted properties");
     }
+    if crate::extra_keys::named::grown(cx, a) {
+        return Some("added properties");
+    }
     if cx.union_views_grown().is_some() || cx.fn_sites.grown().is_some() {
         return Some("another round");
     }
@@ -35,6 +38,9 @@ pub(crate) fn unfinished(cx: &mut Ctx, a: &mut Assumed) -> Option<&'static str> 
     }
     if cx.fills_stopped(a) {
         return Some("stopped fills");
+    }
+    if crate::static_tables::grown(cx, &mut a.static_tables) {
+        return Some("static members");
     }
     if never_made_grown(cx, a) {
         return Some("made interfaces");

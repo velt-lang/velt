@@ -127,6 +127,7 @@ impl<'h> Cx<'h> {
         self.quiet = Default::default();
         self.untracked = Default::default();
         self.started_returns = Default::default();
+        self.lazy_hands = Default::default();
         self.plain_returns = Default::default();
         self.dispose_types.clear();
     }
@@ -311,6 +312,10 @@ impl<'h> Cx<'h> {
             referring_closures: |t| TyId => cx.referring_closures(t);
             refers: |t| TyId => cx.refers(t);
             returns_lazy: |d| DefId => cx.returns_lazy(d);
+            lazy_hands: |d| DefId => cx.lazy_hands(d);
+            clone_rings: |t| TyId => cx.clone_rings(t);
+            tested_for: |t, n| TyId, String => cx.tested_for(t, &n);
+            cast_adds: |n| String => cx.cast_adds(&n);
             settle: |t| TyId => cx.settle_agg(t);
             shared_box: |t| TyId => cx.shared_box(t);
             slot: |d| DefId => cx.lw().slot_of(d);
@@ -325,6 +330,7 @@ impl<'h> Cx<'h> {
             tracks_caller: |d| DefId => cx.tracks_caller(d);
             type_error_def: |()| () => cx.lw().type_error_def();
             uncopied: |t| TyId => cx.uncopied(t);
+            lazy_tuple: |t| TyId => cx.lazy_tuple(t);
             unwind_pads: |()| () => cx.unwind_pads();
             value_of_method: |d| DefId => cx.value_of_method(d);
             view: |t, v| TyId, u32 => cx.view(t, v);

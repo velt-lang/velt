@@ -32,6 +32,10 @@ pub(crate) fn unknown_to_packages(cx: &Ctx, assumed: &Assumed) -> Option<&'stati
         let open = cx.units_stage != Stage::App && crate::field_inference::any_pending(cx);
         open.then_some("has fields without a written type")
     });
+    let found = found.or_else(|| {
+        (cx.units_stage != Stage::App && cx.added_keys.writes())
+            .then_some("gives an object a key its type lacks")
+    });
     if found.is_some() || cx.units_stage != Stage::App {
         return found;
     }

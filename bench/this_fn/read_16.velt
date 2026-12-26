@@ -1,0 +1,81 @@
+// Row for #379: an object with 16 functions that have a `this` parameter as fields, made over and
+// over (sigx's component context has two). Count instructions (cachegrind), base and head.
+function useNumber0(this: any, n: number): number {
+  return this.id + n + 0;
+}
+function useNumber1(this: any, n: number): number {
+  return this.id + n + 1;
+}
+function useNumber2(this: any, n: number): number {
+  return this.id + n + 2;
+}
+function useNumber3(this: any, n: number): number {
+  return this.id + n + 3;
+}
+function useNumber4(this: any, n: number): number {
+  return this.id + n + 4;
+}
+function useNumber5(this: any, n: number): number {
+  return this.id + n + 5;
+}
+function useNumber6(this: any, n: number): number {
+  return this.id + n + 6;
+}
+function useNumber7(this: any, n: number): number {
+  return this.id + n + 7;
+}
+function useNumber8(this: any, n: number): number {
+  return this.id + n + 8;
+}
+function useNumber9(this: any, n: number): number {
+  return this.id + n + 9;
+}
+function useNumber10(this: any, n: number): number {
+  return this.id + n + 10;
+}
+function useNumber11(this: any, n: number): number {
+  return this.id + n + 11;
+}
+function useNumber12(this: any, n: number): number {
+  return this.id + n + 12;
+}
+function useNumber13(this: any, n: number): number {
+  return this.id + n + 13;
+}
+function useNumber14(this: any, n: number): number {
+  return this.id + n + 14;
+}
+function useNumber15(this: any, n: number): number {
+  return this.id + n + 15;
+}
+
+function make(id: number): any {
+  return {
+    id,
+    f0: useNumber0 as any,
+    f1: useNumber1 as any,
+    f2: useNumber2 as any,
+    f3: useNumber3 as any,
+    f4: useNumber4 as any,
+    f5: useNumber5 as any,
+    f6: useNumber6 as any,
+    f7: useNumber7 as any,
+    f8: useNumber8 as any,
+    f9: useNumber9 as any,
+    f10: useNumber10 as any,
+    f11: useNumber11 as any,
+    f12: useNumber12 as any,
+    f13: useNumber13 as any,
+    f14: useNumber14 as any,
+    f15: useNumber15 as any,
+  };
+}
+
+let same = 0;
+let last: any = null;
+for (let i = 0; i < 25000; i++) {
+  const o = make(i);
+  if (last !== null && last.f0 === o.f0 && o.f0 !== o.f1) same++;
+  last = o;
+}
+console.log(same, last.f1(1));

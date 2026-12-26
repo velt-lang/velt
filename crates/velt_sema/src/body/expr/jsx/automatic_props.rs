@@ -2,24 +2,21 @@
 //! ([`FnCx::element_props`]), so that another way of passing props has one place to change.
 //!
 //! As `tsc` emits it, it is a new object per element: the attributes and spread sources in source
-//! order, then `children`, a later name replacing an earlier one in its place. The compiler's part
-//! is what `tsc` checks: each attribute against `JSX.IntrinsicElements[tag]` or the component's
-//! props and `JSX.IntrinsicAttributes` (missing and unknown names, contextual types, type
-//! arguments of a generic component). A value is then stored as it was written, not as its
-//! declared type holds it, so an `undefined` stays one where the field also takes `null`.
+//! order, then `children`, a later name replacing an earlier one in its place. What `tsc` checks is
+//! checked: each attribute against `JSX.IntrinsicElements[tag]` or the component's props and
+//! `JSX.IntrinsicAttributes` (missing and unknown names, contextual types, type arguments of a generic
+//! component). A value is stored as written, not as its declared type holds it, so an `undefined`
+//! stays one where the field also takes `null`. All fields of a spread source are copied, also those
+//! the target does not declare; an optional one only when present. A `Record` or an `any` is copied at
+//! run time, as in a record literal (`record_literal`).
 //!
-//! A spread source's fields are all copied, also the ones the target does not declare; an optional
-//! one only when present. A `Record` or an `any` is copied at run time, as the record literal does
-//! (`record_literal`).
-//!
-//! Props whose names are all known here are a shaped record, as a literal's are
-//! (`record_shaped.rs`): the factory's copies and rest patterns of them then make no map.
+//! Props whose names are all known here are a shaped record, as a literal's are (`record_shaped.rs`).
 
 use velt_common::{std_key, Span};
 use velt_syntax::ast;
 
 use super::super::record_call::RecordKey;
-use super::super::record_shaped::{set_value, shapeable};
+use super::super::record_shaped::shapeable;
 use super::attrs::{attr_name, str_lit_ast};
 use super::automatic::Factory;
 use super::automatic_decl::Declared;
@@ -381,11 +378,8 @@ impl FnCx<'_, '_> {
                 _ => unreachable!("ICE: props of a shape"),
             };
             let check = FieldCheck::Declared(field);
-            let set = self.set_prop_checked((t, ty), f, name, value, check, decl, type_args, &what);
-            let at = set.span;
-            let Some(value) = set_value(set) else {
-                continue;
-            };
+            let at = value.span;
+            let value = self.checked_prop(f, &name, value, check, decl, type_args, &what);
             if last.is_none_or(|l| l < i) {
                 values.push(value);
                 continue;
@@ -474,7 +468,24 @@ impl FnCx<'_, '_> {
         what: &str,
     ) -> hir::Expr {
         let at = h.span;
-        let mut h = h;
+        let value = self.checked_prop(f, &name, h, check, decl, type_args, what);
+        let recv = self.mk(H::Local(t, UseMode::Borrow), ty, at);
+        let key = ast::Ident { name, span: at };
+        self.record_set_checked(recv, RecordKey::Name(&key), value, at)
+    }
+
+    #[allow(clippy::too_many_arguments)] // `h`, checked as declared, as a value of the props
+    fn checked_prop(
+        &mut self,
+        f: &Factory,
+        name: &str,
+        mut h: hir::Expr,
+        check: FieldCheck,
+        decl: &Declared,
+        type_args: &[TyId],
+        what: &str,
+    ) -> hir::Expr {
+        let at = h.span;
         // Names the type lists by an index signature are checked against it.
         if let (FieldCheck::Declared(None), Some(rest)) = (&check, decl.rest) {
             if self.cx.dynamic(rest).is_none() && !name.contains('-') {
@@ -495,10 +506,7 @@ impl FnCx<'_, '_> {
                 }
             }
         }
-        let value = self.jsx_coerce(h, f.value, "in the props the JSX runtime's factory takes");
-        let recv = self.mk(H::Local(t, UseMode::Borrow), ty, at);
-        let key = ast::Ident { name, span: at };
-        self.record_set_checked(recv, RecordKey::Name(&key), value, at)
+        self.jsx_coerce(h, f.value, "in the props the JSX runtime's factory takes")
     }
 
     /// `h` checked against the declared `target`. A value that may be nothing is kept as it is,
@@ -550,7 +558,27 @@ impl FnCx<'_, '_> {
         }
         let mut lets = vec![];
         let fields = self.spread_fields(e, None, &mut lets, true);
+        let value_any =
+            (self.record_args(ty)).is_some_and(|(_, v)| self.cx.dynamic(v) == Some(Dynamic::Any));
+        // The keys its type lacks, before its fields, which take their places among them: known only at
+        // run time, so the props are no shape.
+        let mut copied = vec![];
+        if let Some((source, there)) = self.extra_source().filter(|_| value_any) {
+            let props = self.mk(H::Local(t, UseMode::Borrow), ty, e.span);
+            let unit = self.cx.ty.unit;
+            let args = vec![props, source];
+            let mut extra = self.intrinsic(hir::Intrinsic::SpreadExtra, args, unit, e.span);
+            if let Some(there) = there {
+                let none = self.unit_expr(e.span);
+                extra = self.spread_if(there, extra, none, e.span);
+            }
+            let kind = S::Expr(extra);
+            copied.push(hir::Stmt { kind, span: e.span });
+        }
         parts.push((seq, Part::Stmts(lets)));
+        if !copied.is_empty() {
+            parts.push((seq, Part::Copy(copied)));
+        }
         for (name, h, src) in fields {
             let i = decl.fields.iter().position(|d| d.name == name);
             if let Some(i) = i {

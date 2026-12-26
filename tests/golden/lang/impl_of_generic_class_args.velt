@@ -1,7 +1,7 @@
 // check: no leaks
 // A generic class implements its interface at arguments that name its type parameters inside an
 // object type, a function type, a union, a literal or a default, held as `any` and passed where
-// the interface is a bound (#7066).
+// the interface is a bound.
 type Job<T> = { run: (x: T) => T; label: string };
 
 interface Works<T, F> {

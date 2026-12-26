@@ -11,7 +11,7 @@ use super::*;
 fn platforms_add_sources_and_defines_on_their_targets() {
     let Some(_zig) = zig() else { return };
     let dir = test_dir::TestDir::new();
-    let home = home_with_zig_cache(dir.path());
+    let home = crate::zig_home::home(dir.path());
     let app = project(dir.path());
     let tiny = dir.path().join("tiny");
     std::fs::write(
@@ -57,7 +57,7 @@ fn platforms_add_sources_and_defines_on_their_targets() {
 fn linux_links_of_a_source_reach_debug_and_release_programs() {
     let Some(_zig) = zig() else { return };
     let dir = test_dir::TestDir::new();
-    let home = home_with_zig_cache(dir.path());
+    let home = crate::zig_home::home(dir.path());
     let app = project(dir.path());
     let tiny = dir.path().join("tiny");
     let libs = dir.path().join("libs");
@@ -112,7 +112,7 @@ fn linux_links_of_a_source_reach_debug_and_release_programs() {
 fn win32_sources_and_links_build_and_link() {
     let Some(_zig) = zig() else { return };
     let dir = test_dir::TestDir::new();
-    let home = home_with_zig_cache(dir.path());
+    let home = crate::zig_home::home(dir.path());
     let app = project(dir.path());
     let tiny = dir.path().join("tiny");
     std::fs::write(
@@ -152,7 +152,7 @@ fn win32_sources_and_links_build_and_link() {
 fn darwin_objective_c_sources_and_frameworks_build_and_link() {
     let Some(_zig) = zig() else { return };
     let dir = test_dir::TestDir::new();
-    let home = home_with_zig_cache(dir.path());
+    let home = crate::zig_home::home(dir.path());
     let app = project(dir.path());
     let tiny = dir.path().join("tiny");
     std::fs::write(
