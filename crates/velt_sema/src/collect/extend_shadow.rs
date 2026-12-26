@@ -65,6 +65,8 @@ pub(super) fn check(cx: &mut Ctx, from: super::Added) {
         for (name, def) in &own_extended {
             own.push((name.clone(), cx.fn_info(*def).name_span));
         }
+        // (Were `Map`'s `[Symbol.iterator]` one a subclass may redefine, std's loops over a map a program
+        // gives it would depend on it: `Subclasses` in veltc/tests/units_questions.rs.)
         let mut base = base_class(cx, c);
         for _ in 0..64 {
             let Some(b) = base else { break };
