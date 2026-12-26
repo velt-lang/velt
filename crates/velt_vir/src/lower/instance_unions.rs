@@ -12,8 +12,7 @@ impl Cx<'_> {
     /// The canonical type of union def `d` at (canonical) `args` (velt_sema
     /// `anon_unions.rs`): with plain members only, the deduplicated members' union (sema's def of
     /// that member list, else the first type seen with it), or the single member itself. A
-    /// `never` member is none: `E | A` at `E = never` is `A`, whatever `A` is, but for one that
-    /// may be `undefined` (velt_sema `Ctx::canon_union`).
+    /// `never` member is none: `E | A` at `E = never` is `A`, whatever `A` is.
     pub(super) fn canon_union(&mut self, d: DefId, args: &[TyId]) -> Option<TyId> {
         let hir::Def::Enum(e) = self.hir.def(d) else {
             return None;
@@ -51,7 +50,7 @@ impl Cx<'_> {
         }
         match given[..] {
             [] => return Some(self.intern(TyKind::Never)),
-            [m] if named > 1 && !self.may_hold_undefined(m) => return Some(m),
+            [m] if named > 1 => return Some(m),
             _ => {}
         }
         let mut members: Vec<TyId> = vec![];
@@ -97,11 +96,6 @@ impl Cx<'_> {
             Some(&u) => self.intern(TyKind::Adt(u, vec![])),
             None => *self.anon.union_reps.entry(members).or_insert(t),
         })
-    }
-
-    /// Is `t` an option whose nothing is, or may be, `undefined`?
-    fn may_hold_undefined(&self, t: TyId) -> bool {
-        matches!(self.raw_kind(t), TyKind::Option(_, n) if n.has_undefined())
     }
 
     /// Another def sema made of the members `payloads` of the concrete union `d`, which stands for
