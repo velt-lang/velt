@@ -180,6 +180,7 @@ fn canonical(mut p: Box<velt_sema::hir::Program>) -> String {
         union_shapes,
         fn_shapes,
         type_ops,
+        throwing_ops,
         super_calls,
         upcasts,
         upcast_impls,
@@ -592,4 +593,36 @@ fn a_reload_of_an_edit_giving_back_an_any_as_a_wrapper_is_refused() {
     let e =
         (kept.reload(&l.modules, l.root, &names, CheckOptions::default())).expect_err("refused");
     assert!(e.contains("returns or throws"), "{e}");
+}
+
+/// Whether `"tag" in it` asks more of an object than its type tells depends on the program's views
+/// (`view_refusal/early.rs`), and a reload doesn't check its function again when another one brings
+/// the first view: the cold check then decides. An edit beside views the kept check knew is warm.
+#[test]
+fn a_reload_of_an_edit_bringing_the_first_view_is_refused() {
+    let has = "(it as unknown as Tagged).tag = \"t\";";
+    let views = format!(
+        "interface Named {{ name(): string }}\ninterface Tagged {{ tag?: string }}\n\
+         const p: any = new Proxy({{}} as any, {{ get: () => 3 }});\n\
+         const it: Named = {{ name(): string {{ return \"i\"; }} }};\n\
+         function asks(): boolean {{ return \"tag\" in it; }}\n\
+         function other(): number {{ try {{ {has} }} catch {{ }} return 1; }}\n\
+         function main(): void {{ console.log(other(), asks(), p.q); }}\n"
+    );
+    let base = views.replace(has, &" ".repeat(has.len()));
+    let (_, kept) = program_and_kept(&base);
+    let l = load_src(&views);
+    let names = vec![("main".to_string(), "other".to_string())];
+    // For the std code views need, or the answer about views itself, whichever is looked at first.
+    let reload = kept.reload(&l.modules, l.root, &names, CheckOptions::default());
+    assert!(
+        reload.is_err(),
+        "a reload over a body checked without views"
+    );
+    assert_warm_reload_from(
+        &views,
+        &views.replace("return 1;", "return 2;"),
+        &["other"],
+        true,
+    );
 }

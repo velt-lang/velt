@@ -157,7 +157,7 @@ impl FnLower<'_, '_> {
             return false;
         };
         // No trap's error: routed for the `TypeError` of a trap answering `false` alone.
-        if r.throws.is_some() && !self.trap_error_goes(r.throws) {
+        if r.throws.is_some() && !self.trap_error_goes(r.throws) && !self.refusal_goes() {
             return false;
         }
         let any = self.cx.any_ty();
@@ -272,6 +272,12 @@ impl FnLower<'_, '_> {
         Some(self.proxy_assign(&place, recv, index, value))
     }
 
+    /// With one error type for all, `[PROXY_SET]` throws where a write is refused too, so that it
+    /// throws says nothing of the program's traps: does the refusal reach a `catch` from here?
+    pub(super) fn refusal_goes(&mut self) -> bool {
+        self.cx.hir.types().one_error.is_some() && self.routes_refusal()
+    }
+
     /// Can a trap's error of type `err` (`None`: none) leave from here: to the innermost `try`
     /// whose error type takes it, or out of a function whose error type does? velt_sema grows
     /// both by the read's error where it counts the read as throwing; a read it does not (a
@@ -293,10 +299,23 @@ impl FnLower<'_, '_> {
         match handler {
             Some(Some(ty)) => self.takes_error(ty, err),
             Some(None) => false,
-            None => match self.throws {
+            None => match self.counted_leaves(err) {
                 Some(t) => self.takes_error(t, err),
                 None => false,
             },
+        }
+    }
+
+    /// The error type of this function, for a question about the operation lowered now. One that
+    /// velt_sema didn't count as throwing (no trap of the program that it runs throws: `"a" in x`
+    /// with a handler that has a `get` alone) asks in a function that throws nothing too; of one
+    /// it did count, can_throw/ knows ([`own_error`](Self::own_error)). Std's code has no such
+    /// place of its own: there it is the one that asked for the function first (`asked_from`).
+    fn counted_leaves(&mut self, err: TyId) -> Option<TyId> {
+        let site = self.cx.user_site;
+        match site != self.asked_from && self.cx.counted_throwing(site) {
+            true => self.own_error(Some(err)),
+            false => self.throws,
         }
     }
 }

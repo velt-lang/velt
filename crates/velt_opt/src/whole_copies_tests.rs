@@ -93,7 +93,7 @@ fn what_may_change_or_is_no_copy_stays() {
     assert!(!run(&aggs(), &mut clone_of(0, frozen())));
     // A word that is changed after it was read.
     let mut f = clone_of(2, frozen());
-    let one = Operand::Const(Const::Int(1), Ty::U64);
+    let one = Operand::Const(Const::int(1), Ty::U64);
     let set = Stmt::Assign(Place::local(Local(2)), Rvalue::Use(one));
     f.blocks[1].stmts.insert(0, set);
     assert!(!run(&aggs(), &mut f));

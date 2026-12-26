@@ -1,0 +1,20 @@
+1 true
+true false
+[ 'a', 'b' ] [ 1, 2 ]
+[ [ 'a', 1 ], [ 'b', 2 ] ]
+{ a: 1, b: 2 }
+{"a":1,"b":2}
+ab
+true
+true
+4
+3
+true true 3
+field caught bad
+index caught bad
+spread caught bad
+values caught bad
+entries caught bad
+json caught bad
+has true
+caught bad

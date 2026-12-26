@@ -25,6 +25,11 @@ impl<'h> Cx<'h> {
             rejecting: Default::default(),
             numbered: Default::default(),
             hir,
+            can_throw: None,
+            missed: Default::default(),
+            counted_missed: Default::default(),
+            answered_shapes: Default::default(),
+            instances_throw: FxHashMap::default(),
             prelude_proxy: None,
             view_fn: None,
             nothing_carrier: None,
@@ -64,7 +69,9 @@ impl<'h> Cx<'h> {
             facts_only: false,
             may_sketch: false,
             sketched: 0,
+            late: Default::default(),
             cycle_facts: false,
+            report_sites: false,
             proxy_loaded: false,
             deferred: FxHashMap::default(),
             deferred_new: vec![],
@@ -129,10 +136,11 @@ impl<'h> Cx<'h> {
             glue_slots: Default::default(),
             locs: None,
             debug: None,
-            tracked: FxHashMap::default(),
+            debug_std: false,
+            untracked: Default::default(),
             tracked_size: FxHashMap::default(),
-            quiet: FxHashMap::default(),
-            lazy_returns: FxHashMap::default(),
+            quiet: Default::default(),
+            started_returns: Default::default(),
             lazy_hands: FxHashMap::default(),
             field_writes: None,
             value_params: None,
@@ -140,7 +148,7 @@ impl<'h> Cx<'h> {
             known_calls: None,
             callee_stores: FxHashMap::default(),
             readers: FxHashMap::default(),
-            plain_returns: FxHashMap::default(),
+            plain_returns: Default::default(),
             literal_returns: FxHashMap::default(),
             callees: vec![],
             callee_ids: FxHashMap::default(),
@@ -172,6 +180,7 @@ impl<'h> Cx<'h> {
             dyn_modes_memo: FxHashMap::default(),
             mutex_memo: FxHashMap::default(),
             anon: Default::default(),
+            names: std::cell::OnceCell::new(),
             spellings: Default::default(),
             generated_canon: None,
             cur_def: None,
@@ -220,12 +229,15 @@ impl<'h> Cx<'h> {
         self.assert_all_built();
         let mut funcs: Vec<Function> = self.funcs.into_iter().flatten().collect();
         super::keys::disambiguate(&mut funcs);
+        super::entries::hooks_to_externs(&mut funcs, &mut self.externs, &mut self.statics);
         vir::Program {
             aggs: self.aggs,
             funcs,
             externs: self.externs,
             statics: self.statics,
-            files: self.locs.map(|m| m.files).unwrap_or_default(),
+            files: (self.locs).map_or_else(Vec::new, |m| {
+                std::rc::Rc::try_unwrap(m).map_or_else(|m| m.files.clone(), |m| m.files)
+            }),
             debug_types: self.debug.map(|d| d.types).unwrap_or_default(),
         }
     }
@@ -390,12 +402,14 @@ impl<'h> Cx<'h> {
             return;
         }
         self.glue_slots.enter(fid);
+        let outer_noes = self.late.enter();
         super::record::enter();
         if let Some(d) = work_def(work) {
-            // Its body: one of the program makes the function the program's own.
-            record::asked("body", || d.say(), || Said::Content(d, true));
+            // One of the program makes the function the program's own.
+            record::asked("def", || d.say(), || Said::Content(d));
         }
         record::asked("debug_info", || ().say(), || self.debug.is_some().say());
+        record::asked("debug_std", || ().say(), || self.debug_std.say());
         let deferred_mark = self.deferred_new.len();
         let outer = self.cur_def;
         if let Some(d) = work_def(work).filter(|d| self.hir.unchecked().contains(d)) {
@@ -462,6 +476,7 @@ impl<'h> Cx<'h> {
             log.push(fid);
         }
         self.building.remove(&fid);
+        self.late.leave(fid, work, outer_noes);
         super::record::leave(fid);
         self.glue_slots.leave();
         self.claim_deferred(fid, deferred_mark);
@@ -725,22 +740,21 @@ impl<'h> Cx<'h> {
     }
 
     /// The string object of `s`, a text that says where in the source something is
-    /// (`StaticData::position`). Memoized apart from other strings of that text.
-    pub(super) fn position_object(&mut self, s: &str) -> StaticId {
+    /// (`StaticData::position`), at `place`. Memoized apart from other strings of that text.
+    pub(super) fn position_object(&mut self, s: &str, place: Option<vir::SrcLoc>) -> StaticId {
         let key = format!("{POSITION}{s}");
         if let Some(&id) = self.str_objects.get(&key) {
             return id;
         }
         let text = self.static_bytes(s.as_bytes().to_vec(), 1);
-        let mut object = vec![0u8; 24];
-        object[8..16].copy_from_slice(&super::strings::str_w1(s).to_le_bytes());
         let id = StaticId(self.statics.len() as u32);
         self.statics.push(StaticData {
-            bytes: object,
+            bytes: vir::position_words(s).to_vec(),
             align: 8,
             relocs: vec![(0, vir::Const::Static(text))],
             address_free: true,
             position: true,
+            place,
             ..Default::default()
         });
         self.str_objects.insert(key, id);

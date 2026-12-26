@@ -152,7 +152,7 @@ fn largest(cx: &Cx, op: &Operand, depth: u32) -> Option<u64> {
     }
     let l = match op {
         Operand::Const(Const::Int(k), Ty::U64) => {
-            return u64::try_from(*k).ok().filter(|&k| k <= MAX_INDEX);
+            return u64::try_from(k.get()).ok().filter(|&k| k <= MAX_INDEX);
         }
         Operand::Copy(p) if p.proj.is_empty() && register(cx, p.local) => p.local,
         _ => return None,
@@ -188,7 +188,7 @@ fn bound_of(cx: &Cx, rv: &Rvalue, depth: u32) -> Option<u64> {
         },
     };
     let konst = |op: &Operand| match op {
-        Operand::Const(Const::Int(k), Ty::U64) => u64::try_from(*k).ok(),
+        Operand::Const(Const::Int(k), Ty::U64) => u64::try_from(k.get()).ok(),
         _ => None,
     };
     let max = match rv {
@@ -220,7 +220,7 @@ pub(super) fn apply(func: &mut Function, plan: &Plan) {
     let mut chain = Chain::new(func);
     for &(len, max) in &plan.limits {
         let ok = chain.local(Ty::Bool);
-        let max = Operand::Const(Const::Int(max.into()), Ty::U64);
+        let max = Operand::Const(Const::int(max.into()), Ty::U64);
         let len = Operand::Copy(Place::local(len));
         chain.test(vec![bin(ok, BinOp::Gt, len, max)], ok);
     }

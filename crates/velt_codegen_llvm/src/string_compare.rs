@@ -108,9 +108,9 @@ fn is_one_byte_literal(function: &Function, op: &Operand) -> bool {
                     &fields[..],
                     [
                         _,
-                        Operand::Const(Const::Int(ONE_BYTE_ASCII_W1), _),
-                        Operand::Const(Const::Int(0), _)
-                    ]
+                        Operand::Const(Const::Int(w1), _),
+                        Operand::Const(Const::ZERO, _)
+                    ] if w1.get() == ONE_BYTE_ASCII_W1
                 )
         }
         _ => false,
@@ -175,8 +175,8 @@ mod tests {
                     STR_AGG,
                     vec![
                         Operand::Const(Const::Static(StaticId(0)), Ty::Ptr),
-                        Operand::Const(Const::Int(w1), Ty::U64),
-                        Operand::Const(Const::Int(w2), Ty::U64),
+                        Operand::Const(Const::int(w1), Ty::U64),
+                        Operand::Const(Const::int(w2), Ty::U64),
                     ],
                 ),
             ),

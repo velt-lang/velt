@@ -1,0 +1,15 @@
+default x
+chain ok y!
+chain RangeError no x
+named RangeError no x
+sync in async TypeError sync x
+all RangeError no x
+map async TypeError sync x
+then TypeError sync x
+catch caught no x
+race RangeError no x
+new Error rejected
+in new TypeError sync x
+rejected,fulfilled
+cleanup
+later RangeError no x

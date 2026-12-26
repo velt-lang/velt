@@ -21,7 +21,7 @@ fn check(src: &str, units: Option<&str>, env: &[(&str, &str)]) -> (bool, String)
         .env_remove("VELT_STD_SUMMARY_EAGER");
     match units {
         Some(v) => cmd.env("VELT_UNITS", v),
-        None => cmd.env_remove("VELT_UNITS"),
+        None => cmd.env("VELT_UNITS", "off"),
     };
     for (k, v) in env {
         cmd.env(k, v);
