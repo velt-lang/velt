@@ -17,6 +17,8 @@
 //! code names. Functions made by code on the workers run where it runs: this is about those it is
 //! not seen to make.
 
+use std::cell::RefCell;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::body::expr::any_text::TEXT_FNS;
@@ -45,6 +47,8 @@ pub(super) fn library_fn(cx: &Ctx, d: DefId) -> bool {
 pub(super) struct Holds {
     /// The types each function value is made as.
     made: FxHashMap<DefId, Vec<TyId>>,
+    /// The type of a function not in `made`, once asked.
+    own_type: RefCell<FxHashMap<DefId, TyId>>,
     /// The closures of libraries: the type of each, those of what it captured, and whether it is
     /// std's.
     closures: Vec<(TyId, Vec<TyId>, bool)>,
@@ -95,8 +99,30 @@ enum Set {
 struct Found {
     seen: FxHashSet<TyId>,
     fns: Vec<TyId>,
+    /// Is a function made as this type one of `fns`? No, as far as the first so many of them say:
+    /// a program has many closures of few types, and each is asked about again as `fns` grows.
+    none_of: RefCell<FxHashMap<TyId, usize>>,
+    any_of: RefCell<FxHashSet<TyId>>,
     /// Functions known one by one.
     ids: FxHashSet<DefId>,
+}
+
+impl Found {
+    /// May a function made as type `made` be one of `fns`?
+    fn takes(&self, cx: &Ctx, made: TyId) -> bool {
+        if self.any_of.borrow().contains(&made) {
+            return true;
+        }
+        let mut none_of = self.none_of.borrow_mut();
+        let upto = none_of.entry(made).or_default();
+        let new = &self.fns[*upto..];
+        let any = new.iter().any(|&f| made == f || takes(cx, made, f));
+        *upto = self.fns.len();
+        if any {
+            self.any_of.borrow_mut().insert(made);
+        }
+        any
+    }
 }
 
 impl Set {
@@ -149,6 +175,7 @@ impl Holds {
         to_std.types.extend(&thrown);
         let mut out = Holds {
             made,
+            own_type: RefCell::default(),
             closures,
             captures,
             own: Found::default(),
@@ -392,20 +419,24 @@ impl Holds {
         if found.fns.is_empty() {
             return false;
         }
-        let own;
-        let made = match self.made.get(&g) {
-            Some(m) => m,
+        if let Some(made) = self.made.get(&g) {
+            return made.iter().any(|&m| found.takes(cx, m));
+        }
+        let known = self.own_type.borrow().get(&g).copied();
+        let made = match known {
+            Some(t) => t,
             None => {
                 let params = match &cx.defs[g.0 as usize] {
                     Some(Def::Fn(f)) => f.params.iter().skip(f.captures.len()).map(|p| p.ty),
                     _ => return true,
                 };
                 let params = params.collect();
-                own = vec![fn_value_type(cx, g, params)];
-                &own
+                let t = fn_value_type(cx, g, params);
+                self.own_type.borrow_mut().insert(g, t);
+                t
             }
         };
-        (found.fns.iter()).any(|&f| made.iter().any(|&m| m == f || takes(cx, m, f)))
+        found.takes(cx, made)
     }
 }
 
@@ -614,5 +645,6 @@ impl Visit for Converts {
 
 /// May a function made as type `made` be a value of function type `f`?
 fn takes(cx: &Ctx, made: TyId, f: TyId) -> bool {
+    crate::check_work::add_worker_fit();
     types::mentions_param(cx, f) || types::mentions_param(cx, made) || fits(cx, made, f)
 }

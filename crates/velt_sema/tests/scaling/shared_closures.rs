@@ -198,3 +198,36 @@ fn what_types_hold_is_found_once_for_all_closures() {
         "{few} types looked into for 5 closures, {many} for 40"
     );
 }
+
+/// `n` closures of one type that `main` keeps, in a program whose workers hold functions.
+fn closures_beside_workers(n: usize) -> String {
+    let made: String = (0..n)
+        .map(|i| format!("function add{i}(s: string[]): void {{ hooks.push(() => {{ s.push(\"{i}\"); }}); }}\nadd{i}([]);\n"))
+        .collect();
+    let types: String = (0..8)
+        .map(|i| format!("  f{i}: ((x: P{i}) => number) | null = null;\n"))
+        .collect();
+    let params: String = (0..8)
+        .map(|i| format!("class P{i} {{ n = {i}; }}\n"))
+        .collect();
+    format!(
+        "import {{ installOnWorkers }} from \"velt/task\";\n{params}class Tools {{\n  scale = 8;\n{types}}}\n\
+         const hooks: (() => void)[] = [];\n{made}\
+         const workers = installOnWorkers(new Tools());\n\
+         const r = await workers.spawnOn(0, async (tools) => tools.scale * 2);\nconsole.log(r, hooks.length);\n"
+    )
+}
+
+/// Each closure of the program was tested against every function type that workers hold.
+#[test]
+fn whether_workers_find_a_closure_is_asked_per_type() {
+    let fits = || [check_work().worker_fits];
+    let _serial = serial();
+    let [few, many] =
+        [20, 80].map(|n| counted_work(&load_src(&closures_beside_workers(n)), &fits)[0]);
+    assert!(few > 0, "no closure is tested");
+    assert!(
+        many <= few + few / 4,
+        "{few} tests for 20 closures, {many} for 80"
+    );
+}
