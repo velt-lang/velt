@@ -478,7 +478,7 @@ impl Cx<'_> {
         before: &super::Boxing,
         next: &super::Boxing,
     ) -> Vec<String> {
-        const SHOWN: usize = 20;
+        const SHOWN: usize = 100000;
         let before = self.names_of(before);
         let mut out = vec![];
         for ((kind, names), (_, had)) in self.names_of(next).into_iter().zip(before) {

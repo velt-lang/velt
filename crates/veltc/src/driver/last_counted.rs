@@ -102,6 +102,15 @@ impl LastCounted {
         let text = cache.get_key(KIND, &key);
         let text = text.and_then(|t| String::from_utf8(t).ok());
         let last = text.and_then(|t| Entry::from_text(&t)).unwrap_or_default();
+        // TRIAL: `VELT_START_SETS=a:b` starts from the union of these sets.
+        let mut last = last;
+        if let Ok(files) = std::env::var("VELT_START_SETS") {
+            let read = |f: &str| CountedSeed::from_text(&std::fs::read_to_string(f).unwrap()).unwrap();
+            let mut sets = files.split(':').map(read);
+            let first = sets.next().unwrap();
+            let seed = sets.fold(first, |a, b| a.union(&b));
+            last = Entry { builds: 1, first: seed.count(), seed };
+        }
         Some(LastCounted { key, last })
     }
 
@@ -112,6 +121,9 @@ impl LastCounted {
 
     /// Keeps what this build left for the next one.
     pub(super) fn keep(&self, seed: CountedSeed) {
+        if let Ok(file) = std::env::var("VELT_KEEP_SET") {
+            std::fs::write(file, seed.to_text()).unwrap();
+        }
         if let Some(cache) = build_cache::cache() {
             let text = self.last.next(seed).to_text();
             cache.replace_key(KIND, &self.key, text.as_bytes());
