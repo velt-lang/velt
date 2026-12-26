@@ -125,11 +125,10 @@ impl FnCx<'_, '_> {
             let [k0, k1, k2, k3, k4, k5, k6] = [k0, k1, k2, k3, k4, k5, k6].map(ty::Any::of);
             hooks::any_ctor(ty::Any::of(v), k0, k1, k2, k3, k4, k5, k6)
         };
-        let h = self.dynamic_class_match_where(
+        let h = self.dynamic_class_match(
             obj,
             any,
             fallback,
-            |_, _| true,
             |lw, c, read| lw.ctor_arm(c, read, (record, &object), any, span),
             span,
         );

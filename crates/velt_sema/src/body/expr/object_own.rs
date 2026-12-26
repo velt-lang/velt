@@ -352,7 +352,8 @@ impl FnCx<'_, '_> {
     /// What the value of the `any` (or `object`) `s` is, by its class: `match (s) {
     /// InstanceOf(C) => class(C, s), ..., _ => <fallback>(s) }` over every class of the program
     /// (the standard library's too), deepest first, of type `ret`; `fallback` is the call of a
-    /// hook given the value (`<fallback>(s)`), for values that are no class instances.
+    /// hook given the value (`<fallback>(s)`), for values that are no class instances. A proxy is
+    /// what its target is, through proxies of proxies, and none of its traps is asked.
     pub(super) fn dynamic_class_match<R>(
         &mut self,
         s: hir::Expr,
@@ -361,7 +362,18 @@ impl FnCx<'_, '_> {
         class: impl FnMut(&mut Self, DefId, ast::Expr) -> hir::Expr,
         span: Span,
     ) -> hir::Expr {
-        self.dynamic_class_match_where(s, ret, fallback, |_, _| true, class, span)
+        let s = match self.uses_proxy() {
+            true => {
+                let (any, s) = (self.any_ty().unwrap_or(s.ty), self.share_if_place(s));
+                let s = self.dynamic_operand(s, any);
+                (hooks::proxy_target_of(ty::Any::of(s)).plain(self.cx, any, span))
+                    .unwrap_or_else(|| self.error_expr(span))
+            }
+            false => s,
+        };
+        let proxy = self.cx.prelude_adt("Proxy");
+        let only = |_: &mut Self, c| Some(c) != proxy;
+        self.dynamic_class_match_where(s, ret, fallback, only, class, span)
     }
 
     /// [`Self::dynamic_class_match`] over the classes `only` keeps; the others go to `fallback`
