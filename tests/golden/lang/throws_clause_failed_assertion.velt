@@ -1,0 +1,93 @@
+// A clause need not name the `TypeError` of a failed `e as A`, which TypeScript does not check. The caller
+// catches it all the same, with the value as its cause.
+class A extends Error {
+  extra = 1;
+}
+
+class B extends Error {}
+
+function f(x: i64): i64 throws A {
+  try {
+    if (x > 1) {
+      throw new A("a");
+    }
+    return x;
+  } catch (e) {
+    throw new A(`${(e as A).message}!`);
+  }
+}
+
+function thrower(x: any): void {
+  throw x;
+}
+
+function g(x: any): number throws A {
+  try {
+    thrower(x);
+  } catch (e) {
+    return (e as A).extra;
+  }
+  return 0;
+}
+
+function h(x: any): number throws never {
+  try {
+    thrower(x);
+  } catch (e) {
+    return (e as A).extra;
+  }
+  return 0;
+}
+
+function i(x: any): number throws A {
+  return (x as A).extra;
+}
+
+function j(x: any): number throws never {
+  return (x as A).extra;
+}
+
+function k(x: any): number throws never {
+  return x as number;
+}
+
+function l(e: Error): A | B throws never {
+  return e as (A | B);
+}
+
+function m(x: any): string throws never {
+  return (x as Map<string, string>).get("k") ?? "none";
+}
+
+function show(what: string, run: () => unknown): void {
+  try {
+    console.log(what, run());
+  } catch (e) {
+    const t = e as any;
+    console.log(what, t instanceof TypeError, t.message, t.cause instanceof B, typeof t.cause);
+  }
+}
+
+function main() {
+  show("f", () => f(1));
+  try {
+    f(2);
+  } catch (e) {
+    console.log(e instanceof A, e.message);
+  }
+  const b = new B("b");
+  const a = new A("a");
+  show("g", () => g(b));
+  show("g", () => g(a));
+  show("h", () => h(b));
+  show("h", () => h(a));
+  show("i", () => i(b));
+  show("i", () => i("t"));
+  show("j", () => j(b));
+  show("k", () => k("t"));
+  show("l", () => l(new RangeError("r")));
+  show("l", () => l(a) === a);
+  show("m", () => m(5));
+}
+
+main();

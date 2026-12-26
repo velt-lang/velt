@@ -301,6 +301,8 @@ impl FnCx<'_, '_> {
         if error && crate::throws::common::common().types {
             let m = self.str_lit(&msg, span);
             let held = self.share_borrowed(held);
+            // No clause has to name it: the check is one TypeScript doesn't make.
+            self.cx.hidden_throws.insert(span);
             return hooks::error_not_as(ty::Str::of(m), ty::Error::of(held))
                 .emit(self, never, span);
         }

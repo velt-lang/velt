@@ -1,0 +1,13 @@
+f 1
+true a!
+g true type assertion failed: the value is not of type `A` true object
+g 1
+h true type assertion failed: the value is not of type `A` true object
+h 1
+i true the value is not an A (it is an object) false undefined
+i true the value is not an A (it is a string) false undefined
+j true the value is not an A (it is an object) false undefined
+k true the value is not a number (it is a string) false undefined
+l true type assertion failed: the value is not of type `A | B` false object
+l true
+m true the value is not a Map<string, string> (it is a number) false undefined

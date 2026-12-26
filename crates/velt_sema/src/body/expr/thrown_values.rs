@@ -103,6 +103,7 @@ impl FnCx<'_, '_> {
         if crate::body::places::is_place(&h) {
             crate::body::places::set_place_mode(&mut h, hir::UseMode::Borrow);
         }
+        self.cx.hidden_throws.insert(span);
         let typed = hooks::reason_as([target], ty::Any::of(h));
         Ok(typed.emit(self, target, span))
     }
