@@ -89,6 +89,7 @@ impl FnCx<'_, '_> {
             generic: false,
             record: true,
             assign: false,
+            literal: false,
             callees,
         });
         let copy = self.with_temp("<record>", h, span, span, |s, r| {
