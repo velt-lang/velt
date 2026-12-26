@@ -109,6 +109,12 @@ impl FnCx<'_, '_> {
             return None;
         };
         let v = *args.get(1)?;
+        assert!(
+            keys.len() == values.len(),
+            "ICE: a shape of {} keys with {} values",
+            keys.len(),
+            values.len()
+        );
         let shape = self.shape_of(keys, span);
         let array = self.cx.ty.intern(TyKind::Array(v));
         let slots = self.mk(H::ArrayLit(values), array, span);
@@ -170,7 +176,7 @@ pub(super) fn is_set(e: &hir::Expr) -> bool {
 }
 
 /// The value the call `set` ([`is_set`]) sets.
-pub(super) fn set_value(set: hir::Expr) -> Option<hir::Expr> {
+fn set_value(set: hir::Expr) -> Option<hir::Expr> {
     match set.kind {
         H::Call { mut args, .. } => args.pop(),
         _ => None,
