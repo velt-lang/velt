@@ -1,7 +1,9 @@
 // check: no leaks
-// `spawn(run())`: the call copies what `run` captured, closures over a variable among it, before
-// the task has it. The copies are the task's from then on, and nothing else's: a debug build's check
-// of captured variables (std/lang/hooks/sched_cells.velt) doesn't stop the program.
+// `spawn(run())` where what `run` captured holds closures over a variable (#7276, #7455). The task
+// has one of its own only where its maker is done with it: what moved is the task's, and a debug
+// build's check of captured variables (std/lang/hooks/sched_cells.velt) goes by that. Where the maker
+// still holds it, each would change a copy: that is reported, in debug and in release, whatever the
+// call is given.
 type Counter = { inc: () => number; get: () => number };
 
 function counter(): Counter {
@@ -13,45 +15,43 @@ class Failed extends Error {
   tries = counter();
 }
 
+async function reported(what: string, run: () => Promise<number>): Promise<void> {
+  try {
+    console.log(what, await run());
+  } catch (e) {
+    console.log(what, "reported:", (e as Error).message.includes("captured `count`"));
+  }
+}
+
 async function main(): Promise<void> {
-  // Used here before, after and beside the task.
-  const a = counter();
-  a.inc();
-  const run = async (): Promise<number> => {
-    await null;
-    a.inc();
-    return a.inc() * 10 + a.get();
-  };
-  const first = spawn(run());
-  const second = spawn(run());
-  a.inc();
-  console.log(await first, await second, a.get());
-
-  // Two such objects, and one given as an argument.
-  const b = counter();
-  const both = async (c: Counter): Promise<string> => {
-    await null;
-    a.inc();
-    b.inc();
-    c.inc();
-    return [a, b, c].map((x) => x.get()).join();
-  };
-  const calls = [both];
-  console.log(await spawn(calls[0]!(b)), await spawn(both(counter())), a.get(), b.get());
-
-  // Nothing else holds it.
+  // Nothing else holds it: it moves, and the task counts on.
   const made = (): (() => Promise<number>) => {
     const own = counter();
+    own.inc();
     return async () => {
       await null;
-      return own.inc() + own.get();
+      return own.inc() * 10 + own.get();
     };
   };
   console.log(await spawn(made()()));
 
-  // An error made here, thrown there.
-  const failed = new Failed("failed");
+  // The same with an argument, and a counter made for the call.
+  const adds = (): ((c: Counter, k: number) => Promise<number>) => {
+    const own = counter();
+    return async (c, k) => {
+      await null;
+      own.inc();
+      c.inc();
+      return own.inc() * 100 + c.inc() * 10 + k;
+    };
+  };
+  console.log(await spawn(adds()(counter(), 3)));
+
+  // An error made and thrown by the task, given to the maker.
   const fail = async (): Promise<number> => {
+    const failed = new Failed("failed");
+    failed.tries.inc();
+    await null;
     throw failed;
   };
   try {
@@ -59,13 +59,26 @@ async function main(): Promise<void> {
   } catch (e) {
     if (e instanceof Failed) console.log(e.message, e.tries.inc(), e.tries.get());
   }
-  console.log(failed.tries.get());
 
-  // The task's own calls of it stay on the task.
-  const inner = async (): Promise<number> => {
-    const again = async (): Promise<number> => a.inc();
-    return (await again()) + (await spawn(run()));
-  };
-  console.log(await spawn(inner()));
+  // Still held here, and used after: with no argument, a number, an object, a counter.
+  const a = counter();
+  await reported("none", async () => {
+    const run = async (): Promise<number> => a.inc();
+    return spawn(run());
+  });
+  await reported("number", async () => {
+    const run = async (k: number): Promise<number> => a.inc() + k;
+    return spawn(run(1));
+  });
+  await reported("object", async () => {
+    const run = async (o: { k: number }): Promise<number> => a.inc() + o.k;
+    return spawn(run({ k: 1 }));
+  });
+  await reported("counter", async () => {
+    const run = async (c: Counter): Promise<number> => a.inc() + c.inc();
+    return spawn(run(counter()));
+  });
+  // The variable here is untouched by what was reported.
+  console.log(a.inc(), a.get());
 }
 await main();
