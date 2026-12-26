@@ -161,11 +161,9 @@ fn a_build_goes_the_way_that_costs_less_as_the_program_changes() {
             LITTLE.to_string(),
             whole("modules of std, fewer"),
         ),
-        // Nothing tells of its rounds before the first check.
+        // Three rounds both ways.
         ("rounds", rounds.clone(), Ok(())),
-        ("rounds told", edited(&rounds), whole("rounds, to compare")),
-        // As many both ways, or nearly.
-        ("rounds compared", rounds, Ok(())),
+        ("rounds edited", edited(&rounds), Ok(())),
         ("no rounds", more.clone(), Ok(())),
         ("small", edited(&more), Ok(())),
     ];
@@ -208,4 +206,27 @@ fn a_program_that_does_not_load_is_not_loaded_again_for_the_unit() {
         lines.map(String::from).collect()
     };
     assert_eq!(errors(&said), errors(&plain.2));
+}
+
+/// The first build of a program with JSON makes the generator's host inside its check: the rounds
+/// of that program are not this one's.
+#[test]
+fn the_rounds_of_a_generator_s_host_are_not_the_program_s() {
+    let tmp = with_unit();
+    let dir = tmp.path();
+    // The warm-up made it too.
+    let hosts = dir.join("cache/generate-host");
+    std::fs::remove_dir_all(&hosts).unwrap();
+    let json = "interface Row { n: number }\nconst rows = JSON.parse('[{\"n\":1}]') as Row[];\n\
+                await sleep(1);\nconsole.log(rows[0].n, JSON.stringify(rows));\n";
+    std::fs::write(dir.join("main.velt"), json).unwrap();
+    let rounds = || {
+        let (ok, _, said) = velt(dir, "cache", &["run", "main.velt"], None);
+        assert!(ok, "{said}");
+        let line = said.lines().find(|l| l.contains("the check took"));
+        line.expect("a build that asks says its rounds").to_string()
+    };
+    let first = rounds();
+    assert!(hosts.is_dir(), "no host was made");
+    assert_eq!(first, rounds());
 }
