@@ -188,7 +188,7 @@ fn a_first_build_counts_the_rounds_of_the_program_s_last_check() {
     std::fs::remove_dir_all(&hosts).unwrap();
     let json = "interface Row { n: number }\nconst rows = JSON.parse('[{\"n\":1}]') as Row[];\n\
                 await sleep(1);\nconsole.log(rows[0].n, JSON.stringify(rows));\n";
-    for text in [json, &format!("{LITTLE}{MORE}{ROUNDS}")] {
+    for text in [json, &format!("{LITTLE}{MORE}{}", rounds())] {
         std::fs::write(dir.join("main.velt"), text).unwrap();
         let rounds = || {
             let (ok, _, said) = velt(dir, "cache", &["run", "main.velt"], None);
