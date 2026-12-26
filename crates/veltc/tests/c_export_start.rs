@@ -16,6 +16,7 @@ mod no_window;
 mod reload_support;
 mod test_dir;
 mod zig_env;
+mod zig_home;
 
 const HEADER: &str =
     "#include <stdint.h>\n\nint64_t early_run(void);\nint64_t early_start(void);\n";
@@ -369,17 +370,6 @@ fn project_c(dir: &Path, lib: &str, main: &str, header: &str, source: &str) -> P
     app
 }
 
-/// A home whose zig cache is shared across tests, as tests/c_sources.rs's.
-fn home(dir: &Path) -> PathBuf {
-    let home = dir.join("home");
-    let shared = std::env::temp_dir().join("velt-test-c-sources-zig-cache");
-    std::fs::create_dir_all(&shared).unwrap();
-    let cache = home.join("cache").join("zig");
-    std::fs::create_dir_all(&cache).unwrap();
-    let _ = std::os::unix::fs::symlink(&shared, cache.join("build-cache"));
-    home
-}
-
 /// Runs `velt args` in `dir`, killed after a minute (a hang fails the test instead of the run),
 /// ten for a `build` (a release build of std with an empty cache took up to a minute on a loaded
 /// machine): its exit code (`None` when killed) and output.
@@ -429,7 +419,7 @@ fn a_spawn_on_a_c_thread_before_the_executor_started_leaves_main_on_worker_0() {
         return;
     };
     let dir = test_dir::TestDir::new();
-    let home = home(dir.path());
+    let home = zig_home::home(dir.path());
     let app = project(dir.path());
     // Every worker, one worker, and a lazy worker 0 the monitor may rescue.
     let modes: [&[(&str, &str)]; 3] = [
@@ -463,7 +453,7 @@ fn a_promise_shared_on_a_c_thread_is_one_promise_for_every_holder() {
         return;
     };
     let dir = test_dir::TestDir::new();
-    let home = home(dir.path());
+    let home = zig_home::home(dir.path());
     let in_initializer = format!("{SHARE_LIB}\nrunEarly();\n");
     let cases = [
         ("blocked", SHARE_LIB, SHARE_BLOCKED, "after"),
@@ -504,7 +494,7 @@ fn holders_made_on_a_c_thread_and_on_tasks_are_one_promise() {
         return;
     };
     let dir = test_dir::TestDir::new();
-    let home = home(dir.path());
+    let home = zig_home::home(dir.path());
     let app = project_with(&dir.path().join("mixed"), MIXED_LIB, MIXED_MAIN);
     let (code, out) = velt(&app, &home, &["build"], &[]);
     assert_eq!(code, Some(0), "{out}");
@@ -531,7 +521,7 @@ fn a_shared_object_promise_awaited_on_two_workers_gives_each_its_own_object() {
         return;
     };
     let dir = test_dir::TestDir::new();
-    let home = home(dir.path());
+    let home = zig_home::home(dir.path());
     let app = project_with(&dir.path().join("object"), OBJECT_LIB, OBJECT_MAIN);
     for profile in [&["build"][..], &["build", "--release"][..]] {
         let (code, out) = velt(&app, &home, profile, &[]);
@@ -576,7 +566,7 @@ fn shares_and_drops_on_two_c_threads_at_once_free_every_block() {
         return;
     };
     let dir = test_dir::TestDir::new();
-    let home = home(dir.path());
+    let home = zig_home::home(dir.path());
     let app = project_c(
         &dir.path().join("race"),
         RACE_LIB,

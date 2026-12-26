@@ -20,6 +20,7 @@ mod step_output;
 mod test_dir;
 mod timed_output;
 mod zig_env;
+mod zig_home;
 
 use step_output::step_output;
 
@@ -220,24 +221,13 @@ fn velt(dir: &Path, home: &Path, args: &[&str]) -> Output {
     )
 }
 
-/// A home whose zig cache is shared across tests, as tests/c_sources.rs's.
-fn home(dir: &Path) -> PathBuf {
-    let home = dir.join("home");
-    let shared = std::env::temp_dir().join("velt-test-c-sources-zig-cache");
-    std::fs::create_dir_all(&shared).unwrap();
-    let cache = home.join("cache").join("zig");
-    std::fs::create_dir_all(&cache).unwrap();
-    let _ = std::os::unix::fs::symlink(&shared, cache.join("build-cache"));
-    home
-}
-
 #[test]
 fn structs_with_pointer_fields_cross_to_c_and_back() {
     let Some(_zig) = zig_env::zig("build C sources sharing structs with pointer fields") else {
         return;
     };
     let dir = test_dir::TestDir::new();
-    let home = home(dir.path());
+    let home = zig_home::home(dir.path());
     let app = project(dir.path(), MAIN);
     for args in [&["run"][..], &["run", "--release"]] {
         let o = velt(&app, &home, args);
@@ -266,7 +256,7 @@ fn a_null_in_an_out_struct_stops_the_read_of_its_value() {
         return;
     };
     let dir = test_dir::TestDir::new();
-    let home = home(dir.path());
+    let home = zig_home::home(dir.path());
     let app = project(dir.path(), MAIN_NULL);
     for args in [&["run"][..], &["run", "--release"]] {
         let o = velt(&app, &home, args);
