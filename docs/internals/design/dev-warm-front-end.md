@@ -108,13 +108,50 @@ Counted sets only grow within a lowering, so a type an edit stops needing stays 
 host restarts: a representation the cold build would not pick, with the same behavior. The one
 counted fact that is behavior, whether an `RwLock`'s `read` is exclusive (`lock_exclusive`), is
 never seeded, nor the weak sets it is computed from; a seeded lowering that ends with a
-lock value and any weak or proxy fact is done again without the seed. The types that may hold a
+lock that only a weak or proxy fact makes exclusive is done again without the seed. The types that may hold a
 proxy are carried in a program without a lock value: each pass finds the ones that the types of the
 pass before lead to, so a program that proxies its state took three passes and more to find them
 again. A version that makes no proxy any more is lowered without the seed. Also carried is that
-nothing observes the program's `await` steps, which only a whole pass can tell. `velt build` and `velt run`
-never use a seed. The same seed tells the host whether the running program's values fit the next
+nothing observes the program's `await` steps, which only a whole pass can tell. The same seed
+tells the host whether the running program's values fit the next
 version's code (`CountedSeed::representation_change`, hot-reload.md "Classification").
+
+A debug `velt build` or `velt run` starts from the counted types of the program's last one, kept
+in the build cache (`veltc`'s `driver/last_counted.rs`, `velt_vir::lower_started`), and lowers the
+program once where a first build takes two to five passes. As in `velt dev`, nothing is taken out of
+them: what an earlier version shared stays counted. The program does the same, but a debug build
+after an edit may be larger than a first build of the same source. Two things can stay:
+
+- **A type's counting**, about 3 KB for each class that is counted only for the older version (its glue
+  and tables, with debug information), and the cycle collector, 60 to 70 KB, when no class forms a
+  cycle any more. A program of 375 KB became 446, and one whose 30 classes and interfaces all
+  lose their only sharing 584 instead of 440.
+- **A part of std, or copies of functions.** Where a program held functions as `any` and wrote an object through one, and
+  neither is left, 1,690 KB was built instead of 688, and later builds took 15 to 20% longer. An
+  `RwLock` is alike: the functions built for its readers (`_K`) stay after the last one, 81 to 348 KB in four
+  programs (22 to 35%).
+
+These are measured cases, not a limit. (`crates/veltc/tests/last_counted.rs` holds a program of its
+own, which keeps the collector, to 5% over sixty edits.) So both have an end:
+
+- When the program's own code no longer does something with `any` that it did in the last build
+  (`Cx::asks`: writes, calls, `in`, keys, functions held as `any` and so on), or nothing asks any more for a
+  flag that something asked for then, or the last `RwLock` is gone, no start is kept: the next build lowers from nothing. The part of std stays for
+  that one build. Another name read or called through `any` doesn't count.
+- After 50 builds that started from another one, the next lowers from nothing, and at once when 10% more is
+  counted than the last build from nothing counted. That second rule only stops growth: what the
+  last build from nothing counted itself stays until the 50th.
+
+An edit that takes the last weak map costs one more pass, which finds that no closure's environment is
+traced. `velt clean --cache` or `VELT_BUILD_CACHE=off` gives a
+build from nothing at any time.
+
+The exceptions of the seed hold here too: where a lock's `read` is exclusive only by a weak or proxy
+fact, or the program makes no proxy any more, the program is lowered from nothing. So it is where
+lowering stops or reports an error with the old types: they may ask for a std function that this
+version doesn't have. Release builds, source generators' hosts, `--emit` and builds that print their
+key never start from another build, so they don't depend on what was built before. A comparison of
+debug builds has to give both the same start.
 
 ### Step 3: the body-edit fast path
 

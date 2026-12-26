@@ -112,7 +112,7 @@ mod fault_variants;
 mod field_absent;
 mod frozen_mark;
 mod kept;
-mod passes;
+pub(crate) mod passes;
 mod view_record;
 pub use boxing::CountedSeed;
 pub use kept::{other_types, Delta, KeptLowering, Refused};

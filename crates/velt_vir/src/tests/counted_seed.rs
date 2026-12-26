@@ -9,7 +9,7 @@ use super::std_src::check_src;
 
 /// Objects shared through a closure and a second binding: their classes are counted, which a
 /// lowering without a seed finds in its first pass and builds again in a second one.
-const V1: &str = "class Node { v: number = 0; next: Node | null = null; }
+pub(super) const V1: &str = "class Node { v: number = 0; next: Node | null = null; }
 function main() {
   const a = new Node();
   const b = a;
@@ -79,7 +79,7 @@ fn a_seed_carries_over_to_an_edited_version() {
 
 /// An array literal beside the array type it is given to: the checker makes a twin of `string[]`
 /// (`TyTable::twin`), which has the same name in a seed.
-const TWIN: &str = "function firsts(xs: string[]): string[] { return [xs[0]]; }
+pub(super) const TWIN: &str = "function firsts(xs: string[]): string[] { return [xs[0]]; }
 function main() {
   const a: string[] = [\"a\"];
   const b = a;
@@ -100,7 +100,8 @@ fn a_seed_names_a_type_and_not_its_twin() {
 }
 
 /// A `new` whose collection may run code of the program: a function holds what it read before it.
-const COLLECTED: &str = include_str!("../../../../tests/golden/lang/new_may_collect.velt");
+pub(super) const COLLECTED: &str =
+    include_str!("../../../../tests/golden/lang/new_may_collect.velt");
 
 /// A seed says which classes the collector tracks and whether a collection may run code: one
 /// pass, and the functions hold those values.
@@ -114,7 +115,7 @@ fn a_seeded_program_holds_what_it_read_before_a_collection() {
 }
 
 /// [`V1`] after an edit that stops sharing `Node`: one binding, no closure.
-const V3: &str = "class Node { v: number = 0; next: Node | null = null; }
+pub(super) const V3: &str = "class Node { v: number = 0; next: Node | null = null; }
 function main() {
   const a = new Node();
   a.v += 1;
@@ -144,7 +145,7 @@ fn a_stale_seed_keeps_its_types_counted_in_one_pass() {
 
 /// An `RwLock` of a class a `WeakRef` points at: its `read` is exclusive (a weak-capable object
 /// cannot be read beside others), a write lock.
-const WEAK_V1: &str = "class Config { n: number = 1; }
+pub(super) const WEAK_V1: &str = "class Config { n: number = 1; }
 function main() {
   const c = new Config();
   const w = new WeakRef(c);
@@ -155,7 +156,7 @@ function main() {
 ";
 
 /// [`WEAK_V1`] after an edit that drops the `WeakRef`: `read` is shared again.
-const WEAK_V2: &str = "class Config { n: number = 1; }
+pub(super) const WEAK_V2: &str = "class Config { n: number = 1; }
 function main() {
   const c = new Config();
   const lk = new RwLock(c);
@@ -193,7 +194,7 @@ fn a_stale_seed_never_makes_a_read_exclusive() {
 /// A `Config` shared through a second binding (counted), a `WeakMap` whose key is a `Holder` of a
 /// `Config`, and an `RwLock` of a `Config`: the weak walk from `Holder` reaches the counted
 /// `Config`, which becomes weak-capable, so the lock's `read` is exclusive.
-const WALK_V1: &str = "class Config { n: number = 1; }
+pub(super) const WALK_V1: &str = "class Config { n: number = 1; }
 class Holder { cfg: Config = new Config(); }
 function main() {
   const a = new Config();
@@ -211,7 +212,7 @@ function main() {
 
 /// [`WALK_V1`] after an edit that stops sharing `Config`: not counted, the weak walk stops at
 /// it, and `read` is shared.
-const WALK_V2: &str = "class Config { n: number = 1; }
+pub(super) const WALK_V2: &str = "class Config { n: number = 1; }
 class Holder { cfg: Config = new Config(); }
 function main() {
   const a = new Config();
@@ -345,7 +346,7 @@ fn a_class_that_stops_being_counted_is_a_representation_change() {
 }
 
 /// [`V3`] after an edit that compares function values: every closure gets an identity.
-const V3_FN_COMPARED: &str = "class Node { v: number = 0; next: Node | null = null; }
+pub(super) const V3_FN_COMPARED: &str = "class Node { v: number = 0; next: Node | null = null; }
 function main() {
   const a = new Node();
   a.v += 1;
@@ -364,7 +365,7 @@ fn closures_that_get_an_identity_are_a_representation_change() {
 }
 
 /// A `Config` a `WeakRef` points at: counted and weak-capable.
-const WEAKREF_V1: &str = "class Config { n: number = 1; }
+pub(super) const WEAKREF_V1: &str = "class Config { n: number = 1; }
 function main() {
   const c = new Config();
   const w = new WeakRef(c);

@@ -18,8 +18,9 @@ use crate::lower::Cx;
 impl PartialEq for ClosedCycles {
     fn eq(&self, other: &Self) -> bool {
         // Every field, so that a new one is compared or said not to be.
+        // A set that no pass has closed yet reads as one with nothing in it.
         let read = |c: &Self| {
-            c.0.as_ref().map(|c| {
+            let read = c.0.as_ref().map(|c| {
                 let CycleCapable {
                     walked,
                     runs_code,
@@ -33,7 +34,8 @@ impl PartialEq for ClosedCycles {
                     dynamics: _,
                 } = c;
                 (walked.clone(), *runs_code, *any_walked)
-            })
+            });
+            read.unwrap_or_default()
         };
         read(self) == read(other)
     }
