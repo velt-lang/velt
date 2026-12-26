@@ -1,0 +1,126 @@
+// check: no leaks
+// An object that a call through `any` gives a function, a method or a closure is the object itself
+// there, also where the parameter's type has fewer fields (#7010).
+
+type P = { id: number };
+type A = { kind: "a"; n: number };
+type B = { kind: "b"; s: string };
+type Q = { inner: P; tag: string };
+
+function bump(p: P): void {
+  p.id++;
+}
+
+class Counter {
+  hit(p: P): void {
+    p.id += 10;
+  }
+}
+
+function called(): void {
+  const g: any = { id: 1, x: 2 };
+  const f: any = bump;
+  f(g);
+  f(g);
+  const c: any = new Counter();
+  c.hit(g);
+  const fns: any[] = [
+    (p: P) => {
+      p.id++;
+    },
+    (p: P, n: number = 2) => {
+      p.id += n;
+    },
+  ];
+  for (const h of fns) h(g);
+  const o: any = {
+    go(p: P) {
+      p.id *= 2;
+    },
+  };
+  o.go(g);
+  console.log(g);
+}
+
+function kinds(): void {
+  const g: any = { id: 1, x: 2 };
+  const opt: any = (p?: P) => {
+    if (p) p.id += 1;
+  };
+  opt(g);
+  opt();
+  const rest: any = (...ps: P[]) => {
+    for (const p of ps) p.id += 10;
+  };
+  rest(g, g);
+  const either: any = (u: A | B) => {
+    if (u.kind === "a") u.n++;
+    else u.s += "!";
+  };
+  const a: any = { kind: "a", n: 1, more: true };
+  const b: any = { kind: "b", s: "x", more: true };
+  either(a);
+  either(b);
+  const within: any = (q: Q) => {
+    q.inner.id = 99;
+    q.tag = "t";
+  };
+  const q: any = { inner: { id: 1, y: 1 }, tag: "", z: 0 };
+  within(q);
+  console.log(g, a, b, q);
+  const same: any = (p: P, r: P) => p === r;
+  console.log(same(g, g), same(g, { id: 1, x: 2 }));
+}
+
+function containers(): void {
+  const g: any = { id: 1, x: 2 };
+  const entries: any = (ps: Record<string, P>) => {
+    for (const k in ps) ps[k].id++;
+  };
+  const m: any = { a: { id: 1, x: 1 } };
+  entries(m);
+  // Read by a key the record may lack, which is the object where it has one.
+  const named: any = (ps: Record<string, P>, k: string) => {
+    ps.a.id += 10;
+    ps["a"].id += 100;
+    const p = ps[k];
+    p.id += 1000;
+  };
+  named(m, "a");
+  const pair: any = ([p, n]: [P, number]) => {
+    p.id += n;
+  };
+  const t: any = [g, 3];
+  pair(t);
+  const each: any = (ps: P[]) => {
+    for (const p of ps) p.id *= 5;
+  };
+  const xs: any = [g, { id: 2, x: 0 }];
+  each(xs);
+  console.log(m, g, xs);
+}
+
+// Kept beyond the call, and a key deleted between two.
+function kept(): void {
+  const all: P[] = [];
+  const keep: any = (p: P) => {
+    all.push(p);
+  };
+  const g: any = { id: 1, x: 2 };
+  keep(g);
+  g.id = 7;
+  console.log(all[0].id);
+  all[0].id = 8;
+  const later: any = (p: P) => () => {
+    p.id++;
+    return p.id;
+  };
+  const f = later(g);
+  f();
+  console.log(f(), g.id);
+}
+
+called();
+kinds();
+containers();
+kept();

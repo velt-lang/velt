@@ -255,6 +255,7 @@ impl<'m> Ctx<'m> {
             ordered_classes: None,
             literal_orders: vec![],
             arrow_defaults: vec![],
+            any_arguments: FxHashSet::default(),
             enclosing_class: FxHashMap::default(),
             static_this: FxHashMap::default(),
             static_copies: FxHashMap::default(),

@@ -39,7 +39,7 @@ pub(crate) struct Views {
     /// could tell the copy (`Ctx::member_pairs`).
     pub members: Vec<TyId>,
     /// The object types dynamic values are given to without a cast (`const r: Row = o`, an
-    /// argument), each with the value's span: a view only where the program could tell the copy, and
+    /// argument), each with the value's span (`DUMMY`: an argument of a call through `any`): a view only where the program could tell the copy, and
     /// does nothing with the object that a view can't (`Ctx::given_pairs`, #5908).
     pub given: Vec<(TyId, Span)>,
     /// The types that are the only reason for member slots (`FnCx::note_wider_fill`): one whose copy
@@ -181,6 +181,8 @@ impl Views {
     ) -> hir::ObjectViews {
         // Types that are one once lowered need no view.
         self.accepted.retain(|(s, t)| s != t);
+        // An argument of a call through `any` (`Views::given`) is converted in glue.
+        self.casts.retain(|&at| at != Span::DUMMY);
         let uncopied = self.uncopied;
         if self.accepted.is_empty() {
             (self.casts, self.getters) = Default::default();
@@ -374,6 +376,34 @@ impl Ctx<'_> {
     fn note_given_target(&mut self, t: TyId, at: Span) {
         if self.view_object(t) && !self.object_impls.views.given.contains(&(t, at)) {
             self.object_impls.views.given.push((t, at));
+        }
+    }
+
+    /// A call through `any` converts an argument to `t`, in glue (`dynamic_write_views`): its
+    /// objects are given without a cast, at no place of the program.
+    pub(crate) fn note_argument_views(&mut self, t: TyId) {
+        let core = self.ty.opt_payload(t).unwrap_or(t);
+        self.any_arguments.insert(core);
+        let mut work = vec![(t, false)];
+        let mut seen: Vec<TyId> = vec![];
+        while let Some((t, element)) = work.pop() {
+            let t = self.ty.opt_payload(t).unwrap_or(t);
+            if seen.contains(&t) {
+                continue;
+            }
+            seen.push(t);
+            match self.ty.kind(t).clone() {
+                TyKind::Array(e) => work.push((e, true)),
+                TyKind::Tuple(es) => work.extend(es.into_iter().map(|e| (e, true))),
+                TyKind::Adt(d, args) if self.prelude_adt("Record") == Some(d) => {
+                    work.extend(args.get(1).map(|&v| (v, true)));
+                }
+                _ => match self.union_members(t) {
+                    Some(members) => work.extend(members.into_iter().map(|m| (m, element))),
+                    None if element => self.note_element_target(t),
+                    None => self.note_given_target(t, Span::DUMMY),
+                },
+            }
         }
     }
 
