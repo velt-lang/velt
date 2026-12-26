@@ -428,12 +428,12 @@ pub(crate) mod decoded {
             return;
         }
         let bt = std::backtrace::Backtrace::force_capture().to_string();
+        // By file and line: a build with line tables alone has no paths of inlined functions.
         let mut frames = bt
             .lines()
-            .map(str::trim)
-            .filter_map(|l| l.split_once(": ").map(|(_, f)| f))
-            .filter(|f| f.starts_with("velt_sema::") || f.starts_with("<velt_sema::"))
-            .filter(|f| !f.contains("def_table") && !f.contains("core::ops::index"));
+            .filter_map(|l| l.trim().strip_prefix("at "))
+            .filter_map(|l| l.split_once("velt_sema/src/").map(|(_, f)| f))
+            .filter(|f| !f.starts_with("ctx/def_table") && !f.starts_with("visit"));
         let key = format!(
             "{} | {} <- {}",
             std::any::type_name::<T>().rsplit("::").next().unwrap_or(""),
