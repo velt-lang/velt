@@ -1,0 +1,88 @@
+// console.log of an error with a cause, of an AggregateError and of one that holds itself, as Node
+// prints them without the call places (#4598).
+
+class MyError extends Error {}
+
+class Coded extends Error {
+  code = 7;
+}
+
+class Node extends Error {
+  next: Node | null = null;
+}
+
+class Own extends Error {
+  cause: string;
+  constructor(message: string, cause: string) {
+    super(message);
+    this.cause = cause;
+  }
+}
+
+console.log(new Error("out", { cause: new TypeError("in") }));
+console.log(new Error("out", { cause: "s" }));
+console.log(new Error("out", { cause: { a: 1 } }));
+console.log(new Error("out", { cause: null }));
+console.log(new Error("out", { cause: new Coded("in") }));
+console.log(
+  new Error("1", {
+    cause: new Error("2", { cause: new Error("3", { cause: new Error("4", { cause: 5 }) }) }),
+  }),
+);
+console.log({ a: { b: { c: new Error("deep", { cause: 1 }) } } });
+console.log(new Own("own", "field"));
+
+console.log(new AggregateError([new Error("a"), new Coded("b")], "all"));
+console.log(new AggregateError([], "none"));
+console.log(new AggregateError([1, "two"], "both", { cause: "c" }));
+console.log({ x: { y: new AggregateError([{ z: 1 }], "nested") } });
+
+const n = new Node("cyc");
+n.next = n;
+console.log(n);
+n.next = null;
+const o: { n: number; e: Error | null } = { n: 1, e: null };
+o.e = new Error("self", { cause: o });
+console.log(o);
+console.log([o.e]);
+o.e = null;
+
+// Options without a cause give none. (Node prints a cause given as `undefined`, Velt none.)
+class Wrapped extends Error {
+  step = 1;
+  constructor(message: string, cause?: unknown) {
+    super(message, { cause });
+  }
+}
+
+console.log(new Error("none", {}), new Wrapped("w", new Error("in")));
+const options: { cause?: unknown } = {};
+console.log(new TypeError("t", options), new TypeError("t", { cause: undefined }));
+
+// Thrown on with the error caught before.
+try {
+  try {
+    throw new Coded("first");
+  } catch (e) {
+    throw new Wrapped("second", e);
+  }
+} catch (e) {
+  console.log(e);
+}
+
+// A getter of the class is no property of the error.
+class Getter extends Error {
+  get cause(): unknown {
+    return "read";
+  }
+}
+
+console.log(new Getter("g"), new Getter("g").cause);
+
+// Assigned to an error made without one it is a property like any other.
+const later = new Coded("later");
+later.cause = new Error("why");
+console.log(later);
+const again = new Error("again", { cause: 1 });
+again.cause = 2;
+console.log(again);

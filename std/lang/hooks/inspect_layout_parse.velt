@@ -13,7 +13,7 @@
 // are in printable ASCII (`plainText`, asked first, 8 bytes at a time); in text with any other
 // byte they are measured exactly (UTF-16 units, display columns, line breaks).
 
-import { BREAK_LENGTH } from "velt/lang/hooks/inspect_layout_columns";
+import { BREAK_LENGTH, COMPACT } from "velt/lang/hooks/inspect_layout_columns";
 import {
   closeContainer,
   Layout,
@@ -26,7 +26,15 @@ import {
   ONE_LINE,
 } from "velt/lang/hooks/inspect_layout_container";
 import { isMoreAt, isNumberAt } from "velt/lang/hooks/inspect_layout_pieces";
-import { byte, isOwnFormat, skipBracketed, skipQuoted } from "velt/lang/hooks/inspect_layout_skip";
+import {
+  atomFrom,
+  byte,
+  emptyAtomAt,
+  isErrorHead,
+  isOwnFormat,
+  skipBracketed,
+  skipQuoted,
+} from "velt/lang/hooks/inspect_layout_skip";
 import { splitString } from "velt/lang/hooks/inspect_layout_string";
 import { displayWidth, plainText, utf16Units } from "velt/lang/hooks/inspect_layout_width";
 import { arrayTruncate, share, strByteAt, strByteLen, strDataAddress } from "velt/lang/intrinsics";
@@ -86,24 +94,9 @@ function startsWith(l: Layout, k: u64, lit: string): bool {
 
 /** The end of the atom holding byte `k`, or 0 if none does. */
 function atomEndAt(l: Layout, k: u64): u64 {
-  const a = l.atoms;
-  for (let j: u64 = 0; j + 1 < (a.length as u64); j += 2) {
-    if (a[j] <= k && k < a[j + 1]) {
-      return a[j + 1];
-    }
-  }
-  return 0;
-}
-
-/** Is the text at `k` a custom inspect's that returned ""? */
-function emptyAtomAt(l: Layout, k: u64): bool {
-  const a = l.atoms;
-  for (let j: u64 = 0; j + 1 < (a.length as u64); j += 2) {
-    if (a[j] == k && a[j + 1] == k) {
-      return true;
-    }
-  }
-  return false;
+  const words = l.atoms.length as u64;
+  const j = atomFrom(l, k + 1);
+  return j < words && l.atoms[j] <= k ? l.atoms[j + 1] : 0;
 }
 
 function units(l: Layout, a: u64, b: u64): u64 {
@@ -114,9 +107,25 @@ function width(l: Layout, a: u64, b: u64): u64 {
   return l.exact ? displayWidth(l.src, a, b) : b - a;
 }
 
-/** Raw line breaks in bytes `a..b`: custom inspect text's (an atom's), the only ones. */
+/**
+ * The columns of the brackets Node has around the errors that end in bytes `a..b`, which Velt
+ * leaves off.
+ */
+function brackets(l: Layout, a: u64, b: u64): u64 {
+  const words = l.atoms.length as u64;
+  let n: u64 = 0;
+  for (let j = atomFrom(l, a + 1); j < words && l.atoms[j] <= b; j += 2) {
+    const end = l.atoms[j];
+    if (j > 0 && l.atoms[j + 1] == end && l.atoms[j - 1] == end) {
+      n += 2;
+    }
+  }
+  return n;
+}
+
+/** Raw line breaks in bytes `a..b`: those of pieces (asked where there are any), the only ones. */
 function breaks(l: Layout, a: u64, b: u64): u64 {
-  if (!l.exact || l.atoms.length == 0) {
+  if (!l.exact) {
     return 0;
   }
   let n: u64 = 0;
@@ -146,14 +155,17 @@ function entry(l: Layout, close: i64, indent: u64): i64 {
   let sumWidth: u64 = 0;
   let lines = false;
   let onlyText = true;
+  // Asked once: most values have no pieces, and what only pieces have is left out for them.
+  const pieces = l.atoms.length != 0;
   let innerBreaks: u64 = 0;
+  let innerBrackets: u64 = 0;
   while (true) {
     let i = l.i;
     while (i < l.end && !special(byte(l, i))) {
       i += 1;
     }
     l.i = i;
-    if (l.atoms.length != 0) {
+    if (pieces) {
       const atomEnd = atomEndAt(l, i);
       if (atomEnd != 0) {
         // Custom inspect text: plain text, whatever it looks like.
@@ -227,7 +239,10 @@ function entry(l: Layout, close: i64, indent: u64): i64 {
       sumWidth += width(l, from, a) + node[r + N_WIDTH];
       from = b;
       lines = lines || node[r + N_MODE] != ONE_LINE;
-      innerBreaks += l.nodeBreaks;
+      if (pieces) {
+        innerBreaks += l.nodeBreaks;
+        innerBrackets += l.nodeBrackets;
+      }
       value = l.i;
     } else if (c == 0x5b && next != 0x5d) {
       if (!skipBracketed(l)) {
@@ -252,13 +267,14 @@ function entry(l: Layout, close: i64, indent: u64): i64 {
   }
   let allUnits = sumUnits + units(l, from, end);
   let allWidth = sumWidth + width(l, from, end);
-  // Only a custom inspect's text (an atom) holds a raw line break: Node indents its lines after
-  // the first by the value's indentation.
-  const own = breaks(l, start, end) - innerBreaks;
-  if (own > 0) {
-    lines = true;
-    allUnits += own * indent;
-    allWidth += own * indent;
+  if (pieces) {
+    // Only a custom inspect's text or an error's (a piece) holds a raw line break: Node indents
+    // its lines after the first by the value's indentation.
+    const own = breaks(l, start, end) - innerBreaks;
+    const more = own * indent + brackets(l, start, end) - innerBrackets;
+    lines = lines || own > 0;
+    allUnits += more;
+    allWidth += more;
   }
   l.eStart = start;
   l.eEnd = end;
@@ -336,6 +352,9 @@ function container(l: Layout, open: u64, indent: u64): i64 {
   }
   l.level = level;
   const closeEnd = l.i;
+  // An error's text before its braces may hold line breaks (its message's): never on one line.
+  const headBreaks = plainAtoms ? 0 : breaks(l, open, openEnd);
+  const headBrackets = plainAtoms ? 0 : brackets(l, open, openEnd);
   closeContainer(
     l,
     base,
@@ -344,23 +363,29 @@ function container(l: Layout, open: u64, indent: u64): i64 {
     openEnd,
     closeEnd,
     indent,
-    own ? 1 : openLen(l, open, openEnd),
-    units(l, open, openEnd),
-    width(l, open, openEnd),
+    own ? 1 : openLen(l, open, openEnd) + headBrackets,
+    units(l, open, openEnd) + headBreaks * indent + headBrackets,
+    width(l, open, openEnd) + headBreaks * indent + headBrackets,
     close == 0x5d,
-    l.lastLevel - level,
+    headBreaks > 0 ? COMPACT : l.lastLevel - level,
   );
   if (own) {
     l.origin = origin;
     l.lastLevel = lastLevel;
   }
-  l.nodeBreaks = breaks(l, open, closeEnd);
+  if (!plainAtoms) {
+    l.nodeBreaks = breaks(l, open, closeEnd);
+    l.nodeBrackets = brackets(l, open, closeEnd);
+  }
   arrayTruncate(l.pend, base as usize);
   return index as i64;
 }
 
-/** Node's `braces[0].length + base.length`: the opening text without the space of a base. */
+/**
+ * Node's `braces[0].length + base.length`: the opening text without the space of a base (a
+ * `<ref *N>`, an error's first line, both).
+ */
 function openLen(l: Layout, open: u64, openEnd: u64): u64 {
-  const base: u64 = startsWith(l, open, "<ref *") ? 1 : 0;
+  const base: u64 = startsWith(l, open, "<ref *") || isErrorHead(l, openEnd) ? 1 : 0;
   return units(l, open, openEnd) - base;
 }

@@ -5,7 +5,7 @@
 // `catch (e) { e.message }` works either way (every member has `message`). User error classes
 // extend it too.
 
-import { ERROR_NAME, errorText, noMessage } from "velt/lang/hooks/error";
+import { ERROR_CAUSE_KIND, ERROR_NAME, errorText, noMessage } from "velt/lang/hooks/error";
 import { ERROR_MESSAGE } from "velt/lang/hooks/keys";
 import { noteStdUse, stdUsed } from "velt/lang/intrinsics";
 import { own } from "velt/lang/intrinsics/decorators";
@@ -117,10 +117,28 @@ export class Error {
     return given === null ? undefined : given.cause;
   }
 
+  /**
+   * How its cause prints (std/lang/hooks/inspect_error.velt): 0 without one, 1 for one it was made
+   * with, which JavaScript doesn't list among its properties, and 2 for one assigned to an error
+   * made without. It doesn't look at the cause, a value of any type: every program with an error
+   * has this method, and few need std's code for those. Programs never name this.
+   */
+  get [ERROR_CAUSE_KIND](): u32 {
+    const extras = this.#extras;
+    if (extras === null || extras.given === null) {
+      return 0;
+    }
+    return extras.causeAssigned ? 2 : 1;
+  }
+
   /** Replaces the cause. */
   set cause(value: unknown) {
     noteStdUse("errorCause");
-    this.#withExtras().given = { cause: value };
+    const extras = this.#withExtras();
+    if (extras.given === null) {
+      extras.causeAssigned = true;
+    }
+    extras.given = { cause: value };
   }
 
   // `#extras`, made when the first of its values is assigned.
@@ -147,6 +165,8 @@ class ErrorExtras {
   // class, and only one with a value of type `unknown` needs std's code for them (velt_sema
   // `names_cause.rs`).
   given: ErrorOptions | null = null;
+  // Whether it was first assigned after the error was made.
+  causeAssigned: boolean = false;
 }
 
 /** The extras of an error given `options`. */

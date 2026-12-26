@@ -1,0 +1,72 @@
+// console.log of an error, as Node prints it without the call places (#4598): its first line, the
+// class where the name does not say it, then its own fields.
+
+class MyError extends Error {}
+class Coded extends Error {
+  code = 7;
+}
+class Named extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "Named!";
+  }
+}
+class AppError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AppError";
+  }
+}
+class Two extends TypeError {
+  a = 1;
+  b = "s";
+  o = { k: [1, 2] };
+}
+class Hidden extends Error {
+  #secret = 2;
+  get twice() {
+    return this.#secret * 2;
+  }
+}
+
+console.log(new Error("boom"));
+console.log(new TypeError("x"), new RangeError("r"), 3);
+console.log(new MyError("x"));
+console.log(new Coded("boom"));
+console.log(new Named("n"));
+console.log(new AppError("a"));
+console.log(new Two("t"));
+console.log(new Hidden("h"));
+console.log(new Error(""), new Error(), new MyError(""), new Coded(""));
+console.log(new Error("it's \"q\", { a: [1], b }"));
+
+// In a value.
+console.log({ e: new Error("boom"), n: 1 });
+console.log({ e: new Coded("it's { a: 1, b }"), n: 1 });
+console.log([new Error("a"), new MyError("b")]);
+console.log(new Map([["k", new Error("m")]]));
+console.log(new Set([new Coded("m")]));
+
+// Past the depth limit: the first line of one with nothing else, else its class.
+console.log({ a: { b: { c: new Error("d") } } });
+console.log({ a: { b: { c: new Coded("d") } } });
+console.log({ a: { b: { c: { d: new Error("d") } } } });
+console.log({ a: { b: new Two("t") } });
+
+// A name assigned later.
+const late = new Error("late");
+late.name = "Late";
+console.log(late);
+const x: any = new Coded("x");
+x.name = "TypeError";
+console.log(x);
+
+// As a value of any type, and caught.
+const held: unknown = new Coded("held");
+console.log(held);
+try {
+  throw new MyError("caught");
+} catch (e) {
+  console.log(e);
+  console.log({ e });
+}
