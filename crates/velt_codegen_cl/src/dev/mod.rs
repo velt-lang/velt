@@ -37,7 +37,6 @@ mod version;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::time::Duration;
 
-use cranelift_jit::JITModule;
 use velt_vir::fingerprint::Fingerprint;
 use velt_vir::vir;
 
@@ -58,14 +57,13 @@ fn verifies() -> bool {
 /// The start of the symbols a version imports earlier versions' tables under (`Naming::Dev`).
 const SHARED_TABLE: &str = "velt_dev_table_";
 
-/// A JIT session: owns every version it loaded, the slots and trampolines, and the facts of the
+/// A JIT session: the slots and trampolines of every version it loaded, and the facts of the
 /// running version. What the loaded code runs on is never freed, also when the session is
 /// dropped: the code's memory (cranelift keeps finalized memory), the slots, and the words below.
 /// `velt dev` drops its session when the supervisor closes the reload channel, while the program
 /// still finishes its requests.
 pub struct DevSession {
     runtime: Vec<(String, usize)>,
-    versions: Vec<JITModule>,
     /// Swappable functions by key: slot and trampoline address.
     slots: FxHashMap<String, (Slot, usize)>,
     /// Pinned functions by key: their newest code.
@@ -252,7 +250,6 @@ impl DevSession {
                 .iter()
                 .map(|(n, p)| (n.to_string(), *p as usize))
                 .collect(),
-            versions: vec![],
             slots: FxHashMap::default(),
             pinned: FxHashMap::default(),
             running: None,
@@ -285,6 +282,12 @@ impl DevSession {
     /// Linux). Off saves building an in-memory ELF image with DWARF line tables per version.
     pub fn set_debug_info(&mut self, on: bool) {
         self.debug_info = on;
+    }
+
+    /// The bytes the swaps so far keep.
+    #[cfg(test)]
+    pub(crate) fn kept_by_swaps(&self) -> usize {
+        self.old_code.bytes()
     }
 
     /// Compile all of `program` for the host and make it the running version. The program must
@@ -411,7 +414,6 @@ impl DevSession {
             if let Err(e) = done {
                 return Some(Err(e));
             }
-            self.old_code.add(keys.len());
         }
         let compiled: FxHashSet<&str> = keys.iter().map(String::as_str).collect();
         self.move_positions(program, Some(changed), &compiled);
@@ -479,7 +481,6 @@ impl DevSession {
                     let statics = Statics::of(&facts, own);
                     timings.push(("part", start.elapsed()));
                     self.install(&part.program, &define, false, &statics, state, timings)?;
-                    self.old_code.add(keys.len());
                 }
                 let compiled: FxHashSet<&str> = keys.iter().map(String::as_str).collect();
                 self.move_positions(program, changed, &compiled);
@@ -552,6 +553,9 @@ impl DevSession {
             notes: &notes,
         };
         let version = version::compile(program, &inputs, timings)?;
+        if !first {
+            self.old_code.add(version.bytes);
+        }
         // A version with a descriptor of its own: it keys the block from now on.
         let before = self.module_desc;
         if !statics.state || own_desc.is_some() {
@@ -603,7 +607,6 @@ impl DevSession {
             }
         }
         let code = version.code.clone();
-        self.versions.push(version.module);
         Ok(code)
     }
 

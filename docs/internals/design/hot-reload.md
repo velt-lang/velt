@@ -103,8 +103,7 @@ small per-architecture trampoline that jumps through it. In dev builds every ref
 **entry point** resolves to its trampoline: direct calls and function addresses (vtable slots,
 closure code pointers, function values). Each reload JIT-compiles the changed functions into a
 new module and stores the new code pointers into the slots. Old code is never freed during a
-session; after 200 swaps that compiled 20,000 functions between them (a small swap counts as 10)
-the host restarts to reclaim it.
+session; after 200 swaps, once they keep 128 MB between them, the host restarts to reclaim it.
 
 **What counts as the same type.** A definition both versions have is compared by what the source
 says of it (velt_vir `lower/boxing/shapes.rs`): a class's, `struct`'s or interface's fields with
