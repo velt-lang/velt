@@ -198,3 +198,28 @@ fn an_object_the_program_converts_through_std_is_its_own() {
     assert_eq!(whole.1, want, "{}", whole.2);
     assert_eq!(run(THROUGH_STD, "2"), whole);
 }
+
+/// An object of a type that only std's code converts to an `any` (a performance entry's
+/// `toJSON()`), which the program calls from a callback: a cast of it is a view, too.
+const MADE_BY_STD: &str = r#"interface Entry {
+  name?: string;
+  entryType?: string;
+  extra?: string;
+}
+
+const later: (() => unknown)[] = [];
+later.push(() => performance.mark("start").toJSON());
+for (const make of later) {
+  const entry = make();
+  const seen = entry as Entry;
+  seen.name = "renamed";
+  console.log((entry as Entry).name, seen.entryType);
+}
+"#;
+
+#[test]
+fn an_object_std_s_reached_code_converts_is_a_source_of_views() {
+    let whole = run(MADE_BY_STD, "off");
+    assert_eq!(whole.1, "renamed mark\n", "{}", whole.2);
+    assert_eq!(run(MADE_BY_STD, "2"), whole);
+}
