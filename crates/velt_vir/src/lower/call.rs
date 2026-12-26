@@ -762,11 +762,20 @@ impl FnLower<'_, '_> {
             self.terminate(vir::Terminator::Unreachable);
             return unit();
         }
+        self.ok_result(res, ret, err)
+    }
+
+    /// The value of the `Result<ret, err>` in `res`, which has no error.
+    pub(super) fn ok_result(&mut self, res: vir::Local, ret: TyId, err: TyId) -> Operand {
         if self.cx.is_unit(ret) {
             return unit();
         }
+        let rty = self.cx.intern(TyKind::Result(ret, err));
         let ov = self.cx.view(rty, 0);
-        let v = Operand::Copy(proj(&proj(&rp, Proj::Cast(ov)), Proj::Field(1)));
+        let v = Operand::Copy(proj(
+            &proj(&Place::local(res), Proj::Cast(ov)),
+            Proj::Field(1),
+        ));
         self.own_value(v, ret)
     }
 }
