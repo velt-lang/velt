@@ -178,16 +178,17 @@ before them.
   which every reload runs.
 - *C2, an owning kept check* (`crates/velt_sema/src/kept.rs`). A `KeptCheck` holds the clone
   together with everything it borrows: the rewritten modules (the source rewrites' last copy),
-  the loader's modules when it borrows them, the generated modules given with them, and the
-  driver's `StdLoads`. The check offers it as a `PendingKept`; the driver hands over its vectors,
+  the loader's modules when it borrows them, the generated modules given with them, those
+  generators made during the check, and the driver's `StdLoads`. The check offers it as a `PendingKept`; the driver hands over its vectors,
   and `PendingKept::adopt` takes them only if their heap addresses are the ones the clone
   borrows. An address cannot tell a vector from another allocated in its place, so `adopt` is
   `unsafe`, and its one caller says why the vectors are the checked ones. All the `unsafe` (the
   clone's lifetime erased, its drop first, `Send`, `adopt`) is in that one module.
   `borrows_only_what_it_owns` checks that every module the clone reads lies in a buffer the kept
-  check owns. The clone shares no generator and loads no std. A check that added generated
-  modules, or a script whose variables `script_locals` moved into `main` (another copy of the
-  modules), keeps nothing.
+  check owns. The clone shares no generator and loads no std. A check in which generators
+  ran is kept too, so the first edit after a start is warm; where their code needs a check of its
+  own (`needs_rewrite`), the last check is the one kept. A script whose variables `script_locals`
+  moved into `main` (another copy of the modules) keeps nothing.
 - *C3, the reload* (`KeptCheck::reload`, `driver::compile_for_jit_warm` in
   `crates/veltc/src/driver/warm.rs`). The kept check holds the context from after the bodies'
   check (before the passes that follow it) and the final one; each reload clones the first, so
@@ -215,6 +216,16 @@ grow, the facts are gathered whole again (`Facts::update`). `VELT_DEV_VERIFY=1` 
 compares. The code is compiled from the part of the program it names (`dev/part.rs`).
 A save that does not compile leaves all of this as it was, so the save that mends it lowers only
 its own functions again.
+
+What was lowered names types and definitions by their numbers, so a reload has to give each the
+number it had. The bodies' check makes some and the passes after it make more, in the order they
+meet things: one made too many by a body, or two in another order, gives all that follow another
+number, and nothing can be spliced. So a body that is checked again makes what is its own in the
+numbers it had (`crates/velt_sema/src/body/made_again.rs`: the class of an object literal used as an
+interface, the interface of a literal with accessors, the adapters and deferred conversions), and
+what it adds to the lists the passes walk stands where it stood (`body/recheck_places.rs`).
+`unedited_bodies_of_a_program_come_to_the_same_types` (`warm_tests/same_types.rs`) checks this for any
+program, one function at a time, and a refusal names the first type that differs.
 
 The splice is refused, and the program lowered whole (still from the warm check), when the type
 table differs; an interface other than that of a closure of an edited file changes; lowering

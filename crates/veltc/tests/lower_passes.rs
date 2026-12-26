@@ -227,14 +227,39 @@ fn await_steps_nothing_observes_take_no_pass_of_their_own() {
     assert!(steps(&vir), "the program takes no steps");
 }
 
+/// A class whose `clone()` starts a promise, in an object handed to a task.
+const STARTS_IN_CLONE: &str = "
+async function one(): Promise<number> {
+  return 1;
+}
+class K {
+  n: number = 0;
+  clone(): K {
+    const k = new K();
+    const started = one();
+    return k;
+  }
+  [Symbol.dispose]() {}
+}
+class N {
+  v: number = 1;
+  k: K = new K();
+}
+async function look(n: N): Promise<number> {
+  return n.v;
+}
+async function main() {
+  const a = new N();
+  const keep = a;
+  console.log(await spawn(look(a)), keep.v);
+}
+";
+
 /// A promise only a class's `clone()` starts, which is lowered once a pass has found that its
 /// objects are copied: the steps left out until then are back in the program.
 #[test]
 fn a_promise_found_in_the_last_pass_brings_the_await_steps_back() {
-    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden/std/");
-    let golden = format!("{root}catch_panic_in_clone_cycle.velt");
-    let src = std::fs::read_to_string(golden).unwrap();
-    let (vir, err) = lower(&src, &[("VELT_LOWER_PROFILE", "1")]);
+    let (vir, err) = lower(STARTS_IN_CLONE, &[("VELT_LOWER_PROFILE", "1")]);
     assert_eq!(
         again(&err),
         ["something observes the await steps left out"],
