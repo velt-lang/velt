@@ -238,7 +238,7 @@ impl Packs {
                 (*key, entry)
             })
             .collect();
-        let values: Vec<&[u8]> = pending.iter().map(|(_, v)| v.as_slice()).collect();
+        let values: Vec<&[u8]> = pending.values().map(Vec::as_slice).collect();
         if let Ok(written) = self.append_all(n, &values, &records) {
             let index = shard.index.get_or_insert_with(|| Index::open(&self.idx(n)));
             for (key, entry) in written {

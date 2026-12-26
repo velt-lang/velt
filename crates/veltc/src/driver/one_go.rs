@@ -48,12 +48,15 @@ pub(super) fn run(
     Ok(ready)
 }
 
+/// Whether functions are compared: given the program and what its build is.
+type Comparing<'a> = dyn Fn(&vir::Program, &dyn Fn() -> String) -> Option<Compare> + 'a;
+
 /// [`run`], with the rows of `comparing`'s answer for the program and the build's own part.
 fn run_with(
     sess: &mut Session,
     opts: &BuildOptions,
     program: &mut vir::Program,
-    comparing: &dyn Fn(&vir::Program, &dyn Fn() -> String) -> Option<Compare>,
+    comparing: &Comparing,
 ) -> Result<(Ready, Option<Compare>), BuildError> {
     let t = Instant::now();
     let target = opts.target();
