@@ -1,53 +1,48 @@
-5845 functions, 222844 statements
+5181 functions, 190990 statements
 1 70 <generated>/std/encoding/json/generated
-6 15 anyhash glue
-6 11 anysame glue
-6 41 anytruthy glue
-1 22 anyunbox glue
+5 12 anyhash glue
+5 9 anysame glue
+5 39 anytruthy glue
 2 18 array glue
 1 17 cellrelease glue
-153 1848 clone glue
+111 1375 clone glue
 1 10 cycledispose glue
-3 133 cyclefields glue
+3 131 cyclefields glue
 3 66 cyclefree glue
-418 4802 drop glue
-10 51 dynclone glue
-18 84 dyndrop glue
-7 18 dynformat glue
-11 47 dynshare glue
-14 276 dyntransfer glue
-79 2395 env glue
+325 3791 drop glue
+9 47 dynclone glue
+13 69 dyndrop glue
+6 15 dynformat glue
+10 43 dynshare glue
+9 201 dyntransfer glue
+76 2344 env glue
 1 4 envreplaced glue
 1 28 fnkind glue
 1 28 fnname glue
 9 80 format glue
-144 10783 http-server
-217 16819 http-server/h2
-239 17281 http-server/http1
-2 167 http-server/websocket
+144 10779 http-server
+217 16818 http-server/h2
+239 17280 http-server/http1
+6 248 http-server/websocket
 1 21 key glue
 4 235 main
 1 11 manyboxscoped glue
-24 171 manycheck glue
-24 318 manycheckscoped glue
+28 191 manycheck glue
+28 338 manycheckscoped glue
 4 25 module glue
-69 2826 objclone glue
-135 8078 objdrop glue
+50 2009 objclone glue
+100 6215 objdrop glue
 1 10 objdropdisposed glue
-12 223 objformat glue
-17 363 objtrace glue
-84 5207 objtransfer glue
+11 208 objformat glue
+15 237 objtrace glue
+58 3853 objtransfer glue
 1 51 oob glue
 32 320 other
-85 498 queueddrop glue
+74 432 queueddrop glue
 1 5 rc glue
 4 40 same glue
-69 748 share glue
+55 649 share glue
 1 2 sharepoll glue
-1 16 statics glue
-1 9 std/compress
-51 6321 std/compress/brotli
-39 4957 std/compress/inflate
 13 981 std/dev
 10 777 std/encoding
 12 1040 std/encoding/json
@@ -55,42 +50,38 @@
 1 23 std/io
 5 199 std/lang
 3 87 std/lang/array
-49 3098 std/lang/bytes
+47 2841 std/lang/bytes
 18 669 std/lang/cpu
-2127 52752 std/lang/hooks
+2111 52166 std/lang/hooks
 15 20 std/lang/intrinsics
 1 5 std/lang/iterator
-70 6250 std/lang/map
+47 3546 std/lang/map
 53 2711 std/lang/number
 3 52 std/lang/promise
-4 115 std/lang/random
+3 80 std/lang/random
 33 2468 std/lang/sort
 237 12779 std/lang/string
 5 83 std/lang/typed_array
 7 256 std/native
-103 6304 std/net
+97 6056 std/net
 10 242 std/net/http
-87 6897 std/net/http/fetch
-45 3483 std/net/http/fetch/client
-8 573 std/net/http/fetch/client/h2
+87 6924 std/net/http/fetch
+2 120 std/net/http/fetch/client
 52 3418 std/net/http/h2
 63 7427 std/net/url
-55 2819 std/net/websocket
-123 5700 std/prelude
+106 4916 std/prelude
 1 46 std/prelude/json
 10 431 std/process
-10 272 std/simd
-77 2020 std/sync
-26 1131 std/sync/epoch
-96 4334 std/task
+2 38 std/simd
+65 1744 std/sync
+89 3804 std/task
 1 12 std/text
 45 2943 std/time
 1 256 the program
-58 321 thunk glue
-52 1398 trace glue
+47 266 thunk glue
+35 905 trace glue
 12 129 tracein glue
-182 1904 transfer glue
-32 130 transferroot glue
+124 1408 transfer glue
+24 98 transferroot glue
 1 72 uncaught glue
-3 241 unclaimed glue
-2 25 widen glue
+2 196 unclaimed glue
