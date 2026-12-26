@@ -20,11 +20,61 @@ use std::sync::Mutex;
 /// One golden in this many, in the sample.
 const SAMPLE_ONE_IN: u64 = 64;
 
-/// Refused with its results asked for, and why that stands.
-const KNOWN: &[&str] = &[
-    // A getter in a literal where an object type is expected: the program is checked again for it,
-    // which the error of the early body outlives.
-    "lang/literal_accessors_conditional.velt",
+/// Refused with its results asked for, each with what its first message says; one that is right has
+/// to leave the list. Not read too soon (#7491), but for other reasons:
+const KNOWN: &[(&str, &str)] = &[
+    // What the functions of the program throw is not known yet.
+    ("lang/fn_adapter_lent_identity.velt", "mismatched types"),
+    (
+        "lang/fn_adapter_lent_identity_shared.velt",
+        "mismatched types",
+    ),
+    ("lang/fn_array_nested_throws.velt", "mismatched types"),
+    ("lang/iteration_errors_seen.velt", "mismatched types"),
+    (
+        "lang/module_functions_calling_each_other.velt",
+        "mismatched types",
+    ),
+    ("lang/promise_written_rejects.velt", "mismatched types"),
+    (
+        "lang/promise_written_rejects_sources.velt",
+        "mismatched types",
+    ),
+    // Nor the type of a constant whose closure is reached on the way.
+    (
+        "lang/closure_arg_owner_dispatch.velt",
+        "type annotation needed for `KK`",
+    ),
+    (
+        "lang/closure_in_closure_shares.velt",
+        "type annotation needed for `seen`",
+    ),
+    (
+        "lang/proxy_spread_source_gone.velt",
+        "type annotation needed for `mk`",
+    ),
+    (
+        "lang/spread_source_replaced.velt",
+        "type annotation needed for `mk`",
+    ),
+    (
+        "lang/simd_fits_pair.velt",
+        "module constant `ZERO` depends on itself",
+    ),
+    // The error of the early body outlives the second check, which has a view for the getter.
+    (
+        "lang/literal_accessors_conditional.velt",
+        "getters and setters in object literals are not supported yet",
+    ),
+    (
+        "lang/rest_fn_type_adapters.velt",
+        "where the function type passes its rest arguments",
+    ),
+    // An overload's implementation has an optional parameter.
+    (
+        "lang/overload_set_casts_kept.velt",
+        "is not supported yet (#936)",
+    ),
 ];
 
 /// Is the golden `name` (its path under `tests/golden`, with `/`) in the sample? By a hash of its
@@ -158,7 +208,7 @@ fn a_body_asked_for_early_is_checked_as_later() {
         .filter_map(|f| {
             let name = f.strip_prefix(&root).unwrap().to_string_lossy();
             let name = name.replace(std::path::MAIN_SEPARATOR, "/");
-            if !(every || in_sample(&name)) || KNOWN.contains(&name.as_str()) {
+            if !(every || in_sample(&name)) {
                 return None;
             }
             Some((name, forms(&std::fs::read_to_string(f).ok()?)?))
@@ -185,7 +235,14 @@ fn a_body_asked_for_early_is_checked_as_later() {
                 }
                 right.fetch_add(1, Ordering::Relaxed);
                 let (ok, said) = check(&file, asked, &home);
-                if !ok {
+                let known = KNOWN.iter().find(|k| k.0 == name).map(|k| k.1);
+                let first = said
+                    .lines()
+                    .find(|l| l.contains("error: ") || l.contains("ICE: "));
+                if ok && known.is_some() {
+                    let line = format!("{name}: right now, take it out of `KNOWN`");
+                    refused.lock().unwrap().push(line);
+                } else if !ok && !known.is_some_and(|k| first.is_some_and(|l| l.contains(k))) {
                     let said: Vec<&str> = said.lines().take(4).collect();
                     let said = said.join("\n  ");
                     refused.lock().unwrap().push(format!("{name}:\n  {said}"));
