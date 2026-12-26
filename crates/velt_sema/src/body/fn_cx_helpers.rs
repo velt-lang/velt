@@ -123,7 +123,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             return false;
         }
         let concrete = !targs.iter().any(|&t| self.cx.ty.mentions_param(t));
-        velt_common::std_modules::calls_own_collection(
+        velt_common::own_collections::calls_own_collection(
             self.cx.modules[self.module].path.as_str(),
             &self.cx.fn_info(*d).name,
             concrete,

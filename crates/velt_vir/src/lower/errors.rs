@@ -120,7 +120,7 @@ impl FnLower<'_, '_> {
         std && !to.is_some_and(|t| self.takes_error(t, from))
             && self.cx.hir.all_defs().iter().any(|d| {
                 matches!(d, hir::Def::Fn(f) if f.throws == Some(from)
-                    && velt_common::std_modules::is_collection_method(&f.name))
+                    && velt_common::own_collections::is_collection_method(&f.name))
             })
     }
 
