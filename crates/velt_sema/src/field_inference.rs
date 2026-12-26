@@ -68,12 +68,28 @@ enum Kept {
 #[derive(Clone, Default)]
 pub(crate) struct Found {
     types: Rc<FxHashMap<Span, Kept>>,
+    /// The functions with defaults in their initializers (`crate::body::asked_defaults`).
+    functions: Rc<Vec<Candidate>>,
+    /// The interfaces (by their span) whose values the program converts to their `Partial`,
+    /// which is an interface then (`crate::synth_ifaces::partial`).
+    partials: Rc<FxHashSet<Span>>,
     /// Whether the calls through `any` threw (`throws::any_calls`) as these of them were found, which
     /// may be in their types: found again in a check for which it is the other way round.
     told: Rc<FxHashMap<Span, bool>>,
 }
 
 impl Found {
+    /// The next check has callers leave out parameters of the functions `taken`: where one is in a
+    /// field's initializer, it finds the types of the fields again.
+    pub(crate) fn left_out(&mut self, taken: &[Span]) {
+        if self.functions.iter().any(|f| taken.contains(&f.at)) {
+            *self = Found {
+                partials: self.partials.clone(),
+                ..Found::default()
+            };
+        }
+    }
+
     /// Is the type of the field at `at` to be found again in this check ([`Found::told`])?
     fn is_stale(&self, cx: &Ctx, at: Span) -> bool {
         self.told.get(&at).is_some_and(|&throw| match throw {
@@ -220,6 +236,7 @@ pub(crate) fn converted_partials(cx: &mut Ctx) {
             types: cx.field_inference.found.types.clone(),
             functions: cx.field_inference.found.functions.clone(),
             partials: Rc::new(partials),
+            told: cx.field_inference.found.told.clone(),
         });
     }
 }
@@ -241,7 +258,7 @@ pub(crate) fn field_type<'m>(
         .and_then(|k| cx.read_kept(k, module))
     {
         // A function field may be assigned a closure that throws, as a `let` without a type.
-        return cx.untyped_let_site(t, f.ty.span, module);
+        return cx.untyped_field_site(t, f.ty.span, module);
     }
     cx.field_inference.pending.push(Pending { class, field: f });
     cx.ty.error
@@ -288,8 +305,14 @@ pub(crate) fn infer(cx: &mut Ctx) {
     // Each start finds a type at least, so there are no more of them than fields, and as many each
     // time the calls through `any` turn out to throw, or are left out.
     if types.len() > had {
+        // Those of the fields found before too, which this check may not have looked at.
+        let mut functions = cx.objects.kept_literals.left_out.candidates.clone();
+        let known: FxHashSet<Span> = functions.iter().map(|f| f.at).collect();
+        functions.extend((found.functions.iter().filter(|f| !known.contains(&f.at))).cloned());
         cx.field_inference.next = Some(Found {
             types: Rc::new(types),
+            functions: Rc::new(functions),
+            partials: cx.field_inference.found.partials.clone(),
             told: Rc::new(told),
         });
         return;
