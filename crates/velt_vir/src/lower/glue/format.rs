@@ -373,7 +373,14 @@ impl FnLower<'_, '_> {
                 let p = self.cycle_identity(place, ty);
                 self.format_object(buf, name, place, ty, p, depth);
             }
-            TyKind::Tuple(tys) => self.format_tuple(buf, place, ty, &tys, depth),
+            TyKind::Tuple(tys) => {
+                let pair = self.format_lazy_pair(buf, place, ty, depth);
+                self.format_tuple(buf, place, ty, &tys, depth);
+                if let Some(done) = pair {
+                    self.goto(done);
+                    self.switch_to(done);
+                }
+            }
             TyKind::Option(e, n) => {
                 let (some_bb, none_bb, done) =
                     (self.new_block(), self.new_block(), self.new_block());

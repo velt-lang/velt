@@ -387,6 +387,9 @@ impl Moves<'_> {
             }
             let soft_share = self.soft.contains(&span) && self.shared[c.outer.0 as usize];
             let (mode, by_closure) = match c.mode {
+                // An arrow may hold the `any` of a number (`body/expr/kept_pairs.rs`): the number
+                // stays.
+                PassMode::Owned if self.copy[i] && !writes(&c) => (UseMode::Copy, false),
                 PassMode::Owned => (UseMode::Move, !soft_share),
                 PassMode::Copy => (UseMode::Copy, false),
                 PassMode::Borrow | PassMode::BorrowMut => (UseMode::Borrow, false),
