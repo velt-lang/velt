@@ -42,7 +42,10 @@ use crate::hir::{
 };
 use crate::ownership::local_closures::walk::{self, Visit};
 
-use super::worker_caught::{says_no_error, Caught};
+use super::worker_caught::{holds_promise, says_no_error, Caught};
+
+/// Locals that hold what another holds are followed so far.
+const MAX_KEPT: u32 = 8;
 
 /// What becomes of a call's promise (module docs); nothing known: no entry.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -101,6 +104,7 @@ pub(super) fn held_calls(
     let locals = Locals::of(cx, f);
     let mut v = Bodies {
         cx,
+        body: &f.body.block,
         changed: locals.changed,
         uses: locals.uses,
         end: end.unwrap_or(u32::MAX),
@@ -253,6 +257,7 @@ const PUSHED: Span = Span {
 
 struct Bodies<'a, 'm> {
     cx: &'a Ctx<'m>,
+    body: &'a Block,
     /// [`Locals::changed`] and [`Locals::uses`].
     changed: FxHashSet<LocalId>,
     uses: FxHashMap<LocalId, Vec<Span>>,
@@ -382,28 +387,94 @@ impl Bodies<'_, '_> {
     }
 
     /// May the promise `e` makes reject? Where its type says nothing of errors, an async function
-    /// among what it is made of that shows one, or a call whose function isn't known, may.
+    /// among what it is made of that shows one, or a call whose function isn't known, may; and so
+    /// may one kept earlier, but in a local that holds nothing else than one that doesn't.
     fn may_reject(&self, e: &Expr) -> bool {
-        let error = self.cx.ty.promise_error(e.ty);
-        if error.is_none_or(|t| !self.cx.no_errors(t)) {
-            return true;
+        self.rejects(e, 0)
+    }
+
+    fn rejects(&self, e: &Expr, depth: u32) -> bool {
+        struct Made<'b, 'a, 'm> {
+            of: &'b Bodies<'a, 'm>,
+            depth: u32,
+            found: bool,
         }
-        struct Calls<'a, 'm>(&'a Ctx<'m>, bool);
-        impl Visit for Calls<'_, '_> {
+        impl Visit for Made<'_, '_, '_> {
             fn expr(&mut self, e: &Expr) {
-                self.1 |= match &e.kind {
+                let of = self.of;
+                self.found |= match &e.kind {
                     E::Call { callee, .. } => match callee {
-                        Callee::Def(d, _) => !says_no_error(self.0, *d),
+                        Callee::Def(d, _) => !says_no_error(of.cx, *d),
                         Callee::Intrinsic(_) => false,
                         _ => true,
                     },
+                    E::Local(l, _) if holds_promise(of.cx, e.ty) => of.kept_rejects(*l, self.depth),
+                    E::Field { .. } | E::Index { .. } | E::Global(_) => holds_promise(of.cx, e.ty),
                     _ => false,
                 };
             }
         }
-        let mut calls = Calls(self.cx, false);
-        walk::expr(e, &mut calls);
-        error != Some(self.cx.ty.never) && calls.1
+        let error = self.cx.ty.promise_error(e.ty);
+        // (An array of promises, kept in a local, says nothing itself.)
+        if error.map_or(depth == 0, |t| !self.cx.no_errors(t)) {
+            return true;
+        }
+        if error == Some(self.cx.ty.never) {
+            return false;
+        }
+        let mut made = Made {
+            of: self,
+            depth,
+            found: false,
+        };
+        walk::expr(e, &mut made);
+        made.found
+    }
+
+    /// May a promise that the local `l` holds reject? What its `const` says and what is pushed to it;
+    /// one that isn't known (a parameter's, one assigned or captured) may.
+    fn kept_rejects(&self, l: LocalId, depth: u32) -> bool {
+        struct Put<'b, 'a, 'm> {
+            of: &'b Bodies<'a, 'm>,
+            local: LocalId,
+            depth: u32,
+            said: bool,
+            rejects: bool,
+        }
+        impl Visit for Put<'_, '_, '_> {
+            fn stmt(&mut self, s: &Stmt) {
+                if let S::Let { local, init } = &s.kind {
+                    if let (true, Some(e)) = (*local == self.local, init) {
+                        self.said = true;
+                        self.rejects |= self.of.rejects(e, self.depth);
+                    }
+                }
+            }
+            fn expr(&mut self, e: &Expr) {
+                if let E::Call {
+                    callee: Callee::Intrinsic(Intrinsic::ArrayPush),
+                    args,
+                } = &e.kind
+                {
+                    if matches!(args[0].kind, E::Local(l, _) if l == self.local) {
+                        let mut pushed = args[1..].iter();
+                        self.rejects |= pushed.any(|x| self.of.rejects(x, self.depth));
+                    }
+                }
+            }
+        }
+        if depth == MAX_KEPT || self.changed.contains(&l) {
+            return true;
+        }
+        let mut put = Put {
+            of: self,
+            local: l,
+            depth: depth + 1,
+            said: false,
+            rejects: false,
+        };
+        walk::block(self.body, &mut put);
+        !put.said || put.rejects
     }
 
     fn is_list(&self, t: TyId) -> bool {
