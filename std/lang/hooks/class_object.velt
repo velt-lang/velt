@@ -3,8 +3,9 @@
 
 import { anyHasOwn } from "./any_object";
 import { panicKeyText } from "./panic";
-import { anyIsPromise } from "velt/lang/intrinsics";
+import { anyIsPromise, strByteAt, strByteLen } from "velt/lang/intrinsics";
 import { cold } from "velt/lang/intrinsics/decorators";
+import { byteSlice } from "velt/lang/string/byte_slice";
 
 /**
  * The element type of the rest parameter of a class object's function type (velt_sema
@@ -33,10 +34,18 @@ export function classCall(msg: string): never {
 @cold
 export function classCallError(msg: any): void {
   const m = msg as string;
-  if (m.endsWith("(#926)")) {
+  const n = strByteLen(m) as u64;
+  // By bytes, not `endsWith`, `startsWith` and `slice`, which bring the code that finds positions in
+  // a string into the program (18 KB) for a look at one of the compiler's own messages.
+  if (
+    n > 5 && strByteAt(m, n - 5) == 35 && strByteAt(m, n - 4) == 57 && strByteAt(m, n - 2) == 54
+  ) {
+    // "(#926)"
     panic(m);
   }
-  throw new TypeError(m.startsWith("TypeError: ") ? m.slice(11) : m);
+  // "TypeError: "
+  const named = n > 11 && strByteAt(m, 0) == 84 && strByteAt(m, 4) == 69 && strByteAt(m, 9) == 58;
+  throw new TypeError(named ? byteSlice(m, 11, n, (m.length as u64) - 11) : m);
 }
 
 /**
@@ -48,6 +57,24 @@ export function classCallError(msg: any): void {
 @cold
 export function keyTypeError(before: string, key: string, after: string): any {
   throw new TypeError(before + panicKeyText(key) + after);
+}
+
+/**
+ * `throw new TypeError(msg)` of a message (a string) held as `any`: a value that is not of the type
+ * it is converted to.
+ */
+@cold
+export function anyTextError(msg: any): void {
+  throw new TypeError(msg as string);
+}
+
+/**
+ * `throw new TypeError(msg)`: what is done with an `any` that Node refuses (velt_vir `any_not_fn.rs`
+ * `throw_type_error`). Cold, and an `any` it never makes, as `keyTypeError`.
+ */
+@cold
+export function textTypeError(msg: string): any {
+  throw new TypeError(msg);
 }
 
 /**

@@ -36,9 +36,35 @@ impl FnLower<'_, '_> {
         let Some((_, te)) = self.type_error_routed() else {
             return false;
         };
+        // With one error type for all most such errors leave the function: a call each, where the
+        // error made here, eight times for one read of a member, kept it from being inlined.
+        let hook = velt_common::std_hook!(text_type_error);
+        let one = self.cx.hir.types().one_error.is_some();
+        if let Some(h) = one.then(|| self.cx.std_hook_if_loaded(hook)).flatten() {
+            let text = self.str_lit(msg);
+            let text = self.operand_addr(text, Ty::Agg(STR_AGG));
+            self.call_type_error(h, vec![text], te);
+            return true;
+        }
         let new = self.type_error_new(msg, te);
         self.throw(&new);
         true
+    }
+
+    /// The call of std's `h`, which only throws a `TypeError`, with `args`: it ends the block.
+    fn call_type_error(&mut self, h: hir::DefId, args: Vec<Operand>, te: TyId) {
+        let fid = self.cx.func_for(h, vec![]);
+        // (What its signature gives; it only throws.)
+        let any = self.cx.any_ty();
+        let throws = self.cx.call_sig(h, &[]).1.or(Some(te));
+        // The result it never gives is no temporary of the statement: every later exit of that
+        // would drop it.
+        self.push_scope(ScopeKind::Temps);
+        self.finish_call(Callee::Func(fid), args, any, throws);
+        if !self.dead() {
+            self.terminate(Terminator::Unreachable);
+        }
+        self.pop_scope();
     }
 
     /// `new TypeError(msg)`, its class type `te`: the constructor's other parameters (`options`)
@@ -123,9 +149,6 @@ impl FnLower<'_, '_> {
             self.operand_addr(s, Ty::Agg(STR_AGG))
         };
         let (before, after) = (lit(before), lit(after));
-        let fid = self.cx.func_for(h, vec![]);
-        // (What its signature gives; it only throws.)
-        let any = self.cx.any_ty();
         let args = vec![before, key.clone(), after];
         // The key is dropped on the error's way out.
         self.push_scope(ScopeKind::Block);
@@ -133,29 +156,29 @@ impl FnLower<'_, '_> {
             let str_ty = self.cx.intern(TyKind::Str);
             self.own_place(Place::local(made), str_ty);
         }
-        let throws = self.cx.call_sig(h, &[]).1.or(Some(te));
-        self.finish_call(Callee::Func(fid), args, any, throws);
-        if !self.dead() {
-            self.terminate(Terminator::Unreachable);
-        }
+        self.call_type_error(h, args, te);
         self.pop_scope();
         true
     }
 
     /// Can [`throw_type_error_text`](Self::throw_type_error_text) throw here?
     pub(super) fn throws_type_error_text(&mut self) -> bool {
-        let hook = velt_common::std_hook!(class_call_error);
+        let hook = velt_common::std_hook!(any_text_error);
         self.type_error_routed().is_some() && self.cx.std_hook_if_loaded(hook).is_some()
     }
 
     /// `throw new TypeError(msg)` of the string `msg` (taken) held as `any`, made at run time, to
     /// the `catch` that takes it, ending the block; `false`, with nothing emitted, where none does.
     pub(super) fn throw_type_error_text(&mut self, msg: Place) -> bool {
+        // std's `anyTextError(msg)`: `throw new TypeError(msg)` of a message held as `any`.
+        self.throw_text_by(velt_common::std_hook!(any_text_error), msg)
+    }
+
+    /// [`throw_type_error_text`](Self::throw_type_error_text) by the function `hook` of std.
+    fn throw_text_by(&mut self, hook: &'static str, msg: Place) -> bool {
         let Some((_, te)) = self.type_error_routed() else {
             return false;
         };
-        // std's `classCallError(msg)`: `throw new TypeError(msg)` of a message held as `any`.
-        let hook = velt_common::std_hook!(class_call_error);
         let Some(h) = self.cx.std_hook_if_loaded(hook) else {
             return false;
         };
@@ -290,7 +313,7 @@ impl FnLower<'_, '_> {
         self.branch(is, yes, no);
         self.switch_to(yes);
         // The message is dropped on the error's way out: the call that throws never returns.
-        if !self.throw_type_error_text(out.clone()) {
+        if !self.throw_text_by(velt_common::std_hook!(class_call_error), out.clone()) {
             let str_ty = self.cx.intern(TyKind::Str);
             let msg = self.any_unbox(&out, any_ty, str_ty);
             let m = Place::local(self.copy_to_temp(msg, Ty::Agg(STR_AGG)));

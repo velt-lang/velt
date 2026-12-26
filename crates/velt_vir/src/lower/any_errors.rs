@@ -26,10 +26,13 @@ pub(super) struct CastFail {
     /// scopes and the block a key that doesn't convert goes to, with no error.
     pub miss: Option<(usize, vir::BlockId)>,
     /// The function's one `any` local a failed conversion's message is put in, and the block
-    /// throwing it at each `try` (its scope's depth and handler): one throw per `try`, not one
-    /// per conversion site (`throw_cast_error`).
+    /// throwing it at each [`CastTry`]: one throw per `try`, not one per conversion site
+    /// (`throw_cast_error`).
     pub slot: Option<vir::Local>,
-    pub throws: Vec<(usize, vir::BlockId, vir::BlockId)>,
+    pub throws: Vec<(CastTry, vir::BlockId)>,
+    /// While that block is lowered for one that leaves the function: where the site was, which
+    /// the report of an uncaught error shows (errors.rs `fill_throw_loc`).
+    pub loc: Option<vir::Local>,
     /// The message's text before it is boxed (a string local).
     pub text: Option<vir::Local>,
     /// The conversion being lowered: its scope depth, and the blocks its failures go to once
@@ -37,6 +40,10 @@ pub(super) struct CastFail {
     /// member it tries).
     pub site: Option<(usize, Option<vir::BlockId>, Option<vir::BlockId>)>,
 }
+
+/// Where a failed conversion's error goes: the outermost scope it leaves, and the handler of the
+/// `try` around that, or `None` out of the function.
+pub(super) type CastTry = (usize, Option<vir::BlockId>);
 
 impl CastFail {
     /// Is no conversion being lowered that owes something when it fails?
@@ -521,7 +528,7 @@ impl FnLower<'_, '_> {
     /// failure block drops its `any`, boxes the message at `slot` and goes on to the throw of the
     /// `try` at `at` (`cast_error_slot`), or in `Glue::AnyUnboxTry` (no `at`) back to the caller:
     /// one such end per conversion, not one per kind of value it refuses. Ends the block.
-    fn cast_failed_shared(&mut self, msg: &str, slot: Place, at: Option<(usize, vir::BlockId)>) {
+    fn cast_failed_shared(&mut self, msg: &str, slot: Place, at: Option<CastTry>) {
         let str_ty = self.cx.intern(TyKind::Str);
         let text = match self.cast_fail.text {
             Some(l) => l,
@@ -565,7 +572,7 @@ impl FnLower<'_, '_> {
     /// A failed conversion whose message is boxed at `slot` already (`Glue::AnyUnboxTry`'s), to
     /// the `try` at `at`: through the conversion's one block for it, where there is one. Ends
     /// the block.
-    pub(super) fn cast_failed_boxed(&mut self, slot: Place, at: (usize, vir::BlockId)) {
+    pub(super) fn cast_failed_boxed(&mut self, slot: Place, at: CastTry) {
         let Some((base, text, known)) = self.cast_fail.site else {
             return self.throw_cast_error(slot, at);
         };
@@ -583,24 +590,24 @@ impl FnLower<'_, '_> {
     }
 
     /// Where a failed conversion here puts its message (an `any` holding a string) for
-    /// [`throw_cast_error`](Self::throw_cast_error), and the `try` it goes to (its scope's depth
-    /// and handler); `None` where it throws on its own (a `finally` block's edge in between, or
+    /// [`throw_cast_error`](Self::throw_cast_error), and where it goes; `None` where it throws on its own (a `finally` block's edge in between, or
     /// no std hook to throw with).
-    pub(super) fn cast_error_slot(&mut self) -> Option<(Place, (usize, vir::BlockId))> {
+    pub(super) fn cast_error_slot(&mut self) -> Option<(Place, CastTry)> {
         if !self.throws_type_error_text() {
             return None;
         }
         let n = self.scopes.len();
-        let (i, handler) =
-            (0..n)
-                .rev()
-                .filter(|i| !self.left_by_edge(*i))
-                .find_map(|i| match self.scopes[i].kind {
-                    super::ScopeKind::Try { handler, .. } => Some(Some((i, handler))),
-                    super::ScopeKind::Uncaught | super::ScopeKind::CatchesNothing => Some(None),
-                    _ => None,
-                })??;
-        if (i + 1..n).any(|j| self.left_by_edge(j)) {
+        let found = (0..n)
+            .rev()
+            .filter(|i| !self.left_by_edge(*i))
+            .find_map(|i| match self.scopes[i].kind {
+                super::ScopeKind::Try { handler, .. } => Some(Some((i + 1, Some(handler)))),
+                super::ScopeKind::Uncaught | super::ScopeKind::CatchesNothing => Some(None),
+                _ => None,
+            });
+        // (`type_error_routed` found that it leaves the function.)
+        let at: CastTry = found.unwrap_or(Some((0, None)))?;
+        if (at.0..n).any(|j| self.left_by_edge(j)) {
             return None;
         }
         let slot = match self.cast_fail.slot {
@@ -613,34 +620,39 @@ impl FnLower<'_, '_> {
                 l
             }
         };
-        Some((Place::local(slot), (i, handler)))
+        Some((Place::local(slot), at))
     }
 
-    /// The `TypeError` of the message at `slot` (`cast_error_slot`) thrown to the `try` at `at`:
-    /// this site's scopes inside it are left here, and one block per `try` throws it, so a
-    /// function with many conversions has one throw for each (#4712). Ends the block.
-    pub(super) fn throw_cast_error(
-        &mut self,
-        slot: Place,
-        (depth, handler): (usize, vir::BlockId),
-    ) {
+    /// The `TypeError` of the message at `slot` (`cast_error_slot`) thrown to the `try` at `at`, or
+    /// out of the function: this site's scopes inside it are left here, and one block per `try`
+    /// throws it, so a function with many conversions has one throw for each (#4712). Ends the
+    /// block.
+    pub(super) fn throw_cast_error(&mut self, slot: Place, at: CastTry) {
+        let (from, handler) = at;
         let carried = super::drops::Carried {
             place: slot.clone(),
             ty: self.cx.any_ty(),
             tag: None,
             error: true,
         };
-        self.emit_exit(depth + 1, Some(carried));
-        let known = (self.cast_fail.throws.iter()).find(|t| t.0 == depth && t.1 == handler);
-        if let Some(&(_, _, b)) = known {
+        self.emit_exit(from, Some(carried));
+        if handler.is_none() {
+            self.record_throw_loc();
+        }
+        let known = (self.cast_fail.throws.iter()).find(|t| t.0 == at);
+        if let Some(&(_, b)) = known {
             return self.goto(b);
         }
         let b = self.new_block();
-        self.cast_fail.throws.push((depth, handler, b));
+        self.cast_fail.throws.push((at, b));
         self.goto(b);
-        let inner = self.scopes.split_off(depth + 1);
+        let inner = self.scopes.split_off(from);
         self.switch_to(b);
+        if handler.is_none() {
+            self.cast_fail.loc = self.hold_throw_loc();
+        }
         self.throw_type_error_text(slot);
+        self.cast_fail.loc = None;
         self.scopes.extend(inner);
     }
 }

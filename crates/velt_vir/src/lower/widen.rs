@@ -11,7 +11,7 @@ use rustc_hash::FxHashMap;
 use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::operand::proj;
-use super::{cint, ice, unit, FnLower};
+use super::{cint, ice, unit, FnLower, ScopeKind};
 use crate::vir::{self, BinOp, BlockId, Const, Operand, Place, Proj, Rvalue, Ty};
 
 /// The fewest members of a union whose tags are changed by a table (`FnLower::new_tags`).
@@ -395,10 +395,12 @@ impl FnLower<'_, '_> {
             self.temp(dt)
         };
         // Many tests are a function of their own, which every place such an error leaves calls: a
-        // function that calls through `any` often throws most classes of its program.
+        // function that calls through `any` often throws most classes of its program. So is the one
+        // test of one error type for all: what it does with a value that is no error is long.
+        let one = self.cx.hir.types().one_error == Some(to);
         if !self.in_any_error_glue
             && !self.awaited_error
-            && classes.len() + values.len() > MAX_TESTS
+            && (one || classes.len() + values.len() > MAX_TESTS)
         {
             let args = vec![self.addr(Place::local(src)), self.addr(Place::local(dst))];
             let work = super::Work::Glue(super::glue::Glue::AnyErrorInto, to);
@@ -475,7 +477,10 @@ impl FnLower<'_, '_> {
         let (at, dst) = (self.cx.ty(any), self.cx.ty(to));
         self.in_any_error_glue = true;
         let v = Operand::Copy(proj(&Place::local(src), Proj::Deref(at)));
+        self.uncaught_glue = super::frozen_mark::UncaughtVia::Glue;
+        self.push_scope(ScopeKind::Temps);
         let w = self.any_error_into(v, to);
+        self.pop_scope();
         if !self.dead() {
             self.assign(proj(&Place::local(out), Proj::Deref(dst)), Rvalue::Use(w));
             self.terminate(vir::Terminator::Return(unit()));

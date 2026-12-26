@@ -452,7 +452,10 @@ impl FnLower<'_, '_> {
         let (set_bb, done) = (self.new_block(), self.new_block());
         self.branch(unset, set_bb, done);
         self.switch_to(set_bb);
-        let at = self.panic_at();
+        let at = match self.cast_fail.loc {
+            Some(held) => Operand::Copy(Place::local(held)),
+            None => self.panic_at(),
+        };
         self.set_thrown_at(at);
         self.goto(done);
         self.switch_to(done);
