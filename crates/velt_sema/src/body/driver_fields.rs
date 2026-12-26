@@ -11,6 +11,11 @@ pub(in crate::body) fn check_field_defaults(cx: &mut Ctx, d: DefId) {
     if cx.adt(d).is_none_or(|a| a.decl.get().is_none()) || !cx.field_defaults_checked.insert(d) {
         return;
     }
+    let what = crate::body::recheck::once_done::Once::Fields(d);
+    crate::body::recheck::once_done::check(cx, what, |cx| check_fields(cx, d));
+}
+
+fn check_fields(cx: &mut Ctx, d: DefId) {
     let a = cx.adt(d).expect("ICE: adt");
     let (decl, module, names, start, qual) = (
         a.decl.get().expect("ICE: decl"),
