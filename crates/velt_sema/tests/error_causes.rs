@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::programs::ok_src;
+use common::programs::{err_src, ok_src};
 
 fn gives(body: &str) -> bool {
     ok_src(&format!(
@@ -59,10 +59,8 @@ fn a_program_that_may_give_one() {
 
 /// What the setter is given is in the error: an async closure that changes a capture stays here.
 #[test]
-fn a_closure_assigned_as_a_cause_is_looked_at_when_the_error_crosses() {
-    // No type says which error holds what: it stops the program as it crosses (golden
-    // lang/error_cause_closure_panics).
-    ok_src(
+fn a_closure_assigned_as_a_cause_crosses_with_the_error() {
+    let e = err_src(
         "async function run(e: Error): Promise<string> { return typeof e.cause; }
         async function main() {
           let n = 0;
@@ -70,5 +68,9 @@ fn a_closure_assigned_as_a_cause_is_looked_at_when_the_error_crosses() {
           e.cause = async () => { await Promise.resolve(); n++; };
           console.log(await spawn(run(e)), n);
         }",
+    );
+    assert!(
+        e.contains("this async closure modifies captured `n`"),
+        "{e}"
     );
 }

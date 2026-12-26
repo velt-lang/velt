@@ -1,2 +1,0 @@
-a closure that changes captured `n`
-still held by the task that made it: each would change a copy of its own
