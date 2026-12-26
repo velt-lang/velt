@@ -81,3 +81,27 @@ fn what_follows_an_error_keeps_no_callee_from_being_inlined() {
 fn a_callee_too_big_without_its_errors_stays_a_call() {
     assert!(!inlined("Result<i64, Error>", 45, 0));
 }
+
+/// A callee whose every way ends in an error (`anyTagUnsupported`) is as cold as one that never
+/// returns: without its error's way it has no size at all, and it was copied to 387 calls.
+#[test]
+fn a_callee_that_only_throws_stays_a_call() {
+    let mut pb = ProgramBuilder::new();
+    let agg = pb.agg("Result<i64, Error>", 16, 8, &[(Ty::U8, 0), (Ty::I64, 8)]);
+    let mut fb = FuncBuilder::new("refuse", &[Ty::Ptr], Ty::Unit, Linkage::Internal);
+    let b = fb.block();
+    let mut tag = deref(fb.param(0), Ty::Agg(agg));
+    tag.proj.push(Proj::Field(0));
+    fb.push(b, Stmt::Assign(tag, Rvalue::Use(int(1, Ty::U8))));
+    fb.ret(b, Operand::Const(Const::Unit, Ty::Unit));
+    let refuse = pb.add(fb.finish());
+    let mut fb = FuncBuilder::export("main", &[Ty::Ptr], Ty::Unit);
+    let at = fb.param(0);
+    let b = fb.block();
+    let b = fb.call(b, Callee::Func(refuse), vec![copy_local(at)], None);
+    fb.ret(b, Operand::Const(Const::Unit, Ty::Unit));
+    let main = pb.add(fb.finish());
+    let mut p = pb.finish();
+    inline(&mut p);
+    assert_eq!(calls_to(&p.funcs[main.0 as usize], refuse), 1);
+}

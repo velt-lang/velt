@@ -53,6 +53,12 @@ pub(crate) fn cost_without_errors(program: &Program, func: &Function) -> u64 {
     cost
 }
 
+/// Whether every way through `func` ends in an error (`anyTagUnsupported`, a check's refusal): its
+/// calls are as cold as those of a function that never returns, and it is no more inlined.
+pub(crate) fn only_throws(program: &Program, func: &Function) -> bool {
+    error_blocks(program, func).is_some_and(|e| e.first() == Some(&true))
+}
+
 /// Per block, whether every way on from it makes `func`'s result an error, or one of a callee's
 /// inlined into it, or reports the error as uncaught. `None` where no block does.
 fn error_blocks(program: &Program, func: &Function) -> Option<Vec<bool>> {
