@@ -1,0 +1,10 @@
+// In a TypeScript file a failed assertion of a caught value to an error class is a `TypeError` whose
+// `cause` is that value, and `(e as Error).message` of a text is the text. (Node checks nothing and
+// reads `undefined`.)
+import { classes } from "./_thrown_value_as_error";
+
+function main() {
+  classes().then(() => console.log("done"));
+}
+
+main();

@@ -85,14 +85,7 @@ fn given(
     for x in reasons_given(cx, e, wrap) {
         let x = crate::weak_threads::peel(x);
         // What a `catch` took is counted where it was thrown.
-        let again = match &x.kind {
-            hir::ExprKind::Local(l, _) => f.is_some_and(|f| {
-                let once = !f.body.locals[l.0 as usize].mutable;
-                once && holds(&f.body.block, *l, &|x| takes_out(cx, x))
-            }),
-            _ => takes_out(cx, x),
-        };
-        if again || is_error(cx, x) {
+        if was_caught(cx, f, x) || is_error(cx, x) {
             continue;
         }
         let anything = cx.dynamic(x.ty).is_some() || cx.has_type_params(x.ty);
@@ -101,6 +94,18 @@ fn given(
             Some(ts) if !ts.contains(&x.ty) => ts.push(x.ty),
             _ => {}
         }
+    }
+}
+
+/// Is `x`, in function `f`, what a `catch` took?
+pub(crate) fn was_caught(cx: &Ctx, f: Option<&hir::FnDef>, x: &hir::Expr) -> bool {
+    let x = crate::weak_threads::peel(x);
+    match &x.kind {
+        hir::ExprKind::Local(l, _) => f.is_some_and(|f| {
+            let once = !f.body.locals[l.0 as usize].mutable;
+            once && holds(&f.body.block, *l, &|x| takes_out(cx, x))
+        }),
+        _ => takes_out(cx, x),
     }
 }
 

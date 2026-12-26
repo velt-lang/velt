@@ -16,6 +16,7 @@ use velt_syntax::ast;
 
 use crate::body::{FnCx, Want};
 use crate::hir::{self, DefId, ExprKind as H, TyId, TyKind};
+use crate::hook_calls::{self as hooks, ty, HookTy};
 
 impl FnCx<'_, '_> {
     /// Do these rules hold for the code being checked? Std's own code writes what it throws.
@@ -59,6 +60,51 @@ impl FnCx<'_, '_> {
         }
         let h = self.coerce(h, any);
         self.std_call(&HOOKS[ix::thrown_error], h, span)
+    }
+
+    /// Is `t` the class `Error`, in a `.ts` file? TypeScript lets any value be one there, unchecked
+    /// (`e as Error` of what a `catch` took, `(e: Error) => …`), and so nothing thrown is lost: the
+    /// value travels in the error as a thrown one does.
+    pub(super) fn takes_any_thrown(&mut self, t: TyId) -> bool {
+        self.cx.modules[self.module].ast.typescript && self.is_plain_error(t)
+    }
+
+    /// The dynamic value `h` as an `Error` in a `.ts` file ([`Self::takes_any_thrown`]): itself, or the
+    /// error that carries it. `Err` gives `h` back for any other type `exp`.
+    pub(super) fn dynamic_as_error(
+        &mut self,
+        h: hir::Expr,
+        exp: TyId,
+    ) -> Result<hir::Expr, hir::Expr> {
+        if !self.takes_any_thrown(exp) {
+            return Err(h);
+        }
+        let span = h.span;
+        let h = self.share_if_place(h);
+        Ok(self.thrown_value(h, span))
+    }
+
+    /// `h as MyError` of a dynamic value in a `.ts` file: a `TypeError` with the value as its `cause`
+    /// where it is none, so what was thrown first isn't lost. `Err` gives any other `h` back.
+    pub(super) fn dynamic_as_class(
+        &mut self,
+        h: hir::Expr,
+        target: TyId,
+        span: Span,
+    ) -> Result<hir::Expr, hir::Expr> {
+        let class = self.cx.class_of(target).map(|(d, _)| d);
+        if !self.cx.modules[self.module].ast.typescript
+            || !self.error_rules()
+            || !class.is_some_and(|d| self.extends_error(d))
+        {
+            return Err(h);
+        }
+        let mut h = h;
+        if crate::body::places::is_place(&h) {
+            crate::body::places::set_place_mode(&mut h, hir::UseMode::Borrow);
+        }
+        let typed = hooks::reason_as([target], ty::Any::of(h));
+        Ok(typed.emit(self, target, span))
     }
 
     /// `obj.message` of an `Error`, which may stand for a thrown value. `Err` gives any other `obj`
@@ -118,6 +164,12 @@ impl FnCx<'_, '_> {
     /// Is `t` the class `Error` itself, where a caught error is one?
     pub(crate) fn is_plain_error(&mut self, t: TyId) -> bool {
         self.error_rules() && Some(t) == self.error_ty()
+    }
+
+    /// Is `t` the class `Error`, or it or `null` or `undefined`?
+    pub(super) fn may_be_caught(&mut self, t: TyId) -> bool {
+        let t = self.cx.ty.core(t).unwrap_or(t);
+        self.is_plain_error(t)
     }
 
     /// Is `h` the variable of a plain `catch (e)`, read here or in a closure, or a value whose type
@@ -358,8 +410,10 @@ impl FnCx<'_, '_> {
     /// `h`, or the thrown value it stands for where it is an `Error` that becomes part of an `any`.
     pub(super) fn caught_as_any(&mut self, h: hir::Expr) -> hir::Expr {
         match self.cx.any_type() {
-            Some(any) => self.thrown_inside(h, any).unwrap_or_else(|h| h),
-            None => h,
+            Some(any) if self.may_be_caught(h.ty) && !matches!(h.kind, H::New { .. }) => {
+                self.coerce(h, any)
+            }
+            _ => h,
         }
     }
 
@@ -382,7 +436,7 @@ impl FnCx<'_, '_> {
         }
         let e = super::object_builtins::strip_parens(e);
         match &e.kind {
-            ast::ExprKind::Ident(_) => self.trial_type(e).is_some_and(|t| self.is_plain_error(t)),
+            ast::ExprKind::Ident(_) => self.trial_type(e).is_some_and(|t| self.may_be_caught(t)),
             ast::ExprKind::Array(xs) => xs.iter().any(|x| self.lists_caught(x)),
             ast::ExprKind::Object(props) => props.iter().any(|p| match p {
                 ast::ObjectProp::KeyValue(_, v) => self.lists_caught(v),

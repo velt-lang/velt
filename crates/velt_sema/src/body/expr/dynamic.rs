@@ -266,6 +266,11 @@ impl FnCx<'_, '_> {
     /// A typed value boxed as `exp` (`any` or `unknown`).
     pub(super) fn box_dynamic(&mut self, h: hir::Expr, exp: TyId) -> Result<hir::Expr, hir::Expr> {
         let span = h.span;
+        // The payload of an `Error | null` is the value that was thrown, as an `Error` is (#7066).
+        let h = match self.thrown_inside(h, exp) {
+            Ok(v) => return Ok(v),
+            Err(h) => h,
+        };
         // Already dynamic (the payload of an `any | null`): the same value, never a box in a
         // box.
         if self.cx.dynamic(h.ty).is_some() {
@@ -526,6 +531,10 @@ impl FnCx<'_, '_> {
     /// A dynamic value as `exp`: checked at run time (`Intrinsic::AnyTo`).
     pub(super) fn unbox_dynamic(&mut self, h: hir::Expr, exp: TyId) -> hir::Expr {
         let span = h.span;
+        let h = match self.dynamic_as_error(h, exp) {
+            Ok(e) => return e,
+            Err(h) => h,
+        };
         self.overload_any.unboxed.push(span);
         // `Partial<I>` of an interface with methods: the value would be copied into a new
         // object, where JavaScript keeps the one value (`utility_partial.rs`).
@@ -574,6 +583,7 @@ impl FnCx<'_, '_> {
                 || self.cx.lit_value(core).is_some()
                 || self.plain_enum(core).is_some()
                 || matches!(self.cx.ty.kind(core), TyKind::FnPtr { .. })
+                || self.takes_any_thrown(core)
             {
                 return self.dynamic_to_optional(h, exp, payload);
             }
