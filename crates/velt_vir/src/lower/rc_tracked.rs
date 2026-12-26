@@ -116,28 +116,38 @@ impl FnLower<'_, '_> {
     }
 
     /// The tracked object `p` leaves its set, if it is in one: its slot's object word is
-    /// emptied (std's cycles_roots.velt `leave`), with no call and no lookup of its owner. `mark`:
-    /// the object stays allocated (sent to another task), so its count word loses the slot's
-    /// number too; an object about to be freed needs no mark.
-    /// Neither has `RC_WEAK`: a freed one left its weak references, one they refer to is copied.
-    pub(super) fn untrack(&mut self, p: Operand, mark: bool) {
+    /// emptied (std's cycles_roots.velt `leave`), with no call and no lookup of its owner. It is
+    /// about to be freed, so its count word keeps the slot's number.
+    pub(super) fn untrack(&mut self, p: Operand) {
         let at = self.count_place(p);
-        let word = self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(at.clone())));
+        let word = self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(at)));
         let tracked = Rvalue::Binary(BinOp::Gt, word.clone(), cint(TRACKED_COUNT, Ty::U64));
         let tracked = self.rvalue_temp(Ty::Bool, tracked);
         let done = self.new_block();
         self.when(tracked, done);
-        let slot = self.tracked_slot(word.clone());
+        let slot = self.tracked_slot(word);
         // The slot's first word, its object (`S_OBJ`).
         let slot = self.operand_place(slot, Ty::Ptr);
         self.assign(
             proj(&slot, Proj::Deref(Ty::U64)),
             Rvalue::Use(cint(0, Ty::U64)),
         );
-        if mark {
-            let count = self.tracked_count(word);
-            self.assign(at, Rvalue::Use(count));
-        }
+        self.goto(done);
+        self.switch_to(done);
+    }
+
+    /// The tracked object `p` is sent to another task: out of its set, if it is in one, and its count
+    /// word without the slot's number (std's `cycleUntrack`, cold: a call here keeps the code small
+    /// that every class a closure captures has). It has no `RC_WEAK`: one that weak references refer
+    /// to is copied.
+    pub(super) fn untrack_sent(&mut self, p: Operand) {
+        let word = Operand::Copy(self.count_place(p.clone()));
+        let tracked = Rvalue::Binary(BinOp::Gt, word, cint(TRACKED_COUNT, Ty::U64));
+        let tracked = self.rvalue_temp(Ty::Bool, tracked);
+        let done = self.new_block();
+        self.when(tracked, done);
+        let obj = ty::USize::arg(self.as_usize(p));
+        hooks::cycle_untrack(self, Construct::Cycles, obj).emit(self);
         self.goto(done);
         self.switch_to(done);
     }

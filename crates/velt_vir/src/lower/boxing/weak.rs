@@ -216,8 +216,12 @@ impl Cx<'_> {
         // captured variable's cell may then be weakly held: their releases take the three-way
         // sequence (`Boxing::weak_envs`, program-wide, so no shape question depends on it).
         next.weak_graph |= !self.facts.weak_seeds.is_empty() || next.weak_object.get();
-        if next.weak_graph.get() {
+        // A collection looks through environments and cells as blocks (glue/cycle_desc.rs), whose
+        // releases stay plain.
+        if next.weak_graph.get() || self.collects_cycles() {
             next.env_traced.set(self.closures_by_key());
+        }
+        if next.weak_graph.get() {
             let envs = !next.env_traced.whole(record::between()).is_empty();
             next.weak_envs.set(envs);
         }
