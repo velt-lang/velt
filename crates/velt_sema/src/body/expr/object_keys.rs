@@ -21,7 +21,6 @@ use super::setters::synth;
 use crate::body::{FnCx, Want};
 use crate::ctx::Item;
 use crate::hir::{self, AdtKind, DefId, ExprKind as H, PatKind as P, TyId, TyKind};
-use crate::hook_calls::{self as hooks, ty, HookTy};
 use crate::units::asked::Question;
 
 /// What `Object.values` and `Object.entries` take, for a value they don't.
@@ -404,35 +403,6 @@ impl FnCx<'_, '_> {
         self.note_dyn_members();
         let str_array = self.cx.ty.array(self.cx.ty.str_);
         self.any_op(hir::Intrinsic::AnyKeys, vec![obj], str_array, span)
-    }
-
-    /// `Object.values(x)` / `Object.entries(x)` (`helper`) of an `any`, `object` or `Function`
-    /// `x`: the hook `anyValues(x)` / `anyEntries(x)` (an `any[]` / `[string, any][]`,
-    /// as TypeScript types them). `None`: `x` is not dynamic.
-    pub(super) fn any_values(
-        &mut self,
-        helper: &str,
-        arg: &ast::Expr,
-        span: Span,
-    ) -> Option<hir::Expr> {
-        let t = self.trial_type(arg)?;
-        let t = self.cx.ty.core(t).unwrap_or(t);
-        let d = self.cx.dynamic(t)?;
-        if d == crate::any::Dynamic::Unknown {
-            self.expr(arg, None, Want::Borrow);
-            self.unknown_use_error(arg.span);
-            return Some(self.error_expr(span));
-        }
-        let x = ty::Any::of(arg.clone());
-        let call = match (helper, self.uses_proxy()) {
-            ("values", false) => hooks::any_values(x).ast(span),
-            ("values", true) => hooks::any_values_proxy(x).ast(span),
-            (_, false) => hooks::any_entries(x).ast(span),
-            (_, true) => hooks::any_entries_proxy(x).ast(span),
-        };
-        // The keys and values are read through the value's descriptor.
-        self.note_dyn_members();
-        Some(self.expr(&call, None, Want::Move))
     }
 
     /// `["a", "b"]`.

@@ -1,13 +1,15 @@
 //! What may throw in a body, outside a `try` whose `catch` takes it, and the functions the body
 //! makes values.
 
+use rustc_hash::FxHashSet;
 use velt_sema::hir::{
     AdtKind, Block, Callee, Def, DefId, DynMemberKind, Expr, ExprKind as E, Intrinsic as I,
-    Mentions, Pat, PatKind, Program, StmtKind as S, TyId, TyKind,
+    LocalId, Mentions, Pat, PatKind, Program, StmtKind as S, TyId, TyKind,
 };
 
 use super::super::any_proxy::PRELUDE_PROXY;
 use super::super::frame_envs::children;
+use super::promises::Walked;
 use super::types::viewable;
 use super::{thrown_stop, Source};
 
@@ -53,9 +55,13 @@ pub(super) struct Scan<'p, 'v> {
     /// Are the checks of the function read stops (stops.rs)?
     pub stays_stop: bool,
     pub views: Option<&'v Views>,
+    /// The types no proxy and no view stands in for (standing.rs).
+    pub never_proxies: Option<&'v FxHashSet<DefId>>,
     /// May a field read here run a proxy's trap that throws, with nothing of velt_sema's at the
     /// place to say so (std's code)?
     pub traps: bool,
+    /// Is it a constructor's body?
+    pub ctor: bool,
     /// What a `==` of an `any` may call, which velt_sema counts as nothing: std's `anyLooseEq`.
     pub loose_eq: Option<DefId>,
     /// The array types whose values may be views of a proxy (array_view.rs), in a program with
@@ -72,6 +78,8 @@ pub(super) struct Scan<'p, 'v> {
     pub addresses: Vec<DefId>,
     /// The function types whose values go into memory as they are, or come out of it.
     pub raw: Vec<TyId>,
+    /// What it calls and which promises it makes, where one error type is all's (promises.rs).
+    pub walked: Option<Walked>,
     /// Does a `finally` block have a source, or is another generator embedded?
     finally_throws: bool,
     /// In how many `try` blocks with a `catch` this is.
@@ -97,7 +105,9 @@ impl<'p> Scan<'p, '_> {
             p,
             stays_stop: false,
             views: None,
+            never_proxies: None,
             traps: false,
+            ctor: false,
             loose_eq: None,
             arrays: None,
             from_any: vec![],
@@ -106,6 +116,7 @@ impl<'p> Scan<'p, '_> {
             closures: vec![],
             addresses: vec![],
             raw: vec![],
+            walked: None,
             caught: 0,
             finally_throws: false,
         }
@@ -124,16 +135,33 @@ impl<'p> Scan<'p, '_> {
             _ => {}
         }
         let E::Call { callee, args } = &x.kind else {
-            return self.source(Source::Always);
+            return self.source(self.held(x.ty));
         };
         match (callee, args.as_slice()) {
             (Callee::Def(d, _), _) if self.promises(*d) => self.source(Source::Body(*d)),
-            (Callee::Intrinsic(I::Sleep | I::YieldNow), _) => {}
+            // What the executor or C settles has no slot for an error, only what the host does.
+            (Callee::Def(d, _), _) if matches!(self.p.def(*d), Def::ExternFn(x) if x.is_async && x.host.is_none()) =>
+                {}
+            (Callee::Intrinsic(I::Sleep | I::YieldNow | I::PromiseAt), _) => {}
             (Callee::Intrinsic(I::PromiseAll | I::PromiseRace), [ps]) => match &ps.kind {
                 E::ArrayLit(ps) | E::Tuple(ps) => ps.iter().for_each(|p| self.awaited(p)),
-                _ => self.source(Source::Always),
+                _ => self.source(self.held(x.ty)),
             },
-            _ => self.source(Source::Always),
+            _ => self.source(self.held(x.ty)),
+        }
+    }
+
+    /// What an `await` of a value of type `t` throws: with one error type for all, what promises of
+    /// its value's type do.
+    fn held(&self, t: TyId) -> Source {
+        match self.p.types.kind(t) {
+            TyKind::Promise(v, _)
+                if self.p.types.one_error.is_some()
+                    && !self.p.types.may_mention(*v, Mentions::PARAM) =>
+            {
+                Source::Promise(*v)
+            }
+            _ => Source::Always,
         }
     }
 
@@ -175,6 +203,7 @@ impl<'p> Scan<'p, '_> {
                 }
             }
             S::LetPat { pat, init } => {
+                self.apart(init.ty, pat);
                 self.pattern(pat);
                 self.value(init);
             }
@@ -201,6 +230,10 @@ impl<'p> Scan<'p, '_> {
                 body,
                 ..
             } => {
+                match self.p.types.kind(iter.ty) {
+                    TyKind::Array(x) => self.apart(*x, binding),
+                    _ => self.apart(iter.ty, binding),
+                }
                 self.pattern(binding);
                 self.generator(iter.ty);
                 self.value(iter);
@@ -235,6 +268,12 @@ impl<'p> Scan<'p, '_> {
         }
     }
 
+    fn apart(&mut self, t: TyId, pat: &Pat) {
+        if let Some(w) = &mut self.walked {
+            w.taken_apart(self.p, t, pat);
+        }
+    }
+
     pub(super) fn value(&mut self, e: &Expr) {
         if self.p.throwing_ops.contains(&e.span) {
             self.source(Source::Always);
@@ -242,14 +281,20 @@ impl<'p> Scan<'p, '_> {
         if self.viewed_array(e.ty) {
             self.source(Source::Getter);
         }
+        if let Some(w) = &mut self.walked {
+            walk(self.p, w, e);
+        }
         match &e.kind {
             E::Block(b) => return self.block(b),
             E::Throw(x) if !self.never(x.ty) => self.source(Source::Always),
             E::Await(x) => {
                 self.awaited(x);
             }
+            // (`this` in a constructor is a new object, no proxy.)
             E::Field { base, .. } => {
-                self.viewed(Some(base.ty));
+                if !(self.ctor && matches!(base.kind, E::Local(LocalId(0), _))) {
+                    self.viewed(Some(base.ty));
+                }
                 self.converted(e.ty);
             }
             // A write a view may refuse (any_set_tested.rs).
@@ -339,6 +384,11 @@ impl<'p> Scan<'p, '_> {
 
     /// A read or a write of a field of a value of type `t` (`None`: any), which may be a view.
     fn viewed(&mut self, t: Option<TyId>) {
+        if let Some(TyKind::Adt(d, _)) = t.map(|t| self.p.types.kind(t)) {
+            if self.never_proxies.is_some_and(|n| n.contains(d)) {
+                return;
+            }
+        }
         // (A `struct` is a value of its own, never a proxy.)
         let object = |t| match self.p.types.kind(t) {
             TyKind::Adt(d, _) => !matches!(self.p.def(*d), Def::Adt(a) if a.kind == AdtKind::Struct
@@ -378,7 +428,7 @@ impl<'p> Scan<'p, '_> {
             Callee::Virtual { slot } => {
                 let of = args.first().map(|r| self.p.types.kind(r.ty));
                 if let (Some(TyKind::Adt(d, _)), true) = (of, self.p.types.one_error.is_some()) {
-                    let class = super::solve::slot_class(self.p, *d, *slot);
+                    let class = super::types::slot_class(self.p, *d, *slot);
                     return self.source(Source::Slot(class, *slot));
                 }
                 let m = match of {
@@ -491,6 +541,38 @@ impl<'p> Scan<'p, '_> {
         matches!(self.p.types.kind(t), TyKind::Dyn(d, _)
             if [self.p.unknown, self.p.object, self.p.function].contains(&Some(*d))
                 || self.p.any_impl.is_some_and(|i| self.p.impls[i as usize].iface == *d))
+    }
+}
+
+/// Notes what `e` itself calls and which promises it makes.
+fn walk(p: &Program, w: &mut Walked, e: &Expr) {
+    w.settling(p, e);
+    match &e.kind {
+        E::Local(l, _) => w.reject_read |= w.reject == Some(*l),
+        E::FnRef(d, targs) => _ = w.calls.insert(Source::Fn(*d, targs.clone())),
+        E::Closure(d) => {
+            w.calls.insert(Source::Body(*d));
+            if let Def::Fn(c) = p.def(*d) {
+                w.reject_read |= (c.captures.iter()).any(|c| w.reject == Some(c.outer));
+            }
+        }
+        E::New { def, type_args, .. } => {
+            if let Def::Adt(a) = p.def(*def) {
+                w.calls
+                    .extend(a.ctor.map(|c| Source::Fn(c, type_args.clone())));
+            }
+            w.calls.insert(Source::Inits(*def, Some(type_args.clone())));
+        }
+        E::Call { callee, args } => match callee {
+            Callee::Def(d, targs) => match p.def(*d) {
+                Def::Fn(_) => _ = w.calls.insert(Source::Fn(*d, targs.clone())),
+                Def::ExternFn(x) if x.is_async && x.host.is_none() => {}
+                _ => w.given(p, e.ty),
+            },
+            Callee::Intrinsic(i) => w.intrinsic(p, *i, args, e.ty),
+            _ => {}
+        },
+        _ => {}
     }
 }
 

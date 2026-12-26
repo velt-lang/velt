@@ -23,9 +23,12 @@
 mod ask;
 #[cfg(test)]
 mod missing;
+mod promises;
 mod scan;
+mod settlers;
 mod shapes;
 mod solve;
+mod standing;
 #[cfg(debug_assertions)]
 mod stored;
 mod traps;
@@ -41,9 +44,10 @@ use types::{alike, fill};
 
 pub(super) use ask::explains;
 #[cfg(test)]
-pub(crate) use missing::ignoring_errors_of;
+pub(crate) use missing::{ignoring_errors_of, lost_misses};
 pub(super) use scan::finally_may_throw;
 pub(super) use shapes::AnsweredShapes;
+pub(super) use standing::Standing;
 use velt_sema::thrown_stops::thrown_stop;
 
 /// How long a chain of functions given to functions is followed.
@@ -60,6 +64,8 @@ enum Source {
     Fn(DefId, Vec<TyId>),
     /// An `await` of a call of this async function, whose body throws where it does.
     Body(DefId),
+    /// An `await` of a promise of this value type, whoever made it.
+    Promise(TyId),
     /// An operation on an `any` that may run an accessor or a trap of the program.
     Getter,
     /// The text of an object, which its `toString` may write.
@@ -100,6 +106,8 @@ pub(super) struct CanThrow {
     views: bool,
     /// May a trap of a proxy the program makes throw?
     traps: bool,
+    /// Does a proxy run code of the program at all?
+    trapped: bool,
     /// May a function throw that an `any` can hold, or a member of what one holds?
     held: bool,
     /// May what writes an object's text throw?
@@ -116,14 +124,29 @@ pub(super) struct CanThrow {
     /// all, they throw, in the program and in the object, which know nothing of each other's
     /// functions.
     raw: Vec<TyId>,
+    /// The value types of the promises that may reject, some in type parameters (promises.rs);
+    /// `None`: any.
+    promises: Option<Vec<TyId>>,
+    /// What a proxy may stand in for, by which this was found.
+    standing: Standing,
+    /// May a field's read or write throw at all in this program? Else `standing` says nothing.
+    runs_traps: bool,
     /// The function types asked about so far.
     values: RefCell<FxHashMap<TyId, bool>>,
 }
 
 impl CanThrow {
-    /// Of `p`, where the functions `missed` throw whatever is found in them.
-    pub(super) fn of(p: &Program, types: &mut TyTable, missed: &BTreeSet<DefId>) -> CanThrow {
-        solve::Solver::new(p, types).solve(missed)
+    /// Of `p`, where the functions `missed` throw whatever is found in them, and a proxy may stand
+    /// in for `standing`.
+    pub(super) fn of(
+        p: &Program,
+        types: &mut TyTable,
+        missed: &BTreeSet<DefId>,
+        standing: Standing,
+    ) -> CanThrow {
+        let mut c = solve::Solver::new(p, types, &standing).solve(missed);
+        c.standing = standing;
+        c
     }
 
     fn throws(&self, d: DefId) -> bool {
@@ -204,12 +227,14 @@ impl CanThrow {
             && self.plain == new.plain
             && self.views == new.views
             && self.traps == new.traps
+            && self.trapped == new.trapped
             && self.held == new.held
             && self.texts == new.texts
             && self.bodies == new.bodies
             && self.closures == new.closures
             && self.made == new.made
             && self.raw == new.raw
+            && self.promises == new.promises
     }
 }
 

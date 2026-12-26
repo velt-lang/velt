@@ -205,6 +205,9 @@ impl FnLower<'_, '_> {
         cold: impl FnOnce(&mut Self, Operand),
         hot: impl FnOnce(&mut Self),
     ) {
+        if matches!(p, Operand::Copy(p) if self.is_new_this(p)) {
+            return hot(self);
+        }
         let t = self.proxy_tagged(p.clone());
         let (c, h, join) = (self.new_block(), self.new_block(), self.new_block());
         self.branch(t, c, h);
@@ -320,7 +323,7 @@ impl FnLower<'_, '_> {
         let v = self.expr(base);
         let bp = self.place_of(v, bty);
         let hop = self.retained_hop(&bp, bty);
-        let ptr = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(hop)));
+        let ptr = self.object_ptr(Operand::Copy(hop));
         let place = self.proxy_read_at(&ptr, bty, index);
         let (_, fty) = self.proxy_field(bty, index);
         if mode == hir::UseMode::Move {
@@ -345,7 +348,7 @@ impl FnLower<'_, '_> {
             return super::unit();
         }
         let bp = self.place_of(v, bty);
-        let ptr = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(bp)));
+        let ptr = self.object_ptr(Operand::Copy(bp));
         let any = self.cx.any_ty();
         self.proxy_split(
             &ptr,
@@ -446,7 +449,7 @@ impl FnLower<'_, '_> {
         let v = self.expr(base);
         let bp = self.place_of(v, bty);
         let hop = self.retained_hop(&bp, bty);
-        let ptr = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(hop)));
+        let ptr = self.object_ptr(Operand::Copy(hop));
         let out = self.temp(Ty::Bool);
         let slot = self.cx.presence_slot(bty, index);
         self.proxy_split(
@@ -698,7 +701,7 @@ impl FnLower<'_, '_> {
 
     /// Where `base` holds a tagged pointer, `stop` ends the program.
     fn proxy_refused(&mut self, base: &Place, stop: impl FnOnce(&mut Self)) {
-        if self.dead() || self.is_spread_place(base) {
+        if self.dead() || self.is_spread_place(base) || self.is_new_this(base) {
             return;
         }
         let p = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(base.clone())));

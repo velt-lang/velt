@@ -1,6 +1,6 @@
 //! The goldens of a run that builds from std's unit on disk (`VELT_UNITS_DISK`): each one it can
-//! serve with `VELT_UNITS=always`, and with nothing asked for but `VELT_GOLDEN_UNITS` those where
-//! that pays, as a user's debug builds are once `velt cache warm` has made the unit. A build no unit
+//! serve with `VELT_UNITS=always`, and with `VELT_UNITS=auto` and `VELT_GOLDEN_UNITS` those where
+//! that pays, as such builds of a user's are once `velt cache warm` has made the unit. A build no unit
 //! serves is a whole-program build and does the same, so such a run counts which goldens took the
 //! unit and fails for one built without it for a reason that is not known here ([`KNOWN`]): else it
 //! could pass and have checked nothing.
@@ -43,9 +43,10 @@ fn always() -> bool {
     std::env::var("VELT_UNITS").is_ok_and(|v| v == "always")
 }
 
-/// Is nothing asked of the builds, which take the unit where that pays?
+/// Do the builds take the unit where that pays?
 fn by_the_rule() -> bool {
-    std::env::var_os("VELT_UNITS").is_none() && std::env::var_os("VELT_GOLDEN_UNITS").is_some()
+    std::env::var("VELT_UNITS").is_ok_and(|v| v == "auto")
+        && std::env::var_os("VELT_GOLDEN_UNITS").is_some()
 }
 
 /// In such a run, leaves of `files` those with async code, which most of std's unit is for (the

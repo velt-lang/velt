@@ -452,12 +452,12 @@ pub(super) fn held_adts(cx: &mut Ctx, lits: &Literals) -> Vec<DefId> {
             continue;
         }
         match cx.ty.kind(t).clone() {
-            TyKind::Adt(d, args) => {
+            TyKind::Adt(d, _) => {
                 out.push(d);
                 let below: Vec<DefId> = lits.below(d).into_iter().filter(|&c| c != d).collect();
-                work.extend(super::types::adt_parts_below(cx, d, &args, &below));
+                work.extend(super::types::held_parts(cx, t, &below));
             }
-            k => work.extend(crate::types::contents(&k)),
+            _ => work.extend(super::types::held_parts(cx, t, &[])),
         }
     }
     out.sort_by_key(|d| d.0);

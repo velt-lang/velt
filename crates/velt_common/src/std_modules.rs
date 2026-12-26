@@ -117,6 +117,7 @@ table! {
     lang_hooks_array_view => "lang/hooks/array_view",
     lang_hooks_async_iter => "lang/hooks/async_iter",
     lang_hooks_class_object => "lang/hooks/class_object",
+    lang_hooks_class_statics => "lang/hooks/class_statics",
     lang_hooks_cycles => "lang/hooks/cycles",
     lang_hooks_cycles_due => "lang/hooks/cycles_due",
     lang_hooks_deep_eq => "lang/hooks/deep_eq",
@@ -234,6 +235,7 @@ table! {
     lang_intrinsics => "lang/intrinsics",
     /// The compile-time decorators the compiler acts on (`@inline`, `@intrinsic`; #2203).
     lang_intrinsics_decorators => "lang/intrinsics/decorators",
+    lang_promise_settle => "lang/promise/settle",
     lang_proxy => "lang/proxy",
     lang_proxy_array => "lang/proxy/array",
     lang_proxy_array_apply => "lang/proxy/array_apply",

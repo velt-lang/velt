@@ -10,6 +10,7 @@ pub(super) use super::copied_args::transferred;
 use super::operand::proj;
 use super::spawn_args::SpawnedOn;
 use super::stabilize::ArgReach;
+pub(super) use super::stabilize::Stabilize;
 use super::view_unswitch::plain::FLOAT_INDEX;
 use super::{ice, unit, FnLower, LkMode, Work};
 use crate::vir::{self, Operand, Place, Proj, Rvalue, Ty};
@@ -584,7 +585,10 @@ impl FnLower<'_, '_> {
         let transfer = spawned.is_some();
         let mut out = (vec![], vec![]);
         // A spawned call's arguments: handed over once all are evaluated (spawn_args.rs).
-        let mut given = vec![];
+        let (mut given, mut tied) = (vec![], false);
+        if transfer {
+            self.start_given();
+        }
         let spread = std::mem::take(&mut self.spread_last);
         let any_mut = receiver_mut || modes.is_some_and(|m| m.contains(&PassMode::BorrowMut));
         let later = self.later_each(args);
@@ -595,6 +599,7 @@ impl FnLower<'_, '_> {
                 continue;
             }
             let t = self.vty(a.ty);
+            let owned = self.temps_owned();
             let mode = modes.and_then(|m| m.get(i).copied());
             // A table (a module constant of number literals, #1334) to a param that only reads it:
             // its read-only data, not a new array (sema rejects every use that could write or
@@ -633,16 +638,21 @@ impl FnLower<'_, '_> {
             };
             self.view_widen = false;
             if transfer {
-                given.push(((v, a.ty), i));
+                let apart = self.given_apart(&v, a.ty, owned);
+                tied |= apart.is_none();
+                given.push(((apart.unwrap_or(v), a.ty), i));
                 continue;
             }
             // A closure the callee runs may also give the place another value.
             let copies = (mode != Some(PassMode::BorrowMut)).then_some(any_mut);
             self.push_borrow((args, i), v, spread, copies, &mut out);
         }
+        let owned = self.temps_owned();
         self.finish_borrows(outer);
         if let Some(on) = spawned {
+            tied |= self.temps_owned() > owned;
             let (mut vals, at): (Vec<_>, Vec<usize>) = given.into_iter().unzip();
+            self.end_given(&vals, &never, tied);
             self.transfer_copies(on, &mut vals);
             for ((v, _), i) in vals.into_iter().zip(at) {
                 self.push_borrow((args, i), v, spread, None, &mut out);
@@ -762,26 +772,20 @@ impl FnLower<'_, '_> {
             self.terminate(vir::Terminator::Unreachable);
             return unit();
         }
+        self.ok_result(res, ret, err)
+    }
+
+    /// The value of the `Result<ret, err>` in `res`, which has no error.
+    pub(super) fn ok_result(&mut self, res: vir::Local, ret: TyId, err: TyId) -> Operand {
         if self.cx.is_unit(ret) {
             return unit();
         }
+        let rty = self.cx.intern(TyKind::Result(ret, err));
         let ov = self.cx.view(rty, 0);
-        let v = Operand::Copy(proj(&proj(&rp, Proj::Cast(ov)), Proj::Field(1)));
+        let v = Operand::Copy(proj(
+            &proj(&Place::local(res), Proj::Cast(ov)),
+            Proj::Field(1),
+        ));
         self.own_value(v, ret)
     }
-}
-
-/// How a direct call's borrowed arguments are kept alive (stabilize.rs).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Stabilize {
-    /// A function value or a method chosen at run time, which may run any user code: borrows
-    /// through counted objects are shared or retained.
-    Share,
-    /// A direct call of a function: `Share`, with what the function can write known
-    /// (replaceable.rs).
-    Direct(super::replaceable::CalleeId),
-    /// A quiet callee (quiet.rs): the same facts recorded, no shares.
-    Facts,
-    /// A runtime extern: plain borrows.
-    No,
 }

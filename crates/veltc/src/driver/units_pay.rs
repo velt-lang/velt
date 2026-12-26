@@ -224,8 +224,7 @@ impl Rounds {
         scope: &CheckScope,
         loaded: &Loaded,
     ) -> Option<Rounds> {
-        let asked = all_std::auto() || all_std::by_default(opts, scope);
-        let asked = asked && !all_std::always() && velt_sema::units_kept_any();
+        let asked = all_std::auto() && !all_std::always() && velt_sema::units_kept_any();
         (asked && !sess.generator_build).then(|| Rounds {
             note: Note::of(opts, scope),
             by_unit: scope.units,

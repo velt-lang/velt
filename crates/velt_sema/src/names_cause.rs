@@ -202,6 +202,38 @@ fn find_given(cx: &Ctx) -> bool {
     found
 }
 
+/// The types of the causes the program's code gives its errors; `None` where one may be anything.
+pub(crate) fn causes_given(cx: &Ctx) -> Option<Vec<TyId>> {
+    if !gives_cause(cx) {
+        return Some(vec![]);
+    }
+    let (options, set) = (options(cx)?, of_error(cx, SETTER)?);
+    let mut out = vec![];
+    let mut known = true;
+    let mut give = |x: &hir::Expr| out.push(crate::weak_threads::peel(x).ty);
+    crate::names_errors::each_expr(cx, &mut |_, e| match &e.kind {
+        hir::ExprKind::AdtLit { fields, .. } if is_options(cx, e.ty, options) => {
+            fields.iter().for_each(&mut give)
+        }
+        hir::ExprKind::Call { callee, args } => match callee {
+            Callee::Def(m, _) if *m == set => args.iter().skip(1).for_each(&mut give),
+            Callee::Intrinsic(Intrinsic::AnySet) if args.get(1).is_some_and(is_cause) => {
+                args.iter().skip(2).for_each(&mut give)
+            }
+            _ => known &= !to_options(cx, e, options),
+        },
+        _ => {}
+    });
+    // A cause that is an error itself holds what the errors of the program do.
+    let error = cx.prelude_adt("Error");
+    let is_error = |t: TyId| {
+        let class = cx.class_of(t).map(|(d, _)| d);
+        class.is_some_and(|d| error.is_some_and(|e| cx.class_extends(d, e)))
+    };
+    out.retain(|&t| !is_error(t));
+    known.then_some(out)
+}
+
 /// The definitions of `cx`, std's unit, that convert an `any` to the options a cause is given in
 /// (`units::Summaries`): what [`find_given`] looks for in std's code.
 pub(crate) fn giving_options(cx: &Ctx) -> Vec<DefId> {
@@ -272,7 +304,10 @@ pub(crate) fn unwritable(cx: &Ctx, m: DefId) -> bool {
 /// Is `t` the type `ErrorOptions`, or that or nothing?
 fn is_options(cx: &Ctx, t: TyId, options: DefId) -> bool {
     let t = cx.ty.opt_payload(t).unwrap_or(t);
-    matches!(cx.ty.kind(t), TyKind::Adt(d, _) if *d == options)
+    // Asked first once the bodies are readied for lowering (`crate::readonly`), the object type of
+    // its fields stands for it there.
+    let twin = cx.readonly_twins.get(&options).map(|t| t.0);
+    matches!(cx.ty.kind(t), TyKind::Adt(d, _) if *d == options || Some(*d) == twin)
 }
 
 struct Named {

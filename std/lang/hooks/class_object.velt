@@ -10,8 +10,8 @@ import { byteSlice } from "velt/lang/string/byte_slice";
 /**
  * The element type of the rest parameter of a class object's function type (velt_sema
  * `ctor_objects.rs`), which tells velt_vir how to print it (`format.rs`): `string` for the
- * objects `classObject` makes, `boolean` for `classObjectStatics`'s, `number` for the
- * `Number` kind's. Never made.
+ * objects `classObject` makes, `boolean` for `classObjectStatics`'s, `string[]` for
+ * `classObjectMethods`'s (class_statics.velt), `number` for the `Number` kind's. Never made.
  */
 export class ClassMarker<T> {
   private kept: T | undefined = undefined;
@@ -100,15 +100,17 @@ export function classObject(
 
 /**
  * `classObject` for a class with static fields or accessors, which Node prints after its name:
- * printing it stops with a `TypeError` saying it is not supported yet (`format.rs`).
+ * printing it stops with a `TypeError` saying it is not supported yet (`format.rs`). `ask` answers
+ * for the class's static members (class_statics.velt).
  */
 export function classObjectStatics(
   printed: string,
   msg: string,
   name: string,
+  ask: any,
 ): (...m: ClassMarker<boolean>[]) => any {
   return (...m: ClassMarker<boolean>[]): any => classCall(
-    printed.length < 0 ? printed : msg.length < 0 || name.length < 0 ? name : msg,
+    printed.length < 0 ? printed : msg.length < 0 || name.length < 0 || ask === null ? name : msg,
   );
 }
 

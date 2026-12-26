@@ -19,13 +19,14 @@ fn alone() -> bool {
 /// each round after the sets are settled runs every pass: why there is another round, the first of
 /// them. `object_views`: views of objects were found (`Ctx::views_changed`);
 /// `deleted`: names of properties that may be deleted (`Ctx::deleted_grown`), or that
-/// interfaces' objects may get keys no type of theirs has (`crate::extra_keys::named`).
+/// interfaces' objects may get keys no type of theirs has (`crate::extra_keys::named`); `statics`:
+/// classes an `any` can reach (`crate::static_tables`).
 ///
 /// Each only adds to what is assumed, and none takes away what another found: the round after them
 /// has found all of it, in whatever order ([`alone`]).
 pub(super) fn late_facts(
     cx: &mut Ctx,
-    (object_views, deleted): (bool, bool),
+    (object_views, deleted, statics): (bool, bool, bool),
     late_views: &mut u32,
     a: &mut Assumed,
 ) -> Option<Late> {
@@ -52,6 +53,7 @@ pub(super) fn late_facts(
             // and records' views are of no object types.
             Fact::Deleted => deleted,
             Fact::Fills => !object_views && cx.fills_stopped(a),
+            Fact::Statics => statics,
             Fact::Made => never_made_grown(cx, a),
             Fact::Returned => body::literal_unions::grown(cx, &mut a.literal_unions),
             Fact::Refusals => no_errors && cx.record_views_late(a),
@@ -89,6 +91,8 @@ enum Fact {
     /// Conversions of an object with more fields, which can't be views and would lose a write as
     /// copies: they stop, without the member slots only they needed.
     Fills,
+    /// The classes an `any` can reach, whose objects are to answer for their static members.
+    Statics,
     /// An interface an `in` took as never made was made (`crate::never_made`).
     Made,
     /// A union a field was refused in is one a function was found to return later.
@@ -100,7 +104,7 @@ enum Fact {
 }
 
 impl Fact {
-    const ALL: [Fact; 12] = [
+    const ALL: [Fact; 13] = [
         Fact::Frozen,
         Fact::Records,
         Fact::LeftOut,
@@ -109,6 +113,7 @@ impl Fact {
         Fact::Lost,
         Fact::Deleted,
         Fact::Fills,
+        Fact::Statics,
         Fact::Made,
         Fact::Returned,
         Fact::Refusals,
@@ -126,6 +131,7 @@ impl Fact {
             Fact::Lost => ("round: writes a record loses", false),
             Fact::Deleted => ("round: deleted or added properties", true),
             Fact::Fills => ("round: stopped fills", false),
+            Fact::Statics => ("round: static members", false),
             Fact::Made => ("round: made interfaces", true),
             Fact::Returned => ("round: returned objects", true),
             Fact::Refusals => ("round: record refusals", false),

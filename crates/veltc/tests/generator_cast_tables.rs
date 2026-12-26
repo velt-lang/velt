@@ -1,7 +1,7 @@
 //! A cast of an `any` to a generator type takes every generator of its values as it is
-//! (velt_vir any_generator.rs). The type it gives, `Generator<T, any>`, has an `any` table only
-//! where the program holds an object of that very type as `any`: made for the cast's test alone,
-//! it would keep the glue of every member of the type in the program.
+//! (velt_vir any_generator.rs). The type it gives has an `any` table only where the program holds an
+//! object of that very type as `any`: made for the cast's test alone, it would keep the glue of every
+//! member of the type in the program.
 
 mod no_window;
 mod test_dir;
@@ -20,11 +20,15 @@ fn vir(src: &str) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
-/// The hash glue, an entry of every `any` table, of a `class` that throws `any`.
+/// The hash glue, an entry of every `any` table, of a `class` that gives numbers.
 fn table_glue(vir: &str, class: &str) -> Vec<String> {
     vir.lines()
         .filter(|l| l.starts_with("fn#") && l.contains("_Ganyhash_"))
-        .filter(|l| l.contains(&format!("{class}_3cf64_2c_20dyn_20")))
+        .filter(|l| {
+            l.contains(&format!(
+                "{class}_3cf64_2c_20std_2fprelude_2ferrors_3a_3aError"
+            ))
+        })
         .map(str::to_string)
         .collect()
 }
@@ -32,18 +36,16 @@ fn table_glue(vir: &str, class: &str) -> Vec<String> {
 #[test]
 fn a_cast_makes_no_table_of_the_type_it_gives() {
     let sync = vir(
-        "function* count(n: number): Generator<number> { for (let i = 0; i < n; i++) yield i; }\n\
-         function* bad(n: number): Generator<number> { if (n < 0) throw new RangeError(\"neg\"); yield n; }\n\
-         const held: any[] = [count(3), bad(1)];\n\
+        "function* names(n: number): Generator<string> { for (let i = 0; i < n; i++) yield \"a\"; }\n\
+         const held: any[] = [names(3)];\n\
          let t = 0;\n\
          for (const a of held) { for (const x of a as Generator<number>) t += x; }\n\
          console.log(t);\n",
     );
     assert_eq!(table_glue(&sync, "_3aGenerator"), Vec::<String>::new());
     let asynchronous = vir(
-        "async function* count(n: number): AsyncGenerator<number> { for (let i = 0; i < n; i++) yield i; }\n\
-         async function* bad(n: number): AsyncGenerator<number> { if (n < 0) throw new RangeError(\"neg\"); yield n; }\n\
-         const held: any[] = [count(3), bad(1)];\n\
+        "async function* names(n: number): AsyncGenerator<string> { for (let i = 0; i < n; i++) yield \"a\"; }\n\
+         const held: any[] = [names(3)];\n\
          let t = 0;\n\
          for (const a of held) { for await (const x of a as AsyncGenerator<number>) t += x; }\n\
          console.log(t);\n",
@@ -55,7 +57,7 @@ fn a_cast_makes_no_table_of_the_type_it_gives() {
 }
 
 #[test]
-fn a_held_generator_that_throws_any_has_its_table() {
+fn a_held_generator_has_its_table() {
     let out = vir(
         "const twice: any = (n: number): number => { if (n < 0) throw new RangeError(\"neg\"); return n * 2; };\n\
          function* calls(f: any): Generator<number> { yield f(1) as number; }\n\

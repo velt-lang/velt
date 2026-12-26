@@ -576,11 +576,12 @@ impl Ctx<'_> {
         if let Some(note) = crate::error_arguments::note(name, args) {
             d = d.with_note(note);
         }
-        // An alias's type is resolved at each use.
+        // An alias's type is resolved at each use, also in a body, whose reports are apart from those
+        // before it.
         let told = |x: &velt_common::Diagnostic| {
             x.message == d.message && x.labels.first().is_some_and(|l| l.span == t.span)
         };
-        if !self.diags.iter().any(told) {
+        if !self.all_diags().any(told) {
             self.error(d);
         }
     }

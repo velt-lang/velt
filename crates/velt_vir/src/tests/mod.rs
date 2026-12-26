@@ -68,6 +68,7 @@ mod new_may_collect;
 mod numeric;
 mod param_attrs;
 mod pattern_parts;
+mod private_not_any;
 mod proxy_field_routes;
 mod rc_inline;
 mod read_own_called;

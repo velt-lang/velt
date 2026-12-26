@@ -17,6 +17,7 @@ mod no_window;
 mod reload_support;
 mod test_dir;
 mod zig_env;
+mod zig_home;
 
 const HEADER: &str = "#include <stdint.h>\n#include <velt.h>\n\nvoid ccomp_double(int64_t n, VeltCompletion *done);\nvoid ccomp_text(VeltCompletion *done);\nvoid ccomp_bytes(VeltCompletion *done);\nvoid ccomp_fail(VeltCompletion *done);\nvoid ccomp_late(VeltCompletion *done);\nvoid ccomp_now(int64_t n, VeltCompletion *done);\nvoid ccomp_twice(VeltCompletion *done);\nvoid ccomp_keep(VeltCompletion *done);\nvoid ccomp_probe(int64_t n, VeltCompletion *done);\nvoid ccomp_stale(void);\nvoid ccomp_asks(VeltCompletion *done);\nint32_t ccomp_asked_after(void);\n";
 
@@ -157,6 +158,7 @@ int32_t ccomp_asked_after(void) { return asked_after; }
 "#;
 
 const LIB: &str = r#"import { Completion } from "velt/ffi";
+import { IoError } from "velt/io";
 
 declare c("ccomp") async function ccomp_double(n: i64, done: Completion<i64>): void;
 declare c("ccomp") async function ccomp_text(done: Completion<string>): void;
@@ -182,7 +184,7 @@ export async function run(): Promise<void> {
     // SAFETY: as above.
     await unsafe { ccomp_fail() };
   } catch (e) {
-    console.log(`${e.code}: ${e.message}`);
+    if (e instanceof IoError) console.log(`${e.code}: ${e.message}`);
   }
   // SAFETY: as above.
   console.log(await unsafe { ccomp_bytes() });
@@ -273,18 +275,6 @@ fn project(dir: &Path, header: &str) -> PathBuf {
     app
 }
 
-/// A shared cache for zig across tests, as tests/c_sources.rs's.
-fn home(dir: &Path) -> PathBuf {
-    let home = dir.join("home");
-    let shared = std::env::temp_dir().join("velt-test-c-sources-zig-cache");
-    std::fs::create_dir_all(&shared).unwrap();
-    let cache = home.join("cache").join("zig");
-    std::fs::create_dir_all(&cache).unwrap();
-    #[cfg(unix)]
-    let _ = std::os::unix::fs::symlink(&shared, cache.join("build-cache"));
-    home
-}
-
 fn velt(dir: &Path, home: &Path, args: &[&str]) -> Output {
     velt_with(dir, home, args, &[])
 }
@@ -316,7 +306,7 @@ fn c_completes_calls_through_velt_h_from_its_threads_and_inside_the_call() {
         return;
     };
     let dir = test_dir::TestDir::new();
-    let home = home(dir.path());
+    let home = zig_home::home(dir.path());
     let app = project(dir.path(), HEADER);
     // Debug links the library's shared build (a DLL on Windows), release its static one.
     for args in [&["run"][..], &["run", "--release"][..]] {
@@ -350,7 +340,7 @@ fn a_second_completion_stops_the_program_naming_the_function() {
         return;
     };
     let dir = test_dir::TestDir::new();
-    let home = home(dir.path());
+    let home = zig_home::home(dir.path());
     let app = project(dir.path(), HEADER);
     let o = velt(&app, &home, &["run", "src/twice.velt"]);
     assert_eq!(o.status.code(), Some(101), "{}", text(&o));
@@ -377,7 +367,7 @@ fn a_stale_completion_names_no_later_call() {
         return;
     };
     let dir = test_dir::TestDir::new();
-    let home = home(dir.path());
+    let home = zig_home::home(dir.path());
     let app = project(dir.path(), HEADER);
     for args in [
         &["run", "src/stale.velt"][..],
@@ -407,7 +397,7 @@ fn a_pending_completion_keeps_the_process_alive() {
         return;
     };
     let dir = test_dir::TestDir::new();
-    let home = home(dir.path());
+    let home = zig_home::home(dir.path());
     let app = project(dir.path(), HEADER);
     let o = velt(&app, &home, &["run", "src/later.velt"]);
     assert!(o.status.success(), "{}", text(&o));
@@ -427,7 +417,7 @@ fn a_native_build_of_sources_that_include_velt_h() {
         return;
     };
     let dir = test_dir::TestDir::new();
-    let home = home(dir.path());
+    let home = zig_home::home(dir.path());
     project(dir.path(), HEADER);
     let o = velt(&dir.path().join("ccomp"), &home, &["native", "build"]);
     assert!(o.status.success(), "{}", text(&o));
@@ -440,7 +430,7 @@ fn the_header_check_compares_a_completion_with_velt_h() {
         return;
     };
     let dir = test_dir::TestDir::new();
-    let home = home(dir.path());
+    let home = zig_home::home(dir.path());
     // The header takes an `int *` where the declaration has a completion.
     let wrong = HEADER.replace(
         "void ccomp_now(int64_t n, VeltCompletion *done);",

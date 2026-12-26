@@ -1,0 +1,235 @@
+// Promises settled by `new Promise` and `Promise.withResolvers()`, each of a value type of its own: a
+// type whose promises nobody can reject keeps a plain result (#7066), so every way to reject one is here
+// alone with its type. A way the compiler doesn't see would lose the error.
+
+class V1 {
+  constructor(public n: number) {}
+}
+
+class V2 {
+  constructor(public n: number) {}
+}
+
+class V3 {
+  constructor(public n: number) {}
+}
+
+class V4 {
+  constructor(public n: number) {}
+}
+
+class V5 {
+  constructor(public n: number) {}
+}
+
+class V6 {
+  constructor(public n: number) {}
+}
+
+class V7 {
+  constructor(public n: number) {}
+}
+
+class V8 {
+  constructor(public n: number) {}
+}
+
+class V9 {
+  constructor(public n: number) {}
+}
+
+class V10 {
+  constructor(public n: number) {}
+}
+
+class V11 {
+  constructor(public n: number) {}
+}
+
+class V12 {
+  constructor(public n: number) {}
+}
+
+class V13 {
+  constructor(public n: number) {}
+}
+
+class V14 {
+  constructor(public n: number) {}
+}
+
+class V15 {
+  constructor(public n: number) {}
+}
+
+class V16 {
+  constructor(public n: number) {}
+}
+
+class V17 {
+  constructor(public n: number) {}
+}
+
+class V18 {
+  constructor(public n: number) {}
+}
+
+class V19 {
+  constructor(public n: number) {}
+}
+
+class V20 {
+  constructor(public n: number) {}
+}
+
+class V21 {
+  constructor(public n: number) {}
+}
+
+class V22 {
+  constructor(public n: number) {}
+}
+
+class V23 {
+  constructor(public n: number) {}
+}
+
+class V24 {
+  constructor(public n: number) {}
+}
+
+type Named = { n: number };
+
+async function show<T extends Named>(name: string, p: Promise<T>): Promise<void> {
+  try {
+    console.log(name, (await p).n);
+  } catch (e) {
+    console.log(name, "rejected", e instanceof Error ? e.message : e);
+  }
+}
+
+function check(n: number): number {
+  if (n > 2) {
+    throw new RangeError("deep");
+  }
+  return n;
+}
+
+function made<T>(n: number, make: (n: number) => T): Promise<T> {
+  return new Promise<T>((ok) => ok(make(n)));
+}
+
+function give<T>(w: PromiseWithResolvers<T>): void {
+  w.reject(new Error("generic"));
+}
+
+function run<X>(x: X, f: (x: X) => void): void {
+  f(x);
+}
+
+interface Rejects {
+  reject(e: any): void;
+}
+
+class Deferred {
+  r: PromiseWithResolvers<V12> = Promise.withResolvers<V12>();
+}
+
+async function main() {
+  // By an executor that takes no `reject`.
+  await show("resolves", new Promise<V1>((ok) => ok(new V1(1))));
+  await show(
+    "throws",
+    new Promise<V2>((ok) => {
+      if (process.argv.length > 0) {
+        throw new Error("x");
+      }
+      ok(new V2(1));
+    }),
+  );
+  await show(
+    "without parameters",
+    new Promise<V3>(() => {
+      throw new RangeError("none");
+    }),
+  );
+  await show("deep", new Promise<V4>((ok) => ok(new V4(check(3)))));
+  await show("by a type parameter", made<V5>(3, (n) => new V5(check(n))));
+  await show(
+    "a value",
+    new Promise<V6>((ok) => {
+      const v: any = 5;
+      if (process.argv.length > 0) {
+        throw v;
+      }
+      ok(new V6(1));
+    }),
+  );
+  await show("takes a reject", new Promise<V7>((_, no) => no(new Error("no"))));
+
+  await show("reads no reject", new Promise<V23>((ok, no) => ok(new V23(23))));
+  await show("a rest parameter", new Promise<V24>((...both) => both[1](new Error("both"))));
+
+  // By the `reject` of an object with settlers.
+  const resolved = Promise.withResolvers<V8>();
+  resolved.resolve(new V8(8));
+  await show("resolved", resolved.promise);
+  const read = Promise.withResolvers<V9>();
+  read.reject(new Error("read"));
+  await show("read", read.promise);
+  const { promise, reject } = Promise.withResolvers<V10>();
+  reject(3);
+  await show("taken apart", promise);
+  const { promise: kept, ...rest } = Promise.withResolvers<V11>();
+  rest.reject(4);
+  await show("rest", kept);
+  const d = new Deferred();
+  d.r.reject(new Error("field"));
+  await show("field", d.r.promise);
+  const a: any = Promise.withResolvers<V13>();
+  a.reject("a");
+  await show("any", a.promise as Promise<V13>);
+  const list: PromiseWithResolvers<V14>[] = [];
+  for (let i = 0; i < 2; i++) {
+    list.push(Promise.withResolvers<V14>());
+  }
+  for (const w of list) {
+    w.reject(new Error("list"));
+  }
+  await show("list 0", list[0].promise);
+  await show("list 1", list[1].promise);
+  const seen = Promise.withResolvers<V15>();
+  const x: Rejects = seen;
+  x.reject(new Error("interface"));
+  await show("interface", seen.promise);
+  const typed = Promise.withResolvers<V16>();
+  const y: { reject: (e: any) => void } = typed;
+  y.reject(new Error("type"));
+  await show("another type", typed.promise);
+  const generic = Promise.withResolvers<V17>();
+  give(generic);
+  await show("generic", generic.promise);
+  const called = Promise.withResolvers<V18>();
+  run(called, (w) => w.reject(new Error("callback")));
+  await show("callback", called.promise);
+  const spread = { ...Promise.withResolvers<V19>(), k: 1 };
+  spread.reject(new Error("spread"));
+  await show("spread", spread.promise);
+  const inPattern = Promise.withResolvers<V20>();
+  [inPattern].forEach(({ reject }) => reject(new Error("pattern")));
+  await show("a parameter's pattern", inPattern.promise);
+
+  // Nobody settles the first, whose settlers are gone; the race goes on without it.
+  const gone = new Promise<V21>((ok) => {});
+  const other = new Promise<V21>((ok) => setTimeout(() => ok(new V21(21)), 1));
+  await show("beside one never settled", Promise.race([gone, other]));
+  await show(
+    "reaction throws",
+    new Promise<V1>((ok) => ok(new V1(1))).then((v): V22 => {
+      if (v.n > 0) {
+        throw new Error("then");
+      }
+      return new V22(1);
+    }),
+  );
+}

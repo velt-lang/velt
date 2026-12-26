@@ -117,7 +117,11 @@ const READ: &str = "const p = new Proxy({ a: 1 } as any, {});\nconsole.log(p.a a
 /// view.velt's `viewGet` (822), and an array's methods take the rest (92,290 on Windows before,
 /// 96,090 with it). `Reflect.get` asks a proxy at one place: at two, the traps' read is compiled
 /// twice (2,700 lines, 98,468 in all).
-const READ_BUDGET: usize = 96_100;
+/// About 8,900 more since an error is one type for every function (#7066): `p.a as number` may throw
+/// out of `main`, which reports it as Node does (std's `uncaughtHeader`, about 1,100), and an error
+/// is held as `any`, whose tables for std's eleven error classes are some 5,000 lines. 104,913 on
+/// Linux (Windows counts about 4,700 more).
+const READ_BUDGET: usize = 110_000;
 
 #[test]
 fn one_proxy_stays_within_its_budget() {
@@ -416,7 +420,9 @@ fn a_slot_compares_only_the_names_called() {
         one, 1,
         "only `m`: no other member or `Object.prototype` name"
     );
-    // Each of a field, a method and an `Object.prototype` name is compared once it is called.
+    // Each of a field, a method and an `Object.prototype` name the type answers is compared once
+    // it is called: its answer is made of the object's own type (`object_proto_call`). The other
+    // names of `Object.prototype` are compared in the function all types share.
     let field = call_compares(&format!("{class}c.m();\nc.f();\n"));
     assert_eq!(field, 2);
     let method = call_compares(&format!("{class}c.m();\nc.n();\n"));

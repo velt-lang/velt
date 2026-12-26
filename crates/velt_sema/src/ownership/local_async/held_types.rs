@@ -20,6 +20,9 @@ pub(super) struct Held {
     pub(super) types: FxHashSet<TyId>,
     /// One of them may be of any type ([`open`]).
     open: bool,
+    /// One of them is a promise, whose type doesn't say what it rejects with
+    /// ([`super::rejected`]).
+    pub(super) promise: bool,
 }
 
 /// One type as part of another.
@@ -43,6 +46,8 @@ pub(super) struct HeldTypes {
     below: OnceCell<FxHashMap<DefId, Vec<DefId>>>,
     /// The types that implement each interface.
     impls: OnceCell<FxHashMap<DefId, Vec<TyId>>>,
+    /// What the program's errors hold ([`super::rejected`]); `None`: anything.
+    pub(super) thrown: OnceCell<Option<Rc<[TyId]>>>,
 }
 
 /// Can a value of type `part` (a part of a new value) be, or hold, a value of type `root` or
@@ -80,6 +85,7 @@ pub(super) fn held_types(cx: &mut Ctx, t: TyId, memo: &Memo) -> Rc<Held> {
     let mut held = Held {
         types: FxHashSet::default(),
         open: open(cx, t),
+        promise: promise(cx, t),
     };
     held.types.insert(t);
     // What a `shared` value holds is followed when it is asked for itself.
@@ -103,6 +109,7 @@ pub(super) fn held_types(cx: &mut Ctx, t: TyId, memo: &Memo) -> Rc<Held> {
         });
         crate::check_work::add_held_part();
         held.open |= part.open;
+        held.promise |= !part.of.is_empty() && promise(cx, x);
         work.extend(part.of.iter());
     }
     let held = Rc::new(held);
@@ -110,20 +117,25 @@ pub(super) fn held_types(cx: &mut Ctx, t: TyId, memo: &Memo) -> Rc<Held> {
     held
 }
 
+/// Is `t` a promise whose type doesn't say what it rejects with?
+fn promise(cx: &Ctx, t: TyId) -> bool {
+    matches!(cx.ty.kind(t), TyKind::Promise(_, e) if cx.hides_thrown(*e))
+}
+
 impl HeldTypes {
     /// The types a value of `t` is made of: one step.
     fn parts(&self, cx: &mut Ctx, t: TyId) -> Vec<TyId> {
         match cx.ty.kind(t).clone() {
-            TyKind::Adt(d, args) => {
+            TyKind::Adt(d, _) => {
                 let below = self.below.get_or_init(|| types::subclass_map(cx));
                 let below = below.get(&d).map_or(&[][..], |b| b);
-                types::adt_parts_below(cx, d, &args, below)
+                types::held_parts(cx, t, below)
             }
             TyKind::Dyn(iface, _) => {
                 let impls = self.impls.get_or_init(|| implementations(cx));
                 impls.get(&iface).cloned().unwrap_or_default()
             }
-            k => crate::types::contents(&k),
+            _ => types::held_parts(cx, t, &[]),
         }
     }
 }

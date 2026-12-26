@@ -182,11 +182,18 @@ fn reading_a_member_of_an_any_changes_the_dynamic_tables() {
     // The `any` tables' member slots call every live class's methods by name, so std methods
     // only a call reached before are checked now (lazy_std `live_methods.rs`, #3580). None of
     // them makes a type the program didn't have: `Date`, whose texts do, isn't live in a program
-    // that makes none (#4204).
+    // that makes none (#4204). What an `any` can hold (`Program::any_held`) is told by the members
+    // too: what a read of one gives.
     assert_eq!(
         changes(&before, &after),
-        vec![Change::Fact("reached std"), Change::Fact("dynamic members")]
+        vec![
+            Change::Fact("type tables"),
+            Change::Fact("reached std"),
+            Change::Fact("dynamic members")
+        ]
     );
+    let held = |src: &str| ok_src(src).any_held.map(|types| types.len());
+    assert!(held(&before) < held(&after));
 }
 
 #[test]

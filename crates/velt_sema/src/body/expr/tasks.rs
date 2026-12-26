@@ -29,7 +29,7 @@ impl FnCx<'_, '_> {
             Ok(done) => return done,
             Err(h) => h,
         };
-        self.await_throws(&h);
+        self.await_shown(&h);
         if let Some(d @ (Dynamic::Any | Dynamic::Unknown)) = self.cx.dynamic(h.ty) {
             return self.await_dynamic(h, d, span);
         }
@@ -71,7 +71,7 @@ impl FnCx<'_, '_> {
                 if !t.is_some_and(|t| matches!(self.cx.ty.kind(t), TyKind::Promise(..))) =>
             {
                 self.awaited_using_shares(&h);
-                self.await_throws(&h);
+                self.await_shown(&h);
                 self.mk(H::Await(Box::new(h)), v, span)
             }
             _ if t.is_some_and(|t| self.yields_promise(t)) => h,
@@ -217,6 +217,16 @@ impl FnCx<'_, '_> {
     /// Awaiting rethrows the promise's rejection: a directly awaited async call throws what the
     /// function throws (inferred with it); any other promise what its type says.
     pub(crate) fn await_throws(&mut self, h: &hir::Expr) {
+        self.await_src(h, false);
+    }
+
+    /// [`Self::await_throws`] of a promise the body has an `await` of: with one error type for all,
+    /// lowering finds there whether it can reject (velt_vir can_throw/promises.rs).
+    pub(super) fn await_shown(&mut self, h: &hir::Expr) {
+        self.await_src(h, crate::throws::common::common().types);
+    }
+
+    fn await_src(&mut self, h: &hir::Expr, shown: bool) {
         if let H::Call {
             callee: Callee::Def(d, targs),
             ..
@@ -229,7 +239,10 @@ impl FnCx<'_, '_> {
         }
         if let Some(e) = self.cx.ty.promise_error(h.ty) {
             if e != self.cx.ty.never {
-                self.throw_src(ThrowSrc::Direct(e, h.span));
+                match shown {
+                    true => self.throw_by_value(e, h.span),
+                    false => self.throw_src(ThrowSrc::Direct(e, h.span)),
+                }
             }
             self.await_origins(h);
         }
@@ -544,6 +557,8 @@ impl FnCx<'_, '_> {
     /// task needs `g`'s captures of its own. `g` is taken (a soft move): moved to the task when
     /// this is its last use, so a capture nothing else uses moves with it, and shared, then
     /// copied for the task, when `g` is used again (velt_vir callee.rs `call_indirect`).
+    /// So are the objects that it, or a method found when the program runs, is given: one still
+    /// held by the task that made it would be copied, and a closure in it reported (#7373).
     fn hand_on_spawned_callee(&mut self, p: &mut hir::Expr) {
         match &mut p.kind {
             H::If { then, els, .. } => {
@@ -555,12 +570,23 @@ impl FnCx<'_, '_> {
                     self.hand_on_spawned_callee(v);
                 }
             }
-            H::Call {
-                callee: Callee::Indirect(f),
-                ..
-            } if is_place(f) => {
-                crate::body::places::set_place_mode(f, hir::UseMode::Move);
-                self.f.soft_moves.push(f.span);
+            H::Call { callee, args, .. } => {
+                match callee {
+                    Callee::Indirect(f) if is_place(f) => {
+                        crate::body::places::set_place_mode(f, hir::UseMode::Move);
+                        self.f.soft_moves.push(f.span);
+                    }
+                    Callee::Indirect(_) | Callee::Virtual { .. } | Callee::Dyn { .. } => {}
+                    _ => return,
+                }
+                // So is an object it is given, as a compiled call's argument is.
+                for a in args {
+                    let object = is_place(a) && self.cx.is_shared_value(a.ty);
+                    if object && !self.cx.owns_resource(a.ty) {
+                        crate::body::places::set_place_mode(a, hir::UseMode::Move);
+                        self.soft_move(a, true);
+                    }
+                }
             }
             _ => {}
         }

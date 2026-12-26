@@ -381,10 +381,10 @@ const READS: [(&str, &str, &str, &str, Option<&str>); 14] = [
     ),
     (
         "what a callee throws",
-        "const o: any = { a: 1 };\nconsole.log(Reflect.has(o, \"a\"));\n",
-        "const p: any = new Proxy({ a: 1 }, { has(t: any, k: any): boolean { throw new Error(\"no\"); } });\ntry { console.log(Reflect.has(p, \"a\")); } catch (e) { console.log(String(e)); }\n",
-        "P7reflectN7ReflectM3has",
-        Some("def "),
+        "function f(n: number): number {\n  return n;\n}\nconsole.log(f(1));\n",
+        "function f(n: number): number {\n  if (n > 1) throw new Error(\"no\");\n  return n;\n}\nconsole.log(f(1));\n",
+        "_V4main",
+        Some("instance_throws (f,"),
     ),
     (
         "the program's classes an `any` may hold",

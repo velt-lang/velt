@@ -19,6 +19,7 @@ mod reload_support;
 mod test_dir;
 mod timed_output;
 mod zig_env;
+mod zig_home;
 
 const CARGO_TOML: &str = "[package]\nname = \"md\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\npath = \"src/lib.rs\"\n\n# Its own workspace, wherever the package is.\n[workspace]\n";
 
@@ -116,18 +117,6 @@ fn project_with(dir: &Path, entry: &str) -> PathBuf {
     .unwrap();
     std::fs::write(app.join("src/main.velt"), MAIN).unwrap();
     app
-}
-
-/// A shared cache for zig across tests, as tests/c_sources.rs's.
-fn home(dir: &Path) -> PathBuf {
-    let home = dir.join("home");
-    let shared = std::env::temp_dir().join("velt-test-c-sources-zig-cache");
-    std::fs::create_dir_all(&shared).unwrap();
-    let cache = home.join("cache").join("zig");
-    std::fs::create_dir_all(&cache).unwrap();
-    #[cfg(unix)]
-    let _ = std::os::unix::fs::symlink(&shared, cache.join("build-cache"));
-    home
 }
 
 fn velt_command(dir: &Path, home: &Path, args: &[&str]) -> Command {
@@ -271,7 +260,7 @@ fn a_package_s_crate_builds_and_links_in_every_mode() {
         return;
     };
     let dir = test_dir::TestDir::new();
-    let home = home(dir.path());
+    let home = zig_home::home(dir.path());
     let app = project(dir.path());
     let o = velt(&app, &home, &["check"]);
     assert!(o.status.success(), "{}", text(&o));
@@ -346,7 +335,7 @@ fn a_crate_s_mistakes_are_reported() {
         return;
     };
     let dir = test_dir::TestDir::new();
-    let home = home(dir.path());
+    let home = zig_home::home(dir.path());
     let app = project(dir.path());
     let md = dir.path().join("md");
 
@@ -390,7 +379,7 @@ fn a_crate_without_headers_is_checked_against_its_generated_header() {
         return;
     };
     let dir = test_dir::TestDir::new();
-    let home = home(dir.path());
+    let home = zig_home::home(dir.path());
     let app = project_with(dir.path(), "{ crate: \"native/md\" }");
     let md = dir.path().join("md");
     std::fs::remove_file(md.join("native/md/md.h")).unwrap();
@@ -513,6 +502,7 @@ pub extern "C" fn md_drop(done: Completion<i64>) {
 "#;
 
 const ASYNC_LIB: &str = r#"import { Completion, CString } from "velt/ffi";
+import { IoError } from "velt/io";
 
 declare c struct MdPoint {
   x: f64;
@@ -547,7 +537,7 @@ export async function run(): Promise<string> {
     // SAFETY: as above.
     await unsafe { md_fail() };
   } catch (e) {
-    out.push(`${e.code} ${e.message}`);
+    if (e instanceof IoError) out.push(`${e.code} ${e.message}`);
   }
   // SAFETY: as above.
   out.push(`${await unsafe { md_cancelled() }}`);
@@ -555,7 +545,7 @@ export async function run(): Promise<string> {
     // SAFETY: the crate drops the completion on a thread of its own, which fails the call.
     await unsafe { md_drop() };
   } catch (e) {
-    out.push(`${e.code}`);
+    if (e instanceof IoError) out.push(`${e.code}`);
   }
   return out.join("\n");
 }
@@ -577,7 +567,7 @@ fn a_crate_completes_calls_with_velt_native() {
         return;
     };
     let dir = test_dir::TestDir::new();
-    let home = home(dir.path());
+    let home = zig_home::home(dir.path());
     let app = project_with(dir.path(), "{ crate: \"native/md\" }");
     let md = dir.path().join("md");
     std::fs::remove_file(md.join("native/md/md.h")).unwrap();
@@ -660,7 +650,7 @@ fn the_markdown_example_renders_with_pulldown_cmark() {
         "the markdown example's crate needs zig: set VELT_ZIG to a zig 0.17.1"
     );
     let dir = test_dir::TestDir::new();
-    let home = home(dir.path());
+    let home = zig_home::home(dir.path());
     let app = dir.path().join("markdown");
     copy_tree(&markdown_example(), &app);
     let o = velt(&app, &home, &["check", "demo.velt"]);

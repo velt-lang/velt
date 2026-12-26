@@ -1,16 +1,29 @@
-//! What closures that cross to other threads change is asked once the program's error types are
-//! settled, not in a round that is checked again for them (#7066): it only reports.
+//! What closures that cross to other threads change is asked once what the program's functions throw
+//! is settled, not in a round that is checked again for it (#7066): it only reports.
 
 use super::common::programs::{err_src, ok_src};
 use super::{check_work, serial};
 
-/// A program checked in three rounds: what its functions throw is settled by the last.
-fn golden() -> String {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../tests/golden/lang/any_call_under_lock.velt"
-    );
-    std::fs::read_to_string(path).unwrap()
+/// A program checked again for what its functions throw: a callback of `either` gives a value or a
+/// promise, by the type its call through `any` is found to have. `body` runs on another thread.
+fn thrown_late(body: &str) -> String {
+    format!(
+        "const lib: any = {{ load: (x: string): number => {{ if (x === \"\") throw new RangeError(x); return x.length; }} }};
+async function either<T>(body: () => T | Promise<T>): Promise<T> {{
+  return await body();
+}}
+function late() {{
+  const a = new Uint8Array(2);
+  const work = shared(() => {{ {body} }});
+  work();
+}}
+async function main() {{
+  late();
+  console.log(await either(() => lib.load(\"a\")), await either(async () => lib.load(\"b\")));
+}}
+main();
+"
+    )
 }
 
 /// The rounds `check` took, and in how many of them was asked.
@@ -22,10 +35,10 @@ fn asked(check: impl FnOnce()) -> (usize, u64) {
 }
 
 #[test]
-fn a_round_checked_again_for_error_types_does_not_ask() {
+fn a_round_checked_again_for_what_is_thrown_does_not_ask() {
     let _serial = serial();
-    let src = golden();
-    assert_eq!(asked(|| drop(ok_src(&src))), (3, 1));
+    let src = thrown_late("console.log(a.length);");
+    assert_eq!(asked(|| drop(ok_src(&src))), (2, 1));
 }
 
 /// The round that stands reports it, once. (A program with such an error is then checked once more
@@ -33,15 +46,7 @@ fn a_round_checked_again_for_error_types_does_not_ask() {
 #[test]
 fn a_change_is_reported_in_the_round_that_stands() {
     let _serial = serial();
-    let src = golden()
-        + "
-function late() {
-  const a = new Uint8Array(2);
-  const work = shared(() => { a.fill(1); f(1); });
-  work();
-}
-late();
-";
+    let src = thrown_late("a.fill(1);");
     let mut said = String::new();
     let (rounds, asked) = asked(|| said = err_src(&src));
     assert!(

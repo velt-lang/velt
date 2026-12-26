@@ -1,0 +1,46 @@
+// check: no leaks
+// Std functions whose closures change what they captured, given to tasks; the program has no such
+// closure of its own.
+async function told(): Promise<string> {
+  const { promise, resolve } = Promise.withResolvers<number>();
+  const r = spawn(async () => {
+    resolve(5);
+    return 1;
+  });
+  return `${await promise} ${await r}`;
+}
+
+async function read(text: string): Promise<string> {
+  const s = new ReadableStream<string>({
+    start(c) {
+      for (const w of text.split("")) {
+        c.enqueue(w);
+      }
+      c.close();
+    },
+  });
+  const out: string[] = [];
+  for await (const part of s) {
+    out.push(part);
+  }
+  out.push(await new Response(text).text());
+  return out.join("|");
+}
+
+async function stop(): Promise<string> {
+  const c = new AbortController();
+  const any = AbortSignal.any([c.signal]);
+  const t = spawn(async () => {
+    await Promise.resolve();
+    return any.aborted;
+  });
+  c.abort();
+  return String(await t);
+}
+
+const both = await Promise.all([told(), read("abc"), read("de"), stop()]);
+console.log(both.join());
+const raced = await Promise.race([told(), new Promise<string>((ok) => ok("first"))]);
+console.log(raced);
+const t = spawn(async () => [3, 1, 2].toSorted((a, b) => a - b).join() + (await told()));
+console.log(await t);

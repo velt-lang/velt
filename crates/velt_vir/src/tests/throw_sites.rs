@@ -60,7 +60,12 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
         ".emit_fault(",
         Scan("I::AnyLooseEq | I::LooseEq"),
     ),
-    ("any_errors.rs", "cast_failed", ".throw_type_error(", OF_ANY),
+    (
+        "any_errors.rs",
+        "cast_failed_text",
+        ".throw_type_error(",
+        OF_ANY,
+    ),
     (
         "any_errors.rs",
         "cast_failed_boxed",

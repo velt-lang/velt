@@ -44,9 +44,14 @@ impl super::Cx<'_> {
             | (TyKind::Shared(x), TyKind::Shared(y))
             | (TyKind::Ptr(x), TyKind::Ptr(y)) => self.match_ty(*x, *y, binds),
             (TyKind::Result(a, b), TyKind::Result(c, d))
-            | (TyKind::Map(a, b), TyKind::Map(c, d))
-            | (TyKind::Promise(a, b), TyKind::Promise(c, d)) => {
+            | (TyKind::Map(a, b), TyKind::Map(c, d)) => {
                 self.match_ty(*a, *c, binds) && self.match_ty(*b, *d, binds)
+            }
+            // (Whether it may reject is found too, as for a function type below.)
+            (TyKind::Promise(a, b), TyKind::Promise(c, d)) => {
+                let written = self.hir.types().one_error.is_none()
+                    || matches!(self.raw_kind(*b), TyKind::Param(_));
+                self.match_ty(*a, *c, binds) && (!written || self.match_ty(*b, *d, binds))
             }
             // A function type's error type: a type parameter of an `extend` target, also where
             // it wrote none (sema's collect/ext_fn_errors.rs).

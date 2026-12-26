@@ -351,6 +351,10 @@ fn build(
     let gpu_printed = std::mem::take(&mut cx.gpu.printed);
     let kept_closures = crate::ownership::kept_closures(&cx);
     let ends_uncaught = crate::throws::common::ends_uncaught(&cx);
+    // By units std's unit has recorded the closures of all of std: those the program doesn't have
+    // would make it report where it has nothing to report.
+    let mut closure_changes = std::mem::take(&mut cx.closure_changes);
+    closure_changes.retain(|&d, _| crate::body::lazy_std::walks(&cx, d));
     let ctx::Ctx {
         ty,
         info,
@@ -364,7 +368,6 @@ fn build(
         disposed_explicitly,
         unset_fields,
         changes_held,
-        closure_changes,
         reaches_writes,
         weak_crossed,
         glue_bodies,

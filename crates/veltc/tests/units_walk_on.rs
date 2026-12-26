@@ -94,10 +94,22 @@ fn a_walk_that_goes_on_has_the_implementations_made_since() {
     );
 }
 
+/// That the program has views is found once its bodies are checked, after a walk, which adds no
+/// definition: from then on a spread of a view has the keys the object has beside its type's, and
+/// the JSON code the compiler writes for it lists them.
+const VIEWS_FOUND_LATE: &str = r#"type D = { y: number };
+const a: any = { y: 1, s: 5 };
+const d: D = a;
+const e = { ...d, z: 1 };
+const px = new Proxy(d, {});
+console.log(JSON.stringify(e), px.y);
+"#;
+
 #[test]
 fn a_walk_that_goes_on_ends_where_one_from_the_roots_does() {
     let dir = test_dir::TestDir::new();
-    for (src, want) in [(READS_ANY, "1\n"), (READONLY, "2 n\n")] {
+    let views = (VIEWS_FOUND_LATE, "{\"y\":1,\"s\":5,\"z\":1} 1\n");
+    for (src, want) in [(READS_ANY, "1\n"), (READONLY, "2 n\n"), views] {
         std::fs::write(dir.path().join("main.velt"), src).unwrap();
         let ran = velt(dir.path(), "run").output().unwrap();
         let err = String::from_utf8_lossy(&ran.stderr);

@@ -1,6 +1,12 @@
 //! For tests: a function whose errors the scan doesn't see, as if it had missed them.
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
+
+use velt_sema::hir::{Def, DefId, Program};
+
+use super::solve::is_std;
+use super::{CanThrow, Standing};
 
 thread_local! {
     static IGNORED: RefCell<Option<String>> = const { RefCell::new(None) };
@@ -25,4 +31,25 @@ pub(crate) fn ignoring_errors_of<T>(name: &str, f: impl FnOnce() -> T) -> (T, us
     let v = f();
     IGNORED.with(|i| i.replace(None));
     (v, PASSES.with(Cell::get))
+}
+
+/// The functions of std that are still said to throw nothing where a pass missed that they throw.
+pub(crate) fn lost_misses(p: &Program) -> Vec<String> {
+    let types = &mut p.types.clone();
+    let none = CanThrow::of(p, types, &BTreeSet::new(), Standing::default());
+    let missed: BTreeSet<DefId> = (0..p.defs.len() as u32)
+        .map(DefId)
+        .filter(|&d| matches!(p.def(d), Def::Fn(f) if is_std(&f.name) && !f.is_async && !f.is_generator))
+        .filter(|d| !none.throws(*d) && !none.plain.contains(d))
+        .collect();
+    let mut lost = vec![];
+    // (One at a time: what one of them throws another may.)
+    for &d in missed.iter().take(40) {
+        if !CanThrow::of(p, types, &BTreeSet::from([d]), Standing::default()).throws(d) {
+            if let Def::Fn(f) = p.def(d) {
+                lost.push(f.name.clone());
+            }
+        }
+    }
+    lost
 }

@@ -119,8 +119,9 @@ impl FnLower<'_, '_> {
             let fut = self.take_promise(inner);
             return self.await_heap(fut, leaf);
         }
+        let calm = self.fulfills(inner);
         let fut = self.take_promise(inner);
-        self.await_heap(fut, pty)
+        self.await_heap_of(fut, pty, calm)
     }
 
     /// A fresh suspension: its tag and (reachable) resume block.
@@ -367,10 +368,12 @@ impl FnLower<'_, '_> {
         let ret = self.cx.async_result(f);
         let ret = self.cx.subst(ret, &targs);
         let throws = self.cx.fn_throws(def, &targs);
+        // Its promise fulfills, whatever others of its type do.
+        let calm = throws.is_some() && !self.cx.body_throws(def);
         let at = self.asyncx.as_ref().and_then(|a| a.swaps);
         let Some(at) = at.filter(|_| anew) else {
             let sp = self.poll_child(def, targs, &info, vals, ret, throws);
-            return self.take_result(sp, ret, throws);
+            return self.take_result(sp, ret, throws, calm);
         };
         let held = match throws {
             Some(e) => self.cx.intern(TyKind::Result(ret, e)),
@@ -418,7 +421,7 @@ impl FnLower<'_, '_> {
         self.goto(done);
         self.switch_to(done);
         match (raw, throws) {
-            (Some(raw), Some(e)) => self.check_awaited(raw, ret, e),
+            (Some(raw), Some(e)) => self.awaited_result(raw, ret, e, calm),
             (Some(raw), None) => self.owned_result(Some(raw), ret),
             (None, _) => unit(),
         }
@@ -571,32 +574,6 @@ impl FnLower<'_, '_> {
         true
     }
 
-    /// `check_result` of what an `await` gives.
-    pub(super) fn check_awaited(&mut self, res: vir::Local, ret: TyId, err: TyId) -> Operand {
-        self.awaited_error = true;
-        let v = self.check_result(res, ret, err);
-        self.awaited_error = false;
-        v
-    }
-
-    /// Move the result out of a finished state (at `ptr + 0`); a `Result` from a throwing
-    /// child is checked like a call result (error → handler or propagate).
-    fn take_result(&mut self, ptr: Operand, ret: TyId, throws: Option<TyId>) -> Operand {
-        let base = self.operand_place(ptr, Ty::Ptr);
-        match throws {
-            Some(e) => {
-                let rty = self.cx.intern(TyKind::Result(ret, e));
-                let rv = self.cx.ty(rty);
-                let t = self.copy_to_temp(Operand::Copy(proj(&base, Proj::Deref(rv))), rv);
-                self.check_awaited(t, ret, e)
-            }
-            None => match self.cx.ty(ret) {
-                Ty::Unit => unit(),
-                vt => self.own_value(Operand::Copy(proj(&base, Proj::Deref(vt))), ret),
-            },
-        }
-    }
-
     /// `await yieldNow()`: let other ready tasks run, resume on the next poll. Under the
     /// executor in Velt the resume asks first whether this is a later poll than the one it
     /// yielded in (`schedYieldReady`): the same poll may poll it again for the task's microtasks
@@ -679,12 +656,17 @@ impl FnLower<'_, '_> {
     /// the slot (`+16`) before the future is freed; a rejection is rethrown. (An async extern's
     /// foreign slot was adopted by its wrapper already, async_fn/foreign_promise.rs.)
     pub(in crate::lower) fn await_heap(&mut self, fut: Operand, pty: TyId) -> Operand {
+        self.await_heap_of(fut, pty, false)
+    }
+
+    /// `calm`: it is known to fulfill ([`calm_call`](Self::calm_call)).
+    fn await_heap_of(&mut self, fut: Operand, pty: TyId, calm: bool) -> Operand {
         let ty = self.cx.promise_result(pty);
         let err = self.cx.promise_error(pty);
         let slot_ty = self.cx.promise_slot(pty);
         let res = self.poll_heap(fut, slot_ty);
         match (res, err) {
-            (Some(r), Some(e)) => self.check_awaited(r, ty, e),
+            (Some(r), Some(e)) => self.awaited_result(r, ty, e, calm),
             (Some(r), None) => self.owned_result(Some(r), ty),
             (None, _) => unit(),
         }

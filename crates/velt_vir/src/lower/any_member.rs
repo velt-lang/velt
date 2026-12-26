@@ -155,8 +155,13 @@ impl Cx<'_> {
         yes
     }
 
-    /// Records `Intrinsic::NoteStdUse`.
+    /// Records `Intrinsic::NoteStdUse`. (A `cause` read or written counts only in a program that may
+    /// give an error one: in any other, where the errors thrown are held as `any`, their accessors
+    /// are compiled for a table alone.)
     pub(super) fn note_std_use(&mut self, name: &str) {
+        if name == "errorCause" && !self.hir.gives_cause() {
+            return;
+        }
         self.note_any_call_key(&format!("\u{1}{name}"));
     }
 

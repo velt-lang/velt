@@ -94,6 +94,7 @@ impl FnCx<'_, '_> {
     pub(crate) fn note_throwing(&mut self, span: Span) {
         self.proxy_field_spans.insert(span);
         self.cx.throwing_ops.insert(span);
+        self.cx.hidden_throws.insert(span);
     }
 
     /// The write `at` to field `prop` of a value of object type `t` throws the `TypeError` of a value an

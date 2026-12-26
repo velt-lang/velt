@@ -204,3 +204,18 @@ fn fill_in(types: &mut TyTable, t: TyId, binds: &Binds, depth: u32) -> TyId {
     };
     types.intern(k)
 }
+
+/// The class highest above `d` whose table has the slot `slot` of `d`'s.
+pub(super) fn slot_class(p: &Program, d: DefId, slot: u32) -> DefId {
+    let mut at = d;
+    while let Def::Adt(a) = p.def(at) {
+        let Some(TyKind::Adt(b, _)) = a.base.map(|b| p.types.kind(b)) else {
+            break;
+        };
+        if !matches!(p.def(*b), Def::Adt(b) if (slot as usize) < b.vtable.len()) {
+            break;
+        }
+        at = *b;
+    }
+    at
+}

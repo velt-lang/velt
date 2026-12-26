@@ -55,6 +55,53 @@ fn what_no_code_reaches_stays_unchecked() {
     );
 }
 
+/// The iterators' `next` returns an object literal whose `value` may be a function, so it might
+/// implement an interface; one that nothing reaches makes no object. Hello world checked them all,
+/// with what they call of strings and maps.
+#[test]
+fn std_s_object_literals_are_checked_where_they_are_live() {
+    let hello = unchecked(&ok_src("function main() {\n  console.log(\"hi\");\n}\n"));
+    let iterated = unchecked(&ok_src(
+        "function main() {\n  const it = new Map([[1, 2]]).keys();\n  console.log(it.next());\n}\n",
+    ));
+    for f in [
+        "std/prelude/string_iterator::StringIterator.next",
+        "std/lang/string/byte_slice::byteSlice",
+        "std/lang/map/live::mapLiveKeys",
+    ] {
+        assert!(hello.contains(&f.to_string()), "{f}: {hello:?}");
+    }
+    let next = "std/prelude/map_iterator::MapIterator.next".to_string();
+    assert!(hello.contains(&next), "{hello:?}");
+    assert!(!iterated.contains(&next), "{iterated:?}");
+}
+
+/// What a program with std's promises may do does not depend on whether it reaches the functions
+/// that settle one, which are kept (`ownership::kept_fns`): `f`, given on to one that may keep it, is
+/// taken over; borrowed, it would meet the object beside it in the call.
+#[test]
+fn a_function_value_given_on_is_taken_over_where_no_promise_is_settled() {
+    let l = common::programs::load_src(
+        "type Put = (to: any, value: any) => void;
+class Box { items: string[] = []; }
+const later: ((to: any, f: Put) => void)[] = [];
+class Writer {
+  box = new Box();
+  put(to: any, f: Put): void { f(to, this.box); later[1](to, f); }
+}
+function main() {
+  later.push((to: any, f: Put): void => { new Writer().put(to, f); });
+  later[0]({ n: 1 }, (to: any, value: any): void => { to[\"n\"] = value; });
+}",
+    );
+    let opts = velt_sema::CheckOptions {
+        check_only: true,
+        ..Default::default()
+    };
+    let (_, d) = velt_sema::check_with(&l.modules, l.root, opts);
+    assert!(!d.iter().any(|d| d.is_error()), "{}", l.render(&d));
+}
+
 /// A field default is the program's code whichever class holds it: it converts `1`, a `number`.
 #[test]
 fn the_text_of_a_number_in_a_field_default_checks_the_float_printer() {

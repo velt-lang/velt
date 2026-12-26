@@ -213,7 +213,7 @@ impl FnLower<'_, '_> {
         });
         match to {
             Some(t) => t,
-            None => self.throws,
+            None => self.leaves_to(),
         }
     }
 

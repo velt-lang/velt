@@ -1,15 +1,15 @@
-//! A check that found while bodies were checked that calls through `any` throw, and then can't tell
-//! an error of the program's own from theirs, is made again from nothing, finding it after
-//! inference (`FnTypeSeeds::no_early`). One that starts over for another reason goes on so: it
-//! isn't made for nothing once more. The process-wide round counter (`velt_sema::check_rounds`)
-//! counts the rounds of one program: this file has one test.
+//! What a call through `any` throws is an `Error`, as everything thrown is, so no type of the program's
+//! has to be told apart from it: a check that finds while bodies are checked that such calls throw
+//! ends in the round it began. With an error type for each function these programs took 4 to 6: the
+//! check started over without what those calls throw, and looked for them again. The process-wide
+//! round counter (`velt_sema::check_rounds`) counts the rounds of one program: this file has one test.
 
 mod common;
 
 use common::programs::ok_src;
 
-/// `again`'s clause leaves out the `any` its `catch` throws on. `toString` may not throw, but the
-/// closure in it reads a field a proxy may stand behind: the start-over.
+/// `again`'s clause names what its `catch` throws on. `toString` may not throw, but the closure in it
+/// reads a field a proxy may stand behind.
 const CLAUSE: &str = r#"function again(n: number): string throws Error {
   try { return o(n) as string; } catch (e) { throw e; }
 }
@@ -35,8 +35,7 @@ console.log(`${live({ who: new Tag("ann", ["x"]) }).who}`, again(1));
 try { again(2); } catch (e) { console.log(String(e)); }
 "#;
 
-/// The same without a clause: only `toString` made the early find useless, which the start-over
-/// turns off.
+/// The same without a clause.
 const NO_CLAUSE: &str = r#"function again(n: number): string {
   try { return o(n) as string; } catch (e) { return "c" + (e instanceof RangeError ? e.message : "?"); }
 }
@@ -50,15 +49,11 @@ const SORTED: &str = r#"function again(n: number): string {
 "#;
 
 #[test]
-fn a_check_that_starts_over_finds_the_flag_where_the_one_before_did() {
+fn calls_through_any_that_throw_take_no_round_of_their_own() {
     let rounds = |again: &str| {
         let before = velt_sema::check_rounds();
         ok_src(&PROGRAM.replace(CLAUSE, again));
         velt_sema::check_rounds() - before
     };
-    // 6 when the check that starts over looks for it early again.
-    assert_eq!(rounds(CLAUSE), 5);
-    // One more each when it doesn't.
-    assert_eq!(rounds(NO_CLAUSE), 4);
-    assert_eq!(rounds(SORTED), 6);
+    assert_eq!([CLAUSE, NO_CLAUSE, SORTED].map(rounds), [1; 3]);
 }

@@ -5,11 +5,10 @@ fulfilled, dropped in its step
 rejected, dropped in its step
   freed r.a
   caught true
-  rejected no r.b
 can reject but fulfilled, dropped in its step
-  caught true
   freed c.a
   freed c.b
+  caught true
 fulfilled, awaited
   freed g.a
   freed g.b

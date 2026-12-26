@@ -73,6 +73,9 @@ pub(crate) fn walk_again(cx: &mut Ctx, d: DefId) {
 const THROWN_VALUE: &str = velt_common::std_item!(lang_hooks_thrown, "ThrownValue");
 /// What says so (`stdUsed`), to std's code and to lowering ([`super::program_notes`]).
 pub(super) const THROWN_MADE: &str = "thrownValue";
+/// What says to lowering that live code calls `thrownError`: a program may give std a value to throw
+/// and never throw one itself. Lowering calls it for an `any` only where the program does.
+pub(super) const THROWN_CALLED: &str = "thrownError";
 
 /// Notes it where live definition `d`, the program's own, may throw a value that is no `Error` or
 /// give std one to throw (`crate::values_thrown`).

@@ -63,6 +63,7 @@ impl Cx<'_> {
             self.hir.program(o),
             &mut self.types,
             &self.counted_missed,
+            self.standing.clone(),
         ));
         if std::env::var_os("VELT_LOWER_PROFILE").is_some() {
             eprintln!("velt-lower: what can throw: {:?}, {c}", start.elapsed());
@@ -130,6 +131,13 @@ impl Cx<'_> {
         record::answer("body_throws", d, |o| self.can_throw(o).bodies.contains(&d))
     }
 
+    /// May a promise of a `t` reject, in a program with one error type for all (promises.rs)?
+    pub(in crate::lower) fn promise_rejects(&mut self, t: TyId) -> bool {
+        record::answer("promise_rejects", t, |o| {
+            (self.can_throw(o)).promise(self.hir.program(o), &self.types, t)
+        })
+    }
+
     /// Do the slots of an `any` carry the error of a function they call back to who asked
     /// (`Program::any_calls_throw`)? With one error type for all also that of an accessor, and
     /// velt_sema says yes of every program: whether an `any` of this one can hold such a function is
@@ -170,16 +178,26 @@ impl Cx<'_> {
             || record::answer("plain_fn", d, |o| self.can_throw(o).plain.contains(&d))
     }
 
+    /// May a proxy run code of the program? With one error type for all std's methods of a proxy may
+    /// throw what any handler's traps do, of which a program without one has none.
+    pub(in crate::lower) fn proxy_traps(&mut self) -> bool {
+        self.hir.types().one_error.is_none()
+            || record::answer("proxy_traps", (), |o| self.can_throw(o).trapped)
+    }
+
     /// Does velt_sema count what a trap throws (`Program::proxy_field_errors`), or may an accessor
     /// read through a view of its object throw? With one error type for all, whether a trap may.
     pub(in crate::lower) fn trap_errors(&mut self) -> bool {
-        let throw = |cx: &mut Self| {
-            record::answer("views_throw", (), |o| {
-                let c = cx.can_throw(o);
-                c.views || c.traps
-            })
-        };
-        self.hir.proxy_field_errors() || self.hir.types().one_error.is_some() && throw(self)
+        let one = self.hir.types().one_error.is_some();
+        self.hir.proxy_field_errors() || one && self.views_throw()
+    }
+
+    /// May an accessor read through a view of its object throw, or a trap of a proxy?
+    pub(in crate::lower) fn views_throw(&mut self) -> bool {
+        record::answer("views_throw", (), |o| {
+            let c = self.can_throw(o);
+            c.views || c.traps
+        })
     }
 
     /// The function type of closure `d`, in its own terms.

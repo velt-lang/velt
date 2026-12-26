@@ -302,6 +302,7 @@ impl FnLower<'_, '_> {
             }
             return unit();
         }
+        self.raw_part_read(id);
         let p = self.local_place(id);
         if mode == UseMode::Move {
             self.mark_moved(id);
@@ -429,11 +430,29 @@ impl FnLower<'_, '_> {
                 Some(self.holds_nothing(t))
             }
             hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::PromiseRejects),
+                ..
+            } => Some(self.first_rejects()),
+            hir::ExprKind::Call {
                 callee: hir::Callee::Intrinsic(hir::Intrinsic::IsExactClass),
                 args,
             } => {
                 let t = self.sub(args.first()?.ty);
                 (!self.cx.may_be_subclass(t)).then_some(true)
+            }
+            hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::KeepsKeys),
+                args,
+            } => {
+                let t = self.sub(args.first()?.ty);
+                self.cx.extras_slot(t).is_none().then_some(false)
+            }
+            hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::IsTypedProxy),
+                args,
+            } => {
+                let t = self.sub(args.first()?.ty);
+                (!self.cx.proxiable(t) || self.cx.ty(t) != Ty::Ptr).then_some(false)
             }
             hir::ExprKind::Call {
                 callee: hir::Callee::Intrinsic(hir::Intrinsic::MayHoldPrimitive),
@@ -643,6 +662,7 @@ impl FnLower<'_, '_> {
     /// Place of a local read in place-expression position (`x = …`, `x.f = …`).
     pub(super) fn local_target(&mut self, id: LocalId) -> Option<Place> {
         self.info[id.0 as usize].vir?;
+        self.raw_part_read(id);
         Some(self.local_place(id))
     }
 

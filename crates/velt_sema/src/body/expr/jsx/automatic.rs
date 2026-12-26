@@ -25,7 +25,6 @@ use crate::body::places::is_place;
 use crate::body::{FnCx, Want};
 use crate::collect::export_of;
 use crate::ctx::{Ctx, Item};
-use crate::defs::ThrowSrc;
 use crate::hir::{self, Callee, DefId, ExprKind as H, LitValue, StmtKind as S, TyId, TyKind};
 use crate::resolve::TyEnv;
 
@@ -681,9 +680,11 @@ impl FnCx<'_, '_> {
                 }
             });
         }
-        let site = self.site_of_value(&callee);
-        self.throw_src(ThrowSrc::Indirect(callee.ty, site, span));
-        self.throw_through(callee.ty, span);
+        let closure = match &callee.kind {
+            H::Global(g) => self.global_closure_const(*g),
+            _ => None,
+        };
+        self.value_call_throws(&callee, closure, span);
         let kind = H::Call {
             callee: Callee::Indirect(Box::new(callee)),
             args: hargs,

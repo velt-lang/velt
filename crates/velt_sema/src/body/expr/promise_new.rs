@@ -1,9 +1,9 @@
-//! `new Promise<T, E>((resolve, reject) => …)`: a call of the prelude's `promiseNew` (an executor
-//! may leave out `reject`, or both), unless a class named `Promise` is in scope. `T` and `E` come from the
-//! type arguments, else from the expected type. Without a written `E` the promise rejects with
-//! what `reject` is called with and what the executor throws (#4047), as JavaScript's does: both
-//! add to the errors of its site (`FnCx::open_reject`). Without any type, `promiseNew`'s own are
-//! inferred from the executor.
+//! `new Promise<T, E>((resolve, reject) => …)`: a call of the prelude's `promiseNew`, or of
+//! `promiseNewResolving` where the executor leaves `reject` out, unless a class named `Promise` is in
+//! scope. `T` and `E` come from the type arguments, else from the expected type. Without a written
+//! `E` the promise rejects with what `reject` is called with and what the executor throws (#4047),
+//! as JavaScript's does: both add to the errors of its site (`FnCx::open_reject`). Without any type,
+//! `promiseNew`'s own are inferred from the executor.
 //!
 //! The executor must be an arrow-function literal: its `resolve` and `reject` are heap closures
 //! the prelude makes, so the literal may keep them (`FnInfo::keeps_fn_params`).
@@ -46,14 +46,16 @@ impl FnCx<'_, '_> {
         self.note_executor_params(&args[0]);
         let hint = self.promise_hint(exp);
         let type_args = self.promise_type_args("Promise", class.span, targs, hint);
-        let mut call = self.prelude_call(
-            "promiseNew",
-            "new Promise",
-            &type_args,
-            &args[..1],
-            hint,
-            span,
-        );
+        // One written without a `reject` can't hand it to anybody.
+        let plain = |a: &ast::Expr| {
+            matches!(&unparen(a).kind, ast::ExprKind::Arrow { params, .. }
+                if params.len() < 2 && !params.iter().any(|p| p.rest))
+        };
+        let new = match args.iter().all(plain) {
+            true => "promiseNewResolving",
+            false => "promiseNew",
+        };
+        let mut call = self.prelude_call(new, "new Promise", &type_args, &args[..1], hint, span);
         self.finish_promise_new(&mut call);
         Some(call)
     }

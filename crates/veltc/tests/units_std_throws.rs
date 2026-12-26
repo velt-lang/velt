@@ -26,14 +26,14 @@ class Source implements RequestSource {
   hasHeader(name: string): bool { return false; }
   headers(): [string, string][] { return []; }
   hasBody(): bool { return true; }
-  async read(): Promise<u8[] | null, IoError> {
+  async read(): Promise<u8[] | null> {
     this.left -= 1;
     if (this.left > 0) {
       return [104, 105];
     }
     throw $ERR;
   }
-  async body(): Promise<u8[], IoError> { return []; }
+  async body(): Promise<u8[]> { return []; }
   signal(): AbortSignal | null { return null; }
 }
 

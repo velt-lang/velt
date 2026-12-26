@@ -5,7 +5,7 @@
 //! then, which lowering takes from here ([`program_notes`]), so that other programs carry none of
 //! that code. [`FN_METHODS`], which only the program's own code notes too, goes the same way.
 
-use super::std_uses::THROWN_MADE;
+use super::std_uses::{THROWN_CALLED, THROWN_MADE};
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::TyId;
@@ -64,9 +64,13 @@ pub(crate) fn program_notes(cx: &Ctx) -> Vec<String> {
     let every = cx.lazy.modules.is_empty() && !lives.iter().any(|l| l.units);
     let noted = |n: &str| match n {
         THROWN_MADE if every => crate::values_thrown::carries_values(cx),
+        THROWN_CALLED => {
+            let hook = crate::throws::common::thrown_error(cx);
+            every || hook.is_some_and(|h| lives.iter().any(|l| l.live.contains(&h)))
+        }
         _ => lives.iter().any(|l| l.std_noted.contains(n)),
     };
-    [OWN_TO_JSON, FN_METHODS, THROWN_MADE]
+    [OWN_TO_JSON, FN_METHODS, THROWN_MADE, THROWN_CALLED]
         .into_iter()
         .filter(|n| noted(n))
         .map(|n| format!("\u{1}{n}"))

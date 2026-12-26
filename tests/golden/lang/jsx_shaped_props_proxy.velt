@@ -1,6 +1,6 @@
 // @jsxImportSource ./_jsx_props
 // The props an element is written with all reach the factory in a program that has a proxy with a
-// trap and defines an accessor on a record, where a write of a record's key may throw (#7066).
+// trap and defines an accessor on a record, where a write of a record's key may throw.
 function Comp(props: { a?: number; b?: string; children?: any }): string {
   return "never called by this runtime";
 }

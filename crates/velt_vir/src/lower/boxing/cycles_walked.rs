@@ -115,9 +115,11 @@ impl Cx<'_> {
     }
 
     /// Does a collection trace the objects of the counted type `t`: no class of a hierarchy it leaves
-    /// out (`Cx::collected`), nor a generator; and a class marked `@acyclic()` leads to no cycle.
+    /// out (`Cx::collected`), nor a generator; and a class marked `@acyclic()` leads to no cycle, nor
+    /// what an error keeps of a `cause` in a program that gives none.
     fn walks(&mut self, t: TyId) -> bool {
-        self.collected(t) && !self.is_generator_obj(t) && !self.acyclic_class(t)
+        let no_cause = matches!(self.kind(t), TyKind::Adt(d, _) if self.no_cause(d));
+        self.collected(t) && !self.is_generator_obj(t) && !self.acyclic_class(t) && !no_cause
     }
 
     /// Can a collection take the objects of the counted type `ty`: the fields of one of a class with
