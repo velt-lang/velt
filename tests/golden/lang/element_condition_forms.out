@@ -1,0 +1,18 @@
+-2 not,no,none,gone,nobody,undefined,undefined
+-1 not,no,none,gone,nobody,undefined,undefined
+0 if,and,or,yes,row3,n1,none,,a,node,boolean,string
+0 if,and,or,yes,row3,n1,none,,a,node,boolean,string
+1 not,no,row0,s1,x,x,mp,b,node,boolean,string
+2 if,and,or,yes,row2,n2,s2,yz,yz,nobody,boolean,string
+3 not,no,none,gone,nobody,undefined,undefined
+NaN not,no,none,gone,nobody,undefined,undefined
+Infinity not,or,no,none,gone,nobody,undefined,undefined
+-Infinity not,no,none,gone,nobody,undefined,undefined
+4294967296 not,or,no,none,gone,nobody,undefined,undefined
+9007199254740992 not,or,no,none,gone,nobody,undefined,undefined
+2 3 0 5 -1
+03n78
+read6,popped2 read5,still52 read4,popped0 0 1
+b1twobothone one one one
+02 -1 0 1 2 3 4
+02h
