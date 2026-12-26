@@ -146,6 +146,9 @@ pub(crate) struct Views {
     /// The program's own code converts a dynamic value to object types, or to a type with elements
     /// of one, other than a `new Proxy(..)` written there.
     pub unboxed: bool,
+    /// Does a trap of a `new Proxy(..)` take the target as an object type, and has one of them a
+    /// dynamic value for a target? With both, what it held is converted there.
+    pub targets_unboxed: (bool, bool),
     /// The types of `Object.assign`'s sources.
     pub assigned: Vec<TyId>,
     /// Those of `targets` a record is cast to (`crate::record_cast_views`).
@@ -229,7 +232,7 @@ impl Views {
 }
 
 crate::units::codec::structs! {
-    Views { targets, casts_from, members, given, fills, stopped, no_fills, deletes, deleted, absent, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, literals, literals_taken, literal_views, literal_casts, literal_pairs, literals_anywhere, pairs, fields, writes, write_backs, casts, getters, accepted, tested, tests, generator_holders, uncopied, extended, extends, added_classes, classes, ifaces, frozen, spreads, unboxed, assigned, records, lost, late, built, record_stopped }
+    Views { targets, casts_from, members, given, fills, stopped, no_fills, deletes, deleted, absent, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, literals, literals_taken, literal_views, literal_casts, literal_pairs, literals_anywhere, pairs, fields, writes, write_backs, casts, getters, accepted, tested, tests, generator_holders, uncopied, extended, extends, added_classes, classes, ifaces, frozen, spreads, unboxed, targets_unboxed, assigned, records, lost, late, built, record_stopped }
 }
 
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that
@@ -544,6 +547,14 @@ impl Ctx<'_> {
         }
         out.retain(|&t| self.view_object(t));
         out
+    }
+}
+
+impl Views {
+    /// Does the program convert what a dynamic value holds to object types ([`Self::unboxed`]), in a
+    /// trap too?
+    pub(crate) fn unboxes(&self) -> bool {
+        self.unboxed || self.targets_unboxed == (true, true)
     }
 }
 

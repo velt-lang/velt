@@ -54,7 +54,7 @@ fn spreads_keeper(cx: &Ctx) -> bool {
     let views = &cx.object_impls.views;
     let keeps = |&t: &TyId| !cx.declared_by_std(t) && crate::extra_keys::may_keep(cx, t);
     (views.expected && !views.spreads.is_empty())
-        || (views.unboxed && views.spreads.iter().any(keeps))
+        || (views.unboxes() && views.spreads.iter().any(keeps))
 }
 
 /// What live code converts an `any` to whose objects may keep extra keys, if anything, what it
