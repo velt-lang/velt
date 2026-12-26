@@ -14,8 +14,8 @@ import { base64Encode } from "velt/encoding/base64";
 import { hexDecode, hexEncode } from "velt/encoding/hex";
 import { utf8Encode } from "velt/encoding/utf8";
 import { IoError } from "velt/io/error";
-import { ClientHandshake, FINISHED_DONE, HANDSHAKE_KEYS } from "velt/net/tls/client_handshake";
-import { ClientHandshake12, DONE12, SEND12 } from "velt/net/tls/client_handshake12";
+import { ClientHandshake } from "velt/net/tls/client_handshake";
+import { ClientHandshake12 } from "velt/net/tls/client_handshake12";
 import { clientHello, HelloInput, preferredSuites, X25519 } from "velt/net/tls/client_hello";
 import { parseClientHello } from "velt/net/tls/client_hello_parse";
 import { ServerHandshake } from "velt/net/tls/server_handshake";
@@ -28,6 +28,7 @@ import { KEY_ED25519, KEY_P256, KEY_P384, KEY_RSA } from "velt/net/tls/x509/algo
 import { Certificate } from "velt/net/tls/x509/certificate";
 import { describe, expect, it } from "velt/test";
 import * as v from "./server_keys_vectors.test";
+import { DONE12, FINISHED_DONE, HANDSHAKE_KEYS, SEND12 } from "velt/net/tls/client_steps";
 
 const CLIENT_PRIVATE = "49af42ba7f7994852d713ef2784bcbcaa7911de26adc5642cb634540e7ea5005";
 

@@ -1,0 +1,39 @@
+// velt/net (internal): reading and writing what is under a TLS stream (std/net/tls/fd_conn.velt), by
+// address: one of the reactor's sockets, or another TLS stream (`https:` through a proxy that is
+// itself reached with TLS). The results are std/net/fd_io.velt's.
+
+import { IoResult } from "velt/native/result";
+import * as fio from "velt/net/fd_io";
+import * as fs from "velt/net/fd_socket";
+import { isTls } from "velt/net/tls/fd_hook";
+import * as ops from "velt/net/tls/fd_ops";
+import { status } from "velt/net/tls/fd_reactor";
+
+/** Reads up to `n` bytes to `p` now: the count, 0 at the end, -1 when nothing has arrived. */
+export function readAt(under: u64, p: usize, n: usize): IoResult<i64> {
+  if (!isTls(under)) {
+    return fio.tryReadAt(under, p, n);
+  }
+  try {
+    return ops.tryReadAt(under, p, n);
+  } catch (e) {
+    return fs.failed(status(e), 0);
+  }
+}
+
+/** Writes what goes now of the `n` bytes at `p`: how many that was. */
+export function writeAt(under: u64, p: usize, n: usize): u64 {
+  return isTls(under) ? ops.tryWriteAt(under, p, n) : fio.tryWriteAt(under, p, n);
+}
+
+/** Queues the `n` bytes at `p`, copied, for the task's next wait: the bytes left to send. */
+export function writeLaterAt(under: u64, p: usize, n: usize): IoResult<u64> {
+  if (!isTls(under)) {
+    return fio.writeLaterAt(under, p, n);
+  }
+  try {
+    return ops.writeLaterAt(under, p, n);
+  } catch (e) {
+    return fs.failed(status(e), 0);
+  }
+}

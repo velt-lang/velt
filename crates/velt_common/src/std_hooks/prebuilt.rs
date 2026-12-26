@@ -459,6 +459,26 @@ const THREAD_SHARED: &[(&str, &[&str])] = &[
             "std/lang/hooks/worker_here",
         ],
     ),
+    // The TLS engine: the thread's marks of a transfer, of a queue of drops and of a walk through
+    // function values, which its own code and the program's hand on to each other in one call of
+    // it; where an error was thrown; and what an error's text is made with (the clock's buffer for
+    // the time, the marks of the value being printed, the translation cache of string positions).
+    (
+        TLS,
+        &[
+            "std/lang/hooks/clock_darwin",
+            "std/lang/hooks/clock_linux",
+            "std/lang/hooks/clock_win32",
+            "std/lang/hooks/drop_queue",
+            "std/lang/hooks/inspect_cycles",
+            "std/lang/hooks/inspect_layout_atoms",
+            "std/lang/hooks/inspect_layout_cache",
+            "std/lang/hooks/many_walk",
+            "std/lang/hooks/thrown_at",
+            "std/lang/hooks/transfer",
+            "std/lang/string/positions",
+        ],
+    ),
     // A `Mutex`'s waiting on Linux and an `RwLock`'s waiting writers and readers everywhere read
     // the clock (`#clock`): the thread's buffer for it; and each thread's record of `RwLock`
     // readers, which the executor and the blocking pool read.
@@ -579,6 +599,15 @@ const EXECUTOR_MODULES: &[&str] = &[
 /// their own, which it calls ([`calls_objects`]).
 pub const EXECUTOR: &str = "lang_hooks_sched";
 
+/// The modules of the TLS engine behind a handle, whose hooks one object serves ([`TLS`]): they
+/// share its code, all of the TLS engine and the crypto.
+const TLS_MODULES: &[&str] = &[TLS, "net_tls_engine_client", "net_tls_engine_server"];
+
+/// The object of the TLS engine, named by its first module: it serves the hooks of
+/// [`TLS_MODULES`]. What crosses is a handle, numbers, strings and addresses, so the sockets, the
+/// waits and the streams stay in the program (std/net/tls/fd_conn.velt).
+pub const TLS: &str = "net_tls_engine_handle";
+
 /// The modules of the executor on a JS host only (wasm32-unknown-unknown): the turns the host
 /// drives (sched_host.velt). On a JS host the executor's object serves their hooks too, and keeps
 /// their C functions the glue calls ([`kept_exports`]); on WASI, whose world can't compile them
@@ -592,13 +621,26 @@ pub fn executor_object(wasm: bool, release: bool) -> bool {
     wasm || !release
 }
 
+/// Whether a `release` or debug build for WebAssembly (`wasm`) or not links object `object`: the
+/// executor's as [`executor_object`] says, the TLS engine's ([`TLS`]) in debug builds only, as a
+/// release build compiles it into the program, and every other.
+pub fn linked_in(object: &str, wasm: bool, release: bool) -> bool {
+    match object {
+        EXECUTOR => executor_object(wasm, release),
+        TLS => !release,
+        _ => true,
+    }
+}
+
 /// The objects whose entry points object `object` calls natively, so that a program that links it
 /// links them too: the executor's calls the blocks of module state and std's writer, which keep
-/// state of their own that programs without the executor reach as well.
+/// state of their own that programs without the executor reach as well; the TLS engine's calls
+/// the waiting of a `Mutex`, whose table of waiting threads a process has one of.
 pub fn calls_objects(object: &str, wasm: bool) -> &'static [&'static str] {
-    match object == EXECUTOR && !wasm {
-        true => &[BLOCKS_MODULE_ENTRY, "lang_hooks_out_native"],
-        false => &[],
+    match object {
+        EXECUTOR if !wasm => &[BLOCKS_MODULE_ENTRY, "lang_hooks_out_native"],
+        TLS => &["lang_hooks_mutex_slow"],
+        _ => &[],
     }
 }
 
@@ -610,6 +652,7 @@ pub fn object_of(module_entry: &'static str, wasm: bool) -> &'static str {
     let wasm_only = HOST_MODULES.contains(&module_entry) || module_entry == BLOCKS_MODULE_ENTRY;
     match executor || wasm && wasm_only {
         true => EXECUTOR,
+        false if TLS_MODULES.contains(&module_entry) => TLS,
         false => module_entry,
     }
 }
@@ -645,6 +688,10 @@ pub fn kept_exports(object: &str, host: bool) -> &'static [&'static str] {
 /// serves module_blocks.velt and the JS host's modules too ([`object_of`]); builds there link
 /// none of [`NATIVE_ONLY`]'s, and on a JS host none of [`C_CALLERS`]'.
 pub fn for_target(object: &str, wasm: bool, host: bool) -> bool {
+    // A module another's object serves has none of its own.
+    if TLS_MODULES.contains(&object) && object != TLS {
+        return false;
+    }
     match wasm {
         true => {
             object == EXECUTOR
@@ -664,8 +711,8 @@ pub fn for_target(object: &str, wasm: bool, host: bool) -> bool {
 /// The objects no WebAssembly build links, whose programs load the modules instead, as before: a
 /// `Mutex`'s waiting, whose code reaches WASI's clock buffer, a thread-local value of a module the
 /// program loads too (its copy would be state of its own); and the start-up check's work, which
-/// WebAssembly's check, doing nothing, never calls.
-const NATIVE_ONLY: &[&str] = &["lang_hooks_mutex_slow", "lang_hooks_cpu_found"];
+/// WebAssembly's check, doing nothing, never calls; and the TLS engine, as there are no sockets.
+const NATIVE_ONLY: &[&str] = &["lang_hooks_mutex_slow", "lang_hooks_cpu_found", TLS];
 
 /// The objects that call C functions (weak references' and the cycle
 /// collector's `calloc`, weak references' `sched_yield`): no JS host
