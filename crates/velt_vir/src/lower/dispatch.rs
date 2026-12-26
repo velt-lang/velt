@@ -17,7 +17,7 @@ impl super::Cx<'_> {
     /// every implementation (`BorrowMut` if any of them modifies the param); `None` when
     /// nothing implements the interface.
     pub(in crate::lower) fn dyn_modes(&mut self, iface: DefId, slot: u32) -> Option<Vec<PassMode>> {
-        super::record::answer("dyn_modes", (iface, slot), || {
+        super::record::answer("dyn_modes", (iface, slot), |_| {
             self.find_dyn_modes(iface, slot)
         })
     }
@@ -38,12 +38,11 @@ impl super::Cx<'_> {
             ice("interface call on a non-interface")
         };
         let impls = self.impls_of(iface);
-        let hir_impls = &self.hir.all_impls();
-        let methods = idef.methods[slot as usize].default.into_iter().chain(
-            impls
-                .iter()
-                .map(|&i| hir_impls[i as usize].methods[slot as usize]),
-        );
+        let hir = self.hir;
+        let methods = idef.methods[slot as usize]
+            .default
+            .into_iter()
+            .chain(impls.iter().map(|&i| hir.imp(i).methods[slot as usize]));
         let mut join: Option<Vec<PassMode>> = None;
         for m in methods {
             // An implementation of a std module the program doesn't load, which a build by
@@ -77,13 +76,14 @@ impl super::Cx<'_> {
     /// Error type of a call through interface method `slot` of `iface<args>`: sema's
     /// `InterfaceMethodDef::throws` (in the interface's type params) with the `Dyn`'s args. A
     /// promise slot never throws: its implementations reject the promise instead.
-    fn slot_throws(&mut self, iface: DefId, slot: u32, args: &[TyId]) -> Option<TyId> {
+    pub(super) fn slot_throws(&mut self, iface: DefId, slot: u32, args: &[TyId]) -> Option<TyId> {
         let hir::Def::Interface(idef) = self.hir.def(iface) else {
             ice("interface call on a non-interface")
         };
         let t = idef.methods[slot as usize].throws?;
         let t = self.subst(t, args);
-        self.error_ty(Some(t))
+        let t = self.error_ty(Some(t))?;
+        self.slot_can_throw(iface, slot).then_some(t)
     }
 }
 
@@ -147,14 +147,14 @@ impl FnLower<'_, '_> {
             .first()
             .unwrap_or_else(|| ice("virtual call without receiver"));
         let cls = self.sub(recv.ty);
-        let TyKind::Adt(d, cargs) = self.cx.kind(cls) else {
+        let TyKind::Adt(d, _) = self.cx.kind(cls) else {
             ice("virtual call on a non-class receiver")
         };
         let method = self.cx.adt_def(d).vtable[slot as usize];
         let modes = method_modes(self.cx.fn_def(method));
-        let throws = self.cx.call_sig(self.cx.fn_def(method)).1;
-        let throws = throws.map(|e| self.cx.subst(e, &cargs));
-        let throws = self.cx.error_ty(throws);
+        // It may be a base class's, which has type arguments of its own.
+        let targs = self.cx.method_targs(method, cls);
+        let throws = self.cx.call_sig(method, &targs).1;
         // The method or an argument may replace or free the receiver where it was read from
         // (`XS[0].m(clear())` where `clear` empties a module array, `this.items[0].m(reset())`),
         // so it is stabilized as a class method's receiver is (`lower_args`): a receiver read

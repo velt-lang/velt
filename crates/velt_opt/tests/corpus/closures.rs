@@ -59,11 +59,7 @@ fn closure_fold() -> Case {
     fb.assign(b2, p, bin(BinOp::PtrAdd, copy_local(xs), copy_local(off)));
     fb.assign(b2, code, Rvalue::Use(copy_place(through(f, clo, 0))));
     fb.assign(b2, cenv, Rvalue::Use(copy_place(through(f, clo, 1))));
-    let callee = Callee::Ptr {
-        target: copy_local(code),
-        params: vec![Ptr, I64, I64],
-        ret: I64,
-    };
+    let callee = Callee::ptr(copy_local(code), vec![Ptr, I64, I64], I64);
     let args = vec![copy_local(cenv), copy_local(acc), copy_place(deref(p, I64))];
     let b = fb.call(b2, callee, args, Some(next));
     let b = env.print(&mut fb, b, copy_local(next), I64);

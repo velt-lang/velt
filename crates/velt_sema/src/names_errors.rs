@@ -6,12 +6,12 @@
 //! A program that reads or writes a member by a key known only at run time, of an `any` or of a
 //! record (which may view an error), may get at the array: then the field may hold anything.
 
+use crate::units::asked::Question;
 use velt_syntax::ast::{self, Expr, ExprKind as E, Lit, ObjectProp as P, TypeExpr};
 use velt_syntax::ast::{TypeExprKind as T, VarDecl};
 use velt_syntax::visit::{walk_module, Visit};
 
 use crate::any_iface_sites::std_def;
-use crate::body::lazy_std::walked;
 use crate::ctx::Ctx;
 use crate::defs::{DefInfo, FieldInfo};
 use crate::hir::{self, Callee, Def, DefId, TyId};
@@ -81,12 +81,12 @@ fn find_reasons(cx: &Ctx) -> Option<Vec<TyId>> {
             _ => known = false,
         }
     };
-    // Of std's unit, only the code the program has: reading another definition decodes it.
-    for i in walked(cx, cx.defs.len()) {
+    // None of std's unit: reading a definition of it decodes it.
+    for i in cx.defs_past_std_unit(Question::Pass).map(|d| d.0 as usize) {
         if std_def(cx, DefId(i as u32)) {
             continue;
         }
-        match &cx.defs[i] {
+        match cx.defs.get(i).and_then(|d| d.as_ref()) {
             Some(Def::Fn(f)) => crate::visit::exprs(&f.body.block, &mut look),
             Some(Def::Global(g)) => crate::visit_ref::exprs_in(&g.init, &mut look),
             Some(Def::Adt(a)) => {
@@ -100,7 +100,7 @@ fn find_reasons(cx: &Ctx) -> Option<Vec<TyId>> {
         }
     }
     // Initializers as they were checked, which are no definition's body.
-    for i in walked(cx, cx.info.len()) {
+    for i in cx.defs_past_std_unit(Question::Pass).map(|d| d.0 as usize) {
         if std_def(cx, DefId(i as u32)) {
             continue;
         }

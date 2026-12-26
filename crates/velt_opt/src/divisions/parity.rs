@@ -78,12 +78,12 @@ impl<'a> Parity<'a> {
         match op {
             Operand::Const(Const::Int(v), _) => {
                 let bits = ty.scalar_size().unwrap_or(8) * 8;
-                let z = if *v == 0 {
+                let z = if v.get() == 0 {
                     bits
                 } else {
-                    v.trailing_zeros().min(bits)
+                    v.get().trailing_zeros().min(bits)
                 };
-                self.number(Expr::Const(*v, bits), z)
+                self.number(Expr::Const(v.get(), bits), z)
             }
             Operand::Copy(p) if p.proj.is_empty() && self.usage.is_register(p.local) => {
                 match self.local.get(&p.local) {

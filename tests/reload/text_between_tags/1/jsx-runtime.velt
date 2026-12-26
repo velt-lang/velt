@@ -1,0 +1,48 @@
+// A JSX runtime that writes its elements as text.
+export type Child = string | number | Element;
+export type AttrValue = string | number | null;
+
+export class Element {
+  html: string;
+  constructor(html: string) {
+    this.html = html;
+  }
+}
+
+export type IntrinsicElements = { p: { class?: string }; li: { class?: string } };
+export type ElementChildrenAttribute = { children: {} };
+
+function text(children: Child[]): string {
+  let out = "";
+  for (const c of children) {
+    out += c instanceof Element ? c.html : String(c);
+  }
+  return out;
+}
+
+export function jsx(
+  tag: string,
+  names: string[],
+  values: AttrValue[],
+  children: Child[],
+  key: string | null,
+): Element {
+  let attrs = "";
+  for (let i = 0; i < names.length; i++) {
+    attrs += ` ${names[i]}=${values[i]}`;
+  }
+  return new Element(`<${tag}${attrs}>${text(children)}</${tag}>`);
+}
+
+export function Fragment(children: Child[], key: string | null): Element {
+  return new Element(text(children));
+}
+
+export function jsxComponent<P>(
+  component: (props: P) => Element,
+  props: P,
+  key: string | null,
+  name: string,
+): Element {
+  return component(props);
+}

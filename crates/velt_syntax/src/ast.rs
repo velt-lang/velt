@@ -8,6 +8,7 @@
 use velt_common::Span;
 
 mod blocks;
+mod body;
 mod decls;
 mod jsx;
 mod num_array;
@@ -15,6 +16,7 @@ mod type_level;
 mod type_parts;
 
 pub use blocks::*;
+pub use body::{note_left_out_read, take_left_out_read, Body};
 pub use decls::*;
 pub use jsx::*;
 pub use num_array::*;
@@ -234,7 +236,7 @@ pub struct GeneratorSpec {
 #[derive(Clone, Debug)]
 pub struct FnDecl {
     pub sig: FnSig,
-    pub body: Block,
+    pub body: Body,
     /// TypeScript-form overloads: the bodiless signatures written right before this
     /// implementation (`function f(a: string): A;` `function f(a: number): B;` then
     /// `function f(a: string | number): A | B { ... }`), in order. Calls choose among them;

@@ -62,10 +62,10 @@ impl super::Cx<'_> {
     /// Where an interface's tables hold their upcast targets: after its slots (the number of
     /// methods of its implementations, which all have the same).
     pub(super) fn upcast_base(&self, iface: velt_sema::hir::DefId) -> i128 {
-        self.hir
-            .all_impls()
-            .iter()
-            .find(|i| i.iface == iface)
-            .map_or(0, |i| i.methods.len() as i128)
+        super::record::answer("upcast_base", iface, |o| {
+            (self.hir.all_impls(o).iter())
+                .find(|i| i.iface == iface)
+                .map_or(0, |i| i.methods.len() as i128)
+        })
     }
 }

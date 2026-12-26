@@ -5,10 +5,12 @@
 //! as no code allocates it. So a name is taken into a set only when what it names now belongs there,
 //! and a debug compiler asks the same of every finished set.
 
+use std::collections::BTreeSet;
+
 use velt_sema::hir::{AdtKind, Def, DefId, TyId, TyKind};
 
 use super::{Boxing, Set, Sorted};
-use crate::lower::{ice, Cx};
+use crate::lower::{ice, record, Cx};
 
 /// What a set of types holds.
 #[derive(Clone, Copy, Debug)]
@@ -71,6 +73,24 @@ impl Cx<'_> {
         }
     }
 
+    /// The names of the program's types whose objects keep extra keys (`CountedSeed::keeping`);
+    /// those made around a placeholder of an earlier pass left out, as in `known_names`.
+    pub(super) fn keeping_types(&self) -> BTreeSet<String> {
+        if self.hir.extra_keys().is_empty() {
+            return BTreeSet::new();
+        }
+        let stale = self.stale_ph_types();
+        let types = (0..self.types.len()).filter(|&i| !stale.get(i).copied().unwrap_or(true));
+        // (A placeholder of this pass is no object type.)
+        let keeps = |t: &TyId| {
+            !self.is_ph(*t)
+                && matches!(self.raw_kind(*t), TyKind::Adt(d, _) if self.keeps_extras(*d))
+        };
+        (types.map(|i| TyId(i as u32)).filter(keeps))
+            .map(|t| self.type_key(t))
+            .collect()
+    }
+
     /// Does definition `d` belong in a set that holds `what`?
     pub(super) fn def_belongs(&self, d: DefId, what: HoldsDefs) -> bool {
         match (what, self.hir.def(d)) {
@@ -108,12 +128,18 @@ impl Cx<'_> {
             ("lock_values", &b.lock_values, Holds::Any),
         ];
         for (name, set, what) in sets {
-            if let Some(&t) = set.all().find(|&&t| !self.belongs(t, what)) {
+            if let Some(&t) = set
+                .all(record::between())
+                .find(|&&t| !self.belongs(t, what))
+            {
                 return Some((name, self.type_key(t)));
             }
         }
         let fns: &Sorted<TyId> = &b.set_fns;
-        if let Some(&t) = fns.all().find(|&&t| !self.belongs(t, Holds::Object)) {
+        if let Some(&t) = fns
+            .all(record::between())
+            .find(|&&t| !self.belongs(t, Holds::Object))
+        {
             return Some(("set_fns", self.type_key(t)));
         }
         let defs: [(&'static str, &Set<DefId>, HoldsDefs); 7] = [
@@ -126,7 +152,10 @@ impl Cx<'_> {
             ("dyn_to_any", &b.dyn_to_any, HoldsDefs::Ifaces),
         ];
         for (name, set, what) in defs {
-            if let Some(&d) = set.all().find(|&&d| !self.def_belongs(d, what)) {
+            if let Some(&d) = set
+                .all(record::between())
+                .find(|&&d| !self.def_belongs(d, what))
+            {
                 return Some((name, self.def_name(d)));
             }
         }

@@ -318,11 +318,7 @@ pub(crate) fn indirect() -> TestProgram {
         let b = fb.block();
         let n = fb.call(
             b,
-            Callee::Ptr {
-                target: copy_local(Local(0)),
-                params: vec![I64, I64],
-                ret: I64,
-            },
+            Callee::ptr(copy_local(Local(0)), vec![I64, I64], I64),
             vec![copy_local(Local(1)), copy_local(Local(2))],
             Some(Place::local(r)),
         );
@@ -366,11 +362,7 @@ pub(crate) fn indirect() -> TestProgram {
     );
     out.cur = out.fb.call(
         cur,
-        Callee::Ptr {
-            target: copy_local(fp),
-            params: vec![U32, I64],
-            ret: Unit,
-        },
+        Callee::ptr(copy_local(fp), vec![U32, I64], Unit),
         vec![int(1, U32), int(-123, I64)],
         None,
     );
