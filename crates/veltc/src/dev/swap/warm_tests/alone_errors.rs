@@ -1,9 +1,10 @@
-//! Programs with an error, of which one function is a stub first: the save that gives the function
-//! its body has the error, which the check of that function alone has to find or leave to the check
+//! Programs with an error, of which one function is a stub first, or lacks the statement the error is
+//! in: the save that gives the function its body has the error, which the check of that function alone has to find or leave to the check
 //! of the whole program.
 
 use super::super::warm_harness::bodies;
 use super::{Differential, Reload};
+use crate::driver::{self, BuildOptions, Session};
 
 /// `src` with the body at `at` a stub of the same length and lines, so that nothing after it moves,
 /// which gives and throws what callers see of the body where its type is written: nothing, or it
@@ -26,21 +27,77 @@ fn stubbed(src: &str, at: (usize, usize)) -> Option<String> {
     Some(format!("{}{out}}}{}", &src[..at.0], &src[at.1..]))
 }
 
-/// How the save of `src` over each of its stubbed versions that build went: how many, and those of
-/// them taken warm (`Differential` stops where the cold build has an error).
+/// Where a cold check of `src` finds its errors.
+fn errors(src: &str) -> Vec<usize> {
+    let mut sess = Session::new();
+    let opts = BuildOptions {
+        input: "main.velt".into(),
+        root_source: Some(src.to_string()),
+        ..BuildOptions::default()
+    };
+    let _ = driver::compile_for_jit(&mut sess, &opts);
+    let main = |s: &velt_common::Span| sess.sm.get(s.file).path.ends_with("main.velt");
+    let mut at: Vec<usize> = (sess.diagnostics.iter())
+        .filter(|d| d.is_error())
+        .filter_map(|d| d.labels.first().map(|l| l.span).filter(main))
+        .map(|s| s.lo as usize)
+        .collect();
+    at.sort_unstable();
+    at.dedup();
+    at
+}
+
+/// `src` without the statements that its errors `at` are in, spaces in their place: the innermost
+/// ones, or with `up` as many further out. Only statements of functions, whose bodies a save edits.
+fn without(src: &str, at: &[usize], up: usize) -> Option<String> {
+    use velt_syntax::{ast, visit};
+    struct Statements(Vec<(usize, usize)>);
+    impl<'a> visit::Visit<'a> for Statements {
+        fn stmt(&mut self, s: &'a ast::Stmt) {
+            self.0.push((s.span.lo as usize, s.span.hi as usize));
+        }
+    }
+    let (module, _) = velt_syntax::parse_file(velt_common::FileId(0), src);
+    let mut all = Statements(vec![]);
+    visit::walk_module(&module, &mut all);
+    let bodies = bodies(src);
+    let mut out = src.as_bytes().to_vec();
+    for &e in at {
+        let has = |&&(lo, hi): &&(usize, usize)| lo <= e && e < hi;
+        let body = bodies.iter().find(has)?;
+        let mut around: Vec<_> = (all.0.iter().filter(has))
+            .filter(|s| s.0 > body.0 && s.1 < body.1)
+            .collect();
+        around.sort_unstable_by_key(|s| s.1 - s.0);
+        let &&(lo, hi) = around.get(up)?;
+        out[lo..hi]
+            .iter_mut()
+            .filter(|b| **b != b'\n')
+            .for_each(|b| *b = b' ');
+    }
+    String::from_utf8(out).ok().filter(|_| !at.is_empty())
+}
+
+/// How the save of `src` over each of its versions without the error that builds went: how many, and
+/// those of them taken warm (`Differential` stops where the cold build has an error).
 fn saves(src: &str, name: &str) -> (usize, Vec<String>) {
     let (mut tried, mut wrong) = (0, vec![]);
-    for at in bodies(src).into_iter().take(6) {
-        let Some(before) = stubbed(src, at) else {
-            continue;
-        };
+    let at = errors(src);
+    let line = |at: usize| src[..at].lines().count();
+    let first = at.first().map_or(0, |&at| line(at));
+    let mut befores: Vec<_> = (0..3)
+        .filter_map(|up| Some((first, without(src, &at, up)?)))
+        .collect();
+    let stubs = bodies(src).into_iter().take(6);
+    befores.extend(stubs.filter_map(|at| Some((line(at.0), stubbed(src, at)?))));
+    befores.dedup_by(|a, b| a.1 == b.1);
+    for (line, before) in befores {
         let Some(mut d) = Differential::start_with(&[("main.velt", &before)], "main.velt", true)
         else {
             continue;
         };
         tried += 1;
         let run = std::panic::AssertUnwindSafe(|| d.reload(&[("main.velt", src)]));
-        let line = src[..at.0].lines().count();
         match std::panic::catch_unwind(run) {
             Ok(Reload::Refused(why)) => eprintln!("{name}:{line}: {why}"),
             Ok(Reload::Warm) => eprintln!("{name}:{line}: warm, and it builds"),
