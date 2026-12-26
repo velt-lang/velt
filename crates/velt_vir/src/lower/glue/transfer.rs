@@ -698,6 +698,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let one = self.unique_of(p.clone(), ty);
         self.branch(one, go, look);
         self.switch_to(look);
+        self.xfer_open(go);
         self.xfer_find(p, found.clone());
         let f = Operand::Copy(found);
         let n = self.cast_to(f.clone(), Ty::Ptr, Ty::U64);
