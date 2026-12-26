@@ -314,10 +314,11 @@ impl<'h> Cx<'h> {
         let mut out = FieldWrites::default();
         let hir = self.hir;
         let mut scans = Vec::new();
-        for def in hir.all_defs().iter() {
+        for (i, def) in hir.all_defs().iter().enumerate() {
             let mut s = Scan::default();
             match def {
                 hir::Def::Adt(a) => {
+                    self.scan_late_inits(DefId(i as u32), a, &mut out.late);
                     for f in &a.fields {
                         f.default.iter().for_each(|e| self.scan_expr(e, &mut s));
                     }

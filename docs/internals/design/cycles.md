@@ -312,6 +312,14 @@ an array's method was bound to, are older than the object that holds them, so th
 (`Cx::holds_older`). And a dynamic value leads to the types one is held at (`Facts::dyn_held`), not to
 those code only compares one with (`x as any[]`).
 
+And one of the cycle's links has to be written once others see the object it is in (`Link::later`,
+`boxing/refs.rs`): an array's element, a captured variable's cell, a field that some code writes
+after the constructor or that the constructor writes once it gave `this` away
+(`Cx::field_rewritten`). Any other link, a field only constructors set or a value a closure captured,
+leads to an object that was there before its holder was known, and a cycle can't have only those. So
+an iterator helper (`src.keys().map(f)`), whose class holds closures it was made with, costs nothing
+until one is stored where its closure finds it (`this.walk = src.keys().map((k) => this.size(k))`).
+
 Sema decides whether a program has the collector at all, before lowering knows which classes are
 counted (`lazy_std/live_counted.rs`, `Construct::Cycles`): where a live class lies on a cycle of
 classes by the types of their fields, or leads to one. Its edges are the same links, so a program
@@ -365,9 +373,10 @@ an object that finds none left stays in no set. Uniqueness tests and transfers c
 without the number.
 
 **Descriptors.** Each cycle-capable type gets a static descriptor
-`{ trace, dispose, drop_fields, free, hides, gone }`: the drop glue split where `obj_drop_body`
+`{ trace, dispose, drop_fields, block, hides, gone }`: the drop glue split where `obj_drop_body`
 (`crates/velt_vir/src/lower/glue/drop.rs`) separates the dispose call from the field drops, and
-`free` knowing the block's size. The weak core's trace function is the descriptor's first field,
+the bytes and header of the object's block, by which std gives it back (a function to free it would be
+one more per class). The weak core's trace function is the descriptor's first field,
 so weak maps work with either. A class without a dispose has 0 there.
 `hides` is 1 for a class that may hold references its trace glue does not report (a function, an
 `any`, an interface value, a promise): only the recount after a dispose reads it (below).
@@ -538,7 +547,7 @@ reads its count: at 1 the reference that led there is the only one, and the elem
 the owner's (`Cx::traced_in_place`). An array with more references is visited itself (below). A program with weak references visits every
 counted array itself: the weak core walks the same glue and marks the blocks on the way to a key.
 
-**Blocks.** A shared array (one alias anywhere in the program, `const ks = n.kids`, makes every array
+**Blocks.** A closure's environment, a captured variable's cell, a shared array (one alias anywhere in the program, `const ks = n.kids`, makes every array
 of that element type counted), a shared record and a shared object of an object type are counted
 blocks of their own, of no class: no slot, in no set. A collection looks through them. Their trace
 glue has an entry in the program's table with the word 1 in place of a descriptor (`BLOCK`; lowering
@@ -546,7 +555,8 @@ lists the types trace glue reports that lead to a tracked class, but no lock-set
 the subtraction meets such a block it takes the block's count and traces what it holds; each reference
 to it found lowers that count, as an object's. A block with a count left is referenced from outside, so
 what it holds is live. The collection keeps these counts in a table by address
-(`cycles_blocks.velt`), made when it meets the first block and dropped before anything is freed: a
+(`cycles_blocks.velt`), made when it meets the first block and dropped before anything is freed (a block with one reference
+needs no count: it is traced as a part of what refers to it, each time that is traced): a
 collection that meets none, and a program that collects nothing, allocate nothing for it. A block is
 never freed by the collection itself: the garbage objects that hold it release it as their fields drop.
 
@@ -565,8 +575,8 @@ objects was released while shared. These cycles are not freed yet (#3119 step D)
 | Cycle through | Why |
 |---|---|
 | shared arrays, records or objects of object types only (`const o: Obj = { next: null }; o.next = o`), also when an object of a tracked class hangs off the cycle or holds it | they are in no set, so no collection starts from them, and one that frees their holder leaves them |
-| objects of a tracked class, when only a block of the cycle was released while shared (`return a.kids` out of the function that made the cycle, and the array dropped later) | as above: no member joined a set |
-| a closure's environment (`a.f = () => a.v`) or a captured variable's cell | it is a counted block whose trace glue is built only in a program with weak references |
+| objects of a tracked class, when only a block of the cycle was released while shared (`return a.kids` out of the function that made the cycle, and the array dropped later; `const a = new A(() => a.n)`, where the variable the closure captured holds the object and nothing else ever did) | as above: no member joined a set |
+| closures and the variables they capture alone (`let f = () => f()`), without an object of a tracked class | as for arrays: no collection starts from them |
 | a class whose dispose is also called explicitly or may keep `this`, and every class of its hierarchy | not tracked: its objects change their table when the dispose has run (`dispose_keeps.rs`) |
 | a function in an `any` | its trace glue reports nothing here |
 | a field of an interface type nothing reads, holding an object of a class the program never shares (`im.back = b; b.q = im`) | the class is not counted, so its value is in a box of the interface value's own, which `trace_iface` leaves out; once the program reads the field the class is counted and the cycle is freed |
