@@ -1,0 +1,59 @@
+// `Object.prototype.toString` of a proxy held as `any`: its `[Symbol.toStringTag]`, read through
+// the proxy as its `get` trap gives it, else what its target is, where a `Date`, an `Error` or a
+// `RegExp` is not seen through a proxy.
+class Z {
+  v = 1;
+}
+class Tagged {
+  get [Symbol.toStringTag](): string {
+    return "Zed";
+  }
+}
+// Its own tag, whatever it says.
+class Dated {
+  get [Symbol.toStringTag](): string {
+    return "Date";
+  }
+}
+const tag = (x: any): string => Object.prototype.toString.call(x);
+const plain = (x: any): any => new Proxy(x, {});
+
+// No trap.
+console.log(tag(plain(new Z())), tag(plain(new Tagged())), tag(plain({ a: 1 })));
+console.log(tag(plain([1])), tag(plain(() => 1)), tag(plain(new Map<string, number>())));
+console.log(tag(plain(new Date(0))), tag(plain(new TypeError("t"))), tag(plain(/a/)));
+console.log(tag(new Date(0)), tag(new TypeError("t")), tag(/a/), tag(plain(plain([1]))));
+
+console.log(tag(new Dated()), tag(plain(new Dated())), tag(plain(plain(new Date(0)))));
+
+// A trap that gives another tag, one that hides the target's, one that reads it.
+const given = (x: any, t: unknown): any =>
+  new Proxy(x, {
+    get(_target: any, key: any): any {
+      return key === Symbol.toStringTag ? t : undefined;
+    },
+  });
+console.log(tag(given(new Z(), "Trap")), tag(given({ a: 1 }, "Trap")), tag(given([1], "Trap")));
+console.log(tag(given(new Date(0), "Trap")), tag(plain(given(new Z(), "In"))));
+console.log(tag(given(new Tagged(), undefined)), tag(given(new Tagged(), 5)), tag(given([1], 5)));
+console.log(tag(given(new Dated(), undefined)), tag(given(new Error("e"), 1)));
+const keys: string[] = [];
+const asked: any = new Proxy(new Tagged(), {
+  get(target: any, key: any, self: any): any {
+    keys.push(String(key));
+    return Reflect.get(target, key, self);
+  },
+});
+console.log(tag(asked), keys);
+
+// What the trap throws is caught.
+const bad: any = new Proxy(new Z(), {
+  get(): any {
+    throw new RangeError("no tag");
+  },
+});
+try {
+  console.log(tag(bad));
+} catch (e) {
+  console.log(e instanceof RangeError ? e.message : "?");
+}
