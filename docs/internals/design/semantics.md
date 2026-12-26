@@ -232,7 +232,9 @@ box, count and all, is made in the caller's frame (`frame_literals.rs`, #7470), 
 object costs no block because of code far from the call. Whether a function keeps a parameter is asked
 of the checked program (`kept_params.rs`): it may only read and write the object's fields, test it for
 `null`, and give it to functions that don't keep it either. The count starts at 2, so no release in
-the call is the last one; the caller drops the fields at the end of the statement. Not in `velt dev`,
+the call is the last one; the caller drops the fields at the end of the statement. That holds for a
+function that owns its parameter too (one that takes the object apart with default values): it
+releases the object once more than it retains it, and 1 is left. Not in `velt dev`,
 where an edit may give the caller a version of the function that keeps the object.
 
 **Why the count lives at `-8`:** a pointer to a boxed value is exactly the pointer the borrow
@@ -401,7 +403,9 @@ reaches it through one of the places above, never through a runtime hook of its 
 - **Module state** is not a boundary: a closure stored in a module-level variable is called by
   tasks on several workers and shares its captured cells with the task that stored it, as in
   Node. Every task that reaches module state holds the module lock for the whole of each poll
-  from its first access on (`std/lang/hooks/sched_module.velt`), so those uses never overlap;
+  from its first access on (`std/lang/hooks/sched_module.velt`), so those uses never overlap. So
+  does a foreign loop's code between its `runReady()`s and calls of C, and a task that it starts
+  while it holds the lock (a microtask, a `then`, a timer);
   the debug cell check (`std/lang/hooks/sched_cells.velt`) aborts on a use of a guarded cell
   without the lock.
 - **Isolates** (#5224). `installOnWorkers(value)` (velt/task) takes a snapshot of module state,
@@ -421,7 +425,9 @@ reaches it through one of the places above, never through a runtime hook of its 
   and by the tasks in its isolates (`std/lang/hooks/sched_isolate_blocks.velt`): once its installs
   are released, each worker drops its copy with its last task, and the last of them the snapshot.
   A task std starts for itself (the timer of an `AbortSignal.timeout`) is in no isolate, so it
-  keeps no copy.
+  keeps no copy. A variable of the root file that is declared after the install has no value in the
+  snapshot: code on the workers that reads it is an error (`local_async/worker_unready.rs`), or
+  stops there when the check doesn't see the order.
 - **Which closures cross.** A closure passed to an unknown callee (a function value, an interface
   method, an overridden method) crosses when a value that crosses holds its function type
   (`ownership/local_async/types.rs`). A callback that spawns its argument is followed per call

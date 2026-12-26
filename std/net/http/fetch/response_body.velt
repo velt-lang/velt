@@ -7,7 +7,7 @@ import { utf8DecodeLossy, utf8Encode } from "velt/encoding";
 import { collect, impliedType } from "velt/net/http/fetch/body";
 import { BodyStream } from "velt/net/http/fetch/body_stream";
 import { Headers } from "velt/net/http/fetch/headers";
-import { Fetched } from "#http-transport";
+import { FetchedBody } from "velt/net/http/fetch/fetched_body";
 import { BodyKind, ResponseParts } from "velt/net/http/fetch/parts";
 import { tee } from "velt/net/http/fetch/tee";
 import { Response } from "velt/net/http/fetch/response";
@@ -179,6 +179,8 @@ class ResponseChunks implements AsyncIterator<u8[], IoError | AbortError> {
     if (opened != null) {
       await opened.return();
       this.body.drained = true;
+      // As in Node, at once: also while the response lives, which still has its head.
+      this.body.fetched?.close();
     }
     return iteratorDone();
   }
@@ -304,9 +306,9 @@ function connectionNames(list: string[]): string[] {
  * body nobody finished reading.
  */
 class Held {
-  fetched: Fetched;
+  fetched: FetchedBody;
 
-  constructor(fetched: Fetched) {
+  constructor(fetched: FetchedBody) {
     this.fetched = fetched;
   }
 

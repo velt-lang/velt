@@ -21,10 +21,12 @@ const MIN_ARENA: usize = 4 << 20;
 /// Generous bytes of unoptimized code (and data) per VIR statement, to size later arenas.
 const BYTES_PER_STATEMENT: usize = 512;
 
-/// A compiled version: its module (owning the code), and by function index in the program the
-/// address of the code it defines and of the trampoline it defines.
+/// A compiled version: by function index in the program the address of the code it defines and of
+/// the trampoline it defines. Its module is dropped, which leaves the code where it is
+/// (`cranelift_jit`: memory that may be running is never freed).
 pub(crate) struct Version {
-    pub module: JITModule,
+    /// The bytes that stay for the life of the process: code, data, and what describes them.
+    pub bytes: usize,
     pub code: Vec<Option<usize>>,
     pub trampolines: Vec<Option<usize>>,
     /// The address of each of [`Inputs::wanted_statics`].
@@ -103,10 +105,14 @@ pub(crate) fn compile(
         .map_err(|e| format!("codegen: finalizing JIT code: {e}"))?;
     timings.push(("finalize", start.elapsed()));
     let start = Instant::now();
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut bytes = built.code_bytes + program.statics.iter().map(|s| s.bytes.len()).sum::<usize>();
     #[cfg(all(windows, target_arch = "x86_64"))]
     unwind.register(&module)?;
     #[cfg(unix)]
-    crate::unwind::jit_systemv::register(&module, &built.unwind)?;
+    {
+        bytes += crate::unwind::jit_systemv::register(&module, &built.unwind)?;
+    }
     timings.push(("unwind", start.elapsed()));
     #[cfg(unix)]
     if debug_info {
@@ -114,7 +120,7 @@ pub(crate) fn compile(
         let addresses: Vec<u64> = (built.unit.functions.iter())
             .map(|f| module.get_finalized_function(f.id) as u64)
             .collect();
-        crate::debug_info::jit::register(program, &built.unit, &addresses)?;
+        bytes += crate::debug_info::jit::register(program, &built.unit, &addresses)?;
         timings.push(("debug info", start.elapsed()));
     }
     // Debuggers read JIT line tables on Unix only.
@@ -132,7 +138,7 @@ pub(crate) fn compile(
         .map(|(i, id)| (i, module.get_finalized_data(id).0 as usize))
         .collect();
     Ok(Version {
-        module,
+        bytes,
         code,
         trampolines,
         statics,

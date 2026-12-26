@@ -38,6 +38,7 @@ import * as id from "./sched_id";
 import * as jn from "./sched_join";
 import * as mk from "./sched_make";
 import * as m from "./sched_mem";
+import * as mod from "./sched_module";
 import * as node from "./sched_node";
 import * as lost from "./sched_node_lost";
 import * as pt from "./program_thread";
@@ -68,6 +69,11 @@ export function post(job: usize, ctx: usize): void {
 function made(g: usize, job: usize, ctx: usize): usize {
   // The executor's reference only: no handle.
   const k = mk.task(g, fnAddress(jobPoll), 0, 0, 0, 16, 1);
+  if (mod.heldOutside()) {
+    // Made by code that reached module state: what the task runs may use a closure from there, whose
+    // variables every user changes under the module lock.
+    t.flags(k, t.TOUCHED, 0);
+  }
   // Queued by no turn of the program's (sched_turn_work.velt `S_FRESH`).
   tf.freshTask(k);
   const at = m.ld(k + t.T_ROOT);
@@ -233,6 +239,7 @@ export function start(f: usize, rdrop: usize, rejecting: bool): void {
   m.st(e + t.E_CURRENT, k);
   node.firstRun(k, n);
   m.st(e + t.E_CURRENT, 0);
+  mod.firstRunDone();
   push(g, k);
 }
 

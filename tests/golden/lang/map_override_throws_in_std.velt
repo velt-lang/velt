@@ -1,0 +1,31 @@
+// check: no leaks
+// What an override of a Map throws reaches the `catch` where std was given the map: the values of a
+// ParsedArgs, the parameters of a generator's Session (#7501).
+import { ParsedArgs } from "velt/cli";
+import { Session } from "velt/generate";
+
+class Conf extends Map<string, string[]> {
+  override get(k: string): string[] | undefined {
+    if (k === "bad") {
+      throw new RangeError("no such option");
+    }
+    return super.get(k);
+  }
+  override has(k: string): boolean {
+    throw new RangeError("asked");
+  }
+}
+const p = new ParsedArgs([], [], [], new Conf([["a", ["1"]]]), new Map<string, string>(), []);
+console.log(p.get("a"));
+try {
+  console.log(p.get("bad"));
+} catch (e) {
+  console.log(String(e));
+}
+const s = new Session("x");
+s.params = new Conf();
+try {
+  console.log(s.instance("f", []));
+} catch (e) {
+  console.log(String(e));
+}
