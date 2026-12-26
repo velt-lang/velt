@@ -4,7 +4,8 @@
 //! one; the next version refuses it. Anything else is refused, as before.
 //!
 //! Each place gives a warning of its own ([`WARNED`]) and [`merge`] leaves one a file, with how many
-//! places it has: a check may be made again, or kept, in parts.
+//! places it has: a check may be made again, or kept, in parts. Of a package that was fetched, whose
+//! files are not the user's to mend, the driver leaves one line ([`one_a_package`]).
 //!
 //! A type parameter there that nothing else says ([`error_only`]: the `E` of
 //! `transaction<T, E>(f: () => Promise<T, E>): Promise<T> throws DbError | E`) is `Error`.
@@ -286,6 +287,32 @@ pub(crate) fn warned(span: Span, note: String) -> Diagnostic {
 
 fn at(d: &Diagnostic) -> Option<Span> {
     d.labels.first().map(|l| l.span)
+}
+
+/// Of the warnings in the files of a package (`package`: how to name it, for one that was fetched), one
+/// line for each package, without a place. Those of other files stay, one a file.
+pub fn one_a_package(
+    diags: &mut Vec<Diagnostic>,
+    mut package: impl FnMut(FileId) -> Option<String>,
+) {
+    merge(diags);
+    let mut named: Vec<String> = vec![];
+    diags.retain_mut(|d| {
+        let ours = d.severity == Severity::Warning && d.message.starts_with(WARNED);
+        let Some(name) = at(d).filter(|_| ours).and_then(|s| package(s.file)) else {
+            return true;
+        };
+        if named.contains(&name) {
+            return false;
+        }
+        d.message = format!(
+            "the package `{name}` names errors in types, as in `Promise<T, MyError>`: it needs a newer version before the next velt"
+        );
+        d.labels.clear();
+        d.notes.clear();
+        named.push(name);
+        true
+    });
 }
 
 /// One warning a file of those of each place, at the first, with their number.

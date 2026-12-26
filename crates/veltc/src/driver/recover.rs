@@ -171,6 +171,7 @@ fn check_recovering_once(
         let found = (diags.into_iter())
             .filter(|d| primary_span(d).is_none_or(|span| !broken.contains(&span.file)));
         sess.diagnostics.extend(found);
+        super::error_arguments::settle(sess, opts);
     }
     sess.record("sema", t);
     Ok((loaded, Err(BuildError::Diagnostics), vec![]))
