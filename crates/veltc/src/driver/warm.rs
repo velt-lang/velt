@@ -205,6 +205,19 @@ fn warm_inner(
     }
 }
 
+/// Gives the closures of `checked` the numbers they had in the version before
+/// (`Session::closures_before`), once.
+pub(super) fn number_closures(sess: &mut Session, checked: &mut hir::Program) {
+    if sess.closures.is_some() {
+        return;
+    }
+    if let Some(before) = &sess.closures_before {
+        let t = Instant::now();
+        sess.closures = Some(before.renumber(checked, &sess.sm).into());
+        sess.record("closures", t);
+    }
+}
+
 /// The interface summary of `checked`, where the session asks for one and has none yet.
 pub(super) fn summarize(sess: &mut Session, checked: &hir::Program) {
     if (sess.interfaces.as_ref()).is_some_and(|s| *s == Default::default()) {
@@ -245,9 +258,21 @@ fn lower_warm(
     sess: &mut Session,
     opts: &BuildOptions,
     kept: &velt_sema::KeptCheck,
-    checked: hir::Program,
+    mut checked: hir::Program,
     (files, edited): (Vec<velt_common::FileId>, Option<Vec<(String, String)>>),
 ) -> Result<Option<vir::Program>, BuildError> {
+    match (&edited, &sess.closures_before) {
+        // The last version's program, whose closures have their numbers.
+        (None, Some(before)) => {
+            let Some(names) = before.with_literals(&checked, &sess.sm, &files) else {
+                sess.warm_refused = Some("closures that differ in a literal changed places".into());
+                sess.kept_lowering = None;
+                return Ok(None);
+            };
+            sess.closures = Some(names.into());
+        }
+        _ => number_closures(sess, &mut checked),
+    }
     if edited.is_some_and(|edited| other_interfaces(sess, &checked, &edited)) {
         return Ok(None);
     }

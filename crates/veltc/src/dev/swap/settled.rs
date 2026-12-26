@@ -181,7 +181,11 @@ mod tests {
             details: false,
         };
         // As `velt dev` builds the first version: like those after it.
-        let mut sess = cold_session(flags, &velt_vir::CountedSeed::default());
+        let mut sess = cold_session(
+            flags,
+            &velt_vir::CountedSeed::default(),
+            &Default::default(),
+        );
         let first = crate::driver::compile_for_jit(&mut sess, &opts).expect("v1");
         let mut session = DevSession::new(&crate::dev::process_statics::symbol_table());
         session.load(&first).expect("load");
@@ -197,6 +201,7 @@ mod tests {
             kept_lowering: None,
             dev_program: None,
             ahead: Default::default(),
+            closures: sess.closures.take().unwrap_or_default(),
         };
         std::fs::write(&main, read).unwrap();
         let mut reload = |load: &dyn Fn() -> Result<(), String>| {
@@ -253,7 +258,11 @@ mod tests {
             verbose: false,
             details: false,
         };
-        let mut sess = cold_session(flags, &velt_vir::CountedSeed::default());
+        let mut sess = cold_session(
+            flags,
+            &velt_vir::CountedSeed::default(),
+            &Default::default(),
+        );
         let first = crate::driver::compile_for_jit(&mut sess, &opts).expect("v1");
         let mut session = DevSession::new(&crate::dev::process_statics::symbol_table());
         session.load(&first).expect("load");
@@ -270,6 +279,7 @@ mod tests {
             kept_lowering: sess.kept_lowering.take(),
             dev_program: Some(first).zip(sess.debug_kept.take()),
             ahead: Default::default(),
+            closures: sess.closures.take().unwrap_or_default(),
         };
         let mut save = |carried: &mut Carried, now: &str, next: Option<&str>| {
             std::fs::write(&main, now).unwrap();

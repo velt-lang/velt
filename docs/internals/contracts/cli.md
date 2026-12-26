@@ -835,7 +835,7 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
     requests run the new code, work already in flight finishes on the old code. Printed:
     `velt dev: hot-swapped <n> function(s) in <ms> ms`. Edits that live state could not survive
     (a struct/class layout or a closure's captures changed, a function's signature changed,
-    `main` changed, a function live values may still call was removed, closures were reordered)
+    `main` changed, a function live values may still call was removed)
     start a new host instead: `velt dev: restarted (<reason>) in <ms> ms`, e.g.
     `restarted (Point gained a field)`. A failed build keeps the program running, as above. A
     host that dies (or stops answering) while it takes a change is replaced by a new host

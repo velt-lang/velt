@@ -58,6 +58,7 @@ mod call_sigs;
 mod callables;
 mod check_work;
 mod class_views;
+mod closure_names;
 pub mod closure_sites;
 mod collect;
 mod contained_closures;
@@ -262,6 +263,7 @@ pub fn node_global_names() -> impl Iterator<Item = &'static str> {
     body::expr::NODE_GLOBALS.iter().map(|(n, _)| *n)
 }
 pub use check_work::{check_work, CheckWork};
+pub use closure_names::ClosureNames;
 pub use dispatch::{instantiation_work, InstantiationWork};
 pub use generating::{check_generating, check_generating_kept, Checked};
 pub use kept::{KeptCheck, PendingKept, Refused};

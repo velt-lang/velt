@@ -136,7 +136,7 @@ finish on the old code: the right behavior for a server.
 key. It restarts when a type changed whose values may be alive ("What counts as the same type"), a
 closure's environment layout changed, a function's signature changed (old frames would call the new
 code with the old ABI), `main`'s already-executed part changed, a key that live data may still
-reference disappeared, closures were renumbered, an ambiguous key changed, or a value would be
+reference disappeared, a closure has the number of another, an ambiguous key changed, or a value would be
 represented differently (a class one version counts and the other does not, closures that gain or
 lose an identity). Everything else swaps: function bodies, handler logic, new functions and types,
 string and constant changes, and async bodies (through pinning). Module state is kept, but for the
@@ -144,7 +144,7 @@ values whose initializers changed, which are made again (decision 2).
 
 **Stable function keys.** A function's key does not depend on compilation order: generic
 instances spell out their type arguments (`sum<i64>`), glue is keyed by its type's name, and
-closures are `<fn>::{closure#N}` (stable while the closures in a function keep their order).
+closures are `<fn>::{closure#N}`, which each keeps over the versions (below).
 A type is spelled by what it is made of, never by a number a check gave it, and a larger part of it
 that is mentioned again is written once: `{ p: #0={ … }; q: #0 }` (velt_vir
 `lower/type_spelling.rs`).
@@ -266,14 +266,19 @@ order, each with its message:
 | a signature changed | `the signature of greet changed` |
 | one of `main`'s keys changed | `main changed (it already ran)` |
 | a key whose address was taken disappeared, or is used no more (a warm version keeps it) | `f was removed, but live values may still call it` |
-| the number of closures in a function changed, and an existing one with it; or one's code is now what another one's was (two changed places, or the first went and one came after the last) | `closures in f were added or reordered` |
+| a closure's code is now what another one's of its function was (the names below were not kept) | `closures in main were added or reordered` |
 
 Otherwise the changed and new keys are compiled, plus every function that refers to a recompiled
 pinned function, plus the functions the module state's block is reached through when an
 initializer runs again (decision 2).
 
-A closure that moved and was edited in the same save can't be told from an edit, where a function has
-as many closures as before: it swaps, and a value made before runs what has its closure's number now.
+**Closures keep their numbers.** A new version's closures are numbered in the order of the source by
+the check, and renamed before it is lowered (velt_sema `closure_names.rs`): one with the text and the
+captures of one the version before had takes that one's number, wherever it is now; one left between
+the same two neighbours is taken for the one that was edited there; any other gets a number no version
+has used in that function. So a closure written before others leaves them alone, and a value made
+before runs its own code. One taken out restarts the program, as a live value may still call it. The
+warm and the cold check of a save are given the same numbers.
 
 **Supervisor and host** ([rt_abi_async.md §13](../contracts/rt_abi_async.md)): after `go`, the
 host keeps its build-report connection; on a change the supervisor sends `reload` there, the host

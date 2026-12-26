@@ -452,6 +452,7 @@ reload_goldens! {
     closed_server_exits
     closure_captures
     closure_moved_async
+    closure_numbers_kept
     closure_removed
     compile_error
     constant_in_component
