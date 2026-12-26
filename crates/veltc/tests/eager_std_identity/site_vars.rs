@@ -303,6 +303,18 @@ const KNOWN: &[(&str, Kind)] = &[
         "site_vars_identity/review_sp10.velt",
         Kind::Vir("Result<void, E1>::Ok"),
     ),
+    // One round more with variables, to the same VIR (#7271).
+    ("golden/lang/bounds_met_by_wider_bounds.velt", Kind::Rounds),
+    ("golden/lang/generator_expr_fewer_params.velt", Kind::Rounds),
+    ("golden/lang/module_arrow_fewer_fields.velt", Kind::Rounds),
+    ("golden/lang/nested_fn_before_local.velt", Kind::Rounds),
+    ("golden/lang/object_type_generic_alias_rejects.velt", Kind::Rounds),
+    ("golden/lang/object_type_two_places_rejects.velt", Kind::Rounds),
+    // The promise of a rejected `any` is started by another function of std's (#7271).
+    (
+        "golden/lang/rejected_closure_object_panics.velt",
+        Kind::Vir("static# align= \" at std/lang/hooks/sched.velt::\""),
+    ),
 ];
 
 /// Where the VIR starts in what [`vir`] returns for a program that builds.
