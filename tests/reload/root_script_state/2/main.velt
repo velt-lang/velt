@@ -1,7 +1,7 @@
 // A root file with top-level statements and module state (#1438): its `main` initializes the
-// file's slots where they stand. A swapped-in version's `main` does not run again, so its slots
-// are initialized when its code first reaches them (`ModuleDesc.rest`): the handler works after
-// the swap, with no `ReferenceError`, and reads the new static initializer's value.
+// file's slots where they stand. A swapped-in version's `main` does not run again: the handler
+// works after the swap, with no `ReferenceError`, reads the new static initializer's value, and
+// `hits` goes on (a restart, in `--exe` mode, starts it over).
 import { serve } from "http-server";
 
 let hits = 0;

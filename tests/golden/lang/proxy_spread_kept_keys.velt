@@ -1,0 +1,58 @@
+// check: no leaks
+// A spread of an object converted from an `any`, a view of it in a program with a `Proxy`, copies the keys
+// its type lacks, and so does an object rest and a spread of the copy (#7272).
+
+function copies() {
+  type D = { y: number };
+  const a: any = { y: 1, s: 5 };
+  const d: D = a;
+  const e = { ...d, z: 1 };
+  console.log(e, Object.keys(e), JSON.stringify(e), "s" in e);
+  console.log({ k: 0, ...d }, { ...d, y: 3 }, { ...{ ...d }, w: 2 });
+  const { y, ...rest } = d;
+  console.log(y, rest);
+  const px = new Proxy(d, {});
+  console.log({ ...px }, { ...px, q: 1 }, px.y);
+  const seen: string[] = [];
+  const tr = new Proxy(d, {
+    ownKeys: () => ["y"],
+    get: (t, k) => {
+      seen.push(String(k));
+      return Reflect.get(t, k);
+    },
+  });
+  console.log({ ...tr }, seen);
+  a.s = 6;
+  console.log({ ...d }, e, d);
+  const plain: D = { y: 9 };
+  console.log({ ...plain, z: 2 }, [d, plain].map((x) => ({ ...x, i: 0 })));
+  const g: any = { ...d };
+  console.log(g.s, Object.keys(g));
+}
+
+copies();
+
+function state() {
+  interface St {
+    count: number;
+    list: number[];
+  }
+  const src: any = { count: 1, list: [1, 2], extra: { deep: 1 }, note: "n" };
+  const st = src as St;
+  const handler: ProxyHandler<St> = {
+    set(t, k, v) {
+      (t as any)[k] = v;
+      return true;
+    },
+  };
+  const p = new Proxy(st, handler);
+  p.count = 5;
+  const next = { ...st, count: st.count + 1 };
+  console.log(next, st, { ...p, count: 0 });
+  function reduce(s: St): St {
+    return { ...s, count: s.count * 2 };
+  }
+  console.log(reduce(st), reduce(next), reduce(p));
+}
+
+state();
