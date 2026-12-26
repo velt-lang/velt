@@ -272,6 +272,7 @@ impl FnCx<'_, '_> {
         let e = called.as_ref().unwrap_or(e);
         let hint = hint.or_else(|| self.cond_spread_hint(e));
         let h = self.expr(e, hint, Want::Borrow);
+        self.spread_read.base = None;
         let h = self.held_to_first(h);
         let h = self.partial_own(h);
         if !record_ok && self.record_args(h.ty).is_some() {
@@ -344,6 +345,7 @@ impl FnCx<'_, '_> {
             Some(ProxyRead::Entries(p)) => (Some(p), false, None),
             None => (None, false, None),
         };
+        self.spread_read.base = Some((base.clone(), None));
         let (fields, kind) = self
             .cx
             .adt(d)
@@ -396,8 +398,8 @@ impl FnCx<'_, '_> {
         if let Some(p) = &proxy {
             self.note_proxy_order(p, &mut out, e.span, lets);
         }
-        if fields.is_empty() && crate::extra_keys::keeps(self.cx, d) {
-            self.fieldless_source = Some(base);
+        if fields.is_empty() && self.cx.spreads_extra_keys(d) {
+            self.spread_read.fieldless = Some(base);
         }
         if let (Some(f), Some(_)) = (out.first_mut(), &order) {
             f.2.proxy = order;
@@ -634,14 +636,17 @@ impl FnCx<'_, '_> {
                     // is present, as in JavaScript: into a temporary, after the spread sources.
                     Value::Prop(k, value) => {
                         let p = self.field_value(&k, value, expected, watched);
-                        let mode = if self.cx.is_copy(p.ty) {
-                            UseMode::Copy
-                        } else {
-                            UseMode::Move
-                        };
-                        let mut t = self.temp("<spread>", p, lets);
-                        set_place_mode(&mut t, mode);
-                        t
+                        // A constant is made only where it stays.
+                        match self.constant_part(&p) {
+                            true => p,
+                            false => {
+                                let copy = self.cx.is_copy(p.ty);
+                                let mut t = self.temp("<spread>", p, lets);
+                                let mode = if copy { UseMode::Copy } else { UseMode::Move };
+                                set_place_mode(&mut t, mode);
+                                t
+                            }
+                        }
                     }
                     prev => self.spread_value(prev, expected, watched, span, lets),
                 };
@@ -664,7 +669,16 @@ impl FnCx<'_, '_> {
                     };
                 }
                 if self.cx.ty.opt_payload(h.ty).is_none() {
-                    return h;
+                    // `f?: any`: its type holds `undefined` itself, and whether the source has it
+                    // is told apart. One a class declares is always there.
+                    let told = !src.own && (src.guard.is_some() || src.presence);
+                    let cond = self.source_guard(&src, span).filter(|_| told);
+                    let Some(cond) = cond else {
+                        return h;
+                    };
+                    let ty = h.ty;
+                    let prev = self.coerce(prev, ty);
+                    return self.spread_if(cond, h, prev, span);
                 }
                 // A target field that cannot hold `undefined` (`name: string` from a
                 // `Partial<U>`'s `name?: string`) keeps the earlier value when the source holds
@@ -748,19 +762,6 @@ impl FnCx<'_, '_> {
                 }
             }
         }
-    }
-}
-
-/// The parts of a field's spread value, earliest first (an `Over` unfolds into what it is
-/// over, then itself).
-pub(super) fn chain(v: Value) -> Vec<Value> {
-    match v {
-        Value::Over(h, src, prev) => {
-            let mut out = chain(*prev);
-            out.push(Value::Read(h, src));
-            out
-        }
-        v => vec![v],
     }
 }
 

@@ -298,12 +298,12 @@ export class Request {
   }
 
   /** The body as text (invalid UTF-8 becomes U+FFFD, as in JS). */
-  async text(): Promise<string, IoError | AbortError> {
+  async text(): Promise<string> throws IoError | AbortError {
     return await requestText(this);
   }
 
   /** `JSON.parse<T>` of the body (see `Response.json`). */
-  async json<T = any>(): Promise<T, IoError | AbortError | JsonError> {
+  async json<T = any>(): Promise<T> throws IoError | AbortError | JsonError {
     return JSON.parse<T>(await this.text());
   }
 

@@ -43,7 +43,7 @@ import { closeFailedSocket } from "./websocket/failed";
 export async function serve<E, F>(
   opts: HttpServeOptions,
   handler: (req: Request, info: ServeInfo) => Response | Promise<Response, E> throws F,
-): Promise<HttpServer, IoError> {
+): Promise<HttpServer> throws IoError {
   const secure = opts.tls != null;
   return await serveHttp(opts, async (hreq: HttpRequest, out: HttpResponse): Promise<void> => {
     await serveOne(hreq, out, secure, handler);
@@ -57,7 +57,7 @@ export async function serve<E, F>(
 async function servePlain<E, F>(
   opts: HttpServeOptions,
   handler: (req: Request, info: ServeInfo) => Response | Promise<Response, E> throws F,
-): Promise<HttpServer, IoError> {
+): Promise<HttpServer> throws IoError {
   return await serveHttpPlain(opts, async (hreq: HttpRequest, out: HttpResponse): Promise<void> => {
     await serveOne(hreq, out, false, handler);
   });

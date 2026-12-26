@@ -13,24 +13,24 @@ import { Uint8Array } from "velt/lang/typed_array/uint8_array";
 
 extend Response {
   /** The body's bytes, in a `Uint8Array`. */
-  async bytes(): Promise<Uint8Array, IoError | AbortError> {
+  async bytes(): Promise<Uint8Array> throws IoError | AbortError {
     return Uint8Array.wrap(await this.rawBytes());
   }
 
   /** The body's bytes, in an `ArrayBuffer`. */
-  async arrayBuffer(): Promise<ArrayBuffer, IoError | AbortError> {
+  async arrayBuffer(): Promise<ArrayBuffer> throws IoError | AbortError {
     return ArrayBuffer.adopt(await this.rawBytes());
   }
 }
 
 extend Request {
   /** The body's bytes, in a `Uint8Array`. */
-  async bytes(): Promise<Uint8Array, IoError | AbortError> {
+  async bytes(): Promise<Uint8Array> throws IoError | AbortError {
     return Uint8Array.wrap(await this.rawBytes());
   }
 
   /** The body's bytes, in an `ArrayBuffer`. */
-  async arrayBuffer(): Promise<ArrayBuffer, IoError | AbortError> {
+  async arrayBuffer(): Promise<ArrayBuffer> throws IoError | AbortError {
     return ArrayBuffer.adopt(await this.rawBytes());
   }
 }

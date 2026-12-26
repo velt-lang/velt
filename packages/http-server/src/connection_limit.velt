@@ -48,8 +48,12 @@ export class ConnectionLimit {
     this.served--;
   }
 
-  /** A handler took over `conn`, whose task ends. */
+  /**
+   * A handler took over `conn`, whose task has ended: it counts as taken now, no longer as served,
+   * so once at every moment.
+   */
   take(conn: TcpStream) {
+    this.served--;
     this.taken.push(conn);
   }
 }
@@ -71,14 +75,26 @@ export function admitted(conn: TcpStream, limit: shared<Mutex<ConnectionLimit>>)
   return may;
 }
 
-/** `served`, the task of a connection that was admitted, which leaves `limit` with it. */
+/**
+ * `served`, the task of `conn`, which was admitted: with its end `conn` leaves `limit`, or counts
+ * there as the handler's from then on, where the handler took it over (what `served` gives).
+ */
 export async function counted(
-  served: Promise<void>,
+  served: Promise<bool>,
+  conn: TcpStream,
   limit: shared<Mutex<ConnectionLimit>>,
-): Promise<void> {
+): Promise<bool> {
+  let given = false;
   try {
-    await served;
+    given = await served;
   } finally {
-    limit.with((l) => l.leave());
+    limit.with((l) => {
+      if (given) {
+        l.take(conn);
+      } else {
+        l.leave();
+      }
+    });
   }
+  return given;
 }

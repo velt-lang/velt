@@ -9,8 +9,10 @@
 //! - Else once a conversion was checked that may make one, as lowering makes views only there
 //!   (velt_vir lower/record_view.rs): of an `any` to a type that is, holds or may stand for a record
 //!   with string keys, or of a value to an `any` through which one is converted: a function or a
-//!   method called with a record, a field or an element written that is one. Then in one more round,
-//!   if there are such writes too ([`Ctx::record_views_late`]).
+//!   method called with a record, a field or an element written that is one. Of a type parameter's
+//!   value, or to one, only where the program gives one of its own a type that reaches a record
+//!   (`lazy_std::may_view_record`). Then in one more round, if there are such writes too
+//!   ([`Ctx::record_views_late`]).
 
 use rustc_hash::FxHashSet;
 
@@ -27,6 +29,9 @@ pub(crate) struct RecordViews {
     pub(super) expected: Option<bool>,
     /// A conversion that may make a view was checked.
     pub(super) made: bool,
+    /// One of a type parameter's value, or to one, was: it may make a view where the program gives
+    /// a type parameter a type that reaches a record.
+    pub(super) generic: bool,
     /// The types of the values converted to an `any`, looked at when a round ends.
     pub(super) held: FxHashSet<TyId>,
     /// A write was checked that didn't count.
@@ -113,8 +118,8 @@ impl Ctx<'_> {
     /// The program's own code converts an `any` to type `t`.
     pub(crate) fn note_record_view(&mut self, t: TyId) {
         if !self.fn_sites.record_views.made {
-            self.fn_sites.record_views.made =
-                self.ty.mentions_param(t) || lazy_std::holds_string_record_once(self, t);
+            self.fn_sites.record_views.generic |= self.ty.mentions_param(t);
+            self.fn_sites.record_views.made = lazy_std::holds_string_record_once(self, t);
         }
     }
 
@@ -127,10 +132,8 @@ impl Ctx<'_> {
         }
         if !r.made {
             let held: Vec<TyId> = r.held.iter().copied().collect();
-            let mut asked = FxHashSet::default();
-            let made =
-                (held.into_iter()).any(|t| lazy_std::converts_to_record(self, t, &mut asked));
-            self.fn_sites.record_views.made = made;
+            let generic = r.generic || held.iter().any(|&t| self.ty.mentions_param(t));
+            self.fn_sites.record_views.made = lazy_std::may_view_record(self, generic, held);
         }
         let late = self.fn_sites.record_views.made;
         assumed.record_refusals |= late;

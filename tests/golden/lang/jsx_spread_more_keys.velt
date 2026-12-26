@@ -1,0 +1,77 @@
+// check: no leaks
+// The props of a component have the keys of an object spread into the element that its own type names
+// and the props' type doesn't, and those of a `Record`, as in `jsx(C, { ...t })`.
+import { renderToStringSync } from "velt/jsx";
+
+function Keys(p: { id: string; kind?: string }): JSX.Element {
+  return <i>{JSON.stringify(p)}</i>;
+}
+
+/** Passes on what it doesn't know. */
+function Wrap(p: { id: string }): JSX.Element {
+  const { id, ...rest } = p;
+  return <Keys id={`wrapped ${id}`} {...rest} />;
+}
+
+/** For any type of value. */
+function Of<T>(p: { id: string; value: T }): JSX.Element {
+  return <u>{Object.keys(p).join()}</u>;
+}
+
+/** Only reads what it knows. */
+function Plain(p: { id: string }): JSX.Element {
+  return <b>{p.id}</b>;
+}
+
+class Point {
+  id = "a point, a long text for the heap";
+  y = 2;
+  #hidden = 3;
+  get sum(): number {
+    return this.y + this.#hidden;
+  }
+}
+
+function show(e: JSX.Element): void {
+  console.log(renderToStringSync(e).replaceAll("&quot;", "'"));
+}
+
+let calls = 0;
+
+function made() {
+  calls += 1;
+  return { list: [calls, 2], id: `made ${calls}, a long text for the heap`, inner: { deep: true } };
+}
+
+const t = { z: 1, id: "typed, a long text for the heap", y: [1] };
+show(<Keys {...t} />);
+show(<Keys id="before" {...t} />);
+show(<Keys {...t} id="after" kind="k" />);
+show(<Keys {...made()} />);
+show(<Keys {...new Point()} />);
+show(<Wrap {...t} />);
+show(<Wrap {...made()} />);
+show(<Plain {...t} />);
+show(<Keys {...{ id: "with a key", key: "k", z: 2 }} />);
+
+const r: Record<string, string> = { a: "b, a long text for the heap", c: "d" };
+show(<Keys id="record" {...r} />);
+r.kind = "of the record";
+show(<Keys id="record" kind="before" {...r} />);
+show(<Keys {...r} id="record" kind="after" />);
+show(<Wrap id="record" {...r} />);
+const none: Record<string, string> = {};
+show(<Keys id="none" {...none} />);
+t.y.push(2);
+show(<Keys {...t} {...r} id="both" />);
+
+show(<Of value={1} {...t} />);
+show(<Of {...{ value: "text", more: 1, id: "of" }} />);
+// A source that may be missing.
+function maybe(yes: boolean): { kind?: string; more: string } | undefined {
+  return yes ? { kind: "there", more: "a long text for the heap" } : undefined;
+}
+
+show(<Keys id="before" {...maybe(true)} />);
+show(<Keys id="alone" {...maybe(false)} />);
+console.log(JSON.stringify(t), JSON.stringify(r), calls);

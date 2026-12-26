@@ -5,14 +5,14 @@
 use velt_sema::hir::{self, DynMemberKind, TyId, TyKind};
 
 use super::any_glue::OBJECT_PROTO;
-use super::any_member::{SLOT_APPLY, ST_OK, ST_UNSUPPORTED};
+use super::any_member::{ST_OK, ST_UNSUPPORTED};
 use super::any_named_get::ST_NAMED;
 use super::any_ready::Ready;
 use super::glue::VtableKey;
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
 use super::{cint, FnLower};
-use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Terminator, Ty};
+use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Ty};
 
 /// How deep an object's members are filled from a record's or object's members, one inside
 /// another (`{ inner: { deep: { f } } }`): a type that contains itself ends there.
@@ -21,7 +21,8 @@ pub(super) const FILL_DEPTH: u32 = 4;
 impl FnLower<'_, '_> {
     /// The `Record<string, any>` type, if the program has the prelude's `Record`.
     pub(super) fn record_of_any(&mut self) -> Option<TyId> {
-        let d = (0..self.cx.hir.all_defs().len() as u32)
+        let o = crate::lower::record::never_kept("the prelude's `Record`");
+        let d = (0..self.cx.hir.all_defs(o).len() as u32)
             .map(hir::DefId)
             .find(|&d| {
                 matches!(self.cx.hir.def(d), hir::Def::Adt(a)
@@ -55,7 +56,7 @@ impl FnLower<'_, '_> {
         if !self.cx.hir.record_fills()
             || self.record_fill >= FILL_DEPTH
             || self.cx.is_class(ty)
-            || a.fields.is_empty()
+            || (a.fields.is_empty() && self.cx.extras_slot(ty).is_none())
         {
             return;
         }
@@ -207,7 +208,8 @@ impl FnLower<'_, '_> {
             return None;
         }
         let hir = self.cx.hir;
-        let &(_, constant) = (hir.symbol_members().all().iter()).find(|(n, _)| n == name)?;
+        let o = crate::lower::record::never_kept("the constant of a symbol");
+        let &(_, constant) = (hir.symbol_members().all(o).iter()).find(|(n, _)| n == name)?;
         let hook =
             &velt_common::std_hooks::HOOKS[velt_common::std_hooks::hook_index::record_symbol_get];
         self.cx.std_hook_if_loaded(&hook.qualified())?;
@@ -489,6 +491,18 @@ impl FnLower<'_, '_> {
         Some((v, plain))
     }
 
+    /// [`Self::record_get_ready`] of the record type `ty`, where nothing else answers a read: no
+    /// property defined on a record ([`Self::record_defined`]). `None` for another type.
+    pub(super) fn record_get_direct(&mut self, ty: TyId) -> Option<Ready> {
+        self.prelude_record(ty)?;
+        let hook =
+            &velt_common::std_hooks::HOOKS[velt_common::std_hooks::hook_index::record_defined_get];
+        if self.cx.std_hook_if_loaded(&hook.qualified()).is_some() {
+            return None;
+        }
+        self.record_get_ready(ty)
+    }
+
     /// The record type `ty`'s `[RECORD_GET]`, ready to call from glue, when its keys are strings.
     fn record_get_ready(&mut self, ty: TyId) -> Option<Ready> {
         let (k, _) = self
@@ -539,7 +553,13 @@ impl FnLower<'_, '_> {
         };
         // The members every object has (later): one shared exit for all of them.
         let unsupported = self.new_block();
+        let protos = self.record_protos();
         let own = self.new_block();
+        for name in &protos {
+            let next = self.on_key(key, name);
+            self.goto(own);
+            self.switch_to(next);
+        }
         let named = self.new_block();
         self.when_named(key, named, own);
         self.switch_to(named);
@@ -563,14 +583,12 @@ impl FnLower<'_, '_> {
             self.goto(read);
             self.switch_to(read);
         }
-        let (fd, fdesc) = self.any_parts(Operand::Copy(held.clone()), any);
-        self.this_fn_method_call((&held, any, &fd, &fdesc), (data, argv, argc, out), ty);
-        let a = [argv, argc, out].map(|l| Operand::Copy(Place::local(l)));
-        let a = vec![fd, a[0].clone(), a[1].clone(), a[2].clone()];
-        let p = vec![Ty::Ptr, Ty::Ptr, Ty::U64, Ty::Ptr];
-        let st = self.any_slot(fdesc, SLOT_APPLY, a, p);
-        self.drop_glue(held, any);
-        self.terminate(Terminator::Return(st));
+        if !protos.is_empty() {
+            let (_, entry) = self.any_parts(Operand::Copy(held.clone()), any);
+            let outp = self.any_out(out);
+            self.record_proto_call(&protos, &entry, (data, key, argv, argc), &outp, ty);
+        }
+        self.call_held((held, any), (data, argv, argc, out), ty);
         self.switch_to(unsupported);
         self.any_drop_args(argv, 0, argc);
         self.ret_status(ST_UNSUPPORTED);

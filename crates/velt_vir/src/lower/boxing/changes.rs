@@ -52,13 +52,12 @@ impl Boxing {
             transferred,
             weak_graph_roots,
             weak_roots,
-            weak_graph_roots,
             weak,
             weak_graph,
             cycles,
             weak_object,
-            weak_graph,
             dyn_types,
+            any_held,
             direct_fns,
             dyn_to_any,
             class_instances,
@@ -77,7 +76,16 @@ impl Boxing {
             lock_roots,
             lock_boxes,
             lock_exclusive,
-            read_indirect
+            lock_builds,
+            gens_ask,
+            read_indirect,
+            shared_fns,
+            cycle_walks,
+            built_classes,
+            gen_types,
+            iface_traced,
+            env_traced,
+            weak_envs
         );
         out.join(", ")
     }

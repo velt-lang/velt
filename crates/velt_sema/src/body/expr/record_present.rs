@@ -53,6 +53,29 @@ impl FnCx<'_, '_> {
         self.record_present(h, &msg)
     }
 
+    /// `h`, the object of the written `h.prop`, as its `V` where that is a record (`r.a.b = 1` of a
+    /// `Record<string, Record<string, number>>`), whose key is written then.
+    pub(super) fn record_in_record(&mut self, h: hir::Expr, prop: &str) -> hir::Expr {
+        let what = match self.f.update_target {
+            true => ("read", "reading"),
+            false => ("set", "setting"),
+        };
+        let msg = format!(
+            "TypeError: Cannot {} properties of undefined ({} '{prop}')",
+            what.0, what.1
+        );
+        self.present_record(h, &msg)
+    }
+
+    /// `h` as its `V` where that is a record: a missing one stops the program with `msg`.
+    pub(super) fn present_record(&mut self, h: hir::Expr, msg: &str) -> hir::Expr {
+        let record = |v| self.record_args(v).is_some();
+        match self.trusted_value(&h).is_some_and(record) {
+            true => self.record_present(h, msg),
+            false => h,
+        }
+    }
+
     /// `h` (the object of `h[index]`) as its `V`. Node's message names the key's value: a
     /// literal key's is known here, a variable's is read when the check fails. `set`: the object
     /// of `h[index] = v`, which Node tests as it writes.

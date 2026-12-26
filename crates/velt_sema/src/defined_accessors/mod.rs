@@ -196,45 +196,20 @@ fn declares_object(module: &ast::Module) -> bool {
 pub(crate) fn rewrite(modules: &[SourceModule]) -> (Vec<Diagnostic>, Option<Vec<SourceModule>>) {
     let wanted =
         |m: &SourceModule| !m.is_std && defines_accessors(&m.ast) && !declares_object(&m.ast);
-    let marked = crate::par::map(modules, crate::par::module_weight(modules), wanted);
-    if !marked.contains(&true) {
-        return (vec![], None);
-    }
-    // Each module on its own (`crate::par`), the errors kept in module order.
-    let pairs: Vec<(&SourceModule, bool)> = modules.iter().zip(marked).collect();
-    let done = crate::par::map(
-        &pairs,
-        crate::par::module_weight(modules),
-        |&(m, wanted)| {
+    let done = crate::kept_scans::each("defined_accessors", modules, |_, m| {
+        wanted(m).then(|| {
             let mut diags = vec![];
-            let mut ast = m.ast.clone();
-            if wanted {
-                let mut w = Bodies { diags: &mut diags };
-                ast.items.iter_mut().for_each(|i| w.item(i));
-            }
-            let m = SourceModule {
-                path: m.path.clone(),
-                is_std: m.is_std,
-                package: m.package.clone(),
-                worker_class: m.worker_class,
-                extra: m.extra,
-                file: m.file,
-                ast,
-                imports: m.imports.clone(),
-                jsx_runtime: m.jsx_runtime.clone(),
-                lazy_bodies: m.lazy_bodies.clone(),
-            };
+            let mut w = Bodies { diags: &mut diags };
+            let m = m.changed(|items| items.iter_mut().for_each(|i| w.item(i)));
             (m, diags)
-        },
-    );
-    let mut diags = vec![];
-    let out = (done.into_iter())
-        .map(|(m, d)| {
-            diags.extend(d);
-            m
         })
+    });
+    let found = || done.iter().map(|d| d.as_ref().as_ref());
+    let diags = (found().flatten())
+        .flat_map(|(_, d)| d.iter().cloned())
         .collect();
-    (diags, Some(out))
+    let out = crate::kept_scans::rewritten(modules, found().map(|d| d.map(|(m, _)| m)));
+    (diags, out)
 }
 
 /// An accessor `defineProperty` call found in a function body.

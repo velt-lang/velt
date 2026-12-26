@@ -42,7 +42,8 @@ impl Ctx<'_> {
         }
         // A check with error-set variables gives the site one where it may have one
         // (`promise_vars`), interned after the type as written, as for a function type.
-        if self.fn_sites.user_vars && self.fn_sites.promise_var_at == Some(span) {
+        let by_rule = crate::throws::common::common().promises && self.common_module(module);
+        if !by_rule && self.fn_sites.user_vars && self.fn_sites.promise_var_at == Some(span) {
             let plain = self.ty.intern(TyKind::Promise(payload, never));
             if let Some(v) = self.site_var(span, module) {
                 let t = self.ty.intern(TyKind::Promise(payload, v));
@@ -51,7 +52,10 @@ impl Ctx<'_> {
                 return t;
             }
         }
-        let e = self.site_error(span, module).unwrap_or(never);
+        let e = match by_rule {
+            true => self.common_error().unwrap_or(never),
+            false => self.site_error(span, module).unwrap_or(never),
+        };
         let t = self.ty.intern(TyKind::Promise(payload, e));
         self.record_fn_site(span, module, t);
         t
@@ -82,6 +86,7 @@ impl Ctx<'_> {
         if self.fn_sites.target.is_none() && self.fn_sites.closure_return.is_none() {
             return false;
         }
+        let from = self.as_iterated(from, to).unwrap_or(from);
         let (Some(from), Some(to)) = (self.promise_part(from), self.promise_part(to)) else {
             // Promises inside the value (`Promise<T>[]`, `[Promise<T>, number]`,
             // `Box<Promise<T>>`): each one seeds the site written at its place (#4362), so

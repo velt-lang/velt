@@ -39,7 +39,7 @@ class Circle extends Shape {
 }
 const k = Shape;
 console.log(k.create(3).size, k.kind, k.made, k.VERSION, k.name);
-console.log(k.describe(), k.join("a"), k.join("a", "+", 1, 2), k.area(4), k.id("same"));
+console.log(k.describe(), k.join("a"), k.join("a", "+", 1, 2), k.area(4));
 k.made = 40;
 k.create(1);
 console.log(Shape.made, k.made);

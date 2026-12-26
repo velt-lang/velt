@@ -74,6 +74,7 @@ export function adopt(f: usize, size: u64): usize {
     fnAddress(driverDrop),
     st,
     ss as u64,
+    0,
     fnAddress(nd.nodePoll),
     fnAddress(nd.nodeDrop),
   );
@@ -130,6 +131,11 @@ export function forwardTo(f: usize, role: usize): usize {
 /** The leaf of record `r` (its identity). */
 export function leafOf(r: usize): usize {
   return m.ld(r + R_LEAF);
+}
+
+/** The own poll of the leaf of record `r`. */
+export function pollOf(r: usize): usize {
+  return m.ld(r + R_POLL);
 }
 
 /**

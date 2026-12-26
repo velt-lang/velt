@@ -117,7 +117,7 @@ impl FnLower<'_, '_> {
 
     /// Is the moved part `e` (`x.f`, `x!`, a narrowed member of `x`) rooted at a variable that
     /// does not own its value (a binding by reference, or a borrowed parameter)?
-    fn borrowed_root(&self, e: &hir::Expr) -> bool {
+    pub(super) fn borrowed_root(&self, e: &hir::Expr) -> bool {
         super::place::part_root(e).is_some_and(|id| {
             let info = &self.info[id.0 as usize];
             !info.droppable && info.vir.is_some()
@@ -199,7 +199,7 @@ impl FnLower<'_, '_> {
             }
             K::Call { callee, args } => {
                 // `super.m(args)` (`Program::super_calls`), taken by `call_def`.
-                let sup = self.cx.hir.super_calls().contains(&e.span);
+                let sup = self.cx.hir.super_call(e.span);
                 let prev = std::mem::replace(&mut self.super_call, sup);
                 let v = self.call_value(callee, args, e.ty);
                 self.super_call = prev;
@@ -302,6 +302,7 @@ impl FnLower<'_, '_> {
             }
             return unit();
         }
+        self.raw_part_read(id);
         let p = self.local_place(id);
         if mode == UseMode::Move {
             self.mark_moved(id);
@@ -331,6 +332,9 @@ impl FnLower<'_, '_> {
         }
         if let Some(p) = self.static_atomic(d) {
             return Operand::Copy(p);
+        }
+        if self.cx.is_constant_fn(g) {
+            return self.call_constant(d, g);
         }
         let saved = std::mem::take(&mut self.targs);
         let v = self.consume(&g.init);
@@ -390,7 +394,10 @@ impl FnLower<'_, '_> {
             (None, Some(r)) if r == and => return self.expr(lhs),
             _ => {}
         }
-        let l = self.expr(lhs);
+        let l = match op {
+            hir::LogicOp::And => self.condition_before(lhs, rhs),
+            hir::LogicOp::Or => self.expr(lhs),
+        };
         let res = self.temp(Ty::Bool);
         self.assign(Place::local(res), Rvalue::Use(l.clone()));
         let rhs_bb = self.new_block();
@@ -402,6 +409,7 @@ impl FnLower<'_, '_> {
         self.switch_to(rhs_bb);
         self.push_scope(ScopeKind::Temps);
         let r = self.expr(rhs);
+        self.after_condition();
         self.assign(Place::local(res), Rvalue::Use(r));
         self.pop_scope();
         self.goto(join);
@@ -431,6 +439,20 @@ impl FnLower<'_, '_> {
             } => {
                 let t = self.sub(args.first()?.ty);
                 (!self.cx.may_be_subclass(t)).then_some(true)
+            }
+            hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::KeepsKeys),
+                args,
+            } => {
+                let t = self.sub(args.first()?.ty);
+                self.cx.extras_slot(t).is_none().then_some(false)
+            }
+            hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::IsTypedProxy),
+                args,
+            } => {
+                let t = self.sub(args.first()?.ty);
+                (!self.cx.proxiable(t) || self.cx.ty(t) != Ty::Ptr).then_some(false)
             }
             hir::ExprKind::Call {
                 callee: hir::Callee::Intrinsic(hir::Intrinsic::MayHoldPrimitive),
@@ -519,7 +541,7 @@ impl FnLower<'_, '_> {
             let ty = self.sub(ty);
             return self.owned_result(res, ty);
         }
-        let c = self.expr(cond);
+        let c = self.condition_before(cond, then);
         let t = self.vty(ty);
         let res = (t != Ty::Unit).then(|| self.temp(t));
         let then_bb = self.new_block();
@@ -530,6 +552,7 @@ impl FnLower<'_, '_> {
             self.switch_to(bb);
             self.push_scope(ScopeKind::Temps);
             let v = self.consume(branch);
+            self.after_condition();
             if let Some(r) = res {
                 self.assign(Place::local(r), Rvalue::Use(v));
             }
@@ -640,6 +663,7 @@ impl FnLower<'_, '_> {
     /// Place of a local read in place-expression position (`x = …`, `x.f = …`).
     pub(super) fn local_target(&mut self, id: LocalId) -> Option<Place> {
         self.info[id.0 as usize].vir?;
+        self.raw_part_read(id);
         Some(self.local_place(id))
     }
 

@@ -335,7 +335,11 @@ export class Store {
       try {
         ids.push(this.create(inputs[i]).id);
       } catch (e) {
-        errors.push({ index: i, code: e.code, message: e.message });
+        errors.push({
+          index: i,
+          code: e instanceof ApiError ? e.code : "internal",
+          message: e.message,
+        });
       }
     }
     return { created: ids.length as i64, ids, errors };

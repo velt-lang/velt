@@ -9,11 +9,17 @@ import {
   cycleCollections,
   cycleFreed,
   cycleHold,
+  cycleLocked,
+  cycleLockGone,
   cycleSafepoint,
   cycleUnhold,
+  cycleUnlocked,
+  cycleUnlockedUnwinding,
   cycleUntrack,
+  ownSet,
 } from "velt/lang/hooks/cycles";
-import { alloc, free, ld, ld64, st64 } from "velt/lang/hooks/weak_mem";
+import { alloc, free, ld, ld64, st, st64 } from "velt/lang/hooks/weak_mem";
+import { OPEN, STATE, cycleOpens, inDrop, lockWord, underLock } from "velt/lang/hooks/cycles_due";
 import {
   CH_BIAS,
   CH_SLOTS,
@@ -31,14 +37,7 @@ import {
   slotRefs,
   takeChunk,
 } from "velt/lang/hooks/cycles_slots";
-import {
-  FIRST_THRESHOLD,
-  SLOT,
-  TS_THRESHOLD,
-  joins,
-  newSet,
-  ownSet,
-} from "velt/lang/hooks/cycles_roots";
+import { FIRST_THRESHOLD, SLOT, TS_THRESHOLD, joins, newSet } from "velt/lang/hooks/cycles_roots";
 import { dropSet, trackedCount } from "velt/lang/hooks/cycles_walks";
 import { ownerSet, setOwnerSet } from "velt/lang/hooks/cycles_owner_sched";
 import {
@@ -551,10 +550,10 @@ describe("the cycle collector", () => {
     // while x's block is still to be freed.
     release(x);
     expect(cycleCollections() - runs).toBe(0);
-    cycleHold();
+    const held = cycleHold();
     cycleSafepoint();
     expect(cycleCollections() - runs).toBe(0);
-    cycleUnhold();
+    cycleUnhold(held);
     cycleSafepoint();
     expect(cycleCollections() - runs).toBe(1);
     // Done: the next one waits for the next threshold.
@@ -563,6 +562,254 @@ describe("the cycle collector", () => {
     release(y);
     for (const o of fill) {
       release(o);
+    }
+    cycleCollect();
+    expect(live() - before).toBe(0);
+  });
+
+  /** The words of a lock's set, as lowering has one beside the lock's value. */
+  const word = (): usize => {
+    const at = alloc(8);
+    st(at, 0);
+    return at;
+  };
+
+  it("searches what a callback released before the lock is let go, and gives it up", () => {
+    setUp();
+    cycleCollect();
+    const before = live();
+    const at = word();
+    // Garbage made under the lock is freed at its end, by no collection of the task's.
+    const [a, b] = pair();
+    const kept = pair();
+    const was = cycleLocked(at, 1);
+    release(a);
+    release(b);
+    release(kept[0]!);
+    expect(isTracked(a)).toBe(true);
+    expect(live() - before).toBe(4);
+    cycleUnlocked(was);
+    expect(live() - before).toBe(2);
+    // What is still referenced is in no set, and joins the task's later.
+    expect(isTracked(kept[0]!) || isTracked(kept[1]!)).toBe(false);
+    release(kept[1]!);
+    expect(isTracked(kept[1]!)).toBe(true);
+    cycleCollect();
+    expect(live() - before).toBe(0);
+    expect(ld(at)).toBe(0);
+    free(at);
+  });
+
+  it(
+    "has a set for each of two callbacks, one in the other, and gives one up after a panic",
+    () => {
+      setUp();
+      cycleCollect();
+      const before = live();
+      const outer = word();
+      const inner = word();
+      const [a, b] = pair();
+      const [c, d] = pair();
+      const [e, f] = pair();
+      const first = cycleLocked(outer, 1);
+      release(a);
+      const second = cycleLocked(inner, 1);
+      release(c);
+      release(d);
+      expect(live() - before).toBe(6);
+      cycleUnlocked(second);
+      expect(live() - before).toBe(4);
+      expect(isTracked(a)).toBe(true);
+      // The outer one goes on with its own.
+      release(b);
+      cycleUnlocked(first);
+      expect(live() - before).toBe(2);
+      const third = cycleLocked(outer, 1);
+      release(e);
+      release(f);
+      cycleUnlockedUnwinding(third);
+      expect(live() - before).toBe(2);
+      expect(isTracked(e) || isTracked(f)).toBe(false);
+      // No set has them any more: a new reference to one, let go, brings it back into the task's.
+      release(retain(e));
+      cycleCollect();
+      expect(live() - before).toBe(0);
+      free(outer);
+      free(inner);
+    },
+  );
+
+  it("follows a bounded number of objects from what a callback released", () => {
+    setUp();
+    cycleCollect();
+    const before = live();
+    const at = word();
+    // A long live chain, and a ring that refers to its start.
+    const chain: usize[] = [newObj(0, 0, 0)];
+    for (let i = 0; i < 2000; i++) {
+      chain.push(newObj(chain[i]!, 0, 0));
+    }
+    const top = chain[2000]!;
+    const a = newObj(0, retain(top), 0);
+    const b = newObj(retain(a), 0, 0);
+    setField(a, 0, retain(b));
+    const was = cycleLocked(at, 1);
+    release(a);
+    release(b);
+    const joined = cycleCollections();
+    cycleUnlocked(was);
+    expect(cycleCollections() - joined).toBe(1);
+    expect(live() - before).toBe(2001);
+    release(top);
+    expect(live() - before).toBe(0);
+    free(at);
+  });
+
+  it("gives a lock a set after some callbacks, which forgets nothing", () => {
+    setUp();
+    cycleCollect();
+    const before = live();
+    const at = word();
+    const root = pair();
+    const callback = (garbage: i32): void => {
+      const was = cycleLocked(at, 0);
+      // The live ring is let go of while shared, in every callback.
+      release(retain(root[0]!));
+      for (let i = 0; i < garbage; i++) {
+        const [a, b] = pair();
+        release(a);
+        release(b);
+      }
+      cycleUnlocked(was);
+    };
+    // Searched at the end of each callback at first.
+    for (let i = 0; i < 7; i++) {
+      callback(1);
+      expect(live() - before).toBe(2);
+      expect(ld(at)).toBe((i + 1) as usize);
+    }
+    callback(0);
+    expect(ld(at) > 8).toBe(true);
+    expect(isTracked(root[0]!)).toBe(true);
+    // Then what is left is bounded, however rarely garbage comes among callbacks that leave none.
+    for (const every of [1, 20, 100]) {
+      for (let i = 0; i < 40000; i++) {
+        callback(i % every === 0 ? 1 : 0);
+      }
+      expect(live() - before < 2000).toBe(true);
+    }
+    // No task's collection looks at the objects of a lock.
+    cycleCollect();
+    expect(isTracked(root[0]!)).toBe(true);
+    // The lock is freed: its objects are the task's, and so is its garbage.
+    cycleLockGone(at);
+    expect(ld(at)).toBe(0);
+    cycleCollect();
+    expect(live() - before).toBe(2);
+    release(root[0]!);
+    release(root[1]!);
+    cycleCollect();
+    expect(live() - before).toBe(0);
+    free(at);
+  });
+
+  it("starts anew for the copy of a lock, and for one whose set was given back", () => {
+    setUp();
+    cycleCollect();
+    const before = live();
+    const at = word();
+    const copy = word();
+    const root = pair();
+    const callback = (w: usize): void => {
+      const was = cycleLocked(w, 0);
+      release(retain(root[0]!));
+      cycleUnlocked(was);
+    };
+    for (let i = 0; i < 9; i++) {
+      callback(at);
+    }
+    const set = ld(at);
+    st(copy, set);
+    // The object stays where it is, and the copy has no set of its own yet.
+    const [a, b] = pair();
+    const was = cycleLocked(copy, 0);
+    release(a);
+    release(b);
+    cycleUnlocked(was);
+    expect(live() - before).toBe(2);
+    expect(ld(copy) !== set).toBe(true);
+    cycleLockGone(copy);
+    expect(ld(at)).toBe(set);
+    cycleLockGone(at);
+    st(copy, set);
+    cycleLockGone(copy);
+    release(root[0]!);
+    release(root[1]!);
+    cycleCollect();
+    expect(live() - before).toBe(0);
+    free(at);
+    free(copy);
+  });
+
+  it("finds the word of a lock at any address", () => {
+    for (const at of [8, 0x1238, 0x7fff_ffff_fff8, 0xaaaa_b000_1238, 0xffff_ffff_fff8]) {
+      const held = cycleHold();
+      const was = cycleLocked(at as usize, 1);
+      expect(lockWord() as u64 === (at as u64)).toBe(true);
+      expect(inDrop()).toBe(true);
+      cycleUnlocked(was);
+      expect(underLock()).toBe(false);
+      cycleUnhold(held);
+      expect(inDrop()).toBe(false);
+    }
+  });
+
+  it("takes a callback for open once code in it was given an object from outside its lock", () => {
+    setUp();
+    const outer = word();
+    const inner = word();
+    for (const opens of [cycleOpens, () => cycleUnhold(cycleHold())]) {
+      const first = cycleLocked(outer, 0);
+      const second = cycleLocked(inner, 0);
+      expect(STATE.get() & OPEN).toBe(0);
+      opens();
+      expect(STATE.get() & OPEN).toBe(OPEN);
+      cycleUnlocked(second);
+      // The outer one may have it now.
+      expect(lockWord()).toBe(outer);
+      expect(STATE.get() & OPEN).toBe(OPEN);
+      cycleUnlocked(first);
+      expect(STATE.get()).toBe(0);
+    }
+    free(outer);
+    free(inner);
+  });
+
+  it("gives sets to a bounded number of locks with little behind them, and forgets nothing", () => {
+    setUp();
+    cycleCollect();
+    const before = live();
+    const words: usize[] = [];
+    let kept = 0;
+    for (let i = 0; i < 2100; i++) {
+      const at = word();
+      words.push(at);
+      for (let j = 0; j < 9; j++) {
+        const was = cycleLocked(at, 0);
+        const [a, b] = pair();
+        release(a);
+        release(b);
+        cycleUnlocked(was);
+      }
+      // A set is a block's address, where the lock has one.
+      kept += ld(at) > 4096 ? 1 : 0;
+    }
+    expect(kept).toBe(2048);
+    // At most the last callback's garbage, for a lock with a set.
+    expect(live() - before).toBe(2048 * 2);
+    for (const at of words) {
+      cycleLockGone(at);
+      free(at);
     }
     cycleCollect();
     expect(live() - before).toBe(0);

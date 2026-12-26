@@ -157,6 +157,7 @@ impl FnLower<'_, '_> {
                     if declared {
                         self.class_order_deleted(&fp, ty, i as u32);
                     }
+                    self.extras_forget(&vp, ty, i as u32);
                     self.ret_status(DEL_TRUE);
                 } else {
                     self.ret_status(DEL_FIXED);

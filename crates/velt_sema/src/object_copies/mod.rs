@@ -50,7 +50,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_common::Span;
 
-use crate::copy_flow::{CopyFlow, Store};
+use crate::copy_flow::Store;
 use crate::ctx::Ctx;
 pub(crate) use crate::fresh_returns::Holder;
 use crate::hir::{DefId, LocalId, TyId, TyKind};
@@ -292,6 +292,53 @@ fn taken(cx: &mut Ctx) -> Copies {
     copies
 }
 
+/// [`check`]'s first step, before anything is taken: for views decided once the bodies are checked
+/// (`view_refusal/early.rs`).
+pub(crate) fn note_view_uses(cx: &mut Ctx) {
+    let mut c = cx.object_copies.clone();
+    units_reached::drop_unreached(cx, &mut c);
+    note_uses_of(cx, (&c.writes, &c.record_writes), &c.seen);
+}
+
+/// [`note_view_uses`] before std is walked: what the program's own code does.
+pub(crate) fn note_own_view_uses(cx: &mut Ctx) {
+    let std: FxHashSet<_> = (cx.modules.iter().filter(|m| m.is_std))
+        .map(|m| m.file)
+        .collect();
+    let c = &cx.object_copies;
+    let (mut writes, mut records) = (c.writes.clone(), c.record_writes.clone());
+    let seen = c.seen.clone();
+    writes.retain(|w| !std.contains(&w.span.file));
+    records.retain(|w| !std.contains(&w.1.file));
+    note_uses_of(cx, (&writes, &records), &seen);
+}
+
+/// Which writes and looks there are decides which objects may be views (`Ctx::views_changed`).
+fn note_uses_of(
+    cx: &mut Ctx,
+    (writes, record_writes): (&[Write], &[(TyId, Span)]),
+    seen: &[(TyId, Span, Seen)],
+) {
+    let views = &cx.object_impls.views;
+    if views.asked() || !views.generator_holders.is_empty() {
+        let std: FxHashSet<_> = (cx.modules.iter().filter(|m| m.is_std))
+            .map(|m| m.file)
+            .collect();
+        cx.object_impls.views.writes = (writes.iter())
+            .filter(|w| !std.contains(&w.span.file))
+            .map(|w| (w.ty, w.name.clone(), w.dynamic || w.view))
+            .collect();
+        cx.note_looked(seen);
+        cx.note_written_records(record_writes, writes);
+        cx.note_uncopied();
+        if !cx.object_impls.views.elements.is_empty()
+            || !crate::element_flow::rows_targets(cx).is_empty()
+        {
+            cx.object_impls.views.element_writes = crate::element_flow::element_writes(cx, writes);
+        }
+    }
+}
+
 /// Report the conversions whose copy the program could tell from the original (module docs).
 pub(crate) fn check(cx: &mut Ctx) {
     let Copies {
@@ -317,24 +364,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         units_reached::drop_unreached(cx, &mut c);
         c
     };
-    // Which writes there are decides which objects may be views (`Ctx::views_changed`).
-    let views = &cx.object_impls.views;
-    if views.asked() || !views.generator_holders.is_empty() {
-        let std: FxHashSet<_> = (cx.modules.iter().filter(|m| m.is_std))
-            .map(|m| m.file)
-            .collect();
-        cx.object_impls.views.writes = (writes.iter())
-            .filter(|w| !std.contains(&w.span.file))
-            .map(|w| (w.ty, w.name.clone(), w.dynamic || w.view))
-            .collect();
-        cx.note_looked(&seen);
-        cx.note_uncopied();
-        if !cx.object_impls.views.elements.is_empty()
-            || !crate::element_flow::rows_targets(cx).is_empty()
-        {
-            cx.object_impls.views.element_writes = crate::element_flow::element_writes(cx, &writes);
-        }
-    }
+    note_uses_of(cx, (&writes, &record_writes), &seen);
     // Writes through record views count for the freeze checks only (`Write::view`): in the
     // copy checks each would cost a walk of every value seen as `any`. And only where a record
     // can be a view at all: the program converts a dynamic value to one.
@@ -375,8 +405,12 @@ pub(crate) fn check(cx: &mut Ctx) {
     );
     let spans: Vec<(Span, TyId)> = copies.iter().map(|c| (c.span, c.to)).collect();
     let flow = match seen.iter().any(|s| matches!(s.2, Seen::Dynamic(_))) {
-        true => CopyFlow::new(cx, &spans),
-        false => CopyFlow::none(),
+        true => {
+            // Of std's unit, [`CopyFlow::new`] reads only the code the program has.
+            crate::body::lazy_std::prepare_walk(cx);
+            dynamic::Flow::of(spans)
+        }
+        false => dynamic::Flow::none(),
     };
     let lost = derived::lost_of(cx, &copies);
     let (spread_into, derived, spread_over) =
@@ -389,7 +423,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         flow: &flow,
         held: Default::default(),
         dynamic: Default::default(),
-        generic: Default::default(),
+        reaches: Default::default(),
     };
     left_out::find_shown(cx, &mut left_out, (&seen, &in_keys), (&spreads, &looks));
     cx.object_copies.left_out = left_out;
@@ -500,6 +534,8 @@ pub(crate) fn check(cx: &mut Ctx) {
         }
     }
     if !viewed.is_empty() {
+        // Read before the copies are written as views: the reports below still ask it.
+        flow.get(cx);
         let done = crate::object_views::convert_to_views(cx, &viewed);
         view_casts.extend(view_spreads::made(cx, &viewed, &done));
         // A conversion left a copy (no literal found for it) stays the error it was.
@@ -598,7 +634,7 @@ fn mark_proxy_only(cx: &mut Ctx, strict: &[(Span, TyId)]) {
     each_body(cx, strict.iter().map(|s| s.0), &mut Mark(strict));
 }
 
-/// Visit the function bodies and constants' initializers that may hold the conversions at
+/// Visit the function bodies and the constants' and fields' initializers that may hold the conversions at
 /// `spans` ([`Ctx::defs_holding`]).
 pub(crate) fn each_body(
     cx: &mut Ctx,
@@ -613,13 +649,21 @@ pub(crate) fn each_body(
         }
     }
     for i in infos {
-        if !matches!(cx.info[i], crate::defs::DefInfo::Global(_)) {
+        // Read first: what is written of a finished unit is no longer shared.
+        if crate::inst_sites::inits_of(&cx.info[i]).is_empty() {
             continue;
         }
-        if let crate::defs::DefInfo::Global(g) = &mut cx.info[i] {
-            if let Some(e) = &mut g.init {
-                crate::visit::expr(e, v);
+        match &mut cx.info[i] {
+            crate::defs::DefInfo::Global(g) => {
+                g.init.iter_mut().for_each(|e| crate::visit::expr(e, v))
             }
+            // A field's initializer is in the class that declares it and in those that extend it.
+            crate::defs::DefInfo::Adt(a) => {
+                let fields = a.fields.iter_mut().filter_map(|f| f.default.as_mut());
+                let redefined = a.redefined.iter_mut().filter_map(|r| r.init.as_mut());
+                (fields.chain(redefined)).for_each(|e| crate::visit::expr(e, v));
+            }
+            _ => {}
         }
     }
 }
@@ -697,35 +741,9 @@ pub(crate) fn holds_by(
     if is(cx, t) {
         return true;
     }
-    held_parts(cx, t)
+    holders::held_parts(cx, t)
         .into_iter()
         .any(|p| holds_by(cx, p, is, seen))
-}
-
-/// The types of what a value of type `t` holds itself: its elements, members or fields.
-fn held_parts(cx: &mut Ctx, t: TyId) -> Vec<TyId> {
-    crate::check_work::add_held_type();
-    // A brand (a record view, `crate::index_signatures`) holds what its base holds.
-    if let Some(base) = cx.brand_base(t) {
-        return vec![base];
-    }
-    let kind = cx.ty.kind(t).clone();
-    // Its fields never end: the program is refused for it (`crate::expansive_types`).
-    if matches!(&kind, TyKind::Adt(d, args) if cx.cut_growing(*d, args)) {
-        return vec![];
-    }
-    let mut parts = crate::types::contents(&kind);
-    if let Some(members) = cx.union_members(t) {
-        parts.extend(members);
-    }
-    if let TyKind::Adt(d, args) = kind {
-        let fields: Vec<TyId> = cx
-            .adt(d)
-            .map(|a| a.fields.iter().map(|f| f.ty).collect())
-            .unwrap_or_default();
-        parts.extend(fields.into_iter().map(|f| cx.subst(f, &args)));
-    }
-    parts
 }
 
 /// Is `t` an anonymous object type?

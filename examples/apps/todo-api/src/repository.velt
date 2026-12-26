@@ -31,6 +31,11 @@ export function must<T>(r: T | ApiError): T {
   return r;
 }
 
+// What the store threw, which is an `ApiError`: anything else is answered as a 500.
+function asApiError(e: Error): ApiError {
+  return e instanceof ApiError ? e : new ApiError(500, "internal", e.message);
+}
+
 // `TodoStore` as a repository; it is persisted by writing `fileSnapshot()` to a file.
 export class JsonRepository implements TodoRepository {
   store: TodoStore;
@@ -47,7 +52,7 @@ export class JsonRepository implements TodoRepository {
     try {
       return this.store.get(id);
     } catch (e) {
-      return e;
+      return asApiError(e);
     }
   }
 
@@ -55,7 +60,7 @@ export class JsonRepository implements TodoRepository {
     try {
       return this.store.create(body);
     } catch (e) {
-      return e;
+      return asApiError(e);
     }
   }
 
@@ -63,7 +68,7 @@ export class JsonRepository implements TodoRepository {
     try {
       return this.store.update(id, patch);
     } catch (e) {
-      return e;
+      return asApiError(e);
     }
   }
 
@@ -71,7 +76,7 @@ export class JsonRepository implements TodoRepository {
     try {
       this.store.delete(id);
     } catch (e) {
-      return e;
+      return asApiError(e);
     }
     return null;
   }

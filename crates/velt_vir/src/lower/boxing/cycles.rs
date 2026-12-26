@@ -40,10 +40,12 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use velt_sema::expansive_types::{mentions_one, unused_endless};
 use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::cycles_keys::CycleKey;
 use super::cycles_scc::{cycle_through, cyclic_components};
+use crate::lower::closure::fn_wrappers::Wrapper;
 use crate::lower::{ice, Cx};
 
 /// A node of the ownership graph.
@@ -58,6 +60,9 @@ pub(super) enum Node {
     Iface(TyId),
     /// The value of an `any`, `unknown` or `object`.
     Dynamics,
+    /// An object of any built class that extends this one, for every instantiation of it: each
+    /// may be one of the same classes. Not where cycles are shown ([`Cx::cycle_graph`]).
+    Below(DefId),
 }
 
 /// The cycle-capable blocks of a program.
@@ -70,6 +75,9 @@ pub(in crate::lower) struct CycleCapable {
     /// What an `any` or `unknown` holds is on such a cycle: the trace glue looks into dynamic values
     /// (`Cx::traces_any`), and every `any` table says how (weak_object.rs).
     pub(in crate::lower) any_walked: bool,
+    /// Those of `walked`, and whether `any_walked`, only as the version before had them (seed.rs):
+    /// its objects are on the collector's lists, and only code that knows takes them off.
+    pub(in crate::lower) seeded: (FxHashSet<DefId>, bool),
     /// Dropping an object of one of `walked` may run code of the program (`Cx::drops_dispose`): so
     /// may a collection, whichever objects it is about.
     pub(in crate::lower) runs_code: bool,
@@ -86,7 +94,8 @@ pub(in crate::lower) struct CycleCapable {
 /// The cycle-capable blocks as the last pass closed them (`Boxing::cycles`), or `None` in a
 /// build that doesn't ask for them. The allocation, release and free of a tracked class read its
 /// walked hierarchies (`Cx::tracked_class`), so a change of those reruns the pass, as a changed
-/// counted set does (docs/internals/design/cycles.md "The collector"). The other blocks are
+/// counted set does (docs/internals/design/cycles.md "The collector"). So does whether a collection
+/// may run code of the program (`Cx::new_may_run_code`; compared in cycles_walked.rs). The other blocks are
 /// compared as equal: no code reads them, and the types, closures and interfaces a pass reaches
 /// may differ from the last one's without changing a release (a program with a regex took two
 /// passes more).
@@ -99,15 +108,6 @@ pub(in crate::lower) struct CycleCapable {
 /// computed.
 #[derive(Clone, Debug, Default)]
 pub(in crate::lower) struct ClosedCycles(pub(in crate::lower) Option<CycleCapable>);
-
-impl PartialEq for ClosedCycles {
-    fn eq(&self, other: &Self) -> bool {
-        let read = |c: &Self| c.0.as_ref().map(|c| (c.walked.clone(), c.any_walked));
-        read(self) == read(other)
-    }
-}
-
-impl Eq for ClosedCycles {}
 
 impl Cx<'_> {
     /// Does the program have the cycle collector: did sema demand it (`Construct::Cycles`: live
@@ -136,7 +136,7 @@ impl Cx<'_> {
     /// collector can walk)?
     pub(in crate::lower) fn traces_any(&self) -> bool {
         self.collects_cycles()
-            && crate::lower::record::answer("traces_any", (), || {
+            && crate::lower::record::answer("traces_any", (), |_| {
                 (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.any_walked)
             })
     }
@@ -144,10 +144,14 @@ impl Cx<'_> {
     /// May a `new` of `ty` run code of the program before its constructor: a collection that is
     /// due starts there (`FnLower::cycle_safepoint`) and drops what it finds?
     pub(in crate::lower) fn new_may_run_code(&mut self, ty: TyId) -> bool {
-        self.tracked_class(ty)
-            && crate::lower::record::answer("collections_run_code", (), || {
-                (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.runs_code)
-            })
+        self.tracked_class(ty) && self.collections_run_code()
+    }
+
+    /// May what a collection drops run code of the program?
+    pub(in crate::lower) fn collections_run_code(&self) -> bool {
+        crate::lower::record::answer("collections_run_code", (), |_| {
+            (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.runs_code)
+        })
     }
 
     /// Does the class `ty` reach a class of its own hierarchy through the static types of its
@@ -180,19 +184,18 @@ impl Cx<'_> {
     /// (cycles_walked.rs)? Its release then goes through the cycle collector's sequence, in a
     /// program that has it.
     pub(in crate::lower) fn cycle_class(&self, ty: TyId) -> bool {
-        if !self.collects_cycles() {
-            return false;
-        }
         match self.kind(ty) {
             TyKind::Adt(d, _) if self.is_class(ty) => self.cycle_root(self.class_root(d)),
             _ => false,
         }
     }
 
-    /// [`Self::cycle_class`] of the hierarchy whose root is `root`.
+    /// [`Self::cycle_class`] of the hierarchy whose root is `root`. Whether the program collects at
+    /// all is part of the answer: a function of a class on no cycle is the same in both.
     pub(in crate::lower) fn cycle_root(&self, root: DefId) -> bool {
-        crate::lower::record::answer("cycle_class", root, || {
-            (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.walked.contains(&root))
+        crate::lower::record::answer("cycle_class", root, |_| {
+            self.collects_cycles()
+                && (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.walked.contains(&root))
         })
     }
 }
@@ -214,6 +217,8 @@ pub(super) struct Graph {
     upcast_from: FxHashMap<TyId, Vec<TyId>>,
     /// The built strict subclasses of each class (`Cx::built_subclasses`).
     subclasses: FxHashMap<DefId, Vec<TyId>>,
+    /// Whether a class has an edge to each of its subclasses, not one to `Node::Below`.
+    shown: bool,
 }
 
 impl Graph {
@@ -243,7 +248,7 @@ impl Cx<'_> {
         witness: bool,
     ) -> (CycleCapable, Vec<String>, Vec<TyId>) {
         let mark = self.unreduced.len();
-        let (g, comps, edges) = self.cycle_graph();
+        let (g, comps, edges) = self.cycle_graph(witness);
         let mut witnesses = vec![];
         for comp in comps.iter().filter(|_| witness) {
             let members: std::collections::HashSet<usize> = comp.iter().copied().collect();
@@ -282,26 +287,20 @@ impl Cx<'_> {
                     }
                 }
                 Node::Dynamics => out.dynamics = true,
+                Node::Below(_) => {}
             }
         }
-        (out.walked, out.any_walked) = self.walked_roots(&g, &out.roots);
-        out.runs_code = g.nodes.iter().any(|n| match n {
-            Node::Ty(t) => match self.kind(*t) {
-                TyKind::Adt(d, _) if self.is_class(*t) => {
-                    out.walked.contains(&self.class_root(d)) && self.drops_dispose(*t)
-                }
-                _ => false,
-            },
-            _ => false,
-        });
+        self.close_walked(&g, &mut out);
         self.unreduced.truncate(mark);
         let disposed = self.disposed_parts(&g, &out.walked, &edges);
         (out, witnesses, disposed)
     }
 
     /// The ownership graph of the program, its cyclic components (node indices) and its edges
-    /// (by node index), as the counted types and this pass's facts stand.
-    pub(super) fn cycle_graph(&mut self) -> (Graph, Vec<Vec<usize>>, Vec<Vec<usize>>) {
+    /// (by node index), as the counted types and this pass's facts stand. `shown`: a cycle of it is
+    /// shown to somebody, as the types it passes (its size is then the square of the classes, in a
+    /// program where each extends the base class at arguments of its own).
+    pub(super) fn cycle_graph(&mut self, shown: bool) -> (Graph, Vec<Vec<usize>>, Vec<Vec<usize>>) {
         let impls = self.iface_impl_types();
         let upcast_from = self.iface_upcasts();
         let subclasses = self.built_subclasses();
@@ -312,6 +311,7 @@ impl Cx<'_> {
             impls,
             upcast_from,
             subclasses,
+            shown,
             ..Graph::default()
         };
         // Every counted block: objects of counted types, and the blocks counted whatever their
@@ -331,18 +331,28 @@ impl Cx<'_> {
         let (comps, edges) = cyclic_components(&starts, &mut |v| {
             let n = g.nodes[v].clone();
             let owned = self.owned(&g, n);
+            #[cfg(test)]
+            crate::lower::lower_profile::cycle_edges(1, owned.len());
             owned.into_iter().map(|n| g.id(n)).collect()
         });
         (g, comps, edges)
     }
 
     /// Every type of the table that is a concrete type of this program (not a shape
-    /// placeholder, nor a type mentioning one).
-    fn table_types(&self) -> Vec<TyId> {
+    /// placeholder, nor a type mentioning one), and none whose fields never end: nothing uses
+    /// one, or sema had refused the program (velt_sema `expansive_types.rs`).
+    fn table_types(&mut self) -> Vec<TyId> {
+        if self.lay.endless.is_none() {
+            let hir = self.hir;
+            let endless = crate::lower::record::table(|o| unused_endless(hir.program(o)));
+            self.lay.endless = Some(endless);
+        }
+        let endless = self.lay.endless.as_ref().filter(|e| !e.is_empty());
         // A placeholder mentions itself, so this leaves out placeholders too.
         (0..self.types.len() as u32)
             .map(TyId)
             .filter(|&t| !self.mentions_ph(t))
+            .filter(|&t| endless.is_none_or(|e| !mentions_one(&self.types, t, e)))
             .collect()
     }
 
@@ -445,9 +455,15 @@ impl Cx<'_> {
 
     /// What the environments of each key capture: the types of their captured variables (a
     /// cell holds a value of the variable's type), substituted; a `weak` variable is no edge.
+    /// Nor is the function a wrapper captures (`Cx::fn_wrapper`) where both have one key, which is
+    /// the usual one once nothing thrown tells them apart (can_throw/): it was there before the
+    /// wrapper and is never replaced in it, so the edge alone closes no cycle, and what the function
+    /// captures itself is this key's too. A closure without a key may be behind it, though: in a
+    /// program that makes one the edge stays.
     fn env_captures(&mut self) -> FxHashMap<Option<CycleKey>, Vec<TyId>> {
         let mut envs: Vec<_> = self.facts.closure_envs.iter().cloned().collect();
         envs.sort_by_cached_key(|e| format!("{e:?}"));
+        let keyless = envs.iter().any(|(key, ..)| key.is_none());
         let mut out: FxHashMap<Option<CycleKey>, Vec<TyId>> = FxHashMap::default();
         for (key, def, targs) in envs {
             let f = self.fn_def(def);
@@ -456,7 +472,10 @@ impl Cx<'_> {
                 .filter(|l| !l.weak)
                 .map(|l| l.ty)
                 .collect();
-            let caps: Vec<TyId> = caps.into_iter().map(|t| self.subst(t, &targs)).collect();
+            let mut caps: Vec<TyId> = caps.into_iter().map(|t| self.subst(t, &targs)).collect();
+            if !keyless && matches!(self.fn_wrapper(def), Some(Wrapper::Captured)) {
+                caps.retain(|&t| self.cycle_key(t) != key);
+            }
             let to = out.entry(key).or_default();
             for t in caps {
                 push_new(to, t);
@@ -482,19 +501,10 @@ impl Cx<'_> {
     /// (callee.rs `impl_method`).
     fn impl_iface_ty(&mut self, index: u32, t: TyId) -> TyId {
         let imp = self.hir.imp(index);
-        let (iface, pattern, generics) = (imp.iface, imp.ty, imp.generics);
-        let iface_args = imp.iface_args.clone();
-        let mut binds = vec![None; generics as usize];
-        let found = self.self_and_bases(t).into_iter().any(|c| {
-            binds = vec![None; generics as usize];
-            self.match_ty(pattern, c, &mut binds)
-        });
-        if !found {
+        let (iface, iface_args) = (imp.iface, imp.iface_args.clone());
+        let Some((_, targs)) = self.implementor(index, t) else {
             ice("an implementation table for a type its implementation does not match");
-        }
-        let targs: Vec<TyId> = (binds.into_iter())
-            .map(|b| b.unwrap_or_else(|| ice("an implementation's type parameter left unbound")))
-            .collect();
+        };
         let args: Vec<TyId> = iface_args.iter().map(|&a| self.subst(a, &targs)).collect();
         self.intern(TyKind::Dyn(iface, args))
     }
@@ -584,6 +594,10 @@ impl Cx<'_> {
                 // A generic closure held as `unknown` (glue/vtable.rs `ClosureAny`).
                 out.push(Node::Closures(None));
             }
+            Node::Below(d) => {
+                let tys = g.subclasses.get(&d).cloned().unwrap_or_default();
+                out.extend(tys.into_iter().map(Node::Ty));
+            }
             // A class std marks `@acyclic()` (a copy-on-write tree): what its fields hold never
             // leads back to it, so they give it no edges. A weak map entry keyed by one may still
             // (an ephemeron's value is the program's).
@@ -610,7 +624,20 @@ impl Cx<'_> {
                     TyKind::Dyn(..) => out.push(Node::Iface(t)),
                     _ => {}
                 }
-                out.extend(self.owned_tys(g, t).into_iter().map(Node::Ty));
+                out.extend(self.owned_tys(t).into_iter().map(Node::Ty));
+                // It may be an object of any subclass that was built, which owns what the
+                // subclass's fields hold. Only strict subclasses: "is a" is not "owns", and
+                // an edge to the class itself or to a base would close a cycle no object
+                // graph has.
+                if let TyKind::Adt(d, _) = self.kind(t) {
+                    if self.is_class(t) && self.has_header(d) {
+                        match (g.subclasses.get(&d), g.shown) {
+                            (None, _) => {}
+                            (Some(below), true) => out.extend(below.iter().copied().map(Node::Ty)),
+                            (Some(_), false) => out.push(Node::Below(d)),
+                        }
+                    }
+                }
                 if let Some(vs) = g.ephemerons.get(&t) {
                     out.extend(vs.iter().copied().map(Node::Ty));
                 }
@@ -624,7 +651,7 @@ impl Cx<'_> {
     }
 
     /// The types a value of `t` owns directly, by its static type.
-    fn owned_tys(&mut self, g: &Graph, t: TyId) -> Vec<TyId> {
+    fn owned_tys(&mut self, t: TyId) -> Vec<TyId> {
         match self.kind(t) {
             // A `shared<T>` is a copy with an atomic count of its own.
             TyKind::Shared(_) => vec![],
@@ -656,13 +683,6 @@ impl Cx<'_> {
                             tys.push(a);
                         }
                     }
-                }
-                if self.is_class(t) && self.has_header(d) {
-                    // It may be an object of any subclass that was built, which owns what the
-                    // subclass's fields hold. Only strict subclasses: "is a" is not "owns", and
-                    // an edge to the class itself or to a base would close a cycle no object
-                    // graph has.
-                    tys.extend(g.subclasses.get(&d).map_or(&[][..], |v| &v[..]));
                 }
                 tys
             }

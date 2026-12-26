@@ -46,7 +46,7 @@ function unknown(message: string): IoError {
 }
 
 /** Sends `o`, following redirects as `o.redirect` says, and resolves with the response. */
-export async function send(o: ClientRequest): Promise<Fetched, IoError | AbortError> {
+export async function send(o: ClientRequest): Promise<Fetched> throws IoError | AbortError {
   let t = route(o, target(o.url));
   let redirected = false;
   for (let hop: i64 = 0; hop <= MAX_REDIRECTS; hop++) {
@@ -174,7 +174,7 @@ async function exchange(
   t: Target,
   req: Encoded,
   pre: Conn | null = null,
-): Promise<[Conn, Head], IoError | AbortError> {
+): Promise<[Conn, Head]> throws IoError | AbortError {
   const conn = pre != null ? pre : await open(t, o.ca, o.signal, !idempotent(o.method));
   try {
     return await sendOn(conn, o, req);
@@ -193,7 +193,7 @@ async function sendOn(
   conn: Conn,
   o: ClientRequest,
   req: Encoded,
-): Promise<[Conn, Head], IoError | AbortError> {
+): Promise<[Conn, Head]> throws IoError | AbortError {
   await conn.write(req.data, 0, req.length);
   if (!req.bodyInline) {
     if (o.kind == 1) {
@@ -219,7 +219,7 @@ async function sendOn(
 }
 
 /** The next response head on `conn`. */
-async function readHead(conn: Conn, method: string): Promise<Head, IoError | AbortError> {
+async function readHead(conn: Conn, method: string): Promise<Head> throws IoError | AbortError {
   while (true) {
     if (conn.end > conn.pos) {
       let end = -1;

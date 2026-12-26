@@ -3,9 +3,11 @@
 //! operand's trial), so a program that checks clean never holds an `Error` type that lowering
 //! would meet (#5158).
 //!
-//! Each kept error has an id and the index in `Ctx::diags` where it was last placed. It is
-//! still reported when the diagnostic at that index is the one placed there: a rollback
-//! truncates the diagnostics, and an error placed there since replaces the index's tag. The
+//! Each kept error has an id and the place in the diagnostics where it was last put: the check
+//! whose list it is in, and the index there (`body::notes`). It is still reported when the
+//! diagnostic at that place is the one put there: a rollback truncates the list, and an error put
+//! there since replaces the place's tag. When the outermost check is done its errors move to the
+//! lists of all, and their places with them ([`Kept::written_out`]). The
 //! diagnostics are not compared by content: a reduction's error gains the instantiation's
 //! label and note after it is placed (one report each for `view<number[]>` and
 //! `view<string[]>`, the same message at the same span before they gain them). The indices
@@ -15,8 +17,12 @@
 
 use velt_common::{Diagnostic, Severity};
 
+use crate::body::Place;
 use crate::ctx::Ctx;
 use crate::hir::TyId;
+
+/// No place.
+const UNKNOWN: Place = (u32::MAX, usize::MAX);
 
 /// The kept errors.
 #[derive(Clone, Default)]
@@ -25,11 +31,10 @@ pub(crate) struct Kept {
     pub(crate) of: rustc_hash::FxHashMap<TyId, Vec<u32>>,
     /// Each kept error, by id, as first reported.
     pub(crate) errors: Vec<Diagnostic>,
-    /// The index in the diagnostics where each error was last placed, by id; `usize::MAX` for
-    /// one loaded with a unit, whose place is not known.
-    pub(crate) at: Vec<usize>,
-    /// The id of the error last placed at each index of the diagnostics.
-    pub(crate) tag: rustc_hash::FxHashMap<usize, u32>,
+    /// Where each error was last put, by id; [`UNKNOWN`] for one loaded with a unit.
+    pub(crate) at: Vec<Place>,
+    /// The id of the error last put at each place.
+    pub(crate) tag: rustc_hash::FxHashMap<Place, u32>,
 }
 
 impl Kept {
@@ -38,7 +43,7 @@ impl Kept {
         of: rustc_hash::FxHashMap<TyId, Vec<u32>>,
         errors: Vec<Diagnostic>,
     ) -> Self {
-        let at = vec![usize::MAX; errors.len()];
+        let at = vec![UNKNOWN; errors.len()];
         Kept {
             of,
             errors,
@@ -47,8 +52,24 @@ impl Kept {
         }
     }
 
-    /// The id of the kept error placed at index `i`, the diagnostic `d` there, if any.
-    fn placed_at(&self, i: usize, d: &Diagnostic) -> Option<u32> {
+    /// The outermost check `node` is done and its diagnostics are written out from index `from` on:
+    /// the kept errors among them are there from now on.
+    pub(crate) fn written_out(&mut self, node: &crate::body::Node, from: usize) {
+        if self.errors.is_empty() {
+            return;
+        }
+        let mut moved = vec![];
+        node.written_diags(from, &mut |at, to, d| {
+            moved.extend(self.placed_at(at, d).map(|id| (id, (0, to))));
+        });
+        for (id, to) in moved {
+            self.at[id as usize] = to;
+            self.tag.insert(to, id);
+        }
+    }
+
+    /// The id of the kept error put at `i`, the diagnostic `d` there, if any.
+    fn placed_at(&self, i: Place, d: &Diagnostic) -> Option<u32> {
         let &id = self.tag.get(&i)?;
         let ok = self.at[id as usize] == i && self.errors[id as usize].message == d.message;
         ok.then_some(id)
@@ -59,12 +80,14 @@ impl Ctx<'_> {
     /// Keeps the errors reduction `t` reported, those from `before` on in the diagnostics. One
     /// a nested reduction already keeps (or reported again) keeps its id: both report it.
     pub(super) fn keep_reduction_errors(&mut self, t: TyId, before: usize) {
+        let list = self.next_place().0;
         let mut ids = vec![];
         for i in before.min(self.diags.len())..self.diags.len() {
             let d = &self.diags[i];
             if d.severity != Severity::Error {
                 continue;
             }
+            let i = (list, i);
             let kept = &mut self.type_level.kept;
             let id = match kept.placed_at(i, d) {
                 Some(id) => id,
@@ -92,24 +115,27 @@ impl Ctx<'_> {
         for id in ids.clone() {
             let kept = &self.type_level.kept;
             let at = kept.at[id as usize];
-            if at == usize::MAX {
+            if at == UNKNOWN {
                 // Loaded with a unit: found by content, the instantiation's label and note
-                // aside, at an index no other kept error holds; it holds that index from now on.
+                // aside, at a place no other kept error holds; it holds that place from now on.
                 let e = &kept.errors[id as usize];
-                let free = |j: &usize| kept.tag.get(j).is_none_or(|&o| o == id);
-                let found = (0..self.diags.len()).filter(free).find(|&j| {
-                    self.diags[j].message == e.message && starts_like(&self.diags[j], e)
-                });
+                let free = |j: &Place| kept.tag.get(j).is_none_or(|&o| o == id);
+                let found = (self.placed_diags().into_iter())
+                    .filter(|(j, _)| free(j))
+                    .find(|(_, d)| d.message == e.message && starts_like(d, e))
+                    .map(|(j, _)| j);
                 if let Some(j) = found {
                     let kept = &mut self.type_level.kept;
                     kept.at[id as usize] = j;
                     kept.tag.insert(j, id);
                     continue;
                 }
-            } else if (self.diags.get(at)).is_some_and(|d| kept.placed_at(at, d) == Some(id)) {
+            } else if (self.placed_diags().iter())
+                .any(|(p, d)| *p == at && kept.placed_at(at, d) == Some(id))
+            {
                 continue;
             }
-            let i = self.diags.len();
+            let i = self.next_place();
             let e = self.type_level.kept.errors[id as usize].clone();
             self.diags.push(e);
             let kept = &mut self.type_level.kept;

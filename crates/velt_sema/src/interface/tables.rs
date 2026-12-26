@@ -23,6 +23,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         freezable,              // "declarations" (with `assigned_objects`)
         disposed_explicitly,    // "declarations" (with `assigned_objects`)
         changes_held: _,        // Per function (`Hashing::function`).
+        closure_changes: _,     // Per function (`Hashing::function`).
         runs_code: _,           // Per function (`Hashing::function`).
         code_writes_values,     // "declarations" (with `code_written`)
         code_written,           // "declarations" (a flag sema infers from the hooks' bodies)
@@ -30,6 +31,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         glue_bodies: _,         // Bodies, which summaries leave to the per-function hashes.
         null_proto_records,     // "flags"
         void_members_kept,      // "flags"
+        own_object_changes,     // "flags"
         record_fills,           // "flags"
         fn_shapes: _,           // Per function, through its span (`Hashing::function`).
         module_state,           // "module state"
@@ -38,6 +40,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         unknown,                // "implementations"
         object,                 // "implementations"
         function,               // "implementations"
+        throwing_ops: _,        // Spans of operations in bodies, as `super_calls`.
         super_calls: _,         // Spans of calls in bodies: read when that body is lowered.
         dyn_members,            // "dynamic members"
         array_methods_open,     // "dynamic members"
@@ -61,9 +64,10 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         extension_impls,        // "implementations"
         dyn_bounds,             // "implementations"
         lock_free_callbacks: _, // Per function.
-        unchecked,              // "reached std"
-        hooks_demanded,         // "flags"
-        entries: _,             // stubs of std's, as `unchecked`
+        gpu_code: _, // Text in the functions' bodies: the files it changed are lowered again.
+        unchecked,   // "reached std"
+        hooks_demanded, // "flags"
+        entries: _,  // stubs of std's, as `unchecked`
         entry_facts: _,
         live: _,      // Debug compilers only: what lazy std reached, as `unchecked` says.
         any_fn_views, // "dynamic members"
@@ -253,7 +257,10 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         .collect();
     let uncopied: Vec<u64> = object_views.uncopied.iter().map(|&t| h.ty(t)).collect();
     let extended = h.sorted_names(object_views.extended.iter().copied());
-    let views = (views, objects, uncopied, extended);
+    let tested: Vec<(u64, u64, &String)> = (object_views.tested.iter())
+        .map(|(s, t, f)| (h.ty(*s), h.ty(*t), f))
+        .collect();
+    let views = (views, objects, tested, uncopied, extended);
     let dynamic = finish((
         members,
         array_methods_open,
@@ -295,7 +302,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
     let decorators = finish((unordered(uses), exports));
 
     let bits = (
-        (null_proto_records, void_members_kept),
+        (null_proto_records, void_members_kept, own_object_changes),
         record_fills,
         generator_throw,
         nothing_slots,

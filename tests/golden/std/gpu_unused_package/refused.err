@@ -1,0 +1,3 @@
+lib.velt:7:10: error: `native` calls native code: this can't run on the graphics card
+lib.velt:12:10: error: `lacking` calls `Math.expm1`: this can't run on the graphics card
+lib.velt:13:11: error: `lacking` calls `Math.log10`: this can't run on the graphics card

@@ -323,12 +323,12 @@ export class TlsEngine {
   }
 
   /** Writes `bytes[from..to]` as application data, after the writes called before. */
-  async write(bytes: u8[], from: usize, to: usize): Promise<void, IoError> {
+  async write(bytes: u8[], from: usize, to: usize): Promise<void> throws IoError {
     await this.out.write(bytes, from, to);
   }
 
   /** Sends close_notify (once) and half-closes the transport: reading stays open (§6.1). */
-  async shutdown(): Promise<void, IoError> {
+  async shutdown(): Promise<void> throws IoError {
     await this.out.shutdown();
   }
 

@@ -4,6 +4,7 @@
 // environment's variables, used by default and read as Bun reads them, `NO_PROXY`
 // (velt/net/http/fetch/client/no_proxy), and proxy URLs. tests/golden/std/http_server/
 // fetch_env_proxy.velt and fetch_env_proxy_bun.velt run the same rules end to end.
+import { IoError } from "velt/io/error";
 import { describe, expect, it } from "velt/test";
 import { platform } from "velt/os";
 import { removeEnv, setEnv } from "velt/process";
@@ -138,7 +139,7 @@ describe("the environment's proxy", () => {
     try {
       proxyFor(true, "example.com", 443, "socks5://s:1");
     } catch (e) {
-      message = e.code;
+      message = e instanceof IoError ? e.code : `${e}`;
     }
     expect(message).toBe("EINVAL");
   });
@@ -299,7 +300,7 @@ describe("proxy URLs", () => {
       try {
         parseProxy(url, "$HTTPS_PROXY");
       } catch (e) {
-        message = `${e.code} ${e.message}`;
+        message = e instanceof IoError ? `${e.code} ${e.message}` : `${e}`;
       }
       expect(message.startsWith("EINVAL fetch failed: invalid proxy in $HTTPS_PROXY: ")).toBe(true);
       expect(message.includes("secret")).toBe(false);

@@ -1,0 +1,381 @@
+// check: no leaks
+// `const s = now[0]` after an assignment to `now[0]` is read as the object that is there. What takes
+// `s?.` for good (a method that keeps `this`, a list, a closure) has a reference of its own, and `s`
+// names the same object as before.
+const kept: unknown[] = [];
+
+class Part {
+  constructor(public text: string) {}
+  keep(): void {
+    kept.push(this);
+  }
+}
+
+class S {
+  n = 0;
+  name: string;
+  part: Part;
+  items: string[];
+  next: S | null = null;
+  constructor(i: number) {
+    this.name = `an object with a text on the heap ${i}`;
+    this.part = new Part(`a part with a text on the heap ${i}`);
+    this.items = [`an item with a text on the heap ${i}`];
+  }
+  keep(): void {
+    this.n++;
+    kept.push(this);
+  }
+  again(): S {
+    this.n++;
+    return this;
+  }
+  other(o: S): void {
+    kept.push(o);
+  }
+  put(o: S): S {
+    this.next = o;
+    return this;
+  }
+  fail(): void {
+    kept.push(this);
+    throw new Error(`no ${this.n}`);
+  }
+  async later(): Promise<string> {
+    await Promise.resolve();
+    this.n++;
+    return this.name;
+  }
+  *each(): Generator<string> {
+    yield this.name;
+    yield this.part.text;
+  }
+  handler(): () => string {
+    return () => this.name;
+  }
+}
+
+class A {
+  text = "an A with a text on the heap, long enough";
+  keep(): void {
+    kept.push(this);
+  }
+}
+class B {
+  text = "a B with a text on the heap, long enough";
+  keep(): void {
+    kept.push(this);
+  }
+}
+
+let made = 0;
+function fresh(): S {
+  return new S(++made);
+}
+
+function show(form: string, s: S | null, now: (S | null)[]): void {
+  kept.length = 0;
+  now[0] = null;
+  const others = [fresh(), fresh()];
+  made -= others.length;
+  console.log(form, s?.name, s?.part.text, s?.items.join(), s?.n);
+}
+
+function calls(now: (S | null)[]): void {
+  {
+    now[0] = fresh();
+    const s = now[0];
+    s?.keep();
+    show("s?.keep()", s, now);
+  }
+  {
+    now[0] = fresh();
+    const s = now[0];
+    for (let i = 0; i < 3; i++) s?.keep();
+    show("in a loop", s, now);
+  }
+  {
+    now[0] = fresh();
+    const s = now[0];
+    s.keep();
+    show("s.keep()", s, now);
+  }
+  {
+    now[0] = fresh();
+    const s = now[0];
+    let t: S | null | undefined = s?.again();
+    kept.push(t);
+    t = null;
+    show("s?.again()", s, now);
+  }
+  {
+    now[0] = fresh();
+    const s = now[0];
+    s?.again()?.again().keep();
+    show("a chain", s, now);
+  }
+  {
+    now[0] = fresh();
+    const s = now[0];
+    s?.other(s);
+    show("s?.other(s)", s, now);
+  }
+  {
+    now[0] = fresh();
+    const s = now[0];
+    try {
+      s?.fail();
+    } catch (e) {
+      console.log((e as Error).message);
+    }
+    show("s?.fail()", s, now);
+  }
+  {
+    now[0] = fresh();
+    const s = now[0];
+    const texts: string[] = [];
+    for (const t of s?.each()) texts.push(t);
+    for (const t of s.each()) {
+      texts.push(t);
+      break;
+    }
+    console.log(texts.length, texts[1]);
+    show("s?.each()", s, now);
+  }
+  {
+    now[0] = fresh();
+    const s = now[0];
+    let f: (() => string) | undefined = s?.handler();
+    console.log(f?.());
+    f = undefined;
+    show("s?.handler()", s, now);
+  }
+  {
+    now[0] = fresh();
+    const s = now[0];
+    const c = () => s?.keep();
+    c();
+    c();
+    show("in a closure", s, now);
+  }
+}
+
+function parts(now: (S | null)[]): void {
+  {
+    now[0] = fresh();
+    const s = now[0];
+    s?.part.keep();
+    show("s?.part.keep()", s, now);
+  }
+  {
+    now[0] = fresh();
+    const s = now[0];
+    kept.push(s?.items, s?.part, s?.name);
+    show("s?.items", s, now);
+  }
+  {
+    now[0] = fresh();
+    const s = now[0];
+    s?.items.push("another");
+    let items: string[] | undefined = s?.items;
+    kept.push(items);
+    items = undefined;
+    show("s?.items.push()", s, now);
+  }
+}
+
+function defaults(now: (S | null)[]): void {
+  const spare = new S(100);
+  {
+    now[0] = fresh();
+    const s = now[0];
+    kept.push(s ?? spare);
+    show("s ?? d", s, now);
+  }
+  {
+    now[0] = fresh();
+    const s = now[0];
+    let t: S | null = s ?? spare;
+    t.keep();
+    t = null;
+    show("let t = s ?? d", s, now);
+  }
+  {
+    now[0] = fresh();
+    const s = now[0];
+    (s ?? spare).keep();
+    show("(s ?? d).keep()", s, now);
+  }
+  {
+    now[0] = fresh();
+    const s = now[0];
+    kept.push((made > 0 ? s : null) ?? spare);
+    show("(c ? s : null) ?? d", s, now);
+  }
+  {
+    now[0] = fresh();
+    const s = now[0];
+    kept.push(s || spare, s && s.part);
+    show("s || d", s, now);
+  }
+  {
+    now[0] = fresh();
+    const s = now[0];
+    let { part, items } = s ?? spare;
+    kept.push(part, items);
+    part = spare.part;
+    items = [];
+    show("{ part } = s ?? d", s, now);
+  }
+  {
+    now[0] = fresh();
+    const s = now[0];
+    kept.push([s], { s }, [...(s?.items ?? [])], { ...s });
+    show("literals", s, now);
+  }
+  console.log(spare.name, spare.n);
+}
+
+function back(now: (S | null)[]): S | undefined {
+  now[0] = fresh();
+  const s = now[0];
+  return s?.again();
+}
+
+function kinds(): void {
+  const texts: (string | null)[] = [null];
+  texts[0] = "a text on the heap " + made;
+  const t = texts[0];
+  kept.push(t?.concat(" and more"), t ?? "none", t);
+  kept.length = 0;
+  texts[0] = null;
+  console.log(t, t?.length, t?.slice(2, 6));
+
+  const lists: (string[] | null)[] = [null];
+  lists[0] = ["a text in a list on the heap " + made];
+  const l = lists[0];
+  l?.push("more");
+  kept.push(l?.slice(), l ?? [], l?.[0], l);
+  kept.length = 0;
+  lists[0] = null;
+  console.log(l?.join(), l?.length);
+
+  const calls: ((() => string) | null)[] = [null];
+  const held = new S(200);
+  calls[0] = () => held.name;
+  const f = calls[0];
+  kept.push(f?.(), f ?? null, f);
+  kept.length = 0;
+  calls[0] = null;
+  console.log(f?.());
+
+  const either: (A | B | null)[] = [null];
+  either[0] = made > 0 ? new A() : new B();
+  const e = either[0];
+  e?.keep();
+  if (e instanceof A) e?.keep();
+  kept.push(e ?? null);
+  kept.length = 0;
+  either[0] = null;
+  console.log(e?.text);
+
+  const maps: (Map<string, S> | null)[] = [null];
+  maps[0] = new Map([["k", new S(300)]]);
+  const m = maps[0];
+  m?.get("k")?.keep();
+  kept.push(m?.set("l", new S(301)), m);
+  kept.length = 0;
+  maps[0] = null;
+  console.log(m?.size, m?.get("k")?.name, m?.get("k")?.n);
+}
+
+class Holder {
+  s: S | null = null;
+  list: (S | null)[] = [null];
+}
+
+function fields(h: Holder): void {
+  h.s = fresh();
+  const s = h.s;
+  s?.keep();
+  kept.push(s ?? h.list[0], s?.part);
+  h.s = null;
+  show("a field", s, [null]);
+  h.list[0] = fresh();
+  const t = h.list[0];
+  t?.keep();
+  t?.put(new S(400)).next?.keep();
+  h.list[0] = null;
+  show("an element of a field", t, [null]);
+}
+
+// The handler that a method runs replaces the element.
+class Stage {
+  frames = 0;
+  constructor(
+    public name: string,
+    private press: unknown,
+  ) {
+    this.frame();
+  }
+  frame(): void {
+    this.frames++;
+    const self = this;
+    kept.push(() => self.frames);
+  }
+  button(): void {
+    if (typeof this.press === "function") (this.press as () => void)();
+  }
+}
+const now: (Stage | null)[] = [null];
+let stages = 0;
+const next = (): Stage =>
+  new Stage(`a stage with a name on the heap ${stages++}`, () => {
+    now[0] = next();
+  });
+
+function replaced(): void {
+  now[0] = next();
+  let frames = 0;
+  for (let i = 0; i < 20; i++) {
+    const s = now[0];
+    s?.frame();
+    s?.button();
+    s?.frame();
+    kept.length = 0;
+    frames += s?.frames ?? 0;
+  }
+  console.log(stages, frames, now[0]?.name);
+  now[0] = null;
+}
+
+async function tasks(at: (S | null)[]): Promise<void> {
+  {
+    at[0] = fresh();
+    const s = at[0];
+    console.log(await s?.later());
+    const p = s?.later();
+    s?.keep();
+    at[0] = null;
+    kept.length = 0;
+    console.log(await p, s?.n);
+    show("s?.later()", s, at);
+  }
+  {
+    const ps: (Promise<string> | null)[] = [null];
+    ps[0] = new S(500).later();
+    const p = ps[0];
+    console.log(await (p ?? Promise.resolve("none")));
+    ps[0] = null;
+    console.log(await p);
+  }
+}
+
+calls([null]);
+parts([null]);
+defaults([null]);
+console.log(back([null])?.name);
+kinds();
+fields(new Holder());
+replaced();
+await tasks([null]);

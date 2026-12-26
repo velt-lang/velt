@@ -1,0 +1,96 @@
+// check: no leaks
+// The numbers, strings and functions of a constant kept for a function of it (#6832): read as they
+// are written while nothing writes the constant, and as they were changed where something does.
+type F = (n: number) => number;
+
+class Bus {
+  list: F[] = [];
+  on(f: F): void {
+    this.list.push(f);
+  }
+  has(f: F): boolean {
+    return this.list.includes(f);
+  }
+}
+
+const bus = new Bus();
+
+const api = {
+  load: (n: number): number => n + 1,
+  limit: 3,
+  step: -2.5,
+  name: "api",
+  on: true,
+  deep: { gain: 4, tag: "deep", twice: (n: number): number => n * 2 },
+};
+
+function reads(): string {
+  let s = 0;
+  for (let i = 0; i < 10; i++) {
+    if (i % 4 < api.limit) {
+      s += api.step * api.deep.gain;
+    }
+    s = api.deep.twice(api.load(s)) / 2;
+  }
+  const name = api.name + api.deep.tag;
+  return `${s} ${name} ${name.length} ${api.on ? "on" : "off"} ${typeof api.limit}`;
+}
+
+bus.on(api.load);
+bus.on(api.deep.twice);
+console.log(reads(), bus.has(api.load), bus.has(api.deep.twice), bus.has((n) => n));
+
+// Written: by an assignment, by a method of its own, through another name, through `any`.
+const written = { load: (n: number): number => n + 2, limit: 3 };
+bus.on(written.load);
+written.limit += 4;
+console.log(written.limit, bus.has(written.load));
+
+const counter = {
+  hits: 0,
+  hit(): number {
+    this.hits++;
+    return this.hits;
+  },
+  load: (n: number): number => n + 3,
+};
+bus.on(counter.load);
+counter.hit();
+console.log(counter.hit(), counter.hits, bus.has(counter.load));
+
+const named = { load: (n: number): number => n + 4, limit: 1, deep: { v: 1 } };
+bus.on(named.load);
+const other = named;
+other.limit = 9;
+other.deep.v = 8;
+console.log(named.limit, named.deep.v, bus.has(other.load));
+
+const loose = { load: (n: number): number => n + 5, limit: 1 };
+bus.on(loose.load);
+const any: any = loose;
+any.limit = 7;
+console.log(loose.limit, bus.has(loose.load));
+
+const part = { load: (n: number): number => n + 6, deep: { v: 1 } };
+bus.on(part.load);
+
+function raise(d: { v: number }): void {
+  d.v++;
+}
+
+raise(part.deep);
+console.log(part.deep.v, bus.has(part.load));
+
+// Read in another constant and in a field's initializer; taken apart.
+const next = { from: api.limit + 1, name: api.name };
+
+class Holds {
+  limit = api.limit;
+  load: F = api.load;
+}
+
+const held = new Holds();
+const parts = { load: (n: number): number => n + 7, limit: 5, name: "parts" };
+bus.on(parts.load);
+const { limit, name } = parts;
+console.log(next, held.limit, bus.has(held.load), limit, name, parts.limit);

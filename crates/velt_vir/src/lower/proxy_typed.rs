@@ -72,6 +72,21 @@ impl Cx<'_> {
         !(b.proxy_roots.is_empty() && b.proxy_types.is_empty())
     }
 
+    /// May reading an element of a value of type `t` run a trap: is it an array, a tuple or a record
+    /// that may be a view of an `any`, in a program that makes proxies? `has_proxies` knows only of
+    /// proxies of classes and object types.
+    pub(super) fn trapped_elements(&self, t: TyId) -> bool {
+        self.boxing.proxies_anywhere.get()
+            && (self.array_view(t) || self.tuple_view(t) || self.record_view(t))
+    }
+
+    /// May any read of a field or an element run a trap?
+    pub(super) fn traps_reads(&self) -> bool {
+        let b = &self.boxing;
+        let views = [&b.array_views, &b.tuple_views, &b.record_views];
+        self.has_proxies() || b.proxies_anywhere.get() && views.iter().any(|v| !v.is_empty())
+    }
+
     /// The prelude's `Proxy` class type (only asked for in a program with proxiable types).
     pub(super) fn proxy_class_ty(&mut self) -> TyId {
         let d = self
@@ -127,7 +142,7 @@ impl Cx<'_> {
         let roots = self
             .boxing
             .proxy_roots
-            .all()
+            .all(super::record::between())
             .map(|d| match self.hir.def(*d) {
                 hir::Def::Adt(a) => format!("class {} (and its subclasses)", a.name),
                 _ => "?".into(),
@@ -135,7 +150,7 @@ impl Cx<'_> {
         let types = self
             .boxing
             .proxy_types
-            .all()
+            .all(super::record::between())
             .map(|&t| match self.raw_kind(t) {
                 TyKind::Adt(d, _) => match self.hir.def(*d) {
                     hir::Def::Adt(a) => a.name.clone(),
@@ -369,11 +384,18 @@ impl FnLower<'_, '_> {
                 lw.view_member_error(&u, &name, false);
                 // The trap's error routed as a call's (proxy_routed.rs), or ending the process.
                 let dest = Place::local(slot.unwrap_or(val));
+                let entry = lw.view_record_read(&u, (bty, fty), &name, &dest);
                 if !lw.proxy_get_routed(&u, &name, fty, &dest) {
                     let key = lw.proxy_key_addr(&name);
                     let out = lw.addr(dest);
                     let f = lw.cx.func(Work::Glue(Glue::ProxyGet, fty));
                     lw.call(Callee::Func(f), vec![u, key, out], None, false);
+                }
+                if let Some(entry) = entry {
+                    if !lw.dead() {
+                        lw.goto(entry);
+                    }
+                    lw.switch_to(entry);
                 }
                 if let (Some(slot), false) = (slot, lw.dead()) {
                     lw.assign(

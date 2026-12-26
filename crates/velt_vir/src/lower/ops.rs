@@ -155,7 +155,7 @@ impl FnLower<'_, '_> {
     /// `x % -1` is 0, so `MIN / -1` never reaches the backend (which may trap on it).
     fn int_divrem(&mut self, op: vir::BinOp, l: Operand, r: Operand, t: Ty) -> Operand {
         let rconst = match &r {
-            Operand::Const(Const::Int(v), _) => Some(*v),
+            Operand::Const(Const::Int(v), _) => Some(v.get()),
             _ => None,
         };
         if rconst.is_none_or(|v| v == 0) {

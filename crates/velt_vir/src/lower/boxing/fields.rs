@@ -72,6 +72,7 @@ fields! {
     weak_object
     weak_graph
     dyn_types
+    any_held
     direct_fns
     env_traced
     built_classes
@@ -95,5 +96,7 @@ fields! {
     lock_roots
     lock_boxes
     lock_exclusive
+    lock_builds
+    gens_ask
     read_indirect
 }

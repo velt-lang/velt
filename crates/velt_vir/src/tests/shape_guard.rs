@@ -2,16 +2,18 @@
 //! lowering code outside `boxing/` and `shape/` reads a counted-types set of types only through
 //! `Cx::ph_rep`, so a type built from a placeholder is answered for its representative and
 //! checked at the end of the pass, never silently as "not in the set". Sets of class
-//! hierarchies and interfaces (by `DefId`) need no mapping.
+//! hierarchies and interfaces (by `DefId`) and of member names need no mapping.
 
-/// The sets keyed by `DefId`: no placeholder can be in one.
-const BY_DEF: &[&str] = &[
+/// The sets keyed by `DefId` or by a member's name: no placeholder can be in one.
+const NOT_BY_TYPE: &[&str] = &[
     "roots",
     "recursive",
     "weak_roots",
     "lock_roots",
     "proxy_roots",
+    "any_held",
     "dyn_to_any",
+    "any_call_keys",
 ];
 
 /// `path`'s reads of a counted-types set of types that don't map placeholders first.
@@ -27,7 +29,7 @@ fn unguarded(path: &std::path::Path, out: &mut Vec<String>) {
                 .collect();
             let after = &rest[set.len()..];
             if after.starts_with(".contains(")
-                && !BY_DEF.contains(&set.as_str())
+                && !NOT_BY_TYPE.contains(&set.as_str())
                 && !line.contains("ph_rep(")
             {
                 out.push(format!("{}:{}: {}", path.display(), i + 1, line.trim()));
@@ -118,7 +120,8 @@ fn raw_reads(dir: &std::path::Path, out: &mut Vec<String>) {
             .unwrap_or("")
             .to_string();
         if p.is_dir() {
-            if name != "shape" {
+            // can_throw/ reads the types of checked bodies, before any code has a placeholder.
+            if name != "shape" && name != "can_throw" {
                 raw_reads(&p, out);
             }
             continue;

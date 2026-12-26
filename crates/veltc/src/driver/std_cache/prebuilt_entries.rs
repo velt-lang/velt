@@ -58,20 +58,12 @@ pub(in crate::driver::std_cache) const FACTS: &[&str] = &[
     "Date",
     "anyBigint",
     "askedSymbol",
+    "datePrimitive",
     "foreignLoop",
     "isolates",
     "nodeTimers",
     "reactorTls",
     "recordAccessors",
-];
-
-/// The facts only std's own tests note, off in the object: what they switch on makes a program
-/// wait at chosen points.
-const TESTS_ONLY: &[&str] = &[
-    "orderDeliverPause",
-    "orderFlightPause",
-    "orderGrantPause",
-    "orderTakePause",
 ];
 
 /// `Err` where the world's code reads (`read`) a fact its code doesn't note (`noted`): the object
@@ -80,7 +72,8 @@ pub(in crate::driver::std_cache) fn facts_are_on(
     noted: &[String],
     read: &[String],
 ) -> Result<(), String> {
-    let off = (read.iter()).find(|r| !noted.contains(r) && !TESTS_ONLY.contains(&r.as_str()));
+    let off =
+        (read.iter()).find(|r| !noted.contains(r) && !prebuilt::TESTS_ONLY.contains(&r.as_str()));
     match off {
         Some(fact) => Err(format!(
             "its code reads `stdUsed({fact:?})`, which is off in it: add it to `FACTS`"
@@ -177,7 +170,7 @@ pub(in crate::driver::std_cache) fn roots(
 pub(in crate::driver::std_cache) fn export(
     program: &mut vir::Program,
     roots: Vec<(usize, String)>,
-    (addressed, symbolic): (&[String], &[String]),
+    (addressed, symbolic, laid_out): (&[String], &[String], &[String]),
     words: &HashMap<u64, String>,
 ) -> Result<Vec<String>, String> {
     // The release of the references static atomics hold (velt_vir `static_atomic.rs`), named by a
@@ -200,6 +193,9 @@ pub(in crate::driver::std_cache) fn export(
         .map(|n| velt_vir::mangle::mangle(n))
         .collect();
     let symbolic: HashSet<String> = (symbolic.iter())
+        .map(|n| velt_vir::mangle::mangle(n))
+        .collect();
+    let laid_out: HashSet<String> = (laid_out.iter())
         .map(|n| velt_vir::mangle::mangle(n))
         .collect();
     let two_copies = |g: usize| {
@@ -228,6 +224,9 @@ pub(in crate::driver::std_cache) fn export(
         let own = f.symbol.strip_suffix("_LA").unwrap_or(&f.symbol);
         if symbolic.contains(own) {
             return Some(format!("a symbol in `{own}`"));
+        }
+        if laid_out.contains(own) {
+            return Some(format!("an object the program lays out in `{own}`"));
         }
         if let Some(&g) = n.addresses.iter().find(|&&g| two_copies(g)) {
             return Some(format!("the address of `{}`", program.funcs[g].symbol));
@@ -320,6 +319,11 @@ fn forward(program: &mut vir::Program, to: usize) -> usize {
 /// What the symbol of a word of state starts with, before its id (`vir::StaticData::mutable`).
 const WORD: &str = "velt_word_";
 
+/// The symbol of the word of state `id` where objects of one link share it.
+pub(in crate::driver::std_cache) fn word_symbol(id: u64) -> String {
+    format!("{WORD}{id:016x}")
+}
+
 /// Is `s` a word of state the program defines ([`import_words`])?
 pub(in crate::driver::std_cache) fn is_word(s: &vir::StaticData) -> bool {
     s.linkage == Linkage::Import && s.symbol.as_deref().is_some_and(|s| s.starts_with(WORD))
@@ -337,7 +341,7 @@ pub(in crate::driver::std_cache) fn import_words(
             continue;
         };
         if s.linkage == Linkage::Internal {
-            s.symbol = Some(format!("{WORD}{id:016x}"));
+            s.symbol = Some(word_symbol(id));
             s.linkage = Linkage::Import;
         }
     }

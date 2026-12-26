@@ -50,22 +50,9 @@ pub(crate) fn split(modules: &[SourceModule], root: usize) -> Split {
     let split = modules
         .iter()
         .zip(splits)
-        .map(|(m, items)| SourceModule {
-            path: m.path.clone(),
-            is_std: m.is_std,
-            package: m.package.clone(),
-            worker_class: m.worker_class,
-            extra: m.extra,
-            file: m.file,
-            ast: ast::Module {
-                items: items.unwrap_or_else(|| m.ast.items.clone()),
-                span: m.ast.span,
-                jsx_import_source: m.ast.jsx_import_source.clone(),
-                fn_names: m.ast.fn_names.clone(),
-            },
-            imports: m.imports.clone(),
-            jsx_runtime: m.jsx_runtime.clone(),
-            lazy_bodies: m.lazy_bodies.clone(),
+        .map(|(m, items)| match items {
+            Some(items) => m.with_items(items),
+            None => m.clone(),
         })
         .collect();
     out.modules = Some(split);
@@ -213,7 +200,7 @@ fn split_module(module: &SourceModule, out: &mut Split) -> Option<Vec<ast::Item>
         items.push(ast::Item {
             kind: ast::ItemKind::Function(ast::FnDecl {
                 sig,
-                body: ast::Block { stmts: ss, span },
+                body: ast::Block { stmts: ss, span }.into(),
                 overloads: vec![],
             }),
             exported: false,

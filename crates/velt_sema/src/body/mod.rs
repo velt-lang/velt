@@ -17,8 +17,7 @@
 //!   receiver uses the `this` pass mode (`Borrow`/`BorrowMut`, also for Copy types; `Owned` →
 //!   `Move`/`Copy`). `type_args` = the owner's generics (class / extend block / interface +
 //!   implementor) followed by the method's own.
-//! - **Closures** capture into leading params (see `expr/closure.rs`); function values are
-//!   `TyKind::FnPtr` and not Copy (they may own their captured state).
+//! - **Closures** capture into leading params (`expr/closure.rs`); a `TyKind::FnPtr` is not Copy.
 //! - **Ownership / mutation inference** runs after all bodies (`crate::ownership`): params start
 //!   `Copy` / `Borrow` and may become `BorrowMut` or `Owned`; call sites are patched.
 //! - **Strings**: `a + b` → `Call(Intrinsic::StrConcat, [a, b])`; `s += e` →
@@ -125,6 +124,7 @@ pub(crate) mod literal_unions;
 mod locals;
 mod loop_source;
 mod loops;
+pub(crate) mod made_again;
 mod meet_narrowing;
 pub(crate) mod moved_const;
 mod moved_elements;
@@ -135,6 +135,7 @@ mod narrow_generic;
 mod narrow_join;
 mod nested_pattern;
 pub(crate) mod never_params;
+mod notes;
 mod object_rest;
 mod once_errors;
 mod param_patterns;
@@ -152,8 +153,8 @@ pub(crate) mod pure_hooks;
 pub(crate) mod pure_identity;
 pub(crate) mod pure_init;
 mod readonly_arrays;
+pub(crate) use notes::{Made, Node, Place, Places};
 pub(crate) mod recheck;
-mod recheck_parts;
 mod record_writes;
 pub(crate) mod recursion;
 mod redefined_inits;
@@ -168,8 +169,7 @@ pub(crate) mod tag_tests;
 mod this_patterns;
 mod tuple_cast_reads;
 mod tuple_length;
-pub(crate) use readonly_arrays::is_readonly_array;
-pub(crate) use readonly_arrays::{is_readonly_type, NUMBER_RECORD};
+pub(crate) use readonly_arrays::{is_readonly_array, is_readonly_type, NUMBER_RECORD};
 pub(crate) use stmt_shapes::closure_def;
 pub(crate) mod switch;
 mod unsafe_code;
@@ -181,7 +181,7 @@ mod want;
 mod written_type;
 mod yield_infer;
 
-use self::expr::trial_memo::NamedLocal;
+use self::expr::{open_union_args::UntoldCall, trial_memo::NamedLocal};
 use rustc_hash::FxHashMap;
 
 use velt_common::Span;
@@ -192,9 +192,12 @@ use crate::hir::{self, DefId, LocalDef, LocalId, TyId};
 use crate::resolve::TyEnv;
 
 pub(crate) use added_bodies::check_added;
-pub(crate) use defaults::{gives_nothing, param_defaults};
+pub(crate) use defaults::{
+    gives_nothing, iface_defaults, iface_defaults_before_bodies, param_defaults,
+};
 pub(crate) use driver::{check_bodies, ensure_body, ensure_global, finish_bodies, printable};
-pub(crate) use expr::REPORTED;
+pub(crate) use expr::proxy_field_errors::settle_program_facts;
+pub(crate) use expr::{arrays_written_again, REPORTED};
 pub(crate) use frame::Frame;
 pub(crate) use generated_bodies::check_generated;
 pub(crate) use local_kind::LocalKind;
@@ -233,13 +236,9 @@ pub(crate) struct FnCx<'a, 'm> {
     fractions: std::cell::OnceCell<rustc_hash::FxHashSet<String>>,
     /// Its `s[i]` known to be inside the string (`inside`). Found when it is asked.
     inside: std::cell::OnceCell<rustc_hash::FxHashSet<velt_common::Span>>,
-    /// What the body is checked as depended on the program having `Proxy` ([`Self::uses_proxy`]).
-    pub asked_proxy: std::cell::Cell<bool>,
     /// In a static method using `this` or `super` (`collect::static_this`): the class `this`
     /// is, and the class declaring the method (whose base `super` is).
     pub static_this: Option<(DefId, DefId)>,
-    /// Trying whether a class's static member can be an `any` (`expr::class_statics`).
-    pub tries_static: bool,
     /// In a static method of an `extend` block of a primitive type: the type's name and the
     /// type, what `this` is (`expr::primitive_statics`).
     pub this_primitive: Option<(&'static str, TyId)>,
@@ -329,6 +328,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// How many remembered trials (`expr/trial_memo.rs`) are running, what each answered, and the
     /// types of the arrows checked inside them.
     pub memo_trials: u32,
+    /// In a trial of a call's object, how many functions that is in (`expr/this_fn_call.rs`).
+    pub object_trial: Option<usize>,
     /// The variables whose hidden one the assignment being checked sets (`expr/cast_null.rs`).
     null_set: Vec<String>,
     /// Has a variable of this function (or one it is in) a hidden one?
@@ -340,6 +341,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The value being checked is not a cast's `null` (`expr/cast_null.rs`).
     null_flag_read: bool,
     pub trial_answers: FxHashMap<(Span, TyId, Vec<NamedLocal>), Option<TyId>>,
+    /// The calls whose expected union its order didn't fit, and whether leaving its type
+    /// parameters open did (`expr/open_union_args.rs`).
+    pub untold_calls: FxHashMap<Span, Vec<(UntoldCall, bool)>>,
     pub trial_closures: FxHashMap<(Span, Option<TyId>, Vec<NamedLocal>), TyId>,
     pub arrow_trials: FxHashMap<(Span, Vec<NamedLocal>), TyId>,
     /// The type of each `Promise.all`-like call's tuple form (by its argument) checked without
@@ -415,14 +419,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The `any` being converted is an object literal with accessors, which its object type views
     /// (`object_view_cast.rs`): no copy of it is made, so a `Partial<I>` takes it too.
     pub literal_view: bool,
-    /// The keys the spread being checked leaves out, those an object pattern took before its
-    /// `...rest` (`object_rest.rs`): a proxy's traps don't run for them.
-    pub rest_taken: Vec<String>,
-    /// The source of the spread just read, where its type has no field for the plan to name it by
-    /// but its objects may keep other keys (`FnCx::plan_sources`).
-    pub fieldless_source: Option<hir::Expr>,
-    /// The literal being checked is such a `...rest`: it leaves fields out on purpose.
-    pub making_rest: bool,
+    /// What is known of the spread being checked.
+    pub spread_read: object_rest::SpreadRead,
     /// How many `unsafe { … }` blocks and expressions lexically enclose the code being checked:
     /// closures inside one are unsafe code too, a nested `function` is not (`unsafe_code.rs`).
     pub unsafe_depth: u32,
@@ -604,8 +602,7 @@ pub(crate) struct FnCx<'a, 'm> {
     /// inferred result, a branch of a `?:`, an element or value of a literal, an optional one
     /// where `void` is expected, an awaited one (`expr/push_rule.rs`).
     pub void_pushes: rustc_hash::FxHashSet<Span>,
-    /// The member of a recursive closure group whose arrow is about to be checked: group,
-    /// member and its definition.
+    /// The recursive closure group, the member and the definition of the arrow checked next.
     pub pending_member: Option<(usize, usize, DefId)>,
     /// Checking the body of an interface adapter's method (`expr/iface_adapt.rs`): an `unknown`
     /// converts to a typed value checked at run time, and a function value to another function
@@ -613,8 +610,7 @@ pub(crate) struct FnCx<'a, 'm> {
     pub adapting: bool,
     /// The spans of the arrays `pack_rest` builds of a call's rest arguments (`expr/spread_param.rs`).
     pub rest_packs: rustc_hash::FxHashSet<Span>,
-    /// The late `const`s (by name span) whose reads in this body throw their `ReferenceError`
-    /// (`throws::tdz_stops`).
+    /// The late `const`s (by name span) whose reads in this body throw (`throws::tdz_stops`).
     pub tdz_thrown: rustc_hash::FxHashSet<Span>,
     /// The span of the argument `console.log` is checking (`printed_expr`): an `l ?? d` that is
     /// all of it may give `d` of another type than `l` (`never_null::other_default`).
@@ -643,9 +639,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             handed_over: Default::default(),
             fractions: Default::default(),
             inside: Default::default(),
-            asked_proxy: Default::default(),
             static_this: None,
-            tries_static: false,
             this_primitive: None,
             enclosing_locals: vec![],
             generic_arrow: false,
@@ -698,12 +692,14 @@ impl<'a, 'm> FnCx<'a, 'm> {
             wrapper_calls: FxHashMap::default(),
             dropped_promise: None,
             memo_trials: 0,
+            object_trial: None,
             null_set: vec![],
             null_flags: false,
             null_ok: vec![],
             null_kept_by_and: false,
             null_flag_read: false,
             trial_answers: FxHashMap::default(),
+            untold_calls: FxHashMap::default(),
             trial_closures: FxHashMap::default(),
             arrow_trials: FxHashMap::default(),
             tuple_trials: FxHashMap::default(),
@@ -735,9 +731,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             proxy_keys_inner: false,
             typed_proxy_branch: false,
             literal_view: false,
-            rest_taken: vec![],
-            fieldless_source: None,
-            making_rest: false,
+            spread_read: Default::default(),
             unsafe_depth: 0,
             explicit_type_spans: None,
             signature_result_hint: None,

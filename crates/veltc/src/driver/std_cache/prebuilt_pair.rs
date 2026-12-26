@@ -1,0 +1,186 @@
+//! The executor's native object in two versions, stored and shipped as one file: with cleanup pads,
+//! for a program that catches panics, whose frames drop what they own when one unwinds, and
+//! without, for any other. The pads name the unwinder's functions, which the link then takes
+//! from the C compiler's library (#5514), and are a tenth of the code; a program that catches
+//! nothing never runs them. Which one a program links is known when it is lowered, after the
+//! check has called the object's functions, so the object found has both.
+//!
+//! The file: [`MAGIC`], the length of the first object (8 bytes, little endian), the object
+//! without pads, the one with them. Its key, its manifest and its hash are those of any object.
+
+use std::path::PathBuf;
+
+use velt_vir::vir::{self, Callee, Const, Operand, Rvalue, Stmt, Terminator, Ty};
+
+/// What a file with two objects starts with: no object format's first bytes.
+const MAGIC: &[u8; 8] = b"veltpair";
+
+/// The two objects as one file.
+pub(super) fn join(plain: &[u8], catching: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(16 + plain.len() + catching.len());
+    out.extend_from_slice(MAGIC);
+    out.extend_from_slice(&(plain.len() as u64).to_le_bytes());
+    out.extend_from_slice(plain);
+    out.extend_from_slice(catching);
+    out
+}
+
+/// The object in `file` for a program that catches panics (`catching`) or doesn't; `None` for a
+/// file that is one object.
+pub(super) fn object_of(file: &[u8], catching: bool) -> Option<&[u8]> {
+    let rest = file.strip_prefix(MAGIC)?;
+    let (len, rest) = rest.split_first_chunk::<8>()?;
+    let len = usize::try_from(u64::from_le_bytes(*len)).ok()?;
+    let (plain, pads) = rest.split_at_checked(len)?;
+    Some(if catching { pads } else { plain })
+}
+
+/// Is the file at `path` a pair ([`join`])? Its first bytes say so.
+pub(super) fn is_pair(path: &std::path::Path) -> std::io::Result<bool> {
+    use std::io::Read;
+    let mut start = vec![];
+    std::fs::File::open(path)?
+        .take(MAGIC.len() as u64)
+        .read_to_end(&mut start)?;
+    Ok(start == MAGIC)
+}
+
+/// The object of `program`; with `plain` ([`without_pads`]), which the executor's has, the file
+/// ([`join`]) of the two, of each of which a debug link takes parts.
+pub(super) fn compile(
+    plain: Option<&vir::Program>,
+    program: &vir::Program,
+    opts: &velt_codegen_cl::CodegenOptions,
+) -> Result<Vec<u8>, String> {
+    let Some(plain) = plain else {
+        let mut steps = vec![];
+        let (objects, _) =
+            velt_codegen_llvm::emit_objects_cached(program, opts, Some(1), &mut steps, None)?;
+        return Ok(objects.into_iter().next().ok_or("no object")?);
+    };
+    let parts = |p: &vir::Program| velt_codegen_llvm::emit_parts_object(p, opts);
+    let (plain, catching) = std::thread::scope(|s| {
+        let other = s.spawn(|| parts(plain));
+        let catching = parts(program);
+        (other.join(), catching)
+    });
+    let plain = plain.map_err(|_| "compiling it without pads panicked")??;
+    Ok(join(&plain, &catching?))
+}
+
+/// Place `objects` (pinned when found) in `place` for the link, as `hook<n>`: of one that comes in
+/// two versions ([`join`]), the one for a program that `catches` panics or doesn't. An
+/// `Err` is this build's own output directory failing, not the cache.
+pub(super) fn put(
+    place: &super::Place,
+    objects: &[PathBuf],
+    catches: bool,
+) -> Result<Vec<PathBuf>, String> {
+    let one = |(n, from): (usize, &PathBuf)| {
+        let name = format!("hook{n}");
+        let failed = |e: std::io::Error| format!("{}: {e}", from.display());
+        if !is_pair(from).map_err(failed)? {
+            return place.put_named(&name, from);
+        }
+        let file = std::fs::read(from).map_err(failed)?;
+        let object = object_of(&file, catches);
+        place.put_bytes(
+            &name,
+            object.ok_or_else(|| format!("{}: cut short", from.display()))?,
+        )
+    };
+    objects.iter().enumerate().map(one).collect()
+}
+
+/// Does `program` catch panics: do its frames have pads, or is one the catch?
+pub(super) fn catches(program: &vir::Program) -> bool {
+    let its =
+        |e: &vir::ExternFn| velt_vir::eh::is_resume(&e.symbol) || velt_vir::eh::is_try(&e.symbol);
+    program.externs.iter().any(its)
+}
+
+/// The name the extern that goes on with an unwind has in [`without_pads`], where nothing calls
+/// it: by its own, velt_opt and the backend know a program with pads.
+const NO_RESUME: &str = "velt_eh_no_resume";
+
+/// The unwinder's function that raises an exception (std/lang/hooks/unwind_itanium.velt), and what
+/// it returns where nothing on the stack takes it (`_URC_END_OF_STACK`).
+const RAISE: &str = "_Unwind_RaiseException";
+const END_OF_STACK: i128 = 5;
+
+/// `program` (lowered, not optimized, without locations) for a program in which nothing catches a
+/// panic: without cleanup pads, and with each raise answered as the unwinder answers it there, upon
+/// which std ends the process (unwind.velt `panicRaise`, which raises only for a catch that runs).
+/// The catch itself goes with the functions no entry of the object reaches (`entries::export`).
+pub(super) fn without_pads(program: &vir::Program) -> vir::Program {
+    let mut p = program.clone();
+    let raises = |c: &Callee| matches!(c, Callee::Extern(e) if program.externs[e.0 as usize].symbol == RAISE);
+    for f in &mut p.funcs {
+        for b in &mut f.blocks {
+            let Terminator::Call {
+                callee,
+                dest,
+                next,
+                unwind,
+                ..
+            } = &mut b.term
+            else {
+                continue;
+            };
+            *unwind = None;
+            if raises(callee) {
+                let answer = Operand::Const(Const::int(END_OF_STACK), Ty::I32);
+                b.stmts
+                    .extend(dest.take().map(|d| Stmt::Assign(d, Rvalue::Use(answer))));
+                b.term = Terminator::Goto(*next);
+            }
+        }
+        // The pads, which nothing leads to now.
+        let mut seen = vec![false; f.blocks.len()];
+        let mut todo = vec![0usize];
+        while let Some(at) = todo.pop() {
+            if at < seen.len() && !std::mem::replace(&mut seen[at], true) {
+                todo.extend(leads_to(&f.blocks[at].term));
+            }
+        }
+        for (b, _) in f.blocks.iter_mut().zip(seen).filter(|(_, seen)| !seen) {
+            b.stmts.clear();
+            b.term = Terminator::Unreachable;
+        }
+    }
+    for e in &mut p.externs {
+        if velt_vir::eh::is_resume(&e.symbol) {
+            e.symbol = NO_RESUME.into();
+        }
+    }
+    p
+}
+
+/// The blocks a function goes on at after `t`, in a program without pads.
+fn leads_to(t: &Terminator) -> Vec<usize> {
+    let to: Vec<vir::BlockId> = match t {
+        Terminator::Goto(b) => vec![*b],
+        Terminator::Branch { then, els, .. } => vec![*then, *els],
+        Terminator::Switch { cases, default, .. } => {
+            cases.iter().map(|c| c.1).chain([*default]).collect()
+        }
+        Terminator::Call { next, .. } => vec![*next],
+        _ => vec![],
+    };
+    to.into_iter().map(|b| b.0 as usize).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pair_gives_back_each_object() {
+        let file = join(b"\x7fELF plain", b"\x7fELF with pads");
+        assert_eq!(object_of(&file, false), Some(&b"\x7fELF plain"[..]));
+        assert_eq!(object_of(&file, true), Some(&b"\x7fELF with pads"[..]));
+        assert_eq!(object_of(b"\x7fELF alone", true), None);
+        // Cut short within the first object.
+        assert_eq!(object_of(&file[..20], false), None);
+    }
+}

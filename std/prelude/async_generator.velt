@@ -41,7 +41,7 @@ export class AsyncGenerator<T, E = never> implements AsyncIterator<T, E>, AsyncI
    * Runs the body up to its next `yield` (awaiting what it awaits) and resolves to that value,
    * or a `done` result; rejects with what the body throws. Calls are queued, in call order.
    */
-  async next(): Promise<IteratorResult<T>, E> {
+  async next(): Promise<IteratorResult<T>> throws E {
     const mine = await this.takeTurn();
     try {
       if (await asyncGeneratorResume(this)) {
@@ -78,7 +78,7 @@ export class AsyncGenerator<T, E = never> implements AsyncIterator<T, E>, AsyncI
   async [GENERATOR_RETURN_VALUE](value: any, none: any): Promise<{
     value: any;
     done: boolean;
-  }, any> {
+  }> throws any {
     // `none` is the `undefined` the call slot passes (see `Generator`'s).
     const mine = await this.takeTurn();
     try {
@@ -210,7 +210,7 @@ async function* asyncGeneratorWiden<T, E, F>(g: AsyncGenerator<T, E>): AsyncGene
 // The next result of `g` (`asyncGeneratorWiden`), what it throws converted to `F`.
 async function asyncGeneratorWidenStep<T, E, F>(
   g: AsyncGenerator<T, E>,
-): Promise<IteratorResult<T>, F> {
+): Promise<IteratorResult<T>> throws F {
   try {
     return await g.next();
   } catch (e) {
@@ -251,4 +251,50 @@ class EndingAsyncGenerator<T, E> implements AsyncIterator<T>, AsyncIterable<T>, 
 
 function asyncGeneratorEnding<T, E>(g: AsyncGenerator<T, E>): EndingAsyncGenerator<T, E> {
   return new EndingAsyncGenerator<T, E>(g);
+}
+
+// An async iterable where one that may throw more is expected: `WidenedIterable` (iter.velt) for
+// async ones.
+class WidenedAsyncIterable<T, E, F> implements AsyncIterable<T, F> {
+  #of: AsyncIterable<T, E>;
+
+  constructor(of: AsyncIterable<T, E>) {
+    this.#of = of;
+  }
+
+  [Symbol.asyncIterator](): AsyncIterator<T, F> {
+    return new WidenedAsyncIterator<T, E, F>(this.#of[Symbol.asyncIterator]());
+  }
+}
+
+class WidenedAsyncIterator<T, E, F> implements AsyncIterator<T, F>, AsyncIterable<T, F>, AsyncIterableIterator<T, F> {
+  #of: AsyncIterator<T, E>;
+
+  constructor(of: AsyncIterator<T, E>) {
+    this.#of = of;
+  }
+
+  async next(): Promise<IteratorResult<T>, F> {
+    try {
+      return await this.#of.next();
+    } catch (e) {
+      throw e as F;
+    }
+  }
+
+  async return(): Promise<IteratorResult<T>> {
+    return await this.#of.return();
+  }
+
+  [Symbol.asyncIterator](): AsyncIterator<T, F> {
+    return this;
+  }
+}
+
+function asyncIterableWiden<T, E, F>(of: AsyncIterable<T, E>): WidenedAsyncIterable<T, E, F> {
+  return new WidenedAsyncIterable<T, E, F>(of);
+}
+
+function asyncIteratorWiden<T, E, F>(of: AsyncIterator<T, E>): WidenedAsyncIterator<T, E, F> {
+  return new WidenedAsyncIterator<T, E, F>(of);
 }

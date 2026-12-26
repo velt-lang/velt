@@ -1,0 +1,7 @@
+type U = Iterable<unknown> | Iterable<[string, number]>;
+const items: U[] = [];
+for (let i = 0; i < 100; i++) { const m = new Map<string, number>([["a", i], ["b", 1]]); const x: Iterable<[string, number]> = m; items.push(x); }
+const o: Iterable<unknown> = new Set<unknown>([1]); items.push(o);
+let s = 0;
+for (let r = 0; r < 1000; r++) for (let i = 0; i < 100; i++) for (const [k, n] of items[i] as Iterable<[string, number]>) s += k.length + n;
+console.log(s);

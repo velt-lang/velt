@@ -6,6 +6,7 @@
 // still held there (whichever of the two goes second frees it).
 
 import { fnAddress, inline, noInline, stateDrop } from "velt/lang/intrinsics";
+import * as isoF from "./sched_isolate_fields";
 import * as m from "./sched_mem";
 import * as nd from "./sched_node";
 import * as sh from "./sched_share";
@@ -67,6 +68,11 @@ export function handledHolder(f: usize, qdrop: usize): usize {
   return g;
 }
 
+/** Is task `cur`, the current one, in the isolate hub `h` was made in (`H_ISO`)? */
+function inItsIsolate(h: usize, cur: usize): bool {
+  return t.has(cur, isoF.ISOLATED) && m.ld(h + sh.H_ISO) === m.ld(t.exec() + t.E_INDEX) + 1;
+}
+
 /**
  * The promise of hub `h` is claimed, and the one it stands for when it is a converted promise
  * (sched_share_alias.velt): a rejection of either nobody takes goes quietly (#6682).
@@ -82,10 +88,11 @@ function claim(h: usize): void {
 /** Holder `f` of the promise of hub `h` gives up its role (dropped, or handed over). */
 export function release(h: usize, f: usize): void {
   const cur = m.ld(t.exec() + t.E_CURRENT);
-  if (cur !== 0 && cur !== m.ld(h + sh.H_TASK) && !t.has(cur, t.TOUCHED)) {
+  if (cur !== 0 && cur !== m.ld(h + sh.H_TASK) && !t.has(cur, t.TOUCHED) && !inItsIsolate(h, cur)) {
     // A holder reaches another task handed over (sched_share_hand.velt), which forwards it, or
     // through module state, whose tasks hold the module lock in every poll and so run one at a
-    // time (rt_abi_async.md §1.2, sched_module.velt): anything else races the hub's own task.
+    // time (rt_abi_async.md §1.2, sched_module.velt), or are pinned to the worker whose copy of
+    // it they reach (sched_isolate.velt): anything else races the hub's own task.
     panic("ICE: a shared promise's holder dropped on another task than the one it is shared on");
   }
   const i = wt.waiterIndex(h, f);

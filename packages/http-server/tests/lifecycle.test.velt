@@ -1,5 +1,6 @@
 // A velt/http server's life: serving again after `close()`, a `serve` that fails, and what
 // happens to the handler it was given.
+import { IoError } from "velt/io";
 import { HttpRequest, HttpResponse, serve, serveHttp } from "../src/lib";
 import { connect, listen, TcpStream } from "velt/net";
 import { timeout } from "velt/task";
@@ -104,7 +105,7 @@ describe("a serve that fails", () => {
         );
         bad.close();
       } catch (e) {
-        code = e.code;
+        code = e instanceof IoError ? e.code : `${e}`;
         expect(released.get()).toBe(1);
       }
       expect(code).toBe("EINVAL");
@@ -127,7 +128,7 @@ describe("a serve that fails", () => {
       );
       twice.close();
     } catch (e) {
-      code = e.code;
+      code = e instanceof IoError ? e.code : `${e}`;
       expect(released.get()).toBe(1);
     } finally {
       await server.shutdown();

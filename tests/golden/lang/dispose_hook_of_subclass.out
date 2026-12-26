@@ -1,0 +1,16 @@
+start local
+dispose local
+start field
+dispose field
+start array
+dispose array
+start nullable
+dispose nullable
+start generic
+dispose generic
+start frame
+dispose frame
+start frame
+dispose spawned
+start local
+10

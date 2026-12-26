@@ -131,6 +131,48 @@ pub(crate) fn path_of(dir: &Path, key: &Key) -> Option<PathBuf> {
     Some(path)
 }
 
+/// A file entry as [`look`] found it, for [`hand_out`].
+pub struct Looked {
+    path: PathBuf,
+    /// Whether it passes its check, and then whether its time of use is to be written.
+    good: Option<bool>,
+}
+
+/// The first half of [`path_of`], which reads the file of `key`'s entry: takes no lock and changes
+/// nothing, so many can be looked at at once.
+pub(crate) fn look(dir: &Path, key: &Key) -> Looked {
+    let path = path(dir, key);
+    let good = check_file(&path)
+        .then(|| fs::metadata(sidecar(&path)).ok())
+        .flatten()
+        .map(|side| older_than(&side, MARK_EVERY));
+    Looked { path, good }
+}
+
+/// The second half: the paths of `keys`' entries as `looked` found them, all marked used under one
+/// lock (why under one: [`path_of`]).
+pub(crate) fn hand_out(dir: &Path, keys: &[Key], looked: Vec<Looked>) -> Vec<Option<PathBuf>> {
+    let mark = looked.iter().any(|l| l.good == Some(true));
+    let held = mark.then(|| lock(dir));
+    let first: Vec<_> = (looked.into_iter())
+        .map(|l| match l.good {
+            None => Err(()),
+            Some(true) if !l.path.is_file() => Ok(None),
+            Some(old) => {
+                if old {
+                    mark_used(&sidecar(&l.path));
+                }
+                Ok(Some(l.path))
+            }
+        })
+        .collect();
+    drop(held);
+    // One that fails its check is looked at again under the lock, and removed.
+    (first.into_iter().zip(keys))
+        .map(|(found, key)| found.unwrap_or_else(|()| path_of(dir, key)))
+        .collect()
+}
+
 /// Whether the file entry whose file is `path` may be in the hands of a build that was given its
 /// path, by its time of use.
 pub(crate) fn in_use(used: SystemTime) -> bool {
@@ -258,6 +300,14 @@ fn mark_used(path: &Path) {
 
 /// Write `bytes` to a temporary file beside `path`, then rename it into place.
 fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_atomically_with(path, |f| f.write_all(bytes))
+}
+
+/// [`write_atomically`] of what `write` writes.
+pub(crate) fn write_atomically_with(
+    path: &Path,
+    write: impl FnOnce(&mut fs::File) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let dir = path.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(dir)?;
@@ -267,7 +317,7 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     // Not synced: a power loss can leave the renamed file empty, cut short or zeroed, which the
     // header's length and checksum make a miss. A sync per entry (`F_FULLFSYNC` on macOS) cost
     // a first build that stores a few dozen entries a fifth of its time.
-    let written = fs::File::create(&tmp).and_then(|mut f| f.write_all(bytes));
+    let written = fs::File::create(&tmp).and_then(|mut f| write(&mut f));
     let renamed = written.and_then(|()| fs::rename(&tmp, path));
     if renamed.is_err() {
         let _ = fs::remove_file(&tmp);

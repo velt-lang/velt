@@ -4,13 +4,17 @@
 // poll on without end) would hold a line it printed until 64 KiB piled up, where Node writes each
 // `console.log` to a pipe as it comes. So a worker whose thread printed and stays busy writes what
 // stdout holds once `STALE_NS` have passed since: at most `STALE_NS` and a poll late, or
-// `MAX_SKIP` polls when polls turn slow just after fast ones.
+// `MAX_SKIP` polls when polls turn slow just after quick ones.
 //
 // It looks at its I/O tick (sched_tick.velt `ioDue`), so a poll pays nothing more. The thread's
 // first write after a publish marks its worker's `E_HELD` and brings its I/O tick to the end of
 // that poll (process.velt `firstWrite`). While output is held the clock is read about once every
-// `LOOK_NS`: the I/O ticks come as often (`due`'s result), at the pace of the polls since the last
-// read, and a round of yields, whose tick comes every poll, counts its polls down in `E_HELD`.
+// `LOOK_NS`: `E_HELD` is the poll whose end reads it, at the pace of the polls since the last read,
+// and the tick comes then (`due`'s result), which leaves the I/O to its own interval; a round of
+// yields asks for it after each poll (sched_yield_round.velt `lookNow`). Polls may turn slow just
+// after quick ones, so the next read is at most `MAX_SKIP` polls away, and at most twice as many
+// as came since the last: a line printed before two quick polls and then polls of 100 milliseconds
+// came 61 of those late.
 // The write is the flush's (`flushOutput`): this thread's buffer, then the shared one, in their
 // order, as an idle worker's. A worker that goes idle writes everything anyway (`idle`). A poll
 // that prints and then computes on holds its lines until it ends.
@@ -27,13 +31,13 @@ const STALE_NS: u64 = 10000000;
 /** The time between two reads of the clock while output is held. */
 const LOOK_NS: u64 = 1000000;
 /** The most polls between two reads. */
-const MAX_SKIP: u64 = 64;
+const MAX_SKIP: u64 = 16;
 
 /** When (the monotonic clock) the output this thread holds back was first seen held. 0: none. */
 const HELD_SINCE = new ThreadLocal<u64>(0);
-/** The polls counted between the last two reads of the clock, and the last read's time. */
-const SPAN = new ThreadLocal<u64>(0);
+/** The last read of the clock: its time, and the worker's count of polls then. */
 const LAST_AT = new ThreadLocal<u64>(0);
+const LAST_POLLS = new ThreadLocal<u64>(0);
 
 /**
  * This thread's worker goes idle and writes everything stdout holds (sched_wake.velt): nothing is
@@ -51,25 +55,21 @@ export function idle(): void {
 
 /**
  * The I/O tick of worker `e` (this thread's): output held back for `STALE_NS` is written. The
- * polls until the next look (0: nothing held). `round`: in a round of yields, whose tick comes
- * every poll: the polls are counted down to the look.
+ * polls until the next look (0: nothing held).
  */
 @inline("always")
-export function due(e: usize, round: bool): usize {
-  const n = m.ld(e + t.E_HELD);
-  if (n === 0) {
+export function due(e: usize): usize {
+  const at = m.ld(e + t.E_HELD);
+  if (at === 0) {
     return 0;
   }
-  if (round && n > 1) {
-    m.st(e + t.E_HELD, n - 1);
-    return n - 1;
-  }
-  return look(e);
+  const polls = m.ld(e + t.E_POLLS);
+  return polls < at ? at - polls : look(e, polls);
 }
 
 /** `due` with a look due: the clock read, and what is held written once `STALE_NS` passed. */
 @noInline
-function look(e: usize): usize {
+function look(e: usize, polls: usize): usize {
   const now = monotonicNsAt(e + t.E_CLOCK);
   const since = HELD_SINCE.get();
   if (since === 0) {
@@ -85,11 +85,13 @@ function look(e: usize): usize {
   }
   // The next read about `LOOK_NS` from now, at the pace of the polls since the last read.
   const last = LAST_AT.get();
-  const span = SPAN.get();
+  const span = (polls as u64) - LAST_POLLS.get();
   let next: u64 = 1;
-  if (last !== 0 && now > last && span > 0) {
-    const per = (now - last) / span;
-    next = per === 0 ? MAX_SKIP : LOOK_NS / per;
+  if (since !== 0 && now > last && span > 0) {
+    next = (LOOK_NS * span) / (now - last);
+    if (next > 2 * span) {
+      next = 2 * span;
+    }
     if (next > MAX_SKIP) {
       next = MAX_SKIP;
     } else if (next < 1) {
@@ -97,7 +99,7 @@ function look(e: usize): usize {
     }
   }
   LAST_AT.set(now);
-  SPAN.set(next);
-  m.st(e + t.E_HELD, next as usize);
+  LAST_POLLS.set(polls as u64);
+  m.st(e + t.E_HELD, polls + (next as usize));
   return next as usize;
 }

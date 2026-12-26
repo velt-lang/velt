@@ -198,13 +198,20 @@ impl FnCx<'_, '_> {
     }
 
     /// The arguments `x, n, proxied` of `anyElements` and `anyTake`: `proxied` tests for a proxy of
-    /// an array, in a program with proxies.
-    pub(super) fn any_elements_args(&self, syn: &Synth, x: &Expr, n: usize) -> Vec<Expr> {
-        let proxied = match self.uses_proxy() && !self.cx.scopes[self.module].is_std {
-            true => hooks::any_is_array_proxy(ty::Any::of(x.clone())).ast(syn.at),
-            false => syn.expr(E::Lit(ast::Lit::Bool(false))),
+    /// an array, in a program with proxies, and `x` is what such a program walks in place of it
+    /// ([`Self::proxy_iterable`]).
+    pub(super) fn any_elements_args(&mut self, syn: &Synth, x: &Expr, n: usize) -> Vec<Expr> {
+        if !self.uses_proxy() || self.cx.scopes[self.module].is_std {
+            let proxied = syn.expr(E::Lit(ast::Lit::Bool(false)));
+            return vec![x.clone(), syn.int(n), proxied];
+        }
+        let proxied = hooks::any_is_array_proxy(ty::Any::of(x.clone())).ast(syn.at);
+        let held = ty::Any::of(x.clone());
+        let walked = match self.proxy_iterable_counts(syn.at) {
+            true => hooks::proxy_iterable(held).ast(syn.at),
+            false => hooks::proxy_iterable_uncaught(held).ast(syn.at),
         };
-        vec![x.clone(), syn.int(n), proxied]
+        vec![walked, syn.int(n), proxied]
     }
 
     /// Before the hook call at `span` that takes an `any` apart by an array pattern: does the
@@ -215,7 +222,7 @@ impl FnCx<'_, '_> {
         let counts = self.proxy_errors_count();
         if counts {
             self.cx.fn_sites.proxy_fields = true;
-            self.proxy_field_spans.insert(span);
+            self.note_throwing(span);
         }
         counts
     }

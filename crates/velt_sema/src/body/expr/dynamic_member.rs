@@ -23,17 +23,9 @@ impl FnCx<'_, '_> {
     /// (`lazy_std::called_by_name`: the `any` hooks, `Proxy` and `Reflect`, the prelude, ...)
     /// don't count, but their test files do: their dynamic operations run for an operation of
     /// the program's own code on an `any`, which counts there (`proxy.rs`, `any_text.rs`).
-    /// Nor does the module whose reads only a program with an own `toJSON` runs, which counts when
-    /// that is found (`lazy_std::OWN_JSON_MODULE`).
+    /// Nor does `lazy_std::OWN_JSON_MODULE`, which counts once an own `toJSON` is found.
     pub(crate) fn note_dyn_members(&mut self) {
-        let m = &self.cx.modules[self.module];
-        if m.path == crate::body::lazy_std::OWN_JSON_MODULE {
-            return;
-        }
-        let by_name = crate::body::lazy_std::called_by_name(&m.path) && !m.path.ends_with(".test");
-        if !m.is_std || !by_name {
-            self.cx.note_dyn_members(self.body_def);
-        }
+        self.cx.note_dyn_members_in(self.module, self.body_def);
     }
 
     /// The receiver `obj` of a dynamic member access (`member`: the member read or called,
@@ -274,7 +266,7 @@ impl FnCx<'_, '_> {
         };
         let (obj, any) = self.dynamic_receiver(obj, Some(key))?;
         // A symbol constant (`o[KEY]`, `o[Symbol.iterator]`) names the member it keys.
-        if let Some(name) = self.symbol_key_of(index) {
+        if let Some(name) = self.symbol_const_of(index) {
             let Some(any) = any else {
                 return Ok(self.error_expr(span));
             };
@@ -292,7 +284,7 @@ impl FnCx<'_, '_> {
             let sym = self.expr(index, None, Want::Borrow);
             return Ok(self.any_symbol_get((obj, key, sym), any, span));
         }
-        let k = self.expr(index, None, Want::Borrow);
+        let k = self.dynamic_key(index);
         let Some(any) = any else {
             return Ok(self.error_expr(span));
         };
@@ -576,9 +568,9 @@ impl FnCx<'_, '_> {
         );
         let msg = self.key_lit(&msg, span);
         let never = self.cx.ty.never;
-        let stop = match self.cx.loads_adt(velt_common::std_hook!(this_fn)) {
-            // A program with function expressions taking `this` (std/lang/this_fn/index.velt): the member
-            // call `f.call(thisArg, ...)` through `any`, which such a function answers.
+        let stop = match self.calls_pass_this() {
+            // The member call `f.call(thisArg, ...)` through `any`, which a function expression
+            // taking `this` answers, and an array method (std/lang/proxy/array_apply.velt).
             true => {
                 let key = self.key_lit(&prop.name, prop.span);
                 let text =

@@ -21,7 +21,7 @@ class DeadProxy {
     return proxy;
   }
 
-  async #accept(): Promise<void, Error> {
+  async #accept(): Promise<void> throws Error {
     while (true) {
       const conn = await this.#listener.accept();
       this.connections++;

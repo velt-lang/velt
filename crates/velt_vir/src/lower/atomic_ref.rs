@@ -203,7 +203,7 @@ impl FnLower<'_, '_> {
         let done = self.new_block();
         if nullable {
             let some = self.new_block();
-            let null = Operand::Const(crate::vir::Const::Int(0), Ty::Ptr);
+            let null = Operand::Const(crate::vir::Const::int(0), Ty::Ptr);
             let is_some = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, old.clone(), null));
             self.branch(is_some, some, done);
             self.switch_to(some);

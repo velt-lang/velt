@@ -1,0 +1,310 @@
+// `JSON.stringify` and `JSON.parse<T>` of a value whose type nests more than 32 types (#6891): an
+// object literal, written types, arrays and classes.
+const o = {
+  a: {
+    a: {
+      a: {
+        a: {
+          a: {
+            a: {
+              a: {
+                a: {
+                  a: {
+                    a: {
+                      a: {
+                        a: {
+                          a: {
+                            a: {
+                              a: {
+                                a: {
+                                  a: {
+                                    a: {
+                                      a: {
+                                        a: {
+                                          a: {
+                                            a: {
+                                              a: {
+                                                a: {
+                                                  a: {
+                                                    a: {
+                                                      a: {
+                                                        a: {
+                                                          a: {
+                                                            a: {
+                                                              a: {
+                                                                a: {
+                                                                  a: {
+                                                                    a: {
+                                                                      a: {
+                                                                        a: {
+                                                                          a: { a: { a: { a: 1 } } },
+                                                                        },
+                                                                      },
+                                                                    },
+                                                                  },
+                                                                },
+                                                              },
+                                                            },
+                                                          },
+                                                        },
+                                                      },
+                                                    },
+                                                  },
+                                                },
+                                              },
+                                            },
+                                          },
+                                        },
+                                      },
+                                    },
+                                  },
+                                },
+                              },
+                            },
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+};
+console.log(JSON.stringify(o));
+console.log(JSON.stringify([o, o]).length);
+
+type T0 = { v: number };
+type T1 = { l: T0 | null; k: number };
+type T2 = { l: T1 | null; k: number };
+type T3 = { l: T2 | null; k: number };
+type T4 = { l: T3 | null; k: number };
+type T5 = { l: T4 | null; k: number };
+type T6 = { l: T5 | null; k: number };
+type T7 = { l: T6 | null; k: number };
+type T8 = { l: T7 | null; k: number };
+type T9 = { l: T8 | null; k: number };
+type T10 = { l: T9 | null; k: number };
+type T11 = { l: T10 | null; k: number };
+type T12 = { l: T11 | null; k: number };
+type T13 = { l: T12 | null; k: number };
+type T14 = { l: T13 | null; k: number };
+type T15 = { l: T14 | null; k: number };
+type T16 = { l: T15 | null; k: number };
+type T17 = { l: T16 | null; k: number };
+type T18 = { l: T17 | null; k: number };
+type T19 = { l: T18 | null; k: number };
+type T20 = { l: T19 | null; k: number };
+type T21 = { l: T20 | null; k: number };
+type T22 = { l: T21 | null; k: number };
+type T23 = { l: T22 | null; k: number };
+type T24 = { l: T23 | null; k: number };
+type T25 = { l: T24 | null; k: number };
+type T26 = { l: T25 | null; k: number };
+type T27 = { l: T26 | null; k: number };
+type T28 = { l: T27 | null; k: number };
+type T29 = { l: T28 | null; k: number };
+type T30 = { l: T29 | null; k: number };
+type T31 = { l: T30 | null; k: number };
+type T32 = { l: T31 | null; k: number };
+type T33 = { l: T32 | null; k: number };
+type T34 = { l: T33 | null; k: number };
+type T35 = { l: T34 | null; k: number };
+type T36 = { l: T35 | null; k: number };
+type T37 = { l: T36 | null; k: number };
+type T38 = { l: T37 | null; k: number };
+type T39 = { l: T38 | null; k: number };
+type T40 = { l: T39 | null; k: number };
+
+let text = '{"v":7}';
+for (let i = 1; i <= 40; i++) {
+  text = `{"l":${text},"k":${i}}`;
+}
+const parsed = JSON.parse<T40>(text);
+console.log(JSON.stringify(parsed) === text, parsed.k, parsed.l!.k);
+const short: T40 = { l: null, k: 1 };
+console.log(JSON.stringify({ short }), JSON.stringify([short], null, 1));
+
+// Through generic code, and as an `any`.
+function size<T>(v: T): number {
+  return JSON.stringify({ v }).length;
+}
+
+const dynamic: any = parsed;
+console.log(size(parsed), size([o]), JSON.stringify(dynamic).length);
+const copy = structuredClone(parsed);
+copy.l!.k = 0;
+console.log(copy.l!.k, parsed.l!.k);
+
+const rows = [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]];
+console.log(JSON.stringify(rows));
+
+class C0 {
+  v = 7;
+}
+
+class C1 {
+  l = new C0();
+}
+
+class C2 {
+  l = new C1();
+}
+
+class C3 {
+  l = new C2();
+}
+
+class C4 {
+  l = new C3();
+}
+
+class C5 {
+  l = new C4();
+}
+
+class C6 {
+  l = new C5();
+}
+
+class C7 {
+  l = new C6();
+}
+
+class C8 {
+  l = new C7();
+}
+
+class C9 {
+  l = new C8();
+}
+
+class C10 {
+  l = new C9();
+}
+
+class C11 {
+  l = new C10();
+}
+
+class C12 {
+  l = new C11();
+}
+
+class C13 {
+  l = new C12();
+}
+
+class C14 {
+  l = new C13();
+}
+
+class C15 {
+  l = new C14();
+}
+
+class C16 {
+  l = new C15();
+}
+
+class C17 {
+  l = new C16();
+}
+
+class C18 {
+  l = new C17();
+}
+
+class C19 {
+  l = new C18();
+}
+
+class C20 {
+  l = new C19();
+}
+
+class C21 {
+  l = new C20();
+}
+
+class C22 {
+  l = new C21();
+}
+
+class C23 {
+  l = new C22();
+}
+
+class C24 {
+  l = new C23();
+}
+
+class C25 {
+  l = new C24();
+}
+
+class C26 {
+  l = new C25();
+}
+
+class C27 {
+  l = new C26();
+}
+
+class C28 {
+  l = new C27();
+}
+
+class C29 {
+  l = new C28();
+}
+
+class C30 {
+  l = new C29();
+}
+
+class C31 {
+  l = new C30();
+}
+
+class C32 {
+  l = new C31();
+}
+
+class C33 {
+  l = new C32();
+}
+
+class C34 {
+  l = new C33();
+}
+
+class C35 {
+  l = new C34();
+}
+
+class C36 {
+  l = new C35();
+}
+
+class C37 {
+  l = new C36();
+}
+
+class C38 {
+  l = new C37();
+}
+
+class C39 {
+  l = new C38();
+}
+
+class C40 {
+  l = new C39();
+}
+
+console.log(JSON.stringify(new C40()));

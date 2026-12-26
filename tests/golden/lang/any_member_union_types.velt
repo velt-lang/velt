@@ -1,0 +1,65 @@
+// Members called, read and written through an `any` whose parameters or results are a union with a
+// class of std inside another type, of which the program makes no value: the conversions test for it.
+class Source {
+  seen = "";
+  listen(o?: AddEventListenerOptions | boolean): string {
+    return typeof o;
+  }
+  signal(o: { signal?: AbortSignal } | boolean): string {
+    return typeof o;
+  }
+  list(o: Blob[] | string): string {
+    return typeof o;
+  }
+  record(o: Record<string, Blob> | string): string {
+    return typeof o;
+  }
+  deep(o: { r: { q?: Blob } } | string): string {
+    return typeof o;
+  }
+  set(o: Set<Date> | string): string {
+    return typeof o;
+  }
+  pair(o: [Blob, number] | string): string {
+    return typeof o;
+  }
+  rest(...o: ({ q?: Blob } | string)[]): number {
+    return o.length;
+  }
+  async later(o: Blob[] | string): Promise<string> {
+    return typeof o;
+  }
+  give(): { q?: File } | string {
+    return "given";
+  }
+  get got(): { q?: File } | string {
+    return "got";
+  }
+  set put(x: { q?: Blob } | string) {
+    this.seen = typeof x;
+  }
+}
+
+// By a base class's method, and one of a class only a method gives.
+class Below extends Source {}
+
+class Other {
+  take(o: { h?: Headers } | string): string {
+    return typeof o;
+  }
+}
+
+class Maker {
+  make(): Other {
+    return new Other();
+  }
+}
+
+for (const s of [new Source(), new Below()] as any[]) {
+  console.log(s.listen(true), s.listen(), s.listen({ once: true }), s.signal(false));
+  console.log(s.list("a"), s.record("b"), s.deep("c"), s.set("d"), s.pair("e"), s.rest("f", "g"));
+  s.put = "h";
+  console.log(s.give(), s.got, s.seen, await s.later("i"));
+}
+const m: any = new Maker();
+console.log(m.make().take("j"));

@@ -1,0 +1,66 @@
+// What a connection taken over from HTTP and quiet since then holds: not the buffer its `101`
+// would leave behind if it were queued (4 KiB, http1/response.velt `upgrade`).
+import { isUpgradeRequest, serve, upgradeConnection } from "../src/lib";
+import { connect, TcpStream } from "velt/net";
+import { args } from "velt/process";
+import { exec } from "velt/process/child";
+import { describe, expect, it } from "velt/test";
+
+/** Waits for a byte that never comes. */
+async function quiet(conn: TcpStream) {
+  await conn.read(1);
+  conn.close();
+}
+
+async function take(port: number): Promise<TcpStream> {
+  const conn = await connect(`127.0.0.1:${port}`);
+  await conn.write("GET / HTTP/1.1\r\nHost: x\r\nConnection: upgrade\r\nUpgrade: quiet\r\n\r\n");
+  let head = "";
+  while (!head.endsWith("\r\n\r\n")) {
+    head += await conn.readString();
+  }
+  expect(head.startsWith("HTTP/1.1 101 ")).toBe(true);
+  return conn;
+}
+
+/** How many bytes the process grows by for each of 400 connections taken over and quiet. */
+async function heldByEach(): Promise<number> {
+  const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    if (!isUpgradeRequest(req, "quiet")) {
+      return new Response("plain");
+    }
+    const up = upgradeConnection(req, "quiet");
+    spawn(quiet(up.stream));
+    return up.response;
+  });
+  const open: TcpStream[] = [];
+  // The first ones also fill the allocator's pages.
+  for (let i = 0; i < 100; i++) {
+    open.push(await take(server.port));
+  }
+  const before = process.memoryUsage().heapUsed as number;
+  for (let i = 0; i < 400; i++) {
+    open.push(await take(server.port));
+  }
+  const each = ((process.memoryUsage().heapUsed as number) - before) / 400;
+  for (const conn of open) {
+    conn.close();
+  }
+  await server.shutdown();
+  return each;
+}
+
+describe("a quiet connection taken over from HTTP", () => {
+  it("keeps no buffer for responses", async () => {
+    // The checking allocator keeps the last 64 MiB freed, so the process grows by what each
+    // connection gave back too: this program measures again without it.
+    if (process.env.VELT_DEBUG_ALLOC == "1") {
+      const env = new Map([["VELT_DEBUG_ALLOC", "0"]]);
+      const plain = await exec(process.argv[0], args(), { env });
+      // A test program ends with 0 also when a test failed: its line says how it went.
+      expect(plain.stdout + plain.stderr).toContain(" ok a quiet connection");
+      return;
+    }
+    expect(await heldByEach()).toBeLessThan(4096);
+  });
+});

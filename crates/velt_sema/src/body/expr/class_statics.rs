@@ -28,7 +28,7 @@ use velt_syntax::ast::{self, BinaryOp, ExprKind as E};
 
 use super::ctor_objects::{arrow_param, ident_expr};
 use super::setters::synth;
-use crate::body::{FnCx, Want};
+use crate::body::{FnCx, LocalKind, Want};
 use crate::hir::{AdtKind, DefId, TyId};
 use crate::hook_calls::{self as hooks, ty, HookTy};
 
@@ -84,6 +84,9 @@ impl FnCx<'_, '_> {
         if members.is_empty() && !always {
             return None;
         }
+        if !self.cx.has_static_table(d) {
+            members.iter_mut().for_each(|m| m.read = Read::Refused);
+        }
         let hooks_module = velt_common::std_module!(lang_hooks_class_statics);
         self.cx.demand_std(hooks_module);
         let any = self.any_ty()?;
@@ -106,7 +109,13 @@ impl FnCx<'_, '_> {
         let diags = self.cx.diags.len();
         let mark = crate::body::recheck::Mark::here(self.cx);
         let mut fcx = crate::body::driver::detached(self.cx, module, &[]);
-        fcx.tries_static = true;
+        // As in the function that answers, whose parameter it is (`asks_static`).
+        let key = ast::Ident {
+            name: KEY.into(),
+            span: e.span,
+        };
+        let string = fcx.cx.ty.str_;
+        fcx.declare_local(&key, string, LocalKind::Const);
         let h = fcx.expr(e, Some(any), Want::Move);
         let converts = fcx.try_coerce(h, any).is_ok();
         let ok = converts && !mark.own_failed(self.cx);
@@ -117,7 +126,7 @@ impl FnCx<'_, '_> {
 
     /// Is the code being checked the function that answers for a class's static members?
     pub(super) fn asks_static(&self) -> bool {
-        self.tries_static || self.is_local_name(KEY)
+        self.is_local_name(KEY)
     }
 
     /// The public and private static members of class `d` and of the program's classes it extends.
@@ -137,10 +146,12 @@ impl FnCx<'_, '_> {
             if let Some(t) = a.decl.get() {
                 let fields = (t.fields.iter().filter(|f| f.is_static))
                     .map(|f| (f.name.name.clone(), None, !f.is_private));
+                // A generic method's type arguments would all be `any` here.
                 let methods = (t.methods.iter()).filter(|m| m.is_static).map(|m| {
                     let sig = &m.decl.sig;
                     let params: Vec<bool> = sig.params.iter().map(|p| p.rest).collect();
-                    (sig.name.name.clone(), Some(params), !m.is_private)
+                    let plain = sig.generics.is_empty();
+                    (sig.name.name.clone(), Some(params), !m.is_private && plain)
                 });
                 for (name, params, public) in fields.chain(methods) {
                     let hidden = name.starts_with(ast::PRIVATE_NAME_PREFIX)

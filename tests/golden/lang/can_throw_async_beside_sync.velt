@@ -1,0 +1,74 @@
+// Async functions and sync ones that throw at the call, of one type.
+type Job = (s: string) => Promise<string>;
+
+const said: string[] = [];
+
+function atOnce(s: string): Promise<string> {
+  if (s === "x") {
+    throw new RangeError("at once");
+  }
+  return Promise.resolve(s + "?");
+}
+
+async function named(s: string): Promise<string> {
+  if (s === "x") {
+    throw new TypeError("named");
+  }
+  return s;
+}
+
+async function tell(name: string, job: Job, s: string): Promise<void> {
+  try {
+    const p = job(s);
+    console.log(name, "called");
+    try {
+      console.log(name, await p);
+    } catch (e) {
+      console.log(name, "later", (e as Error).message);
+    }
+  } catch (e) {
+    console.log(name, "now", (e as Error).message);
+  }
+}
+
+class Queue {
+  jobs: Job[] = [];
+  add(j: Job): number {
+    return this.jobs.push(j);
+  }
+}
+
+async function main(): Promise<void> {
+  let n = 0;
+  const tag = "t" + n;
+  const q = new Queue();
+  q.add(atOnce);
+  q.add(named);
+  q.add(async (s) => s);
+  q.add(async (s) => {
+    n += s.length;
+    if (s === "x") {
+      throw new Error("captured " + tag);
+    }
+    return s + tag;
+  });
+  q.add((s) => {
+    said.push(s);
+    if (s === "x") {
+      throw new SyntaxError("arrow " + tag);
+    }
+    return Promise.resolve(tag);
+  });
+  const again: Job = async (s) => (s.length > 3 ? s : await again(s + "."));
+  q.add(again);
+  for (const s of ["a", "x"]) {
+    for (let i = 0; i < q.jobs.length; i++) {
+      await tell(s + i, q.jobs[i], s);
+    }
+  }
+  console.log(n, said.join());
+  const all = await Promise.all(["b", "c"].map(async (s) => s + tag));
+  console.log(all.join());
+}
+
+await main();

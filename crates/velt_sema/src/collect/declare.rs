@@ -46,7 +46,7 @@ pub(super) fn declare_all(cx: &mut Ctx, items: &mut ItemDefs) {
 /// modules are declared after std is frozen ([`declare_added`]).
 pub(super) fn declare_std(cx: &mut Ctx, items: &mut ItemDefs) {
     let ms: Vec<usize> = (0..cx.modules.len())
-        .filter(|&m| cx.modules[m].is_std && !cx.is_generated_module(m))
+        .filter(|&m| cx.in_first_unit(m) && !cx.is_generated_module(m))
         .collect();
     for &m in &ms {
         let module = &cx.modules[m];
@@ -178,8 +178,11 @@ pub(crate) fn fn_placeholder<'m>(
         modified_captures: 0,
         written_params: 0,
         written_captures: 0,
+        known_params: 0,
+        known_captures: 0,
         lent_fn_params: 0,
         ret_this: false,
+        body_facts: None,
     };
     info.set_source(source);
     info

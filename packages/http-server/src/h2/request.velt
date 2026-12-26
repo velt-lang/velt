@@ -165,7 +165,7 @@ export class H2Request extends HttpRequest {
    * The next piece of the body as it arrives, or null at its end. Throws `IoError`
    * `ECONNRESET` when the client reset the stream before the end.
    */
-  async read(): Promise<u8[] | null, IoError | RangeError> {
+  async read(): Promise<u8[] | null> throws IoError | RangeError {
     const s = this.s;
     if (this.elsewhere()) {
       return await pieceOf(this.asked(false));
@@ -197,7 +197,7 @@ export class H2Request extends HttpRequest {
   }
 
   /// The whole body (what `read()` has not taken yet); `BodyTooLarge` beyond `maxBodySize`.
-  async body(): Promise<u8[], IoError | BodyTooLarge | RangeError> {
+  async body(): Promise<u8[]> throws IoError | BodyTooLarge | RangeError {
     if (this.elsewhere()) {
       return (await this.asked(true)) ?? [];
     }
@@ -245,7 +245,9 @@ export class H2Request extends HttpRequest {
     return !this.s.remoteEnded && !this.c.door.home.isHere();
   }
 
-  private async asked(whole: bool): Promise<u8[] | null, IoError | BodyTooLarge | RangeError> {
+  private async asked(
+    whole: bool,
+  ): Promise<u8[] | null> throws IoError | BodyTooLarge | RangeError {
     if (this.readAway) {
       return null;
     }

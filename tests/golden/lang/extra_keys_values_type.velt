@@ -1,0 +1,7 @@
+// A key the type lacks whose value is of none of the types the list has: a `TypeError`, not another
+// field's value (#7252).
+type D = { y: number };
+const a: any = { y: 1, t: "x" };
+const d: D = a;
+console.log(d, Object.keys(d));
+console.log(Object.values(d));

@@ -34,7 +34,7 @@ class World {
     this.server = server;
   }
 
-  static async make(): Promise<World, Error> {
+  static async make(): Promise<World> throws Error {
     return new World(await Sandbox.make(), await FileServer.start());
   }
 
@@ -63,7 +63,7 @@ export function answer(): i32 {
   }
 
   /** Builds the libraries and puts them into the release of `version`. */
-  async release(version: string, targets: string[]): Promise<void, Error> {
+  async release(version: string, targets: string[]): Promise<void> throws Error {
     const said = await this.s.ok("fast", ["native", "build", "--archive", `dist/${version}`]);
     for (const target of targets) {
       const file = `fast-${target}.bundle`;

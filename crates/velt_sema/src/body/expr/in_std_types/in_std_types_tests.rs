@@ -21,7 +21,7 @@ fn module(
         worker_class: Default::default(),
         extra: false,
         file: FileId(file),
-        ast,
+        ast: ast.into(),
         imports: imports
             .iter()
             .map(|(s, p)| (s.to_string(), p.to_string()))

@@ -42,7 +42,11 @@ type RecordJson = {
 };
 
 /** Installs the package in `dir` and reads its record. */
-async function record(w: World, dir: string, options: InstallOptions): Promise<RecordJson, Error> {
+async function record(
+  w: World,
+  dir: string,
+  options: InstallOptions,
+): Promise<RecordJson> throws Error {
   writeRecord(dir, await install(dir, w.loc, options), w.loc, options);
   return JSON.parse<RecordJson>(readFileSync(recordFile(dir, options.target)));
 }

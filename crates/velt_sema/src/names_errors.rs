@@ -6,6 +6,7 @@
 //! A program that reads or writes a member by a key known only at run time, of an `any` or of a
 //! record (which may view an error), may get at the array: then the field may hold anything.
 
+use crate::units::asked::Question;
 use velt_syntax::ast::{self, Expr, ExprKind as E, Lit, ObjectProp as P, TypeExpr};
 use velt_syntax::ast::{TypeExprKind as T, VarDecl};
 use velt_syntax::visit::{walk_module, Visit};
@@ -80,11 +81,12 @@ fn find_reasons(cx: &Ctx) -> Option<Vec<TyId>> {
             _ => known = false,
         }
     };
-    for (i, d) in cx.defs.iter().enumerate() {
+    // None of std's unit: reading a definition of it decodes it.
+    for i in cx.defs_past_std_unit(Question::Pass).map(|d| d.0 as usize) {
         if std_def(cx, DefId(i as u32)) {
             continue;
         }
-        match d {
+        match cx.defs.get(i).and_then(|d| d.as_ref()) {
             Some(Def::Fn(f)) => crate::visit::exprs(&f.body.block, &mut look),
             Some(Def::Global(g)) => crate::visit_ref::exprs_in(&g.init, &mut look),
             Some(Def::Adt(a)) => {
@@ -98,11 +100,11 @@ fn find_reasons(cx: &Ctx) -> Option<Vec<TyId>> {
         }
     }
     // Initializers as they were checked, which are no definition's body.
-    for (i, info) in cx.info.iter().enumerate() {
+    for i in cx.defs_past_std_unit(Question::Pass).map(|d| d.0 as usize) {
         if std_def(cx, DefId(i as u32)) {
             continue;
         }
-        let exprs: Vec<&hir::Expr> = match info {
+        let exprs: Vec<&hir::Expr> = match &cx.info[i] {
             DefInfo::Global(g) => g.init.iter().collect(),
             DefInfo::Adt(a) => (a.fields.iter().filter_map(|f| f.default.as_ref()))
                 .chain(a.redefined.iter().filter_map(|r| r.init.as_ref()))

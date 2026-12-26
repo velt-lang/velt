@@ -69,6 +69,10 @@ impl FnCx<'_, '_> {
                 (None, Some(m)) => self.expr(e, Some(m), Want::Move),
                 (None, None) => self.beside_f32s(&before, |s| s.mixed_elem(e, elem, others)),
             };
+            let h = match partial {
+                None => self.group_in_literal(h),
+                Some(_) => h,
+            };
             before.extend(self.f32_places(&h));
             // An `f32` beside a number is one (`number_beside_f32`).
             let beside = self.is_f32(h.ty) && elem == self.cx.ty.f64;

@@ -81,6 +81,7 @@ impl FnLower<'_, '_> {
     pub(super) fn take_awaited(&mut self, g: Glue, args: &[vir::Local]) {
         let argc = match (g, args) {
             (Glue::AnyCall, &[_, _, _, c, _]) | (Glue::AnyApply, &[_, _, c, _]) => c,
+            (Glue::AnyCallHeld, &[_, _, _, c, _]) => c,
             _ => return,
         };
         if self.await_any_fn().is_none() {
@@ -125,11 +126,19 @@ impl FnLower<'_, '_> {
         self.any_slot(desc, slot, args, params)
     }
 
+    /// `argc` for a function that ends the call this slot is asked for: with what it was told.
+    pub(super) fn told_awaited(&mut self, argc: Operand) -> Operand {
+        match self.awaited_result.clone() {
+            Some(bit) => self.with_bit(argc, bit),
+            None => argc,
+        }
+    }
+
     /// `argc` with `bit` in it.
     fn with_bit(&mut self, argc: Operand, bit: Operand) -> Operand {
         match (&argc, &bit) {
             (Operand::Const(Const::Int(n), _), Operand::Const(Const::Int(b), _)) => {
-                cint(n | b, Ty::U64)
+                cint(n.get() | b.get(), Ty::U64)
             }
             _ => self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::BitOr, argc, bit)),
         }

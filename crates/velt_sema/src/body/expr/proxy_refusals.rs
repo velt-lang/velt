@@ -24,9 +24,10 @@ use crate::hir::{TyId, TyKind};
 pub(super) const REFUSING: [&str; 2] = ["set", "deleteProperty"];
 
 impl FnCx<'_, '_> {
-    /// What a refusal of trap `trap` throws (module docs); `None` in a program with none.
+    /// What a refusal of trap `trap` throws (module docs); `None` in a program with none, and in
+    /// std's code, whose operations count none ([`Self::refusal_src`]).
     pub(super) fn refusal_error(&mut self, trap: &str) -> Option<TyId> {
-        if !self.program_refuses(trap) {
+        if self.cx.scopes[self.module].is_std || !self.program_refuses(trap) {
             return None;
         }
         self.counted_type_error()
@@ -88,6 +89,36 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// The operation at `span` throws by itself, with no `throw` or call of a throwing function in
+    /// the checked body that says so.
+    pub(crate) fn note_throwing(&mut self, span: Span) {
+        self.proxy_field_spans.insert(span);
+        self.cx.throwing_ops.insert(span);
+    }
+
+    /// The write to `place`, field `prop` of a value of object type `t`, throws the `TypeError` of a
+    /// value an object that `t` is a view of can't hold, where some object can't (`Views::tests`).
+    pub(super) fn tested_write_src(&mut self, t: TyId, prop: &ast::Ident, place: Span) {
+        if self.cx.object_impls.views.tests.is_empty() {
+            return;
+        }
+        let key = self.cx.tested_key(t, &prop.name);
+        let leaves = self.f.catch_depth == 0;
+        if !self.cx.object_impls.views.tests.contains(&key)
+            || self.cx.scopes[self.module].is_std
+            || leaves && (self.f.proxy_kept || self.f.refusals_kept || self.proxy_fields_off_here())
+        {
+            return;
+        }
+        if let Some(te) = self.counted_type_error() {
+            if self.count_refusal(te, leaves, prop.span) {
+                // The checked body has the place, not the name.
+                self.cx.throwing_ops.insert(place);
+                self.cx.fn_sites.proxy_fields = true;
+            }
+        }
+    }
+
     /// The error `te` of the operation at `span`, counted (`leaves`: outside a `try` with a
     /// `catch` in its function); whether it was.
     fn count_refusal(&mut self, te: TyId, leaves: bool, span: Span) -> bool {
@@ -102,7 +133,7 @@ impl FnCx<'_, '_> {
         if (list.iter()).any(|s| matches!(s, ThrowSrc::Direct(t, _) if *t == te)) {
             return false;
         }
-        self.proxy_field_spans.insert(span);
+        self.note_throwing(span);
         self.throw_src(ThrowSrc::Direct(te, span));
         true
     }

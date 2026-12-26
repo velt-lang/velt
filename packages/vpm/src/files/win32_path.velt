@@ -1,0 +1,37 @@
+// vpm (internal): paths as Win32's wide functions take them.
+
+import { IoError } from "velt/io";
+import { cwd } from "velt/process";
+import { absolute, fromHost } from "./paths";
+
+/** `text` in UTF-16, with a 0 at its end. */
+export function wide(text: string): u16[] {
+  const out: u16[] = [];
+  for (let i: usize = 0; i < (text.length as usize); i++) {
+    out.push(text.charCodeAt(i as i64) as u16);
+  }
+  out.push(0);
+  return out;
+}
+
+/**
+ * `path` as Win32 takes it: absolute, with `\`, and with the prefix (`\\?\`) that lifts the limit
+ * of 260 characters, which also turns off the rewriting of names `.` and `..` already did.
+ */
+export function win32Path(path: string): string {
+  if (path.startsWith("\\\\?\\")) {
+    return path;
+  }
+  let full = "";
+  try {
+    full = absolute(fromHost(path));
+    if (full.startsWith("/") && !full.startsWith("//")) {
+      // `/x` is on the working directory's drive.
+      full = `${fromHost(cwd()).slice(0, 2)}${full}`;
+    }
+  } catch (e) {
+    throw new IoError("EIO", `cannot resolve \`${path}\`: ${(e as Error).message}`);
+  }
+  const back = full.replaceAll("/", "\\");
+  return back.startsWith("\\\\") ? `\\\\?\\UNC\\${back.slice(2)}` : `\\\\?\\${back}`;
+}

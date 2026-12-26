@@ -1,0 +1,71 @@
+// `Installed.release` drops the value with every copy of it: the program's, those kept in the
+// snapshots of module state (this install's and a later one's) and each worker's. A later
+// install's value stays.
+import { Installed, installOnWorkers, workerCount } from "velt/task";
+
+/** A resource whose live copies are counted. */
+class Store {
+  name: string;
+  private readonly live: shared<i64>;
+
+  constructor(name: string, live: shared<i64>) {
+    this.name = name;
+    this.live = live;
+    live.add(1);
+  }
+
+  clone(): Store {
+    return new Store(this.name, this.live.clone());
+  }
+
+  [Symbol.dispose](): void {
+    this.live.add(-1);
+  }
+}
+
+type Reader = (n: i64) => string;
+
+async function read(get: Reader, n: i64): Promise<string> {
+  return get(n);
+}
+
+/** Every worker makes its copy of `value` and calls it. */
+async function everywhere(value: Installed<Reader>): Promise<bool> {
+  let same = true;
+  const asked: Promise<string>[] = [];
+  for (let w: i64 = 0; w < workerCount(); w++) {
+    asked.push(value.spawnWith(w, 1, read));
+  }
+  const names = await Promise.all(asked);
+  for (const name of names) {
+    same = same && name == names[0];
+  }
+  return same;
+}
+
+function reader(store: Store): Reader {
+  return (n: i64): string => `${store.name} ${n}`;
+}
+
+async function main() {
+  const a = shared<i64>(0);
+  const b = shared<i64>(0);
+  const unused = shared<i64>(0);
+
+  const first = installOnWorkers(reader(new Store("first", a.clone())));
+  console.log(await everywhere(first), a.get() > 0);
+  // Its snapshot has the first value too, and so has each worker's copy made from it.
+  const second = installOnWorkers(reader(new Store("second", b.clone())));
+  console.log(await everywhere(second), b.get() > 0);
+
+  await first.release();
+  console.log(a.get(), b.get() > 0);
+  console.log(await second.spawnWith(0, 2, read));
+  await second.release();
+  console.log(a.get(), b.get());
+
+  // No worker copied it.
+  const third = installOnWorkers(reader(new Store("third", unused.clone())));
+  await third.release();
+  console.log(unused.get());
+}

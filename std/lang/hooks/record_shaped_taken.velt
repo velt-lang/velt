@@ -1,0 +1,45 @@
+// velt/lang/hooks (internal): the keys a rest pattern takes, taken out of the copy it makes of a
+// shaped record (record_shaped.velt, velt_sema body/object_rest.rs) in one step: which of them the
+// record has, and the shape without them, are looked up once per shape and pattern
+// (record_shape_without.velt), so a key that is absent, as most of a component's are, costs nothing.
+
+import { recordShapedOf, recordShapeLen } from "velt/lang/intrinsics";
+import { RecordShaped } from "velt/lang/hooks/record_shaped";
+import { blockDropped, blockShape, blockWithout } from "velt/lang/hooks/record_shape_without";
+
+/**
+ * The keys of the shape `taken` deleted from the shaped record `r`, which no one else holds; or
+ * `false`, and nothing done, when the shape without them is not kept (the record's shape is its
+ * own, or the table has no place).
+ */
+export function recordShapedTake<K, V>(r: Record<K, V>, taken: u64): bool {
+  const s = recordShapedOf<K, V, RecordShaped<V>>(r);
+  const from = s.shape;
+  if ((from & 1) != 0) {
+    return false;
+  }
+  const block = blockWithout(from, taken);
+  if (block == 0) {
+    return false;
+  }
+  const dropped = blockDropped(block);
+  if (dropped == 0) {
+    return true;
+  }
+  s.shape = blockShape(block);
+  const slots = s.slots;
+  const n = recordShapeLen(from);
+  let j: usize = 0;
+  for (let i: usize = 0; i < n; i++) {
+    if (((dropped >> (i as u64)) & 1) == 0) {
+      if (i != j) {
+        slots[j] = slots[i];
+      }
+      j++;
+    }
+  }
+  while (slots.length > j) {
+    slots.pop();
+  }
+  return true;
+}

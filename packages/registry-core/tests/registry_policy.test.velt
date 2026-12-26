@@ -214,6 +214,13 @@ describe("the publish policy", () => {
     );
     const big = [file("src/x.velt", "x".repeat(400))];
     expect(await publishWith(r, big)).toBe("413 the upload is larger than 400 bytes");
+    // License files count as any other.
+    const license = [file("LICENSE", "x".repeat(400))];
+    expect(await publishWith(r, license)).toBe("413 the upload is larger than 400 bytes");
+    const licenses = [file("COPYING", ""), file("LICENSE", "")];
+    expect(await publishWith(r, licenses)).toBe(
+      "400 the archive has more than 3 files; a package may have at most 3",
+    );
     expect(await publishWith(r, [])).toBe("201 published `p` 1.0.0\n");
   });
 

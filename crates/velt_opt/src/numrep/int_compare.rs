@@ -13,6 +13,11 @@
 //! sign of `n` too: `i < n` is `n > 0 & i < n as u64`, `i > n` is `n < 0 | i > n as u64`
 //! (`refine::condition` reads these forms back as `i < n` and `i > n`, which they are exactly).
 //!
+//! An `n` that is a converted integer itself (`n = cast j as f64`) is taken from `j`: below 2^53
+//! in magnitude the conversion was exact. The test of an index of `xs[j]` where a condition reads
+//! it (`xs.length > j`) then compares the integer the read's own check compares, which `bounds`
+//! needs to see that the second asks what the first answered.
+//!
 //! The loop `for (let i: usize = 0; i < n; i++)` over `const n = xs.length` then tests its exit
 //! in integers, which keeps its trip count computable (LLVM vectorizes it) and its bounds checks
 //! provable.
@@ -151,6 +156,8 @@ struct Plan {
     si: usize,
     left: bool,
     int: Operand,
+    /// The integer the double was converted from, when it was, and its type.
+    bound: Option<(Operand, Ty)>,
     ty: Ty,
     /// An unsigned integer against a double that may be negative: the sign is tested too.
     signed_bound: bool,
@@ -240,9 +247,9 @@ fn plan(
             .filter(|y| y.integral && !y.nan && y.lo <= y.hi && y.lo > -TWO_53 && y.hi < TWO_53)
     };
     // Either operand may be the converted integer, and the other one the bounded double.
-    let (left, int, y) = [(true, a, b), (false, b, a)]
+    let (left, int, other, y) = [(true, a, b), (false, b, a)]
         .into_iter()
-        .find_map(|(left, x, other)| Some((left, conv.source(x)?, bounded(other)?)))?;
+        .find_map(|(left, x, other)| Some((left, conv.source(x)?, other, bounded(other)?)))?;
     let from = operand_ty(func, &int);
     let ty = if from.is_signed() { Ty::I64 } else { Ty::U64 };
     let signed_bound = !from.is_signed() && y.lo < 0.0;
@@ -254,6 +261,9 @@ fn plan(
         si,
         left,
         int,
+        bound: conv
+            .source(other)
+            .map(|j| (j.clone(), operand_ty(func, &j))),
         ty,
         signed_bound,
     })
@@ -308,7 +318,12 @@ fn rewrite(func: &mut Function, bi: usize, plans: Vec<Plan>) {
             None => p.int.clone(),
         };
         let y_ty = if p.signed_bound { Ty::I64 } else { p.ty };
-        out.push(Stmt::Assign(Place::local(y_t), Rvalue::Cast(other, y_ty)));
+        let bound = match &p.bound {
+            Some((j, from)) if *from == y_ty => Rvalue::Use(j.clone()),
+            Some((j, _)) => Rvalue::Cast(j.clone(), y_ty),
+            None => Rvalue::Cast(other, y_ty),
+        };
+        out.push(Stmt::Assign(Place::local(y_t), bound));
         let y = Operand::Copy(Place::local(y_t));
         let Some([yu, cmp, sign]) = signed else {
             out.push(Stmt::Assign(d, Rvalue::Binary(op, x, y)));
@@ -325,7 +340,7 @@ fn rewrite(func: &mut Function, bi: usize, plans: Vec<Plan>) {
             Place::local(cmp),
             Rvalue::Binary(op, x, at(yu)),
         ));
-        let zero = Operand::Const(Const::Int(0), Ty::I64);
+        let zero = Operand::Const(Const::int(0), Ty::I64);
         let (test, join) = sign_test(op);
         out.push(Stmt::Assign(
             Place::local(sign),

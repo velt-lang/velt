@@ -12,6 +12,8 @@
 mod accessor_chains;
 #[path = "scaling/alias_mentions.rs"]
 mod alias_mentions;
+#[path = "scaling/alike_types.rs"]
+mod alike_types;
 #[path = "scaling/asked_guards.rs"]
 mod asked_guards;
 #[path = "scaling/catch_missed.rs"]
@@ -19,20 +21,34 @@ mod catch_missed;
 mod common;
 #[path = "scaling/concat_operands.rs"]
 mod concat_operands;
+#[path = "scaling/copy_flow.rs"]
+mod copy_flow;
+#[path = "scaling/crossing_rounds.rs"]
+mod crossing_rounds;
+#[path = "scaling/dropped_interfaces.rs"]
+mod dropped_interfaces;
 #[path = "scaling/held_stores.rs"]
 mod held_stores;
 #[path = "scaling/held_types.rs"]
 mod held_types;
+#[path = "scaling/kept_scans.rs"]
+mod kept_scans;
 #[path = "scaling/keyed_stores.rs"]
 mod keyed_stores;
 #[path = "scaling/left_out_fields.rs"]
 mod left_out_fields;
 #[path = "scaling/literal_receivers.rs"]
 mod literal_receivers;
+#[path = "scaling/lock_summaries.rs"]
+mod lock_summaries;
 #[path = "scaling/locked_generators.rs"]
 mod locked_generators;
+#[path = "scaling/made_again.rs"]
+mod made_again;
 #[path = "scaling/many_loops.rs"]
 mod many_loops;
+#[path = "scaling/method_chains.rs"]
+mod method_chains;
 #[path = "scaling/nested_loops.rs"]
 mod nested_loops;
 #[path = "scaling/or_any.rs"]
@@ -41,14 +57,26 @@ mod or_any;
 mod part_access;
 #[path = "scaling/promise_tuples.rs"]
 mod promise_tuples;
+#[path = "scaling/record_casts.rs"]
+mod record_casts;
 #[path = "scaling/repeated_types.rs"]
 mod repeated_types;
+#[path = "scaling/replaced_once.rs"]
+mod replaced_once;
 #[path = "scaling/run_time_accessors.rs"]
 mod run_time_accessors;
+#[path = "scaling/shared_closures.rs"]
+mod shared_closures;
 #[path = "scaling/stringify_args.rs"]
 mod stringify_args;
 #[path = "scaling/struct_tuples.rs"]
 mod struct_tuples;
+#[path = "scaling/untold_unions.rs"]
+mod untold_unions;
+#[path = "scaling/wide_types.rs"]
+mod wide_types;
+#[path = "scaling/worker_held.rs"]
+mod worker_held;
 #[path = "scaling/wrapper_args.rs"]
 mod wrapper_args;
 
@@ -425,9 +453,11 @@ fn connected_classes_are_walked_once_per_walk() {
 
 /// `n` classes in a ring, each with a `WeakRef` and a `Cell` of others, and module state: what
 /// dropping a value runs is asked for every class, and a type argument leads to all the classes
-/// again.
+/// again. It is asked in a program with an `any`; without one only where a lock's callback may use
+/// module state (`module_state_reach.rs`).
 fn classes_as_arguments(n: usize) -> String {
-    let mut out = "class Cell<T> { v: T | null = null; }\nlet t = 0;\n".to_string();
+    let mut out =
+        "class Cell<T> { v: T | null = null; }\nlet t = 0;\nconst held: any = 1;\n".to_string();
     for i in 0..n {
         let (a, b, c) = ((i + 1) % n, i * 7 % n, (i + 5) % n);
         out += &format!(
@@ -450,7 +480,11 @@ fn classes_that_are_type_arguments_are_walked_once_per_walk() {
     };
     let (small, large) = (work(10), work(20));
     eprintln!("type_search: {small} at 10 classes, {large} at 20");
-    // A walk over the classes for each of them: 4 times the work.
+    // Asked for no class, the test would tell nothing.
+    assert!(small > 0, "no walk was counted");
+    // What a class in a ring reaches is not complete before the walk that began above it is, so it
+    // isn't kept: each class may take a walk over all of them, 4 times the work for twice the
+    // classes. One that forgets where it has been takes every path: 75 times.
     assert!(large < small * 6, "{small} at 10 classes, {large} at 20");
 }
 

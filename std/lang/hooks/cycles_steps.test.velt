@@ -12,18 +12,12 @@ import {
   cycleSafepoint,
   cycleStat,
   cycleUntrack,
+  ownSet,
 } from "velt/lang/hooks/cycles";
 import { DUE, STATE } from "velt/lang/hooks/cycles_due";
 import { beginHold, endHold, heldOff } from "velt/lang/hooks/cycles_holds";
 import { setOwnerSet } from "velt/lang/hooks/cycles_owner_sched";
-import {
-  FIRST_THRESHOLD,
-  TS_HOLDS,
-  TS_RUN,
-  joins,
-  newSet,
-  ownSet,
-} from "velt/lang/hooks/cycles_roots";
+import { FIRST_THRESHOLD, TS_HOLDS, TS_RUN, joins, newSet } from "velt/lang/hooks/cycles_roots";
 import { dropSet } from "velt/lang/hooks/cycles_walks";
 import { step } from "velt/lang/hooks/cycles_steps";
 import { R_CANDIDATES } from "velt/lang/hooks/cycles_notes";
@@ -34,7 +28,9 @@ import {
   disposed,
   disposing,
   field,
+  freeListed,
   isFreed,
+  listNew,
   live,
   newBlock,
   newObj,
@@ -316,7 +312,7 @@ describe("a collection in steps", () => {
     let freed = 0;
     for (let seed: u32 = 100; seed < 160; seed++) {
       cycleCollectAll();
-      // Cycles of blocks alone stay: not all is freed in the end.
+      listNew();
       const before = live();
       const dice = new Dice(seed);
       const roots: usize[] = [];
@@ -347,6 +343,9 @@ describe("a collection in steps", () => {
         }
       }
       runSteps();
+      // Cycles of blocks alone stay: no collection frees them.
+      freeListed();
+      expect(live()).toBe(before);
     }
     expect(wrong).toBe(0);
     expect(freed > 1000).toBe(true);

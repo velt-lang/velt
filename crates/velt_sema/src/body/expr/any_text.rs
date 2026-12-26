@@ -199,7 +199,9 @@ impl FnCx<'_, '_> {
 
     /// `s.concat(a, b)` of a string `s` (`object`) and values that are strings, numbers or
     /// booleans: checked as `s + a + b`, which writes each as `concat` does, without putting it
-    /// in an `any` first. `None` for any other call.
+    /// in an `any` first. `None` for any other call. A chain of them (`s.concat(a).concat(b)`) is
+    /// one sum: with the object of each call tried and then checked, a link doubled the work
+    /// (#7226).
     pub(crate) fn concat_as_plus(
         &mut self,
         object: &ast::Expr,
@@ -207,27 +209,63 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> Option<hir::Expr> {
-        let text = |s: &mut Self, e: &ast::Expr| s.trial_type(e).map(|t| s.cx.widened(t));
-        if args.is_empty() || text(self, object)? != self.cx.ty.str_ {
+        let text = |s: &mut Self, e: &ast::Expr| s.called_object_type(e).map(|t| s.cx.widened(t));
+        if args.is_empty() {
             return None;
         }
-        for a in args {
-            if matches!(a.kind, ast::ExprKind::Spread(_)) {
-                return None;
-            }
-            let t = text(self, a)?;
-            if t != self.cx.ty.str_ && t != self.cx.ty.bool_ && !self.cx.ty.is_numeric(t) {
-                return None;
+        let mut first = object;
+        let mut calls = vec![(args, span)];
+        while let Some((object, args)) = concat_call(first) {
+            calls.push((args, first.span));
+            first = object;
+        }
+        if text(self, first)? != self.cx.ty.str_ {
+            return None;
+        }
+        // The calls up to one with an argument of another type make no sum: that one is a string's
+        // own `concat`, and it is the first operand of the calls after it.
+        let mut links = calls.len();
+        for (i, (args, _)) in calls.iter().enumerate().rev() {
+            let sums = args.iter().all(|a| {
+                !matches!(a.kind, ast::ExprKind::Spread(_))
+                    && text(self, a).is_some_and(|t| {
+                        t == self.cx.ty.str_ || t == self.cx.ty.bool_ || self.cx.ty.is_numeric(t)
+                    })
+            });
+            if !sums {
+                links = i;
             }
         }
-        let mut e = object.clone();
-        for a in args {
-            let kind = ast::ExprKind::Binary {
-                op: ast::BinaryOp::Add,
-                lhs: Box::new(e),
-                rhs: Box::new(a.clone()),
-            };
-            e = synth(kind, span);
+        if links == 0 {
+            return None;
+        }
+        if links < calls.len() {
+            first = object;
+            for _ in 1..links {
+                first = concat_call(first)?.0;
+            }
+        }
+        // Only the type is asked in the trial of an object.
+        if self.in_object_trial()
+            && calls[..links]
+                .iter()
+                .all(|(args, _)| args.iter().all(super::any_key_write::assigns_nothing))
+            && super::any_key_write::assigns_nothing(first)
+        {
+            let mut h = self.error_expr(span);
+            h.ty = self.cx.ty.str_;
+            return Some(h);
+        }
+        let mut e = first.clone();
+        for (args, span) in calls[..links].iter().rev() {
+            for a in *args {
+                let kind = ast::ExprKind::Binary {
+                    op: ast::BinaryOp::Add,
+                    lhs: Box::new(e),
+                    rhs: Box::new(a.clone()),
+                };
+                e = synth(kind, *span);
+            }
         }
         Some(self.expr(&e, exp, Want::Move))
     }
@@ -416,7 +454,7 @@ impl FnCx<'_, '_> {
         }
         // Only a record can have no prototype, and only where `Object.create(null)` is called:
         // other values never pay for the test.
-        if self.cx.objects.null_proto_records && self.cx.prelude_adt("Record") == Some(c) {
+        if self.cx.has_null_prototypes() && self.cx.prelude_adt("Record") == Some(c) {
             return Some(TextMethod::Record(hint));
         }
         let n = self.cx.adt(c).map_or(0, |a| a.generics.len());
@@ -698,5 +736,28 @@ impl FnCx<'_, '_> {
                 || self.holds_dynamic_depth(e, depth + 1)
                 || (members.into_iter()).any(|m| self.holds_dynamic_depth(m, depth + 1))
         })
+    }
+}
+
+/// The object and the arguments of `e` when it is a call `o.concat(a, …)` with nothing optional.
+fn concat_call(e: &ast::Expr) -> Option<(&ast::Expr, &[ast::Expr])> {
+    let ast::ExprKind::Call {
+        callee,
+        type_args,
+        args,
+        optional: false,
+    } = &super::method_value::strip_parens(e).kind
+    else {
+        return None;
+    };
+    match &callee.kind {
+        ast::ExprKind::Member {
+            object,
+            prop,
+            optional: false,
+        } if prop.name == "concat" && type_args.is_empty() && !args.is_empty() => {
+            Some((object, args))
+        }
+        _ => None,
     }
 }

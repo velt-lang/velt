@@ -2,6 +2,7 @@
 // the socket's wait itself (std/net/tcp_sched.velt `tcpReadableUntil`): it holds the signal while it
 // waits (a temporary one too), ends readable when input comes, ends false when the signal is
 // aborted (aborted wins when both are), and throws `EBADF` on a closed stream.
+import { IoError } from "velt/io";
 import { describe, expect, it } from "velt/test";
 import { streamPair, TcpStream } from "velt/net";
 import { AbortController, AbortSignal } from "velt/task";
@@ -105,7 +106,7 @@ describe("velt/net readableWithin with a signal and no time limit", () => {
     try {
       await a.readableWithin(-1, stop.signal);
     } catch (e) {
-      code = e.code;
+      code = e instanceof IoError ? e.code : `${e}`;
     }
     b.close();
     expect(code).toBe("EBADF");
@@ -128,7 +129,7 @@ describe("velt/net readableWithin with a signal and no time limit", () => {
       try {
         await waiting;
       } catch (e) {
-        code = e.code;
+        code = e instanceof IoError ? e.code : `${e}`;
       }
       b.close();
       return code;

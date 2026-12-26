@@ -32,7 +32,11 @@ impl FnCx<'_, '_> {
                 || self.cx.ty.opt_payload(f.ty).is_some()
                 || self.cx.union_def(f.ty).is_some()
         });
-        if fill {
+        // An `{}` has none, but may keep the value's keys (`crate::extra_keys`).
+        let anon = (self.cx.adt(d)).is_some_and(|a| a.kind == crate::hir::AdtKind::Anon);
+        let bare = fields.is_empty() && anon;
+        if fill || bare {
+            self.cx.fills_early.members_asked |= !self.cx.modules[self.module].is_std;
             self.cx.note_dyn_members(self.body_def);
         } else if fields.iter().any(|f| self.array_of_wider(f.ty)) {
             self.note_wider_fill(vec![exp]);
@@ -65,7 +69,11 @@ impl FnCx<'_, '_> {
             return;
         }
         self.cx.object_impls.views.fills.extend(types);
-        self.cx.note_dyn_members(self.body_def);
+        match self.cx.modules[self.module].is_std {
+            true => self.cx.note_dyn_members(self.body_def),
+            // Taken back where such a conversion stops (`view_refusal/early_fills.rs`).
+            false => self.cx.give_dyn_members(),
+        }
     }
 
     /// Is `t` a tuple, or an array whose elements an array literal's own may differ from: an

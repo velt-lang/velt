@@ -42,6 +42,7 @@ use crate::ownership::local_closures::walk::{self, Visit};
 use super::changes::Memo;
 use super::module_installs::initializer;
 use super::reach::constructor;
+use super::settled::asking;
 use super::targets::{held_adts, Literals};
 use super::worker_awaits::{call_at, held_calls, Call, Held, HeldCalls, Mode};
 use super::worker_callbacks::named_fn;
@@ -102,15 +103,17 @@ pub(super) fn check_late_writes(
     codes.extend(slots.filter(|&d| app_slot(cx, d)).map(Code::Slot));
     let mut found: FxHashMap<DefId, Vec<(Site, Option<Why>)>> = FxHashMap::default();
     let mut order: Vec<DefId> = vec![];
+    let mut ask = asking(lits);
     for code in codes {
         let Some(f) = body(cx, code) else { continue };
         let mut memo = Memo {
             lits: lits.clone(),
+            types: ask.types.clone(),
             held: true,
             every: true,
             ..Memo::default()
         };
-        let mut sites = slot_changes(cx, &f, rets, &mut memo);
+        let mut sites = slot_changes(cx, &f, rets, (&mut memo, &mut ask));
         sites.retain(|s| read.contains(&s.0));
         for (slot, site) in sites {
             let within = innermost(cx, code, &f, site.span);

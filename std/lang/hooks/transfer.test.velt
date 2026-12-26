@@ -4,16 +4,23 @@
 import { describe, expect, it } from "velt/test";
 import { addressLoad, fnAddress } from "velt/lang/intrinsics";
 import {
+  DEPTH,
+  FN,
+  PARKED,
   xferBegin,
+  xferBeginFn,
   xferDefer,
   xferEnd,
+  xferEndAll,
   xferFind,
+  xferHereBegin,
   xferKeepBegin,
   xferKeeps,
   xferRecord,
   xferResume,
   xferShareBegin,
   xferSuspend,
+  xferUnpark,
 } from "velt/lang/hooks/transfer";
 
 /** The sum of the "objects" `countDrop` released on this thread. */
@@ -28,7 +35,6 @@ function countDrop(slot: usize): void {
 const A: usize = 0x1000;
 const A2: usize = 0x2000;
 const B: usize = 0x3000;
-const C: usize = 0x5000;
 
 describe("the transfer map", () => {
   it("finds a copy only inside the transfer that recorded it", () => {
@@ -74,6 +80,108 @@ describe("the transfer map", () => {
     }
     expect(found).toBe(5000);
     xferEnd();
+    xferBegin();
+    expect(xferFind(16)).toBe(0);
+    xferEnd();
+  });
+
+  it("finds copies and their sources, few and many, and the last noted of two", () => {
+    for (const n of [1, 7, 8, 9, 40]) {
+      xferBegin();
+      for (let i: usize = 1; i <= (n as usize); i++) {
+        xferRecord(i * 16, i * 16 + 8);
+        for (let k: usize = 1; k <= i; k++) {
+          expect(xferFind(k * 16)).toBe(k * 16 + 8);
+          expect(xferFind(k * 16 + 8)).toBe(k * 16 + 8);
+        }
+        expect(xferFind(i * 16 + 16)).toBe(0);
+      }
+      xferRecord(24, 4096);
+      expect(xferFind(24)).toBe(4096);
+      xferEnd();
+      xferBegin();
+      expect(xferFind(16)).toBe(0);
+      xferEnd();
+    }
+  });
+
+  it("nests a copy that stays on its thread like a transfer", () => {
+    xferHereBegin();
+    xferBegin();
+    xferHereBegin();
+    expect(xferFind(16)).toBe(0);
+    xferRecord(16, 32);
+    xferEnd();
+    xferEnd();
+    expect(xferFind(16)).toBe(32);
+    const depth = xferSuspend();
+    expect(xferFind(16)).toBe(1);
+    xferResume(depth);
+    expect(xferFind(16)).toBe(32);
+    xferEnd();
+    expect(xferFind(16)).toBe(1);
+  });
+
+  it("ends all that is open at once", () => {
+    xferEndAll();
+    xferHereBegin();
+    xferBegin();
+    xferRecord(16, 32);
+    xferEndAll();
+    expect(xferFind(16)).toBe(1);
+    xferBegin();
+    expect(xferFind(16)).toBe(0);
+    xferEnd();
+    expect(xferFind(16)).toBe(1);
+  });
+
+  it("notes the one function value the outermost begin transfers, until it ends", () => {
+    xferBeginFn(16);
+    xferBeginFn(32);
+    expect(FN.get()).toBe(16);
+    xferEnd();
+    expect(FN.get()).toBe(16);
+    xferEnd();
+    expect(FN.get()).toBe(0);
+    xferBegin();
+    xferBeginFn(16);
+    expect(FN.get()).toBe(0);
+    xferEnd();
+    xferEnd();
+    xferBeginFn(16);
+    xferEndAll();
+    expect(FN.get()).toBe(0);
+  });
+
+  it("parks a transfer for a call, whose own transfers set it aside", () => {
+    xferBegin();
+    xferRecord(16, 32);
+    PARKED.set(48);
+    DEPTH.set(0);
+    expect(xferFind(16)).toBe(1);
+    // The called code's own, parked in turn, and what a panic left that was caught.
+    xferBegin();
+    expect(PARKED.get()).toBe(0);
+    expect(xferFind(16)).toBe(0);
+    xferRecord(16, 64);
+    PARKED.set(80);
+    DEPTH.set(0);
+    xferHereBegin();
+    xferSuspend();
+    xferUnpark(80);
+    expect(PARKED.get()).toBe(0);
+    xferBegin();
+    expect(xferFind(16)).toBe(0);
+    xferEnd();
+    xferUnpark(48);
+    xferUnpark(48);
+    expect(xferFind(16)).toBe(1);
+    // Nothing set it aside: it ends as any.
+    xferBegin();
+    xferRecord(16, 32);
+    PARKED.set(48);
+    DEPTH.set(0);
+    xferEndAll();
     xferBegin();
     expect(xferFind(16)).toBe(0);
     xferEnd();

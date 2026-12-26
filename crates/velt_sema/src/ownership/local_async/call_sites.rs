@@ -11,10 +11,10 @@ use velt_common::Span;
 
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
-use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, TyId};
+use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, TyId, TyKind};
 use crate::ownership::local_closures::walk::{self, Visit};
 
-use super::graph::{Graph, Node, CROSSES, STORED};
+use super::graph::{Graph, Home, Node, CROSSES, STORED};
 use super::{as_error, instances, outermost, types, Propagation};
 
 /// A call through a function value.
@@ -25,8 +25,8 @@ pub(super) struct Indirect {
     pub callee: usize,
     pub args: Vec<usize>,
     pub span: Span,
-    /// The call is in a library (std or a package the program depends on).
-    pub library: bool,
+    /// Whose code the call is in.
+    pub home: Home,
     /// The function the call is in.
     pub owner: DefId,
     /// The function whose closures alone the callee may be (a variable of
@@ -112,6 +112,10 @@ pub(super) fn crossing_params(cx: &mut Ctx, g: &Graph, p: &mut Propagation) -> b
             if p.flags[i] & CROSSES != 0 && carries_fn(cx, pty) {
                 let reached = held_in_locals(g, fwd.get_or_insert_with(|| forward(cx, g)), n);
                 for ty in instances(cx, g, c, g.tys[n]) {
+                    // `resolve` of another type of promise stays on its task (`settles`).
+                    if p.settles_here(cx, n, i, ty) {
+                        continue;
+                    }
                     found.push((ty, k, i, c, reached.clone(), false));
                 }
             }
@@ -158,6 +162,16 @@ pub(super) fn crossing_params(cx: &mut Ctx, g: &Graph, p: &mut Propagation) -> b
     // the graph doesn't trace (a field, a module binding, the heap).
     for (ty, k, param, c, reached, unseen) in found {
         let why = p.why[param];
+        // What the parameter is where the function is made: a `reason: E` of std's `reject` is a
+        // `never` for a promise nothing rejects, which no call gives anything.
+        let to = match cx.ty.kind(ty) {
+            TyKind::FnPtr { params, .. } => params.get(k).copied(),
+            _ => None,
+        };
+        let to = to.unwrap_or(g.tys[param]);
+        if to == cx.ty.never || !carries_fn(cx, to) {
+            continue;
+        }
         // Calls are grouped by the type called through (`Graph::indirect_by_ty`): one type test
         // per group, not per call.
         let calls = (g.indirect_by_ty.iter())
@@ -186,13 +200,13 @@ pub(super) fn crossing_params(cx: &mut Ctx, g: &Graph, p: &mut Propagation) -> b
                 }
                 if p.may_add(a, why) {
                     let arg_why = match why {
-                        Some(w) => match w.step(false, Some((call.span, call.library))) {
+                        Some(w) => match w.step(false, Some((call.span, call.home))) {
                             Some(w) => Some(w),
                             None => continue,
                         },
                         None => None,
                     };
-                    changed |= p.flow_from(cx, g, a, param, arg_why);
+                    changed |= p.flow_into(cx, g, a, to, arg_why);
                 }
             }
         }
@@ -206,7 +220,7 @@ pub(super) fn crossing_params(cx: &mut Ctx, g: &Graph, p: &mut Propagation) -> b
 /// flag changed.
 fn crossing_method_args(cx: &Ctx, g: &Graph, p: &mut Propagation) -> bool {
     let mut changed = false;
-    for (targets, args, span, library) in &g.dispatched_calls {
+    for (targets, args, span, home) in &g.dispatched_calls {
         let all: &[DefId] = match targets.is_empty() {
             true => &g.dispatched,
             false => targets,
@@ -232,7 +246,7 @@ fn crossing_method_args(cx: &Ctx, g: &Graph, p: &mut Propagation) -> bool {
                 continue;
             }
             let arg_why = match why {
-                Some(w) => match w.step(false, Some((*span, *library))) {
+                Some(w) => match w.step(false, Some((*span, *home))) {
                     Some(w) => Some(w),
                     None => continue,
                 },
@@ -447,7 +461,7 @@ fn crossing_results(cx: &mut Ctx, g: &Graph, p: &mut Propagation) -> bool {
         // Std's own calls, and a call through a generic function type (`(T) => U`, which any
         // closure may be), aren't followed this way: std's results are its own, and the
         // program's values reach std through what the graph follows.
-        if !follows_result(cx, call.library, call.ty) {
+        if !follows_result(cx, call.home.library(), call.ty) {
             continue;
         }
         if !p.result_targets.contains_key(&ci) {

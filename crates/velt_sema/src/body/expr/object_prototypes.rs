@@ -204,16 +204,7 @@ impl FnCx<'_, '_> {
     fn dynamic_prototype(&mut self, s: hir::Expr, ret: TyId, span: Span) -> hir::Expr {
         let record = self.cx.prelude_adt("Record");
         let proto = self.cx.prelude_adt("ObjectPrototype");
-        // A proxy's is its target's (`new Proxy(t, { getPrototypeOf })` is refused).
-        let s = match self.uses_proxy() {
-            true => {
-                let (any, s) = (self.any_ty().unwrap_or(s.ty), self.share_if_place(s));
-                let s = self.dynamic_operand(s, any);
-                (hooks::proxy_target_of(ty::Any::of(s)).plain(self.cx, any, span))
-                    .unwrap_or_else(|| self.error_expr(span))
-            }
-            false => s,
-        };
+        // (A proxy's is its target's: `new Proxy(t, { getPrototypeOf })` is refused.)
         self.dynamic_class_match(
             s,
             ret,
@@ -490,6 +481,9 @@ impl FnCx<'_, '_> {
                 self.class_proto(d)
             }
             None if matches!(global_spelling(&id.name), "Array" | "Promise") => {
+                if global_spelling(&id.name) == "Array" {
+                    self.note_array_prototype();
+                }
                 Proto::builtin(global_spelling(&id.name))
             }
             _ => return None,

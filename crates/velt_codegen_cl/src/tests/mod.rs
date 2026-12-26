@@ -16,6 +16,9 @@ mod hot_swap_state;
 mod hot_swap_tables;
 mod jit;
 mod jit_relocs;
+mod keep_exports;
+mod kept;
+mod kept_lines;
 mod link;
 mod math_ops;
 mod objects;
@@ -116,7 +119,7 @@ pub(crate) fn copy_place(p: Place) -> Operand {
 }
 /// Integer (or Bool/Ptr) constant operand.
 pub(crate) fn int(v: i128, ty: Ty) -> Operand {
-    Operand::Const(Const::Int(v), ty)
+    Operand::Const(Const::int(v), ty)
 }
 /// Float constant operand.
 pub(crate) fn float(v: f64, ty: Ty) -> Operand {

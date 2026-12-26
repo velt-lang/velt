@@ -227,7 +227,8 @@ pub(crate) fn check_json_types(cx: &mut Ctx) {
                     cx.object_copies.observe(t, span, how);
                 }
             } else if parse == Need::NoLock {
-                if checked.insert((t, span, parse)) && cx.holds_lock(t) {
+                // As a conversion to `any` written with the type itself (`body::expr::dynamic`).
+                if checked.insert((t, span, parse)) && cx.holds_visible_lock(t) {
                     let tn = cx.display(t);
                     cx.error(
                         Diagnostic::error(
@@ -315,10 +316,7 @@ fn collect(cx: &mut Ctx) -> (Vec<(DefId, Uses)>, Converted) {
     // In a check by units, of std's those the program has (`lazy_std::walks`, as
     // `generated::demand` asks), asked before a definition is read (reading decodes it).
     crate::body::lazy_std::prepare_walk(cx);
-    let generated: FxHashSet<DefId> = (0..cx.info.len() as u32)
-        .map(DefId)
-        .filter(|d| crate::body::lazy_std::walks(cx, *d) && cx.generator_of(*d).is_some())
-        .collect();
+    let generated: FxHashSet<DefId> = cx.generated_fns().collect();
     // `JSON.parse<T>` calls the generated `parseJsonTop<T>` (velt/encoding/json): its calls
     // decode `T`, which extended layouts need to know (`layouts.parsed`).
     let parsers: FxHashSet<DefId> = generated

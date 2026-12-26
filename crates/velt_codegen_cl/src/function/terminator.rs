@@ -7,13 +7,13 @@ use cranelift_codegen::ir::{
 };
 use cranelift_codegen::isa::CallConv;
 use cranelift_frontend::{Switch, Variable};
-use cranelift_module::FuncId;
 use velt_vir::math::MathOp;
 use velt_vir::vir::{BlockId, Callee, Operand, Place, Terminator, Ty};
 
 use super::simd::Inlined;
 use super::{Translator, Val};
 use crate::abi::{as_int, int_bits, make_signature, scalar_type};
+use crate::ids::Func;
 use crate::CodegenResult;
 
 impl Translator<'_, '_> {
@@ -82,6 +82,9 @@ impl Translator<'_, '_> {
     }
 
     fn ret(&mut self, op: &Operand) -> CodegenResult<()> {
+        if let (Some(notes), Some(started)) = (self.notes(), self.noting) {
+            notes.end(&mut self.builder, started);
+        }
         let ret = self.function.ret;
         if ret == Ty::Unit {
             self.builder.ins().return_(&[]);
@@ -120,6 +123,9 @@ impl Translator<'_, '_> {
     ) -> CodegenResult<()> {
         if self.resume(callee)? {
             return Ok(());
+        }
+        if let Some(notes) = self.notes().filter(|n| n.code.goes_on(callee)) {
+            notes.goes_on(&mut self.builder);
         }
         let (params, ret) = self.callee_signature(callee)?;
         let mut values = Vec::with_capacity(args.len());
@@ -175,7 +181,7 @@ impl Translator<'_, '_> {
             None => match self.try_callee(callee, unwind, &params)? {
                 Some((target, pad)) => self.try_call(target, &values, ret, pad)?,
                 None => match self.checked_pad(callee, unwind) {
-                    Some((pads, pad)) => self.checked_call(callee, &values, pad, pads)?,
+                    Some(pad) => self.checked_call(callee, &values, pad)?,
                     None => {
                         let inst = self.emit_call(callee, &values)?;
                         self.builder.inst_results(inst).first().copied()
@@ -243,19 +249,19 @@ impl Translator<'_, '_> {
         {
             return Ok(false);
         }
-        if let Some(pads) = self.decls.seh_pads.filter(|_| !self.function.stops_unwind) {
-            self.checked_resume(pads);
+        if self.module.seh_pads && !self.function.stops_unwind {
+            self.checked_resume()?;
             return Ok(true);
         }
-        match self.decls.unwind_resume.filter(|_| self.unwinds()) {
-            Some(f) => {
+        match self.unwinds() {
+            true => {
                 let exn = self.exn_var();
                 let e = self.builder.use_var(exn);
-                let r = self.func_ref(f);
+                let r = self.func_ref(Func::Resume)?;
                 self.builder.ins().call(r, &[e]);
                 self.builder.ins().trap(TrapCode::unwrap_user(1));
             }
-            None => {
+            false => {
                 self.builder.ins().trap(TrapCode::unwrap_user(1));
             }
         }
@@ -266,7 +272,7 @@ impl Translator<'_, '_> {
     /// except in a function C calls, which has no unwind entry there (`Function::stops_unwind`):
     /// an unwind stops before it and its cleanup pads could never run.
     fn unwinds(&self) -> bool {
-        self.decls.unwinds && !self.function.stops_unwind
+        self.module.unwinds && !self.function.stops_unwind
     }
 
     pub(super) fn exn_var(&mut self) -> Variable {
@@ -294,7 +300,7 @@ impl Translator<'_, '_> {
         let Some(pad) = unwind.filter(|_| self.unwinds()) else {
             return Ok(None);
         };
-        let system_v = self.decls.call_conv == CallConv::SystemV;
+        let system_v = self.module.call_conv == CallConv::SystemV;
         if !system_v {
             let floats = params
                 .iter()
@@ -307,18 +313,15 @@ impl Translator<'_, '_> {
         let target = match callee {
             Callee::Func(id) => {
                 let func = self.func_id(*id)?;
-                let r = self.func_ref(func);
+                let r = self.func_ref(func)?;
                 if system_v {
                     TryTarget::Direct(r)
                 } else {
                     TryTarget::Direct(self.system_v_ref(func, r))
                 }
             }
-            Callee::Ptr {
-                target,
-                params,
-                ret,
-            } => {
+            Callee::Ptr(through) => {
+                let (target, params, ret) = (&through.target, &through.params, &through.ret);
                 let (target, ty) = self.scalar(target)?;
                 if ty != Ty::Ptr {
                     bail!("indirect call target must be Ptr, found {ty:?}");
@@ -332,7 +335,7 @@ impl Translator<'_, '_> {
     }
 
     /// A reference to `func` (referenced as `r`) with its signature in the SystemV convention.
-    fn system_v_ref(&mut self, func: FuncId, r: ir::FuncRef) -> ir::FuncRef {
+    fn system_v_ref(&mut self, func: Func, r: ir::FuncRef) -> ir::FuncRef {
         if let Some(r) = self.try_refs.get(&func) {
             return *r;
         }
@@ -407,7 +410,7 @@ impl Translator<'_, '_> {
                 };
                 (e.params.clone(), e.ret)
             }
-            Callee::Ptr { params, ret, .. } => (params.clone(), *ret),
+            Callee::Ptr(through) => (through.params.clone(), through.ret),
         })
     }
 
@@ -545,24 +548,21 @@ impl Translator<'_, '_> {
         Ok(match callee {
             Callee::Func(id) => {
                 let func = self.func_id(*id)?;
-                let r = self.func_ref(func);
+                let r = self.func_ref(func)?;
                 self.builder.ins().call(r, args)
             }
             Callee::Extern(id) => {
                 let func = self.extern_id(*id)?;
-                let r = self.func_ref(func);
+                let r = self.func_ref(func)?;
                 self.builder.ins().call(r, args)
             }
-            Callee::Ptr {
-                target,
-                params,
-                ret,
-            } => {
+            Callee::Ptr(through) => {
+                let (target, params, ret) = (&through.target, &through.params, &through.ret);
                 let (target, ty) = self.scalar(target)?;
                 if ty != Ty::Ptr {
                     bail!("indirect call target must be Ptr, found {ty:?}");
                 }
-                let sig = make_signature(self.decls.call_conv, params, *ret)?;
+                let sig = make_signature(self.module.call_conv, params, *ret)?;
                 let sig = self.builder.import_signature(sig);
                 self.builder.ins().call_indirect(sig, target, args)
             }

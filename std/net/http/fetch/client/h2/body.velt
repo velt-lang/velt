@@ -90,7 +90,7 @@ export class H2Body {
   }
 
   /// The next piece of the body (at most a frame); `[]` once it is complete.
-  async next(): Promise<u8[], IoError | AbortError> {
+  async next(): Promise<u8[]> throws IoError | AbortError {
     if (this.done) {
       return [];
     }
@@ -116,7 +116,7 @@ export class H2Body {
   }
 
   /// The rest of the body.
-  async all(): Promise<u8[], IoError | AbortError> {
+  async all(): Promise<u8[]> throws IoError | AbortError {
     const pieces: u8[][] = [];
     let total: i64 = 0;
     let p = await this.next();

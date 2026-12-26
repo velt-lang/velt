@@ -72,6 +72,10 @@ pub(super) struct Holds {
     converted: Vec<TyId>,
     /// The type arguments the program and its packages name.
     args: Vec<TyId>,
+    /// The classes that extend each class ([`types::subclass_map`]).
+    below: FxHashMap<DefId, Vec<DefId>>,
+    /// The implementations of each interface, by their places in `Ctx::impls`.
+    impls: FxHashMap<DefId, Vec<usize>>,
 }
 
 /// Which of [`Holds`]' sets.
@@ -156,7 +160,12 @@ impl Holds {
             thrown,
             converted,
             args,
+            below: types::subclass_map(cx),
+            impls: FxHashMap::default(),
         };
+        for (k, i) in (cx.impls.iter().enumerate()).filter(|(_, i)| cx.has_impl(i)) {
+            out.impls.entry(i.iface).or_default().push(k);
+        }
         for (given, set) in [(handed, Set::Handed), (to_std, Set::HandedStd)] {
             out.add_all(cx, given.types.into_iter().collect(), set);
             out.set(set).ids.extend(given.fns);
@@ -287,7 +296,7 @@ impl Holds {
                         parts
                     }
                 };
-                for s in types::subclasses(cx, d) {
+                for &s in self.below.get(&d).into_iter().flatten() {
                     if given(cx, s) {
                         continue;
                     }
@@ -300,8 +309,8 @@ impl Holds {
                 out
             }
             TyKind::Dyn(iface, args) => {
-                let impls: Vec<_> = (cx.impls.iter())
-                    .filter(|i| i.iface == iface)
+                let impls: Vec<_> = (self.impls.get(&iface).into_iter().flatten())
+                    .map(|&k| &cx.impls[k])
                     .map(|i| (i.ty, i.generics as usize, i.iface_args.clone()))
                     .collect();
                 let mut out = vec![];

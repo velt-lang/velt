@@ -4,7 +4,7 @@
 //! returns new values); a part of a new value is reached when its type can hold the captured
 //! value.
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
 use crate::ctx::Ctx;
 use crate::hir::{
@@ -13,8 +13,11 @@ use crate::hir::{
 };
 use crate::ownership::local_closures::walk::{self, Visit};
 
-use super::changes::{callee_name, in_library, Memo, Root, Roots};
+use super::changes::{in_library, Memo, Root, Roots};
 use super::fed::field_of;
+use super::fn_names::callee_name;
+use super::held_types::{can_hold, held_types};
+use super::settled::{body, give_back};
 
 /// Calls that return a new value, not one reached from their arguments.
 const FRESH: &[&str] = &[
@@ -126,9 +129,7 @@ fn returned_by(cx: &mut Ctx, k: DefId, taint: &Roots, memo: &mut Memo) -> Option
     if plain(cx, ret) || sharing(cx, ret) {
         return None;
     }
-    let Some(Def::Fn(f)) = cx.defs[k.0 as usize].take() else {
-        return None;
-    };
+    let f = body(cx, k, memo)?;
     let roots: Roots = (f.captures.iter())
         .filter_map(|c| taint.get(&c.outer).map(|&r| (c.inner, r)))
         .collect();
@@ -144,7 +145,7 @@ fn returned_by(cx: &mut Ctx, k: DefId, taint: &Roots, memo: &mut Memo) -> Option
         }
         memo.closures -= 1;
     }
-    cx.defs[k.0 as usize] = Some(Def::Fn(f));
+    give_back(cx, k, f, memo);
     found
 }
 
@@ -553,21 +554,6 @@ pub(super) fn constructor(cx: &Ctx, d: DefId) -> Option<DefId> {
     None
 }
 
-/// Can a value of type `part` (a part of a new value) be, or hold, a value of type `root` or
-/// something it holds? A type parameter or an `any` may hold anything.
-pub(super) fn can_hold(cx: &mut Ctx, part: TyId, root: TyId, memo: &mut Memo) -> bool {
-    let from_part = held_types(cx, part, memo);
-    if !memo.exact && from_part.iter().any(|&t| open(cx, t)) {
-        return true;
-    }
-    let from_root = held_types(cx, root, memo);
-    if !memo.exact && from_root.iter().any(|&t| open(cx, t)) {
-        return true;
-    }
-    let mut both = from_part.intersection(&from_root);
-    both.any(|&t| !plain(cx, t) && !open(cx, t))
-}
-
 /// May a value of type `t` be the root, of type `root`, or a part of it, and not only hold one?
 /// Always but for a check that asks for what is known (`Memo::exact`): then where the root holds
 /// values of that type, or is an `any`.
@@ -581,41 +567,12 @@ pub(super) fn is_part(cx: &mut Ctx, t: TyId, root: TyId, memo: &mut Memo) -> boo
         return false;
     }
     let held = held_types(cx, root, memo);
-    held.contains(&t) || cx.ty.opt_payload(root) == Some(t) || cx.dynamic(root).is_some()
+    held.types.contains(&t) || cx.ty.opt_payload(root) == Some(t) || cx.dynamic(root).is_some()
 }
 
 /// May a value of `t` be of any type (a type parameter, `any`, `unknown`, `object`)?
 pub(super) fn open(cx: &Ctx, t: TyId) -> bool {
     matches!(cx.ty.kind(t), TyKind::Param(_)) || cx.dynamic(t).is_some()
-}
-
-/// The types a value of type `t` may be or hold, through fields (also of subclasses), elements,
-/// entries, union members and interface implementations (memoized).
-pub(super) fn held_types(cx: &mut Ctx, t: TyId, memo: &mut Memo) -> FxHashSet<TyId> {
-    if let Some(s) = memo.holds.get(&t) {
-        return s.clone();
-    }
-    let mut seen: FxHashSet<TyId> = FxHashSet::default();
-    let mut work = vec![t];
-    while let Some(x) = work.pop() {
-        // What a `shared` value, a channel or a resource holds is no part of a copy.
-        if !seen.insert(x) || x != t && sharing(cx, x) {
-            continue;
-        }
-        match cx.ty.kind(x).clone() {
-            TyKind::Adt(d, args) => work.extend(super::types::adt_parts(cx, d, &args)),
-            TyKind::Dyn(iface, _) => {
-                let impls: Vec<TyId> = (cx.impls.iter())
-                    .filter(|i| i.iface == iface)
-                    .map(|i| i.ty)
-                    .collect();
-                work.extend(impls);
-            }
-            k => work.extend(crate::types::contents(&k)),
-        }
-    }
-    memo.holds.insert(t, seen.clone());
-    seen
 }
 
 /// Does a value of `t` hold no reference (a number, a boolean, a string, …)? A type parameter

@@ -1,5 +1,6 @@
 //! A pair a function makes for its caller to take apart (`const [a, b] = at(i)`, `at` returning
-//! `[x, y]`). Where a tuple of its type may be a view, each one is an object (tuple_view.rs): one is
+//! `[x, y]`). Where a tuple of its type may be a view (tuple_view.rs) or have a second name
+//! (boxing/tuples.rs), each one is an object: one is
 //! made and freed at each such call, unless the optimizer sees both ends of it.
 //!
 //! Where a function only returns tuple literals, such a call runs an instance of its own
@@ -79,7 +80,7 @@ impl Cx<'_> {
 
     /// Does function `d` of the program return nothing but tuple literals?
     pub(super) fn returns_literals(&mut self, d: DefId) -> bool {
-        super::record::answer("returns_literals", d, || self.find_returns_literals(d))
+        super::record::answer("returns_literals", d, |_| self.find_returns_literals(d))
     }
 
     fn find_returns_literals(&mut self, d: DefId) -> bool {
@@ -109,7 +110,8 @@ impl Cx<'_> {
 }
 
 impl FnLower<'_, '_> {
-    /// `const [a, b] = f(…)` of a function that only returns literals of a view type, as the pattern
+    /// `const [a, b] = f(…)` of a function that only returns literals of a type whose tuples are
+    /// objects, as the pattern
     /// and the call of its `Apart` instance (module docs).
     pub(super) fn apart_call(
         &mut self,
@@ -128,7 +130,7 @@ impl FnLower<'_, '_> {
             return None;
         };
         let simple = |p: &hir::Pat| matches!(p.kind, P::Binding(..) | P::Wildcard);
-        if !self.cx.tuple_view(ty) || !names.iter().all(simple) || !self.cx.has_apart(*d) {
+        if !self.cx.tuple_object(ty) || !names.iter().all(simple) || !self.cx.has_apart(*d) {
             return None;
         }
         let apart = self.cx.apart_ty(ty)?;

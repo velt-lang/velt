@@ -10,9 +10,10 @@ use velt_syntax::ast::{self, ItemKind};
 use velt_syntax::bodies::Owner;
 
 use crate::ctx::Ctx;
-use crate::defs::{DefInfo, FnSource};
+use crate::defs::{DefInfo, FnSource, ThrowSrc};
 use crate::hir::{DefId, TyId, TyKind};
 use crate::SourceModule;
+use velt_common::Span;
 
 /// What the source rewrites and scans found of a program (`check_timed`), as hashes: of each
 /// rewritten module's syntax tree, and of everything else they hand the check (the scans'
@@ -82,10 +83,30 @@ pub(crate) fn hash_of_module(m: &SourceModule) -> u64 {
     h.finish()
 }
 
+/// What a check found that a reload from it (`crate::kept`) compares with what the edited program
+/// has (`Ctx::for_reload`).
+#[derive(Clone, Default)]
+pub(crate) struct ForReload {
+    /// Before generated code (`analysis::before_generated`): the generic methods called through
+    /// `any`, by their type, and the types whose objects carry their own key order for a write by
+    /// another way than their type.
+    pub any_called_methods: Vec<(DefId, DefId)>,
+    pub dynamic_orders: Vec<DefId>,
+    /// The rounds of the check ended with a warning of their own (`rounds::run`: a `catch` that
+    /// misses errors), which no single round gives.
+    pub rounds_warned: bool,
+    /// What the source rewrites and scans found; `None` unless the check keeps itself.
+    pub source_facts: Option<std::sync::Arc<Facts>>,
+    /// The generated code demanded when the check was kept (`crate::kept::stash`).
+    pub kept_demand: Option<Vec<(DefId, Vec<TyId>)>>,
+}
+
 impl Facts {
     pub(crate) fn of(modules: &[SourceModule], rest: &[&dyn Debug]) -> Facts {
         Facts {
-            modules: modules.iter().map(hash_of_module).collect(),
+            modules: (crate::kept_scans::each("hash", modules, |_, m| hash_of_module(m)).iter())
+                .map(|h| **h)
+                .collect(),
             rest: hash_of(&rest),
         }
     }
@@ -122,6 +143,15 @@ pub fn body_name(item: &str, of: Owner) -> String {
 pub(crate) enum Code<'a> {
     Fn(&'a ast::FnDecl),
     Init(&'a ast::Expr),
+}
+
+impl Code<'_> {
+    pub(crate) fn span(&self) -> velt_common::Span {
+        match self {
+            Code::Fn(f) => f.body.span,
+            Code::Init(e) => e.span,
+        }
+    }
 }
 
 /// Where a [`Code`] is in its item.
@@ -306,20 +336,61 @@ pub(crate) struct Signature {
     /// Its type, or a function's result type (either may be inferred).
     ty: TyId,
     /// What a function throws, and whether it takes its `this` from around it.
-    thrown: Option<TyId>,
+    thrown: Thrown,
     inherits_this: bool,
     /// What tells whether a function may give back a wrapper as the type of a function it is given,
     /// which decides what the function it gives back throws (`throws::wrappers`).
     wraps: (bool, Vec<String>),
+    /// The same as the types tell it ([`Ctx::wrappers_by`]).
+    wrappers: Vec<(Span, Option<Span>)>,
     /// Of a variable: kept in the module state, or evaluated where it is used, and then its
-    /// value, which the code that uses it holds a copy of.
+    /// value where that is code or a static atomic, which others know by itself. (That of one that
+    /// is made is asked for, `hir::is_made`; the code that may hold a copy of any other is checked
+    /// again with it: whoever asks for the reload names it, `veltc` `dev/edits/users.rs`.)
     stored: bool,
     value: Option<u64>,
     /// Whether a variable's value is of a widening literal type (`Ctx::widening_values`).
     widening: Option<u8>,
     /// The closures named in the type (a closure's type is itself, whatever it takes and gives):
     /// the parameters, the result and the errors of each.
-    closures: Vec<(DefId, Vec<TyId>, TyId, Option<TyId>)>,
+    closures: Vec<(DefId, Vec<TyId>, TyId, Thrown)>,
+}
+
+/// What a function throws, as its throw sources: two are the same when the sources are, wherever
+/// they stand.
+///
+/// What they throw (`throws::srcs_now`) is asked only where they differ ([`same_signature`]): the
+/// answer may be an error union no code has yet, which would then come before those the passes
+/// after the bodies' check make, and take the first one's number.
+#[derive(Clone, Default)]
+pub(crate) struct Thrown(Vec<ThrowSrc>);
+
+impl PartialEq for Thrown {
+    fn eq(&self, other: &Thrown) -> bool {
+        let anywhere = |t: &Thrown| -> Vec<String> {
+            let at = |s: &ThrowSrc| s.used_at(velt_common::Span::DUMMY, |t| t);
+            t.0.iter().map(|s| format!("{:?}", at(s))).collect()
+        };
+        anywhere(self) == anywhere(other)
+    }
+}
+
+impl Eq for Thrown {}
+
+/// Do other bodies' checks read the same of `def`, checked again, as before (`old`)?
+pub(crate) fn same_signature(cx: &mut Ctx, def: DefId, old: &Signature) -> bool {
+    let mut now = signature(cx, def);
+    let mut throws = |now: &mut Thrown, old: &Thrown| {
+        if now != old && crate::throws::srcs_now(cx, &now.0) == crate::throws::srcs_now(cx, &old.0)
+        {
+            now.clone_from(old);
+        }
+    };
+    throws(&mut now.thrown, &old.thrown);
+    for (a, b) in now.closures.iter_mut().zip(&old.closures) {
+        throws(&mut a.3, &b.3);
+    }
+    now == *old
 }
 
 /// Are the declarations in the code of `old` (functions, classes, enums, interfaces) the same in
@@ -344,6 +415,63 @@ pub(crate) fn same_nested_items(old: Code, new: Code) -> bool {
     of(old) == of(new)
 }
 
+/// Does `new` have the same expression as `old` at `place`, a place in `old`'s text? (One that is no
+/// expression's isn't found.)
+pub(crate) fn same_at(old: Code, new: Code, place: Span) -> bool {
+    struct At(Span, Vec<u64>);
+    impl<'a> velt_syntax::visit::Visit<'a> for At {
+        fn expr(&mut self, e: &'a ast::Expr) {
+            if e.span == self.0 {
+                self.1.push(hash_of(e));
+            }
+        }
+    }
+    let of = |code: Code| {
+        let mut found = At(place, vec![]);
+        match code {
+            Code::Fn(f) => velt_syntax::visit::walk_fn(f, &mut found),
+            Code::Init(e) => velt_syntax::visit::walk_expr(e, &mut found),
+        }
+        found.1
+    };
+    let was = of(old);
+    !was.is_empty() && was == of(new)
+}
+
+/// The definitions made of the declaration `decl`; `None` for one made of a copy of it, which the
+/// edited text does not reach.
+pub(crate) fn same_source<'c>(
+    cx: &'c Ctx,
+    decl: &'c ast::FnDecl,
+) -> impl Iterator<Item = Option<DefId>> + 'c {
+    (0..cx.defs.len() as u32).map(DefId).filter_map(move |d| {
+        let crate::defs::DefInfo::Fn(f) = &cx.info[d.0 as usize] else {
+            return None;
+        };
+        let Some(crate::defs::FnSource::Decl(of)) = f.source.get() else {
+            return None;
+        };
+        let (a, b) = (of.body.span, decl.body.span);
+        let same = (a.file, a.lo, a.hi) == (b.file, b.lo, b.hi);
+        same.then(|| std::ptr::eq(of, decl).then_some(d))
+    })
+}
+
+/// Is this variable's value a function, or does it hold one, without being made by a function of its
+/// own (`hir::is_made`), or is it a static atomic, a word of the program's data, or anything else
+/// that is written as a call and is none (`Symbol("a")`)?
+fn known_by_itself(cx: &Ctx, g: &crate::defs::GlobalInfo) -> bool {
+    use crate::hir::ExprKind as E;
+    let Some(e) = &g.init else { return false };
+    if g.src.init.is_some_and(velt_syntax::bodies::is_made) && !crate::hir::is_made(e) {
+        return true;
+    }
+    let mut code = false;
+    let mut look = |e: &crate::hir::Expr| code |= matches!(e.kind, E::Closure(_) | E::FnRef(..));
+    crate::visit_ref::exprs_in(e, &mut look);
+    crate::body::expr::static_atomic_init(cx, e) || code && !crate::hir::is_made(e)
+}
+
 /// The hash of a variable's value, without where its expressions end: a function literal in it is a
 /// function of its own (its closure's), whose length moves the end of what it is in.
 fn value_of(init: Option<&crate::hir::Expr>) -> u64 {
@@ -361,23 +489,24 @@ fn value_of(init: Option<&crate::hir::Expr>) -> u64 {
 }
 
 /// What other bodies' checks read of the function or variable `def`: a function's result type when
-/// inferred, and what it throws (its throw sources resolved, `throws::srcs_now`), which decides
+/// inferred, and what it throws, which decides
 /// whether a caller's `catch` can be reached; a variable's type and how it is kept. (A function's
 /// parameters' modes and the rest come from the passes, which a reload runs again over the whole
 /// program.)
-pub(crate) fn signature(cx: &mut Ctx, def: DefId) -> Signature {
-    let thrown = |cx: &mut Ctx, d: DefId| {
+pub(crate) fn signature(cx: &Ctx, def: DefId) -> Signature {
+    let thrown = |cx: &Ctx, d: DefId| {
         let srcs = cx.try_fn(d).map(|f| f.throw_srcs.clone());
-        srcs.and_then(|s| crate::throws::srcs_now(cx, &s))
+        Thrown(srcs.unwrap_or_default())
     };
     let mut sig = match &cx.info[def.0 as usize] {
         DefInfo::Global(g) => Signature {
             ty: g.ty,
-            thrown: None,
+            thrown: Thrown::default(),
             inherits_this: false,
             wraps: Default::default(),
+            wrappers: vec![],
             stored: g.stored,
-            value: (!g.stored).then(|| value_of(g.init.as_ref())),
+            value: (!g.stored && known_by_itself(cx, g)).then(|| value_of(g.init.as_ref())),
             widening: (g.src.init).and_then(|e| cx.widening_values.get(&e.span).copied()),
             closures: vec![],
         },
@@ -393,6 +522,7 @@ pub(crate) fn signature(cx: &mut Ctx, def: DefId) -> Signature {
                 thrown: thrown(cx, def),
                 inherits_this,
                 wraps,
+                wrappers: cx.wrappers_by(def),
                 stored: false,
                 value: None,
                 widening: None,
@@ -431,10 +561,11 @@ pub(crate) fn reanalyze(
     mut cx: Ctx,
     opts: crate::CheckOptions,
     before: usize,
+    mut assumed: crate::body::lazy_std::Assumed,
 ) -> Result<(crate::hir::Program, velt_common::Diagnostics), String> {
     let root = cx.root;
     // The kept context checked the generated code for the instances the code demanded then.
-    if let Some(kept) = cx.kept_demand.take() {
+    if let Some(kept) = cx.for_reload.kept_demand.take() {
         if kept != crate::demanded(&mut cx) {
             return Err("other generated code".into());
         }
@@ -445,6 +576,7 @@ pub(crate) fn reanalyze(
     crate::analyze_after_phase(&mut cx);
     let root_mod = cx.modules[root];
     let entry = crate::main_fn::check_main(&mut cx, root, root_mod, opts.require_main);
+    crate::lock_copies::check(&mut cx, entry);
     crate::alias_expand::check_unused_aliases(&mut cx);
     if cx.diags.len() > before || crate::error_count(&cx) > 0 {
         let d = (cx.diags.get(before)).or_else(|| cx.diags.iter().find(|d| d.is_error()));
@@ -453,18 +585,8 @@ pub(crate) fn reanalyze(
             d.map_or("", |d| &d.message)
         ));
     }
-    if cx.union_views_grown().is_some() || cx.fn_sites.grown().is_some() {
-        return Err("another round".into());
-    }
-    if cx.held_borrows && crate::retry_sharing(&cx) {
-        return Err("the sharing retry".into());
-    }
-    let mut assumed = crate::body::lazy_std::Assumed::default();
-    if crate::body::lazy_std::too_late(&mut cx, &mut assumed) {
-        return Err("std it now needs".into());
-    }
-    if cx.record_views_late(&mut assumed) {
-        return Err("a view of an object as a record".into());
+    if let Some(why) = crate::rounds::unfinished(&mut cx, &mut assumed) {
+        return Err(why.into());
     }
     crate::union_views::finish(&mut cx);
     cx.upcast_writes();
@@ -507,8 +629,8 @@ mod tests {
             worker_class: Default::default(),
             extra: false,
             file,
-            ast,
-            imports: vec![],
+            ast: ast.into(),
+            imports: Default::default(),
             jsx_runtime: None,
             lazy_bodies: Default::default(),
         })

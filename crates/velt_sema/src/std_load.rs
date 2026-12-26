@@ -75,28 +75,6 @@ pub(crate) struct Batch {
     needs: Vec<usize>,
 }
 
-/// Is `path` (a canonical std module path) a module of the iterator helpers, of loops and
-/// spreads through `any` (docs/internals/design/iteration.md) or of a generator held as `any`
-/// (`body/expr/dynamic_generator.rs`), which a check demands as a program
-/// needs it, and which a caller with std up front (`VELT_EAGER_STD`) still serves on demand, as
-/// without it?
-pub fn iteration_module(path: &str) -> bool {
-    use crate::body::{for_any, iter_helpers};
-    [
-        iter_helpers::CLASS_MODULE,
-        iter_helpers::MODULE,
-        iter_helpers::THROWING,
-        iter_helpers::SLICES,
-        velt_common::std_module!(lang_hooks_range_iter),
-        for_any::MODULE,
-        for_any::VALUES,
-        for_any::GENERATORS,
-        velt_common::std_module!(lang_hooks_any_generator_view),
-        velt_common::std_module!(lang_hooks_any_generator_plain),
-    ]
-    .contains(&path)
-}
-
 /// The batches served for a program, in order: they outlive every check of it. A driver that
 /// checks once may make one per check.
 pub struct StdLoads {
@@ -195,6 +173,9 @@ pub type EntryFn<'a> = dyn Fn(&str) -> Option<bool> + Sync + 'a;
 pub struct Loads<'a> {
     pub run: &'a LoadFn<'a>,
     pub kept: &'a StdLoads,
+    /// Whether `run` serves modules. A check by units has every std module, and nothing serves it
+    /// more: its loads only tell the objects the build links.
+    pub serves: bool,
     /// Which prebuilt hooks the build calls in their objects (`None`: none).
     pub prebuilt: Option<&'a PrebuiltFn<'a>>,
     /// Which plain functions of std the build calls in its objects (`None`: none).
@@ -349,6 +330,12 @@ impl Ctx<'_> {
 }
 
 impl<'m> Ctx<'m> {
+    /// Does this check load the std modules it demands? So does a kept check's reload, which has them
+    /// loaded or refuses (`std_missed`): a body checked again takes the way its first check took.
+    pub(crate) fn loads_std(&self) -> bool {
+        self.loads.is_some() || self.body_records.is_some()
+    }
+
     /// A hook of std module `path` is needed: add the module to the check unless it is loaded.
     /// Without a load callback, or when it cannot be loaded, the module stays missing, and the
     /// hook's lookup (`Ctx::std_def`) finds nothing.
@@ -427,6 +414,7 @@ impl<'m> Ctx<'m> {
         }
         let ms: Vec<usize> = (first..self.modules.len()).collect();
         let from = crate::collect::collect_added(self, &ms);
+        crate::body::iface_defaults(self, from.defs);
         crate::decorators::check(self, from.defs);
         crate::std_known::refuse_proxy(self);
         crate::body::lazy_std::plan_added(self, &ms, from.defs);

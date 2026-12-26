@@ -55,6 +55,33 @@ impl FnLower<'_, '_> {
         self.pop_scope();
     }
 
+    /// The copy `copy` that the transfer under way found for the object `o` of type `ty` (retained
+    /// for it, `find_copy`) goes to `out`, and the sender's reference to `o` is released when the
+    /// transfer ends. A copy found as itself (it is settled) keeps the reference it had: it belongs
+    /// to the other task, and released here at the end while still shared, one of a tracked class
+    /// would join the sender's set (rc_tracked.rs `release_tracked`).
+    pub(super) fn take_found(&mut self, o: Operand, copy: Operand, ty: TyId, out: Place) {
+        let done = self.new_block();
+        if self.cx.tracked_class(ty) {
+            let same = Rvalue::Binary(BinOp::Eq, copy.clone(), o.clone());
+            let same = self.rvalue_temp(Ty::Bool, same);
+            let (own, other) = (self.new_block(), self.new_block());
+            self.branch(same, own, other);
+            self.switch_to(own);
+            let c = self.count_place(o.clone());
+            let less = Rvalue::Binary(BinOp::Sub, Operand::Copy(c.clone()), cint(1, Ty::U64));
+            let less = self.rvalue_temp(Ty::U64, less);
+            self.assign(c, Rvalue::Use(less));
+            self.assign(out.clone(), Rvalue::Use(copy.clone()));
+            self.goto(done);
+            self.switch_to(other);
+        }
+        self.defer_release(o, ty);
+        self.assign(out, Rvalue::Use(copy));
+        self.goto(done);
+        self.switch_to(done);
+    }
+
     /// Continue in a fresh block when `cond` is false, else jump to `skip`.
     fn when_not(&mut self, cond: Operand, skip: vir::BlockId) {
         let then = self.new_block();

@@ -1,0 +1,67 @@
+// The hook of a subclass alone, where the code sees the base class, replaces what a caller lent: the
+// value lent stays while the call runs, also where a function that returns a promise asked about the
+// class first.
+// check: no leaks
+class Tags {
+  list: string[] = ["a".repeat(30), "b".repeat(30)];
+  one = "c".repeat(40);
+}
+
+class Holder {
+  tags: Tags = new Tags();
+}
+
+const holder = new Holder();
+
+class Base {
+  n = 1;
+}
+
+class Loud extends Base {
+  [Symbol.dispose](): void {
+    holder.tags = new Tags();
+    holder.tags.one = "z".repeat(40);
+  }
+}
+
+async function work(k: number): Promise<number> {
+  return k;
+}
+
+function run(b: Base, k: number): Promise<number> {
+  const held = b;
+  return work(k + held.n);
+}
+
+function make(loud: boolean): Base {
+  return loud ? new Loud() : new Base();
+}
+
+function drops(b: Base): number {
+  const held = b;
+  return held.n;
+}
+
+function text(one: string, tags: Tags, loud: boolean): string {
+  const n = drops(make(loud));
+  return one.slice(0, 3) + tags.one.slice(0, 3) + tags.list.length + n;
+}
+
+function lengths(list: string[], loud: boolean): number {
+  let sum = 0;
+  for (const s of list) {
+    drops(make(loud));
+    sum += s.length;
+  }
+  return sum;
+}
+
+async function main(): Promise<void> {
+  console.log(await run(make(false), 1));
+  const same = holder;
+  console.log(text(same.tags.one, same.tags, true));
+  console.log(lengths(same.tags.list, true));
+  console.log(holder.tags.one.slice(0, 3));
+}
+
+await main();

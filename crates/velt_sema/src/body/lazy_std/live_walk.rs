@@ -3,7 +3,7 @@
 
 use velt_common::std_hooks::Construct;
 
-use super::{add_walk, constructs, evaluate, kind_bit, sets, Walk};
+use super::{add_walk, constructs, evaluate, kept, kind_bit, sets, Walk};
 use crate::ctx::Ctx;
 use crate::defs::{DefInfo, FnKind};
 use crate::hir::{self, Callee, DefId, ExprKind as E, Intrinsic as I, TyId, TyKind};
@@ -14,8 +14,39 @@ pub(super) fn walk_def(cx: &mut Ctx, d: DefId, w: &mut Walk) -> bool {
     if cx.lazy.stubs.any() && !rebind_stubs(cx, d, w) {
         return false;
     }
+    let cx = &*cx;
+    let leaves = Leaves {
+        sets: super::sets::left_out(cx).then_some(cx),
+        noted: &cx.lazy.live.std_noted,
+        every: cx.lazy.jit,
+    };
+    // A check that made stubs has none of std's unit.
+    if let Some(one) = kept::kept(cx, d).filter(|_| !cx.lazy.stubs.any()) {
+        w.add(one);
+        kept::compare(cx, d, leaves, one);
+        return true;
+    }
+    walk_code(cx, d, leaves, w)
+}
+
+/// What a walk leaves out of the code it walks ([`Guarded`]).
+#[derive(Clone, Copy)]
+pub(super) struct Leaves<'a> {
+    /// The function an overload set's literal keeps is left out ([`super::sets`]).
+    pub(super) sets: Option<&'a Ctx<'a>>,
+    /// The names live code noted: the `stdUsed(name)` blocks of the others are left out.
+    pub(super) noted: &'a rustc_hash::FxHashSet<String>,
+    /// No block is.
+    pub(super) every: bool,
+}
+
+/// [`walk_def`] of the code as it is.
+pub(super) fn walk_code(cx: &Ctx, d: DefId, leaves: Leaves, w: &mut Walk) -> bool {
     let i = d.0 as usize;
     let ty = &cx.ty;
+    let any = cx
+        .any
+        .and_then(|a| ty.table.get(&TyKind::Dyn(a.any, vec![])));
     w.program = super::program_code(cx, d);
     if let DefInfo::Fn(f) = &cx.info[i] {
         w.async_host |= f.host.is_some() && f.is_async;
@@ -30,8 +61,7 @@ pub(super) fn walk_def(cx: &mut Ctx, d: DefId, w: &mut Walk) -> bool {
             && velt_common::std_hooks::SCHED_EXTERNS.contains(&f.name.as_str());
     }
     let visit = |e: &hir::Expr, w: &mut Walk| walk_expr(ty, e, w);
-    let noted = &cx.lazy.live.std_noted;
-    let sets = super::sets::left_out(cx).then_some(cx as &Ctx);
+    let Leaves { sets, noted, every } = leaves;
     match (&cx.defs[i], &cx.info[i]) {
         (Some(hir::Def::Fn(f)), info) => {
             if let DefInfo::Fn(fi) = info {
@@ -46,6 +76,10 @@ pub(super) fn walk_def(cx: &mut Ctx, d: DefId, w: &mut Walk) -> bool {
                 w.formats.extend(thrown);
             }
             w.refs.extend(super::roots::rest_entry(cx, d));
+            if f.name == crate::KEPT_LIST && crate::lists_kept(f) {
+                // A pair of its list shows what it was made from (velt_vir lower/lazy_parts.rs).
+                w.formats.extend(any);
+            }
             for t in f.body.locals.iter().map(|l| l.ty).chain([f.ret]) {
                 note_ty(ty, t, w);
             }
@@ -69,7 +103,7 @@ pub(super) fn walk_def(cx: &mut Ctx, d: DefId, w: &mut Walk) -> bool {
                 w,
                 d,
                 noted,
-                every: cx.lazy.jit,
+                every,
                 skip: Default::default(),
             };
             crate::visit_ref::block(&f.body.block, &mut v);
@@ -231,6 +265,13 @@ fn note_ty(ty: &crate::types::Types, t: TyId, w: &mut Walk) {
     }
 }
 
+/// The program's code gives `to` (`Walk::given`) the type arguments `targs`.
+fn note_given(w: &mut Walk, to: Option<DefId>, targs: &[TyId]) {
+    if w.program {
+        w.given.extend(targs.iter().map(|&t| (to, t)));
+    }
+}
+
 pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
     // The function named in `fnAddress(f)` (the call's first argument, visited right after it) is
     // live, but no function value is made: its type would make std's `Function` methods live,
@@ -244,6 +285,15 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
             callee: Callee::Intrinsic(I::FnAddress),
             ..
         } => w.fn_address = true,
+        // `exportedAddress`: the index of the C function in `Ctx::c_exports`.
+        E::Call {
+            callee: Callee::Intrinsic(I::ExportedAddress),
+            args,
+        } => {
+            if let Some(E::Lit(hir::Lit::Int(index))) = args.first().map(|a| &a.kind) {
+                w.exports.push(*index as usize);
+            }
+        }
         E::Call {
             callee: Callee::Def(d, targs),
             ..
@@ -252,8 +302,15 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
             w.refs.push(*d);
             w.types.extend(targs);
             w.targs.extend(targs);
+            note_given(w, Some(*d), targs);
         }
         E::Global(d) | E::Closure(d) => w.refs.push(*d),
+        E::Call {
+            callee: Callee::Intrinsic(I::AnyCall),
+            args,
+        } if w.program && super::own_json::calls_fn_method(args) => {
+            w.std_noted.push(super::own_json::FN_METHODS.to_string());
+        }
         // It may be a key an object is given ([`super::own_json`]).
         E::Lit(hir::Lit::Str(s)) if w.program && s == crate::hooks::TO_JSON => {
             w.std_noted.push(super::OWN_TO_JSON.to_string());
@@ -261,6 +318,11 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
         E::AdtLit { type_args, .. } | E::Variant { type_args, .. } | E::New { type_args, .. } => {
             w.types.extend(type_args);
             w.targs.extend(type_args);
+            let of = match ty.kind(e.ty) {
+                TyKind::Adt(d, _) => Some(*d),
+                _ => None,
+            };
+            note_given(w, of, type_args);
         }
         E::ToDyn { expr, .. } => {
             w.formats.push(expr.ty);
@@ -356,6 +418,11 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
             callee: Callee::Intrinsic(I::StrCharCodeAt),
             ..
         } => w.constructs |= Construct::CharCode.bit(),
+        // An object spread into JSX props held as a record (velt_vir `extra_spread.rs`).
+        E::Call {
+            callee: Callee::Intrinsic(I::SpreadExtra),
+            ..
+        } => w.constructs |= Construct::SpreadRecord.bit(),
         // A `Mutex`'s `with`: std's inline lock (velt_vir `async_fn/sync.rs`). An `RwLock`'s
         // `write` lowers through the same intrinsic and marks it too, unused. Its callback's
         // result leaves the lock transferred (`leave_lock`).
@@ -395,6 +462,7 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
         } => {
             w.types.extend(method_type_args);
             w.targs.extend(method_type_args);
+            note_given(w, None, method_type_args);
         }
         E::Call {
             callee:
@@ -409,6 +477,7 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
             w.ifaces.push(*iface);
             w.types.extend(method_type_args.iter().chain(iface_args));
             w.targs.extend(method_type_args);
+            note_given(w, None, method_type_args);
         }
         // A write through `any` (also `o[k] = v` where `o` may be one once instantiated) and a
         // record view: function values may get properties there (velt_vir `any_fn_props.rs`,
@@ -489,6 +558,7 @@ pub(super) fn defaults(cx: &mut Ctx, d: DefId) {
             crate::visit_ref::exprs_in(e, &mut |e| walk_expr(ty, e, &mut w));
         }
     }
+    crate::body::recheck::once_done::no_orphans(cx, d, &w.refs);
     cx.lazy.live.texts.extend(&w.texts);
     let boxed = sets::boxed(cx, &w, (0, 0));
     sets::note_held(cx, (&w.formats, &boxed), &w.targs, true);

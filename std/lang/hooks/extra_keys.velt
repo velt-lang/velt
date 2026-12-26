@@ -11,18 +11,25 @@
 // has from `Object.prototype`. Loaded when the program's own code converts an `any` to an object
 // type (velt_common `Construct::ExtraKeys`), so that other programs don't load these hooks.
 
-import { hookCall, inspectNested, share } from "velt/lang/intrinsics";
+import {
+  hookCall,
+  inspectNested,
+  isUnique,
+  share,
+  strByteAt,
+  strByteLen,
+} from "velt/lang/intrinsics";
 import { cold } from "velt/lang/intrinsics/decorators";
 import { EXTRA_SOURCE } from "velt/lang/hooks/any_object";
-import { RECORD_SET } from "velt/lang/hooks/keys";
 import { namesSymbol, noteSource, sourceGet, sourceHas } from "velt/lang/hooks/extra_source";
+import { byteSlice, UNCOUNTED } from "velt/lang/string/byte_slice";
 
 /**
  * The index of `key` in `names`, or -1. A loop of its own: this module's code is checked in every
  * program that keeps such keys, and `includes`, `sort` or a string's `indexOf` would bring in
  * more code to check than all of it.
  */
-function indexIn(names: string[], key: string): i64 {
+export function indexIn(names: string[], key: string): i64 {
   for (let i = 0; i < names.length; i++) {
     if (names[i] === key) {
       return i as i64;
@@ -40,7 +47,7 @@ export class ExtraKeys {
   /** The keys written and their values, in the order they were first written. */
   names: string[] = [];
   values: any[] = [];
-  /** The source's own keys that were deleted. */
+  /** The source's own keys that were deleted, of the type's too: one written again is listed last. */
   gone: string[] = [];
   /**
    * The keys of an object a spread made, its type's too, in the order the spread added them; `null`
@@ -119,8 +126,26 @@ export function extraNew(key: string, value: any): ExtraKeys {
   return e;
 }
 
-/** `delete x.k` through `any` of key `key` of `e`, which has it. */
+/**
+ * `delete x.k` of key `key` of the object that has `e`: one its type lacks, or an optional one of
+ * its type. Given a value again, it is the object's last, as in Node: its old place goes.
+ */
 export function extraDelete(e: ExtraKeys, key: string) {
+  removed(e, key);
+  const order = e.order;
+  if (order !== null && indexIn(order, key) >= 0) {
+    const others: string[] = [];
+    for (const k of order) {
+      if (k !== key) {
+        others.push(k);
+      }
+    }
+    e.order = others;
+  }
+}
+
+/** The key `key` is none of `e`'s any more, nor one the source tells of. */
+function removed(e: ExtraKeys, key: string) {
   if (indexIn(e.names, key) >= 0) {
     const names: string[] = [];
     const values: any[] = [];
@@ -144,14 +169,19 @@ export function extraDelete(e: ExtraKeys, key: string) {
 /**
  * `Object.keys` through `any` of an object that has `e`: the source's keys, in its order, but for
  * those deleted, then the others the object has. `have`: the keys of its type's fields it has now,
- * `own`: the names of all its type's fields.
+ * `own`: the names of all its type's fields. `symbols`: also the symbol keys added to it, for a copy
+ * of the object; `Object.keys` lists none.
  */
-export function extraKeyNames(e: ExtraKeys, own: string[], have: string[]): string[] {
+export function extraKeyNames(
+  e: ExtraKeys,
+  own: string[],
+  have: string[],
+  symbols: bool,
+): string[] {
   const out: string[] = [];
   if (e.src !== undefined) {
     for (const k of Object.keys(e.src)) {
-      const kept = indexIn(own, k) >= 0 ? indexIn(have, k) >= 0 : indexIn(e.gone, k) < 0;
-      if (kept) {
+      if (indexIn(e.gone, k) < 0 && (indexIn(own, k) < 0 || indexIn(have, k) >= 0)) {
         out.push(k);
       }
     }
@@ -159,7 +189,8 @@ export function extraKeyNames(e: ExtraKeys, own: string[], have: string[]): stri
   const order = e.order;
   if (order !== null) {
     for (const k of order) {
-      if (indexIn(have, k) >= 0 || (indexIn(own, k) < 0 && indexIn(e.names, k) >= 0)) {
+      const added = indexIn(own, k) < 0 && indexIn(e.names, k) >= 0 && (symbols || !namesSymbol(k));
+      if (indexIn(have, k) >= 0 || added) {
         out.push(k);
       }
     }
@@ -170,7 +201,7 @@ export function extraKeyNames(e: ExtraKeys, own: string[], have: string[]): stri
     }
   }
   for (const k of e.names) {
-    if (indexIn(out, k) < 0) {
+    if (indexIn(out, k) < 0 && (symbols || !namesSymbol(k))) {
       out.push(k);
     }
   }
@@ -213,6 +244,40 @@ function indexesFirst(keys: string[]): string[] {
 function arrayIndex(key: string): f64 {
   const n = Number(key);
   return n >= 0 && n < 4294967295 && `${n}` === key && n % 1 === 0 ? n : -1;
+}
+
+/**
+ * May the object `{ ...x, k: v }` makes of an `x` that has `e` keep `e` itself, where `k` is always
+ * there in objects of their type? `have`: how many of its type's keys `x` has. Yes once `e` is a
+ * spread's, with no source object that may change after, and `order` names just the keys `x` has:
+ * a deleted one is not in it, one added since makes the numbers differ. Both objects then have `e`
+ * until one is written to (`extraShared`), so a state replaced by a spread of itself over and over
+ * copies no key.
+ */
+export function extraSpreads(e: ExtraKeys, have: u64): bool {
+  const order = e.order;
+  return e.src === undefined &&
+    order !== null &&
+    order.length as u64 === have + (e.names.length as u64);
+}
+
+/** Does more than one object have `e`? One is given a copy before it is written to. */
+export function extraShared(e: ExtraKeys): bool {
+  return !isUnique(e);
+}
+
+/** A copy of `e`, for the one object written to. */
+@cold
+export function extraCopy(e: ExtraKeys): ExtraKeys {
+  const own = new ExtraKeys(share(e.src));
+  own.names = e.names.slice();
+  own.values = e.values.slice();
+  own.gone = e.gone.slice();
+  const order = e.order;
+  if (order !== null) {
+    own.order = order.slice();
+  }
+  return own;
 }
 
 /** Adds the key `k` to those the spread that made the object of `e` added, once. */
@@ -258,7 +323,8 @@ export function extraEntries(list: any[], from: u64, own: string[]): ExtraKeys {
 @cold
 export function extraPlaced(e: ExtraKeys, keys: string[]) {
   for (const k of keys) {
-    extraDelete(e, k);
+    // Its place, if it has one, stays.
+    removed(e, k);
     const i = indexIn(e.gone, k);
     if (i >= 0) {
       e.gone[i as usize] = e.gone[e.gone.length - 1];
@@ -286,23 +352,24 @@ export function extraTaken(
       extraPlaced(e, [k]);
       continue;
     }
-    if (indexIn(fields, k) >= 0 && indexIn(e.gone, k) < 0) {
-      e.gone.push(k);
-    }
-    extraPut(e, k, extraGet(from, k));
+    take(e, k, fields, from);
     ordered(e, k);
+  }
+  // `Object.keys` lists none of these.
+  for (const k of from.names) {
+    if (namesSymbol(k)) {
+      take(e, k, fields, from);
+    }
   }
 }
 
-/**
- * An object that has `e` is spread into the record `r`: its keys, in their order (`own` and `have` as
- * for `extraKeyNames`). A field of its type is set after this, in its place.
- */
+/** The key `k` of `from` taken by `e`: the value of the field of that name, if `fields` has it. */
 @cold
-export function extraInto(r: Record<string, any>, e: ExtraKeys, own: string[], have: string[]) {
-  for (const k of extraKeyNames(e, own, have)) {
-    r[RECORD_SET](k, indexIn(own, k) >= 0 ? undefined : extraGet(e, k));
+function take(e: ExtraKeys, k: string, fields: string[], from: ExtraKeys) {
+  if (indexIn(fields, k) >= 0 && indexIn(e.gone, k) < 0) {
+    e.gone.push(k);
   }
+  extraPut(e, k, extraGet(from, k));
 }
 
 /** Does a key the spread took give the field `key` its value? */
@@ -319,17 +386,67 @@ export function extraClaim(e: ExtraKeys, key: string): any {
   return value;
 }
 
-/** `console.log` of the object `x`, which keeps such keys: its members, each at depth `depth`. */
-export function extraInspect(buf: string, x: any, depth: u32): void {
+/**
+ * `console.log` of the object `x`, which keeps the keys `e` its type, with the fields `own`, lacks:
+ * its members, each at depth `depth`, those keyed by symbols last. `accessors`: the names of the
+ * type's accessors, each followed by what is shown for it (`[Getter]`).
+ */
+export function extraInspect(
+  buf: string,
+  x: any,
+  e: ExtraKeys,
+  own: string[],
+  accessors: string[],
+  depth: u32,
+): void {
   let open = "{ ";
   for (const k of Object.keys(x)) {
     hookCall("str_append", buf, open);
     open = ", ";
     hookCall("inspect_key", buf, k);
     hookCall("str_append", buf, ": ");
+    const at = indexIn(accessors, k);
+    if (at >= 0) {
+      const text = accessors[at as usize + 1];
+      hookCall("str_append", buf, text);
+    } else {
+      inspectNested(buf, x[k], depth);
+    }
+  }
+  const symbols: string[] = [];
+  addSymbols(symbols, own);
+  addSymbols(symbols, e.names);
+  for (const k of symbols) {
+    if (!(k in x)) {
+      continue;
+    }
+    hookCall("str_append", buf, open);
+    open = ", ";
+    // Made before the call: `buf` is appended to in place.
+    const text = symbolText(k);
+    hookCall("inspect_symbol_key", buf, text);
+    hookCall("str_append", buf, ": ");
     inspectNested(buf, x[k], depth);
   }
   hookCall("str_append", buf, open === ", " ? " }" : "{}");
+}
+
+/** Adds those of `names` that name a symbol to `to`. */
+function addSymbols(to: string[], names: string[]) {
+  for (const k of names) {
+    if (namesSymbol(k)) {
+      to.push(k);
+    }
+  }
+}
+
+/** The description of the symbol whose key is `key`: `d` of `\u{FFFF}Symbol(d)` or `… #2`. */
+function symbolText(key: string): string {
+  let end = strByteLen(key) as u64;
+  while (end > 0 && strByteAt(key, end - 1) !== 0x29) {
+    end--;
+  }
+  return byteSlice(key, 10, end - 1, UNCOUNTED);
 }
 
 /** The text of the number `n` used as a key: `x[5]` is `x["5"]`. */

@@ -12,6 +12,7 @@ export function streamPath(path: string): string {
 }
 
 /** The runtime's error `e` for opening `opened` (`streamPath(path)`), naming `path` as Node does. */
-export function streamError(e: IoError, opened: string, path: string): IoError {
-  return new IoError(e.code, e.message.replace(`'${opened}'`, `'${shown(path)}'`));
+export function streamError(e: Error, opened: string, path: string): IoError {
+  const code = e instanceof IoError ? e.code : "EIO";
+  return new IoError(code, e.message.replace(`'${opened}'`, `'${shown(path)}'`));
 }

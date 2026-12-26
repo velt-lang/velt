@@ -1,2 +1,0 @@
-rejected_by_hand_sent.velt:18:5: error: this closure modifies captured `t`, so it must stay on the task that created it
-rejected_by_hand_sent.velt:8:10: but it is passed here to a function that runs it on other threads

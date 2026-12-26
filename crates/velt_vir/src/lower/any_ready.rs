@@ -71,11 +71,10 @@ impl FnLower<'_, '_> {
         {
             return None;
         }
-        let throws = self.cx.fn_throws(f, &targs).filter(|_| !f.is_async);
+        let throws = self.cx.fn_throws(m.def, &targs).filter(|_| !f.is_async);
         (throws.is_none() || throwing || self.literal_accessor(owner, m) || self.is_proxy(owner))
             .then_some(())?;
-        let (ret, _) = self.cx.call_sig(f);
-        let ret = self.cx.subst(ret, &targs);
+        let (ret, _) = self.cx.call_sig(m.def, &targs);
         if !self.cx.any_boxable(ret) || self.grows_past_bound(ty, ret) {
             return None;
         }
@@ -475,8 +474,8 @@ impl FnLower<'_, '_> {
             self.any_exact_args = exact.get(k) == Some(&true);
             self.converting_arg(cint(k as i128 + 1, Ty::U64), |a| a.done.clone_from(&out));
             let v = match self.any_exact_args {
-                true => self.any_unbox_written(&ap, p),
-                false => self.any_unbox(&ap, any, p),
+                true => self.any_unbox_view_kept(&ap, p),
+                false => self.any_unbox_view(&ap, any, p),
             };
             self.any_exact_args = false;
             if !unit {

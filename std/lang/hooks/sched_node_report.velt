@@ -123,7 +123,12 @@ export function dropResult(n: usize): void {
     hr.list(n);
     return;
   }
-  const kept = (fl & (nd.REJECTING | HANDLED)) === nd.REJECTING;
+  // One that is fulfilled (the tag byte of its `Result` is 0) has nothing to report. Kept as well, a
+  // loop that never lets its task drain would hold each until it ends.
+  const rejected =
+    (fl & nd.REJECTING) !== 0 &&
+    ((fl & nd.PANICKED) !== 0 || (m.ld32(n + nd.N_HEAD + 16) & 0xff) !== 0);
+  const kept = rejected && (fl & HANDLED) === 0;
   if (kept && task !== 0 && m.ld(e + t.E_CURRENT) === task) {
     m.inc(n + nd.N_REFS);
     m.st(n + nd.N_UNHANDLED_NEXT, m.ld(task + t.T_UNHANDLED));

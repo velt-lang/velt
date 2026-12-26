@@ -154,7 +154,7 @@ impl Walk<'_, '_> {
                 args: vec![n],
                 spread: false,
                 span: e.span,
-                library: self.library,
+                home: self.home,
             });
             self.g.any_stores.push(AnyStore {
                 key,
@@ -366,6 +366,23 @@ impl Walk<'_, '_> {
         }
     }
 
+    /// Is `e` an object literal without a spread, or a constant made of one that [`Self::global`]
+    /// follows?
+    pub(super) fn literal(&self, e: &Expr) -> bool {
+        match &e.kind {
+            E::AdtLit { spread, .. } => spread.is_none(),
+            &E::Global(d) => {
+                let cx = self.cx;
+                (cx.global(d)).is_some_and(|g| !g.mutable && !cx.scopes[g.module].is_std)
+                    && initializer(cx, d).is_some_and(|i| match &i.kind {
+                        E::AdtLit { spread, .. } => spread.is_none(),
+                        _ => false,
+                    })
+            }
+            _ => false,
+        }
+    }
+
     /// The module constant or variable `d`, read by `e`.
     pub(super) fn global(&mut self, e: &Expr, d: DefId, to: To) {
         if types::is_dynamic(self.cx, e.ty) {
@@ -422,7 +439,7 @@ impl Walk<'_, '_> {
     /// dynamic one, or an object it holds.
     pub(super) fn converted(&mut self, e: &Expr, x: &Expr, to: To) {
         let dynamic = |t| types::is_dynamic(self.cx, t);
-        if !dynamic(e.ty) && types::carries_fn(self.cx, e.ty) {
+        if !dynamic(e.ty) && types::carries_fn(self.cx, e.ty) && may_hold_fn(self.cx, x) {
             self.g.fn_fields.converted.push((self.d, e.ty));
         }
         let mut fields = vec![];
@@ -457,6 +474,15 @@ impl Walk<'_, '_> {
             self.g.srcs[f].push((n, None));
         }
         self.unknown(e, to);
+    }
+}
+
+/// May `x`, a value of a dynamic type, hold a function, itself or in what it holds? Not a text or a
+/// number made dynamic to be taken as a type parameter (`"" as K`).
+fn may_hold_fn(cx: &crate::ctx::Ctx, x: &Expr) -> bool {
+    match &x.kind {
+        E::ToDyn { expr, .. } => may_hold_fn(cx, expr),
+        _ => types::carries_fn(cx, x.ty),
     }
 }
 

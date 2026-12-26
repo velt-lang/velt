@@ -2,6 +2,7 @@
 // answered. A server that listened, closed and listened again (one listener per worker, Linux)
 // reset it in between: the client of a script or a readiness probe that retries only a refusal
 // then failed.
+import { IoError } from "velt/io";
 import { HttpServer, serve } from "../src/lib";
 import { connect, TcpStream } from "velt/net";
 import { platform } from "velt/os";
@@ -29,8 +30,8 @@ async function firstClient(port: number, waiting: shared<Atomic<i32>>): Promise<
     try {
       conn = await connect(`127.0.0.1:${port}`);
     } catch (e) {
-      if (e.code != "ECONNREFUSED") {
-        return `connecting: ${e.code}`;
+      if (!(e instanceof IoError && e.code == "ECONNREFUSED")) {
+        return `connecting: ${e}`;
       }
       if (Date.now() > end) {
         return "refused to the end";
@@ -52,7 +53,7 @@ async function firstClient(port: number, waiting: shared<Atomic<i32>>): Promise<
     }
     return got.endsWith("hello") ? "answered" : `got ${got.length} characters`;
   } catch (e) {
-    return `asking: ${e.code}`;
+    return `asking: ${e}`;
   } finally {
     conn.close();
   }

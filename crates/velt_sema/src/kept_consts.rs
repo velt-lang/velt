@@ -31,8 +31,44 @@ pub(crate) fn keep(cx: &mut Ctx, d: DefId) -> bool {
     if keepable {
         set_stored(cx, d, true);
         cx.kept_consts.push(d);
+        cx.made.consts.push(d);
     }
     keepable
+}
+
+/// The constants of a check kept for a function that is a part of them ([`keep_for_fn`]).
+#[derive(Clone, Default)]
+pub(crate) struct ForFns {
+    /// The check keeps none.
+    off: bool,
+    /// Those it kept, which nothing else had by then.
+    pub kept: Vec<DefId>,
+    /// The parameters only called (`crate::called_params`), found on first use.
+    pub called: Option<FxHashSet<velt_common::Span>>,
+}
+
+/// [`keep`] for a use of a function that is a part of `d` as a value (`body/expr/per_use.rs`): the
+/// function has nothing to write, and only `===` tells it from another, so a check that reports
+/// errors starts over without these ([`retry`]). Module state can't be used in a `with` callback,
+/// say, which may read another part of `d`.
+pub(crate) fn keep_for_fn(cx: &mut Ctx, d: DefId) {
+    if !cx.for_fns.off && !changes(cx, d) && keep(cx, d) {
+        cx.for_fns.kept.push(d);
+    }
+}
+
+/// Starts a check that keeps no constant for a function, if `off`.
+pub(crate) fn assume(cx: &mut Ctx, off: bool) {
+    cx.for_fns.off = off;
+}
+
+/// Is the check that ended in `cx` to start over without the constants kept for a function?
+pub(crate) fn retry(cx: &Ctx, off: &mut bool) -> bool {
+    if *off || cx.for_fns.kept.is_empty() || crate::error_count(cx) == 0 {
+        return false;
+    }
+    *off = true;
+    true
 }
 
 /// Undo [`keep`] for `kept` (the constants a rolled-back check kept).

@@ -108,6 +108,7 @@ fn check_on_current_thread(
         kept: &kept,
         prebuilt: None,
         entries: None,
+        serves: true,
         entry_facts: None,
         // The editor asks what a body holds: it checks them.
         known: None,
@@ -132,6 +133,9 @@ fn analyze(
     loads: Option<crate::Loads>,
     stack_budget: usize,
 ) -> (Analysis, bool, crate::script_locals::Refused) {
+    let global_ns = crate::namespaces::global_namespaces(modules);
+    let (flat, ns_private, ns_diags) = crate::namespaces::flatten(modules);
+    let modules = flat.as_deref().unwrap_or(modules);
     let lifted = crate::generic_arrows::lift(modules);
     let modules = lifted.as_ref().map_or(modules, |l| &l.modules[..]);
     let overloaded = crate::overloads::rewrite(modules);
@@ -143,6 +147,7 @@ fn analyze(
     // The array literals that keep their literal types (`crate::body::kept_literals`).
     let kept = std::cell::RefCell::new(crate::body::kept_literals::Kept::default());
     let strict_catches = std::cell::Cell::new(false);
+    let no_fn_keeps = std::cell::Cell::new(false);
     // The types of the class fields without one (`crate::field_inference`).
     let fields = std::cell::RefCell::new(crate::field_inference::Found::default());
     let one_cx = |held_borrows: bool, seeds: &crate::throws::FnTypeSeeds, last: bool| {
@@ -155,6 +160,9 @@ fn analyze(
         cx.lazy.on = loads.is_some() && cx.lazy.on;
         cx.lazy.check_all = true;
         cx.loads = loads;
+        cx.global_namespaces = global_ns.clone();
+        cx.ns_private = ns_private.clone();
+        cx.diags.extend(ns_diags.iter().cloned());
         if let Some(l) = &lifted {
             cx.generic_arrow_fns = l.local_fns.clone();
             cx.generic_arrow_all = l.all_fns.clone();
@@ -171,6 +179,7 @@ fn analyze(
         }
         crate::body::kept_literals::assume(&mut cx, &kept.borrow());
         crate::body::expr::catch_as_written::assume(&mut cx, strict_catches.get());
+        crate::kept_consts::assume(&mut cx, no_fn_keeps.get());
         crate::field_inference::assume(&mut cx, &fields.borrow());
         cx.ide = Some(Box::default());
         if !modules.is_empty() {
@@ -202,7 +211,7 @@ fn analyze(
     let (mut rounds, mut retried) = (0, false);
     let mut before_kept: Option<(crate::ctx::Ctx, bool)> = None;
     let mut retries = crate::body::kept_literals::retries::Retries::default();
-    let mut strict = false;
+    let (mut strict, mut no_keeps) = (false, false);
     loop {
         if let Some(grown) = cx.fn_sites.grown() {
             rounds += 1;
@@ -213,6 +222,10 @@ fn analyze(
             cx = new_cx(false, &seeds, rounds == crate::FN_SITE_ROUNDS);
         } else if before_kept.is_none() && cx.only_settled_errors() {
             break;
+        } else if crate::kept_consts::retry(&cx, &mut no_keeps) {
+            no_fn_keeps.set(true);
+            (seeds, rounds, retried) = (Default::default(), 0, false);
+            cx = new_cx(true, &seeds, false);
         } else if crate::body::expr::catch_as_written::retry(&cx, &mut strict) {
             strict_catches.set(true);
             (seeds, rounds, retried) = (Default::default(), 0, false);
@@ -460,8 +473,8 @@ mod tests {
             worker_class: Default::default(),
             extra: false,
             file: FileId(0),
-            ast,
-            imports: vec![],
+            ast: ast.into(),
+            imports: Default::default(),
             jsx_runtime: None,
             lazy_bodies: Default::default(),
         };

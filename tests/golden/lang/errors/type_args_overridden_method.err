@@ -1,0 +1,2 @@
+type_args_overridden_method.velt:19:13: error: expected 0 type argument(s), found 1
+type_args_overridden_method.velt:20:13: error: expected 0 type argument(s), found 1

@@ -106,8 +106,10 @@ impl FnCx<'_, '_> {
         // as an `i32`), but the arguments' own types decide the slots. Error types are not
         // inferred from it (the `Promise<T>` an `await` expects may reject with anything).
         let mut context = slots.clone();
+        let mut untold = None;
         // A bare `T` result expected as `R | undefined`: an arrow may give `T = R`.
         let ret_core = self.ret_core(c, exp);
+        let whole = exp;
         // A result expected as `R | undefined` (`topic = createTopic()` into a `Map.get`
         // result) infers from `R` when the callee's result has no nothing of its own.
         let exp = exp.map(|e| match self.cx.ty.core(e) {
@@ -122,6 +124,7 @@ impl FnCx<'_, '_> {
         if let Some(e) = exp {
             let e = self.cx.ty.without_error_types(e);
             self.cx.match_context(c.ret, e, &mut context);
+            untold = self.untold_context(c, args, &slots, e);
         }
         let nulls = self.null_args(c, args);
         for (a, p) in args.iter().zip(&c.params) {
@@ -143,11 +146,21 @@ impl FnCx<'_, '_> {
         let args_before = self.cx.diags.len();
         self.cx.type_level.tuple_rest_miss = None;
         let flags = (collect, system, ret_core, c_fn);
-        let checked = self.args_of_wrapper((c, args.len()), &mut slots, (span, exp), |s, slots| {
-            s.beside_f32s(&receiver, |s| {
-                s.args_in_rounds(c, slots, &context, args, flags)
-            })
-        });
+        let at = (span, exp.zip(whole));
+        let checked = self.args_told_apart(
+            (c, args),
+            at,
+            &mut slots,
+            &mut context,
+            untold,
+            |s, ts, by| {
+                s.args_of_wrapper((c, args.len()), ts, (span, exp), |s, slots| {
+                    s.beside_f32s(&receiver, |s| {
+                        s.args_in_rounds((c, span), slots, by, args, flags)
+                    })
+                })
+            },
+        );
         self.null_ok.truncate(nulls);
         self.c_args = CCall::No;
         let reported = self.cx.diags.len() > args_before;
@@ -186,7 +199,7 @@ impl FnCx<'_, '_> {
         self.note_open_fns(c, &checked);
         let type_args = self.solve_slots(c, &slots, quiet, span, &sites);
         let mut wrapped: Vec<Option<TyId>> = type_args.into_iter().map(Some).collect();
-        self.wrapper_errors(c, &mut wrapped);
+        self.wrapper_errors(c, &mut wrapped, span);
         let type_args: Vec<TyId> = wrapped.into_iter().flatten().collect();
         self.join_args(c, &type_args, &checked, &receiver);
         let before = self.cx.diags.len();
@@ -244,7 +257,7 @@ impl FnCx<'_, '_> {
                 self.readonly_array_arg(h, target)
             } else {
                 let h = match p.default.as_ref() {
-                    Some(d) => self.default_where_undefined(h, target, d, &type_args),
+                    Some(d) => self.default_where_undefined(h, (target, p.mode), d, &type_args),
                     None => Err(h),
                 };
                 match h {

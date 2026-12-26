@@ -89,7 +89,8 @@ fn every_name_lowering_looks_up_is_a_helper() {
     // Windows DLL's variable (velt_vir `lower/c_global.rs`), nor the C runtime's handler of
     // structured exceptions (velt_codegen_cl `eh_seh.rs`), nor the entry wasi-libc's start calls,
     // which a WebAssembly program defines itself (velt_codegen_llvm `module.rs`), nor the key of an
-    // object that a test prints (velt_vir `glue/literals.rs`).
+    // object that a test prints (velt_vir `glue/literals.rs`), nor the start of a function's
+    // symbol inside that of one made to call it (velt_codegen_cl `dev/roles.rs`).
     const C_SYMBOLS: &[&str] = &[
         "__error",
         "__main_void",
@@ -99,6 +100,7 @@ fn every_name_lowering_looks_up_is_a_helper() {
         "__gcc_except_tab",
         "__imp_",
         "__proto",
+        "__V",
     ];
     let missing: Vec<&String> = (names.iter())
         .filter(|n| {
@@ -158,11 +160,13 @@ fn every_std_definition_lowering_names_is_a_root() {
     // Names lowering compares the callee of a call with (it compiles such a call its own way),
     // or a value's type with (`RegExpMatch`: its `AnyIndex` reads `at`, a member live with the
     // type's `any` table; `BigInt`: `===` and `typeof` of one, bigint_eq.rs; `RegExpInspect`: what
-    // a live regex's `[INSPECT]()` returns, format_inspect.rs; a foreign loop's `runReady` and
+    // a live regex's `[INSPECT]()` returns, format_inspect.rs; `AggregateError`: the errors one that
+    // is printed shows, format_error.rs; a foreign loop's `runReady` and
     // `letGo`: velt_opt's module_state.rs finds the functions that may hand the module lock over
     // by their calls of them; `sliceWide` and `cutWide`: velt_opt's char_cursor.rs lets a loop
     // keep its cursor across calls of them; `ClientGoneError` and `BodyTooLarge`: the classes of an
-    // uncaught error that ends only its task, async_fn/client_gone.rs), never looks up: a call of one is checked code calling
+    // uncaught error that ends only its task, async_fn/client_gone.rs; `reportHeld`: its panic names a
+    // place of the program itself, srcloc.rs), never looks up: a call of one is checked code calling
     // a checked function.
     const RECOGNIZED: &[(&str, &str)] = &[
         ("std/lang/string/positions", "sliceWide"),
@@ -171,8 +175,10 @@ fn every_std_definition_lowering_names_is_a_root() {
         ("std/text/regex/regexp_match", "RegExpMatch"),
         ("std/text/regex/regexp_inspect", "RegExpInspect"),
         ("std/math/bigint", "BigInt"),
+        ("std/lang/promise/aggregate_error", "AggregateError"),
         ("std/lang/hooks/sched_foreign_loop_turn", "runReady"),
         ("std/lang/hooks/sched_foreign_loop", "letGo"),
+        ("std/lang/hooks/transfer_watch", "reportHeld"),
         ("std/net/http/client_gone", "ClientGoneError"),
         ("std/net/http/body_too_large", "BodyTooLarge"),
     ];
@@ -291,8 +297,8 @@ fn empty_std_module(path: &str) -> crate::SourceModule {
         worker_class: Default::default(),
         extra: false,
         file,
-        ast,
-        imports: vec![],
+        ast: ast.into(),
+        imports: Default::default(),
         jsx_runtime: None,
         lazy_bodies: Default::default(),
     }

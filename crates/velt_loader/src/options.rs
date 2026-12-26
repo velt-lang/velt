@@ -51,11 +51,12 @@ pub struct LoadOptions<'a> {
     /// ON_DEMAND_MODULES`) to [`crate::load_more`]. Without it (a caller that gives the check no
     /// load callback, and `VELT_EAGER_STD=1`) they are loaded up front, after everything else.
     pub demand_std: bool,
-    /// Without [`Self::demand_std`]: leave the executor's modules ([`crate::executor_module`]) to
+    /// Without [`Self::demand_std`]: leave the executor's modules to
     /// [`crate::load_more`] still (`VELT_EAGER_STD`): a program loads some only when it calls
     /// them (#2649).
     pub demand_executor: bool,
-    /// std modules (canonical paths) loaded up front, after everything else: what an earlier check
+    /// std modules (canonical paths) loaded up front, after the program's own and as those are
+    /// (none is [`crate::SourceModule::extra`]): what an earlier check
     /// of the program demanded that could not be served in place ([`Self::refuse_out_of_rule`]),
     /// which the driver loads for the check it starts again.
     pub preload: &'a [String],

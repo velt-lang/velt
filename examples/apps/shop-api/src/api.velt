@@ -27,6 +27,13 @@ export function failure(status: i64, code: string, message: string): ApiResponse
   return json(status, body);
 }
 
+/// The answer for an error a handler threw: an `ApiError`'s own status and code, else a 500.
+function refused(e: Error): ApiResponse {
+  return e instanceof ApiError
+    ? failure(e.status, e.code, e.message)
+    : failure(500, "internal", e.message);
+}
+
 /// `JSON.parse<T>`, with malformed or mistyped JSON reported as a 400.
 function decode<T>(body: string): T {
   try {
@@ -215,7 +222,7 @@ export function route(
     }
     throw new ApiError(404, "not_found", "no such route");
   } catch (e) {
-    return failure(e.status, e.code, e.message);
+    return refused(e);
   }
 }
 
@@ -251,6 +258,6 @@ export function readRoute(store: Store, path: string, query: string): ApiRespons
     }
     return null;
   } catch (e) {
-    return failure(e.status, e.code, e.message);
+    return refused(e);
   }
 }

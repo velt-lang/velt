@@ -131,6 +131,7 @@ function newProxy(h: usize, glue: usize): usize {
     fnAddress(proxyDrop),
     st,
     ss as u64,
+    0,
     poll,
     fnAddress(nd.nodeDrop),
   );

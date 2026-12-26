@@ -3,9 +3,8 @@
 
 import { Ptr } from "velt/ffi";
 import { IoError } from "velt/io";
-import { cwd } from "velt/process";
 import { OpenFor } from "./open_for";
-import { absolute, fromHost } from "./paths";
+import { wide, win32Path } from "./win32_path";
 
 declare c("c") function ConvertStringSecurityDescriptorToSecurityDescriptorW(
   text: readonly u16[],
@@ -60,38 +59,6 @@ const SDDL_REVISION_1: u32 = 1;
 const OWNER_ONLY: string = "D:P(A;;FA;;;OW)";
 /** The most read or written with one call. */
 const PIECE: usize = 1 << 20;
-
-/** `text` in UTF-16, with a 0 at its end. */
-function wide(text: string): u16[] {
-  const out: u16[] = [];
-  for (let i: usize = 0; i < (text.length as usize); i++) {
-    out.push(text.charCodeAt(i as i64) as u16);
-  }
-  out.push(0);
-  return out;
-}
-
-/**
- * `path` as Win32 takes it: absolute, with `\`, and with the prefix (`\\?\`) that lifts the limit
- * of 260 characters, which also turns off the rewriting of names `.` and `..` already did.
- */
-function win32Path(path: string): string {
-  if (path.startsWith("\\\\?\\")) {
-    return path;
-  }
-  let full = "";
-  try {
-    full = absolute(fromHost(path));
-    if (full.startsWith("/") && !full.startsWith("//")) {
-      // `/x` is on the working directory's drive.
-      full = `${fromHost(cwd()).slice(0, 2)}${full}`;
-    }
-  } catch (e) {
-    throw new IoError("EIO", `cannot resolve \`${path}\`: ${(e as Error).message}`);
-  }
-  const back = full.replaceAll("/", "\\");
-  return back.startsWith("\\\\") ? `\\\\?\\UNC\\${back.slice(2)}` : `\\\\?\\${back}`;
-}
 
 /** The error of the Win32 call that failed just before, as std names them. */
 function failed(what: string): IoError {

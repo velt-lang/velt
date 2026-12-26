@@ -62,7 +62,7 @@ export async function listenTls(
   key: string,
   alpn: string,
   handed: u64,
-): Promise<IoResult<u64> | null, IoError> {
+): Promise<IoResult<u64> | null> throws IoError {
   const sk = serverKey(cert, key, true);
   if (sk == null) {
     return null;

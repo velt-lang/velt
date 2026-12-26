@@ -68,6 +68,7 @@ impl Facts {
             proxy_casts
             proxy_reads
             array_view_targets
+            item_views
             record_view_targets
             record_shaped_targets
             tuple_view_targets
@@ -75,6 +76,10 @@ impl Facts {
             unmet
             lock_values
             read_indirect
+            made_in_read
+            made_asked
+            read_asks
+            gens_ask
             closure_envs
             iface_impls
             alloc_sites

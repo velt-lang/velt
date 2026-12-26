@@ -16,11 +16,11 @@ pub struct Room {
 }
 
 impl Room {
-    /// `src` with `size` blanks at each of `ends`, offsets in order (`velt_syntax::bodies`: where
-    /// blanks change nothing); `None` when one is not in the text or the text would be too long
+    /// `src` with blanks at each of `ends`, offsets in order (`velt_syntax::bodies`: where
+    /// blanks change nothing), as many as `size` says for each by its number; `None` when one is not in the text or the text would be too long
     /// for a span.
-    pub fn open(src: &str, ends: &[u32], size: u32) -> Option<(String, Room)> {
-        Room::with(src, ends, |_, _| Some(size))
+    pub fn open(src: &str, ends: &[u32], size: impl Fn(usize) -> u32) -> Option<(String, Room)> {
+        Room::with(src, ends, |i, _| Some(size(i)))
     }
 
     /// The edited text `src` with room again such that what follows each of its bodies' `ends` is
@@ -70,11 +70,15 @@ impl Room {
 
     /// How many of the blanks lie in `from..to`.
     pub fn within(&self, from: u32, to: u32) -> u32 {
-        let first = self.gaps.partition_point(|&(at, len)| at + len <= from);
-        (self.gaps[first..].iter())
-            .take_while(|&&(at, _)| at < to)
-            .map(|&(at, len)| (at + len).min(to) - at.max(from))
+        self.gaps(from, to)
+            .map(|(at, len)| (at + len).min(to) - at.max(from))
             .sum()
+    }
+
+    /// The runs of blanks that reach into `from..to`: the offset and length of each, in order.
+    pub fn gaps(&self, from: u32, to: u32) -> impl Iterator<Item = (u32, u32)> + '_ {
+        let first = self.gaps.partition_point(|&(at, len)| at + len <= from);
+        (self.gaps[first..].iter().copied()).take_while(move |&(at, _)| at < to)
     }
 
     /// `text`, which has this room, as it was written.
@@ -127,7 +131,7 @@ mod tests {
 
     #[test]
     fn room_is_left_out_of_the_text_and_the_columns() {
-        let (text, room) = Room::open(V1, &closes(V1), 10).unwrap();
+        let (text, room) = Room::open(V1, &closes(V1), |_| 10).unwrap();
         assert_eq!(text.len(), V1.len() + 30);
         assert_eq!(room.written(&text), V1);
         assert!(room.is_written(&text, V1));
@@ -152,7 +156,7 @@ mod tests {
 
     #[test]
     fn an_edit_takes_from_its_bodys_room_and_moves_nothing_else() {
-        let (text, room) = Room::open(V1, &closes(V1), 10).unwrap();
+        let (text, room) = Room::open(V1, &closes(V1), |_| 10).unwrap();
         for (from, to) in [("a }", "a + 1\n }"), ("b }", "}"), ("c }", "c /* é */ }")] {
             let v2 = V1.replacen(from, to, 1);
             let (next, kept) = room.refit(&v2, &closes(&v2)).unwrap();
@@ -165,14 +169,14 @@ mod tests {
 
     #[test]
     fn a_body_that_outgrows_its_room_or_another_count_of_bodies_is_refused() {
-        let (_, room) = Room::open(V1, &closes(V1), 10).unwrap();
+        let (_, room) = Room::open(V1, &closes(V1), |_| 10).unwrap();
         let grown = |by: usize| V1.replacen("a }", &format!("a{} }}", "x".repeat(by)), 1);
         let v2 = grown(10);
         assert!(room.refit(&v2, &closes(&v2)).is_some());
         let v3 = grown(11);
         assert!(room.refit(&v3, &closes(&v3)).is_none());
         assert!(room.refit(V1, &closes(V1)[1..]).is_none());
-        assert!(Room::open(V1, &[9, 5], 10).is_none());
-        assert!(Room::open(V1, &[1000], 10).is_none());
+        assert!(Room::open(V1, &[9, 5], |_| 10).is_none());
+        assert!(Room::open(V1, &[1000], |_| 10).is_none());
     }
 }

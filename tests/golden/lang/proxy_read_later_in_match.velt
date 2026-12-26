@@ -1,0 +1,56 @@
+// check: no leaks
+// A value made before a `??` or `switch` value that reads through a proxy: the trap may throw, and
+// then the value goes, or change what the value was read from, and then it stays what it was.
+type Part = { x: number };
+type All = { part?: Part; list?: string[]; n?: number };
+
+const target: any = { part: { x: 4 }, list: ["a", "b"], n: 1 };
+let bad = "n";
+let seen = 0;
+const p: any = new Proxy(target, {
+  get(t: any, k: string | symbol): any {
+    seen++;
+    if (k === bad) {
+      throw new Error("no " + String(k));
+    }
+    return t[k];
+  },
+});
+const all = p as All;
+
+function merged(top: All, base: All): All {
+  return { part: top.part ?? base.part, list: top.list ?? base.list, n: top.n ?? base.n };
+}
+
+function pair(top: All, base: All): [Part, number] {
+  return [{ x: top.part?.x ?? 0 }, top.n ?? base.n ?? 0];
+}
+
+for (const k of ["n", "", "list"]) {
+  bad = k;
+  try {
+    console.log(merged(all, { n: 9 }));
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+  try {
+    console.log(pair(all, { n: 9 }));
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+}
+
+// The trap replaces what the first operand was read from.
+let held: { name: string } = { name: "first" + seen };
+const swaps: any = new Proxy({ n: 2 } as any, {
+  get(t: any, k: string | symbol): any {
+    held = { name: "second" };
+    if (k === "gone") {
+      throw new Error("gone");
+    }
+    return t[k];
+  },
+});
+const s = swaps as { n?: number };
+const both: [{ name: string }, number] = [held, s.n ?? 0];
+console.log(both, held.name);

@@ -1,0 +1,183 @@
+// A declared function with a `this` parameter read as a value is one object at every read, also
+// where a program has more such functions than std's table of the last ones read has places
+// (std/lang/this_fn/declared.velt) (#379).
+function f0(this: any, n: number): number {
+  return this.id * 0 + n;
+}
+function f1(this: any, n: number): number {
+  return this.id * 1 + n;
+}
+function f2(this: any, n: number): number {
+  return this.id * 2 + n;
+}
+function f3(this: any, n: number): number {
+  return this.id * 3 + n;
+}
+function f4(this: any, n: number): number {
+  return this.id * 4 + n;
+}
+function f5(this: any, n: number): number {
+  return this.id * 5 + n;
+}
+function f6(this: any, n: number): number {
+  return this.id * 6 + n;
+}
+function f7(this: any, n: number): number {
+  return this.id * 7 + n;
+}
+function f8(this: any, n: number): number {
+  return this.id * 8 + n;
+}
+function f9(this: any, n: number): number {
+  return this.id * 9 + n;
+}
+function f10(this: any, n: number): number {
+  return this.id * 10 + n;
+}
+function f11(this: any, n: number): number {
+  return this.id * 11 + n;
+}
+function f12(this: any, n: number): number {
+  return this.id * 12 + n;
+}
+function f13(this: any, n: number): number {
+  return this.id * 13 + n;
+}
+function f14(this: any, n: number): number {
+  return this.id * 14 + n;
+}
+function f15(this: any, n: number): number {
+  return this.id * 15 + n;
+}
+function f16(this: any, n: number): number {
+  return this.id * 16 + n;
+}
+function f17(this: any, n: number): number {
+  return this.id * 17 + n;
+}
+function f18(this: any, n: number): number {
+  return this.id * 18 + n;
+}
+function f19(this: any, n: number): number {
+  return this.id * 19 + n;
+}
+function f20(this: any, n: number): number {
+  return this.id * 20 + n;
+}
+function f21(this: any, n: number): number {
+  return this.id * 21 + n;
+}
+function f22(this: any, n: number): number {
+  return this.id * 22 + n;
+}
+function f23(this: any, n: number): number {
+  return this.id * 23 + n;
+}
+function f24(this: any, n: number): number {
+  return this.id * 24 + n;
+}
+function f25(this: any, n: number): number {
+  return this.id * 25 + n;
+}
+function f26(this: any, n: number): number {
+  return this.id * 26 + n;
+}
+function f27(this: any, n: number): number {
+  return this.id * 27 + n;
+}
+function f28(this: any, n: number): number {
+  return this.id * 28 + n;
+}
+function f29(this: any, n: number): number {
+  return this.id * 29 + n;
+}
+function f30(this: any, n: number): number {
+  return this.id * 30 + n;
+}
+function f31(this: any, n: number): number {
+  return this.id * 31 + n;
+}
+function f32(this: any, n: number): number {
+  return this.id * 32 + n;
+}
+function f33(this: any, n: number): number {
+  return this.id * 33 + n;
+}
+function f34(this: any, n: number): number {
+  return this.id * 34 + n;
+}
+function f35(this: any, n: number): number {
+  return this.id * 35 + n;
+}
+function f36(this: any, n: number): number {
+  return this.id * 36 + n;
+}
+function f37(this: any, n: number): number {
+  return this.id * 37 + n;
+}
+function f38(this: any, n: number): number {
+  return this.id * 38 + n;
+}
+function f39(this: any, n: number): number {
+  return this.id * 39 + n;
+}
+
+function all(id: number): any {
+  return {
+    id,
+    m0: f0 as any,
+    m1: f1 as any,
+    m2: f2 as any,
+    m3: f3 as any,
+    m4: f4 as any,
+    m5: f5 as any,
+    m6: f6 as any,
+    m7: f7 as any,
+    m8: f8 as any,
+    m9: f9 as any,
+    m10: f10 as any,
+    m11: f11 as any,
+    m12: f12 as any,
+    m13: f13 as any,
+    m14: f14 as any,
+    m15: f15 as any,
+    m16: f16 as any,
+    m17: f17 as any,
+    m18: f18 as any,
+    m19: f19 as any,
+    m20: f20 as any,
+    m21: f21 as any,
+    m22: f22 as any,
+    m23: f23 as any,
+    m24: f24 as any,
+    m25: f25 as any,
+    m26: f26 as any,
+    m27: f27 as any,
+    m28: f28 as any,
+    m29: f29 as any,
+    m30: f30 as any,
+    m31: f31 as any,
+    m32: f32 as any,
+    m33: f33 as any,
+    m34: f34 as any,
+    m35: f35 as any,
+    m36: f36 as any,
+    m37: f37 as any,
+    m38: f38 as any,
+    m39: f39 as any,
+  };
+}
+
+const first = all(1);
+let same = 0;
+let apart = 0;
+let sum = 0;
+for (let round = 2; round < 6; round++) {
+  const o = all(round);
+  for (let i = 0; i < 40; i++) {
+    if (o[`m${i}`] === first[`m${i}`]) same++;
+    if (i > 0 && o[`m${i}`] !== o[`m${i - 1}`]) apart++;
+    sum += o[`m${i}`](i);
+  }
+}
+console.log(same, apart, sum);

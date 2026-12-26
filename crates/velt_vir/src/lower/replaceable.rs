@@ -6,7 +6,8 @@
 //!   initializer, keeps its value for good. Every body is scanned once, on the first question,
 //!   for assignments and for places used to modify or move. Fields are told apart by class and
 //!   name, and by name for object types, which are structural. A write through `any` or a proxy
-//!   can reach any field, so a program with one has no such fields.
+//!   can reach any field of an object type, and of a class whose objects some `any` holds or a
+//!   proxy may stand for, so a program with one has no such fields there.
 //! - a direct callee, with the type arguments of the call, writes only the fields its body names,
 //!   in itself and in what it calls directly. One that runs code it can't see (a function value but
 //!   those of known_calls.rs, a virtual or interface method, a `dispose` a drop may run, which no
@@ -27,7 +28,7 @@ use super::Cx;
 
 /// The fields some code writes outside constructors.
 #[derive(Default, PartialEq, Eq)]
-struct Written {
+pub(super) struct Written {
     classes: FxHashSet<(DefId, String)>,
     /// Fields of object types and, through a write on such a view, of any class.
     plain: FxHashSet<String>,
@@ -43,16 +44,23 @@ struct Written {
 }
 
 /// The fields the program writes outside constructors (module docs).
-#[derive(Default, PartialEq, Eq)]
+#[derive(Default)]
 pub(super) struct FieldWrites {
     /// Any code.
-    all: Written,
+    pub(super) all: Written,
     /// Code that may run in a call of a function that isn't known (loose.rs).
-    loose: Written,
+    pub(super) loose: Written,
     /// Fields constructors write once others may see the object (ctor_writes.rs).
     pub(super) late: LateWrites,
-    /// The direct subclasses of each class.
-    pub(super) subclasses: rustc_hash::FxHashMap<DefId, Vec<DefId>>,
+    /// What each definition does, by its number (field_scans.rs), which the rest is made of.
+    pub(super) scans: Vec<Scan>,
+}
+
+/// The same answers, whatever definitions they come from.
+impl PartialEq for FieldWrites {
+    fn eq(&self, other: &FieldWrites) -> bool {
+        self.all == other.all && self.loose == other.loose && self.late == other.late
+    }
 }
 
 /// A direct callee with the type arguments of a call (`Cx::callee_id`).
@@ -67,6 +75,7 @@ impl CalleeId {
 }
 
 /// A call of a function whose body is known.
+#[derive(PartialEq, Eq)]
 pub(super) struct Called {
     pub(super) def: DefId,
     pub(super) targs: Vec<TyId>,
@@ -75,7 +84,7 @@ pub(super) struct Called {
 }
 
 /// What one body does.
-#[derive(Default)]
+#[derive(Default, PartialEq, Eq)]
 pub(super) struct Scan {
     classes: Vec<(DefId, String)>,
     plain: Vec<String>,
@@ -108,17 +117,33 @@ pub(super) struct Scan {
     /// assigns, or changes the length of, something that holds one.
     pub(super) atomics: Option<bool>,
     /// `this` in a constructor: a write of a field of it is the field's first value.
-    ctor_this: Option<hir::LocalId>,
+    pub(super) ctor_this: Option<hir::LocalId>,
+    /// Of a definition: it may be a function that is only called by name (loose.rs).
+    pub(super) named: bool,
     /// How many more expressions are looked at, when that is limited (scope_stores.rs).
     pub(super) budget: Option<u32>,
 }
 
 impl Written {
-    fn add(&mut self, s: &Scan) {
-        self.classes.extend(s.classes.iter().cloned());
-        self.plain.extend(s.plain.iter().cloned());
-        self.names.extend(s.names.iter().cloned());
-        self.moved.extend(s.moved.iter().cloned());
+    pub(super) fn add(&mut self, s: &Scan) {
+        // A name is copied the first time: most are written in many places.
+        for c in &s.classes {
+            if !self.classes.contains(c) {
+                self.classes.insert(c.clone());
+            }
+        }
+        let sets = [
+            (&mut self.plain, &s.plain),
+            (&mut self.names, &s.names),
+            (&mut self.moved, &s.moved),
+        ];
+        for (set, names) in sets {
+            for n in names {
+                if !set.contains(n) {
+                    set.insert(n.clone());
+                }
+            }
+        }
         self.tuples |= s.tuples;
         self.keyed |= s.keyed;
     }
@@ -153,7 +178,7 @@ impl<'h> Cx<'h> {
     }
 
     pub(super) fn field_written_as(&mut self, base: TyId, index: u32, moves: bool) -> bool {
-        super::record::answer("field_written", (base, index, moves), || {
+        super::record::answer("field_written", (base, index, moves), |_| {
             self.find_field_written(base, index, moves)
         })
     }
@@ -165,7 +190,7 @@ impl<'h> Cx<'h> {
     /// May a call of a function value, or of a method chosen at run time, that isn't known give
     /// field `index` of a value of type `base` another value (loose.rs)?
     pub(in crate::lower) fn loose_may_write(&mut self, base: TyId, index: u32) -> bool {
-        super::record::answer("loose_may_write", (base, index), || {
+        super::record::answer("loose_may_write", (base, index), |_| {
             self.written_in(base, index, true, |w| &w.loose) || self.written_late(base, index)
         })
     }
@@ -178,11 +203,11 @@ impl<'h> Cx<'h> {
         moves: bool,
         of: impl Fn(&FieldWrites) -> &Written,
     ) -> bool {
-        if self.boxing.any_writes.get() || self.has_proxies() {
+        if self.written_by_name(base) {
             return true;
         }
         if self.field_writes.is_none() {
-            self.field_writes = Some(Rc::new(self.scan_field_writes()));
+            self.field_writes = Some(Rc::new(super::record::table(|o| self.scan_field_writes(o))));
         }
         let Some(writes) = self.field_writes.clone() else {
             return true;
@@ -265,9 +290,9 @@ impl<'h> Cx<'h> {
 
     /// [`Self::value_param_bits`] of a call of `def`.
     pub(super) fn value_param_bits_of(&mut self, def: DefId, args: usize) -> u64 {
-        super::record::answer("value_params", (def, args), || {
+        super::record::answer("value_params", (def, args), |o| {
             let hir = self.hir;
-            let of = || Rc::new(velt_sema::value_params::of_program(hir.program()));
+            let of = || Rc::new(velt_sema::value_params::of_program(hir.program(o)));
             let params = self.value_params.get_or_insert_with(of);
             params.of_args(def, args)
         })
@@ -306,66 +331,50 @@ impl<'h> Cx<'h> {
             .map(|f| (root, f.name.as_str()))
     }
 
-    pub(super) fn scan_field_writes(&mut self) -> FieldWrites {
-        let mut out = FieldWrites::default();
-        let hir = self.hir;
-        let mut scans = Vec::new();
-        for (i, def) in hir.all_defs().iter().enumerate() {
-            let mut s = Scan::default();
-            match def {
-                hir::Def::Adt(a) => {
-                    if let Some(TyKind::Adt(b, _)) = a.base.map(|t| self.raw_kind(t)) {
-                        let sub = DefId(i as u32);
-                        out.subclasses.entry(*b).or_default().push(sub);
-                    }
-                    for f in &a.fields {
-                        f.default.iter().for_each(|e| self.scan_expr(e, &mut s));
-                    }
-                }
-                hir::Def::Global(g) => self.scan_expr(&g.init, &mut s),
-                hir::Def::Fn(f) => {
-                    s.ctor_this = ctor_this(f);
-                    self.scan_block(&f.body.block, &mut s);
-                    self.scan_late_writes(f, &mut out.late);
-                }
-                _ => {}
-            }
-            scans.push(s);
-        }
-        let loose = super::loose::of_program(hir, &scans);
-        for (s, loose) in scans.into_iter().zip(loose) {
-            if loose {
-                out.loose.add(&s);
-            }
-            out.all.add(&s);
-        }
-        out
-    }
-
     /// Can dropping a value of type `t` run a `dispose`? A class counts with its subclasses, as a
     /// value of it may be one. An interface or `any` value, a function value's environment, a
     /// promise's task and a type parameter may hold anything; inside a generic type, the type
     /// arguments stand for its parameters.
     pub(in crate::lower) fn drops_dispose(&mut self, t: TyId) -> bool {
-        super::record::answer("drops_dispose", t, || self.find_drops_dispose(t))
+        super::record::answer("drops_dispose", t, |_| self.find_drops_dispose(t))
     }
 
     /// [`Self::held_fn`] of the expression at `at` (keep/again.rs).
     pub(super) fn held_fn_at(&mut self, at: velt_common::Span) -> Option<Held> {
         let hir = self.hir;
-        self.known_calls
-            .get_or_insert_with(|| Rc::new(KnownCalls::of(hir)))
-            .at(at)
+        self.known_calls().at(hir, at)
     }
 
     /// What the callee or argument `e` of a call is known to be, when it is a function.
     fn held_fn(&mut self, e: &hir::Expr) -> Option<Held> {
-        let hir = self.hir;
-        super::record::answer("held_fn", e.span, || {
-            self.known_calls
-                .get_or_insert_with(|| Rc::new(KnownCalls::of(hir)))
-                .get(e)
+        super::record::answer("held_fn", e.span, |_| {
+            let hir = self.hir;
+            // A default argument is of its declaration's file, and in the function that leaves it out.
+            if let Some(hir::Def::Fn(f)) = self.cur_def.map(|d| hir.def(d)) {
+                self.look_for_calls(f.span.file);
+            }
+            self.known_calls().get(hir, e)
         })
+    }
+
+    fn known_calls(&mut self) -> &KnownCalls {
+        let hir = self.hir;
+        if self.known_calls.is_none() {
+            let reassigned = self.reassigned();
+            let known = super::record::table(|o| KnownCalls::of(hir, reassigned, o));
+            self.known_calls = Some(Rc::new(known));
+        }
+        let Some(known) = &self.known_calls else {
+            super::ice("no known calls")
+        };
+        debug_assert!(known.is_of(hir), "ICE: the known calls of another program");
+        known
+    }
+
+    /// The calls in the functions of `file` are asked for next.
+    pub(super) fn look_for_calls(&mut self, file: velt_common::FileId) {
+        let hir = self.hir;
+        self.known_calls().look(hir, file);
     }
 
     /// Argument `x` of a call. A known function is only lent; a literal's environment is dropped
@@ -418,9 +427,11 @@ impl<'h> Cx<'h> {
                     }
                 }
             }
-            S::LetPat { init, .. } | S::Expr(init) | S::Return(Some(init)) => {
-                self.scan_expr(init, s)
+            S::LetPat { pat, init } => {
+                self.scan_pat(pat, s);
+                self.scan_expr(init, s);
             }
+            S::Expr(init) | S::Return(Some(init)) => self.scan_expr(init, s),
             S::Return(None) | S::Break(_) | S::Continue(_) => {}
             S::If { cond, then, els } => {
                 self.scan_expr(cond, s);
@@ -434,7 +445,13 @@ impl<'h> Cx<'h> {
                 self.scan_block(body, s);
                 step.iter().for_each(|e| self.scan_expr(e, s));
             }
-            S::ForOf { iter, body, .. } => {
+            S::ForOf {
+                binding,
+                iter,
+                body,
+                ..
+            } => {
+                self.scan_pat(binding, s);
                 // Only an array's loop calls nothing.
                 s.opaque |= !matches!(self.raw_kind(iter.ty), TyKind::Array(_));
                 self.scan_expr(iter, s);
@@ -470,7 +487,23 @@ impl<'h> Cx<'h> {
         }
         note_taken(e, s);
         self.scan_view(e.ty, s);
+        // An object lent to be changed is passed as its address: what it is read from keeps it.
+        let object = matches!(
+            &e.kind,
+            K::Field {
+                mode: hir::UseMode::BorrowMut,
+                ..
+            } | K::UnwrapSome(_, hir::UseMode::BorrowMut)
+                | K::UnwrapVariant {
+                    mode: hir::UseMode::BorrowMut,
+                    ..
+                }
+        ) && {
+            let t = self.subst(e.ty, &s.targs);
+            self.is_class(t)
+        };
         match &e.kind {
+            _ if object => {}
             K::Assign { place, value } | K::CompoundAssign { place, value, .. } => {
                 // The value the place held is dropped.
                 if s.drops && !s.unknown {
@@ -507,6 +540,7 @@ impl<'h> Cx<'h> {
                 ..
             } => self.mark_array(base.ty, s),
             K::Await(_) => s.opaque = true,
+            K::Match { arms, .. } => arms.iter().for_each(|a| self.scan_pat(&a.pat, s)),
             K::New { .. } if s.drops => {
                 self.scan_new(e.ty, s);
                 if let K::New { args, .. } = &e.kind {
@@ -637,16 +671,24 @@ impl<'h> Cx<'h> {
         }
     }
 
-    /// Asked of a callee: whatever is done with an array, a tuple or a record that may be a view of an
-    /// `any` may run a proxy's trap, which may write anything. `has_proxies` says nothing of these.
-    fn scan_view(&mut self, t: TyId, s: &mut Scan) {
-        if s.drops && !s.opaque {
-            let t = self.subst(t, &s.targs);
-            let t = match self.raw_kind(t) {
-                TyKind::Option(x, _) => *x,
-                _ => t,
-            };
-            s.opaque = self.array_view(t) || self.tuple_view(t) || self.record_view(t);
+    /// A pattern reads the elements of every array and tuple it takes apart, also those inside
+    /// others, which no expression names.
+    fn scan_pat(&mut self, p: &hir::Pat, s: &mut Scan) {
+        use hir::PatKind as P;
+        match &p.kind {
+            P::Adt { fields } => {
+                self.scan_view(p.ty, s);
+                fields.iter().for_each(|(_, p)| self.scan_pat(p, s));
+            }
+            P::Tuple(parts) | P::Array { elems: parts, .. } => {
+                self.scan_view(p.ty, s);
+                parts.iter().for_each(|p| self.scan_pat(p, s));
+            }
+            P::Variant { args: parts, .. } | P::Or(parts) => {
+                parts.iter().for_each(|p| self.scan_pat(p, s));
+            }
+            P::Some(p) => self.scan_pat(p, s),
+            P::Wildcard | P::Binding(..) | P::Lit(_) | P::None | P::InstanceOf(_) => {}
         }
     }
 
@@ -737,3 +779,7 @@ pub(super) fn ctor_this(f: &hir::FnDef) -> Option<hir::LocalId> {
     let ctor = f.self_ty.is_some() && f.name.ends_with(".constructor");
     ctor.then(|| f.params.first().map(|p| p.local)).flatten()
 }
+
+#[cfg(test)]
+#[path = "replaceable_tests.rs"]
+mod tests;

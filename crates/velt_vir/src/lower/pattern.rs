@@ -125,6 +125,9 @@ impl FnLower<'_, '_> {
                     ice("tuple pattern")
                 };
                 for (i, p) in ps.iter().enumerate() {
+                    if matches!(p.kind, PatKind::Wildcard | PatKind::Binding(..)) {
+                        continue;
+                    }
                     let fp = self.field_place(place, ty, i as u32);
                     self.test_pat(p, &fp, tys[i], fail);
                 }
@@ -187,6 +190,11 @@ impl FnLower<'_, '_> {
                 self.cond_jump(some, fail);
                 let (payload, inner) = self.present_part(place, ty);
                 self.test_variant_at(VariantAt::in_payload(i), args, &payload, inner, fail);
+            }
+            VariantAt::Never => {
+                self.goto(fail);
+                let never = self.new_block();
+                self.switch_to(never);
             }
         }
     }
@@ -363,6 +371,12 @@ impl FnLower<'_, '_> {
                 let outer = self.part_written;
                 self.part_written |= self.step_written(ty, 0);
                 for (i, p) in ps.iter().enumerate() {
+                    // A part no name takes is not read.
+                    if matches!(p.kind, PatKind::Wildcard)
+                        || self.bind_lazy_part(p, (place, ty, i), register)
+                    {
+                        continue;
+                    }
                     let fp = self.field_place(place, ty, i as u32);
                     self.bind_pat(p, &fp, tys[i], register);
                 }
@@ -455,12 +469,12 @@ impl FnLower<'_, '_> {
     }
 
     /// May the part a binding by reference `id` refers to be replaced or released while it lives?
-    fn may_lose_part(&self, id: hir::LocalId) -> bool {
+    fn may_lose_part(&mut self, id: hir::LocalId) -> bool {
         // Nothing replaces what a cursor name refers to (sema `cursor_lets`); a module variable
         // outlives the block that says so.
         let stays = self.info[id.0 as usize].cursor.is_some()
             && !self.init_local(id)
-            && !self.cx.has_proxies();
+            && self.scope_runs_no_trap(id);
         match self.ref_binds {
             RefBinds::Stay => false,
             RefBinds::Share => true,
@@ -631,8 +645,8 @@ impl FnLower<'_, '_> {
                 }
             }
             VariantAt::Whole => self.bind_pat(&args[0], place, ty, register),
-            VariantAt::Nothing => {
-                // A `void` has no place to read.
+            VariantAt::Nothing | VariantAt::Never => {
+                // A `void` has no place to read, and no value is a `never`.
                 let nothing = self.sub(args[0].ty);
                 self.bind_pat(&args[0], place, nothing, register)
             }
@@ -661,7 +675,7 @@ impl FnLower<'_, '_> {
                     }
                 }
                 VariantAt::Whole => self.drop_rest(place, ty, &args[0]),
-                VariantAt::Nothing => {}
+                VariantAt::Nothing | VariantAt::Never => {}
                 VariantAt::Present(i) => {
                     let (payload, inner) = self.present_part(&place, ty);
                     match i {

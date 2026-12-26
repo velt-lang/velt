@@ -80,6 +80,7 @@ impl Facts {
         take(&mut self.proxy_targets, &mut out.proxy_targets, &one);
         take(&mut self.proxy_casts, &mut out.proxy_casts, &two);
         take(&mut self.proxy_reads, &mut out.proxy_reads, &two);
+        take(&mut self.item_views, &mut out.item_views, &one);
         take(
             &mut self.array_view_targets,
             &mut out.array_view_targets,
@@ -106,6 +107,8 @@ impl Facts {
             &one,
         );
         take(&mut self.lock_values, &mut out.lock_values, &one);
+        take(&mut self.made_in_read, &mut out.made_in_read, &one);
+        take(&mut self.made_asked, &mut out.made_asked, &one);
         take(&mut self.closure_envs, &mut out.closure_envs, &|e| {
             let key_ph = e.0.as_ref().is_some_and(|k| k.tys().into_iter().any(ph));
             key_ph || e.2.iter().any(|&t| ph(t))
@@ -154,11 +157,14 @@ impl Facts {
             &other.object_types,
             &other.proxy_targets,
             &other.array_view_targets,
+            &other.item_views,
             &other.record_view_targets,
             &other.record_shaped_targets,
             &other.tuple_view_targets,
             &other.tuple_view_sources,
             &other.lock_values,
+            &other.made_in_read,
+            &other.made_asked,
         ] {
             v.extend(s.iter().copied());
         }
@@ -196,7 +202,7 @@ impl Facts {
     pub(in crate::lower) fn add_mapped(&mut self, other: &Facts, map: &FxHashMap<TyId, TyId>) {
         let m = |t: &TyId| *map.get(t).unwrap_or(t);
         let mut mf = |t: TyId| m(&t);
-        let sets: [(&mut Notes<TyId>, &Notes<TyId>); 20] = [
+        let sets: [(&mut Notes<TyId>, &Notes<TyId>); 23] = [
             (&mut self.shares, &other.shares),
             (&mut self.identity, &other.identity),
             (&mut self.identity_borrows, &other.identity_borrows),
@@ -212,6 +218,7 @@ impl Facts {
             (&mut self.object_types, &other.object_types),
             (&mut self.proxy_targets, &other.proxy_targets),
             (&mut self.array_view_targets, &other.array_view_targets),
+            (&mut self.item_views, &other.item_views),
             (&mut self.record_view_targets, &other.record_view_targets),
             (
                 &mut self.record_shaped_targets,
@@ -220,6 +227,8 @@ impl Facts {
             (&mut self.tuple_view_targets, &other.tuple_view_targets),
             (&mut self.tuple_view_sources, &other.tuple_view_sources),
             (&mut self.lock_values, &other.lock_values),
+            (&mut self.made_in_read, &other.made_in_read),
+            (&mut self.made_asked, &other.made_asked),
         ];
         for (to, from) in sets {
             to.extend(from.iter().map(m));

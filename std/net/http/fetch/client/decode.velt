@@ -57,7 +57,7 @@ export function codingsOf(value: string): i64[] | null {
 }
 
 /** `fetch`'s error for a body that does not decode. */
-export function undecodable(e: CompressError): IoError {
+export function undecodable(e: Error): IoError {
   return new IoError("EILSEQ", `fetch failed: invalid compressed body: ${e.message}`);
 }
 

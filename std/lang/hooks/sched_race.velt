@@ -155,7 +155,7 @@ function pollKid(j: usize, c: usize): bool {
   if (size !== 0) {
     m.copy(slot, k + 16, size);
   }
-  m.st(c + al.C_FUT, 0);
+  jd.leave(c);
   // SAFETY: the race owns `k`, finished, its result moved out.
   unsafe {
     futDrop(k);
