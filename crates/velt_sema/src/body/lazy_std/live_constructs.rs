@@ -48,9 +48,8 @@ pub(super) fn evaluate(cx: &mut Ctx, w: &Walk) {
     note_prints(cx, w.prints.iter().copied(), false);
 }
 
-/// Live code prints values of these types at the top level, each as text (`String(x)`, a
-/// template's part) or inspected: the line breaking is needed once one may hold containers.
-/// `thrown`: they are thrown, and printed when not caught.
+/// Live code prints values of these types at the top level, as text (`String(x)`, a template) or
+/// inspected: line breaking is needed once one may hold containers. `thrown`: printed if uncaught.
 fn note_prints(cx: &mut Ctx, prints: impl Iterator<Item = (TyId, bool)>, thrown: bool) {
     for (t, text) in prints {
         cx.lazy.live.error_prints.note(t, text || thrown);

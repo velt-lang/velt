@@ -526,8 +526,7 @@ struct FnLower<'c, 'h> {
     cast_fail: any_errors::CastFail, // Where a failed conversion goes: any_errors.rs `cast_failed`.
     field_write: bool, // Converting what a write through `any` stores in an object's field.
     live_tag: Option<live_tags::LiveTag>, // The tag of the union matched: live_tags.rs.
-    /// Converting a value a write through `any` stores in an integer type (any_number.rs).
-    any_write: bool,
+    any_write: bool,   // Converting what a write through `any` stores as an integer: any_number.rs.
     /// Converting the arguments of a program's own method called through `any`: an integer
     /// parameter takes them as a write does (any_ready.rs `any_method_params`).
     any_exact_args: bool,
@@ -573,8 +572,7 @@ struct FnLower<'c, 'h> {
     /// The arguments being lowered (bit `i`: `args[i]`) that are the reader's containers a
     /// call changing the caller's containers changes (caller_stores.rs `kept_args_of`).
     kept_args: u64,
-    /// The literal lowered next has its box in the frame (frame_literals.rs).
-    framed: bool,
+    framed: bool, // The literal lowered next has its box in the frame: frame_literals.rs.
     /// The arguments (bit `i`: `args[i]`) the callee may change although passed `Borrow` (a modified
     /// param of a function also used as a value): they stay, not held against later arguments.
     changed_args: u64,
@@ -738,8 +736,7 @@ struct FnLower<'c, 'h> {
     spread_reads: Option<velt_sema::spread_sources::Reads>,
     /// The spread literals whose kept keys an `Intrinsic::SpreadClaims` of the same span takes.
     spreads_late: Vec<extra_spread::LateSpread>,
-    /// The spreads' source variables declared so far.
-    spread_vars: Vec<spread_source::SourceVar>,
+    spread_vars: Vec<spread_source::SourceVar>, // The spreads' source variables so far.
     /// The body of a function of a user module or of a standard library module that calls
     /// through `any` on its caller's behalf (`ANY_CALL_MODULES`): its calls through `any` throw
     /// what the callee throws, as velt_sema counts them (any_threw.rs).
@@ -784,8 +781,7 @@ struct FnLower<'c, 'h> {
     /// The conversion being made takes a string as an object with its `length`
     /// (`ObjectViews::strings`), until `any_string_fill` asks.
     string_site: bool,
-    /// The object `any_object_fill` makes is of a string.
-    string_fill: bool,
+    string_fill: bool, // The object `any_object_fill` makes is of a string.
     /// What a conversion may take of the innermost loop over a shared array (loop_element.rs).
     element: Option<loop_element::Element>,
     /// In `Glue::AnyUnbox`, the address of its memo's word (any_memo.velt), shared with callees.
@@ -796,8 +792,7 @@ struct FnLower<'c, 'h> {
     fits_depth: Option<vir::Local>,
     /// The value `xs[i] = v` stores, while its element is reached (array_view_index.rs `view_stand_in`).
     view_stored: Option<Operand>,
-    /// The cleanup pads of this function (cleanup.rs).
-    pads: cleanup::Pads,
+    pads: cleanup::Pads, // The cleanup pads of this function.
     /// The operands known not to diverge, by the address of their HIR expression, and the order they
     /// were added in, until their expression is done (never_operand.rs): each is looked through once.
     never_clean: rustc_hash::FxHashSet<usize>,
