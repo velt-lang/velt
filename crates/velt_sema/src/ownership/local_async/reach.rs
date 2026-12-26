@@ -435,7 +435,9 @@ fn reached(cx: &mut Ctx, e: &Expr, taint: &Roots, memo: &mut Memo) -> Option<(Ro
             if memo.exact && new && flat {
                 return None;
             }
-            Some((r, !new && is_part(cx, e.ty, r.ty, memo)))
+            // A generator or a `WeakRef` made from it: its own state changes with each `next()`.
+            let made = memo.held && refers(cx, e.ty).is_some();
+            Some((r, !new && !made && is_part(cx, e.ty, r.ty, memo)))
         }
     }
 }

@@ -74,6 +74,8 @@ pub(super) struct Installed<'a> {
     pub(super) confined: &'a Confined,
     /// What the workers start with.
     pub(super) roots: &'a [DefId],
+    /// The functions whose own changes of what they captured are reported for each.
+    pub(super) told: &'a FxHashSet<DefId>,
     /// The functions the program runs itself, when they were asked for.
     pub(super) app: Option<&'a FxHashSet<DefId>>,
     pub(super) values: &'a [ValueInstall],
@@ -599,9 +601,26 @@ impl Before {
                 .filter(move |(i, _)| bits & (1 << i) != 0)
                 .map(|(_, t)| t)
         };
-        let changed: Vec<TyId> = of(own, params).chain(of(held, captures)).collect();
-        (changed.into_iter()).any(|t| {
+        let given: Vec<TyId> = of(own, params).collect();
+        let mut captured = of(held, captures);
+        if captured.any(|t| {
             types::fn_like(cx, t) || super::passed::handed(cx, root, t, &mut self.memo).is_some()
+        }) {
+            return true;
+        }
+        // One only kept is given something by a call later on: of what the variable holds itself,
+        // as what a function in it captured is a variable of its own.
+        let kept = self
+            .uses
+            .of(Code::Fn(g))
+            .iter()
+            .all(|u| u.way == Way::Value);
+        given.into_iter().any(|t| match kept {
+            true => super::passed::shares_own(cx, root, t),
+            false => {
+                types::fn_like(cx, t)
+                    || super::passed::handed(cx, root, t, &mut self.memo).is_some()
+            }
         })
     }
 

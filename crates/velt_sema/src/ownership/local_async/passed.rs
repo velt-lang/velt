@@ -47,6 +47,54 @@ pub(super) fn handed(cx: &mut Ctx, root: TyId, param: TyId, memo: &mut Memo) -> 
     (typed || (has_dynamic(cx, root, memo) && has_dynamic(cx, param, memo))).then_some(false)
 }
 
+/// May a value of type `param` be or hold what one of type `root` is, or a value of a type of the
+/// program that one of `root` holds? Of std's types and arrays of plain values (`string[]`) both
+/// may hold one with nothing in common, so they say nothing.
+pub(super) fn shares_own(cx: &mut Ctx, root: TyId, param: TyId) -> bool {
+    let (root, param) = (values::strip(cx, root), values::strip(cx, param));
+    if open(cx, root) || open(cx, param) {
+        return true;
+    }
+    let mut own = parts(cx, root);
+    own.retain(|&t| {
+        t == root
+            || matches!(cx.ty.kind(t), TyKind::Adt(d, _) if cx.adt(*d).is_some_and(|a| !cx.modules[a.module].is_std))
+    });
+    let held = parts(cx, param);
+    held.iter()
+        .any(|&t| own.iter().any(|&o| related(cx, o, t, 0)))
+}
+
+/// The types of the values one of type `t` is or holds, those that hold no reference and those of a
+/// type parameter left out. What a function captured isn't followed.
+fn parts(cx: &mut Ctx, t: TyId) -> Vec<TyId> {
+    let mut seen: FxHashSet<TyId> = FxHashSet::default();
+    let mut work = vec![t];
+    let mut out = vec![];
+    while let Some(x) = work.pop() {
+        let x = values::strip(cx, x);
+        if plain(cx, x) || matches!(cx.ty.kind(x), TyKind::Param(_)) || !seen.insert(x) {
+            continue;
+        }
+        out.push(x);
+        match cx.ty.kind(x).clone() {
+            TyKind::Adt(d, args) => {
+                work.extend(types::adt_parts(cx, d, &args));
+                if cx.std_class(d, &["WeakRef", "Generator", "AsyncGenerator"]) {
+                    work.extend(args);
+                }
+            }
+            TyKind::Dyn(iface, _) => {
+                let of = cx.impls.iter().filter(|i| i.iface == iface);
+                work.extend(of.map(|i| i.ty));
+            }
+            TyKind::FnPtr { .. } | TyKind::Closure(_) => drop(out.pop()),
+            k => work.extend(crate::types::contents(&k)),
+        }
+    }
+    out
+}
+
 /// Does a value of type `t` hold a dynamic one?
 fn has_dynamic(cx: &mut Ctx, t: TyId, memo: &mut Memo) -> bool {
     let held = held_types(cx, t, memo);
