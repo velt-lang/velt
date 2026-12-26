@@ -234,6 +234,7 @@ fn random_edits_that_once_gave_another_program_give_the_cold_one() {
         ("any_text_lists", 605, 10),
         ("any_union_cast_own_code", 576, 6),
         ("class_ctor_name_compare", 1154, 6),
+        ("index_signature_named_any", 2653, 6),
         ("spread_in_written_type_passed", 4845, 10),
     ] {
         let ((w, _), ..) = random_edits(name, seed, edits, false).expect("it keeps its check");
