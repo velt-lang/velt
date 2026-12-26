@@ -33,7 +33,7 @@ use crate::lower::boxing::{Boxing, CycleKey};
 use crate::lower::closure::closure_name;
 use crate::lower::hook_calls::{self as hooks, ty, Construct, HookTy};
 use crate::lower::operand::proj;
-use crate::lower::{cfunc, unit, Cx, FnLower, Work};
+use crate::lower::{cfunc, cint, unit, Cx, FnLower, Work};
 use crate::vir::{self, BinOp, Function, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 use super::Glue;
@@ -137,11 +137,16 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 lw.trace_part(proj(&base, Proj::Field(field)), ty, tv);
             }
         }
+        // The variables of a closure that changes one are asked about when it reaches another
+        // task (glue/closure_left.rs), so what holds them is visited whatever they hold.
+        let watched = lw.cx.hir.closure_changes().get(&def).is_some();
         for (field, ty) in lw.cell_captures(def) {
+            let cell = Operand::Copy(proj(&base, Proj::Field(field)));
             if lw.cx.refers(ty) {
-                let cell = Operand::Copy(proj(&base, Proj::Field(field)));
                 let glue = cfunc(lw.cx.func(Work::Glue(Glue::WeakBoxTrace, ty)));
                 lw.visit_child(cell, glue, tv);
+            } else if watched {
+                lw.visit_child(cell, cint(0, Ty::Ptr), tv);
             }
         }
         lw.terminate(Terminator::Return(unit()));
@@ -219,10 +224,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
 impl Cx<'_> {
     /// Does the environment of closure `def` at `targs` own a counted object the trace glue
-    /// visits? One that owns none can't be on a path back to a key, so it isn't visited.
+    /// visits? One that owns none can't be on a path back to a key, so it isn't visited, but for
+    /// one that changes what it captured (glue/closure_left.rs).
     pub(in crate::lower) fn env_refers(&mut self, def: DefId, targs: &[TyId]) -> bool {
         let owned = self.env_owned(def, targs);
-        owned.into_iter().any(|(t, _)| self.refers(t))
+        self.hir.closure_changes().get(&def).is_some()
+            || owned.into_iter().any(|(t, _)| self.refers(t))
     }
 
     /// The closures a function value of type `t` may hold whose environment the trace glue
