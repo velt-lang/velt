@@ -60,7 +60,7 @@ impl FnCx<'_, '_> {
         let write = self.mk(H::Lit(hir::Lit::Bool(true)), bool_, span);
         let cond = self.intrinsic(Intrinsic::IsFrozen, vec![x, write], bool_, span);
         let unit = self.cx.ty.unit;
-        let proxies = self.cx.program_constructs_proxies() && self.may_be_typed_proxy(t);
+        let proxies = self.may_be_typed_proxy(t) && self.cx.program_constructs_proxies();
         let error = |cx: &mut Self, add: bool| {
             let name = cx.str_lit(&prop.name, prop.span);
             let name = ty::Str::of(name);

@@ -173,6 +173,7 @@ fn a_proxy_has_its_target_s_class() {
         "lang/any_proxy_target_class",
         "lang/any_class_without_proxy",
         "lang/any_proxy_tag",
+        "lang/any_proxy_text_traps",
     ]);
 }
 
