@@ -1,0 +1,11 @@
+import { made } from "lib";
+
+function own(): string {
+  try {
+    return JSON.parse<{ k: "m" | "b" | "z" }>('{"k":"q"}').k;
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+console.log(own());
+console.log(made().k);

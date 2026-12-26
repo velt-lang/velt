@@ -17,6 +17,8 @@ pub(crate) fn sync_hidden_entries(cx: &mut Ctx) {
             FnWrapped::Entry(s) => Some((*s, *e)),
             _ => None,
         })
+        // Those of a finished unit have them from its own check.
+        .filter(|(_, e)| !cx.is_frozen(*e))
         .collect();
     pairs.sort_unstable();
     let mut cells: FxHashMap<DefId, FxHashSet<LocalId>> = FxHashMap::default();

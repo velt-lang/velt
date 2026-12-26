@@ -1,0 +1,11 @@
+export interface C {
+  port: number;
+}
+
+export function port(c: C): string {
+  try {
+    return "p" + c.port;
+  } catch (e) {
+    return "lib " + String(e);
+  }
+}

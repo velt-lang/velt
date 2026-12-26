@@ -55,6 +55,25 @@ pub(crate) struct Kept {
     all_groups: bool,
 }
 
+impl Kept {
+    /// Does it say nothing a check doesn't begin with?
+    pub(crate) fn is_none(&self) -> bool {
+        let Kept {
+            literals,
+            guards,
+            tuples,
+            left_out,
+            groups,
+            all_groups,
+        } = self;
+        literals.is_empty()
+            && [guards, tuples, left_out, groups]
+                .iter()
+                .all(|s| s.is_empty())
+            && !all_groups
+    }
+}
+
 /// Array literals and literals, each with the literals its type has besides its own.
 type Literals = Vec<(Span, Vec<LitValue>)>;
 

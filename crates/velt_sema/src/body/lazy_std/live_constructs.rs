@@ -178,6 +178,62 @@ pub(crate) struct Assumed {
 }
 
 impl Assumed {
+    /// What of it a body is checked otherwise for, wherever it is written, the first there is: a
+    /// unit checked without it has bodies that aren't this program's. Every field is sorted here,
+    /// so that a new one is asked which it is.
+    pub(crate) fn changes_bodies(&self) -> Option<&'static str> {
+        let Assumed {
+            frozen,
+            record_views,
+            left_out,
+            made_ifaces,
+            // How `made_ifaces` was found.
+            made_rounds: _,
+            made_off,
+            kept_literals,
+            field_types,
+            literal_unions,
+            strict_catches,
+            no_fn_keeps,
+            views,
+            view_extends,
+            no_views,
+            literal_views,
+            no_fills,
+            deleted,
+            record_refusals,
+            // Which std the program has, asked of the program that is built.
+            constructs: _,
+            defs: _,
+            record_conversion: _,
+            tasks: _,
+            module_state: _,
+            promises: _,
+            host_text: _,
+            hooks: _,
+            own: _,
+        } = self;
+        let all = [
+            (!frozen.is_empty(), "freezes a type"),
+            (!record_views.is_empty(), "sees an object as a record"),
+            (!left_out.is_none(), "leaves out a spread's field"),
+            (!made_ifaces.is_empty(), "makes an interface's value"),
+            (*made_off, "makes interfaces' values"),
+            (!kept_literals.is_none(), "keeps literal types"),
+            (!field_types.is_none(), "has fields without a written type"),
+            (!literal_unions.is_empty(), "returns object literals"),
+            (*strict_catches, "reads `catch`es by the strict rule"),
+            (*no_fn_keeps, "keeps no constant for a function"),
+            (*views || *view_extends, "sees objects as other types"),
+            (*no_views, "can't see objects as other types"),
+            (*literal_views, "has a literal with accessors as data"),
+            (*no_fills, "would lose a write to a copy"),
+            (!deleted.is_empty(), "deletes a property"),
+            (*record_refusals, "has records that refuse a write"),
+        ];
+        all.iter().find(|(is, _)| *is).map(|(_, what)| *what)
+    }
+
     /// What a check that starts over with no views of objects starts with.
     pub(crate) fn without_views() -> Self {
         Assumed {

@@ -1,0 +1,3 @@
+import { gen } from "lib";
+const g = gen();
+console.log(g.next().value, g.throw(new Error("x")).value, g.next().done);

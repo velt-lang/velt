@@ -79,6 +79,20 @@ pub(crate) struct Found {
 }
 
 impl Found {
+    /// Does it say nothing a check doesn't begin with? (`told` only says of `types` how they were
+    /// found.)
+    pub(crate) fn is_none(&self) -> bool {
+        let Found {
+            types,
+            functions,
+            partials,
+            told: _,
+        } = self;
+        types.is_empty() && functions.is_empty() && partials.is_empty()
+    }
+}
+
+impl Found {
     /// The next check has callers leave out parameters of the functions `taken`: where one is in a
     /// field's initializer, it finds the types of the fields again.
     pub(crate) fn left_out(&mut self, taken: &[Span]) {
@@ -262,6 +276,11 @@ pub(crate) fn field_type<'m>(
     }
     cx.field_inference.pending.push(Pending { class, field: f });
     cx.ty.error
+}
+
+/// Is there a field whose type is still to be found ([`infer`])?
+pub(crate) fn any_pending(cx: &Ctx) -> bool {
+    !cx.field_inference.pending.is_empty()
 }
 
 /// Once the program is collected: finds the types of the fields still unknown. When some were

@@ -1,0 +1,11 @@
+import { Meter, through, twice } from "lib";
+
+class Real implements Meter {
+  count = 0;
+  add(by: number): void {
+    this.count += by;
+  }
+}
+
+const r = new Real();
+console.log(twice(r, 2), r.count, through(r), r.count);

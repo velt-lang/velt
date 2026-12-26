@@ -1,0 +1,15 @@
+import { Plugin, use } from "lib";
+
+class A extends Plugin {
+  run(x: number): number {
+    return x + 1;
+  }
+}
+
+class B extends A {
+  override run(x: number): number {
+    return 7;
+  }
+}
+
+console.log(use(new A()), use(new B()));

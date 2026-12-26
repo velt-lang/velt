@@ -75,6 +75,8 @@ fn is_this(e: &Expr, this: LocalId) -> bool {
 /// and each of its subclasses, which read them at the same index.
 pub(crate) fn check(cx: &mut Ctx) {
     let calls = std::mem::take(&mut cx.ctor_this_calls);
+    // A subclass's fields are read where its base's constructor calls a method of `this`.
+    cx.ctor_this_calls = cx.keep_of_packages(&calls, |cx, c| Some(cx.adt(c.class)?.module));
     let mut marked: Vec<(DefId, u32)> = vec![];
     for call in calls {
         let Target::Ctor(_) = call.target else {

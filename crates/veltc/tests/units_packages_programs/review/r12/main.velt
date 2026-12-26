@@ -1,0 +1,9 @@
+import { later } from "lib";
+try {
+  await later(() => {
+    throw new URIError("late");
+  });
+} catch (e) {
+  console.log(String(e));
+}
+console.log(await later(() => 1));

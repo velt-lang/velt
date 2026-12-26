@@ -1,0 +1,34 @@
+import { Greeter } from "lib";
+
+let made = 0;
+
+function next(): string {
+  made++;
+  return "#" + made;
+}
+
+class Loud extends Greeter {
+  override greet(name: string, mark: string = "!"): string {
+    return super.greet(name) + mark;
+  }
+}
+
+class Numbered extends Greeter {
+  override greet(name: string, mark: string = next()): string {
+    return name + mark;
+  }
+  override async slowly(name: string, times: number = 7, mark: string = next()): Promise<string> {
+    return "s" + (await super.slowly(name, times, mark));
+  }
+}
+
+class More extends Greeter {
+  override greet(name: string, mark: string = "+"): string {
+    return name + mark + mark;
+  }
+}
+
+for (const g of [new Greeter(), new Loud(), new Numbered(), new More()]) {
+  console.log(g.first, g.both(), await g.all());
+}
+console.log(made);
