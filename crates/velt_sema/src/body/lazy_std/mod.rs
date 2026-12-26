@@ -53,9 +53,7 @@ mod tuple_conversions;
 mod units_defs;
 
 pub(crate) use record_conversions::record_args;
-pub(crate) use record_conversions::{
-    converts_to_record, holds_string_record_once, params_reach_record,
-};
+pub(crate) use record_conversions::{holds_string_record_once, may_view_record};
 use sched_lists::SCHED_CELL_HOOKS;
 pub(crate) use sched_lists::{HOST_HOOKS, SCHED_HOOKS};
 
@@ -67,17 +65,23 @@ pub(crate) fn stub_hook(cx: &Ctx, d: DefId) -> Option<usize> {
     cx.lazy.stubs.hook_of(d)
 }
 
-pub(crate) use live::{note_facts, program_notes, walk_again, OWN_JSON_MODULE};
+pub(crate) use live::roots::finish_kept;
+pub(crate) use live::{
+    mark_hooks, note_facts, note_new_facts, program_notes, walk_again, OWN_JSON_MODULE,
+};
 pub use live::{ANY_BIGINT, ANY_COLLECTIONS, FN_METHODS, OWN_TO_JSON};
 pub(crate) use units_defs::{
     defs_of, defs_of_modules, exists, module_exists, unasked_tag_text, units_stubs,
     units_unreached_hooks, walked,
 };
 
+pub(crate) use live::kept::{kept_check, walks as std_walks};
+pub(crate) use live::Walk;
 pub(crate) use live::{
     ask_hook, assume, demanded as hooks_demanded, finish as finish_live, first_loaded, forget_walk,
-    has_keyed_types, live_defs, live_keepers, methods_by_owner, prepare_walk, program_walk,
-    reach_again, std_then_program, takes_dynamic, too_late, units_live_set, walk_base, walk_throws,
+    has_keyed_types, hold_bodies, leave_out_code, live_defs, live_keepers, methods_by_owner,
+    note_replaced, prepare_walk, program_walk, reach_again, std_then_program, takes_dynamic,
+    too_late, types_erased, units_live_set, walk_base, walk_bodies_again, walk_check, walk_throws,
     walks, Assumed, UnitsWalk,
 };
 
@@ -295,6 +299,8 @@ pub(crate) struct Lazy {
     /// and whether the program's own code puts a type parameter's value into one.
     dyn_held: FxHashSet<TyId>,
     dyn_generic: bool,
+    /// Whether the program names `Symbol.toStringTag` (`Ctx::names_string_tag`), once looked for.
+    tag_named: Option<bool>,
     /// The program's own code puts an array, or a value holding one, into an `any`.
     dyn_array: bool,
     /// Live types found unable to reach themselves (`live_constructs.rs` `may_cycle`), while
@@ -359,6 +365,7 @@ impl Lazy {
             float_text: false,
             dyn_held: FxHashSet::default(),
             dyn_generic: false,
+            tag_named: None,
             dyn_array: false,
             cycle_closed: FxHashSet::default(),
             cycle_seen: ((0, 0), (false, false), (0, 0)),
@@ -737,7 +744,7 @@ crate::units::codec::structs! {
     Lazy {
         on, check_all, jit, check_only, modules, asked_hooks, subclasses, user_record, own_record, generic_any,
         record_conversion, no_string_record, record_hooks, sched_hooks, cpu_hook, string_core, float_text, dyn_held,
-        dyn_generic, dyn_array, cycle_closed, cycle_seen, cycles, live, stubs, printable, module_hooks,
+        dyn_generic, tag_named, dyn_array, cycle_closed, cycle_seen, cycles, live, stubs, printable, module_hooks,
         share_off_hooks, literal_this_names, literal_boxed_seen, literal_method_hook,
         literal_generic_box, literal_scan_from,
         units_live_memo, units_live_constructs, units_loaded_memo,

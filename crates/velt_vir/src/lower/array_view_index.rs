@@ -57,10 +57,45 @@ impl ViewSync {
 }
 
 impl FnLower<'_, '_> {
+    /// What a view's mirror of `e`s holds for the elements no read asked for when `x` is stored over
+    /// one, as an argument (`arrayViewSyncStore`): `x`, or an empty string for a string. A read
+    /// compares what the mirror holds with the original's element, so any `e` will do, and with a use of
+    /// the string here LLVM keeps it in memory where a plain array's store has it in registers.
+    fn view_stand_in(&mut self, e: TyId, x: Operand) -> Operand {
+        let vt = self.cx.ty(e);
+        let text = !self.cx.is_ph(e) && matches!(self.cx.kind(e), hir::TyKind::Str);
+        let at = match vt {
+            _ if text => self.empty_text(vt),
+            Ty::Agg(_) => Place::local(self.copy_to_temp(x, vt)),
+            _ => return x,
+        };
+        self.addr(at)
+    }
+
+    /// A string of no characters in a temporary of its own.
+    pub(super) fn empty_text(&mut self, vt: Ty) -> Place {
+        let empty = Place::local(self.temp(vt));
+        for k in 0..3 {
+            let zero = Rvalue::Use(super::cint(0, Ty::U64));
+            self.assign(proj(&empty, Proj::Field(k)), zero);
+        }
+        empty
+    }
+
     /// [`ViewSync::Store`] of the view object `v` of elements `e`; `caught`: a `catch` of this
     /// function takes a `TypeError`.
     pub(super) fn view_store_sync(&mut self, v: Operand, e: TyId, i: Operand, caught: bool) {
+        let stored = self
+            .view_stored
+            .take()
+            .filter(|_| self.cx.ty(e) != Ty::Unit);
         let (view, i) = (ty::ArrayView::arg(v.clone()), ty::USize::arg(i));
+        if let Some(x) = stored {
+            // One call, which converts nothing, so nothing here can fail.
+            let x = ty::Gen::arg(self.view_stand_in(e, x));
+            _ = hooks::array_view_sync_store(self, [e], view, i, x).emit(self);
+            return;
+        }
         if caught {
             let ok = hooks::array_view_check_set(self, [e], view, i);
             let ok = ok.emit(self).op();
@@ -87,7 +122,7 @@ impl FnLower<'_, '_> {
         if !store || !self.cx.tuple_view(bty) {
             return self.field_place(bp, bty, index);
         }
-        let at = Operand::Const(vir::Const::Int(i128::from(index)), Ty::U64);
+        let at = Operand::Const(vir::Const::int(i128::from(index)), Ty::U64);
         let value = self.content_with(bp, bty, ViewSync::Store(at));
         proj(&value, Proj::Field(self.cx.vir_field(bty, index)))
     }

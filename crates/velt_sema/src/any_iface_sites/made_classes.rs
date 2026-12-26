@@ -18,8 +18,8 @@ pub(crate) fn made_instances(cx: &mut Ctx, classes: &FxHashSet<DefId>) -> Vec<Ty
     let callers = callers_of(&units);
     let mut start: Vec<(DefId, TyId, usize, Span)> = vec![];
     for (d, u) in &units {
-        for (g, targs, span) in u.sites.iter().filter(|s| classes.contains(&s.0)) {
-            start.push((*d, cx.ty.intern(TyKind::Adt(*g, targs.clone())), 0, *span));
+        for (g, targs, span) in u.sites().filter(|s| classes.contains(&s.0)) {
+            start.push((*d, cx.ty.intern(TyKind::Adt(g, targs.to_vec())), 0, span));
         }
     }
     let mut out = vec![];

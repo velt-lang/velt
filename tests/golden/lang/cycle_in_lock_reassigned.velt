@@ -1,0 +1,55 @@
+// check: no leaks
+// Rings behind a lock whose closures captured variables that are assigned later, so each has a cell:
+// a ring that one task made is freed by the collection of whichever task ends a callback, and the last
+// ones by `main`. The debug check of cells takes that for no second user (std/lang/hooks/
+// sched_cells.velt).
+class Handled {
+  me: Handled | null = null;
+  on: (() => number) | null = null;
+  text = "";
+  constructor(public id: number) {}
+}
+
+async function handles(lock: shared<Mutex<Handled[]>>, k: number): Promise<number> {
+  let done = 0;
+  for (let i = 0; i < 400; i++) {
+    done += lock.with((d) => {
+      let h = new Handled(k);
+      let n = i;
+      let s = `a string of task ${k} that is on the heap, ${i}`;
+      h.me = h;
+      h.on = () => {
+        n += h.id;
+        s += "!";
+        return n + s.length;
+      };
+      h = h.me!;
+      const before = s.length;
+      const got = h.on!();
+      const at = i % 5;
+      const old = at < d.length ? d[at] : null;
+      const right = old === null || old.id >= 0;
+      d[at] = h;
+      return got === i + k + before + 1 && right ? 1 : 0;
+    });
+    if (i % 50 === 0) {
+      await Promise.resolve();
+    }
+  }
+  return done;
+}
+
+async function main(): Promise<void> {
+  const handled = shared(new Mutex<Handled[]>([]));
+  const tasks: Promise<number>[] = [];
+  for (let k = 0; k < 8; k++) {
+    tasks.push(spawn(handles(handled, k)));
+  }
+  let done = 0;
+  for (const t of tasks) {
+    done += await t;
+  }
+  console.log("tasks", done);
+}
+
+await main();

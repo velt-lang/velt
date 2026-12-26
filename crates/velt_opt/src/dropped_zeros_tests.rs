@@ -168,11 +168,7 @@ fn build(after: After) -> Program {
                 Rvalue::Use(Operand::Const(Const::Func(addr), Ty::Ptr)),
             );
             let next = f.block();
-            let callee = Callee::Ptr {
-                target: copy_local(fp),
-                params: vec![Ty::Ptr],
-                ret: Ty::U64,
-            };
+            let callee = Callee::ptr(copy_local(fp), vec![Ty::Ptr], Ty::U64);
             let call = Terminator::Call {
                 callee,
                 args: vec![copy_local(p)],
@@ -216,7 +212,7 @@ fn build(after: After) -> Program {
             body,
             Stmt::Assign(
                 field(s, k),
-                Rvalue::Use(Operand::Const(Const::Int(0), Ty::U64)),
+                Rvalue::Use(Operand::Const(Const::int(0), Ty::U64)),
             ),
         );
     }
@@ -442,7 +438,7 @@ fn a_parameter_keeps_its_zeros() {
         b,
         Stmt::Assign(
             field(s, 0),
-            Rvalue::Use(Operand::Const(Const::Int(0), Ty::U64)),
+            Rvalue::Use(Operand::Const(Const::int(0), Ty::U64)),
         ),
     );
     f.ret(b, Operand::Const(Const::Unit, Ty::Unit));
@@ -461,7 +457,7 @@ fn a_string_reached_through_a_pointer_keeps_its_zeros() {
     word.proj.push(Proj::Field(1));
     f.push(
         b,
-        Stmt::Assign(word, Rvalue::Use(Operand::Const(Const::Int(0), Ty::U64))),
+        Stmt::Assign(word, Rvalue::Use(Operand::Const(Const::int(0), Ty::U64))),
     );
     f.ret(b, Operand::Const(Const::Unit, Ty::Unit));
     let mut h = f.finish();

@@ -72,7 +72,7 @@ fn program(shape: Shape) -> (Program, BlockId) {
     let (lit, xs) = (fb.local(Ty::Agg(hdr)), fb.local(Ty::Agg(hdr)));
     let [b0, head, body, grow, push, exit, h2, b2, ok, done, fail]: [BlockId; 11] =
         std::array::from_fn(|_| fb.block());
-    let null = Operand::Const(Const::Int(0), Ty::Ptr);
+    let null = Operand::Const(Const::int(0), Ty::Ptr);
     fb.assign(
         b0,
         lit,

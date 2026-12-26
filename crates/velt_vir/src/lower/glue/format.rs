@@ -582,7 +582,9 @@ impl FnLower<'_, '_> {
             self.format_inspect(&buf, p, ty, m, &depth);
         } else if let Some(kind) = self.cx.weak_class(ty).filter(|k| *k != "WeakRef") {
             self.format_weak(&buf, &place, ty, kind, &depth);
-        } else if !self.format_collection(&buf, &place, ty, &depth) {
+        } else if !self.format_collection(&buf, &place, ty, &depth)
+            && !self.format_error(&buf, &place, ty, &depth)
+        {
             // An object literal's struct made a class (a method using `this`) prints as the
             // literal it is too: `Ctx::hidden_struct_def`'s `<interface> literal` name.
             let literal = matches!(self.cx.kind(ty), TyKind::Adt(d, _)
@@ -733,12 +735,6 @@ impl FnLower<'_, '_> {
     /// (velt_sema `recheck.rs`, #1838).
     pub(in crate::lower) fn prelude_closure(&self, f: &str) -> Option<DefId> {
         let name = format!("{f}::{{closure#0}}");
-        let at = self
-            .cx
-            .hir
-            .all_defs()
-            .iter()
-            .position(|d| matches!(d, velt_sema::hir::Def::Fn(def) if def.name == name))?;
-        Some(DefId(at as u32))
+        self.cx.fn_named(&name)
     }
 }

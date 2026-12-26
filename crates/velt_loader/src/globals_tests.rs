@@ -442,6 +442,38 @@ fn performance_now_alone_does_not_load_the_performance_global() {
     assert_eq!(paths(&l), want);
 }
 
+/// A module that generated code asks for ([`LoadOptions::preload`]) is the program's, with what it
+/// imports, also where all of std's files are extra roots.
+#[test]
+fn a_preloaded_module_is_the_program_s_among_std_s_files() {
+    let t = bytes_tree();
+    t.write("std/other.velt", "import { b } from \"velt/web_bytes\";\n");
+    t.write("std/prelude/index.velt", "import \"./core\";\n");
+    t.write("std/prelude/core.velt", "export const own = 1;\n");
+    let root = t.write("p/main.velt", "function main() {}\n");
+    let std = ["std/other.velt", "std/web_bytes.velt", "std/web.velt"].map(|f| t.path(f));
+    let preload = ["std/web".to_string()];
+    let extra = |preload: &[String]| {
+        let opts = LoadOptions {
+            std_root: Some(t.path("std")),
+            extra_roots: &std,
+            preload,
+            ..Default::default()
+        };
+        let (mut sm, mut diags) = (SourceMap::new(), vec![]);
+        let loaded = load_program(&mut sm, &root, opts, &mut diags).expect("loads");
+        assert!(diags.is_empty(), "{:?}", messages(&diags));
+        let extra = loaded.modules.into_iter().filter(|m| m.extra);
+        let mut extra: Vec<String> = extra.map(|m| m.path).collect();
+        extra.sort();
+        extra
+    };
+    let (none, asked) = (extra(&[]), extra(&preload));
+    assert!(none.contains(&"std/web".to_string()), "{none:?}");
+    assert!(!asked.contains(&"std/web".to_string()), "{asked:?}");
+    assert!(asked.contains(&"std/other".to_string()), "{asked:?}");
+}
+
 /// With all of std's files as extra roots (a check by units), the modules the program loads are
 /// those of its load alone: the others are marked ([`SourceModule::extra`]).
 #[test]

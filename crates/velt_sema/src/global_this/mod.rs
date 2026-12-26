@@ -33,8 +33,6 @@ mod walk;
 
 pub(crate) use walk::{DEFINE_KEY_CHECK, DELETE_KEY_CHECK, KEY_CHECK};
 
-use std::sync::Arc;
-
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
@@ -139,18 +137,15 @@ pub(crate) fn rewrite(
     let mut out = modules.to_vec();
     // The types of `declare global { var K: T }`, which the loader gives as type aliases.
     let mut globals: FxHashMap<String, (usize, ast::TypeExpr)> = FxHashMap::default();
-    for (i, m) in out.iter_mut().enumerate() {
-        if !scanned[i].1 {
-            continue;
+    for (i, m) in out.iter().enumerate().filter(|&(i, _)| scanned[i].1) {
+        for (k, t) in m.ast.items.iter().filter_map(declared_type) {
+            globals.entry(k.to_string()).or_insert((i, t.clone()));
         }
-        (Arc::make_mut(&mut m.ast).items).retain(|item| match declared_type(item) {
-            Some((k, t)) => {
-                globals.entry(k.to_string()).or_insert((i, t.clone()));
-                false
-            }
-            None => true,
-        });
     }
+    let told = (0..out.len()).filter(|&i| scanned[i].1).map(|i| (i, ()));
+    crate::kept_scans::change("global_this: types", &mut out, told.collect(), |ast, ()| {
+        ast.items.retain(|i| declared_type(i).is_none());
+    });
     let work: Vec<_> = (out.iter().enumerate())
         .filter(|&(i, _)| scanned[i].0)
         .map(|(i, m)| (i, m, keys::visible_consts(m, &by_path, &consts, i)))
@@ -220,11 +215,15 @@ pub(crate) fn rewrite(
             );
         }
     }
+    let mut slots: std::collections::BTreeMap<usize, Vec<_>> = Default::default();
     for (m, key, ty, span) in declared {
-        Arc::make_mut(&mut out[m].ast)
-            .items
-            .push(slot_item(&key, ty, span));
+        slots.entry(m).or_default().push((key, ty, span));
     }
+    let told = slots.into_iter().collect();
+    crate::kept_scans::change("global_this: slots", &mut out, told, |ast, slots| {
+        let slots = slots.iter().cloned();
+        (ast.items).extend(slots.map(|(key, ty, span)| slot_item(&key, ty, span)));
+    });
     (props, diags, Some(out))
 }
 

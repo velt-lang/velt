@@ -27,6 +27,7 @@ use velt_sema::hir::{DefId, TyId, TyKind};
 use velt_sema::key_order::class_order_slot_counts;
 
 use super::{cint, Cx, FnLower};
+use crate::lower::record::Overview;
 use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Ty};
 
 /// The shape of a hierarchy's order record (module docs).
@@ -78,25 +79,27 @@ impl ClassSlots {
 impl Cx<'_> {
     /// Do the objects of class `d` carry their own key order (module docs)?
     pub(super) fn class_order(&mut self, d: DefId) -> bool {
-        self.ordered_classes().contains_key(&d)
+        crate::lower::record::answer("class_order", d, |o| {
+            self.ordered_classes(o).contains_key(&d)
+        })
     }
 
     /// The classes whose objects carry their own key order, with their hierarchy's most rank
     /// slots (built once).
-    fn ordered_classes(&mut self) -> &FxHashMap<DefId, usize> {
+    fn ordered_classes(&mut self, o: Overview<'_>) -> &FxHashMap<DefId, usize> {
         let hir = self.hir;
         self.lay
             .ordered
-            .get_or_insert_with(|| class_order_slot_counts(hir.program()))
+            .get_or_insert_with(|| class_order_slot_counts(hir.program(o)))
     }
 
     /// The order record of an object of class `d`, if it has one.
     pub(super) fn class_record(&mut self, d: DefId) -> Option<Record> {
-        crate::lower::record::answer("class_record", d, || self.find_class_record(d))
+        crate::lower::record::answer("class_record", d, |o| self.find_class_record(d, o))
     }
 
-    fn find_class_record(&mut self, d: DefId) -> Option<Record> {
-        let slots = *self.ordered_classes().get(&d)?;
+    fn find_class_record(&mut self, d: DefId, o: Overview<'_>) -> Option<Record> {
+        let slots = *self.ordered_classes(o).get(&d)?;
         let bits = (usize::BITS - slots.leading_zeros()).max(4);
         let per = 64 / bits;
         let words = (slots as u32 + 1).div_ceil(per);

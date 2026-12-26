@@ -209,7 +209,7 @@ fn program(extra: Extra) -> (Program, Aggs) {
     fb.assign(
         start,
         v,
-        Rvalue::Use(Operand::Const(Const::Int(0), Ty::V128)),
+        Rvalue::Use(Operand::Const(Const::int(0), Ty::V128)),
     );
     fb.assign(start, s, Rvalue::Use(int(0, Ty::U64)));
     fb.assign(start, r, Rvalue::Use(int(0, Ty::U64)));

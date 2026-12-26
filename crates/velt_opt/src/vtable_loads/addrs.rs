@@ -292,7 +292,7 @@ impl Addrs {
         };
         match (self.value(st, op), rv) {
             (Lat::Known(id, off), Rvalue::Binary(_, _, Operand::Const(Const::Int(c), _))) => {
-                Lat::Known(id, off + c)
+                Lat::Known(id, off + c.get())
             }
             (value, _) => value,
         }
