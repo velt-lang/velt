@@ -131,9 +131,23 @@ impl FnLower<'_, '_> {
                 }
             });
         };
+        self.format_opened(buf, &cut, obj, depth, |lw, child| fields(lw, name, &child));
+    }
+
+    /// What an object with something to show prints, at depth `depth`: `body`, given its entries'
+    /// depth, within the depth limit, else `cut` (`[Name]`). `obj`: its address when it may be
+    /// part of a cycle, which is then tracked.
+    pub(super) fn format_opened(
+        &mut self,
+        buf: &Operand,
+        cut: &str,
+        obj: Option<Operand>,
+        depth: &Operand,
+        body: impl FnOnce(&mut Self, Operand),
+    ) {
         // The depth limit and the cycle check, in std where the program has them checked: the
         // cycle check only where a live type can hold itself (velt_sema `live_constructs.rs`).
-        let cut_text = self.str_lit(&cut);
+        let cut_text = self.str_lit(cut);
         let cut_text = self.operand_addr(cut_text, Ty::Agg(STR_AGG));
         let tracked = match &obj {
             Some(p) => {
@@ -152,19 +166,19 @@ impl FnLower<'_, '_> {
             }
         };
         let Some((open, tracked)) = open else {
-            return self.within_depth(buf, depth, &cut, obj.clone(), |lw, child| match obj {
-                Some(p) => lw.format_once(buf, p, |lw| fields(lw, name, &child)),
-                None => fields(lw, name, &child),
+            return self.within_depth(buf, depth, cut, obj.clone(), |lw, child| match obj {
+                Some(p) => lw.format_once(buf, p, |lw| body(lw, child)),
+                None => body(lw, child),
             });
         };
-        let (body, done) = (self.new_block(), self.new_block());
-        self.branch(open, body, done);
-        self.switch_to(body);
+        let (open_bb, done) = (self.new_block(), self.new_block());
+        self.branch(open, open_bb, done);
+        self.switch_to(open_bb);
         let child = self.rvalue_temp(
             Ty::U32,
             Rvalue::Binary(BinOp::Add, depth.clone(), cint(1, Ty::U32)),
         );
-        fields(self, name, &child);
+        body(self, child);
         if tracked {
             self.inspect_leave(buf);
         }
@@ -174,7 +188,7 @@ impl FnLower<'_, '_> {
 
     /// For each of the `shown` fields: is it optional (`a?: T`), so that it shows only while
     /// present? Not in a class: Node shows a class's optional field, an own key from the start.
-    fn optional_fields(&mut self, ty: TyId, shown: &[(u32, String, TyId)]) -> Vec<bool> {
+    pub(super) fn optional_fields(&mut self, ty: TyId, shown: &[(u32, String, TyId)]) -> Vec<bool> {
         let TyKind::Adt(d, _) = self.cx.kind(ty) else {
             return vec![false; shown.len()];
         };
@@ -273,41 +287,53 @@ impl FnLower<'_, '_> {
             pending.push_str(sep);
             self.push_key(buf, &pending, n);
             pending.clear();
-            match self.accessor_label(ty, *index) {
-                Some(label) => self.push_text(buf, label),
-                // An error's `message` shows what a read gives (`error_message.rs`). Only a
-                // class has it, and a class's fields are never optional here.
-                None if n == "message" && self.error_message_hooked(ty) => {
-                    self.format_error_message(buf, place, child);
-                }
-                // A weak field shows its target, or `null` once it is gone (weak_fields.rs).
-                None if self.cx.weak_field(ty, *index).is_some() => {
-                    let fp = self.field_place(place, ty, *index);
-                    let v = self.weak_value(fp, *t);
-                    let vp = self.place_of(v, *t);
-                    self.format_nested(buf, &vp, *t, child);
-                    self.drop_glue(vp, *t);
-                }
-                None => {
-                    let fp = self.field_place(place, ty, *index);
-                    // A field a constructor let escape unset shows `undefined`, as in Node
-                    // (unset_reads.rs).
-                    let after = self.when_unset(&fp, ty, *index, |lw| {
-                        lw.push_text(buf, "undefined");
-                    });
-                    self.format_nested(buf, &fp, *t, child);
-                    self.unset_join(after);
-                }
-            }
+            self.format_field(buf, (place, ty), (*index, n, *t), child);
         }
         self.push_hidden_accessors(buf, ty, child, ", ");
         self.push_text(buf, " }");
     }
 
+    /// The value of field `index` (shown as `n`, of type `t`) of the `ty` object at `place`, one
+    /// that isn't optional, at depth `child`.
+    pub(super) fn format_field(
+        &mut self,
+        buf: &Operand,
+        (place, ty): (&Place, TyId),
+        (index, n, t): (u32, &str, TyId),
+        child: &Operand,
+    ) {
+        match self.accessor_label(ty, index) {
+            Some(label) => self.push_text(buf, label),
+            // An error's `message` shows what a read gives (`error_message.rs`). Only a
+            // class has it, and a class's fields are never optional here.
+            None if n == "message" && self.error_message_hooked(ty) => {
+                self.format_error_message(buf, place, child);
+            }
+            // A weak field shows its target, or `null` once it is gone (weak_fields.rs).
+            None if self.cx.weak_field(ty, index).is_some() => {
+                let fp = self.field_place(place, ty, index);
+                let v = self.weak_value(fp, t);
+                let vp = self.place_of(v, t);
+                self.format_nested(buf, &vp, t, child);
+                self.drop_glue(vp, t);
+            }
+            None => {
+                let fp = self.field_place(place, ty, index);
+                // A field a constructor let escape unset shows `undefined`, as in Node
+                // (unset_reads.rs).
+                let after = self.when_unset(&fp, ty, index, |lw| {
+                    lw.push_text(buf, "undefined");
+                });
+                self.format_nested(buf, &fp, t, child);
+                self.unset_join(after);
+            }
+        }
+    }
+
     /// `before`, then the key `n` and its `: `. A symbol key whose description holds what line
     /// breaking reads as structure (a quote, a bracket, `, `) is kept as one piece, as a custom
     /// inspect's text is (std's `inspectAtom`).
-    fn push_key(&mut self, buf: &Operand, before: &str, n: &str) {
+    pub(super) fn push_key(&mut self, buf: &Operand, before: &str, n: &str) {
         let special = |c: char| " ,:<'\"`{[()]}".contains(c);
         let kept = n
             .strip_prefix("Symbol(")
@@ -490,7 +516,7 @@ impl FnLower<'_, '_> {
     /// The accessors `%o` lists for a class instance (`AdtDef::accessors`) as Node's
     /// `showHidden` writes them after its fields, `[f]: [Getter/Setter], [g]: [Getter]`; empty
     /// when it has none.
-    fn hidden_accessors(&self, ty: TyId) -> String {
+    pub(super) fn hidden_accessors(&self, ty: TyId) -> String {
         let TyKind::Adt(d, _) = self.cx.kind(ty) else {
             return String::new();
         };
@@ -508,7 +534,13 @@ impl FnLower<'_, '_> {
 
     /// After an object's fields, at `%o`'s depth (`child`, its fields'), `sep` and the accessors
     /// of its class ([`Self::hidden_accessors`]); nothing for a type without accessors.
-    fn push_hidden_accessors(&mut self, buf: &Operand, ty: TyId, child: &Operand, sep: &str) {
+    pub(super) fn push_hidden_accessors(
+        &mut self,
+        buf: &Operand,
+        ty: TyId,
+        child: &Operand,
+        sep: &str,
+    ) {
         if !self.hidden_on() {
             return;
         }

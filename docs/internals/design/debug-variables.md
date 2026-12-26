@@ -23,6 +23,12 @@ Variables are described only in debug (Cranelift) builds made for debugging: `ve
 `velt test --no-run`. `velt run` and `velt test` do not describe them, because keeping each
 described variable in a stack slot costs run time. Release builds are unchanged.
 
+Std's functions keep their names and lines but describe no variables: those were most of a
+program's, took half the time its debug information cost (21 of 42 ms for `http_hello`), and are
+hardly what anyone debugs. A function the program hands to std (a comparator for `sort`, a timer's callback) is the
+program's and described as such. `VELT_DEBUG_STD=1` in the build's environment describes std's
+too, to debug std itself.
+
 A variable is in scope from its declaration to the end of the block that declares it; parameters
 and the variables of a function's own block are in scope until the function ends. A debugger hides
 variables not yet declared and those of a finished loop.
@@ -73,6 +79,16 @@ it, and a function of n declarations in a row would need n² ranges. For code la
 source order, a function's scopes get at most a number of ranges proportional to its code
 (`scope_range_budget`); a variable that does not fit is placed in the scope around it, visible
 from before its declaration.
+
+A function's part (its entry with its variables, its lines, its blocks' ranges) is written by the
+thread that compiles it (`debug_info/finished.rs`), as bytes in which only what the object knows is
+open: the function's address, file numbers, the places of types, and the line the definition
+starts at. The object puts the parts and the types they name in one unit (`debug_info/unit.rs`).
+A function kept from an earlier build (`crates/velt_codegen_cl/src/kept/`) brings its part along:
+its variables name their types by `DebugTy::key`, and the program that is built describes them.
+Code of `http_hello` on 4 cores: 17 ms for the object instead of 38, against 4 to 11 ms more on the
+threads. The cost is size, 5.7% of a debug build of `todo_api`: texts are written where they are used
+instead of once in `.debug_str`, and steps between lines have a fixed width.
 
 ### LLDB formatters
 

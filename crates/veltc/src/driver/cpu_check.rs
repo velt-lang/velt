@@ -8,7 +8,7 @@
 //! leaves it to the backend, where it is 0.
 
 use velt_vir::simd::SimdCall;
-use velt_vir::vir::{Callee, Const, Operand, Program, Rvalue, Stmt, Terminator, Ty};
+use velt_vir::vir::{Callee, Const, Function, Operand, Program, Rvalue, Stmt, Terminator, Ty};
 
 /// The feature word bits of `required` (a mask over the start-up check's list of `target`'s
 /// architecture): arm64's sit above x86's.
@@ -20,40 +20,46 @@ fn word_bits(required: u32, target: &str) -> u64 {
 /// Replace every call of `velt_simd_cpu_required()` in `program` with the feature word bits of
 /// `required`, this build's CPU requirement for `target` (0 for the baseline).
 pub(super) fn fill(program: &mut Program, required: u32, target: &str) {
-    let value = word_bits(required, target);
-    let is_required = |program: &Program, callee: &Callee| match callee {
+    let mut funcs = std::mem::take(&mut program.funcs);
+    for func in &mut funcs {
+        fill_function(program, func, required, target);
+    }
+    program.funcs = funcs;
+}
+
+/// [`fill`] in `func`, a function of `program`, of which it reads the externs.
+pub(super) fn fill_function(program: &Program, func: &mut Function, required: u32, target: &str) {
+    let is_required = |callee: &Callee| match callee {
         Callee::Extern(id) => matches!(
             SimdCall::of_symbol(&program.ext(*id).symbol),
             Some(SimdCall::CpuRequired)
         ),
         _ => false,
     };
-    for fi in 0..program.funcs.len() {
-        for bi in 0..program.funcs[fi].blocks.len() {
-            let Terminator::Call {
-                callee, dest, next, ..
-            } = &program.funcs[fi].blocks[bi].term
-            else {
-                continue;
-            };
-            if !is_required(program, callee) {
-                continue;
-            }
-            let (dest, next) = (dest.clone(), *next);
-            let func = &mut program.funcs[fi];
-            if let Some(dest) = dest {
-                let c = Operand::Const(Const::Int(value.into()), Ty::U64);
-                func.blocks[bi]
-                    .stmts
-                    .push(Stmt::Assign(dest, Rvalue::Use(c)));
-                // The call's location goes to the statement, and stays the `goto`'s.
-                if let Some(locs) = func.locs.get_mut(bi) {
-                    let at = locs.last().copied().flatten();
-                    locs.insert(locs.len().saturating_sub(1), at);
-                }
-            }
-            func.blocks[bi].term = Terminator::Goto(next);
+    for bi in 0..func.blocks.len() {
+        let Terminator::Call {
+            callee, dest, next, ..
+        } = &func.blocks[bi].term
+        else {
+            continue;
+        };
+        if !is_required(callee) {
+            continue;
         }
+        let (dest, next) = (dest.clone(), *next);
+        if let Some(dest) = dest {
+            let value = word_bits(required, target);
+            let c = Operand::Const(Const::int(value.into()), Ty::U64);
+            func.blocks[bi]
+                .stmts
+                .push(Stmt::Assign(dest, Rvalue::Use(c)));
+            // The call's location goes to the statement, and stays the `goto`'s.
+            if let Some(locs) = func.locs.get_mut(bi) {
+                let at = locs.last().copied().flatten();
+                locs.insert(locs.len().saturating_sub(1), at);
+            }
+        }
+        func.blocks[bi].term = Terminator::Goto(next);
     }
 }
 

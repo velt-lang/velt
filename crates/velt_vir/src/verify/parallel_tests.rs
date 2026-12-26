@@ -34,7 +34,7 @@ fn program(n: usize) -> Program {
     let mut main = Function::new("velt_main".into(), vec![], Ty::I32, Linkage::Export);
     main.blocks.push(BasicBlock {
         stmts: vec![],
-        term: Terminator::Return(Operand::Const(Const::Int(0), Ty::I32)),
+        term: Terminator::Return(Operand::Const(Const::int(0), Ty::I32)),
     });
     p.funcs.push(main);
     p

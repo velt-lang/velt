@@ -67,7 +67,7 @@ impl<'a> Parser<'a> {
             self.check_fn_this(this_param, &body, in_object);
             return Ok(ExprKind::Function(Box::new(FnDecl {
                 sig,
-                body,
+                body: body.into(),
                 overloads: vec![],
             })));
         }
@@ -110,7 +110,7 @@ impl<'a> Parser<'a> {
                     };
                     return Ok(ExprKind::Function(Box::new(FnDecl {
                         sig,
-                        body,
+                        body: body.into(),
                         overloads: vec![],
                     })));
                 }

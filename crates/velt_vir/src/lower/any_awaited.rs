@@ -138,7 +138,7 @@ impl FnLower<'_, '_> {
     fn with_bit(&mut self, argc: Operand, bit: Operand) -> Operand {
         match (&argc, &bit) {
             (Operand::Const(Const::Int(n), _), Operand::Const(Const::Int(b), _)) => {
-                cint(n | b, Ty::U64)
+                cint(n.get() | b.get(), Ty::U64)
             }
             _ => self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::BitOr, argc, bit)),
         }

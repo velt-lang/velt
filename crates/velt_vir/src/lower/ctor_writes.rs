@@ -4,6 +4,11 @@
 //! called on it, a closure keeping it, a base constructor that does so), a name may refer to the
 //! field (`for (const { name } of all) this.name = v`), and the next `this.f = v` replaces what it
 //! refers to.
+//!
+//! A field's initializer that uses `this` is a method the constructor calls (velt_sema
+//! `init_this`). One that gives it away (`onClick = () => this.count++`) does so before the fields
+//! after it and the constructor's body are written, and before its own field is: that one's value
+//! may refer to the object.
 
 use rustc_hash::FxHashSet;
 use velt_sema::hir::{self, AdtKind, Callee, DefId, ExprKind as K, StmtKind as S, TyId, TyKind};
@@ -17,6 +22,9 @@ use super::Cx;
 pub(super) struct LateWrites {
     classes: FxHashSet<(DefId, String)>,
     names: FxHashSet<String>,
+    /// The fields of classes whose initializer runs when `this` was given away, or gives it away:
+    /// no name refers to an earlier value, but the value may be younger than the object.
+    inits: FxHashSet<(DefId, String)>,
 }
 
 /// A walk of a constructor's body in the order it runs.
@@ -30,17 +38,30 @@ struct Walk {
     inside: Vec<DefId>,
 }
 
+impl Walk {
+    fn of(this: hir::LocalId, known: bool, inside: Vec<DefId>) -> Self {
+        Walk {
+            this,
+            known,
+            found: Scan::default(),
+            inside,
+        }
+    }
+}
+
 impl<'h> Cx<'h> {
     /// Does some code write field `index` of a value of type `base` once others may see the
     /// value: `field_written`, or a constructor late?
     pub(super) fn field_rewritten(&mut self, base: TyId, index: u32) -> bool {
-        crate::lower::record::answer("field_rewritten", (base, index), || {
+        crate::lower::record::answer("field_rewritten", (base, index), |_| {
             self.find_field_rewritten(base, index)
         })
     }
 
     fn find_field_rewritten(&mut self, base: TyId, index: u32) -> bool {
-        self.field_written(base, index) || self.written_late(base, index)
+        self.field_written(base, index)
+            || self.written_late(base, index)
+            || self.initialized_late(base, index)
     }
 
     /// Does a constructor write field `index` of a value of type `base` late? Asked after
@@ -63,17 +84,98 @@ impl<'h> Cx<'h> {
         }
     }
 
+    /// Is the value that the initializer of field `index` of class type `base` gives possibly younger
+    /// than the object (`LateWrites::inits`)?
+    fn initialized_late(&mut self, base: TyId, index: u32) -> bool {
+        let Some(w) = self.field_writes.clone() else {
+            return true;
+        };
+        let TyKind::Adt(d, _) = self.kind(base) else {
+            return false;
+        };
+        (self.field_root(d, index))
+            .is_none_or(|(root, name)| w.late.inits.contains(&(root, name.to_string())))
+    }
+
+    /// Add the fields that initializers of class `d` write late to `out`.
+    pub(super) fn scan_late_inits(&mut self, d: DefId, a: &'h hir::AdtDef, out: &mut LateWrites) {
+        if a.kind != AdtKind::Class || !self.inits_give_this(d) {
+            return;
+        }
+        let mut known = false;
+        let mut late = vec![];
+        for (i, f) in a.fields.iter().enumerate() {
+            if let Some(e) = &f.default {
+                known |= self.init_gives_this(e);
+                if known {
+                    late.push(i as u32);
+                }
+            }
+        }
+        // An inherited field's own initializer in a subclass: which of them run first isn't asked.
+        late.extend(a.inherited_inits.iter().map(|i| i.field));
+        for i in late {
+            if let Some((root, name)) = self.field_root(d, i) {
+                out.inits.insert((root, name.to_string()));
+            }
+        }
+    }
+
+    /// Does an initializer of a field of class `d` or its base classes give `this` away?
+    fn inits_give_this(&mut self, d: DefId) -> bool {
+        let mut at = Some(d);
+        while let Some(d) = at {
+            let a = self.adt_def(d);
+            let inherited = a.inherited_inits.iter().map(|i| &i.init);
+            let mut all = (a.fields.iter())
+                .filter_map(|f| f.default.as_ref())
+                .chain(inherited);
+            if all.any(|e| self.init_gives_this(e)) {
+                return true;
+            }
+            at = match a.base.map(|t| self.raw_kind(t)) {
+                Some(TyKind::Adt(b, _)) => Some(*b),
+                _ => None,
+            };
+        }
+        false
+    }
+
+    /// Does initializer `e` give the object it is for away?
+    fn init_gives_this(&mut self, e: &hir::Expr) -> bool {
+        if let K::Call {
+            callee: Callee::Def(d, _),
+            args,
+        } = &e.kind
+        {
+            let hir = self.hir;
+            if let ([_], hir::Def::Fn(f)) = (&args[..], hir.def(*d)) {
+                if velt_sema::is_init_method(&f.name) {
+                    return (f.params.first()).is_none_or(|this| {
+                        let mut w = Walk::of(this.local, false, vec![]);
+                        self.late_block(&f.body.block, &mut w);
+                        w.known
+                    });
+                }
+            }
+        }
+        let mut gives = false;
+        children(e, &mut |x| gives |= self.init_gives_this(x));
+        gives
+    }
+
     /// Add what constructor `f` writes late to `out`.
     pub(super) fn scan_late_writes(&mut self, f: &'h hir::FnDef, out: &mut LateWrites) {
         let Some(this) = ctor_this(f) else {
             return;
         };
-        let mut w = Walk {
-            this,
-            known: false,
-            found: Scan::default(),
-            inside: vec![],
-        };
+        let known = (f.self_ty.map(|t| self.raw_kind(t)))
+            .and_then(|k| match k {
+                TyKind::Adt(d, _) => Some(*d),
+                _ => None,
+            })
+            .is_some_and(|d| self.inits_give_this(d));
+        let mut w = Walk::of(this, known, vec![]);
         self.late_block(&f.body.block, &mut w);
         let (classes, names) = w.found.fields();
         out.classes.extend(classes);
@@ -89,12 +191,8 @@ impl<'h> Cx<'h> {
         let Some(this) = ctor_this(f).filter(|_| !inside.contains(&def)) else {
             return true;
         };
-        let mut w = Walk {
-            this,
-            known: false,
-            found: Scan::default(),
-            inside: inside.iter().copied().chain([def]).collect(),
-        };
+        let inside = inside.iter().copied().chain([def]).collect();
+        let mut w = Walk::of(this, false, inside);
         self.late_block(&f.body.block, &mut w);
         w.known
     }

@@ -398,3 +398,81 @@ fn a_package_closure_crosses_only_where_the_package_hands_it_over() {
         assert!(e.contains("modifies captured `seen`"), "{uses}: {e}");
     }
 }
+
+/// What a task is given is followed back only through values that can hold a function. A text or an
+/// object of numbers holds none, and says nothing of what a function that stores in an `any` puts
+/// in others it gets (`put`); an object that has a function may, and so may one of a subclass.
+#[test]
+fn a_value_that_holds_no_function_takes_nothing_across() {
+    let program = |kind: &str, make: &str| {
+        // (Any `Set` may be one of a class that extends it, where there is one.)
+        let bag = match make.contains("Bag") {
+            true => {
+                "class Bag extends Set<number> {
+                   run: () => Promise<void>;
+                   constructor(f: () => Promise<void>) { super(); this.run = f; }
+                 }"
+            }
+            false => "",
+        };
+        format!(
+            "type Named = {{ name: string; run: () => Promise<void> }};
+             type Plain = {{ side: f64; box: readonly [f64, f64]; lands: readonly i64[] }};
+             type Kind = \"a\" | 1 | true;
+             class Base {{ n = 1; }}
+             class Holds extends Base {{
+               run: () => Promise<void>;
+               constructor(f: () => Promise<void>) {{ super(); this.run = f; }}
+             }}
+             {bag}
+             class Alone {{ n = 1; next: Alone | null = null; }}
+             function put(o: any, k: string, v: any): void {{ if (typeof o === \"object\") {{ o[k] = v; }} }}
+             async function work(x: {kind}): Promise<void> {{ console.log(typeof x); }}
+             async function send(x: {kind}): Promise<void> {{ put(x, \"n\", 1); await spawn(work(x)); }}
+             async function main() {{
+               let n = 0;
+               const job = async (): Promise<void> => {{ n += 1; }};
+               const named: Named = {{ name: \"x\", run: job }};
+               const kept: any = {{}};
+               put(kept, \"job\", named);
+               const it: {kind} = {make};
+               await send(it);
+               await job();
+               console.log(n);
+             }}"
+        )
+    };
+    let mut wrong = vec![];
+    for (kind, make) in [
+        ("string", "\"text\""),
+        ("number", "1.5"),
+        ("i64", "1"),
+        ("boolean", "true"),
+        ("string | null", "\"text\""),
+        ("string | number", "\"text\""),
+        ("Kind", "\"a\""),
+        ("number[]", "[1.5]"),
+        ("Plain", "{ side: 1.0, box: [1.0, 2.0], lands: [1] }"),
+        ("Plain[]", "[{ side: 1.0, box: [1.0, 2.0], lands: [1] }]"),
+        ("Alone", "new Alone()"),
+        ("Set<string>", "new Set<string>()"),
+        ("Record<string, number>", "{ a: 1 }"),
+    ] {
+        let (p, d) = common::programs::load_src(&program(kind, make)).check();
+        if p.is_none() {
+            wrong.push(format!("{kind} is refused: {} errors", d.len()));
+        }
+    }
+    for (kind, make) in [
+        ("Named", "named"),
+        ("any", "named"),
+        ("Base", "new Holds(job)"),
+        ("Set<number>", "new Bag(job)"),
+    ] {
+        let e = err_src(&program(kind, make));
+        if !e.contains("modifies captured `n`") {
+            wrong.push(format!("{kind}: {e}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
