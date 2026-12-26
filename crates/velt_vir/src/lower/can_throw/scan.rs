@@ -2,6 +2,7 @@
 //! makes values.
 
 use rustc_hash::FxHashSet;
+use velt_common::Span;
 use velt_sema::hir::{
     AdtKind, Block, Callee, Def, DefId, DynMemberKind, Expr, ExprKind as E, Intrinsic as I,
     LocalId, Mentions, Pat, PatKind, Program, StmtKind as S, TyId, TyKind,
@@ -175,12 +176,24 @@ impl<'p> Scan<'p, '_> {
     pub(super) fn block(&mut self, b: &Block) {
         for s in &b.stmts {
             if self.p.throwing_ops.contains(&s.span) {
-                self.source(Source::Always);
+                self.source(match &s.kind {
+                    S::Expr(e) => self.op(e, s.span),
+                    _ => Source::Always,
+                });
             }
             self.stmt(&s.kind);
         }
         if let Some(e) = &b.value {
             self.value(e);
+        }
+    }
+
+    /// What `e`, an operation velt_sema counts at `at`, throws by. Where each function type has an
+    /// error type of its own, a call through an `any` throws by what velt_sema says of all.
+    fn op(&self, e: &Expr, at: Span) -> Source {
+        match self.p.types.one_error.is_some() && super::held::is_any_call(e, at) {
+            true => Source::Held,
+            false => Source::Always,
         }
     }
 
@@ -265,7 +278,7 @@ impl<'p> Scan<'p, '_> {
 
     pub(super) fn value(&mut self, e: &Expr) {
         if self.p.throwing_ops.contains(&e.span) {
-            self.source(Source::Always);
+            self.source(self.op(e, e.span));
         }
         if let Some(w) = &mut self.walked {
             walk(self.p, w, e);
@@ -428,6 +441,9 @@ impl<'p> Scan<'p, '_> {
                 // What is done with an `any` may run any code, or refuse with a `TypeError`.
                 if quiet(*i) {
                     return;
+                }
+                if matches!(i, I::AnyCall | I::AnyApply) && self.p.types.one_error.is_some() {
+                    return self.source(Source::Held);
                 }
                 if self.any(ret) || args.iter().any(|a| self.any(a.ty)) {
                     self.source(Source::Always);

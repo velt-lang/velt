@@ -21,6 +21,7 @@
 //!   function type, its values the generators of the functions that give it.
 
 mod ask;
+mod held;
 #[cfg(test)]
 mod missing;
 mod promises;
@@ -64,6 +65,8 @@ enum Source {
     Promise(TyId),
     /// An operation on an `any` that may run an accessor or a trap of the program.
     Getter,
+    /// A call through an `any` (held.rs).
+    Held,
     /// The text of an object, which its `toString` may write.
     Text,
     /// A call through a slot of an interface, or of a class (of the class that has it first).
