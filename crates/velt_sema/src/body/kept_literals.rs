@@ -280,6 +280,11 @@ impl KeptLiterals {
             || !self.groups.is_empty()
     }
 
+    /// Does the value at `span` ask for literal types?
+    fn asked_at(&self, span: Span) -> bool {
+        self.asked.iter().any(|a| a.at == Some(span))
+    }
+
     /// Does the group at `span`, in a literal, keep its `undefined` in this round? Notes it then.
     pub(crate) fn group_kept(&mut self, span: Span) -> bool {
         let kept = !self.all_group_texts && !self.group_texts.contains(&span);

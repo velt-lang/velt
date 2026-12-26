@@ -1,0 +1,128 @@
+// check: no leaks
+// An object literal with a `[Symbol.dispose]()` or `[Symbol.asyncDispose]()` method as a resource
+// (#4121), with no type written: the method sees `this` and the variables around it, and the literal
+// may have other members.
+function order() {
+  let open = 0;
+  using a = {
+    [Symbol.dispose]() {
+      console.log("a", open);
+    },
+  };
+  using b = {
+    name: "b",
+    n: 2,
+    [Symbol.dispose]() {
+      open++;
+      console.log("closed", this.name, this.n);
+    },
+  };
+  open++;
+  b.n = 5;
+  console.log("in", b.name, b.n);
+}
+
+order();
+
+const made = (n: string) => ({
+  n,
+  [Symbol.dispose]() {
+    console.log("made", n);
+  },
+});
+
+function loop(): string {
+  using a = made("a");
+  for (const i of [1, 2]) {
+    using c = made("c" + i);
+    if (i === 1) {
+      continue;
+    }
+    console.log("second");
+  }
+  return a.n;
+}
+
+console.log(loop());
+
+// Called as any method, as often as the program does.
+const o = {
+  v: 1,
+  [Symbol.dispose]() {
+    console.log("o", this.v);
+  },
+};
+o[Symbol.dispose]();
+o.v = 2;
+o[Symbol.dispose]();
+{
+  using p = o;
+  p.v = 3;
+}
+const arrow = { [Symbol.dispose]: () => console.log("arrow") };
+{
+  using q = arrow;
+}
+
+const both = {
+  [Symbol.dispose]() {
+    console.log("sync");
+  },
+  async [Symbol.asyncDispose]() {
+    await null;
+    console.log("async");
+  },
+};
+{
+  await using x = both;
+}
+{
+  using x = both;
+}
+
+class Lock {
+  held = false;
+  take() {
+    this.held = true;
+    return {
+      [Symbol.dispose]: () => {
+        this.held = false;
+      },
+    };
+  }
+}
+
+const lock = new Lock();
+{
+  using taken = lock.take();
+  console.log(lock.held);
+}
+console.log(lock.held);
+
+// A generator that is left at a `yield`, and one that ends.
+function* steps(d: Disposable): Generator<number> {
+  using x = d;
+  using y = {
+    [Symbol.dispose]() {
+      console.log("step's own");
+    },
+  };
+  yield 1;
+  yield 2;
+}
+
+class Held implements Disposable {
+  [Symbol.dispose]() {
+    console.log("held");
+  }
+}
+
+for (const v of steps(made("left"))) {
+  console.log(v);
+  break;
+}
+for (const v of steps(new Held())) {
+  console.log(v);
+  break;
+}
+console.log([...steps(new Held())].length);
