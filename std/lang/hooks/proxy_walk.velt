@@ -57,7 +57,7 @@ function walked(x: any): any {
 // called on the proxy the loop walks.
 function given(method: any, self: any): any {
   if (typeof method === "function") {
-    return stdUsed("ThisFn") && THIS_FN_APPLY in method
+    return (stdUsed("ThisFn") || stdUsed("fnMethods")) && THIS_FN_APPLY in method
       ? method[THIS_FN_APPLY](self, [])
       : method();
   }
