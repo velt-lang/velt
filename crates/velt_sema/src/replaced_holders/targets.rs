@@ -12,13 +12,14 @@
 //! nothing else names is dropped with an element taken out (`xs[1].s = xs.pop()!.s`, #5688). Its
 //! class is counted where the value may move an element the target is reached through.
 
+use rustc_hash::FxHashSet;
 use velt_common::Span;
 
 use super::effects_of;
 use super::{adt_kind, contains_itself, field_keys, field_name, has_params, is_class, text};
 use super::{Candidate, Layer, Scan};
 use crate::ctx::Ctx;
-use crate::hir::{AdtKind, Callee, Expr, ExprKind as E, Intrinsic, TyKind};
+use crate::hir::{AdtKind, Callee, Def, Expr, ExprKind as E, FnDef, Intrinsic, LocalId, TyKind};
 
 /// The assignment `place op= value` as a [`Candidate`], when its target lies in an object
 /// literal read as a field of another value and the right-hand side may run code.
@@ -94,6 +95,47 @@ pub(super) fn may_be_counted(cx: &Ctx, base: &Expr, value: &Expr) -> bool {
         });
     }
     runs
+}
+
+/// Is `base` a tuple or an object literal that a variable of `f` alone holds, which only `value`
+/// itself could assign while it is evaluated, and does not (`const o = make(); o.v = read();`)?
+/// `Program::may_assign` says no of such a candidate, whatever the rest of the program does.
+/// `captured`: what the closures of `f` capture, looked for once.
+pub(super) fn only_a_variable_holds(
+    cx: &Ctx,
+    f: &FnDef,
+    (base, value): (&Expr, &Expr),
+    captured: &mut Option<FxHashSet<LocalId>>,
+) -> bool {
+    let E::Local(l, _) = unnarrowed(base).kind else {
+        return false;
+    };
+    let own = f.body.locals.get(l.0 as usize).is_some_and(|d| !d.boxed)
+        && f.params.iter().all(|p| p.local != l);
+    if !own || is_class(cx, base.ty) {
+        return false;
+    }
+    let mut alone = true;
+    crate::visit_ref::exprs_in(value, &mut |e| {
+        if let E::Assign { place, .. } | E::CompoundAssign { place, .. } = &e.kind {
+            alone &= !matches!(place.kind, E::Local(x, _) if x == l);
+        }
+    });
+    // A closure that captures it may assign it.
+    alone && !(captured.get_or_insert_with(|| captured_in(cx, f))).contains(&l)
+}
+
+/// The variables of `f` that its closures capture.
+pub(super) fn captured_in(cx: &Ctx, f: &FnDef) -> FxHashSet<LocalId> {
+    let mut out = FxHashSet::default();
+    crate::visit_ref::exprs(&f.body.block, &mut |e| {
+        if let E::Closure(d) = e.kind {
+            if let Some(Some(Def::Fn(c))) = cx.defs.get(d.0 as usize) {
+                out.extend(c.captures.iter().map(|c| c.outer));
+            }
+        }
+    });
+    out
 }
 
 /// The assignment `place op= value` as a [`Candidate`], when its target lies in a tuple, or in an

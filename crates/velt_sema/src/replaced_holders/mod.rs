@@ -415,7 +415,8 @@ impl Visit for Rhs<'_, '_> {
 }
 
 /// Does the program assign into an object literal read as a field of another, or the value of
-/// code it runs into a tuple or another object literal (the shapes of a [`Candidate`])? Most programs do not, and then nothing else needs to be looked at.
+/// code it runs into a tuple or another object literal (the shapes of a [`Candidate`])? Most programs
+/// do not, and then nothing else needs to be looked at.
 fn any_candidate(cx: &mut Ctx) -> bool {
     let mut found = false;
     // In a check by units, std's code the program has (`lazy_std::walks`), asked before a
@@ -426,10 +427,13 @@ fn any_candidate(cx: &mut Ctx) -> bool {
             continue;
         };
         let std = is_std(cx, DefId(i as u32));
+        let mut captured = None;
         visit::exprs(&f.body.block, &mut |e: &Expr| {
             if let E::Assign { place, value } | E::CompoundAssign { place, value, .. } = &e.kind {
                 if let E::Field { base, .. } = &place.kind {
-                    found |= !std && may_be_counted(cx, base, value);
+                    found |= !std
+                        && may_be_counted(cx, base, value)
+                        && !targets::only_a_variable_holds(cx, f, (base, value), &mut captured);
                     found |= matches!(cx.ty.kind(base.ty), &TyKind::Adt(d, _)
                         if adt_kind(cx, d) == Some(AdtKind::Anon))
                         && matches!(unnarrowed(base).kind, E::Field { .. });
@@ -570,14 +574,7 @@ pub(crate) fn check(cx: &mut Ctx) {
             .any(|c| c.path.iter().any(|l| l.local.is_some()))
         {
             // A variable a closure captures may be assigned by it.
-            let mut captured: FxHashSet<LocalId> = FxHashSet::default();
-            visit::exprs(&f.body.block, &mut |e: &Expr| {
-                if let E::Closure(d) = e.kind {
-                    if let Some(Some(Def::Fn(c))) = cx.defs.get(d.0 as usize) {
-                        captured.extend(c.captures.iter().map(|c| c.outer));
-                    }
-                }
-            });
+            let captured = targets::captured_in(cx, f);
             for c in &mut candidates[first..] {
                 for l in &mut c.path {
                     if l.local.is_some_and(|x| captured.contains(&x)) {
