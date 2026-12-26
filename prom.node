@@ -1,0 +1,13 @@
+pending, both await 56
+settled, both await 56
+awaited after the spawn 65
+three tasks, one promise 2 4 6 2
+strings a long word on the heap 1+b26
+rejects, both told own no luck, task no luck
+in an array 6 9123
+in an object 7 o8
+task ends first, promise later 14
+maker is done with it 7
+spawned in a spawned one 73
+a promise of a spawned call 89
+many 5690
