@@ -1,0 +1,4 @@
+<<<<<<< HEAD
+=======
+Uncaught TypeError: the value is not a number (it is undefined)
+>>>>>>> claude/faults-leave-functions

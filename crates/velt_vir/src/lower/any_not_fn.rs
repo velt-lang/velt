@@ -35,6 +35,8 @@ impl FnLower<'_, '_> {
     /// `throw new TypeError(msg)` to the `catch` that takes it (module docs), ending the block;
     /// `false`, with nothing emitted, where none does.
     pub(super) fn throw_type_error(&mut self, msg: &str) -> bool {
+        // A symbol key shows as Node writes it (as in a stop's text, `panic_lit`).
+        let msg = &msg.replace("\u{ffff}Symbol(", "Symbol(");
         let Some((_, te)) = self.type_error_routed() else {
             return false;
         };

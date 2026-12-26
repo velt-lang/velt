@@ -25,10 +25,7 @@ impl FnLower<'_, '_> {
         // (Std's code hands it on too.)
         let routes = std::mem::replace(&mut self.cast_routes, true);
         let thrown = match (&msg.kind, text.strip_prefix("TypeError: ")) {
-            // A symbol key shows as Node writes it (`panic_lit`).
-            (E::Lit(Lit::Str(_)), Some(text)) => {
-                self.throw_type_error(&text.replace('\u{ffff}', ""))
-            }
+            (E::Lit(Lit::Str(_)), Some(text)) => self.throw_type_error(text),
             _ => self.throw_stop_text(msg),
         };
         self.cast_routes = routes;
