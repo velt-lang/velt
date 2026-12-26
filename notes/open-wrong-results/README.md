@@ -17,6 +17,17 @@ Linux x86-64, debug and `--release`, beside Node 22.24. The compiler itself was 
 | 2b. still wrong with a message (26), or silent but very rare (5) | 31 |
 | 2c. others: rare or cosmetic, sizes, not tried | 6 |
 
+## Since then: main at 9c460a573d, 26 December
+
+By the state of the issues and pull requests; the programs were run again only for section 1 (on `ca0874849d`, all right in debug and `--release`).
+
+- **Section 1 is closed**, all 22 issues.
+- **Closed too**, with batches 9 and 10: #6381, #6958, #6990, #7091, #7177, #7208, #7252, #7404, #7409, #7418.
+- **66 issues of sections 1b, 2a, 2b and 2c are open.** With an open pull request: #5849 (#7235), #5909 (#6863), #6860 (#6907), #6861 (#7012), #6877 (#6988), #6938 (#7489), #6939 (#7086), #6956, #7094 and #7188 (#7502), #7276 (#7317, #7471), #7321 (#7444), #7326, #7360 and #7394 (#7487), #7424 (#7413), #7440 (#7495), #7446 (#7485), #7452 (#7468).
+- **Of the list for 0.7.0** #6958, #7091, #7252 and #7418 are done. Open with a pull request: #6860, #6877, #7321, #7452. Open without one: #5794, #6553, #6973, #7055, #7103, #7243, #7310, #7362, #7376.
+- #6956 was worse than its row says: a generic function with two kinds of thrown error did not compile at all, also for `e.message`. #7188 too: `class UiEvent extends Event { kind = "ui" }` was refused.
+- #7029 and the `break` of #4121 are larger than their "S": the walk of #7029 may not load `Proxy`, and a loop that is left has no way yet to pass on what the generator's end throws. Take both as M.
+
 ## 1. Fixed on this commit
 
 | issue | shown by | was mended by |
