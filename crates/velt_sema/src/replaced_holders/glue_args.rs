@@ -193,6 +193,8 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::AnyRecordSymbols
         | I::AnySymbolField
         | I::AnyProxyTarget
+        | I::AnyAccessor
+        | I::AnyHasAccessor
         | I::AnyZeroSign
         | I::NoteStdUse
         | I::StdUsed
@@ -219,6 +221,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::PromiseWiden
         | I::PromiseSame
         | I::PromiseLazy
+        | I::PromisesHandled
         | I::PerfNow
         | I::IsTypedProxy
         | I::KeepsKeys

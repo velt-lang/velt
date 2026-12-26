@@ -1,0 +1,10 @@
+6 12 7 instance
+12 12 14 40 40
+set 3,set 5,set 6,set 11,set 12,set 13,set 14,set 40
+40 39 39 [ 39, 78 ]
+abc 3 3 base/derived base base+base/derived
+none
+true default 1
+broken
+limit -1
+11

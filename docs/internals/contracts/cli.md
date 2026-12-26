@@ -502,7 +502,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   `<target dir>/velt-build-cache`, limit 500M from `.cargo/config.toml`); the root gets a
   `CACHEDIR.TAG` on the first write when it is new, empty or holds only what the cache makes (a
   directory with other files is used, never adopted), and `velt clean --cache` and garbage
-  collection act only on a root that has it, removing only layout directories, `warm/` and the
+  collection act only on a root that has it, removing only layout directories, `warm/`,
+  `generate-host/` (source generators' hosts, counted and collected by the time of their `lock`) and the
   marker (the root too when it is then empty); layout `v5/<kind>/` (keys are BLAKE3 hashes)
   with kinds `cl` (Cranelift compiled functions, Cranelift's incremental-cache key with the
   Cranelift version), `stdfn` (the std cache below: objects of single std functions, file
@@ -640,7 +641,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   Executables the std cache serves (above; not `VELT_STD_OBJECT=0`), WebAssembly executables
   (debug or release, not `--report numbers` or `--host`; the objects `prebuilt::for_target` picks:
   every module's but `NATIVE_ONLY`'s, one object of the executor for its modules and
-  module_blocks.velt, and on a JS host none of `C_CALLERS`') and `velt check` (as a debug build)
+  module_blocks.velt, and on a JS host none of `C_CALLERS`'; natively the executor's object is
+  for debug builds only) and `velt check` (as a debug build)
   look up, for each on-demand std module with a `prebuilt` hook that the
   check calls by `hookCall`, its object in the build cache (kind `stdhook`), under a manifest
   `<cache>/warm/hooks/<hex>`: `<hex>` is BLAKE3 over the header `velt prebuilt hook module 1`,
@@ -800,7 +802,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   supervisor. It watches every file the build read (std and path dependencies included) plus
   `package.velt`/`velt.lock.json`, and new source files (`.velt`, `.ts`, `.tsx`) in their
   directories (OS file notifications, checked against mtime and length; polling every 10 ms where
-  notifications fail or with `VELT_DEV_POLL=1`; 30 ms settle). The first start prints `velt dev:
+  notifications fail or with `VELT_DEV_POLL=1`; reported after 30 ms of quiet, for a hot swap 2 ms; a file
+  saved with the text the last build read is no change). The first start prints `velt dev:
   started in <n> ms`. On a change it builds the new version while the old one keeps running: a
   failed build prints its diagnostics and `velt dev: build failed (the previous version keeps
   running); waiting for changes`; a good one stops the old version (a stop request: SIGTERM on
@@ -926,7 +929,7 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   links that file in place (with the cache on too: it is not copied into the cache). The
   statistics then say `velt: prebuilt hooks: <module>: object found (shipped)`.
 - `cache generator-host --out <dir>` (additive; for packaging a release, not in `velt help`):
-  builds one generator host with all of std's generators (JSON's, `velt/db`'s, deep equality's)
+  builds one generator host with all of std's generators (JSON's, deep equality's)
   from the std this `velt` finds, in a build cache of its own (the user's is neither read nor
   written), and writes `<dir>/<host triple>/<source key>/host` (`host.exe` on Windows) and its
   `manifest`, `<dir>` being a toolchain's `lib/generate-host`; then `velt: wrote the generator
@@ -979,6 +982,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   install the C libraries packages build from `sources` or a `crate` for the target (prebuilt and
   verified, or built for path packages, and for missing targets as `$VELT_NATIVE_FROM_SOURCE` says:
   C sources with zig, a crate with cargo, which runs the crate's build scripts);
+  the first build for a target with zig's cache prints
+  `Building the C runtime for <triple>, kept for later builds (this can take a few minutes)`;
   `add`/`install`/`update` print one
   `Native: `<pkg>` <ver> runs native code (prebuilt, checksum verified, <triple>)` line per package
   with a prebuilt bundle. `native build` writes the current package's bundle

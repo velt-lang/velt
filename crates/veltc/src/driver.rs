@@ -235,12 +235,19 @@ pub struct Session {
     /// (`all_std::load`): the check is a whole-program check instead (`CheckScope::whole`), whose
     /// load reports again what that one did. The number of diagnostics before that load.
     pub units_unserved: Option<usize>,
+    /// The globals the program's load left out ([`velt_loader::LaterGlobals`]), and those of them
+    /// the code its generators wrote uses, which `sema_stage` loads up front.
+    pub(crate) later_globals: velt_loader::LaterGlobals,
+    pub(crate) globals_wanted: Vec<String>,
     /// All loaded source files.
     pub sm: SourceMap,
     /// Diagnostics from every stage so far.
     pub diagnostics: Diagnostics,
     /// Per-stage wall-clock times.
     pub timings: Vec<(&'static str, Duration)>,
+    /// What the process had used when this session started, for the timings of a `velt dev` reload
+    /// ([`Session::of_reload`]); nothing for a process's first session.
+    pub(crate) before: memory::Before,
     /// The compiler's memory at the end of each stage, printed with `--timings`.
     pub memory: Vec<(&'static str, memory::Reading)>,
     /// When each stage ended and when its data was freed.
@@ -561,6 +568,11 @@ fn lower_checked(
         cycle_sites: false,
         // A generator host's build prints nothing: its types are not the program's (#3633).
         debug_report: !sess.generator_build,
+        executor_object: dest != VirFor::Jit
+            && velt_common::std_hooks::prebuilt::executor_object(
+                velt_codegen_llvm::is_wasm(&target),
+                opts.release,
+            ),
         asked: std_cache::asked::wanted().then_some(&asked),
     };
     let mut dev_opt = None;

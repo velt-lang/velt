@@ -97,7 +97,7 @@ impl FnLower<'_, '_> {
                 let slots = vec![ua.clone(), ub.clone()];
                 let arr = self.content_with(bxp, aty, ViewSync::Slots(slots));
                 let r = self.swap_elems(&arr, aty, (ia, ta), (ib, tb));
-                self.view_flush(bx, aty, ViewFlush::Slots(vec![ua, ub]));
+                self.view_flush(bx, aty, ViewFlush::Stored(vec![ua, ub]));
                 r
             }
             _ => {

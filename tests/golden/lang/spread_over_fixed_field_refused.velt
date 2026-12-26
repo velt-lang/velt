@@ -1,0 +1,70 @@
+// The spread brings another value for a field whose type has only one: Node's object has that value,
+// which the type can't hold, so each is a `TypeError`, never the value written before the spread.
+enum Only {
+  One = 3,
+}
+
+const at =
+  { x: 1, s: "no", n: 6, b: false, z: 4, w: undefined, u: null, v: 0, e: 0 } as any as {
+    x: number;
+  };
+
+const said: string[] = [];
+
+function refused(name: string, e: unknown): void {
+  said.push(`${name}: ${(e as Error).message}`);
+}
+
+try {
+  const o: { s: "yes"; x: number } = { s: "yes", ...at };
+  said.push(o.s);
+} catch (e) {
+  refused("s", e);
+}
+try {
+  const o: { n: 5; x: number } = { n: 5, ...at };
+  said.push(`${o.n}`);
+} catch (e) {
+  refused("n", e);
+}
+try {
+  const o: { b: true; x: number } = { b: true, ...at };
+  said.push(`${o.b}`);
+} catch (e) {
+  refused("b", e);
+}
+try {
+  const o: { z: null; x: number } = { z: null, ...at };
+  said.push(`${o.z}`);
+} catch (e) {
+  refused("z", e);
+}
+try {
+  const o: { w: null; x: number } = { w: null, ...at };
+  said.push(`${o.w}`);
+} catch (e) {
+  refused("w", e);
+}
+try {
+  const o: { u: undefined; x: number } = { u: undefined, ...at };
+  said.push(`${o.u}`);
+} catch (e) {
+  refused("u", e);
+}
+try {
+  const o: { v: null | undefined; x: number } = { v: null, ...at };
+  said.push(`${o.v}`);
+} catch (e) {
+  refused("v", e);
+}
+try {
+  const o: { e: Only; x: number } = { e: Only.One, ...at };
+  said.push(`${o.e}`);
+} catch (e) {
+  refused("e", e);
+}
+console.log(said.join("\n"));
+// Written after the spread, or of a type that holds both, it is as in Node.
+const last: { x: number; s: "yes" } = { ...at, s: "yes" };
+const wide: { s: string; x: number } = { s: "yes", ...at };
+console.log(last.s, wide.s);

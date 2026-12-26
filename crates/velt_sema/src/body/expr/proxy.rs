@@ -210,7 +210,7 @@ impl FnCx<'_, '_> {
 
     /// Does what a proxy's traps throw here count as thrown by the body ([`Self::proxy_field_src`])?
     /// Else it ends the process as uncaught.
-    pub(super) fn proxy_errors_count(&mut self) -> bool {
+    pub(crate) fn proxy_errors_count(&mut self) -> bool {
         let m = self.module;
         if self.cx.fn_sites.seeds.proxy_fields_off || self.cx.scopes[m].is_std {
             return false;
@@ -406,13 +406,28 @@ impl FnCx<'_, '_> {
                 "preventExtensions",
             ];
             if changes.contains(&name) {
-                self.note_dynamic_write("", span);
+                // `Reflect.set(o, "k", v)` writes that field, any other one the call may name. (A
+                // delete needs no room for its key in the object: as one of any key.)
+                let key = match args {
+                    [o, k, _] if name == "set" && !matches!(o.kind, ast::ExprKind::Spread(_)) => {
+                        match &k.kind {
+                            ast::ExprKind::Lit(ast::Lit::Str(k)) => k.as_str(),
+                            _ => "",
+                        }
+                    }
+                    _ => "",
+                };
+                let unknown = key.is_empty() && !self.cx.scopes[self.module].is_std;
+                self.note_dynamic_write(key, span);
+                self.cx.object_impls.views.unknown_keys |= unknown;
             }
         }
     }
 
     /// Does the program's own code construct a `Proxy` anywhere (`new Proxy(...)`)? Then a
     /// value of a class or object type may be a typed proxy, whose keys its traps list.
+    /// An object literal with accessors that stands where data is expected counts as one: it is a
+    /// view of its own object (`crate::object_view_demand::Views::literals`).
     pub(crate) fn constructs_proxies(&mut self) -> bool {
         if let Some(b) = self.cx.object_copies.makes_proxies {
             return b;
@@ -432,6 +447,13 @@ impl FnCx<'_, '_> {
 }
 
 impl crate::ctx::Ctx<'_> {
+    /// [`FnCx::program_makes_proxies`] after the bodies are checked: may a frozen object be written,
+    /// or frozen, through a typed proxy or a view of it (`crate::freezable`)?
+    pub(crate) fn sees_through_objects(&mut self) -> bool {
+        self.object_impls.views.expected && self.loads_adt("Proxy")
+            || self.program_constructs_proxies()
+    }
+
     /// [`FnCx::constructs_proxies`] after the bodies are checked.
     pub(crate) fn program_constructs_proxies(&mut self) -> bool {
         if let Some(b) = self.object_copies.makes_proxies {
@@ -440,6 +462,10 @@ impl crate::ctx::Ctx<'_> {
         if !self.loads_adt("Proxy") {
             self.object_copies.makes_proxies = Some(false);
             return false;
+        }
+        if self.object_impls.views.literals_taken {
+            self.object_copies.makes_proxies = Some(true);
+            return true;
         }
         struct Find(bool);
         impl<'a> velt_syntax::visit::Visit<'a> for Find {
@@ -464,7 +490,12 @@ impl FnCx<'_, '_> {
     /// Can a value of type `t` be a typed proxy (a class instance or an object, not a record)
     /// in a program that makes proxies?
     pub(crate) fn may_be_typed_proxy(&mut self, t: hir::TyId) -> bool {
-        let object = match self.cx.ty.kind(t) {
+        self.data_object(t) && self.program_makes_proxies()
+    }
+
+    /// Is `t` a class instance's type or an object type of fields (not a record)?
+    pub(super) fn data_object(&mut self, t: hir::TyId) -> bool {
+        match self.cx.ty.kind(t) {
             hir::TyKind::Adt(d, _) => {
                 let d = *d;
                 self.record_args(t).is_none()
@@ -475,8 +506,7 @@ impl FnCx<'_, '_> {
                     })
             }
             _ => false,
-        };
-        object && self.program_makes_proxies()
+        }
     }
 
     /// `Object.keys(x)` / `for (k in x)` of a class instance or an object `x` that may be a

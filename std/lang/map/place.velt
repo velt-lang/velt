@@ -6,6 +6,7 @@
 import { holdsNull, inline, nullAs, share } from "velt/lang/intrinsics";
 import { mapLiveNull } from "velt/lang/map/live";
 import { MAX_ENTRIES } from "velt/lang/map/layout";
+import { sharedValue } from "velt/lang/map/slots";
 import { mapPositionOfSeq, mapSegmentAt } from "velt/lang/map/order";
 
 /** A place in a map's entries (see `MapCursor` for the fields), and whether the step found one. */
@@ -27,6 +28,11 @@ export function mapPlace<K, V>(m: Map<K, V>): MapPlace {
 /** The key of the entry at `c` (after a `mapStep` that found one). */
 export function mapKeyAtPlace<K, V>(m: Map<K, V>, c: MapPlace): K {
   return share(m.entryKeys[c.at]);
+}
+
+/** The value of the entry at `c`. */
+export function mapValueAtPlace<K, V>(m: Map<K, V>, c: MapPlace): V {
+  return sharedValue(m.entryValues[c.at]);
 }
 
 /** The place where a step from `c` is (in insertion order, including entries added since the walk

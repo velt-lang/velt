@@ -1,0 +1,298 @@
+//! The executor in Velt as one prebuilt object of native debug builds (velt_common
+//! `std_hooks/prebuilt.rs` `EXECUTOR`, #5249): where the build cache holds it, an async program
+//! calls its entry points and loads none of the executor; the object calls module_blocks.velt's
+//! and the stdout writer's objects, which the program links too. Same output with the object or
+//! without. A release build compiles the executor in, and so does a program that loads a std
+//! module holding executor internals (`AbortSignal`'s): its state would be in two copies.
+//! WebAssembly's: tests/prebuilt_executor_wasm.rs.
+
+use std::path::Path;
+use std::process::Output;
+
+mod no_window;
+mod test_dir;
+
+/// Tasks, timers, microtasks and module state, and lines printed by tasks and by `main`.
+const TASKS: &str = r#"let done = 0;
+const byName = new Map<string, number>();
+
+function sleep(ms: number): Promise<void> {
+  return new Promise<void>((resolve) => {
+    setTimeout(() => resolve(), ms);
+  });
+}
+
+async function work(name: string, ms: number, after: Promise<number>): Promise<number> {
+  await sleep(ms);
+  await after;
+  done += 1;
+  byName.set(name, done);
+  console.log("done", name);
+  return ms * 2;
+}
+
+async function main() {
+  const start = performance.now();
+  const b = work("b", 10, Promise.resolve(0));
+  const c = work("c", 20, b);
+  const all = await Promise.all([work("a", 30, c), b, c]);
+  console.log(all, done, performance.now() - start >= 29);
+  queueMicrotask(() => console.log("microtask"));
+  await Promise.resolve();
+  const s = await Promise.allSettled([Promise.resolve(1), Promise.reject(new Error("x"))]);
+  console.log(s.map((r) => r.status).join(","), byName.get("a"));
+}
+"#;
+
+const TASKS_OUT: &str =
+    "done b\ndone c\ndone a\n[ 60, 20, 40 ] 3 true\nmicrotask\nfulfilled,rejected 3\n";
+
+/// The manifest of the packages below, which call the platform's C library.
+#[cfg(unix)]
+const C_PACKAGE: &str = r#"import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "callback",
+  version: "0.1.0",
+  native: { c: { c: { unchecked: true } } },
+};
+"#;
+
+/// A callback C calls on a thread it starts, and waits for: std reaches the executor by hook, without async code.
+#[cfg(unix)]
+const CALLBACK: &str = r#"import { CFunction, CallbackContext, NativeCallback, Out, Ptr } from "velt/ffi";
+
+type Start = (ctx: CallbackContext) => Ptr<void> | null;
+
+declare c("c") function pthread_create(
+  t: Out<u64>,
+  attr: null,
+  start: CFunction<Start>,
+  ctx: CallbackContext,
+): i32;
+declare c("c") function pthread_join(t: u64, result: null): i32;
+
+let calls = 0;
+
+function onThread(): void {
+  using cb = new NativeCallback<Start>(
+    () => {
+      console.log("called");
+      return null;
+    },
+    { thread: "any" },
+  );
+  const t = new Out<u64>(0);
+  // SAFETY: the thread runs the callback once and is joined before `cb` is disposed.
+  unsafe {
+    pthread_create(t, null, cb.fn, cb.context);
+    pthread_join(t.value, null);
+  }
+  calls += 1;
+}
+"#;
+
+/// An error thrown out of a function C calls: the executor reports it and ends the process.
+#[cfg(unix)]
+const C_THROWS: &str = r#"import { CFunction, Ptr } from "velt/ffi";
+
+declare c("c") function qsort(
+  base: i32[],
+  n: usize,
+  size: usize,
+  cmp: CFunction<(a: Ptr<void>, b: Ptr<void>) => i32>,
+): void;
+
+function picky(a: Ptr<void>, b: Ptr<void>): i32 {
+  throw new RangeError("not compared");
+}
+
+function main() {
+  console.log("sorting");
+  const xs: i32[] = [2, 1];
+  // SAFETY: `xs` has 2 elements of 4 bytes, which qsort only permutes.
+  unsafe {
+    qsort(xs, 2, 4, picky);
+  }
+}
+"#;
+
+/// The same with an `AbortSignal`, whose module imports the executor's internals.
+const SIGNAL: &str = r#"async function main() {
+  const c = new AbortController();
+  setTimeout(() => c.abort(), 5);
+  await new Promise<void>((resolve) => {
+    setTimeout(() => resolve(), 10);
+  });
+  console.log(c.signal.aborted);
+}
+"#;
+
+/// An error nothing catches, thrown by a task: reported by the executor, with exit code 1.
+const FAILS: &str = r#"async function fail(): Promise<void> {
+  await null;
+  console.log("before");
+  throw new Error("boom");
+}
+
+async function main() {
+  await fail();
+  console.log("not reached");
+}
+"#;
+
+/// The debug backend shares no thread-local storage with an object on arm64 Windows
+/// (`velt_codegen_cl::has_thread_local_data`): the object is a miss there, and every program
+/// compiles the executor.
+const SHARES: bool = !cfg!(all(windows, target_arch = "aarch64"));
+
+const FILL: (&str, &str) = ("VELT_PREBUILT_HOOKS", "fill");
+const OFF: (&str, &str) = ("VELT_PREBUILT_HOOKS", "0");
+
+/// `velt build -v <args> a.velt` of `src` in `dir` with the build cache `dir/cache`, then the
+/// program run. The build's stderr, and what the program gave.
+fn velt(dir: &Path, src: &str, args: &[&str], env: &[(&str, &str)]) -> (String, Output) {
+    std::fs::write(dir.join("a.velt"), src).unwrap();
+    let exe = dir.join(if cfg!(windows) { "a.exe" } else { "a" });
+    let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
+    cmd.args(["build", "-v", "a.velt", "-o"])
+        .arg(&exe)
+        .args(args)
+        .current_dir(dir)
+        .env(
+            "VELT_STD",
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std"),
+        )
+        .env("VELT_BUILD_CACHE", dir.join("cache"))
+        .env("VELT_STD_OBJECT_STATS", "1")
+        .env("VELT_BUILD_STAMP", "off")
+        .env_remove("VELT_STD_OBJECT_FILL")
+        .env_remove("VELT_PREBUILT_HOOKS")
+        .envs(env.iter().copied());
+    let built = cmd.output().unwrap();
+    assert!(built.status.success(), "{}", text(&built.stderr));
+    let ran = no_window::command(&exe).current_dir(dir).output().unwrap();
+    (text(&built.stderr), ran)
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).replace("\r\n", "\n")
+}
+
+/// Fill the cache of `dir` with the objects an async program calls: the first build compiles the
+/// ones the executor's calls, whose own the second then compiles.
+fn fill(dir: &Path) -> String {
+    let first = velt(dir, TASKS, &[], &[FILL]).0;
+    first + &velt(dir, TASKS, &[], &[FILL]).0
+}
+
+/// Did the build find the executor's object: named by whichever of its modules it asked for first.
+fn linked(err: &str) -> bool {
+    err.lines().any(|l| {
+        (l.strip_prefix("velt: prebuilt hooks: std/lang/hooks/"))
+            .and_then(|m| m.strip_suffix(": object found"))
+            .is_some_and(|m| m.starts_with("sched") || m == "program_thread")
+    })
+}
+
+/// The std lines a `-v` build says it loaded.
+fn std_lines(err: &str) -> usize {
+    (err.lines())
+        .find_map(|l| l.strip_suffix(" std lines loaded"))
+        .and_then(|l| l.trim_start_matches("velt:").trim().parse().ok())
+        .unwrap_or_else(|| panic!("no std line count in\n{err}"))
+}
+
+/// With the object in the cache a debug build calls it and loads none of the executor; the
+/// program prints what it prints without. A release build never does.
+#[test]
+fn an_async_program_calls_the_executor_s_object_in_a_debug_build() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    let (off, ran) = velt(dir, TASKS, &[], &[OFF]);
+    assert_eq!(text(&ran.stdout), TASKS_OUT);
+    let filled = fill(dir);
+    let (served, ran) = velt(dir, TASKS, &[], &[]);
+    assert_eq!(text(&ran.stdout), TASKS_OUT, "{}", text(&ran.stderr));
+    assert_eq!(linked(&served), SHARES, "{served}\n--- the fill:\n{filled}");
+    if SHARES {
+        assert!(
+            std_lines(&served) + 15_000 < std_lines(&off),
+            "{} std lines with the object, {} without",
+            std_lines(&served),
+            std_lines(&off)
+        );
+    }
+    let (release, ran) = velt(dir, TASKS, &["--release"], &[]);
+    assert_eq!(text(&ran.stdout), TASKS_OUT);
+    assert!(!linked(&release), "{release}");
+}
+
+/// A program that loads the executor's internals with a module of its own keeps one copy of the
+/// executor: its own.
+#[test]
+fn a_program_with_executor_internals_links_no_executor_object() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    fill(dir);
+    let (err, ran) = velt(dir, SIGNAL, &[], &[]);
+    assert_eq!(text(&ran.stdout), "true\n");
+    assert!(!linked(&err), "{err}");
+}
+
+/// What ends the program goes through the object too: the report of an uncaught error, what was
+/// printed before it, and the exit code are those of a program without the object.
+#[test]
+fn an_uncaught_error_is_reported_as_without_the_object() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    fill(dir);
+    let (_, off) = velt(dir, FAILS, &[], &[OFF]);
+    let (err, on) = velt(dir, FAILS, &[], &[]);
+    assert_eq!(linked(&err), SHARES, "{err}");
+    assert_eq!(text(&on.stdout), "before\n");
+    assert_eq!(text(&on.stderr), text(&off.stderr));
+    assert!(text(&on.stderr).contains("boom"), "{}", text(&on.stderr));
+    assert_eq!((on.status.code(), off.status.code()), (Some(1), Some(1)));
+}
+
+/// A program that gives C a callback and has no async code reaches the executor by hook alone: it
+/// links the object and the ones that calls. One that then reads a file on the blocking pool,
+/// whose module is the executor's own, is checked again and compiles the executor.
+#[cfg(unix)]
+#[test]
+fn a_program_with_a_c_callback_links_the_object_unless_it_loads_the_executor() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    std::fs::write(dir.join("package.velt"), C_PACKAGE).unwrap();
+    let alone =
+        format!("{CALLBACK}\nfunction main() {{\n  onThread();\n  console.log(calls);\n}}\n");
+    fill(dir);
+    for hooks in [&[][..], &[OFF]] {
+        let (err, ran) = velt(dir, &alone, &[], hooks);
+        assert_eq!(text(&ran.stdout), "called\n1\n", "{}", text(&ran.stderr));
+        assert_eq!(linked(&err), hooks.is_empty(), "{err}");
+    }
+    for hooks in [&[][..], &[OFF]] {
+        let (err, ran) = velt(dir, C_THROWS, &[], hooks);
+        assert_eq!(text(&ran.stdout), "sorting\n");
+        assert_eq!(
+            text(&ran.stderr),
+            "Uncaught RangeError: not compared at a.velt:11:3\n"
+        );
+        assert_eq!(ran.status.code(), Some(1));
+        assert_eq!(linked(&err), hooks.is_empty(), "{err}");
+    }
+    let reads = format!(
+        "import {{ readFile }} from \"velt/fs\";\n{CALLBACK}\nasync function main() {{\n  \
+         onThread();\n  const text = await readFile(\"a.velt\");\n  \
+         console.log(calls, text.length > 0);\n}}\n"
+    );
+    let (_, ran) = velt(dir, &reads, &[], &[]);
+    assert_eq!(
+        text(&ran.stdout),
+        "called\n1 true\n",
+        "{}",
+        text(&ran.stderr)
+    );
+}
