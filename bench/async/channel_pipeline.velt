@@ -9,7 +9,7 @@ async function produce(ch: Channel<i64>, id: i64): Promise<void> throws ChannelC
 }
 
 async function closeWhenDone(
-  producers: Promise<void, ChannelClosed>[],
+  producers: Promise<void>[],
   ch: Channel<i64>,
 ): Promise<void> throws ChannelClosed {
   await Promise.all(producers);
@@ -18,7 +18,7 @@ async function closeWhenDone(
 
 async function main() {
   const ch = channel<i64>(1024);
-  const producers: Promise<void, ChannelClosed>[] = [];
+  const producers: Promise<void>[] = [];
   for (let id = 0; id < 4; id++) {
     producers.push(spawn(produce(ch, id)));
   }

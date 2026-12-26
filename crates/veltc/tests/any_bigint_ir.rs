@@ -84,7 +84,7 @@ fn every_way_into_an_any_brings_it() {
         "const a: any = structuredClone({ v: BigInt(3) }).v;",
         "const m: any = new Map<string, bigint>([[\"k\", BigInt(3)]]);\nconst a: any = m.get(\"k\");",
         "const p: any = new Proxy({} as any, { get: () => BigInt(3) });\nconst a: any = p.v;",
-        "let a: any = 0;\ntry {\n  throw BigInt(3);\n} catch (e) {\n  a = e;\n}",
+        "let a: any = 0;\ntry {\n  throw new Error(\"big\", { cause: BigInt(3) });\n} catch (e) {\n  a = e.cause;\n}",
         "async function f(): Promise<bigint> {\n  return BigInt(3);\n}\nconst p: any = f();\nconst a: any = await p;",
         "const a: any = { valueOf: () => BigInt(3) };",
     ] {

@@ -85,7 +85,7 @@ fn a_function_of_exactly_the_type_is_called_without_the_closure() {
     let v = vir(SRC);
     let start = v
         .lines()
-        .position(|l| l.starts_with("fn#") && l.contains("_V4main()"))
+        .position(|l| l.starts_with("fn#") && l.contains(" _V4main("))
         .unwrap_or_else(|| panic!("no `main` in\n{v}"));
     let body: String = v
         .lines()
