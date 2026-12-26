@@ -63,6 +63,11 @@ impl Cx<'_> {
         self.generated_body(d, &canon).map(|body| (body, vec![]))
     }
 
+    /// Has `d` generated bodies, for some instance?
+    pub(super) fn is_generated(&mut self, d: DefId) -> bool {
+        !self.hir.generated().is_empty() && self.generated().fns.contains(&d)
+    }
+
     fn generated(&mut self) -> &Generated {
         if self.generated_canon.is_none() {
             // Work items carry canonical type arguments (one type per anonymous shape), which

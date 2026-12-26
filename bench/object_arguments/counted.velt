@@ -1,0 +1,29 @@
+// Row for #7470: as plain.velt, where other code makes the options' type a counted one: an object of
+// another shape is given as one.
+interface Look {
+  intensity?: number;
+  size?: number;
+}
+
+class Light {
+  intensity = 0;
+  size = 0;
+  set(p: Look): void {
+    if (p.intensity !== undefined) {
+      this.intensity = p.intensity;
+    }
+    if (p.size !== undefined) {
+      this.size += p.size;
+    }
+  }
+}
+
+const seen: any = { intensity: 2, more: 1 };
+const view: Look = seen;
+view.intensity = 3;
+
+const l = new Light();
+for (let i = 0; i < 10000000; i++) {
+  l.set({ intensity: i });
+}
+console.log(l.intensity, l.size, seen.intensity);

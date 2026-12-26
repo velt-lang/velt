@@ -113,6 +113,7 @@ mod fault_variants;
 mod field_absent;
 mod frozen_mark;
 mod kept;
+mod kept_params;
 mod passes;
 mod view_record;
 pub use boxing::CountedSeed;
@@ -184,6 +185,7 @@ mod for_of;
 mod for_of_shared;
 mod foreign;
 mod frame_envs;
+mod frame_literals;
 mod keep_pretest;
 mod known_branch;
 mod known_calls;
@@ -550,6 +552,8 @@ struct FnLower<'c, 'h> {
     /// The arguments being lowered (bit `i`: `args[i]`) that are the reader's containers a
     /// call changing the caller's containers changes (caller_stores.rs `kept_args_of`).
     kept_args: u64,
+    /// The literal lowered next has its box in the frame (frame_literals.rs).
+    framed: bool,
     /// The arguments being lowered (bit `i`: `args[i]`) the callee may change although they are
     /// passed `Borrow` (a modified param of a function also used as a value, call.rs
     /// `call_def`): they stay where they are, not held against later arguments.
