@@ -147,6 +147,7 @@ questions! {
         type_ops: TyId => TyId,
         upcasts: DefId => Vec<DefId>,
         cpu_targets: DefId => CpuTargets,
+        closure_changes: DefId => (bool, Vec<(String, Span)>),
         type_names: TyId => String,
         fresh_closures: DefId => FreshClosure,
         fn_wrappers: DefId => FnWrapped,
@@ -395,7 +396,12 @@ impl<T: Ord + Say> ListOf<'_, T> {
     }
 }
 
-impl Hooks<'_> {
+impl<'h> Hooks<'h> {
+    /// The set itself, for what no function asks (boxing/seed.rs).
+    pub(in crate::lower) fn set(self) -> &'h HookSet {
+        self.0
+    }
+
     #[inline]
     pub(super) fn contains(self, index: usize) -> bool {
         let yes = self.0.contains(index);

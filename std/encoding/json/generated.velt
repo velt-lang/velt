@@ -29,7 +29,6 @@ import { jsonKeyLeftOut, jsonKeyListPause, jsonKeyListResume } from "velt/encodi
 import { Reader } from "velt/encoding/json/reader";
 import {
   readerFinish,
-  readerMessage,
   readerReadBool,
   readerReset,
   readerSkipLookahead,
@@ -45,7 +44,13 @@ import {
   jsonThrew,
 } from "velt/lang/hooks/json_fault";
 import { jsonValueFromReader } from "velt/encoding/json/value_ops";
-import { JsonFail, jsonFailed, jsonMissing } from "velt/encoding/json/fail";
+import {
+  JsonFail,
+  jsonError,
+  jsonFailed,
+  jsonFailedIn,
+  jsonMissing,
+} from "velt/encoding/json/fail";
 import { readJsonAny } from "velt/encoding/json/read_any";
 import {
   readJsonAbsent,
