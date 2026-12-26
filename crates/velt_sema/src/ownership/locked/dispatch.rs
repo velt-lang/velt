@@ -128,7 +128,7 @@ impl Dispatch {
                 return;
             }
             // A function given as a value (`fnAddress(neverPolled)`): a call that takes it reads
-            // its summary (`super::summary::passed_fns`).
+            // its summary (`super::gives::passed_fns`).
             if let E::FnRef(g, _) = &e.kind {
                 nameless = false;
                 found(*g);
