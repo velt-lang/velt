@@ -140,7 +140,7 @@ impl FnCx<'_, '_> {
 
     /// Where `typeof l === tag` holds and `l` (a local or field token of union `u`) is narrowed
     /// to members `vs`, some of them open: the `Class` fact reading it as the tag's type, when
-    /// that is a primitive the other members of `vs` are.
+    /// that is a primitive or a function type the other members of `vs` are.
     pub(crate) fn typeof_view(
         &mut self,
         l: LocalId,
@@ -176,6 +176,14 @@ impl FnCx<'_, '_> {
             [m] if self.cx.typeof_tag(*m) == tag => *m,
             _ => return None,
         };
+        // `Partial<S> | ((s: S) => Partial<S>)`: an object type known only per instantiation is no
+        // function, as in TypeScript. A type parameter's value may be one, of any type.
+        if self.function_target(target) {
+            let mut open = vs.iter().filter_map(|v| members.get(*v as usize));
+            if !open.all(|&m| m == target || self.open_alias_member(m)) {
+                return None;
+            }
+        }
         self.view_target(target).then_some(Fact::Class(l, target))
     }
 
@@ -202,8 +210,21 @@ impl FnCx<'_, '_> {
         self.instance_valued(m) || self.cx.dynamic(m).is_some()
     }
 
-    /// Can a `typeof` test read an open member as `t` (a primitive, not branded)?
+    /// Is `t` a function type?
+    fn function_target(&self, t: TyId) -> bool {
+        matches!(self.cx.ty.kind(t), TyKind::FnPtr { .. })
+    }
+
+    /// Is `m` a generic alias's type at a type parameter (`Partial<S>`, `Pick<S, "a">`)?
+    fn open_alias_member(&self, m: TyId) -> bool {
+        self.instance_valued(m) && !matches!(self.cx.ty.kind(m), TyKind::Param(_))
+    }
+
+    /// Can a `typeof` test read an open member as `t` (a primitive, not branded, or a function)?
     fn view_target(&self, t: TyId) -> bool {
+        if self.function_target(t) {
+            return true;
+        }
         let prim = matches!(
             self.cx.ty.kind(t),
             TyKind::Str | TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool
@@ -211,9 +232,9 @@ impl FnCx<'_, '_> {
         prim && self.cx.brand_base(t).is_none()
     }
 
-    /// `e`, a read of local or field token `l`, as the primitive type `target` a `typeof` test
-    /// narrowed it to (`typeof_facts`), when `e` is an open member or a union of those and
-    /// `target` (the members `l` is narrowed to): each open member's value converted from
+    /// `e`, a read of local or field token `l`, as the primitive or function type `target` a
+    /// `typeof` test narrowed it to (`typeof_facts`), when `e` is an open member or a union of
+    /// those and `target` (the members `l` is narrowed to): each open member's value converted from
     /// `any`, checked. A string or number found to be a member of enum `target` is that one
     /// ([`Self::enum_read`]). `Err` gives `e` back otherwise.
     pub(crate) fn open_view(
