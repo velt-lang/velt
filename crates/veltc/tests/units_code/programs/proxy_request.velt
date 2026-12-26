@@ -1,0 +1,20 @@
+// a proxy given to `Request` as its options, whose trap changes one
+interface Init {
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string;
+}
+
+const log: string[] = [];
+const init = new Proxy({ method: "POST", headers: { a: "1" }, body: "b" } as Init, {
+  get(t: any, k: any): any {
+    log.push(String(k));
+    if (k === "method") {
+      return "PUT";
+    }
+    return t[k];
+  },
+});
+const r = new Request("http://a/", init);
+console.log(r.method, await r.text(), r.headers.get("a"));
+console.log(log.length > 0);
