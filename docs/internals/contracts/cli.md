@@ -531,7 +531,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   a build whose program no longer does something with `any` that the one before did, or has lost its last
   `RwLock`, after
   50 builds, when it counts 10% more than the last one that did, and after `velt clean --cache`.
-  Release builds never start from another), and `clang-probe` (`clang --version`'s output, keyed by the candidate's resolved path, size and
+  Release builds never start from another), `header-digest` (the digests of C headers, keyed by
+  path, size, number and times), and `clang-probe` (`clang --version`'s output, keyed by the candidate's resolved path, size and
   modification time, so a release build doesn't start clang to learn its version: only for a
   native program whose real file is named `clang…`; a script, or a link to something else, is a
   wrapper and is asked each build; and whether it compiles for the host, keyed also by its

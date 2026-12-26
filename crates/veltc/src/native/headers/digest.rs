@@ -1,66 +1,61 @@
 //! The digest of a C header's text, which a record of a check compares ([`file_digest`]). Every
 //! check of a program with a C library asks for its headers', and a header may be half a megabyte
-//! (sqlite3.h): each is remembered with what the file system says of the file (`$VELT_HOME/cache/
-//! header-digests/`), and one that is as it was isn't read again.
+//! (sqlite3.h): each is in the build cache under what the file system says of the file
+//! (`vpm::file_state`), and one that is as it was isn't read again.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use sha2::{Digest, Sha256};
+use velt_build_cache::{Cache, Key};
+
+const KIND: &str = "header-digest";
 
 /// The SHA-256 of a file's text, hex, in `\n` line endings: a checkout may have changed them,
 /// so an author's record still matches on another machine.
 pub(super) fn file_digest(file: &Path) -> Option<String> {
-    remembered(store("text").as_deref(), file, &text_digest)
+    remembered(store(), file, "text", &text_digest)
 }
 
 /// The hash a build stamp records of a file's contents (`vpm::probe::content_hash`).
 pub(super) fn content_hash(file: &Path) -> Option<String> {
     let hash = |bytes: &[u8]| vpm::probe::content_hash(bytes);
-    remembered(store("contents").as_deref(), file, &hash)
+    remembered(store(), file, "contents", &hash)
 }
 
-/// Where digests of this `kind` are remembered; a test's are not.
-fn store(kind: &str) -> Option<PathBuf> {
-    if cfg!(test) {
-        return None;
+/// Where digests are remembered; a test's are not.
+fn store() -> Option<&'static Cache> {
+    match cfg!(test) {
+        true => None,
+        false => crate::build_cache::cache(),
     }
-    let home = vpm::locations::velt_home().ok()?;
-    Some(home.join("cache").join("header-digests").join(kind))
 }
 
-/// `digest` of the contents of `file`, or what `store` has of them.
+/// `digest`, called `name`, of the contents of `file`, or what `store` has of them.
 fn remembered(
-    store: Option<&Path>,
+    store: Option<&Cache>,
     file: &Path,
+    name: &str,
     digest: &dyn Fn(&[u8]) -> String,
 ) -> Option<String> {
     // None for a file changed just now, which is read and not remembered.
     let entry = store.zip(vpm::file_state::of(file));
     let entry = entry.and_then(|(store, state)| {
         let path = std::path::absolute(file).ok()?;
-        let name = vpm::probe::content_hash(path.as_os_str().as_encoded_bytes());
-        Some((store.join(name), state))
+        let path = path.as_os_str().as_encoded_bytes();
+        let key = Key::of(&[name.as_bytes(), path, state.as_bytes()]);
+        Some((store, state, key))
     });
-    if let Some((path, state)) = &entry {
-        let text = std::fs::read_to_string(path).unwrap_or_default();
-        let found = text
-            .strip_prefix(state.as_str())
-            .and_then(|d| d.strip_prefix(' '));
-        if let Some(found) = found.and_then(|d| d.strip_suffix('\n')) {
-            if found.len() == 64 && found.bytes().all(|b| b.is_ascii_hexdigit()) {
-                return Some(found.to_string());
-            }
+    if let Some((store, _, key)) = &entry {
+        let found = store.get_key(KIND, key);
+        if let Some(found) = found.and_then(|d| String::from_utf8(d).ok()) {
+            return Some(found);
         }
     }
     let found = digest(&std::fs::read(file).ok()?);
-    if let Some((path, state)) = entry {
+    if let Some((store, state, key)) = entry {
         // Written since it was looked at: the digest may be of either text.
         if vpm::file_state::of(file).is_some_and(|now| now == state) {
-            if let Some(dir) = path.parent() {
-                let _ = std::fs::create_dir_all(dir);
-            }
-            // Not written: the file is read again next time.
-            let _ = vpm::json_file::write_atomic(&path, &format!("{state} {found}\n"));
+            store.put_key(KIND, &key, found.as_bytes());
         }
     }
     Some(found)
@@ -91,80 +86,49 @@ mod tests {
     use std::cell::Cell;
     use std::time::{Duration, SystemTime};
 
-    /// `path` written with `text`, and changed `ago`.
-    fn write(path: &Path, text: &str, ago: Duration) {
+    /// `path` written with `text`, its time set to `ago`, and left until its state is settled.
+    fn write(path: &Path, text: &str, ago: u64) {
         std::fs::write(path, text).unwrap();
         let file = std::fs::File::options().write(true).open(path).unwrap();
-        file.set_modified(SystemTime::now() - ago).unwrap();
+        let time = SystemTime::now() - Duration::from_secs(ago);
+        file.set_modified(time).unwrap();
+        drop(file);
+        while vpm::file_state::of(path).is_none() {
+            std::thread::sleep(Duration::from_millis(50)); // timing: the file system's clock.
+        }
     }
 
-    const LONG_AGO: Duration = Duration::from_secs(3600);
-
     /// A header that is as it was is not read again; one that changed is, though it is as long as
-    /// before.
+    /// before and its time was set back to what it was, as `cp -p` and an unpacked archive do.
     #[test]
     fn an_unchanged_header_is_hashed_once() {
         let dir = tempfile::tempdir().unwrap();
-        let (store, header) = (dir.path().join("digests"), dir.path().join("a.h"));
+        let header = dir.path().join("a.h");
         let hashed = Cell::new(0);
         let count = |bytes: &[u8]| {
             hashed.set(hashed.get() + bytes.len());
             text_digest(bytes)
         };
-        let ask = || remembered(Some(&store), &header, &count).unwrap();
-        write(&header, "int f(int);\n", LONG_AGO);
-        let first = ask();
-        assert_eq!(
-            (hashed.take(), &first),
-            (12, &text_digest(b"int f(int);\n"))
-        );
-        assert_eq!((ask(), hashed.take()), (first.clone(), 0), "a second check");
-        write(&header, "int g(int);\n", LONG_AGO / 2);
-        let second = ask();
-        assert_eq!(
-            (hashed.take(), &second),
-            (12, &text_digest(b"int g(int);\n"))
-        );
-        assert_eq!((ask(), hashed.take()), (second, 0));
-        // An entry cut short, or of something else, is none.
-        for entry in std::fs::read_dir(&store).unwrap().flatten() {
-            let text = std::fs::read_to_string(entry.path()).unwrap();
-            std::fs::write(entry.path(), &text[..text.len() - 9]).unwrap();
+        // Each time as another process does.
+        let ask = |name: &str| {
+            let store = Cache::new(&dir.path().join("cache"), u64::MAX);
+            let found = remembered(Some(&store), &header, name, &count).unwrap();
+            (found, hashed.take())
+        };
+        for text in ["int f(int);\n", "int g(int);\n"] {
+            write(&header, text, 3600);
+            let digest = text_digest(text.as_bytes());
+            assert_eq!(ask("text"), (digest.clone(), 12));
+            assert_eq!(ask("text"), (digest.clone(), 0), "a second check");
+            assert_eq!(ask("contents"), (digest, 12), "another digest");
         }
-        ask();
-        assert_eq!(hashed.take(), 12, "a damaged entry");
+        // Changed just now, whatever its time says.
+        std::fs::write(&header, "int h(int);\n").unwrap();
+        let digest = text_digest(b"int h(int);\n");
+        assert_eq!(ask("text"), (digest.clone(), 12));
+        assert_eq!(ask("text"), (digest, 12));
         std::fs::remove_file(&header).unwrap();
-        assert_eq!(remembered(Some(&store), &header, &count), None);
-    }
-
-    /// Two writes in one tick of the clock leave the same size and time (a checkout right after
-    /// another): a header changed just now is read each time.
-    #[test]
-    fn a_header_changed_just_now_is_not_remembered() {
-        let dir = tempfile::tempdir().unwrap();
-        let (store, header) = (dir.path().join("digests"), dir.path().join("a.h"));
-        for text in ["int f(int);\n", "int g(int);\n"] {
-            write(&header, text, Duration::ZERO);
-            let found = remembered(Some(&store), &header, &text_digest);
-            assert_eq!(found, Some(text_digest(text.as_bytes())));
-        }
-        assert!(!store.exists());
-    }
-
-    /// The time of modification set back, as an archive's or `touch -r`'s is: the time of the
-    /// change itself tells.
-    #[cfg(unix)]
-    #[test]
-    fn a_time_set_back_hides_no_change() {
-        let dir = tempfile::tempdir().unwrap();
-        let (store, header) = (dir.path().join("digests"), dir.path().join("a.h"));
-        let time = SystemTime::now() - LONG_AGO;
-        for text in ["int f(int);\n", "int g(int);\n"] {
-            std::fs::write(&header, text).unwrap();
-            let file = std::fs::File::options().write(true).open(&header).unwrap();
-            file.set_modified(time).unwrap();
-            let found = remembered(Some(&store), &header, &text_digest);
-            assert_eq!(found, Some(text_digest(text.as_bytes())));
-        }
+        let store = Cache::new(&dir.path().join("cache"), u64::MAX);
+        assert_eq!(remembered(Some(&store), &header, "text", &count), None);
     }
 }

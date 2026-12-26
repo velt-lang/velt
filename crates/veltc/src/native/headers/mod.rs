@@ -41,7 +41,7 @@ use digest::file_digest;
 use record::{compare_record, library_record};
 use shape::shape;
 
-pub use constants::{inputs_hold, read as read_constants, Constants};
+pub use constants::{inputs_hold, read as read_constants, stamp_entry_holds, Constants};
 pub use std_check::{check_std, never_met};
 
 /// One `declare c` function to check: its name in C, what it passes, where it is.
@@ -64,7 +64,7 @@ struct Decl {
 /// records of them: a package built here passed the check, one fetched matched its record.
 pub type Checked = BTreeMap<PathBuf, BTreeMap<String, LibraryRecord>>;
 
-/// Build-stamp `file` entries for the package headers the checks in `checked` read, with what
+/// Build-stamp entries for the package headers the checks in `checked` read, with what
 /// they include: a build with nothing changed isn't checked again, so a changed header has to
 /// change the stamp. A header the package doesn't have (a registry archive ships none) is no
 /// input: an entry for it would never hold, and every build would compile again.

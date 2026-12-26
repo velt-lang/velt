@@ -1641,6 +1641,7 @@ dependencies = [
  "velt_fmt",
  "velt_syntax",
  "velt_toolchain",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
