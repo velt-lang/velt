@@ -68,21 +68,13 @@ pub(super) fn check_kept(cx: &mut Ctx, set: &FxHashSet<DefId>) {
     let (walk, lazy, entries) = (cx.units_walk.clone(), cx.lazy.clone(), cx.entries.clone());
     let present = |cx: &Ctx| cx.units_walk.state.as_ref().map(|w| w.lazy.live.present);
     let before = present(cx);
-    let found = walk_units_live_set(cx);
-    let after = present(cx);
     // What inference found functions to throw since is for the program's build, which walks again
     // ([`super::walk_throws`]).
-    let building = cx.units_walk.building;
-    let thrown: FxHashSet<DefId> = (found.iter())
-        .filter(|d| !building && matches!(cx.info[d.0 as usize], DefInfo::Fn(_)))
-        .filter_map(|&d| cx.fn_throws(d))
-        .filter_map(|t| match cx.ty.kind(t) {
-            crate::hir::TyKind::Adt(a, _) => Some(*a),
-            _ => None,
-        })
-        .collect();
+    cx.units_walk.as_thrown = !cx.units_walk.building;
+    let found = walk_units_live_set(cx);
+    let after = present(cx);
     let missing: Vec<String> = (found.difference(set))
-        .filter(|d| !own_type(cx, d) && !thrown.contains(d))
+        .filter(|d| !own_type(cx, d))
         .map(|d| shown(cx, d))
         .take(20)
         .collect();
@@ -161,7 +153,14 @@ pub(super) fn check_surplus(
     let mut met: Vec<crate::hir::TyId> = after.live.types.iter().copied().collect();
     met.sort_unstable();
     met.retain(|&t| cx.erase_type(t) != t);
+    // By both names: the walk was given the new one too ([`super::types_erased`]).
+    let renamed: Vec<crate::hir::TyId> = met.iter().map(|&t| cx.erase_type(t)).collect();
+    // What a value of the old one asks for: line breaking where it may hold containers, a view
+    // where it is no scalar (`string | typeof KEY` is a `string | symbol` now).
+    super::super::constructs::note_prints(cx, met.iter().map(|&t| (t, false)));
+    super::super::constructs::note_views(cx, &met);
     super::super::live_types(cx, met);
+    super::super::live_types(cx, renamed);
     // What it printed by an old name.
     let mut printed: Vec<crate::hir::TyId> = after.live.held.roots.iter().copied().collect();
     printed.sort_unstable();

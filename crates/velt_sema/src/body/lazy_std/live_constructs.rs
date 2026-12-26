@@ -753,6 +753,13 @@ pub(super) fn note_program_code(
     }
 }
 
+/// Notes [`Construct::View`] where a conversion of an `any` to one of `types` may make a view.
+pub(super) fn note_views(cx: &mut Ctx, types: &[TyId]) {
+    if may_view(cx, types, &[]) {
+        cx.lazy.live.present |= Construct::View.bit();
+    }
+}
+
 /// May the program's own code with these conversions of an `any` and these `(value, dynamic)`
 /// types put into one make a view ([`Construct::View`])? Lowering makes an array or record view
 /// only where the program's own code converts an `any` (velt_vir `array_view.rs`
