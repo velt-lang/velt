@@ -1,0 +1,51 @@
+// check: no leaks
+// An optional field that becomes present comes after the keys the object has by then, those its type
+// lacks too (#7189, #7420).
+type M = { count: number; name?: string; age?: number };
+const show = (o: M): string => `${Object.keys(o).join()} ${JSON.stringify(o)}`;
+const m = { count: 1, z: 1 } as any as M;
+const b: M = { ...m, count: 2 };
+(b as any).v = 1;
+b.name = "b";
+console.log(show(b), b);
+(b as any).w = 2;
+b.age = 3;
+b.name = "again";
+console.log(show(b), show({ ...b }), show({ ...b, count: 9 }));
+delete b.name;
+b.name = "last";
+console.log(show(b));
+for (const k in b) {
+  console.log(k);
+}
+const e: M = { ...({ count: 1, name: "a", z: 1 } as any as M) };
+delete e.name;
+(e as any).q = 1;
+e.name = "y";
+console.log(show(e), Object.entries(e as any).join("|"));
+delete (e as any).q;
+(e as any).q = 2;
+console.log(show(e));
+
+interface Cfg {
+  a: number;
+  b?: string;
+  c?: string;
+}
+
+const c: Cfg = { a: 1 };
+(c as any).hidden = 1;
+c.b = "late";
+console.log(c, Object.keys(c).join());
+(c as any)["c"] = "any";
+(c as any).more = 2;
+console.log(c, c.b, "b" in c, (c as any).b, structuredClone(c));
+const copy: Cfg = { ...c };
+delete copy.b;
+copy.b = "x";
+console.log(copy, c);
+const d: Cfg = { a: 1 };
+Object.assign(d, { b: "1" });
+(d as any).x = 1;
+d.c ??= "2";
+console.log(d);
