@@ -277,3 +277,101 @@ fn a_notification_ends_the_wait() {
         assert!(start.elapsed() < LOST, "waited out its limit");
     }
 }
+
+/// Saves of a file that is read through a symbolic link, in place and renamed over, are changes of
+/// the link, also through a second link; so is a link on the way that leads elsewhere.
+/// `relative`: the files are named from the working directory, as `velt dev main.velt` names them.
+#[cfg(unix)]
+fn linked_files(notify: bool, relative: bool) {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let old = SystemTime::now() - Duration::from_secs(60);
+    let root = match relative {
+        true => {
+            let cwd = std::env::current_dir().unwrap();
+            let up: PathBuf = cwd.components().skip(1).map(|_| "..").collect();
+            up.join(
+                dir.path()
+                    .canonicalize()
+                    .unwrap()
+                    .strip_prefix("/")
+                    .unwrap(),
+            )
+        }
+        false => dir.path().to_path_buf(),
+    };
+    let at = |p: &str| root.join(p);
+    for d in ["app", "lib", "mid", "other"] {
+        std::fs::create_dir(at(d)).unwrap();
+    }
+    for f in ["lib/a.velt", "lib/b.velt", "other/b.velt"] {
+        std::fs::write(at(f), "a").unwrap();
+        touch(&at(f), old);
+    }
+    symlink("../lib/a.velt", at("app/one.velt")).unwrap();
+    symlink(dir.path().join("lib/a.velt"), at("app/two.velt")).unwrap();
+    symlink("../mid/b.velt", at("app/far.velt")).unwrap();
+    symlink("../lib/b.velt", at("mid/b.velt")).unwrap();
+    let (one, two, far) = (at("app/one.velt"), at("app/two.velt"), at("app/far.velt"));
+    let mut w = Watcher::new(notify);
+    let read = [one.clone(), two.clone(), far.clone()];
+    let start = |w: &mut Watcher| {
+        let snap = w.snapshot();
+        w.set(read.clone(), &snap);
+        assert!(!wait(w, SETTLE * 3), "nothing changed");
+    };
+    start(&mut w);
+    std::fs::write(at("lib/a.velt"), "in place").unwrap();
+    assert!(reported(&mut w), "written in place");
+    assert_eq!(w.changed(), [one.clone(), two.clone()]);
+    start(&mut w);
+    std::fs::write(at("lib/a.tmp"), "renamed over it").unwrap();
+    std::fs::rename(at("lib/a.tmp"), at("lib/a.velt")).unwrap();
+    assert!(reported(&mut w), "renamed over");
+    assert_eq!(w.changed(), [one, two]);
+    start(&mut w);
+    std::fs::write(at("lib/b.velt"), "behind two links").unwrap();
+    assert!(reported(&mut w), "behind two links");
+    assert_eq!(w.changed(), std::slice::from_ref(&far));
+    start(&mut w);
+    symlink("../other/b.velt", at("mid/new")).unwrap();
+    std::fs::rename(at("mid/new"), at("mid/b.velt")).unwrap();
+    assert!(reported(&mut w), "a link on the way leads elsewhere");
+    assert_eq!(w.changed(), std::slice::from_ref(&far));
+    start(&mut w);
+    std::fs::write(at("other/b.velt"), "where it leads now").unwrap();
+    assert!(reported(&mut w), "the file it leads to now");
+    assert_eq!(w.changed(), [far]);
+    // The link the program names, made to lead elsewhere.
+    start(&mut w);
+    symlink("../other/b.velt", at("app/new")).unwrap();
+    std::fs::rename(at("app/new"), at("app/one.velt")).unwrap();
+    assert!(reported(&mut w), "a link leads elsewhere");
+    assert_eq!(w.changed(), [at("app/one.velt")]);
+    // A file beside the linked one that nothing read is none of the program's.
+    start(&mut w);
+    std::fs::write(at("lib/new.velt"), "x").unwrap();
+    assert!(
+        !wait(&mut w, SETTLE * 5),
+        "not next to a file the build read"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_files_by_polling() {
+    linked_files(false, false);
+    linked_files(false, true);
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_files_from_notifications() {
+    linked_files(true, false);
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_files_named_from_the_working_directory() {
+    linked_files(true, true);
+}

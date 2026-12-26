@@ -2,7 +2,7 @@
 //! (plus the manifest and lockfile), not a directory tree, so edits to std or path dependencies
 //! count and unrelated files don't. A source file (`.velt`, `.ts`, `.tsx`) that appears next to
 //! one of them counts too: it may be the module a failed build was missing, which no build has
-//! read yet.
+//! read yet. A file read through a symbolic link counts where it is too (`links`).
 //!
 //! The operating system reports changes in the watched files' directories (`notify`: inotify,
 //! FSEvents, ReadDirectoryChangesW); each report is checked against the file's modification
@@ -24,6 +24,7 @@ use notify::event::{ModifyKind, RenameMode};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher as _};
 
 mod contents;
+mod links;
 mod snapshot;
 pub use contents::contents_hash;
 pub use snapshot::Snapshot;
@@ -54,6 +55,8 @@ pub struct Watcher {
     /// Canonical spellings of the watched files and directories → their keys above
     /// (notifications may name them differently: absolute, through symlinks resolved).
     aliases: HashMap<PathBuf, PathBuf>,
+    /// The files the watched ones lead to as symbolic links.
+    links: links::Links,
     /// Directories whose files are written once, before a build reads them (the package cache:
     /// checksum-verified registry packages), with their canonical spellings. A file there that
     /// the snapshot doesn't cover is compared from the stamp it has when first watched, never
@@ -145,6 +148,7 @@ impl Watcher {
             appeared: HashMap::new(),
             notifier,
             aliases: HashMap::new(),
+            links: links::Links::default(),
             written_once: Vec::new(),
             contents: HashMap::new(),
             settle: SETTLE,
@@ -270,7 +274,10 @@ impl Watcher {
             .filter(|(canon, p)| canon != p)
             .collect();
         if let Some(notifier) = &mut self.notifier {
-            if notifier.watch(&wanted).is_err() {
+            self.links = links::Links::of(self.files.keys());
+            let linked = self.links.dirs(&wanted);
+            let all = wanted.into_iter().chain(linked).collect();
+            if notifier.watch(&all).is_err() {
                 self.notifier = None;
             }
         }
@@ -334,6 +341,11 @@ impl Watcher {
     fn check_paths(&mut self, paths: Vec<(Seen, PathBuf)>) -> bool {
         let mut changed = false;
         for (seen, path) in paths {
+            for link in self.links.to(&path) {
+                if let Some(&old) = self.files.get(&link) {
+                    changed |= self.look(&link, old);
+                }
+            }
             let path = self.key(path);
             if let Some(&old) = self.files.get(&path) {
                 changed |= self.look(&path, old);
