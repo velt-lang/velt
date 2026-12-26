@@ -91,7 +91,9 @@ pub(crate) fn build_defs(cx: &mut Ctx) -> rustc_hash::FxHashSet<DefId> {
             DefInfo::Fn(_) | DefInfo::Global(_) => fixed_def(cx, i),
             DefInfo::Adt(_) => {
                 let mut a = adt_def(cx, d, &mut memo);
-                if a.kind == hir::AdtKind::Class && !crate::body::lazy_std::exists(cx, d) {
+                let made = crate::body::lazy_std::exists(cx, d)
+                    && !crate::body::lazy_std::never_made(cx, d);
+                if a.kind == hir::AdtKind::Class && !made {
                     without_values(&mut a);
                 }
                 Some(Def::Adt(a))
@@ -136,8 +138,8 @@ pub(crate) fn finish_fn(cx: &mut Ctx, i: usize) {
     }
 }
 
-/// Class `a`, one of std's modules the program doesn't load (`mark_absent`), stays a type for the
-/// tables that name it, but no value is of it: no subclass of another class, whose objects'
+/// Class `a`, one of std's modules the program doesn't load (`mark_absent`) or one nothing makes
+/// (`lazy_std::never_made`), stays a type for the tables that name it, but no value is of it: no subclass of another class, whose objects'
 /// dispatch would otherwise call its methods, which are absent.
 fn without_values(a: &mut AdtDef) {
     a.absent = true;

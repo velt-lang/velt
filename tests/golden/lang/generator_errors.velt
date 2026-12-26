@@ -49,7 +49,7 @@ function main(): void {
   try {
     console.log(sumAll(["a", "b"]));
     console.log(sumAll(["a", "x", "c"]));
-  } catch (e) {
+  } catch (e: any) {
     console.log(`parse failed at line ${e.line}`);
   }
 

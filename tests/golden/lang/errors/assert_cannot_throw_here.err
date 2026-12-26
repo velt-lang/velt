@@ -1,2 +1,0 @@
-assert_cannot_throw_here.velt:7:3: error: this function throws `AssertionError`, but the function type it is used as does not allow throwing
-assert_cannot_throw_here.velt:13:3: error: `toString` cannot throw (it throws `AssertionError`)

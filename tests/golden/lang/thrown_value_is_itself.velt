@@ -1,0 +1,30 @@
+// The same text runs in Node: a thrown value is itself wherever `e` is unknown or any.
+class Plain { code: number = 7; }
+class Mine extends Error { code: number = 3; }
+function raise(v: any): void { throw v; }
+function kind(x: unknown): string { return typeof x === "string" ? "text " + x : x instanceof Error ? "error " + x.message : x instanceof Plain ? "plain " + x.code : typeof x; }
+const values: any[] = ["text", 42, null, undefined, true, new Plain(), new Mine("m"), { code: 1 }];
+for (const v of values) {
+  try { raise(v); } catch (e: unknown) { console.log("unknown", kind(e), e === v); }
+  try { raise(v); } catch (e: any) { console.log("any", kind(e), e === v); }
+  // rethrown by a plain catch, and by a typed one
+  try { try { raise(v); } catch (e) { throw e; } } catch (e: unknown) { console.log("again", kind(e), e === v); }
+  try { try { raise(v); } catch (e: unknown) { throw e; } } catch (e: any) { console.log("typed again", kind(e), e === v); }
+  // handed on by a plain catch
+  try { raise(v); } catch (e) { console.log("handed on", kind(e), (e as unknown) === v); }
+  try { raise(v); } catch (e) { console.log("cause", kind(new Error("x", { cause: e }).cause)); }
+}
+async function later(v: any): Promise<void> { await null; throw v; }
+for (const v of values) {
+  try { await later(v); } catch (e: unknown) { console.log("await", kind(e), e === v); }
+  await later(v).catch((e: unknown) => console.log("handler", kind(e)));
+  const h = (e: unknown): void => console.log("then", kind(e));
+  await later(v).then(() => {}, h);
+  const [r] = await Promise.allSettled([later(v)]);
+  if (r.status === "rejected") { const w: unknown = r.reason; console.log("settled", kind(w), w === v); }
+}
+const seen = new Map<unknown, string>(); const key: any = "k";
+try { raise(key); } catch (e: unknown) { seen.set(e, "found"); }
+console.log(seen.get("k"));
+try { raise("json"); } catch (e: unknown) { console.log(JSON.stringify(e)); }
+try { try { raise("a"); } finally { console.log("finally"); } } catch (e: unknown) { console.log(kind(e)); }

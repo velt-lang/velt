@@ -1,7 +1,7 @@
 // A source's callbacks and `controller.error` take any reason, as in Node (TS lib's
 // `reason?: any`): a stream errored with `null` or a string rejects reads with it as it is
 // (sigx: server-renderer bytes.ts).
-function settle(n: number): void { if (n === 1) { const z: Error | null = null; throw z; } if (n === 2) throw "str"; }
+function settle(n: number): void { if (n === 1) { const z: Error | null = null; throw z as any; } if (n === 2) throw "str" as any; }
 function stream(n: number): ReadableStream<string> {
   let i = 0;
   return new ReadableStream<string>({

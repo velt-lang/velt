@@ -21,13 +21,13 @@ impl FnCx<'_, '_> {
         ty: hir::TyId,
         fields: &[(ast::Ident, ast::Pattern)],
     ) -> bool {
-        let t = &self.cx.ty;
-        if t.is_bottom(ty) || t.opt_payload(ty).is_some() {
+        if self.cx.ty.is_bottom(ty) || self.cx.ty.opt_payload(ty).is_some() {
             return false;
         }
         fields.iter().any(|(key, _)| {
             self.field_of(ty, &key.name).is_none()
-                || (key.name == "message" && self.message_is_property(ty))
+                || (key.name == "message"
+                    && (self.message_is_property(ty) || self.is_plain_error(ty)))
         })
     }
 

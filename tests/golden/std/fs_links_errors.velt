@@ -27,7 +27,7 @@ async function tryIt(label: string, f: () => Promise<void>) {
   try {
     await f();
     console.log(label, "ok");
-  } catch (e) {
+  } catch (e: any) {
     console.log(label, e.code, portable(e.message));
   }
 }
@@ -44,7 +44,7 @@ async function main() {
   await tryIt("symlink exists", () => symlink("a.txt", `${d}/link`));
   try {
     symlinkSync("a.txt", `${d}/no/link`);
-  } catch (e) {
+  } catch (e: any) {
     console.log("symlinkSync missing dir", e.code, portable(e.message));
   }
   await tryIt("readlink file", async () => {
@@ -55,7 +55,7 @@ async function main() {
   });
   try {
     readlinkSync(`${d}/nope`);
-  } catch (e) {
+  } catch (e: any) {
     console.log("readlinkSync missing", e.code, portable(e.message));
   }
   await tryIt("realpath missing", async () => {
@@ -63,7 +63,7 @@ async function main() {
   });
   try {
     realpathSync(`${d}/nope`);
-  } catch (e) {
+  } catch (e: any) {
     console.log("realpathSync missing", e.code);
   }
 

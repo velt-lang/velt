@@ -1,0 +1,4 @@
+// A member `Error` doesn't have needs a test of the class first (#7066).
+class HttpError extends Error { code: number = 404; }
+function get(): void { throw new HttpError("gone"); }
+try { get(); } catch (e) { console.log(e.code); }

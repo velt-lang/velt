@@ -254,7 +254,29 @@ impl FnCx<'_, '_> {
         for s in &stmts {
             self.stmt(s, out);
         }
+        self.remember_elems(tmp, elems);
         true
+    }
+
+    /// The names a declaration bound to the elements `elems` of what `tmp` holds, a result of an
+    /// overloaded function, remember what these are of the first signature's result, as `tmp[k]`
+    /// does (`expr/overload_parts.rs`).
+    fn remember_elems(&mut self, tmp: &Expr, elems: &[ast::Pattern]) {
+        let E::Ident(whole) = &tmp.kind else { return };
+        let Some(whole) = self.lookup_local(&whole.name, tmp.span) else {
+            return;
+        };
+        for (k, p) in elems.iter().enumerate() {
+            let P::Ident(x) = &p.kind else { continue };
+            let ty = self.f.locals[whole.0 as usize].ty;
+            let (Some(part), Some(l)) = (
+                self.overload_elem(ty, k, x.span),
+                self.lookup_local(&x.name, x.span),
+            ) else {
+                continue;
+            };
+            self.f.locals[l.0 as usize].ty = part;
+        }
     }
 
     /// The elements `elems` of an array pattern read through `take`, in order, into `out`.

@@ -1,0 +1,10 @@
+// `throw e` of a caught error after a test keeps a clause that names the class left (#7066); an error
+// of a callback or a loop's body wins over the one closing the generator throws, as in Node.
+class A extends Error {}
+class B extends Error {}
+function ab(n: number, f: (x: number) => boolean): number { if (!f(n)) { return 0; } if (n == 1) { throw new A("a"); } if (n == 2) { throw new B("b"); } return n; }
+function onlyA(n: number): number throws A { try { return ab(n, (x) => true); } catch (e) { if (e instanceof B) { return -1; } throw e; } }
+console.log(onlyA(2), onlyA(3));
+function* g(): Generator<number> { try { yield 1; yield 2; } finally { throw new RangeError("close"); } }
+try { g().map((x) => { if (x === 1) { throw new RangeError("cb"); } return x; }).toArray(); } catch (e) { console.log(e.message); }
+try { for (const x of g()) { throw new Error("body"); } } catch (e) { console.log(e.message); }

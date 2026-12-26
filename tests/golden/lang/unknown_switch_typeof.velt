@@ -149,7 +149,7 @@ console.log(new C("a", 1).get(), new C(2, 1).get(), new C({}, 1).get());
 function err(e: unknown): string {
   try {
     throw e;
-  } catch (x) {
+  } catch (x: any) {
     switch (typeof x) {
       case "string":
         return x.trim();

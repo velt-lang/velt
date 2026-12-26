@@ -37,7 +37,7 @@ function whole(x: object): boolean { if ("k" in x) { const y: object = x; const 
 const obj = { k: 1, other: "kept" }; console.log(whole(obj), Object.keys(obj));
 function reassigned(): void { let x: object = { k: 1 }; if ("k" in x) { console.log(x.k); x = { z: 2 }; console.log(x, "k" in x); if ("z" in x) console.log(x.z); } } reassigned();
 function either(x: object): string { return "a" in x || "b" in x ? "one" : "neither"; } console.log(either({ a: 1 }), either({ b: 1 }), either({}));
-function caught(): void { try { throw { code: 7, msg: undefined }; } catch (e) { if (typeof e === "object" && e !== null && "code" in e && "msg" in e) console.log(e.code, e.msg, e.msg === undefined); } } caught();
+function caught(): void { try { throw { code: 7, msg: undefined } as any; } catch (e: any) { if (typeof e === "object" && e !== null && "code" in e && "msg" in e) console.log(e.code, e.msg, e.msg === undefined); } } caught();
 function changed(x: { k: number }): void { const o: object = x; if ("k" in o) { x.k = 5; console.log(o.k); } } changed({ k: 1 });
 // Compared with a literal and switched on, a constant key, `x?.k` and `x!.k`.
 function kindOf(x: unknown): string { if (typeof x === "object" && x !== null && "type" in x) { if (x.type === "a") return "A"; if (x.type !== "b" && x.type != 3) return "other " + String(x.type); return "B3"; } return "none"; }

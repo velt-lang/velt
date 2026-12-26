@@ -8,7 +8,7 @@ import * as fs from "velt/fs";
 function attempt(what: string, f: () => string) {
   try {
     console.log(what, f());
-  } catch (e) {
+  } catch (e: any) {
     console.log(what, e.code);
   }
 }

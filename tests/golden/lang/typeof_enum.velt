@@ -10,25 +10,25 @@ enum Str {
 }
 
 try {
-  throw Str.On;
-} catch (e) {
+  throw Str.On as any;
+} catch (e: any) {
   console.log(typeof e, e === Str.On, `${e}`);
 }
 try {
-  throw Num.B;
-} catch (e) {
+  throw Num.B as any;
+} catch (e: any) {
   console.log(typeof e, e === Num.B, `${e}`, typeof e === "number", typeof e === "object");
 }
 function fail(k: number): void {
-  if (k === 0) throw Num.A;
-  if (k === 1) throw Str.Off;
-  if (k === 2) throw "text";
+  if (k === 0) throw Num.A as any;
+  if (k === 1) throw Str.Off as any;
+  if (k === 2) throw "text" as any;
   throw new Error("error");
 }
 for (const k of [0, 1, 2, 3]) {
   try {
     fail(k);
-  } catch (e) {
+  } catch (e: unknown) {
     let what = "other";
     if (typeof e === "string") what = `string ${e}`;
     else if (typeof e === "number") what = `number ${e}`;
@@ -77,7 +77,7 @@ Promise.reject(Num.A).catch((e) => console.log("rejected", typeof e));
 (async () => {
   try {
     await Promise.reject(Str.On);
-  } catch (e) {
+  } catch (e: any) {
     console.log("awaited", typeof e, e === Str.On);
   }
 })();

@@ -1,7 +1,7 @@
 // `AsyncIterable<T>` and its iterators written without an error type take the errors of the async
 // generators stored in them, through function types and results too (#6614).
 async function* pump(n: number): AsyncGenerator<number> {
-  if (n > 2) throw "big";
+  if (n > 2) throw "big" as any;
   yield n;
   if (n > 1) throw new Error("after " + n);
 }

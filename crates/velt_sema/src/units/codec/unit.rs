@@ -175,7 +175,7 @@ unit_fields! {
         iface_generators, copy_diags, copy_uses, unwraps, reported_captures, reported_mutations,
         unless_converts, converted_results, converted_params,
         in_shared, texts_written, crossing_callbacks, value_installs, matching_context, match_walk,
-        checking, ret_checks, overridden,
+        checking, ret_checks,
         moved_consts, borrow_pass_errors, body_errors, throws_errors, fresh_checks, fn_hiding, param_field_writes,
         any_calls_off_at, own_catches, returns_caught, catch_spans, any_off_catches, any_off_fns, any_kept_fns,
         param_proxy_targets, deferred_ts_returns, deferred_return_types, rechecks, literal_types,
@@ -521,6 +521,7 @@ pub(crate) unsafe fn decode_unit<'m>(
     if !done {
         return None;
     }
+    crate::any::give_one_error(&mut cx);
     cx.freeze_defs();
     Some(cx)
 }
