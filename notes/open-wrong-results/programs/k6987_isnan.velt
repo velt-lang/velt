@@ -1,0 +1,2 @@
+const o: any = { toString() { return "5"; } };
+console.log(isNaN(o as any));

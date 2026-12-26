@@ -1,0 +1,4 @@
+const r: Record<string, any> = {};
+const z: any = r;
+z[Symbol.toStringTag] = "Late";
+console.log(String(z), `${z}`, z + "", [z].join());

@@ -1,0 +1,3 @@
+class Day extends Date { [Symbol.toPrimitive](h: string): any { return h === "string" ? "s" : 7; } }
+const d: any = new Day(0);
+console.log(+d, `${d}`, d * 2);

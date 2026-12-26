@@ -1,0 +1,4 @@
+type Msg = { kind: "a"; v: number } | { kind: "b"; s: string };
+function isMsg(x: unknown): x is Msg { return typeof x === "object" && x !== null && "kind" in x; }
+const x: unknown = { kind: "a", v: 1 };
+if (isMsg(x)) { switch (x.kind) { case "a": console.log(x.v); break; case "b": console.log(x.s); } }

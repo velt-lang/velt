@@ -1,0 +1,10 @@
+type Msg = { kind: "a"; v: number } | { kind: "b"; s: string };
+function isMsg(x: unknown): x is Msg {
+  return typeof x === "object" && x !== null && "kind" in x;
+}
+function text(x: unknown): string {
+  if (!isMsg(x)) return "no";
+  if (x.kind === "a") return "a" + x.v; // error: no field `v` on type `Msg`
+  return x.s;                           // error: no field `s` on type `Msg`
+}
+console.log(text({ kind: "a", v: 1 }), text({ kind: "b", s: "q" }), text(1)); // a1 q no

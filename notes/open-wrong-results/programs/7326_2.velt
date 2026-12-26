@@ -1,0 +1,4 @@
+const z = (): number => 1;
+(z as any).tag = { a: 1 };
+async function same(f: any, g: any): Promise<boolean> { return f === g; }
+console.log(await spawn(same(z, z)));   // false; Node: true

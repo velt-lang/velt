@@ -1,0 +1,15 @@
+class Res {
+  [Symbol.dispose](): void { throw new Error("from dispose"); }
+}
+function* g(): Generator<number> {
+  using x = new Res();
+  yield 1;
+}
+try {
+  for (const v of g()) console.log(v);
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}
+console.log("goes on");
+// JavaScript: 1, caught from dispose, goes on
+// Velt: 1, Uncaught Error: from dispose (exit 1)

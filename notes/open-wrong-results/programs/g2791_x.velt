@@ -1,0 +1,2 @@
+const log: (m: string, extra?: unknown) => void = (...a: unknown[]) => console.log(a.length, ...a);
+log("a"); log("a", 1);

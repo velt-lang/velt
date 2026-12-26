@@ -1,0 +1,5 @@
+const counts: Record<string, number> = {};
+counts["__proto__"] = 5;
+console.log(Object.keys(counts).length, "__proto__" in counts, counts["__proto__"] === 5);
+const a: any = { x: 1 };
+a["__proto__"] = 5; console.log(Object.keys(a).join());

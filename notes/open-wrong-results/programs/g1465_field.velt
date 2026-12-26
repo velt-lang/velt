@@ -1,0 +1,4 @@
+const o: any = { valueOf() { return null; } };
+console.log("" + o);
+class SelfV { valueOf(): any { return this; } toString() { return "selfv"; } }
+console.log("" + (new SelfV() as any));

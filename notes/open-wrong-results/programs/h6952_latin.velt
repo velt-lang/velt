@@ -1,0 +1,1 @@
+console.log(new TextDecoder("latin1").decode(new Uint8Array([233])), new TextDecoder("utf-16le").decode(new Uint8Array([97, 0])));

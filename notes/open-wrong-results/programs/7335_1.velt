@@ -1,0 +1,7 @@
+interface P { a: string; xs: (string | null)[] }
+class Src { a = "a"; xs = ["p"]; z = 1; }
+const o = new Src();
+const x: any = o;
+const p: P = x;
+p.a = "b";
+try { p.xs.push(null); } catch (e) { console.log("caught", String(e)); }

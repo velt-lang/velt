@@ -1,0 +1,5 @@
+class P { y = 2; private s = 1; }
+const p = new P();
+console.log({ ...p }, JSON.stringify({ ...p }));
+// Node: { y: 2, s: 1 } {"y":2,"s":1}
+// Velt: { y: 2 } {"y":2}

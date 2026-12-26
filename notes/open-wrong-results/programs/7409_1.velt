@@ -1,0 +1,10 @@
+class Book {
+  readonly #n: i64 = 3;
+  page(n: i64): i64 {
+    return n + this.#n;
+  }
+}
+type Kind = { name: string; page: (n: i64) => i64 };
+const k: Kind = { name: "a", page: (n) => n * 2 };
+const again: Kind = { name: "b", page: k.page };
+console.log(`${again.page(2)} ${new Book().page(1)}`);

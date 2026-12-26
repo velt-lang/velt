@@ -1,0 +1,2 @@
+const p: any = new Proxy(new Map<string, number>([["a", 1]]) as any, {});
+try { const [x] = p; console.log(x); } catch (e) { console.log((e as Error).name); }

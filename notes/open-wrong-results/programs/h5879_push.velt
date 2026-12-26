@@ -1,0 +1,4 @@
+const xs: any = [{ m: 1, n: 2 }];
+const ys = xs as { m: number }[];
+ys.push({ m: 7 });
+console.log(xs.length, xs[1].m);

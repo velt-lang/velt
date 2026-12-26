@@ -1,0 +1,4 @@
+class TS { toString(): string { return "z"; } }
+const ys: any[] = [new TS()];
+const a = [1, ys];
+console.log(a.join("-"), String(["s", ys]));

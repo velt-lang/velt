@@ -1,0 +1,7 @@
+class Q { cur: string | null = "a"; }
+const q = new Q();
+function reset(): void { q.cur = null; }
+function f(): string { if (q.cur !== null) { reset(); return q.cur; } return "none"; }
+console.log(f());
+function g(): number { if (q.cur === null) q.cur = "abc"; const c = q; reset(); try { return (c.cur as string).length; } catch (e) { return -1; } }
+console.log(g());

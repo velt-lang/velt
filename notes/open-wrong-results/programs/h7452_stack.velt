@@ -1,0 +1,3 @@
+class V { go(x: any): number { return x.a.b; } }
+async function run(): Promise<number> { return new V().go({}); }
+try { await run(); } catch (e) { console.log("caught", (e as Error).name); }

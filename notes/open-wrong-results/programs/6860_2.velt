@@ -1,0 +1,4 @@
+class P { y = 2; }
+class Q extends P { last = true; }
+function f({ y, ...o }: P): string { return y + JSON.stringify(o); }
+console.log(f(new Q())); // Node: 2{"last":true}   Velt: 2{}

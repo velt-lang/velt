@@ -1,0 +1,7 @@
+import { channel } from "velt/sync";
+class C { n = 0; }
+const ch = channel<C>(2);
+const c = new C();
+await ch.send(c);
+c.n = 6;
+console.log((await ch.receive())!.n);

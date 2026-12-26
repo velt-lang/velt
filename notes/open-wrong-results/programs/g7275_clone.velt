@@ -1,0 +1,6 @@
+type Inc = () => number;
+class O { constructor(public twice: Inc, public inc: Inc) {} }
+let c = 0;
+const inc = (): number => ++c;
+const o = new O((): number => { inc(); return inc(); }, inc);
+console.log(o.twice(), o.inc());

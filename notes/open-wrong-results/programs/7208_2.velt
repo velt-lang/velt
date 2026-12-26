@@ -1,0 +1,4 @@
+const xs: number[] = [1];
+const push = (Array.prototype as unknown as Record<string, unknown>)["push"];
+if (typeof push === "function") push.call(xs, 2);
+console.log(xs);

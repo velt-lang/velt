@@ -1,0 +1,2 @@
+class Other extends Base { override go(): string { return "other.go"; } }
+// base.go base.go base.go A.go

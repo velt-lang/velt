@@ -1,0 +1,5 @@
+type A = { kind: "a"; n: number }; type B = { kind: "b"; s: string };
+const y: any = { kind: "b", s: "q" };
+const u = y as A | B;
+delete y.kind;
+console.log(u.kind, y.kind);

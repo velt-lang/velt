@@ -1,0 +1,2 @@
+const cfg = { v: 1 };
+const inst = installOnWorkers(async (n: number) => "" + cfg.v);

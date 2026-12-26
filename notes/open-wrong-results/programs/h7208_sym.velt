@@ -1,0 +1,4 @@
+const KEY = Symbol("handlers");
+const o = { tag: "div" };
+(o as unknown as { [KEY]?: number })[KEY] = 4;
+console.log(o);

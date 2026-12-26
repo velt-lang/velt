@@ -1,0 +1,12 @@
+type M = { count: number; name?: string };
+const m = { count: 1, z: 1 } as any as M;
+const b = { ...m, count: 2 };
+(b as any).v = 1;
+b.name = "b";
+console.log(Object.keys(b).join());
+
+const e = { ...({ count: 1, name: "a", z: 1 } as any as M) };
+delete e.name;
+(e as any).q = 1;
+e.name = "y";
+console.log(Object.keys(e).join());

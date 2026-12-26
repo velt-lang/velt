@@ -1,0 +1,4 @@
+interface P { id: number }
+class Store { cur: P = { id: 0 }; }
+const obj: any = { id: 1, name: "x" };
+const st = new Store(); st.cur = obj; st.cur.id = 6; console.log(obj.id);

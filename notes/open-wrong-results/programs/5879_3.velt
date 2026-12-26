@@ -1,0 +1,5 @@
+const o: any = { k: "x", n: 1 };
+const w = o as { k: string; o?: number };
+w.k = "y";
+if (w.k === "x") w.o = 2;
+console.log(o.k, w.k); // Node: y y, Velt: x y

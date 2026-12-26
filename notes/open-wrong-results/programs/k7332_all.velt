@@ -1,0 +1,6 @@
+const mk = (): any => [1, 2, 3];
+let a = mk(); console.log(a.some((x: any) => { a.push(9); return false; }), a.length);
+a = mk(); console.log(a.every((x: any) => { a.push(9); return true; }), a.length);
+a = mk(); console.log(a.findIndex((x: any) => { a.push(9); return false; }), a.length);
+a = mk(); console.log(a.reduce((t: any, x: any) => { a.push(9); return t + x; }, 0), a.length);
+a = mk(); console.log(a.map((x: any) => { a.push(9); return x; }).length);

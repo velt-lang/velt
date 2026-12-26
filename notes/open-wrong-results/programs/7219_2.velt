@@ -1,0 +1,4 @@
+class C { n = 0; d = async (x: number) => { this.n += x; return this.n; }; }
+const c = new C();
+await spawn(run(c.d));           // run calls it twice
+console.log(c.n);                // Node 2, Velt 0

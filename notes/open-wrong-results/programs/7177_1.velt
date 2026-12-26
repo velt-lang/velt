@@ -1,0 +1,25 @@
+import { channel } from "velt/sync";
+
+interface Props {
+  label?: string;
+  [key: string]: any;
+}
+
+class Msg {
+  props: Record<string, any> = {};
+}
+
+function given(props: Props | null): Record<string, any> {
+  return props ?? {};
+}
+
+async function main() {
+  let n = 0;
+  const c = channel<Msg>(4);
+  const m = new Msg();
+  m.props = given({ label: "l", go: () => { n += 1; } });
+  await c.send(m);
+  const got = await c.receive();
+  got?.props["go"]();
+  console.log(n); // 0; with one object, as in JavaScript: 1
+}

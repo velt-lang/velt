@@ -1,0 +1,4 @@
+type A = { a?: number; b?: number }; type B = { b?: number };
+function show(x: A): void { x.b = 2; console.log(x.a, x.b); }
+function pass(w: B): void { show(w); }
+pass({ a: 5, b: 1 } as A);

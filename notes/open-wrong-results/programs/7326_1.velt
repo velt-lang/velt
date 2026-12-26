@@ -1,0 +1,4 @@
+const z = (): number => 1;
+(z as any).self = z;
+async function own(f: any): Promise<boolean> { return f.self === f; }
+console.log(await spawn(own(z)));

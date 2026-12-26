@@ -1,0 +1,3 @@
+const g: i32[][] = [];
+const a: any = g;
+a.push([1]);   // TypeError: the value is not a number[] (it is an array)

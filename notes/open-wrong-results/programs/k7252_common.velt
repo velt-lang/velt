@@ -1,0 +1,4 @@
+interface Scores { a: number }
+const s = { a: 1, b: 2 } as Scores;
+console.log(Object.values(s), Object.entries(s));
+const big = { a: 1, b: 2, c: 3 }; const n: Scores = big; console.log(Object.values(n));

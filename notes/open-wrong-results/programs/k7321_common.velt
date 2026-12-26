@@ -1,0 +1,5 @@
+interface P { id: number }
+class Store { cur: P | null = null; }
+const st: any = new Store(); const obj: any = { id: 1, name: "x" };
+st.cur = obj; st.cur.id = 5; console.log(obj.id);
+const st2 = new Store(); st2.cur = obj; st2.cur!.id = 6; console.log(obj.id);

@@ -1,0 +1,6 @@
+class C { n = 0; }
+async function id(c: C): Promise<C> { await null; return c; }
+const c = new C();
+const d = await spawn(id(c));
+d.n = 5;
+console.log(d === c, c.n);

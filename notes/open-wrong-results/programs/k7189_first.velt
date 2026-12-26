@@ -1,0 +1,2 @@
+interface Cfg { a: number; b?: string }
+const c: Cfg = JSON.parse('{"a":1,"x":2}'); c.b = "l"; console.log(JSON.stringify(c));

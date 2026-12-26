@@ -1,0 +1,4 @@
+const ro: any = Object.freeze([3, 1, 2]);
+const t = (n: string, f: () => void): void => { try { f(); console.log(n, "no throw", ro.length); } catch (e) { console.log(n, (e as Error).name); } };
+t("push", () => ro.push(1)); t("pop", () => ro.pop()); t("sort", () => ro.sort()); t("reverse", () => ro.reverse()); t("splice", () => ro.splice(0, 1)); t("set", () => { ro[0] = 9; });
+console.log(ro.join());

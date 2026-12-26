@@ -1,0 +1,5 @@
+class A { static c = 3; }
+const K: any = A;
+K.c += 2; console.log(A.c, K.c);
+K.c++; console.log(A.c);
+(A as any).c = 9; console.log(A.c);

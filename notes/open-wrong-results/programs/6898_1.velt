@@ -1,0 +1,20 @@
+const m = new Map([["a", 1], ["b", 2]]);
+const seen: string[] = [];
+const traced: any = new Proxy(m, {
+  get(target, key) {
+    seen.push(String(key));
+    return Reflect.get(target, key, target);
+  },
+});
+const plain: any = new Proxy(m, {});
+for (const p of [plain, traced]) {
+  try {
+    for (const [k] of p) {
+      console.log(k);
+    }
+  } catch (e) {
+    console.log((e as Error).name, seen);
+  }
+}
+// Node 22: TypeError []
+//          TypeError [ 'Symbol(Symbol.iterator)' ]

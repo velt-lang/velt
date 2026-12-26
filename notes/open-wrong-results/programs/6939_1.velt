@@ -1,0 +1,7 @@
+type Cfg = { name: string; opts?: { deep: boolean } };
+const raw: unknown = JSON.parse('{"name":"n","opts":{"deep":false,"q":1},"w":2}');
+const cfg = raw as Cfg;
+cfg.name = "m";
+console.log(JSON.stringify(raw), cfg === raw);
+// Node: {"name":"m","opts":{"deep":false,"q":1},"w":2} true
+// Velt: {"name":"n","opts":{"deep":false,"q":1},"w":2} false

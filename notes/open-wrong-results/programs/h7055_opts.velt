@@ -1,0 +1,6 @@
+interface All { depth?: number; color?: boolean }
+interface Some { color?: boolean }
+function inner(o: All): string { return `${o.depth ?? "default"} ${o.color ?? "default"}`; }
+function outer(o: Some): string { return inner(o); }
+const opts: All = { depth: 3, color: true };
+console.log(outer(opts));

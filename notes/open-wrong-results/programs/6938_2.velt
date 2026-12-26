@@ -1,0 +1,8 @@
+type Row = { id: number };
+function isRow(x: unknown): x is Row | null {
+  return x === null || typeof x === "object";
+}
+function id(x: unknown): number {
+  return isRow(x) && x !== null ? x.id : 0; // error: value of type `Row | null` may be null
+}
+console.log(id({ id: 3 }), id(null)); // 3 0

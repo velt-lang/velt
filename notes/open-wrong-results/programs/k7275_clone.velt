@@ -1,0 +1,5 @@
+type Inc = () => number;
+class O { constructor(public twice: Inc, public inc: Inc) {} clone(): O { return new O(this.twice, this.inc); } }
+function mk() { let c = 0; const inc = (): number => ++c; const twice = (): number => { inc(); return inc(); }; return { twice, inc }; }
+const o = await spawn((async () => mk())());
+console.log(o.twice(), o.inc());

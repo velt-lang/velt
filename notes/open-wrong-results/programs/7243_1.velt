@@ -1,0 +1,9 @@
+type T = { m: { n: number } | null; z: string };
+class Big { m = { n: 1, k: 2 }; z = "z"; q = 1; }
+const b = new Big();
+const t = b as unknown as T;
+t.z = "y";
+if (t.m) t.m.n = 3;
+console.log(JSON.stringify(b));
+t.m = null;
+console.log(JSON.stringify(b));

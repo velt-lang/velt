@@ -1,0 +1,5 @@
+type O = { a: { b: number } };
+const o: O = { a: { b: 1 } };
+const r = o as Record<string, Record<string, number>>;
+r["a"]["b"] = 5;
+console.log(o.a.b, r["a"]["b"]);

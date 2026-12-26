@@ -1,0 +1,5 @@
+class A { static c = 3; static st(): number { return 7; } }
+class B extends A {}
+const K: any = A; const S: any = B;
+console.log(Object.hasOwn(K, "st"), Reflect.ownKeys(K).includes("st"));
+for (const k in S) console.log(k);

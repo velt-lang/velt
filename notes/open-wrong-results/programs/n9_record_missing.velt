@@ -1,0 +1,3 @@
+const by: Record<string, { n: number }> = {};
+function get(k: string): number { return by[k].n; }
+try { get("x"); } catch (e) { console.log("caught", (e as Error).name); }

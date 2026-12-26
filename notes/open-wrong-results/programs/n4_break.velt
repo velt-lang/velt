@@ -1,0 +1,3 @@
+class Res { [Symbol.dispose](): void { throw new Error("from dispose"); } }
+function* g(): Generator<number> { using x = new Res(); yield 1; }
+try { for (const v of g()) { console.log(v); break; } } catch (e) { console.log("caught", (e as Error).message); }

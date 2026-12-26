@@ -1,0 +1,4 @@
+const o: any = JSON.parse('{"__proto__":{"x":1},"constructor":1,"a":2}');
+console.log(o["__proto__"].x, o.constructor);
+console.log(Object.values(o));
+console.log(Object.keys({ ...o }).join());

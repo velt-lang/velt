@@ -1,0 +1,3 @@
+type F = (x: number) => number;
+class Base { by: F = (x) => x; }
+class Later extends Base { by: F = (x) => x + 1; }

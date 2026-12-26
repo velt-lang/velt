@@ -1,0 +1,5 @@
+const r: Record<string, { b: number }> = {};
+const l: Record<string, number[]> = {};
+try { console.log(r["a"].b); } catch (e) { console.log("read", (e as Error).name); }
+try { l["a"][0] = 1; } catch (e) { console.log("elem", (e as Error).name); }
+try { l["a"].push(1); } catch (e) { console.log("push", (e as Error).name); }

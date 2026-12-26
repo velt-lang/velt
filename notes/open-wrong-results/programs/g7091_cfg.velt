@@ -1,0 +1,5 @@
+type Cfg = { db: { port: number }; web: { port: number } };
+const c: Cfg = { db: { port: 1 }, web: { port: 2 } };
+const r = c as Record<string, Record<string, number>>;
+for (const k of Object.keys(r)) r[k]["port"] += 100;
+console.log(JSON.stringify(c));

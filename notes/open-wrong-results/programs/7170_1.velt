@@ -1,0 +1,7 @@
+interface T { toString(): string { return "T!"; } toJSON(): number { return 42; } }
+class P implements T { a = 1; }
+class O { a = 1; toString(): string { return "O!"; } toJSON(): number { return 43; } }
+const p = new P();
+console.log(p.toString(), String(p), JSON.stringify(p)); // T! [object Object] {"a":1}
+const o = new O();
+console.log(o.toString(), String(o), JSON.stringify(o)); // O! O! 43

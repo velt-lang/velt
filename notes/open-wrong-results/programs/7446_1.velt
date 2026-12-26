@@ -1,0 +1,18 @@
+import { catchPanic } from "velt/task";
+
+const keep: (() => number)[] = [];
+
+async function work(): Promise<number> {
+  let k = 0;
+  const g = () => { k += 1; return k; };
+  keep.push(g);
+  const e: any = { g };
+  throw e;
+}
+
+try {
+  await catchPanic(async () => await spawn(work()));
+} catch (p) {
+  console.log("stopped", (p as Error).message);
+}
+console.log("after");

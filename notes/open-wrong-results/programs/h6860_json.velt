@@ -1,0 +1,4 @@
+class P { y = 2; private s = 1; get v() { return this.s; } }
+const p = new P();
+const c = { ...p };
+console.log(JSON.stringify(c), JSON.stringify(p), Object.keys(c).join());

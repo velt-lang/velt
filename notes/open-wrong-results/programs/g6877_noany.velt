@@ -1,0 +1,6 @@
+interface Item { label: string; onClick?: () => void }
+interface Lab { label: string }
+const it: Item = { label: "a" };
+const l: Lab = it;
+l.label = "b";
+console.log(it.label, l.label);

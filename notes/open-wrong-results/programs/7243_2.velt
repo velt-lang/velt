@@ -1,0 +1,5 @@
+type A = { value: any };
+const big: any = { value: 1 };
+const a = big as A;
+a.value = 5;
+console.log(big.value); // Node: 5, Velt: 1

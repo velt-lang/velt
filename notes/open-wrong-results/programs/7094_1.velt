@@ -1,0 +1,3 @@
+const x = { a: { a: { a: { a: { a: { a: { a: { a: { a: { a: { a: { a: { a: { a: { a: { a: { a: { a: { a: { a:
+  { f: (n: number): number => n } } } } } } } } } } } } } } } } } } } } };
+console.log(JSON.stringify(structuredClone(x)).length);

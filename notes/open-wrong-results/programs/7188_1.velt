@@ -1,0 +1,2 @@
+class Stamp extends Date { constructor(public t: string) { super(3); } }
+console.log(new Stamp("x").t);

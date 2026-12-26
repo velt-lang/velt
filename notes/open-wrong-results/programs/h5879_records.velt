@@ -1,0 +1,3 @@
+const v: any = JSON.parse('[{"m":1,"n":2},{"m":3,"n":4}]');
+for (const x of v as { m: number }[]) x.m = 9;
+console.log(JSON.stringify(v));

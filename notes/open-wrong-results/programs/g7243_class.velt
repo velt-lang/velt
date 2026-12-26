@@ -1,0 +1,6 @@
+interface Shape { name: string; tag: string | null }
+class Node2 { name = "n"; tag = "t"; kids = 0; }
+const n = new Node2();
+const s = n as unknown as Shape;
+s.name = "m"; console.log(n.name);
+export function clear(x: Shape): void { x.tag = null; }

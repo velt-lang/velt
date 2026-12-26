@@ -1,0 +1,10 @@
+interface User { name: string; age: number }
+const text = '{"name":"n","age":3}';
+const raw: unknown = JSON.parse(text);
+const u = raw as User;
+u.age = 4;
+console.log(JSON.stringify(raw), u.age);
+const raw2 = JSON.parse(text);
+const u2: User = raw2;
+u2.age = 5;
+console.log(JSON.stringify(raw2), u2.age);

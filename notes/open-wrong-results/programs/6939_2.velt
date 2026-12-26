@@ -1,0 +1,3 @@
+type Flat = { name: string };
+const raw: unknown = JSON.parse('{"name":"n","opts":{"deep":false,"list":["x"],"q":1},"w":2}');
+(raw as Flat).name = "m"; // TypeError: the value is not a Flat (it is an object)

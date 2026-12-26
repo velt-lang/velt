@@ -1,0 +1,9 @@
+function t(name: string, f: () => void): void { f(); }
+try { "x".repeat(-1); console.log("no"); } catch (e) { console.log("repeat", (e as Error).name); }
+try { new Date(NaN).toISOString(); console.log("no"); } catch (e) { console.log("iso", (e as Error).name); }
+try { (1).toFixed(101); console.log("no"); } catch (e) { console.log("toFixed", (e as Error).name); }
+try { (1).toPrecision(0); console.log("no"); } catch (e) { console.log("toPrecision", (e as Error).name); }
+try { (5).toString(99); console.log("no"); } catch (e) { console.log("toString", (e as Error).name); }
+try { String.fromCodePoint(-1); console.log("no"); } catch (e) { console.log("fromCodePoint", (e as Error).name); }
+try { [1].with(5, 2); console.log("no"); } catch (e) { console.log("with", (e as Error).name); }
+try { const a = [1]; a.length = -1; console.log("no"); } catch (e) { console.log("length", (e as Error).name); }

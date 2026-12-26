@@ -1,0 +1,6 @@
+function f(x: number = 0.5): number {
+  return x;
+}
+const v: any = { a: null, n: 3 };
+console.log(f(v.n)); // 3
+console.log(f(v.b)); // Node: 0.5

@@ -1,0 +1,4 @@
+type S = { t: "a"; x: number } | { t: "b"; x: number };
+const mk = (n: number) => ({ t: "b" as const, x: n });
+const s: S = mk(1); console.log(s.t);
+const p = new Proxy({ q: 1 }, {}); console.log(p.q);

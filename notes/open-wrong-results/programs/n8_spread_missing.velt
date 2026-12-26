@@ -1,0 +1,4 @@
+const o: any = { label: "a" };
+interface Item { label: string; onClick?: () => void }
+function rename(i: Item): void { i.label = "z"; }
+rename(o); console.log(o.label);

@@ -1,0 +1,7 @@
+function one<A, B>(o: { a: A; b: B }): A | B {
+  return o.a;
+}
+function id<T>(o: { v: T }): T {
+  return o.v;
+}
+console.log(id({ v: one({ a: 2, b: "x" }) }));

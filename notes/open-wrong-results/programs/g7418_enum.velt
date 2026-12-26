@@ -1,0 +1,8 @@
+type Ev = "add" | "del";
+const handlers: Record<string, string> = { onadd: "A" };
+function name(e: Ev): string { return "on" + e; }
+const ev: Ev = Math.random() < 2 ? "add" : "del";
+const id: any = 7;
+console.log(name(ev), handlers["on" + ev]);
+console.log(`${ev}:${id}`);
+console.log(ev + ":" + id);

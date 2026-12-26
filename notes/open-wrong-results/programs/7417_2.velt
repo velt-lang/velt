@@ -1,0 +1,16 @@
+import { existsSync, readFileSync, removeSync, writeFileSync } from "velt/fs";
+
+interface Note {
+  id: number;
+  text: string;
+  tags: string[];
+}
+
+function main() {
+  const file = "notes-size.json";
+  const notes: Note[] = existsSync(file) ? JSON.parse<Note[]>(readFileSync(file)) : [];
+  notes.push({ id: notes.length + 1, text: "a note", tags: ["x"] });
+  writeFileSync(file, JSON.stringify(notes));
+  console.log(readFileSync(file));
+  removeSync(file);
+}

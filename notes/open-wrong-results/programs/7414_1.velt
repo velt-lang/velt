@@ -1,0 +1,9 @@
+class A {
+  static c = 3;
+  static st(): number {
+    return 7;
+  }
+}
+class B extends A {}
+const K: any = A;
+const S: any = B;

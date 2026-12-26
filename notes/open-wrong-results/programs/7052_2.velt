@@ -1,0 +1,19 @@
+type A = { label: string };
+const a = ({ x: 1, label: "l" } as any) as A;
+const p: any = new Proxy({ y: 1 }, {});
+
+const { label, ...rest } = a; console.log(rest);                        // { x: 1 }
+function f(q: A) { return { ...q, n: 2 }; } console.log(f(a));          // { x: 1, label: 'l', n: 2 }
+const c: A = { ...a }; console.log(c);                                  // { x: 1, label: 'l' }
+
+interface G<T> { label: string; value: T }                              // generic (#6983)
+function make<T>(value: T, s: A): G<T> { return { ...s, value }; }
+console.log(make(1, a));                                                // { x: 1, label: 'l', value: 1 }
+
+type C = { label: string; extra?: number };                             // a kept key that is a field of the result
+const e = ({ label: "e", extra: 5, more: [1] } as any) as { label: string };
+const d: C = { ...e }; console.log(d);                                  // { label: 'e', extra: 5, more: [ 1 ] }
+
+const src: any = { x: 1, label: "l" };                                  // the source is itself a proxy
+const pr = new Proxy(src, { get(t, k) { return k === "x" ? 10 : t[k]; } }) as A;
+console.log({ ...pr });                                                 // { x: 10, label: 'l' }

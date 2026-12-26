@@ -1,0 +1,11 @@
+class Base {
+  hello(): string { return "base"; }
+}
+const x = new Base();
+const o = { k: 1 };
+(o as unknown as { t?: number }).t = 1; // makes this a program with a view of an object
+function replace(v: unknown): void {
+  (v as { hello: () => string }).hello = () => "own";
+}
+replace(x);
+console.log(x.hello());

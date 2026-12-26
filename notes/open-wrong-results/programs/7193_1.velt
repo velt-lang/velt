@@ -1,0 +1,20 @@
+let log: string[] = [];
+function a(): number | undefined { log.push("a"); return undefined; }
+function b(): number { log.push("b"); return 2; }
+function d(): number { log.push("default"); return 1; }
+function f(x: number = d(), y: number = 0): number { return x + y; }
+class P {
+  constructor(readonly x: number = d(), readonly y: number = 0) {}
+  m(x: number = d(), y: number = 0): number { return x + y; }
+}
+let n = 1;
+function bump(): number { n = 10; return 0; }
+function g(x: number = n, y: number = 0): number { return x + y; }
+function u(): number | undefined { return undefined; }
+
+function main(): void {
+  f(a(), b()); console.log(log.join(" ")); log = [];
+  new P(a(), b()); console.log(log.join(" ")); log = [];
+  new P(1).m(a(), b()); console.log(log.join(" ")); log = [];
+  console.log(g(u(), bump()));
+}

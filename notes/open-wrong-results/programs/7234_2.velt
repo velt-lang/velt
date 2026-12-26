@@ -1,0 +1,11 @@
+class C {
+  v: "a" | "b" | null = "a";
+  off(): void { this.v = "b"; }
+  t(): string {
+    if (this.v !== "a") return "none";
+    this.off();
+    const w = this.v;
+    return `${w}`;
+  }
+}
+function main() { console.log(new C().t()); }

@@ -1,0 +1,5 @@
+async function work(n: number): Promise<any> { await null; return n; }
+async function main(): Promise<void> {
+  console.log(await spawn(work(3) as Promise<number>));
+}
+await main();

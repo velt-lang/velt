@@ -1,0 +1,4 @@
+interface Closer { [Symbol.dispose](): void }
+class C implements Closer { [Symbol.dispose]() { console.log("closed"); } }
+function f(c: Closer) { using x = c; console.log("in"); }
+f(new C());

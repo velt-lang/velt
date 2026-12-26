@@ -1,0 +1,3 @@
+class P { constructor(public n: number) {} valueOf(): number { return this.n; } }
+const a = new P(1), b = new P(2);
+console.log(a < b, +a);

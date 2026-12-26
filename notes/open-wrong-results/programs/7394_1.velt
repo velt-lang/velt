@@ -1,0 +1,13 @@
+const ro: any = Object.freeze({ a: 1, list: Object.freeze([1]) });
+try {
+  ro.list.push(2);
+  console.log("push: no throw", ro.list.length);
+} catch (e) {
+  console.log("push:", (e as Error).message);
+}
+try {
+  Object.defineProperty(ro, "a", { value: 3 });
+  console.log("define: no throw", ro.a);
+} catch (e) {
+  console.log("define:", (e as Error).message);
+}

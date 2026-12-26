@@ -1,0 +1,11 @@
+class C {
+  v: string | number = "abc";
+  num(): void { this.v = 5; }
+  t(): string {
+    if (typeof this.v !== "string") return "none";
+    this.num();
+    const w = this.v;
+    return `${w}`;
+  }
+}
+function main() { console.log(new C().t()); }

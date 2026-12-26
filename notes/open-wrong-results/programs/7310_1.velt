@@ -1,0 +1,9 @@
+type D = { y: number };
+const px = new Proxy({ q: 1 }, {});
+
+const list: any = [{ y: 1, s: 5 }];
+for (const d of list as D[]) console.log({ ...d });   // Node { y: 1, s: 5 }, Velt { y: 1 }
+
+const a: any = JSON.parse('{"y":1,"s":5}');
+const p = a as D;
+console.log({ ...p });                                // Node { y: 1, s: 5 }, Velt { y: 1 }

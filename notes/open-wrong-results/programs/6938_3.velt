@@ -1,0 +1,8 @@
+type Cfg = { opts?: { deep: boolean } };
+function isCfg(x: unknown): x is Cfg {
+  return typeof x === "object" && x !== null;
+}
+const c: unknown = { opts: { deep: true } };
+if (isCfg(c)) {
+  if (c.opts) console.log(c.opts.deep); // error: value of type `{ deep: boolean } | undefined` may be undefined
+}

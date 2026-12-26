@@ -1,0 +1,5 @@
+import { installOnWorkers } from "velt/task";
+class N { next: N | null = null; constructor(public s: string) {} }
+const ring = new N("ring"); ring.next = ring;
+const w = installOnWorkers({ n: 1 });
+console.log(await w.spawnOn(0, async (x) => ring.next!.next!.s));

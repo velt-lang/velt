@@ -1,0 +1,7 @@
+interface A { get x(): string { return "dx"; } set x(v: string) { console.log("dset", v); } }
+class B { get x(): string { return "only get"; } }
+class C extends B implements A {}
+const c = new C();
+c.x = "q";          // dset q
+(c as A).x = "q";   // dset q
+(c as any).x = "q"; // TypeError: Cannot set property x of #<B> which has only a getter

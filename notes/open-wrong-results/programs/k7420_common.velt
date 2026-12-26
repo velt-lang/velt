@@ -1,0 +1,2 @@
+type M = { a: number; b?: string };
+const m: M = { a: 1 }; m.b = "x"; const c: M = { ...m }; delete c.b; c.b = "y"; console.log(JSON.stringify(c));

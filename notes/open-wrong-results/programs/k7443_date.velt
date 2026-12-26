@@ -1,0 +1,2 @@
+interface Item { label: string; when?: Date }
+const raw: any = { label: "a" }; const i: Item = raw; i.label = "b"; console.log(raw.label);

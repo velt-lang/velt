@@ -1,0 +1,8 @@
+class A {
+  static c = 3;
+}
+const K: any = A;
+K.c = 9;
+console.log(A.c, K.c); // Node: 9 9, Velt: 3 9
+K.c += 2;
+console.log(A.c, K.c); // Node: 11 11, Velt: 3 11

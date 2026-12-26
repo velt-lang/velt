@@ -1,0 +1,4 @@
+const p: any = new Proxy([1, 2], {});
+const list: any = [0];
+console.log(list.concat(p));
+console.log([0].concat(p as any));

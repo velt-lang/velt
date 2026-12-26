@@ -1,0 +1,2 @@
+class L extends Array<number> { sum(): number { return this.reduce((a, b) => a + b, 0); } }
+const l = new L(); l.push(1, 2); console.log(l.sum(), l.length);

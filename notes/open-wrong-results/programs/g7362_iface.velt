@@ -1,0 +1,7 @@
+type Item = { n: number };
+interface Job { run(): Promise<void> }
+class A implements Job { items: Item[] = [{ n: 0 }]; async run(): Promise<void> { for (const x of this.items) { x.n += 1; } } }
+const a = new A(); const j: Job = a;
+await spawn(j.run());
+console.log(a.items[0].n);
+const b = new A(); await spawn(b.run()); console.log(b.items[0].n);

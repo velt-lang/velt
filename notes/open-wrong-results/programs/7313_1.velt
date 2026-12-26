@@ -1,0 +1,6 @@
+class Counter {
+  n = 0;
+  start(): void {
+    spawn(async () => { this.n += 1; });   // ... advises `const this = shared(new Mutex(...))`
+  }
+}

@@ -1,0 +1,5 @@
+const m = new Map([["a", 1]]);
+const p: any = new Proxy(m, { get(t: any, k: any) { const v = t[k]; return typeof v === "function" ? v.bind(t) : v; } });
+console.log(p.get("a"), p.size); for (const [k, v] of p) console.log(k, v);
+const q = new Proxy(m, { get(t, k) { const v = Reflect.get(t, k); return typeof v === "function" ? v.bind(t) : v; } });
+console.log(q.get("a"), Array.from(q).length);

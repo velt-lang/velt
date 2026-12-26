@@ -1,0 +1,2 @@
+const d = new TextDecoder();
+console.log(d.decode(new Uint8Array([195]), { stream: true }) + d.decode(new Uint8Array([169])));

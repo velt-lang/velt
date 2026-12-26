@@ -1,0 +1,14 @@
+function mk() {
+  let c = 0;
+  const inc = (): number => ++c;
+  const twice = (): number => {
+    inc();
+    return inc();
+  };
+  return { twice, inc };
+}
+async function main(): Promise<void> {
+  const o = await spawn(async () => mk());
+  console.log(o.twice(), o.inc());
+}
+await main();

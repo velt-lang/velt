@@ -1,0 +1,6 @@
+class Res { [Symbol.dispose](): void { throw new Error("from dispose"); } }
+function* g(): Generator<number> { using x = new Res(); yield 1; throw new Error("body"); }
+try { for (const v of g()) { console.log(v); break; } } catch (e) { console.log("break", (e as Error).message); }
+try { for (const v of g()) console.log(v); } catch (e) { console.log((e as Error).name); }
+async function* h(): AsyncGenerator<number> { using x = new Res(); yield 2; }
+try { for await (const v of h()) console.log(v); } catch (e) { console.log("async", (e as Error).message); }

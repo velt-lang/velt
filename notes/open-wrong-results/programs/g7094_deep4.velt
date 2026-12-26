@@ -1,0 +1,2 @@
+const x = { a: { a: { a: { a: { f: (n: number): number => n } } } } };
+try { console.log(JSON.stringify(structuredClone(x))); } catch (e) { console.log((e as Error).name); }

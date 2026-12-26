@@ -1,0 +1,4 @@
+class Base { by: (x: number) => number = (x) => x; }
+class Later extends Base { by: (x: number) => number = (x) => x + 1; }
+try { console.log("t"); } catch { }
+console.log(new Later().by(1));

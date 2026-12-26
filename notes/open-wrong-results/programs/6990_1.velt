@@ -1,0 +1,19 @@
+import { installOnWorkers } from "velt/task";
+const workers = installOnWorkers({ n: 1 });
+class Tool { n = 0; }
+type Undo = { undo: () => number };
+class Held { data: unknown = null; }
+function undoer(t: Tool): Undo { return { undo: () => { t.n += 1; return t.n; } }; }
+const tool = new Tool();
+async function work(t: Tool): Promise<Held> {
+  await null;
+  const e = new Held();
+  (e as unknown as { [k: string]: Undo })["data"] = undoer(t);
+  return e;
+}
+const pending = work(tool);
+const got = await workers.spawnOn(0, async (x) => {
+  const e = await pending;
+  return [e].map((h) => (h.data as Undo).undo())[0];
+});
+console.log(got, tool.n);

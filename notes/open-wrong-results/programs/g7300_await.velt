@@ -1,0 +1,4 @@
+type Work = () => Promise<void>;
+export async function live(onReady: Work): Promise<void> { try { await onReady(); } catch (e) { console.log((e as Error).message); } }
+export function go(w: Work): void { w().catch((e) => { console.log((e as Error).message); }); }
+console.log("ok");

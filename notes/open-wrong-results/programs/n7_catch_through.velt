@@ -1,0 +1,4 @@
+function parseAge(s: string): number { const n = Number(s); if (Number.isNaN(n)) throw new RangeError("bad"); return n; }
+try { parseAge("x"); } catch (e) { console.log("caught", (e as Error).name); }
+function first(xs: string[]): string { return xs[0].toUpperCase(); }
+try { console.log(first([])); } catch (e) { console.log("caught", (e as Error).name); }

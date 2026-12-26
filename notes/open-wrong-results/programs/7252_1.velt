@@ -1,0 +1,9 @@
+type D = { y: number };
+function conv(a: any): D { return a; }
+function main() {
+  const a: any = { y: 1, s: 5, t: "x" };
+  const d = conv(a);
+  console.log(d);
+  console.log(Object.entries(d));
+  console.log(Object.values(d));
+}

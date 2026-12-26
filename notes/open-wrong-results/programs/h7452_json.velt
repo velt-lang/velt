@@ -1,0 +1,4 @@
+const o: any = {}; o.self = o;
+try { JSON.stringify(o); console.log("no"); } catch (e) { console.log("caught", (e as Error).name); }
+function js(x: any): string { return JSON.stringify(x); }
+try { js(o); console.log("no"); } catch (e) { console.log("caught", (e as Error).name); }

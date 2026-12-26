@@ -1,0 +1,6 @@
+type T = { tag?: string };
+const a: any = { tag: "a", n: 9, z: 1 };
+delete (a as T).tag;
+console.log(a);
+// Node 22: { n: 9, z: 1 }
+// Velt: { tag: 'a', n: 9, z: 1 }

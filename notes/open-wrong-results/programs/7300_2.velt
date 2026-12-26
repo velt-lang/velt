@@ -1,0 +1,12 @@
+type Work = () => Promise<void>;
+
+async function live(onReady: Work | null): Promise<void> {
+  const ready = onReady?.();
+  ready?.catch((e) => {
+    console.log(e.message);
+  });
+}
+
+await live(async () => {
+  throw new Error("no");
+});

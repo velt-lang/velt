@@ -1,0 +1,4 @@
+interface Src<T> { next(): Promise<T>; on?: (x: T) => void }
+function nev(): Promise<never> { return new Promise<never>(() => {}); }
+function map<T, U>(s: Src<T>, f: (x: T) => U): string { return typeof s.next; }
+console.log(map({ next: () => nev(), on: (x: number) => {} }, (n) => n + 1));

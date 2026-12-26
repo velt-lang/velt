@@ -1,0 +1,6 @@
+const l: "x" | "y" = Math.random() < 2 ? "x" : "y";
+const z: any = "zz";
+console.log(l + z);   // Node: xzz   here: the text is not printed
+let s = "";
+s = l + z;            // without the line above: "zz", the literal is lost
+console.log(s);

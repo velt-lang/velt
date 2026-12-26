@@ -1,0 +1,4 @@
+type R = { v: number; w: number } | { v: number };
+const f = (c: boolean): R => (c ? { v: 1 } : { v: 3, w: 4 });
+const r = f(false);
+console.log("w" in r, JSON.stringify(r));

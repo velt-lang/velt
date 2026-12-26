@@ -1,0 +1,3 @@
+const xs: any = [{ m: 1, n: 2 }, { m: 3, n: 4 }];
+for (const x of xs as { m: number }[]) x.m = 9;
+console.log(xs[0].m, xs[1].m); // Node: 9 9, Velt: 1 3

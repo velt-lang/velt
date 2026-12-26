@@ -1,0 +1,3 @@
+const a: { v: number; zz?: number } = { v: 1 };
+Object.defineProperty(a, "zz", { value: 7 });
+console.log(Object.keys(a).join(), JSON.stringify(a));

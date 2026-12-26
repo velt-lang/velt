@@ -1,0 +1,5 @@
+const v = JSON.parseValue('{"a":null,"b":{"c":1}}');
+const a = v.get("a"); const u: any = a;
+console.log(a?.isNull() ?? "skip", u?.x ?? "skip2");
+if (a === null) console.log("null"); if (!a) console.log("falsy");
+console.log(v.get("b")?.get("c") !== null);

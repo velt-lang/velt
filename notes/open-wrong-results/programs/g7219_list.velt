@@ -1,0 +1,6 @@
+async function job(): Promise<number> {
+  await Promise.resolve();
+  let n = 1; const fs: (() => Promise<number>)[] = [];
+  const inc = async () => { n++; return n + fs.length - 1; }; fs.push(inc); throw { inc } as any;
+}
+try { await spawn(job()); } catch (x) { const e = x as any; console.log(await e.inc(), await e.inc()); }

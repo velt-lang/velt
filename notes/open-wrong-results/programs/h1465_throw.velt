@@ -1,0 +1,3 @@
+class Thrower { valueOf(): any { throw new Error("from valueOf"); } toString(): string { return "ok"; } }
+const t: any = new Thrower();
+try { console.log("" + t); } catch (e) { console.log("caught", (e as Error).message); }

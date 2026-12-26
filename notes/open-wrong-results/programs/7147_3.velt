@@ -1,0 +1,11 @@
+import { installOnWorkers } from "velt/task";
+const names = ["a"];
+class R {
+  constructor(public n: string) {}
+  clone(): R { return new R(this.n + names.length); }
+  [Symbol.dispose](): void {}
+}
+const held = new R("held");
+const a = installOnWorkers({ n: 1 });
+const b = installOnWorkers({ n: 2 });
+console.log(await b.spawnOn(0, async (x) => x.n + held.n.length));

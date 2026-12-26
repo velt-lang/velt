@@ -1,0 +1,4 @@
+const keep: (() => number)[] = [];
+async function work(): Promise<number> { let k = 0; const g = () => { k += 1; return k; }; keep.push(g); const e: any = { g }; throw e; }
+try { await spawn(work()); } catch (p: any) { console.log("caught", typeof p.g, p.g(), keep[0]()); }
+console.log("after");

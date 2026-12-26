@@ -1,0 +1,6 @@
+type T = { f?: any };
+const pick = (t: T): T => t;
+function g(a: T, c: T): T { return { f: undefined, ...a, ...pick(c) }; }
+function h(a: T, b: T, c: T): T { return { ...b, f: a.f, ...pick(c) }; }
+console.log(JSON.stringify(g({ f: [1, 2] }, {})));
+console.log(JSON.stringify(h({ f: [1, 2] }, {}, {})));

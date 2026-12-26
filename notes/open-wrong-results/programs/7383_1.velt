@@ -1,0 +1,4 @@
+const held = JSON.parseValue('{"result":null}').get("result");
+console.log(held === null);                  // true
+console.log(held ?? "none");                 // none
+console.log(held?.isNull() ?? "skipped");    // true, expected: skipped

@@ -1,0 +1,6 @@
+type D = { y: number };
+const a: any = { y: 1, s: 5 };
+const d: D = a;
+console.log({ ...d, z: 1 }, Object.keys({ ...d, z: 1 }));
+const px = new Proxy(d, {});
+console.log(px.y);

@@ -1,0 +1,7 @@
+const r: Record<string, { b: number }> = {};
+try {
+  r["a"].b = 5;
+} catch (e) {
+  console.log((e as Error).message);
+}
+console.log("on");

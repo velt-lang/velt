@@ -1,0 +1,14 @@
+type S = { type: "add"; n: number } | { type: "reset" };
+const act = (n: number): S => (n > 0 ? { type: "add", n } : { type: "reset" });
+let t = 0;
+for (const n of [1, 2, 0, 5]) {
+  const a = act(n);
+  switch (a.type) {
+    case "add": t += a.n; break;
+    case "reset": t = 0; break;
+  }
+}
+console.log(t); // Node 22: 5, Velt: 0
+
+const p: any = new Proxy({}, {}); // without this line: 5
+console.log(typeof p);

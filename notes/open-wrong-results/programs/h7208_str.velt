@@ -1,0 +1,6 @@
+class El { tag = "div"; }
+const el = new El();
+(el as unknown as { extra?: number }).extra = 4;
+console.log((el as unknown as { extra?: number }).extra, Object.keys(el).join());
+(el as any).more = 5;
+console.log((el as any).more, Object.keys(el).join());

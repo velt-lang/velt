@@ -1,0 +1,2 @@
+class C { n = 1; m(): number { return this.n; } }
+const xs = [new C()]; const f = xs[0].m.bind(xs[0]); console.log(f());

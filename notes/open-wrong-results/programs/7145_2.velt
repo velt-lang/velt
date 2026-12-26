@@ -1,0 +1,2 @@
+take({ next: () => new Promise<never>(() => {}) });      // cannot infer type parameter `T`
+take({ next: async () => { throw new Error("no"); } });  // expected () => Promise<_>, found () => Promise<void, Error>

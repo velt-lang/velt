@@ -1,0 +1,8 @@
+type In = { tag?: string; n: number };
+type T = { tag?: string };
+const z = Object.freeze({ tag: "f", n: 1 } as In);
+const o: In = { tag: "a", n: 1 };
+delete (o as unknown as T).tag;
+console.log(o, z.n);
+// Node 22: { n: 1 } 1
+// Velt: { tag: 'a', n: 1 } 1

@@ -1,0 +1,8 @@
+class Box { v: unknown = null; }
+async function call(b: Box): Promise<number> { return (await (b.v as Promise<() => number>))(); }
+
+let n = 0;
+const f = () => { n += 1; return n; };
+const b = new Box();
+b.v = Promise.resolve(f);
+console.log(await spawn(call(b)), f());  // 1 1; one closure would give 1 2

@@ -1,0 +1,4 @@
+class A0 { go(): string { return "A"; } }
+class Base { go(): string { return "base.go"; } }
+class Taken extends Base {} class Other extends Base { override go(): string { return "o"; } }
+const t = new Taken(); const a: any = t; console.log(t.go(), (t as Base).go(), a.go());

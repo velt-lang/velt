@@ -1,0 +1,28 @@
+class W {
+  valueOf(): any { return 43; }
+}
+class V {
+  valueOf(): any { return 5; }
+  toString(): string { return "s"; }
+}
+class TsO {
+  toString(): any { return [1, 2]; }
+  valueOf(): any { return "vv"; }
+}
+class Thrower {
+  valueOf(): any { throw new Error("from valueOf"); }
+  toString(): string { return "ok"; }
+}
+
+function main(): void {
+  const w = new W();
+  console.log("" + w);                   // Node 43; Velt: error: mismatched types (expected string, found W)
+  console.log("" + new V());             // Node 5; Velt s (typed `+` uses toString when valueOf isn't a primitive type)
+  console.log([new TsO()].join(";"));    // Node vv; Velt [ 1, 2 ] (the typed list's element text writes the `any` result as console.log does)
+  const t: any = new Thrower();
+  try {
+    console.log("" + t);                 // Node: caught from valueOf
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }                                      // Velt: TypeError: calling 'valueOf' through `any` is not supported for this value yet (#924)
+}

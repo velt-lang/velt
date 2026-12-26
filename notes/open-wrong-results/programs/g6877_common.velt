@@ -1,0 +1,9 @@
+interface Item { label: string; onClick?: () => void }
+const raw: any = JSON.parse('{"label":"a"}');
+const item: Item = raw;
+item.label = "b";
+console.log(raw.label, item.label);
+const list: any = [{ label: "x" }];
+const items: Item[] = list;
+items[0].label = "y";
+console.log(list[0].label);

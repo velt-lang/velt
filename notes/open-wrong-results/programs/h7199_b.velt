@@ -1,0 +1,3 @@
+interface Src<T> { next(): Promise<T> }
+function lst<T>(s: Src<T>[], d: T): number { return s.length; }
+console.log(lst([{ next: () => Promise.resolve(2) }], 3));

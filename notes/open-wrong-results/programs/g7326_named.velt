@@ -1,0 +1,4 @@
+function decl(): number { return 1; }
+(decl as any).self = decl;
+async function own(f: any): Promise<boolean> { return f.self === f; }
+console.log(await spawn(own(decl)));

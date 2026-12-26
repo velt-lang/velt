@@ -1,0 +1,7 @@
+class A extends Error {}
+async function giving<T, E, V>(body: () => Promise<T, E>, v: V): Promise<T> throws E | V { await body(); throw v; }
+try {
+  await giving(async () => { if (Math.random() > 2) { throw new A("a"); } return 1; }, "s" as string | undefined);
+} catch (e) {
+  console.log(`${e}`);
+}

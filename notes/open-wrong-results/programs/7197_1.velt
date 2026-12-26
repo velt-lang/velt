@@ -1,0 +1,13 @@
+import { installOnWorkers } from "velt/task";
+let made = 0; const log: string[] = [];
+class H {
+  constructor(public name: string) {}
+  clone(): H { made++; log.push(this.name); return new H(this.name + made); }
+  [Symbol.dispose](): void {}
+}
+const h = new H("h");
+const w = installOnWorkers({ n: 1 });
+const see = async (x: { n: number }) => `${made} ${log.length} ${h.name}`;
+console.log(await w.spawnOn(0, see)); // 0 0 h11
+console.log(await w.spawnOn(1, see)); // 1 1 h12
+console.log(await w.spawnOn(2, see)); // 2 2 h13

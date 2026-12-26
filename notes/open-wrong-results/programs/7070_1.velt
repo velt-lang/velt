@@ -1,0 +1,5 @@
+function one<A, B>(o: { a: A; b: B }): A | B {
+  return o.a;
+}
+const s: string | number = one<string | number, string | number>({ a: 1, b: "x" });
+console.log(s);

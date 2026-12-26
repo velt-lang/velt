@@ -1,0 +1,5 @@
+const f: (a: string, b?: unknown) => string = (...args: unknown[]) => args.join(",") + " (" + args.length + ")";
+const g: (a: string, b?: any) => string = (...args: any[]) => args.join(",") + " (" + args.length + ")";
+console.log(f("a"), f("a", 1), g("a"), g("a", 1));
+// Node: a (1) a,1 (2) a (1) a,1 (2)
+// here: a, (2) a,1 (2) a, (2) a,1 (2)

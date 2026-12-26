@@ -1,0 +1,2 @@
+type D = { y: number };
+console.log({ ...(JSON.parse('{"y":1,"s":5}') as D) });

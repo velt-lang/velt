@@ -1,0 +1,4 @@
+class W { valueOf(): any { return 43; } }
+class V { valueOf(): any { return 5; } toString(): string { return "s"; } }
+class F { valueOf: () => number = () => 12; toString() { return "f"; } }
+console.log("" + new V(), "" + new F());

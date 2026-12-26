@@ -1,0 +1,2 @@
+class M extends Map<string, number> { inc(k: string): void { this.set(k, (this.get(k) ?? 0) + 1); } }
+const m = new M(); m.inc("a"); m.inc("a"); console.log(m.get("a"), m.size);

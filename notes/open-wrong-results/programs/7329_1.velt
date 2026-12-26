@@ -1,0 +1,13 @@
+class Tags extends Map<string, number> {
+  tag: string | number[];
+  constructor() {
+    super([["a", 1]]);
+    this.tag = "x";
+  }
+  override set(k: string, v: number): this {
+    const any: any = this;
+    console.log(any.tag, any.tag === undefined);
+    return super.set(k, v);
+  }
+}
+new Tags().set("b", 2);

@@ -1,0 +1,4 @@
+interface G { get y(): string { return "dy"; } }
+class O implements G { y: string = "own"; }
+const o = new O();
+console.log(o.y, (o as G).y, (o as any).y); // own dy own; expected own own own

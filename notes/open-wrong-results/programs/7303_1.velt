@@ -1,0 +1,11 @@
+type Item = { tags: string[]; next: Item | null };
+function clear(xs: (Item | undefined)[]): void {
+  xs[0] = undefined;
+}
+const xs: (Item | undefined)[] = [{ tags: ["a"], next: null }];
+if (xs[0] !== undefined) {
+  clear(xs);
+  const s = xs[0];
+  console.log(s?.next);
+  console.log((s?.next ?? s)?.tags);
+}

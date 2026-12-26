@@ -1,0 +1,11 @@
+type P = { p: number; s?: number };
+function bump(x: P): void { x.p = 5; }
+function as<T>(x: unknown): T { return x as T; }
+const r: Record<string, number> = { p: 1 };
+const m: any = r;
+bump(m);
+console.log(r["p"]);        // Node: 5; Velt: 1
+(m as P).p = 6;
+console.log(r["p"]);        // Node: 6; Velt: 1
+as<P>(r).p = 7;
+console.log(r["p"]);        // Node: 7; Velt: 1

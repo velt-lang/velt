@@ -1,0 +1,5 @@
+type Inc = (x: number) => number;
+function counter(): Inc { let c = 0; return (x) => { c += x; return c; }; }
+async function two(f: Inc, g: Inc): Promise<number> { return f(1) * 100 + g(1); }
+const i = counter();
+console.log(await spawn(two(i, i)));

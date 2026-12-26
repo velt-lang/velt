@@ -1,0 +1,8 @@
+const o: any = { f: () => { throw new TypeError("t"); } };
+function strict(f: () => void throws never): void { f(); }
+function soft(f: () => void): void {
+  try { f(); } catch (e) { console.log("caught", String(e)); }
+}
+soft(() => o.f());
+strict(() => {});
+console.log("end");

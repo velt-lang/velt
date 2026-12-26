@@ -1,0 +1,3 @@
+class Money { constructor(public c: number) {} valueOf(): number { return this.c; } toString(): string { return "$" + this.c; } }
+const m = new Money(5);
+console.log("" + m, `${m}`, String(m));

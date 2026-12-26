@@ -1,0 +1,4 @@
+type T = { a: number };
+const g = new Proxy<T>({ a: 1 }, { get(): any { throw new Error("no"); } });
+async function read(x: T): Promise<void> { const c = x.a; }
+try { await read(g); } catch (e: any) { console.log("caught", e.nope); }

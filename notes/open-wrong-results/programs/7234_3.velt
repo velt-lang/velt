@@ -1,0 +1,16 @@
+class C {
+  u: string | null = "x";
+  *g(): Generator<string> {
+    if (this.u === null) return;
+    yield "a";
+    const v = this.u;
+    yield `${v}`;
+  }
+}
+function main() {
+  const c = new C();
+  const it = c.g();
+  console.log(it.next().value);
+  c.u = null;
+  console.log(it.next().value);
+}

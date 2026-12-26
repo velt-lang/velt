@@ -1,0 +1,4 @@
+type Item = { tags: string[]; next: Item | null };
+const xs: (Item | undefined)[] = [undefined];
+const s = xs[0];
+console.log((s?.next ?? s)?.tags);

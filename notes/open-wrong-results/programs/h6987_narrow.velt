@@ -1,0 +1,3 @@
+class C { code = 3; } class E { x = 1; }
+const list: (C | E)[] = [new E(), new C()];
+console.log(list[1] instanceof C ? list[1].code : 0);

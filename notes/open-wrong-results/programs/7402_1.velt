@@ -1,0 +1,5 @@
+class Own extends Error {}
+function made(): (x: number) => number { return (x) => x; }
+const k = made();
+async function run<T, E>(body: () => Promise<T, E>): Promise<T> throws E | Own { throw new Own("own"); }
+console.log(await run(async () => k(1)).then((v) => v, () => -1)); // -1, as in Node

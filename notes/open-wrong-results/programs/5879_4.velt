@@ -1,0 +1,5 @@
+class Q { k = "x"; n = 1; }
+const o: any = new Q();
+const w = o as { k: string; o?: number };
+w.k = "y"; w.o = 3;
+console.log(o.k, w.k, w.o); // Node: y y 3, Velt: x y 3

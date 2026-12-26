@@ -1,0 +1,2 @@
+const l: "x" = "x"; const z: any = "zz";
+console.log(l + z, z + l);

@@ -1,0 +1,8 @@
+type Small = { a: { n: number } };
+class In { n = 1; k = 2; }
+class Out { a = new In(); z = 1; }
+function put(x: any): void { const s: Small = x; s.a = { n: 5 }; }
+const o = new Out();
+put(o);
+console.log(o.a.n);                             // Node: 5
+function never(x: any): number { return x.q; }  // unused

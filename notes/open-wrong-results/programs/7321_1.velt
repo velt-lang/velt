@@ -1,0 +1,9 @@
+type P = { id: number };
+const g: any = { id: 1, x: 2 };
+class S { held: P = { id: 0 }; set v(p: P) { p.id = 40; } }
+const s: any = new S();
+s.v = g;
+console.log(g.id);
+s.held = g;
+g.id = 41;
+console.log(s.held.id);

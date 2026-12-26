@@ -1,0 +1,2 @@
+function iso(text: string): string | null { try { return new Date(text).toISOString(); } catch { return null; } }
+console.log(iso("2020-01-01"), iso("bad"));

@@ -1,0 +1,4 @@
+type T = { a: number };
+const g = new Proxy<T>({ a: 1 }, { get(): any { throw Object.assign(new Error("no"), { code: 5 }); } });
+async function read(x: T): Promise<number> { return x.a; }
+read(g).catch((e) => console.log("caught", e.code));

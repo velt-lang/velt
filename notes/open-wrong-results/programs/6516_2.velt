@@ -1,0 +1,2 @@
+const counts: Record<string, number> = {};
+for (const w of words) counts[w] = 1;      // a word `__proto__`: Node ignores the write, here it is a key like any other

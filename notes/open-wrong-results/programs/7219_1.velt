@@ -1,0 +1,12 @@
+class St { n = 0; cb: (() => Promise<number>) | null = null; }
+async function job(): Promise<number> {
+  await Promise.resolve();
+  const s = new St();
+  const inc = async () => { s.n++; return s.n; };
+  s.cb = inc;                    // the object holds the closure that captured it
+  throw { inc } as any;          // the job is over: only the pair holds itself
+}
+async function main(): Promise<void> {
+  try { await spawn(job()); } catch (x) { const e = x as any; console.log(await e.inc(), await e.inc()); }
+}
+main();

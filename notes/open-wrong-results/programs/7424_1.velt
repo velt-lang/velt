@@ -1,0 +1,10 @@
+type A = { kind: "a"; n: number };
+type B = { kind: "b"; s: string };
+type U = A | B;
+const y: any = { kind: "b", s: "q" };
+const u = y as U;
+const t = y as { kind: string; s: string };
+t.kind = "a";                 // through the object's own type
+console.log(u.kind, y.kind);  // Node: a a, Velt: b a
+delete y.kind;                // through `delete`
+console.log(u.kind, y.kind);  // Node: undefined undefined, Velt: b undefined

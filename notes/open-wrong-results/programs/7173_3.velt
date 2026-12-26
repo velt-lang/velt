@@ -1,0 +1,6 @@
+interface A { go(): string { return "A"; } }
+class Base { go(): string { return "base"; } }
+class Taken extends Base implements A {}
+class Own extends Base implements A { override go(): string { return "own"; } }
+class Plain implements A {}
+// new Taken().go() "base", new Own().go() "own", new Plain().go() "A"

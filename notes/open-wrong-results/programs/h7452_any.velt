@@ -1,0 +1,2 @@
+function get(text: string): string { const o: any = JSON.parse(text); return o.user.name; }
+try { console.log(get('{"user":{"name":"n"}}')); console.log(get("{}")); } catch (e) { console.log("caught", (e as Error).name); }

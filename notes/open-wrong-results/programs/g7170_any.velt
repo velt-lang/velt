@@ -1,0 +1,3 @@
+interface T { toString(): string; }
+class P implements T { a = 1; toString(): string { return "P!"; } }
+const p: any = new P(); console.log(String(p), `${p}`, p + "");

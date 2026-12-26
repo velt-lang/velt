@@ -1,0 +1,2 @@
+function len(m: Map<string, string[]>): number { return m.get("k")!.length; }
+try { console.log(len(new Map())); } catch (e) { console.log("caught", (e as Error).name); }

@@ -1,0 +1,4 @@
+const r: Record<string, number> = { p: 1 };
+const m: any = r;
+(m as { p: number }).p = 6;
+console.log(r["p"]);

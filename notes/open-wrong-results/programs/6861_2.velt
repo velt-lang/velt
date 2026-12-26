@@ -1,0 +1,4 @@
+const source: any = { v: ["old"] };
+const view: { v: string[] | null } = source;
+view.v = ["new"];
+console.log(source.v); // Node: [ 'new' ], Velt: [ 'old' ]

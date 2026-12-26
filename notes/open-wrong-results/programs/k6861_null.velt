@@ -1,0 +1,3 @@
+interface User { name: string; email: string | null }
+const raw: any = { name: "n", email: "e" };
+const u: User = raw; u.name = "m"; console.log(raw.name); u.email = null; console.log(raw.email);

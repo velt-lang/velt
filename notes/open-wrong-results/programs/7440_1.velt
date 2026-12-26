@@ -1,0 +1,6 @@
+interface Src { next(): Promise<number>; }
+async function failing(): Promise<never> { throw new TypeError("no value"); }
+async function run(s: Src): Promise<number> {
+  try { return await s.next(); } catch (e) { console.log((e as Error).message); return 5; }
+}
+console.log(await run({ next: () => failing() }));

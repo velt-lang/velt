@@ -1,0 +1,5 @@
+let next = 1;
+function id(): number { return next++; }
+class T { constructor(readonly a: number = id(), readonly b: number = id()) {} }
+const t = new T(undefined, id());
+console.log(t.a, t.b);

@@ -1,0 +1,5 @@
+type S = { t: "a"; x: number } | { t: "b"; x: number };
+const o = { t: "b" as const, x: 2 };
+const s: S = o;
+console.log(s.t); // Node 22: b, Velt: a
+if (performance.now() < 0) { const p = new Proxy(s as any, {}) as S; console.log(p.t); }

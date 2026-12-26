@@ -1,0 +1,6 @@
+interface A { go(): string { return "A.go"; } }
+class Base { go(): string { return "base.go"; } }
+class Taken extends Base implements A {}
+const t = new Taken(); const b: Base = t; const a: any = t; const i: A = t;
+console.log(t.go(), b.go(), a.go(), i.go());
+// A.go base.go base.go A.go

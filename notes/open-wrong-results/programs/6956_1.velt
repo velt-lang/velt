@@ -1,0 +1,18 @@
+class A extends Error {}
+class B extends Error {}
+function wide<E extends Error>(f: () => void throws E): string {
+  try {
+    f();
+  } catch (e) {
+    const x: Error = e;
+    return x.message;
+  }
+  return "";
+}
+function main() {
+  const n = 1;
+  console.log(wide(() => {
+    if (n > 1) throw new A("a");
+    throw new B("b");
+  }));
+}

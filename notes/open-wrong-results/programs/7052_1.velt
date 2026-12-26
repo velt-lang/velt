@@ -1,0 +1,3 @@
+type A = { label: string };
+const a = ({ x: 1, label: "l" } as any) as A;
+console.log(JSON.stringify({ ...a, z: 1 }), Object.keys(a));

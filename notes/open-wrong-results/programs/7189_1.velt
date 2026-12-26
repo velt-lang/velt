@@ -1,0 +1,5 @@
+interface Cfg { a: number; b?: string }
+const c: Cfg = { a: 1 };
+(c as any).hidden = 1;
+c.b = "late";
+console.log(c); // Node: { a: 1, hidden: 1, b: 'late' }; Velt: { a: 1, b: 'late', hidden: 1 }

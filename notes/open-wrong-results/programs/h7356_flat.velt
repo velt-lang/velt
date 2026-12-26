@@ -1,0 +1,3 @@
+const p: any = new Proxy([1, 2], {});
+const q: any = [3, 4];
+console.log(JSON.stringify(q.flatMap((v: any) => p)), JSON.stringify([[p]].flat()), JSON.stringify(q.concat([5])));

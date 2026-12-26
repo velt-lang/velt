@@ -1,0 +1,2 @@
+try { new TextDecoder("nope"); } catch (e) { console.log(e instanceof RangeError, (e as Error).name); }
+// Node: true RangeError; velt: false Error

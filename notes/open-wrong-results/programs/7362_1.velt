@@ -1,0 +1,14 @@
+type Item = { n: number };
+async function work(items: Item[]): Promise<number> { for (const x of items) { x.n += 1; } await null; for (const x of items) { x.n += 1; } return items.length; }
+interface Go { own(): Promise<number>; }
+class I implements Go { held: Item[] = []; own(): Promise<number> { return work(this.held); } }
+class P { held: Item[] = []; own(): Promise<number> { return work(this.held); } }
+class A { held: Item[] = []; own(): Promise<number> { return work(this.held); } }
+class B extends A { override own(): Promise<number> { return work(this.held); } }
+async function main(): Promise<void> {
+  const p = new P(); p.held = [{ n: 0 }]; await spawn(p.own());
+  const a = new A(); a.held = [{ n: 0 }]; await spawn(a.own());
+  const i = new I(); i.held = [{ n: 0 }]; const g: Go = i; await spawn(g.own());
+  console.log("plain class", p.held[0].n, "overridden", a.held[0].n, "interface", i.held[0].n, new B().held.length);
+}
+await main();

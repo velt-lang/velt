@@ -1,0 +1,7 @@
+interface Src<T> { next(): Promise<T> }
+function take<T>(x: Src<T>): string { return typeof x; }
+console.log(take({ next: () => new Promise<never>(() => {}) }));
+console.log(take({ next: async () => { throw new Error("no"); } }));
+async function tk<T extends { n: number }>(x: (() => Promise<T>) | number): Promise<T | string> { return typeof x; }
+function nev(): Promise<never> { return new Promise<never>(() => {}); }
+console.log(await tk(() => nev()));

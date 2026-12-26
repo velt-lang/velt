@@ -1,0 +1,11 @@
+type Item = { n: number; onClick?: () => void };
+
+const one: any = { n: 1 };
+const item: Item = one;
+one.n = 6;
+console.log(item.n); // Node: 6, Velt: 1
+
+const two: any = { n: 1 };
+const other: Item = two;
+other.n = 5;
+console.log(two.n); // Node: 5, Velt: 1

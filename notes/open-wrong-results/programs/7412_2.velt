@@ -1,0 +1,1 @@
+try { await read(g); } catch (e) { console.log("caught", e.nope); }

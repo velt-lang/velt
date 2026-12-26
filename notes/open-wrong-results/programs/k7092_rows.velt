@@ -1,0 +1,9 @@
+const v: any = JSON.parse('{"n":null}');
+function s(x: string = "d"): string { return x; }
+function b(x: boolean = true): boolean { return x; }
+function u(x: number | string = "u"): number | string { return x; }
+function o(x: { a: number } = { a: 1 }): number { return x.a; }
+function n(x: number | null = 0.5): number | null { return x; }
+class C { constructor(public x: number | null = 0.5, public t: string = "t") {} m(k: number = 4): number { return k; } }
+const c = new C(v.x, v.t); const z: any = undefined;
+console.log(s(v.q), b(v.q), u(v.q), o(v.q), n(v.q), n(v.n), c.x, c.t, c.m(v.q), s(z));

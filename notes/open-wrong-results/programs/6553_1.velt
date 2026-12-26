@@ -1,0 +1,8 @@
+class C { n = 0; }
+async function id(c: C): Promise<C> { await sleep(1); return c; }
+async function main(): Promise<void> {
+  const c = new C();
+  const d = await spawn(id(c));
+  d.n = 5;
+  console.log(d === c, c.n); // Node: true 5, Velt: false 0
+}

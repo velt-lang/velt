@@ -1,0 +1,5 @@
+interface Cfg { a: number; b?: string }
+const c: Cfg = { a: 1 };
+(c as any).hidden = 1;
+c.b = "late";
+console.log(JSON.stringify(c), Object.keys(c).join());

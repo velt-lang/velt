@@ -1,0 +1,4 @@
+const F = Object.freeze({ a: 1, list: [1] });
+const x: any = F;
+try { x.a = 2; console.log("no throw"); } catch (e) { console.log((e as Error).name); }
+try { Object.defineProperty(x, "a", { value: 3 }); console.log("no throw", F.a); } catch (e) { console.log((e as Error).name); }

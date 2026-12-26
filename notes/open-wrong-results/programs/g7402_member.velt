@@ -1,0 +1,5 @@
+class Own extends Error {}
+const k = ((): (x: number) => number => (x) => x)();
+async function run<T>(body: () => Promise<T>): Promise<T> { await null; throw new Own("own"); }
+console.log(await run(async () => k(1)).then((v) => "v", (e) => e.message));
+const rs = await Promise.allSettled([run(async () => k(1))]); console.log(rs[0].status);

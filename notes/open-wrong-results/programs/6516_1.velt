@@ -1,0 +1,5 @@
+const o: any = JSON.parse('{"__proto__":{"x":1},"constructor":1,"a":2}');   // with #6477; a record held as `any` does the same on main
+o["__proto__"].x;      // Node: 1     here: panic: reading '__proto__' through `any` is not supported for this value yet (#924)
+o.constructor;         // Node: 1     here: the same panic, for each name every object inherits (`toString`, `valueOf`, …)
+Object.values(o);      // Node: [ { x: 1 }, 1, 2 ]    here: the same panic
+({ ...o });            // the same panic

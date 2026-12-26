@@ -1,0 +1,5 @@
+interface Props { title?: string; color?: string }
+interface Style { color?: string }
+function paint(s: Style): string { const p = s as Props; return `${p.title} ${p.color}`; }
+const props: Props = { title: "t", color: "c" };
+console.log(paint(props));

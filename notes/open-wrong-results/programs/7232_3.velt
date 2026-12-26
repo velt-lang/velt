@@ -1,0 +1,4 @@
+interface A { go(): string; }
+class B { private go(): string { return "priv"; } }
+class C extends B implements A {}
+console.log((new C() as A).go()); // priv

@@ -1,0 +1,7 @@
+class K { v = 1; }
+class H { n: K[] = []; }
+const h = new H(); const a: any = h;
+const raw: any[] = [5, 6];
+a.n = raw;
+try { h.n[0] = new K(); console.log("set", raw.length); } catch (e) { console.log((e as Error).name); }
+try { h.n.unshift(new K()); console.log("unshift", raw.length); } catch (e) { console.log((e as Error).name); }

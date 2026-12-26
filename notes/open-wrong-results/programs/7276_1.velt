@@ -1,0 +1,15 @@
+type C = { inc: () => number; get: () => number };
+function mk(): C {
+  let c = 0;
+  return { inc: () => ++c, get: () => c };
+}
+async function main(): Promise<void> {
+  const o = mk();
+  const run = async (): Promise<number> => {
+    await null;
+    o.inc();
+    return o.get();
+  };
+  console.log(await spawn(run()));
+}
+await main();

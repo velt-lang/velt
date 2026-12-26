@@ -1,0 +1,7 @@
+function one<A, B>(o: { a: A; b: B }): (A | B)[] { return [o.a]; }
+function un<A, B>(o: { a: A; b: B }): A | B { return o.a; }
+function id<T>(o: { v: T }): T { return o.v; }
+console.log(id({ v: one({ a: 2, b: "x" }) }), un({ a: 1, b: un({ a: 2, b: "x" }) }));
+function dir<A, B>(a: A, b: B): A | B { return a; }
+const p: string | number = Math.random() < 2 ? 1 : "a"; const q: string | number = Math.random() < 2 ? "b" : 2;
+console.log(dir(p, q));

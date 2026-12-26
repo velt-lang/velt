@@ -1,0 +1,2 @@
+function num(x: any): string { const s: string = x; return s.toUpperCase(); }
+try { console.log(num(5)); } catch (e) { console.log("caught", (e as Error).name); }

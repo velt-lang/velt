@@ -1,0 +1,8 @@
+type Inc = (x: number) => number;
+function counter(): Inc { let c = 0; return (x) => { c += x; return c; }; }
+class P { constructor(public f: Inc, public g: Inc) {} }
+async function two(p: P): Promise<number> { return p.f(1) * 100 + p.g(1); }
+async function lst(p: Inc[]): Promise<number> { return p[0](1) * 100 + p[1](1); }
+async function ob(p: { f: Inc; g: Inc }): Promise<number> { return p.f(1) * 100 + p.g(1); }
+const i = counter(); const j = counter(); const k = counter();
+console.log(await spawn(two(new P(i, i))), await spawn(lst([j, j])), await spawn(ob({ f: k, g: k })));
