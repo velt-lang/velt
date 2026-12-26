@@ -52,12 +52,12 @@ pub(super) fn any_writer(name: &str) -> Option<&'static str> {
 /// docs).
 pub(crate) fn record_changed_captures(cx: &mut Ctx) {
     crate::body::lazy_std::prepare_walk(cx);
-    // In a check by units (`crate::units`) a unit's closures get the flag whatever the program
+    // In a check by units (`crate::units`) std's closures get the flag whatever the program
     // shares (D2: a finished unit's facts can't depend on a later unit), and only the unit's
-    // closures are looked at; a whole-program check looks only when it shares a function.
+    // closures are looked at; a whole-program check, and the program's by units, look only when
+    // the program shares a function.
     let base = cx.unit_base;
-    let by_units = cx.units_stage != crate::units::Stage::Both;
-    if !by_units && !shares_a_function(cx) {
+    if cx.units_stage != crate::units::Stage::Std && !shares_a_function(cx) {
         return;
     }
     let closures: Vec<DefId> = (base..cx.defs.len() as u32)
@@ -168,23 +168,37 @@ pub(super) fn record_closure_changes(
     }
 }
 
+/// The types of the values the code of `d` puts in `shared(...)`; `None`: none.
+pub(crate) fn shares(cx: &Ctx, d: DefId) -> Option<Vec<TyId>> {
+    let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
+        return None;
+    };
+    let mut tys = vec![];
+    visit::exprs(&f.body.block, &mut |e: &Expr| {
+        if let E::Call {
+            callee: crate::hir::Callee::Intrinsic(crate::hir::Intrinsic::SharedNew),
+            args,
+        } = &e.kind
+        {
+            tys.extend(args.iter().map(|a| a.ty));
+        }
+    });
+    (!tys.is_empty()).then_some(tys)
+}
+
 /// Does the program put a value that may hold a function in `shared(...)`, outside a lock?
 fn shares_a_function(cx: &mut Ctx) -> bool {
     let mut tys: Vec<TyId> = vec![];
-    for def in cx.defs.iter() {
-        let Some(Def::Fn(f)) = def else {
-            continue;
-        };
-        visit::exprs(&f.body.block, &mut |e: &Expr| {
-            if let E::Call {
-                callee: crate::hir::Callee::Intrinsic(crate::hir::Intrinsic::SharedNew),
-                args,
-            } = &e.kind
-            {
-                tys.extend(args.iter().map(|a| a.ty));
-            }
-        });
+    // The code the program has (`lazy_std::walked`).
+    for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
+        let d = DefId(i as u32);
+        let of = cx.code_answer(d, |k| &k.shares, |cx| shares(cx, d));
+        tys.extend(of.iter().flat_map(|t| t.iter()));
     }
+    any_holds_fn(cx, tys)
+}
+
+fn any_holds_fn(cx: &mut Ctx, tys: Vec<TyId>) -> bool {
     let mut seen = FxHashSet::default();
     tys.into_iter().any(|t| may_hold_fn(cx, t, &mut seen))
 }
@@ -201,3 +215,7 @@ fn may_hold_fn(cx: &mut Ctx, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
         k => cx.parts_of(k).into_iter().any(|p| may_hold_fn(cx, p, seen)),
     }
 }
+
+#[cfg(test)]
+#[path = "record_tests.rs"]
+mod tests;

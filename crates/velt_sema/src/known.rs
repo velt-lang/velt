@@ -125,10 +125,9 @@ impl Ctx<'_> {
             None if name.contains("::") => self.std_def(name),
             None => (0..self.modules.len())
                 .filter(|&m| {
-                    self.scopes[m].is_std
-                        && self.modules[m]
-                            .path
-                            .starts_with(velt_common::std_dir!(prelude))
+                    // The path first: a scope is decoded when it is read.
+                    let path = &self.modules[m].path;
+                    path.starts_with(velt_common::std_dir!(prelude)) && self.scopes[m].is_std
                 })
                 .find_map(|m| self.scopes[m].items.get(name).copied()),
         };

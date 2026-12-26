@@ -59,7 +59,16 @@ pub(crate) fn order(cx: &mut Ctx) -> Vec<DefId> {
     let in_linked = |m: usize| linked.get(m).copied().unwrap_or(true);
     let globals =
         crate::body::lazy_std::defs_of_modules(cx, crate::units::kind::GLOBAL, &in_linked);
+    let class_values = class_value_set(cx);
+    // One not read yet is as std's unit has it, whose summary says whether it is a slot.
+    let stored = |i: usize| {
+        let d = DefId(i as u32);
+        cx.info.is_decoded(i)
+            || cx.unit_sums.slots.binary_search(&d).is_ok()
+            || class_values.contains(&d)
+    };
     let lets: Vec<(usize, u32, DefId)> = (globals.into_iter())
+        .filter(|&i| stored(i))
         .map(|i| (i, &cx.info[i]))
         .filter_map(|(i, d)| match d {
             // `import.meta` exists before the module's code runs (at its first use's position).
@@ -77,7 +86,6 @@ pub(crate) fn order(cx: &mut Ctx) -> Vec<DefId> {
     if lets.is_empty() {
         return Vec::new();
     }
-    let class_values = class_value_set(cx);
     // The classes' values exist before any of their module's code runs (they read nothing,
     // `body::expr::ctor_values`, `ctor_objects`): at its start, also when the root file's
     // slots are initialized among its statements (`defer_root`), which go by these positions.
@@ -482,7 +490,7 @@ fn check_locked_access_of(cx: &mut Ctx) {
     crate::body::lazy_std::prepare_walk(cx);
     let dispatch = locked_props::Dispatch::new(cx);
     let facts::Scanned {
-        mut facts,
+        facts,
         withs,
         callbacks,
         proxies,
@@ -498,31 +506,19 @@ fn check_locked_access_of(cx: &mut Ctx) {
     let weak = crate::replaced_holders::implicit::weak_entries(cx);
     let im = crate::replaced_holders::implicit::Implicit::new(cx, weak);
     // Nearly always nothing a callback runs uses module state, which following the callbacks
-    // alone tells: the graph of every body, which the messages name a path of, is not built then.
-    if !props && reach::none_reaches(cx, &facts, &im, withs.iter().map(|w| &w.0)) {
+    // alone tells: the graph of every body, which the messages name a path of, is not built then,
+    // only that of the code the callbacks run.
+    let used = state && !reach::none_reaches(cx, &facts, &im, withs.iter().map(|w| &w.0));
+    if !props && !used {
         return;
     }
-    // A body that resumes a generator may run any generator's body: one edge to the node
-    // standing for them all, which has one to each (#4046), not one to each from every body.
-    let mut resumed = false;
-    for f in facts.values_mut() {
-        let mut hooks: Vec<DefId> = vec![];
-        for &t in &f.tys {
-            hooks.extend(im.hooks_reached(cx, t));
-        }
-        if f.resumes {
-            hooks.push(ANY_GENERATOR);
-            resumed = true;
-        }
-        hooks.sort();
-        hooks.dedup();
-        f.edges.extend(hooks);
-        count_work(f.edges.len());
-    }
-    if resumed {
-        count_work(im.generators.len());
-        facts.insert(ANY_GENERATOR, Facts::any_generator(im.generators.clone()));
-    }
+    let from: Vec<DefId> = match used {
+        true => facts.all(),
+        false => (callbacks.iter().copied())
+            .filter(|&c| crate::body::lazy_std::walks(cx, c))
+            .collect(),
+    };
+    let facts = &mut reach::run_from(cx, (&dispatch, &im), facts, from);
     if props {
         let bodies = (facts.values_mut()).map(|f| (&f.tys, &mut f.props));
         proxies.reach(cx, bodies);
@@ -531,10 +527,10 @@ fn check_locked_access_of(cx: &mut Ctx) {
             .collect();
         cx.lock_free_callbacks = locked_props::lock_free(cx, &dispatch, &graph, &callbacks);
     }
-    if !state {
+    if !used {
         return;
     }
-    let reach = propagate(&facts);
+    let reach = propagate(facts);
     reach::refuse_in_exports(cx, &reach);
     let mut refused = vec![];
     for (cb, span, method) in withs {
@@ -571,7 +567,7 @@ fn check_locked_access_of(cx: &mut Ctx) {
             .with_note(format!("read what you need before `{method}` and pass it in, and store what it returns after")),
         );
     }
-    cx.state_refused.extend(vars_reached(&facts, refused));
+    cx.state_refused.extend(vars_reached(facts, refused));
 }
 
 /// How a diagnostic names a node of the reach graph: a function, an object type's field

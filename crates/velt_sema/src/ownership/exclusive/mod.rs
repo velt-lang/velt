@@ -61,6 +61,7 @@ mod may_dispose;
 pub(super) use may_dispose::Disposes;
 mod method_setter;
 mod overlap;
+mod passes;
 mod pattern_borrow;
 mod reads;
 mod reentrant;
@@ -84,6 +85,10 @@ use crate::hir::{
 };
 use crate::ownership::validate::place_text;
 use crate::visit::{self, VisitMut};
+
+pub(crate) use passes::kept as passes;
+pub(crate) use runs_code::{borrowed_written, value_writes, ValueWrites};
+pub(crate) use stores::{body_stores, BodyStores};
 
 use captures::{alias_root, modifies_capture};
 use conflict::first_conflict;
@@ -123,17 +128,7 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
     let replaced = overlap::Replaced::of(cx, &stores);
     let disposes = Disposes::default();
     let written = runs_code::borrowed_code_written(cx);
-    let value_params = {
-        let cx = &*cx;
-        // In a check by units, std's code the program has (`lazy_std::walks`, made ready by
-        // `param_stores`), asked before a definition is read (reading decodes it).
-        let walked = crate::body::lazy_std::walked(cx, cx.defs.len());
-        let fns = walked.into_iter().filter_map(|i| match &cx.defs[i] {
-            Some(Def::Fn(f)) => Some((DefId(i as u32), f)),
-            _ => None,
-        });
-        crate::value_params::compute(fns, &let_borrow::Checking(cx))
-    };
+    let value_params = passes::value_params(cx);
     let captured = captured_names(cx, &fns, &value_params, &stores);
     for d in fns {
         if closures.is_none() && !cx.modules[cx.fn_info(d).module].is_std && as_value(cx, d) {

@@ -1,4 +1,4 @@
-//! What the walk finds in each of std's definitions, kept in std's unit ([`Ctx::std_walks`],
+//! What the walk finds in each of std's definitions, kept in std's unit (`units::code`,
 //! #2943): the walk of a check by units over the std code a program reaches adds what is kept and
 //! doesn't read the bodies, which decodes them.
 //!
@@ -12,11 +12,11 @@ use std::sync::OnceLock;
 
 use super::walk::{walk_code, Leaves};
 use super::Walk;
-use crate::ctx::{Ctx, DefTable};
+use crate::ctx::Ctx;
 use crate::hir::DefId;
 
 /// The walks of the definitions of `cx`, std's unit as its stage ends.
-pub(crate) fn walks(cx: &Ctx) -> DefTable<Option<Walk>> {
+pub(crate) fn walks(cx: &Ctx) -> Vec<Option<Walk>> {
     let none = Default::default();
     (0..cx.info.len())
         .map(|i| {
@@ -30,15 +30,12 @@ pub(crate) fn walks(cx: &Ctx) -> DefTable<Option<Walk>> {
             w.last_type = None;
             (walked && w.of_every_program()).then_some(w)
         })
-        .collect::<Vec<_>>()
-        .into()
+        .collect()
 }
 
 /// What is kept of `d`, a definition of std's unit whose code and record are still the unit's.
 pub(super) fn kept<'a>(cx: &'a Ctx, d: DefId) -> Option<&'a Walk> {
-    let i = d.0 as usize;
-    let kept = i < cx.std_walks.len() && cx.defs.is_frozen(i) && cx.info.is_frozen(i);
-    cx.std_walks.get(i).filter(|_| kept)?.as_ref()
+    cx.kept_code(d)?.walk.as_ref()
 }
 
 /// `VELT_UNITS_KEPT_CHECK`: what std's unit keeps of its definitions' code is compared with what

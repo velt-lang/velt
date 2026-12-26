@@ -8,24 +8,26 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_common::Diagnostic;
 
+use super::per_fn::LocalFacts;
 use super::{assigned_locals, Outcome};
 use crate::body::LocalKind;
 use crate::ctx::Ctx;
 use crate::hir::{Def, DefId, LocalId, Pat, PatKind, UseMode};
 
 /// Put the variables of [`element_writes`] in cells (`out.boxed`) when they may live in one
-/// (`shared` or `copy`, per function and local, and not in `async_captured`: captured by an
+/// (`LocalFacts::shared` or `copy`, and not in `async_captured`: captured by an
 /// async closure that may run on another thread); report the others in `all`.
 pub(super) fn box_element_writes(
     cx: &mut Ctx,
-    (shared, copy): (&[Vec<bool>], &[Vec<bool>]),
+    locals: &FxHashMap<DefId, LocalFacts>,
     async_captured: &FxHashSet<(DefId, LocalId)>,
     out: &mut Outcome,
     all: &mut Vec<Diagnostic>,
 ) {
     for (p, outer, c, inner) in element_writes(cx) {
         let (i, l) = (p.0 as usize, outer.0 as usize);
-        if (shared[i][l] || copy[i][l]) && !async_captured.contains(&(p, outer)) {
+        let boxable = (locals.get(&p)).is_some_and(|f| f.shared[l] || f.copy[l]);
+        if boxable && !async_captured.contains(&(p, outer)) {
             out.boxed.entry(p).or_default().insert(outer);
             continue;
         }

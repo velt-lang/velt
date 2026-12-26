@@ -5,6 +5,9 @@
 //! too), so a body's facts keep its edges as written ([`Edge`]) and each check resolves them
 //! ([`expand`]).
 
+use std::borrow::Cow;
+use std::rc::Rc;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::locked_props;
@@ -53,14 +56,62 @@ enum Edge {
 /// initializers.
 #[derive(Clone, Default)]
 pub(crate) struct StateFacts {
-    facts: FxHashMap<DefId, Facts>,
+    facts: Kept,
     fn_callbacks: Vec<DefId>,
     init_callbacks: Vec<DefId>,
 }
 
-/// The facts of every body and initializer, with the edges resolved.
-pub(super) struct Scanned {
-    pub(super) facts: FxHashMap<DefId, Facts>,
+/// A finished unit's facts by definition, which each round of a later unit's check looks into and
+/// none copies whole.
+#[derive(Clone, Default)]
+struct Kept(Rc<FxHashMap<DefId, Facts>>);
+
+impl crate::units::codec::Codec for Kept {
+    fn enc(&self, w: &mut crate::units::codec::Writer) {
+        self.0.enc(w);
+    }
+    fn dec(r: &mut crate::units::codec::Reader) -> Self {
+        Kept(Rc::new(FxHashMap::dec(r)))
+    }
+}
+
+/// The facts of every body and initializer: the unit's own with their edges resolved, and a
+/// finished unit's, resolved as they are asked for.
+pub(super) struct AllFacts<'d> {
+    own: FxHashMap<DefId, Facts>,
+    kept: Kept,
+    dispatch: &'d locked_props::Dispatch,
+    state: bool,
+}
+
+impl AllFacts<'_> {
+    pub(super) fn get(&self, cx: &Ctx, d: DefId) -> Option<Cow<'_, Facts>> {
+        if let Some(f) = self.own.get(&d) {
+            return Some(Cow::Borrowed(f));
+        }
+        let mut f = self.kept.0.get(&d)?.clone();
+        expand(cx, self.dispatch, self.state, &mut f);
+        Some(Cow::Owned(f))
+    }
+
+    /// Those of `d`, which nothing asks for again.
+    pub(super) fn take(&mut self, cx: &Ctx, d: DefId) -> Option<Facts> {
+        match self.own.remove(&d) {
+            Some(f) => Some(f),
+            None => self.get(cx, d).map(Cow::into_owned),
+        }
+    }
+
+    /// Every body and initializer there are facts of.
+    pub(super) fn all(&self) -> Vec<DefId> {
+        let kept = self.kept.0.keys().filter(|d| !self.own.contains_key(d));
+        self.own.keys().chain(kept).copied().collect()
+    }
+}
+
+/// The facts of every body and initializer.
+pub(super) struct Scanned<'d> {
+    pub(super) facts: AllFacts<'d>,
     /// The `with` calls outside the standard library: callback, where, the method.
     pub(super) withs: Vec<(hir::Expr, velt_common::Span, &'static str)>,
     /// The callbacks of every `with`, `read` and `write` (locked_props.rs).
@@ -70,17 +121,18 @@ pub(super) struct Scanned {
 
 /// The facts of the bodies and initializers: a finished unit's from its summary, the unit's own
 /// read here. std's stage keeps its facts for the app's.
-pub(super) fn scan(cx: &mut Ctx, dispatch: &locked_props::Dispatch) -> Scanned {
+pub(super) fn scan<'d>(cx: &mut Ctx, dispatch: &'d locked_props::Dispatch) -> Scanned<'d> {
     use crate::units::Stage;
     let app = cx.units_stage == Stage::App;
     let StateFacts {
-        mut facts,
+        facts: kept,
         fn_callbacks: mut callbacks,
         mut init_callbacks,
     } = match app {
         true => cx.unit_sums.state_facts.get().clone(),
         false => StateFacts::default(),
     };
+    let mut facts: FxHashMap<DefId, Facts> = FxHashMap::default();
     let fns: Vec<DefId> = cx.unit_fns();
     let mut withs: Vec<(hir::Expr, velt_common::Span, &'static str)> = vec![];
     let mut proxies = locked_props::Proxies::default();
@@ -137,7 +189,7 @@ pub(super) fn scan(cx: &mut Ctx, dispatch: &locked_props::Dispatch) -> Scanned {
     }
     if cx.units_stage == Stage::Std {
         cx.unit_sums.state_facts = crate::units::codec::lazy_value::LazyValue::ready(StateFacts {
-            facts: facts.clone(),
+            facts: Kept(Rc::new(facts.clone())),
             fn_callbacks: callbacks.clone(),
             init_callbacks: init_callbacks.clone(),
         });
@@ -148,7 +200,12 @@ pub(super) fn scan(cx: &mut Ctx, dispatch: &locked_props::Dispatch) -> Scanned {
         expand(cx, dispatch, state, f);
     }
     Scanned {
-        facts,
+        facts: AllFacts {
+            own: facts,
+            kept,
+            dispatch,
+            state,
+        },
         withs,
         callbacks,
         proxies,
