@@ -133,6 +133,11 @@ export function leafOf(r: usize): usize {
   return m.ld(r + R_LEAF);
 }
 
+/** The own poll of the leaf of record `r`. */
+export function pollOf(r: usize): usize {
+  return m.ld(r + R_POLL);
+}
+
 /**
  * The hub of record `r`'s driver is freed (sched_share_drop.velt `free`): it lets go of the leaf.
  * Out of line: every shared node's free reaches the call, which only a leaf's takes.

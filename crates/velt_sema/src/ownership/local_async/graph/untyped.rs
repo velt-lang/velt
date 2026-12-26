@@ -7,7 +7,7 @@ use velt_common::Span;
 
 use crate::hir::{Expr, ExprKind as E, Intrinsic, Lit};
 
-use super::{Node, To, Walk, STORED};
+use super::{Home, Node, To, Walk, STORED};
 
 /// A call of a value of type `any`.
 pub(in crate::ownership::local_async) struct UntypedCall {
@@ -22,8 +22,8 @@ pub(in crate::ownership::local_async) struct UntypedCall {
     /// The arguments are one `any[]` (a call with a spread): any of them may be at any position.
     pub spread: bool,
     pub span: Span,
-    /// The call is in a library (std or a package the program depends on).
-    pub library: bool,
+    /// Whose code the call is in.
+    pub home: Home,
 }
 
 /// How many operands of intrinsic `i`, a call of an `any`, come before the call's arguments (the
@@ -61,7 +61,7 @@ impl Walk<'_, '_> {
             args: vec![],
             spread: matches!(rest, [a] if matches!(self.cx.ty.kind(a.ty), crate::hir::TyKind::Array(_))),
             span: e.span,
-            library: self.library,
+            home: self.home,
         });
         for (i, a) in head.iter().enumerate() {
             if i == 0 {

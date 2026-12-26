@@ -293,7 +293,7 @@ impl FnCx<'_, '_> {
             }
             // A key the program adds with `defineProperty` (added_props.rs): asked at run time.
             // So is one a view may have added to an interface's object (#5791).
-            let gained = matches!(key, InKey::Str(_)) && self.may_gain_keys(m);
+            let gained = self.may_gain_keys(m);
             let added = *p == Presence::No && (gained || self.may_be_added(m, &key));
             let (pat, body) = match p {
                 Presence::No if held.is_empty() && !added && !by_value => continue,
@@ -372,10 +372,9 @@ impl FnCx<'_, '_> {
                 body,
             });
         }
-        let named = matches!(key, InKey::Str(_)) && union.is_none();
-        if arms.is_empty() && named && self.may_keep_keys(sty) {
-            // An object converted from an `any` may have the key though its type lacks it. A
-            // union's members are told apart by the keys of their types alone.
+        if arms.is_empty() && union.is_none() && self.may_keep_keys(sty) {
+            // An object converted from an `any`, or one that a view added the key to, may have it
+            // though its type lacks it. A union's members are told apart by the keys of their types alone.
             let mut s = s;
             crate::body::places::set_place_mode(&mut s, hir::UseMode::Borrow);
             let k = self.str_lit(key.name(), span);

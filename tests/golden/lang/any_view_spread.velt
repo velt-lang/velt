@@ -1,7 +1,6 @@
 // check: no leaks
-// A spread or an object rest pattern of a view (#1485) copies the fields of the view's type,
-// since an object type has a fixed shape; Node also keeps `stock`. `JSON.stringify` of the
-// view shows every member of its object, as in Node.
+// A spread or an object rest pattern of a view (#1485) copies the keys of the object it views, also
+// `stock`, which the view's type lacks. `JSON.stringify` of the view shows them too.
 type Item = { name: string; price: number };
 
 const tracked = new Proxy({ name: "proxy", price: 1 }, {}) as Item;

@@ -1,0 +1,33 @@
+// A timer that a module-level value's initializer starts reads another value once the initializer is
+// done: the edit of that one makes the value again too. What requests count, and a value that started
+// nothing, stay. (`--exe` mode restarts: everything starts over.)
+import { serve } from "http-server";
+import { greeting, hits, plain, ran } from "./later";
+
+async function handle(path: string): Promise<string> {
+  hits.push(path);
+  switch (path) {
+    case "/log":
+      return ran.join(" ");
+    case "/hits":
+      return hits.length > 3 ? "kept" : "new";
+    default:
+      return `${await greeted()} ${plain.n}`;
+  }
+}
+
+/** What the greeting says once its timer has run: it is made at the first use after an edit. */
+async function greeted(): Promise<string> {
+  while (greeting.text === "none") {
+    await sleep(1);
+  }
+  return greeting.text;
+}
+
+async function main() {
+  const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    return new Response(await handle(new URL(req.url).pathname));
+  });
+  console.log(`listening on ${server.port}`);
+  await sleep(1000000000);
+}

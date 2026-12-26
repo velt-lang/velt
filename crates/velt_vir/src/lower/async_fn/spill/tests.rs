@@ -39,6 +39,7 @@ fn func(locals: usize, blocks: Vec<BasicBlock>) -> Function {
         inline: crate::vir::Inline::Default,
         inline_calls: vec![],
         stops_unwind: false,
+        called_by_name: false,
         c_abi: None,
     }
 }

@@ -1,0 +1,48 @@
+// The transfer of a function value the program gives its own `spawn` ends in a panic, caught: the next
+// transfer is told of its closures as ever.
+// requires: unwinding
+import { catchPanic } from "velt/task";
+
+class Held {
+  data: unknown = null;
+}
+
+type Undo = { undo: () => number };
+
+async function run(f: () => boolean): Promise<boolean> {
+  return f();
+}
+
+function weak(keep: Held): () => boolean {
+  const r = new WeakRef(keep);
+  return () => r.deref() === undefined;
+}
+
+async function look(e: Held): Promise<boolean> {
+  return e.data === null;
+}
+
+async function told(name: string, f: () => Promise<void>): Promise<void> {
+  try {
+    await catchPanic(f);
+    console.log(name, "not told");
+  } catch (p) {
+    console.log(name, (p as Error).message.replace(/ \(at [^)]*\)/, "").replace(/: each.*/, ""));
+  }
+}
+
+async function main(): Promise<void> {
+  const keep = new Held();
+  await told("weak", async () => {
+    await spawn(run(weak(keep)));
+  });
+  const tool = { n: 0 };
+  const e = new Held();
+  (e as unknown as Record<string, Undo>)["data"] = { undo: () => (tool.n += 1) };
+  await told("held", async () => {
+    await spawn(look(e));
+  });
+  console.log(tool.n, keep.data);
+}
+
+await main();

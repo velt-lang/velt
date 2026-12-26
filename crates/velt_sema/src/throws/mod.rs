@@ -26,6 +26,7 @@ pub use fn_flows::closure_site_defs;
 mod fn_types;
 mod generator_sites;
 mod groups;
+mod held_generators;
 mod held_params;
 mod hints;
 mod infer;

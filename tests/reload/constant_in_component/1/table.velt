@@ -1,0 +1,19 @@
+const rows: { id: number; name: string }[] = [];
+const made: string[] = [];
+
+function fill(): number {
+  for (let i = 0; i < 100; i++) {
+    rows.push({ id: i, name: `row ${i}` });
+  }
+  return rows.length;
+}
+
+export const count = fill();
+
+export function note(name: string): void {
+  made.push(name);
+}
+
+export function look(i: number): string {
+  return `${rows[i].name} of ${rows.length}, made ${made.join(",")}`;
+}
