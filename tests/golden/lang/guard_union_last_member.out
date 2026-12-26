@@ -1,0 +1,5 @@
+in1 {"kind":"a","v":1} A
+q {"kind":"b","s":"q!","o":{"z":2},"list":[2]} B
+cnone {"kind":"c"} C
+c2 {"kind":"c","n":2} C
+no no no

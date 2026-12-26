@@ -166,14 +166,14 @@ impl Ctx<'_> {
         given.sort_unstable();
         given.dedup();
         let (deletes, unknown_keys) = (views.deletes, views.unknown_keys);
-        let (mut writes, mut dynamic) = (vec![], vec![]);
-        for (at, name, any) in &views.writes {
-            writes.push((*at, name.clone()));
-            // An element's index is no key of an object (`Views::unknown_keys`).
-            if *any && (unknown_keys || !name.is_empty()) {
-                dynamic.push(name.clone());
-            }
-        }
+        let writes: Vec<_> = (views.writes.iter())
+            .map(|(at, name, _)| (*at, name.clone()))
+            .collect();
+        // An element's index is no key of an object (`Views::unknown_keys`).
+        let dynamic: Vec<String> = (views.added_keys.iter())
+            .filter(|n| unknown_keys || !n.is_empty())
+            .cloned()
+            .collect();
         let (mut own, mut told) = (Holders::default(), Holders::default());
         // Of each object: could the program tell a copy of it, and has it each key written through
         // an `any`? A plain object without one keeps what is written beside its fields, as a copy

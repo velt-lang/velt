@@ -1,0 +1,83 @@
+// check: no leaks
+// An object written through `any` to a field, a setter, a record or an element is the object
+// itself there, also where that type has fewer fields (#7321).
+
+type P = { id: number };
+type A = { kind: "a"; n: number };
+type B = { kind: "b"; s: string };
+
+class S {
+  held: P = { id: 0 };
+  maybe: P | null = null;
+  opt?: P;
+  rows: P[] = [];
+  either: A | B = { kind: "a", n: 0 };
+  last: P = { id: 0 };
+  set v(p: P) {
+    p.id = 40;
+    this.last = p;
+  }
+}
+
+function fields(): void {
+  const g: any = { id: 1, x: 2 };
+  const typed = new S();
+  const s: any = typed;
+  s.v = g;
+  console.log(g.id);
+  s.held = g;
+  g.id = 41;
+  console.log(s.held.id, typed.held.id, typed.last.id);
+  typed.held.id = 42;
+  console.log(g, s.held === g);
+  s.maybe = g;
+  s.opt = g;
+  if (typed.maybe) typed.maybe.id++;
+  if (typed.opt) typed.opt.id++;
+  console.log(g.id);
+  s.maybe = null;
+  s.opt = undefined;
+  console.log(typed.maybe, typed.opt);
+}
+
+function containers(): void {
+  const g: any = { id: 1, x: 2 };
+  const typed = new S();
+  const s: any = typed;
+  s.rows = [g, { id: 3, y: 1 }];
+  typed.rows[0].id = 7;
+  console.log(g.id, typed.rows.length);
+  const r: Record<string, P> = {};
+  const d: any = r;
+  d.a = g;
+  r.a.id = 8;
+  console.log(g.id);
+  g.id = 9;
+  console.log(r.a.id);
+}
+
+function unions(): void {
+  const typed = new S();
+  const s: any = typed;
+  const a: any = { kind: "a", n: 1, more: true };
+  s.either = a;
+  if (typed.either.kind === "a") typed.either.n = 2;
+  console.log(a.n);
+  const b: any = { kind: "b", s: "x", more: true };
+  s.either = b;
+  if (typed.either.kind === "b") typed.either.s += "!";
+  console.log(b.s);
+}
+
+function others(): void {
+  const g: any = { id: 1, x: 2 };
+  const typed = new S();
+  Reflect.set(typed as any, "held", g);
+  typed.held.id = 10;
+  console.log(g.id);
+}
+
+fields();
+containers();
+unions();
+others();

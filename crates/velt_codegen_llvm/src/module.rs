@@ -707,6 +707,9 @@ pub(crate) fn define_prefix(func: &vir::Function, how: Definition) -> CodegenRes
 pub(crate) fn define_head(func: &vir::Function, how: Definition) -> CodegenResult<String> {
     let linkage = match (func.linkage, how) {
         // Defined in the executable being linked, so calls need no PLT/GOT indirection.
+        (Linkage::Export, Definition::Own) if func.symbol.ends_with(crate::SHARED) => {
+            "linkonce_odr hidden"
+        }
         (Linkage::Export, Definition::Own | Definition::Shared) => "dso_local",
         (Linkage::Export, Definition::Import) => "available_externally dso_local",
         (Linkage::Internal, Definition::Own) => "internal",
