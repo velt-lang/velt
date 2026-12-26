@@ -100,6 +100,18 @@ int64_t fl_run_modal(void) {
   return turns;
 }
 
+/* Waits 10 ms. */
+void fl_nap(void) { usleep(10000); }
+
+/* A toolkit's wait that asks its handler whether to go on: 0 when it never said so (10 s). */
+int32_t fl_wait_for(int32_t (*ready)(void *context), void *context) {
+  for (int i = 0; i < 1000; i++) {
+    if (ready(context)) return 1;
+    fl_nap();
+  }
+  return 0;
+}
+
 /* The handler called directly from Velt code, under a task's poll. */
 int64_t fl_run_ready_now(void) { return fl_on_wake(); }
 
