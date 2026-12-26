@@ -366,6 +366,8 @@ impl Cx<'_> {
             hir::Def::Fn(f) => files.contains(&f.span.file),
             _ => false,
         };
+        // A closure only a version before had: its code stays, and nothing calls it.
+        let gone = |d: DefId| matches!(hir.def(d), hir::Def::Absent);
         let edited_constant = |d: DefId| match hir.def(d) {
             hir::Def::Global(g) => files.contains(&g.span.file),
             _ => false,
@@ -389,6 +391,7 @@ impl Cx<'_> {
         let mut redo: Vec<(vir::FuncId, Work)> = (self.work_map.iter())
             .filter(|(w, id)| {
                 self.built_of(w)
+                    .filter(|&d| !gone(d))
                     .is_some_and(|d| edited(d) || edited_constant(d) || holds.contains(&id.0))
                     // Without a function for each initializer, it is all of them.
                     || matches!(w, Work::ModuleInit(..)) && !self.jit
