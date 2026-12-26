@@ -86,7 +86,9 @@ impl FnLower<'_, '_> {
         let avt = self.cx.ty(any);
         for (name, from, to) in self.shared_members(sources, ty) {
             let core = self.option_core(to);
-            let literal = self.only_literals(core) && !from.iter().all(|&f| self.only_literals(f));
+            // (Also of a union of literals that has it: `"a" | "b"` seen as an `"a"`.)
+            let literal =
+                self.only_literals(core) && from.iter().any(|&f| self.option_core(f) != core);
             let inner = !literal && self.checks_literals(&from, core, &mut seen.clone());
             if !literal && !inner {
                 continue;
