@@ -112,6 +112,11 @@ const READ: &str = "const p = new Proxy({ a: 1 } as any, {});\nconsole.log(p.a a
 /// values into its answer, sets the count of each box it makes (about 200); the traps' `proxyGet`
 /// and the proxy's array reads take the rest. 92,942 on Windows before, 93,598 with it; 94,359
 /// with it and the CPU check's module above.
+/// About 3,800 more since an accessor reached through `Reflect` runs with its receiver: a key is
+/// made plain by keys.velt's `plainKey` (1,697 lines), a view without traps reads its object by
+/// view.velt's `viewGet` (822), and an array's methods take the rest (92,290 on Windows before,
+/// 96,090 with it). `Reflect.get` asks a proxy at one place: at two, the traps' read is compiled
+/// twice (2,700 lines, 98,468 in all).
 const READ_BUDGET: usize = 96_100;
 
 #[test]
@@ -551,4 +556,22 @@ fn a_generator_that_ends_the_program_brings_no_executor() {
     // The same name in a program with one: the test looks for the right one.
     let task = format!("{ENDS}async function later() {{ await sleep(1); }}\nlater();\n");
     assert!(release_ir(&task).contains(run), "no executor for a task");
+}
+
+/// `Object.keys` of an object that a variable of another type sees too: the list a record gives
+/// for it is std's, made for the call, so no `string[]` of the program may be a view of an array held
+/// as `any`. It was, and each use of one had the code for a view: 873 functions where it takes 771.
+#[test]
+fn a_list_of_keys_is_no_array_view() {
+    let two = "type P = { a: number; b: string; c?: number };
+const pr: P = new Proxy<P>({ a: 5, b: \"p\" }, {});
+const one: P = { a: 1, b: \"x\" };
+const seen: { a?: number } = one;
+console.log(pr.a, seen.a ?? 0, Object.keys(one).length);
+";
+    let views = "hooksP11array__viewN13arrayViewSync_T6string";
+    assert_eq!(functions_of(two, views), 0);
+    // What the test looks for is there in a program that has such a view.
+    let view = format!("{two}const xs: any = [\"a\", 1];\nconst ys = xs as string[];\nys.push(\"b\");\nconsole.log(xs.length);\n");
+    assert!(functions_of(&view, views) > 0);
 }

@@ -661,3 +661,72 @@ fn a_cycle_through_an_any_changes_the_tables_and_is_seeded() {
     assert_eq!((passes, &again), (1, &seed));
     assert!(warm == cold, "the same program with and without the seed");
 }
+
+/// A `Holder` whose `any` may hold a `Holder`: cycle-capable, as `Tree` is by its fields.
+const HOLDER_V1: &str = "class Tree { parent: Tree | null = null; kids: Tree[] = []; }
+class Holder { held: any = null; n: number = 1; }
+function hold(h: Holder): number { h.held = h; return h.n; }
+function main() {
+  const t = new Tree();
+  const kid = new Tree();
+  kid.parent = t;
+  t.kids.push(kid);
+  const h = new Holder();
+  const g = h;
+  console.log(t.kids.length, hold(h), g.n);
+}
+";
+
+/// A class stays cycle-capable where the edit takes its last cycle away, so the version swaps: the
+/// collector may have the running program's objects on its lists, and the new code releases them
+/// as the old did.
+#[test]
+fn a_class_that_was_cycle_capable_stays_so() {
+    let edited = HOLDER_V1.replace("h.held = h;", "h.held = 1;");
+    let holder = |src: &str| {
+        let (_, seed, _) = lower(src, None);
+        seed.names("adt Holder") && seed.cycle_capable("adt Holder")
+    };
+    assert!(
+        holder(HOLDER_V1) && !holder(&edited),
+        "the edit takes the cycle away"
+    );
+    assert_eq!(change(HOLDER_V1, &edited), None);
+    // Not the other way: the running program's objects aren't known to the collector.
+    let now = change(&edited, HOLDER_V1).unwrap_or_default();
+    assert!(
+        now.starts_with("class Holder is now cycle-capable"),
+        "{now}"
+    );
+}
+
+/// The classes and implementation tables the trace glue of a cycle's objects dispatches on are
+/// carried too: the next version of a program with the cycle collector takes one pass.
+#[test]
+fn a_seed_carries_the_tables_the_trace_glue_dispatches_on() {
+    let src = "interface Part { size(): number; }
+class Leaf implements Part { owner: Tree | null = null; size(): number { return 1; } }
+class Wide extends Leaf { more: Tree[] = []; override size(): number { return 2; } }
+class Tree { parts: Part[] = []; }
+function main() {
+  const t = new Tree();
+  const leaf = new Leaf();
+  const wide: Leaf = new Wide();
+  leaf.owner = t;
+  wide.owner = t;
+  t.parts.push(leaf);
+  t.parts.push(wide);
+  console.log(t.parts[0].size() + t.parts[1].size());
+}
+";
+    let (cold, seed, _) = lower(src, None);
+    assert!(seed.names("adt Tree"), "its objects are counted");
+    let (warm, again, passes) = lower(src, Some(&seed));
+    assert_eq!((passes, &again), (1, &seed));
+    assert!(warm == cold, "the same program with and without the seed");
+    let edited = src.replace("return 2;", "return 3;");
+    let (cold, _, _) = lower(&edited, None);
+    let (warm, _, passes) = lower(&edited, Some(&seed));
+    assert_eq!(passes, 1, "an edit of code");
+    assert!(warm == cold, "the edited program with and without the seed");
+}

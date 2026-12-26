@@ -54,7 +54,7 @@ const LOADS_ALL: &str = "import \"velt/lang/this_fn\";\nimport \"velt/lang/this_
     const f = (x: number) => x;\n}\n";
 
 /// The modules of the iterator helpers and of loops and spreads through `any`, which a check
-/// serves on demand (`velt_sema::iteration_module`) and this test's loader does not: imported
+/// serves on demand and this test's loader does not: imported
 /// for the checks with every std body, which compare their rows.
 const ITERATION: &str = "import \"velt/lang/map/iterator_helpers\";\n\
     import \"velt/lang/map/iterator_helpers_throwing\";\nimport \"velt/lang/map/iterator_slices\";\n\
@@ -506,6 +506,7 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             "extra_entries",
             "extra_placed",
             "extra_taken",
+            "extra_into",
             "extra_claims",
             "extra_claim",
             "extra_delete",

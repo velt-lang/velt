@@ -183,14 +183,35 @@ impl FnCx<'_, '_> {
         self.outer.push(saved);
         let mut params = vec![];
         let mut ptys = vec![];
+        let mut stmts = vec![];
+        let aparams: Vec<ast::ArrowParam> = sig.params.iter().map(arrow_param).collect();
         for p in &sig.params {
             let this = self.method_this.filter(|(at, _)| *at == span);
             let ty = match this.filter(|_| ast::is_method_this(&p.name)) {
                 Some((_, this)) => this,
                 None => self.resolve(&p.ty),
             };
-            params.push(self.declare_local_mut(&p.name, ty, LocalKind::Param, false));
             ptys.push(ty);
+        }
+        // Where no wrapper can convert what is passed, a parameter of another type takes it and
+        // converts where the body starts, as an arrow's does.
+        let passed = match exp.map(|t| self.cx.ty.kind(t)) {
+            Some(TyKind::FnPtr { params, .. }) if self.detached && self.outer.len() == 1 => {
+                Some(params.clone())
+            }
+            _ => None,
+        };
+        let n = aparams.len();
+        let wide = self.entry_widened(&aparams, &ptys, passed.as_deref(), &[], n);
+        for (p, (ty, wide)) in aparams.iter().zip(ptys.iter_mut().zip(wide)) {
+            let Some(passed) = wide else {
+                params.push(self.declare_local_mut(&p.name, *ty, LocalKind::Param, false));
+                continue;
+            };
+            let (l, shadow) = self.widened_param(p, passed, *ty, false);
+            params.push(l);
+            stmts.push(shadow);
+            *ty = passed;
         }
         // One may take fewer parameters than the function type expected, as an arrow may
         // (`closure.rs`): the rest are unnamed and unused.
@@ -202,7 +223,6 @@ impl FnCx<'_, '_> {
             params.push(self.declare_local_mut(&name, ty, LocalKind::Param, false));
             ptys.push(ty);
         }
-        let mut stmts = vec![];
         self.flat_names(
             sig.params.iter().map(|p| p.name.name.as_str()),
             &|u| {
@@ -270,7 +290,6 @@ impl FnCx<'_, '_> {
             generator: Some(sig.is_async),
             span,
         });
-        let aparams: Vec<ast::ArrowParam> = sig.params.iter().map(arrow_param).collect();
         crate::body::defaults::arrow_defaults(self.cx, self.module, def, &aparams, false);
         self.mk(H::Closure(def), fn_ty, span)
     }

@@ -1,0 +1,176 @@
+// check: no leaks
+// A `get` trap that binds the methods of a `Map` or a `Set` to it, the usual way to wrap one (#6898):
+// `Reflect.get(target, key)` and `target[key]` give such a method as a function, whose `this` must be
+// the collection itself.
+const bind = {
+  get(t: any, k: any) {
+    const v = Reflect.get(t, k);
+    return typeof v === "function" ? v.bind(t) : v;
+  },
+};
+const raw = {
+  get(t: any, k: any) {
+    return Reflect.get(t, k);
+  },
+};
+
+class Loud extends Map<string, number> {
+  get(k: string): number | undefined {
+    console.log("Loud.get", k);
+    return super.get(k);
+  }
+}
+
+const m = new Map<string, number>([
+  ["a", 1],
+  ["b", 2],
+]);
+const s = new Set<string>(["x", "y"]);
+const pm: any = new Proxy(m, bind);
+const ps: any = new Proxy(s, bind);
+const um: any = new Proxy(m, raw);
+const us: any = new Proxy(s, raw);
+const pl: any = new Proxy(new Loud([["q", 7]]), bind);
+
+function tryIt(what: string, f: () => any): void {
+  try {
+    console.log(what, f());
+  } catch (e) {
+    console.log(what, (e as Error).name, (e as Error).message);
+  }
+}
+
+tryIt("loud", () => pl.get("q"));
+tryIt("miss", () => pm.get("nope"));
+tryIt("chain", () => pm.set("c", 3).set("d", 4).size);
+tryIt("add", () => ps.add("z").has("z"));
+tryIt("un get", () => um.get("a"));
+tryIt("un has", () => us.has("a"));
+tryIt("un keys", () => um.keys());
+tryIt("un values", () => us.values());
+tryIt("un for", () => {
+  for (const x of um) {
+    console.log(x);
+  }
+  return 0;
+});
+tryIt("un spread", () => [...us]);
+tryIt("un forEach", () => us.forEach((x: any) => console.log(x)));
+tryIt("forEach", () => {
+  let n = 0;
+  pm.forEach((v: any, k: any, all: any) => {
+    n += v;
+    if (all !== m) {
+      console.log("other");
+    }
+  });
+  return n;
+});
+tryIt(
+  "throw",
+  () => pm.forEach((v: any) => {
+    throw new RangeError("cb " + v);
+  }),
+);
+tryIt("mutate", () => {
+  let n = 0;
+  for (const [k, v] of pm) {
+    if (k === "a") {
+      pm.set("late", 9);
+      pm.delete("b");
+    }
+    console.log(k, v);
+    n++;
+  }
+  return n;
+});
+tryIt("break", () => {
+  for (const x of ps) {
+    return x;
+  }
+  return 0;
+});
+tryIt("call", () => Reflect.get(m, "get").call(m, "a"));
+tryIt("apply", () => Reflect.get(m, "has").apply(m, ["a"]));
+tryIt("other this", () => Reflect.get(m, "get").call(s, "a"));
+tryIt("obj this", () => Reflect.get(m, "get").call({}, "a"));
+tryIt("undef this", () => {
+  const g = Reflect.get(m, "get");
+  return g("a");
+});
+tryIt("differ", () => Reflect.get(m, "get") === Reflect.get(m, "has"));
+tryIt("name", () => [Reflect.get(m, "set").name, Reflect.get(m, "set")]);
+tryIt("next", () => pm.keys().next());
+
+// The key and the target as the handler types them.
+{
+  const m = new Map<string, number>([
+    ["a", 1],
+    ["b", 2],
+  ]);
+  const p: any = new Proxy(m, {
+    get(target, key) {
+      const v = (target as any)[key];
+      return typeof v === "function" ? v.bind(target) : v;
+    },
+  });
+  p.set("c", 3);
+  console.log(p.get("a"), p.size, p.has("c"));
+  for (const [k, v] of p) {
+    console.log(k, v);
+  }
+  const q: any = new Proxy(new Set([1, 2]), {
+    get(target, key) {
+      const v = Reflect.get(target, key);
+      return typeof v === "function" ? v.bind(target) : v;
+    },
+  });
+  q.add(3);
+  console.log([...q], q.size);
+}
+
+// Each call logged, then applied to the target.
+const log: string[] = [];
+
+function traced<T extends object>(o: T): T {
+  return new Proxy(o, {
+    get(target: any, key: any, receiver: any) {
+      log.push(String(key));
+      const v = Reflect.get(target, key, target);
+      if (typeof v !== "function") {
+        return v;
+      }
+      return (...args: any[]) => {
+        log.push(`${String(key)}(${args.length})`);
+        return v.apply(target, args);
+      };
+    },
+  }) as T;
+}
+
+const t: any = traced(new Map<any, any>());
+t.set(1, "one");
+t.set({ a: 1 }, [1, 2]);
+console.log(t.get(1), t.size);
+for (const [k, v] of t) {
+  console.log(k, v);
+}
+console.log([...t.values()], log);
+
+// An array's, bound to it: they run on the array, not through the proxy.
+{
+  const a = [3, 1, 2];
+  const p: any = new Proxy(a, {
+    get(t: any, k: any) {
+      const v = Reflect.get(t, k);
+      return typeof v === "function" ? v.bind(t) : v;
+    },
+  });
+  console.log(p.push(4), a, p.map((x: any) => x * 2), p.join("-"));
+  for (const x of p) {
+    console.log(x);
+  }
+  console.log(p.sort((x: any, y: any) => x - y) === a, [...p]);
+  p.forEach((x: any, i: any, all: any) => console.log(x, i, all === a, all === p));
+  console.log(p.map((x: any, i: any, all: any) => all === a), p.sort() === a, p.reverse() === a);
+}

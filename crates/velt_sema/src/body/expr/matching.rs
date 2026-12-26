@@ -407,11 +407,14 @@ impl FnCx<'_, '_> {
             }
             // A variable holding `s[i]` (str_index.rs); `s[i]` itself is tested by its index.
             if self.missing_untested(&s, lhs) {
-                let s = self.missing_option(s);
+                let s = match self.group_or(s, rhs, span) {
+                    Ok(either) => return either,
+                    Err(s) => self.missing_option(s),
+                };
                 return self.nullish_checked(s, rhs, exp, span);
             }
             // TS accepts `??` on a value that is never nullish: the value itself.
-            return self.never_null_nullish(lhs, s, rhs, (exp, want), span);
+            return self.keeping_defaults(|c| c.never_null_nullish(lhs, s, rhs, (exp, want), span));
         }
         self.nullish_checked(s, rhs, exp, span)
     }
