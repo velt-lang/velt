@@ -69,7 +69,8 @@ pub(super) fn demand(cx: &mut Ctx, demanded: &HookSet) -> bool {
     if !cx.lazy.live.error_prints.found {
         let live = &cx.lazy.live;
         let now = (
-            live.error_prints.types.len(),
+            // (Whether the program holds a promise is known only as its code is walked.)
+            live.error_prints.types.len() * 2 + usize::from(live.promises),
             cx.lazy.dyn_held.len() + live.held.targs.len(),
             live.adts.len(),
             cx.impls.len(),
@@ -134,6 +135,11 @@ fn may_print_error(cx: &mut Ctx) -> bool {
         }
         // A type whose fields never end: the program is rejected (`crate::expansive_types`).
         if matches!(&kind, TyKind::Adt(d, a) if cx.cut_growing(*d, a)) {
+            continue;
+        }
+        // Printed as `Promise { <rejected> reason }`: one of std's own doesn't get into what a program
+        // prints that holds none itself.
+        if matches!(kind, TyKind::Promise(..)) && !cx.lazy.live.promises {
             continue;
         }
         let is_error = match &kind {
