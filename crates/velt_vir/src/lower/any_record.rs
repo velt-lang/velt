@@ -5,14 +5,14 @@
 use velt_sema::hir::{self, DynMemberKind, TyId, TyKind};
 
 use super::any_glue::OBJECT_PROTO;
-use super::any_member::{SLOT_APPLY, ST_OK, ST_UNSUPPORTED};
+use super::any_member::{ST_OK, ST_UNSUPPORTED};
 use super::any_named_get::ST_NAMED;
 use super::any_ready::Ready;
 use super::glue::VtableKey;
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
 use super::{cint, FnLower};
-use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Terminator, Ty};
+use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Ty};
 
 /// How deep an object's members are filled from a record's or object's members, one inside
 /// another (`{ inner: { deep: { f } } }`): a type that contains itself ends there.
@@ -585,16 +585,12 @@ impl FnLower<'_, '_> {
             self.goto(read);
             self.switch_to(read);
         }
-        let (fd, fdesc) = self.any_parts(Operand::Copy(held.clone()), any);
-        let outp = self.any_out(out);
-        self.record_proto_call(&protos, &fdesc, (data, key, argv, argc), &outp, ty);
-        self.this_fn_method_call((&held, any, &fd, &fdesc), (data, argv, argc, out), ty);
-        let a = [argv, argc, out].map(|l| Operand::Copy(Place::local(l)));
-        let a = vec![fd, a[0].clone(), a[1].clone(), a[2].clone()];
-        let p = vec![Ty::Ptr, Ty::Ptr, Ty::U64, Ty::Ptr];
-        let st = self.any_slot(fdesc, SLOT_APPLY, a, p);
-        self.drop_glue(held, any);
-        self.terminate(Terminator::Return(st));
+        if !protos.is_empty() {
+            let (_, entry) = self.any_parts(Operand::Copy(held.clone()), any);
+            let outp = self.any_out(out);
+            self.record_proto_call(&protos, &entry, (data, key, argv, argc), &outp, ty);
+        }
+        self.call_held((held, any), (data, argv, argc, out), ty);
         self.switch_to(unsupported);
         self.any_drop_args(argv, 0, argc);
         self.ret_status(ST_UNSUPPORTED);

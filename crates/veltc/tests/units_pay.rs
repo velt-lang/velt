@@ -1,4 +1,4 @@
-//! A debug build takes std's unit only where that costs less than building whole
+//! A build with `VELT_UNITS=auto` takes std's unit only where that costs less than building whole
 //! (`driver::units_pay`, #7066). One program is edited across each of its limits and back, over one
 //! build cache that both kinds of build share: each build goes the way it should, and does what a
 //! build without the unit does.
@@ -68,7 +68,7 @@ try {
 /// What a build that starts from std's unit says with `VELT_UNITS_SAY`.
 const LOADED: &str = "std's unit loaded from disk";
 
-/// `velt` in `dir` over the build cache `cache`: whether it succeeded, what it printed, and what it
+/// `velt` in `dir` over the build cache `cache`, `VELT_UNITS` as `units` says or `auto`: whether it succeeded, what it printed, and what it
 /// said.
 fn velt(dir: &Path, cache: &str, args: &[&str], units: Option<&str>) -> (bool, String, String) {
     let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
@@ -84,7 +84,7 @@ fn velt(dir: &Path, cache: &str, args: &[&str], units: Option<&str>) -> (bool, S
     for v in ["VELT_UNITS", "VELT_UNITS_DISK", "VELT_UNITS_MAKE", "CI"] {
         cmd.env_remove(v);
     }
-    let out = (cmd.envs(units.map(|u| ("VELT_UNITS", u))))
+    let out = (cmd.env("VELT_UNITS", units.unwrap_or("auto")))
         .output()
         .unwrap();
     let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();

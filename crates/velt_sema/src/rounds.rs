@@ -157,6 +157,9 @@ fn run_from<'m>(
             let deleted = cx.deleted_grown(&mut assumed.borrow_mut());
             // And that interfaces' objects may get keys no type of theirs has.
             let named = crate::extra_keys::named::grown(&cx, &mut assumed.borrow_mut());
+            // The classes an `any` can reach, whose objects are to answer for their static members:
+            // too, so that they start a round only where nothing else does.
+            let statics = crate::static_tables::grown(&cx, &mut assumed.borrow_mut().static_tables);
             if object_views && assumed.borrow().no_views {
                 let literal_views = assumed.borrow().literal_views;
                 *assumed.borrow_mut() = Assumed::without_views();
@@ -225,7 +228,7 @@ fn run_from<'m>(
             } else {
                 let found = late_facts(
                     &mut cx,
-                    (object_views, deleted || named),
+                    (object_views, deleted || named, statics),
                     &mut late_views,
                     &mut assumed.borrow_mut(),
                 );
@@ -236,6 +239,7 @@ fn run_from<'m>(
                     break;
                 };
                 let last = rounds == FN_SITE_ROUNDS;
+                drop(cx);
                 (cx, entry) = new_cx(why, held, &seeds, last, &views);
             }
         }
@@ -466,6 +470,7 @@ fn run_from<'m>(
         cx.for_reload.rounds_warned = true;
         cx.diags.push(w);
     }
+    throws::thrown_sets::write(&mut cx);
     Some(Ok((cx, entry, generated)))
 }
 
@@ -617,6 +622,7 @@ pub(crate) fn assume(cx: &mut Ctx, a: &Assumed) {
     crate::object_copies::record_views::assume(cx, &a.record_views);
     left_out::assume(cx, &a.left_out);
     crate::never_made::assume(cx, &a.made_ifaces, a.made_off);
+    crate::static_tables::assume(cx, &a.static_tables);
     body::kept_literals::assume(cx, &a.kept_literals);
     body::literal_unions::assume(cx, &a.literal_unions);
     body::expr::catch_as_written::assume(cx, a.strict_catches);

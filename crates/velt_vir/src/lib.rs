@@ -292,7 +292,8 @@ pub struct LowerOptions<'a> {
     /// `None`: the host's.
     pub target: Option<&'a str>,
     /// Share generic instances by shape (docs/internals/design/shape-sharing.md): debug builds.
-    /// `VELT_SHAPES=off` / `all` overrides it.
+    /// `VELT_SHAPES=off` / `all` overrides it. The members of a value held as `any` are found in a
+    /// table of names then too, whatever that says (lower/key_rows.rs).
     pub shapes: bool,
     /// Calls get cleanup pads whether or not the program catches a panic: for builds that keep code, as a
     /// function's code then doesn't depend on it and is found by programs that do and don't (#5249).

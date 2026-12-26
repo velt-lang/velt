@@ -312,6 +312,9 @@ pub(crate) struct Frame {
     pub range_faults: u32,
     /// How many members and elements were read or written through `any` (`catch_any`).
     pub any_reads: u32,
+    /// How many names of a pair whose value may be none of its type were read (`kept_lists`): each
+    /// may raise a `TypeError`, as a member read may (`catch_any`).
+    pub pair_reads: u32,
     pub uncaught: Vec<ThrowSrc>,
     /// An `any` converted to an integer type here keeps its number or stops, as a write through
     /// `any` does, instead of cutting it: set while the arguments of a `new` through `any` are
@@ -582,6 +585,7 @@ impl Frame {
             cast_faults: 0,
             range_faults: 0,
             any_reads: 0,
+            pair_reads: 0,
             uncaught: vec![],
             keep_ints: false,
             super_ok: false,

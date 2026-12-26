@@ -1,0 +1,143 @@
+// What a `spawn`'s arguments are made from is done with when they are handed over: the array a `Map`
+// is made of, or the one `slice` is called on, holds a closure no longer then, so a closure that is
+// only in what the task gets isn't reported. A direct call and one through a function value or an
+// interface, for a variable the closure alone has (#7373) and one that two closures change (#7156).
+// requires: unwinding
+import { catchPanic } from "velt/task";
+
+type Next = () => number;
+
+class Box {
+  v: unknown = null;
+  other: Box | null = null;
+}
+
+interface Uses {
+  run(b: Box): Promise<number>;
+}
+
+class First implements Uses {
+  async run(b: Box): Promise<number> {
+    return first(b);
+  }
+}
+
+class Second implements Uses {
+  async run(b: Box): Promise<number> {
+    return 10 * first(b);
+  }
+}
+
+function box(v: unknown): Box {
+  const b = new Box();
+  b.v = v;
+  return b;
+}
+
+function around(b: Box): Box {
+  const o = new Box();
+  o.other = b;
+  return o;
+}
+
+// The closure in a cell of its own.
+function counter(): Next {
+  let n = 0;
+  return () => {
+    n += 1;
+    return n;
+  };
+}
+
+// The variable in a cell two closures have.
+function pair(): Next {
+  let n = 0;
+  const add = () => {
+    n += 1;
+  };
+  return () => {
+    add();
+    n += 1;
+    return n;
+  };
+}
+
+function first(b: Box): number {
+  const v = b.v;
+  if (v instanceof Map) {
+    return (v.get("f") as Next)();
+  }
+  if (v instanceof Set) {
+    for (const f of v) {
+      return (f as Next)();
+    }
+  }
+  if (Array.isArray(v)) {
+    return (v[0] as Next)();
+  }
+  if (typeof v === "function") {
+    return (v as Next)();
+  }
+  return ((v as any).f as Next)();
+}
+
+async function use(b: Box): Promise<number> {
+  return first(b);
+}
+
+async function tried(name: string, run: () => Promise<number>): Promise<void> {
+  try {
+    console.log(name, await catchPanic(run));
+  } catch (p) {
+    console.log(name, (p as Error).message.replace(/ \(at [^)]*\)/, ""));
+  }
+}
+
+async function forms(name: string, make: () => Next): Promise<void> {
+  await tried(`${name} map`, async () =>
+    await spawn(use(box(new Map<string, Next>([["f", make()]])))));
+  await tried(`${name} set`, async () => await spawn(use(box(new Set<Next>([make()])))));
+  await tried(`${name} entries`, async () =>
+    await spawn(use(box(Object.fromEntries([["f", make()]])))));
+  await tried(`${name} slice`, async () => await spawn(use(box([make(), make()].slice(0, 1)))));
+  await tried(`${name} filter`, async () =>
+    await spawn(use(box([make(), make()].filter((_, i) => i === 0)))));
+  await tried(`${name} concat`, async () => await spawn(use(box([make()].concat([make()])))));
+  await tried(`${name} part`, async () => await spawn(use(around(box(make())).other!)));
+}
+
+async function unknownCallee(name: string, make: () => Next): Promise<void> {
+  const fns = [use, async (b: Box) => 10 * first(b)];
+  const uses: Uses[] = [new First(), new Second()];
+  await tried(`${name} function value`, async () => await spawn(fns[1](box(make()))));
+  await tried(`${name} function value, map`, async () =>
+    await spawn(fns[1](box(new Map<string, Next>([["f", make()]])))));
+  await tried(`${name} function value, last use`, async () => {
+    const b = box(make());
+    return await spawn(fns[1](b));
+  });
+  await tried(`${name} interface`, async () => await spawn(uses[1].run(box(make()))));
+  await tried(`${name} interface, slice`, async () =>
+    await spawn(uses[1].run(box([make(), make()].slice(0, 1)))));
+  await tried(`${name} interface, last use`, async () => {
+    const b = box(make());
+    return await spawn(uses[1].run(b));
+  });
+}
+
+async function main() {
+  await forms("alone", counter);
+  await forms("two", pair);
+  await unknownCallee("alone", counter);
+  await unknownCallee("two", pair);
+  // One that the maker calls after is reported.
+  const fns = [use, async (b: Box) => first(b)];
+  await tried("held", async () => {
+    const f = counter();
+    return (await spawn(use(box(new Map([["f", f]]))))) + f();
+  });
+  await tried("held, function value", async () => {
+    const b = box(counter());
+    return (await spawn(fns[1](b))) + first(b);
+  });
+}

@@ -687,6 +687,20 @@ impl Ctx<'_> {
         }
     }
 
+    /// [`Self::note_dyn_members`] of code of `module` in the body `by`, unless the module's doesn't
+    /// count (`FnCx::note_dyn_members`).
+    pub(crate) fn note_dyn_members_in(&mut self, module: usize, by: Option<DefId>) {
+        let m = &self.modules[module];
+        if m.path == crate::body::lazy_std::OWN_JSON_MODULE {
+            return;
+        }
+        let by_name = crate::body::lazy_std::called_by_name(&m.path) && !m.path.ends_with(".test");
+        self.fills_early.members_asked |= !m.is_std;
+        if !m.is_std || !by_name {
+            self.note_dyn_members(by);
+        }
+    }
+
     /// User code holds a class instance with a text method in an `any` (`held`), or calls
     /// `concat` on a string or an `any` (`!held`): both together make the member slots.
     pub(crate) fn note_text_use(&mut self, held: bool) {

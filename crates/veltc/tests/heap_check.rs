@@ -634,3 +634,61 @@ fn every_end_reports_the_heap_with_linked_std_functions() {
         );
     }
 }
+
+/// The same of a release build, which links of the stored objects those it calls and those they call:
+/// the exits of a panic and of an allocation that fails, each in an object of its own, call the
+/// report's, though nothing in the program does.
+#[test]
+fn a_release_build_links_the_report_the_objects_it_links_call() {
+    if std::process::Command::new("clang")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("skipped: no clang to compile std's functions with");
+        return;
+    }
+    let dir = test_dir::TestDir::new();
+    let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+    let ends = [
+        ("stops", "panic(\"stop\");", "stop"),
+        (
+            "fails",
+            "new Uint8Array(2 ** 47);",
+            "panic: memory allocation of 140737488355328 bytes failed",
+        ),
+        ("returns", "", ""),
+    ];
+    for (name, end, says) in ends {
+        let file = format!("{name}.velt");
+        let main = format!("function main() {{\n  console.log(\"hi\");\n  {end}\n}}\n");
+        std::fs::write(dir.path().join(&file), main).unwrap();
+        let built = no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .args(["build", &file, "--release", "-o", name])
+            .env("VELT_STD", &std)
+            .env("VELT_BUILD_CACHE", dir.path().join("cache"))
+            .env("VELT_STD_OBJECT", "1")
+            .env("VELT_STD_OBJECT_MIN_MISSES", "0")
+            .env("VELT_STD_OBJECT_STATS", "1")
+            // As objects of their own, not from the prebuilt modules'.
+            .env("VELT_PREBUILT_HOOKS", "0")
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&built.stderr);
+        assert!(built.status.success(), "{name}: {said}");
+        assert!(said.contains("heapExit"), "not linked: {said}");
+        let exe = dir.path().join(name);
+        let out = no_window::command(exe.with_extension(std::env::consts::EXE_EXTENSION))
+            .env("VELT_RC_STATS", "1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(said.contains(says), "{name}: {said}");
+        assert_eq!(
+            said.matches("rc stats: retain=").count(),
+            1,
+            "{name}: {said}"
+        );
+    }
+}
