@@ -117,13 +117,23 @@ impl FnCx<'_, '_> {
     /// Reports the source `a` of type `t` when it has own fields that a spread would leave out
     /// (`Ctx::whole_source`). A type known only per instantiation goes to `open`.
     fn known_source(&mut self, t: TyId, a: &ast::Expr, open: &mut Vec<TyId>) {
-        let t = self.cx.ty.core(t).unwrap_or(t);
-        if self.deferred_object(t) {
-            open.push(t);
+        let core = self.cx.ty.core(t).unwrap_or(t);
+        if self.deferred_object(core) {
+            open.push(core);
             return;
         }
-        let exact = matches!(strip_parens(a).kind, ast::ExprKind::New { .. });
-        self.cx.whole_source(t, exact, a.span);
+        // A class instance that may be missing is not spread yet.
+        if core != t {
+            self.cx.whole_source(core, false, a.span);
+            return;
+        }
+        // The spread copies the keys a class's type hides too (`spread_class.rs`), but for what a
+        // generic subclass adds.
+        if let Some((d, _)) = self.cx.class_of(t) {
+            if self.cx.added_by_subclasses(d).1 {
+                self.cx.other_class_source(t, a.span);
+            }
+        }
     }
 }
 
