@@ -42,6 +42,11 @@ impl FnCx<'_, '_> {
             if seen.len() >= MAX_TYPES || !seen.insert(t) {
                 continue;
             }
+            // A record with named members is a brand of its record.
+            if let Some(base) = self.cx.brand_base(t) {
+                left.push(base);
+                continue;
+            }
             match look(self, t) {
                 Ok(found) => return Some(found),
                 // The first part is looked into before the second.
