@@ -14,16 +14,17 @@
 //!   for its array, which no write names;
 //! - of a generator type for a generator of the same values, whatever it throws: the generator
 //!   itself, as in a cast of one (`throws/any_generators.rs`);
-//! - an optional field the object lacks. A write to it is Node's new property: an object whose
+//! - a field the object lacks. A write to it is Node's new property: an object whose
 //!   type can keep keys it doesn't declare (`crate::extra_keys::keeps`) gets it (#5791,
 //!   [`Views::extended`](crate::object_view_demand::Views)); no write names one of another object,
 //!   a class instance say. An object that has none of the type's fields is a view only where the
-//!   program writes one of them;
+//!   program writes one of them, and one that lacks a field that isn't optional only where it
+//!   writes that one (#5159);
 //! - of a type that holds the object's among others, where a copy could be told from the object
 //!   (view_refusal/wide.rs).
 //!
-//! A field of the object's type that a view can't write (`Ctx::view_writes`: one of an interface,
-//! say) is one no write names either. A write to a getter without a setter is a `TypeError`: none
+//! A field of the object's type that a view can't write (`Ctx::view_writes`: one of a generic
+//! function) is one no write names either. A write to a getter without a setter is a `TypeError`: none
 //! may name one either, nor a
 //! class's `readonly` field. A view of a class instance or of a literal with accessors goes
 //! through `any`, which doesn't delete such an object's properties yet, and whose accessor calls
@@ -128,8 +129,8 @@ pub(crate) enum Fit {
     /// One type, but the object's field may be absent and the type's isn't: every write works, and a
     /// read of an absent one stops.
     Present,
-    /// An optional field the object lacks, which a write adds to it.
-    Missing,
+    /// A field the object lacks, which a write adds. A `required` one fits only where there is one.
+    Missing { required: bool },
     /// One type, which a view can't write yet ([`Ctx::view_writes`]): no write may name it.
     Read,
     /// A type that holds the object's among others (`string | number` or `unknown` for a
@@ -164,6 +165,10 @@ impl Ctx<'_> {
         if any && all && (late || !self.object_impls.views.expected) {
             assumed.views = true;
             assumed.view_extends |= late;
+            return true;
+        }
+        if !any && self.added_keys.hoped_view {
+            assumed.no_views = true;
             return true;
         }
         if !all {
@@ -214,6 +219,8 @@ impl Ctx<'_> {
         let views = &self.object_impls.views;
         let given = !views.given.is_empty();
         let mut sources = vec![];
+        // Those that lack a required field, of an object no such cast is of: no view.
+        let mut unmade: FxHashSet<(TyId, TyId)> = FxHashSet::default();
         if given || !(casts.is_empty() && views.members.is_empty() && views.elements.is_empty()) {
             sources = self.view_sources();
             // What the program's casts to each type are of.
@@ -228,18 +235,23 @@ impl Ctx<'_> {
             for &t in &casts {
                 let from = from.get(&t).map_or(&[][..], Vec::as_slice);
                 for &s in &sources {
-                    // A view that adds a field is one of an object such a cast is of.
-                    if self.cast_makes(s, from, &mut made) || !self.lacks_optional_of(s, t) {
-                        pairs.push((s, t));
+                    match self.adding_pair((s, t), from, &mut made) {
+                        Some(false) => continue,
+                        Some(true) => _ = unmade.insert((s, t)),
+                        None => {}
                     }
+                    pairs.push((s, t));
                 }
             }
             pairs.extend(self.member_pairs(&sources));
             pairs.extend(self.element_pairs(&sources));
         }
         pairs.extend(self.list_pairs(&casts, &sites));
-        pairs.extend(self.record_casts());
-        pairs.extend(self.generic_cast_views());
+        // The casts the program writes, whatever the object lacks.
+        let mut cast = self.record_casts();
+        cast.extend(self.generic_cast_views());
+        cast.iter().for_each(|p| _ = unmade.remove(p));
+        pairs.extend(cast);
         pairs.retain(|&(s, _)| self.view_record(s).is_some() || !self.declared_by_std(s));
         if pairs.is_empty() && !given {
             return (vec![], true, vec![]);
@@ -277,6 +289,7 @@ impl Ctx<'_> {
                 || self.view_class(s);
             let may = from
                 && self.view_object(t)
+                && !unmade.contains(&(s, t))
                 && !self.may_hold_frozen(s, &mut known)
                 && !self.may_hold_frozen(t, &mut known);
             let mut fits = may && self.views_as(s, t, (&uses, &mut known, false), &mut seen);
@@ -321,9 +334,7 @@ impl Ctx<'_> {
         };
         let names: Vec<&str> = fits.iter().map(|f| f.0.as_str()).collect();
         let held = self.view_fields(from).unwrap_or_default();
-        if fits.iter().all(|f| matches!(f.2, Fit::Missing))
-            && !self.writes_one(to, &names, uses, false)
-        {
+        if !self.adds_written(&fits, to, uses) {
             return false;
         }
         // `Object.assign` lists the type's fields, where Node lists the object's own keys; and
@@ -342,7 +353,7 @@ impl Ctx<'_> {
         let undeletable = array || self.view_class(from) || self.literal_struct(from);
         for (name, have, fit) in &fits {
             // One a view added is kept beside the object's own (`crate::extra_keys`).
-            let own = undeletable && !matches!(fit, Fit::Missing);
+            let own = undeletable && !matches!(fit, Fit::Missing { .. });
             if own
                 && (uses.writes.iter()).any(|w| w.delete && (w.name.is_empty() || w.name == *name))
             {
@@ -356,7 +367,7 @@ impl Ctx<'_> {
                     }
                     continue;
                 }
-                Fit::Same | Fit::Missing => continue,
+                Fit::Same | Fit::Missing { .. } => continue,
                 Fit::Read | Fit::Present => &[][..],
                 Fit::Checked(part) | Fit::Unwritten(part) => part.as_slice(),
                 Fit::Wide(parts) => parts,
@@ -445,10 +456,12 @@ impl Ctx<'_> {
                     };
                     (h, fit)
                 }
-                None if optional => (w, self.missing_fit(from, w)),
-                None => return None,
+                None => match self.missing_fit(from, w, !optional) {
+                    Fit::Unwritten(_) if !optional => return None,
+                    fit => (w, fit),
+                },
             };
-            shared |= matches!(fit, Fit::Missing);
+            shared |= matches!(fit, Fit::Missing { .. });
             out.push((name, h, fit));
         }
         shared.then_some(out)
@@ -503,34 +516,6 @@ impl Ctx<'_> {
             false => self.literal_object(h)?,
         };
         (self.view_object(w)).then_some(Fit::Checked(Some((h, w))))
-    }
-
-    /// Can a view write a field of type `t` (velt_vir's `any_unboxable`)? Not one of an
-    /// interface, or a union with one.
-    fn view_writes(&mut self, t: TyId) -> bool {
-        let core = self.view_core(t);
-        if let Some(members) = self.union_members(core) {
-            return members.into_iter().all(|m| self.view_writes(m));
-        }
-        if self.dynamic(core).is_some() {
-            return true;
-        }
-        match *self.ty.kind(core) {
-            TyKind::Adt(d, _) => self.adt(d).is_some() || self.enum_info(d).is_some(),
-            TyKind::Bool
-            | TyKind::Int(_)
-            | TyKind::Float(_)
-            | TyKind::Str
-            | TyKind::Symbol
-            | TyKind::Array(_)
-            | TyKind::Tuple(_)
-            | TyKind::FnPtr { .. }
-            | TyKind::Promise(..)
-            | TyKind::Never
-            | TyKind::Literal(_)
-            | TyKind::Unit => true,
-            _ => false,
-        }
     }
 
     /// Is `t` a `T | undefined` (an optional field's type), `T` no `null` either?
