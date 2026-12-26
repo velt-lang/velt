@@ -92,3 +92,31 @@ await main();
 function reactive<T extends object>(t: T): T { return new Proxy(t, { get(o: any, k: string | symbol, r: any): any { return Reflect.get(o, k, r); } }); }
 const p = reactive({ count: 1 }); console.log(p.count);
 try { await fetch("http://127.0.0.1:1/"); } catch (e) { console.log("refused"); }
+=== x1.velt (a compile error is expected)
+import { installOnWorkers } from "velt/task";
+let local = "a";
+async function tick(): Promise<void> { await Promise.resolve(); await Promise.resolve(); }
+function fail(): void { throw new Error("no"); }
+async function set(): Promise<void> { await tick(); local = "b"; }
+async function boot(): Promise<void> { const p = set(); fail(); await p; }
+function go(): Promise<void> { return boot(); }
+async function main() {
+  await go().catch(() => {});
+  const inst = installOnWorkers((k: string): string => `${local} ${k}`);
+  console.log(await inst.spawnOn(0, async (f: (k: string) => string): Promise<string> => f("k")));
+}
+await main();
+=== x2.velt (a compile error is expected)
+import { installOnWorkers } from "velt/task";
+let local = "a";
+async function tick(): Promise<void> { await Promise.resolve(); await Promise.resolve(); }
+function fail(): void { throw new Error("no"); }
+async function set(): Promise<void> { await tick(); local = "b"; }
+async function boot(): Promise<void> { const p = set(); fail(); await p; }
+function go(): Promise<void> { return boot(); }
+async function main() {
+  await boot().catch(() => {});
+  const inst = installOnWorkers((k: string): string => `${local} ${k}`);
+  console.log(await inst.spawnOn(0, async (f: (k: string) => string): Promise<string> => f("k")));
+}
+await main();

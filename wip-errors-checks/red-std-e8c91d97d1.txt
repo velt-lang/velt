@@ -1,0 +1,11 @@
+tests/golden/std/btoa_atob.velt
+tests/golden/std/child_closed_stdio.velt
+tests/golden/std/fs_directory_errors.velt
+tests/golden/std/http_server/handle_after_close.velt
+tests/golden/std/isolate_app_state_late_swallowed.velt
+tests/golden/std/isolate_callbacks_in_any.velt
+tests/golden/std/json_decode_failures.velt
+tests/golden/std/net_close_wakes.velt
+tests/golden/std/promise_any_order.velt
+tests/golden/std/workers_hooks/hook_not_called.velt
+tests/golden/std/workers_hooks/hook_not_reached.velt
