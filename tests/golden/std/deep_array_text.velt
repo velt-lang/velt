@@ -1,0 +1,44 @@
+// The text of arrays nested too deep for the stack is Node's `RangeError`, which `catch` gets, however
+// the text is asked for; the program goes on, and less deep ones have their text (#7632).
+function nest(depth: number): any {
+  let x: any = [1, "two"];
+  for (let i = 0; i < depth; i++) {
+    x = i % 1000 === 0 ? [x, i] : [x];
+  }
+  return x;
+}
+
+for (const depth of [500, 1_000_000]) {
+  const deep = nest(depth);
+  try {
+    const text: string = String(deep);
+    console.log("String", text.length);
+  } catch (e) {
+    console.log("String", e instanceof RangeError, String(e));
+  }
+  try {
+    const text: string = `${deep}`;
+    console.log("template", text.length);
+  } catch (e) {
+    console.log("template", e instanceof RangeError, String(e));
+  }
+  try {
+    const text: string = "" + deep;
+    console.log("+", text.length);
+  } catch (e) {
+    console.log("+", e instanceof RangeError, String(e));
+  }
+  try {
+    const text: string = (deep as any[]).join("-");
+    console.log("join", text.length);
+  } catch (e) {
+    console.log("join", e instanceof RangeError, String(e));
+  }
+  try {
+    const text: string = String(deep == "1,two");
+    console.log("==", text.length);
+  } catch (e) {
+    console.log("==", e instanceof RangeError, String(e));
+  }
+}
+console.log(String(nest(2)));

@@ -5,6 +5,7 @@
 
 import { anyIsPromise } from "velt/lang/intrinsics";
 import { anyNullProto } from "./class_object";
+import { STACK_MEASURED, stackNearlyOut } from "./stack";
 
 /**
  * `String(v)` of an `any` (or `unknown`, `object`) `v`, and its text in a template literal:
@@ -237,6 +238,7 @@ export function anyJoinSeen(v: any, sep: string, seen: any[], at: string): strin
         seen.push(v);
       }
       if (!seen.includes(x)) {
+        joinDepth(seen);
         out += anyJoinSeen(x, ",", seen, at);
       }
       continue;
@@ -251,6 +253,19 @@ export function anyJoinSeen(v: any, sep: string, seen: any[], at: string): strin
     seen.pop();
   }
   return out;
+}
+
+/** How many arrays inside each other are joined at most where the stack isn't measured. */
+const JOIN_LEVELS: usize = 4096;
+
+/**
+ * Throws Node's error where this thread's stack is nearly out, before an array in those of `seen`
+ * is joined: each level of nested arrays is a native call.
+ */
+function joinDepth(seen: any[]): void {
+  if (STACK_MEASURED ? stackNearlyOut() : seen.length > JOIN_LEVELS) {
+    throw new RangeError("Maximum call stack size exceeded");
+  }
 }
 
 /** `String(v)` of an `any` holding a number other than zero, written as it is held. */
