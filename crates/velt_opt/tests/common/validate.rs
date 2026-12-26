@@ -252,11 +252,8 @@ impl Ctx<'_> {
                 let e = self.p.externs.get(id.0 as usize).ok_or("unknown extern")?;
                 (e.params.clone(), e.ret)
             }
-            Callee::Ptr {
-                target,
-                params,
-                ret,
-            } => {
+            Callee::Ptr(through) => {
+                let (target, params, ret) = (&through.target, &through.params, &through.ret);
                 expect(self.operand_ty(target)?, Ty::Ptr)?;
                 (params.clone(), *ret)
             }
@@ -409,8 +406,8 @@ fn reads_of_term(t: &Terminator, f: &mut impl FnMut(usize)) {
         Terminator::Call {
             callee, args, dest, ..
         } => {
-            if let Callee::Ptr { target, .. } = callee {
-                operand_reads(target, f);
+            if let Callee::Ptr(through) = callee {
+                operand_reads(&through.target, f);
             }
             args.iter().for_each(|a| operand_reads(a, f));
             if let Some(d) = dest {

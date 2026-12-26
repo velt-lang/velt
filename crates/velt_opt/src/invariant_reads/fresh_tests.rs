@@ -74,7 +74,7 @@ fn program(shape: Shape) -> (Program, usize) {
     let (o, a) = (fb.local(Ty::Ptr), fb.local(Ty::Ptr));
     let [i, s, l, r] = [(); 4].map(|_| fb.local(u));
     let c = fb.local(Ty::Bool);
-    let zero = |t| Operand::Const(Const::Int(0), t);
+    let zero = |t| Operand::Const(Const::int(0), t);
     let b0 = fb.block();
     let b1 = fb.call(b0, Callee::Extern(other), vec![], Some(o));
     let b2 = if shape == Shape::Same {

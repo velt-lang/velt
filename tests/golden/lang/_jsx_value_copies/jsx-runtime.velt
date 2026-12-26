@@ -1,0 +1,19 @@
+// A runtime whose factories are constants that hold functions, which copy the props.
+export type Node = { type: string; props: Record<string, any> };
+
+export const jsx = (type: string, props: Record<string, any>): Node => {
+  return { type, props: { ...props, made: true } };
+};
+export const jsxs = (type: string, props: Record<string, any>): Node => {
+  return { type, props: { ...props, many: true } };
+};
+export const Fragment = "fragment";
+
+declare global {
+  namespace JSX {
+    type Element = Node;
+    interface IntrinsicElements {
+      box: { a?: string; children?: any };
+    }
+  }
+}

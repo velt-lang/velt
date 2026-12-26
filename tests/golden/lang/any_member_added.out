@@ -1,0 +1,6 @@
+pair 5 8 true false undefined true
+pair 6 x,y
+words 5 8 true false undefined true
+words 6 one,two,three,four,five
+2 3 undefined
+true

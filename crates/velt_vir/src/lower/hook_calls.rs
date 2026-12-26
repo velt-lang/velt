@@ -34,6 +34,8 @@
 //!
 //! `velt_vir::hook_args`'s doctest shows that a call with the wrong markers does not compile.
 
+mod declared;
+
 use std::marker::PhantomData;
 
 pub(super) use velt_common::std_hooks::Construct;
@@ -42,6 +44,7 @@ use velt_sema::hir::{self, DefId, PassMode, TyId};
 
 use super::{ice, unit, Cx, FnLower};
 use crate::vir::{Callee, Const, ExternId, FuncId, Operand, Place, Proj, StaticId, Ty};
+use declared::prebuilt_named;
 
 /// The marker types of the hooks' type language (velt_common `hook_sig.rs`): what a builder's
 /// argument or result is. A std class is the marker of its name; type arguments are given to the
@@ -241,59 +244,6 @@ impl<R> Val<R> {
             Operand::Copy(p) => p,
             _ => ice("a hook's result is a temporary"),
         }
-    }
-}
-
-/// The prebuilt hook whose qualified name is `name` (`std/lang/hooks/module_blocks::moduleState`):
-/// one map of the table's prebuilt hooks, built on the first call, not a scan of the table at
-/// every string copy and drop.
-fn prebuilt_named(name: &str) -> Option<&'static velt_common::std_hooks::Hook> {
-    type Named = rustc_hash::FxHashMap<String, &'static velt_common::std_hooks::Hook>;
-    static NAMED: std::sync::OnceLock<Named> = std::sync::OnceLock::new();
-    let named = NAMED.get_or_init(|| {
-        let mut named = Named::default();
-        for h in velt_common::std_hooks::HOOKS.iter().filter(|h| h.prebuilt) {
-            named
-                .entry(format!("{}::{}", h.module(), h.item))
-                .or_insert(h);
-        }
-        named
-    });
-    named.get(name).copied()
-}
-
-impl Cx<'_> {
-    /// The function sema declared for prebuilt hook `hook` in place of loading its module
-    /// (`velt_sema` `lazy_std/hook_stubs.rs` `declared_lowered`), if it did.
-    pub(super) fn hook_declared(&self, hook: &velt_common::std_hooks::Hook) -> Option<DefId> {
-        crate::lower::record::answer("hook", hook.name, || self.find_hook_declared(hook))
-    }
-
-    fn find_hook_declared(&self, hook: &velt_common::std_hooks::Hook) -> Option<DefId> {
-        let hir = self.hir;
-        let externs = self.hook_externs.get_or_init(|| {
-            let mut externs = rustc_hash::FxHashMap::default();
-            for (i, d) in hir.all_defs().iter().enumerate() {
-                if let hir::Def::ExternFn(x) = d {
-                    externs.entry(x.symbol.as_str()).or_insert(DefId(i as u32));
-                    externs.entry(x.name.as_str()).or_insert(DefId(i as u32));
-                }
-            }
-            externs
-        });
-        externs
-            .get(velt_common::std_hooks::prebuilt::symbol(hook).as_str())
-            .copied()
-    }
-
-    /// Can lowering call hook `name` (`std_hook!`): sema checked its function, or declared it as
-    /// its prebuilt object's entry point ([`Cx::hook_declared`]: the executor on WebAssembly,
-    /// whose modules are then not loaded)? A choice between a hook and the runtime's own entry
-    /// asks this, never only whether the function was checked: a program linking the object would
-    /// call the runtime's.
-    pub(super) fn std_hook_callable(&self, name: &str) -> bool {
-        self.std_hook_live(name).is_some()
-            || prebuilt_named(name).is_some_and(|h| self.hook_declared(h).is_some())
     }
 }
 
@@ -542,18 +492,24 @@ impl<R> Call<R> {
         }
     }
 
+    /// May the hook throw where every function's type says so (one error type for all): what its
+    /// exact type said it never throws has nowhere to go here, and is uncaught.
+    fn ends_by_throwing(&self, lw: &mut FnLower<'_, '_>) -> bool {
+        lw.cx.hir.types().one_error.is_some()
+            && matches!(lw.cx.hir.def(self.def), hir::Def::Fn(_))
+            && lw.cx.call_sig(self.def, &self.targs).1.is_some()
+    }
+
     /// The result type and its VIR form, for a call that cannot throw.
     fn ret(&self, lw: &mut FnLower<'_, '_>) -> (TyId, Ty) {
         if let hir::Def::ExternFn(x) = lw.cx.hir.def(self.def) {
             let ret = x.ret;
             return (ret, lw.cx.ty(ret));
         }
-        let fd = lw.cx.fn_def(self.def);
-        let (ret, throws) = lw.cx.call_sig(fd);
+        let (ret, throws) = lw.cx.call_sig(self.def, &self.targs);
         if throws.is_some() {
             ice("a throwing hook emitted without its errors (`Call::emit_std`)");
         }
-        let ret = lw.cx.subst(ret, &self.targs);
         let vt = lw.cx.ty(ret);
         (ret, vt)
     }
@@ -562,6 +518,18 @@ impl<R> Call<R> {
     /// out-pointer.
     #[inline]
     pub(super) fn emit(self, lw: &mut FnLower<'_, '_>) -> Val<R> {
+        if self.ends_by_throwing(lw) {
+            let ret = lw.cx.call_sig(self.def, &self.targs).0;
+            let vt = lw.cx.ty(ret);
+            let v = self.emit_std(lw);
+            return match vt {
+                Ty::Unit => Val(unit(), PhantomData),
+                _ => Val(
+                    Operand::Copy(Place::local(lw.copy_to_temp(v, vt))),
+                    PhantomData,
+                ),
+            };
+        }
         let (_, vt) = self.ret(lw);
         let f = Target::of(lw, self.def, self.targs);
         let mut argv = self.argv;
@@ -600,6 +568,10 @@ impl<R> Call<R> {
     /// The call, its result written to `dest` (an aggregate through the out-pointer).
     #[inline]
     pub(super) fn emit_to(self, lw: &mut FnLower<'_, '_>, dest: Place) {
+        if self.ends_by_throwing(lw) {
+            let v = self.emit_std(lw);
+            return lw.assign(dest, crate::vir::Rvalue::Use(v));
+        }
         let (_, vt) = self.ret(lw);
         let f = Target::of(lw, self.def, self.targs);
         let mut argv = self.argv;
@@ -618,7 +590,7 @@ impl<R> Call<R> {
     /// an error it throws is uncaught ([`Call::emit_std`]).
     pub(super) fn emit_end_to(self, lw: &mut FnLower<'_, '_>, dest: Place) {
         let throws = match lw.cx.hir.def(self.def) {
-            hir::Def::Fn(_) => lw.cx.call_sig(lw.cx.fn_def(self.def)).1.is_some(),
+            hir::Def::Fn(_) => lw.cx.call_sig(self.def, &self.targs).1.is_some(),
             _ => false,
         };
         if !throws {
@@ -654,9 +626,7 @@ impl<R> Call<R> {
     /// function's `catch`, or on to its caller.
     pub(super) fn emit_thrown(self, lw: &mut FnLower<'_, '_>) -> Operand {
         self.not_declared(lw);
-        let (ret, throws) = lw.cx.call_sig(lw.cx.fn_def(self.def));
-        let ret = lw.cx.subst(ret, &self.targs);
-        let throws = throws.map(|t| lw.cx.subst(t, &self.targs));
+        let (ret, throws) = lw.cx.call_sig(self.def, &self.targs);
         let f = lw.cx.func_for(self.def, self.targs);
         lw.finish_call(Callee::Func(f), self.argv, ret, throws)
     }

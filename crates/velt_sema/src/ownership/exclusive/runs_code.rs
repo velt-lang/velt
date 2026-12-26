@@ -229,7 +229,7 @@ fn written_from(
     // parameter): a class converted to one is shared, whose params have no attributes. A generic
     // class implementing it stands for each of its instances.
     let implementors = |iface: DefId, work: &mut Vec<TyId>, named: &mut Vec<DefId>| {
-        for i in cx.impls.iter().filter(|i| i.iface == iface) {
+        for i in (cx.impls.iter()).filter(|i| i.iface == iface && cx.has_impl(i)) {
             match cx.ty.kind(i.ty) {
                 TyKind::Adt(c, _) if i.generics > 0 => named.push(*c),
                 _ => work.push(i.ty),

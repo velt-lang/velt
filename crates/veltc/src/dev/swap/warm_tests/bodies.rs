@@ -118,11 +118,11 @@ export function last(xs: number[]): number { return xs[7]; }
         now = now.replacen(from, to, 1);
         let out = d.reload(&[("app.velt", &now)]);
         assert!(matches!(out, Reload::Warm), "{from}: {out:?}");
-        // (One more function passed to `map` is one more its parameter may be: lowered whole.)
+        // (One more function passed to `map` is one more instance of it: lowered whole.)
         let whole = d.whole.clone().unwrap_or_default();
         match to.contains("map") {
             true => assert!(
-                whole.contains("may reach a function value"),
+                whole.contains("tells lowering something new"),
                 "{from}: {whole}"
             ),
             false => assert_eq!(whole, "", "{from}: lowered whole"),
@@ -131,12 +131,9 @@ export function last(xs: number[]): number { return xs[7]; }
     assert!(matches!(d.reload(&[("app.velt", app)]), Reload::Warm));
 }
 
-/// The views of an app as a UI library has them written: exported variables holding what the
-/// library's `component` makes of a setup arrow, whose parameter is destructured, which keeps
-/// state and returns the arrow that renders, with a component of the package in its JSX. An
-/// edited text, of the same length or another, in one of several of a file.
-#[test]
-fn an_edited_text_in_a_views_jsx_reloads_warm() {
+/// A program drawn by a JSX runtime in a package beside it: `app` is its `buttons.velt`, which has
+/// the views `Buttons` and `Links` and a function `last`.
+pub(super) fn gallery(app: &str) -> Differential {
     let runtime = |name: &str| golden(&format!("_jsx_test_provider/{name}"));
     let (jsx, render, types) = (runtime("jsx-runtime"), runtime("render"), runtime("types"));
     let kit = "import { Element } from \"./render\";
@@ -153,21 +150,6 @@ export function component(setup: (ctx: Setup) => () => Element): () => Element {
 export function Card(props: { title: string }): Element {
   return jsx(\"b\", [], [], [props.title], null);
 }
-";
-    let app = "import { component, Card } from \"kit\";
-export const Buttons = component(({ signal }) => {
-  const count = signal(1);
-  const add = () => { count.value += 1; };
-  return () => {
-    add();
-    return <div><h1>Buttons</h1><Card title=\"Primary\" /><p>{count.value} clicks</p></div>;
-  };
-});
-export const Links = component(({ signal, name }) => {
-  const seen = signal(5);
-  return () => <span class={name}>Links: {seen.value}</span>;
-});
-export function last(xs: number[]): number { return xs[2]; }
 ";
     let main = "import { render } from \"kit\";
 import { Buttons, Links, last } from \"./buttons\";
@@ -200,7 +182,31 @@ export const pkg: Package = { name: \"kit\", version: \"0.1.0\" };
         ("_kit/src/render.velt", &render),
         ("_kit/src/types.velt", &types),
     ];
-    let mut d = Differential::start(&files).expect("the program builds");
+    Differential::start(&files).expect("the program builds")
+}
+
+/// The views of an app as a UI library has them written: exported variables holding what the
+/// library's `component` makes of a setup arrow, whose parameter is destructured, which keeps
+/// state and returns the arrow that renders, with a component of the package in its JSX. An
+/// edited text, of the same length or another, in one of several of a file.
+#[test]
+fn an_edited_text_in_a_views_jsx_reloads_warm() {
+    let app = "import { component, Card } from \"kit\";
+export const Buttons = component(({ signal }) => {
+  const count = signal(1);
+  const add = () => { count.value += 1; };
+  return () => {
+    add();
+    return <div><h1>Buttons</h1><Card title=\"Primary\" /><p>{count.value} clicks</p></div>;
+  };
+});
+export const Links = component(({ signal, name }) => {
+  const seen = signal(5);
+  return () => <span class={name}>Links: {seen.value}</span>;
+});
+export function last(xs: number[]): number { return xs[2]; }
+";
+    let mut d = gallery(app);
     let mut now = app.to_string();
     for (from, to) in [
         (">Buttons<", ">Bottoms<"),

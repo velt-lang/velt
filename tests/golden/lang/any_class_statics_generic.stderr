@@ -1,0 +1,1 @@
+TypeError: `Shape.id` of a class held as `any` is not supported yet (#5478)

@@ -155,7 +155,7 @@ fn interval(cx: &Cx, st: &State, op: &STerm) -> (i128, i128) {
 fn sterm(cx: &Cx, op: &Operand, ty: Ty) -> Option<STerm> {
     match op {
         Operand::Const(Const::Int(c), t) if *t == ty => {
-            Some(STerm::Const(crate::constfold::normalize(*c, *t)))
+            Some(STerm::Const(crate::constfold::normalize(c.get(), *t)))
         }
         Operand::Copy(p)
             if p.proj.is_empty()

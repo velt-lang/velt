@@ -93,7 +93,7 @@ function container(l: Layout, n: u64, indent: u64, out: u8[]): void {
     l.wNode = l.node[r + N_SUBTREE_END];
     return;
   }
-  pushRange(out, l.data, l.node[r + N_OPEN], l.node[r + N_OPEN_END]);
+  gap(l, l.node[r + N_OPEN], l.node[r + N_OPEN_END], indent, out);
   l.wNode = n + 1;
   const pad = indent + 2;
   const first = l.node[r + N_FIRST];

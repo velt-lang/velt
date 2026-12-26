@@ -5,9 +5,15 @@
 
 use std::path::Path;
 use std::process::Output;
+use std::time::Duration;
 
 mod no_window;
+mod process_tree;
+mod step_output;
 mod test_dir;
+mod timed_output;
+
+use step_output::step_output;
 
 /// A package `geom` with C structs and functions (`lib`), which calls the platform's C library
 /// unchecked, and a program allowing it whose `main` module is `main`.
@@ -31,12 +37,12 @@ fn project(dir: &Path, lib: &str, main: &str) {
 }
 
 fn velt(dir: &Path, args: &[&str]) -> Output {
-    no_window::command(env!("CARGO_BIN_EXE_velt"))
-        .args(args)
-        .current_dir(dir.join("app"))
-        .env("NO_COLOR", "1")
-        .output()
-        .unwrap()
+    step_output(
+        no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .args(args)
+            .current_dir(dir.join("app"))
+            .env("NO_COLOR", "1"),
+    )
 }
 
 const LIB: &str = r#"import { Ptr } from "velt/ffi";
@@ -132,12 +138,12 @@ fn c_structs_have_c_layout() {
 fn layout_in(dir: &Path, name: &str, main: &str) -> String {
     std::fs::create_dir_all(dir).unwrap();
     std::fs::write(dir.join("main.velt"), main).unwrap();
-    let o = no_window::command(env!("CARGO_BIN_EXE_velt"))
-        .args(["build", "main.velt", "--emit", "vir"])
-        .current_dir(dir)
-        .env("NO_COLOR", "1")
-        .output()
-        .unwrap();
+    let o = step_output(
+        no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .args(["build", "main.velt", "--emit", "vir"])
+            .current_dir(dir)
+            .env("NO_COLOR", "1"),
+    );
     let vir = String::from_utf8_lossy(&o.stdout).to_string();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     vir.lines()
@@ -222,12 +228,12 @@ function main() {
         &["run", "main.velt"][..],
         &["run", "--release", "main.velt"][..],
     ] {
-        let o = no_window::command(env!("CARGO_BIN_EXE_velt"))
-            .args(args)
-            .current_dir(dir.path())
-            .env("NO_COLOR", "1")
-            .output()
-            .unwrap();
+        let o = step_output(
+            no_window::command(env!("CARGO_BIN_EXE_velt"))
+                .args(args)
+                .current_dir(dir.path())
+                .env("NO_COLOR", "1"),
+        );
         let stderr = String::from_utf8_lossy(&o.stderr);
         assert!(o.status.success(), "velt {args:?} failed:\n{stderr}");
         assert_eq!(
@@ -369,12 +375,12 @@ function main() {
         &["run", "main.velt"][..],
         &["run", "--release", "main.velt"][..],
     ] {
-        let o = no_window::command(env!("CARGO_BIN_EXE_velt"))
-            .args(args)
-            .current_dir(dir.path())
-            .env("NO_COLOR", "1")
-            .output()
-            .unwrap();
+        let o = step_output(
+            no_window::command(env!("CARGO_BIN_EXE_velt"))
+                .args(args)
+                .current_dir(dir.path())
+                .env("NO_COLOR", "1"),
+        );
         let stderr = String::from_utf8_lossy(&o.stderr);
         assert!(o.status.success(), "velt {args:?} failed:\n{stderr}");
         assert_eq!(
@@ -421,12 +427,12 @@ function main() {
         &["run", "main.velt"][..],
         &["run", "--release", "main.velt"][..],
     ] {
-        let o = no_window::command(env!("CARGO_BIN_EXE_velt"))
-            .args(args)
-            .current_dir(dir.path())
-            .env("NO_COLOR", "1")
-            .output()
-            .unwrap();
+        let o = step_output(
+            no_window::command(env!("CARGO_BIN_EXE_velt"))
+                .args(args)
+                .current_dir(dir.path())
+                .env("NO_COLOR", "1"),
+        );
         let stderr = String::from_utf8_lossy(&o.stderr);
         assert!(o.status.success(), "velt {args:?} failed:\n{stderr}");
         assert_eq!(
@@ -494,4 +500,36 @@ fn a_ref_is_a_c_struct_parameter() {
     ] {
         assert!(out.contains(want), "missing `{want}` in:\n{out}");
     }
+}
+
+/// A step that hangs is named, with the process that ran until the limit.
+#[test]
+fn a_step_that_hangs_is_named_with_its_processes() {
+    let dir = test_dir::TestDir::new();
+    let main = "async function main() {\n  await sleep(600000);\n}\n";
+    std::fs::write(dir.path().join("main.velt"), main).unwrap();
+    let exe = dir
+        .path()
+        .join(format!("hangs{}", std::env::consts::EXE_SUFFIX));
+    let mut build = no_window::command(env!("CARGO_BIN_EXE_velt"));
+    build.args(["build", "main.velt", "-o"]).arg(&exe);
+    let o = step_output(build.current_dir(dir.path()));
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let mut run = no_window::command(&exe);
+    run.arg("--as-asked").current_dir(dir.path());
+    // timing: the program never ends by itself within the test, however short or long this is.
+    let hung = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        step_output::step_within(&mut run, Duration::from_secs(1))
+    }));
+    let said = *hung
+        .expect_err("the step ended")
+        .downcast::<String>()
+        .unwrap();
+    let step = said.lines().next().unwrap();
+    assert!(
+        step.contains("hangs") && step.contains("--as-asked"),
+        "{said}"
+    );
+    let process = |l: &str| l.starts_with("(still running then: ") && l.contains("hangs");
+    assert!(said.lines().any(process), "{said}");
 }
