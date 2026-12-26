@@ -29,10 +29,8 @@ fn defined(ir: &str) -> HashSet<String> {
         .collect()
 }
 
-#[test]
-fn the_startup_order_names_functions_the_hello_server_has() {
-    let list =
-        std::fs::read_to_string(manifest().join("../velt_link/startup_order/linux.txt")).unwrap();
+/// `examples/http_hello.velt` in a directory of its own, as `main.velt` of a package.
+fn hello_server() -> test_dir::TestDir {
     let dir = test_dir::TestDir::new();
     let server = manifest().join("../../packages/http-server");
     let at = server.to_string_lossy().replace('\\', "/");
@@ -45,6 +43,14 @@ fn the_startup_order_names_functions_the_hello_server_has() {
     .unwrap();
     let hello = std::fs::read_to_string(manifest().join("../../examples/http_hello.velt")).unwrap();
     std::fs::write(dir.path().join("main.velt"), hello).unwrap();
+    dir
+}
+
+#[test]
+fn the_startup_order_names_functions_the_hello_server_has() {
+    let list =
+        std::fs::read_to_string(manifest().join("../velt_link/startup_order/linux.txt")).unwrap();
+    let dir = hello_server();
     let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
         .args(["build", "--release", "main.velt", "--emit", "llvm"])
         .current_dir(dir.path())
@@ -75,4 +81,30 @@ fn the_startup_order_names_functions_the_hello_server_has() {
         missing.len(),
         ours.len()
     );
+}
+
+/// A server that neither fetches nor accepts a WebSocket compiles none of what those use of std:
+/// a response holds a fetched body, and a request's response its WebSocket, behind an interface
+/// that only the code making one fills in.
+#[test]
+fn the_hello_server_reaches_no_decoder_and_no_websocket() {
+    let dir = hello_server();
+    let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["build", "main.velt", "--emit", "vir"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{err}");
+    let vir = String::from_utf8_lossy(&out.stdout);
+    let symbols: std::collections::BTreeSet<&str> = vir
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .filter(|w| w.starts_with("_V3std"))
+        .collect();
+    assert!(symbols.len() > 1000, "{} of std's functions", symbols.len());
+    let never = ["brotli", "inflate", "P9websocketP", "P5fetchP6clientP2h2"];
+    let reached: Vec<&&str> = (symbols.iter())
+        .filter(|s| never.iter().any(|n| s.contains(n)))
+        .collect();
+    assert!(reached.is_empty(), "{reached:?}");
 }

@@ -8,6 +8,7 @@
 // buffer and its connection goes back to the pool at once, so it is reused even if nobody reads
 // the body. Any other body is received when it is read, decoded as its `content-encoding` says.
 
+import { FetchedBody } from "velt/net/http/fetch/fetched_body";
 import { IoError } from "velt/io/error";
 import { AbortError } from "velt/task";
 import { statusText } from "velt/net/http/fetch/status";
@@ -17,7 +18,7 @@ import { Chain, CHUNK, codingsOf, decodeAll, tooMany } from "velt/net/http/fetch
 import { Head } from "velt/net/http/fetch/client/head";
 
 /** A response `fetch` received. */
-export class Fetched {
+export class Fetched implements FetchedBody {
   status: i64;
   url: string;
   redirected: bool;
