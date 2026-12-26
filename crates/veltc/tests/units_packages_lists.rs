@@ -161,6 +161,10 @@ const KNOWN: &[(&str, &str)] = &[
         "units_stage",
         "the caller's",
     ),
+    (
+        "views_early",
+        "read for a program that constructs proxies, whose packages are checked with it (`units::fit`); a finer rule for proxies has to save what the packages' bodies asked",
+    ),
 ];
 
 fn put(path: &Path, text: &str) {

@@ -337,7 +337,7 @@ const PROGRAMS: &[(&str, Option<&str>)] = &[
     ("genthrow", None),
     ("getset", Some("it has a literal with accessors as data")),
     ("overrides", EXTENDS),
-    ("proxies", Some("it makes proxies")),
+    ("proxies", PROXIES),
     ("shape", None),
     ("sink", None),
     ("stores_async", STORES),
@@ -358,7 +358,16 @@ const PROGRAMS: &[(&str, Option<&str>)] = &[
 const CONVERTS: Option<&str> =
     Some("one of them converts a function to a type with other parameters");
 const EXTENDS: Option<&str> = Some("it extends a package's class");
+const PROXIES: Option<&str> = Some("it makes proxies");
 const STORES: Option<&str> = Some("it stores what throws in a function type of one");
+
+/// Why the packages of a program run by units were checked with it, if they were.
+fn left_out(ran: &Ran) -> Vec<&str> {
+    (ran.said.lines())
+        .filter_map(|l| l.split_once("are checked with the program: "))
+        .map(|(_, why)| why)
+        .collect()
+}
 
 /// Runs the programs of `folder` whole and by units: the same output, errors and exit, and the
 /// packages left out of the unit for the reason expected alone.
@@ -380,12 +389,8 @@ fn check_programs(folder: &str, programs: &[(&str, Option<&str>)]) {
         for from in ["made", "loaded"] {
             let ran = same(dir, ALL);
             assert!(!ran.out.is_empty() || !ran.ok, "{name}: {}", ran.said);
-            let left_out: Vec<&str> = (ran.said.lines())
-                .filter_map(|l| l.split_once("are checked with the program: "))
-                .map(|(_, why)| why)
-                .collect();
             assert_eq!(
-                left_out,
+                left_out(&ran),
                 Vec::from_iter(*why),
                 "{name}, {from}: {}",
                 ran.said
@@ -525,7 +530,6 @@ fn objects_of_a_type_a_package_has_too_keep_their_properties() {
 /// Small programs with a package each, by what was wrong of it by units once.
 #[test]
 fn programs_that_differed_by_units_do_what_they_do_whole() {
-    let proxies = Some("it makes proxies");
     for (folder, why) in [
         ("e3", CONVERTS),
         ("r10", STORES),
@@ -534,10 +538,10 @@ fn programs_that_differed_by_units_do_what_they_do_whole() {
         ("r13", STORES),
         ("r8", STORES),
         ("r9", STORES),
-        ("s2", proxies),
+        ("s2", PROXIES),
         ("s4", EXTENDS),
         ("t1", EXTENDS),
-        ("t10", proxies),
+        ("t10", PROXIES),
         ("t11", None),
         ("t12", None),
         ("t2", EXTENDS),
@@ -547,7 +551,7 @@ fn programs_that_differed_by_units_do_what_they_do_whole() {
         ("t6", EXTENDS),
         ("t7", EXTENDS),
         ("t8", EXTENDS),
-        ("t9", proxies),
+        ("t9", PROXIES),
     ] {
         check_programs(&format!("review/{folder}"), &[("main", why)]);
     }
@@ -619,41 +623,50 @@ export function json(ds: D[]): string {
 }
 "#;
 
-/// Programs over [`BASE`], and what they print, as Node does.
-const SUBCLASSES: [(&str, &str); 4] = [
+/// Programs over [`BASE`], what they print, as Node does, and why their packages are checked with
+/// them.
+const SUBCLASSES: [(&str, &str, Option<&str>); 4] = [
     (
         "class E extends D {\n  valueOf(): number {\n    return this.n;\n  }\n}\n\
          console.log(concat(new E(4)), concat(new D(1)));\n",
         "4 [object Object]\n",
+        EXTENDS,
     ),
     (
         "class E extends D {\n  [Symbol.toPrimitive](hint: string): string {\n    return hint + this.n;\n  }\n}\n\
          console.log(concat(new E(4)), shown(new E(5)), all<D>([new E(6)]));\n",
         "default4 string5 string6\n",
+        EXTENDS,
     ),
     (
         "class E extends D {\n  toJSON(): number {\n    if (this.n > 1) {\n      throw new RangeError(\"n\");\n    }\n    return 7;\n  }\n}\n\
          console.log(json([new E(1)]), json([new E(2)]));\n",
         "[7] caught RangeError: n\n",
+        EXTENDS,
     ),
     (
         "const p = new Proxy(new D(1), {\n  get(t: any, k: any): any {\n    throw new RangeError(\"g\");\n  },\n}) as D;\n\
          console.log(read(p), read(new D(2)));\n",
         "caught RangeError: g read 2\n",
+        PROXIES,
     ),
 ];
 
 #[test]
 fn a_package_s_bodies_know_the_methods_the_program_s_subclasses_declare() {
     let mut wrong = String::new();
-    for (app, prints) in SUBCLASSES {
+    for (app, prints, why) in SUBCLASSES {
         let dir = test_dir::TestDir::new();
         let app = format!("import {{ all, concat, D, json, read, shown }} from \"lib\";\n{app}");
         write(dir.path(), "a", "n", &app);
         std::fs::write(dir.path().join("lib/src/lib.velt"), BASE).unwrap();
         for how in [How::Whole, ALL] {
             let ran = run(dir.path(), how);
-            if ran.out != prints || ran.said.contains("whole-program") {
+            let why = why.filter(|_| !matches!(how, How::Whole));
+            if ran.out != prints
+                || ran.said.contains("whole-program")
+                || left_out(&ran) != Vec::from_iter(why)
+            {
                 wrong += &format!("{app}\n{}\n{}\n", ran.out, ran.said);
             }
         }
@@ -752,8 +765,9 @@ fn a_package_s_bodies_test_what_the_program_freezes() {
     };
     write(dir.path(), "a", "n", &app(""));
     std::fs::write(dir.path().join("lib/src/lib.velt"), ARRAYS).unwrap();
-    // The unit is made for a program that freezes nothing, and serves the one that does.
+    // The unit is made for a program that freezes nothing.
     let free = same(dir.path(), ALL);
+    assert!(left_out(&free).is_empty(), "{}", free.said);
     assert_eq!(
         free.out,
         "done 3\ndone 9\ndone 9\ndone 4\ndone 5\ndone 6\ndone 7\ndone 8\n"
@@ -767,7 +781,8 @@ fn a_package_s_bodies_test_what_the_program_freezes() {
     let caught = "caught true 2\ncaught true 1\ncaught true 1\ncaught true 2\ncaught true 2\ncaught true 2\n\
                   caught true 1\ncaught true 1\n";
     assert_eq!(frozen.out, caught, "{}", frozen.said);
-    assert!(frozen.loaded > 0, "{}", frozen.said);
+    // Its packages' bodies are the program's own, over std's unit.
+    assert_eq!(left_out(&frozen), ["it freezes a type"], "{}", frozen.said);
 }
 
 /// An error the program's own code causes in a package's body, which more than one pass asks for
