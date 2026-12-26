@@ -22,7 +22,7 @@ impl FnCx<'_, '_> {
         // A symbol constant (`KEY in o`) names the member it keys; a proxy's `has` trap sees the
         // symbol itself.
         let name = match dynamic {
-            crate::any::Dynamic::Any => self.symbol_key_of(lhs),
+            crate::any::Dynamic::Any => self.symbol_const_of(lhs),
             _ => None,
         };
         // So does a record's table of symbol keys, for a program's own symbols (#5353).
@@ -41,9 +41,9 @@ impl FnCx<'_, '_> {
             };
             return Some(call.check(self, span));
         }
-        let k = match self.symbol_key_of(lhs) {
+        let k = match self.symbol_const_of(lhs) {
             Some(name) => self.str_lit(&name, lhs.span),
-            None => self.expr(lhs, None, crate::body::Want::Borrow),
+            None => self.dynamic_key(lhs),
         };
         let mut obj = self.expr(rhs, None, crate::body::Want::Borrow);
         if dynamic == crate::any::Dynamic::Unknown {
@@ -58,7 +58,7 @@ impl FnCx<'_, '_> {
         }
         let k = self.key_before(k, lhs, (&obj, rhs));
         crate::body::places::set_place_mode(&mut obj, hir::UseMode::Borrow);
-        Some(match self.symbol_key_of(lhs) {
+        Some(match self.symbol_const_of(lhs) {
             Some(name) => self.any_has_symbol((obj, k), &name, lhs, span),
             None => self.any_has_string(obj, k, lhs.span, span),
         })
@@ -77,9 +77,9 @@ impl FnCx<'_, '_> {
         if !self.per_instance(t) {
             return None;
         }
-        let k = match self.symbol_key_of(lhs) {
+        let k = match self.symbol_const_of(lhs) {
             Some(name) => self.str_lit(&name, lhs.span),
-            None => self.expr(lhs, None, crate::body::Want::Borrow),
+            None => self.dynamic_key(lhs),
         };
         let obj = self.expr(rhs, None, crate::body::Want::Borrow);
         if self.cx.ty.is_bottom(k.ty) {
@@ -93,7 +93,7 @@ impl FnCx<'_, '_> {
             Ok(boxed) => boxed,
             Err(_) => return Some(self.error_expr(span)),
         };
-        Some(match self.symbol_key_of(lhs) {
+        Some(match self.symbol_const_of(lhs) {
             Some(name) => self.any_has_symbol((obj, k), &name, lhs, span),
             None => self.any_has_string(obj, k, lhs.span, span),
         })

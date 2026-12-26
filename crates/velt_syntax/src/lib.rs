@@ -7,6 +7,7 @@
 
 pub mod ast;
 mod ast_names;
+pub mod bodies;
 pub use ast_names::{
     call_hold, held_ptr_param, CallHold, CALL_HOLDS, HELD_PTR_CLASS, HELD_PTR_MODULE,
 };
