@@ -244,7 +244,7 @@ impl FnCx<'_, '_> {
                 self.readonly_array_arg(h, target)
             } else {
                 let h = match p.default.as_ref() {
-                    Some(d) => self.default_where_undefined(h, target, d, &type_args),
+                    Some(d) => self.default_where_undefined(h, (target, p.mode), d, &type_args),
                     None => Err(h),
                 };
                 match h {
