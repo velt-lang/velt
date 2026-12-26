@@ -30,6 +30,7 @@ pub(super) fn sema_stage(
     scope: &CheckScope,
     loaded: &mut loader::Loaded,
 ) -> Result<hir::Program, BuildError> {
+    let _programs = sess.generator_build.then(velt_sema::ProgramsMiss::aside);
     let mut scope = std::borrow::Cow::Borrowed(scope);
     // The files the session had before the program's load, which a load again keeps.
     let before_load = (loaded.modules.iter()).map(|m| m.file.0).min().unwrap_or(0);
@@ -61,6 +62,10 @@ pub(super) fn sema_stage(
                 (hir, refused, scope.units && velt_sema::take_stubs_refused())
             }
         };
+        // `units_background`'s maker asked for the unit with the packages, and has it or not.
+        if velt_sema::makes_only_packages() && !unserved && (again || refused.is_empty()) {
+            return Err(BuildError::Failed("only the packages' unit is made".into()));
+        }
         // The packages' unit is not this program's (velt_sema `units::at`): the same load, checked
         // once more over std's unit alone, as every check of the program from here on.
         if again && !unserved {
@@ -82,6 +87,11 @@ pub(super) fn sema_stage(
         if fresh.is_empty() && !unserved && late.is_none() {
             if let Some(doubted) = doubted {
                 doubted.settle(sess, diags_before);
+            }
+            if let Some(missed) = velt_sema::take_missed_packages() {
+                if opts.target.is_none() && !scope.jit && !sess.generator_build {
+                    super::units_background::want_packages(&opts.input, missed);
+                }
             }
             return finish_sema(sess, opts, hir);
         }
