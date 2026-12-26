@@ -10,9 +10,10 @@
 //!
 //! **Tags.** A field of literals in the view's type (`kind: "a"`) whose object has another type there
 //! (`string`, `"a" | "b"`) takes any value of that type through another name of the object: `o.kind = v`
-//! of an `o: any`, or of an `o: { kind: string }` (#7010). Such a write goes on as in Node. The field is noted
-//! with the tested ones all the same: where a union's member is told by it, the value asks the
-//! object which member it is each time (velt_vir `live_tags.rs`).
+//! of an `o: any`, of an `o: { kind: string }` or of a class's instance (#7010). Such a write goes on
+//! as in Node. The field is noted with the tested ones all the same, as is a getter: where a union's
+//! member is told by it, the value asks the object which member it is each time (velt_vir
+//! `live_tags.rs`).
 
 use super::{Fit, Write};
 use crate::ctx::Ctx;
@@ -76,6 +77,22 @@ impl Ctx<'_> {
             return false;
         };
         self.holds_literals(have, want)
+    }
+
+    /// Is field `name` of `to` of literals of what a getter of the object's type returns (`have`)? It
+    /// may return another each time, whatever the program writes.
+    pub(super) fn computed_tag(
+        &mut self,
+        from: TyId,
+        to: TyId,
+        (name, have): (&str, TyId),
+    ) -> bool {
+        if !self.has_getter(from, name) {
+            return false;
+        }
+        let fields = self.view_fields(to).unwrap_or_default();
+        let want = fields.iter().find(|f| f.0 == name).map(|f| f.1);
+        want.is_some_and(|w| self.holds_literals(have, w))
     }
 
     fn holds_literals(&mut self, have: TyId, want: TyId) -> bool {
