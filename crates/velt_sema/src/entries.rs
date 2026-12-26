@@ -1,7 +1,9 @@
 //! The functions of std's prebuilt object beside its hooks (velt_common `std_hooks/prebuilt.rs`
 //! "Entries", #5249): which functions can be entries, in the object's world and in a program.
 
-use velt_common::std_hooks::prebuilt::entry_module;
+use std::sync::LazyLock;
+
+use velt_common::std_hooks::prebuilt::{calls_out, entry_module};
 
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, DefInfo, FnKind};
@@ -19,8 +21,10 @@ fn program_s_own(name: &str) -> bool {
         velt_common::std_hook!(heap_exit),
         velt_common::std_hook!(process_exit),
     ];
-    BY_SYMBOL.contains(&name)
-        || velt_common::std_hooks::prebuilt::calls_out().any(|h| h.qualified() == name)
+    /// Asked of every function an entry could be, so the table of hooks is read once.
+    static CALLED: LazyLock<Vec<String>> =
+        LazyLock::new(|| calls_out().map(|h| h.qualified()).collect());
+    BY_SYMBOL.contains(&name) || CALLED.iter().any(|h| h == name)
 }
 
 /// Does a value of type `t` cross as a parameter or a result of a prebuilt hook does?
@@ -66,7 +70,7 @@ pub(crate) fn take(cx: &mut Ctx, d: DefId) {
     if !unchecked || cx.kept_entries.contains(&d) || !may_be(cx, d) {
         return;
     }
-    if !crate::body::lazy_std::executor_there(cx) {
+    if !crate::body::lazy_std::entries_linked(cx) {
         return;
     }
     let Some(sites) = entry(&cx.fn_info(d).name) else {
@@ -112,7 +116,7 @@ pub(crate) fn leave_exports(cx: &mut Ctx, exported: &mut rustc_hash::FxHashSet<D
     else {
         return;
     };
-    let there = crate::body::lazy_std::executor_there(cx)
+    let there = crate::body::lazy_std::entries_linked(cx)
         && entry(velt_common::std_hook!(sched_start)).is_some();
     if there {
         let its = prebuilt::private(prebuilt::EXECUTOR);
@@ -236,4 +240,46 @@ pub fn symbolic(p: &hir::Program) -> Vec<String> {
         }
     }
     out
+}
+
+/// The functions of `p` whose checked code keeps an object of a class, or a value with one in it,
+/// at an address (`slotPut`, `slotTake` and theirs), by name: the program lays its classes out by
+/// what it does with them, so an object made by its copy of the function can't be read by another.
+pub fn laid_out(p: &hir::Program) -> Vec<String> {
+    use crate::hir::{Callee, ExprKind as E, Intrinsic as I};
+    let mut out = vec![];
+    for d in &p.defs {
+        let Def::Fn(f) = d else { continue };
+        let mut keeps = false;
+        crate::visit_ref::exprs(&f.body.block, &mut |e| {
+            let E::Call {
+                callee: Callee::Intrinsic(i),
+                args,
+            } = &e.kind
+            else {
+                return;
+            };
+            let value = match i {
+                I::SlotTake => Some(e.ty),
+                I::SlotPut | I::SlotStore => args.get(1).map(|a| a.ty),
+                _ => None,
+            };
+            keeps |= value.is_some_and(|t| holds_object(p, t));
+        });
+        if keeps {
+            out.push(f.name.clone());
+        }
+    }
+    out
+}
+
+/// Is a value of type `t` an object of a class, or one with such an object in its elements?
+fn holds_object(p: &hir::Program, t: TyId) -> bool {
+    match p.types.kind(t) {
+        TyKind::Adt(..) => true,
+        TyKind::Array(e) | TyKind::Shared(e) => holds_object(p, *e),
+        TyKind::Option(e, _) => holds_object(p, *e),
+        TyKind::Tuple(ts) => ts.iter().any(|&t| holds_object(p, t)),
+        _ => false,
+    }
 }

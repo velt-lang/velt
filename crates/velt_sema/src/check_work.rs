@@ -46,6 +46,8 @@ static VIEW_COPY_STEPS: AtomicU64 = AtomicU64::new(0);
 static SLOT_PAIRS: AtomicU64 = AtomicU64::new(0);
 static ALIKE_TYPES: AtomicU64 = AtomicU64::new(0);
 static CLASS_STEPS: AtomicU64 = AtomicU64::new(0);
+static CHANGE_WALKS: AtomicU64 = AtomicU64::new(0);
+static HELD_PARTS: AtomicU64 = AtomicU64::new(0);
 
 /// Adds `n` to `counter`.
 fn add(counter: &AtomicU64, n: u64) {
@@ -60,6 +62,16 @@ fn add_shared(counter: &AtomicU64, n: u64) {
 /// Adds `n` types looked at to find the object types that are one once lowered (`extra_keys`).
 pub(crate) fn add_alike_types(n: u64) {
     add(&ALIKE_TYPES, n);
+}
+
+/// A function was walked for what it changes of a parameter (`ownership::local_async::changes`).
+pub(crate) fn add_change_walk() {
+    add(&CHANGE_WALKS, 1);
+}
+
+/// One more type looked into for what its values may hold.
+pub(crate) fn add_held_part() {
+    add(&HELD_PARTS, 1);
 }
 
 /// Adds `n` types looked at by a type search.
@@ -289,6 +301,10 @@ pub struct CheckWork {
     /// Definitions looked at to find the classes that extend one
     /// (`ownership::local_async::types`).
     pub class_steps: u64,
+    /// Functions walked for what they change of a parameter (`ownership::local_async::changes`).
+    pub change_walks: u64,
+    /// Types looked into for what a value of a type may hold (`ownership::local_async::held_types`).
+    pub held_parts: u64,
 }
 
 /// See [`CheckWork`].
@@ -322,6 +338,8 @@ pub fn check_work() -> CheckWork {
         slot_pairs: SLOT_PAIRS.load(Ordering::Relaxed),
         alike_types: ALIKE_TYPES.load(Ordering::Relaxed),
         class_steps: CLASS_STEPS.load(Ordering::Relaxed),
+        change_walks: CHANGE_WALKS.load(Ordering::Relaxed),
+        held_parts: HELD_PARTS.load(Ordering::Relaxed),
     }
 }
 

@@ -1,0 +1,4 @@
+quick, all threads: read "line 1\n" in time: true
+quick, 1 thread: read "line 1\n" in time: true
+round, all threads: read "line 1\n" in time: true
+round, 1 thread: read "line 1\n" in time: true
