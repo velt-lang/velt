@@ -77,6 +77,12 @@ class AaFirst { items: Map<string, number[]> = new Map(); one(): number { return
 interface AaSecond { two(a: AaFirst, b: [string, bigint]): Set<string> }
 ";
 
+/// An `any` the programs make a text of: std's code for that is checked only where there is one.
+const HELD: &str = "
+const heldAsAny: any = [1];
+console.log(`${heldAsAny}`);
+";
+
 /// Made of the program: its classes, each with its text.
 const BY_CLASS: &str = "std/lang/hooks/any_text::anyText";
 
@@ -94,20 +100,21 @@ fn on_sema_stack(f: impl FnOnce() + Send) {
 #[test]
 fn a_definition_says_the_same_in_another_program() {
     let (a, b) = (
-        programs::ok_src(SRC),
-        programs::ok_src(&format!("{SRC}{BEFORE}")),
+        programs::ok_src(&format!("{SRC}{HELD}")),
+        programs::ok_src(&format!("{SRC}{HELD}{BEFORE}")),
     );
     on_sema_stack(|| {
         let (mut ca, mut cb) = (Contents::default(), Contents::default());
         let there = named(&b);
         let mut files = FxHashMap::default();
-        let (mut same, mut moved) = (0, 0);
+        let (mut same, mut moved, mut by_class) = (0, 0, false);
         for (n, d) in named(&a) {
             let Some(e) = there.get(n) else { continue };
             let (x, y) = (&a.defs[d.0 as usize], &b.defs[e.0 as usize]);
             let (bytes, aside) = ca.of(x);
             let (other, theirs) = cb.of(y);
             if n == BY_CLASS {
+                by_class = true;
                 assert!(bytes != other, "`{n}` has an arm for each class");
                 continue;
             }
@@ -122,6 +129,7 @@ fn a_definition_says_the_same_in_another_program() {
             assert!(ca.of_signature(x).0 == cb.of_signature(y).0, "`{n}`");
             same += 1;
         }
+        assert!(by_class, "`{BY_CLASS}` is compared");
         assert!(same > 1000, "std's prelude is compared: {same}");
         assert!(moved > 100, "the programs' numbers differ: {moved}");
     });
