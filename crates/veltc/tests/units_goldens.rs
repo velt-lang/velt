@@ -162,7 +162,7 @@ fn std_dispatches_over_the_program_s_classes() {
 /// `constructor` or `Object.prototype.toString` finds before its target's.
 #[test]
 fn a_proxy_has_its_target_s_class() {
-    run_by_units(&["lang/any_proxy_target_class"]);
+    run_by_units(&["lang/any_proxy_target_class", "lang/any_class_without_proxy"]);
 }
 
 /// A std body with a `catch` that only the program's generated code reaches (`ownToJSON` of
