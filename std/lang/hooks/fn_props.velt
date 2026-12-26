@@ -49,6 +49,7 @@ import {
 } from "./fn_props_define";
 import { adopt, identityEnv, mayHaveProps, releaseAtExit } from "./fn_props_env";
 import { idsHere } from "./fn_props_here";
+import { appCopy, changed, changedSince, ownHere } from "./fn_props_late";
 import { mapGet, mapSet } from "./fn_props_map";
 import { addOpened, close, entryIn, open } from "./fn_props_open";
 
@@ -87,10 +88,24 @@ export function fnPropIdentityOf(code: u64): u64 {
   return env as u64;
 }
 
-/** The index of property `key` of the function whose environment is `env`, or -1. */
+/**
+ * In a worker's copy of module state, as it is made: the function with code `code` is one of the
+ * app's, whose properties only the program changes (fn_props_late.velt).
+ */
+export function fnPropOwned(code: u64): void {
+  ownHere(code);
+}
+
+/**
+ * The index of property `key` of the function whose environment is `env`, or -1; -2 in a worker
+ * for one the program changed after the install (fn_props_late.velt).
+ */
 export function fnPropIndex(env: u64, key: string): i64 {
   if (!mayHaveProps(env as usize)) {
     return -1;
+  }
+  if (appCopy(env as usize) && changedSince(env as usize, key) !== null) {
+    return -2;
   }
   const o = open(env as usize);
   const e = entryIn(o);
@@ -128,6 +143,11 @@ const SET_READ_ONLY: i64 = 1;
 const SET_GETTER_ONLY: i64 = 2;
 /** `fnPropSet`'s status: a definition a property that is not configurable refuses. */
 const SET_REDEFINE: i64 = 3;
+/**
+ * `fnPropSet`'s status: a write in a worker of a property the app keeps on a function. (4 and 5
+ * would be the compiler's statuses `ST_FROZEN_ADD` and `ST_REFUSED`, any_set.rs.)
+ */
+const SET_IN_WORKER: i64 = 6;
 
 /** Opens the entry of environment `env` (`open`), made for its first property. */
 function openFor(env: u64): usize {
@@ -152,8 +172,14 @@ export function fnPropSet(env: u64, key: string, value: any): i64 {
   // loads this module the member slots of its `any` tables.
   if (value instanceof FnPropDefine) {
     // `addedDefine` reads the answer on the descriptor, as the write has none it can catch.
-    value.status = define(env, key, value);
+    value.status = appCopy(env as usize) ? SET_REDEFINE : define(env, key, value);
+    if (value.status === SET_OK) {
+      changed(env as usize, key);
+    }
     return SET_OK;
+  }
+  if (appCopy(env as usize)) {
+    return SET_IN_WORKER;
   }
   const o = openFor(env);
   const e = entryIn(o);
@@ -161,6 +187,7 @@ export function fnPropSet(env: u64, key: string, value: any): i64 {
   if (i < 0) {
     pushItem(e, newItem(share(key), value, F_PLAIN));
     close(o);
+    changed(env as usize, key);
     return SET_OK;
   }
   const item = itemAt(e, i as usize);
@@ -171,6 +198,7 @@ export function fnPropSet(env: u64, key: string, value: any): i64 {
   }
   const _old = swapValue(item, value);
   close(o);
+  changed(env as usize, key);
   // The value replaced is dropped here, without the lock.
   return SET_OK;
 }
@@ -277,13 +305,14 @@ export function fnPropDelete(env: u64, key: string): bool {
     close(o);
     return true;
   }
-  if ((itemFlags(itemAt(e, i as usize)) & F_CONFIGURABLE) === 0) {
+  if ((itemFlags(itemAt(e, i as usize)) & F_CONFIGURABLE) === 0 || appCopy(env as usize)) {
     close(o);
     return false;
   }
   const item = removeItem(e, i as usize);
   close(o);
   releaseItem(item);
+  changed(env as usize, key);
   return true;
 }
 
@@ -306,6 +335,14 @@ function enumerableAt(e: usize, n: u64): i64 {
 export function fnPropLen(env: u64): u64 {
   if (!mayHaveProps(env as usize)) {
     return 0;
+  }
+  if (appCopy(env as usize)) {
+    const name = changedSince(env as usize, null);
+    if (name !== null) {
+      panic(
+        `TypeError: Cannot read property '${name}' of a function in a worker: it was changed after installOnWorkers copied it, and each worker has its own copy`,
+      );
+    }
   }
   const o = open(env as usize);
   const e = entryIn(o);

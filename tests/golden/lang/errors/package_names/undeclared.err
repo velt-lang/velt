@@ -1,0 +1,3 @@
+undeclared.velt:2:22: error: cannot find module `kit/parts`
+undeclared.velt:3:19: error: no dependency has the module `nowhere/at/all`, and no npm package `nowhere` was found
+undeclared.velt:4:19: error: package `nowhere` is not a dependency, and no npm package of that name was found (add it with `velt add nowhere`, or install it into `node_modules`)

@@ -1,0 +1,79 @@
+// E2 (#5224): async work started before the install that nothing has awaited by then changes
+// module state after it, also when an `await` seems to hold it: `Promise.race` settles with the
+// first promise, a function given a promise need not await it, `forEach` drops the promises of
+// its callback, and a constructor only starts what it calls. A function given to `forEach` that
+// is a timer's too runs after the install as well.
+import { installOnWorkers } from "velt/task";
+
+let raced = "a";
+let given = "a";
+let each = "a";
+let made = "a";
+let chosen = "a";
+let chained = "a";
+let timed = "a";
+
+async function race(): Promise<void> {
+  await Promise.resolve();
+  raced = "b";
+}
+
+async function give(): Promise<void> {
+  await Promise.resolve();
+  given = "b";
+}
+
+async function make(): Promise<void> {
+  await Promise.resolve();
+  made = "b";
+}
+
+async function choose(): Promise<void> {
+  await Promise.resolve();
+  chosen = "b";
+}
+
+async function quick(): Promise<void> {}
+
+async function drop(p: Promise<void>): Promise<void> {}
+
+function tick(): void {
+  timed = "b";
+}
+
+class Boot {
+  done: Promise<void>;
+  constructor() {
+    this.done = make();
+  }
+}
+
+async function main() {
+  await Promise.race([race(), quick()]);
+  await drop(give());
+  ["b"].forEach(async (v) => {
+    await Promise.resolve();
+    each = v;
+  });
+  ["x"].forEach(tick);
+  setTimeout(tick, 1);
+  const boot = new Boot();
+  const p = choose();
+  if (raced == "z") {
+    await p;
+  }
+  const q = quick().then(() => {
+    chained = "b";
+  });
+  const inst = installOnWorkers(
+    (k: string): string => `${raced} ${given} ${each} ${made} ${chosen} ${chained} ${timed} ${k}`,
+  );
+  await boot.done;
+  await p;
+  await q;
+  console.log(await inst.spawnOn(0, async (f: (k: string) => string): Promise<string> => f("k")));
+}
+
+await main();
+
+// timing: nothing waits: the program has compile errors, and the timer is one of them

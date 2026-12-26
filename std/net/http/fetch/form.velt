@@ -15,14 +15,29 @@ import { INSPECT } from "velt/lang/hooks/keys";
 /** A field's value: text, or a file. */
 export type FormDataEntryValue = string | File;
 
+/**
+ * What a browser's form element has: an `HTMLFormElement` is one. Its own type would load the
+ * types of the DOM in every program with a `FormData`.
+ */
+export interface FormElement {
+  reset(): void;
+}
+
 export class FormData extends ByteSource {
   #names: string[] = [];
   #values: FormDataEntryValue[] = [];
   // The multipart boundary, chosen when the form is first sent.
   #boundary: string = "";
 
-  constructor() {
+  /**
+   * An empty form. `form` is a browser's: its fields are read there, and a program without a
+   * browser has no `HTMLFormElement`, so given one here the program stops with Node's error.
+   */
+  constructor(form?: FormElement) {
     super();
+    if (form !== undefined) {
+      panic("TypeError: FormData constructor: Argument 1 could not be converted to: undefined.");
+    }
   }
 
   /**

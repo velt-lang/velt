@@ -1,14 +1,22 @@
 //! A child of an inline `Promise.all` (`all.rs`): the `cx` its polls get, its poll at the join
 //! (call-site hinted for inlining, #4304), where its result lives, and its cancellation.
 
-use velt_sema::hir::TyId;
+use velt_sema::hir::{self, TyId};
 
 use super::all::Child;
 use super::all_early::OnErr;
 use crate::lower::cleanup::Awaited;
+use crate::lower::job::Job;
 use crate::lower::operand::proj;
 use crate::lower::{cint, FnLower, Work};
 use crate::vir::{self, BinOp, Local, Operand, Place, Proj, Rvalue, Ty};
+
+/// Where the reactions of an inline `Promise.all`'s children that settled before the last are
+/// queued in Node (`at`, 0: none), and how many had settled when it was kept.
+pub(super) struct SettleMark {
+    pub(super) at: Local,
+    seen: Local,
+}
 
 impl FnLower<'_, '_> {
     /// This poll's `cx` copied (its two words, at another address) for the children: see the
@@ -80,9 +88,74 @@ impl FnLower<'_, '_> {
         self.switch_to(next);
     }
 
+    /// The mark of an inline `Promise.all` of `elems`, made before its suspension; `None` where one
+    /// is not needed: a single child, no `await` steps, or calls of async functions alone, which
+    /// settle in a step of their own (none in an entry that is its reaction, a credit).
+    pub(super) fn settle_mark(&mut self, elems: &[hir::Expr]) -> Option<SettleMark> {
+        if self.dead() || self.cx.no_await_steps || !self.takes_steps() {
+            return None;
+        }
+        if elems.len() < 2 || elems.iter().all(|e| self.settles_in_own_step(e)) {
+            return None;
+        }
+        let (at, seen) = (self.temp(Ty::U64), self.temp(Ty::U32));
+        self.assign(Place::local(at), Rvalue::Use(cint(0, Ty::U64)));
+        self.assign(Place::local(seen), Rvalue::Use(cint(0, Ty::U32)));
+        Some(SettleMark { at, seen })
+    }
+
+    /// Is `e` a call of an async function of the program's, or of an async closure written or bound
+    /// here? A call of another function value may return any promise.
+    fn settles_in_own_step(&mut self, e: &hir::Expr) -> bool {
+        let hir::ExprKind::Call { callee, .. } = &e.kind else {
+            return false;
+        };
+        let d = match callee {
+            hir::Callee::Def(d, _) => Some(*d),
+            hir::Callee::Indirect(f) => match f.kind {
+                hir::ExprKind::Closure(d) => Some(d),
+                hir::ExprKind::Local(l, _) => self.let_closure(l),
+                _ => None,
+            },
+            _ => None,
+        };
+        d.is_some_and(|d| self.cx.is_async_fn(d) && !self.std_fn(d))
+    }
+
+    /// After a pass over the children: when more of them are `done` than before and not `all`,
+    /// where Node queues the reaction of the one that settled now is kept
+    /// (std/lang/hooks/sched.velt `schedAllTick`). The last one's entry may come before it.
+    pub(super) fn keep_mark(&mut self, m: &SettleMark, done: &[Local], all: Local) {
+        let (some, count) = (self.new_block(), self.new_block());
+        let (more, next) = (self.new_block(), self.new_block());
+        self.branch(Operand::Copy(Place::local(all)), next, some);
+        self.switch_to(some);
+        // With nothing else queued, whatever runs next comes after that reaction.
+        let cx = self.poll_cx();
+        let busy = self.others_queued(&cx);
+        self.branch(busy, count, next);
+        self.switch_to(count);
+        let mut n = cint(0, Ty::U32);
+        for &d in done {
+            let one = Rvalue::Cast(Operand::Copy(Place::local(d)), Ty::U32);
+            let one = self.rvalue_temp(Ty::U32, one);
+            n = self.rvalue_temp(Ty::U32, Rvalue::Binary(BinOp::Add, n, one));
+        }
+        let seen = Operand::Copy(Place::local(m.seen));
+        let changed = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, n.clone(), seen));
+        self.branch(changed, more, next);
+        self.switch_to(more);
+        self.assign(Place::local(m.seen), Rvalue::Use(n));
+        let at = Operand::Copy(Place::local(m.at));
+        let args = vec![cx, at, Self::cbool(false)];
+        self.sched_job(Job::AllTick, args, Some(Place::local(m.at)));
+        self.goto(next);
+        self.switch_to(next);
+    }
+
     /// The VIR type of a child's `Result<elem, err>` slot.
     pub(super) fn result_of(&mut self, elem: TyId, err: TyId) -> Ty {
-        let rty = self.cx.intern(velt_sema::hir::TyKind::Result(elem, err));
+        let rty = self.cx.intern(hir::TyKind::Result(elem, err));
         self.cx.ty(rty)
     }
 
@@ -101,6 +174,48 @@ impl FnLower<'_, '_> {
         };
         let base = self.operand_place(ptr, Ty::Ptr);
         proj(&base, Proj::Deref(vt))
+    }
+
+    /// Is `e` a direct call of a compiled async function that throws nothing by its own type, where
+    /// its promise's type has an error all the same (promise_payloads.rs)?
+    pub(super) fn calm_call(&mut self, e: &hir::Expr) -> bool {
+        let hir::ExprKind::Call {
+            callee: hir::Callee::Def(d, targs),
+            args,
+        } = &e.kind
+        else {
+            return false;
+        };
+        if self.cx.rejecting.is_empty()
+            || !self.cx.is_async_fn(*d)
+            || self.proxiable_receiver(*d, args)
+        {
+            return false;
+        }
+        let targs: Vec<TyId> = targs.iter().map(|&t| self.sub(t)).collect();
+        let f = self.cx.fn_def(*d);
+        self.cx.own_throws(f, &targs).is_none()
+    }
+
+    /// The finished child `c` of a join of [`calm_call`](Self::calm_call)s: one that threw all the
+    /// same (a promise it awaits rejected, which its type says nothing of) is uncaught, as the
+    /// function's error is where its type has none.
+    pub(super) fn calm_child(&mut self, c: &Child, elem: TyId, err: TyId) {
+        let rty = self.cx.intern(hir::TyKind::Result(elem, err));
+        let rv = self.cx.ty(rty);
+        let res = self.child_result(c, rv);
+        let tag = Operand::Copy(proj(&res, Proj::Field(0)));
+        let is_err = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, tag, cint(0, Ty::U8)));
+        let (threw, next) = (self.new_block(), self.new_block());
+        self.branch(is_err, threw, next);
+        self.switch_to(threw);
+        let ev = self.cx.view(rty, 1);
+        let e = Operand::Copy(proj(&proj(&res, Proj::Cast(ev)), Proj::Field(1)));
+        self.uncaught_error(e, err);
+        if !self.dead() {
+            self.terminate(vir::Terminator::Unreachable);
+        }
+        self.switch_to(next);
     }
 
     /// Cancel block body: drop pending children and the results of finished ones (`slot`: the

@@ -48,6 +48,7 @@ pub(super) fn declare(cx: &mut Ctx, from: u32) {
                 bounds: vec![],
                 defaults: vec![],
                 constraints: vec![],
+                consts: vec![],
             },
             fields: vec![],
             own_fields_start: 0,
@@ -161,6 +162,8 @@ pub(super) fn fill(cx: &mut Ctx, from: u32) {
         };
         cx.readonly_twins.insert(adt, (twin, Some(template)));
     }
+    let new: Vec<DefId> = pairs.iter().map(|p| p.1).collect();
+    super::same_shape::unify(cx, &new);
     super::extended_layouts::families(cx, &pairs);
 }
 
@@ -189,11 +192,9 @@ impl Ctx<'_> {
         }
         let mut found = vec![];
         for (name, ty) in &want {
-            let (index, f) = a
-                .fields
-                .iter()
-                .enumerate()
-                .find(|(_, f)| f.name == *name && f.private_to.is_none())?;
+            let (index, f) = a.fields.iter().enumerate().find(|(_, f)| {
+                f.name == *name && f.private_to.is_none() && self.protected_field(d, name).is_none()
+            })?;
             if f.ty != *ty {
                 return None;
             }

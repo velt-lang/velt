@@ -234,7 +234,8 @@ fn with_moved(
             .map(|(k, s)| SourceModule {
                 path: s.path.clone(),
                 is_std: s.is_std,
-                is_dependency: s.is_dependency,
+                package: s.package.clone(),
+                worker_class: s.worker_class,
                 extra: s.extra,
                 file: s.file,
                 ast: ast::Module {
@@ -274,7 +275,8 @@ mod tests {
         let m = SourceModule {
             path: "main".into(),
             is_std: false,
-            is_dependency: false,
+            package: None,
+            worker_class: Default::default(),
             extra: false,
             file: FileId(0),
             ast,

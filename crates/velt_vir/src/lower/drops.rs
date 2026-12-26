@@ -80,13 +80,17 @@ impl FnLower<'_, '_> {
         self.carrying_exits += u32::from(carried.is_some());
         let kept = self.pad_kept(depth);
         for i in (depth..self.scopes.len()).rev() {
-            if self.left_by_edge(i) {
-                continue;
+            if !self.left_by_edge(i) {
+                self.leave_scope(i, carried.as_ref());
             }
-            self.emit_scope_drops(i);
-            self.run_finally(i, carried.as_ref());
         }
         self.restore_pad_kept(depth, kept);
+    }
+
+    /// Scope `i`'s part of an exit: its drops, then its `finally` block.
+    pub(super) fn leave_scope(&mut self, i: usize, carried: Option<&Carried>) {
+        self.emit_scope_drops(i);
+        self.run_finally(i, carried);
     }
 
     /// The drops of every scope, innermost first, without `finally` blocks: the cleanup of an
@@ -269,7 +273,7 @@ impl FnLower<'_, '_> {
 
     /// Drop the fields of the class object at `p` and free it, without its `[Symbol.dispose]()`.
     fn drop_fields_and_free(&mut self, p: &Place, ty: TyId, from: u32) {
-        for (i, t) in self.cx.adt_field_tys(ty).into_iter().enumerate() {
+        for (i, t) in self.cx.part_types(ty).into_iter().enumerate() {
             if i as u32 >= from && self.cx.needs_drop(t) {
                 let fp = self.field_place(p, ty, i as u32);
                 self.drop_glue(fp, t);
@@ -351,10 +355,22 @@ impl FnLower<'_, '_> {
         })
     }
 
+    /// Release what `d` stands for.
+    ///
+    /// An exit can leave in the middle of a borrowed argument (`p(new C(x).name)`, where the
+    /// constructor throws). What the release reads is its own: retained for the argument
+    /// ([`FnLower::retained_hop`]), the object would be registered in the scope the argument goes on
+    /// in, and that path would release temporaries it never set.
     pub(super) fn drop_entry(&mut self, d: &DropEntry) {
         if self.dead() {
             return;
         }
+        let hops = std::mem::replace(&mut self.retain_hops, false);
+        self.release_entry(d);
+        self.retain_hops = hops;
+    }
+
+    fn release_entry(&mut self, d: &DropEntry) {
         match d {
             DropEntry::Temp(p, ty) => match self.held_fns.get(&p.local) {
                 Some(&env) if p.proj.is_empty() => self.release_held_fn(env),

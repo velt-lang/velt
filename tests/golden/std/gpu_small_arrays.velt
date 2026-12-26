@@ -1,0 +1,76 @@
+// Small arrays a `@gpu` function makes for itself: `array<f32, 4>` in the text, with the length they
+// are written with.
+import { gpu, gpuBlock, gpuCode, index, vec2f, vec3f } from "velt/gpu";
+import type { Vec3f } from "velt/gpu";
+import { show } from "./_gpu_shown";
+
+struct Tap {
+  at: Vec3f;
+  weight: f32;
+}
+
+/** Changes a number of the array and gives the old one. */
+function next(xs: f32[], i: u32): f32 {
+  const x = xs[i];
+  xs[i] = x + 1;
+  return x;
+}
+
+/** The weights of a cubic curve, times four numbers: 4 x 4 would be this twice. */
+function cubic(t: f32, a: f32, b: f32, c: f32, d: f32): f32 {
+  const s = 1 - t;
+  const weights = [s * s * s, 3 * s * s * t, 3 * s * t * t, t * t * t];
+  const values: f32[] = [a, b, c, d];
+  let sum: f32 = 0;
+  for (let k: u32 = 0; k < weights.length; k++) {
+    sum += weights[k] * values[k];
+  }
+  return sum;
+}
+
+@gpu
+function arrays(out: f32[], xs: f32[], v: Vec3f, @index i: u32): void {
+  // Elements are worked out once, in their order.
+  const w = [next(xs, i), next(xs, i) * 10, xs[i]];
+  w[i % 3] = w[(i + 1) % 3] + 0.5;
+  w[1] += 2;
+  w[2] *= w[0];
+  let sum = cubic(0.25, w[0], w[1], w[2], v.y);
+  // Vectors, structs, whole numbers and `bool`s, each as the language's own.
+  const taps: Tap[] = [
+    { at: v, weight: 2 },
+    { at: v * 2, weight: 0.5 },
+  ];
+  for (const tap of taps) {
+    sum += tap.at.dot(vec3f(1)) * tap.weight;
+  }
+  const corners = [vec2f(0, 0), vec2f(1, 0), v.xy];
+  corners[2] = corners[2] + corners[1] * 3;
+  sum += corners[2].x * corners[i % 3].x;
+  const counts: u32[] = [1, 2, 4, 8, 16];
+  counts[2] <<= 1;
+  counts[i % 5] |= 1;
+  const on = [i > 1, sum > 0, false];
+  on[2] = on[0] && on[1];
+  let total: u32 = 0;
+  for (const n of counts) {
+    // A new one in each turn.
+    const turn = [n, 0];
+    turn[1] += turn[0] * 2;
+    total += turn[1];
+  }
+  out[i] = sum + (on[2] ? total as f32 : 0) + (w.length as f32) * 100;
+}
+
+const out: f32[] = [0, 0, 0, 0, 0, 0];
+const xs: f32[] = [1, 2, 3, 4, 5, 6];
+for (let i: u32 = 0; i < 6; i++) {
+  arrays(out, xs, vec3f(1, 2, 3), i);
+}
+console.log(out, xs);
+console.log(cubic(0.5, 0, 8, 16, 24));
+const code = gpuCode(arrays);
+show(code);
+const { fields, ...block } = gpuBlock(code.params.filter((p) => p.kind == "value" && !p.index));
+const values = fields.map((f) => f.value);
+console.log(JSON.stringify({ block: code.name, variable: "gpu_block", ...block, fields: values }));

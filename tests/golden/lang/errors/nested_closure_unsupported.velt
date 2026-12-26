@@ -1,6 +1,5 @@
-// Not supported yet: a capturing nested generator that calls itself, a capturing nested
-// function calling itself whose result type is not written, and one used before a local it
-// uses is declared.
+// Not supported yet: a capturing nested generator that calls itself, and a capturing nested
+// function calling itself whose result type is not written.
 function walk(root: number): number {
   const limit = root;
   function* down(n: number): Generator<number> {
@@ -18,15 +17,6 @@ function walk(root: number): number {
   return [...down(0)].length + ping(1);
 }
 
-function early(): number {
-  const later = () => twice(); // runs after `k` is set: fine in JS
-  const k = 2;
-  function twice(): number {
-    return k * 2;
-  }
-  return later();
-}
-
 function main() {
-  console.log(walk(3), early());
+  console.log(walk(3));
 }

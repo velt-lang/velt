@@ -47,7 +47,11 @@ impl FnCx<'_, '_> {
         let errors = self.cx.diags.len();
         let h = self.trial_expr(e);
         self.cx.diags.truncate(errors);
-        let ty = self.cx.widened(h.ty);
+        // A variable of a declared literal type keeps it, as in TypeScript.
+        let ty = match &e.kind {
+            ast::ExprKind::Ident(id) if !self.widening_name(id) => h.ty,
+            _ => self.cx.widened(h.ty),
+        };
         if self.cx.ty.is_bottom(ty) {
             // Checked again for its error.
             let h = self.expr(e, None, Want::Move);

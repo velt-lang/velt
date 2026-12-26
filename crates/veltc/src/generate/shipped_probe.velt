@@ -1,0 +1,7 @@
+type P = { x: number };
+
+function main() {
+  const p = JSON.parse<P>('{"x":1}');
+  console.log(JSON.stringify(p), JSON.stringify(p, (key, v: JsonValue) => v));
+  console.log(deepEqual(p, p));
+}

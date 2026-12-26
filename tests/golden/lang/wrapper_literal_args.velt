@@ -1,0 +1,27 @@
+// check: no leaks
+// A function literal inside an argument (`() => () => null` for a `() => T`), in a module's constant,
+// of a function that gives back a wrapper as `T`: the literal takes the wrapper's errors too, so a
+// `catch` takes them, as in Node.
+import { useBare, useBody, useOther, useUnion, useWritten } from "./_wrapper_literals/uses";
+import { boom } from "./_wrapper_literals/wrap";
+
+function three(name: string, f: () => string | null): void {
+  for (let i = 0; i < 3; i++) {
+    try {
+      console.log(name, f());
+    } catch (e) {
+      console.log(name, "caught", String(e));
+    }
+  }
+}
+
+try {
+  boom.f();
+} catch (e) {
+  console.log(String(e));
+}
+three("written", useWritten());
+three("union", useUnion());
+three("bare", useBare());
+three("body", useBody());
+three("other", useOther());

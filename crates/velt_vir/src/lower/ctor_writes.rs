@@ -40,9 +40,12 @@ impl<'h> Cx<'h> {
     }
 
     fn find_field_rewritten(&mut self, base: TyId, index: u32) -> bool {
-        if self.field_written(base, index) {
-            return true;
-        }
+        self.field_written(base, index) || self.written_late(base, index)
+    }
+
+    /// Does a constructor write field `index` of a value of type `base` late? Asked after
+    /// `field_written`.
+    pub(super) fn written_late(&mut self, base: TyId, index: u32) -> bool {
         let Some(w) = self.field_writes.clone() else {
             return true;
         };

@@ -127,6 +127,36 @@ impl Ctx<'_> {
         true
     }
 
+    /// Does the trap at `span` keep its variable in a round of the app's stage without them, as it
+    /// has in std's frozen types ([`Self::seed_trap_vars`])? The program's own `ProxyHandler<T>`
+    /// is then the type std's `Proxy` takes, not one of the same fields with the seeded sets.
+    pub(super) fn frozen_trap_var(&self, span: Span) -> bool {
+        self.units_stage == crate::units::Stage::App
+            && !self.fn_sites.use_vars
+            && self.fn_sites.var_of.contains_key(&span)
+    }
+
+    /// In the app's stage of a check by units, the closures std stores into traps (`proxyNewAny`)
+    /// throw what the traps' types do once the program's sets are known, as a whole-program check
+    /// gives them their type's errors when it checks them: std's unit has them throwing nothing,
+    /// and a caller through the trap's type reads a result they never wrote.
+    pub(super) fn raise_trap_closures(&mut self) {
+        if self.units_stage != crate::units::Stage::App || self.fn_sites.trap_vars.is_empty() {
+            return;
+        }
+        for d in self.std_code() {
+            let declared = self.fn_info(d).declared_throws.and_then(|t| t.ty);
+            let Some(t) = declared.filter(|&t| self.trap_site_of_error(t).is_some()) else {
+                continue;
+            };
+            let t = self.solved_type(t);
+            let t = self.canon_error(Some(t));
+            if self.fn_throws(d) != t {
+                self.raise_throws(d, t);
+            }
+        }
+    }
+
     /// In the app's stage of a check by units, the error type std trap site `site` has in this
     /// round: what this round's seeds give it, as a whole-program check resolves the trap's
     /// type from them. `None` elsewhere, and for a site that is no std trap's.

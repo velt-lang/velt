@@ -1,0 +1,11 @@
+// Functions in objects that functions return, given to a wider type at every level: the types end,
+// so each conversion is made, however many there are (#6357).
+type Leaf<R> = { get: () => R; at: () => R };
+type Two<T> = { left: () => T; right: () => T };
+type A = Two<Two<Leaf<number>>>;
+type B = Two<Two<Leaf<number | string>>>;
+const leaf = (n: number): Leaf<number> => ({ get: () => n, at: () => n + 1 });
+const two = (n: number): Two<Leaf<number>> => ({ left: () => leaf(n), right: () => leaf(n * 2) });
+const make = (): A => ({ left: () => two(1), right: () => two(10) });
+const g: () => B = make;
+console.log(g().left().right().at(), g().right().right().get());

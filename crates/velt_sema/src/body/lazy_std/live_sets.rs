@@ -44,12 +44,7 @@ pub(super) fn note_held(
     if !left_out(cx) {
         return;
     }
-    let param = |cx: &Ctx, t: TyId| {
-        let mut found = false;
-        (cx.ty).visit(t, &mut |k| found |= matches!(k, TyKind::Param(_)));
-        found
-    };
-    let boxes = cx.lazy.live.sets_generic.0 || boxed.iter().any(|&t| param(cx, t));
+    let boxes = cx.lazy.live.sets_generic.0 || boxed.iter().any(|&t| cx.ty.mentions_param(t));
     let given = cx.lazy.live.sets_generic.1 || {
         let mut seen = FxHashSet::default();
         targs.iter().any(|&t| holds_set(cx, t, &mut seen)) || program && base_holds_set(cx)

@@ -1,0 +1,7 @@
+a2 no id no name no id
+4 -1
+2 true 5
+[ 1, 'A', null, 'B' ] [ 1, 'a', null, 'b' ] [ 1, 2 ] z
+[ 9, 2 ]
+{ a: [ 6, 4, 7 ] }
+{ t: [ { n: 4 }, { n: 2 } ] }

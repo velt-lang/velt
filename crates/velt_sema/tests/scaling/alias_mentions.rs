@@ -179,3 +179,26 @@ function main() {
         assert!(program.is_some(), "{body}: {}", loaded.render(&diags));
     }
 }
+
+/// A value of such a type converted to `any`: the hooks it reaches (`replaced_holders::implicit`)
+/// and whether it holds a type parameter's value (`fn_hiding::instances::holds_param`) are asked
+/// once of each type in it, not once per way to it, twice as many with each level.
+#[test]
+fn sixty_levels_held_as_any_are_looked_at_once() {
+    let _serial = serial();
+    let mut src = "type L0 = [string, number];\n".to_string();
+    for i in 1..60 {
+        src += &format!("type L{i} = [L{p}, L{p}];\n", p = i - 1);
+    }
+    src += "function hold(x: L59 | null): any { return x; }
+function box<T>(x: T): any { return x; }
+function main() {
+  const less = box(() => 5) as () => number;
+  const more: (n: number) => number = less;
+  console.log(hold(null) === null, more(1));
+}
+";
+    let loaded = load_src(&src);
+    let (program, diags) = loaded.check();
+    assert!(program.is_some(), "{}", loaded.render(&diags));
+}

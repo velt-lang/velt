@@ -31,7 +31,11 @@ impl FnCx<'_, '_> {
             return Err(h);
         }
         let span = h.span;
-        let msg = "TypeError: the record has no value at this key";
+        let h = match self.key_read_present(h, None, span) {
+            Ok(h) => return Ok(h),
+            Err(h) => h,
+        };
+        let msg = super::record_present::NO_VALUE;
         Ok(self.checked_present(h, msg, Some(exp), true, span))
     }
 
@@ -48,6 +52,13 @@ impl FnCx<'_, '_> {
             return Err(h);
         };
         let (read, span) = (h.clone(), h.span);
+        let h = match self.trusted_value(&h).is_some() && v == exp {
+            true => match self.key_read_present(h, None, span) {
+                Ok(h) => return Ok(h),
+                Err(h) => h,
+            },
+            false => h,
+        };
         let value = self.with_temp("<read>", h, span, span, |s, t| {
             let test = synth(
                 E::Binary {
@@ -57,7 +68,7 @@ impl FnCx<'_, '_> {
                 },
                 span,
             );
-            let msg = "TypeError: the record has no value at this key";
+            let msg = super::record_present::NO_VALUE;
             let msg = synth(E::Lit(ast::Lit::Str(msg.into())), span);
             let or_null = synth(
                 E::Binary {
@@ -118,6 +129,17 @@ impl FnCx<'_, '_> {
         };
         if self.cx.dynamic(core).is_none() {
             self.f.lazy_reads.insert(span, v);
+        }
+    }
+
+    /// Notes the conditional at `span` as a read by an asserted key when one of its `arms` is.
+    pub(super) fn note_lazy_key(&mut self, arms: [&hir::Expr; 2], span: Span) {
+        let of = arms
+            .iter()
+            .find_map(|h| self.f.key_reads.get(&h.span))
+            .cloned();
+        if let Some(of) = of {
+            self.f.key_reads.insert(span, of);
         }
     }
 

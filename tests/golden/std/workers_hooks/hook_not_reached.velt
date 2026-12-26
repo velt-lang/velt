@@ -1,0 +1,20 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// A function a package keeps, which nothing on the workers runs, may change the program's
+// variables (#5423): the package's code there reads no variable that holds one.
+import { installOnWorkers } from "velt/task";
+import { runHook, setHook, twice } from "hooks";
+
+async function main() {
+  let count = 0;
+  setHook(() => {
+    count++;
+  });
+  const inst = installOnWorkers((n: number): number => twice(n));
+  const got = await inst.spawnOn(0, async (f: (n: number) => number): Promise<number> => f(21));
+  runHook();
+  runHook();
+  console.log(got, count);
+}
+
+await main();

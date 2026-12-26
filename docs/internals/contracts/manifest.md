@@ -7,13 +7,15 @@ compiling or running anything (design: [package-manifest.md](../design/package-m
 import type { Package } from "velt/package";
 
 export const pkg: Package = {
-  name: "hello",                // [a-z][a-z0-9]* words joined by single - or _
+  name: "hello",                // or "acme/hello": segments, each [a-z][a-z0-9]* words joined by - or _
   version: "0.1.0",             // semver, required
   velt: "0.1",                  // optional: the toolchain versions that build it
   description: "Says hello",    // optional: one line, shown by `velt search`
   keywords: ["greeting"],       // optional: search words
   entry: "src/main.velt",       // optional: the default, inside the package
+  private: true,                // optional: `velt publish` refuses the package
   registry: "https://registry.example.com",  // optional: the root package's registry
+  registries: { acme: "https://packages.acme.example" },  // optional: a root's own registry
   dependencies: {
     json: "1.2",                // registry package, semver requirement
     http: { version: "0.3" },   // object form
@@ -26,6 +28,7 @@ export const pkg: Package = {
   native: {                     // optional: the C libraries of `declare c` functions
     c: { tiny: { sources: ["native/tiny.c"], headers: ["native/tiny.h"] } },
     targets: ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"],  // `sources` published prebuilt
+    prebuilt: { url: "https://example.com/v{version}/hello-{triple}.bundle" }, // optional: in the release
   },
   tsCompat: ["src/models"],     // optional: folders kept TypeScript-compatible
   lint: { perf: "warn" },       // optional: how loud the lint rules are
@@ -62,7 +65,8 @@ background (at most four fetches at once, each within 5 s to connect and 15 s in
 minutes); completion waits up to 400 ms for data on its way, and an unreachable registry adds
 nothing. A `registry` that is plain
 `http://` to another machine is not asked from the editor (opening a checkout must not make it
-talk to hosts the checkout names); `$VELT_REGISTRY` is always asked.
+talk to hosts the checkout names); `$VELT_REGISTRY` is always asked. A package under a root in
+`registries` is asked of that registry, by the same rule, and of no other.
 
 ## The data-only subset (`vpm::manifest::read`)
 - At most one import, `import type { … } from "velt/package"` naming at least one type; then
@@ -89,8 +93,8 @@ talk to hosts the checkout names); `$VELT_REGISTRY` is always asked.
 
 A package's name is its import path: `velt/net/http/server` is what `velt add` installs and what
 `import` names (#6262). This section is the agreement between the registry, vpm and the loader.
-Where another section still describes less (one-word names, `@scope/name` in a registry), it says
-what is built today, and changes with the code.
+Where another section still describes less (one-word names), it says what is built today, and changes
+with the code.
 
 ### Form
 - A name is one or more **segments** joined by `/`: `sqlite`, `acme/auth`, `velt/net/http/server`.
@@ -107,7 +111,9 @@ what is built today, and changes with the code.
 - The same form serves packages that are never published. An application or a `path` dependency
   usually has a one-word name, and needs no root.
 - A Velt name has no `@`. `@scope/name` is an npm package's: a key of `dependencies` may be one with a
-  `path`, `git` or `url` source, as today, but not with only a `version`, and a registry refuses one.
+  `path`, `git` or `url` source, but not with only a `version`, and a registry refuses one. vpm says so
+  before it asks: "`@acme/db` can't come from a registry: names there are `acme/db`"
+  (`packages/vpm/src/registry/registry_name.velt`), for `velt add`, an install and `velt publish`.
 - Two names that are equal once `-` is written `_` are one name to a registry, segment by segment, so
   `my-app` and `my_app` can't be two roots.
 - The **last segment** names what a package builds when nothing else does: the executable, the
@@ -123,33 +129,40 @@ For a specifier that isn't relative or a `#name`, in every source file type, aft
    first segments. The rest of the specifier is a module below that package's `src/`; no rest is
    `src/lib`. A transitive dependency is never found this way. The longest match is final: when that
    package has no such module, that is the error, and neither a shorter name nor npm is tried.
-3. **npm**, as "npm packages" below says.
+3. **npm**, as "npm packages" below says; never for `velt/…`.
 4. Otherwise one error for both: no dependency and no npm package provides it. When the specifier is
    an official package's name or below it, the error says "`velt/net/http/server` is a separate
    package: run `velt add velt/net/http/server`".
 
-When a dependency is chosen and an npm package would have resolved the same specifier, the dependency
-wins, with one warning per package and name (#2619).
+When a dependency is chosen in the program's own modules and another npm package has the same module,
+the dependency wins, with one warning per dependency (#2619). A dependency whose own directory has a
+`package.json` too is no other package.
+
+`vpm::PackageGraph::declared` finds the dependency, for a build and the editor alike
+(`velt_loader`'s `packages::classify`). The modules of a package are told by its name
+(`SourceModule::package`), never by the first part of their path: `velt/web` and `velt/db/sqlite` are
+two packages.
 
 ### Clashes
 - **A package and a module of another.** `acme` clashes with `acme/auth` when `acme` has a source file
   `src/auth.*` or one anywhere below `src/auth/`; the same for any two names where one continues the
-  other. The loader checks every pair in the program's graph, whoever depends on them, and refuses
-  the program, naming both packages and the file. The root package is left out: nothing imports an
-  application by its name.
+  other. Test files don't count, as no other package can import them. The loader refuses an import of
+  either package when both are in the program's graph, whoever depends on them, naming both and the
+  file. The root package is left out: nothing imports an application by its name.
 - A registry refuses to publish either side of such a pair. It compares the version being published
   with the newest version of the other that isn't yanked, so a package can move a module out into a
   package of its own: publish the version without the module first. It takes the module paths from
   the uploaded archive, and keeps them where it likes; the index doesn't carry them.
-- **A package and std.** No package has the path of a std module, or a path with std modules below it
+- **A package and std.** An import of such a package is refused. No package has the path of a std module, or a path with std modules below it
   (`velt/net` can't be a package; `velt/net/http/server` can, below `velt/net/http`). Std never gains a
   module below an official package's name without taking over the whole package.
 
 ### A package std has taken over
 A program never has half of a package from each side, so only whole packages move. When std has a
-module at a dependency's name:
+module at a dependency's name (an `index.velt`, as its other files are internal;
+`packages/vpm/src/resolve/std_modules.velt`; `velt` asks the compiler where std is):
 - a **registry** dependency, direct or transitive, is dropped by the resolver, and `velt install` says
-  so: "`velt/x` is part of std in velt <version>: the dependency isn't used and can be removed". It
+  so for the package's own and its workspace members': "`velt/x` is part of std in velt <version>: the dependency isn't used and can be removed". It
   leaves the lockfile; under `--locked` a lock that still has it needs to be updated, and that error
   gives this reason. The entry may stay in `package.velt` for older toolchains;
 - a `path`, `git` or `url` dependency is an error, since dropping a source someone chose would hide
@@ -164,13 +177,17 @@ registries: { acme: "https://packages.acme.example" },  // `acme` and `acme/…`
   rules of `registry`. Every package under the root, direct or transitive, is looked up there **only**:
   a name missing there is an error, never looked for elsewhere. So a public package can't stand in for
   a private one.
-- Only the root package's applies, or its workspace's (a member may not have the field), as with
-  `registry`. A dependency's own is ignored.
+- Roots that differ only in `-` and `_` are one root here too, and may not both be keys.
+- Only the root package's applies, or its workspace's, as with `registry`. A member that has either
+  field is refused by every command, `publish` too. A dependency's own is ignored.
 - `$VELT_REGISTRY` replaces `registry` and the default but never a mapped root's registry.
 - `add`, `install`, `update`, `publish`, `yank` and `owner` ask the registry of the name they are given;
   `search` and `login` without a URL ask `registry`. A token goes only to the registry it is stored for.
-- The lockfile's `source` stays `registry`, without a URL. The locked checksum is what refuses
-  another registry's package of the same name and version.
+- A package under a mapped root has its registry's URL in the lockfile (`"registry"`, after
+  `"source": "registry"`). When that isn't the one `registries` names now, as in a lock from before the
+  field was added, the locked copy in the cache isn't taken: the registry is asked, and must have the
+  locked version with the locked checksum, else installing fails until `velt update`. Under `--locked`
+  such a lock needs to be updated.
 
 ### Where a name goes
 `<name>` is written with its `/`s wherever it is a path, and with `.` for each `/` where it has to be
@@ -235,10 +252,9 @@ names have the paths they always had.
 ## Scoped names
 - `name` and the keys of `dependencies` may be scoped, `@scope/name`, each part lowercase
   letters and digits (starting with either) joined by single `-` or `_`, not a Windows device
-  name (`vpm::manifest::is_valid_dependency_name`); `is_valid_package_name` stays unscoped. A
-  registry holds scoped packages too (the first publisher of one claims its scope), so a scoped
-  dependency may be a `version`. A scoped package can't have native code ("a package with a
-  scoped name (`@scope/name`) cannot have `native` code yet").
+  name (`vpm::manifest::is_valid_dependency_name`); `is_valid_package_name` refuses them. No
+  registry holds one, so a scoped dependency needs a `path`, `git` or `url`. A scoped package can't
+  have native code ("a package with a scoped name (`@scope/name`) cannot have `native` code yet").
   `"@scope/name/sub"` imports the dependency's `src/sub`.
 
 ## `define`
@@ -300,7 +316,7 @@ whole segment, `!` to exclude, `"."` for the root; no `..`, `./`, `\`, duplicate
 takes the nearest workspace file at or above a directory; `Workspace::load` lists members with
 `npm::workspace::dirs_with` (marker `package.velt`, never entering `target`; literal segments match
 entry names exactly, as `*` ones do, on every OS; each positive glob must list a package) and
-checks: distinct member names; no `velt` or `registry` in a member; a dependency named like a member
+checks: distinct member names; no `velt`, `registry` or `registries` in a member; a dependency named like a member
 is `"workspace"`; every `"workspace"` names a member or a workspace dependency; no cycle of
 `"workspace"` dependencies between members. Each error is located (`file:line:col: error: …`, via
 `manifest::ide::locate` and the globs' spans, `WorkspaceFile::member_spans`). Membership of a
@@ -309,8 +325,8 @@ the launcher's): a package they don't list installs on its own (`Installed::note
 keeps its own `velt`. `Dependency::Version("workspace")` (`manifest::WORKSPACE_REQUIREMENT`,
 `Dependency::is_workspace`) is valid in any `package.velt`; resolving it outside a workspace is an
 error. `Workspace::effective_manifest` replaces it with the member's directory (an absolute `path`)
-or the workspace's requirement (a `path` made absolute), and sets the workspace's `velt` and
-`registry`. `install` (`packages/vpm/src/install/`) of a member, and `installWorkspace`,
+or the workspace's requirement (a `path` made absolute), and sets the workspace's `velt`,
+`registry` and `registries`. `install` (`packages/vpm/src/install/`) of a member, and `installWorkspace`,
 resolves all members together (`resolve::resolve_members`: every member is a path requirement of the
 root; one version per name), refuses a member's own `velt.lock.json`, writes the lockfile at the
 workspace root (members as `"source": "workspace+<dir>"`, `lockfile::WORKSPACE_SOURCE`; path sources
@@ -372,7 +388,7 @@ symbolic links by target): the whole tree's, or with `sparse=1` the sparse check
 package is checked out as its `source` says, so a lock without `sparse=1` on a `path` keeps the
 whole tree its checksum covers until `velt update` writes it anew. The checksum is checked on
 every use as "Fetched trees" below says. Native code of a git package builds only with
-`VELT_NATIVE_FROM_SOURCE=1`, from a copy of the package in `<cache>/git-native/<name>/<commit>/`.
+`VELT_NATIVE_FROM_SOURCE=1`, from a copy of the package in `<cache>/git-native/<file name>/<commit>/`.
 `registry::publish` refuses a dependency with only `git` (a `version` beside it is published as the
 requirement). A target without `package.velt` is an npm source (`npmPackagesAt`): the
 `package.json` there, plus a workspace root's packages (its globs, each a `package.json`; one
@@ -428,7 +444,7 @@ lock's `source` is `url+<url>[?strip=n][&path=…]#sha256:<hex>` (`UrlSpec::sour
 `&=#?%` escaped), its `checksum` the chosen directory's `git::tree_checksum`, checked as "Fetched
 trees" below says. A url package's `path` dependencies are other directories of the same archive
 (`Want::Url` with the same hash), never outside it. Native code builds only with
-`VELT_NATIVE_FROM_SOURCE=1`, from a copy in `<cache>/url-native/<name>/<sha256>-<strip>[-<path>]/`.
+`VELT_NATIVE_FROM_SOURCE=1`, from a copy in `<cache>/url-native/<file name>/<sha256>-<strip>[-<path>]/`.
 `registry::publish` refuses a dependency with only `url`. A tree without `package.velt` is an error
 (archives provide no npm sources). `velt add <url> [--path <dir>]` (`url_source::entry_for`)
 downloads once and writes `{ url, sha256, strip?, path? }` under the package's own name, refusing to
@@ -493,14 +509,11 @@ package directory inside it, which the record would still vouch for.
   changed (`install::native_changes`).
 
 ## Fields
-- `name` (`vpm::manifest::is_valid_package_name`; names with `/`: "Package names"): a lowercase letter, then lowercase letters,
-  digits, `-` and `_`, with words joined by single `-` or `_` (never two in a row, nor at the
-  end). `std` and `velt` and Windows device names (`con`, `nul`, `com1`, …) are reserved. A
-  package's native exports are `velt_<package>__…`, two underscores, so they never meet the
-  compiler's own `velt_<word>_…` names: `rt`, `sig` and `native`, once reserved for the deleted
-  runtime's, signature records' and init functions' symbols, are ordinary names.
-- `import ... from "json"` / `"json/sub"` resolve through `dependencies`; `"velt/x"` and `"./x"`
-  never do.
+- `name` (`vpm::manifest::is_valid_package_name`): see "Package names". No segment has `__` or `.`,
+  so a C library's file name `velt_c_<package>__<library>` says where the package's name ends, and
+  `rt`, `sig` and `native` are ordinary names.
+- `import ... from "json"` / `"json/sub"` resolve through `dependencies` ("Which package an import
+  names"); `"./x"` never does.
 - `paths`: a bare specifier matching a pattern resolves to the target, relative to the package
   root, before `dependencies` are consulted (`"velt/x"` and `"./x"` are never aliased). A
   pattern has at most one `*`, at its end, and so has its target (both or neither); the longest
@@ -583,7 +596,8 @@ package directory inside it, which the record would still vouch for.
 The registry, first match wins (`vpm::Locations`): `$VELT_REGISTRY` set to an `http(s)://` URL; the
 root package's (or workspace's) `registry`; `$VELT_REGISTRY` set to a directory, a local directory
 registry; else the public registry `https://registry.veltpm.com`
-(`vpm::locations::DEFAULT_REGISTRY`). So `velt add`, `install`, `publish`, `yank`, `owner` and
+(`vpm::locations::DEFAULT_REGISTRY`). A package whose root is in `registries` comes from that
+registry instead (`Locations::for_name`; "Which registry a root comes from"). So `velt add`, `install`, `publish`, `yank`, `owner` and
 `search` ask https://registry.veltpm.com unless one of those names another. A member of a workspace
 (listed by its globs) uses the workspace's `registry` in every command, and so does a command run in
 the workspace's root (`Locations.forDir`). Errors name the registry asked: its URL, or a
@@ -616,6 +630,9 @@ shows that as a warning. `velt registry serve` and `velt registry user|owner` wo
 ```ts ignore
 registry: "https://registry.example.com",
 ```
+- `private: true`: `velt publish` refuses the package before it builds or reads anything of it,
+  `--native-only` too, whichever registry it would go to. A package with it can still be a `path` or
+  `git` dependency. The client checks it, not the registry.
 - A root package's `registry` URL (or `$VELT_REGISTRY` set to an `http(s)://` URL, which takes
   precedence) replaces the default registry (and a `$VELT_REGISTRY` directory) for resolution, `velt
   add`, `velt install` and `velt publish`. Protocol (`velt registry serve`,
@@ -626,7 +643,7 @@ registry: "https://registry.example.com",
 - Users: `<dir>/.auth/users.json` maps user names to the `sha256:` of their tokens.
   While the file exists (even listing no users), every write without `Authorization: Bearer <a
   user's token>` (scheme case-insensitive) is 401; clients send the token `velt login` stored
-  for that registry, or `$VELT_REGISTRY_TOKEN` (`cli.md`), only to an `https://` registry or an
+  for that registry, or `$VELT_REGISTRY_TOKEN` when `$VELT_REGISTRY` names it (`cli.md`), only to an `https://` registry or an
   `http://` one on a loopback host (`localhost`, `127.0.0.0/8`, `[::1]`), and fail otherwise.
   Only a registry without the file is open: every write is allowed. The registry's files are
   replaced atomically (temporary file, synced, then renamed); on Unix `.auth/` is mode 0700.
@@ -638,15 +655,20 @@ registry: "https://registry.example.com",
   to a package by a user who doesn't own it are 403, also when an existing package has no owners (on
   a server with users): an administrator assigns them with `velt registry owner add`. `GET
   <url>/api/v1/<name>/owners` → one owner per line; `PUT`/`DELETE <url>/api/v1/<name>/owners/<user>`
-  add/remove one (400 for an invalid package name, or a user name that isn't `[a-z][a-z0-9_-]*`, 404
+  add/remove one (400 for an invalid package name, or a user name that isn't `[a-z0-9][a-z0-9_-]*`, 404
   for an unknown user or a user who isn't an owner, 409 for the last owner, 400 on a server without
   users).
-- Scopes ([packages/registry-core](../../../packages/registry-core/README.md) servers):
-  `@scope/name` packages at
-  `<url>/api/v1/@scope/name/…`. The first user to publish a package in a scope claims it; only its
-  owners add packages to it (`GET <url>/api/v1/scopes/<scope>/owners`, `PUT`/`DELETE
-  …/owners/<user>`, with the rules above). A registry directory keeps them at
-  `<dir>/@scope/name/`. `velt registry serve` (the Rust server) doesn't serve them.
+- Roots ("Who owns a name" above; `packages/registry-core/src/server/roots.velt`): the first user to
+  publish a package under a free root claims it, in the commit that publishes the package, so a
+  publish that fails claims nothing. 403 for a new package under a root the user doesn't own, for a
+  reserved root (`NameReservations`), and for one root more than the registry lets an account claim
+  (`AuthProvider.rootLimit`; `velt registry serve` has no limit). A root has one spelling (400 for
+  another). On a server without users roots have no owners.
+- Clashes ("Clashes" above; `server/clashes.velt`): a publish that would give one path to a package
+  and to a module of another is a 409, and so is bringing back a yanked version that would. Yanking is
+  never refused.
+- `velt registry serve` reserves `velt` and `velvet` once it has users: an administrator gives one out
+  with `velt registry owner add velt <user>`, before any package is published under it.
 - Yank: index entries gain `"yanked": true` (absent when false). `PUT`/`DELETE
   <url>/api/v1/<name>/<version>/yank` set/clear it (owners). Resolution never selects a yanked
   version unless the lockfile pins it; yanked versions stay downloadable.
@@ -708,7 +730,7 @@ registry: "https://registry.example.com",
   `"checksum"` (omitted when absent), taken from the published `package.velt`, also by the server
   from the uploaded archive (never from request headers).
 - Archives (`packages/registry-core/src/archive.velt`) carry `package.velt` + `src/**` (+ `c-headers.json`, + for C
-  `sources` or a Rust `crate`, `native/`), without `.git/` and build output: any `target/` under
+  `sources` or a Rust `crate`, `native/` and `native-libraries.json`), without `.git/` and build output: any `target/` under
   `src/`, and under `native/` the top one and one beside a `Cargo.toml` (a crate's
   `src/target/` is a module, and ships); an archive with
   any other path, such as a `velt.toml`, is rejected. Their checksum is the same content hash
@@ -775,7 +797,8 @@ lint: { perf: "warn", rules: { "perf/number-double": "off", "ts-compat/default-s
 
 ## Native libraries
 Contract: [native_abi.md](native_abi.md).
-- `native`: `c` (required) and `targets` (triples from `vpm::manifest::NATIVE_TARGETS`:
+- `native`: `c` (required) and `targets` (triples from `vpm::manifest::NATIVE_TARGETS`, in a package
+  that is only read any triple:
   x86_64/aarch64 Linux GNU, macOS and Windows MSVC; only with `sources` or `crate`, which is
   what `velt publish` builds, with the pinned zig or cargo). `path` and `wasm`, and a `native` without `c`, were a
   Rust crate's library (the old native ABI, removed in #2563): an error saying to use `declare c`.
@@ -792,17 +815,24 @@ Contract: [native_abi.md](native_abi.md).
 - Index entries gain `"native_abi": 0` and `"native": { "<triple>": "sha256:…" }` (an ABI above
   0 was a Rust crate's library, refused before download). A published
   target is never replaced; a target may be **added** to a published version
-  (`velt publish --native-only`). `velt publish` requires a bundle for every listed target.
+  (`velt publish --native-only`). `velt publish` requires a bundle for every listed target; a
+  package that lists none is published as sources, which whoever installs it builds. With
+  `native.prebuilt` the package's release has them, and `native-libraries.json` in the package their
+  checksums (native_abi.md "In the author's release").
 - Local registry: `<registry>/<name>/<version>.native/<triple>/`. Remote:
   `GET`/`PUT <url>/api/v1/<name>/<version>/native/<triple>` (bundle archive, same checksum header
   and token); `PUT` answers 409 for a target already published, 404 for an unpublished version.
+  A registry that serves no libraries answers 501, and 400 to publishing a package that has
+  `native.targets`, before anything is stored.
+- The libraries follow the package, so a publish cut off between them leaves the version without
+  some: `velt publish` says which target failed, and `velt publish --native-only` adds what is missing.
   The bundle's metadata is `native.json` (generated JSON); a bundle with a `native.toml` instead
   is refused with an error saying to rebuild it.
 - `velt.lock.json` entries of registry packages gain a `"native"` object: target triple →
   bundle checksum, for **every** published target (the lock is the same on every OS). Under
   `--locked`, a locked version keeps exactly its locked targets; a changed checksum of a locked
   target is an error.
-- Cache: `<cache>/native/<name>-<version>/<triple>/` (verified prebuilt bundles) and
+- Cache: `<cache>/native/<file name>-<version>/<triple>/` (verified prebuilt bundles) and
   `<triple>-source/` (built from source); `<cache>` is vpm's package cache (`$VELT_HOME/cache`).
 
 ## Build settings

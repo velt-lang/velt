@@ -1,0 +1,145 @@
+// An error's own enumerable properties, as `Object.keys`, `for...in` and `JSON.stringify` list them
+// in Node: `message` is not one, and `name` is once a class or the program sets it, where it is set.
+
+class Status extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "Status";
+    this.status = status;
+  }
+}
+
+class Detailed extends Status {
+  detail = ["d"];
+  constructor() {
+    super("detailed", 2);
+  }
+}
+
+class Named extends Error {
+  first = 1;
+  name = "Named";
+  last = 2;
+}
+
+class Coded extends Error {
+  code = 7;
+}
+
+class Fixed extends Error {
+  message = "given by the class";
+  k = true;
+}
+
+class Sometimes extends Error {
+  x = 1;
+  constructor(named: boolean) {
+    super("sometimes");
+    if (named) {
+      this.name = "Sometimes";
+    }
+  }
+}
+
+class Written extends Error {
+  constructor() {
+    super("written");
+    this.name = "Written";
+  }
+  toJSON(): { text: string } {
+    return { text: `${this.name}: ${this.message}` };
+  }
+}
+
+class Holder extends Error {
+  inner: Error = new Coded("inner");
+  none: string | null = null;
+  left?: string;
+}
+
+const errors: Error[] = [
+  new Error("plain"),
+  new TypeError("type"),
+  new Status("status", 404),
+  new Detailed(),
+  new Named("named"),
+  new Coded("coded"),
+  new Fixed(),
+  new Sometimes(true),
+  new Sometimes(false),
+  new Written(),
+  new Holder("holder"),
+];
+for (const e of errors) {
+  const a: any = e;
+  const seen: string[] = [];
+  for (const k in a) {
+    seen.push(k);
+  }
+  console.log(JSON.stringify(e), JSON.stringify(a), Object.keys(a).join(), seen.join());
+}
+
+// By their own type, in an object and a list, with a key list.
+const s = new Status("s", 1);
+const n = new Named("n");
+console.log(JSON.stringify(s), Object.keys(s), JSON.stringify({ s, all: [n] }), Object.keys(n));
+console.log(JSON.stringify(n, ["name", "last"]), JSON.stringify({ error: n }, null, 1));
+type Result = { ok: true } | { ok: false; error: Error };
+const failed: Result = { ok: false, error: s };
+console.log(JSON.stringify(failed));
+
+// Set from outside; what the error says is as before.
+const late = new Error("late");
+console.log(JSON.stringify(late), Object.keys(late as any));
+late.name = "Late";
+console.log(JSON.stringify(late), Object.keys(late as any), String(late), late.message);
+try {
+  throw new Detailed();
+} catch (e) {
+  console.log(JSON.stringify(e), e instanceof Status ? e.message : "");
+}
+console.log(JSON.stringify(new DOMException("m", "AbortError")));
+
+// Declared without a value, the name has its place among the fields; an error held as an interface.
+class Declared extends Error {
+  before = 1;
+  name: string;
+  after = 2;
+  constructor() {
+    super("declared");
+    this.name = "Declared";
+  }
+}
+interface Told {
+  readonly name: string;
+  tell(): string;
+}
+class Teller extends Error implements Told {
+  name = "Teller";
+  extra = 1;
+  tell(): string {
+    return this.message;
+  }
+}
+class Plain implements Told {
+  name = "Plain";
+  tell(): string {
+    return "plain";
+  }
+}
+console.log(JSON.stringify(new Declared()), Object.keys(new Declared()));
+const told: Told[] = [new Teller("told"), new Plain()];
+for (const t of told) {
+  console.log(Object.keys(t), JSON.stringify(t), t.tell(), Object.hasOwn(t, "name"));
+}
+
+// Its own properties, enumerable or not.
+const any1: any = s;
+console.log(Object.hasOwn(s, "message"), Object.hasOwn(s, "name"), Object.hasOwn(s, "code"));
+console.log(
+  Object.hasOwn(any1, "message"),
+  Object.hasOwn(any1, "stack"),
+  Object.hasOwn(any1, "name"),
+);
+console.log(Object.hasOwn(new Coded("c"), "name"), Object.hasOwn(new Error(), "message"));

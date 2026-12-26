@@ -1,0 +1,50 @@
+Vec4f { x: 11, y: 0, z: 10, w: 1 } Vec4f { x: 200, y: 200, z: 200, w: 200 }
+1 21 Vec2i { x: 1, y: 1 }
+Vec4f { x: 176.5, y: 150, z: 175, w: 151.5 }
+6 of 2 x 2: 0.5/0/0 0.5/0/0 0.5/0.5/0 0.5/0.5/0 11/0/10 0/0/0 11/0.5/10 0/0/0 31.5/0/30 31.5/0/30 31.5/0.5/30 31.5/0.5/30 2/0/0 2/0/0 2/0.5/0 2/0.5/0 27.5/0/25 27.5/0/25 27.5/0.5/25 27.5/0.5/25 63/0/60 63/0/60 63/0.5/60 63/0.5/60
+2 of 3 x 1: 0/0/0 0/0/0 0/0/0 1/1/1 1/1/1 1/1/1
+2 of 3 x 1: 0/0/0 1/0/0 2/0/0 0/0/0 1/0/0 2/0/0 [ 6, 6 ]
+RangeError: an array of textures has at least one, and as many of each smaller copy
+RangeError: an array of textures has at least one, and as many of each smaller copy
+RangeError: 1 x 1 x 0 pixels are none
+fn ground_0464yb(at: vec2<f32>, first: u32, more: f32) -> vec4<f32> {
+  let a: vec4<f32> = textureSample(ground_0464yb_all, ground_0464yb_smooth, at, i32(first));
+  let b: vec4<f32> = textureSampleLevel(ground_0464yb_all, ground_0464yb_smooth, at * 2.0f, i32(first) + 1i, 1.0f);
+  return mix(a, b, more) + textureLoad(ground_0464yb_all, vec2<i32>(0i, 0i), i32(textureNumLayers(ground_0464yb_all)) - 1i, 0i);
+}
+
+{"target":"wgsl","name":"ground","symbol":"ground_0464yb","params":[{"name":"all","symbol":"ground_0464yb_all","kind":"texture","written":false,"perRun":0,"index":false,"type":{"name":"texture_2d_array<f32>","stored":"texture_2d_array<f32>","size":0,"align":0,"stride":0,"sameInMemory":false,"fields":[]}},{"name":"smooth","symbol":"ground_0464yb_smooth","kind":"sampler","written":false,"perRun":0,"index":false,"type":{"name":"sampler","stored":"sampler","size":0,"align":0,"stride":0,"sameInMemory":false,"fields":[]}},{"name":"at","symbol":"at","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"vec2<f32>","stored":"vec2<f32>","size":8,"align":8,"stride":8,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4}]}},{"name":"first","symbol":"first","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"more","symbol":"more","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":null,"result":{"name":"vec4<f32>","stored":"vec4<f32>","size":16,"align":16,"stride":16,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8},{"name":"w","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":12,"memoryOffset":12}]},"items":[{"name":"ground","symbol":"ground_0464yb","text":"fn ground_0464yb(at: vec2<f32>, first: u32, more: f32) -> vec4<f32> {\n  let a: vec4<f32> = textureSample(ground_0464yb_all, ground_0464yb_smooth, at, i32(first));\n  let b: vec4<f32> = textureSampleLevel(ground_0464yb_all, ground_0464yb_smooth, at * 2.0f, i32(first) + 1i, 1.0f);\n  return mix(a, b, more) + textureLoad(ground_0464yb_all, vec2<i32>(0i, 0i), i32(textureNumLayers(ground_0464yb_all)) - 1i, 0i);\n}\n","file":"gpu_texture_arrays.velt","lines":[17,19,20,21,17]}]}
+all texture_2d_array<f32> false, smooth sampler false, at vec2<f32> false, first u32 false, more f32 false
+{"block":"ground","variable":"gpu_block","pixelOnly":true,"uniform":[],"fields":["gpu_block.gpu_at_0","gpu_block.first","gpu_block.more"],"size":16,"members":"  @align(8) gpu_at_0: vec2<f32>,\n  first: u32,\n  more: f32,\n"}
+fn put_qf22cf(at: vec2<i32>, layer: i32, color: vec4<f32>) {
+  textureStore(faces_dd6hss_out, at, layer, color);
+}
+
+fn faces_dd6hss(by: f32, x: u32, y: u32, face: u32) {
+  let size: vec2<i32> = vec2<i32>(textureDimensions(faces_dd6hss_out));
+  let face_1: i32 = i32(face);
+  let bright: f32 = by * (f32(face_1) + 1.0f);
+  let y_1: i32 = i32(y);
+  let line: f32 = f32(y_1) / f32(size.y);
+  let x_1: i32 = i32(x);
+  if ((x_1 == 1i) && (face_1 == 1i)) {
+    return;
+  }
+  let t: i32 = i32(textureNumLayers(faces_dd6hss_from));
+  let color: vec4<f32> = textureLoad(faces_dd6hss_from, vec2<i32>(x_1, y_1) / 2i, select(face_1 - t * (face_1 / t), 0i, t == 0i), 0i) * bright;
+  put_qf22cf(vec2<i32>(x_1, y_1), face_1, vec4<f32>(color.x, line, color.z, 1.0f));
+}
+
+{"target":"wgsl","name":"faces","symbol":"faces_dd6hss","params":[{"name":"out","symbol":"faces_dd6hss_out","kind":"texture","written":true,"perRun":0,"index":false,"type":{"name":"texture_storage_2d_array<{format}, write>","stored":"texture_storage_2d_array<{format}, write>","size":0,"align":0,"stride":0,"sameInMemory":false,"fields":[]}},{"name":"from","symbol":"faces_dd6hss_from","kind":"texture","written":false,"perRun":0,"index":false,"type":{"name":"texture_2d_array<f32>","stored":"texture_2d_array<f32>","size":0,"align":0,"stride":0,"sameInMemory":false,"fields":[]}},{"name":"by","symbol":"by","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":{"name":"x","symbol":"x","count":0,"row":"y","layer":"face"},"result":null,"items":[{"name":"put","symbol":"put_qf22cf","text":"fn put_qf22cf(at: vec2<i32>, layer: i32, color: vec4<f32>) {\n  textureStore(faces_dd6hss_out, at, layer, color);\n}\n","file":"gpu_texture_arrays.velt","lines":[24,25,24]},{"name":"faces","symbol":"faces_dd6hss","text":"fn faces_dd6hss(by: f32, x: u32, y: u32, face: u32) {\n  let size: vec2<i32> = vec2<i32>(textureDimensions(faces_dd6hss_out));\n  let face_1: i32 = i32(face);\n  let bright: f32 = by * (f32(face_1) + 1.0f);\n  let y_1: i32 = i32(y);\n  let line: f32 = f32(y_1) / f32(size.y);\n  let x_1: i32 = i32(x);\n  if ((x_1 == 1i) && (face_1 == 1i)) {\n    return;\n  }\n  let t: i32 = i32(textureNumLayers(faces_dd6hss_from));\n  let color: vec4<f32> = textureLoad(faces_dd6hss_from, vec2<i32>(x_1, y_1) / 2i, select(face_1 - t * (face_1 / t), 0i, t == 0i), 0i) * bright;\n  put_qf22cf(vec2<i32>(x_1, y_1), face_1, vec4<f32>(color.x, line, color.z, 1.0f));\n}\n","file":"gpu_texture_arrays.velt","lines":[29,31,31,33,33,35,35,37,38,37,40,40,41,29]}]}
+out texture_storage_2d_array<{format}, write> true, from texture_2d_array<f32> false, by f32 false
+{"block":"faces","variable":"gpu_block","pixelOnly":false,"uniform":[],"fields":["gpu_block.by"],"size":4,"members":"  by: f32,\n"}
+fn counted_51eb5n(column: u32, row: u32, layer: u32) {
+  let at: vec2<i32> = vec2<i32>(i32(column), i32(row));
+  textureStore(counted_51eb5n_a, at, i32(layer), vec4<f32>(f32(layer)));
+  textureStore(counted_51eb5n_b, at, i32(layer), vec4<f32>(f32(column), f32(row), 0.0f, 0.0f));
+  atomicAdd(&counted_51eb5n_counts[layer], column + 1u);
+}
+
+{"target":"wgsl","name":"counted","symbol":"counted_51eb5n","params":[{"name":"a","symbol":"counted_51eb5n_a","kind":"texture","written":true,"perRun":0,"index":false,"type":{"name":"texture_storage_2d_array<{format}, write>","stored":"texture_storage_2d_array<{format}, write>","size":0,"align":0,"stride":0,"sameInMemory":false,"fields":[]}},{"name":"b","symbol":"counted_51eb5n_b","kind":"texture","written":true,"perRun":0,"index":false,"type":{"name":"texture_storage_2d_array<{format}, write>","stored":"texture_storage_2d_array<{format}, write>","size":0,"align":0,"stride":0,"sameInMemory":false,"fields":[]}},{"name":"counts","symbol":"counted_51eb5n_counts","kind":"buffer","written":true,"perRun":0,"index":false,"type":{"name":"u32","stored":"atomic<u32>","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":{"name":"column","symbol":"column","count":1,"row":"row","layer":"layer"},"result":null,"items":[{"name":"counted","symbol":"counted_51eb5n","text":"fn counted_51eb5n(column: u32, row: u32, layer: u32) {\n  let at: vec2<i32> = vec2<i32>(i32(column), i32(row));\n  textureStore(counted_51eb5n_a, at, i32(layer), vec4<f32>(f32(layer)));\n  textureStore(counted_51eb5n_b, at, i32(layer), vec4<f32>(f32(column), f32(row), 0.0f, 0.0f));\n  atomicAdd(&counted_51eb5n_counts[layer], column + 1u);\n}\n","file":"gpu_texture_arrays.velt","lines":[48,53,54,55,56,48]}]}
+a texture_storage_2d_array<{format}, write> true, b texture_storage_2d_array<{format}, write> true, counts u32 true
+{"block":"counted","variable":"gpu_block","pixelOnly":false,"uniform":[],"fields":[],"size":0,"members":""}

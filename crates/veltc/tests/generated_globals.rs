@@ -1,0 +1,106 @@
+//! The std modules a program loads for a word its code says (std/prelude/global, `// load when`),
+//! in a program with a generated function (velt_loader `globals::LaterGlobals`): only those its
+//! modules or the code the generator really wrote mention.
+
+use std::path::Path;
+
+mod no_window;
+mod test_dir;
+
+/// `velt <args> main.velt` with the files `files` in `dir`: its output and what it said.
+fn velt(dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> (String, String) {
+    let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(args)
+        .arg("main.velt")
+        .env("VELT_BUILD_CACHE", dir.join("cache"))
+        .env("VELT_BUILD_STAMP", "off")
+        .env("VELT_UNITS_DISK", dir.join("units"))
+        .envs(envs.iter().copied())
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    let (stdout, stderr) = (
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    );
+    assert!(out.status.success(), "{stdout}{stderr}");
+    (stdout, stderr)
+}
+
+/// How many lines of std a check of `main` loads.
+fn std_lines(dir: &Path, main: &str) -> u64 {
+    std::fs::write(dir.join("main.velt"), main).unwrap();
+    let (_, said) = velt(dir, &["check", "-v"], &[]);
+    let line = said.lines().find(|l| l.ends_with(" std lines loaded"));
+    let line = line.unwrap_or_else(|| panic!("no count: {said}"));
+    let count = line.trim_start_matches("velt: ").split(' ').next();
+    count.unwrap().parse().unwrap()
+}
+
+/// A database client with typed rows declares generated functions, which a program that only
+/// connects never uses: it loaded `Proxy`'s modules and every other such global, whose code its
+/// binary then had.
+#[test]
+fn a_generated_function_loads_no_global_nothing_mentions() {
+    let dir = test_dir::TestDir::new();
+    let generator = "import { InstanceRequest, Output } from \"velt/generate\";\n\
+        export function size(req: InstanceRequest, out: Output): void {\n  \
+        out.line(`return 3;`);\n}\n";
+    std::fs::write(dir.path().join("gen.velt"), generator).unwrap();
+    let rest = "export function sized<T>(): i64 {\n  return size<T>();\n}\nconsole.log(\"a\");\n";
+    let plain = std_lines(
+        dir.path(),
+        &format!("function size<T>(): i64 {{\n  return 3;\n}}\n{rest}"),
+    );
+    let generated = std_lines(
+        dir.path(),
+        &format!("declare generated(\"./gen\") function size<T>(): i64;\n{rest}"),
+    );
+    assert_eq!(generated, plain);
+}
+
+/// The generator's code uses methods no source file of the program mentions, not even the
+/// generator's own: they are loaded for it, in the first build, in one that starts from the code
+/// the first cached, and in a check by units that makes std's unit and one that reads it.
+#[test]
+fn generated_code_has_the_globals_it_mentions() {
+    let dir = test_dir::TestDir::new();
+    let generator = r#"import { InstanceRequest, Output } from "velt/generate";
+export function show(req: InstanceRequest, out: Output): void {
+  const x = req.params[0];
+  out.line(`const t: [number, number] = [${x}, 2];`);
+  out.line(`const m = t.${"ma" + "p"}((v) => v * 2);`);
+  out.line(`return ${x}.${"to" + "Fixed"}(2) + " " + Math.${"cb" + "rt"}(27) + " " + m.length;`);
+}
+"#;
+    std::fs::write(dir.path().join("gen.velt"), generator).unwrap();
+    let main = "declare generated(\"./gen\") function show<T>(x: number): string;\n\
+        console.log(show<i64>(1.5));\n";
+    std::fs::write(dir.path().join("main.velt"), main).unwrap();
+    let units = [("VELT_UNITS", "2"), ("VELT_UNITS_MAKE", "1")];
+    for envs in [&[][..], &[], &units, &units] {
+        assert_eq!(velt(dir.path(), &["run"], envs).0, "1.50 3 2\n", "{envs:?}");
+    }
+}
+
+/// It names globals no module of the program does, as if it were part of the module that declares
+/// the function: `JSON`, a regular expression, `URL`; a name that module binds itself is its own.
+#[test]
+fn generated_code_names_globals_of_its_own() {
+    let dir = test_dir::TestDir::new();
+    let generator = r#"import { InstanceRequest, Output } from "velt/generate";
+export function show(req: InstanceRequest, out: Output): void {
+  const x = req.params[0];
+  out.line(`const u = new URL("http://h/p");`);
+  out.line(`return JSON.stringify([${x}]) + /b+/.test("abc") + u.pathname + new Response().own;`);
+}
+"#;
+    std::fs::write(dir.path().join("gen.velt"), generator).unwrap();
+    let main = "declare generated(\"./gen\") function show<T>(x: number): string throws Error;\n\
+        class Response {\n  own: string = \"mine\";\n}\n\
+        console.log(show<i64>(1.5));\n";
+    std::fs::write(dir.path().join("main.velt"), main).unwrap();
+    for _ in 0..2 {
+        assert_eq!(velt(dir.path(), &["run"], &[]).0, "[1.5]true/pmine\n");
+    }
+}

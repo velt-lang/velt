@@ -337,7 +337,7 @@ impl FnLower<'_, '_> {
         let is_err = self.instance_test(place, ty, err);
         self.branch(is_err, err_bb, other_bb);
         self.switch_to(err_bb);
-        let obj = self.downcast_place(place.clone(), ty);
+        let obj = self.downcast_place(place.clone(), (ty, ety));
         self.push_to_string(buf, &obj, ety);
         self.goto(done);
         self.switch_to(other_bb);

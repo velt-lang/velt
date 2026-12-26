@@ -1,0 +1,70 @@
+// `clamp`, `mix` and `smoothstep` of numbers, and `clamp` of vectors: the card's own words in the text,
+// and `min(max(…))` where `low` is known to be above `high`, for which WGSL has no `clamp`.
+import {
+  clamp,
+  gpu,
+  gpuBlock,
+  gpuCode,
+  index,
+  mix,
+  smoothstep,
+  vec2f,
+  vec3f,
+  vec3i,
+} from "velt/gpu";
+import type { GpuCode, Vec2f, Vec3f, Vec3i } from "velt/gpu";
+import { show } from "./_gpu_shown";
+
+const LOW: f32 = 0.25;
+const HIGH: f32 = 0.75;
+const FROM: Vec3f = vec3f(0, 1, 2);
+const TO: Vec3f = vec3f(1, 0, 3);
+
+@gpu
+function numbers(out: f32[], x: f32, a: f32, b: f32, @index i: u32): void {
+  let sum = clamp(x, 0, 1) + clamp(x, a, b) + clamp(x * 2, LOW, HIGH);
+  sum += mix(a, b, x) + mix(1, 3, clamp(x, 0, 1));
+  sum += smoothstep(0.75, 1.5, x) + smoothstep(a, b, x) + smoothstep(HIGH, LOW, x);
+  // Known to be the wrong way round: `high`, as on the processor.
+  sum += clamp(x, 2, 1) + clamp(x, HIGH, LOW);
+  // Of numbers alone it is a number.
+  sum += clamp(5, 0, 2) + mix(1, 2, 0.25) + smoothstep(0, 1, 0.25);
+  out[i] = sum;
+}
+
+/** Names of a program that are the card's words. */
+function mixed(clamp: f32, smoothstep: f32): f32 {
+  const mix = clamp + smoothstep;
+  return mix * 2;
+}
+
+@gpu
+function vectors(out: f32[], v: Vec3f, k: Vec3i, low: Vec3f, @index i: u32): void {
+  const a = v.mix(low, 0.5).clamp(0, 1) + v.clamp(low, 2) + v.clamp(low, low + 1);
+  // One part is the wrong way round.
+  const b = v.clamp(FROM, TO) + v.clamp(vec3f(0, 3, 0), 1);
+  const c = k.clamp(0, 5) + k.clamp(vec3i(1, 2, 3), 9) + k.clamp(4, vec3i(5, 3, 9));
+  out[i] = (a + b).dot(vec3f(1)) + vec3f(c).dot(vec3f(1, 10, 100)) + mixed(v.x, v.y);
+}
+
+const out: f32[] = [0, 0, 0];
+[0.5, -1, 3].forEach((x, i) => numbers(out, x as f32, 0.25, 1.25, i as u32));
+console.log(out);
+[vec3f(0.5, -1, 3), vec3f(2, 2, 2), vec3f(-4, 0.25, 0)].forEach(
+  (v, i) => vectors(out, v, vec3i(v * 3), vec3f(0, 0.5, -1), i as u32),
+);
+console.log(out);
+const at: Vec2f = vec2f(0.5, 7).clamp(1, 2);
+console.log(at, clamp(3, 2, 1), mix(2, 4, 0.5), smoothstep(1, 3, 2), smoothstep(3, 1, 1.5));
+
+function text<F>(code: GpuCode<F>): void {
+  show(code);
+  const { fields, ...block } = gpuBlock(code.params.filter((p) => p.kind == "value" && !p.index));
+  const values = fields.map((f) => f.value);
+  console.log(
+    JSON.stringify({ block: code.name, variable: "gpu_block", ...block, fields: values }),
+  );
+}
+
+text(gpuCode(numbers));
+text(gpuCode(vectors));

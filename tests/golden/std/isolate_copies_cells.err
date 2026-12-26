@@ -1,0 +1,2 @@
+isolate_copies_cells.velt:13:5: error: this closure changes captured `n`, but each worker runs its own copy of it
+isolate_copies_cells.velt:22:16: what the workers run is installed here, and may call it

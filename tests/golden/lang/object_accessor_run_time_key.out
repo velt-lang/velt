@@ -1,0 +1,40 @@
+a
+b! b! name
+v,get,get,plain before,get,only1,spread,plain,last
+1 read true false {"before":"again","get":1,"only1":"read","spread":3,"plain":4,"last":[1]}
+{
+  before: 'again',
+  get: [Getter/Setter],
+  only1: [Getter],
+  spread: 3,
+  plain: 4,
+  last: [ 1 ]
+}
+4 4 {
+  before: 'again',
+  get: 4,
+  only1: 'read',
+  spread: 3,
+  plain: 5,
+  last: [ 1 ],
+  added: true
+}
+before again
+get 4
+only1 read
+spread 3
+plain 5
+last [ 1 ]
+added true
+7 again|4|read|3|5|1|true
+4 before,only1,spread,plain,last,added
+negative
+true
+RangeError too big
+true function function undefined
+undefined false before,only1,spread,plain,last,added
+written xy gone x,y,xy
+tagged 2 true size
+1 2 5 undefined set fixed,ea,dyn,later
+aa!,bb!
+unknown

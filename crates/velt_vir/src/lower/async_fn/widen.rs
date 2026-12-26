@@ -1,6 +1,7 @@
 //! `Intrinsic::PromiseWiden`: a `Promise<T, E1>` used where a `Promise<T, E2>` is expected
 //! (`E2` allows every error of `E1`; `E1` may be `never`), or a `Promise<never, E1>` where a
-//! `Promise<U, E2>` is (it gives no value). The two have different result slots
+//! `Promise<U, E2>` is (it gives no value), or a promise of a narrower value for a method that
+//! gives a wider one. The two have different result slots
 //! (`T` or `Result<T, E1>` vs `Result<T, E2>`), so the promise is boxed in a small compiled
 //! wrapper. Its state is `{ result: Result<T, E2> @0, inner: VeltFut*, polled: u8 }`; its poll
 //! polls `inner` and, once it is ready, converts the inner slot (a value becomes `Ok`, an `Err`
@@ -11,13 +12,16 @@
 //! The wrapper stays lazy, so dropping it drops `inner` at once, like a `Promise.race` loser: a
 //! runtime leaf (a timer, a signal wait) is cancelled and a started promise keeps running. A
 //! wrapper used as a value starts `inner` instead (`schedStart`), so a widened call runs
-//! when it is created. `inner` is marked handled while wrapped: a combinator that polled the
-//! wrapper, or handled it (`Promise.all` that settles on an earlier input before polling this
-//! one), and drops it handles the rejection, like JS. A wrapper dropped without either (a stored
-//! promise nobody awaited) restores `inner`'s report of an unclaimed rejection (#4158).
+//! when it is created; a race can't be started, so its wrapper is (`promise_widen`). Such an `inner`
+//! that can reject is watched as any stored promise is, and handled with the wrapper (std's
+//! `schedConverts`, #6682). Any other `inner` is marked handled while wrapped: a combinator that polled the wrapper, or handled it (`Promise.all`
+//! that settles on an earlier input before polling this one), and drops it handles the rejection,
+//! like JS. A wrapper dropped without either (a stored promise nobody awaited) restores `inner`'s
+//! report of an unclaimed rejection (#4158).
 
 use velt_sema::hir::{self, TyId, TyKind};
 
+use super::kept::is_race;
 use crate::lower::hook_calls::{self as hooks, ty, HookTy};
 use crate::lower::job::Job;
 use crate::lower::operand::proj;
@@ -26,8 +30,10 @@ use crate::vir::{AggId, BinOp, Function, Operand, Place, Proj, Rvalue, Terminato
 
 impl Cx<'_> {
     /// `{ result: Result<T, E2>, inner: ptr, polled: u8 }` state of the wrapper producing
-    /// promise type `to`.
-    fn widen_agg(&mut self, to: TyId) -> AggId {
+    /// promise type `to`. std finds `inner` from the state's end, 16 bytes before it
+    /// (sched_share_alias.velt `innerAt`): fields keep this order at their natural alignment, so
+    /// the last word holds `polled` whatever `result` is.
+    pub(in crate::lower) fn widen_agg(&mut self, to: TyId) -> AggId {
         crate::lower::record::answer("widen", to, || self.find_widen_agg(to))
     }
 
@@ -58,8 +64,26 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if self.dead() {
             return unit();
         }
+        if from == to {
+            // One promise type (promise_payloads.rs): the promise itself.
+            let own = Operand::Copy(Place::local(self.copy_to_temp(fut, Ty::Ptr)));
+            if start {
+                let drop = self.unclaimed_drop_fn(from);
+                self.sched_job(Job::FutStartRejecting, vec![own.clone(), drop], None);
+            }
+            return self.own_value(own, from);
+        }
         if view && self.cx.promise_error(from).is_some() {
             return self.widen_view(fut, from, to);
+        }
+        if start && is_race(p) {
+            // A race is a future of its own, which can't be started: the wrapper is, as the box of
+            // a race kept without a conversion is (kept.rs). Lazy, it would be polled as the child
+            // of a combinator, on no task the race knows, and settle without the step Node takes
+            // (#6256).
+            let w = self.widen_fut(fut, from, to, false);
+            self.start_kept(w.clone(), to);
+            return w;
         }
         self.widen_fut(fut, from, to, start)
     }
@@ -103,16 +127,18 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let quiet = self
             .result_drop_fn(from_slot)
             .unwrap_or_else(|| cint(0, Ty::Ptr));
-        // Taken before it starts: it is never watched for a rejection.
-        self.wrapped_handled(held.clone(), quiet.clone(), false);
-        if start {
-            // One that can reject is reported, once given back, at the microtask checkpoint, as
-            // Node reports a rejection nobody handled (`_start_rejecting`), not as it settles.
-            let start = match self.cx.promise_error(from) {
-                Some(_) => Job::FutStartRejecting,
-                None => Job::FutStart,
-            };
-            self.sched_job(start, vec![held.clone(), quiet], None);
+        // Kept as a value, one that can reject stays watched, as a stored promise that needs no
+        // conversion is: a rejection nobody claims by the checkpoint is reported then (#6682).
+        let watched = start && self.cx.promise_error(from).is_some();
+        if watched {
+            let report = self.unclaimed_drop_fn(from);
+            self.sched_job(Job::FutStartRejecting, vec![held.clone(), report], None);
+        } else {
+            // Taken before it starts: it is never watched for a rejection.
+            self.wrapped_handled(held.clone(), quiet.clone(), false);
+            if start {
+                self.sched_job(Job::FutStart, vec![held.clone(), quiet.clone()], None);
+            }
         }
         let wa = self.cx.widen_agg(to);
         let w = self.temp(Ty::Agg(wa));
@@ -137,11 +163,18 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.sched_job(Job::FutBox, args, Some(Place::local(d)));
         // In JS it is the same promise (`===`, `Set` keys; #1682).
         let to_slot = self.cx.promise_slot(to);
-        let quiet = self
+        let to_quiet = self
             .result_drop_fn(to_slot)
             .unwrap_or_else(|| cint(0, Ty::Ptr));
-        let alias = vec![Operand::Copy(Place::local(d)), held, quiet];
-        self.sched_job(Job::FutAlias, alias, None);
+        let boxed = Operand::Copy(Place::local(d));
+        if watched {
+            // And whoever handles the wrapper handles `inner`.
+            let args = [boxed, held, quiet, to_quiet].map(|a| self.as_usize(a));
+            let [w, f, quiet, to_quiet] = args.map(ty::USize::arg);
+            hooks::sched_converts(self, w, f, quiet, to_quiet).emit(self);
+        } else {
+            self.sched_job(Job::FutAlias, vec![boxed, held, to_quiet], None);
+        }
         self.owned_result(Some(d), to)
     }
 
@@ -325,8 +358,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.switch_to(done);
     }
 
-    /// The settled value `v` of type `t1` moved into `dst`, of type `t`: the same type, or
-    /// `any` / `unknown`, which it is boxed into (a promise awaited through `any`).
+    /// The settled value `v` of type `t1` moved into `dst`, of type `t`: the same type, a wider
+    /// one (a method's `Promise<Dog>` for the base method's `Promise<Animal>`, velt_sema
+    /// `covariant::promise_as`), or `any` / `unknown`, which it is boxed into (a promise awaited
+    /// through `any`).
     fn widen_value(&mut self, v: Operand, t1: TyId, t: TyId, dst: &Place) {
         // A `Promise<never, E>` widened to another value type: it gives no value, so this branch
         // never runs; the slot gets a zero value.
@@ -340,6 +375,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
             if self.cx.ty(t) != Ty::Unit {
                 self.assign(dst.clone(), Rvalue::Use(v));
             }
+            return;
+        }
+        // A narrower value, as an error is widened: a `Dog` as an `Animal`, a `number` as a
+        // `number | string` or a `number | null`.
+        if !self.cx.is_dynamic(t) {
+            let w = self.widen_error(v, t1, t);
+            self.assign(dst.clone(), Rvalue::Use(w));
             return;
         }
         // Boxing makes temporaries: this function has no scope of its own.

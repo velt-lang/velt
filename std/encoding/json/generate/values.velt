@@ -10,9 +10,9 @@ import {
   isDynamic,
   keyOrder,
   member,
-  needsKey,
   toJsonMethod,
 } from "velt/encoding/json/generate/facts";
+import { needsKey } from "velt/encoding/json/generate/own_hook";
 import {
   held,
   maybeUnwritten,
@@ -125,7 +125,7 @@ export function writeValue(
     out.line(`appendJsonString(w, ${v});`);
   } else if (t.kind == "boolean") {
     out.line(`appendJsonBool(w, ${v});`);
-  } else if (t.kind == "void" || t.kind == "never") {
+  } else if (t.kind == "never") {
     out.line(`w.append("null");`);
   } else if (t.kind == "literal") {
     writeLiteral(out, t);

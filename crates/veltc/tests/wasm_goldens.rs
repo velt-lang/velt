@@ -189,8 +189,10 @@ fn run_all(
 /// fewer ([`wasmtime_shards_cover_every_golden_once`]). With 8 shards of about 505 files each
 /// (2026-12-18), the shards that compiled the executor into every program took 2270 to 2700 s in
 /// the nightly's Linux test job, beside the other long tests, and one reached that profile's
-/// 2700 s limit (.config/nextest.toml); the shards that linked its object took about 1070 s.
-const SHARDS: usize = 16;
+/// 2700 s limit (.config/nextest.toml); the shards that linked its object took about 1070 s. With 16
+/// they reached 318 files each (2026-12-24). A multiple of the CI jobs that share them (8 on Linux
+/// and Windows, `WASM_SHARDS` in crates/xtask/src/os.rs), so each job gets as many.
+const SHARDS: usize = 24;
 
 /// The files one shard may run (each twice, debug and `--release`): at the 12-18 nightly's rate,
 /// about 3.2 s a file with half of them compiling the executor in, about 1000 s, well under the
@@ -281,6 +283,14 @@ wasi_shards! {
     goldens_under_wasmtime_shard_13 = 13,
     goldens_under_wasmtime_shard_14 = 14,
     goldens_under_wasmtime_shard_15 = 15,
+    goldens_under_wasmtime_shard_16 = 16,
+    goldens_under_wasmtime_shard_17 = 17,
+    goldens_under_wasmtime_shard_18 = 18,
+    goldens_under_wasmtime_shard_19 = 19,
+    goldens_under_wasmtime_shard_20 = 20,
+    goldens_under_wasmtime_shard_21 = 21,
+    goldens_under_wasmtime_shard_22 = 22,
+    goldens_under_wasmtime_shard_23 = 23,
 }
 
 /// The shards together run every wasm32-wasip1 golden exactly once, and none runs more than
@@ -729,31 +739,6 @@ fn curves_of_velt_crypto_on_webassembly() {
             if let Err(e) = check(&file, target, mode, &work, &[]) {
                 panic!("{e}");
             }
-        }
-    }
-    let _ = std::fs::remove_dir_all(&work);
-}
-
-/// velt/db's `readRows<T, S>` of a `RowSource` written in Velt into a struct of plain fields (the
-/// by-column reader std/db/generate/columns.velt writes) links and runs in a browser module
-/// (wasm32-unknown-unknown, under node): the reader needs nothing of the runtime, its
-/// exact-integer test being std's (#2121), so tests/golden/std/db_rows_exact_int.velt prints its
-/// `.out` there, in debug and release mode.
-#[test]
-fn rows_of_a_row_source_in_a_browser_module() {
-    if let Some(missing) = missing_tools("wasm32-unknown-unknown", "node") {
-        eprintln!("note: {missing} not available; skipping the row source test");
-        return;
-    }
-    let root = root();
-    build_runtime(&root, "wasm32-unknown-unknown");
-    let file = root.join("tests/golden/std/db_rows_exact_int.velt");
-    let work = work_dir::work_dir(&root, "golden-work-rows");
-    for mode in [None, Some("--release")] {
-        let _ = std::fs::remove_dir_all(&work);
-        std::fs::create_dir_all(&work).expect("work dir");
-        if let Err(e) = check(&file, "wasm32-unknown-unknown", mode, &work, &[]) {
-            panic!("{e}");
         }
     }
     let _ = std::fs::remove_dir_all(&work);

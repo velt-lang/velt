@@ -20,7 +20,7 @@ mod memo_tests;
 use velt_common::Span;
 
 use crate::ctx::Ctx;
-use crate::hir::{TyId, TyKind, TyOp};
+use crate::hir::{Mentions, TyId, TyKind, TyOp};
 
 /// A `TupleRest` as written, its elements already shown: `[X, ...A, Y]`. One whose part is an
 /// array (`array`) is only written as a `readonly` one: `readonly [X, ...T[]]`.
@@ -45,6 +45,9 @@ impl Ctx<'_> {
 
     /// Does `t` mention a `TupleRest`?
     pub(crate) fn has_tuple_rest(&self, t: TyId) -> bool {
+        if !self.ty.table.may_mention(t, Mentions::OP) {
+            return false;
+        }
         let mut found = false;
         self.ty.visit(t, &mut |k| {
             found |= matches!(k, TyKind::Op(TyOp::TupleRest(_), _))

@@ -13,12 +13,12 @@
 
 import { DateParts, partsOf, monthShort, weekdayShort } from "velt/time/civil";
 import { pad, offsetString, isoString, httpString } from "velt/time/format";
-import { parseIso, parseHttp } from "velt/time/parse";
+import { parseDateText } from "velt/time/date_text";
 import { INSPECT } from "velt/lang/hooks/keys";
 import { dateNow } from "velt/lang/hooks/clock";
 import { hookCall, noteStdUse } from "velt/lang/intrinsics";
 import { localOffset, localToUtc } from "velt/time/local";
-import { fromFields, fullYear, isLocalForm, timeClip } from "velt/time/date_value";
+import { fromFields, fullYear, timeClip } from "velt/time/date_value";
 
 // The local fields of `t` at offset `offset` (seconds): with the whole offset, seconds included
 // (a local mean time has them), and the zone's minutes as `offsetMinutes` (`toTimeString()`'s
@@ -74,20 +74,13 @@ export class Date implements Comparable<Date> {
   }
 
   /**
-   * The epoch time of a date string, or NaN: ISO 8601 (`2024-01-15`, `2024-01-15T10:30:00Z`,
-   * `2024-01-15T10:30:00.000+01:00`; without an offset a date alone is UTC and a date-time is
-   * local time, as in JS) and HTTP dates (`Mon, 15 Jan 2024 10:30:00 GMT`).
+   * The epoch time of a date string, or NaN: the standard's format (`2024-01-15`,
+   * `2024-01-15T10:30:00Z`, `2024-01-15T10:30:00.000+01:00`; without an offset a date alone is UTC
+   * and a date-time is local time) and the other texts Node takes (`Mon, 15 Jan 2024 10:30:00 GMT`,
+   * `2024/01/15 10:30`, `Jan 15, 2024 3:04 PM`), which are local time without a zone.
    */
   static parse(s: string): number {
-    const iso = parseIso(s);
-    if (iso != null) {
-      return timeClip(isLocalForm(s) ? localToUtc(iso) as f64 : iso as f64);
-    }
-    const http = parseHttp(s);
-    if (http != null) {
-      return http as f64;
-    }
-    return NaN;
+    return parseDateText(s);
   }
 
   /**

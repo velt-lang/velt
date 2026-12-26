@@ -1,0 +1,89 @@
+// `GpuBlock.write` puts a value of any type at its place in the uniform block: for a library that is
+// generic over it and can't name its fields. The bytes are those of the numbers written one by one.
+import { gpu, gpuBlock, gpuCode, mat3f, vec2f, vec3f, vec4f } from "velt/gpu";
+import type { GpuBlock, Mat3f, Vec2f, Vec3f, Vec4f } from "velt/gpu";
+
+struct Lamp {
+  at: Vec3f;
+  power: f32;
+  size: Vec2f;
+  kind: u32;
+}
+
+@gpu
+function shade(
+  out: f32[],
+  lit: bool,
+  lamp: Lamp,
+  shift: i32,
+  turn: Mat3f,
+  dark: bool,
+  tint: Vec4f,
+): void {
+  for (let i = 0; i < out.length; i++) {
+    out[i] = lit && !dark ? (turn * lamp.at).x + tint.w : shift as f32;
+  }
+}
+
+/** As a library would: it knows only `T`. */
+class Uniform<T> {
+  constructor(
+    readonly block: GpuBlock,
+    readonly bytes: u8[],
+    readonly k: u32,
+  ) {}
+
+  set(value: T): void {
+    this.block.write(this.bytes, this.k, value);
+  }
+}
+
+const block = gpuBlock(gpuCode(shade).params.filter((p) => p.kind == "value"));
+const bytes: u8[] = Array.from({ length: block.size }, (): u8 => 0xee);
+new Uniform<u32>(block, bytes, 0).set(1);
+const lamp: Lamp = { at: vec3f(1, 2, 3), power: 4, size: vec2f(5, 6), kind: 7 };
+new Uniform<Lamp>(block, bytes, 1).set(lamp);
+new Uniform<i32>(block, bytes, 2).set(-8);
+new Uniform<Mat3f>(block, bytes, 3).set(
+  mat3f(vec3f(10, 11, 12), vec3f(13, 14, 15), vec3f(16, 17, 18)),
+);
+new Uniform<u32>(block, bytes, 4).set(0);
+new Uniform<Vec4f>(block, bytes, 5).set(vec4f(20, 21, 22, 23));
+
+/** The number at each four bytes; what no value covers stays as it was. */
+function word(at: i64): string {
+  const n =
+    (bytes[at] as u32) |
+    ((bytes[at + 1] as u32) << 8) |
+    ((bytes[at + 2] as u32) << 16) |
+    ((bytes[at + 3] as u32) << 24);
+  if (n == 0xeeeeeeee) {
+    return "-";
+  }
+  return n < 100 || n > 0xffffff00 ? `${n as i32}` : `${f32.fromBits(n)}f`;
+}
+
+for (let k = 0; k < block.fields.length; k++) {
+  const { param, offset } = block.fields[k];
+  console.log(param.name, offset, param.type.size);
+}
+console.log(Array.from({ length: block.size / 4 }, (_, k) => word((k as i64) * 4)).join(" "));
+
+function fails(f: () => void): void {
+  try {
+    f();
+  } catch (e) {
+    console.log(e);
+  }
+}
+fails(() => block.write(bytes, 6, 1));
+fails(() => block.write([1, 2, 3], 0, 1 as u32));
+fails(() => block.write(bytes, 1, vec2f(1, 2)));
+fails(() => block.write(bytes, 2, 1.5));
+
+// A block that a program changed.
+for (const offset of [-4, 92, 93, 96, 0x7fffffffffffffff] as i64[]) {
+  const moved: GpuBlock = { ...block, fields: [{ ...block.fields[2], offset }] };
+  fails(() => moved.write(bytes, 0, 9 as i32));
+}
+console.log(word(92));

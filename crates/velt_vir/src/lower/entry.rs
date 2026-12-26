@@ -271,7 +271,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             .async_info(def, &[])
             .unwrap_or_else(|| super::ice("async main has no state layout"));
         let s = self.temp(Ty::Agg(info.state));
-        self.init_state(&info, &Place::local(s), vec![]);
+        self.init_state(&info, &Place::local(s), vec![], false);
         match self.run_root(super::cfunc(info.poll), s) {
             Some(a) => self.async_main_tail(def, a),
             None => cint(0, Ty::I32),
@@ -287,7 +287,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let f = self.cx.fn_def(def);
         let ret = self.cx.async_result(f);
         let res = proj(&self.operand_place(a, Ty::Ptr), Proj::Deref(info.result));
-        match f.throws {
+        match self.cx.fn_throws(f, &[]) {
             Some(err) => {
                 let t = self.copy_to_temp(Operand::Copy(res), info.result);
                 self.uncaught_check(t, ret, err)
@@ -446,8 +446,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let (error_bb, value_bb, done) = (self.new_block(), self.new_block(), self.new_block());
         self.branch(is_error, error_bb, value_bb);
         self.switch_to(error_bb);
-        let obj = self.downcast_place(ep.clone(), err);
         let error = self.cx.intern(TyKind::Adt(root, vec![]));
+        let obj = self.downcast_place(ep.clone(), (err, error));
         self.push_error_header(buf, &obj, error);
         self.goto(done);
         self.switch_to(value_bb);
@@ -561,7 +561,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             return None;
         }
         // The root class: its fields are a prefix of every subclass's. `Error`'s start with
-        // `message` and `#name` (std/prelude/errors.velt; `#stack` follows).
+        // `message` and `#name` (std/prelude/errors.velt; `#extras` follows).
         while let Some(b) = self.cx.adt_def(d).base {
             let TyKind::Adt(bd, _) = self.cx.kind(b) else {
                 return None;

@@ -28,7 +28,10 @@ impl FnCx<'_, '_> {
         if self.cx.union_def(h.ty).is_some() {
             return self.retag(h, exp, &targets);
         }
-        let mut h = h;
+        let mut h = match self.maybe_promise_to_union(h, exp, &targets) {
+            Ok(c) => return Ok(c),
+            Err(h) => h,
+        };
         if let Some(v) = self
             .closest_member(h.ty, &targets)
             .or_else(|| self.promise_fn_member(h.ty, &targets))
@@ -38,8 +41,8 @@ impl FnCx<'_, '_> {
                 Err(back) => h = back,
             }
         }
-        for (v, t) in targets.iter().enumerate() {
-            match self.try_coerce(h, *t) {
+        for v in self.promises_first(h.ty, &targets) {
+            match self.try_coerce(h, targets[v]) {
                 Ok(c) => return Ok(self.member_variant(v, c, exp, &targets)),
                 Err(back) => h = back,
             }
@@ -61,6 +64,19 @@ impl FnCx<'_, '_> {
         };
         let base = self.cx.lit_base(&lit);
         targets.iter().position(|t| *t == base)
+    }
+
+    /// The members of `targets` in the order a value of type `ty` tries them: as they are, but for
+    /// a promise beside an `unknown` first those that are promises. `R | Promise<R>` at `R =
+    /// unknown` has both: the `unknown` takes any value, and an `await` of the union awaits only
+    /// what the promise member holds (#5777).
+    fn promises_first(&self, ty: TyId, targets: &[TyId]) -> Vec<usize> {
+        let promise = |t: TyId| self.cx.ty.promise_payload(t).is_some();
+        let mut order: Vec<usize> = (0..targets.len()).collect();
+        if promise(ty) && targets.iter().any(|&t| self.cx.dynamic(t).is_some()) {
+            order.sort_by_key(|&v| !promise(targets[v]));
+        }
+        order
     }
 
     /// For a function value whose result holds a promise (`Promise<void> | undefined`), the
@@ -175,8 +191,8 @@ impl FnCx<'_, '_> {
                     Err(back) => value = back,
                 }
             }
-            for (j, t) in targets.iter().enumerate() {
-                match s.try_coerce(value, *t) {
+            for j in s.promises_first(value.ty, targets) {
+                match s.try_coerce(value, targets[j]) {
                     Ok(c) => return Some(s.member_variant(j, c, exp, targets)),
                     Err(back) => value = back,
                 }
@@ -443,9 +459,13 @@ impl FnCx<'_, '_> {
     /// it is may hold any: what it was copied from may have changed since the test.
     pub(super) fn narrowed_variants(&self, h: &hir::Expr) -> Option<Vec<u32>> {
         match &h.kind {
-            H::Local(l, _) if self.is_checked_copy(*l) => None,
+            H::Local(l, _) if self.is_unsure_copy(*l) => None,
             H::Local(l, _) => self.allowed_members(*l),
             H::UnwrapSome(base, _) => self.narrowed_variants(base),
+            // An awaited copy, whose payload is checked (`await_cleared::checked_base`).
+            H::Downcast(base) if matches!(base.kind, H::Local(..)) && base.ty == h.ty => {
+                self.narrowed_variants(base)
+            }
             _ => None,
         }
     }

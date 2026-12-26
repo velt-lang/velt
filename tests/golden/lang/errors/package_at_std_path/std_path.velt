@@ -1,0 +1,5 @@
+// No package has the path of a std module, or one above it.
+import { n } from "velt/net";
+import { connect } from "velt/net/tls";
+
+function main() {}

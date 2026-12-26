@@ -1,0 +1,22 @@
+// E2 (#5224): when the line from the program's start to the install is not known (here the
+// function that installs is called twice), any of the program's code may run after the install,
+// so a change anywhere to a variable the installed code reads is an error.
+import { installOnWorkers, Installed } from "velt/task";
+
+let config = "a";
+const unread: string[] = [];
+
+function start(): Installed<(k: string) => string> {
+  return installOnWorkers((k: string): string => `${config} ${k}`);
+}
+
+async function main() {
+  const one = start();
+  config = "b";
+  unread.push("x");
+  const two = start();
+  console.log(await one.spawnOn(0, async (f: (k: string) => string): Promise<string> => f("k")));
+  console.log(await two.spawnOn(0, async (f: (k: string) => string): Promise<string> => f("k")));
+}
+
+await main();

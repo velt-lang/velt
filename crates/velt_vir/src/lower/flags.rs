@@ -30,6 +30,9 @@ pub(super) struct FlagScan<'h, 'p> {
     fate: Vec<u8>,
     /// A field moved out of the local inside a conditional region.
     cond_part: Vec<bool>,
+    /// The local is given another value in a conditional region after a part was moved out of it:
+    /// whether that part is there again depends on the way the program took.
+    cond_refill: Vec<bool>,
     ref_bindings: Vec<LocalId>,
     assigned: Vec<bool>,
     awaits: bool,
@@ -42,6 +45,26 @@ pub(super) const PARTED: u8 = 1;
 /// The local is given another value after its declaration, moved, captured by a closure, or asked
 /// for the count of its object (`isUnique`, a `using` cleanup).
 pub(super) const GOES: u8 = 2;
+/// Reads of the local in a region nested deeper than its declaration (a loop) are checked
+/// ([`checked_read`]).
+pub(super) const CHECKED: u8 = 4;
+
+/// The local that `match (scrutinee) { arms }` reads where it is `null` only by mistake: the arm
+/// for the value, then one that panics (checked_place.rs).
+pub(super) fn checked_read(scrutinee: &hir::Expr, arms: &[hir::Arm]) -> Option<LocalId> {
+    use hir::ExprKind as K;
+    let (K::Local(id, UseMode::Borrow), [_, fail]) = (&scrutinee.kind, arms) else {
+        return None;
+    };
+    let panics = matches!(
+        fail.body.kind,
+        K::Call {
+            callee: hir::Callee::Intrinsic(hir::Intrinsic::Panic),
+            ..
+        }
+    );
+    panics.then_some(*id)
+}
 
 /// Result of the pre-pass.
 pub(super) struct Scan {
@@ -49,11 +72,12 @@ pub(super) struct Scan {
     pub flagged: Vec<bool>,
     pub ref_bindings: Vec<LocalId>,
     /// Per HIR local: are fields moved out of it zeroed in place instead of being tracked
-    /// statically (it has a drop flag, or a field is moved in a conditional region)? See
+    /// statically (it has a drop flag, a field is moved in a conditional region, or the local is
+    /// assigned in one after a field was moved)? See
     /// `LInfo::zero_parts`.
     pub zero_parts: Vec<bool>,
     /// Per HIR local, whether it holds the value it is given to the end of its scope
-    /// ([`PARTED`], [`GOES`]). See lent_read.rs.
+    /// ([`PARTED`], [`GOES`]), and whether its reads are checked ([`CHECKED`]). See lent_read.rs.
     pub fate: Vec<u8>,
     /// Per HIR local: may it be given another value (`l = …`) after its declaration, also by a
     /// closure that borrows it?
@@ -64,15 +88,9 @@ pub(super) struct Scan {
 }
 
 impl<'h, 'p> FlagScan<'h, 'p> {
-    /// Scans `body`, only the branch lowering takes of an `if` on a condition fixed per
-    /// instantiation (`pick`): the code of that branch is straight-line code of its block.
-    pub(super) fn run_picking(
-        hir: Whole<'h>,
-        body: &hir::Body,
-        pick: Option<&'p mut Pick<'p>>,
-    ) -> Scan {
-        let n = body.locals.len();
-        let mut s = FlagScan {
+    /// Of a body with `n` locals.
+    fn new(hir: Whole<'h>, pick: Option<&'p mut Pick<'p>>, n: usize) -> Self {
+        FlagScan {
             hir,
             pick,
             depth: 0,
@@ -83,16 +101,45 @@ impl<'h, 'p> FlagScan<'h, 'p> {
             cond_assign: vec![false; n],
             fate: vec![0; n],
             cond_part: vec![false; n],
+            cond_refill: vec![false; n],
             ref_bindings: vec![],
             assigned: vec![false; n],
             awaits: false,
             yields: false,
-        };
+        }
+    }
+
+    /// Per local, [`Scan::flagged`].
+    fn flagged(&self) -> Vec<bool> {
+        (0..self.decl.len())
+            .map(|i| {
+                self.cond_move[i] || (self.cond_assign[i] && (self.moved[i] || self.uninit[i]))
+            })
+            .collect()
+    }
+
+    /// Which locals of `e`, an expression checked outside any body whose locals are numbered
+    /// below `n`, need a drop flag ([`Scan::flagged`]).
+    pub(super) fn flagged_in(hir: Whole<'h>, e: &hir::Expr, n: usize) -> Vec<bool> {
+        let mut s = FlagScan::new(hir, None, n);
+        s.expr(e);
+        s.flagged()
+    }
+
+    /// Scans `body`, only the branch lowering takes of an `if` on a condition fixed per
+    /// instantiation (`pick`): the code of that branch is straight-line code of its block.
+    pub(super) fn run_picking(
+        hir: Whole<'h>,
+        body: &hir::Body,
+        pick: Option<&'p mut Pick<'p>>,
+    ) -> Scan {
+        let n = body.locals.len();
+        let mut s = FlagScan::new(hir, pick, n);
         s.block(&body.block);
-        let flagged: Vec<bool> = (0..n)
-            .map(|i| s.cond_move[i] || (s.cond_assign[i] && (s.moved[i] || s.uninit[i])))
+        let flagged = s.flagged();
+        let zero_parts = (0..n)
+            .map(|i| flagged[i] || s.cond_part[i] || s.cond_refill[i])
             .collect();
-        let zero_parts = (0..n).map(|i| flagged[i] || s.cond_part[i]).collect();
         Scan {
             flagged,
             fate: s.fate,
@@ -237,22 +284,7 @@ impl<'h, 'p> FlagScan<'h, 'p> {
     /// `locals` locals: does it hold an `await`, and does it hold a `yield` (not in a closure, a
     /// function of its own)?
     pub(super) fn suspends(hir: Whole<'h>, e: &hir::Expr, locals: usize) -> (bool, bool) {
-        let mut s = FlagScan {
-            hir,
-            pick: None,
-            depth: 0,
-            decl: vec![0; locals],
-            moved: vec![false; locals],
-            uninit: vec![false; locals],
-            cond_move: vec![false; locals],
-            cond_assign: vec![false; locals],
-            fate: vec![0; locals],
-            cond_part: vec![false; locals],
-            ref_bindings: vec![],
-            assigned: vec![false; locals],
-            awaits: false,
-            yields: false,
-        };
+        let mut s = FlagScan::new(hir, None, locals);
         s.expr(e);
         (s.awaits, s.yields)
     }
@@ -312,7 +344,9 @@ impl<'h, 'p> FlagScan<'h, 'p> {
                     K::Local(id, _) => {
                         let i = id.0 as usize;
                         self.fate[i] |= GOES;
-                        self.cond_assign[i] |= self.depth > self.decl[i];
+                        let cond = self.depth > self.decl[i];
+                        self.cond_assign[i] |= cond;
+                        self.cond_refill[i] |= cond && self.fate[i] & PARTED != 0;
                         self.assigned[i] = true;
                     }
                     _ => self.expr(place),
@@ -378,6 +412,12 @@ impl<'h, 'p> FlagScan<'h, 'p> {
             | K::Tuple(es)
             | K::New { args: es, .. } => self.exprs(es),
             K::Match { scrutinee, arms } => {
+                // Once per run of a loop, say, not once per declaration.
+                if let Some(id) = checked_read(scrutinee, arms) {
+                    if self.depth > self.decl[id.0 as usize] {
+                        self.fate[id.0 as usize] |= CHECKED;
+                    }
+                }
                 self.expr(scrutinee);
                 self.nested(|s| {
                     for arm in arms {

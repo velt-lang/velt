@@ -2,7 +2,7 @@
 //! function — or of a function value returning a promise — whose promise is kept as a value
 //! (stored, put in an array, passed on, returned) is started at once with `schedStart`:
 //! its body runs until its first suspension, like calling an async function in JS, and the
-//! current task drives it from then on. So is a rejecting `Promise.all` / `race` kept as a
+//! current task drives it from then on. So is a `Promise.all` / `race` kept as a
 //! value (kept.rs), and the promise inside one widened to a wider error type (widen.rs).
 //!
 //! The zero-cost forms never get here: `await f()` embeds `f`'s state in the caller's state and
@@ -15,7 +15,6 @@
 
 use velt_sema::hir::{self, TyId, TyKind};
 
-use crate::lower::job::Job;
 use crate::lower::operand::proj;
 use crate::lower::{cfunc, cint, unit, Cx, FnLower, Work};
 use crate::vir::{BinOp, Function, Operand, Place, Proj, Rvalue, Terminator, Ty};
@@ -67,14 +66,7 @@ impl FnLower<'_, '_> {
             _ if matches!(self.kind(ty), TyKind::Promise(..)) => v,
             _ => return v,
         };
-        let drop = self.unclaimed_drop_fn(t);
-        // A promise that can reject is watched for a rejection its owner has not claimed by the
-        // next microtask checkpoint, reported then as in Node.
-        let start = match self.cx.promise_error(t) {
-            Some(_) => Job::FutStartRejecting,
-            None => Job::FutStart,
-        };
-        self.sched_job(start, vec![v.clone(), drop], None);
+        self.start_kept(v.clone(), t);
         v
     }
 
@@ -116,6 +108,15 @@ impl FnLower<'_, '_> {
             let (quiet_bb, loud_bb) = (lw.new_block(), lw.new_block());
             lw.branch(quiet, quiet_bb, loud_bb);
             lw.switch_to(quiet_bb);
+            lw.drop_glue(ep.clone(), err);
+            lw.terminate(Terminator::Return(unit()));
+            lw.switch_to(loud_bb);
+        }
+        // A client that left ends what was written to it, not the program (client_gone.rs).
+        if let Some(gone) = lw.client_gone_test(&ep, err) {
+            let (gone_bb, loud_bb) = (lw.new_block(), lw.new_block());
+            lw.branch(gone, gone_bb, loud_bb);
+            lw.switch_to(gone_bb);
             lw.drop_glue(ep.clone(), err);
             lw.terminate(Terminator::Return(unit()));
             lw.switch_to(loud_bb);

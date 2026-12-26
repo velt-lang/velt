@@ -11,12 +11,12 @@
 //! Otherwise they return an operand like JS: `a || b` is `a` when `a` is truthy, else `b`; `a &&
 //! b` is `b` when `a` is truthy, else `a`. The type is TypeScript's: the left side's (without
 //! `null` for `||`) joined with the right side's, a union when they differ. On a nullable object
-//! `a || b` is `a ?? b`, and `a && b` is `b` when `a` is there, else the `null` or `undefined`
-//! that `a` is.
+//! `a || b` is `a ?? b`, and `a && b` is `b` when `a` is there, else `a`.
 
 use velt_common::Span;
 use velt_syntax::ast;
 
+use super::never_null::is_nullish;
 use crate::body::narrow::{nothing_word, Fact};
 use crate::body::{FnCx, LocalKind, Want};
 use crate::hir::{
@@ -56,12 +56,13 @@ pub(super) enum Test {
 impl FnCx<'_, '_> {
     /// Check `e` as a condition, as a `bool`.
     pub(crate) fn cond(&mut self, e: &ast::Expr) -> hir::Expr {
+        self.note_key_use(e, super::KeyUse::Tested);
         // `if (r.issues)` that only the member decides: a test of the member's tag.
         if let Some(h) = self.presence_cond(e) {
             return h;
         }
         let b = self.cx.ty.bool_;
-        let h = self.test_operand(e, Some(b), Want::Borrow);
+        let h = self.only_tested(e, |s| s.test_operand(e, Some(b), Want::Borrow));
         self.array_used_in_place(&h);
         self.truthy(h)
     }
@@ -120,6 +121,9 @@ impl FnCx<'_, '_> {
             return Test::Const(lit_truthy(&v));
         }
         let t = self.cx.brand_base(t).unwrap_or(t);
+        if self.is_json_valued(t) {
+            return Test::Generic; // what it holds, tested by lowering too
+        }
         match self.cx.ty.kind(t) {
             // `0n` is falsy: tested by lowering (velt_vir truthy.rs), as a type parameter is.
             TyKind::Adt(..) if self.cx.is_bigint_ty(t) => Test::Generic,
@@ -334,7 +338,7 @@ impl FnCx<'_, '_> {
     /// `!operand`.
     pub(crate) fn not_expr(&mut self, operand: &ast::Expr, span: Span) -> hir::Expr {
         let b = self.cx.ty.bool_;
-        let inner = self.test_operand(operand, Some(b), Want::Borrow);
+        let inner = self.only_tested(operand, |s| s.test_operand(operand, Some(b), Want::Borrow));
         if self.rejected(inner.ty) {
             self.report_condition(&inner);
             return self.error_expr(span);
@@ -368,7 +372,9 @@ impl FnCx<'_, '_> {
             rhs: m,
         } = &super::object_builtins::strip_parens(lhs).kind
         {
-            if *inner == op && exp.is_some_and(|e| e != b) {
+            // An `xs[i]` in the middle is tested where it is read (`past_end`).
+            let middle = super::past_end::is_element(m);
+            if *inner == op && (exp.is_some_and(|e| e != b) || exp.is_none() && middle && !is_and) {
                 let right = ast::Expr {
                     kind: ast::ExprKind::Binary {
                         op,
@@ -390,10 +396,17 @@ impl FnCx<'_, '_> {
         // The right side runs when the left one is truthy (`&&`) / falsy (`||`).
         let facts = if is_and { when_true } else { when_false };
         // No `bool` hint unless one is expected: `a && a.b && a.b.c` chains values.
-        let hint = exp.filter(|t| *t == b);
+        let hint = (exp.filter(|t| *t == b)).or_else(|| self.bool_element(is_and, lhs, exp));
         // `v && x` is `v`'s own `null` in Node (`cast_null.rs`).
         self.null_kept_by_and = is_and && hint.is_none();
-        let l = self.chain_operand(lhs, |s| s.test_operand(lhs, hint, Want::Borrow));
+        self.left_asks(is_and, lhs, exp, span);
+        // `u && u.length` with `u` a copy of a place that may have been cleared since its test
+        // is what the test left (`await_cleared`), as `u?.length` is.
+        let left = is_and && exp.is_none() && self.is_awaited_copy(lhs) && self.narrowed_copy(lhs);
+        let l = self.only_tested(lhs, |s| match left {
+            true => s.payload_expr(lhs, None, Want::Borrow),
+            false => s.chain_operand(lhs, |s| s.test_operand(lhs, hint, Want::Borrow)),
+        });
         self.null_kept_by_and = false;
         if self.rejected(l.ty) {
             self.report_condition(&l);
@@ -406,7 +419,10 @@ impl FnCx<'_, '_> {
             let r = self.scoped(&facts, |s| s.cond(rhs));
             return self.logic_op(is_and, l, r, span);
         }
-        let l = renullable_object(self, l);
+        let l = match left {
+            true => l,
+            false => renullable_object(self, l),
+        };
         if self.cx.ty.core(l.ty) == Some(self.cx.ty.never) {
             // `r` is always `null` or `undefined` (a variable holding a `void` result): `r || x`
             // is `x`, after `r`, and `r && x` is `r`.
@@ -453,7 +469,11 @@ impl FnCx<'_, '_> {
             // that reads it where it is (`(a || b).length`, an argument that is borrowed)
             // leaves `a` its owner's, who drops it.
             let r = self.scoped(&facts, |s| s.expr(rhs, Some(l.ty), Want::Move));
-            return self.object_or(l, r, want, span);
+            let e = self.object_or(l, r, want, span);
+            return match want != Want::Move && is_nullish(lhs) {
+                true => self.value_of_its_own(e),
+                false => e,
+            };
         }
         let r = self.scoped(&facts, |s| s.expr(rhs, rhint, Want::Move));
         if test == Test::Object {
@@ -505,7 +525,12 @@ impl FnCx<'_, '_> {
         } else {
             let mut l = l;
             self.force_move(&mut l);
+            let missing = self.only_missing(&l);
             let t = self.new_local("<operand>", lty, false, lspan, LocalKind::Temp);
+            self.note_std_ints(t, &l);
+            if missing {
+                (self.f.index_reads).insert(t, vec![super::index_locals::Held::ALWAYS]);
+            }
             stmts.push(hir::Stmt {
                 kind: hir::StmtKind::Let {
                     local: t,

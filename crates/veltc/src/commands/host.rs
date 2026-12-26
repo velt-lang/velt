@@ -153,7 +153,7 @@ pub fn write(
         let (package, file) = provider(&name, packages)?;
         let rel = format!(
             "{HOSTS_DIR}/{}/{}",
-            package.name,
+            vpm::manifest::file_name(&package.name),
             file.trim_start_matches("./src/")
         );
         copy(

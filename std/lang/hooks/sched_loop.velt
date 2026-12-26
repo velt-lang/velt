@@ -412,14 +412,14 @@ function polled(e: usize): void {
   m.st(e + t.E_POLLS, m.ld(e + t.E_POLLS) + 1);
 }
 
-/** `polled`; every `HELP` polls, the spread. */
+/** `polled`; every `HELP` polls or so (`nextLook`), the spread. */
 @inline("always")
 function counted(e: usize, mode: u32): void {
   polled(e);
   if ((mode & t.M_SPREAD) !== 0) {
     const left = m.ld(e + t.E_HELP) - 1;
     if (left === 0) {
-      m.st(e + t.E_HELP, sp.HELP);
+      m.st(e + t.E_HELP, sp.nextLook(m.ld(e + t.E_POLLS)));
       sp.maybeHelp(e, mode);
     } else {
       m.st(e + t.E_HELP, left);

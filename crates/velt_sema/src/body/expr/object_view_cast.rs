@@ -10,7 +10,7 @@
 use velt_common::Span;
 
 use crate::body::FnCx;
-use crate::hir::{self, TyId, TyKind};
+use crate::hir::{self, DefId, TyId, TyKind};
 
 impl FnCx<'_, '_> {
     /// `h as target` for a value `h` of an object literal's own interface with a getter (module
@@ -59,28 +59,71 @@ impl FnCx<'_, '_> {
             .filter(|m| m.is_getter)
             .map(|m| (m.name.clone(), m.ret))
             .collect();
-        if getters.is_empty() || wanted.is_empty() {
+        let setters: Vec<(String, TyId)> = (iface.methods.iter())
+            .filter_map(|m| {
+                Some((
+                    m.name.strip_prefix("set ")?.to_string(),
+                    m.params.first()?.ty,
+                ))
+            })
+            .collect();
+        if getters.is_empty() && setters.is_empty() || wanted.is_empty() {
             return Err(h);
         }
+        // Its members' types and the type's fields: the same, or converted at each read.
+        let mut same = true;
         for (name, ft) in wanted {
             let ft = self.cx.subst(ft, &targs);
-            let have = fields.iter().chain(&getters).find(|(n, _)| *n == name);
-            let Some((_, ht)) = have else {
+            let mut members = fields.iter().chain(&getters).chain(&setters);
+            let Some((_, ht)) = members.find(|(n, _)| *n == name) else {
+                // One the object lacks reads as `undefined`.
+                if self.cx.ty.opt_payload(ft).is_some() {
+                    continue;
+                }
                 return Err(h);
             };
             let ht = self.cx.subst(*ht, &iargs);
             if !self.view_member_comparable(ht, ft, span) {
                 return Err(h);
             }
+            same &= ht == ft || self.cx.is_copy(ht) && self.cx.is_copy(ft);
         }
         let Some(any) = self.any_ty() else {
             return Err(h);
         };
         let orig = h.clone();
+        self.note_literal_view(&h, id, target, same);
         let Ok(a) = self.try_coerce(h, any) else {
             return Err(orig);
         };
-        self.coerce_dynamic(a, target, true).map_err(|_| orig)
+        let outer = std::mem::replace(&mut self.literal_view, true);
+        let view = self.coerce_dynamic(a, target, true);
+        self.literal_view = outer;
+        view.map_err(|_| orig)
+    }
+
+    /// `h`, a value of the literal's own interface `iface`, is a view at `target`: lowering is told
+    /// (`Views::literal_views`). `same`: its members are of the types `target`'s fields have, so
+    /// that no object read from it needs a view as well.
+    fn note_literal_view(&mut self, h: &hir::Expr, iface: DefId, target: TyId, same: bool) {
+        let known = same && !self.cx.has_type_params(target);
+        let views = &mut self.cx.object_impls.views;
+        views.literal_casts.push(h.span);
+        views.literal_views.push((iface, known.then_some(target)));
+    }
+
+    /// `h` as the object type `exp`, where it is an object literal with accessors held by its own
+    /// type (`this` in its getter, passed on): the view the literal is. `Err(h)` for any other.
+    pub(super) fn literal_as_data(
+        &mut self,
+        h: hir::Expr,
+        exp: TyId,
+    ) -> Result<hir::Expr, hir::Expr> {
+        if !self.own_literal_iface(h.ty) || self.cx.ty.has_error(h.ty) {
+            return Err(h);
+        }
+        let span = h.span;
+        self.object_view_cast(h, exp, span)
     }
 
     /// Does a value of `a` convert to `b`, or one of `b` to `a` (a member and the field it is

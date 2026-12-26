@@ -137,6 +137,15 @@ export function anyStr_endsWith(s: string, args: any[]): any {
   return s.slice(0, end < 0 ? 0 : end).endsWith(anyStrArg(args, 0));
 }
 
+/** `s[i]`: the code unit at `i` as a string; `undefined` where `s` has none. */
+export function anyCharIndex(s: string, i: number): any {
+  const at = i as i64;
+  if ((at as number) !== i || at < 0 || at >= (s.length as i64)) {
+    return undefined;
+  }
+  return s.charAt(at);
+}
+
 export function anyStr_charAt(s: string, args: any[]): any {
   return s.charAt(anyIntArg(args, 0, 0));
 }

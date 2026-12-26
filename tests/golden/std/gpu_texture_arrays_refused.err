@@ -1,0 +1,38 @@
+gpu_texture_arrays_refused.velt:7:3: error: `no_layers` takes a `WritableTexture2DArray` and has loops that aren't over its layers and pixels: this can't run on the graphics card
+  = note: write `for (let layer = 0; layer < out.layers(); layer++) { for (let y = 0; y < out.size().y; y++) { for (let x = 0; x < out.size().x; x++) { … } } }` for the pixels of `out`, with nothing but declarations between the lines
+  = note: the graphics card runs the body once for each pixel
+  = note: `no_layers` is marked `@gpu`
+
+gpu_texture_arrays_refused.velt:16:24: error: `layers_inside` takes a `WritableTexture2DArray` and has loops that aren't over its layers and pixels: this can't run on the graphics card
+  = note: write `for (let layer = 0; layer < out.layers(); layer++) { for (let y = 0; y < out.size().y; y++) { for (let x = 0; x < out.size().x; x++) { … } } }` for the pixels of `out`, with nothing but declarations between the lines
+  = note: the graphics card runs the body once for each pixel
+  = note: `layers_inside` is marked `@gpu`
+
+gpu_texture_arrays_refused.velt:30:9: error: this writes `out` at another place than the pixel of its turn, so the loop can't be split into runs for the graphics card
+  = note: two turns may write one pixel, and there the turns run at once: the place is `vec2i(x, y)` and the layer `layer`, of the three loops' variables, or these `as i32`
+  = note: `another_layer` is marked `@gpu`
+
+gpu_texture_arrays_refused.velt:31:9: error: this writes `out` at another place than the pixel of its turn, so the loop can't be split into runs for the graphics card
+  = note: two turns may write one pixel, and there the turns run at once: the place is `vec2i(x, y)` and the layer `layer`, of the three loops' variables, or these `as i32`
+  = note: `another_layer` is marked `@gpu`
+
+gpu_texture_arrays_refused.velt:43:9: error: this writes `one` at another place than the pixel of its turn, so the loop can't be split into runs for the graphics card
+  = note: `one` has no layers, and the turns of `layer` would all write the same pixels: write it in a function of its own
+  = note: `one_without` is marked `@gpu`
+
+gpu_texture_arrays_refused.velt:51:28: error: `written_number` takes a `WritableTexture2DArray` and has loops that aren't over its layers and pixels: this can't run on the graphics card
+  = note: write `for (let layer = 0; layer < out.layers(); layer++) { for (let y = 0; y < out.size().y; y++) { for (let x = 0; x < out.size().x; x++) { … } } }` for the pixels of `out`, with nothing but declarations between the lines
+  = note: the graphics card runs the body once for each pixel
+  = note: `written_number` is marked `@gpu`
+
+gpu_texture_arrays_refused.velt:66:9: error: `leaves` changes `sum`, declared outside its loop: this can't run on the graphics card
+  = note: the loop's turns run there at once, so none can go on with what another left in `sum`: declare it in the loop
+  = note: `leaves` is marked `@gpu`
+
+gpu_texture_arrays_refused.velt:67:9: error: `leaves` changes `layer`, which counts its runs: this can't run on the graphics card
+  = note: use `continue` to leave out a turn, or another variable
+  = note: `leaves` is marked `@gpu`
+
+gpu_texture_arrays_refused.velt:69:11: error: `leaves` leaves its loop with `break`: this can't run on the graphics card
+  = note: the loop's turns run there at once, so none can keep the later ones from running; `continue` ends one turn
+  = note: `leaves` is marked `@gpu`

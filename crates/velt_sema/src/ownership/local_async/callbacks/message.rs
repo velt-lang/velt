@@ -268,7 +268,13 @@ pub(super) fn report(
     init: Option<String>,
     why: Why,
 ) {
+    let installed = why.boundary == Boundary::Install;
     let mut d = match &call {
+        Some((callee, span)) if installed => Diagnostic::error(
+            format!("this code runs on every worker and calls `{callee}`, which changes `{name}`"),
+            *span,
+        )
+        .with_label(at, format!("`{name}` is changed here")),
         Some((callee, span)) => Diagnostic::error(
             format!(
                 "this code runs on another thread and calls `{callee}`, which changes `{name}`"

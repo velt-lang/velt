@@ -573,7 +573,7 @@ impl FnCx<'_, '_> {
     }
 
     /// A generic class whose type arguments `t` does not determine.
-    fn undetermined_args(&mut self, t: TyId, class: DefId, span: Span) {
+    pub(super) fn undetermined_args(&mut self, t: TyId, class: DefId, span: Span) {
         let (cn, tn) = (self.class_def_name(class), self.cx.display(t));
         // The base class or interface `t` names, how `class` relates to it, and whether it has
         // type parameters to pass on.

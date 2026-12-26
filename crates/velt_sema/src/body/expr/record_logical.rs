@@ -83,7 +83,10 @@ impl FnCx<'_, '_> {
                     // A symbol or `string | symbol` key stays one (the record's symbol table).
                     true => {
                         let kh = self.payload_expr(e, None, Want::Move);
-                        if self.symbolic_key_type(kh.ty) {
+                        if self.any_key_type(kh.ty) {
+                            // Converted at the read and at the write, as in JavaScript.
+                            self.share_if_place(kh)
+                        } else if self.symbolic_key_type(kh.ty) {
                             kh
                         } else if self.number_property_key(kh.ty) {
                             self.property_key_of(kh)

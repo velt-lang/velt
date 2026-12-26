@@ -5,6 +5,7 @@
 //! Nothing here fetches: the caller looks the data up (the language server does it off the
 //! request thread and caches it) and passes it in, or says it does not have it yet.
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use velt_common::{Diagnostic, FileId, Span};
@@ -99,6 +100,17 @@ pub fn top_level_string(src: &str, key: &str) -> Option<String> {
         .iter()
         .find(|(k, ..)| k == key)
         .map(|(_, v, _)| v.clone())
+}
+
+/// The strings of a top-level object field of manifest text `src` (such as `registries`), even
+/// when the rest of the file is not valid.
+pub fn top_level_strings(src: &str, key: &str) -> BTreeMap<String, String> {
+    let scan = scan(src, u32::MAX);
+    let frames = scan.frames.iter().filter(|f| f.path == [key]);
+    frames
+        .flat_map(|f| f.values.iter())
+        .map(|(k, v, _)| (k.clone(), v.clone()))
+        .collect()
 }
 
 /// What the registry is asked at the cursor.
@@ -285,10 +297,10 @@ pub fn check(req: &str, index: Option<&Index>, locked: Option<&str>) -> Option<F
 /// The registry diagnostics of manifest text `src`. `lookup(name)` is the package's index:
 /// `Some(None)` when the registry has no such package, `None` when it is not known (yet, or the
 /// registry is unreachable), which leaves the dependency alone. `locked(name)` is the version
-/// `velt.lock.json` pins. `registry` names the registry in messages.
+/// `velt.lock.json` pins. `registry(name)` is where the package comes from, for messages.
 pub fn diagnostics(
     src: &str,
-    registry: &str,
+    registry: &dyn Fn(&str) -> String,
     lookup: &mut dyn FnMut(&str) -> Option<Option<Index>>,
     locked: &dyn Fn(&str) -> Option<String>,
 ) -> Vec<Diagnostic> {
@@ -310,7 +322,11 @@ pub fn diagnostics(
         let d = match check(&req, index.as_ref(), locked(&dep.name).as_deref()) {
             None => continue,
             Some(Finding::NotInRegistry) => Diagnostic::error(
-                format!("package `{}` is not in the registry `{registry}`", dep.name),
+                format!(
+                    "package `{}` is not in the registry `{}`",
+                    dep.name,
+                    registry(&dep.name)
+                ),
                 span(&dep.name_range),
             ),
             Some(Finding::NoMatch { newest }) => {

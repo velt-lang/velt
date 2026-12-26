@@ -20,8 +20,9 @@ use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use crate::anon::ShapeField;
+use crate::body::asked_defaults::Candidate;
 use crate::ctx::{Ctx, Item};
-use crate::defs::{AdtInfo, DefInfo};
+use crate::defs::DefInfo;
 use crate::hir::{AdtKind, DefId, Nothing, TyId, TyKind};
 
 /// How deep initializers that need other such fields are checked in one another; one deeper is
@@ -67,6 +68,18 @@ enum Kept {
 #[derive(Clone, Default)]
 pub(crate) struct Found {
     types: Rc<FxHashMap<Span, Kept>>,
+    /// The functions with defaults in their initializers (`crate::body::asked_defaults`).
+    functions: Rc<Vec<Candidate>>,
+}
+
+impl Found {
+    /// The next check has callers leave out parameters of the functions `taken`: where one is in a
+    /// field's initializer, it finds the types of the fields again.
+    pub(crate) fn left_out(&mut self, taken: &[Span]) {
+        if self.functions.iter().any(|f| taken.contains(&f.at)) {
+            *self = Found::default();
+        }
+    }
 }
 
 // std's unit is saved without: its classes have no such field.
@@ -102,6 +115,7 @@ pub(crate) struct FieldInference<'m> {
     /// While [`infer`] runs: what the pending fields' initializers gave, the one of a field not
     /// in there is not checked yet.
     checked: FxHashMap<Span, Checked>,
+    subclasses: Subclasses,
     /// [`infer`] found more: the check starts over with this.
     next: Option<Found>,
     /// What the initializers no type was found for reported ([`report_errors`]).
@@ -147,6 +161,8 @@ pub(crate) fn lacks_args(cx: &Ctx, module: usize, ty: &ast::TypeExpr, init: &ast
 /// The next check of the program knows the types in `found`.
 pub(crate) fn assume(cx: &mut Ctx, found: &Found) {
     cx.field_inference.found = found.clone();
+    let left_out = &mut cx.objects.kept_literals.left_out;
+    left_out.candidates.extend(found.functions.iter().cloned());
 }
 
 /// What the next check starts with, when this one stopped for it.
@@ -167,6 +183,9 @@ pub(crate) fn field_type<'m>(
     module: usize,
     f: &'m ast::Field,
 ) -> TyId {
+    if let Some(t) = crate::field_literals::as_const_type(cx, f) {
+        return t;
+    }
     let known = cx.field_inference.found.types.clone();
     if let Some(t) = known
         .get(&f.name.span)
@@ -204,6 +223,7 @@ pub(crate) fn infer(cx: &mut Ctx) {
     if types.len() > had {
         cx.field_inference.next = Some(Found {
             types: Rc::new(types),
+            functions: Rc::new(cx.objects.kept_literals.left_out.candidates.clone()),
         });
         return;
     }
@@ -293,44 +313,50 @@ fn type_of(cx: &mut Ctx, p: &Pending) -> Option<Kept> {
     let at = p.field.name.span;
     let module = cx.adt(p.class)?.module;
     let ty = cx.read_kept(&kept, module)?;
-    // The subclasses hold it too: of a generic class, at arguments the next start applies.
-    let generic = cx.adt(p.class)?.generics.len() > 0;
-    let holders: Vec<DefId> = (0..cx.info.len() as u32).map(DefId).collect();
-    for d in holders {
-        let holds = |a: &AdtInfo| a.fields.iter().any(|f| f.span == at);
-        if d != p.class && (generic || !cx.adt(d).is_some_and(holds)) {
-            continue;
-        }
-        for f in cx.adt_mut(d).fields.iter_mut().filter(|f| f.span == at) {
-            (f.ty, f.declared) = (ty, ty);
-        }
+    for f in (cx.adt_mut(p.class).fields.iter_mut()).filter(|f| f.span == at) {
+        (f.ty, f.declared) = (ty, ty);
     }
-    let holds = |i: &DefInfo| matches!(i, DefInfo::Adt(a) if a.base.is_some() && a.fields.iter().any(|f| f.span == at));
-    let subclasses: Vec<DefId> = (cx.info.iter().enumerate())
-        .filter(|(_, i)| holds(i))
-        .map(|(i, _)| DefId(i as u32))
-        .collect();
-    for d in subclasses {
-        let Some(ty) = inherited_type(cx, d, p.class, ty) else {
-            continue;
-        };
-        if let Some(f) = (cx.adt_mut(d).fields.iter_mut()).find(|f| f.span == at) {
-            (f.ty, f.declared) = (ty, ty);
-        }
-    }
+    let mut subclasses = std::mem::take(&mut cx.field_inference.subclasses);
+    subclasses.give(cx, p.class, at, ty);
+    cx.field_inference.subclasses = subclasses;
     Some(kept)
 }
 
-/// The type a field of `class` of type `ty` has in `d`, a class below it: a subclass's fields
-/// were copied from its base class while the type was unknown.
-fn inherited_type(cx: &mut Ctx, d: DefId, class: DefId, ty: TyId) -> Option<TyId> {
-    let base = cx.adt(d)?.base?;
-    let (above, args) = cx.class_of(base)?;
-    let ty = match above == class {
-        true => ty,
-        false => inherited_type(cx, above, class, ty)?,
-    };
-    Some(cx.subst(ty, &args))
+/// The direct subclasses of each class. A subclass's fields were copied from its base class while
+/// their types were unknown.
+#[derive(Clone, Default)]
+struct Subclasses {
+    of: FxHashMap<DefId, Vec<DefId>>,
+    /// The definitions looked at: checking an initializer may add classes.
+    seen: usize,
+}
+
+impl Subclasses {
+    /// Gives the copies of the field at `at` below `class` its type `ty`, with the type arguments
+    /// each class has for its base class.
+    fn give(&mut self, cx: &mut Ctx, class: DefId, at: Span, ty: TyId) {
+        while self.seen < cx.info.len() {
+            let d = DefId(self.seen as u32);
+            self.seen += 1;
+            if let Some((above, _)) = cx.adt(d).and_then(|a| a.base).and_then(|b| cx.class_of(b)) {
+                self.of.entry(above).or_default().push(d);
+            }
+        }
+        let mut work = vec![(class, ty)];
+        while let Some((above, ty)) = work.pop() {
+            for &d in self.of.get(&above).into_iter().flatten() {
+                let base = cx.adt(d).and_then(|a| a.base);
+                let Some((_, args)) = base.and_then(|b| cx.class_of(b)) else {
+                    continue;
+                };
+                let ty = cx.subst(ty, &args);
+                for f in (cx.adt_mut(d).fields.iter_mut()).filter(|f| f.span == at) {
+                    (f.ty, f.declared) = (ty, ty);
+                }
+                work.push((d, ty));
+            }
+        }
+    }
 }
 
 impl Ctx<'_> {

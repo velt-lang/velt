@@ -7,8 +7,9 @@
 //! (#4120): a value of a class type, a cast to one or a type parameter bounded by one, as a path
 //! or any other expression (`new C()`, a call, an element: checked once into a hidden local); a
 //! union of classes and an interface's value by the class held. A class no class extends gives its
-//! name as a constant, as an array gives `"Array"`. `x.constructor` of these is the class's
-//! object (`ctor_objects.rs`), as `(x as object).constructor`.
+//! name as a constant, as an array gives `"Array"`. A type parameter known to be an object
+//! (`T & object`, `T extends object`) reads it at run time too. `x.constructor` of these is the
+//! class's object (`ctor_objects.rs`), as `(x as object).constructor`.
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
@@ -16,6 +17,7 @@ use velt_syntax::ast;
 use super::setters::synth;
 use crate::any::Dynamic;
 use crate::body::{FnCx, LocalKind, Want};
+use crate::defs::Bound;
 use crate::hir::{self, AdtKind, DefId, TyId};
 use crate::hook_calls::{self as hooks, ty, HookTy};
 
@@ -105,7 +107,7 @@ impl FnCx<'_, '_> {
                     return Some(self.with_lets(vec![stmt], lit));
                 }
                 Receiver::Dynamic => {
-                    as_object = as_object_expr(inner);
+                    as_object = cast_expr(inner, "object");
                     &as_object
                 }
                 Receiver::Other => return None,
@@ -186,14 +188,32 @@ impl FnCx<'_, '_> {
     /// interface's value or an array (`None`: another member read, checked as usual): the
     /// object of the class it holds, as `(X as object).constructor` (`ctor_objects.rs`), typed
     /// `any`. `x.constructor === C`, `typeof` and `.name` then read it as in Node.
+    /// `X?.constructor` (`optional`) of one that may be missing is that of `X as any`.
     pub(crate) fn ctor_value_read(
         &mut self,
         object: &ast::Expr,
         prop: &ast::Ident,
+        optional: bool,
         span: Span,
     ) -> Option<hir::Expr> {
         if prop.name != "constructor" || self.ctor_receiver(object) {
             return None;
+        }
+        if optional && super::method_value::is_path(object) {
+            let present = (self.ctor_receiver_ty(object)).and_then(|t| self.cx.ty.opt_payload(t));
+            if let Some(t) = present {
+                if matches!(self.receiver_of(t, 0), Receiver::Other)
+                    || self.local_class_held(t, 0).is_some()
+                {
+                    return None;
+                }
+                let kind = ast::ExprKind::Member {
+                    object: Box::new(cast_expr(object, "any")),
+                    prop: prop.clone(),
+                    optional,
+                };
+                return Some(self.expr(&synth(kind, span), None, Want::Move));
+            }
         }
         if !super::method_value::is_path(object)
             && !matches!(strip(object).kind, ast::ExprKind::Cast { .. })
@@ -219,7 +239,7 @@ impl FnCx<'_, '_> {
             );
             return Some(self.error_expr(span));
         }
-        let s = self.expr(&as_object_expr(object), None, Want::Borrow);
+        let s = self.expr(&cast_expr(object, "object"), None, Want::Borrow);
         if self.cx.ty.is_bottom(s.ty) {
             return Some(self.bottom_operand(vec![], s, span));
         }
@@ -279,6 +299,9 @@ impl FnCx<'_, '_> {
             };
         }
         let t = self.class_bound(t).unwrap_or(t);
+        if self.object_param(t) {
+            return Receiver::Dynamic;
+        }
         if let Some((c, _)) = self.cx.class_of(t) {
             return match (self.extended(c), self.class_ctor_name(c)) {
                 (false, Some(name)) => Receiver::Constant(name),
@@ -301,6 +324,25 @@ impl FnCx<'_, '_> {
                 }
             }
             _ => Receiver::Other,
+        }
+    }
+
+    /// Is `t` a type parameter known only to be an object: `T extends object`, or an intersection
+    /// of type parameters and `object` (`T & object`)? A part that is an object type may declare a
+    /// `constructor` of its own.
+    fn object_param(&self, t: TyId) -> bool {
+        let object = |t: TyId| self.cx.dynamic(t) == Some(Dynamic::Object);
+        let open = |t: TyId| matches!(self.cx.ty.kind(t), hir::TyKind::Param(_));
+        match self.cx.ty.kind(t) {
+            hir::TyKind::Param(p) => (self.bounds.get(*p as usize)).is_some_and(|bounds| {
+                let of_object = |b: &Bound| self.cx.any.is_some_and(|d| d.object == b.iface);
+                !bounds.is_empty() && bounds.iter().all(of_object)
+            }),
+            hir::TyKind::Op(hir::TyOp::Intersect, parts) => {
+                parts.iter().all(|&p| open(p) || object(p))
+                    && parts.iter().any(|&p| object(p) || self.object_param(p))
+            }
+            _ => false,
         }
     }
 
@@ -411,12 +453,12 @@ enum Receiver {
     Other,
 }
 
-/// `(e as object)`.
-fn as_object_expr(e: &ast::Expr) -> ast::Expr {
+/// `(e as ty)`, `ty` a type's name.
+fn cast_expr(e: &ast::Expr, ty: &str) -> ast::Expr {
     let ty = ast::TypeExpr {
         kind: ast::TypeExprKind::Named {
             path: vec![ast::Ident {
-                name: "object".into(),
+                name: ty.into(),
                 span: e.span,
             }],
             args: vec![],

@@ -1,0 +1,18 @@
+// As optional_chain_changed_global_panics, for a field, and a longer chain.
+interface Named {
+  name: string;
+}
+class Holder {
+  value: number | Named | undefined = { name: "a name of the holder" };
+  reset(): void {
+    this.value = 7;
+  }
+  read(): string | undefined {
+    if (typeof this.value === "number") {
+      return "number";
+    }
+    console.log(this.value?.name.length);
+    return (this.reset(), this.value?.name.toUpperCase());
+  }
+}
+console.log(new Holder().read());

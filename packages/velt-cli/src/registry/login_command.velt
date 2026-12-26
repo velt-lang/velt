@@ -15,6 +15,7 @@ import {
   login,
   logout,
   registryKey,
+  Unreachable,
   RemoteRegistry,
   SignedIn,
   signInWithBrowser,
@@ -86,6 +87,11 @@ export async function loginCommand(args: LoginArgs): Promise<void> throws VpmErr
       warning(`${key} has no browser sign-in: paste a token from its administrator instead`);
     }
   } catch (e) {
+    if (e instanceof Unreachable) {
+      throw new VpmError(
+        `cannot reach the registry ${key} to sign in: ${e.message}\ncheck its URL and the network connection`,
+      );
+    }
     warning(`cannot ask ${key} for browser sign-in (${e.message}): paste a token instead`);
   }
   if (found == null) {

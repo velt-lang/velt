@@ -1,0 +1,30 @@
+// check: no leaks
+// A long chain of objects that lead to one another through the keys they keep and their types lack
+// (#5360) is dropped without running out of stack.
+interface Link {
+  n?: number;
+}
+
+function chain(length: number, copied: boolean): Link {
+  let head: Link = { n: 0 };
+  for (let i = 1; i <= length; i++) {
+    const src: any = { next: head, n: i };
+    const link: Link = src;
+    head = copied ? { ...link, n: i } : link;
+  }
+  return head;
+}
+
+function depth(head: Link): number {
+  let at: any = head;
+  let n = 0;
+  while (at.next !== undefined) {
+    at = at.next;
+    n++;
+  }
+  return n;
+}
+
+for (const copied of [false, true]) {
+  console.log(depth(chain(100000, copied)));
+}

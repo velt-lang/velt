@@ -1,0 +1,120 @@
+// check: no leaks
+// The object an `any` holds stays that object when it is cast to a type with a promise in it, in
+// a program that holds a promise that rejects as `any`: a write through one is seen through the
+// other, and they are `===`, one key of a `Map` and one member of a `Set` (#5937).
+type T = { p: Promise<string>; n: number };
+type Opt = { p?: Promise<string>; n: number };
+type Done = { done: Promise<void>; n: number };
+type Lists = { list: Promise<string[]>; go: () => Promise<number> };
+
+class Refused extends Error {}
+
+async function refuse(): Promise<string> {
+  throw new Refused("no");
+}
+
+async function refuseVoid(): Promise<void> {
+  throw new Refused("void");
+}
+
+async function say(s: string): Promise<string> {
+  await null;
+  return s;
+}
+
+async function num(n: number): Promise<number> {
+  return n;
+}
+
+async function pause(): Promise<void> {
+  await new Promise<void>((r) => setTimeout(r, 1));
+}
+
+function bump(t: T): void {
+  t.n++;
+}
+
+async function calm(): Promise<void> {
+  const held = { p: say("x"), n: 1 };
+  const bag: any = held;
+  const o = bag as T;
+  o.n = 5;
+  console.log(held.n, bag.n, o === held, bag === o, o === (bag as T));
+  const d: T = bag;
+  d.n = 6;
+  bump(bag);
+  console.log(bag.n, held.n);
+  const plain: T = held;
+  plain.n = 1;
+  console.log(bag.n);
+  const list: any = [held, { p: say("y"), n: 2 }];
+  for (const t of list as T[]) t.n = 9;
+  console.log(list[0].n, list[1].n, held.n);
+  const outer: any = { o: held };
+  (outer as { o: T }).o.n = 8;
+  console.log(outer.o.n, held.n);
+  const m = new Map<any, number>();
+  m.set(o, 1);
+  console.log(m.get(bag), new Set<any>([bag, o]).size);
+  o.p = Promise.resolve("w");
+  console.log(await bag.p, await held.p);
+  const opt: any = { p: say("z"), n: 3 };
+  const q = opt as Opt;
+  q.n = 4;
+  q.p = say("v");
+  console.log(opt.n, await opt.p);
+}
+
+async function rejecting(): Promise<void> {
+  const held = { p: refuse(), n: 1 };
+  const bag: any = held;
+  const o = bag as T;
+  o.n = 2;
+  console.log(held.n);
+  try {
+    console.log(await o.p);
+  } catch (e) {
+    console.log("caught", e instanceof Refused, (e as Error).message);
+  }
+  try {
+    await held.p;
+  } catch (e) {
+    console.log("again", e instanceof Refused);
+  }
+  const all = await Promise.allSettled([o.p, say("s")]);
+  console.log(all.map((r) => r.status));
+}
+
+async function others(): Promise<void> {
+  const bad: any = { done: refuseVoid(), n: 1 };
+  try {
+    await (bad as Done).done;
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  const held = { done: pause(), n: 1 };
+  const bag: any = held;
+  const v = bag as Done;
+  v.n = 7;
+  await v.done;
+  await pause();
+  console.log(held.n, (await Promise.all([pause(), v.done])).length);
+  const src: any = { list: Promise.all([say("a"), say("b")]), go: () => num(4) };
+  const l = src as Lists;
+  console.log((await l.list).join(), await l.go());
+  const nums: any = { a: num(1), b: num(2) };
+  let sum = 0;
+  for (const k of Object.keys(nums)) sum += (await (nums as Record<string, Promise<number>>)[k])!;
+  console.log(sum, await Promise.race([l.go(), num(5)]), await Promise.any([num(6)]));
+  const { promise, resolve } = Promise.withResolvers<number>();
+  resolve(3);
+  console.log(await promise, await promise.then((n) => n + 1).finally(() => console.log("fin")));
+}
+
+async function main(): Promise<void> {
+  await calm();
+  await rejecting();
+  await others();
+}
+
+main();

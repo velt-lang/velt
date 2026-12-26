@@ -65,48 +65,52 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> Option<hir::Expr> {
-        if let Some(at) = self.run_time_accessor(props) {
-            let e = Diagnostic::error(ast::RUN_TIME_ACCESSOR, at);
-            self.cx.error(e.with_note(ast::RUN_TIME_ACCESSOR_NOTE));
-            return Some(self.error_expr(span));
+        if let Some(h) = self.run_time_accessor_literal(props, exp, span) {
+            return Some(h);
         }
         if self.no_expected_type(exp) && self.wants_own_iface(props) {
-            return Some(self.own_iface_object(props, span));
+            return Some(self.own_iface_object(props, &[], span));
         }
         if let Some(h) = self.accessor_literal_as(props, exp, span) {
             return Some(h);
         }
         let at = props.iter().find_map(super::iface_object::is_accessor)?;
+        if self
+            .hint(exp)
+            .is_some_and(|t| self.data_object(t) && self.cx.class_of(t).is_none())
+        {
+            // A view of its own object, in the round after this one, whose program counts as one
+            // that makes proxies (`Views::literals`). Then this error is gone.
+            self.cx.object_impls.views.literals = true;
+        }
+        let method = props.iter().find(|p| is_this_method(p));
+        if let Some(ast::ObjectProp::KeyValue(k, _)) = method {
+            let name = self.cx.shown_name(&k.name).to_string();
+            self.cx.error(
+                Diagnostic::error(
+                    format!("the method `{name}` uses `this`, which an object literal of an object type can't have yet"),
+                    k.span,
+                )
+                .with_note("its getters and setters may use `this`; in the method use the object's variable instead (`o.n++`), or declare the expected type as an interface with the method (`interface T { m(): R }`)"),
+            );
+            return Some(self.error_expr(span));
+        }
         self.cx.error(
             Diagnostic::error(
                 "getters and setters in object literals are not supported yet where no interface with methods is expected",
                 at,
             )
-            .with_note("an object literal of an object type is plain data: its fields hold values; store the value in a field, annotate the literal with an interface that declares the member, or declare a class with the accessor"),
+            .with_note("they are where an object type or an interface is expected, not a class, a `Record` or a union: annotate the literal with such a type, or declare a class with the accessor"),
         );
         Some(self.error_expr(span))
-    }
-
-    /// The key of an accessor `get [key]()` whose `key` names nothing the compiler knows the
-    /// value of (a local, a parameter, a module variable computed at run time).
-    fn run_time_accessor(&self, props: &[ast::ObjectProp]) -> Option<Span> {
-        props.iter().find_map(|p| {
-            super::iface_object::is_accessor(p)?;
-            let ast::ObjectProp::KeyValue(k, _) = p else {
-                return None;
-            };
-            let root = k.name.trim_matches(['[', ']']).split('.').next()?;
-            let known = !crate::symbols::is_computed_key(k)
-                || !self.local_hides(root) && self.cx.resolve_key(self.module, k).is_ok();
-            (!known).then_some(k.span)
-        })
     }
 
     /// A literal with getters or setters where `exp` is expected, typed as TypeScript types it
     /// (#941): as its own interface where `exp` is a type parameter being inferred, converted
     /// to an `any`, `unknown` or `object` expected there, and as a view of it where `exp` is a
-    /// fields-only object type each of whose fields it has (`toSignal`'s `{ value: T[K] }`,
-    /// in a program with typed proxies: `object_view_cast`). `None` otherwise.
+    /// fields-only object type (`toSignal`'s `{ value: T[K] }`, `Partial<Ctx>`:
+    /// `object_view_cast`), whose optional members it may lack. That needs a program that makes
+    /// proxies, or counts as one for such literals (`Views::literals`). `None` otherwise.
     fn accessor_literal_as(
         &mut self,
         props: &[ast::ObjectProp],
@@ -117,12 +121,12 @@ impl FnCx<'_, '_> {
         let param = matches!(self.cx.ty.kind(t), TyKind::Param(_));
         let dynamic = self.cx.dynamic(t).is_some();
         if !self.wants_own_iface(props)
-            || !(param || dynamic || self.constructs_proxies() && self.may_be_typed_proxy(t))
+            || !(param
+                || dynamic
+                || self.constructs_proxies()
+                    && self.may_be_typed_proxy(t)
+                    && self.cx.class_of(t).is_none())
         {
-            return None;
-        }
-        if !param && !dynamic && props.iter().all(|p| !is_getter(p)) {
-            // A view reads the fields through getters.
             return None;
         }
         // A method using `this` called through a view would not get the object: the error where
@@ -133,7 +137,14 @@ impl FnCx<'_, '_> {
         if !param && !any && props.iter().any(is_this_method) {
             return None;
         }
-        let h = self.own_iface_object(props, span);
+        let wanted = match param || dynamic {
+            true => vec![],
+            false => self.object_fields(t).map_or(vec![], |f| f.1),
+        };
+        if !param && !dynamic && self.members_misfit(props, &wanted, t, span) {
+            return Some(self.error_expr(span));
+        }
+        let h = self.own_iface_object(props, &wanted, span);
         if param || self.cx.ty.has_error(h.ty) {
             return Some(h);
         }
@@ -141,6 +152,44 @@ impl FnCx<'_, '_> {
             return Some(self.coerce(h, t));
         }
         self.object_view_cast(h, t, span).ok()
+    }
+
+    /// Reports the members among `props` that object type `t` (of fields `wanted`) doesn't have,
+    /// and those it needs that aren't there, as for a literal without accessors.
+    fn members_misfit(
+        &mut self,
+        props: &[ast::ObjectProp],
+        wanted: &[(String, TyId)],
+        t: TyId,
+        span: Span,
+    ) -> bool {
+        let shown = self.cx.display(t);
+        let mut names = vec![];
+        let mut wrong = false;
+        for p in props {
+            let key = match p {
+                ast::ObjectProp::KeyValue(k, _) | ast::ObjectProp::Shorthand(k) => k.clone(),
+                // Refused where the literal's own type is made.
+                _ => return false,
+            };
+            let key = self.literal_key_name(key);
+            if !wanted.iter().any(|(n, _)| *n == key.name) {
+                let name = self.cx.shown_name(&key.name);
+                self.cx
+                    .err(format!("no field `{name}` on type `{shown}`"), key.span);
+                wrong = true;
+            }
+            names.push(key.name);
+        }
+        for (name, ty) in wanted {
+            if self.cx.ty.opt_payload(*ty).is_none() && !names.contains(name) {
+                let name = self.cx.shown_name(name);
+                self.cx
+                    .err(format!("missing field `{name}` in `{shown}`"), span);
+                wrong = true;
+            }
+        }
+        wrong
     }
 
     /// Is `t` the own interface of a literal with accessors or methods using `this`?
@@ -238,9 +287,15 @@ impl FnCx<'_, '_> {
         Some(self.call(callee, type_args, &args, false, exp, span))
     }
 
-    /// The literal with `props` (no expected type) as the value of its own interface.
-    fn own_iface_object(&mut self, props: &[ast::ObjectProp], span: Span) -> hir::Expr {
-        match self.own_iface(props, span) {
+    /// The literal with `props` as the value of its own interface, its members of the types
+    /// `wanted` gives them by name (none with no expected type).
+    fn own_iface_object(
+        &mut self,
+        props: &[ast::ObjectProp],
+        wanted: &[(String, TyId)],
+        span: Span,
+    ) -> hir::Expr {
+        match self.own_iface(props, wanted, span) {
             Some(target) => self.iface_object(props, target, span),
             None => self.error_expr(span),
         }
@@ -250,8 +305,10 @@ impl FnCx<'_, '_> {
     fn own_iface(
         &mut self,
         props: &[ast::ObjectProp],
+        wanted: &[(String, TyId)],
         span: Span,
     ) -> Option<(DefId, Vec<TyId>, TyId)> {
+        let expected = |name: &str| wanted.iter().find(|(n, _)| n == name).map(|w| w.1);
         let mut members = vec![];
         let mut fields = vec![];
         for p in props {
@@ -286,6 +343,7 @@ impl FnCx<'_, '_> {
                     // again; tried anew per check of a literal around it, a field nested `n`
                     // literals deep was tried 2^n times, #4528).
                     let h = match v {
+                        _ if expected(&key.name).is_some() => expected(&key.name),
                         Some(v) => self.remembered_type(v),
                         None => {
                             let e =
@@ -321,7 +379,15 @@ impl FnCx<'_, '_> {
         let mut known = vec![];
         for m in &members {
             let e = m.value.expect("ICE: a method member has a value");
-            let (params, ret) = self.written_sig(e, m)?;
+            let (mut params, ret) = self.written_sig(e, m)?;
+            // An accessor's type is the one expected of its property, where it writes none.
+            let given = expected(&m.name).filter(|_| m.is_getter || m.is_setter);
+            let ret = ret.or(given.filter(|_| m.is_getter));
+            if let (true, Some(t), Some(p)) = (m.is_setter, given, params.first_mut()) {
+                if p.ty == error {
+                    (p.ty, p.mode) = (t, self.param_mode(t));
+                }
+            }
             let name = match m.is_setter {
                 true => format!("set {}", m.name),
                 false => m.name.clone(),
@@ -673,11 +739,6 @@ fn iface_mut<'c, 'm>(cx: &'c mut crate::ctx::Ctx<'m>, d: DefId) -> &'c mut Iface
         DefInfo::Iface(i) => i,
         _ => panic!("ICE: def {d:?} is not an interface"),
     }
-}
-
-/// Is `p` a getter (`get k() { … }`)?
-fn is_getter(p: &ast::ObjectProp) -> bool {
-    matches!(p, ast::ObjectProp::KeyValue(_, v) if matches!(written(Some(v)), Written::Get(_)))
 }
 
 /// `e as any`.

@@ -2,7 +2,8 @@
 //! recorded in all of std's bodies (`units::Summaries::copies`), while a whole-program check has
 //! those of the std bodies it checked: the code the program reaches. A write in a std body no
 //! program code reaches made the app's check report a copy the whole-program check doesn't, or
-//! name that write instead of the program's own. So the app's check drops the copies and record
+//! name that write instead of the program's own; a field write through `any` in one kept a copy the
+//! whole-program check makes a view. So the app's check drops the copies and
 //! writes std's check recorded inside the bodies the units walk doesn't reach
 //! ([`drop_unreached`]); what std recorded outside a body (an initializer, a default value)
 //! stays. Whether `json`'s check looks at values is asked of the same copies
@@ -71,15 +72,17 @@ pub(super) fn drop_unreached(cx: &mut Ctx, c: &mut Copies) {
     };
     let keep = |s: Span| r.keeps(s);
     let n = |k: usize| r.std_len(cx, k);
-    // The copies (each an error at std's code) and the record writes (each named as the write a
-    // copy misses). Not the looks and field writes: the walk doesn't follow every hook a
-    // whole-program check reaches (formatting `any` values, which prints what a program converts
+    // The copies (each an error at std's code), and the field and record writes (each named as the
+    // write a copy misses, and one of a field a copy lacks keeps it no view:
+    // `view_spreads::copies_seen_through_views`). Not the looks: the walk doesn't follow every hook
+    // a whole-program check reaches (formatting `any` values, which prints what a program converts
     // to one), and those are about the program's values, at its own code.
     let kept: Vec<bool> = (c.copies.iter().enumerate())
         .map(|(i, x)| i >= n(0) || keep(x.span))
         .collect();
     retain_reached(&mut c.copies, n(0), |x| keep(x.span));
     renumber_copies(c, &kept);
+    retain_reached(&mut c.writes, n(1), |x| keep(x.span));
     retain_reached(&mut c.record_writes, n(5), |x| keep(x.1));
 }
 

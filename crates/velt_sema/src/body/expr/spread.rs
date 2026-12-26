@@ -129,14 +129,15 @@ impl FnCx<'_, '_> {
                 ast::ObjectProp::KeyValue(k, v) => {
                     plan.push(super::key_order_sites::PlanItem::Key(k.name.clone()));
                     writes.push((None, vec![k.name.clone()]));
-                    let effects = self.effects(v);
+                    let effects = self.prop_effects(v);
                     parts.push(Part::prop(k, Some(v), effects, lets.len()));
                     vec![(k.name.clone(), Value::Prop(k.clone(), Some(v)))]
                 }
                 ast::ObjectProp::Shorthand(k) => {
                     plan.push(super::key_order_sites::PlanItem::Key(k.name.clone()));
                     writes.push((None, vec![k.name.clone()]));
-                    let effects = self.name_effects(k);
+                    let effects =
+                        self.prop_effects(&super::ctor_objects::ident_expr(&k.name, k.span));
                     parts.push(Part::prop(k, None, effects, lets.len()));
                     vec![(k.name.clone(), Value::Prop(k.clone(), None))]
                 }
@@ -177,7 +178,7 @@ impl FnCx<'_, '_> {
             None => self.spread_anon(entries, span, &mut lets),
         };
         let sources = self.note_spread_plan(lit.ty, &plan, span);
-        set_sources(&mut lit, &mut lets, sources);
+        self.set_sources(&mut lit, &mut lets, sources);
         self.cx.object_copies.spread_into(&looks, lit.ty);
         self.cx.object_copies.written_after(&writes);
         self.with_lets(lets, lit)
@@ -292,7 +293,7 @@ impl FnCx<'_, '_> {
         }
         let seen = crate::object_copies::Seen::Spread(None);
         self.cx.object_copies.observe(h.ty, e.span, seen);
-        self.cx.note_copied_keys(h.ty);
+        self.cx.note_spread(h.ty);
         let h = match self.optional_source(h, e.span, lets) {
             Ok(fields) => return fields,
             Err(h) => h,
@@ -401,6 +402,9 @@ impl FnCx<'_, '_> {
         if let Some(p) = &proxy {
             self.note_proxy_order(p, &mut out, e.span, lets);
         }
+        if fields.is_empty() && crate::extra_keys::keeps(self.cx, d) {
+            self.fieldless_source = Some(base);
+        }
         if let (Some(f), Some(_)) = (out.first_mut(), &order) {
             f.2.proxy = order;
         }
@@ -454,7 +458,7 @@ impl FnCx<'_, '_> {
             .collect();
         let mut part = self.spread_anon(entries, span, lets);
         let sources = self.note_spread_plan(part.ty, &plan, span);
-        set_sources(&mut part, lets, sources);
+        self.set_sources(&mut part, lets, sources);
         Ok(part)
     }
 
@@ -541,6 +545,12 @@ impl FnCx<'_, '_> {
                 }
                 (Value::Prop(k, value), Some(i)) => {
                     self.check_private(fields[i].private_to, &k.name, k.span);
+                    self.check_protected(
+                        self.cx.protected_field(d, &k.name),
+                        None,
+                        &k.name,
+                        k.span,
+                    );
                     self.cx
                         .rec_ref(k.span, crate::ide::record::Target::Field(d, i as u32));
                     let expected = self.cx.subst_known(fields[i].ty, &slots);
@@ -556,6 +566,12 @@ impl FnCx<'_, '_> {
                 }
                 (Value::Held(k, value, h), Some(i)) => {
                     self.check_private(fields[i].private_to, &k.name, k.span);
+                    self.check_protected(
+                        self.cx.protected_field(d, &k.name),
+                        None,
+                        &k.name,
+                        k.span,
+                    );
                     self.cx
                         .rec_ref(k.span, crate::ide::record::Target::Field(d, i as u32));
                     if fields[i].optional {
@@ -772,27 +788,5 @@ fn last_read_ty(v: &Value) -> Option<TyId> {
     match v {
         Value::Read(h, _) | Value::Over(h, _, _) => Some(h.ty),
         Value::Prop(..) | Value::Held(..) => None,
-    }
-}
-
-/// Gives the spread literal `lit` (or the one in the last of `lets`, when fields are set after
-/// it) the variables its plan reads (`SpreadLit::sources`).
-fn set_sources(lit: &mut hir::Expr, lets: &mut [hir::Stmt], of_plan: Vec<hir::LocalId>) {
-    if of_plan.is_empty() {
-        return;
-    }
-    let span = lit.span;
-    let made = lets.iter_mut().rev().filter_map(|s| match &mut s.kind {
-        hir::StmtKind::Let { init, .. } => init.as_mut(),
-        _ => None,
-    });
-    let literal = std::iter::once(lit)
-        .chain(made)
-        .find_map(|e| match &mut e.kind {
-            H::AdtLit { spread, .. } if e.span == span => Some(spread),
-            _ => None,
-        });
-    if let Some(spread) = literal {
-        spread.get_or_insert_default().sources = of_plan;
     }
 }

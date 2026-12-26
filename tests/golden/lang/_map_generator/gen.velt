@@ -1,0 +1,14 @@
+// The generator of _map_generator/index.velt: runs at compile time, writes Velt source.
+import { InstanceRequest, Output } from "velt/generate";
+
+export function kindOf(req: InstanceRequest, out: Output): void {
+  const names = new Map<string, string>();
+  names.set("string", "a text");
+  names.set("class", "an object of a class");
+  const numbers = new Set(["i32", "f64", "number"]);
+  const seen: Record<string, number> = {};
+  const t = req.model.type(req.args[0]);
+  seen[t.kind] = (seen[t.kind] ?? 0) + 1;
+  const name = numbers.has(t.display) ? "a number" : (names.get(t.kind) ?? "something else");
+  out.line(`return "${name}, ${Object.keys(seen).length}";`);
+}

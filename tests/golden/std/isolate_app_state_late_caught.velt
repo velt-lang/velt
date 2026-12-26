@@ -1,0 +1,57 @@
+// E2 (#5224): an error that is caught before the install leaves behind the work whose `await` it
+// skipped: `Promise.all` rejects with the first failure while the other promise goes on, and an
+// error between a call and the `await` of its promise skips that `await`, also in a function
+// called in the `try`. That work changes module state after the install.
+import { installOnWorkers } from "velt/task";
+
+let beside = "a";
+let skipped = "a";
+let inside = "a";
+
+async function slow(): Promise<void> {
+  await Promise.resolve();
+  await Promise.resolve();
+}
+
+async function besides(): Promise<void> {
+  await slow();
+  beside = "b";
+}
+
+async function skips(): Promise<void> {
+  await slow();
+  skipped = "b";
+}
+
+async function insides(): Promise<void> {
+  await slow();
+  inside = "b";
+}
+
+async function fails(): Promise<void> {
+  throw new Error("no");
+}
+
+async function boot(): Promise<void> {
+  const p = insides();
+  await fails();
+  await p;
+}
+
+async function main() {
+  try {
+    await Promise.all([besides(), fails()]);
+  } catch (e) {}
+  try {
+    const p = skips();
+    await fails();
+    await p;
+  } catch (e) {}
+  await boot().catch(() => {});
+  const inst = installOnWorkers((k: string): string => `${beside} ${skipped} ${inside} ${k}`);
+  await slow();
+  await slow();
+  console.log(await inst.spawnOn(0, async (f: (k: string) => string): Promise<string> => f("k")));
+}
+
+await main();

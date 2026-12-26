@@ -13,6 +13,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::PrintErr
         | I::ToString
         | I::ErrorText
+        | I::Uncaught
         | I::Inspect
         | I::TemplateToString
         | I::ConcatToString
@@ -38,6 +39,8 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::AnyApplyThis
         | I::AnySet
         | I::AnySetIndex
+        // Replaces the values of fields.
+        | I::SpreadClaims
         // `key in p` runs a proxy's `has` trap (and a proxy's `get` / `set` slots its traps).
         | I::AnyHas
         // A record's `[RECORD_DELETE]` removes an entry.
@@ -121,6 +124,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::ArrayPop
         | I::ArraySwap
         | I::ArrayRemove
+        | I::ArrayTake
         | I::ArrayTruncate
         | I::ArrayClearPair
         | I::ArrayMove
@@ -149,7 +153,9 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::ArraySwapNested
         | I::Subarray
         | I::ParamOrdering
+        | I::WorkerInstall
         | I::Hash
+        | I::HashBySecret
         | I::KeyEq
         | I::KeyOf
         | I::IncludesEq
@@ -184,11 +190,16 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::MayHoldPrimitive
         | I::AnyMethodCalled
         | I::AnyIsList
+        | I::AnyRecordSymbols
+        | I::AnySymbolField
         | I::AnyProxyTarget
+        | I::AnyAccessor
+        | I::AnyHasAccessor
         | I::AnyZeroSign
         | I::NoteStdUse
         | I::StdUsed
         | I::HoldsDynamic
+        | I::HoldsString
         | I::HoldsDynamicOrClass
         | I::FnCapturesNothing
         | I::FieldUnset
@@ -210,8 +221,11 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::PromiseWiden
         | I::PromiseSame
         | I::PromiseLazy
+        | I::PromisesHandled
         | I::PerfNow
         | I::IsTypedProxy
+        | I::KeepsKeys
+        | I::KeptKey
         | I::DateNow
         | I::SharedAdd
         | I::SharedGet

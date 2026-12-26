@@ -1,12 +1,12 @@
 // registry-core: what a registry knows about its packages (#1325's `MetadataDb`): each package's
-// versions, owners and revision, a search row, and each scope's owners. SQLite natively, D1 on Cloudflare. Users and
-// their tokens are the `AuthProvider`'s. The index clients read is a static file the handler
-// writes from it (`BlobStore`), so reads never reach the database.
+// versions, owners and revision, a search row, and each root's owners. SQLite natively, D1 on
+// Cloudflare. Users and their tokens are the `AuthProvider`'s. The index clients read is a static
+// file the handler writes from it (`BlobStore`), so reads never reach the database.
 
 import { PackageChange } from "./package_change";
 import { PackageRecord } from "./package_record";
-import { ScopeChange } from "./scope_change";
-import { ScopeRecord } from "./scope_record";
+import { RootChange } from "./root_change";
+import { RootRecord } from "./root_record";
 import { SearchEntry } from "./search_entry";
 
 /**
@@ -16,36 +16,41 @@ import { SearchEntry } from "./search_entry";
  * handler changes reaches it before `commit`.
  */
 export interface MetadataDb {
-  /** Package `name`'s record, or null when it was never published. */
+  /**
+   * Package `name`'s record, or null when it was never published. The owners of one that is a root
+   * alone are the root's.
+   */
   record(name: string): Promise<PackageRecord | null>;
   /** Package `name`'s revision: 0 when it was never published. */
   revision(name: string): Promise<i64>;
   /**
    * Applies `change` atomically, only if package `change.name` is still at revision
    * `change.base`, and, for a new name (`base` 0), no published name has its `normalizedName`,
-   * and when `change.scopeRevision` isn't null, the scope `guardedScope(change.name)` is at that
-   * revision (0: unclaimed). Raises the revision by one. Resolves to whether it applied the change; false changes nothing.
+   * and when `change.rootRevision` isn't null, the root of the name is at that revision (0: no root
+   * of its `normalizedName` is claimed), and when `change.claim` isn't null, its user has claimed
+   * fewer roots than its limit. Raises the package's revision and its root's by one; under a free
+   * root, it creates the root, with the claim's user as its owner (none without a claim). Resolves
+   * to whether it applied the change; false changes nothing.
    */
   commit(change: PackageChange): Promise<bool>;
   /** The published name whose `normalizedName` is `normalized`, or null. */
   spelling(normalized: string): Promise<string | null>;
   /** Every published package's name, in any order. */
   packageNames(): Promise<string[]>;
+  /** The names of the published packages below `name` (`name/…`, not `name`), in any order. */
+  namesUnder(name: string): Promise<string[]>;
   /**
    * What a search for `terms` (lowercased, each a word) may find: each package with a version
    * that isn't yanked, or fewer when the adapter can rule some out. The handler ranks them.
    */
   searchCandidates(terms: string[]): Promise<SearchEntry[]>;
+  /** The root whose `normalizedName` is `normalized`, or null when it is free. */
+  root(normalized: string): Promise<RootRecord | null>;
   /**
-   * The scope whose `normalizedName` is `normalized` (no `@`), or null when nobody has claimed it.
+   * Applies `change` atomically, only if the root `change.root` is still at revision `change.base`,
+   * and raises its revision. Resolves to whether it applied the change.
    */
-  scope(normalized: string): Promise<ScopeRecord | null>;
-  /**
-   * Applies `change` atomically, only if the scope with `change.scope`'s `normalizedName` is
-   * still at revision `change.base` (0: no scope of that `normalizedName` is claimed, under any
-   * spelling), and when `change.packageRevision` isn't null, the published package whose
-   * `normalizedName` is the scope's is at that revision (0: there is none). Raises the revision
-   * by one. Resolves to whether it applied the change.
-   */
-  commitScope(change: ScopeChange): Promise<bool>;
+  commitRoot(change: RootChange): Promise<bool>;
+  /** How many roots `user` has claimed, whoever owns them now (`RootClaim.limit`). */
+  rootsClaimedBy(user: string): Promise<i64>;
 }

@@ -1,0 +1,115 @@
+// velt/gpu (internal): what a struct needs to go from the corners of a triangle to its pixels, or
+// from a pixel to the images it colours.
+
+import type { GpuPassRules } from "velt/gpu/pass_rules";
+import type { GpuType } from "velt/gpu/type";
+
+/** The texts that pass a struct on. */
+export struct GpuPassed {
+  /** What stands between the braces of the library's struct: a line for each number or vector. */
+  members: string;
+  /** That struct made of the function's result: what the entry point before returns. */
+  give: string;
+  /** The function's parameter made of that struct: what the entry point after passes. */
+  take: string;
+  /** The `@location`s it has: a device promises 16. */
+  locations: u32;
+}
+
+/**
+ * What a library writes around a function that returns a `type`, a struct, a vector or a number, and
+ * around one that takes it. Each number, vector and column of a matrix has a `@location` in their
+ * order, also in a struct in the struct. Whole numbers are those of one corner; a `bool` goes as a
+ * `u32`. Throws a `TypeError` for a field in `rules` that `type` doesn't have, for a builtin that isn't
+ * one number or vector, and for a way to mix a field without an `f32`.
+ */
+export function gpuPassed(type: GpuType, rules: GpuPassRules = {}): GpuPassed {
+  for (const name of [...Object.keys(rules.builtins), ...Object.keys(rules.mix)]) {
+    if (!type.fields.some((f) => f.name == name)) {
+      throw new TypeError(`${type.name} has no field ${name} to pass on`);
+    }
+  }
+  for (const f of type.fields) {
+    const builtin = rules.builtins[f.name] ?? "";
+    if (builtin != "" && f.type.fields.length > 0 && !f.type.name.startsWith("vec")) {
+      throw new TypeError(`${f.name} is a ${f.type.name}: ${builtin} is one number or vector`);
+    }
+    const mix = rules.mix[f.name] ?? "";
+    if (mix != "" && !mix.startsWith("flat") && !hasFloat(f.type)) {
+      throw new TypeError(`${f.name} has no f32 to mix: a whole number is that of one corner`);
+    }
+  }
+  const p: Passing = { rules, members: [], given: [], locations: [] };
+  const own = isOwn(type.name);
+  const take =
+    own || type.fields.length == 0
+      ? passOne(p, type, rules.result, "", "")
+      : `${type.name}(${type.fields
+      .map((f) => {
+        const builtin = rules.builtins[f.name] ?? "";
+        const mix = rules.mix[f.name] ?? "";
+        return passOne(p, f.type, `${rules.result}.${f.symbol}`, builtin, mix);
+      })
+      .join(", ")})`;
+  return {
+    members: p.members.join(""),
+    give: `${rules.output}(${p.given.join(", ")})`,
+    take,
+    locations: p.locations.length as u32,
+  };
+}
+
+struct Passing {
+  rules: GpuPassRules;
+  members: string[];
+  given: string[];
+  /** One for each that is taken. */
+  locations: string[];
+}
+
+/** Is `name` a type of the language, `vec3<f32>` or `mat4x4<f32>`, and no struct of the text? */
+function isOwn(name: string): bool {
+  return name.endsWith(">");
+}
+
+/** Is there an `f32` in a `type`, or in a struct in it? */
+function hasFloat(type: GpuType): bool {
+  return type.name.includes("f32") || type.fields.some((f) => hasFloat(f.type));
+}
+
+/** Passes on what `read` is, a `type`, and gives the text that makes it again. */
+function passOne(p: Passing, type: GpuType, read: string, builtin: string, mix: string): string {
+  if (type.name.startsWith("mat") && isOwn(type.name)) {
+    const columns = type.fields.map((f, k) => passOne(p, f.type, `${read}[${k}]`, builtin, mix));
+    return `${type.name}(${columns.join(", ")})`;
+  }
+  if (type.fields.length > 0 && !isOwn(type.name)) {
+    const fields = type.fields.map((f) => passOne(p, f.type, `${read}.${f.symbol}`, builtin, mix));
+    return `${type.name}(${fields.join(", ")})`;
+  }
+  const name = `gpu_${p.members.length}`;
+  const isBool = type.name == "bool";
+  const passed = isBool ? "u32" : type.name;
+  p.members.push(`  ${place(p, passed, builtin, mix)} ${name}: ${passed},\n`);
+  const taken = `${p.rules.input}.${name}`;
+  if (isBool) {
+    p.given.push(`select(0u, 1u, ${read})`);
+    return `${taken} != 0u`;
+  }
+  p.given.push(read);
+  return taken;
+}
+
+/** What stands before a member of type `type`. */
+function place(p: Passing, type: string, builtin: string, mix: string): string {
+  if (builtin != "") {
+    return `@builtin(${builtin})`;
+  }
+  const at = `@location(${p.locations.length})`;
+  p.locations.push(type);
+  // Whole numbers can't be mixed, so the rule of a struct is for the others in it.
+  if (!type.includes("f32") && !mix.startsWith("flat")) {
+    return `${at} @interpolate(flat)`;
+  }
+  return mix == "" ? at : `${at} @interpolate(${mix})`;
+}

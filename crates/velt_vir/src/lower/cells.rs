@@ -47,9 +47,10 @@ impl FnLower<'_, '_> {
         let name = self.locals[l.0 as usize].name.clone();
         self.cell_check_new(c.clone(), name.as_deref());
         self.assign(Place::local(l), crate::vir::Rvalue::Use(c));
-        let zero = self.zero_value(vt);
+        // Every byte a drop may read, which for a union is more than its tag (`stmt.rs` `let_cell`
+        // drops one that got no value).
         let p = self.local_place(id);
-        self.assign(p, crate::vir::Rvalue::Use(zero));
+        self.zero_slot(&p, vt);
     }
 
     /// A new cell for a closure's capture of local `id`, holding `v`: a variable that is a cell

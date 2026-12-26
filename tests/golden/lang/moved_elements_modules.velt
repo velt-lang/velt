@@ -1,0 +1,21 @@
+// check: no leaks
+// A tested element whose array is given to a function of another module, called through the module's
+// name: one exported under another name moves it, one of that name in a third module only reads.
+import * as shift from "./_moved_elements_shift";
+import * as only from "./_moved_elements_look";
+
+type Q = (string | null)[];
+
+function both(): void {
+  const q: Q = ["a tested string", null];
+  if (q[0] !== null) {
+    only.look(q);
+    const v = q[0];
+    console.log({ v }, v.length);
+    shift.look(q);
+    const w = q[0];
+    console.log({ w });
+  }
+}
+
+both();

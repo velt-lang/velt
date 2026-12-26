@@ -188,6 +188,11 @@ impl Literals {
         &self.values
     }
 
+    /// The function values, each with a type it is made as.
+    pub(super) fn made(&self) -> &[(DefId, TyId)] {
+        &self.made
+    }
+
     /// Is `g` a function value the program or a package makes?
     pub(super) fn is_value(&self, g: DefId) -> bool {
         self.index.has(g)
@@ -380,7 +385,7 @@ fn implementations(cx: &Ctx, lits: &Literals, iface: DefId, slot: u32) -> Option
 
 /// The functions the literals of object type `d` store in field `name`; `None` when they are
 /// not known completely.
-fn literal_fns(cx: &Ctx, lits: &Literals, d: DefId, name: &str) -> Option<Vec<Target>> {
+pub(super) fn literal_fns(cx: &Ctx, lits: &Literals, d: DefId, name: &str) -> Option<Vec<Target>> {
     if lits.spread.contains(&d) {
         return None;
     }
@@ -407,7 +412,7 @@ pub(super) fn forwarded(cx: &Ctx, lits: &Literals, m: DefId) -> Option<Option<Ve
 /// Is `a` an object type (a literal's, `{ render(c) { … } }`, also one sema makes for an
 /// interface it is written as), whose methods are the functions in its fields? A class or a
 /// declared `struct` has methods of its own.
-fn object_type(a: &crate::defs::AdtInfo) -> bool {
+pub(super) fn object_type(a: &crate::defs::AdtInfo) -> bool {
     a.kind == AdtKind::Anon || (a.kind == AdtKind::Struct && a.decl.get().is_none())
 }
 
@@ -491,6 +496,28 @@ pub(super) fn value_targets(
     if lits.outside {
         return None;
     }
+    known_targets(cx, lits, want, read, skip)
+}
+
+/// [`value_targets`] among the functions the program and its packages make, whatever a call of one
+/// made outside them runs.
+pub(super) fn program_values(
+    cx: &mut Ctx,
+    lits: &Literals,
+    want: &[TyId],
+    read: Read,
+) -> Vec<DefId> {
+    let t = known_targets(cx, lits, want, read, 1).unwrap_or_default();
+    t.into_iter().map(|(g, _)| g).collect()
+}
+
+fn known_targets(
+    cx: &mut Ctx,
+    lits: &Literals,
+    want: &[TyId],
+    read: Read,
+    skip: usize,
+) -> Option<Vec<Target>> {
     let key = (want.to_vec(), read);
     if let Some(t) = lits.by_shape.borrow().get(&key) {
         return Some(t.clone()?.into_iter().map(|(g, s)| (g, skip - s)).collect());

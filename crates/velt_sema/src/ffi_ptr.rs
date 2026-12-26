@@ -8,7 +8,7 @@ use velt_syntax::ast;
 
 use crate::body::FnCx;
 use crate::ctx::{Ctx, Item};
-use crate::hir::{self, DefId, TyId, TyKind};
+use crate::hir::{self, DefId, Mentions, TyId, TyKind};
 use rustc_hash::FxHashMap;
 
 /// The note of a pointee refused where an alias is used or declared.
@@ -245,6 +245,9 @@ impl Ctx<'_> {
     /// The pointees of the C pointer types in `t` that mention a type parameter: each is
     /// checked where the parameter is instantiated (`json`'s `Need::CPointee`, #3094).
     pub(crate) fn generic_pointees(tys: &crate::types::Types, t: TyId, out: &mut Vec<TyId>) {
+        if !tys.table.may_mention(t, Mentions::PTR) {
+            return;
+        }
         tys.visit(t, &mut |k| {
             if let TyKind::Ptr(p) = k {
                 if tys.mentions_param(*p) {

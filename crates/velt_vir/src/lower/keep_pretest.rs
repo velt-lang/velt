@@ -93,7 +93,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The closure the current function binds `l` to by its `let`, when nothing assigns `l`.
-    fn let_closure(&mut self, l: hir::LocalId) -> Option<DefId> {
+    pub(super) fn let_closure(&mut self, l: hir::LocalId) -> Option<DefId> {
         let hir::Def::Fn(f) = self.cx.hir.def(self.cx.cur_def?) else {
             return None;
         };

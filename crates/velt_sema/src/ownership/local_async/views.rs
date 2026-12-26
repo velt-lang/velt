@@ -16,6 +16,7 @@ use crate::ownership::local_closures::walk::{self, Visit};
 
 use super::changes::{in_library, Found, Memo, Roots};
 use super::reach::{is_buffer, is_view, reached_locals, reaches};
+use super::settled::{body, give_back};
 
 /// Add to `out` the views over what `taint` reaches that body `f` holds outside a local (module docs).
 ///
@@ -61,7 +62,7 @@ fn scan(
         if !seen.insert(d) {
             continue;
         }
-        let Some(Def::Fn(k)) = cx.defs[d.0 as usize].take() else {
+        let Some(k) = body(cx, d, memo) else {
             continue;
         };
         let roots: Roots = (k.captures.iter())
@@ -71,9 +72,12 @@ fn scan(
             let inner = reached_locals(cx, &k, &roots, memo);
             scan(cx, &k, &inner, false, memo, seen, out);
         }
-        cx.defs[d.0 as usize] = Some(Def::Fn(k));
+        give_back(cx, d, k, memo);
     }
 }
+
+/// How a view over a reached value, kept outside a local, is named as a change.
+pub(super) const HELD_VIEW: &str = "a view over it, held outside a local";
 
 struct Views<'a, 'm> {
     cx: &'a mut Ctx<'m>,
@@ -107,8 +111,8 @@ impl Views<'_, '_> {
 
     fn report(&mut self, root: crate::hir::LocalId, at: Span) {
         if !self.out.iter().any(|y| y.0 == root) {
-            let via = "a view over it, held outside a local".to_string();
-            self.out.push((root, at, "…".to_string(), Some(via), None));
+            let via = Some(HELD_VIEW.to_string());
+            self.out.push((root, at, "…".to_string(), via, None));
         }
     }
 

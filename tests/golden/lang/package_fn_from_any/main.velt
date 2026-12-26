@@ -1,0 +1,41 @@
+// check: no leaks
+// A package the program depends on converts an `any` to a type that holds functions: each is
+// converted with it, also where the types are known only where the program calls the package.
+// What the compiler makes for that belongs to the package and no code names it, which was an
+// internal compiler error.
+import { add, Event, hidden, Holder, pair, props, read, widened } from "lib";
+
+type Own = { onKey?: (e: Event) => unknown };
+
+const held: any = { onKey: (e: Event): number => e.x, list: [(e: any): any => "s" + e.x] };
+const own = read<Own>(held);
+console.log(own.onKey?.(new Event(1)));
+
+const p = props(held);
+console.log(p.onKey?.(new Event(2)), p.list.map((f) => f(new Event(3))));
+
+const next: any = (n: any): any => n + 1;
+const fs = add<(n: number) => number>(next, [(n) => n * 10]);
+console.log(fs.map((f) => f(4)));
+console.log(pair<string, number>({ f: (s: string): any => s.length }, "four"));
+
+const h = new Holder();
+h.set({ cb: (e: Event): number => e.x * 3 });
+console.log(h.cb?.(new Event(5)));
+
+// The program's own conversion beside the package's.
+function mine<T>(x: any): T[] {
+  return x as T[];
+}
+
+console.log(mine<Own>([held])[0].onKey?.(new Event(6)));
+
+// A function that takes parameters its type doesn't list gets every argument.
+console.log(hidden());
+let sum = 0;
+widened({
+  cb: (n: number = 1) => {
+    sum += n;
+  },
+});
+console.log(sum);

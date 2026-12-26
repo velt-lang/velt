@@ -1,0 +1,91 @@
+// A promise given where an `R | Promise<R>` is expected is awaited when `R` is `unknown` too
+// (#5777): it is the union's promise, not a value of the `unknown` beside it.
+async function run<R>(f: () => R | Promise<R>): Promise<R> {
+  return await f();
+}
+
+async function direct<R>(f: () => R | Promise<R>): Promise<R> {
+  return f();
+}
+
+async function value<R>(r: R | Promise<R>): Promise<R> {
+  const v = await r;
+  return v;
+}
+
+async function each<R>(xs: (R | Promise<R>)[]): Promise<R[]> {
+  const out: R[] = [];
+  for (const x of xs) {
+    out.push(await x);
+  }
+  return out;
+}
+
+async function* yields<R>(xs: (R | Promise<R>)[]): AsyncGenerator<R> {
+  for (const x of xs) {
+    yield x;
+  }
+}
+
+class Queue {
+  async run<R>(f: () => R | Promise<R>): Promise<R> {
+    return await f();
+  }
+}
+
+const show = (x: unknown): string => (x instanceof Promise ? "a promise" : String(x));
+
+async function four(): Promise<number> {
+  return 4;
+}
+
+async function main(): Promise<void> {
+  console.log(show(await run(async (): Promise<number> => 4)));
+  try {
+    console.log(show(await run(async (): Promise<number> => { throw new Error("no"); })));
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  console.log(show(await run(async (): Promise<void> => {})));
+  console.log(show(await run((): Promise<number> => Promise.resolve(5))));
+  console.log(show(await run(four)), show(await run(() => 6)));
+  console.log(show(await direct(async (): Promise<string> => "direct")));
+  console.log(show(await new Queue().run(async (): Promise<number> => 7)));
+
+  // The type argument written.
+  console.log(show(await run<unknown>(async (): Promise<number> => 8)));
+  console.log(show(await value<unknown>(Promise.resolve(9))), show(await value<unknown>("v")));
+  const any: any = await value(Promise.resolve([10]));
+  console.log(any.length, any[0]);
+  const late: Promise<unknown> = value(Promise.resolve(11));
+  console.log(show(await late));
+  const o: object = await value<object>(Promise.resolve([12]));
+  console.log(show(o));
+
+  const numbers = Promise.resolve([20]);
+  const objects: Promise<object> = numbers;
+  console.log(show(await objects));
+
+  // Beside other members and in arrays.
+  const mixed: string | unknown = await run(async (): Promise<number | string> => "mixed");
+  console.log(show(mixed));
+  console.log((await each<unknown>([Promise.resolve(13), 14, "x"])).map(show).join(" "));
+  for await (const v of yields<unknown>([Promise.resolve(15), 16])) {
+    console.log(show(v));
+  }
+
+  // A rejection is caught where the promise is awaited.
+  try {
+    await value<unknown>(Promise.reject(new TypeError("rejected")));
+  } catch (e) {
+    console.log((e as Error).name, (e as Error).message);
+  }
+
+  // The same object.
+  const list = [1];
+  const back = await value<unknown>(Promise.resolve(list));
+  list.push(2);
+  console.log(back === list, String(back));
+}
+
+main();

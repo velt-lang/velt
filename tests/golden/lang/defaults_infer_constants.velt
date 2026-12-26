@@ -1,0 +1,84 @@
+// check: no leaks
+// A parameter written with only a default takes its type from a constant, from the elements of an
+// array pattern, and in a method of an object literal, whose callers may leave it out.
+const LIMIT = 4;
+const NAME = "x";
+const ON = true;
+const OPTIONS = { a: 1, b: "s" };
+const TABLE: Map<string, number> = new Map();
+enum Level {
+  Low,
+  High,
+}
+class Limits {
+  static max = 9;
+}
+
+function all(n = LIMIT, s = NAME, o = ON, p = OPTIONS, l = Level.High, m = Limits.max): string {
+  return [n, s, String(o), p.b, l, m].join();
+}
+function sum(n: number, k = n - LIMIT, z = LIMIT * 2, t = TABLE, i = Infinity): string {
+  return [k, z, t.size, i].join();
+}
+function pattern({ digits = LIMIT, tag = NAME } = {}): string {
+  return digits + tag;
+}
+function pair([a = 1, b = 2] = []): number {
+  return a + b;
+}
+function given([a = 1, b = 2] = [7]): number {
+  return a + b;
+}
+// A choice on an earlier parameter that may be null: `b` is a number.
+function chosen(a: number | null, b: number = a ? a + 1 : 2): number {
+  return b * 2;
+}
+const texts = ([s = "x", t = "y"] = []) => s + t;
+class Page {
+  constructor(public size = LIMIT) {}
+  show(n = LIMIT, s = NAME): string {
+    return n + s + this.size;
+  }
+}
+
+const tools = {
+  tag(x: number, s = "z") {
+    return x + s;
+  },
+  flag(x: number, { up = false } = {}) {
+    return x + String(up);
+  },
+  add: (a: number, b = a * 2, c = LIMIT) => a + b + c,
+  none(a = 1, b = "q") {
+    return b + a;
+  },
+};
+interface Tagger {
+  tag(x: number, s?: string): string;
+}
+const typed: Tagger = {
+  tag(x, s = "z") {
+    return x + s;
+  },
+};
+const narrow: { pick: (k: "a" | "b") => string } = {
+  pick(k = "a") {
+    return k;
+  },
+};
+
+console.log(all(), all(5, "other", false, { a: 2, b: "t" }, Level.Low, 1));
+console.log(sum(1), sum(1, 2, 3, new Map([["a", 1]]), 0));
+console.log(pattern(), pattern({ digits: 1 }), new Page().show(), new Page(2).show(1, "w"));
+console.log(pair(), pair([5]), pair([5, 6]), given(), given([1, 1]), texts(), texts(["q"]));
+console.log(chosen(null), chosen(1), chosen(1, 7));
+console.log(tools.tag(1), tools.tag(1, "q"), tools.flag(1), tools.flag(1, { up: true }));
+console.log(tools.add(1), tools.add(1, 1), tools.add(1, 1, 1), tools.none(), tools.none(4, "e"));
+console.log(typed.tag(1), typed.tag(1, "q"), narrow.pick("b"));
+
+// In parentheses it is the same constant.
+function bracketed(s = (NAME), n = ((LIMIT)), l = (Level.High), m = (Limits.max)): string {
+  return [s, n, l, m].join();
+}
+const bracketedArrow = (s = (NAME), n = (LIMIT)) => s + n;
+console.log(bracketed(), bracketed("other", 5, Level.Low, 1), bracketedArrow(), bracketedArrow("p", 6));

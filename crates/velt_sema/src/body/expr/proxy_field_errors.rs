@@ -31,16 +31,22 @@ impl FnCx<'_, '_> {
     /// Does the program's own code make a proxy whose handler may have one of `names`, each in
     /// [`TRAPS`]? The program is walked once per check.
     pub(crate) fn program_traps(&mut self, names: &[&str]) -> bool {
-        let all = match self.cx.object_copies.trap_proxies {
-            Some(all) => all,
-            None => {
-                let all = self.find_traps();
-                self.cx.object_copies.trap_proxies = Some(all);
-                all
-            }
-        };
+        let all = self.program_facts();
         let bit = |(i, t): (usize, &&str)| u16::from(names.contains(t)) << i;
         all & TRAPS.iter().enumerate().map(bit).sum::<u16>() != 0
+    }
+
+    /// [`Self::find_traps`], `getter_only`, `json_errors` and `literal_receiver`, once per check.
+    pub(super) fn program_facts(&mut self) -> u16 {
+        if let Some(all) = self.cx.object_copies.trap_proxies {
+            return all;
+        }
+        let all = self.find_traps()
+            | self.find_getter_only()
+            | self.find_json_code()
+            | self.find_receivers();
+        self.cx.object_copies.trap_proxies = Some(all);
+        all
     }
 
     /// May trap `trap`, one of `proxy_refusals::REFUSING`, of a proxy the program's own code makes

@@ -1,0 +1,85 @@
+// A tuple type that is changed in place and copied is counted in the whole program. A function
+// that returns one it has just made gives a caller that only takes it apart the parts, without an
+// object (#5970); a caller that keeps, changes or compares the tuple has the object.
+import { noInline } from "velt/compiler";
+
+type Pair = [number, number];
+type Named = [string, number];
+
+@noInline
+function pair(x: number): Pair {
+  if (x % 3 === 0) {
+    return [x, 1];
+  }
+  const made: Pair = [x, 2];
+  if (x % 2 === 0) {
+    made[1] = x * 10;
+  }
+  return made;
+}
+
+@noInline
+function named(x: number): Named {
+  return ["a name long enough for the heap " + x, x];
+}
+
+/** Calls itself and takes the result apart. */
+@noInline
+function steps(x: number): Pair {
+  if (x <= 0) {
+    return [0, 1];
+  }
+  const [a, b] = steps(x - 1);
+  return [a + b, b + x];
+}
+
+const seen: Pair[] = [];
+
+@noInline
+function remembered(x: number): Pair {
+  const made: Pair = [x, x + 1];
+  seen.push(made);
+  return made;
+}
+
+function main(): void {
+  // What makes both types counted.
+  const p: Pair = [1, 2];
+  const q = p;
+  p[0] = 5;
+  const n: Named = ["n", 1];
+  const m = n;
+  n[1] = 6;
+  console.log(q[0], m[1]);
+
+  let sum = 0;
+  let length = 0;
+  for (let i = 0; i < 30; i++) {
+    const [a, b] = pair(i);
+    sum += a * b;
+    const [text, value] = named(i);
+    length += text.length + value;
+    const both = pair(i + 1);
+    sum += both[0] - both[1];
+  }
+  console.log(sum, length);
+  console.log(steps(10).join(" "));
+
+  // Kept, changed and compared.
+  const kept: Named[] = [];
+  for (let i = 0; i < 3; i++) {
+    const one = named(i);
+    kept.push(one);
+    one[1] += 100;
+  }
+  console.log(kept.map(([text, value]) => text + ": " + value).join(", "));
+  const first = pair(4);
+  const again = first;
+  first[0] = 9;
+  console.log(again[0], again[1], first === again, pair(4) === first);
+  const [c, d] = remembered(7);
+  seen[0][0] = 70;
+  console.log(c, d, seen[0][0], seen.length);
+}
+
+main();

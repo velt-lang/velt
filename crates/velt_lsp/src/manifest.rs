@@ -46,14 +46,19 @@ pub fn diagnostics(
             text,
             dir,
         ));
+        // The `workers` entries that name no file of the package (#5224).
+        diags.extend(vpm::manifest::read::missing_workers_files(
+            FileId(0),
+            text,
+            dir,
+        ));
     }
     let mut waiting = false;
     if let Some(loc) = locations_for(text, dir) {
-        let registry = loc.describe();
         let locked = locked(dir);
         diags.extend(reg::diagnostics(
             text,
-            &registry,
+            &|name| loc.for_name(name).describe(),
             &mut known_index(data, &loc, &mut waiting),
             &|name| locked.get(name).cloned(),
         ));

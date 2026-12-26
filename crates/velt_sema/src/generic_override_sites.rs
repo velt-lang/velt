@@ -13,7 +13,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{Diagnostic, Span};
 
 use crate::ctx::Ctx;
-use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, LocalId, TyId, TyKind};
+use crate::hir::{
+    Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalId, StmtKind, TyId, TyKind,
+};
 use crate::visit_ref as visit;
 
 /// Type parameter `.1` of definition `.0` (a function, or a class for its methods).
@@ -291,18 +293,40 @@ fn collect(cx: &mut Ctx) -> Collected {
     (uses, edges, sites)
 }
 
-/// Conversions through an interface adapter (`body::expr::iface_adapt`) of an interface whose
-/// generic method the program calls with type arguments of its own (#943): the adapter doesn't
-/// forward them to the wrapped value's table yet, so such a call could reach it. Reported at
-/// the conversion.
+/// Is the entry of generic method `slot` in an adapter of `iface` one that stops the program
+/// (`body::expr::iface_adapt_slots::adapter_stub`)?
+fn stopped(cx: &Ctx, iface: DefId, slot: usize) -> bool {
+    let stub = |m: &DefId| match &cx.defs[m.0 as usize] {
+        Some(Def::Fn(f)) => matches!(
+            f.body.block.stmts.first().map(|s| &s.kind),
+            Some(StmtKind::Expr(Expr {
+                kind: E::Call {
+                    callee: Callee::Intrinsic(Intrinsic::Panic),
+                    ..
+                },
+                ..
+            }))
+        ),
+        _ => false,
+    };
+    (cx.iface_adapters.iter())
+        .filter(|((i, ..), _)| *i == iface)
+        .filter_map(|(_, a)| cx.impls.get(a.impl_index as usize)?.methods.get(slot))
+        .any(stub)
+}
+
+/// Conversions through an interface adapter (`body::expr::iface_adapt`) of an interface with a
+/// generic method the program calls with type arguments of its own (#943), where the adapter
+/// can't convert what the method takes or gives. Reported at the conversion.
 pub(crate) fn check_adapters(cx: &mut Ctx) {
     let uses = std::mem::take(&mut cx.adapter_uses);
     let mut reported = FxHashSet::default();
     for (iface, span) in uses {
         let Some(i) = cx.iface(iface) else { continue };
-        let called = (i.methods.iter())
-            .find(|m| !m.generics.names.is_empty() && cx.generic_called.reaches(iface, &m.name))
-            .map(|m| m.name.clone());
+        let called = (i.methods.iter().enumerate())
+            .filter(|(_, m)| !m.generics.names.is_empty())
+            .find(|(k, m)| cx.generic_called.reaches(iface, &m.name) && stopped(cx, iface, *k))
+            .map(|(_, m)| m.name.clone());
         let Some(m) = called else { continue };
         if !reported.insert((span.file, span.lo)) {
             continue;
@@ -310,10 +334,10 @@ pub(crate) fn check_adapters(cx: &mut Ctx) {
         let iname = i.name.clone();
         cx.error(
             Diagnostic::error(
-                format!("an `{iname}` at other type arguments can't be a value here yet: the program calls its generic method `{m}` through interface values"),
+                format!("an `{iname}` at other type arguments can't be a value here yet: the program calls its generic method `{m}` through interface values, and what it takes or gives doesn't convert"),
                 span,
             )
-            .with_note("the value converts through a wrapper, which doesn't forward the type arguments of a generic method's call yet (#943); keep the interface's type arguments, or convert the class instance itself"),
+            .with_note("the value converts through a wrapper, which passes a generic method's call on with each value converted (#943); keep the interface's type arguments, or convert the class instance itself"),
         );
     }
 }

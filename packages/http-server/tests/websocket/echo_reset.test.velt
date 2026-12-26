@@ -1,0 +1,58 @@
+// An echo that catches nothing, whose clients leave while it works on a message: its `send` does
+// nothing then, and the server goes on.
+import { connect } from "velt/net";
+import { connectWebSocket } from "velt/net/websocket";
+import { timeout } from "velt/task";
+import { describe, expect, it } from "velt/test";
+import { HttpRequest, HttpResponse, serveHttp } from "../../src/lib";
+import { acceptWebSocket } from "../../src/websocket";
+
+const OPENING: string =
+  "GET /ws HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+
+describe("an echo without a catch", () => {
+  it("outlives clients that reset the connection while it works", async () => {
+    const codes = shared(new Mutex<i64[]>([]));
+    const seen = codes.clone();
+    const server = await serveHttp({ port: 0 }, async (req: HttpRequest, res: HttpResponse) => {
+      const ws = acceptWebSocket(req, res);
+      if (ws == null) {
+        return;
+      }
+      spawn(async () => {
+        for await (const m of ws) {
+          // timing: the work between a message and its answer, in which the client leaves
+          await sleep(1);
+          await ws.send(m.text);
+        }
+        seen.with((c) => {
+          c.push(ws.closeCode);
+        });
+        await ws.close();
+      });
+    });
+    // "hi", masked, many times: messages are left when the client is gone.
+    const frame: u8[] = [0x81, 0x82, 0, 0, 0, 0, 0x68, 0x69];
+    let many: u8[] = [];
+    for (let i = 0; i < 200; i++) {
+      many = many.concat(frame);
+    }
+    for (let round = 0; round < 60; round++) {
+      const c = await connect(`127.0.0.1:${server.port}`);
+      await c.write(OPENING);
+      await c.writeBytes(many);
+      await c.readable();
+      // Unread input: a reset.
+      c.close();
+    }
+    const ws = await connectWebSocket(`ws://127.0.0.1:${server.port}/ws`);
+    await ws.send("still here");
+    expect((await timeout(ws.receive(), 10000))?.text).toBe("still here");
+    await ws.close();
+    while (codes.with((c) => c.length) < 61) {
+      await yieldNow();
+    }
+    expect(codes.with((c) => c.filter((x) => x == 1006).length)).toBe(60);
+    server.close();
+  });
+});

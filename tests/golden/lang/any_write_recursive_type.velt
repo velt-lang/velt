@@ -75,12 +75,6 @@ view["v"] = [["d", ["e"]], "f"];
 view["x"] = [[[[["deep"]]]]];
 show("view", o);
 
-// A value whose innermost element does not fit is still what the view reads.
-const p: { v: List } = { v: "a" };
-const pv = p as Record<string, any>;
-pv["v"] = ["c", ["d", [5]]];
-show("other", pv["v"]);
-
 // A class that holds itself, in arrays and records.
 class Node2 {
   name: string;

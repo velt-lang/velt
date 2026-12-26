@@ -1,0 +1,29 @@
+{ the: 3, quick: 3, 'a longer text than fits 1': 3 } [ 'the', 'quick', 'a longer text than fits 1' ]
+{ the: 9, quick: 9, 'a longer text than fits 1': 9 } [ 'the', 'quick', 'a longer text than fits 1' ]
+{ the: 11, quick: 11, 'a longer text than fits 1': 11 } [ 'the', 'quick', 'a longer text than fits 1' ]
+{ '5': 2, the: 2, quick: 2, 'a longer text than fits 1': 2, null: 1 } [
+  'the',
+  'quick',
+  'a longer text than fits 1',
+  'the',
+  'quick',
+  'a longer text than fits 1',
+  5,
+  '5',
+  null
+]
+{ quick: [ 'quick', 'quick' ] } quick
+{} false
+{ x1: [ 'x1', 'x1' ] } x1
+{} false
+{
+  'a longer text than fits 1': [ 'a longer text than fits 1', 'a longer text than fits 1' ]
+} a longer text than fits 1
+{} false
+[ 'the', 'quick', 'a longer text than fits 1' ]
+{ the: 11, quick: 11, 'a longer text than fits 1': 5 } { k: 'a longer text than fits 1' } [ 'the', 'quick', 'a longer text than fits 1' ]
+{
+  the: 'the!',
+  quick: 'quick!',
+  'a longer text than fits 1': 'a longer text than fits 1!'
+} [ 'the', 'quick', 'a longer text than fits 1' ]

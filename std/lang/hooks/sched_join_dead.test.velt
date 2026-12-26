@@ -61,7 +61,7 @@ describe("a child that finished and let go of its task after it was read unfinis
     const n = node(0);
     m.st(c + all.C_FUT, n + nd.N_HEAD);
     m.st(n + aw.N_AWAITER, c);
-    jd.check(j);
+    jd.check(j, true);
     // Not listed, and the join keeps its awaiter's waker.
     expect(m.load32(n + nd.N_FLAGS)).toBe(nd.STARTED);
     expect(m.ld(j + all.J_WAKER)).toBe(outer);

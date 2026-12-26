@@ -1,5 +1,5 @@
 //! Module constants evaluated at each use (not kept in a slot: `export const K: J = { … }`)
-//! reached through a form that hides them from the place check: `K!`, `K as T`, `K ?? d`,
+//! reached through a form that hides them from the place check: `K!`, `K as T`, `K[k]`, `K ?? d`,
 //! `K || d`, `c ? K : d`, a namespace member (`ns.K`) and, when taken by value, a part of one
 //! (`K!.a`, `N.a`). Each use makes a new value, so a write through one of these forms, or a
 //! variable taking one over, would change a copy where TypeScript changes the one object: the
@@ -163,8 +163,11 @@ impl FnCx<'_, '_> {
                 }
                 self.per_use_root(object, through || parts == Parts::Take, parts)
             }
-            ast::ExprKind::Index { object, .. } => {
-                self.per_use_root(object, through || parts == Parts::Take, parts)
+            // `K[k]` with a key known at run time reads the field out of a test per key
+            // (`literal_keys`), which hides `K` too.
+            ast::ExprKind::Index { object, index, .. } => {
+                let hides = !matches!(strip_parens(index).kind, ast::ExprKind::Lit(_));
+                self.per_use_root(object, through || hides || parts == Parts::Take, parts)
             }
             ast::ExprKind::Binary { op, lhs, rhs }
                 if matches!(

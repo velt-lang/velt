@@ -1,4 +1,4 @@
-//! TypeScript syntax the AST keeps only in part (`let x!`, `declare` fields, `<const T>`, tuple
+//! TypeScript syntax the AST keeps only in part (`let x!`, `declare` and `override` fields, `<const T>`, tuple
 //! labels, `readonly` array and tuple types, method signatures, object-literal methods): the
 //! formatter reproduces it as written. Each case is formatted source that must come back
 //! unchanged (and keep its AST and comments, and be idempotent).
@@ -28,6 +28,16 @@ fn definite_assignment() {
 fn declare_fields() {
     round_trips(
         "class B extends A {\n  declare cause: string;\n  declare readonly n: number;\n}\n",
+    );
+}
+
+#[test]
+fn override_fields() {
+    round_trips(
+        "class B extends A {\n  override kind = \"b\";\n  override n: number = 2;\n  private override readonly x: string;\n}\n",
+    );
+    round_trips(
+        "class C extends A {\n  constructor(public override readonly kind: string) {\n    super();\n  }\n}\n",
     );
 }
 
@@ -730,4 +740,11 @@ fn arrow_result_function_types() {
 #[test]
 fn fields_without_a_type() {
     round_trips("class A {\n  n = 0;\n  m = new Map([[\"a\", 1]]);\n  s = new Set<string>();\n  o = f({ a: 1 });\n  static d = new Date(0);\n  t: Set<string> = new Set<string>();\n}\n");
+}
+
+/// A getter or setter of an object literal whose key is an expression (#6005), which the parser
+/// gives as a spread of `computedKey(key, objectGet(…))`.
+#[test]
+fn accessors_with_an_expression_as_the_key() {
+    round_trips("const o = {\n  get [k + 1]() {\n    return 1;\n  },\n  set [f(\"a\")](v: number) {\n    n = v;\n  },\n  get [K](): number {\n    return 2;\n  },\n  [k + 2]: 3,\n};\n");
 }

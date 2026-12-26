@@ -1,0 +1,15 @@
++A +A +A +A
+x name:x X X
+2.0 num:2 num 2.00
+nothing null none none
+y= -
+[ '+a', 'name' ] [ 'end' ] [ '-', 'end' ]
+a without | a | b | abc
+[ 'a' ] [ 'a' ] 1
+b null | b | c | short
+[ 'b' ] [ 'maybeb', 'b' ] 0
+c3 | c3.0 | c is last | short
+[ 'name1', '5.00', 'c' ] [ '5.00', 'c' ] 0
+no node | none | none | short
+[ 'both missing' ] [] -1
+[ 'wuf0', 'high9', 'no pet', 'no pet' ]

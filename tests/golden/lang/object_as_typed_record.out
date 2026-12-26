@@ -1,0 +1,14 @@
+cache-control=no-store none
+{ status: 200, headers: { 'x-id': '1', 'cache-control': 'no-store' } } { status: 404, headers: { 'x-id': '1' } }
+{ status: 1, headers: { 'cache-control': 'no-store' } }
+{ age: '1', 'cache-control': 'changed', vary: 'accept' } { 'cache-control': 'no-store' }
+no-store b
+no-store
+{ x: 5, y: 6 } { x: 5, y: 6 } true true undefined
+11 [ 'x', 'y' ] [ 5, 6 ]
+{ a: [ 1, 9 ], b: [ 2, 3, 8 ] } { a: [ 1, 9 ], b: [ 2, 3, 8 ], c: [] }
+[ 'number', 'string' ]
+name=Ada&nick=A name=Bo
+{ 'cache-control': 'no-store' } {}
+{ '1': 'one', '2': 'two', z: 'z' }
+{ a: 'a1', b: 'b', c: 'c' } 1

@@ -1,0 +1,59 @@
+// `reject(e)` where `e` is an `any`: the promise rejects with it. In a program that calls a
+// throwing function through `any` a `catch` variable is an `any`, and a `reject` that did not take
+// it left every `catch` around such calls without their errors.
+const bad: any = new RangeError("given");
+new Promise<number>((_, reject) => {
+  reject(bad);
+}).catch((e) => console.log("1", (e as Error).name, (e as Error).message));
+
+function thrower(s: string): string {
+  if (s.length > 3) throw new TypeError("no " + s);
+  return s;
+}
+const h: any = thrower;
+
+function later(s: string): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    setTimeout(() => {
+      try {
+        resolve(h(s));
+      } catch (e) {
+        reject(e);
+      }
+    }, 1);
+  });
+}
+
+async function main(): Promise<void> {
+  console.log("2", await later("abc"));
+  try {
+    console.log(await later("abcdef"));
+  } catch (e) {
+    console.log("3", e instanceof TypeError, (e as Error).message);
+  }
+
+  // The `catch` of another call through `any`.
+  try {
+    h("long one");
+  } catch (e) {
+    console.log("4", (e as Error).message);
+  }
+
+  const { promise, reject } = Promise.withResolvers<number>();
+  const what: unknown = "a text";
+  reject(what as any);
+  await promise.then(
+    () => console.log("not here"),
+    (e) => console.log("5", e),
+  );
+
+  const known = new Promise<number>((_, reject) => {
+    if (bad.message === "given") reject(new Error("known"));
+    else reject(bad);
+  });
+  await known.catch((e) => {
+    console.log("6", (e as Error).message);
+    return 0;
+  });
+}
+await main();

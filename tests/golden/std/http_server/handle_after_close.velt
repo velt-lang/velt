@@ -1,7 +1,7 @@
 // Copy handles (TCP, UDP, file streams, WebSocket) after `close()` through another copy: every
-// copy is dead, operations throw `IoError` `EBADF` ("handle is closed") instead of touching
-// freed memory, and closing again is a no-op (apps ergonomics #4: a WebSocket receiver task kept
-// using a handle the stdin loop had closed).
+// copy is closed. TCP, UDP and file operations throw `IoError` `EBADF` ("handle is closed"); a
+// WebSocket's `send` does nothing and its `receive` gives `null`. Closing again is a no-op (apps
+// ergonomics #4: a WebSocket receiver task kept using a handle the stdin loop had closed).
 import { serve } from "http-server";
 import { WebSocket, connectWebSocket } from "velt/net/websocket";
 import { upgradeWebSocket } from "http-server/websocket";
@@ -63,16 +63,10 @@ async function websocket() {
   await ws.close();
   await task;
   got.close();
-  try {
-    await copy.send("after close");
-  } catch (e) {
-    report("ws send:", e);
-  }
-  try {
-    await copy.receive();
-  } catch (e) {
-    report("ws receive:", e);
-  }
+  await copy.send("after close");
+  console.log("ws send: ignored");
+  const after = await copy.receive();
+  console.log("ws receive:", after == null);
   await copy.close();
   console.log("ws: closed twice");
   server.close();

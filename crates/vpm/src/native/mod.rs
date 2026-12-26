@@ -39,9 +39,10 @@ pub const META_FILE: &str = "native.json";
 pub const LEGACY_META_FILE: &str = "native.toml";
 
 /// `velt_c_<pkg>__<lib>`: the name of C library `lib` of `package` built from its `sources`.
-/// Package names never contain `__`, so no two packages' libraries share one.
+/// Package names never contain `__` or `.`, so no two packages' libraries share one.
 pub fn c_library_name(package: &str, lib: &str) -> String {
-    format!("velt_c_{}__{lib}", package.replace('-', "_"))
+    let package = crate::manifest::file_name(package).replace('-', "_");
+    format!("velt_c_{package}__{lib}")
 }
 
 /// The files of a C library built from `sources`: its shared library, on Windows its import

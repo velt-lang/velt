@@ -1,0 +1,18 @@
+ok 1
+loaded 1
+done 1
+caught RangeError: check 2
+caught TypeError: load 2
+done 2
+outer true
+1
+2
+a
+b
+Object [AsyncGenerator] {} { held: Object [AsyncGenerator] {} }
+[ 'n1', 'n2' ]
+fine lost TypeError: load 2
+2
+caught RangeError: held
+ok 1
+caught RangeError: check 2

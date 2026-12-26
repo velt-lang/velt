@@ -1,0 +1,15 @@
+// vpm (internal): the names a registry's packages have.
+
+import { VpmError } from "../vpm_error";
+
+/**
+ * Throws when `name` is `@scope/name`: that is an npm package's name, which a `path`, a `git` repository
+ * or a `url` provides (docs/internals/contracts/manifest.md "Form").
+ */
+export function checkRegistryName(name: string): void throws VpmError {
+  if (name.startsWith("@")) {
+    throw new VpmError(
+      `\`${name}\` can't come from a registry: names there are \`${name.slice(1)}\``,
+    );
+  }
+}

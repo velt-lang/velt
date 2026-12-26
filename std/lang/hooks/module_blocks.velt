@@ -115,6 +115,13 @@ const DESC_DROP: usize = 24;
 const DESC_NAMES: usize = 32;
 const DESC_REST: usize = 40;
 
+/**
+ * How many of a block's slots are initialized, in the word this far before it as in its entry: a
+ * function that looked the block up reads it there, so as not to ask for each further slot
+ * (rt_abi.md "Module state"; velt_opt's `module_state` pass).
+ */
+const READY_BEFORE: usize = 8;
+
 /** A block's `ready` count once its last slot is initialized (lowering reports it). */
 const ALL_READY: usize = 0xffff_ffff_ffff_ffff;
 
@@ -197,6 +204,7 @@ function ready(state: usize, n: u64): void {
     return;
   }
   st(at + 16, n as usize);
+  st(state - READY_BEFORE, n as usize);
   BLOCK.store(state as u64, "relaxed");
   READY.store(n, "relaxed");
   DESC.store(ld(at) as u64, "release");
@@ -328,33 +336,34 @@ function alignOf(desc: usize): usize {
  * A zeroed block of `desc`'s size and alignment, from the C library, as the runtime took its
  * blocks from its own allocator: outside the leak counters' blocks, which count what the
  * program's values hold (a block a program leaves without dropping, as one stopped by an uncaught
- * error in an initializer, is no leak of its values). The C library aligns to 16; a block aligned
- * beyond that (a module variable of an `@align(32)` struct) starts at the next multiple of its
- * alignment in a larger one, whose address is kept in the word before it for `freeBlock`.
+ * error in an initializer, is no leak of its values). It starts 16 bytes into what the C library
+ * gives, after its count (`READY_BEFORE`, 0). The C library aligns to 16; a block aligned beyond
+ * that (a module variable of an `@align(32)` struct) starts at the next multiple of its alignment
+ * in a larger one, whose address is kept in the word before the count for `freeBlock`.
  */
 function allocBlock(desc: usize): usize {
   const align = alignOf(desc);
   if (align <= C_ALIGN) {
-    return zeroed(bytesOf(desc));
+    return zeroed(bytesOf(desc) + C_ALIGN) + C_ALIGN;
   }
   const raw = zeroed(bytesOf(desc) + align);
   const p = alignedBlock(raw, align);
-  st(p - 8, raw);
+  st(p - C_ALIGN, raw);
   return p;
 }
 
 /**
  * Where a block aligned to `align` (beyond the C library's 16) starts in the larger block at `raw`
- * (16-aligned, `align` bytes longer): past a word for `raw`'s address, at the next multiple of
- * `align`, so it ends within the larger block.
+ * (16-aligned, `align` bytes longer): past two words, `raw`'s address and the count of slots, at
+ * the next multiple of `align`, so it ends within the larger block.
  */
 export function alignedBlock(raw: usize, align: usize): usize {
-  return (raw + 8 + align - 1) & ~(align - 1);
+  return (raw + C_ALIGN + align - 1) & ~(align - 1);
 }
 
 /** Gives back block `p` of `desc`, which `allocBlock` made and nothing uses any more. */
 function freeBlock(desc: usize, p: usize): void {
-  release(alignOf(desc) <= C_ALIGN ? p : ld(p - 8));
+  release(alignOf(desc) <= C_ALIGN ? p - C_ALIGN : ld(p - C_ALIGN));
 }
 
 /** The alignment of the C library's blocks (`calloc`). */

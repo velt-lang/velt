@@ -1,0 +1,65 @@
+// The reason of a combinator over promises of which some can't reject by their type, held as an
+// `any` or an `unknown`: what the input rejected with (#6385).
+class Late extends Error {
+  code = 7;
+}
+
+async function now(n: number): Promise<number> {
+  return n;
+}
+
+async function bad(n: number): Promise<number> {
+  await null;
+  throw new Error("e" + n);
+}
+
+async function late(n: number): Promise<number> {
+  await null;
+  throw new Late("l" + n);
+}
+
+async function text(n: number): Promise<number> {
+  await null;
+  throw "t" + n;
+}
+
+function after(n: number): Promise<number> {
+  return new Promise<number>((r) => r(n));
+}
+
+function show(e: any): string {
+  return typeof e === "string" ? e : e.message + (e.code ?? "");
+}
+
+function msg(e: unknown): string {
+  const a: any = e;
+  return show(a);
+}
+
+// Either order, two and three inputs.
+await Promise.all([after(1), bad(2)]).catch((e) => {
+  const a: any = e;
+  console.log(a.message);
+});
+await Promise.all([bad(3), after(1)]).catch((e) => console.log((e as any).message));
+await Promise.all([bad(4), after(1), after(2)]).catch((e) => console.log(msg(e)));
+await Promise.all([now(1), after(2), bad(5)]).catch((e) => console.log(msg(e), e instanceof Error));
+await Promise.all([after(1), bad(6), late(7)]).catch((e) => console.log(msg(e)));
+await Promise.all([after(1), late(8)]).catch((e: any) => console.log(show(e)));
+await Promise.all([text(9), after(1), bad(10)]).catch((e: unknown) => console.log(msg(e)));
+
+// A combinator among the inputs.
+await Promise.all([Promise.any([now(20)]), after(22), bad(13)]).catch((e) => {
+  const a: any = e;
+  console.log(a.message);
+});
+await Promise.all([Promise.race([after(1), bad(2)]), bad(14)]).catch((e) => console.log(msg(e)));
+
+// `then` with two functions.
+await Promise.all([after(1), bad(16)]).then(
+  (x) => console.log(x),
+  (e) => {
+    const a: any = e;
+    console.log(a.message);
+  },
+);

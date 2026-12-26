@@ -33,6 +33,7 @@ import {
   statePoll,
   stdUsed,
 } from "velt/lang/intrinsics";
+import * as od from "./sched_all_order";
 import * as end from "./sched_end";
 import * as ex from "./sched_exit";
 import * as io from "./sched_io";
@@ -44,6 +45,7 @@ import * as micro from "./sched_micro";
 import * as mod from "./sched_module";
 import * as node from "./sched_node";
 import * as al from "./sched_share_alias";
+import * as dr from "./sched_node_drop";
 import * as sd from "./sched_share_drop";
 import * as nc from "./sched_node_catch";
 import * as wn from "./sched_node_woken";
@@ -233,6 +235,7 @@ export function schedDetach(f: usize, qdrop: usize): void {
     fg.start(f, qdrop, false);
   } else {
     const c = m.ld(e + nc.E_CATCHING) & ~1;
+    dr.runsOn(node.nodeOf(f), cur);
     node.start(cur, f, qdrop, false, fnAddress(node.nodePoll), c);
   }
   node.nodeDrop(f);
@@ -286,6 +289,23 @@ export function schedAwaitTick(cx: usize): u64 {
     return 0;
   }
   return micro.enqueue(k, m.wakerClone(w), false);
+}
+
+/**
+ * An `await Promise.all([a, b])` compiled in place, polled with `cx`: the place to keep where an
+ * input settled and others are pending (sched_micro.velt `reactionPlace`); once all `settled`, the
+ * step of the last reaction, at `place` or as `schedAwaitTick`.
+ */
+export function schedAllTick(cx: usize, place: u64, settled: bool): u64 {
+  if (!settled) {
+    return micro.reactionPlace(cx, place);
+  }
+  return micro.reactionAt(cx, place) ? place : schedAwaitTick(cx);
+}
+
+/** Two inputs of such an `all`, `i` rejecting in this poll: sched_all_order.velt. */
+export function schedAllBehind(i: usize, j: usize, wraps: bool): u32 {
+  return od.behind(i, j, wraps) ? 1 : 0;
 }
 
 /** Has the step's turn come (1)? If not, it resumes `cx`'s waker. */

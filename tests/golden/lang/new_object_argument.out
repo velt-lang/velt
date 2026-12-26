@@ -1,0 +1,59 @@
+a!!!!!!!!!!!!!!!!!!!!
+a!!!!!!!!!!!!!!!!!!!!/2
+a####################
+2 a a####################
+a!!!!!!!!!!!!!!!!!!!!
+none
+a,a####################
+3 a end
+<a!!!!!!!!!!!!!!!!!!!!|b>
+a!!!!!!!!!!!!!!!!!!!! b!!!!!!!!!!!!!!!!!!!!
+b!!!!!!!!!!!!!!!!!!!!
+a!!!!!!!!!!!!!!!!!!!!
+b!!!!!!!!!!!!!!!!!!!!
+b!!!!!!!!!!!!!!!!!!!!
+b####################
+b!!!!!!!!!!!!!!!!!!!!
+field empty
+method empty
+index empty
+array empty
+chain empty
+chain none empty
+spread empty
+spread array empty
+template empty
+two empty
+b!!!!!!!!!!!!!!!!!!!!
+nested argument empty
+subclass empty
+z!!!!!!!!!!!!!!!!!!!!
+b####################
+new empty
+a!!!!!!!!!!!!!!!!!!!!
+a!!!!!!!!!!!!!!!!!!!!/2
+a####################
+2 a a####################
+a!!!!!!!!!!!!!!!!!!!!
+none
+a,a####################
+3 a end
+template empty
+two empty
+nested empty
+a!!!!!!!!!!!!!!!!!!!!
+subclass empty
+conditional empty
+default empty
+new empty
+x!!!!!!!!!!!!!!!!!!!!
+x l--------------------
+finally
+loop true
+finally
+y!!!!!!!!!!!!!!!!!!!!
+y l--------------------
+finally
+loop true
+finally
+1 true kept!!!!!!!!!!!!!!!!!!!!

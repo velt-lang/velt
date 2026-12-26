@@ -292,11 +292,15 @@ impl FnLower<'_, '_> {
     }
 
     /// [`downcast_value`](Self::downcast_value) of the value at place `p`.
-    pub(super) fn downcast_place(&mut self, p: Place, from: TyId) -> Place {
-        let from = self.sub(from);
-        match self.cx.kind(from) {
-            TyKind::Dyn(..) => proj(&self.through_adapters(&p, from), Proj::Field(0)),
-            _ => p,
+    pub(super) fn downcast_place(&mut self, p: Place, (from, to): (TyId, TyId)) -> Place {
+        let (from, to) = (self.sub(from), self.sub(to));
+        if !matches!(self.cx.kind(from), TyKind::Dyn(..)) {
+            return p;
+        }
+        let data = proj(&self.through_adapters(&p, from), Proj::Field(0));
+        match self.in_dyn_box(to) {
+            true => proj(&data, Proj::Deref(self.cx.ty(to))),
+            false => data,
         }
     }
 }

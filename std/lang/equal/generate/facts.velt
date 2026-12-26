@@ -250,6 +250,15 @@ export function comparedAs(model: Model, x: i64, y: i64): i64 {
 }
 
 /**
+ * The comparison of two objects of which one has keys its type lacks: as the `any` they convert to,
+ * which lists them.
+ */
+export function keptKeysEqual(a: string, b: string, deep: bool): string {
+  const any = `equalDynamic(dynamicOf(${a}), dynamicOf(${b}), ${deep ? "true" : "false"})`;
+  return `if (keepsKeys(${a}) || keepsKeys(${b})) { return ${any}; }`;
+}
+
+/**
  * The condition under which `a` or `b`, of class type `t`, is an instance of a generic subclass whose
  * type arguments `t` doesn't give, "" when there is none: what it holds is read as an `any`.
  */

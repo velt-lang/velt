@@ -59,7 +59,8 @@ impl FnCx<'_, '_> {
         let shared = as_is
             || match exp {
                 Some(t) => tys.iter().all(|&f| self.converts_to(f, t)),
-                None if held.asserted => true,
+                // `const { n } = o.a.payload`: the member's where the program needs that.
+                None if held.asserted && !receiver => !self.cx.note_guard_call(span, None),
                 None => {
                     let one = self.cx.widened(*tys.first()?);
                     self.is_plain(one) && tys.iter().all(|&t| self.cx.widened(t) == one)
@@ -78,7 +79,7 @@ impl FnCx<'_, '_> {
         if let ast::ExprKind::Ident(_) = &object.kind {
             let l = self
                 .named_local(object)
-                .filter(|l| self.is_checked_copy(*l))?;
+                .filter(|l| self.is_unsure_copy(*l))?;
             let (union, left) = (self.local_ty(l), self.allowed_members(l)?);
             let some = left.len() < self.cx.union_members(union)?.len();
             return some.then(|| HeldUnion {
@@ -201,7 +202,7 @@ impl FnCx<'_, '_> {
     }
 
     /// Path `e` (or `e!`) read as the union it is declared as, whatever a test left of it.
-    fn unnarrowed(&mut self, e: &ast::Expr) -> hir::Expr {
+    pub(in crate::body) fn unnarrowed(&mut self, e: &ast::Expr) -> hir::Expr {
         let test = self.field_test.replace(strip_parens(e).span);
         let h = self.as_is_expr(e, None, Want::Borrow);
         self.field_test = test;

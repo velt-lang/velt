@@ -1,5 +1,6 @@
 undefined 3 1
 b b
-false 4 3
-1 2
-1 null
+true 3 3
+2 2
+Cannot set property 'n' to null: it holds a number
+1 1

@@ -48,6 +48,8 @@ describe("the registry", () => {
   it("is the URL in $VELT_REGISTRY over everything", () => {
     const loc = Locations.fromValues("/h", "https://staging.example");
     expect(loc.withRegistry("https://r.example").describe()).toBe("https://staging.example");
+    const upper = Locations.fromValues("/h", "HTTPS://Staging.example");
+    expect(upper.withRegistry("https://r.example").remote).toBe("HTTPS://Staging.example");
   });
 
   it("is read from the environment", () => {

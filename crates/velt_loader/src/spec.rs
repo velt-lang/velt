@@ -102,6 +102,19 @@ pub fn resolve_spec(spec: &str, importer_dir: &Path) -> Result<ModuleRef, String
     })
 }
 
+/// The module of the dependency `name` that `spec`, which starts with that name, is.
+pub fn package_module(name: &str, spec: &str) -> Result<ModuleRef, String> {
+    extension_check(spec)?;
+    let sub = (spec.strip_prefix(name)).and_then(|rest| rest.strip_prefix('/'));
+    if sub.is_some_and(|s| !is_clean_subpath(s)) {
+        return Err(format!("invalid module path in specifier `{spec}`"));
+    }
+    Ok(ModuleRef::Package {
+        name: name.to_string(),
+        sub: sub.map(str::to_string),
+    })
+}
+
 /// Standard library and package specifiers name modules without an extension (`velt/fs`, not
 /// `velt/fs.velt`); only relative imports may name one.
 fn extension_check(spec: &str) -> Result<(), String> {

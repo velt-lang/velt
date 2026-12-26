@@ -364,6 +364,19 @@ export function holderDrop(f: usize): void {
   }
 }
 
+/**
+ * Node `n` of hub `h`, which its first waiter drives with its poll, has a second one: it starts, a
+ * promise of task `task` as any other, so that both are queued in the order they started waiting
+ * when it settles, and it goes on where the first one is dropped (a race another input settled,
+ * #6158). A leaf's driver (`H_LEAF`) stays lazy, as the leaf is.
+ */
+@noInline
+function startDriven(h: usize, n: usize, task: usize): void {
+  dr.done(task, ls.wakerOf(wt.entry(h, 0)));
+  nd.setFlags(n, HUB_HERE);
+  nd.start(task, n + nd.N_HEAD, m.ld(h + H_RDROP), false, fnAddress(holderPoll), 0);
+}
+
 /** Polls holder `f` of the promise of hub `h` with `cx`. */
 function pollHolder(h: usize, f: usize, cx: usize): u32 {
   const n = m.ld(h + H_NODE);
@@ -374,11 +387,15 @@ function pollHolder(h: usize, f: usize, cx: usize): u32 {
     if ((fl & nd.FINISHED) === 0) {
       if ((fl & nd.STARTED) !== 0 || !wt.firstWaiter(h, f)) {
         wt.wait(h, f, cx);
+        if ((fl & nd.STARTED) === 0 && m.ld(h + H_LEAF) === 0) {
+          startDriven(h, n, task);
+          return 0;
+        }
         if ((fl & HUB_HERE) !== 0 && m.load(n + nd.N_REFS) === 2) {
           ls.list(task, n);
         }
         if ((m.load32(h + H_FLAGS) & AWAY) !== 0 && wt.waiterIndex(h, f) === 0) {
-          away.watch(h);
+          away.watch(h, m.ld(cx + 8));
         }
         return 0;
       }

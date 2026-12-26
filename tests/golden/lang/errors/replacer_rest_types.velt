@@ -1,0 +1,22 @@
+// A replacer's rest parameter whose type can't hold JavaScript's arguments: the offset is a
+// number, and a group that may take no part is `undefined`.
+const s = "ab12";
+
+function named(m: string, ...parts: string[]): string {
+  return parts[0] + parts.length;
+}
+
+function numbers(...a: number[]): string {
+  return String(a.length);
+}
+
+console.log(s.replace(/([a-z])(\d)?/g, (m, ...a: string[]) => a[0]));
+console.log(s.replace(/(a)|(b)/g, (m, ...a: (string | number)[]) => String(a.length)));
+console.log(s.replace(/(?<x>a)/, (m, ...a: (string | number)[]) => String(a.length)));
+console.log(s.replace(/(a)(b)/, named));
+console.log(s.replaceAll(/a/g, numbers));
+
+// These hold them.
+console.log(s.replace(/(a)(b)/, (m, ...a: (string | number)[]) => String(a.length)));
+console.log(s.replace(/(a)|(b)/g, (m, ...a: (string | number | undefined)[]) => String(a.length)));
+console.log(s.replace(/(?<x>a)/, (m, ...a: unknown[]) => String(a.length)));

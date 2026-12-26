@@ -1,0 +1,18 @@
+// A `workers.process` module: one copy of its state for the whole process.
+
+let count = 0;
+const seen: string[] = [];
+
+export function bump(who: string): number {
+  count += 1;
+  seen.push(who);
+  return count;
+}
+
+export function total(): number {
+  return count;
+}
+
+export function seenCount(): number {
+  return seen.length;
+}

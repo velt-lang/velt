@@ -166,11 +166,15 @@ fn a_latch_with_many_waiters_frees_its_waker_buffer_by_size() {
 /// on worker 1 marks itself and a scan that finds the mark says so ([`window`]): a fixed copy must
 /// be seen in its window in one run at least. The copies without parts of the fix show which
 /// window each covers: in [`a_scan_without_the_fix_ends_the_program_early`] each ends the program
-/// early where it must
-/// ("Some(0) ", nothing printed), in every run: worker 1 and the scan wait for each other there
-/// instead of pausing ([`held::patch_held`]), so no run can miss the window.
+/// early where it must ("Some(0) ", nothing printed), in most runs: worker 1 and the scan wait for
+/// each other there instead of pausing ([`held::patch_held`]).
 /// Runs of each program of both tests.
 const BROKEN_RUNS: usize = 8;
+
+/// How many of them must end early without part of the fix. Not all: the system decides when the
+/// threads run, and on macOS and Windows a run of `sleep_unguarded` in some hundred misses its window
+/// (#5332). That the end comes early at all is what the control is for: with the fix no run does.
+const BROKEN_ENDS: usize = 5;
 
 /// The fixed copies, in the gate: each prints in every run.
 #[test]
@@ -178,7 +182,7 @@ fn a_wake_delivered_while_worker_0_scans_keeps_the_program_alive() {
     wake_during_scan(false);
 }
 
-/// The copies without parts of the fix, which must end the program early in each of
+/// The copies without parts of the fix, which must end the program early in [`BROKEN_ENDS`] of
 /// [`BROKEN_RUNS`] runs: the test's negative control. It builds five copies of std (minutes in a
 /// debug build), so the nightly's `flake` job runs it (`controls`) on Windows and macOS, not the
 /// gate (#3495).
@@ -237,7 +241,7 @@ fn wake_during_scan(broken: bool) {
                 _ => (DEADLINE, "Some(0) readable false\n"),
             };
             // A copy without part of the fix holds each run in its window (`held::patch_held`):
-            // it ends early in every run. The fixed copies must print in every run, and be seen
+            // it ends early in most runs. The fixed copies must print in every run, and be seen
             // in their window in one at least (`window::judge`).
             let runs = || {
                 std_runs_with(
@@ -250,9 +254,12 @@ fn wake_during_scan(broken: bool) {
             };
             if ends_early {
                 let runs = runs();
+                let early = runs.iter().filter(|run| *run == "Some(0) ").count();
+                let printed = runs.iter().filter(|run| *run == want).count();
                 assert!(
-                    runs.iter().all(|run| run == "Some(0) "),
-                    "{variant}, {program}: did not end early in each of {BROKEN_RUNS} runs: {runs:?}"
+                    early >= BROKEN_ENDS && early + printed == BROKEN_RUNS,
+                    "{variant}, {program}: ended early in {early} of {BROKEN_RUNS} runs, not in \
+                     {BROKEN_ENDS} or more: {runs:?}"
                 );
             } else {
                 let what = format!("{variant}, {program}");

@@ -1,0 +1,6 @@
+a=[3] made:b=[4] c=[1,2] made:d=[1,2]
+maybe:e=[5] static:f=6
+g=[false] below:h=[] i:["s",true] j=[true]
+plain:l="x" default:call={"z":1} call="y" arrow:k=7 literal:m=8
+made:n=1 made:n=2 made:n=3
+a,c,g,j,call

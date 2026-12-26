@@ -53,7 +53,9 @@ pub(super) fn function(
     if unseen {
         // Not a closure's captures, which are the variables it captured ([`Flow::captures`]).
         let captured = |l: LocalId| f.captures.iter().any(|c| c.inner == l);
-        for p in f.params.iter().filter(|p| !captured(p.local)) {
+        // Nor a part of the container a call of std's is on, whose group it is in.
+        let known = |l: LocalId| captured(l) || super::calls::is_part(g, d, l);
+        for p in f.params.iter().filter(|p| !known(p.local)) {
             if let Some(k) = w.local(p.local) {
                 w.c.escape(k);
             }
@@ -533,7 +535,10 @@ impl Flow<'_, '_> {
                 args,
             } => self.std_element(*f, args),
             E::Call {
-                callee: Callee::Intrinsic(Intrinsic::ArrayPop | Intrinsic::ArrayRemove),
+                callee:
+                    Callee::Intrinsic(
+                        Intrinsic::ArrayPop | Intrinsic::ArrayRemove | Intrinsic::ArrayTake,
+                    ),
                 args,
             } if reads_element(self.cx, e) => {
                 args[1..].iter().for_each(|a| self.read(a));

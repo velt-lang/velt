@@ -16,7 +16,7 @@ use crate::ctx::{Ctx, Item};
 use crate::hir::{self, Callee, ExprKind as H, TyId, TyKind};
 
 impl FnCx<'_, '_> {
-    /// `JSON.stringify(value, replacer, space?)` on the prelude's `JSON`, or the error for
+    /// `JSON.stringify(value, replacer, space?)` on the prelude's `JSON`, or
     /// `JSON.parse(text, reviver)` (`json_parse_reviver`); `None` for any other call.
     pub(super) fn json_stringify_layout(
         &mut self,
@@ -50,7 +50,7 @@ impl FnCx<'_, '_> {
             return None;
         }
         if prop.name == "parse" {
-            return self.json_parse_reviver(&args[1], span);
+            return self.json_parse_reviver(type_args, args, span);
         }
         if args.len() > 3 {
             self.arg_count_error("`JSON.stringify`", 1, 3, args.len(), span);

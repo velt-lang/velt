@@ -1,6 +1,15 @@
 // vpm: `native.json`, what a bundle of prebuilt C libraries holds and what it was built for.
 
-import { jsonField, jsonObject, jsonString, jsonStringMap, sortedKeys } from "registry-core";
+import {
+  fileNameOf,
+  jsonField,
+  jsonObject,
+  jsonString,
+  jsonStringMap,
+  normalizedName,
+  shownPath,
+  sortedKeys,
+} from "registry-core";
 import { VpmError } from "../vpm_error";
 
 /** The metadata's file in a bundle. */
@@ -35,10 +44,10 @@ type MetaJson = {
 
 /**
  * The files of C library `lib` of package `name` built from its `sources` for `target`. A package's
- * name never contains `__`, so no two packages' libraries share a file name.
+ * name never contains `__` or `.`, so no two packages' libraries share a file name.
  */
 export function libraryFiles(name: string, lib: string, target: string): LibraryFiles {
-  const file = `velt_c_${name.replaceAll("-", "_")}__${lib}`;
+  const file = `velt_c_${normalizedName(fileNameOf(name))}__${lib}`;
   if (target.includes("windows")) {
     return { shared: `shared/${file}.dll`, importLib: `shared/${file}.dll.lib`, staticLib: null };
   }
@@ -92,7 +101,7 @@ export class NativeMeta {
     try {
       json = JSON.parse<MetaJson>(text);
     } catch (e) {
-      throw new VpmError(`invalid ${META_FILE} in ${what}: ${(e as Error).message}`);
+      throw new VpmError(`invalid ${META_FILE} in ${what}: ${shownPath((e as Error).message)}`);
     }
     const meta = new NativeMeta(json.package, json.version, json.target);
     meta.abi = json.abi as i64;

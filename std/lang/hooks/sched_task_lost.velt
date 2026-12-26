@@ -38,8 +38,8 @@
 // a finished one, on the task's own thread, and the task's park then sees the count as it is.
 //
 // Not covered, each left as it was:
-// - A root waiting in a combinator (`Promise.all`, a race with children), which keeps the
-//   awaiter's waker, or holding a promise that finished: the counts say a reference is left.
+// - A root holding a promise that finished: the counts say a reference is left. (One waiting in a
+//   combinator is found: sched_join_dead.velt.)
 // - A waker dropped without a wake after the task parked (a cleared timer): no poll follows.
 // - Two tasks that each wait for the other's join handle. (A chain does end: a task awaiting the
 //   handle of one parked that way keeps no waker there, `joinPollAs`, and is found in turn.)
@@ -155,12 +155,11 @@ export function unlinkCounted(task: usize, n: usize): void {
  * can nothing wake it any more? Then its next poll drops its root (flag `CANCEL`), and the
  * caller queues it. A task that never listed a promise pays the test of its flags; one that
  * waits on a leaf has a reference more than its promises account for, and pays two loads more.
- * Not the root of `main` (the program's end is its own: sched_end.velt), not a root that is done
- * or catches panics.
+ * Not the root of `main` (the program's end is its own: sched_end.velt), not a root that is done.
  */
 @inline("always")
 export function parks(k: usize): bool {
-  const gate = t.LOST | t.ROOT | t.ROOT_DONE | t.CANCEL | nc.T_CATCHES;
+  const gate = t.LOST | t.ROOT | t.ROOT_DONE | t.CANCEL;
   const fl = m.ld32(k + t.T_FLAGS);
   if ((fl & gate) !== t.LOST) {
     return false;
@@ -271,7 +270,7 @@ function droppable(k: usize): bool {
 @noInline
 function checkListDead(k: usize, l: usize): void {
   const quiet = nd.STARTED | LISTED;
-  const busy = nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.CATCHES | nd.PANICKED | nd.ADOPTED;
+  const busy = nd.FINISHED | nd.RUNNING | nd.QUEUED | nc.LENDS | nd.PANICKED | nd.ADOPTED;
   let seen: usize = 0;
   let n = m.ld(k + t.T_LOST);
   while (n !== 0) {
@@ -308,6 +307,26 @@ export function cancel(k: usize): void {
     panic("ICE: a task is dropped as parked for ever while a reference to it is left");
   }
   t.flags(k, t.ROOT_DONE, t.CANCEL);
+  if (!t.has(k, nc.T_CATCHES)) {
+    dropRoot(k);
+    return;
+  }
+  // Spawned under a catch (a server's handler): a panic of what the root's drop runs ends there,
+  // its message printed; no handle is left to raise it in.
+  const e = t.here();
+  if (nc.caughtPoll(e, fnAddress(dropRootPoll), k, 0) === 2) {
+    nc.freePanic(nc.caughtPanic(e));
+  }
+}
+
+/** `dropRoot` as the poll of the state `k`, for the catching poll. */
+function dropRootPoll(k: usize, _: usize): u32 {
+  dropRoot(k);
+  return 1;
+}
+
+/** Drops the root of task `k`, which is never polled again (`cancel`). */
+function dropRoot(k: usize): void {
   const root = m.ld(k + t.T_ROOT);
   if (m.ld(k + t.T_POLL) === fnAddress(fr.futRootPoll)) {
     // SAFETY: the task owns the heap future its root polls (sched_fut_root.velt), which has not

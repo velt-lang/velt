@@ -39,9 +39,9 @@ import "velt/encoding/json/writer";
 /**
  * Converts values to and from the JavaScript Object Notation (JSON) format. Unlike JS, it is
  * typed: `stringify` and `parse` are generated for the static type at compile time, `parse<T>`
- * checks the text against `T` and throws `JsonError` instead of returning `any`. There is no
- * `JSON.parse(text, reviver)` until #924; `JSON.parseValue(text).revive(reviver)` does what it
- * does. `stringify` takes JS's `replacer` (an array of
+ * checks the text against `T` and throws `JsonError`. Where nothing says the type, or it is `any`
+ * or `unknown`, `parse` gives the value the text holds, as JavaScript does, and so does
+ * `JSON.parse(text, reviver)`. `stringify` takes JS's `replacer` (an array of
  * keys, `null`, or a `JsonReplacer` function) and its `space`. `parseValue` reads a document
  * of any shape.
  */
@@ -67,7 +67,7 @@ export class JSON {
    * Decodes `text` into a `T` (throws `JsonError`); unknown object keys are skipped unless
    * `options.unknownKeys` is "reject".
    */
-  static parse<T>(text: string, options: JsonParseOptions | null = null): T {
+  static parse<T = any>(text: string, options: JsonParseOptions | null = null): T {
     return parseJsonTop<T>(text, jsonFlags(options, 0), jsonMaxDepth(options));
   }
 

@@ -1,0 +1,24 @@
+method Bad 7
+arrow Bad 7
+function Bad 7
+elsewhere Bad 7
+field Bad 7
+typed Bad 7
+record Bad 7
+array Bad 7
+object Bad 7
+pretty Bad 7
+deep Bad 7
+generic Bad 7
+generic any Bad 7
+instance Bad 7
+static Bad 7
+getter Bad 7
+map Bad 7
+fine "fine"
+fine2 {"n":1}
+param Bad 7
+1,2,3
+async true
+await true
+finally

@@ -1,0 +1,19 @@
+// What a `get` trap throws in an `async` function rejects its promise, also where the handler has a
+// written `ProxyHandler<T>` type and the function's result none. Built by units, the error passed
+// by the `.catch` (#6318). Node twin: proxy_trap_throws_async.mjs.
+type T = { a: number; b: string };
+const mk = (h: ProxyHandler<T>): T => new Proxy({ a: 1, b: "x" }, h);
+const g = mk({
+  get(t, k, r) {
+    throw new Error(`get ${String(k)}`);
+  },
+});
+async function read(x: T) {
+  const c = x.a;
+}
+async function spread(x: T) {
+  const c = { ...x };
+}
+read(g).catch((e) => console.log("read", (e as Error).message));
+spread(g).catch((e) => console.log("spread", (e as Error).message));
+read(mk({})).then(() => console.log("no trap"));

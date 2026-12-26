@@ -1,0 +1,108 @@
+// check: no leaks
+// Elements of a tuple or an array that a read-only view of it reads as another type (#5408): an
+// array as a read-only array of a wider type, an object of an object literal type and a record as
+// one with an index signature, alone or in a recursive union, at any depth. Each is the one value,
+// so a write through the original shows in the view. The output is Node's.
+type Json = string | number | boolean | null | (readonly Json[]) | { readonly [k: string]: Json };
+type User = { id: number; tags: string[]; deep: { on: boolean } };
+
+function show(k: readonly Json[]): string {
+  return JSON.stringify(k);
+}
+
+const nums = [1, 2];
+const user: User = { id: 7, tags: ["x"], deep: { on: true } };
+const counts: Record<string, number> = { q: 1 };
+const t: [string, number[], User, Record<string, number>] = ["a", nums, user, counts];
+const v: readonly Json[] = t;
+console.log(show(v));
+nums.push(3);
+user.id = 8;
+user.tags.push("y");
+counts["z"] = 2;
+t[0] = "b";
+console.log(show(v), v);
+const second = v[1];
+if (Array.isArray(second)) {
+  console.log(second.length, second[2], second.indexOf(3));
+}
+console.log((v[1] as unknown) === nums, (v[2] as unknown) === user, v[2] === v[2]);
+for (const k of v) {
+  console.log(typeof k, JSON.stringify(k));
+}
+t[1] = [9];
+console.log(show(v), show(v.slice(1)), v.length);
+
+// A call's result, once; an element that is null or a union; `boolean` next to its two values.
+let made = 0;
+
+function make(): [string, { id: number }] {
+  made++;
+  return ["m", { id: made }];
+}
+
+const m: readonly Json[] = make();
+console.log(made, show(m), show(make()), made);
+const either: [string | number[], { id: number } | null] = [[1], null];
+const ev: readonly Json[] = either;
+either[1] = { id: 3 };
+console.log(show(ev));
+const flags: [boolean, string] = [true, "on"];
+const fv: readonly (true | false | string)[] = flags;
+flags[0] = false;
+console.log(fv.join(), fv[0] === false);
+
+// Arrays of arrays, tuples and objects.
+const rows: number[][] = [[1], [2, 3]];
+const users: { id: number }[] = [{ id: 1 }];
+const pairs: [string, { id: number }][] = [
+  ["a", { id: 1 }],
+  ["b", { id: 2 }],
+];
+const rv: readonly Json[] = rows;
+const uv: readonly Json[] = users;
+const pv: readonly (readonly Json[])[] = pairs;
+rows[0].push(5);
+users.push({ id: 6 });
+pairs[1][1].id = 7;
+console.log(show(rv), show(uv), JSON.stringify(pv));
+
+// Records and objects as a record of a wider value type, and a tuple in a union.
+const ids: [{ id: number }, string] = [{ id: 4 }, "s"];
+const iv: readonly ({ readonly [k: string]: number | string } | string)[] = ids;
+ids[0].id = 9;
+const first = iv[0];
+if (typeof first !== "string") {
+  console.log(first["id"], Object.keys(first).join(), "id" in first, "no" in first);
+}
+const inside: [[number, number], string] = [[1, 2], "x"];
+const nv: readonly ((readonly number[]) | string)[] = inside;
+inside[0][1] = 5;
+console.log(JSON.stringify(nv));
+
+// Held in fields, maps and generators, and taken by async code.
+class Query {
+  constructor(readonly key: readonly Json[]) {}
+}
+
+const store: { t: [string, number[]] } = { t: ["s", [1]] };
+const q = new Query(store.t);
+const cache = new Map<string, readonly Json[]>();
+cache.set("k", store.t);
+store.t[1].push(2);
+console.log(show(q.key), show(cache.get("k")!));
+
+async function* each(): AsyncGenerator<readonly Json[]> {
+  for (const p of pairs) {
+    yield p;
+  }
+}
+
+async function later(k: readonly Json[]): Promise<string> {
+  await null;
+  return show(k);
+}
+
+for await (const k of each()) {
+  console.log(k.length, await later(k));
+}

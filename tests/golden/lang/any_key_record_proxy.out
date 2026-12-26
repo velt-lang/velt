@@ -1,0 +1,17 @@
+2
+6 true
+1
+get 3
+set 3
+set true
+get 3
+set 3
+get 3
+has 3
+del true
+set Symbol(q)
+get Symbol(q)
+1
+20 20 true
+42
+false

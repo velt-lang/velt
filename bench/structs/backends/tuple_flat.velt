@@ -1,0 +1,21 @@
+// tuple_struct.velt without the calls and their tuples.
+function run(n: number): number {
+  let x = 1;
+  let y = 0.5;
+  let s = 0;
+  for (let i = 0; i < n; i++) {
+    const nx = x * 0.6 - y * 0.8;
+    y = x * 0.8 + y * 0.6;
+    x = nx;
+    let lo = x;
+    let hi = y;
+    if (!(x < y)) {
+      lo = y;
+      hi = x;
+    }
+    s += hi - lo;
+  }
+  return s;
+}
+
+console.log(run(10000000));

@@ -1,7 +1,8 @@
 // velt/lang/hooks (internal): whether a collection of the cycle collector is due, asked before each
-// `new` of a tracked class in the program's own code, and held off while a drop runs code of the
-// program (cycles.velt). A module of its own, compiled with the program, so that the test is
-// inlined there: the collector is a prebuilt object, which shares this module's thread-local word.
+// `new` of a tracked class in the program's own code and each call that copies its captures, and
+// held off while a drop runs code of the program (cycles.velt). A module of its own, compiled with
+// the program, so that the test is inlined there: the collector is a prebuilt object, which shares
+// this module's thread-local word.
 
 import { hookCall, inline } from "velt/lang/intrinsics";
 
@@ -15,7 +16,10 @@ export const STATE = new ThreadLocal<u64>(0);
 export const DUE: u64 = 1;
 const HELD: u64 = 2;
 
-/** Before a `new` of a tracked class in the program's own code: collects if a collection is due. */
+/**
+ * Before a `new` of a tracked class in the program's own code, or a call's copy of its captures:
+ * collects if a collection is due.
+ */
 @inline("always")
 export function cycleSafepoint(): void {
   if (STATE.get() === DUE) {

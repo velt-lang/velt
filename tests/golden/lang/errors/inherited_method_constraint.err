@@ -1,0 +1,2 @@
+inherited_method_constraint.velt:9:29: error: the type `string` does not satisfy the constraint `f64`
+  = note: required by `K extends f64` of method `pick`

@@ -120,7 +120,8 @@ impl Loader {
         self.modules.push(SourceModule {
             path,
             is_std,
-            is_dependency: false,
+            package: None,
+            worker_class: Default::default(),
             extra: false,
             file: id,
             ast,

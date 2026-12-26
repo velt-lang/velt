@@ -537,6 +537,7 @@ impl PB {
             freezable: Default::default(),
             disposed_explicitly: Default::default(),
             changes_held: Default::default(),
+            closure_changes: Default::default(),
             runs_code: Default::default(),
             code_written: Default::default(),
             code_writes_values: false,
@@ -558,9 +559,12 @@ impl PB {
             generator_throw: false,
             nothing_slots: false,
             any_calls_throw: false,
+            refusals_caught: false,
             proxy_field_errors: false,
             any_generators: false,
+            any_generator_casts: false,
             closes_delegates: false,
+            gives_cause: false,
             object: None,
             function: None,
             unknown: None,
@@ -588,7 +592,9 @@ impl PB {
             added_keys: Default::default(),
             extra_keys: Default::default(),
             extra_sources: Default::default(),
+            any_rejecting: Default::default(),
             source_members: Default::default(),
+            symbol_members: Default::default(),
         }
     }
 }

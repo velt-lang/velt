@@ -28,7 +28,7 @@ impl Ctx<'_> {
         let at = d.labels.first().map_or(Span::DUMMY, |l| l.span);
         let own = |s: &Span| {
             let module = self.modules.iter().find(|m| m.file == s.file);
-            module.is_some_and(|m| !m.is_std && !m.is_dependency)
+            module.is_some_and(|m| !m.is_std && !m.is_dependency())
         };
         self.catch_spans.iter().any(own).then(|| {
             let msg = "a `catch` misses what a proxy's trap throws through this function";
@@ -40,12 +40,13 @@ impl Ctx<'_> {
     }
 
     /// The seeds to check the program with again when this check counted a typed proxy's field
-    /// read as throwing and reports errors (module docs): the reads throw nothing in the
-    /// functions refused as values not turned off yet, or else anywhere. What the checks so far
-    /// found may rest on their errors, so the next check starts over.
+    /// read, or a write its object may refuse, as throwing and reports errors (module docs): they
+    /// throw nothing in the functions refused as values not turned off yet, or else anywhere. What
+    /// the checks so far found may rest on their errors, so the next check starts over.
     pub(crate) fn without_proxy_fields(&self) -> Option<super::FnTypeSeeds> {
         let s = &self.fn_sites;
-        let again = s.proxy_fields && !s.seeds.proxy_fields_off && crate::error_count(self) > 0;
+        let counted = s.proxy_fields || s.view_refusals;
+        let again = counted && !s.seeds.proxy_fields_off && crate::error_count(self) > 0;
         if !again {
             return None;
         }

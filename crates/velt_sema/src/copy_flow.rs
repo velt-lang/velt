@@ -146,6 +146,7 @@ pub(crate) fn keeps_nothing(i: Intrinsic) -> bool {
             | Intrinsic::KeyEq
             | Intrinsic::IncludesEq
             | Intrinsic::Hash
+            | Intrinsic::HashBySecret
             | Intrinsic::Clone
             | Intrinsic::AnyStrictEq
             | Intrinsic::AnyLooseEq
@@ -153,11 +154,15 @@ pub(crate) fn keeps_nothing(i: Intrinsic) -> bool {
             | Intrinsic::AnyTruthy
             | Intrinsic::AnyTag
             | Intrinsic::AnyUnboundMethod
+            | Intrinsic::AnyHasAccessor
             | Intrinsic::AnyToNumber
             | Intrinsic::Identity
             | Intrinsic::ToAny
             | Intrinsic::InspectNested
             | Intrinsic::IsTypedProxy
+            | Intrinsic::KeepsKeys
+            | Intrinsic::KeptKey
+            | Intrinsic::SpreadClaims
             | Intrinsic::IsExactClass
             | Intrinsic::AnyReflectInfo
             | Intrinsic::AnyReflectCount
@@ -173,6 +178,7 @@ fn reads_receiver(i: Intrinsic) -> bool {
     matches!(
         i,
         Intrinsic::AnyGet
+            | Intrinsic::AnyAccessor
             | Intrinsic::AnyIndex
             | Intrinsic::AnyHas
             | Intrinsic::AnyKeys
@@ -180,6 +186,8 @@ fn reads_receiver(i: Intrinsic) -> bool {
             | Intrinsic::AnySet
             | Intrinsic::AnySetIndex
             | Intrinsic::AnyIsList
+            | Intrinsic::AnyRecordSymbols
+            | Intrinsic::AnySymbolField
             | Intrinsic::AnyIsArray
             | Intrinsic::AnyTo
             | Intrinsic::AnyToExact
