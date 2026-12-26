@@ -1,0 +1,53 @@
+// check: no leaks
+// The value of a `WeakMap` entry is a function that captures the entry's key: directly, and through
+// the wrapper that fits it to a function type that may throw. Both entries go with their key, while
+// the program runs: the keys count themselves as they go (#2688).
+type Wide = (x: number) => number throws Error;
+
+let gone = 0;
+
+class Key {
+  n = 1;
+  [Symbol.dispose](): void {
+    gone += 1;
+  }
+}
+
+const plain = new WeakMap<Key, (x: number) => number>();
+const wide = new WeakMap<Key, Wide>();
+
+function throughPlain(i: number): number {
+  const k = new Key();
+  const f = (x: number): number => {
+    k.n += x;
+    return k.n;
+  };
+  plain.set(k, f);
+  return plain.get(k)!(i);
+}
+
+function throughWide(i: number): number {
+  const k = new Key();
+  const f = (x: number): number => {
+    k.n += x;
+    return k.n;
+  };
+  wide.set(k, f);
+  try {
+    return wide.get(k)!(i);
+  } catch {
+    return -1;
+  }
+}
+
+let sum = 0;
+for (let i = 0; i < 100; i++) {
+  sum += throughPlain(i);
+}
+console.log("plain", sum, "keys gone", gone);
+sum = 0;
+gone = 0;
+for (let i = 0; i < 100; i++) {
+  sum += throughWide(i);
+}
+console.log("widened", sum, "keys gone", gone);
