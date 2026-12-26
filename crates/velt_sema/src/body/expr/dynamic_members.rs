@@ -227,7 +227,7 @@ impl FnCx<'_, '_> {
     }
 
     /// Is `t` a type declared with `struct` (an interface of fields alone is stored as one)?
-    fn is_struct(&self, t: TyId) -> bool {
+    pub(super) fn is_struct(&self, t: TyId) -> bool {
         let TyKind::Adt(d, _) = self.cx.ty.kind(t) else {
             return false;
         };
