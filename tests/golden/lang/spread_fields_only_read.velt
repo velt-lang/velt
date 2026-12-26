@@ -1,0 +1,80 @@
+// check: no leaks
+// An object literal given to a function whose parameter has no place for a field that it spreads
+// (`open({ ...defaults, port })`), where the function only reads fields: nothing can tell that the
+// object lacks the field, whatever the program prints of that type elsewhere (#6344).
+type Options = { host: string; port: number };
+const defaults = { host: "local", port: 1, verbose: true };
+const shown: Options = { host: "z", port: 9 };
+console.log(shown, JSON.stringify([shown]));
+
+const url = (o: Options): string => `${o.host}:${o.port}`;
+function passed(o: Options): string {
+  const same = o;
+  return url(same);
+}
+console.log(url({ ...defaults, port: 2 }), passed({ ...defaults, port: 3 }));
+
+function parts({ host, port }: Options): string {
+  return host + port;
+}
+async function later(o: Options): Promise<number> {
+  await Promise.resolve();
+  return o.port;
+}
+console.log(parts({ ...defaults }), await later({ ...defaults, port: 4 }));
+
+function maybe(o?: Options): string {
+  if (!o) return "none";
+  return o.host + (o?.port ?? 0);
+}
+function given(o: Options = shown): string {
+  const { host } = o;
+  return host;
+}
+console.log(maybe({ ...defaults, port: 5 }), maybe(), given({ ...defaults }), given());
+
+class Client {
+  port: number;
+  constructor(o: Options) {
+    this.port = o.port;
+  }
+  moved(o: Options): number {
+    o.port += this.port;
+    return o.port;
+  }
+}
+const client = new Client({ ...defaults, port: 6 });
+console.log(client.port, client.moved({ ...defaults, port: 7 }));
+
+function kept(o: Options): () => string {
+  return () => o.host + o.port;
+}
+console.log(kept({ ...defaults, port: 8 })());
+
+// Tests whether it is there read nothing else either.
+class Port {
+  static of(o?: Options): number {
+    return o?.port ?? 0;
+  }
+}
+function big(o: Options): boolean {
+  if (o && o.port > 8) {
+    return true;
+  }
+  return false;
+}
+console.log(Port.of({ ...defaults, port: 9 }), Port.of(), big({ ...defaults, port: 10 }));
+
+// Returned, where each call only reads fields of the result.
+function made(port: number): Options {
+  return { ...defaults, port };
+}
+const local = (): Options => ({ ...defaults });
+async function soon(): Promise<Options> {
+  await Promise.resolve();
+  return { ...defaults, port: 12 };
+}
+const m = made(11);
+m.port++;
+const { host } = local();
+console.log(m.port, made(3).port, host, local().port, (await soon()).port);

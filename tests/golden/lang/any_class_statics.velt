@@ -1,0 +1,94 @@
+// check: no leaks
+// The static members of a class held as `any` (#5478): methods, also ones that use `this`, take
+// defaults and rest parameters, throw or await; fields read, written and listed; inherited ones; `in`,
+// `Object.keys`, a computed key, `x.constructor`, and a registry of classes made with `new`.
+class Shape {
+  static kind = "shape";
+  static made = 0;
+  static readonly VERSION = "1.0";
+  static area: (x: number) => number = (x) => x * 2;
+  static all: string[] = [];
+  static #hidden = 7;
+
+  constructor(public size = 0) {}
+
+  static create(size: number): Shape {
+    Shape.made++;
+    return new Shape(size);
+  }
+
+  static describe(): string {
+    return this.kind + Shape.#hidden;
+  }
+
+  static join(first: string, sep: string = "-", ...rest: number[]): string {
+    return first + sep + rest.join();
+  }
+
+  static fail(what: string): never {
+    throw new Error("no " + what);
+  }
+
+  static async load(name: string): Promise<string> {
+    await null;
+    return "loaded " + name;
+  }
+
+  static id<T>(x: T): T {
+    return x;
+  }
+}
+
+class Circle extends Shape {
+  static kind = "circle";
+
+  static create(size: number): Circle {
+    Shape.made++;
+    return new Circle(size * 10);
+  }
+}
+
+const k: any = Shape;
+console.log(k.create(3).size, k.kind, k.made, k.VERSION, k.name);
+console.log(k.describe(), k.join("a"), k.join("a", "+", 1, 2), k.area(4), k.id("same"));
+k.made = 40;
+k.create(1);
+console.log(Shape.made, k.made);
+k.all.push("pushed");
+k.area = (x: number) => x + 100;
+console.log(Shape.all, Shape.area(1), k.area(2));
+k.all = ["new"];
+console.log(Shape.all.join());
+
+try {
+  k.fail("luck");
+} catch (e) {
+  console.log((e as Error).message);
+}
+
+try {
+  k.missing();
+} catch (e) {
+  console.log((e as Error).message);
+}
+
+const key: string = "ki" + "nd";
+console.log(k[key], "create" in k, "kind" in k, "nope" in k, k.nope, typeof k.create);
+console.log(Object.keys(k).join(), k.create === k.create, k === Shape);
+const { VERSION, join } = k;
+console.log(VERSION, join("b"));
+const c: any = Circle;
+console.log(c.create(2).size, c.kind, c.made, c.join("c"), Object.keys(c).join());
+
+const registry: Record<string, any> = { Shape, Circle };
+
+for (const name in registry) {
+  const cls = registry[name];
+  console.log(name, cls.create(1).size, new cls(6).size, cls.kind);
+}
+
+const x: any = new Circle(1);
+console.log(x.constructor.create(3).size, x.constructor.VERSION);
+k.extra = "added";
+console.log(k.extra, Object.keys(k).join());
+k.load("late").then((s: string) => console.log(s));

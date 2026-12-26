@@ -1,0 +1,131 @@
+// check: no leaks
+// check: also with VELT_THREADS=1
+// check: also with VELT_THREADS=4
+// Closures that change what they captured, thrown to another task by one that is over: each more
+// than once in the thrown value, beside what they change, or through a closure they call. They go
+// along with one copy of the variable, which nothing holds any more where they were made.
+async function list(): Promise<number, any> {
+  await Promise.resolve();
+  const items: number[] = [];
+  const add = async () => {
+    items.push(1);
+    return items.length;
+  };
+  throw { a: add, b: add, items } as any;
+}
+
+async function variable(): Promise<number, any> {
+  await Promise.resolve();
+  let n = 0;
+  const one = async () => {
+    n++;
+    return n;
+  };
+  const ten = async () => {
+    n += 10;
+    return n;
+  };
+  throw { a: one, b: one, c: ten, d: ten } as any;
+}
+
+async function object(): Promise<number, any> {
+  await Promise.resolve();
+  const s = { n: 0 };
+  const one = async () => {
+    s.n++;
+    return s.n;
+  };
+  const ten = async () => {
+    s.n += 10;
+    return s.n;
+  };
+  throw { a: one, b: one, c: ten, d: ten } as any;
+}
+
+async function nested(): Promise<number, any> {
+  await Promise.resolve();
+  let n = 0;
+  const inner = async () => {
+    n++;
+    return n;
+  };
+  const outer = async () => {
+    await inner();
+    n += 5;
+    return n;
+  };
+  throw { outer, again: outer, inner } as any;
+}
+
+async function plain(): Promise<number, any> {
+  await Promise.resolve();
+  let n = 0;
+  const bump = () => {
+    n++;
+  };
+  const f = async () => {
+    bump();
+    return n;
+  };
+  const g = async () => {
+    bump();
+    bump();
+    return n;
+  };
+  throw { f, f2: f, g, g2: g } as any;
+}
+
+async function shadowed(): Promise<number, any> {
+  await Promise.resolve();
+  let n = 1;
+  {
+    let n = 5;
+    const f = async () => {
+      n++;
+      return n;
+    };
+    const get = async () => n;
+    throw { f, f2: f, get } as any;
+  }
+}
+
+async function main(): Promise<void> {
+  try {
+    await spawn(list());
+  } catch (e) {
+    const x = e as any;
+    console.log(await x.a(), await x.b(), x.items.length);
+  }
+  try {
+    await spawn(variable());
+  } catch (e) {
+    const x = e as any;
+    console.log(await x.a(), await x.b(), await x.c(), await x.d());
+  }
+  try {
+    await spawn(object());
+  } catch (e) {
+    const x = e as any;
+    console.log(await x.a(), await x.b(), await x.c(), await x.d());
+  }
+  try {
+    await spawn(nested());
+  } catch (e) {
+    const x = e as any;
+    console.log(await x.outer(), await x.again(), await x.inner());
+  }
+  try {
+    await spawn(plain());
+  } catch (e) {
+    const x = e as any;
+    console.log(await x.f(), await x.f2(), await x.g(), await x.g2());
+  }
+  try {
+    await spawn(shadowed());
+  } catch (e) {
+    const x = e as any;
+    console.log(await x.f(), await x.f2(), await x.get());
+  }
+}
+
+main();

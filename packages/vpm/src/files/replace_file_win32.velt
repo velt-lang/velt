@@ -1,21 +1,28 @@
-// vpm (internal): the `#replace-file` variant of Windows (package.velt `imports`). Windows refuses a
-// rename over a file that is open, if only for the moment another request of a registry or a virus
-// scanner reads it.
+// vpm (internal): the `#replace-file` variant of Windows (package.velt `imports`). Windows refuses
+// `renameSync` (`MoveFileExW`) over a file that is open, if only for the moment another request of a
+// registry reads it. A rename with POSIX semantics isn't refused; it takes the file's name while its
+// readers go on with the old one.
 
 import { renameSync } from "velt/fs";
 import { isDirectory } from "./kind";
+import { posixRename } from "./posix_rename_win32";
 import { retryBusy } from "./retry_busy";
 
 declare c("c") function Sleep(ms: u32): void;
 
 /**
- * Renames `from` to `to`, over the file that is there. While that file is open it tries again, for
- * 1.3 seconds at most. The thread waits meanwhile: whoever has the file open is on another one.
+ * Renames `from` to `to`, over the file that is there. Where that isn't done with POSIX semantics (a
+ * file system without them, or a file opened by a program that lets nobody delete it, such as a
+ * virus scanner) it tries again while the file is open, for about two seconds at most. The thread
+ * waits meanwhile: whoever has the file open is on another one.
  */
 export function replaceFile(from: string, to: string): void {
   if (isDirectory(to)) {
     // Never replaced: no reason to wait.
     renameSync(from, to);
+    return;
+  }
+  if (posixRename(from, to) == 0) {
     return;
   }
   retryBusy(

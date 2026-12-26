@@ -15,6 +15,9 @@ pub(crate) fn analyze(
     if crate::field_inference::starts_over(cx) || cx.load_refused() {
         return None;
     }
+    if cx.objects.endless {
+        return None;
+    }
     // A check that keeps itself keeps this point too, once the generated code is checked: a
     // reload checks edited bodies again from here and runs the rest (`reanalyze`), the
     // generated code's check only when the edit demands other instances of it.
@@ -22,7 +25,7 @@ pub(crate) fn analyze(
         before_generated(cx);
         generated_phase(cx);
         // What the phase demanded last; nothing when it had no generated code to check.
-        cx.kept_demand = cx.gen.binding.last_found.clone();
+        cx.for_reload.kept_demand = cx.gen.binding.last_found.clone();
         kept::stash(cx);
         analyze_after_phase(cx);
     } else {
@@ -74,7 +77,7 @@ pub(crate) fn error_count(cx: &ctx::Ctx) -> usize {
 /// throws inferred and moves checked ([`analyze_after_bodies`]).
 pub(crate) fn analyze_bodies(cx: &mut ctx::Ctx) {
     check_definitions(cx);
-    if crate::field_inference::starts_over(cx) || cx.load_refused() {
+    if crate::field_inference::starts_over(cx) || cx.load_refused() || cx.objects.endless {
         return;
     }
     analyze_after_bodies(cx);
@@ -103,6 +106,7 @@ fn check_definitions(cx: &mut ctx::Ctx) {
         return;
     }
     timings::pass("body::check_bodies", || body::check_bodies(cx));
+    crate::field_inference::converted_partials(cx);
 }
 
 /// What follows the bodies' check: generated code, ownership and throws inferred, moves checked.
@@ -112,10 +116,12 @@ fn analyze_after_bodies(cx: &mut ctx::Ctx) {
     analyze_after_phase(cx);
 }
 
-/// What the checked bodies make of the program that generated code reads: the entries of generic
-/// methods called through `any`, and the key orders. Kept with the check: a reload asks whether an
-/// edit changes them ([`before_generated_differs`]).
+/// What the checked bodies make of the program that generated code reads: the implementations a
+/// wider bound implies, the entries of generic methods called through `any`, and the key orders.
+/// Kept with the check: a reload asks whether an edit changes the last two
+/// ([`before_generated_differs`]), and makes the first again (`analyze_after_phase`).
 fn before_generated(cx: &mut ctx::Ctx) {
+    cx.make_implied();
     crate::any_defaults::method_calls::generic_entries(cx);
     // Before generated code reads the key orders.
     key_order_writes::note_dynamic_writes(cx);
@@ -123,8 +129,8 @@ fn before_generated(cx: &mut ctx::Ctx) {
 
 /// Would [`before_generated`] make something else of the bodies as they are now?
 pub(crate) fn before_generated_differs(cx: &mut ctx::Ctx) -> bool {
-    crate::any_defaults::method_calls::called(cx) != cx.any_called_methods
-        || key_order_writes::dynamic_orders(cx) != cx.dynamic_orders
+    crate::any_defaults::method_calls::called(cx) != cx.for_reload.any_called_methods
+        || key_order_writes::dynamic_orders(cx) != cx.for_reload.dynamic_orders
 }
 
 /// The generated code collected, checked and bound ([`generated::phase`]).
@@ -150,6 +156,10 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     // from std's unit may carry its stage's.
     cx.copies_checked = false;
     timings::pass("global_this::check_sites", || global_this::check_sites(cx));
+    // Before the passes that read conversions, and after every body is made.
+    timings::pass("fits_made::strip_unmade", || {
+        crate::fits_made::strip_unmade(cx)
+    });
     timings::pass("module_scripts::declare", || module_scripts::declare(cx));
     timings::pass("any_defaults::arrows", || {
         crate::any_defaults::arrows::default_fns(cx)
@@ -157,6 +167,7 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     timings::pass("make_dynamic_impls", || {
         body::expr::dynamic_fn_views::make_dynamic_impls(cx)
     });
+    cx.make_implied();
     // Every implementation exists now: those of interfaces whose methods are written get their
     // method setters (`iface_method_writes`).
     cx.finish_method_setters();
@@ -225,6 +236,7 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     });
     timings::pass("replaced_holders::check", || replaced_holders::check(cx));
     timings::pass("gpu::check", || crate::gpu::check(cx));
+    kept_const_reads::at_uses(cx);
     cx.module_slots = module_state::order(cx);
     // Over the std code the program has, in one context too (`lazy_std::program_walk`, #5128).
     timings::pass("module_state::check_locked_access", || {
@@ -295,6 +307,9 @@ fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::U
     });
     timings::pass("ownership::check_spawned_changes", || {
         ownership::check_spawned_changes(cx)
+    });
+    timings::pass("ownership::check_changes_after_handover", || {
+        ownership::check_changes_after_handover(cx)
     });
     let weak = timings::pass("ownership::check_locked", || ownership::check_locked(cx));
     timings::pass("ownership::record_changed_captures", || {
