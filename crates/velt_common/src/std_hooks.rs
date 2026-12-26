@@ -732,7 +732,7 @@ with_outside_hooks! {
     /// The same where an error has nowhere to go: it ends the process as uncaught.
     proxy_tag_uncaught => lang_hooks_proxy_walk, "proxyTagUncaught", sig((move any) -> string);
     /// `tag`, a class's own, but for a proxy whose `get` trap gave none.
-    proxy_own_tag => lang_hooks_proxy_walk, "proxyOwnTag", sig((&any, move string) -> string);
+    proxy_own_tag => lang_hooks_proxy_walk, "proxyOwnTag", sig((move any, move string) -> string);
     /// `tag`, a `Date`'s, an `Error`'s or a `RegExp`'s, but for a proxy.
     proxy_kind_tag => lang_hooks_proxy_walk, "proxyKindTag", sig((&any, move string) -> string);
     /// `Array.isArray(o)` of an `any` where proxies exist (`object_builtins.rs`, `dynamic*.rs`).
