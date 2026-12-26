@@ -510,6 +510,7 @@ fn run_from<'m>(
         cx.for_reload.rounds_warned = true;
         cx.diags.push(w);
     }
+    throws::thrown_sets::write(&mut cx);
     Some(Ok((cx, entry, generated)))
 }
 

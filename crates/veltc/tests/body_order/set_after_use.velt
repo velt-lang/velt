@@ -1,0 +1,21 @@
+class A extends Error {}
+
+const h: { f: () => void } = { f: () => {} };
+
+function use() {
+  try {
+    h.f();
+  } catch (e) {
+    return e instanceof A ? "A" : "no";
+  }
+  return "none";
+}
+
+function set() {
+  h.f = () => {
+    throw new A("x");
+  };
+}
+
+set();
+console.log(use());
