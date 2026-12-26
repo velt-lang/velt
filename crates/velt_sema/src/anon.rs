@@ -442,6 +442,7 @@ impl Ctx<'_> {
         }
         let d = self.new_anon_def(&norm, params.len(), module);
         self.anon.insert(norm.clone(), d);
+        self.note_instances(d);
         if norm.iter().any(|f| f.readonly) {
             let plain: Vec<ShapeField> = norm
                 .iter()
@@ -481,6 +482,7 @@ impl Ctx<'_> {
             return None;
         }
         if let Some(&f) = self.objects.frozen.get(&d) {
+            self.note_shared_shape(f, module);
             return Some(self.ty.intern(TyKind::Adt(f, vec![])));
         }
         let fields: Vec<ShapeField> = a

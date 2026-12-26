@@ -26,7 +26,7 @@ impl Cx<'_> {
     /// Does `def` keep the object its parameter `i` refers to? Memoized. (Not asked in `velt dev`,
     /// which keeps answers over an edit.)
     pub(super) fn keeps_param(&mut self, def: DefId, i: u32) -> bool {
-        record::answer("keeps_param", (def, i), || {
+        record::answer("keeps_param", (def, i), |_| {
             if let Some(&k) = self.kept_params.get(&(def, i)) {
                 return k;
             }

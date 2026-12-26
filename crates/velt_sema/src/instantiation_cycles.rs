@@ -288,7 +288,7 @@ fn param_calls(cx: &mut Ctx, p: &ParamCall) -> Vec<(DefId, Vec<TyId>)> {
         }
     }
     let mut out = vec![];
-    for imp in cx.impls.iter().filter(|i| i.iface == p.iface) {
+    for imp in (cx.impls.iter()).filter(|i| i.iface == p.iface && cx.has_impl(i)) {
         let Some(&m) = imp.methods.get(p.slot as usize) else {
             continue;
         };

@@ -126,10 +126,24 @@ pub(super) struct Scan {
 
 impl Written {
     pub(super) fn add(&mut self, s: &Scan) {
-        self.classes.extend(s.classes.iter().cloned());
-        self.plain.extend(s.plain.iter().cloned());
-        self.names.extend(s.names.iter().cloned());
-        self.moved.extend(s.moved.iter().cloned());
+        // A name is copied the first time: most are written in many places.
+        for c in &s.classes {
+            if !self.classes.contains(c) {
+                self.classes.insert(c.clone());
+            }
+        }
+        let sets = [
+            (&mut self.plain, &s.plain),
+            (&mut self.names, &s.names),
+            (&mut self.moved, &s.moved),
+        ];
+        for (set, names) in sets {
+            for n in names {
+                if !set.contains(n) {
+                    set.insert(n.clone());
+                }
+            }
+        }
         self.tuples |= s.tuples;
         self.keyed |= s.keyed;
     }
@@ -164,7 +178,7 @@ impl<'h> Cx<'h> {
     }
 
     pub(super) fn field_written_as(&mut self, base: TyId, index: u32, moves: bool) -> bool {
-        super::record::answer("field_written", (base, index, moves), || {
+        super::record::answer("field_written", (base, index, moves), |_| {
             self.find_field_written(base, index, moves)
         })
     }
@@ -176,7 +190,7 @@ impl<'h> Cx<'h> {
     /// May a call of a function value, or of a method chosen at run time, that isn't known give
     /// field `index` of a value of type `base` another value (loose.rs)?
     pub(in crate::lower) fn loose_may_write(&mut self, base: TyId, index: u32) -> bool {
-        super::record::answer("loose_may_write", (base, index), || {
+        super::record::answer("loose_may_write", (base, index), |_| {
             self.written_in(base, index, true, |w| &w.loose) || self.written_late(base, index)
         })
     }
@@ -193,7 +207,7 @@ impl<'h> Cx<'h> {
             return true;
         }
         if self.field_writes.is_none() {
-            self.field_writes = Some(Rc::new(self.scan_field_writes()));
+            self.field_writes = Some(Rc::new(super::record::table(|o| self.scan_field_writes(o))));
         }
         let Some(writes) = self.field_writes.clone() else {
             return true;
@@ -276,9 +290,9 @@ impl<'h> Cx<'h> {
 
     /// [`Self::value_param_bits`] of a call of `def`.
     pub(super) fn value_param_bits_of(&mut self, def: DefId, args: usize) -> u64 {
-        super::record::answer("value_params", (def, args), || {
+        super::record::answer("value_params", (def, args), |o| {
             let hir = self.hir;
-            let of = || Rc::new(velt_sema::value_params::of_program(hir.program()));
+            let of = || Rc::new(velt_sema::value_params::of_program(hir.program(o)));
             let params = self.value_params.get_or_insert_with(of);
             params.of_args(def, args)
         })
@@ -322,7 +336,7 @@ impl<'h> Cx<'h> {
     /// promise's task and a type parameter may hold anything; inside a generic type, the type
     /// arguments stand for its parameters.
     pub(in crate::lower) fn drops_dispose(&mut self, t: TyId) -> bool {
-        super::record::answer("drops_dispose", t, || self.find_drops_dispose(t))
+        super::record::answer("drops_dispose", t, |_| self.find_drops_dispose(t))
     }
 
     /// [`Self::held_fn`] of the expression at `at` (keep/again.rs).
@@ -333,7 +347,7 @@ impl<'h> Cx<'h> {
 
     /// What the callee or argument `e` of a call is known to be, when it is a function.
     fn held_fn(&mut self, e: &hir::Expr) -> Option<Held> {
-        super::record::answer("held_fn", e.span, || {
+        super::record::answer("held_fn", e.span, |_| {
             let hir = self.hir;
             // A default argument is of its declaration's file, and in the function that leaves it out.
             if let Some(hir::Def::Fn(f)) = self.cur_def.map(|d| hir.def(d)) {
@@ -346,7 +360,8 @@ impl<'h> Cx<'h> {
     fn known_calls(&mut self) -> &KnownCalls {
         let hir = self.hir;
         if self.known_calls.is_none() {
-            let known = KnownCalls::of(hir, self.reassigned());
+            let reassigned = self.reassigned();
+            let known = super::record::table(|o| KnownCalls::of(hir, reassigned, o));
             self.known_calls = Some(Rc::new(known));
         }
         let Some(known) = &self.known_calls else {

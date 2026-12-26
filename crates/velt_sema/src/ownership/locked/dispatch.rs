@@ -18,9 +18,10 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 
 use super::super::local_async::targets::{
-    method_name, targets_by_name, targets_for, Literals, Target,
+    method_name, targets_by_name, targets_for, ByName, Literals, Target,
 };
 use super::hidden::Hidden;
+use super::of_unit::Holding;
 use crate::ctx::Ctx;
 use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, TyId};
 
@@ -56,17 +57,22 @@ pub(super) struct Dispatch {
     hidden: FxHashMap<Span, Vec<(DefId, usize)>>,
     /// The closures made in the bodies resolved, whose captures the summaries ask for.
     pub(super) made: FxHashSet<DefId>,
+    /// The bodies resolved that name no function as a value.
+    nameless: FxHashSet<DefId>,
 }
 
 impl Dispatch {
     /// `from` (every function when `None`), every function those call by name and every
     /// function their dispatched calls may run, directly or through others; and the targets of
-    /// the dispatched calls in those bodies. Before any body is taken out of `cx.defs`.
+    /// the dispatched calls in those bodies, but for the bodies `kept` has the summary of, which
+    /// nothing looks into. Before any body is taken out of `cx.defs`.
     pub(super) fn reach(
         cx: &Ctx,
         from: Option<FxHashSet<DefId>>,
+        kept: &Holding,
     ) -> (Option<FxHashSet<DefId>>, Dispatch) {
         let lits: OnceCell<Literals> = OnceCell::new();
+        let by_name = ByName::default();
         let hidden = Hidden::default();
         let mut out = Dispatch {
             unit: Some(cx.ty.unit),
@@ -74,14 +80,17 @@ impl Dispatch {
         };
         let Some(from) = from else {
             for d in program_fns(cx) {
-                out.resolve(cx, (&lits, &hidden), d, &mut |_| {});
+                out.resolve(cx, (&lits, &by_name, &hidden), d, &mut |_| {});
             }
             return (None, out);
         };
         let mut todo: Vec<DefId> = from.iter().copied().collect();
         let mut seen = from;
         while let Some(d) = todo.pop() {
-            out.resolve(cx, (&lits, &hidden), d, &mut |g| {
+            if kept.get(cx, d).is_some() {
+                continue;
+            }
+            out.resolve(cx, (&lits, &by_name, &hidden), d, &mut |g| {
                 if seen.insert(g) {
                     todo.push(g);
                 }
@@ -95,13 +104,14 @@ impl Dispatch {
     fn resolve(
         &mut self,
         cx: &Ctx,
-        (lits, hidden): (&OnceCell<Literals>, &Hidden),
+        (lits, by_name, hidden): (&OnceCell<Literals>, &ByName, &Hidden),
         d: DefId,
         found: &mut dyn FnMut(DefId),
     ) {
         let Some(Some(Def::Fn(f))) = cx.defs.get(d.0 as usize) else {
             return;
         };
+        let mut nameless = true;
         crate::visit_ref::exprs(&f.body.block, &mut |e| {
             if let E::New { def, .. } = &e.kind {
                 // `new C(…)` runs `C`'s constructor, followed as a call by name is.
@@ -123,8 +133,9 @@ impl Dispatch {
                 return;
             }
             // A function given as a value (`fnAddress(neverPolled)`): a call that takes it reads
-            // its summary (`super::summary::passed_fns`).
+            // its summary (`super::gives::passed_fns`).
             if let E::FnRef(g, _) = &e.kind {
+                nameless = false;
                 found(*g);
                 return;
             }
@@ -149,7 +160,7 @@ impl Dispatch {
             let t = match targets_for(cx, lits, callee, recv) {
                 Some(t) => t,
                 None => {
-                    let Some(t) = targets_by_name(cx, lits, callee, recv) else {
+                    let Some(t) = targets_by_name(cx, (lits, by_name), callee, recv) else {
                         return;
                     };
                     self.by_name.insert(e.span);
@@ -171,6 +182,9 @@ impl Dispatch {
             }
             self.calls.insert(e.span, t);
         });
+        if nameless {
+            self.nameless.insert(d);
+        }
     }
 
     /// The methods the dispatched call at `span` may run, with how many of its arguments each
@@ -214,16 +228,34 @@ impl Dispatch {
         args: Vec<Expr>,
         held: &[usize],
     ) -> Result<(Callee, Vec<Expr>), Vec<Expr>> {
-        let (Some(&(c, this, ty)), Some(unit)) = (self.ctors.get(&span), self.unit) else {
+        let Some((c, this, made)) = self.ctor_object(span, &args, held) else {
             return Err(args);
         };
+        let out: Vec<Expr> = std::iter::repeat_n(made, this).chain(args).collect();
+        Ok((Callee::Def(c, vec![]), out))
+    }
+
+    /// The constructor the `new` at `span` runs, how many of its parameters (`this`) come before
+    /// `args`, and the object given for those ([`Dispatch::as_ctor_call`]).
+    pub(super) fn ctor_object(
+        &self,
+        span: Span,
+        args: &[Expr],
+        held: &[usize],
+    ) -> Option<(DefId, usize, Expr)> {
+        let (&(c, this, ty), unit) = (self.ctors.get(&span)?, self.unit?);
         let made = Expr {
             kind: E::Tuple(held.iter().filter_map(|&a| args.get(a).cloned()).collect()),
             ty: ty.unwrap_or(unit),
             span,
         };
-        let out: Vec<Expr> = std::iter::repeat_n(made, this).chain(args).collect();
-        Ok((Callee::Def(c, vec![]), out))
+        Some((c, this, made))
+    }
+
+    /// May the body of `d` name a function as a value? Not when it was looked through here and
+    /// names none.
+    pub(super) fn names_fns(&self, d: DefId) -> bool {
+        !self.nameless.contains(&d)
     }
 
     /// The unit type, the type checks give a constructor call (which makes no promise of its

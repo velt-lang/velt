@@ -14,6 +14,7 @@ use velt_sema::hir::{self, Callee, DefId, ExprKind as K, Intrinsic, LocalId, Stm
 use super::frame_envs::children;
 use super::record::{Said, Say};
 use super::whole::Whole;
+use crate::lower::record::Overview;
 
 /// What a function value is known to be.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -42,6 +43,11 @@ pub(super) struct KnownCalls {
     constants: FxHashMap<DefId, DefId>,
     /// The address of the program they were found in, which alone they are asked of.
     program: usize,
+}
+
+/// Which program `hir` is: nothing of it is read.
+fn address(hir: Whole<'_>) -> usize {
+    super::record::table(|o| std::ptr::from_ref(hir.program(o)) as usize)
 }
 
 #[derive(Default)]
@@ -78,17 +84,19 @@ impl KnownCalls {
             constants: &self.constants,
             out: &mut found,
         };
-        for d in fns {
-            if let hir::Def::Fn(f) = &hir.all_defs()[d.0 as usize] {
-                w.block(&f.body.block, f, &mut params(f));
+        super::record::table(|o| {
+            for d in fns {
+                if let hir::Def::Fn(f) = &hir.all_defs(o)[d.0 as usize] {
+                    w.block(&f.body.block, f, &mut params(f));
+                }
             }
-        }
+        });
     }
 
     /// Are these the calls of `hir`? A reload replaces the program, and the expressions of another
     /// may lie at the addresses of the old one's.
     pub(super) fn is_of(&self, hir: Whole<'_>) -> bool {
-        self.program == std::ptr::from_ref(hir.program()) as usize
+        self.program == address(hir)
     }
 
     /// Does each constant hold the function it holds in `other`?
@@ -97,10 +105,10 @@ impl KnownCalls {
     }
 
     /// Those of `hir`, whose code assigns the module variables `reassigned` as a whole.
-    pub(super) fn of(hir: Whole<'_>, reassigned: &FxHashSet<DefId>) -> KnownCalls {
+    pub(super) fn of(hir: Whole<'_>, reassigned: &FxHashSet<DefId>, o: Overview<'_>) -> KnownCalls {
         let mut constants = FxHashMap::default();
         let mut found = Found::default();
-        for (i, def) in hir.all_defs().iter().enumerate() {
+        for (i, def) in hir.all_defs(o).iter().enumerate() {
             let d = DefId(i as u32);
             match def {
                 hir::Def::Global(g) => {
@@ -115,7 +123,7 @@ impl KnownCalls {
         KnownCalls {
             found: RefCell::new(found),
             constants,
-            program: std::ptr::from_ref(hir.program()) as usize,
+            program: address(hir),
         }
     }
 }

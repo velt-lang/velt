@@ -17,6 +17,6 @@ impl FnLower<'_, '_> {
                 .map_or(0, |(_, n)| *n),
             _ => 0,
         };
-        Operand::Const(Const::Int(n as i128), self.vty(ty))
+        Operand::Const(Const::int(n as i128), self.vty(ty))
     }
 }

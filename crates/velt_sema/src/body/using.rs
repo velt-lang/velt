@@ -8,8 +8,8 @@
 //!   block is left by an error, one the hook throws too leaves as a `SuppressedError` holding
 //!   both (`dispose_after`). A value something else still holds keeps its hook for its last
 //!   drop (the drop glue, where an error is uncaught), as before. So does one of a generator that
-//!   is closed or dropped at a `yield`, where an error has nowhere to go; everywhere else a
-//!   generator disposes as a function does (`generators.rs` `unless_stopped`).
+//!   is dropped at a `yield`, where an error has nowhere to go; everywhere else, also where it is
+//!   closed, a generator disposes as a function does (`generators.rs` `unless_stopped`).
 //!   A value of an interface is disposed as JavaScript does, at the end of the block whoever else
 //!   holds it, by a call of the method.
 //! - `await using x = e;` with `[Symbol.asyncDispose]()` is desugared the same way: the rest of

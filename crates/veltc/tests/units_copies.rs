@@ -22,7 +22,7 @@ fn check(src: &str, units: Option<&str>) -> (bool, Vec<String>) {
         .env_remove("VELT_STD_SUMMARY_EAGER");
     match units {
         Some(mode) => cmd.env("VELT_UNITS", mode),
-        None => cmd.env_remove("VELT_UNITS"),
+        None => cmd.env("VELT_UNITS", "off"),
     };
     let out = cmd.output().unwrap();
     let said = String::from_utf8_lossy(&out.stderr).replace('\\', "/");
@@ -88,7 +88,7 @@ fn golden(command: &str, path: &str, units: Option<&str>) -> (bool, String) {
         .env_remove("VELT_STD_SUMMARY_EAGER");
     match units {
         Some(mode) => cmd.env("VELT_UNITS", mode),
-        None => cmd.env_remove("VELT_UNITS"),
+        None => cmd.env("VELT_UNITS", "off"),
     };
     let out = cmd.output().unwrap();
     let said = String::from_utf8_lossy(&out.stderr).replace('\\', "/");

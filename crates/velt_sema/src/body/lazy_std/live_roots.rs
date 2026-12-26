@@ -49,7 +49,7 @@ pub(super) fn seed(cx: &mut Ctx) {
     if lowers {
         seed_std(cx, from);
     }
-    if cx.entry_world {
+    if cx.entry.world {
         for i in from..cx.info.len() {
             let d = DefId(i as u32);
             if crate::entries::may_be(cx, d) {
@@ -152,7 +152,7 @@ pub(super) fn seed_units(cx: &mut Ctx, base: usize, loaded: &[bool]) {
 /// ones of the loaded modules are std's, which nothing adds to).
 pub(super) fn seed_units_from(cx: &mut Ctx, from: usize) {
     cx.lazy.live.seeded = cx.info.len();
-    super::class_methods::note_cause(cx);
+    super::class_methods::note_cause_again(cx);
     cx.lazy.live.methods = None;
     let any_live_type = !cx.lazy.live.adts.is_empty();
     for i in from..cx.info.len() {
@@ -163,7 +163,8 @@ pub(super) fn seed_units_from(cx: &mut Ctx, from: usize) {
         };
         let d = DefId(i as u32);
         // A method made since for a class already live (a walk going on from an earlier one:
-        // `Error`'s `toString`) is live with it, as in [`seed`].
+        // `Error`'s `toString`) is live with it, as a walk from the roots has it when it meets the
+        // class (`super::live_types_of`), also in a check nothing lowers.
         let of_live = any_live_type && owner.is_some_and(|o| cx.lazy.live.adts.contains(&o));
         if of_live && owner.is_some_and(|o| super::class_methods::live_with(cx, o, d)) {
             mark(cx, d);
@@ -187,6 +188,9 @@ pub(super) fn seed_units_from(cx: &mut Ctx, from: usize) {
 /// (lazy std seeds only the modules it has loaded), and of those modules, the hooks no
 /// construct lists.
 pub(super) fn seed_units_named(cx: &mut Ctx, base: usize, loaded: &[bool]) {
+    if !crate::body::lazy_std::lowers(cx) {
+        return;
+    }
     let hooks = seed_hooks(cx);
     // A hook too only once its module is loaded: lazy std finds it by name in what it loaded.
     let module_of = |cx: &Ctx, d: DefId| match &cx.info[d.0 as usize] {
@@ -361,13 +365,10 @@ pub(super) fn ref_atomic(cx: &Ctx, d: DefId, args: &[TyId]) -> bool {
 /// its `T` is the `Atomic`'s parameter, which says nothing of what the `Atomic`s of live code
 /// hold. Each of those has its type where it is made or passed. The class is live already.
 pub(super) fn forget_own_atomic(cx: &Ctx, d: DefId, types: &mut Vec<TyId>, from: usize) {
-    let DefInfo::Fn(f) = &cx.info[d.0 as usize] else {
-        return;
-    };
-    let atomic = cx.prelude_adt("Atomic");
-    if f.owner.is_none() || f.owner != atomic || types.len() <= from {
+    if types.len() <= from {
         return;
     }
+    let atomic = cx.prelude_adt("Atomic");
     let own = |t: &TyId| match cx.ty.kind(*t) {
         TyKind::Adt(a, args) => {
             Some(*a) == atomic
@@ -375,6 +376,17 @@ pub(super) fn forget_own_atomic(cx: &Ctx, d: DefId, types: &mut Vec<TyId>, from:
         }
         _ => false,
     };
+    // Asked first: few definitions have it among their types, and `d`'s record may not be decoded.
+    if !types[from..].iter().any(own) {
+        return;
+    }
+    let owner = match &cx.info[d.0 as usize] {
+        DefInfo::Fn(f) => f.owner,
+        _ => None,
+    };
+    if owner.is_none() || owner != atomic {
+        return;
+    }
     let found = types.split_off(from);
     types.extend(found.into_iter().filter(|t| !own(t)));
 }

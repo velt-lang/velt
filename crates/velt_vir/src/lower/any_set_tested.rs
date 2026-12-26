@@ -5,7 +5,7 @@ use velt_sema::hir::{TyId, TyKind};
 
 use super::any_fits::Fits;
 use super::any_set::ST_REFUSED;
-use super::FnLower;
+use super::{Cx, FnLower};
 use crate::vir;
 
 impl FnLower<'_, '_> {
@@ -36,23 +36,15 @@ impl FnLower<'_, '_> {
         self.switch_to(fits);
     }
 
-    /// The first type a write to field `name` of an object of type `ty` is tested for, and its type of the field.
+    /// The first type a write to field `name` of an object of type `ty` is tested for, and its type
+    /// of the field.
     fn tested_field(&mut self, ty: TyId, name: &str) -> Option<(TyId, TyId)> {
-        let hir = self.cx.hir;
-        let tested = &hir.object_views().tested;
-        if tested.is_empty() {
-            return None;
-        }
-        let ty = self.cx.canon(ty);
-        (tested.iter()).find_map(|(s, on, f)| {
-            if f != name || self.cx.canon(*s) != ty {
-                return None;
-            }
-            let (d, _) = self.plain_adt(*on)?;
+        (self.cx.tested_for(ty, name).into_iter()).find_map(|on| {
+            let (d, _) = self.plain_adt(on)?;
             let i = (self.cx.adt_def(d).fields.iter()).position(|f| f.name == name)?;
-            let field = self.cx.member_ty(*on, i as u32);
+            let field = self.cx.member_ty(on, i as u32);
             // A tag takes what the object's field does (live_tags.rs).
-            (!self.of_literals(field)).then_some((*on, field))
+            (!self.of_literals(field)).then_some((on, field))
         })
     }
 
@@ -70,5 +62,22 @@ impl FnLower<'_, '_> {
             }
             _ => false,
         }
+    }
+}
+
+impl Cx<'_> {
+    /// The types a write to field `name` of an object of type `ty` is tested for, in order.
+    pub(super) fn tested_for(&mut self, ty: TyId, name: &str) -> Vec<TyId> {
+        let tested = self.hir.object_views().tested();
+        if tested.is_empty() {
+            return vec![];
+        }
+        super::record::answer("tested_for", (ty, name), |o| {
+            let ty = self.canon(ty);
+            (tested.all(o).iter())
+                .filter(|(s, _, f)| f == name && self.canon(*s) == ty)
+                .map(|t| t.1)
+                .collect()
+        })
     }
 }

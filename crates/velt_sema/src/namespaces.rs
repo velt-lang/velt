@@ -182,6 +182,10 @@ pub(crate) fn lookup(cx: &Ctx, module: usize, path: &[ast::Ident], at: Span) -> 
     if let Some(item) = cx.scopes[module].items.get(&key) {
         return Some(*item);
     }
+    // Std's code names none of a program's.
+    if cx.scopes[module].is_std {
+        return None;
+    }
     // A member of a global namespace another module declares (every member of a `declare
     // global` namespace is exported from it, so none is private).
     let declaring = cx.global_namespaces.get(&path[0].name)?;

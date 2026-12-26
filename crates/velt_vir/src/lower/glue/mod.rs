@@ -269,6 +269,9 @@ pub(crate) enum Glue {
     /// `err`, then the process's end with 1: one copy per error type for the frozen writes
     /// outside a `catch` that takes their error (frozen_mark.rs `frozen_fault`).
     Uncaught,
+    /// `(f: *fn)`: calls the function value `*f`, which takes and gives nothing, for a caller that
+    /// takes no error (attempt.rs `catch_unwind`).
+    CallPlain,
     /// `(src, out)`: the `any` error at `src` (taken), of a call through `any`, as the error type at
     /// `out`, or reported as uncaught (widen.rs `any_error_into`).
     AnyErrorInto,
@@ -438,6 +441,7 @@ impl Glue {
             Glue::AnyNumericOrError => "anynumericorerror",
             Glue::AnyNumberError => "anynumbererror",
             Glue::Uncaught => "uncaught",
+            Glue::CallPlain => "callplain",
             Glue::AnyErrorInto => "anyerrorinto",
             Glue::AnyNumericExact => "anynumericexact",
             Glue::AnyNumericFits => "anynumericfits",
@@ -569,7 +573,7 @@ impl Glue {
             Glue::AnyItemsFit => (vec![Ptr, Ptr], Bool),
             Glue::AnyMembersFit => (vec![Ptr, U64], Bool),
             Glue::AnyElements => (vec![Ptr, U64, U64, Ptr], U8),
-            Glue::AnyNumberError | Glue::Uncaught => (vec![Ptr], Unit),
+            Glue::AnyNumberError | Glue::Uncaught | Glue::CallPlain => (vec![Ptr], Unit),
             Glue::JsText => (vec![Ptr, Ptr], Unit),
             Glue::ObjToString => (vec![Ptr, Ptr, Bool], Bool),
         }
@@ -701,6 +705,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }
             Glue::AnyNumberError => lw.any_type_error(a(0), ty),
             Glue::Uncaught => lw.uncaught_body(args[0], ty),
+            Glue::CallPlain => lw.call_plain_body(args[0], ty),
             Glue::AnyErrorInto => lw.any_error_into_body(args[0], args[1], ty),
             Glue::AnyUnbox | Glue::AnyUnboxKept => {
                 lw.keeps_members = g == Glue::AnyUnboxKept;

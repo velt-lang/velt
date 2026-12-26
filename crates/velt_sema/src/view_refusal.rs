@@ -25,15 +25,13 @@
 //!
 //! A field of the object's type that a view can't write (`Ctx::view_writes`: one of a generic
 //! function) is one no write names either. A write to a getter without a setter is a `TypeError`: none
-//! may name one either, nor a
-//! class's `readonly` field. A view of a class instance or of a literal with accessors goes
-//! through `any`, which doesn't delete such an object's properties yet, and whose accessor calls
-//! end the process on an error: no delete may name a field of one, and no accessor of one in the
-//! view's type may throw. A view converts itself to a string as the object it views does
-//! (velt_sema `object_text.rs` `view_text`).
+//! may name one either, nor a class's `readonly` field. A view of a class instance or of a literal
+//! with accessors goes through `any`, which doesn't delete such an object's properties yet, and
+//! whose accessor calls end the process on an error: no delete may name a field of one, and no
+//! accessor of one in the view's type may throw. A view converts itself to a string as the object
+//! it views does (velt_sema `object_text.rs` `view_text`).
 //!
-//! Any other field of another type would be converted at each read, so a write into it would
-//! go to a value nothing else holds.
+//! Another field of another type is converted at each read: a write goes to a value nothing holds.
 //!
 //! **An array** (or a tuple) is viewed at a type whose fields it has, which is `length` alone (`xs
 //! as { length: number }`): beside it only optional fields, which no write names ([`lists`]). So
@@ -51,14 +49,15 @@
 //! `Object.assign` from one copies the type's fields only: no pair whose object has fields the type
 //! lacks is one where the program does that ([`Ctx::assigned_at`]). The writes that fill a spread's
 //! new object (its optional fields, set once present) are no writes to a view: nothing else holds
-//! that object yet. The readers of a whole object (`Object.keys`, `in`,
-//! `for...in`, `JSON.stringify`, `structuredClone`, `console.log`) read a view's object itself.
+//! that object yet. The readers of a whole object (`Object.keys`, `in`, `for...in`,
+//! `JSON.stringify`, `structuredClone`, `console.log`) read a view's object itself.
 //!
 //! **Frozen objects.** A view's write goes to the object through `any`, which tests the mark of a
 //! frozen object of an object type (`crate::freezable`). It doesn't see that an array, a class's
 //! instance or an object of a generic type is frozen, so no pair holding one the program freezes is
 //! a view ([`Ctx::may_hold_frozen`]).
 
+use crate::units::asked::Question;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::any_iface_sites::std_def;
@@ -72,13 +71,18 @@ use crate::object_copies::holders::{Held, Holders};
 use crate::visit_ref as visit;
 
 mod added;
+pub(crate) mod early;
+pub(crate) mod early_fills;
 mod frozen;
+mod known;
 mod lists;
 mod only_read;
 mod same_type;
 mod strings;
 mod tested;
 mod wide;
+
+use known::Known;
 
 /// A write to a field of an object type, or to an interface's member of that name (no type).
 struct Write {
@@ -103,23 +107,6 @@ struct Uses {
     names: FxHashSet<String>,
     /// The types converted to `any`.
     to_any: Vec<TyId>,
-}
-
-/// What the pass found out about types, each looked at once however many pairs it is in.
-struct Known {
-    /// The types whose values may hold a frozen one ([`Ctx::may_hold_frozen`]).
-    frozen: Holders,
-    /// What a value that became an `any` (`Uses::to_any`) may be or hold.
-    dynamic: Held,
-    /// The types whose objects a program could tell from a copy ([`Ctx::cast_told`]).
-    told: Holders,
-    /// [`Ctx::view_sources`], once a field that holds anything asked for them: the list may take a
-    /// walk over the whole program.
-    sources: Option<Vec<TyId>>,
-    /// The arrays and tuples the program holds as `any` ([`Ctx::held_lists`]), once such a field
-    /// asked for them.
-    lists: Option<Vec<TyId>>,
-    tested: tested::Tested,
 }
 
 /// How a field of a view's type fits the object's field of that name (module docs).
@@ -196,7 +183,7 @@ impl Ctx<'_> {
 
     /// Once the views are known ([`Self::views_changed`]): must the program be checked again without
     /// the member slots only [`Views::fills`] gave it? Not where anything else gives them
-    /// ([`Ctx::members_asked`]): the next round would be this one again. What std's code asks for
+    /// (`EarlyFills::members_asked`): the next round would be this one again. What std's code asks for
     /// doesn't count, as the slots themselves make more of it live.
     /// Skipping it assumes nothing (`no_fills` stays off), so every later round asks again: one that
     /// something else starts, in which nothing else gives the slots any more, is followed by the
@@ -204,7 +191,15 @@ impl Ctx<'_> {
     ///
     /// [`Views::fills`]: crate::object_view_demand::Views::fills
     pub(crate) fn fills_stopped(&self, assumed: &mut crate::body::lazy_std::Assumed) -> bool {
-        let stopped = self.object_impls.views.stopped && !assumed.no_fills && !self.members_asked;
+        let stopped = self.object_impls.views.stopped;
+        if self.fills_early.taken() {
+            // They stop in this round already. An answer that didn't hold is asked for at the end
+            // from the next round on.
+            assumed.no_fills |= stopped;
+            assumed.fills_late |= !stopped;
+            return !stopped;
+        }
+        let stopped = stopped && !assumed.no_fills && !self.fills_early.members_asked;
         assumed.no_fills |= stopped;
         stopped
     }
@@ -214,6 +209,7 @@ impl Ctx<'_> {
     /// object fields. Whether every pair a getter reads is one. And the object types that get a
     /// field through one ([`Ctx::extended_by`]).
     fn accepted_views(&mut self) -> (Vec<(TyId, TyId)>, bool, Vec<TyId>) {
+        self.object_impls.views.stopped = false;
         self.leave_read_only();
         let mut casts = self.object_impls.views.targets.clone();
         let sites = self.list_sites(&casts);
@@ -279,6 +275,7 @@ impl Ctx<'_> {
             told: Holders::default(),
             sources: None,
             lists: None,
+            fields: FxHashMap::default(),
             tested: Default::default(),
         };
         sources.retain(|&s| !self.declared_by_std(s));
@@ -353,7 +350,7 @@ impl Ctx<'_> {
             return false;
         };
         let names: Vec<&str> = fits.iter().map(|f| f.0.as_str()).collect();
-        let held = self.view_fields(from).unwrap_or_default();
+        let held = known.fields_of(self, from).unwrap_or_default();
         if !self.adds_written(&fits, to, uses) {
             return false;
         }
@@ -401,7 +398,7 @@ impl Ctx<'_> {
                 let here = match w.at {
                     None => true,
                     Some(t) if t == to => true,
-                    Some(t) => (self.view_fields(t)).is_some_and(|fs| {
+                    Some(t) => (known.fields_of(self, t)).is_some_and(|fs| {
                         fs.iter().all(|f| names.contains(&f.0.as_str()))
                             && (record.is_none() || self.seen_as(to, &fs, name))
                     }),
@@ -466,9 +463,9 @@ impl Ctx<'_> {
         if let Some(v) = self.view_record(from) {
             return self.record_fits(v, to);
         }
-        let (have, want) = (self.view_fields(from)?, self.view_fields(to)?);
+        let (have, want) = (known.fields_of(self, from)?, known.fields_of(self, to)?);
         let (mut out, mut shared) = (vec![], false);
-        for (name, w, optional) in want {
+        for (name, w, optional) in want.iter().cloned() {
             let (h, fit) = match have.iter().find(|h| h.0 == name) {
                 Some(&(_, h, o)) => {
                     shared = true;
@@ -639,21 +636,22 @@ impl Ctx<'_> {
             }
             None => {}
         };
-        for (i, d) in self.defs.iter().enumerate() {
-            if std_def(self, DefId(i as u32)) {
+        // None of std's unit: reading a definition of it decodes it.
+        for d in self.defs_past_std_unit(Question::Pass) {
+            if std_def(self, d) {
                 continue;
             }
-            match d {
+            match self.defs.get(d.0 as usize).and_then(|d| d.as_ref()) {
                 Some(Def::Fn(f)) => visit::exprs(&f.body.block, &mut |e| scan(e, &f.body.locals)),
                 Some(Def::Global(g)) => visit::exprs_in(&g.init, &mut |e| scan(e, &[])),
                 _ => {}
             }
         }
-        for (i, info) in self.info.iter().enumerate() {
-            if std_def(self, DefId(i as u32)) {
+        for d in self.defs_past_std_unit(Question::Pass) {
+            if std_def(self, d) {
                 continue;
             }
-            match info {
+            match &self.info[d.0 as usize] {
                 DefInfo::Global(g) => {
                     if let Some(init) = &g.init {
                         visit::exprs_in(init, &mut |e| scan(e, &[]));

@@ -18,6 +18,7 @@ use super::async_fn::BoxHold;
 use super::sequence::{any_operand, assigns_local, root_local};
 use super::whole::Whole;
 use super::FnLower;
+use crate::lower::record::Overview;
 use crate::vir::Operand;
 
 /// A link of a place: a field of a value of the type, an element, a module global.
@@ -437,19 +438,23 @@ impl AssignedFields {
     /// The fields the program assigns (one walk over every body, once). A constructor's
     /// assignments to its own object's fields (`this.xs = xs`) don't count: the object is new, so
     /// no read of it is under way.
-    pub(super) fn of(hir: Whole<'_>) -> AssignedFields {
+    pub(super) fn of(hir: Whole<'_>, o: Overview<'_>) -> AssignedFields {
         let mut out = AssignedFields::default();
-        let n = hir.all_defs().len() as u32;
-        out.read(hir, (0..n).map(hir::DefId));
+        let n = hir.all_defs(o).len() as u32;
+        out.read((hir, o), (0..n).map(hir::DefId));
         out.sum_up();
         out
     }
 
     /// Of the program at hand, in which only the definitions `again` may do something else: are
     /// they the same?
-    pub(super) fn read_again(&mut self, hir: Whole<'_>, again: &[hir::DefId]) -> bool {
+    pub(super) fn read_again(
+        &mut self,
+        (hir, o): (Whole<'_>, Overview<'_>),
+        again: &[hir::DefId],
+    ) -> bool {
         let was: Vec<_> = again.iter().map(|d| self.by.remove(d)).collect();
-        self.read(hir, again.iter().copied());
+        self.read((hir, o), again.iter().copied());
         if (again.iter().zip(&was)).all(|(d, was)| self.by.get(d) == was.as_ref()) {
             return true;
         }
@@ -464,8 +469,12 @@ impl AssignedFields {
         self.any_key = self.by.values().any(|a| a.any_key);
     }
 
-    fn read(&mut self, hir: Whole<'_>, defs: impl Iterator<Item = hir::DefId>) {
-        let ctors: FxHashSet<hir::DefId> = (hir.all_defs().iter())
+    fn read(
+        &mut self,
+        (hir, o): (Whole<'_>, Overview<'_>),
+        defs: impl Iterator<Item = hir::DefId>,
+    ) {
+        let ctors: FxHashSet<hir::DefId> = (hir.all_defs(o).iter())
             .filter_map(|d| match d {
                 hir::Def::Adt(a) => a.ctor,
                 _ => None,
@@ -477,7 +486,7 @@ impl AssignedFields {
                 _ => None,
             };
             let mut own = Assigns::default();
-            super::module_state::walk_writes_of(hir, d, &mut |e| own.add(hir, this, e));
+            super::module_state::walk_writes_of((hir, o), d, &mut |e| own.add(hir, this, e));
             if own != Assigns::default() {
                 self.by.insert(d, own);
             }
@@ -532,9 +541,9 @@ pub(super) fn root_of(hir: Whole<'_>, mut d: hir::DefId) -> hir::DefId {
 impl super::Cx<'_> {
     /// Does an assignment of the program name field `index` of `d`?
     pub(super) fn place_names_field(&mut self, d: hir::DefId, index: u32) -> bool {
-        super::record::answer("field_assigned", (d, index), || {
+        super::record::answer("field_assigned", (d, index), |o| {
             let hir = self.hir;
-            let af = (self.assigned_fields).get_or_insert_with(|| AssignedFields::of(hir));
+            let af = (self.assigned_fields).get_or_insert_with(|| AssignedFields::of(hir, o));
             af.any_key || af.fields.contains(&(d, index))
         })
     }

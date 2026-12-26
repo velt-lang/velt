@@ -736,6 +736,7 @@ fn check_renamed(src: &str, renamed: &[(&str, &str)]) -> String {
         kept: &kept,
         prebuilt: None,
         entries: None,
+        serves: true,
         entry_facts: None,
         known: None,
         same: None,

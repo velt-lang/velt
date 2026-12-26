@@ -23,7 +23,8 @@ struct Asked {
 impl Cx<'_> {
     /// Those of the types `of` whose drop may run code the program wrote.
     pub(super) fn drops_run_code(&mut self, of: &[TyId]) -> FxHashSet<TyId> {
-        let defs = (0..self.hir.all_defs().len()).map(|i| DefId(i as u32));
+        let o = crate::lower::record::between();
+        let defs = (0..self.hir.all_defs(o).len()).map(|i| DefId(i as u32));
         let any = defs.into_iter().any(|d| match self.hir.def(d) {
             Def::Adt(_) => self.own_dispose(d),
             Def::Fn(f) => f.is_generator && !f.name.starts_with(CANONICAL_PREFIX),
