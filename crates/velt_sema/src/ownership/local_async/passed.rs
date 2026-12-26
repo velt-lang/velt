@@ -1,0 +1,227 @@
+//! What a callback given to a call beside a captured value may be handed of it: which of its
+//! parameters stand for that value (`super::changes`). `users.forEach((u) => { u.visits++; })`
+//! hands `u` from `users`; `app.use((req) => { … })`, whose app only keeps the function, hands it
+//! no part of the app: no value the app holds is a `Request`. The types say it:
+//!
+//! - a parameter whose type a value the captured one holds may have is that value;
+//! - one whose own value may hold such a one (a context with the app in a field) is a new value
+//!   that holds it: its own fields are the callback's to change, what it holds isn't;
+//! - any other isn't reached.
+//!
+//! What a function type takes, returns and throws is not held by the function; what the closures
+//! the program makes as one captured is. A dynamic value (`any`) may be what the program converts
+//! to one, and a typed parameter gets it when the program converts one to such a type.
+
+use std::rc::Rc;
+
+use rustc_hash::{FxHashMap, FxHashSet};
+
+use crate::ctx::Ctx;
+use crate::hir::{Def, DefId, TyId, TyKind};
+
+use super::changes::Memo;
+use super::held_types::held_types;
+use super::holds::captured;
+use super::reach::{is_part, plain};
+use super::types;
+use super::values;
+
+/// Is a callback's parameter of type `param` handed what a value of type `root` holds: `Some(true)`,
+/// it may be such a value itself, `Some(false)`, a new one that may hold one; `None`: neither.
+pub(super) fn handed(cx: &mut Ctx, root: TyId, param: TyId, memo: &mut Memo) -> Option<bool> {
+    if memo.exact {
+        return Some(is_part(cx, param, root, memo));
+    }
+    let Some(from) = data(cx, root, true, memo) else {
+        return Some(true);
+    };
+    let (from, param) = (from.clone(), values::strip(cx, param));
+    if open(cx, param) || from.iter().any(|&t| related(cx, t, param, 0)) {
+        return Some(true);
+    }
+    let Some(holds) = data(cx, param, false, memo) else {
+        return Some(false);
+    };
+    let mut both = holds.iter();
+    let typed = both.any(|&h| from.iter().any(|&t| related(cx, t, h, 0)));
+    (typed || (has_dynamic(cx, root, memo) && has_dynamic(cx, param, memo))).then_some(false)
+}
+
+/// Does a value of type `t` hold a dynamic one?
+fn has_dynamic(cx: &mut Ctx, t: TyId, memo: &mut Memo) -> bool {
+    let held = held_types(cx, t, memo);
+    held.types.iter().any(|&t| cx.dynamic(t).is_some())
+}
+
+/// The types of what a dynamic value may hold that can change; with `out`, of what the program
+/// gets out of one again: a value of another type stays behind the `any`, where every use of it
+/// is one of the dynamic value.
+fn dynamic_data(cx: &mut Ctx, out: bool, memo: &mut Memo) -> Vec<TyId> {
+    let known = cx.local_async.dynamic(cx);
+    if !out {
+        return known.converted.clone();
+    }
+    if known.extracted.is_empty() {
+        return vec![];
+    }
+    if let Some(t) = known.taken.get() {
+        return t.clone();
+    }
+    let mut all: Vec<TyId> = vec![];
+    for &t in &known.converted {
+        match data(cx, t, false, memo) {
+            Some(d) => all.extend(d.iter().copied()),
+            None => all.push(t),
+        }
+    }
+    all.sort_unstable_by_key(|t| t.0);
+    all.dedup();
+    // Of a base class, only the class it is taken out as: an `IoError` of the `Error`s.
+    let mut out: Vec<TyId> = vec![];
+    for t in all {
+        let of = (known.extracted.iter()).filter(|&&e| related(cx, t, e, 0));
+        out.extend(of.map(|&e| if below(cx, e, t) { e } else { t }));
+    }
+    let mut all = out;
+    all.sort_unstable_by_key(|t| t.0);
+    all.dedup();
+    let _ = known.taken.set(all.clone());
+    all
+}
+
+fn open(cx: &Ctx, t: TyId) -> bool {
+    matches!(cx.ty.kind(t), TyKind::Param(_)) || cx.dynamic(t).is_some()
+}
+
+/// The types of the values a value of type `t` may be or hold that can change, or `None`: any.
+/// `out`: of a dynamic value it holds, only what the program converts back ([`dynamic_data`]).
+fn data(cx: &mut Ctx, t: TyId, out: bool, memo: &mut Memo) -> Option<Rc<Vec<TyId>>> {
+    if let Some(d) = memo.types.data.borrow().get(&(t, out)) {
+        return d.clone();
+    }
+    let mut seen: FxHashSet<TyId> = FxHashSet::default();
+    let mut work = vec![t];
+    let mut any = false;
+    while let Some(x) = work.pop() {
+        if !seen.insert(x) {
+            continue;
+        }
+        crate::check_work::add_held_part();
+        if cx.dynamic(x).is_some() {
+            if !std::mem::replace(&mut any, true) {
+                work.extend(dynamic_data(cx, out, memo));
+            }
+            continue;
+        }
+        match cx.ty.kind(x).clone() {
+            TyKind::Param(_) => {
+                memo.types.data.borrow_mut().insert((t, out), None);
+                return None;
+            }
+            TyKind::Adt(d, args) => {
+                work.extend(types::adt_parts(cx, d, &args));
+                for s in types::subclasses(cx, d) {
+                    // A generic one is known by its class (`related`); its fields are above.
+                    let t = cx.ty.intern(TyKind::Adt(s, vec![]));
+                    match cx.adt(s).is_some_and(|a| a.generics.len() == 0) {
+                        true => work.push(t),
+                        false => drop(seen.insert(t)),
+                    }
+                }
+            }
+            TyKind::Dyn(iface, _) => {
+                let impls = cx.impls.iter().filter(|i| i.iface == iface);
+                let impls: Vec<TyId> = impls.map(|i| i.ty).collect();
+                // One over type parameters is known by its class (`related`).
+                for i in impls {
+                    match types::mentions_param(cx, i) {
+                        true => drop(seen.insert(i)),
+                        false => work.push(i),
+                    }
+                }
+            }
+            TyKind::FnPtr { params, .. } => work.extend(captures(cx, &params, memo)),
+            TyKind::Closure(_) => {}
+            k => work.extend(crate::types::contents(&k)),
+        }
+    }
+    let mut types: Vec<TyId> = seen.into_iter().collect();
+    types.retain(|&x| !plain(cx, x) && !open(cx, values::strip(cx, x)));
+    types.sort_unstable_by_key(|x| x.0);
+    let types = Some(Rc::new(types));
+    let kept = &memo.types.data;
+    kept.borrow_mut().insert((t, out), types.clone());
+    types
+}
+
+/// The types of what the closures the program makes captured that a function type with parameters
+/// `want` may hold.
+fn captures(cx: &Ctx, want: &[TyId], memo: &Memo) -> Vec<TyId> {
+    let mut out = vec![];
+    let mut seen: FxHashMap<DefId, ()> = FxHashMap::default();
+    for &(g, made) in memo.lits.made() {
+        let fits = match cx.ty.kind(made) {
+            TyKind::FnPtr { params, .. } => values::fits(cx, params, want, false, false),
+            _ => true,
+        };
+        if !fits || seen.insert(g, ()).is_some() {
+            continue;
+        }
+        if let Some(Def::Fn(f)) = &cx.defs[g.0 as usize] {
+            out.extend(captured(f));
+        }
+    }
+    out
+}
+
+/// May one value be of both types: the same one, or two of which one extends or implements the
+/// other? Type arguments are compared where both name them.
+pub(super) fn related(cx: &Ctx, a: TyId, b: TyId, depth: u32) -> bool {
+    let (a, b) = (values::strip(cx, a), values::strip(cx, b));
+    if a == b || open(cx, a) || open(cx, b) || depth > 8 {
+        return true;
+    }
+    match (cx.ty.kind(a), cx.ty.kind(b)) {
+        (TyKind::Adt(x, xs), TyKind::Adt(y, ys)) if x == y => {
+            xs.len() != ys.len() || (xs.iter().zip(ys)).all(|(&p, &q)| related(cx, p, q, depth + 1))
+        }
+        (TyKind::Adt(x, _), TyKind::Adt(y, _)) => extends(cx, *x, *y) || extends(cx, *y, *x),
+        (TyKind::Dyn(x, _), TyKind::Dyn(y, _)) => x == y,
+        // What implements an interface is among the types a value of it may hold (`data`).
+        (TyKind::Dyn(i, _), TyKind::Adt(d, _)) | (TyKind::Adt(d, _), TyKind::Dyn(i, _)) => cx
+            .impls
+            .iter()
+            .any(|m| m.iface == *i && matches!(cx.ty.kind(m.ty), TyKind::Adt(x, _) if x == d)),
+        (TyKind::FnPtr { .. }, TyKind::FnPtr { .. }) => true,
+        (x, y) if std::mem::discriminant(x) == std::mem::discriminant(y) => {
+            let (xs, ys) = (crate::types::contents(x), crate::types::contents(y));
+            xs.len() != ys.len()
+                || (xs.iter().zip(&ys)).all(|(&p, &q)| related(cx, p, q, depth + 1))
+        }
+        _ => false,
+    }
+}
+
+/// Is `t` a class that extends class `base`?
+fn below(cx: &Ctx, t: TyId, base: TyId) -> bool {
+    match (cx.ty.kind(t), cx.ty.kind(base)) {
+        (TyKind::Adt(d, _), TyKind::Adt(b, _)) => d != b && extends(cx, *d, *b),
+        _ => false,
+    }
+}
+
+/// Does class `d` extend class `base`, directly or not?
+fn extends(cx: &Ctx, d: DefId, base: DefId) -> bool {
+    let mut d = d;
+    for _ in 0..64 {
+        let Some(TyKind::Adt(b, _)) = (cx.adt(d).and_then(|a| a.base)).map(|b| cx.ty.kind(b))
+        else {
+            return false;
+        };
+        if *b == base {
+            return true;
+        }
+        d = *b;
+    }
+    false
+}
