@@ -1,0 +1,3 @@
+floating_promise_beside_catch.velt:18:3: error: floating promise: this promise is neither awaited nor spawned
+  = note: its result, and any error it throws, would be lost
+  = note: to run it in the background: `spawn(later(...))`
