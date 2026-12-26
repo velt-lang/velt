@@ -8,6 +8,8 @@ mod errors;
 
 use std::cell::RefCell;
 
+use velt_common::Diagnostic;
+
 use crate::body::lazy_std::Assumed;
 use crate::ctx::Ctx;
 use crate::hir::DefId;
@@ -127,6 +129,7 @@ fn run_from<'m>(
     let mut any_first = AnyFirst::default();
     let mut retries = body::kept_literals::retries::Retries::default();
     let mut asked_first = AskedFirst::default();
+    let mut strict_first = StrictFirst::default();
     let generated = 'check: loop {
         loop {
             // A refused demand throws the check away (`Ctx::load_refused`): no more rounds.
@@ -384,6 +387,19 @@ fn run_from<'m>(
             (cx, entry) = new_cx("round: strict catches", held, &seeds, false, &views);
             continue 'check;
         }
+        // Errors are left with the strict rule from the start too.
+        if error_count(&cx) > 0 && matches!(strict_first, StrictFirst::Trying(..)) {
+            let before = std::mem::replace(&mut strict_first, StrictFirst::Failed);
+            if let StrictFirst::Trying(m, l) = before {
+                (missed, at_limit) = (m, l);
+            }
+            (seeds, views) = given_up.clone();
+            (view_rounds, rounds, held) = (0, 0, true);
+            (first, kept_first) = (None, false);
+            timings::started_over_for(&cx.diags);
+            (cx, entry) = new_cx("round: strict catches", held, &seeds, false, &views);
+            continue 'check;
+        }
         // What these passes and the rounds reported, as after the first check.
         let doubted = "round: doubted throws variables";
         // A typed proxy's field reads throwing first: their errors are never a compile error,
@@ -434,14 +450,16 @@ fn run_from<'m>(
             (cx, entry) = new_cx("round: left out fields", held, &seeds, false, &views);
             continue 'check;
         }
-        // Errors are left with all of that given up: as if it had come first.
+        // Errors are left with all of that given up: as if it had come first, once
+        // ([`StrictFirst`]).
         if body::expr::catch_as_written::retry(&cx, &mut assumed.borrow_mut().strict_catches) {
-            (seeds, views, settled_sets) = (
-                first_seeds(all_off.is_some()),
-                first_views(all_off.is_some()),
-                None,
-            );
-            (missed, at_limit) = (None, None);
+            if matches!(strict_first, StrictFirst::No) {
+                let all_off = all_off.is_some();
+                (seeds, views, settled_sets) = (first_seeds(all_off), first_views(all_off), None);
+                strict_first = StrictFirst::Trying(missed.take(), at_limit.take());
+            } else {
+                (seeds, views) = given_up.clone();
+            }
             (view_rounds, rounds, held) = (0, 0, true);
             (first, kept_first) = (None, false);
             drop(cx);
@@ -597,6 +615,19 @@ enum AskedFirst {
     Failed,
 }
 
+/// Whether a check was made with the strict rule for `catch`es from the start, once all else was given
+/// up and errors were left (`catch_as_written::retry`). Only once: giving all of it up again step by
+/// step takes the rule back, and would find what it found before, without end (#7476). When errors are
+/// left, the rule is tried beside what was given up, the last there is to try.
+#[derive(Default)]
+enum StrictFirst {
+    #[default]
+    No,
+    /// It is, and this is what was missed by what had been given up.
+    Trying(Option<throws::any_missed::Missed>, Option<Diagnostic>),
+    Failed,
+}
+
 /// Has a check with errors something to start over without ([`give_up`])?
 fn gives_up(cx: &Ctx) -> bool {
     cx.without_proxy_fields().is_some()
@@ -631,7 +662,7 @@ fn note_late(cx: &mut Ctx, a: &mut Assumed) {
 fn give_up(
     cx: &mut Ctx,
     missed: &mut Option<throws::any_missed::Missed>,
-    at_limit: &mut Option<velt_common::Diagnostic>,
+    at_limit: &mut Option<Diagnostic>,
     settled: &mut Option<throws::FnTypeSeeds>,
     any_first: &mut AnyFirst,
 ) -> Option<throws::FnTypeSeeds> {
