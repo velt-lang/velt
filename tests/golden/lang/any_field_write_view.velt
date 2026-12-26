@@ -1,0 +1,40 @@
+// check: no leaks
+// An object written to a field, given to a setter or put in an array, a record or a `Map` through
+// `any` is the object itself there, also where the type has fewer fields (#7321).
+
+type P = { id: number };
+
+class Holder {
+  held: P = { id: 0 };
+  maybe?: P;
+  all: P[] = [];
+  by: Record<string, P> = {};
+  map: Map<string, P> = new Map();
+  set v(p: P) {
+    p.id = 40;
+  }
+}
+
+const g: any = { id: 1, x: 2 };
+const h = new Holder();
+const s: any = h;
+s.v = g;
+console.log(g.id);
+s.held = g;
+g.id = 41;
+console.log(s.held.id, h.held.id);
+h.held.id++;
+console.log(g.id);
+s.maybe = g;
+if (h.maybe) h.maybe.id++;
+console.log(g.id);
+s.all.push(g);
+h.all[0].id++;
+console.log(g.id);
+s.by.k = g;
+h.by["k"].id++;
+console.log(g.id);
+s.map.set("k", g);
+const e = h.map.get("k");
+if (e) e.id++;
+console.log(g);

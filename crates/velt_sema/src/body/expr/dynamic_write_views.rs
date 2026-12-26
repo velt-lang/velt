@@ -13,9 +13,9 @@
 //! function type that can't take such errors (one written with a `throws`, or inferred from a literal)
 //! keeps the exact check.
 //!
-//! An object such a call passes is converted to the parameter's type there too, with no conversion
-//! in the program's code to tell: its types are noted for the views of objects
-//! (`Ctx::note_argument_views`, #7010).
+//! An object such a write or call passes is converted there too, to the type of the field, the
+//! setter's or the method's parameter, with no conversion in the program's code to tell: its types
+//! are noted for the views of objects (`Ctx::note_glue_views`, #7010, #7321).
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
@@ -145,14 +145,12 @@ pub(super) fn note(cx: &mut Ctx) {
         }
     }
     // In the order the types were made, which doesn't depend on the walk.
-    taken.sort_unstable_by_key(|t| t.0);
-    taken.dedup();
-    for &t in &taken {
-        cx.note_argument_views(t);
-    }
     stored.append(&mut taken);
     stored.sort_unstable_by_key(|t| t.0);
     stored.dedup();
+    for &t in &stored {
+        cx.note_glue_views(t);
+    }
     let module = match uses.at == Span::DUMMY {
         true => cx.root,
         false => (cx.modules.iter().position(|m| m.file == uses.at.file)).unwrap_or(cx.root),

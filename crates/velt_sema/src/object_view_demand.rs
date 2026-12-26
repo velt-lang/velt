@@ -344,9 +344,9 @@ impl Ctx<'_> {
         }
     }
 
-    /// A call through `any` converts an argument to `t`, in glue (`dynamic_write_views`): its
+    /// A write or a call through `any` converts a value to `t`, in glue (`dynamic_write_views`): its
     /// objects are given without a cast, at no place of the program.
-    pub(crate) fn note_argument_views(&mut self, t: TyId) {
+    pub(crate) fn note_glue_views(&mut self, t: TyId) {
         let core = self.ty.opt_payload(t).unwrap_or(t);
         self.any_arguments.insert(core);
         let mut work = vec![(t, false)];

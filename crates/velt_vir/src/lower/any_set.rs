@@ -114,7 +114,7 @@ impl FnLower<'_, '_> {
         let avt = self.cx.ty(any);
         let tmp = Place::local(self.copy_to_temp(Operand::Copy(vp.clone()), avt));
         if !self.cx.hir.refusals_caught() {
-            return self.any_unbox_written(&tmp, t);
+            return self.any_unbox_view_kept(&tmp, t);
         }
         let outer = std::mem::replace(
             &mut self.cast_fail,
@@ -125,7 +125,7 @@ impl FnLower<'_, '_> {
                 ..Default::default()
             },
         );
-        let val = self.any_unbox_written(&tmp, t);
+        let val = self.any_unbox_view_kept(&tmp, t);
         self.cast_fail = outer;
         val
     }
