@@ -198,11 +198,13 @@ impl Ctx<'_> {
     }
 
     /// The object types cast to whose views are made only where the program could tell a copy
-    /// (`Views::looked`): the members of a union, those given without a cast, and those with a field
+    /// (`Views::looked`): the members of a union, those given without a cast, those a
+    /// record is cast to, and those with a field
     /// that may be wider than an object's, which any is where an object has a field of type `any`.
     pub(crate) fn told_targets(&mut self) -> Vec<TyId> {
         let views = &self.object_impls.views;
         let mut out = views.members.clone();
+        out.extend(views.records.iter().filter(|t| !views.members.contains(t)));
         for (t, _) in &views.given {
             if !out.contains(t) {
                 out.push(*t);

@@ -156,7 +156,7 @@ pub(crate) fn load(
     let mut load = super::load_options(sess.generator_build, opts, scope);
     // `velt dev`: a check kept for the next save leaves room for its edits; a warm reload that
     // loads the program again fits its files into the room the kept check has.
-    load.edit_room = (sess.edit_room.take()).or_else(|| sess.keep_check.then(Default::default));
+    load.edit_room = (sess.edit_room.clone()).or_else(|| sess.keep_check.then(Default::default));
     let diags = &mut sess.diagnostics;
     let mut loaded = velt_loader::load_program(&mut sess.sm, &opts.input, load, diags)
         .map_err(BuildError::Failed)?;
@@ -253,13 +253,13 @@ pub(crate) fn add_stubs(
             worker_class: Default::default(),
             extra: true,
             file: id,
-            ast: velt_syntax::ast::Module {
+            ast: std::sync::Arc::new(velt_syntax::ast::Module {
                 items: vec![],
                 span: velt_common::Span::new(id, 0, 0),
                 jsx_import_source: None,
                 fn_names: Default::default(),
-            },
-            imports: vec![],
+            }),
+            imports: Default::default(),
             jsx_runtime: None,
             lazy_bodies: Default::default(),
         });

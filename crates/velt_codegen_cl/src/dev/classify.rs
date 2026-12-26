@@ -18,11 +18,9 @@
 //! embedding a changed child's state, an async function's entry creating its new state, a handler
 //! descriptor), transitively. Module state carries over when its key is the same
 //! ([`shares_module_state`]): every edit that leaves the module-level declarations alone. An edit
-//! that keeps the block's layout but changes an initializer also swaps:
-//! the new version starts a block of its own, initialized by its own initializers, and every
-//! function reaching module state is compiled too, so that unchanged code moves to the new block
-//! with the changed code instead of keeping the old one. An edit that changes the layout
-//! restarts (`module_state_change`).
+//! that keeps the block's layout but changes an initializer also swaps: the changed initializers
+//! run over the running block, and those that read what they make ([`super::refresh`]). An edit
+//! that changes the layout restarts (`module_state_change`).
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -186,23 +184,26 @@ fn main_change(old: &Facts, new: &Facts) -> Option<String> {
 }
 
 fn removed_entry_point(old: &Facts, new: &Facts) -> Option<String> {
-    let mut keys: Vec<&String> = old
-        .address_taken
-        .iter()
-        .filter(|k| !roles::is_pinned(k) && !new.funcs.contains_key(*k))
-        .collect();
-    keys.sort();
-    keys.first().map(|k| {
-        format!(
-            "{} was removed, but live values may still call it",
-            roles::display(k)
-        )
-    })
+    let gone = |k: &str| !new.funcs.contains_key(k) || new.unused.contains(k);
+    removed(old, gone)
+}
+
+/// What is said where a function whose address `old` takes is `gone` from the version after it: of
+/// one of the program's rather than of one made for it.
+pub(crate) fn removed(old: &Facts, gone: impl Fn(&str) -> bool) -> Option<String> {
+    let key = (old.address_taken.iter().map(String::as_str))
+        .filter(|k| !roles::is_pinned(k) && !old.unused.contains(*k) && gone(k))
+        .min_by_key(|k| (k.starts_with("_G"), *k))?;
+    let name = roles::display(key);
+    Some(format!(
+        "{name} was removed, but live values may still call it"
+    ))
 }
 
 /// Closures are numbered in source order: a new closure before existing ones renumbers them,
 /// and a live closure would then run another closure's code. Detected as: a parent whose
-/// closure count changed while one of the closures both versions have changed.
+/// closure count changed while one of the closures both versions have changed. Two that change
+/// places are seen as an edit of each.
 fn shifted_closures(old: &Facts, new: &Facts) -> Option<String> {
     let count = |facts: &Facts| {
         let mut parents: FxHashMap<String, Vec<String>> = FxHashMap::default();
@@ -233,14 +234,23 @@ fn shifted_closures(old: &Facts, new: &Facts) -> Option<String> {
 }
 
 /// Whether `new` keeps the module state block of `old`, the running version: both have module
-/// state with the same layout, slot names and initializers (`facts::ModuleState::key`), so the
-/// values in the block are what `new`'s code would have made of them (#2654). Otherwise `new`'s
-/// code gets a block of its own, initialized by its own initializers when first reached.
+/// state with the same layout and slot names (`facts::ModuleState::key`). The values in the block
+/// are then what `new`'s code would have made of them (#2654), but for the slots whose
+/// initializers changed ([`super::refresh`]). Otherwise `new`'s code gets a block of its own,
+/// initialized by its own initializers when first reached.
 pub(crate) fn shares_module_state(old: &Facts, new: &Facts) -> bool {
     match (&old.module_state, &new.module_state) {
         (Some(a), Some(b)) => a.key == b.key,
         _ => false,
     }
+}
+
+/// The functions both versions have, with other code.
+pub(crate) fn changed_functions(old: &Facts, new: &Facts) -> Vec<String> {
+    (new.funcs.keys())
+        .filter(|k| old.funcs.contains_key(*k) && changed(old, new, k))
+        .cloned()
+        .collect()
 }
 
 /// Changed and new functions plus, transitively, the functions referring to a pinned function
