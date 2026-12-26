@@ -265,6 +265,7 @@ impl FnLower<'_, '_> {
                 self.switch_to(done);
             }
             TyKind::Adt(..) if self.cx.is_union(ty) && !self.cx.is_json_value(ty) => {
+                let after = self.when_undefined(place, ty, |lw| lw.push_text(buf, "undefined"));
                 self.for_each_variant(place, ty, |lw, v, parts| {
                     if let Some(l) = lw.variant_literal(ty, v) {
                         lw.push_literal(buf, &l, false);
@@ -273,6 +274,7 @@ impl FnLower<'_, '_> {
                         lw.push_spec_s(buf, &pp, pt);
                     }
                 });
+                self.unset_join(after);
             }
             // A class instance with a `toString()` of its own (a member of a nullable or a
             // union, or a type parameter's value: sema calls it where it knows the class).

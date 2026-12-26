@@ -1,0 +1,48 @@
+// check: no leaks
+// A function that calls through `any` in a closure held by an array, given to a function type whose
+// `throws` names another error: such calls throw nothing in the functions used as values, and the
+// `catch`es of the rest of the program still take what theirs throw.
+function check(x: number): number {
+  if (x < 0) {
+    throw new RangeError("neg " + x);
+  }
+  return x;
+}
+
+const table: any = { check };
+
+type Job = (x: number) => number;
+
+function other(): void {
+  try {
+    table.check(-5);
+    console.log("no");
+  } catch (e) {
+    console.log("caught " + (e as Error).message);
+  }
+}
+
+other();
+try {
+  table.check(-6);
+} catch (e) {
+  console.log("top " + (e as Error).message);
+}
+
+const jobs: Job[] = [(x) => table.check(x) as number];
+
+function both(x: number): number {
+  if (x > 10) {
+    throw new TypeError("big");
+  }
+  return jobs[0](x);
+}
+
+const g: (x: number) => number throws TypeError = both;
+for (const x of [1, 11]) {
+  try {
+    console.log(g(x));
+  } catch (e) {
+    console.log("caught", `${e}`);
+  }
+}

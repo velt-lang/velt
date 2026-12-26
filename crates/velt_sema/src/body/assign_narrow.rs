@@ -60,6 +60,7 @@ impl FnCx<'_, '_> {
             H::Local(l, _) => Some(l),
             // A module variable: the members of the value, also of a union that is never null.
             H::Global(_) => self.switched_global(target),
+            // `s.v = c ? f() : g()`: each branch converted to the option on its own.
             _ if copy
                 || never
                 || matches!(v.kind, H::WrapSome(_))
@@ -162,6 +163,10 @@ impl FnCx<'_, '_> {
     /// `token` (a local or the token of a field path, of type `ty`) was just assigned the
     /// checked value `v`: the facts `v` establishes.
     pub(crate) fn narrow_to_assigned(&mut self, token: LocalId, ty: hir::TyId, v: &hir::Expr) {
+        // Its nothings may be in a member (`hidden_nothings.rs`): a read tests it again.
+        if self.flat_type(ty, v.span).is_some() {
+            return;
+        }
         // A value that never comes (`x = document.createElement("div")`, whose read of
         // `document` throws as on Node) leaves nothing after it to run: there the variable holds
         // what the expression's type says, which isn't null, as under `tsc`.

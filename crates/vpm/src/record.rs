@@ -22,7 +22,7 @@ use crate::tree_stamp::{Fetched, TreeCheck, TreeKind};
 use crate::workspace::{self, WorkspaceFile, WORKSPACE_FILE};
 
 /// The format this reads (`RECORD_FORMAT` of record.velt).
-const FORMAT: u32 = 2;
+const FORMAT: u32 = 3;
 
 /// The environment variable that says which fetched packages' libraries may be built here.
 pub const FROM_SOURCE_VAR: &str = "VELT_NATIVE_FROM_SOURCE";

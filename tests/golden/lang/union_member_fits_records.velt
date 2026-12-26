@@ -1,0 +1,53 @@
+// check: no leaks
+// A value of a union asserted to a record its fields fit, which it isn't held as (#4992): the one
+// object, so a write through the record reaches it, as in Node.
+
+interface Cfg {
+  kind: "cfg";
+  host: string;
+}
+type Table = Cfg | Record<string, string>;
+
+class P {
+  n = 1;
+}
+class Q extends P {
+  s = "q";
+}
+
+function entries(u: Table): string {
+  let s = "";
+  for (const [k, x] of Object.entries(u as Record<string, string>)) s += k + "=" + x + ";";
+  return s;
+}
+
+function rename(u: Table): void {
+  const r = u as Record<string, string>;
+  r["host"] = "new";
+}
+
+function keys(u: P | Record<string, unknown>): string {
+  return Object.keys(u as Record<string, unknown>).join();
+}
+
+interface A {
+  a: number;
+  b?: string;
+}
+type Mixed = Record<string, number | string | undefined>;
+
+function mixed(u: A | Mixed | string): string {
+  const r = u as Mixed;
+  return Object.keys(r).join() + " " + r["b"] + " " + r["a"];
+}
+
+const c: Cfg = { kind: "cfg", host: "h" };
+console.log(entries(c), entries({ a: "1" }));
+rename(c);
+console.log(c.host);
+const plain: Record<string, string> = {};
+rename(plain);
+console.log(Object.keys(plain).join());
+console.log(keys(new Q()), keys({ z: 1 }));
+const a: A = { a: 1 };
+console.log(mixed(a), mixed({ a: 2, b: "x" }));

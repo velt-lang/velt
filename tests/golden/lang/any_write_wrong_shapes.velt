@@ -1,0 +1,117 @@
+// check: no leaks
+// Where a refused write through `any` stands: nested `try`s, compound writes, a generator, callbacks,
+// and what was evaluated before it (#6622).
+interface P {
+  n: number;
+}
+
+function nested(o: any): string {
+  let log = "";
+  try {
+    try {
+      o.n = "x";
+    } finally {
+      log += "f";
+    }
+  } catch {
+    log += "c";
+  }
+  try {
+    try {
+      o.n = {};
+    } catch (e) {
+      log += "i";
+      throw new Error("again");
+    }
+  } catch (e) {
+    log += (e as Error).message;
+  }
+  return log;
+}
+
+function typed(o: any, bad: boolean): string {
+  try {
+    if (bad) {
+      throw new RangeError("r");
+    }
+    o.n = "x";
+    return "no";
+  } catch (e) {
+    return e instanceof RangeError ? "range" : e instanceof TypeError ? "type" : "?";
+  }
+}
+
+function compound(o: any): string {
+  try {
+    o.n += "x";
+    return "no " + o.n;
+  } catch (e) {
+    return String(e);
+  }
+}
+
+function inc(o: any): string {
+  try {
+    o.n++;
+    ++o.n;
+    o["n"] *= 2;
+    return "ok " + o.n;
+  } catch (e) {
+    return String(e);
+  }
+}
+
+function* gen(o: any): Generator<string> {
+  try {
+    o.n = "x";
+    yield "no";
+  } catch (e) {
+    yield "gen " + (e instanceof TypeError);
+  }
+}
+
+async function rejects(o: any): Promise<string> {
+  try {
+    await null;
+    o.set("k", "x");
+    return "no";
+  } catch (e) {
+    return "async " + (e as Error).message;
+  }
+}
+
+const p: P = { n: 1 };
+console.log(nested(p), typed(p, true), typed(p, false), compound(p), inc(p), [...gen(p)].join());
+console.log(await rejects(new Map<string, number>()), p.n);
+const cb = (o: any) => {
+  try {
+    o.push("x");
+    return 0;
+  } catch {
+    return 1;
+  }
+};
+console.log([[1], [2, 3]].map(cb).join(), ["a"].map((s) => cb([s])).join());
+let order = "";
+const say = (s: string): any => {
+  order += s;
+  return s;
+};
+const zs: any = [1];
+try {
+  zs.push(say("a"), say("b"));
+} catch {
+  order += "!";
+}
+try {
+  zs[(say("k"), 0)] = say("v");
+} catch {
+  order += "!";
+}
+console.log(order, zs);
+const u: any = undefined;
+try {
+  u.n = say("late");
+} catch (e) {
+  console.log(String(e), order);
+}

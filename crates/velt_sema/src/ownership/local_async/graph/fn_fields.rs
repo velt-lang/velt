@@ -241,7 +241,7 @@ impl Walk<'_, '_> {
     pub(super) fn binds(&mut self, p: &Pat) -> Option<(usize, bool)> {
         match &p.kind {
             PatKind::Binding(l, _) => {
-                let n = self.local(*l);
+                let n = self.local(*l, p.ty);
                 Some((n, self.g.fn_fields.loose.contains(&n)))
             }
             PatKind::Some(p) => self.binds(p),

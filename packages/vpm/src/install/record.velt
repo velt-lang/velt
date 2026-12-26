@@ -25,7 +25,7 @@ import { fromSourceSetting } from "./native_libraries";
 import { checkToolchain } from "./settle_lock";
 
 /** The version of the record's format: another one is no record. */
-export const RECORD_FORMAT: i64 = 2;
+export const RECORD_FORMAT: i64 = 3;
 
 /** The record of the package in `root` for `target` (null for none). */
 export function recordFile(root: string, target: string | null): string {

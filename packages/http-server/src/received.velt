@@ -118,7 +118,7 @@ export class Received implements RequestSource, Peer {
   }
 
   /** The next piece of the body, or null at its end; `IoError` "EPROTO" for a malformed one. */
-  async read(): Promise<u8[] | null, IoError> {
+  async read(): Promise<u8[] | null> throws IoError {
     this.checkBody();
     try {
       return await this.req.read();
@@ -132,7 +132,7 @@ export class Received implements RequestSource, Peer {
    * The whole body; `IoError` "EMSGSIZE" beyond the server's `maxBodySize` (answered 413),
    * "EPROTO" for a malformed one.
    */
-  async body(): Promise<u8[], IoError> {
+  async body(): Promise<u8[]> throws IoError {
     this.checkBody();
     try {
       return await this.req.body();
@@ -168,14 +168,14 @@ export class Received implements RequestSource, Peer {
 }
 
 /** The status that answers a body's read that threw `e` (`Received.fault`). */
-function faultOf(e: IoError | BodyTooLarge | RangeError): number {
+function faultOf(e: Error): number {
   return e instanceof BodyTooLarge || (e instanceof IoError && e.code == "EMSGSIZE")
     ? 413
     : e instanceof IoError && e.code == "ETIMEDOUT" ? 408 : 400;
 }
 
 /** What reading a body threw, as the `IoError` a `Request`'s readers throw. */
-function received(e: IoError | BodyTooLarge | RangeError): IoError {
+function received(e: Error): IoError {
   if (e instanceof IoError) {
     return e;
   }

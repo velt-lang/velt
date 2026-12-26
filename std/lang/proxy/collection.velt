@@ -1,0 +1,87 @@
+// velt/lang/proxy (internal): a method of a `Map` or a `Set` read as a value through `any`, as a proxy's
+// `get` trap reads it to bind it to its target:
+// `const v = Reflect.get(target, key); return typeof v === "function" ? v.bind(target) : v`.
+// It is an `ArrayMethod` (array.velt), whose `this` is the object it is called on: that must be a
+// `Map` (a `Set`) and no proxy of one, else Node's `TypeError`.
+
+import { Set } from "velt/collections/set";
+import { stdUsed } from "velt/lang/intrinsics";
+import { Proxy } from "velt/lang/proxy";
+import { ArrayMethod } from "velt/lang/proxy/array";
+
+/**
+ * `Map.prototype[name]`, or with `set` `Set.prototype[name]`, as a function value: what lowering
+ * (velt_vir `any_collection_methods.rs`) gives for a read of one of their methods. Only in a program
+ * whose own code calls `bind`, `call` or `apply` through `any` (`"fnMethods"`, velt_sema
+ * `live_own_json.rs`): others don't carry this code, and the read stops as not supported.
+ */
+export function collectionMethod(set: boolean, name: string): any {
+  if (stdUsed("fnMethods")) {
+    return new ArrayMethod(methodName(set, name), set ? "Set" : "Map");
+  }
+  return undefined;
+}
+
+// The name of the function that `name` holds: `Map.prototype[Symbol.iterator]` is `entries`,
+// `Set`'s and its `keys` are `values`.
+function methodName(set: boolean, name: string): string {
+  if (set) {
+    return name === "keys" || name === "[Symbol.iterator]" ? "values" : name;
+  }
+  return name === "[Symbol.iterator]" ? "entries" : name;
+}
+
+/** `Map.prototype[name].apply(self, args)`, or `Set`'s, for the class named `of`. */
+export function collectionApply(of: string, name: string, self: any, args: any[]): any {
+  if (self instanceof Proxy || !(of === "Map" ? self instanceof Map : self instanceof Set)) {
+    throw new TypeError(
+      `Method ${of}.prototype.${name} called on incompatible receiver ${shown(self)}`,
+    );
+  }
+  return called(self, name, args);
+}
+
+// The receiver as V8 names it.
+function shown(self: any): string {
+  if (self instanceof Map) {
+    return "#<Map>";
+  }
+  if (self instanceof Set) {
+    return "#<Set>";
+  }
+  return typeof self === "object" && self !== null ? "#<Object>" : String(self);
+}
+
+function called(self: any, name: string, args: any[]): any {
+  switch (name) {
+    case "get":
+      return self.get(args[0]);
+    case "set":
+      return self.set(args[0], args[1]);
+    case "add":
+      return self.add(args[0]);
+    case "has":
+      return self.has(args[0]);
+    case "delete":
+      return self.delete(args[0]);
+    case "clear":
+      return self.clear();
+    case "forEach":
+      return visited(self, args[0]);
+    case "keys":
+      return self.keys();
+    case "values":
+      return self.values();
+    default:
+      return self.entries();
+  }
+}
+
+// `self.forEach(visit)`, over its entries: an error of `visit` goes to the caller, which one that the
+// collection's own `forEach` calls does not through `any`.
+function visited(self: any, visit: any): any {
+  for (const e of self.entries()) {
+    visit(e[1], e[0], self);
+  }
+  return undefined;
+}

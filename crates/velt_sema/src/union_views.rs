@@ -222,7 +222,7 @@ impl Ctx<'_> {
                     let fields: Vec<TyId> = (self.adt(d).into_iter())
                         .flat_map(|a| a.fields.iter().map(|f| f.ty))
                         .collect();
-                    if !self.ty.args_too_deep(&args) {
+                    if !self.grows_without_end(d, &args) {
                         todo.extend(fields.into_iter().map(|f| self.subst(f, &args)));
                     }
                 }
@@ -553,13 +553,8 @@ pub(crate) fn finish(cx: &mut Ctx) {
         ty: &cx.ty,
         bad: vec![],
     };
-    match some {
-        Some(ds) => {
-            for i in ds {
-                pass.def(cx.defs.get_mut(i).and_then(Option::as_mut));
-            }
-        }
-        None => (cx.defs.iter_mut()).for_each(|d| pass.def(d.as_mut())),
+    for i in some {
+        pass.def(cx.defs.get_mut(i).and_then(Option::as_mut));
     }
     let bad = std::mem::take(&mut pass.bad);
     for (d, span, what) in bad {
@@ -568,13 +563,16 @@ pub(crate) fn finish(cx: &mut Ctx) {
     cx.union_view_errors();
 }
 
-/// The definitions [`finish`] visits when nothing lowers the program
-/// (`CheckOptions::check_only`), in order; `None`: every one. The arms it removes are lowering's
-/// to see, so of std's unit's definitions not read yet only those that use a union a view is
-/// made of are visited, for the errors (`units::Summaries::union_uses`).
-fn read_or_viewed(cx: &Ctx, views: &FxHashMap<DefId, (u32, bool)>) -> Option<Vec<usize>> {
+/// The definitions [`finish`] visits, in order: those of the program and of the std code it has.
+/// By units that is not all of std's unit (`lazy_std::walked`), whose other bodies lowering never
+/// sees and reading them would decode. When nothing lowers the program
+/// (`CheckOptions::check_only`) no arm has to go, so of the unit's definitions not read yet only
+/// those that use a union a view is made of are visited, for the errors
+/// (`units::Summaries::union_uses`).
+fn read_or_viewed(cx: &mut Ctx, views: &FxHashMap<DefId, (u32, bool)>) -> Vec<usize> {
     if !cx.lazy.check_only || cx.units_stage != crate::units::Stage::App {
-        return None;
+        crate::body::lazy_std::prepare_walk(cx);
+        return crate::body::lazy_std::walked(cx, cx.defs.len());
     }
     let made = views.iter().filter(|(_, (_, made))| *made);
     let uses = made.filter_map(|(d, _)| cx.unit_sums.union_uses.get(d));
@@ -582,7 +580,7 @@ fn read_or_viewed(cx: &Ctx, views: &FxHashMap<DefId, (u32, bool)>) -> Option<Vec
     out.extend(cx.defs.iter_read().map(|(i, _)| i));
     out.sort_unstable();
     out.dedup();
-    Some(out)
+    out
 }
 
 /// The definitions whose code matches on a value of a union or reads it as one member

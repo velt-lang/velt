@@ -178,7 +178,7 @@ async function main(): Promise<void> {
     );
 }
 
-/// A class getter read through a typed proxy, then a field (`brandGetter`).
+/// A class getter read through a typed proxy, then a field.
 #[test]
 fn a_reload_that_drops_the_last_proxy_getter_lowers_what_is_live() {
     let before = "class Box {

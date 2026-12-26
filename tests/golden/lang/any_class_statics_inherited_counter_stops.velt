@@ -1,0 +1,18 @@
+// See any_class_statics_inherited_counter: the call on the subclass, here through another method,
+// would give it a field of its own in JavaScript.
+class Base {
+  static made = 0;
+  static inc(): number {
+    this.made++;
+    return this.made;
+  }
+  static both(): number {
+    return this.inc() + 1;
+  }
+}
+
+class Sub extends Base {}
+
+const s: any = Sub;
+console.log(typeof s.both, Base.inc());
+console.log(s.both());
