@@ -172,10 +172,6 @@ impl Cx<'_> {
         targs: &[TyId],
         budget: Option<u32>,
     ) -> Option<Rc<Stores>> {
-        // `drops_dispose` asks for the subclasses.
-        if self.field_writes.is_none() {
-            self.field_writes = Some(Rc::new(self.scan_field_writes()));
-        }
         let mut s = Scan::of_callee(targs.to_vec());
         s.budget = budget;
         self.scan_rest(stmts, value, &mut s);
@@ -274,10 +270,6 @@ impl Cx<'_> {
     }
 
     fn scan_def(&mut self, def: hir::DefId, targs: Vec<TyId>) -> Option<Node> {
-        // Asked by `drops_dispose` for the subclasses.
-        if self.field_writes.is_none() {
-            self.field_writes = Some(Rc::new(self.scan_field_writes()));
-        }
         let nothing = || Node {
             stores: Stores::default(),
             calls: vec![],
