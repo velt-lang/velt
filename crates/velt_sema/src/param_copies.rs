@@ -81,28 +81,19 @@ pub(crate) struct Copied {
 /// The program with its arrows' assigned parameters copied (`None`: no arrow assigns one).
 pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Copied> {
     // Std is not scanned: none of its arrows assigns a parameter, which was an error before.
-    let found = crate::par::map(modules, crate::par::module_weight(modules), |m| {
-        !m.is_std && found_in(&m.ast)
-    });
-    if !found.contains(&true) {
-        return None;
-    }
-    let work: Vec<(&SourceModule, bool)> = modules.iter().zip(found).collect();
-    let done = crate::par::map(&work, crate::par::module_weight(modules), |&(m, found)| {
-        let mut rw = Rw::default();
-        let module = match found {
-            true => m.changed(|items| items.iter_mut().for_each(|i| rw.item(i))),
-            false => m.clone(),
-        };
-        (module, rw.renamed)
-    });
-    let mut renamed = FxHashSet::default();
-    let modules = (done.into_iter())
-        .map(|(m, names)| {
-            renamed.extend(names);
-            m
+    let done = crate::kept_scans::each("param_copies", modules, |_, m| {
+        (!m.is_std && found_in(&m.ast)).then(|| {
+            let mut rw = Rw::default();
+            let m = m.changed(|items| items.iter_mut().for_each(|i| rw.item(i)));
+            (m, rw.renamed)
         })
-        .collect();
+    });
+    let found = || done.iter().map(|d| d.as_ref().as_ref());
+    let mut renamed = FxHashSet::default();
+    for (_, names) in found().flatten() {
+        renamed.extend(names.iter().cloned());
+    }
+    let modules = crate::kept_scans::rewritten(modules, found().map(|d| d.map(|(m, _)| m)))?;
     Some(Copied { modules, renamed })
 }
 

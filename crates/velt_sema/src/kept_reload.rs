@@ -104,7 +104,9 @@ pub(crate) struct ForReload {
 impl Facts {
     pub(crate) fn of(modules: &[SourceModule], rest: &[&dyn Debug]) -> Facts {
         Facts {
-            modules: modules.iter().map(hash_of_module).collect(),
+            modules: (crate::kept_scans::each("hash", modules, |_, m| hash_of_module(m)).iter())
+                .map(|h| **h)
+                .collect(),
             rest: hash_of(&rest),
         }
     }
@@ -588,7 +590,7 @@ mod tests {
             extra: false,
             file,
             ast: ast.into(),
-            imports: vec![],
+            imports: Default::default(),
             jsx_runtime: None,
             lazy_bodies: Default::default(),
         })
