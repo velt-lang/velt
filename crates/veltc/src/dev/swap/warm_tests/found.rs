@@ -159,6 +159,21 @@ fn an_edit_that_needs_another_round_refuses() {
     }
 }
 
+/// A function made once for all the bodies that list the keys of a type is the edited body's, the
+/// first that did: the others' call would reach none.
+#[test]
+fn the_first_body_that_lists_a_type_is_checked_with_the_others() {
+    let src = "type Wide = { a?: string; b?: number };
+function first(w: Wide): number { return Object.entries(w).length + 1; }
+function second(w: Wide): string { return Object.entries(w).map(([k, v]) => k + String(v)).join(); }
+function main() { const w: Wide = { a: \"x\" }; (w as any).c = 1; console.log(first(w), second(w)); }
+";
+    refused(
+        &edit(src, "length + 1", "length * 2 + 1"),
+        "the first to need",
+    );
+}
+
 /// The parser's warnings (a line that goes on with the one before) are the edited file's as it is
 /// now, and are said again after each save.
 #[test]

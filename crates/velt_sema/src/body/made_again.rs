@@ -44,6 +44,18 @@ pub(crate) struct MadeAgain {
     refused: Option<String>,
 }
 
+impl MadeAgain {
+    /// The bodies can't be checked again here: `why`.
+    pub(super) fn refuse(&mut self, why: String) {
+        self.refused.get_or_insert(why);
+    }
+
+    /// Why they can't, if that was found.
+    pub(crate) fn refusal(&mut self) -> Option<String> {
+        self.refused.take()
+    }
+}
+
 /// What uses of an interface read of one of its methods: name, parameters, result.
 type Method = (String, Vec<(TyId, PassMode)>, TyId, bool);
 

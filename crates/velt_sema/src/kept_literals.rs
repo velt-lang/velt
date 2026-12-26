@@ -391,6 +391,18 @@ impl LiteralEdit {
             let in_edited =
                 |s: &Span| s.file == f.span.file && s.lo <= f.span.lo && f.span.hi <= s.hi;
             let edited = self.fns.binary_search(&DefId(i as u32)).is_ok();
+            if f.name.starts_with("<any as") {
+                eprintln!(
+                    "DBG {} {:?} edited {edited} at {:?} known {:?}",
+                    f.name,
+                    f.span,
+                    self.at,
+                    self.spans
+                        .iter()
+                        .filter(|(s, _)| s.lo == f.span.lo)
+                        .collect::<Vec<_>>()
+                );
+            }
             if !edited && self.at.values().any(in_edited) {
                 put.span(&mut f.span);
                 f.body.locals.iter_mut().for_each(|l| put.span(&mut l.span));

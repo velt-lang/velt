@@ -762,7 +762,11 @@ fn check_again(
             ));
         }
     }
-    if crate::body::lazy_std::reach_again(cx, defs) {
+    let reached = crate::body::lazy_std::reach_again(cx, defs);
+    if let Some(why) = cx.rec.again.refusal() {
+        return Err(why);
+    }
+    if reached {
         return Err("the edit reaches std code the kept check did not check or load".into());
     }
     Ok(from)
