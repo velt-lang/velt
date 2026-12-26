@@ -323,6 +323,27 @@ fn entries_nobody_counted_are_found_within_a_day() {
     assert_eq!(after, cache.usage());
 }
 
+/// A build that is killed while it measures a cache without a count leaves the count it started: nobody
+/// has looked at the entries, so the next hourly look is at each.
+#[test]
+fn a_measuring_that_was_killed_is_done_an_hour_later() {
+    let tmp = tempfile::tempdir().unwrap();
+    let limit = 1 << 20;
+    let cache = Cache::new(tmp.path(), limit);
+    for n in 0..40u8 {
+        cache.put("llvm", &[n], &block(n.into()));
+    }
+    let dir = tmp.path().join(LAYOUT);
+    std::fs::write(dir.join("gc-stamp"), STAMP).unwrap();
+    std::fs::remove_file(dir.join("size")).unwrap();
+    assert!(limit::start(&dir, false), "and then it is killed");
+    an_hour_later(tmp.path());
+    let next = Cache::new(tmp.path(), limit);
+    next.put("cl", b"a", b"1");
+    let (_, after) = next.collect_garbage_if_due().expect("looks at them");
+    assert!(after.bytes <= limit, "{after:?}");
+}
+
 /// A collection that had to leave the cache over its limit (files in use) looks again an hour later.
 #[test]
 fn a_cache_left_over_its_limit_is_looked_at_each_hour() {

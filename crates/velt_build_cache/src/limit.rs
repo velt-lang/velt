@@ -61,15 +61,15 @@ impl Size {
 }
 
 /// Starts the count at nothing where there is none: whether this process did. For a cache that holds
-/// nothing yet (its first builds need no look at every shard, about 2 ms of each on a CI run), and
-/// before one without a count is measured. `false` too where it can't be written.
-pub(crate) fn start(dir: &Path) -> bool {
+/// nothing yet (`is_new`; its first builds need no look at every shard, about 2 ms of each on a CI
+/// run), and before one without a count is measured: until that is done nobody has looked at its
+/// entries, also when the build is killed meanwhile. `false` too where it can't be written.
+pub(crate) fn start(dir: &Path, is_new: bool) -> bool {
     let mut started = false;
     let size = update(dir, |size| {
         started = size.is_none();
-        // Nothing is in it: that is a look at every entry.
         size.or(Some(Size {
-            looked: now_minutes(),
+            looked: if is_new { now_minutes() } else { 0 },
             ..Size::default()
         }))
     });
