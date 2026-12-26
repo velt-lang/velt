@@ -1,0 +1,3 @@
+action: start
+get /: hello ONE 0
+get /log: plain greeting

@@ -1,0 +1,37 @@
+// Constants evaluated at each use, one made of another, that `main` itself uses in its loop: an edit
+// of one shows in the next round, and `main` goes on (what `/mark` set stays). Nothing of
+// `main` changes with them. (`--exe` mode restarts.)
+import { serve } from "http-server";
+
+struct Color {
+  readonly r: number;
+  readonly g: number;
+}
+type Style = { gap: number; color: Color; name: string };
+
+function rgb(n: i64): Color {
+  return { r: ((n >> 16) & 255) as number, g: ((n >> 8) & 255) as number };
+}
+
+const RED = rgb(0x550000);
+const CARD: Style = { gap: 5, color: RED, name: "card" };
+
+const shown: { text: string; marked: bool } = { text: "", marked: false };
+
+async function main() {
+  const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    shown.text = "";
+    while (shown.text === "") {
+      await sleep(1);
+    }
+    if (req.url.endsWith("/mark")) {
+      shown.marked = true;
+    }
+    return new Response(`${shown.text} ${shown.marked ? "marked" : "new"}`);
+  });
+  console.log(`listening on ${server.port}`);
+  while (true) {
+    shown.text = `${CARD.name} ${CARD.gap} ${CARD.color.r}`;
+    await sleep(1);
+  }
+}

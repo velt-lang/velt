@@ -55,6 +55,15 @@ pub(crate) struct Kept {
     all_groups: bool,
 }
 
+impl Kept {
+    /// Every place in it.
+    pub(crate) fn places(&self) -> impl Iterator<Item = Span> + '_ {
+        let literals = self.literals.iter().map(|(s, _)| s);
+        let more = self.guards.iter().chain(&self.tuples).chain(&self.left_out);
+        literals.chain(more).chain(&self.groups).copied()
+    }
+}
+
 /// Array literals and literals, each with the literals its type has besides its own.
 type Literals = Vec<(Span, Vec<LitValue>)>;
 
@@ -269,6 +278,11 @@ impl KeptLiterals {
             || self.guards.any()
             || !self.mixed.is_empty()
             || !self.groups.is_empty()
+    }
+
+    /// Does the value at `span` ask for literal types?
+    fn asked_at(&self, span: Span) -> bool {
+        self.asked.iter().any(|a| a.at == Some(span))
     }
 
     /// Does the group at `span`, in a literal, keep its `undefined` in this round? Notes it then.

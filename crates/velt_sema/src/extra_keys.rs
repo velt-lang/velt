@@ -7,8 +7,11 @@
 //! makes it, or a call or write through `any` does (`any_iface_sites::taken`), and the object types of their fields, which the same conversion fills (to the depth
 //! a fill goes, velt_vir `any_record::FILL_DEPTH`). A type is one only where a value the program holds as `any`, or
 //! writes through one, may have a key it lacks (`any_iface_sites::key_sources`). So are the types
-//! of the objects a view adds a field to (`crate::view_refusal`, #5791). A program with none has
-//! the slot nowhere.
+//! of the objects a view adds a field to (`crate::view_refusal`, #5791), and
+//! those the program writes such a key to through `(o as any).k` ([`named`]). A program with none
+//! has the slot nowhere.
+
+pub(crate) mod named;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -240,6 +243,13 @@ pub(crate) fn keeps(cx: &Ctx, d: DefId) -> bool {
         && !(a.fields.iter()).any(|f| f.name.starts_with('#'))
 }
 
+/// May an object of type `d` have keys the type lacks: one that [`keeps`] them, or one a write that
+/// names it gives one ([`named`]): also a function with properties, and an object literal with hidden
+/// fields of its methods (`#call go`)?
+pub(crate) fn may_get_keys(cx: &Ctx, d: DefId) -> bool {
+    keeps(cx, d) || named::callable(cx, d) || cx.literal_structs.contains(&d)
+}
+
 /// The object types a conversion to one of `targets` builds: those that can keep extra keys
 /// ([`keeps`]) among them and their fields, every one of the program's where any may be.
 fn targets_of(cx: &mut Ctx, targets: Targets) -> Vec<DefId> {
@@ -318,10 +328,11 @@ fn field_names(cx: &Ctx, d: DefId) -> Vec<String> {
         .collect()
 }
 
-/// The definitions of the object types that a view adds a field to (`Views::extended`), with
-/// every one that is the same type once lowered, sorted.
+/// The definitions of the object types that a view adds a field to (`Views::extended`) or a write
+/// that names the object does ([`named`]), with every one that is the same type once lowered, sorted.
 pub(crate) fn extended(cx: &mut Ctx) -> Vec<DefId> {
-    let types = std::mem::take(&mut cx.object_impls.views.extended);
+    let mut types = std::mem::take(&mut cx.object_impls.views.extended);
+    types.extend(named::objects(cx));
     let mut out: Vec<DefId> = vec![];
     if types.is_empty() {
         return out;
@@ -329,7 +340,7 @@ pub(crate) fn extended(cx: &mut Ctx) -> Vec<DefId> {
     // The types that can keep keys, by the names of their fields.
     let mut alike: FxHashMap<Vec<String>, Vec<DefId>> = FxHashMap::default();
     for d in (0..cx.info.len() as u32).map(DefId) {
-        if keeps(cx, d) {
+        if may_get_keys(cx, d) {
             alike.entry(field_names(cx, d)).or_default().push(d);
         }
     }
@@ -338,14 +349,14 @@ pub(crate) fn extended(cx: &mut Ctx) -> Vec<DefId> {
             continue;
         };
         out.push(own);
-        if !args.is_empty() {
-            continue;
-        }
         for &d in alike.get(&field_names(cx, own)).into_iter().flatten() {
+            // `D<number>` is lowered as the shape `{ a: T }` at `number`, or as `{ a: number }`.
             if d == own {
                 continue;
             }
-            let other = cx.ty.intern(TyKind::Adt(d, vec![]));
+            let Some(other) = instance_like(cx, d, (own, &args)) else {
+                continue;
+            };
             if cx.one_type(other, t) {
                 out.push(d);
             }
@@ -354,6 +365,45 @@ pub(crate) fn extended(cx: &mut Ctx) -> Vec<DefId> {
     out.sort_unstable();
     out.dedup();
     out
+}
+
+/// The instance of object type `d` whose fields are of the types those of `own` have at `args`, which
+/// has fields of the same names: a shape names its type parameters in the order its fields do.
+fn instance_like(cx: &mut Ctx, d: DefId, (own, args): (DefId, &[TyId])) -> Option<TyId> {
+    let params = cx.adt(d)?.generics.names.len();
+    let mut given: Vec<Option<TyId>> = vec![None; params];
+    if params > 0 {
+        let of = |cx: &Ctx, d: DefId| -> Option<Vec<TyId>> {
+            Some(cx.adt(d)?.fields.iter().map(|f| f.ty).collect())
+        };
+        for (p, t) in of(cx, d)?.into_iter().zip(of(cx, own)?) {
+            let t = cx.subst(t, args);
+            bind(cx, p, t, &mut given, 0);
+        }
+    }
+    // One no field has: at its own place.
+    let given = (given.into_iter().enumerate()).map(|(i, g)| g.or(args.get(i).copied()));
+    let given = given.collect::<Option<Vec<TyId>>>()?;
+    Some(cx.ty.intern(TyKind::Adt(d, given)))
+}
+
+/// Gives each type parameter in `p` the type `t` has in its place.
+fn bind(cx: &Ctx, p: TyId, t: TyId, given: &mut [Option<TyId>], depth: u32) {
+    if let TyKind::Param(i) = *cx.ty.kind(p) {
+        if let Some(slot) = given.get_mut(i as usize) {
+            slot.get_or_insert(t);
+        }
+        return;
+    }
+    let (ps, ts) = (
+        crate::types::contents(cx.ty.kind(p)),
+        crate::types::contents(cx.ty.kind(t)),
+    );
+    if depth < 16 && ps.len() == ts.len() {
+        for (p, t) in ps.into_iter().zip(ts) {
+            bind(cx, p, t, given, depth + 1);
+        }
+    }
 }
 
 /// `hir::Program::source_members`, of `members` (`Program::dyn_members`) in a program whose types

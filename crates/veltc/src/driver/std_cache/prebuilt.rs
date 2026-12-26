@@ -720,7 +720,9 @@ pub(in crate::driver) fn link(
     if sess.std_objects.is_empty() {
         place.clear();
     }
-    let placed = put(&place, &objects).map_err(BuildError::Failed)?;
+    let catches = super::prebuilt_pair::catches(program);
+    let placed =
+        super::prebuilt_pair::put(&place, &objects, catches).map_err(BuildError::Failed)?;
     sess.std_objects.extend(placed);
     if super::stats() {
         crate::style::line(format_args!(
@@ -729,14 +731,6 @@ pub(in crate::driver) fn link(
         ));
     }
     Ok(())
-}
-
-/// Place `objects` (pinned when found) in `place` for the link, as `hook<n>`. An `Err` is this
-/// build's own output directory failing, not the cache.
-fn put(place: &super::Place, objects: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
-    (objects.iter().enumerate())
-        .map(|(n, from)| place.put_named(&format!("hook{n}"), from))
-        .collect()
 }
 
 /// `velt cache warm`: compile and store the object of every module with a `prebuilt` hook that
