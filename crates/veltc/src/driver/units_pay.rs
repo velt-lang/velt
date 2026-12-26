@@ -19,6 +19,7 @@
 //! Measured on #7066. `VELT_UNITS=always` and `VELT_UNITS=2` ask none of it.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use velt_loader::Loaded;
 
@@ -186,6 +187,24 @@ impl Note {
     }
 }
 
+/// The rounds of the checks [`apart`] ran.
+static APART: AtomicUsize = AtomicUsize::new(0);
+
+/// `f`, a build of another program inside a program's check (a source generator's host), whose
+/// rounds are not the program's.
+pub(crate) fn apart<T>(f: impl FnOnce() -> T) -> T {
+    let before = (velt_sema::check_rounds(), APART.load(Ordering::Relaxed));
+    let made = f();
+    let rounds = velt_sema::check_rounds() - before.0;
+    APART.store(before.1 + rounds, Ordering::Relaxed);
+    made
+}
+
+/// The rounds of this process's checks so far, but those [`apart`].
+fn own_rounds() -> usize {
+    velt_sema::check_rounds().saturating_sub(APART.load(Ordering::Relaxed))
+}
+
 /// Counts the rounds of a build's check, for the note.
 pub(super) struct Rounds {
     note: Note,
@@ -212,7 +231,7 @@ impl Rounds {
             by_unit: scope.units,
             little: !runs_tasks(loaded) || std_loaded(loaded) < FEW_STD_MODULES,
             large: own_size(sess, loaded) > LARGE_PROGRAM,
-            before: velt_sema::check_rounds(),
+            before: own_rounds(),
         })
     }
 
@@ -220,7 +239,8 @@ impl Rounds {
     /// those of a large program, or a load the root file's text doesn't tell. Another note goes. One
     /// that can't be written is no matter: the next build goes by its load alone.
     pub(super) fn note(self, opts: &BuildOptions) {
-        let rounds = velt_sema::check_rounds().saturating_sub(self.before);
+        let rounds = own_rounds().saturating_sub(self.before);
+        velt_sema::units_say(format_args!("the check took {rounds} rounds"));
         let Some(cache) = crate::build_cache::cache() else {
             return;
         };
