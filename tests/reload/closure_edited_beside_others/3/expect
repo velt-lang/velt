@@ -1,0 +1,3 @@
+action: restart
+reason: build::{closure#2} was removed, but live values may still call it
+stdout: c2,A2!,B2!,new2,Own2!; held: A1!,B1!,Own1!

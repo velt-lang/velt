@@ -1,0 +1,3 @@
+action: restart
+reason: view::{closure#1} was removed, but live values may still call it
+stdout: View1!; held: new1
