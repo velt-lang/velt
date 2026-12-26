@@ -70,6 +70,9 @@ pub(in crate::lower) struct CycleCapable {
     /// What an `any` or `unknown` holds is on such a cycle: the trace glue looks into dynamic values
     /// (`Cx::traces_any`), and every `any` table says how (weak_object.rs).
     pub(in crate::lower) any_walked: bool,
+    /// Those of `walked`, and whether `any_walked`, only as the version before had them (seed.rs):
+    /// its objects are on the collector's lists, and only code that knows takes them off.
+    pub(in crate::lower) seeded: (FxHashSet<DefId>, bool),
     /// Dropping an object of one of `walked` may run code of the program (`Cx::drops_dispose`): so
     /// may a collection, whichever objects it is about.
     pub(in crate::lower) runs_code: bool,
@@ -120,12 +123,13 @@ impl Cx<'_> {
 
     /// Is `ty` a cycle-capable class the collector tracks from its allocation (std's cycles.velt):
     /// not yet one that a weak map's key or value may be or lead to, a lock-set or a freezable one
-    /// (their count words carry other marks), nor one the trace glue cannot walk, nor a generator
-    /// object, whose block holds its function's state and has no slot word (async_fn/gen_object.rs).
+    /// (their count words carry other marks), nor one of a hierarchy a collection leaves out
+    /// ([`Self::collected`]), nor a generator object, whose block holds its function's state and has no
+    /// slot word (async_fn/gen_object.rs).
     pub(in crate::lower) fn tracked_class(&mut self, ty: TyId) -> bool {
         self.cycle_class(ty)
             && !self.is_generator_obj(ty)
-            && self.traceable(ty)
+            && self.collected(ty)
             && !self.lock_counted(ty)
             && !self.freezable(ty)
             && (!self.weak_capable(ty) || self.weak_ref_only(ty))
@@ -283,16 +287,7 @@ impl Cx<'_> {
                 Node::Dynamics => out.dynamics = true,
             }
         }
-        (out.walked, out.any_walked) = self.walked_roots(&g, &out.roots);
-        out.runs_code = g.nodes.iter().any(|n| match n {
-            Node::Ty(t) => match self.kind(*t) {
-                TyKind::Adt(d, _) if self.is_class(*t) => {
-                    out.walked.contains(&self.class_root(d)) && self.drops_dispose(*t)
-                }
-                _ => false,
-            },
-            _ => false,
-        });
+        self.close_walked(&g, &mut out);
         self.unreduced.truncate(mark);
         let disposed = self.disposed_parts(&g, &out.walked, &edges);
         (out, witnesses, disposed)
@@ -333,84 +328,6 @@ impl Cx<'_> {
             owned.into_iter().map(|n| g.id(n)).collect()
         });
         (g, comps, edges)
-    }
-
-    /// How a node of the ownership graph is named in a witness cycle.
-    pub(super) fn node_name(&mut self, n: &Node) -> String {
-        match n {
-            Node::Ty(t) => match self.kind(*t) {
-                TyKind::Adt(d, _) if self.is_class(*t) => self.class_name(d),
-                _ => self.type_name(*t),
-            },
-            Node::Closures(k) => self.closure_set_name(k),
-            Node::Iface(t) => format!("`{}` interface values", self.type_name(*t)),
-            Node::Dynamics => "dynamic values".into(),
-        }
-    }
-
-    /// Display names of the cycle-capable blocks, a line of sites per entry (cycles_sites.rs)
-    /// and a shortest cycle per component (`VELT_DEBUG_COUNTED=1`).
-    pub(in crate::lower) fn cycle_report(&mut self) -> (Vec<String>, Vec<String>, Vec<String>) {
-        let mark = self.unreduced.len();
-        let out = self.cycle_report_lines();
-        // Like the analysis, the report adds no error (`cycle_analysis`).
-        self.unreduced.truncate(mark);
-        out
-    }
-
-    fn cycle_report_lines(&mut self) -> (Vec<String>, Vec<String>, Vec<String>) {
-        let (c, witnesses, _) = self.cycle_analysis(true);
-        let mut names: Vec<String> = c.roots.iter().map(|&d| self.class_name(d)).collect();
-        let tys: Vec<TyId> = c.tys.iter().copied().collect();
-        names.extend(tys.into_iter().map(|t| self.type_name(t)));
-        let keys: Vec<Option<CycleKey>> = c.closures.iter().cloned().collect();
-        names.extend(keys.iter().map(|k| self.closure_set_name(k)));
-        names.extend(c.ifaces.iter().map(|&d| self.iface_entry_name(d)));
-        if c.dynamics {
-            names.push("dynamic values".into());
-        }
-        names.sort();
-        let sites = self.cycle_site_lines(&c);
-        (names, sites, witnesses)
-    }
-
-    /// How the boxes of interface `d`'s values are named.
-    pub(in crate::lower) fn iface_entry_name(&self, d: DefId) -> String {
-        format!("`{}` interface values", self.adt_or_iface_name(d))
-    }
-
-    /// `class Name` of the class `d`.
-    pub(in crate::lower) fn class_name(&self, d: DefId) -> String {
-        format!("class {}", self.adt_or_iface_name(d))
-    }
-
-    /// The name of the class or interface `d`.
-    fn adt_or_iface_name(&self, d: DefId) -> String {
-        match self.hir.def(d) {
-            velt_sema::hir::Def::Adt(a) => a.name.to_string(),
-            velt_sema::hir::Def::Interface(i) => i.name.to_string(),
-            _ => "?".into(),
-        }
-    }
-
-    /// How the environments of key `k` are named.
-    pub(in crate::lower) fn closure_set_name(&mut self, k: &Option<CycleKey>) -> String {
-        match k {
-            Some(CycleKey::Fixed(params, ret, throws, rest)) => {
-                let t = self.intern(TyKind::FnPtr {
-                    params: params.clone(),
-                    ret: *ret,
-                    throws: *throws,
-                    rest: *rest,
-                });
-                format!("closure environments of `{}`", self.type_name(t))
-            }
-            Some(CycleKey::Generic(d)) => format!(
-                "closure environments of generic `{}`",
-                self.adt_or_iface_name(*d)
-            ),
-            None => "closure environments of generic closures".into(),
-        }
     }
 
     /// Every type of the table that is a concrete type of this program (not a shape

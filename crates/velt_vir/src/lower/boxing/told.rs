@@ -44,6 +44,7 @@ impl Facts {
             array_owners
             any_keys
             any_reflect
+            any_named_reads
             any_number
             contexts
             any_applies
@@ -67,6 +68,7 @@ impl Facts {
             proxy_casts
             proxy_reads
             array_view_targets
+            item_views
             record_view_targets
             record_shaped_targets
             tuple_view_targets
@@ -79,6 +81,7 @@ impl Facts {
             alloc_sites
             gen_frames
             frozen_arrays
+            never_fns
         }
     }
 }

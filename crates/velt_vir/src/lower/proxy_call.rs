@@ -40,6 +40,10 @@ impl FnLower<'_, '_> {
         else {
             return None;
         };
+        // One whose code is asked what it takes is called as usual (never_seen.rs).
+        if self.never_fn(fty) {
+            return None;
+        }
         let simple = params.iter().all(|&p| self.cx.ty(p) != Ty::Unit);
         // A rest parameter's array would be boxed as one argument (Node passes its elements):
         // such a field is read (through the trap) and called as usual.

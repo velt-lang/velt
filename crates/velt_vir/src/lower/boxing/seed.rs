@@ -149,7 +149,7 @@ const UNSEEDED_SETS: [&str; 3] = [
 ];
 
 /// How many [`CountedSeed::flags`] there are: [`FLAGS`] names each, and `with_seed` sets each.
-const FLAG_COUNT: usize = 22;
+const FLAG_COUNT: usize = 23;
 
 /// What each of [`CountedSeed::flags`] decides, program-wide, about live values or the tables
 /// they point at.
@@ -164,6 +164,7 @@ const FLAGS: [&str; FLAG_COUNT] = [
     "the `any` tables' delete slot",
     "the `any` tables' keys slot",
     "the `any` tables' reflection slot",
+    "whether a read of a record held as `any` asks again",
     "the `any` tables' number slot",
     "what a shared read counts",
     "the `any` tables' member slots",
@@ -183,6 +184,12 @@ impl CountedSeed {
     #[cfg(test)]
     pub(crate) fn names(&self, name: &str) -> bool {
         (self.types.iter().chain(&self.defs)).any(|s| s.contains(name))
+    }
+
+    /// Is the class hierarchy `name` cycle-capable?
+    #[cfg(test)]
+    pub(crate) fn cycle_capable(&self, name: &str) -> bool {
+        self.defs.last().is_some_and(|s| s.contains(name))
     }
 
     /// Why values the program lowered as `self` made would not fit code lowered as `next`, the
@@ -301,6 +308,7 @@ impl Cx<'_> {
             array_owners,
             any_keys,
             any_reflect,
+            any_named_reads,
             any_number,
             // Not seeded: found again by each lowering (it enters a context in `run`), so a program
             // that uses contexts costs a reload one more pass.
@@ -347,6 +355,8 @@ impl Cx<'_> {
             record_shaped,
             tuple_views,
             frozen_arrays,
+            // Not seeded: what a call asks, no representation.
+            never_fns: _,
             lock_values,
             lock_roots,
             lock_boxes,
@@ -369,6 +379,7 @@ impl Cx<'_> {
             any_delete.get(),
             any_keys.get(),
             any_reflect.get(),
+            any_named_reads.get(),
             any_number.get(),
             read_indirect.get(),
             any_members.get(),
@@ -494,8 +505,10 @@ impl Cx<'_> {
         let cycle_roots: Vec<_> = d(4).collect();
         if !cycle_roots.is_empty() {
             let cycles = b.cycles.0.get_or_insert_with(Default::default);
-            cycles.walked.extend(cycle_roots);
+            cycles.walked.extend(cycle_roots.iter().copied());
             cycles.any_walked |= seed.any_walked;
+            // Every pass finds the set anew (`Cx::cycle_analysis`), and keeps these.
+            cycles.seeded = (cycle_roots.into_iter().collect(), seed.any_walked);
         }
         let flags: [&mut Known<bool>; FLAG_COUNT] = [
             &mut b.any_identity,
@@ -508,6 +521,7 @@ impl Cx<'_> {
             &mut b.any_delete,
             &mut b.any_keys,
             &mut b.any_reflect,
+            &mut b.any_named_reads,
             &mut b.any_number,
             &mut b.read_indirect,
             &mut b.any_members,
