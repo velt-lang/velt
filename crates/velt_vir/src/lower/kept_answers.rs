@@ -27,6 +27,8 @@
 //! - `captured_types`: the types closures capture (clone_ring.rs), from every closure.
 //! - `value_params`: the params that may reach a function value (`velt_sema::value_params`), from
 //!   every body.
+//!   Of this and of `field_writes` each answer a function was given is kept (kept_asked.rs), and
+//!   where one is another the functions that read it are lowered again, too.
 //! - `refs`: which types' values refer to counted objects (boxing/refs.rs), from the captures of
 //!   every closure.
 //! - `no_await_steps` (passes.rs): whether nothing can observe an `await` step, from the runtime
@@ -163,7 +165,7 @@ struct Shape {
     result: Option<vir::Ty>,
 }
 
-/// An answer about what one function writes.
+/// An answer about what one function writes, or the whole program's code (kept_asked.rs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(in crate::lower) enum About {
     /// `Cx::summary_of` the callee with this id.
@@ -172,6 +174,14 @@ pub(in crate::lower) enum About {
     Writes(DefId, bool),
     /// None of the kept ones: the body itself (atomic_held.rs `may_free_atomics`).
     Body(DefId),
+    /// `Cx::field_written_as`.
+    Written(TyId, u32, bool),
+    /// `Cx::loose_may_write`.
+    Loose(TyId, u32),
+    /// `Cx::written_late`.
+    Late(TyId, u32),
+    /// `Cx::value_param_bits_of`.
+    Params(DefId, usize),
 }
 
 impl Cx<'_> {
@@ -284,7 +294,12 @@ impl Cx<'_> {
 
     /// The answers taken by [`Cx::forget_answers`] are what lowering answers now; why not.
     /// Gives the functions of other files to lower again for an answer they were built with alone.
-    pub(super) fn same_answers(&mut self, asked: Asked) -> Result<Vec<vir::FuncId>, String> {
+    /// `changed`: the answers about the whole program's code that are others now.
+    pub(super) fn same_answers(
+        &mut self,
+        asked: Asked,
+        changed: Vec<About>,
+    ) -> Result<Vec<vir::FuncId>, String> {
         let name = |cx: &Self, d: DefId| cx.fn_def(d).name.clone();
         for ((d, level), was) in asked.quiet {
             if self.quiet_as(d, level) != was {
@@ -351,7 +366,7 @@ impl Cx<'_> {
             return Err("the edit makes `await` steps observable".into());
         }
         match asked.whole {
-            Some(was) => self.same_whole(was, &asked.files),
+            Some(was) => self.same_whole(was, changed, &asked.files),
             None => Ok(vec![]),
         }
     }
@@ -371,6 +386,7 @@ impl Cx<'_> {
     fn same_whole(
         &mut self,
         was: Whole,
+        mut changed: Vec<About>,
         files: &[velt_common::FileId],
     ) -> Result<Vec<vir::FuncId>, String> {
         let hir = self.hir;
@@ -393,7 +409,6 @@ impl Cx<'_> {
             }
             self.key_orders = Some(now);
         }
-        let mut changed = vec![];
         if let Some(was) = was.fn_writes {
             let now = (self.fn_writes.take()).unwrap_or_else(|| write_effects::fn_writes(hir));
             let Some(others) = now.changed(&was, hir) else {
@@ -420,6 +435,12 @@ impl Cx<'_> {
                     let d = match about {
                         About::Stores(callee) => self.callees[callee as usize].0,
                         About::Writes(d, _) | About::Body(d) => d,
+                        About::Params(..) => {
+                            return differs("which params may reach a function value")
+                        }
+                        About::Written(..) | About::Loose(..) | About::Late(..) => {
+                            return differs("which fields are written after their object is made")
+                        }
                     };
                     let name = self.fn_def(d).name.clone();
                     return differs(&format!("what `{name}` stores"));

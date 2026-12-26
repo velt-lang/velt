@@ -26,6 +26,8 @@ use crate::LowerOptions;
 
 #[path = "kept_answers.rs"]
 mod answers;
+#[path = "kept_asked.rs"]
+mod asked;
 #[path = "reread.rs"]
 mod reread;
 #[path = "kept_types.rs"]
@@ -418,7 +420,7 @@ impl Cx<'_> {
         self.tables.retain(|d, _| !edited_constant(*d));
         // What lowering memoized of an edited function's body, which callers in other files read
         // when they were lowered: answered again, and compared below.
-        let same_callees = self.read_again(again)?;
+        let (same_callees, changed) = self.read_again(again)?;
         let asked = self.forget_answers(files, literals, same_callees);
         self.built_log = Some(vec![]);
         for (id, work) in &redo {
@@ -440,7 +442,7 @@ impl Cx<'_> {
         if self.statics_used() != statics {
             return Err("the edit uses a static atomic holding a reference".into());
         }
-        let readers = self.same_answers(asked)?;
+        let readers = self.same_answers(asked, changed)?;
         self.build_readers_again(readers)?;
         self.build_fn_tables();
         // What lowering learns of the program as it goes (`boxing::Facts`) only grows: the same

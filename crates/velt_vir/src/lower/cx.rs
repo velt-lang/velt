@@ -240,6 +240,8 @@ pub(super) struct Cx<'h> {
     /// The functions built with each answer about what a function writes; `None` stands for a
     /// question outside of any (kept_answers.rs `Cx::note_reader`).
     pub(super) readers: FxHashMap<kept::About, FxHashSet<Option<FuncId>>>,
+    /// The answers of the whole program's code each of them was given (kept_asked.rs).
+    pub(super) answers: FxHashMap<kept::About, u64>,
     /// Whether each tuple a function returns is one it just made, once asked (plain_tuples.rs).
     pub(super) plain_returns: FxHashMap<DefId, bool>,
     /// Whether a function returns nothing but tuple literals, once asked (apart_returns.rs).

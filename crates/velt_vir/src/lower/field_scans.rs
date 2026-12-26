@@ -22,7 +22,7 @@ impl Cx<'_> {
     }
 
     /// `was`, of the program before, made that of the program at hand, in which only the
-    /// definitions `again` may do something else: is it the same? If not, `was` is not to be used.
+    /// definitions `again` may do something else: is it the same?
     pub(super) fn field_writes_again(&mut self, was: &mut FieldWrites, again: &[DefId]) -> bool {
         self.asking(|cx| cx.scan_field_writes_again(was, again))
     }
@@ -38,8 +38,14 @@ impl Cx<'_> {
             was.scans[d.0 as usize] = now;
         }
         // What a constructor writes late depends on those of its base classes.
-        if ctors && self.scan_all_late_writes() != was.late {
-            return false;
+        let late = match ctors {
+            true => Some(self.scan_all_late_writes()),
+            false => None,
+        };
+        let late = late.filter(|late| *late != was.late);
+        let same_late = late.is_none();
+        if let Some(late) = late {
+            was.late = late;
         }
         if other {
             let (scans, late) = (
@@ -49,9 +55,9 @@ impl Cx<'_> {
             let now = self.field_writes_of(scans, late);
             let same = now == *was;
             *was = now;
-            return same;
+            return same && same_late;
         }
-        true
+        same_late
     }
 
     /// What the code of definition `d` does itself.

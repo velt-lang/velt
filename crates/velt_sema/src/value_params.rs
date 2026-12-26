@@ -237,7 +237,10 @@ impl ValueParams {
             other |= was.as_ref().unwrap_or(&Part::default())
                 != self.parts.get(&d).unwrap_or(&Part::default());
             match self.params.get(&d) {
-                Some(&n) if n != f.params.len() => return false,
+                Some(&n) if n != f.params.len() => {
+                    *self = of_program(hir);
+                    return false;
+                }
                 Some(_) => {}
                 None => params.push((d, f.params.len())),
             }
@@ -248,26 +251,6 @@ impl ValueParams {
         }
         let fns: Vec<(DefId, &FnDef)> = fns_of(hir).collect();
         let now = of_parts(&fns, std::mem::take(&mut self.parts));
-        for (d, n) in &self.params {
-            if now.params.get(d) != Some(n) || now.bits.get(d) != self.bits.get(d) {
-                if let Def::Fn(f) = hir.def(*d) {
-                    eprintln!(
-                        "NEWTYPES param {} {n} {:?} {:?} {:?}",
-                        f.name,
-                        now.params.get(d),
-                        now.bits.get(d),
-                        self.bits.get(d)
-                    );
-                }
-            }
-        }
-        if now.methods != self.methods {
-            for (k, v) in &now.methods {
-                if self.methods.get(k) != Some(v) {
-                    eprintln!("NEWTYPES method {k} {v} {:?}", self.methods.get(k));
-                }
-            }
-        }
         let gone = |d: &DefId| matches!(hir.def(*d), Def::Absent);
         let same = (self.params.iter())
             .filter(|(d, _)| !gone(d))

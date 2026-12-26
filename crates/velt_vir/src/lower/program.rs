@@ -141,6 +141,7 @@ impl<'h> Cx<'h> {
             callee_nodes: FxHashMap::default(),
             callee_stores: FxHashMap::default(),
             readers: FxHashMap::default(),
+            answers: FxHashMap::default(),
             plain_returns: FxHashMap::default(),
             literal_returns: FxHashMap::default(),
             callees: vec![],

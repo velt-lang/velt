@@ -9,6 +9,7 @@ use rustc_hash::FxHashSet;
 use velt_sema::hir::{self, AdtKind, Callee, DefId, ExprKind as K, StmtKind as S, TyId, TyKind};
 
 use super::frame_envs::children;
+use super::kept::About;
 use super::replaceable::{ctor_this, Scan};
 use super::Cx;
 
@@ -46,6 +47,12 @@ impl<'h> Cx<'h> {
     /// Does a constructor write field `index` of a value of type `base` late? Asked after
     /// `field_written`.
     pub(super) fn written_late(&mut self, base: TyId, index: u32) -> bool {
+        let written = self.find_written_late(base, index);
+        self.note_answer(About::Late(base, index), written.into());
+        written
+    }
+
+    pub(super) fn find_written_late(&mut self, base: TyId, index: u32) -> bool {
         let Some(w) = self.field_writes.clone() else {
             return true;
         };

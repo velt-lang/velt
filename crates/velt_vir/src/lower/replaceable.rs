@@ -22,6 +22,7 @@ use velt_sema::hir::{self, AdtKind, Callee, DefId, ExprKind as K, StmtKind as S,
 use super::callee_stores::Stores;
 use super::ctor_writes::LateWrites;
 use super::frame_envs::children;
+use super::kept::About;
 use super::known_calls::{Held, KnownCalls};
 use super::scan_intrinsics::{changes_array, runs_nothing};
 use super::Cx;
@@ -164,21 +165,34 @@ impl<'h> Cx<'h> {
     }
 
     pub(super) fn field_written_as(&mut self, base: TyId, index: u32, moves: bool) -> bool {
-        super::record::answer("field_written", (base, index, moves), || {
+        let written = super::record::answer("field_written", (base, index, moves), || {
             self.find_field_written(base, index, moves)
-        })
+        });
+        self.note_answer(About::Written(base, index, moves), written.into());
+        written
     }
 
-    fn find_field_written(&mut self, base: TyId, index: u32, moves: bool) -> bool {
+    pub(in crate::lower) fn find_field_written(
+        &mut self,
+        base: TyId,
+        index: u32,
+        moves: bool,
+    ) -> bool {
         self.written_in(base, index, moves, |w| &w.all)
     }
 
     /// May a call of a function value, or of a method chosen at run time, that isn't known give
     /// field `index` of a value of type `base` another value (loose.rs)?
     pub(in crate::lower) fn loose_may_write(&mut self, base: TyId, index: u32) -> bool {
-        super::record::answer("loose_may_write", (base, index), || {
-            self.written_in(base, index, true, |w| &w.loose) || self.written_late(base, index)
-        })
+        let written = super::record::answer("loose_may_write", (base, index), || {
+            self.find_loose_written(base, index)
+        });
+        self.note_answer(About::Loose(base, index), written.into());
+        written
+    }
+
+    pub(in crate::lower) fn find_loose_written(&mut self, base: TyId, index: u32) -> bool {
+        self.written_in(base, index, true, |w| &w.loose) || self.find_written_late(base, index)
     }
 
     /// Does the code `of` picks write field `index` of a value of type `base`?
@@ -276,12 +290,18 @@ impl<'h> Cx<'h> {
 
     /// [`Self::value_param_bits`] of a call of `def`.
     pub(super) fn value_param_bits_of(&mut self, def: DefId, args: usize) -> u64 {
-        super::record::answer("value_params", (def, args), || {
-            let hir = self.hir;
-            let of = || Rc::new(velt_sema::value_params::of_program(hir.program()));
-            let params = self.value_params.get_or_insert_with(of);
-            params.of_args(def, args)
-        })
+        let bits = super::record::answer("value_params", (def, args), || {
+            self.find_value_param_bits(def, args)
+        });
+        self.note_answer(About::Params(def, args), bits);
+        bits
+    }
+
+    pub(in crate::lower) fn find_value_param_bits(&mut self, def: DefId, args: usize) -> u64 {
+        let hir = self.hir;
+        let of = || Rc::new(velt_sema::value_params::of_program(hir.program()));
+        let params = self.value_params.get_or_insert_with(of);
+        params.of_args(def, args)
     }
 
     /// The id of direct callee `def` with type arguments `targs`.
