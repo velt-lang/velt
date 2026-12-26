@@ -43,6 +43,10 @@ macro_rules! with_transfer_hooks {
             xfer_defer => lang_hooks_transfer, "xferDefer", sig((usize, usize) -> u8), lowered, constructs(Transfer);
             /// The transfer set aside while user code runs: its depth.
             xfer_suspend => lang_hooks_transfer, "xferSuspend", sig(() -> u32), lowered, constructs(Transfer);
+            /// `(on)`: a value the program gives its own `spawn` is transferred next (1), or no more (0).
+            xfer_spawned => lang_hooks_transfer, "xferSpawned", sig((u8) -> void), lowered, constructs(Transfer);
+            /// 1 while one is (`xfer_spawned`).
+            xfer_is_spawned => lang_hooks_transfer, "xferIsSpawned", sig(() -> u8), lowered, constructs(Transfer);
             /// `(depth)`: the transfer `xfer_suspend` set aside, continued.
             xfer_resume => lang_hooks_transfer, "xferResume", sig((u32) -> void), lowered, constructs(Transfer);
         }

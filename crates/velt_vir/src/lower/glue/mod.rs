@@ -49,6 +49,7 @@
 
 mod any_array_drop;
 mod clone;
+pub(in crate::lower) mod closure_left;
 mod cycle_desc;
 mod demand;
 mod dispose_keeps;
@@ -241,6 +242,9 @@ pub(crate) enum Glue {
     /// `err`, then the process's end with 1: one copy per error type for the frozen writes
     /// outside a `catch` that takes their error (frozen_mark.rs `frozen_fault`).
     Uncaught,
+    /// `(src, out)`: the `any` error at `src` (taken), of a call through `any`, as the error type at
+    /// `out`, or reported as uncaught (widen.rs `any_error_into`).
+    AnyErrorInto,
     /// `(data, desc, out)`: as `AnyNumericOrError`, for a write or an argument
     /// through `any`: a number the integer type can't hold stops too (any_number.rs).
     AnyNumericExact,
@@ -395,6 +399,7 @@ impl Glue {
             Glue::AnyNumericOrError => "anynumericorerror",
             Glue::AnyNumberError => "anynumbererror",
             Glue::Uncaught => "uncaught",
+            Glue::AnyErrorInto => "anyerrorinto",
             Glue::AnyNumericExact => "anynumericexact",
             Glue::AnyNumericFits => "anynumericfits",
             Glue::AnyNeverCall => "anynevercall",
@@ -444,6 +449,7 @@ impl Glue {
             Glue::SharePoll => (vec![Ptr, Ptr], U32),
             Glue::ToAny
             | Glue::ToAnyParam
+            | Glue::AnyErrorInto
             | Glue::FromAny
             | Glue::FromAnyView
             | Glue::FromAnyKept
@@ -626,6 +632,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }
             Glue::AnyNumberError => lw.any_type_error(a(0), ty),
             Glue::Uncaught => lw.uncaught_body(args[0], ty),
+            Glue::AnyErrorInto => lw.any_error_into_body(args[0], args[1], ty),
             Glue::AnyUnbox | Glue::AnyUnboxKept => {
                 lw.keeps_members = g == Glue::AnyUnboxKept;
                 lw.any_unbox_body(args[0], args[1], (args[2], args[3]), ty)
