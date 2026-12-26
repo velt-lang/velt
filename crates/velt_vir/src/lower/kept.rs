@@ -145,6 +145,23 @@ impl KeptLowering {
         &self.seed
     }
 
+    /// Leaves their numbers to the functions `program`, the last version optimized, has after the
+    /// lowering's own: the optimizer added them (the allocator's wrappers), and the functions it
+    /// kept call them by number. A function a later splice adds comes after them.
+    pub fn leave_numbers(&mut self, program: &vir::Program) {
+        let Some(cx) = self.cx.as_mut() else {
+            return;
+        };
+        for f in program.funcs.iter().skip(cx.funcs.len()) {
+            cx.funcs.push(Some(vir::Function::new(
+                f.symbol.clone(),
+                f.params.clone(),
+                f.ret,
+                f.linkage,
+            )));
+        }
+    }
+
     /// The checked program lowered last, the context dropped.
     pub fn into_hir(mut self) -> Box<hir::Program> {
         self.cx = None;
@@ -186,6 +203,7 @@ impl KeptLowering {
         cx.prelude_defs = std::cell::OnceCell::new();
         // Keyed by this program's types and definitions.
         cx.fn_views = None;
+        cx.known_calls = None;
         cx.hook_externs = std::cell::OnceCell::new();
         drop(self.hir.replace(program));
         cx.locs = (opts.source_map).map(|sm| super::srcloc::LocMap::new(sm, opts.std_root));

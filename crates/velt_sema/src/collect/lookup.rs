@@ -1,6 +1,9 @@
-//! Method lookup on a struct / class: its own methods, then (classes) each base class in turn;
-//! at each level, default methods of the interfaces that level implements count as its own.
+//! Method lookup on a struct / class: its own methods, then those of each base class in turn, then
+//! the default methods of the interfaces they implement. A class's method always wins over a
+//! default, and what a base class has over what a class gets anew: `implements` changes no method
+//! the class has already (#7173). Nor does a default accessor stand in for a field (#7232).
 
+use super::member_halves::field_wins;
 use crate::ctx::Ctx;
 use crate::defs::MethodRef;
 use crate::hir::{DefId, TyId, TyKind};
@@ -68,6 +71,8 @@ impl Found {
 pub(crate) fn lookup_method(cx: &mut Ctx, d: DefId, args: &[TyId], name: &str) -> Option<Found> {
     let (mut d, mut args) = (d, args.to_vec());
     let mut first_static = None;
+    // That of the class nearest to the root so far.
+    let mut default = None;
     for _ in 0..64 {
         let Some(a) = cx.adt(d) else { break };
         if let Some(m) = a.methods.get(name) {
@@ -90,19 +95,23 @@ pub(crate) fn lookup_method(cx: &mut Ctx, d: DefId, args: &[TyId], name: &str) -
             let Some(def) = im.default else {
                 continue;
             };
+            if cx.adt(d).is_some_and(|a| field_wins(a, im)) {
+                continue;
+            }
             let iface_args = b.args.iter().map(|t| cx.subst(*t, &args)).collect();
             let implementor = cx.ty.intern(TyKind::Adt(d, args.clone()));
-            return Some(Found::Default {
+            default = Some(Found::Default {
                 def,
                 iface: b.iface,
                 iface_args,
                 implementor,
             });
+            break;
         }
         let Some(base) = base else { break };
         let base = cx.subst(base, &args);
         let Some(next) = cx.class_of(base) else { break };
         (d, args) = next;
     }
-    first_static
+    default.or(first_static)
 }
