@@ -8,6 +8,7 @@ import { platform } from "velt/os";
 import { channel } from "velt/sync";
 import { AbortController } from "velt/task";
 import { afterAll, beforeAll, describe, expect, it } from "velt/test";
+import { NoHttp2 } from "../src/h2/options";
 import { connection, Limits } from "../src/http1/connection";
 import { byteClasses } from "../src/http1/head_parser";
 import { HeadParts } from "../src/http1/head_parts";
@@ -148,6 +149,9 @@ describe("a connection the server ends with input unread", () => {
           classes: shared(byteClasses()),
         } as Limits,
         new AbortController().signal,
+        null,
+        new NoHttp2(),
+        false,
       ),
     );
     await c.write("GET /ok HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");

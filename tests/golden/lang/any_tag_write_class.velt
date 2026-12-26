@@ -53,6 +53,9 @@ class Task {
   }
 }
 
+// So does one of an object literal.
+type Door = { door: "open"; n: number } | { door: "shut"; n: number };
+
 function name(u: U): string {
   switch (u.kind) {
     case "a":
@@ -91,6 +94,18 @@ function main() {
   console.log(phase.phase);
   task.n = 3;
   console.log(phase.phase, phase.phase === "done" ? phase.n : -1);
+
+  const made = {
+    wide: false,
+    n: 4,
+    get door(): "open" | "shut" {
+      return this.wide ? "open" : "shut";
+    },
+  };
+  const door = (made as any) as Door;
+  console.log(door.door);
+  made.wide = true;
+  console.log(door.door, door.door === "open" ? door.n : -1);
 }
 
 main();

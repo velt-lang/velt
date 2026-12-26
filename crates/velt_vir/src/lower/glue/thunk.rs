@@ -42,6 +42,8 @@ impl Cx<'_> {
             let t = self.subst(t, &targs);
             m == PassMode::Owned && self.tracked(t)
         });
+        // An async method answers a `spawn` that asks (async_fn/ask.rs) in its thunk.
+        let needs_copy = needs_copy || self.answers_asked(def);
         if this_scalar || needs_copy {
             self.func(Work::Thunk(ThunkKind::SelfData, def, targs))
         } else {
@@ -207,6 +209,16 @@ impl<'c, 'h> FnLower<'c, 'h> {
             params.push(Ty::Ptr);
             lw.new_local(Ty::Ptr, Some("ret.out".into()))
         });
+        let target = lw.cx.func_for_direct(def, targs.to_vec(), lw.mode);
+        if lw.cx.passes_asked(def) {
+            lw.pass_to(crate::lower::cfunc(target));
+        }
+        if lw.cx.answers_asked(def) {
+            (lw.ret_ty, lw.throws, lw.out_ptr) = (Some(ret), own, out);
+            lw.push_scope(ScopeKind::Block);
+            lw.answer_spawn();
+            lw.scopes.clear();
+        }
         if let Some((vt, tt)) = owned_this {
             let this = lw.owned_this(first, vt, tt);
             args.push(this);
@@ -225,7 +237,6 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 }
             }
         }
-        let target = lw.cx.func_for_direct(def, targs.to_vec(), lw.mode);
         let tag = match kind {
             ThunkKind::Env(Some(e)) => {
                 format!(

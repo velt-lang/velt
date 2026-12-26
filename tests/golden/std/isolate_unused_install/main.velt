@@ -1,0 +1,18 @@
+// A function that installs a handler, in a module of which only another function is used: no
+// worker ever runs the view made here, so what it changes is no error (#5224).
+import { page, type Element } from "./_server";
+
+function counter(start: number): Element {
+  const count = { value: start, reads: 0 };
+  return {
+    view: () => {
+      count.reads += 1;
+      return `${count.value + count.reads}`;
+    },
+  };
+}
+
+const elements = [counter(1), counter(10)];
+for (const e of elements) {
+  console.log(await page("<p>*</p>", e));
+}

@@ -117,7 +117,7 @@ impl FnLower<'_, '_> {
     /// can change memory or write a local leave the receiver as it was read.
     pub(super) fn hold_receiver(&mut self, rv: Operand, args: &[hir::Expr]) -> Operand {
         // A frozen receiver changes for nobody, and is not counted (frozen.rs).
-        if self.frozen_root(&args[0]) {
+        if self.ask.passes || self.frozen_root(&args[0]) {
             return rv;
         }
         let later = self.later_each(args).first().copied().unwrap_or_default();
@@ -160,7 +160,9 @@ impl FnLower<'_, '_> {
         // so it is stabilized as a class method's receiver is (`lower_args`): a receiver read
         // through a counted object, a cell or module state is shared for the call, then held
         // against the arguments.
+        let passed = self.passed_on(recv);
         let rv = match !super::moved_args::is_moved(recv) {
+            _ if passed.is_some() => passed.unwrap_or_else(super::unit),
             true => {
                 let reach = self.dispatched_recv_reach(args);
                 self.stable_borrow_in(recv, &args[1..], true, reach)
@@ -170,7 +172,7 @@ impl FnLower<'_, '_> {
         let rv = self.hold_receiver(rv, args);
         let on = self.spawned_on(&rv, cls, transfer);
         let obj = self.rvalue_temp(Ty::Ptr, Rvalue::Use(rv));
-        if self.cx.proxiable(cls) && !transfer {
+        if self.cx.proxiable(cls) && !transfer && !self.slots_call(method) {
             if let Some(name) = self.accessor_name(method, args.len()) {
                 let ret = self.sub(ty);
                 let at = (obj.clone(), cls, slot);
@@ -297,7 +299,9 @@ impl FnLower<'_, '_> {
         // an argument that may hold its container, which the method may write through
         // (`a.y.len(a)`, `dispatched_recv_reach`).
         let beside = !super::moved_args::is_moved(recv) && self.dispatched_recv_reach(args).sibling;
+        let passed = self.passed_on(recv);
         let rv = match beside || self.replaceable_receiver(recv) {
+            _ if passed.is_some() => passed.unwrap_or_else(super::unit),
             true => self.held_receiver(recv),
             false => self.receiver(recv),
         };

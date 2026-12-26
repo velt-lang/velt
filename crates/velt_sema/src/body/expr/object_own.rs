@@ -430,7 +430,11 @@ impl FnCx<'_, '_> {
             .into_iter()
             .map(|d| (self.class_depth(d), d))
             .collect();
-        classes.sort_by(|a, b| b.0.cmp(&a.0).then(a.1 .0.cmp(&b.1 .0)));
+        // `instanceof` asks a proxy's target, so a proxy fits its target's class too: its own arm,
+        // where there is one, asks its traps and comes first. No other value fits two classes of
+        // one depth, whose order is that of their numbers: by units std's come before the program's.
+        let proxy = self.cx.prelude_adt("Proxy");
+        classes.sort_by_key(|&(depth, d)| (Some(d) != proxy, std::cmp::Reverse(depth), d.0));
         let mut arms = vec![];
         for (_, c) in classes {
             let body = class(self, c, read.clone());
@@ -469,9 +473,45 @@ impl FnCx<'_, '_> {
         self.mk(kind, ret, span)
     }
 
-    /// `Object.prototype.toString.call(v)` of an `any` or `object` `v`: the tag of its class,
-    /// else the hook `anyObjectTag(v)` (primitives, arrays, objects).
+    /// `Object.prototype.toString.call(v)` of an `any` or `object` `v`: for a proxy the tag that its
+    /// `get` trap gives (std/lang/hooks/proxy_walk.velt), else [`Self::target_tag`]'s.
     fn dynamic_to_string(&mut self, s: hir::Expr, span: Span) -> hir::Expr {
+        if !self.uses_proxy() || self.cx.scopes[self.module].is_std {
+            return self.target_tag(s, None, span);
+        }
+        let str_ = self.cx.ty.str_;
+        let any = self.any_ty().unwrap_or(s.ty);
+        let s = self.share_if_place(s);
+        let s = self.dynamic_operand(s, any);
+        let counts = self.proxy_iterable_counts(span);
+        self.with_temp("<tagged>", s, span, span, |lw, v| {
+            let of = ty::Any::of(v.clone());
+            let read = match counts {
+                true => hooks::proxy_tag(of).check(lw, span),
+                false => hooks::proxy_tag_uncaught(of).check(lw, span),
+            };
+            lw.with_temp("<tag>", read, span, span, |lw, tag| {
+                let none = synth(ast::ExprKind::Lit(ast::Lit::Str(String::new())), span);
+                let given = ast::ExprKind::Binary {
+                    op: ast::BinaryOp::StrictNotEq,
+                    lhs: Box::new(tag.clone()),
+                    rhs: Box::new(none),
+                };
+                let held = lw.expr(v, None, Want::Borrow);
+                let kind = H::If {
+                    cond: Box::new(lw.expr(&synth(given, span), None, Want::Move)),
+                    then: Box::new(lw.expr(tag, None, Want::Move)),
+                    els: Box::new(lw.target_tag(held, Some(v), span)),
+                };
+                lw.mk(kind, str_, span)
+            })
+        })
+    }
+
+    /// The tag of the class of the `any` or `object` `s`, else the hook `anyObjectTag(v)`
+    /// (primitives, arrays, objects). `through`: the same value where it may be a proxy, through
+    /// which an `Error`, a `Date` and a `RegExp` are not seen, and whose trap may hide a class's own.
+    fn target_tag(&mut self, s: hir::Expr, through: Option<&ast::Expr>, span: Span) -> hir::Expr {
         let str_ = self.cx.ty.str_;
         self.dynamic_class_match(
             s,
@@ -481,14 +521,31 @@ impl FnCx<'_, '_> {
                 let n = lw.cx.adt(c).map_or(0, |a| a.generics.len());
                 let params: Vec<TyId> = (0..n as u32).map(|i| lw.cx.ty.param(i)).collect();
                 let t = lw.cx.ty.intern(TyKind::Adt(c, params));
-                match lw.string_tag(t) {
+                // A record the program may have written a tag to: std asks it (`stdUsed`), and in
+                // std's own unit, which knows no program, whether one does.
+                let std_unit = lw.cx.units_stage == crate::units::Stage::Std;
+                let record = lw.cx.prelude_adt("Record") == Some(c)
+                    && (std_unit || lw.cx.names_string_tag());
+                let tag = lw.string_tag(t).filter(|_| !record);
+                let own = record || tag.is_none() && lw.own_string_tag(c);
+                let hidden = matches!(tag.as_deref(), Some("Date" | "Error" | "RegExp"));
+                let text = match tag {
+                    _ if record => hooks::any_object_tag(ty::Any::of(read)).check(lw, span),
                     Some(tag) => lw.str_lit(&format!("[object {tag}]"), span),
-                    None if lw.own_string_tag(c) => lw.own_tag_text(read, span),
+                    None if own => lw.own_tag_text(read, span),
                     None => {
                         let name = lw.cx.adt(c).map_or(String::new(), |a| a.name.clone());
                         let lit = synth(ast::ExprKind::Lit(ast::Lit::Str(name)), span);
-                        hooks::any_tag_unsupported(ty::Str::of(lit)).check(lw, span)
+                        return hooks::any_tag_unsupported(ty::Str::of(lit)).check(lw, span);
                     }
+                };
+                let Some(v) = through.filter(|_| own || hidden) else {
+                    return text;
+                };
+                let held = ty::Any::of(lw.expr(v, None, Want::Borrow));
+                match own {
+                    true => hooks::proxy_own_tag(held, ty::Str::of(text)).emit(lw, str_, span),
+                    false => hooks::proxy_kind_tag(held, ty::Str::of(text)).emit(lw, str_, span),
                 }
             },
             span,
@@ -508,10 +565,10 @@ impl FnCx<'_, '_> {
         if self.spreads_dynamic(sty) && self.cx.ty.opt_payload(sty).is_none() {
             return self.dynamic_to_string(s, span);
         }
-        // A class declaring its own `[Symbol.toStringTag]`: read through `any`, as its subclasses'
-        // instances are.
-        if let (TyKind::Adt(d, _), Some(any)) = (self.cx.ty.kind(sty).clone(), self.any_ty()) {
-            if self.own_string_tag(d) {
+        // A class declaring its own `[Symbol.toStringTag]`, or a record or object that may have one:
+        // read through `any`, as its subclasses' instances are.
+        if let Some(any) = self.any_ty() {
+            if self.may_have_tag(sty) {
                 let s = self.share_if_place(s);
                 if let Ok(a) = self.try_coerce(s, any) {
                     return self.dynamic_to_string(a, span);
@@ -549,6 +606,17 @@ impl FnCx<'_, '_> {
             arms,
         };
         self.mk(kind, str_, span)
+    }
+
+    /// May a value of type `t` have a `[Symbol.toStringTag]` that its text is to have: one its class
+    /// declares, or one the program writes to a record or an object?
+    pub(crate) fn may_have_tag(&mut self, t: TyId) -> bool {
+        let TyKind::Adt(d, _) = *self.cx.ty.kind(t) else {
+            return false;
+        };
+        self.own_string_tag(d)
+            || ((self.cx.prelude_adt("Record") == Some(d) || self.cx.is_object_type(t))
+                && self.cx.names_string_tag())
     }
 
     /// Does class `c` or a base of it below the standard library's declare its own

@@ -1,0 +1,93 @@
+// check: no leaks
+// A function that takes an object literal over, with a default value that throws half way, that keeps
+// the object in a field, a closure or a Promise first, or that awaits with it.
+interface Look {
+  n?: number;
+  color?: string;
+  list?: number[];
+}
+
+const seen: any = { n: 2, more: 1 };
+const view: Look = seen;
+view.n = 3;
+
+function asked(i: number): string {
+  if (i % 3 === 1) {
+    throw new Error(`no color ${i}`);
+  }
+  return `a color that was made up for ${i}`;
+}
+
+let at = 0;
+
+function halfWay({ n = 1, color = asked(at), list = [at] }: Look): string {
+  return `${n} ${color} ${list.length}`;
+}
+
+class Shelf {
+  look: Look = {};
+  looks: Look[] = [];
+  put(o: Look): string {
+    this.look = o;
+    this.looks.push(o);
+    const { color = asked(at) } = o;
+    return color;
+  }
+}
+
+const calls: (() => string)[] = [];
+
+function inClosure(o: Look): string {
+  calls.push(() => `${o.n}${o.color ?? "-"}`);
+  const { color = asked(at) } = o;
+  return color;
+}
+
+const promises: Promise<Look>[] = [];
+
+function inPromise(o: Look): string {
+  promises.push(Promise.resolve(o));
+  const { color = asked(at) } = o;
+  return color;
+}
+
+function later(o: Look): Promise<string> {
+  const { n = 7 } = o;
+  return new Promise((resolve) => {
+    setTimeout(() => resolve(`${n}${o.color}`), 1);
+  });
+}
+
+async function awaits({ n = 1, color = asked(at), list = [] }: Look): Promise<string> {
+  await Promise.resolve();
+  return `${n} ${color} ${list.length}`;
+}
+
+function attempt(f: () => string): string {
+  try {
+    return f();
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+const shelf = new Shelf();
+const out: string[] = [];
+const waits: Promise<string>[] = [];
+for (let i = 0; i < 6; i++) {
+  at = i;
+  out.push(attempt(() => halfWay({ n: i })));
+  out.push(attempt(() => halfWay({ color: `its own ${i}`, list: [i, i] })));
+  out.push(attempt(() => shelf.put({ n: i })));
+  out.push(attempt(() => inClosure({ n: i })));
+  out.push(attempt(() => inPromise({ n: i })));
+  waits.push(later({ color: `later ${i}` }));
+  waits.push(awaits({ n: i }).catch((e: Error) => e.message));
+}
+console.log(out.join("|"));
+console.log(shelf.look.n, shelf.looks.map((o) => `${o.n}${o.color ?? "-"}`).join());
+console.log(calls.map((f) => f()).join());
+console.log(
+  (await Promise.all(promises)).map((o) => o.n).join(),
+  (await Promise.all(waits)).join("|"),
+);

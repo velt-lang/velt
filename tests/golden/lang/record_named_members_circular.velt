@@ -1,0 +1,58 @@
+// check: no leaks
+// A record with named members beside its index signature that holds itself prints as in Node
+// (#7605).
+interface Meta {
+  name?: string;
+  [key: string]: unknown;
+}
+
+const own: Meta = { name: "own" };
+own["self"] = own;
+console.log(own);
+
+// Through the named member alone.
+interface Linked {
+  next?: unknown;
+  [key: string]: unknown;
+}
+const linked: Linked = { next: null };
+linked.next = linked;
+console.log(linked);
+
+// Two that hold each other.
+const a: Meta = { name: "a" };
+const b: Meta = { a };
+a["b"] = b;
+console.log(a);
+
+// Through a `Map`, an array and an `any`.
+const mapped: Meta = { name: "mapped" };
+mapped["map"] = new Map<string, unknown>([["m", mapped]]);
+console.log(mapped);
+const list: unknown[] = [];
+const listed: Meta = { name: "listed", list };
+list.push(listed);
+console.log(listed);
+const held: any = listed;
+console.log(held);
+
+// Extended, and written as an intersection.
+interface More extends Meta {
+  extra?: number;
+}
+const more: More = { name: "more", extra: 1 };
+more["self"] = more;
+console.log(more);
+type Both = Record<string, unknown> & { name?: string };
+const both: Both = { name: "both" };
+both["self"] = both;
+console.log(both);
+
+// Parsed, and closed after a cast.
+const parsed = (JSON.parse('{"name":"parsed"}') as Record<string, unknown>) as Meta;
+parsed["self"] = parsed;
+console.log(parsed);
+
+// One that holds nothing of the kind.
+const plain: Meta = { name: "plain", n: 1, in: { x: [1, 2] } };
+console.log(plain);

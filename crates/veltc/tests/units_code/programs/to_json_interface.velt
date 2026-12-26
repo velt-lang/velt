@@ -1,0 +1,22 @@
+// the same behind an interface
+interface J {
+  toJSON(): any;
+}
+
+class A implements J {
+  n = 0;
+  toJSON(): any {
+    this.n++;
+    return this.n;
+  }
+}
+
+const a = new A();
+const j: J = a;
+
+function f(x: { j: J; a: A }): string {
+  const b = x.a.n;
+  return b + JSON.stringify(x) + x.a.n;
+}
+
+console.log(f({ j, a }), JSON.stringify([j]), a.n);

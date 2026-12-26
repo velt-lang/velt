@@ -377,7 +377,8 @@ impl Ctx<'_> {
     fn held_records(&mut self) -> Vec<TyId> {
         let mut out: Vec<TyId> = held_types(self);
         out.retain(|&t| self.view_record(t).is_some());
-        let parses = self.prelude_adt("JSON").is_some();
+        // (Std's unit has `JSON` for a program that doesn't.)
+        let parses = self.loads_adt("JSON");
         if let (true, Some(d), Some(any)) = (parses, self.prelude_adt("Record"), self.any_type()) {
             let record = crate::hir::TyKind::Adt(d, vec![self.ty.str_, any]);
             out.push(self.ty.intern(record));
