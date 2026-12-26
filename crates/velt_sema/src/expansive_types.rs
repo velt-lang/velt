@@ -168,6 +168,8 @@ fn generic_names<'a>(cx: &'a Ctx, d: DefId) -> &'a [String] {
 
 /// Every type `G<args>` (an object type, union or interface) in `t`, outermost first.
 fn named_in(ty: &TyTable, t: TyId, f: &mut impl FnMut(DefId, &[TyId], TyId)) {
+    #[cfg(test)]
+    tests::LOOKS.with(|n| n.set(n.get() + 1));
     let (mut met, mut todo) = (FxHashSet::default(), vec![t]);
     while let Some(t) = todo.pop() {
         if !met.insert(t) {
@@ -603,6 +605,8 @@ fn callee_name(cx: &Ctx, g: DefId) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use super::reaching;
     use crate::hir::{DefId, TyId, TyKind};
     use crate::types::{Types, MAX_ARG_DEPTH};
@@ -624,21 +628,26 @@ mod tests {
         assert!(!ty.args_too_deep(&[]));
     }
 
-    /// A long chain of types that ends at an endless one is walked once, not once per type: the
-    /// chain here takes minutes with a look at every definition for each one found.
+    thread_local! {
+        /// How many types [`super::named_in`] looked through.
+        pub(super) static LOOKS: Cell<u32> = const { Cell::new(0) };
+    }
+
+    /// A long chain of types that ends at an endless one is walked once, not once per type of it.
     #[test]
     fn a_chain_that_reaches_an_endless_type_is_walked_once() {
-        const TYPES: u32 = 20_000;
+        const TYPES: u32 = 500;
         let mut ty = Types::new();
         let members: Vec<(DefId, Vec<TyId>)> = (0..TYPES)
             .map(|i| (DefId(i), vec![ty.intern(TyKind::Adt(DefId(i + 1), vec![]))]))
             .chain([(DefId(TYPES + 1), vec![ty.intern(TyKind::Bool)])])
             .collect();
         let end = DefId(TYPES);
-        let started = std::time::Instant::now();
+        LOOKS.with(|n| n.set(0));
         let bad = reaching(&ty.table, &members, [(end, end)].into_iter().collect());
         assert_eq!(bad.len() as u32, TYPES + 1);
         assert!(bad.values().all(|&root| root == end));
-        assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
+        // Each definition's one member, once.
+        assert_eq!(LOOKS.with(Cell::get), TYPES + 1);
     }
 }
