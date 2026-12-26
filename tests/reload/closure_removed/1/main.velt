@@ -1,6 +1,6 @@
-// A closure is known by its number in its function. Where one is removed, a value made before would
-// run another one's code: the program restarts, and a warm reload decides as a cold one. So it does
-// where two change places, and where one goes and another comes after the last.
+// A closure is known by its number in its function, which it keeps. Where one is removed, a value made
+// before may still call it: the program restarts, and a warm reload decides as a cold one. Where two
+// change places it goes on, and the values made before keep theirs.
 class Kept {
   f: () => string;
   constructor(f: () => string) {
