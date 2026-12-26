@@ -1,6 +1,9 @@
 //! The impls of an interface by the type they are for, for the conversions of an `any` to it
 //! (any_iface.rs): each asks for every type an `any` may hold, a thousand in a large program, and
 //! an interface may have hundreds of impls, few of them for the type asked about.
+//!
+//! An index is made once, so what it asks to be made is in the record of its first asker alone
+//! (record.rs): a function whose code is kept must not use it.
 
 use std::rc::Rc;
 
