@@ -344,10 +344,10 @@ impl FnLower<'_, '_> {
         let waits = matches!(self.kind(ret_ty), TyKind::Promise(..));
         let fv = match transfer {
             // A spawned call: transferred with the arguments (spawn_args.rs).
-            true => {
-                let v = self.consume(f);
-                self.own_value(v, fty)
-            }
+            true => self.given_on((true, fty), |lw| {
+                let v = lw.consume(f);
+                lw.own_value(v, fty)
+            }),
             // A function value read from a holder another reference reaches (a field of a
             // counted object, an element, a shared cell): the call may replace it there
             // (`this.f = …` in the function itself), which would drop its environment while it

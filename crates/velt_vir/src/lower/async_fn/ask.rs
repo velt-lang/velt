@@ -204,6 +204,9 @@ impl FnLower<'_, '_> {
             self.push_borrow((args, i), v, spread, None, &mut out);
         }
         let open = Self::open_of(&mut on);
+        // Until the spawn released the rest of what it was given (spawn.rs). A function that is not
+        // async is given nothing for another task.
+        self.cell_check_handing(true);
         let first = self.spawned_first(on);
         // The new task starts from the empty async context (context.rs).
         let context = self.cx.context_frame_ty().is_some();

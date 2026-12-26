@@ -1,0 +1,157 @@
+// check: no leaks
+// What a spawned call captured, whatever it is given (#7455): a closure in it that changes a variable
+// moves where the task that made it is done with that, and the task goes on with what it is. So are
+// the temporaries a call's function or receiver was made from done with before the call is handed
+// over. What its maker still holds is reported: spawned_call_captures_held.velt.
+type Counter = { inc: () => number; get: () => number };
+
+function counter(): Counter {
+  let count = 0;
+  return { inc: () => ++count, get: () => count };
+}
+
+function alone(): () => number {
+  let n = 0;
+  return () => {
+    n += 1;
+    return n;
+  };
+}
+
+interface Runs {
+  run(n: number): Promise<number>;
+}
+
+class One implements Runs {
+  constructor(public c: Counter) {}
+  async run(n: number): Promise<number> {
+    this.c.inc();
+    return 10 * this.c.get() + n;
+  }
+}
+
+class Two extends One {
+  constructor(c: Counter) {
+    super(c);
+  }
+  override async run(n: number): Promise<number> {
+    this.c.inc();
+    return 100 * this.c.get() + n;
+  }
+}
+
+function pick(two: bool, c: Counter): Runs {
+  return two ? new Two(c) : new One(c);
+}
+
+function pickOne(two: bool, c: Counter): One {
+  return two ? new Two(c) : new One(c);
+}
+
+function adds(c: Counter): (n: number) => Promise<number> {
+  return async (n) => {
+    await null;
+    c.inc();
+    return c.get() + n;
+  };
+}
+
+function both<T>(v: T): (x: T) => Promise<string> {
+  const c = counter();
+  c.inc();
+  return async (x) => {
+    await null;
+    return `${v} ${x} ${c.inc()}`;
+  };
+}
+
+async function tried(name: string, run: () => Promise<unknown>): Promise<void> {
+  console.log(name, await run());
+}
+
+async function moved(): Promise<void> {
+  await tried("no argument", async () => {
+    const c = counter();
+    c.inc();
+    const run = async (): Promise<number> => c.inc();
+    return await spawn(run());
+  });
+  await tried("a number", async () => {
+    const c = counter();
+    c.inc();
+    const run = async (n: number): Promise<number> => c.inc() + n;
+    return await spawn(run(1));
+  });
+  await tried("an object with functions", async () => {
+    const c = counter();
+    c.inc();
+    const run = async (o: Counter): Promise<number> => c.inc() * 10 + o.inc();
+    const o = counter();
+    o.inc();
+    return await spawn(run(o));
+  });
+  await tried("what it captured", async () => {
+    const c = counter();
+    c.inc();
+    const run = async (o: Counter): Promise<number> => c.inc() * 10 + o.inc();
+    return await spawn(run(c));
+  });
+  await tried("any", async () => {
+    const c: any = counter();
+    c.inc();
+    const run = async (o: Counter): Promise<number> => c.inc() * 10 + o.inc();
+    return await spawn(run(counter()));
+  });
+  await tried("a function of its own", async () => {
+    const f = alone();
+    f();
+    const run = async (n: number): Promise<number> => f() + n;
+    return await spawn(run(1));
+  });
+  await tried("a literal", async () => {
+    const c = counter();
+    c.inc();
+    return await spawn(async () => c.inc());
+  });
+  await tried("in a loop", async () => {
+    let all = 0;
+    for (let i = 0; i < 3; i++) {
+      const c = counter();
+      const run = async (n: number): Promise<number> => c.inc() + n;
+      all += await spawn(run(i));
+    }
+    return all;
+  });
+  await tried("generic", async () => `${await spawn(both("a")("b"))}, ${await spawn(both(1)(2))}`);
+  await tried("three at once", async () => {
+    const a = counter();
+    const b = counter();
+    const f = alone();
+    b.inc();
+    const run = async (n: number): Promise<number> => a.inc() * 100 + b.inc() * 10 + f() + n;
+    return await spawn(run(1));
+  });
+  await tried("only read", async () => {
+    const c = counter();
+    c.inc();
+    const get = c.get;
+    const run = async (n: number): Promise<number> => get() + n;
+    return (await spawn(run(1))) + c.inc();
+  });
+}
+
+async function temporaries(): Promise<void> {
+  await tried("a function made for the call", async () => await spawn(adds(counter())(1)));
+  await tried("an interface", async () => await spawn(pick(true, counter()).run(1)));
+  await tried("a class", async () => await spawn(pickOne(true, counter()).run(1)));
+  await tried("an interface, its last use", async () => {
+    const r = pick(false, counter());
+    return await spawn(r.run(1));
+  });
+}
+
+async function main() {
+  await moved();
+  console.log("temporaries");
+  await temporaries();
+}
