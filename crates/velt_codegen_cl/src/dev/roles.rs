@@ -57,6 +57,15 @@ pub(crate) fn closure_slot(symbol: &str) -> Option<(String, u32)> {
     Some((name[..start].to_string(), number.parse().ok()?))
 }
 
+/// The readable name of the closure `symbol`, without the type arguments of an instance.
+pub(crate) fn closure_name(symbol: &str) -> String {
+    let mut name = display(symbol);
+    if let Some((parent, number)) = closure_slot(symbol) {
+        name.truncate(format!("{parent}::{{closure#{number}}}").len());
+    }
+    name
+}
+
 /// The closure whose code the function `symbol` is, as its own symbol: an `async` one's code, and that of
 /// one that is a generator, is in the `$poll` of its state machine.
 pub(crate) fn closure_code(symbol: &str) -> Option<&str> {
@@ -119,6 +128,8 @@ mod tests {
         assert_eq!(closure_slot(&format!("{closure}$poll")), None);
         assert_eq!(closure_code(&format!("{closure}$poll")), Some(&*closure));
         assert_eq!(closure_code(&closure), Some(&*closure));
+        let instance = velt_vir::mangle::mangle("main::{closure#1}<string>");
+        assert_eq!(closure_name(&instance), "main::{closure#1}");
         assert_eq!(closure_code(&format!("{closure}$drop")), None);
         assert_eq!(closure_code("_V4main$poll"), None);
         assert_eq!(closure_slot("_V4main"), None);
