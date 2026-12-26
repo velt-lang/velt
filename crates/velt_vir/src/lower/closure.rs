@@ -701,7 +701,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // it is.
         let drop = cfunc(lw.cx.func(Work::EnvDrop(def, targs.to_vec())));
         let way = lw.env_way_back(def);
-        let ring = !matches!(way, WayBack::Never | WayBack::Props);
+        let ring = !matches!(lw.env_ring(def), WayBack::Never | WayBack::Props);
         let found = lw.return_env_copy(Operand::Copy(Place::local(env)), &src, way, drop.clone());
         let new = lw.counted_alloc(Ty::Agg(ea));
         if let Some(found) = found {
