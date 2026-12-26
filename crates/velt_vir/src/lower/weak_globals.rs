@@ -65,6 +65,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
             _ => super::ice("module state is not a tuple"),
         };
         for (i, (&d, &t)) in slots.iter().zip(&tys).enumerate() {
+            if lw.cx.left_out(i as u32) {
+                continue;
+            }
             let p = lw.field_place(&base, ty, i as u32);
             match lw.cx.weak_global(d) {
                 Some(read) => lw.weak_field_drop(p, read),

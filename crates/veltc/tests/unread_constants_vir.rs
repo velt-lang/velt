@@ -1,0 +1,115 @@
+//! A module constant that nothing reads is left out of the program, with what only it calls, where
+//! making its value does nothing else (#7647, velt_vir `module_state/unread.rs`); one whose
+//! initializer does something is not.
+
+mod no_window;
+mod test_dir;
+
+/// What the module `part` declares beside the constant.
+const PART: &str = "function heavy(n: number): number { console.log(\"heavy\"); return n; }
+function maker(): () => number { return () => heavy(2); }
+function again(n: number): number { return n <= 0 ? 0 : again(n - 1); }
+function looped(): () => number { for (let i = 0; i < 2; i++) {} return () => heavy(3); }
+function thrower(n: number): () => number { if (n > 1) { throw new Error(\"no\"); } return () => heavy(4); }
+let calls = 0;
+function counted(): () => number { calls += 1; return () => heavy(5); }
+class Made { n: number; constructor(n: number) { this.n = n; } run(): number { return heavy(this.n); } }
+class Loud { n: number; constructor(n: number) { this.n = heavy(n); } }
+class Held { n = 1; run(): number { return heavy(1); } [Symbol.dispose](): void { this.run(); } }
+export function used(): number { return 1; }
+";
+
+fn vir(part: &str, main: &str, units: bool) -> String {
+    let dir = test_dir::TestDir::new();
+    std::fs::write(dir.path().join("part.velt"), part).unwrap();
+    std::fs::write(dir.path().join("main.velt"), main).unwrap();
+    let mut cmd = crate::no_window::command(env!("CARGO_BIN_EXE_velt"));
+    cmd.args(["build", "main.velt", "--emit", "vir"])
+        .current_dir(dir.path())
+        .env("VELT_BUILD_STAMP", "off");
+    if units {
+        cmd.env("VELT_UNITS", "2");
+    }
+    let out = cmd.output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// Is a function whose name has `name` in the program?
+fn has(vir: &str, name: &str) -> bool {
+    (vir.lines()).any(|l| l.starts_with("fn#") && l.split('(').next().unwrap().contains(name))
+}
+
+const MAIN: &str = "import { used } from \"./part\";\nconsole.log(used());\n";
+
+#[test]
+fn a_constant_nothing_reads_is_left_out_with_what_it_calls() {
+    for constant in [
+        "export const unread = (): number => heavy(9);",
+        "export const unread = async (): Promise<number> => heavy(9);",
+        "export const unread = heavy;",
+        "export const unread = maker();",
+        "export const unread = [(): number => heavy(9)];",
+        "export const unread = new Map<string, () => number>([[\"a\", () => heavy(9)]]);",
+        "export const unread: Made[] = [new Made(1)];\nexport const other = () => unread[0].run();",
+        "export let unread = (): number => heavy(9);",
+        // One read by one that is left out.
+        "export const inner = (): number => heavy(9);\nexport const unread = (): number => inner();",
+    ] {
+        for units in [false, true] {
+            let v = vir(&format!("{PART}{constant}\n"), MAIN, units);
+            assert!(!has(&v, "heavy"), "{constant} (units: {units})");
+            assert!(!has(&v, "_Gmodule_init"), "{constant} (units: {units})");
+        }
+    }
+}
+
+#[test]
+fn a_constant_whose_making_does_something_stays() {
+    for constant in [
+        "export const unread = heavy(9);",
+        "export const unread = [heavy(9)];",
+        "export const unread = looped();",
+        "export const unread = thrower(1);",
+        "export const unread = counted();",
+        "export const unread = new Loud(1);",
+        "export const unread = { deep: again(3), run: () => heavy(9) };\nexport const same = unread;",
+        // Its dispose runs at exit where the program drops its module state.
+        "export const unread: Held[] = [new Held()];",
+    ] {
+        let v = vir(&format!("{PART}{constant}\n"), MAIN, false);
+        assert!(has(&v, "heavy"), "{constant}");
+        assert!(has(&v, "_Gmodule_init"), "{constant}");
+    }
+}
+
+/// A chain of constants that only the one before reads, and the names of an `import *`.
+#[test]
+fn a_constant_read_stays_however_it_is_reached() {
+    let part = "export const a = (): number => b() + 1;
+const b = (): number => c.get(\"c\")!();
+const c = new Map<string, () => number>([[\"c\", () => d[0].run()]]);
+class Last { run(): number { return e(); } }
+const d: Last[] = [new Last()];
+const e = (): number => 41;
+export const unread = (): number => gone();
+const gone = (): number => a();
+";
+    let main = "import * as part from \"./part\";\nconsole.log(part.a());\n";
+    for units in [false, true] {
+        let v = vir(part, main, units);
+        assert!(has(&v, "Last"), "units: {units}");
+        assert!(!has(&v, "unread"), "units: {units}");
+        assert!(!has(&v, "gone"), "units: {units}");
+        for name in ["1a", "1b", "1c", "1e"] {
+            assert!(
+                has(&v, &format!("P4partN{name}N")) || has(&v, &format!("V4partN{name}N")),
+                "{name}"
+            );
+        }
+    }
+}
