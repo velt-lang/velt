@@ -122,6 +122,7 @@ impl FnCx<'_, '_> {
         if fty == self.cx.ty.never && !self.f.write_target {
             return Some(self.never_field_read(obj, &prop.name, span));
         }
+        self.note_field_read(prop.span);
         let write = matches!(want, Want::BorrowMut) && self.f.write_target;
         self.proxy_field_src(obj.ty, write, span);
         set_place_mode(&mut obj, base_mode(want));
@@ -140,6 +141,27 @@ impl FnCx<'_, '_> {
     /// Is `length` of a `t` the intrinsic length of a string or array?
     pub(super) fn has_length(&self, t: TyId) -> bool {
         t == self.cx.ty.str_ || self.cx.ty.array_elem(t).is_some()
+    }
+
+    /// The expression `object.prop`, not one called.
+    pub(super) fn member_expr(
+        &mut self,
+        object: &ast::Expr,
+        prop: &ast::Ident,
+        optional: bool,
+        exp: Option<TyId>,
+        want: Want,
+        span: Span,
+    ) -> hir::Expr {
+        let special = self
+            .prototype_read(object, prop, optional, span)
+            .or_else(|| self.ctor_name_read(object, prop, span))
+            .or_else(|| self.ctor_value_read(object, prop, optional, span))
+            .or_else(|| match prop.name.starts_with("[Symbol.") {
+                true => self.symbol_record_member(object, prop, span),
+                false => None,
+            });
+        special.unwrap_or_else(|| self.member(object, prop, optional, exp, want, span))
     }
 
     pub(crate) fn member(
