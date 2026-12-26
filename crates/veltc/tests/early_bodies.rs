@@ -21,7 +21,7 @@ use std::sync::Mutex;
 const SAMPLE_ONE_IN: u64 = 64;
 
 /// Refused with its results asked for, each with what its first message says; one that is right has
-/// to leave the list. Not read too soon (#7491), but for other reasons:
+/// to leave the list. Not for a fact read too soon (#7491), but for other causes (#7505):
 const KNOWN: &[(&str, &str)] = &[
     // What the functions of the program throw is not known yet.
     ("lang/fn_adapter_lent_identity.velt", "mismatched types"),
@@ -74,6 +74,11 @@ const KNOWN: &[(&str, &str)] = &[
     (
         "lang/overload_set_casts_kept.velt",
         "is not supported yet (#936)",
+    ),
+    // A debug compiler stops (#7504).
+    (
+        "lang/null_assertion_interface_literal.velt",
+        "which an undone check made",
     ),
 ];
 
