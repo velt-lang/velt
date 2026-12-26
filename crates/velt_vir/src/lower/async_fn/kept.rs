@@ -139,9 +139,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
             hir::Callee::Intrinsic(
                 Intrinsic::PromiseAll | Intrinsic::PromiseRace | Intrinsic::PromiseAny,
             ) => true,
-            hir::Callee::Intrinsic(Intrinsic::PromiseWiden | Intrinsic::PromiseSame) => {
+            hir::Callee::Intrinsic(Intrinsic::PromiseWiden) => {
                 args.last().is_some_and(|p| self.made_here(p))
             }
+            // Another promise for one this task has, which it awaits there: a conversion by a
+            // `then` (same.rs), a cast from `any` (any_promise_cast.rs).
+            hir::Callee::Intrinsic(Intrinsic::PromiseSame | Intrinsic::AnyTo) => true,
             hir::Callee::Def(d, _) => {
                 !(self.cx.is_async_fn(*d) || self.cx.is_async_host(*d) || self.cx.returns_lazy(*d))
             }
