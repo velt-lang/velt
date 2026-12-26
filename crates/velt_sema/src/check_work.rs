@@ -38,6 +38,7 @@ static MATCH_STEPS: AtomicU64 = AtomicU64::new(0);
 static GUARD_FLOW_STEPS: AtomicU64 = AtomicU64::new(0);
 static HELD_TYPES: AtomicU64 = AtomicU64::new(0);
 static REPLACING_VISITS: AtomicU64 = AtomicU64::new(0);
+static RECORD_ORDER_STEPS: AtomicU64 = AtomicU64::new(0);
 static BOXED_TYPES: AtomicU64 = AtomicU64::new(0);
 static SOURCE_LISTS: AtomicU64 = AtomicU64::new(0);
 static ELEMENT_FLOW_STEPS: AtomicU64 = AtomicU64::new(0);
@@ -179,6 +180,10 @@ pub(crate) fn add_held_type() {
     add(&HELD_TYPES, 1);
 }
 
+pub(crate) fn add_record_order_steps(n: u64) {
+    add(&RECORD_ORDER_STEPS, n);
+}
+
 /// A type was looked into, or carried to a caller, for the functions held as `any`.
 pub(crate) fn add_boxed_type() {
     add(&BOXED_TYPES, 1);
@@ -304,6 +309,9 @@ pub struct CheckWork {
     /// Functions looked at for whether a right-hand side may replace the object its target lies in
     /// (`replaced_holders`).
     pub replacing_visits: u64,
+    /// Writes, uses and sources of records looked at to find what a cast of one misses
+    /// (`record_cast_views::order`).
+    pub record_order_steps: u64,
     /// Types looked into, or carried to a caller of a generic body, for the functions held as `any`
     /// (`fn_hiding::boxed`).
     pub boxed_types: u64,
@@ -380,6 +388,7 @@ pub fn check_work() -> CheckWork {
         keyed: KEYED.load(Ordering::Relaxed),
         held_types: HELD_TYPES.load(Ordering::Relaxed),
         replacing_visits: REPLACING_VISITS.load(Ordering::Relaxed),
+        record_order_steps: RECORD_ORDER_STEPS.load(Ordering::Relaxed),
         boxed_types: BOXED_TYPES.load(Ordering::Relaxed),
         source_lists: SOURCE_LISTS.load(Ordering::Relaxed),
         memo_trials: MEMO_TRIALS.load(Ordering::Relaxed),

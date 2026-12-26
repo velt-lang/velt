@@ -683,10 +683,10 @@ impl Cx<'_> {
         let TyKind::Adt(d, args) = self.kind(m) else {
             return None;
         };
-        if self.adt_def(d).name != velt_common::std_hook!(class_marker) {
-            return None;
-        }
-        args.first().copied()
+        // The rest's elements may be of a union too (`...values: (string | number)[]`).
+        let marker = matches!(self.hir.def(d),
+            crate::hir::Def::Adt(a) if a.name == velt_common::std_hook!(class_marker));
+        marker.then(|| args.first().copied()).flatten()
     }
 }
 

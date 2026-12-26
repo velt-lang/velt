@@ -241,11 +241,21 @@ fn run_from<'m>(
                 let last = rounds == FN_SITE_ROUNDS;
                 drop(cx);
                 (cx, entry) = new_cx("round: left out fields", held, &seeds, last, &views);
+            } else if error_count(&cx) == 0 && cx.build_records(&mut assumed.borrow_mut()) {
+                // Copies of records, known once views and writes are.
+                let last = rounds == FN_SITE_ROUNDS;
+                (cx, entry) = new_cx("round: copies of records", held, &seeds, last, &views);
             } else if object_views {
                 late_views = late_views_round(late_views);
                 let last = rounds == FN_SITE_ROUNDS;
                 drop(cx);
                 (cx, entry) = new_cx("round: views known too late", held, &seeds, last, &views);
+            } else if error_count(&cx) == 0
+                && cx.lost_record_writes(&mut assumed.borrow_mut().record_lost)
+            {
+                // Writes to a copy of a record, which stop from the next round on.
+                let last = rounds == FN_SITE_ROUNDS;
+                (cx, entry) = new_cx("round: writes a record loses", held, &seeds, last, &views);
             } else if deleted {
                 let last = rounds == FN_SITE_ROUNDS;
                 drop(cx);

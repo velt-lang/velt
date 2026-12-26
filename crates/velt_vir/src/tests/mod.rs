@@ -36,6 +36,7 @@ mod fut_header;
 mod goldens;
 mod hook_demand;
 mod impl_of_twin;
+mod impls_looked_at;
 mod inline_hint;
 mod interp;
 mod is_unique;

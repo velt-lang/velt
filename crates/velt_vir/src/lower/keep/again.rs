@@ -214,6 +214,7 @@ impl<'h> Cx<'h> {
             upcast_base: |d| DefId => cx.upcast_base(d);
             user_throws: |()| () => cx.lw().user_throws();
             view_sources: |t| TyId => cx.lw().view_sources(t);
+            viewed_as: |t| TyId => cx.lw().viewed_as(t);
             views_arrays: |t| TyId => cx.views_arrays(t);
             bound_holds: |i, ts, t| DefId, Vec<TyId>, TyId => cx.bound_holds(i, ts, t);
             by_ref_param: |d, ts| DefId, Vec<TyId> => cx.by_ref_param(d, &ts);
