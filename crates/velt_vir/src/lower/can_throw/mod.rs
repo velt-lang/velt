@@ -21,6 +21,10 @@
 //!   function type, its values the generators of the functions that give it.
 
 mod ask;
+#[cfg(test)]
+mod missing;
+#[cfg(test)]
+pub(crate) use missing::ignoring_errors_of;
 mod scan;
 mod shapes;
 mod solve;
@@ -29,6 +33,7 @@ mod stored;
 mod types;
 
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{DefId, Program, TyId, TyKind, TyTable};
@@ -91,8 +96,9 @@ pub(super) struct CanThrow {
 }
 
 impl CanThrow {
-    pub(super) fn of(p: &Program, types: &mut TyTable) -> CanThrow {
-        solve::Solver::new(p, types).solve()
+    /// Of `p`, where the functions `missed` throw whatever is found in them.
+    pub(super) fn of(p: &Program, types: &mut TyTable, missed: &BTreeSet<DefId>) -> CanThrow {
+        solve::Solver::new(p, types).solve(missed)
     }
 
     fn throws(&self, d: DefId) -> bool {
