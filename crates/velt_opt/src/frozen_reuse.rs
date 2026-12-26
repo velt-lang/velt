@@ -247,7 +247,7 @@ fn guard_branch(func: &Function, t: &Test) -> Option<(usize, usize)> {
         return None;
     };
     let tested = block.stmts[t.stmt + 1..].iter().any(|s| {
-        matches!(s, Stmt::Assign(d, Rvalue::Binary(BinOp::Ne, Operand::Copy(x), Operand::Const(Const::Int(0), _)))
+        matches!(s, Stmt::Assign(d, Rvalue::Binary(BinOp::Ne, Operand::Copy(x), Operand::Const(Const::ZERO, _)))
             if d == c && x == xp)
     });
     // Nothing else assigns `c` after the comparison.
@@ -278,7 +278,7 @@ mod tests {
             Ty::Unit,
             Linkage::Internal,
         );
-        let c = |v: i128, t: Ty| Operand::Const(Const::Int(v), t);
+        let c = |v: i128, t: Ty| Operand::Const(Const::int(v), t);
         let cp = |l: usize| Operand::Copy(Place::local(Local(l as u32)));
         let mut blocks = vec![];
         for k in 0..n {
@@ -388,7 +388,7 @@ mod tests {
         ] {
             f.locals.push(LocalDecl::new(ty, None));
         }
-        let c = |v: i128, t: Ty| Operand::Const(Const::Int(v), t);
+        let c = |v: i128, t: Ty| Operand::Const(Const::int(v), t);
         let cp = |l: u32| Operand::Copy(Place::local(Local(l)));
         let test = |q: u32, bit: u32, cond: u32| {
             vec![
@@ -542,7 +542,7 @@ mod tests {
         for ty in [Ty::Ptr, Ty::U64, Ty::Ptr, Ty::U64, Ty::U64] {
             f.locals.push(LocalDecl::new(ty, None));
         }
-        let c = |v: i128, t: Ty| Operand::Const(Const::Int(v), t);
+        let c = |v: i128, t: Ty| Operand::Const(Const::int(v), t);
         let cp = |l: u32| Operand::Copy(Place::local(Local(l)));
         let test = |q: u32, bit: u32| {
             [
@@ -584,7 +584,7 @@ mod tests {
             Rvalue::Binary(
                 BinOp::BitOr,
                 Operand::Copy(Place::local(Local(5))),
-                Operand::Const(Const::Int(crate::frozen_tests::RC_FROZEN), Ty::U64),
+                Operand::Const(Const::int(crate::frozen_tests::RC_FROZEN), Ty::U64),
             ),
         );
         let mut f = same_block(vec![mark]);
@@ -598,7 +598,7 @@ mod tests {
     fn a_first_bit_assigned_again_keeps_the_second_test() {
         let again = Stmt::Assign(
             Place::local(Local(3)),
-            Rvalue::Use(Operand::Const(Const::Int(0), Ty::U64)),
+            Rvalue::Use(Operand::Const(Const::int(0), Ty::U64)),
         );
         let mut f = between(vec![again], None);
         assert!(!reuse(&[], &mut f));

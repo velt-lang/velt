@@ -18,8 +18,8 @@ use crate::vir::{Terminator, Ty};
 impl Cx<'_> {
     /// Wrapper layout of throwing async function `def<targs>` and its inner-state field index.
     fn value_wrap(&mut self, def: DefId, targs: &[TyId], info: &AsyncInfo) -> (AggId, u32) {
-        let find = || self.find_value_wrap(def, targs, info);
-        crate::lower::record::answer("value_wrap", (def, targs), find)
+        let mut find = || self.find_value_wrap(def, targs, info);
+        crate::lower::record::answer("value_wrap", (def, targs), |_| find())
     }
 
     fn find_value_wrap(&mut self, def: DefId, targs: &[TyId], info: &AsyncInfo) -> (AggId, u32) {
@@ -53,7 +53,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         s: Local,
         detached: bool,
     ) -> (FuncId, FuncId, Local) {
-        let throws = self.cx.fn_throws(self.cx.fn_def(def), targs);
+        let throws = self.cx.fn_throws(def, targs);
         if throws.is_none() || !detached {
             let drop = self.cx.func(Work::AsyncDrop(def, targs.to_vec()));
             return (info.poll, drop, s);
@@ -98,7 +98,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let ret = cx.async_result(f);
         let ret = cx.subst(ret, targs);
         let err = cx
-            .fn_throws(f, targs)
+            .fn_throws(def, targs)
             .unwrap_or_else(|| ice("not throwing"));
         let name = f.name.clone();
         let mut lw = FnLower::bare(cx, targs.to_vec());

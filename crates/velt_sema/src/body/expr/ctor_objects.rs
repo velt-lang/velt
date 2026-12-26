@@ -8,7 +8,8 @@
 //! `typeof` is `"function"`. It is a closure of the hook `classObject` (one closure, so one
 //! type and one `any` descriptor for every class), which keeps how Node prints it (`[class A]`,
 //! `[Function: Map]`) for velt_vir's `format.rs`; a class with static fields or accessors gets
-//! `classObjectStatics`'s, which Node prints with them: printing it is not supported yet.
+//! `classObjectStatics`'s, which Node prints with them: printing it is not supported yet, and one
+//! with static methods or a base class's static members `classObjectMethods`'s (`class_statics.rs`).
 //! Calling it stops with Node's `TypeError` for a class called
 //!
 //! `x.constructor` reads an own `constructor` property first, then picks the object of the class
@@ -65,6 +66,7 @@ impl FnCx<'_, '_> {
             );
             return Some(self.error_expr(span));
         }
+        self.cx.note_named_class(d);
         let h = self.class_object(d, want, span)?;
         Some(self.coerce(h, exp))
     }
@@ -99,7 +101,7 @@ impl FnCx<'_, '_> {
             return Ok(hooks::any_constructor(ty::Any::of(s)).emit(self, any, span));
         }
         // A program that reads no `constructor` never calls the helper: no class objects.
-        if !self.cx.objects.ctor_reads {
+        if !self.cx.reads_constructors() {
             return Ok(self.dynamic_nothing(hir::Nothing::Undefined, any, span));
         }
         // The kinds' objects, for a value that holds no class instance (`anyCtor`).
@@ -125,11 +127,10 @@ impl FnCx<'_, '_> {
             let [k0, k1, k2, k3, k4, k5, k6] = [k0, k1, k2, k3, k4, k5, k6].map(ty::Any::of);
             hooks::any_ctor(ty::Any::of(v), k0, k1, k2, k3, k4, k5, k6)
         };
-        let h = self.dynamic_class_match_where(
+        let h = self.dynamic_class_match(
             obj,
             any,
             fallback,
-            |_, _| true,
             |lw, c, read| lw.ctor_arm(c, read, (record, &object), any, span),
             span,
         );
@@ -322,10 +323,18 @@ impl FnCx<'_, '_> {
         } else {
             js_name
         };
+        // Made once: a read of one that is there needs none of it.
+        if let Some((_, g)) = self.cx.objects.class_values.iter().find(|(k, _)| *k == key) {
+            let g = *g;
+            return Some(self.global_read(g, want, span));
+        }
+        let statics = statics && !std;
+        let ask = self.class_statics(d, statics, span).map(ty::Any::of);
         let (printed, msg, name) = class_object_args(&printed, msg, &js_name, span);
-        let init = match statics && !std {
-            true => hooks::class_object_statics(printed, msg, name).ast(span),
-            false => hooks::class_object(printed, msg, name).ast(span),
+        let init = match ask {
+            Some(ask) if statics => hooks::class_object_statics(printed, msg, name, ask).ast(span),
+            Some(ask) => hooks::class_object_methods(printed, msg, name, ask).ast(span),
+            None => hooks::class_object(printed, msg, name).ast(span),
         };
         self.ctor_global(key, d, init, None, want, span)
     }
@@ -358,6 +367,13 @@ impl FnCx<'_, '_> {
                 None => h,
             }
         };
+        // A static method that names its class, checked for the first time by the initializer
+        // (`class_statics`), has made the class's object meanwhile.
+        if let Some((_, g)) = self.cx.objects.class_values.iter().find(|(k, _)| *k == key) {
+            let g = *g;
+            once.done(self.cx);
+            return Some(self.global_read(g, want, span));
+        }
         let info = GlobalInfo {
             weak: false,
             name: format!("{qual}#ctor{n}"),
@@ -384,7 +400,7 @@ impl FnCx<'_, '_> {
         let g = self
             .cx
             .alloc_def(Span::DUMMY, DefInfo::Global(Box::new(info)));
-        self.cx.objects.class_values.push((key, g));
+        self.cx.add_class_value(key, g);
         once.done(self.cx);
         Some(self.global_read(g, want, span))
     }

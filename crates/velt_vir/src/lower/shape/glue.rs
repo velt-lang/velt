@@ -166,18 +166,19 @@ impl FnLower<'_, '_> {
             ty: names,
         };
         let ty = self.cx.add_debug_ty(vir::DebugTy {
+            key: 0,
             name: "$types".into(),
             kind: vir::DebugKind::Class {
                 obj,
                 fields: vec![field],
             },
         });
-        self.locals[param.0 as usize].debug = Some(vir::LocalDebug {
+        self.locals[param.0 as usize].debug = Some(Box::new(vir::LocalDebug {
             decl,
             end: None,
             ty,
             by_ref: false,
             param: true,
-        });
+        }));
     }
 }

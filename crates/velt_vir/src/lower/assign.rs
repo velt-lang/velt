@@ -69,6 +69,7 @@ impl FnLower<'_, '_> {
             return unit();
         }
         if let hir::ExprKind::Local(id, _) = &place.kind {
+            self.raw_part_replaced(*id);
             if let Some(p) = self.local_target(*id) {
                 let v = self.detach(v, place.ty);
                 self.drop_old(*id, &v);

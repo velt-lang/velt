@@ -42,7 +42,7 @@ pub const RESUME: &str = "velt_eh_resume";
 /// gives it a cleanup pad: a Velt function or a function value. Externs (the runtime, C) don't:
 /// a panic in a Velt callback the runtime runs leaks the calling frame's values.
 pub fn may_unwind(callee: &Callee) -> bool {
-    matches!(callee, Callee::Func(_) | Callee::Ptr { .. })
+    matches!(callee, Callee::Func(_) | Callee::Ptr(_))
 }
 
 /// Whether `symbol` is [`RESUME`].

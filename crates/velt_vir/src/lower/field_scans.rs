@@ -34,10 +34,12 @@ impl Cx<'_> {
         for &d in again {
             let now = self.scan_def_writes(d);
             other |= was.scans[d.0 as usize] != now;
-            ctors |= matches!(&defs[d.0 as usize], hir::Def::Fn(f) if ctor_this(f).is_some());
+            ctors |= matches!(&defs[d.0 as usize], hir::Def::Fn(f)
+                if ctor_this(f).is_some() || velt_sema::is_init_method(&f.name));
             was.scans[d.0 as usize] = now;
         }
-        // What a constructor writes late depends on those of its base classes.
+        // What a constructor writes late depends on those of its base classes, and on the
+        // initializers of its class that use `this`, which are methods it calls.
         if ctors && self.scan_all_late_writes() != was.late {
             return false;
         }
@@ -77,9 +79,11 @@ impl Cx<'_> {
 
     fn scan_all_late_writes(&mut self) -> LateWrites {
         let mut late = LateWrites::default();
-        for def in self.hir.all_defs() {
-            if let hir::Def::Fn(f) = def {
-                self.scan_late_writes(f, &mut late);
+        for (i, def) in self.hir.all_defs().iter().enumerate() {
+            match def {
+                hir::Def::Adt(a) => self.scan_late_inits(DefId(i as u32), a, &mut late),
+                hir::Def::Fn(f) => self.scan_late_writes(f, &mut late),
+                _ => {}
             }
         }
         late

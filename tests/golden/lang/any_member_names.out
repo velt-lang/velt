@@ -1,0 +1,20 @@
+many a:number:true:1 b:number:true:2 c:number:true:3 d:number:true:4 ee:number:true:5 é:undefined:false: é:undefined:false: longer_name_than_eight:number:true:6 longer_name_than_eighT:undefined:false: longer_name_than:undefined:false: :undefined:false: f:function:true: m:function:true: g:number:true:3 s:undefined:true: toStrin:undefined:false: toStringg:undefined:false: constructo:undefined:false: nope:undefined:false: A:undefined:false: x:undefined:false: go:undefined:false: __proto__x:undefined:false:
+few a:undefined:false: b:undefined:false: c:undefined:false: d:undefined:false: ee:undefined:false: é:undefined:false: é:undefined:false: longer_name_than_eight:undefined:false: longer_name_than_eighT:undefined:false: longer_name_than:undefined:false: :undefined:false: f:undefined:false: m:undefined:false: g:undefined:false: s:undefined:false: toStrin:undefined:false: toStringg:undefined:false: constructo:undefined:false: nope:undefined:false: A:undefined:false: x:number:true:1 go:function:true: __proto__x:undefined:false:
+lit a:number:true:1 b:undefined:false: c:undefined:false: d:undefined:false: ee:undefined:false: é:number:true:7 é:undefined:false: longer_name_than_eight:undefined:false: longer_name_than_eighT:undefined:false: longer_name_than:undefined:false: :number:true:2 f:function:true: m:undefined:false: g:function:true: s:undefined:false: toStrin:undefined:false: toStringg:undefined:false: constructo:undefined:false: nope:undefined:false: A:undefined:false: x:undefined:false: go:undefined:false: __proto__x:undefined:false:
+6 7 2 1 4 8
+9 50 21
+nope TypeError
+f 2
+toStrin TypeError
+true a,é,,zz,q,w,f,g a,é,,zz,q,w,f,g
+b,a,zz,k,bad b,a,zz,k,bad 2 1 {"b":2,"a":1,"zz":[1]}
+3 5
+true,7
+false,8
+1 true 1
+true 2,3 undefined
+5 HÉLLO o
+caught late
+3
+caught kept
+caught rec

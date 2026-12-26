@@ -85,12 +85,6 @@ impl FnLower<'_, '_> {
             }
             None => self.any_invoke(r, this, vec![], &held),
         }
-        let (fd, fdesc) = self.any_parts(Operand::Copy(held.clone()), any);
-        self.this_fn_method_call((&held, any, &fd, &fdesc), (data, argv, argc, out), ty);
-        let [v, c, o] = [argv, argc, out].map(|l| Operand::Copy(Place::local(l)));
-        let st = self.any_call_slot((fd, fdesc, None), (v, c, o), Awaits::AsCalled);
-        let st = self.rvalue_temp(Ty::U8, Rvalue::Use(st));
-        self.drop_glue(held, any);
-        self.terminate(Terminator::Return(st));
+        self.call_held((held, any), (data, argv, argc, out), ty);
     }
 }

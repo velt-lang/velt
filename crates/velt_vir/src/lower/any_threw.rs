@@ -119,7 +119,9 @@ impl FnLower<'_, '_> {
     /// message the `any` at `out` holds, to the `catch` of this function that takes it, or
     /// reported as uncaught. Continues in the block for another status.
     fn any_args_refused_check(&mut self, st: &Operand, out: &Place) {
-        if !self.cx.hir.refusals_caught() || self.dead() {
+        // A frozen array refuses a call that writes it too (any_frozen_array.rs).
+        let frozen = !self.cx.boxing.frozen_arrays.is_empty();
+        if !(self.cx.hir.refusals_caught() || frozen) || self.dead() {
             return;
         }
         let refused = super::cint(super::any_set::ST_REFUSED, Ty::U8);
@@ -208,7 +210,7 @@ impl FnLower<'_, '_> {
             Some(None) => false,
             // Out of a function that throws: `route_error` converts it to the function's error
             // type, or reports it as uncaught (`any_error_into`).
-            None => self.throws.is_some(),
+            None => self.may_leave(Some(any)).is_some(),
         }
     }
 

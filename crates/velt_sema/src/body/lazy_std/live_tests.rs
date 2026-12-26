@@ -606,10 +606,10 @@ fn a_check_nothing_lowers_has_no_cycle_collector() {
 
 /// The cycle collector (`Cycles`) is demanded where live code has a class whose objects may form a
 /// cycle a collection can walk: a parent pointer, an array of its own objects, two classes that
-/// hold each other, through a struct, a union, a type argument, a base class or an interface, or a
-/// class with an `any` that one of its own objects is put into. A program whose classes hold one
-/// another in one direction, or hold only callbacks and dynamic values that lead nowhere, never
-/// loads it.
+/// hold each other, through a struct, a union, a type argument, a base class or an interface, a
+/// callback where a closure captures what leads back, or a class with an `any` that one of its own
+/// objects is put into. A program whose classes hold one another in one direction, or hold only
+/// callbacks that capture none of them and dynamic values that lead nowhere, never loads it.
 #[test]
 fn a_class_on_a_cycle_of_classes_demands_the_cycle_collector() {
     for with in [
@@ -627,6 +627,8 @@ fn a_class_on_a_cycle_of_classes_demands_the_cycle_collector() {
         "class A { v: any = null; }\nfunction main() { const a = new A(); a.v = a; console.log(1); }",
         "class A { b: B | null = null; }\nclass B { list: unknown[] = []; }\nfunction main() { const a = new A(); const b = new B(); a.b = b; b.list.push(a); console.log(1); }",
         "class Fail extends Error { why = 1; }\nfunction main() { try { const f = new Fail(\"x\"); f.cause = f; throw f; } catch (e) { console.log((e as any).message); } }",
+        "class View { id = 1; read: () => number = () => 0;\n  wire(): void { this.read = () => this.id; } }\nfunction main() { const v = new View(); v.wire(); console.log(v.read()); }",
+        "class Bus { on: ((n: number) => void)[] = []; }\nclass Part { bus = new Bus(); n = 0; }\nfunction main() { const p = new Part(); p.bus.on.push((n) => { p.n += n; }); for (const f of p.bus.on) f(2); console.log(p.n); }",
     ] {
         let (present, _) = live(with);
         assert!(present & Construct::Cycles.bit() != 0, "{with}: {present:#x}");
@@ -635,6 +637,7 @@ fn a_class_on_a_cycle_of_classes_demands_the_cycle_collector() {
         "function fib(n: number): number { return n < 2 ? n : fib(n - 1) + fib(n - 2); }\nfunction main() { console.log(fib(20)); }",
         "class P { x: number = 1; name: string = \"p\"; tags: string[] = []; }\nfunction main() { const p = new P(); console.log(p.x, p.name, p.tags.length); }",
         "class View { onClick: () => void = () => {}; }\nfunction main() { new View().onClick(); }",
+        "class Leaf { n = 1; }\nclass View { read: () => number = () => 0; }\nfunction main() { const l = new Leaf(); const v = new View(); v.read = () => l.n; console.log(v.read()); }",
         "class Leaf { n = 1; }\nclass Bag { items: Leaf[] = []; first: Leaf | null = null; }\nclass Room { bags: Map<string, Bag> = new Map(); }\nfunction main() { console.log(new Room().bags.size); }",
         "class Shape { n = 1; }\nclass Sq extends Shape { side = 2; }\nclass Page { all: Shape[] = [new Sq()]; }\nfunction main() { console.log(new Page().all.length); }",
         "interface Sub { fire(): void; }\nclass Bus { subs: Sub[] = []; }\nclass Log implements Sub { n = 1; fire() {} }\nfunction main() { const b = new Bus(); b.subs.push(new Log()); }",
