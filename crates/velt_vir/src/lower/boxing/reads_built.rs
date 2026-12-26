@@ -14,8 +14,9 @@ use velt_sema::hir::{DefId, TyId};
 
 use super::cycles::CycleCapable;
 use super::cycles::Node;
-use crate::lower::{record, Cx, FnLower, LkMode};
-use crate::vir::Callee;
+use crate::lower::record::{self, Say};
+use crate::lower::{Cx, FnLower, LkMode};
+use crate::vir::{Callee, FuncId};
 
 impl FnLower<'_, '_> {
     /// Record that this function's code makes an object of class `ty`, when it may run in read
@@ -42,14 +43,24 @@ impl FnLower<'_, '_> {
     /// the program that asks its mode. One through a pointer notes itself (`FnLower::call`); std's
     /// own, to the glue of what it holds (`header_call`), runs none in a `read`.
     pub(in crate::lower) fn note_read_asks(&mut self, callee: &Callee) {
-        let asks = matches!(callee, Callee::Func(f) if self.cx.asks_mode.contains(f));
-        if asks && matches!(self.mode, LkMode::Read | LkMode::Deferred) {
+        let (LkMode::Read | LkMode::Deferred, Callee::Func(f)) = (self.mode, callee) else {
+            return;
+        };
+        if self.cx.fn_asks_mode(*f) {
             self.cx.facts.read_asks.set();
         }
     }
 }
 
 impl Cx<'_> {
+    /// Does function `f` ask the thread's mode, and may it run the program's code
+    /// (`Cx::asks_mode`)? A question of its caller's: only who asked for `f` first found it out.
+    pub(in crate::lower) fn fn_asks_mode(&self, f: FuncId) -> bool {
+        let on = self.asks_mode.contains(&f);
+        record::asked("fn_asks_mode", || f.say(), || on.say());
+        on
+    }
+
     /// Does the body of generator `def` ask for the mode ([`FnLower::note_generator`])?
     pub(in crate::lower) fn generator_asks(&self, def: DefId) -> bool {
         self.boxing.gens_ask.contains(&def)

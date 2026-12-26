@@ -205,6 +205,15 @@ fields! {
     counted_missed: Pass("the answers of can_throw go by it"),
     held_types: Pass("who reads it is lowered in every build (`record::own`)"),
     impl_indexes: Pass("who reads it is lowered in every build (`record::own`)"),
+    asks_mode: Asked("fn_asks_mode"),
+    captured_types: Asked("clone_rings"),
+    finds_keys_in_tables: Option,
+    key_tables: Pass("tables by what is in them: kept code brings its own"),
+    text_tables: Pass("tables by what is in them: kept code brings its own"),
+    watch_descs: Pass("tables by what is in them: kept code brings its own, and tells what they call"),
+    lazy_hands: Asked("lazy_hands"),
+    lazy_tuples: Asked("lazy_tuple"),
+    readers: Pass("of a lowering `velt dev` keeps, which takes no function"),
     unwinding: Asked("unwind_pads"),
 }
 

@@ -182,7 +182,7 @@ impl FnLower<'_, '_> {
 
     /// Fields of an object of type `ty` are assigned.
     pub(super) fn note_fields_written(&mut self, ty: TyId) {
-        self.cx.inst.written.insert(ty);
+        self.cx.facts.object_writes.insert(ty);
     }
 
     /// An assignment to `place`: a field of an object type is written, which a cast that copies

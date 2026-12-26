@@ -6,7 +6,6 @@ use velt_sema::hir::{DefId, TyId};
 
 use super::unsay::Unsay;
 use crate::lower::frozen::KnownFn;
-use crate::lower::glue::closure_left::Watched;
 use crate::lower::module_state::Access;
 use crate::lower::record::{Said, Say};
 use crate::lower::{Glue, ThunkKind, Work};
@@ -49,7 +48,6 @@ works! {
     EnvClone { 0 a: DefId, 1 b: Vec<TyId> }
     EnvTrace { 0 a: DefId, 1 b: Vec<TyId> }
     EnvTransfer { 0 a: DefId, 1 b: Vec<TyId> }
-    EnvLeft { 0 a: DefId, 1 b: Vec<TyId>, 2 c: Watched }
     FnRoot {}
     FnSame {}
     Oob { 0 a: bool }
@@ -73,6 +71,7 @@ works! {
     MainFailed {}
     Poll { 0 a: DefId, 1 b: Vec<TyId> }
     AsyncDrop { 0 a: DefId, 1 b: Vec<TyId> }
+    AsyncHand { 0 a: DefId, 1 b: Vec<TyId> }
     AsyncCloseStart { 0 a: DefId, 1 b: Vec<TyId> }
     GenThrow { 0 a: DefId, 1 b: Vec<TyId> }
     GenReturn { 0 a: DefId, 1 b: Vec<TyId> }
@@ -94,6 +93,8 @@ works! {
     GenFree { 0 a: DefId, 1 b: Vec<TyId> }
     GenTrace { 0 a: DefId, 1 b: Vec<TyId> }
     ModuleInit { 0 a: u32, 1 b: u32 }
+    ModuleSlot { 0 a: u32 }
+    Constant { 0 a: DefId }
     ModuleDrop {}
     StaticsDrop {}
     ModuleAccess { 0 a: Access }
@@ -136,7 +137,6 @@ macro_rules! named {
 }
 
 named! {
-    Watched { Env; Cell Object }
     Access { State Process Block Ready Touch With WithEnd }
     Glue {
         Drop Clone Share SharePoll Format Eq Same SameValue KeySame Hash BitsEq BitsHash
@@ -152,7 +152,9 @@ named! {
         AnyNumericExact AnyNumericFits AnyNeverCall AnyUnbox AnyUnboxTry AnyUnboxKept
         AnyUnboxTryKept AnyUnboxTryWritten AnyElements AnyItemsFit AnyMembersFit
         AnyNumbersKept AnyErrorInto CallPlain JsText ViewDrop MirrorDrop CellRelease ToAny ToAnyParam FromAny
-        FromAnyView FromAnyKept FromAnyViewKept
+        FromAnyView FromAnyKept FromAnyViewKept SpreadTaken UntoldClone UntoldTransfer AnyCallHeld
+        AnyGetRest AnySetRest AnyCallRest AnyDropArgs SpreadFields SpreadKeep SpreadTake WatchLocked
+        EnvReplaced
         ; ArrowDefault ArrowCode
     }
 }
