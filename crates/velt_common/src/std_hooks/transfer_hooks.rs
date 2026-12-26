@@ -51,6 +51,9 @@ macro_rules! with_transfer_hooks {
             xfer_spawned => lang_hooks_transfer, "xferSpawned", sig((u8) -> void), lowered, constructs(Transfer);
             /// 1 while one is (`xfer_spawned`).
             xfer_is_spawned => lang_hooks_transfer, "xferIsSpawned", sig(() -> u8), lowered, constructs(Transfer);
+            /// `(env)`: the call of the function with this environment is over, whose parked transfer
+            /// was set aside: that ends.
+            xfer_unpark => lang_hooks_transfer, "xferUnpark", sig((usize) -> void), lowered, constructs(Transfer);
             /// `(depth)`: the transfer `xfer_suspend` set aside, continued.
             xfer_resume => lang_hooks_transfer, "xferResume", sig((u32) -> void), lowered, constructs(Transfer);
         }
