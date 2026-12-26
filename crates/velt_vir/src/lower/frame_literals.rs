@@ -6,7 +6,9 @@
 //! The box is the same, a count in front of the object: the function counts as it does with any
 //! other. Its count starts at 2, so that no release in the call is the last one, and it has a slot's
 //! number where the cycle collector tracks the type, so that a release doesn't have it join a tracked
-//! set (rc_tracked.rs). At the end of the statement the caller drops the object's fields.
+//! set (rc_tracked.rs). A function that owns its parameter (`function f({ n = 1 }: Options)` moves it
+//! into the variable it takes apart) releases it once more than it retains it, which leaves 1. At the end
+//! of the statement the caller drops the object's fields.
 //!
 //! Not in `velt dev`: the caller's code may go on after an edit, and call a version of the function
 //! that keeps the object. In an async function or a generator the box moves to the function's state where
@@ -51,8 +53,8 @@ impl FnLower<'_, '_> {
         if !matches!(a.kind, E::AdtLit { .. }) {
             return false;
         }
-        let lent = matches!(mode, PassMode::Borrow | PassMode::BorrowMut);
-        if !lent || self.cx.jit {
+        // (One the function owns it releases itself, once: the count then ends at 1.)
+        if mode == PassMode::Copy || self.cx.jit {
             return false;
         }
         let ty = self.sub(a.ty);
