@@ -45,3 +45,34 @@ fn a_private_field_makes_no_any() {
         assert_eq!(slots(hidden), 0, "{hidden}");
     }
 }
+
+/// Links that methods returning `any` give out one after another are found together, not each in a
+/// pass of the lowering, of which there are 8.
+#[test]
+fn a_chain_of_private_fields_takes_no_pass_for_each() {
+    const LINKS: usize = 20;
+    let mut src = String::new();
+    for i in 0..=LINKS {
+        src += &format!("interface I{i} {{ id(): number; t{i}?: number }}\n");
+    }
+    for i in (0..LINKS).rev() {
+        let next = i + 1;
+        src += &format!(
+            "class C{i} implements I{i} {{ #x: I{next} = new C{next}(); \
+             id(): number {{ return {i}; }} m{i}(): any {{ return this.#x; }} }}\n"
+        );
+    }
+    src += &format!("class C{LINKS} implements I{LINKS} {{ id(): number {{ return 1; }} }}\n");
+    let calls: String = (0..LINKS).map(|i| format!(".m{i}()")).collect();
+    src += &format!(
+        "const start: I0 = new C0();\nconst a: any = start;\nconsole.log(a.id(), a{calls}.id());\n"
+    );
+    let program = crate::lower(&check_src(&src));
+    assert!(crate::verify(&program).is_ok());
+    let slot =
+        |f: &crate::vir::Function| f.symbol.starts_with("_Gany") && f.symbol.contains("3C20");
+    assert!(
+        program.funcs.iter().any(slot),
+        "the last one is held as any"
+    );
+}
