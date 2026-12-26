@@ -579,7 +579,7 @@ impl FnLower<'_, '_> {
                 let pty = self.sub(p.ty);
                 let quiet = matches!(self.cx.kind(pty), hir::TyKind::Promise(..))
                     && self.cx.promise_error(pty).is_none();
-                !quiet || self.may_throw(p)
+                !(quiet || self.calm_call(p)) || self.may_throw(p)
             }
             K::Unary { expr, .. }
             | K::Cast(expr)
@@ -603,14 +603,11 @@ impl FnLower<'_, '_> {
             } => {
                 let quiet = match self.cx.hir.def(*d) {
                     hir::Def::Fn(f) if f.is_async => true,
-                    hir::Def::Fn(f) => match f.throws {
-                        None => true,
-                        Some(t) => {
-                            let targs: Vec<TyId> = targs.iter().map(|&t| self.sub(t)).collect();
-                            let t = self.cx.subst(t, &targs);
-                            matches!(self.cx.kind(t), hir::TyKind::Never)
-                        }
-                    },
+                    hir::Def::Fn(f) if f.throws.is_none() => true,
+                    hir::Def::Fn(_) => {
+                        let targs: Vec<TyId> = targs.iter().map(|&t| self.sub(t)).collect();
+                        self.cx.own_throws(*d, &targs).is_none()
+                    }
                     _ => false,
                 };
                 !quiet || args.iter().any(|a| self.may_throw(a))

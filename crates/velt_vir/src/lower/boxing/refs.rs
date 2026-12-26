@@ -14,7 +14,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::Boxing;
-use crate::lower::Cx;
+use crate::lower::{record, Cx};
 
 /// What the walk visits: a type, or what a dynamic value may hold (`Boxing::dyn_types`), which
 /// every dynamic type shares.
@@ -118,7 +118,7 @@ impl Cx<'_> {
     /// Does a value of `t` stored inline refer to counted objects the trace glue visits (one
     /// that is counted is one)?
     pub(in crate::lower) fn refers(&mut self, t: TyId) -> bool {
-        crate::lower::record::answer("refers", t, || self.find_refers(t))
+        crate::lower::record::answer("refers", t, |_| self.find_refers(t))
     }
 
     fn find_refers(&mut self, t: TyId) -> bool {
@@ -264,14 +264,26 @@ impl Cx<'_> {
         }
     }
 
+    /// The types that reach `object` in a program with weak ones (`Boxing::dyn_types`).
+    pub(in crate::lower) fn held_types(&self, b: Option<&Boxing>) -> Vec<TyId> {
+        crate::lower::record::answer("held_types", (), |o| {
+            let all = &b.unwrap_or(&self.boxing).dyn_types;
+            let mut tys: Vec<TyId> = all.all(o).copied().collect();
+            tys.sort_by_key(|t| t.0);
+            tys
+        })
+    }
+
     /// The types a dynamic value may hold.
     fn walk_held(&mut self, b: Option<&Boxing>, w: &mut RefsWalk) {
-        let bx = b.unwrap_or(&self.boxing);
-        let mut tys: Vec<TyId> = match bx.weak_object.get() {
-            true => bx.dyn_types.all().copied().collect(),
-            false => self.facts.dyn_held.iter().copied().collect(),
+        let tys = match b.unwrap_or(&self.boxing).weak_object.get() {
+            true => self.held_types(b),
+            false => {
+                let mut tys: Vec<TyId> = self.facts.dyn_held.iter().copied().collect();
+                tys.sort_by_key(|t| t.0);
+                tys
+            }
         };
-        tys.sort_by_key(|t| t.0);
         for d in tys {
             let counted = match b {
                 Some(b) => self.counted_in(b, d),
@@ -350,12 +362,19 @@ impl Cx<'_> {
         if self.has_subclasses(d) && self.enter_ref(w, Node::Below(d, counted)) {
             return self.hierarchy_classes(b, t);
         }
-        // By type number (`close_weak`).
-        let built = b.unwrap_or(&self.boxing).built_classes.whole();
-        match built.binary_search_by_key(&t.0, |c| c.0) {
-            Ok(_) => vec![t],
-            Err(_) => vec![],
+        match self.class_built(b, t) {
+            true => vec![t],
+            false => vec![],
         }
+    }
+
+    /// Does the program build the tables of class `t`?
+    pub(in crate::lower) fn class_built(&self, b: Option<&Boxing>, t: TyId) -> bool {
+        record::answer("class_built", t, |o| {
+            // By type number (`close_weak`).
+            let built = b.unwrap_or(&self.boxing).built_classes.whole(o);
+            built.binary_search_by_key(&t.0, |c| c.0).is_ok()
+        })
     }
 
     /// `w` goes on to the parts of `c`, one of [`Self::classes_to_walk`] of `t`: they are what
@@ -378,7 +397,11 @@ impl Cx<'_> {
         as_built: bool,
     ) -> Vec<(Node, Node)> {
         debug_assert!(
-            (self.boxing.built_classes.whole().windows(2)).all(|w| w[0].0 < w[1].0),
+            record::table(|o| self
+                .boxing
+                .built_classes
+                .whole(o)
+                .is_sorted_by(|a, b| a.0 < b.0)),
             "ICE: the built classes are not in order (`classes_to_walk`)"
         );
         let mut w = RefsWalk {

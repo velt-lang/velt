@@ -169,6 +169,7 @@ fn collect_items(cx: &mut Ctx, items: &ItemDefs, from: Added) {
     iface_extends::flatten_from(cx, from.defs);
     cx.fill_synth_ifaces();
     field_only::fill(cx, from.defs);
+    cx.settle_shared_shapes();
     iface_extends::check_narrowed(cx);
     let narrowed = classes::check_classes(cx, from.defs);
     extend_shadow::check(cx, from);

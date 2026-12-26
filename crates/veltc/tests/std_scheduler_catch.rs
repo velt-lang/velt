@@ -501,7 +501,9 @@ async function at(i: i64): Promise<i64> {
         exe_name(dir.path(), "catching"),
     );
     let mut velt = command(env!("CARGO_BIN_EXE_velt"));
-    velt.env("VELT_PREBUILT_HOOKS", "0");
+    // std's prebuilt objects, in a warmed build cache, bring more functions than the program reaches.
+    velt.env("VELT_PREBUILT_HOOKS", "0")
+        .env("VELT_STD_OBJECT", "0");
     build(velt, &plain, &plain_exe);
     build_std(&catching, &catching_exe);
     assert_eq!(run(&plain_exe, dir.path(), "1").1, "20 10\n");

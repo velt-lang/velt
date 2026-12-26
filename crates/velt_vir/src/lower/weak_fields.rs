@@ -21,6 +21,7 @@ use velt_sema::hir::{self, TyId, TyKind};
 use super::async_fn::BoxHold;
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::{cint, unit, Cx, FnLower};
+use crate::lower::record::Overview;
 use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Ty};
 
 /// The slot block's target word (std/lang/hooks/weak_slots.velt `S_TARGET`).
@@ -78,17 +79,17 @@ impl Cx<'_> {
     /// while its count stays above 0 (rc.rs `release_weak`); any other weak-capable type's goes
     /// to `weakRelease` at once, which is right for every object.
     pub(super) fn slot_target(&self, t: TyId) -> bool {
-        crate::lower::record::answer("slot_target", t, || self.find_slot_target(t))
+        crate::lower::record::answer("slot_target", t, |o| self.find_slot_target(t, o))
     }
 
-    fn find_slot_target(&self, t: TyId) -> bool {
+    fn find_slot_target(&self, t: TyId, o: Overview<'_>) -> bool {
         let TyKind::Adt(d, _) = self.raw_kind(t) else {
             return false;
         };
         let d = *d;
         let targets = self.weak_targets.get_or_init(|| {
             let mut out = FxHashSet::default();
-            for def in self.hir.all_defs() {
+            for def in self.hir.all_defs(o) {
                 let hir::Def::Adt(a) = def else { continue };
                 for f in a.fields.iter().filter(|f| f.weak) {
                     if let TyKind::Option(t, _) = self.raw_kind(f.ty) {

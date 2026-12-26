@@ -69,7 +69,9 @@ pub(super) fn eq_of(cx: &Cx, st: &State, rv: &Rvalue) -> Option<(u32, i128)> {
             .map(|e| (e.1, e.2))
     };
     let constant = |op: &Operand| match op {
-        Operand::Const(Const::Int(c), Ty::U64) => Some(crate::constfold::normalize(*c, Ty::U64)),
+        Operand::Const(Const::Int(c), Ty::U64) => {
+            Some(crate::constfold::normalize(c.get(), Ty::U64))
+        }
         _ => None,
     };
     match rv {
