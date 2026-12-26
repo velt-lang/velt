@@ -1,6 +1,6 @@
-//! The control-flow facts the slot planner's liveness walks use.
+//! The control-flow facts the liveness walks use.
 
-use velt_vir::vir::{self, Terminator};
+use crate::vir::{self, Terminator};
 
 pub(super) struct Cfg {
     pub(super) succs: Vec<Vec<u32>>,
