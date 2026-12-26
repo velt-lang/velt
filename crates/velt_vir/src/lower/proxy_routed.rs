@@ -47,7 +47,8 @@ impl FnLower<'_, '_> {
     /// The call of the trap and the check of its answer are out of line, one function per field
     /// type (`Glue::ProxyGetTry`): written out they are some 200 lines of VIR, at every read of a
     /// field in a program with a trap that throws. A `catch` that takes the `TypeError` of an
-    /// answer that is no `fty` too has the read written out: only the site can throw to it.
+    /// answer that is no `fty` too has the read written out: only the site can throw to it. With
+    /// one error type for all that error comes back from the function as the trap's does.
     pub(super) fn proxy_get_routed(
         &mut self,
         u: &Operand,
@@ -65,7 +66,7 @@ impl FnLower<'_, '_> {
             return false;
         }
         let ka = self.proxy_key_addr(name);
-        if !self.routes_type_error() {
+        if self.cx.hir.types().one_error.is_some() || !self.routes_type_error() {
             let out = self.addr(dest.clone());
             if self.proxy_get_try(e, [u.clone(), ka.clone(), out], fty) {
                 return true;
@@ -125,7 +126,7 @@ impl FnLower<'_, '_> {
     /// `Glue::ProxyGetTry` of the field type `fty`: `(proxy, key: *string, out: *F, err: *E)`,
     /// the `get` trap's answer for `key` checked as an `F` into `*out`, or `false` with the error
     /// the trap threw at `*err`. An answer that is no `F` stops the program, as in
-    /// `Glue::ProxyGet`.
+    /// `Glue::ProxyGet`; with one error type for all its `TypeError` is given back too.
     pub(super) fn proxy_get_try_glue(&mut self, [data, key, out, err]: [vir::Local; 4], fty: TyId) {
         let name = velt_common::std_key!(proxy_get);
         let ready = self.proxy_method_ready(name);
@@ -145,7 +146,10 @@ impl FnLower<'_, '_> {
         let res = Place::local(self.temp(avt));
         let ra = self.addr(res.clone());
         self.proxy_get_direct((data, pty, &r), ProxyKey::Str(key), ra);
-        self.scopes.pop();
+        let one = self.cx.hir.types().one_error.is_some();
+        if !one {
+            self.scopes.pop();
+        }
         self.push_scope(ScopeKind::Block);
         let v = match fty == any {
             true => Operand::Copy(res),
@@ -157,6 +161,9 @@ impl FnLower<'_, '_> {
         let to = self.deref_param(out, fty);
         self.store(to, v);
         self.scopes.pop();
+        if one {
+            self.scopes.pop();
+        }
         self.terminate(Terminator::Return(cbool(true)));
         self.switch_to(handler);
         let to = self.deref_param(err, e);
