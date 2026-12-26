@@ -35,6 +35,7 @@ mod wasm_tools;
 #[cfg(unix)]
 mod work_dir;
 mod zig_env;
+mod zig_home;
 
 use step_output::step_output;
 
