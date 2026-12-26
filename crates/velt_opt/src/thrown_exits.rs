@@ -85,31 +85,41 @@ pub(crate) fn run(aggs: &[AggLayout], fill: FuncId, func: &mut Function) -> bool
 }
 
 /// `stmts` with each value read from a local, which nothing before it in them writes, left open;
-/// and those values, in order.
+/// and those values, in order. They are read before the statements then, so past a write through a
+/// pointer that may point at one of this function's locals (`p = &r`, an inlined callee's result
+/// slot) nothing is left open. A parameter that still holds what the caller gave points at none.
 fn open(aggs: &[AggLayout], func: &Function, stmts: &[Stmt]) -> (Vec<Open>, Vec<Operand>) {
     let mut written: Vec<Local> = vec![];
     let mut values = vec![];
     let mut opened = Vec::with_capacity(stmts.len());
     // What a statement of another kind writes isn't followed: from there on they are compared whole.
     let mut known = true;
+    let given = |p: &Place| {
+        (p.local.0 as usize) < func.params.len()
+            && matches!(p.proj.first(), Some(Proj::Deref(_)))
+            && !(p.proj[1..].iter()).any(|q| matches!(q, Proj::Deref(_)))
+            && !assigned(func, p.local)
+    };
+    let in_frame = |p: &Place| !p.proj.iter().any(|q| matches!(q, Proj::Deref(_)));
     for s in stmts {
         match s {
             Stmt::Nop => continue,
             Stmt::Assign(to, Rvalue::Use(value @ Operand::Copy(from))) => {
-                let in_frame = !from.proj.iter().any(|p| matches!(p, Proj::Deref(_)));
                 let ty = place_ty(aggs, func, from).filter(|t| !matches!(t, Ty::Agg(_) | Ty::Unit));
                 match ty {
-                    Some(ty) if known && in_frame && !written.contains(&from.local) => {
+                    Some(ty) if known && in_frame(from) && !written.contains(&from.local) => {
                         opened.push(Open::From(to.clone(), ty));
                         values.push(value.clone());
                     }
                     _ => opened.push(Open::Same(s.clone())),
                 }
                 written.push(to.local);
+                known &= in_frame(to) || given(to);
             }
             Stmt::Assign(to, _) => {
                 opened.push(Open::Same(s.clone()));
                 written.push(to.local);
+                known &= in_frame(to) || given(to);
             }
             _ => {
                 opened.push(Open::Same(s.clone()));
@@ -118,6 +128,19 @@ fn open(aggs: &[AggLayout], func: &Function, stmts: &[Stmt]) -> (Vec<Open>, Vec<
         }
     }
     (opened, values)
+}
+
+/// Whether `func` writes local `l` itself, or takes its address, through which it may.
+fn assigned(func: &Function, l: Local) -> bool {
+    let whole = |p: &Place| p.local == l && !matches!(p.proj.first(), Some(Proj::Deref(_)));
+    func.blocks.iter().any(|b| {
+        let by_call = matches!(&b.term, Terminator::Call { dest: Some(d), .. } if whole(d));
+        by_call
+            || b.stmts.iter().any(|s| match s {
+                Stmt::Assign(to, v) => whole(to) || matches!(v, Rvalue::AddrOf(of) if whole(of)),
+                _ => false,
+            })
+    })
 }
 
 /// One copy of `way` for the blocks `from`, each with its place and the values left open.
