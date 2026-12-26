@@ -99,3 +99,21 @@ fn borrowing_held_closures_get_a_frame_env() {
     assert!(!vir.contains("_Genv_clone_"), "{vir}");
     assert!(!vir.contains("_Genv_drop_"), "{vir}");
 }
+
+/// A closure that forwards a borrowed one is given to a function value, which may keep neither: both
+/// stay in their frames in a program that keeps no function it borrows (velt_sema
+/// `ownership/kept_fns.rs`), whatever std's own code, which nothing here runs, does with its.
+#[test]
+fn forwarding_closures_get_a_frame_env() {
+    let vir = vir_of(
+        "function each(g: (x: number) => void): void { g(7); }
+         const via: ((f: (x: number) => void) => void)[] = [each];
+         function run(cb: (x: number) => void): void { via[0]((x) => cb(x)); }
+         function main() { run((x) => console.log(\"run\", x)); }",
+    );
+    let run = body(&vir, "_V3run");
+    assert!(
+        !run.contains("velt_heap_alloc") && !run.contains("N9heapAlloc("),
+        "{run}"
+    );
+}
