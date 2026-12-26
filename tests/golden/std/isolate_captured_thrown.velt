@@ -1,0 +1,51 @@
+// What the workers copied, changed through the error that holds it, through what a generator
+// function yields and through a WeakMap (#7376): refused, on the program's side after the install and
+// in the handler.
+import { installOnWorkers } from "velt/task";
+
+type Cfg = { v: number };
+
+class Failed extends Error {
+  constructor(readonly cfg: Cfg) {
+    super("failed");
+  }
+}
+
+function fail(c: Cfg): void {
+  throw new Failed(c);
+}
+
+async function main() {
+  const thrown: Cfg = { v: 1 };
+  const given: Cfg = { v: 1 };
+  const caught: Cfg = { v: 1 };
+  const yielded: Cfg = { v: 1 };
+  const kept: Cfg = { v: 1 };
+  installOnWorkers(async (n: number) => {
+    try {
+      fail(caught);
+    } catch (e) {
+      if (e instanceof Failed) e.cfg.v++;
+    }
+    function* each() {
+      yield yielded;
+    }
+    for (const c of each()) c.v++;
+    const key = {};
+    const m = new WeakMap<object, Cfg>();
+    m.set(key, kept);
+    m.get(key)!.v++;
+    return `${thrown.v + given.v + caught.v + yielded.v + kept.v + n}`;
+  });
+  try {
+    throw new Failed(thrown);
+  } catch (e) {
+    if (e instanceof Failed) e.cfg.v = 2;
+  }
+  try {
+    fail(given);
+  } catch (e) {
+    if (e instanceof Failed) e.cfg.v = 2;
+  }
+}
+await main();

@@ -591,6 +591,23 @@ pub(super) fn returns(cx: &Ctx, g: DefId, ret: TyId) -> bool {
     made.is_none_or(|t| !matches!(cx.ty.kind(settled(t)), TyKind::Unit))
 }
 
+/// [`returns`], for a function that is such a value itself, with nothing around it that may give
+/// another result: by all the type says.
+pub(super) fn returns_as(cx: &Ctx, g: DefId, ret: TyId) -> bool {
+    let (made, awaits) = match &cx.defs[g.0 as usize] {
+        Some(Def::Fn(f)) => (f.ret, f.is_async),
+        _ => return returns(cx, g, ret),
+    };
+    let settled = |t: TyId| match cx.ty.kind(t) {
+        TyKind::Promise(v, _) => (*v, true),
+        _ => (t, false),
+    };
+    let ((made, promise), (want, wanted)) = (settled(made), settled(ret));
+    returns(cx, g, ret)
+        && (!wanted || promise || awaits || cx.dynamic(made).is_some())
+        && (matches!(cx.ty.kind(want), TyKind::Unit) || super::passed::related(cx, made, want, 0))
+}
+
 fn known_targets(
     cx: &mut Ctx,
     lits: &Literals,

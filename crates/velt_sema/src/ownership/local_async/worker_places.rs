@@ -58,6 +58,19 @@ pub(super) fn place(f: &FnDef, at: Span) -> (u32, Option<Span>) {
     })
 }
 
+/// Is the call at `span` written in `f`'s body?
+pub(super) fn holds_call(f: &FnDef, span: Span) -> bool {
+    struct In(Span, bool);
+    impl Visit for In {
+        fn expr(&mut self, e: &Expr) {
+            self.1 |= e.span == self.0;
+        }
+    }
+    let mut v = In(span, false);
+    walk::block(&f.body.block, &mut v);
+    v.1
+}
+
 /// Is `span` in a loop of `f`'s body (a `while`, `for` or `for…of`, at any depth)?
 pub(super) fn in_loop(f: &FnDef, span: Span) -> bool {
     struct Loops(Vec<Span>);
@@ -134,4 +147,15 @@ pub(super) fn start_after(f: &FnDef, span: Span, declared: Option<Span>) -> Opti
         Some(s) => Some(s.0.lo),
         None => Some(statement_start(f, span)),
     }
+}
+
+/// Is a variable declared at `declared` a new one each time the place at `span` runs again in `f`'s
+/// loops?
+pub(super) fn new_each_turn(f: &FnDef, span: Span, declared: Span) -> bool {
+    let mut v = Holding {
+        span,
+        stmts: vec![],
+    };
+    walk::block(&f.body.block, &mut v);
+    (v.stmts.iter()).all(|s| !s.1 || holds(s.0, declared))
 }

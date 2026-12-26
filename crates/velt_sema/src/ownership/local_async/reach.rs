@@ -43,6 +43,14 @@ fn yields_part(cx: &mut Ctx, e: &Expr, memo: &mut Memo) -> bool {
     })
 }
 
+/// Is `t` a `WeakMap`? Its fields don't show what it holds. One the program keeps is a cache by the
+/// caller's own objects, which each worker may have for itself: only one that the body made is
+/// followed ([`reaches`]).
+fn weak_map(cx: &Ctx, t: TyId) -> bool {
+    let t = cx.ty.opt_payload(t).unwrap_or(t);
+    matches!(cx.ty.kind(t), TyKind::Adt(d, _) if cx.std_class(*d, &["WeakMap"]))
+}
+
 /// Does `e` read what a `WeakRef` refers to?
 fn dereferences(cx: &Ctx, e: &Expr) -> bool {
     match &e.kind {
@@ -127,7 +135,7 @@ pub(super) fn reached_locals(cx: &mut Ctx, f: &FnDef, roots: &Roots, memo: &mut 
                 let known = taint.get(&x).map(|v| v.1);
                 // A local both bound to a new value and to a reached one is reached.
                 if known.is_none_or(|d| !d && direct)
-                    && (!plain(cx, t) || memo.held && refers(cx, t).is_some())
+                    && (!plain(cx, t) || memo.held && (refers(cx, t).is_some() || weak_map(cx, t)))
                 {
                     taint.insert(x, (r, direct));
                     work.push(x);
@@ -179,6 +187,11 @@ fn returned_by(cx: &mut Ctx, k: DefId, taint: &Roots, memo: &mut Memo) -> Option
         memo.closures += 1;
         let inner = reached_locals(cx, &f, &roots, memo);
         let mut values = Values::of(&f);
+        if f.is_generator {
+            let mut parts = super::body_parts::Parts::default();
+            walk::block(&f.body.block, &mut parts);
+            values.0.extend(parts.leaves);
+        }
         while let (None, Some(x)) = (found, values.0.pop()) {
             found = reaches(cx, &x, &inner, memo)
                 .filter(|r| r.1)
@@ -260,6 +273,11 @@ impl Visit for Binds<'_, '_> {
             S::ForOf { binding, iter, .. } => {
                 self.0.push((bindings(binding), iter.clone(), Bind::Parts))
             }
+            S::Try {
+                body,
+                catch: Some((Some(l), _)),
+                ..
+            } => super::thrown::caught(self.1, body, *l, self.0),
             _ => {}
         }
     }
@@ -335,6 +353,9 @@ pub(super) fn reaches(
     memo: &mut Memo,
 ) -> Option<(Root, bool)> {
     let (r, direct) = reached(cx, e, taint, memo)?;
+    if direct && weak_map(cx, e.ty) {
+        return None;
+    }
     let holder = matches!(
         cx.ty.kind(e.ty),
         TyKind::Array(_) | TyKind::Tuple(_) | TyKind::Adt(..)
@@ -344,7 +365,7 @@ pub(super) fn reaches(
 
 /// [`reaches`], a function captured like any other value.
 fn reached(cx: &mut Ctx, e: &Expr, taint: &Roots, memo: &mut Memo) -> Option<(Root, bool)> {
-    if no_part(cx, e.ty, memo) {
+    if no_part(cx, e.ty, memo) && !(memo.held && weak_map(cx, e.ty)) {
         return None;
     }
     if let Some(x) = viewed_buffer(cx, e).or_else(|| buffer_of(cx, e)) {

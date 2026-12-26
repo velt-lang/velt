@@ -25,6 +25,7 @@ async function main() {
   const given: Cfg = { v: 1 };
   const looped: Cfg = { v: 1 };
   const timed: Cfg = { v: 1 };
+  // timing: a timer is one of the ways a change is made later; the program is refused and never runs
   setTimeout(() => {
     timed.v = 2;
   }, 0);

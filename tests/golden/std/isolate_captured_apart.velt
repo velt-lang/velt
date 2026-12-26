@@ -1,0 +1,67 @@
+// Programs that may install a handler as they do (#7376): nothing of what the workers copied changes
+// after it. An unused class's callback isn't the handler, though its parameters are the same; what an
+// install is given is computed before it; an object of the handler's own may change, also one that was
+// thrown, yielded or kept in a WeakMap, and so may a cache of each worker's.
+import { installOnWorkers } from "velt/task";
+
+type Handler = (n: number) => Promise<string>;
+type Cfg = { v: number };
+
+class Counter {
+  count = 0;
+  onChange(): (n: number) => void {
+    return (n: number) => {
+      this.count += n;
+    };
+  }
+  around(h: Handler): Handler {
+    return async (n: number) => {
+      this.count++;
+      return await h(n);
+    };
+  }
+}
+
+class Failed extends Error {
+  constructor(readonly cfg: Cfg) {
+    super("failed");
+  }
+}
+
+const queue: Handler[] = [];
+
+async function main() {
+  const cfg: Cfg = { v: 1 };
+  const seen = new WeakMap<object, Cfg>();
+  const routes = {
+    h: async (n: number): Promise<string> => {
+      const key = {};
+      seen.set(key, { v: n });
+      seen.get(key)!.v++;
+      function* each() {
+        yield { v: cfg.v };
+      }
+      let sum = 0;
+      for (const c of each()) {
+        c.v++;
+        sum += c.v;
+      }
+      try {
+        throw new Failed({ v: cfg.v });
+      } catch (e) {
+        if (e instanceof Failed) {
+          e.cfg.v += 10;
+          sum += e.cfg.v;
+        }
+      }
+      return `${cfg.v} ${sum} ${seen.get(key)!.v}`;
+    },
+  };
+  queue.push(routes.h);
+  const inst = installOnWorkers(queue.pop()!);
+  for (const w of [0, 1]) {
+    console.log(await inst.spawnOn(w, async (f: Handler): Promise<string> => await f(1)));
+  }
+  console.log(queue.length);
+}
+await main();

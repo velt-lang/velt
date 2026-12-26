@@ -110,6 +110,14 @@ async function serveApp(render: (p: string) => string): Promise<void> { installO
 function startLater(c: Cfg): void { c.v = 5; start(c); }
 function start(c: Cfg): void { installOnWorkers(async (n: number) => "" + c.v); }
 function handlerOf(c: Cfg): Handler { return async (n: number) => "" + c.v; }
+class Counter {
+  count = 0;
+  onChange(): (n: number) => void { return (n: number) => { this.count += n; }; }
+  around(h: Handler): Handler { return async (n: number) => { this.count++; return await h(n); }; }
+}
+class Failed extends Error { constructor(readonly cfg: Cfg) { super("failed"); } }
+function fail(c: Cfg): void { throw new Failed(c); }
+function failFor(c: Cfg): void { if (c.v > 0) fail(c); }
 async function with1(f: (c: Cfg) => Promise<void>): Promise<void> { const c: Cfg = { v: 1 }; await f(c); c.v = 2; }
 "#;
 
@@ -179,6 +187,11 @@ fn a_change_after_the_install_is_refused() {
         "const g = handlerOf(cfg); installOnWorkers(g); set(cfg);",
         "start(cfg); set(cfg);",
         "const run = async () => { installOnWorkers(h); }; await run(); set(cfg);",
+        "installOnWorkers(h); try { throw new Failed(cfg); } catch (e) { if (e instanceof Failed) e.cfg.v = 2; }",
+        "installOnWorkers(h); try { fail(cfg); } catch (e) { if (e instanceof Failed) e.cfg.v = 2; }",
+        "installOnWorkers(h); try { failFor(cfg); } catch (e) { if (e instanceof Failed) set(e.cfg); }",
+        "const hs = [h, h]; for (const _ of [1, 2]) { installOnWorkers(hs.map((x) => { cfg.v++; return x; })[0]); }",
+        "const m = new Map<string, () => void>([[\"a\", () => { cfg.v = 2; }]]); for (const f of m.values()) f(); installOnWorkers(h);",
     ];
     check(
         true,
@@ -213,6 +226,13 @@ fn a_change_after_the_install_is_refused() {
         "const run = async () => { installOnWorkers(handlerOf(all[0])); }; const c: Cfg = { v: 1 }; keep(c); await run(); c.v = 2;",
         "const box: Cfg[] = []; const run = async () => { installOnWorkers(handlerOf(box[0])); }; const c: Cfg = { v: 1 }; box.push(c); await run(); c.v = 2;",
         "await with1(async (c) => { installOnWorkers(async (n: number) => \"\" + c.v); });",
+        "installOnWorkers(async (n: number) => \"\" + shared1.v); try { throw new Failed(shared1); } catch (e) { if (e instanceof Failed) e.cfg.v = 2; }",
+        "const c: Cfg = { v: 1 }; installOnWorkers(async (n: number) => { try { throw new Failed(c); } catch (e) { if (e instanceof Failed) e.cfg.v++; } return \"\" + c.v; });",
+        "const c: Cfg = { v: 1 }; installOnWorkers(async (n: number) => { try { fail(c); } catch (e) { if (e instanceof Failed) e.cfg.v++; } return \"\" + c.v; });",
+        "const c: Cfg = { v: 1 }; installOnWorkers(async (n: number) => { function* each() { yield c; } for (const x of each()) x.v++; return \"\" + c.v; });",
+        "const c: Cfg = { v: 1 }; installOnWorkers(async (n: number) => { const k = {}; const m = new WeakMap<object, Cfg>(); m.set(k, c); m.get(k)!.v++; return \"\" + c.v; });",
+        "const c: Cfg = { v: 1 }; installOnWorkers(async (n: number) => { const k = {}; const m = new WeakMap<object, Cfg>(); m.set(k, c); const x = m.get(k); if (x) x.v++; return \"\" + c.v; });",
+        "const s = new Counter(); const routes = { h: s.around(async (n: number) => \"\") }; installOnWorkers(routes.h);",
     ];
     check(true, bodies.into_iter().map(|b| (b, program(b))));
 }
@@ -230,6 +250,17 @@ fn a_change_before_the_install_or_a_read_after_it_is_accepted() {
         "installOnWorkers(h); const copy = { ...cfg }; copy.v = 2;",
         "installOnWorkers(h); const seen: number[] = []; seen.push(cfg.v);",
         "installOnWorkers(h); const res = await h(1); console.log(res);",
+        "const routes = { h }; installOnWorkers(routes.h);",
+        "const all = new Map<string, Handler>([[\"a\", h]]); installOnWorkers(all.get(\"a\")!);",
+        "const routes = { h }; const s = new Counter(); s.onChange()(1); installOnWorkers(routes.h); console.log(s.count);",
+        "const q: Handler[] = [h]; installOnWorkers(q.pop()!);",
+        "const q: Handler[] = [h]; installOnWorkers(q.shift()!); console.log(q.length);",
+        "const q = [h][Symbol.iterator](); installOnWorkers(q.next().value as Handler);",
+        "const m = new Map<string, Handler>([[\"a\", h]]); installOnWorkers([...m.values()][0]);",
+        "installOnWorkers(h); try { throw new Failed({ v: 1 }); } catch (e) { if (e instanceof Failed) e.cfg.v = 2; }",
+        "installOnWorkers(h); try { fail({ v: cfg.v }); } catch (e) { if (e instanceof Failed) e.cfg.v = 2; }",
+        "try { fail(cfg); } catch (e) { if (e instanceof Failed) e.cfg.v = 2; } installOnWorkers(h);",
+        "installOnWorkers(h); try { fail(cfg); } catch (e) { if (e instanceof Failed) console.log(e.cfg.v, e.message); }",
     ];
     check(
         false,
@@ -260,6 +291,10 @@ fn a_change_before_the_install_or_a_read_after_it_is_accepted() {
         "const make = (a: App): Handler => a.handler(); const app = new App(); installOnWorkers(make(app)); const other = new App(); const k = make(other); console.log(await k(1)); other.use({ v: 2 });",
         "const app = new Items(); installOnWorkers(async (n: number) => { let s = 0; for (const x of app.all()) s += x.v; app.weak((c) => { s += c.deref()!.list.length; }); return \"\" + s; });",
         "installOnWorkers(async (n: number) => { const own = new Items(); for (const x of own.each()) x.v++; own.weak((c) => { c.deref()!.add(); }); return \"\" + own.list.length; });",
+        "const cache = new WeakMap<object, Cfg>(); installOnWorkers(async (n: number) => { const k = {}; cache.set(k, { v: n }); cache.get(k)!.v++; return \"\" + cache.has(k); });",
+        "const c: Cfg = { v: 1 }; installOnWorkers(async (n: number) => { function* each() { yield { v: c.v }; } let s = 0; for (const x of each()) { x.v++; s += x.v; } return \"\" + s; });",
+        "const c: Cfg = { v: 1 }; installOnWorkers(async (n: number) => { const k = {}; const m = new WeakMap<object, Cfg>(); m.set(k, { v: c.v }); m.get(k)!.v++; return \"\" + c.v; });",
+        "const c: Cfg = { v: 1 }; installOnWorkers(async (n: number) => { try { fail({ v: c.v }); } catch (e) { if (e instanceof Failed) e.cfg.v++; } return \"\" + c.v; });",
     ];
     check(false, bodies.into_iter().map(|b| (b, program(b))));
 }

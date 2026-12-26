@@ -38,7 +38,7 @@ use super::types;
 use super::worker_held::run_by_program;
 use super::worker_holders::{Holder, Holders};
 use super::worker_late::{innermost, Before, Installed, Why};
-use super::worker_places::start_after;
+use super::worker_places::{new_each_turn, start_after};
 use super::worker_roots::app_fn;
 use super::worker_uses::{Code, Uses};
 use super::worker_writes::Site;
@@ -185,7 +185,7 @@ pub(super) fn check_captured(
                     let mut cuts = FxHashMap::default();
                     for &i in &through {
                         match b.climb(cx, d, &installs[i..=i]) {
-                            Some(line) => cuts.extend(line),
+                            Some(line) => cuts.extend(super::worker_line::cuts(line)),
                             None => {
                                 cuts.clear();
                                 break;
@@ -194,6 +194,14 @@ pub(super) fn check_captured(
                     }
                     cuts.insert(Code::Fn(d), cut);
                     b.set_cuts(cuts);
+                    if let Some(&call) = spans.iter().min_by_key(|s| s.lo) {
+                        let new = |h: &Holder| {
+                            let l = &f.body.locals[h.local.0 as usize];
+                            let given = f.params.iter().any(|p| p.local == h.local);
+                            !given && new_each_turn(&f, call, l.span)
+                        };
+                        b.first_call(cx, d, call, list.iter().all(new));
+                    }
                     b
                 }
             };
@@ -299,9 +307,15 @@ fn report(cx: &mut Ctx, f: &FnDef, x: Late, at: Span) {
         cx.reported_mutations.push((name.clone(), s.span));
     }
     let fix = share_fix(cx, name, l.ty);
+    let kept = sites.iter().any(|s| s.1.as_ref().is_some_and(Why::kept));
+    // Its calls may all be made before the install, but nothing shows it.
+    let help = match kept {
+        true => format!("help: make the change itself before the install, not in a function that is kept and called from there, or {fix}"),
+        false => format!("help: change it before the install, or {fix}"),
+    };
     cx.error(
         d.with_label(at, "a handler is installed on the workers here")
             .with_note("Node keeps one copy for the whole process: the code on the workers would see the change")
-            .with_note(format!("help: change it before the install, or {fix}")),
+            .with_note(help),
     );
 }
