@@ -72,7 +72,7 @@ import {
   lower,
   note,
 } from "./cycles_notes";
-import { grown, paid, youngOver, youngStep } from "./cycles_young";
+import { grew, paid, youngOver, youngStep } from "./cycles_young";
 import * as ts from "./cycles_roots";
 
 export const COMPACT: usize = 0;
@@ -84,8 +84,8 @@ export const GROUPS: usize = 5;
 /** The pass before the others where the search may be over with it (cycles_young.velt). */
 export const YOUNG: usize = 6;
 
-/** Every so many collections of a large set look at all of it. */
-const OLDER: usize = 8;
+/** The searches of a set that begin without YOUNG after one in which it freed little. */
+const WITHOUT: usize = 7;
 
 /**
  * One step of a search over `set`; whether there is more to do. With none under way one starts,
@@ -104,7 +104,7 @@ export function step(set: usize, always: bool, young: bool = false): bool {
     if (!always && ts.joins(set) * 2 < ld(set + ts.TS_THRESHOLD)) {
       return false;
     }
-    r = begin(set, young ? YOUNG : COMPACT);
+    r = begin(set, young && tryYoung(set) ? YOUNG : COMPACT);
   }
   st(set + ts.TS_BUSY, 1);
   const more = advance(set, r);
@@ -132,21 +132,30 @@ function fromFirst(set: usize, r: usize, phase: usize): void {
   st(r + R_TO, ld(r + R_AT));
 }
 
+/** Does the next search of `set` begin with YOUNG? Not for some time after it freed little (`TS_YOUNG`). */
+function tryYoung(set: usize): bool {
+  const without = ld(set + ts.TS_YOUNG);
+  if (without !== 0) {
+    st(set + ts.TS_YOUNG, without - 1);
+  }
+  return without === 0;
+}
+
 /**
- * YOUNG is over, and so is the search where it freed most of what it looked at and little is left of what
- * joined, but not each time: garbage among the older objects is found by the other passes.
+ * YOUNG is over. So is the search where the set did not grow by its threshold: what joined is freed, by
+ * this pass or by its count. Garbage among the older objects makes the set grow, so the other passes find it.
  */
 function youngEnds(set: usize, r: usize): bool {
-  const left = grown(set, r);
-  const times = ld(set + ts.TS_YOUNG) + 1;
-  if (times < OLDER && paid(r) && left * 2 <= ld(set + ts.TS_THRESHOLD)) {
-    st(set + ts.TS_YOUNG, times);
-    youngOver(set, left);
+  if (!paid(r)) {
+    st(set + ts.TS_YOUNG, WITHOUT);
+  }
+  const more = grew(set, r);
+  if (more < ld(set + ts.TS_THRESHOLD)) {
+    youngOver(set, more);
     return false;
   }
-  st(set + ts.TS_YOUNG, 0);
-  ts.setJoins(set, left);
-  st(r + R_JOINS, left);
+  // The set stays due, so that the search goes on with each chunk that joins.
+  st(r + R_JOINS, ts.joins(set));
   st(r + R_FREED, 0);
   st(r + R_HELD, 0);
   fromFirst(set, r, COMPACT);

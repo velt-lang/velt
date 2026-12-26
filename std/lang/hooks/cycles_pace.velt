@@ -6,6 +6,7 @@
 
 import { ld } from "./weak_mem";
 import { CHUNK } from "./cycles_slots";
+import { DUE, STATE } from "./cycles_due";
 import { COMPACT, GROUPS, YOUNG, step } from "./cycles_steps";
 import { R_FREED, R_HELD, R_JOINS, R_PHASE } from "./cycles_notes";
 import * as ts from "./cycles_roots";
@@ -34,8 +35,16 @@ export function paced(set: usize): bool {
   return ld(set + ts.TS_RUN) !== 0 || ts.joins(set) + ld(set + ts.TS_LEFT) >= LARGE;
 }
 
-/** A chunk of objects joined `set`, which is due: the search's next share, or its first. */
+/**
+ * A chunk of objects joined `set`, which is due: the search's next share, or its first. The objects that
+ * the search made join don't make it due again: the next share waits for the program's.
+ */
 export function share(set: usize): void {
+  search(set);
+  STATE.set(STATE.get() & ~DUE);
+}
+
+function search(set: usize): void {
   if (ld(set + ts.TS_RUN) === 0 && ts.joins(set) * 4 < ld(set + ts.TS_THRESHOLD) * LATER) {
     return;
   }
