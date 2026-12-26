@@ -6,9 +6,14 @@
 //! machine however many programs contain it (std's functions and generic instances); the key
 //! covers the target and every setting, and Cranelift rejects entries of another version.
 
+use std::hash::BuildHasher;
+use std::sync::{Mutex, PoisonError};
+
 use cranelift_codegen::control::ControlPlane;
 use cranelift_codegen::isa::TargetIsa;
 use cranelift_codegen::{CompiledCode, Context};
+use foldhash::quality::RandomState;
+use rustc_hash::FxHashMap;
 
 use crate::CodegenResult;
 
@@ -98,6 +103,55 @@ pub(crate) fn compile_cached(
     Ok((stencil.apply_params(&ctx.func.params), false))
 }
 
+/// The code of a program's functions by their IR, while it is compiled: a generic function's instances
+/// and closures often are the same IR (a quarter of a server's functions). For the functions stored
+/// under the key of their lowered code (ready.rs), which aren't in a [`CodeCache`].
+#[derive(Default)]
+pub(crate) struct Twins {
+    made: Mutex<FxHashMap<Twin, Vec<u8>>>,
+    /// Another in every process, so no source can be written to hash as another does.
+    seed: RandomState,
+}
+
+/// What functions of the same IR have in common: its hash, how many instructions, blocks, values and
+/// stack slots it has, and whether it is for the baseline CPU.
+type Twin = (u64, [usize; 4], bool);
+
+impl Twins {
+    /// `ctx`'s function compiled, and whether the program has another of the same IR whose code this
+    /// is. `baseline`: whether `isa` is that of the start-up code.
+    pub(crate) fn compile(
+        &self,
+        (isa, baseline): (&dyn TargetIsa, bool),
+        ctx: &mut Context,
+        symbol: &str,
+    ) -> CodegenResult<(CompiledCode, bool)> {
+        use cranelift_codegen::incremental_cache::{serialize_compiled, try_finish_recompile};
+        let dfg = &ctx.func.dfg;
+        let counts = [
+            dfg.num_insts(),
+            dfg.num_blocks(),
+            dfg.num_values(),
+            ctx.func.stencil.sized_stack_slots.len(),
+        ];
+        let key = (self.seed.hash_one(&ctx.func.stencil), counts, baseline);
+        let made = || self.made.lock().unwrap_or_else(PoisonError::into_inner);
+        let found = made().get(&key).cloned();
+        if let Some(code) = found.and_then(|b| try_finish_recompile(&ctx.func, &b).ok()) {
+            return Ok((code, true));
+        }
+        let mut plane = ControlPlane::default();
+        let stencil = ctx
+            .compile_stencil(isa, &mut plane)
+            .map_err(|e| failed(&ctx.func, symbol, e))?;
+        let (stencil, blob) = serialize_compiled(stencil);
+        if let Ok(blob) = blob {
+            made().insert(key, blob);
+        }
+        Ok((stencil.apply_params(&ctx.func.params), false))
+    }
+}
+
 /// The keys [`compile_cached`] makes: BLAKE3 of what Cranelift's own key hashes. Different from
 /// those of `compile_with_cache` (SHA-256), so an old entry is never taken for a new one.
 const KEY_KIND: &[u8] = b"velt-blake3-1";
@@ -122,16 +176,6 @@ fn function_key(isa: &dyn TargetIsa, func: &cranelift_codegen::ir::Function) -> 
 fn key_bytes(isa: &dyn TargetIsa, func: &cranelift_codegen::ir::Function) -> Vec<u8> {
     use std::hash::{Hash, Hasher};
     struct Bytes(Vec<u8>);
-    // The bytes `write` gets of a number by default, without its call: a program's functions give
-    // millions of them, which was a quarter of the time a key takes.
-    macro_rules! numbers {
-        ($($write:ident $t:ty),*) => {
-            $(#[inline]
-            fn $write(&mut self, n: $t) {
-                self.0.extend(n.to_ne_bytes());
-            })*
-        };
-    }
     impl Hasher for Bytes {
         fn finish(&self) -> u64 {
             // Only `write` is called: a `Hash` impl feeds a hasher, it doesn't read it.
@@ -140,7 +184,6 @@ fn key_bytes(isa: &dyn TargetIsa, func: &cranelift_codegen::ir::Function) -> Vec
         fn write(&mut self, bytes: &[u8]) {
             self.0.extend_from_slice(bytes);
         }
-        numbers!(write_u8 u8, write_u16 u16, write_u32 u32, write_u64 u64, write_usize usize);
     }
     let mut b = Bytes(Vec::with_capacity(16 << 10));
     func.stencil.hash(&mut b);
@@ -169,7 +212,6 @@ fn failed(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
 
     #[derive(Default)]
     struct Map(Mutex<std::collections::HashMap<Vec<u8>, Vec<u8>>>);

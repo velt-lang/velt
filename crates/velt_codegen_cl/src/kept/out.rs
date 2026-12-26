@@ -327,7 +327,7 @@ fn import(symbol: String, lib: LibFunction) -> ExternFn {
     }
 }
 
-fn encode_unwind(unwind: &Unwind) -> Result<CodeUnwind, String> {
+pub(super) fn encode_unwind(unwind: &Unwind) -> Result<CodeUnwind, String> {
     match unwind {
         Unwind::Cranelift(info) => postcard::to_allocvec(info)
             .map(CodeUnwind::Cranelift)

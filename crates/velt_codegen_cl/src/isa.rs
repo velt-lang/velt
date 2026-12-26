@@ -117,6 +117,20 @@ pub(crate) fn baseline_of(isa: &dyn TargetIsa) -> CodegenResult<OwnedTargetIsa> 
     make_isa(&isa.triple().to_string(), Some("baseline"), optimize, false)
 }
 
+/// All that `isa` and its start-up code's ISA ([`baseline_of`]) are set to: of a `native` CPU what
+/// Cranelift found on this machine, which its name doesn't say.
+pub(crate) fn settings_of(isa: &dyn TargetIsa) -> CodegenResult<String> {
+    let base = baseline_of(isa)?;
+    let mut said = String::new();
+    for isa in [isa, &*base] {
+        said += &format!("{}\n{}", isa.triple(), isa.flags());
+        for flag in isa.isa_flags() {
+            said += &format!("{flag}\n");
+        }
+    }
+    Ok(said)
+}
+
 /// Whether a program for `target` has thread-local storage that LLVM-built objects can share
 /// (`velt_tls_data_<id>`), not the operating system's thread keys (tls.rs).
 pub fn has_thread_local_data(target: &str) -> bool {
@@ -183,6 +197,19 @@ fn check_supported(triple: &Triple) -> CodegenResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two arm64 machines, of which one has the atomics of ARMv8.1, compile `native` code otherwise.
+    #[test]
+    fn settings_name_what_a_cpu_has() {
+        let said = |lse: &str| {
+            let mut b = isa::lookup("aarch64-unknown-linux-gnu".parse().unwrap()).unwrap();
+            set(&mut b, "has_lse", lse).unwrap();
+            let isa = b.finish(settings::Flags::new(settings::builder())).unwrap();
+            settings_of(&*isa).unwrap()
+        };
+        assert_eq!(said("true"), said("true"));
+        assert_ne!(said("true"), said("false"));
+    }
 
     /// The start-up code of an object keeps the object's thread-local storage: on Windows too,
     /// whose objects are not PIC, so a test of PIC took them for JIT code, which has none.

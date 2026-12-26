@@ -205,6 +205,9 @@ pub struct Session {
     /// The program being compiled goes to an object function by function (`one_go`), whose code is
     /// then here.
     one_go: bool,
+    /// The program is wanted as it was lowered: the optimizer leaves it alone.
+    #[cfg(test)]
+    lowered_only: bool,
     ready: Option<velt_codegen_cl::Ready>,
     /// The check's kept check and what it borrows, until the driver hands them over.
     pub(crate) pending_kept: Option<KeptHandover>,
