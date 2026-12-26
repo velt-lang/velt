@@ -1,0 +1,59 @@
+// An error of a class that adds nothing to its base class (`class Plain extends TypeError {}`), held as
+// an `any`: its fields and members are those of the base, and it is still of its own class (#7066).
+class Plain extends TypeError {}
+
+class Named extends Error {
+  code = 7;
+  describe(): string {
+    return "d" + this.code;
+  }
+}
+
+class Quiet extends Named {}
+
+class Loud extends Named {
+  override describe(): string {
+    return "L" + this.code;
+  }
+}
+
+class Got extends Error {
+  get extra(): number {
+    return 5;
+  }
+}
+
+function shown(e: Error): string {
+  const x: any = e;
+  let d = "-";
+  if (e instanceof Named) {
+    d = x.describe();
+  }
+  const is = x instanceof TypeError;
+  return [x.name, x.message, x.code, x.extra, d, x.constructor.name, String(x), is].join(" ");
+}
+
+const all: Error[] = [
+  new Error("a"),
+  new TypeError("b"),
+  new RangeError("c"),
+  new Plain("d"),
+  new Named("e"),
+  new Quiet("f"),
+  new Loud("g"),
+  new Got("h"),
+];
+for (const e of all) {
+  console.log(shown(e));
+}
+
+const w: Error = new Quiet("q");
+const a: any = w;
+a.message = "changed";
+a.code = 9;
+console.log(a.describe(), w.message, Object.keys(a).join());
+try {
+  a.nothing();
+} catch (e: any) {
+  console.log(e.message);
+}
