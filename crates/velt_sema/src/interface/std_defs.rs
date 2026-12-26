@@ -85,6 +85,40 @@ pub fn std_def_texts(p: &hir::Program, part: &str) -> Vec<(String, String)> {
     out
 }
 
+/// How often each checked function of `p` in std keeps a value by a share or a copy of its own, by
+/// name (`VELT_STD_KEEPS`): where a body from std's unit keeps less than the same body in a whole
+/// check, it lends what the program may replace meanwhile. Next to it the values it takes over from
+/// its callers and its closures' makers, which keep them then. In a debug compiler only functions the
+/// program reaches.
+pub fn std_keeps(p: &hir::Program) -> Vec<(String, usize, usize)> {
+    let names = Hashing::new(p);
+    let mut out = Vec::new();
+    for (i, d) in p.defs.iter().enumerate() {
+        let id = DefId(i as u32);
+        let (name, Def::Fn(f)) = (names.name(id), d) else {
+            continue;
+        };
+        if !name.contains("std/") || p.unchecked.contains(&id) || p.glue_bodies.contains(&id) {
+            continue;
+        }
+        // A body checked again for the program that nothing of it reaches: ownership leaves it.
+        if (p.live.as_ref()).is_some_and(|live| !live.contains(&id)) {
+            continue;
+        }
+        let mut keeps = f.captures.iter().filter(|c| c.share).count();
+        crate::visit_ref::exprs(&f.body.block, &mut |e| {
+            if let hir::ExprKind::Call { callee, .. } = &e.kind {
+                use hir::{Callee::Intrinsic, Intrinsic as I};
+                keeps += usize::from(matches!(callee, Intrinsic(I::Share | I::Clone)));
+            }
+        });
+        let owned = |m: hir::PassMode| usize::from(m == hir::PassMode::Owned);
+        let takes = f.params.iter().map(|p| owned(p.mode)).sum();
+        out.push((name.to_string(), keeps, takes));
+    }
+    out
+}
+
 /// `debug` with `DefId(n)` replaced by the definition's name, `TyId(n)` by its structural hash
 /// and every `Span { … }` removed.
 fn canonical(h: &mut Hashing<'_>, debug: &str) -> String {

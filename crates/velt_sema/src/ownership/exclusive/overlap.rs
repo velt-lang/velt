@@ -45,6 +45,10 @@ use crate::ownership::soft::make_share;
 pub(super) struct Replaced {
     /// Some such code may replace something.
     any: bool,
+    /// It may replace every part of everything: in the check of a unit, before the function values of
+    /// a program are known (`crate::units`). Then values are held in more places than a whole check
+    /// holds them, never in fewer.
+    all: bool,
     /// The fields replaced by those whose every replaced path is known.
     fields: Fields,
     /// For the others, the classes they may reach (`code_written`'s walk from what they change),
@@ -68,6 +72,16 @@ struct Fields {
 
 impl Replaced {
     pub(super) fn of(cx: &Ctx, stores: &Stores) -> Replaced {
+        if cx.units_stage == crate::units::Stage::Std {
+            return Replaced {
+                any: true,
+                all: true,
+                fields: Fields::default(),
+                classes: FxHashSet::default(),
+                below: FxHashMap::default(),
+                holds: RefCell::default(),
+            };
+        }
         let writers = RefCell::new(vec![]);
         super::runs_code::code_written_by(cx, |d| {
             if stores.of_fn(d).is_none_or(|p| !p.is_empty()) {
@@ -98,6 +112,7 @@ impl Replaced {
         }
         Replaced {
             any,
+            all: false,
             fields,
             classes,
             below,
@@ -108,6 +123,9 @@ impl Replaced {
     /// May such code replace field `index` of a value of type `base` (an object on the way)?
     fn field(&self, cx: &Ctx, base: TyId, index: u32) -> bool {
         let f = &self.fields;
+        if self.all {
+            return true;
+        }
         match cx.ty.kind(strip(cx, base)) {
             TyKind::Adt(d, _) if cx.adt(*d).is_some() => {
                 f.fields.contains(&(field_root(cx, *d, index), index))
@@ -119,14 +137,14 @@ impl Replaced {
 
     /// May such code replace an element of an array on the way?
     fn elem(&self) -> bool {
-        self.fields.elems
+        self.all || self.fields.elems
     }
 
     /// Is `t` (an object on the way) of a class whose parts all count (`classes`), or of a type
     /// that may hold one?
     fn is_replaced(&self, cx: &Ctx, t: TyId) -> bool {
         match cx.ty.kind(t) {
-            TyKind::Adt(d, _) if cx.adt(*d).is_some() => self.classes.contains(d),
+            TyKind::Adt(d, _) if cx.adt(*d).is_some() => self.all || self.classes.contains(d),
             TyKind::Option(x, _) => self.is_replaced(cx, *x),
             TyKind::Array(_) | TyKind::Tuple(_) | TyKind::Map(..) => false,
             _ => self.holds(cx, t),
@@ -136,7 +154,8 @@ impl Replaced {
     /// Does class or struct `d` have a part such code may replace?
     fn class_hit(&self, cx: &Ctx, d: DefId) -> bool {
         let n = cx.adt(d).map_or(0, |a| a.fields.len()) as u32;
-        self.classes.contains(&d)
+        self.all
+            || self.classes.contains(&d)
             || (0..n).any(|i| (self.fields.fields).contains(&(field_root(cx, d, i), i)))
     }
 
@@ -177,7 +196,7 @@ impl Replaced {
                     || self.subclass_holds(cx, *d)
             }
             TyKind::Array(x) => self.elem() || self.holds(cx, *x),
-            TyKind::Tuple(xs) => self.fields.tuples || any(&mut xs.iter().copied()),
+            TyKind::Tuple(xs) => self.all || self.fields.tuples || any(&mut xs.iter().copied()),
             TyKind::Option(x, _) | TyKind::Shared(x) | TyKind::Ptr(x) | TyKind::Promise(x, _) => {
                 self.holds(cx, *x)
             }

@@ -1,0 +1,124 @@
+import { Item, type Sink, Base, Mid, Pair, stepOf, callAll, pick } from "velt/concluded";
+
+class Throws extends Base {
+  override step(n: number): number {
+    throw new RangeError("no step " + String(n));
+  }
+  override get level(): number {
+    throw new TypeError("no level");
+  }
+}
+
+class Keeps extends Base {
+  kept: Item[] = [];
+  override keep(i: Item): void {
+    this.kept.push(i);
+    i.name = i.name + "!";
+  }
+}
+
+class Far extends Mid {
+  count = 0;
+  override step(n: number): number {
+    this.count++;
+    return super.step(n) * 2;
+  }
+}
+
+class Farther extends Far {
+  override step(n: number): number {
+    return super.step(n) + 0.5;
+  }
+  override get level(): number {
+    return this.count;
+  }
+  override [Symbol.dispose](): void {
+    super[Symbol.dispose]();
+    this.log.push("far disposed");
+  }
+}
+
+class Later extends Base {
+  seen: number[] = [];
+  override async later(n: number): Promise<number> {
+    this.seen.push(n);
+    await new Promise<void>((r) => setTimeout(r, 1));
+    if (n > 5) {
+      throw new Error("too late " + String(n));
+    }
+    return n + 5;
+  }
+}
+
+class Longest extends Pair<string> {
+  override better(x: string, y: string): boolean {
+    return x.length > y.length;
+  }
+}
+
+class GenLoud<T> extends Pair<T> {
+  asked = 0;
+  override better(x: T, y: T): boolean {
+    this.asked++;
+    return true;
+  }
+}
+
+class Hold implements Sink {
+  got: Item | null = null;
+  take(i: Item): void {
+    this.got = i;
+    i.name = i.name + "?";
+  }
+}
+
+function what(f: () => string | number): string {
+  try {
+    return String(f());
+  } catch (e) {
+    return (e as Error).name + ": " + (e as Error).message;
+  }
+}
+
+async function main() {
+  const t = new Throws();
+  console.log(what(() => t.plain()), what(() => t.tried()), what(() => t.loops()), t.log.join());
+  console.log(what(() => stepOf(t)), what(() => callAll([new Base(), t])), what(() => pick(t)));
+  console.log(what(() => t.levels()), what(() => t.each([1, 2]).length));
+  const k = new Keeps();
+  console.log(
+    k.twice(new Item("i" + String(1))),
+    k.kept.length,
+    k.kept[0].name,
+    k.kept[0] === k.kept[1],
+  );
+  const f = new Farther();
+  console.log(
+    f.plain(),
+    f.loops(),
+    f.levels(),
+    stepOf(f),
+    callAll([f, new Mid(), new Base()]),
+    pick(f),
+    f.each([1, 2]).join(),
+  );
+  f.used();
+  console.log(f.log.join(), f.count);
+  const l = new Later();
+  try {
+    console.log(await l.both());
+    console.log(await l.waits());
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+  console.log(l.seen.join());
+  console.log(
+    new Longest("long" + String(1), "s").best(),
+    new GenLoud<number[]>([1], [2]).best().join(),
+  );
+  const h = new Hold();
+  console.log(new Base().sends(h), h.got?.name);
+  console.log(Farther.make().step(1));
+}
+
+main();

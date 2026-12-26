@@ -550,7 +550,13 @@ impl<'c> crate::value_params::Calls<'c> for Checking<'c, '_> {
 
 /// The name of the method a call chooses at run time (`crate::value_params`), when the receiver's
 /// type says.
+///
+/// In the check of a unit none has a name: a program's class may have a method of the name that hands
+/// its param to a function value, which only a method without a name is taken for.
 fn method_name<'c>(cx: &'c crate::ctx::Ctx, callee: &Callee, args: &[Expr]) -> Option<&'c str> {
+    if cx.units_stage == crate::units::Stage::Std {
+        return None;
+    }
     let iface = |d, slot: &u32| {
         let m = cx.iface(d)?.methods.get(*slot as usize)?;
         Some(m.name.as_str())
@@ -706,7 +712,10 @@ impl VisitMut for ValueCalls<'_, '_, '_> {
         match callee {
             Callee::Indirect(_) => args.iter().for_each(|a| self.argument(a)),
             Callee::Def(d, _) => {
-                let bits = self.col.value_params.of_args(*d, args.len());
+                let bits = match crate::ownership::by_program::may_override(self.col.cx, *d) {
+                    true => u64::MAX,
+                    false => self.col.value_params.of_args(*d, args.len()),
+                };
                 self.arguments(args, bits);
             }
             Callee::Virtual { .. } | Callee::Dyn { .. } | Callee::ParamMethod { .. } => {

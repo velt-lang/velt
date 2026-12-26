@@ -327,6 +327,37 @@ Steps, each measured on its own:
    parsed whole. A check that can't take std from its unit loads std again, whole. Smaller than
    the index and the `Import` fragments above, which it replaces.
 
+#### What a body of the unit takes for granted of a method it calls
+
+A body in std's unit is checked before any program is known, and a program's class may override the
+methods it calls, implement the interfaces it calls through and hand it functions. So the body
+concludes nothing from std's own method that an override can make untrue. A method counts as one a
+program may override (`ownership/by_program.rs`) when its class, or one that extends it, is exported by
+the prelude or a module a program can import, and it isn't private. Each conclusion there is, and
+where it is right for every program:
+
+| the called method | in the unit |
+|---|---|
+| is the one that runs | the call goes through the slot the override adds (`units/std_calls.rs`), as do left-out arguments (`fill_defaults`) |
+| leaves alone what the body holds a value in | assumed to replace anything, as a function value is: the body holds the value by a share (`exclusive/overlap.rs` `Replaced::all`, `stores.rs`, `let_borrow.rs`, `keeps.rs`, `runs_code.rs`) |
+| doesn't keep a closure it is given | assumed to keep it: the closure owns what it captured (`kept_fns::may_keep_args`) |
+| only reads its arguments and its object | the modes are raised beside the unit and the calls patched when the freeze lifts (`units/raised.rs`, `ownership/std_callers.rs`) |
+| doesn't change a constant table it is given | refused when the unit is made: a table is read-only data, so std passes `TABLE.slice()` (`patch::table_args`) |
+| gives a new value | assumed not to: converting its result as a new one is refused when the unit is made (`fresh_returns.rs`) |
+| throws nothing, or what std's throws | inferred with the program (`throws::std_callers`); a body that gave a type those errors is checked again |
+| suspends or not | its signature says: an override of an `async` method gives a promise, one of any other can't |
+| runs under a lock, or with module state | summarized with the unit and settled with the program (`locked/of_unit.rs`, `Summaries::state_facts`) |
+| stays on its task | the graph of what crosses to another thread is the program's (`ownership/local_async`), over the bodies of std it has; a closure of std it keeps on its task is marked beside the unit (`Ctx::raise_shares`). Three of std's own closures are marked in the unit, as their bodies need it (`websocket/keep_alive.velt`, `test/plan.velt`), and std hands them to nothing of a program's |
+
+`crates/veltc/tests/units_overrides.rs` has a program for each. A whole build refuses some programs
+that a build from the unit runs as Node does: a `for...of` over `this.list` whose body calls a method
+the program makes a changing one is an error in std's code there.
+
+`VELT_STD_KEEPS=<file>` writes how often each std function a program reaches keeps a value by a share
+or a copy. Kept less by the unit than in a whole build is a body that lends what the program may
+replace: `crates/veltc/tests/units_keeps.rs` compares some goldens with every test run, and any shard of
+them with `VELT_UNITS_SHARD=<i>/<n>` and `--ignored`.
+
 ### The std identity oracle
 
 `VELT_STD_SUMMARY=<file>` makes a check append a line per checked std definition: its name, the
