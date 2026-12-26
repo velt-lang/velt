@@ -13,7 +13,8 @@ mod test_dir;
 
 use std::path::{Path, PathBuf};
 
-/// A std module, the program that overrides its methods, and what Node prints.
+/// A std module, the program that overrides its methods, and what Node prints (`dropped`: what a whole
+/// build does).
 macro_rules! set {
     ($name:literal) => {
         (
@@ -25,7 +26,7 @@ macro_rules! set {
     };
 }
 
-const SETS: [(&str, &str, &str, &str); 7] = [
+const SETS: [(&str, &str, &str, &str); 9] = [
     // A value of a field held while the override replaces the field.
     set!("held"),
     // The same in the loops over a list and by index.
@@ -34,6 +35,11 @@ const SETS: [(&str, &str, &str, &str); 7] = [
     set!("kept"),
     // An argument held by the caller of the function that calls the override.
     set!("lent"),
+    // An object of a program's class, whose dispose empties the list the loop goes over, which then
+    // ends after the first (Node runs no dispose for an object that is dropped).
+    set!("dropped"),
+    // A value the program holds while std's function calls the override, and a closure of its own.
+    set!("called"),
     // A field, a list and an object changed in place, and what an override gives.
     set!("changed"),
     // Which method runs, what it throws, and when what it promises is there.
@@ -107,6 +113,19 @@ fn std_s_bodies_run_a_program_s_overrides_as_node_does_in_a_release_build() {
     run_all(&["--release"]);
 }
 
+/// A field tested for null that the override then clears: its use stops the program where Node throws.
+#[test]
+fn a_field_an_override_clears_after_its_test_stops_as_in_node() {
+    let dir = test_dir::TestDir::new();
+    let (_, source, program, _) = SETS[SETS.iter().position(|s| s.0 == "changed").unwrap()];
+    let std = std_with(dir.path(), &[("changed", source)]);
+    let program = program.replace("new Base().cleared()", "new Over().cleared()");
+    std::fs::write(dir.path().join("main.velt"), program).unwrap();
+    let (ok, _, errors) = velt(dir.path(), &std, &["run", "main.velt"]);
+    let stops = "panic: TypeError: `this.maybe` was checked, but it was set to null";
+    assert!(!ok && errors.contains(stops), "{errors}");
+}
+
 /// The errors of a check whose std has `body` in a class a program can extend.
 fn errors_of_std(body: &str) -> String {
     let dir = test_dir::TestDir::new();
@@ -140,6 +159,18 @@ fn std_takes_no_value_an_overridable_method_gives_for_a_new_one() {
     assert!(errors.contains("error"), "{errors}");
     // Of a class's own private method it may.
     let errors = errors_of_std(&body.replace("mine", "#mine"));
+    assert!(!errors.contains("error"), "{errors}");
+}
+
+/// Nor a list that a closure fills which an overridable method was given: the override may keep it.
+#[test]
+fn std_takes_no_list_a_lent_closure_fills_for_a_new_one() {
+    let body = "each(f: (x: string) => void): void { f(\"a\"); }\n  \
+                #all(): string[] { const out: string[] = []; this.each((x) => { out.push(x); }); return out; }\n  \
+                wide(): (string | number)[] { const w: (string | number)[] = this.#all(); return w; }";
+    let errors = errors_of_std(body);
+    assert!(errors.contains("error"), "{errors}");
+    let errors = errors_of_std(&body.replace("each(", "#each("));
     assert!(!errors.contains("error"), "{errors}");
 }
 

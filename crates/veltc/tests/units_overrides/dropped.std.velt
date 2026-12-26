@@ -1,0 +1,24 @@
+// velt/dropped: std code that drops its last hold of an object of the program's class
+export class Leaf {
+  name: string;
+  constructor(name: string) {
+    this.name = name;
+  }
+}
+
+export class Walker {
+  leaves: Leaf[] = [];
+  last: Leaf | null = null;
+
+  /** The object `hold` had is gone in the first turn, and with it what its class does then. */
+  local(): string {
+    let hold: Leaf | null = this.last;
+    this.last = null;
+    let out = "";
+    for (const n of this.leaves) {
+      hold = null;
+      out += n.name;
+    }
+    return hold === null ? out : "";
+  }
+}
