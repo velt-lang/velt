@@ -1,0 +1,180 @@
+// An object that becomes an `any` in a generic body, that a method called through `any` gives, or
+// whose field has a literal type, seen at the type of a cast: one object, and each write reaches it
+// (#7576).
+interface D {
+  id?: number;
+  name?: string;
+}
+
+function box<T>(x: T): any {
+  return x;
+}
+
+const boxed = { id: 1, name: "n" };
+const d = box(boxed) as D;
+d.id = 3;
+console.log("generic function", boxed.id, d.id);
+
+class Holder<T> {
+  private held: any;
+  constructor(x: T) {
+    this.held = x;
+  }
+  get it(): any {
+    return this.held;
+  }
+}
+
+const inHolder = { id: 5, name: "m", more: 1 };
+const h = new Holder(inHolder).it as D;
+h.id = 6;
+console.log("generic class", inHolder.id, h.id);
+
+// Given to a type without a cast, or cast twice.
+interface Q {
+  id?: number;
+  q?: string;
+}
+
+interface N {
+  id?: number;
+}
+
+const given = { id: 1, q: "q", z: 1 };
+
+function give(x: Q): void {
+  (x as unknown as N).id = 9;
+}
+
+give(box(given));
+const inArray = { id: 1, q: "q", y: 1 };
+const rows: Q[] = box([inArray]);
+(rows[0] as unknown as N).id = 4;
+const inField = { id: 1, q: "q", x: 1 };
+
+class Keeps {
+  constructor(public q: Q) {}
+}
+
+(new Keeps(box(inField)).q as unknown as N).id = 7;
+const twice = { id: 1, q: "q", w: 1 };
+((box(twice) as Q) as unknown as N).id = 5;
+console.log("given", given.id, inArray.id, inField.id, twice.id);
+
+// What a method gives: of a class with type parameters, one or a union of object types.
+class Gives<T> {
+  constructor(private v: T) {}
+  one(): { value: T; k: string } {
+    return { value: this.v, k: "k" };
+  }
+  either(): { value: T; k: string } | { other: T; z: string } {
+    return { value: this.v, k: "k" };
+  }
+  maybe(): { value: T; k: string } | undefined {
+    return { value: this.v, k: "k" };
+  }
+  rows(): { value: T; m: string }[] {
+    return [{ value: this.v, m: "k" }];
+  }
+}
+
+interface V {
+  value?: number;
+}
+
+const gives: any = new Gives(1);
+for (const [name, given] of [
+  ["one", gives.one()],
+  ["either", gives.either()],
+  ["maybe", gives.maybe()],
+  ["rows", gives.rows()[0]],
+] as [string, any][]) {
+  const v = given as V;
+  v.value = 8;
+  console.log(name, given.value);
+}
+
+// Of an interface.
+interface Src {
+  mk(): { id: number; more: string };
+}
+
+class S implements Src {
+  o = { id: 1, more: "m" };
+  mk() {
+    return this.o;
+  }
+}
+
+const s: Src = new S();
+const src: any = s;
+const got = src.mk() as D;
+got.id = 8;
+console.log("interface", got.id, s.mk().id);
+
+// Of std's: an iterator's result, a settled promise's, an event's detail.
+interface R {
+  value?: number;
+  done?: boolean;
+}
+
+const it: any = [1, 2][Symbol.iterator]();
+const r: any = it.next();
+const a = r as R;
+const b = r as R;
+a.value = 9;
+console.log("iterator", b.value, r.value, a.done);
+
+interface Settled {
+  status?: string;
+  value?: number;
+  reason?: unknown;
+}
+
+const all: any = await Promise.allSettled([Promise.resolve(1), Promise.reject(new Error("no"))]);
+const first = all[0] as Settled;
+first.value = 4;
+console.log("settled", all[0].value, first.status, (all[1] as Settled).status);
+
+const target = new EventTarget();
+target.addEventListener("go", (e) => {
+  const seen = (e as CustomEvent).detail as D;
+  seen.id = 3;
+});
+const detail = { id: 1, name: "n" };
+target.dispatchEvent(new CustomEvent("go", { detail }));
+console.log("event", detail.id, detail.name);
+
+// A field of a literal type, seen as the type of its value.
+type A = { k: "a"; on: true; v: number } | { k: "b"; w: string };
+const lit: A = { k: "a", on: true, v: 1 };
+const u: unknown = lit;
+const c = u as { k: string; on: boolean; v: number };
+c.v = 2;
+console.log("literal", lit.v, c.k, c.on);
+
+// An array of literals replaced, and a getter alone, whose write is Node's `TypeError`.
+const list = { list: ["a", "b"] as string[], n: 1 };
+const lv = list as unknown as { list: ("a" | "b")[]; n: number };
+lv.list = ["b"];
+lv.n = 2;
+console.log("list", list.list.length, list.n, lv.list.length);
+
+class G {
+  private n = 1;
+  y = 0;
+  get v(): number {
+    return this.n;
+  }
+}
+
+const g = new G();
+const gv = g as unknown as { v: number; y: number };
+try {
+  gv.v = 5;
+  console.log("written");
+} catch (e) {
+  console.log("getter", e instanceof TypeError, g.v, gv.v);
+}
+
+export {};

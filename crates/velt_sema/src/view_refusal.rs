@@ -72,6 +72,7 @@ mod added;
 pub(crate) mod early;
 pub(crate) mod early_fills;
 mod frozen;
+mod held;
 mod known;
 mod lists;
 mod lost;
@@ -272,7 +273,7 @@ impl Ctx<'_> {
             tested: Default::default(),
             warnings: vec![],
         };
-        let mut from: FxHashMap<TyId, Vec<Option<TyId>>> = FxHashMap::default();
+        let (mut held, mut from) = (vec![], FxHashMap::<TyId, Vec<Option<TyId>>>::default());
         if given || !(casts.is_empty() && views.members.is_empty() && views.elements.is_empty()) {
             sources = self.view_sources();
             for (f, t) in self.object_impls.views.casts_from.clone() {
@@ -295,6 +296,10 @@ impl Ctx<'_> {
             }
             pairs.extend(self.member_pairs(&sources));
             pairs.extend(self.element_pairs(&sources));
+            held = self.held_sources(&sources);
+            // (These two and those given look for what tells a copy themselves.)
+            pairs.extend(self.member_pairs(&held));
+            pairs.extend(self.element_pairs(&held));
         }
         pairs.extend(self.list_pairs(&casts, &sites));
         // The casts the program writes, whatever the object lacks.
@@ -303,7 +308,7 @@ impl Ctx<'_> {
         cast.iter().for_each(|p| _ = unmade.remove(p));
         pairs.extend(cast);
         pairs.retain(|&(s, _)| self.view_record(s).is_some() || !self.declared_by_std(s));
-        if pairs.is_empty() && !given {
+        if pairs.is_empty() && held.is_empty() && !given {
             return Accepted {
                 all: true,
                 ..Accepted::default()
@@ -311,7 +316,9 @@ impl Ctx<'_> {
         }
         let uses = self.view_uses();
         known.dynamic = Held::of(&uses.to_any);
+        pairs.extend(self.held_pairs(&held, &casts, &from, (&uses, &mut known)));
         sources.retain(|&s| !self.declared_by_std(s));
+        sources.extend(held);
         pairs.extend(self.given_pairs(&sources, &mut |cx, t| known.dynamic.has(cx, t)));
         let mut found: FxHashSet<(TyId, TyId)> = FxHashSet::default();
         let mut out: Vec<(TyId, TyId)> = vec![];

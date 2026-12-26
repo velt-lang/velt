@@ -64,6 +64,10 @@ impl Ctx<'_> {
             if to.iter().any(|&w| self.one_type(h, w)) {
                 continue;
             }
+            // A literal's type (`status: "fulfilled"`), seen as the type of its value.
+            if to.iter().any(|&w| self.holds_literals_of(w, h)) {
+                continue;
+            }
             // An object of another type: each object type it may be seen as.
             if matches!(self.ty.kind(h), TyKind::Never) {
                 continue;

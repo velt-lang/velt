@@ -33,6 +33,7 @@ mod added_defines;
 pub(crate) use added_defines::added_define_values;
 pub(crate) use made_classes::made_instances;
 mod casts;
+pub(crate) mod held_objects;
 mod held_params;
 pub(crate) mod key_sources;
 mod made_classes;

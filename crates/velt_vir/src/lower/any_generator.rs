@@ -414,8 +414,8 @@ impl FnLower<'_, '_> {
         }
         let shared = self.cx.subst(gp, &anys);
         // A member whose value is no plain box (an interface's, read as its class through the
-        // member's own table) stays itself.
-        if shared == pt {
+        // member's own table) stays itself. So does one that may have keys its type lacks.
+        if shared == pt || self.cx.extras_slot(pt).is_some() {
             return None;
         }
         let names = |t: TyId| match self.cx.raw_kind(t) {
@@ -500,6 +500,17 @@ impl FnLower<'_, '_> {
             } else {
                 self.assign(dst, Rvalue::Use(v));
             }
+        }
+        // The words no field names (`build_agg`): the order of its keys, and no others.
+        if let Some(slot) = self.cx.order_slot(shared) {
+            // One of the same fields has its own.
+            let own = self.order_place(pp, pt).map(Operand::Copy);
+            if let Some(word) = own.or_else(|| self.order_operand(shared, None)) {
+                self.assign(proj(&tmp, Proj::Field(slot)), Rvalue::Use(word));
+            }
+        }
+        if let Some((slot, none)) = self.cx.extras_slot(shared).zip(self.no_extras(shared)) {
+            self.assign(proj(&tmp, Proj::Field(slot)), Rvalue::Use(none));
         }
         if counted {
             self.drop_glue(pp.clone(), pt);
