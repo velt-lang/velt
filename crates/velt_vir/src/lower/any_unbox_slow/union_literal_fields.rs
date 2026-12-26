@@ -22,11 +22,11 @@ use crate::lower::{cint, Cx, FnLower};
 use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Ty, STR_AGG};
 
 /// The literal fields of a member, by name.
-type Fields = Vec<(String, Lit)>;
+pub(in crate::lower) type Fields = Vec<(String, Lit)>;
 
 /// A literal a member's field has: a string, a boolean or a number.
 #[derive(Clone, PartialEq)]
-enum Lit {
+pub(in crate::lower) enum Lit {
     Str(String),
     Bool(bool),
     Num(f64),
@@ -128,7 +128,11 @@ impl FnLower<'_, '_> {
 
     /// The members of the union `ty` (`n` variants) told apart by literal fields (module docs):
     /// the variant, its type and those fields; `None` where the tests don't tell them apart.
-    fn union_literal_members(&mut self, ty: TyId, n: u32) -> Option<Vec<(u32, TyId, Fields)>> {
+    pub(in crate::lower) fn union_literal_members(
+        &mut self,
+        ty: TyId,
+        n: u32,
+    ) -> Option<Vec<(u32, TyId, Fields)>> {
         let mut members: Vec<(u32, TyId, Fields)> = vec![];
         for v in 0..n {
             let [pt] = self.cx.variant_tys(ty, v)[..] else {
@@ -335,7 +339,7 @@ impl FnLower<'_, '_> {
 
     /// Does the `any` at `fp` (borrowed) hold the string, boolean or number `l`? A number of any
     /// width compares by value, as `===` compares it (any_eq.rs).
-    fn any_is_lit(&mut self, fp: &Place, l: &Lit) -> Operand {
+    pub(in crate::lower) fn any_is_lit(&mut self, fp: &Place, l: &Lit) -> Operand {
         let data = Operand::Copy(proj(fp, Proj::Field(0)));
         let desc = Operand::Copy(proj(fp, Proj::Field(1)));
         let is = match l {
