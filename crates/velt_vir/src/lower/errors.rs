@@ -123,6 +123,7 @@ impl FnLower<'_, '_> {
             Some(_) => None,
             None => self.cx.type_throws(def, targs),
         };
+        self.asked_from = self.cx.user_site;
     }
 
     /// The error type of this function, for an error (of type `err` where that is known) that may
@@ -143,16 +144,13 @@ impl FnLower<'_, '_> {
         self.throws
     }
 
-    /// With `VELT_CAN_THROW=why`: this function calls `def`, which may throw, where the error can
-    /// go nowhere, though the function's type says it throws.
-    pub(super) fn say_uncaught(&mut self, def: hir::DefId) {
+    /// With `VELT_CAN_THROW=why`: this function was found to throw nothing, and what `from` names
+    /// can go nowhere in it.
+    pub(super) fn say_lost(&self, from: &str) {
         if self.never_throws.is_some() && super::can_throw::explains() {
-            let name = |lw: &Self, d| lw.cx.fn_def(d).name.clone();
-            let from = self.cx.cur_def.map_or("?".into(), |d| name(self, d));
-            eprintln!(
-                "can_throw: uncaught in {from}: what {} throws",
-                name(self, def)
-            );
+            let name = |d| self.cx.fn_def(d).name.as_str();
+            let of = self.cx.cur_def.map_or("?", name);
+            eprintln!("can_throw: uncaught in {of}: {from}");
         }
     }
 
@@ -168,6 +166,9 @@ impl FnLower<'_, '_> {
     /// An error that leaves a module state initializer (`ScopeKind::Uncaught`): print
     /// `Uncaught …` and end the process with 1.
     pub(super) fn uncaught_error(&mut self, err: Operand, from: TyId) {
+        if self.throws.is_none() {
+            self.say_lost("an error reported as uncaught");
+        }
         let vt = self.cx.ty(from);
         let p = match vt {
             Ty::Unit => Place::local(self.temp(Ty::U8)),

@@ -70,7 +70,7 @@ impl FnLower<'_, '_> {
             if self.throws.is_some() || self.in_try() {
                 return self.finish_call(callee, argv, r.ret, r.throws);
             }
-            self.say_uncaught(r.def);
+            self.say_lost(&self.cx.fn_def(r.def).name);
         }
         if self.type_error_def().is_some_and(|(_, te)| te == e) {
             return self.panic_on_error(callee, argv, r, e);

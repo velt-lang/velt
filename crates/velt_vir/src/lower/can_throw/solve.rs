@@ -699,12 +699,14 @@ impl<'p, 't> Solver<'p, 't> {
 }
 
 /// The functions of std that lowering calls at places of its own choosing (a function's start and
-/// its ways out, a loop's version), where no error can go anywhere.
+/// its ways out, a loop's version), where no error can go anywhere; and the bytes C is given of a
+/// `CString`, which is asked to be no proxy first (c_call.rs).
 const BARE_CALLS: &[&str] = &[
     super::super::epoch_sections::PIN,
     super::super::epoch_sections::UNPIN,
     super::super::tuple_view::VIEWS_LIVE,
     velt_common::std_hook!(view_cold),
+    velt_common::std_hook!(ffi_c_string_bytes),
 ];
 
 /// Does a call of `d` throw nothing by itself: is it a generator, whose errors come out of its
