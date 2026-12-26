@@ -368,7 +368,10 @@ which goes through the transfer glue (`crates/velt_vir/src/lower/transfer.rs`,
 - `spawn(...)` and `spawn(..., { worker })` (`Intrinsic::Spawn`, `SpawnHandled`), a task scope's
   `spawn`, and a spawn inside a library the program hands a callback to (`serve`'s handler): the
   spawned promise's callee, arguments and result;
-- a channel send, and a value that settles a promise another task awaits (`Intrinsic::Transfer`);
+- a channel send, and a value that settles a promise another task awaits (`Intrinsic::Transfer`):
+  one whose `resolve` or `reject` may run on another task. std makes these of every promise with
+  one closure, so sema tells them apart by the promise's type
+  (`velt_sema/src/ownership/local_async/settles.rs`);
 - `shared(...)`, `new Mutex(...)` and `new RwLock(...)`, whose value every thread may reach, and
   an HTTP handler's environment;
 - a native thread's entry.

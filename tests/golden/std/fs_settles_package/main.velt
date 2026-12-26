@@ -1,0 +1,19 @@
+// check: no leaks
+// The closures of a package stay on their task in a program that awaits `openRead`: std shares its
+// table of open streams, with the functions that wake their readers, between all threads, and none
+// of the package's is in it. They change what they captured, and one holds a resource.
+import { openRead, unlinkSync, writeFileSync } from "velt/fs";
+import { tmpdir } from "velt/os";
+import { done, heard } from "jobs";
+
+async function main(): Promise<void> {
+  console.log(await heard(), await done());
+  const path = `${tmpdir()}/velt-golden-settles-package-${process.pid}`;
+  writeFileSync(path, "text");
+  const file = await openRead(path);
+  console.log((await file.read())!.length);
+  await file.close();
+  unlinkSync(path);
+}
+
+await main();
