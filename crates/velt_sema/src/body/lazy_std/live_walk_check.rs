@@ -133,6 +133,10 @@ pub(crate) fn note_replaced(cx: &mut Ctx, of: &[DefId]) {
 /// ended in `after`, may have more than one from the roots, but only for what was taken away: a
 /// walk from the roots over the bodies as they were, and from the types the build renamed, finds
 /// all of `more`.
+///
+/// All that a value of a renamed type may ask for by either name counts as taken away, whether or not
+/// a body has such a value: code too many for one of those types alone (views, line breaking, the
+/// type's own members) is not noticed here.
 pub(super) fn check_surplus(
     cx: &mut Ctx,
     more: &FxHashSet<DefId>,
