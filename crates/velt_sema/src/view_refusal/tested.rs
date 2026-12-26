@@ -7,8 +7,14 @@
 //! object that is frozen. The function that makes it throws that error in the round that knows of
 //! such writes (`Assumed::view_tests`), so that a `catch` around its call takes it, as it took the
 //! error of the conversion.
+//!
+//! **Tags.** A field of literals in the view's type (`kind: "a"`) whose object has another type there
+//! (`string`) takes any value of that type through another name of the object: `o.kind = v` of an `o:
+//! any`, or of an `o: { kind: string }` (#7010). Such a write goes on as in Node. The field is noted
+//! with the tested ones all the same: where a union's member is told by it, the value asks the
+//! object which member it is each time (velt_vir `live_tags.rs`).
 
-use super::Write;
+use super::{Fit, Write};
 use crate::ctx::Ctx;
 use crate::hir::{TyId, TyKind};
 
@@ -28,10 +34,17 @@ impl Tested {
     /// tested as it is made? One of a value of the view's type, whose value is known there.
     pub(super) fn takes(&mut self, w: &Write, pair: (TyId, TyId), name: &str) -> bool {
         let tested = self.on && !w.delete && w.at.is_some();
-        if tested && !self.here.iter().any(|t| (t.0, t.1) == pair && t.2 == name) {
-            self.here.push((pair.0, pair.1, name.to_string()));
+        if tested {
+            self.note(pair, name);
         }
         tested
+    }
+
+    /// Notes field `name` of a view of `pair`.
+    pub(super) fn note(&mut self, pair: (TyId, TyId), name: &str) {
+        if !self.here.iter().any(|t| (t.0, t.1) == pair && t.2 == name) {
+            self.here.push((pair.0, pair.1, name.to_string()));
+        }
     }
 
     /// The pair is looked at: a view, or not.
@@ -51,6 +64,23 @@ impl Ctx<'_> {
     /// copy, unless it is a view (`Views::fills`)?
     pub(super) fn stops_otherwise(&self, from: TyId, to: TyId) -> bool {
         self.object_impls.views.fills.contains(&to) && self.may_be(from, to)
+    }
+
+    /// Is field `name` of `to` of literals of the object's type `have` for it, which it fits as `fit`?
+    pub(super) fn literal_of(&mut self, to: TyId, name: &str, (have, fit): (TyId, &Fit)) -> bool {
+        if !matches!(fit, Fit::Checked(None)) {
+            return false;
+        }
+        let fields = self.view_fields(to).unwrap_or_default();
+        let Some(&(_, want, _)) = fields.iter().find(|f| f.0 == name) else {
+            return false;
+        };
+        self.holds_literals(have, want)
+    }
+
+    fn holds_literals(&mut self, have: TyId, want: TyId) -> bool {
+        let (h, w) = (self.view_core(have), self.view_core(want));
+        self.holds_literals_of(h, w)
     }
 
     /// Is a value of type `value` one an object's field of type `have` holds as it is?
@@ -76,12 +106,23 @@ impl Ctx<'_> {
     }
 
     /// The writes that views test, each by its type as shown and its field's name: a type may have
-    /// another number in the next round.
-    pub(super) fn tested_writes(&self) -> Vec<String> {
-        let tested = &self.object_impls.views.tested;
-        let mut out: Vec<String> = (tested.iter())
-            .map(|(_, t, name)| self.tested_key(*t, name))
-            .collect();
+    /// another number in the next round. None of a tag, which takes any.
+    pub(super) fn tested_writes(&mut self) -> Vec<String> {
+        let mut out: Vec<String> = vec![];
+        for (s, t, name) in self.object_impls.views.tested.clone() {
+            let field = |cx: &mut Self, t: TyId| {
+                let fields = cx.view_fields(t).unwrap_or_default();
+                fields.iter().find(|f| f.0 == name).map(|f| f.1)
+            };
+            let (have, want) = (field(self, s), field(self, t));
+            if have
+                .zip(want)
+                .is_some_and(|(h, w)| self.holds_literals(h, w))
+            {
+                continue;
+            }
+            out.push(self.tested_key(t, &name));
+        }
         out.sort_unstable();
         out.dedup();
         out

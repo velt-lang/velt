@@ -1,0 +1,135 @@
+// check: no leaks
+// The tag of a union's member written through another name of the object: in Node the value read
+// again is that object, so it is the other member then. A reducer looks at the state, then writes
+// its tag; one that never looks again just goes on (#7010). (With casts, since an `any` given without
+// one is copied where the program writes a key an object lacks.)
+
+type On = { st: "on"; n: number };
+type Off = { st: "off"; n: number };
+type S = On | Off;
+type A = { kind: "a"; n: number };
+type B = { kind: "b"; s: string };
+type U = A | B;
+type Phase = "idle" | "busy" | "done";
+type Job = { st: Phase; n: number };
+type Done = { st: "done"; n: number };
+
+function name(u: S): string {
+  switch (u.st) {
+    case "on":
+      return `ON${u.n}`;
+    case "off":
+      return `OFF${u.n}`;
+  }
+}
+
+function flip(o: any): void {
+  o.st = o.st === "on" ? "off" : "on";
+}
+
+function next(s: any): any {
+  const u = s as S;
+  if (u.st === "on") {
+    s.st = "off";
+    return s;
+  }
+  s.st = "on";
+  s.n = u.n + 1;
+  return s;
+}
+
+async function later(s: any): Promise<void> {
+  const u = s as S;
+  await null;
+  s.st = u.st === "on" ? "off" : "on";
+  await null;
+  s.n = u.n + 1;
+}
+
+function* steps(y: any): Generator<string> {
+  const u = y as U;
+  yield u.kind;
+  y.kind = "other";
+  yield y.kind;
+}
+
+class Holder {
+  u: S;
+  constructor(u: S) {
+    this.u = u;
+  }
+}
+
+async function main() {
+  // In a loop, by a function, and in an async one.
+  let s: any = { st: "on", n: 0 };
+  const out: string[] = [];
+  for (let i = 0; i < 4; i++) {
+    const u = s as S;
+    out.push(u.st + u.n);
+    s.st = u.st === "on" ? "off" : "on";
+    s.n++;
+  }
+  console.log(out.join());
+  for (let i = 0; i < 3; i++) {
+    s = next(s);
+  }
+  console.log(s);
+  await later(s);
+  await later(s);
+  console.log(s);
+
+  // Read again, the value is what the object is now: by a test, a `switch`, its text.
+  const y: any = { st: "off", n: 1 };
+  const u = y as S;
+  y.st = "on";
+  console.log(u.st, u.st === "on" ? "is on" : "is off", name(u), JSON.stringify(u), u);
+  (u as any).st = "off";
+  console.log(u.st, name(u), y.st);
+  flip(y);
+  console.log(u.st, name(u));
+
+  // Wherever the value is kept.
+  const list: S[] = [y as S, { st: "off", n: 7 }];
+  const byName = new Map<string, S>([["y", y as S]]);
+  const held = new Holder(y as S);
+  const maybe: S | null = out.length > 0 ? (y as S) : null;
+  const none: S | null = out.length > 9 ? (y as S) : null;
+  const look = () => u.st;
+  for (let i = 0; i < 2; i++) {
+    flip(y);
+    console.log(list.map(name).join(), byName.get("y")!.st, held.u.st, maybe?.st, none?.st, look());
+  }
+  // Through the object's own type.
+  const own = y as { st: string; n: number };
+  own.st = "off";
+  own.n = 9;
+  console.log(name(u), u.st, maybe !== null && maybe.st === "off");
+
+  // A type the object isn't viewed at has no say, nor has a view nothing reads again.
+  const fin: any = { st: "done", n: 1 };
+  const d = fin as Done;
+  const state: any = { st: "idle", n: 0 };
+  const job = state as Job;
+  for (const to of ["busy", "done", "idle"]) {
+    state.st = to;
+    console.log(job.st, d.n);
+  }
+  console.log([...steps({ kind: "b", s: "q" })].join());
+
+  // Tags that are booleans and numbers.
+  type R = { ok: true; val: number } | { ok: false; val: number };
+  const r: any = { ok: true, val: 1 };
+  const res = r as R;
+  r.ok = false;
+  r.val = 2;
+  console.log(res.ok, res.ok ? "fine" : `failed ${res.val}`);
+  type V = { v: 1; a: string } | { v: 2; a: string };
+  const w: any = { v: 1, a: "q" };
+  const ver = w as V;
+  w.v = 2;
+  w.a = "r";
+  console.log(ver.v, ver.v === 2 ? ver.a : "");
+}
+
+await main();

@@ -696,7 +696,9 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
 ## Discriminated unions
 - No encoding of their own: a union of object types sharing a literal-typed field is an ordinary
   union enum (see "Union types"); the discriminant field is a zero-sized literal field of each
-  member, so the member's variant index *is* the tag. Object types `{ a: T }` written in types
+  member, so the member's variant index *is* the tag. (A value that is a view of an object whose tag
+  the program may write through another name asks that object at each `Match`: `ObjectViews::tested`,
+  velt_vir `live_tags.rs`.) Object types `{ a: T }` written in types
   are the same `AdtKind::Anon` defs as object literals of that shape.
 - `x.kind == "lit"` is a bool `Match` on `x` with `Variant { args: [Wildcard] }` arms for the
   members with that discriminant; `x.kind` as a value (and any field all members have) is a

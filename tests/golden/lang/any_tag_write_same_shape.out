@@ -1,0 +1,15 @@
+on0,off1,on2,off3
+{ st: 'off', n: 5 }
+{ st: 'off', n: 7 }
+on is on ON1 {"st":"on","n":1} { st: 'on', n: 1 }
+off OFF1 off
+on ON1
+OFF1,OFF7 off off off undefined off
+ON1,OFF7 on on on undefined on
+OFF9 off true
+busy 1
+done 1
+idle 1
+b,other
+false failed 2
+2 r

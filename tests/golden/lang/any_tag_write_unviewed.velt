@@ -1,0 +1,27 @@
+// check: no leaks
+// A write through `any` to a union's tag takes any value where no view of the object is held: before
+// one is made, and after (#7010).
+
+type A = { kind: "a"; n: number };
+type B = { kind: "b"; s: string };
+type U = A | B;
+
+function look(o: any): string {
+  const u: U = o;
+  const w: any = u;
+  w.kind = u.kind;
+  return u.kind === "a" ? `a${u.n}` : `b${u.s}`;
+}
+
+function unviewed(): void {
+  const x: any = { kind: "z", n: 4, more: 1 };
+  x.kind = "y";
+  x.kind = "a";
+  console.log(look(x));
+  x.n = 5;
+  console.log(look(x));
+  x.kind = "other";
+  console.log(x.kind);
+}
+
+unviewed();
