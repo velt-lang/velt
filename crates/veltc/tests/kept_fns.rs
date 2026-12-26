@@ -221,6 +221,54 @@ fn build_with(dir: &Path, env: &[(&str, &str)]) -> String {
     said
 }
 
+/// `VELT_PIECE_CHECK=1` stops the build of a program in which a function made for another one is wrong.
+/// Such a fault is planted: a question left out of what is kept. With all of them nothing differs.
+#[test]
+fn a_question_left_out_stops_the_check() {
+    const PLAIN: &str = "const xs = \"b,a\".split(\",\");
+xs.sort();
+console.log(xs.join(), new Map([[1, xs.length]]).size);
+";
+    let locked = format!(
+        "class Store {{ names: string[] = [\"b\"]; }}
+const s = new RwLock(new Store());
+{PLAIN}console.log(s.read((x) => x.names.join()));
+"
+    );
+    let check = |dropped: &str| {
+        let dir = test_dir::TestDir::new();
+        let build = |src: &str, env: &[(&str, &str)]| {
+            std::fs::write(dir.path().join("main.velt"), src).unwrap();
+            let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+                .arg("build")
+                .arg(dir.path().join("main.velt"))
+                .arg("-o")
+                .arg(dir.path().join("program.exe"))
+                .env("VELT_BUILD_CACHE", dir.path().join("cache"))
+                .env("VELT_BUILD_STAMP", "off")
+                .env("VELT_KEPT_FUNCTIONS", "1")
+                .env("VELT_KEPT_FROM_FIRST", "1")
+                .envs(env.iter().copied())
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&out.stderr).into_owned();
+            (out.status.success(), said)
+        };
+        let (built, said) = build(PLAIN, &[("VELT_ASKED_DROP", dropped)]);
+        assert!(built, "{said}");
+        build(&locked, &[("VELT_PIECE_CHECK", "1")])
+    };
+    let (built, said) = check("none of them");
+    assert!(built, "{said}");
+    assert!(said.contains(" compared, 0 differ"), "{said}");
+    assert!(!said.contains(" 0 compared"), "{said}");
+    let (built, said) = check("has_lock_set");
+    assert!(!built, "{said}");
+    assert!(said.contains("is another here: "), "{said}");
+    // Code that is wrong here, not the question alone.
+    assert!(said.contains("bytes"), "{said}");
+}
+
 /// Types, methods and subclasses change under functions that ask about them.
 #[test]
 fn an_edit_of_a_type_reaches_what_asked_about_it() {

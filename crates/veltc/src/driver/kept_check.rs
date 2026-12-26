@@ -2,6 +2,10 @@
 //! compares it with the version it would have taken: its code, its signature and state, what it told
 //! and what it asked. It says what differs (`velt: kept check: …`), and leaves nothing for later
 //! builds.
+//!
+//! `VELT_PIECE_CHECK=1` does the same and stops the build with an internal error where one differs.
+//! Neither may a function of std's that is made once for all programs ask what goes by the order
+//! this program's functions were lowered in ([`BY_ORDER`]).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Mutex;
@@ -18,8 +22,17 @@ pub(super) type Fits = Mutex<HashMap<Vec<u8>, VersionId>>;
 
 pub(super) fn wanted() -> Option<Fits> {
     let on = std::env::var_os("VELT_KEPT_CHECK").is_some_and(|v| v == "1");
-    on.then(Mutex::default)
+    (on || stops()).then(Mutex::default)
 }
+
+/// Does the build stop where a function differs?
+pub(super) fn stops() -> bool {
+    std::env::var_os("VELT_PIECE_CHECK").is_some_and(|v| v == "1")
+}
+
+/// The questions whose answer is a number given out in the order functions are lowered, or a place
+/// among the program's own: right in one program alone, and nothing shows it in another.
+const BY_ORDER: [&str; 2] = ["number", "module_state"];
 
 /// The parts of two versions' code that differ, wherever the definition is.
 fn parts_differ(was: Code, now: Code) -> Vec<&'static str> {
@@ -65,8 +78,9 @@ fn alike(externs: &[ExternFn]) -> BTreeSet<String> {
 }
 
 impl Lowered {
-    /// Compares the functions `made`, by symbol, with the versions `fits`.
-    pub(super) fn check(&self, made: Vec<(String, Code)>, fits: &Fits) {
+    /// Compares the functions `made`, by symbol, with the versions `fits`. `Err`: one differs, and
+    /// the build is to stop ([`stops`]).
+    pub(super) fn check(&self, made: Vec<(String, Code)>, fits: &Fits) -> Result<(), String> {
         let fits = lock(fits);
         let kept = &self.store.kept;
         let of: HashMap<&str, _> = (self.out.made.iter())
@@ -143,6 +157,17 @@ impl Lowered {
                 .flat_map(|p| p.asked.iter().copied())
                 .filter(|(q, _)| *q != PASSED)
                 .collect();
+            if stops() && symbol.starts_with("_V3std") {
+                for (q, _) in &asked {
+                    let kind = q.get(1..=usize::from(q.first().copied().unwrap_or(0)));
+                    let kind = kind.map(String::from_utf8_lossy).unwrap_or_default();
+                    if BY_ORDER.contains(&&*kind) {
+                        says(&format!(
+                            "asks `{kind}`, which goes by the order of lowering"
+                        ));
+                    }
+                }
+            }
             for pair in asked.symmetric_difference(&had) {
                 let now = if asked.contains(pair) { "now" } else { "then" };
                 says(&format!("asked {now} {}", shown(pair.0)));
@@ -152,13 +177,17 @@ impl Lowered {
             "velt: kept check: {compared} compared, {} differ",
             differ.len()
         );
+        let mut first = None;
         for (symbol, what) in differ {
             let more = what.len().saturating_sub(6);
             let what = what.iter().take(6).cloned().collect::<Vec<_>>();
-            eprintln!(
-                "velt: kept check differs: {symbol}: {}, {more} more",
-                what.join("; ")
-            );
+            let differs = format!("{symbol}: {}, {more} more", what.join("; "));
+            eprintln!("velt: kept check differs: {differs}");
+            first.get_or_insert(differs);
+        }
+        match first.filter(|_| stops()) {
+            Some(differs) => Err(format!("a function made before is another here: {differs}")),
+            None => Ok(()),
         }
     }
 }

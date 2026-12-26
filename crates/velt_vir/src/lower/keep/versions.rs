@@ -580,7 +580,12 @@ impl Keeper {
         let named = own_names.write(cx, &Said::Func(f), &mut function);
         named.ok_or("the function has no name")?;
         let mut asked = Vec::with_capacity(questions.len());
+        // For the test of the comparison: a question left out, which must show.
+        let dropped = std::env::var("VELT_ASKED_DROP").ok();
         for &q in questions {
+            if dropped.as_deref() == Some(records.questions[q as usize].what) {
+                continue;
+            }
             let pair = names.questions[q as usize].get_or_insert_with(|| {
                 let Mark { what, of, is, .. } = &records.questions[q as usize];
                 let mut question = vec![];
