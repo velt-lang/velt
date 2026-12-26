@@ -189,7 +189,7 @@ pub use callgraph::used_externs;
 pub use debug_kept::{
     debug_delta_heap_calls, optimize_debug_delta, optimize_debug_kept, DebugKept,
 };
-pub use debug_plan::DebugPlan;
+pub use debug_plan::{Asked, DebugPlan};
 /// The inliner's caller limit and small-callee size, which the LLVM backend's caps on LLVM's
 /// inlining mirror (`velt_codegen_llvm::inlining`, whose tests hold them equal).
 pub use inline::{CALLER_LIMIT as INLINE_CALLER_LIMIT, SMALL_COST as INLINE_SMALL_COST};

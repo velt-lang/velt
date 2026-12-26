@@ -49,6 +49,7 @@ mod eh_pads;
 mod eh_seh;
 mod entry;
 mod externs;
+mod finished;
 mod function;
 mod hook_libraries;
 mod ids;
@@ -78,6 +79,7 @@ pub use cpu::{
     X86_FEATURE_MACROS,
 };
 pub use dev::{DevSession, JitProgram, Reload};
+pub use finished::Finished;
 pub use hook_libraries::{
     hook_library_foreign_import, hook_library_open, load_hook_library, open_hook_library,
     ForeignImport,
@@ -85,7 +87,7 @@ pub use hook_libraries::{
 pub use isa::has_thread_local_data;
 pub use kept::{
     call_shape, Code, CodeData, CodeLines, CodePosition, CodeReloc, CodeUnwind, Extent, Hole,
-    KeptCode, Placed, SharedStatic, Target as CodeTarget, TypeName,
+    KeptCode, Placed, Refs, SharedStatic, Stored, Target as CodeTarget, TypeName,
 };
 pub use ready::{compile_functions, emit_ready, Prepare, Ready};
 

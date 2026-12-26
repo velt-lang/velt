@@ -16,6 +16,7 @@ use crate::bodies::Program;
 use crate::cache::{CacheStats, CodeCache};
 use crate::compile::{baseline_isa, compile_function, Compiled, Compiling};
 use crate::debug_info::Types;
+use crate::finished::Finished;
 use crate::function::Target;
 use crate::ids::Func;
 use crate::module::{How, Naming};
@@ -91,6 +92,8 @@ pub trait Prepare: Sync {
         id: vir::FuncId,
         func: &vir::Function,
     ) -> Result<(), String>;
+    /// A function is compiled.
+    fn finished(&self, _made: &Finished<'_>) {}
 }
 
 /// The most functions that go through one step together before the next. Each step's code is much
@@ -156,7 +159,15 @@ pub fn compile_functions(
                 _ => &target,
             };
             let compiled = compile_function(target, &with, at, None, &func, builder_ctx)?;
-            made.push((at, Box::new(compiled), FnNotes::of(&func)));
+            let notes = FnNotes::of(&func);
+            prepare.finished(&Finished {
+                program,
+                target,
+                id: at,
+                compiled: &compiled,
+                notes: &notes,
+            });
+            made.push((at, Box::new(compiled), notes));
         }
         match refused {
             Some((_, e)) => Err(e),
