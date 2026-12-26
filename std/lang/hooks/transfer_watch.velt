@@ -147,8 +147,10 @@ function reportHeld(v: usize): void {
   const line = textAt(text, from, true);
   const place = line === "" ? "" : ` (at ${textAt(d + D_FILE, d, false)}:${line})`;
   const still = whole ? "the closure" : "the variable";
+  // A copy of the closure alone may be what is meant: `spawn` makes one where the type tells of it.
+  const copy = whole ? ", or give it to `spawn` where its type is a function for a copy" : "";
   panic(
-    `a closure that changes captured \`${name}\`${place} went to another task, and ${still} is still held by the task that made it: each would change a copy of its own; let go of it before, or share \`${name}\` with \`shared(...)\``,
+    `a closure that changes captured \`${name}\`${place} went to another task, and ${still} is still held by the task that made it: each would change a copy of its own; let go of it before, or share \`${name}\` with \`shared(...)\`${copy}`,
   );
 }
 
@@ -223,7 +225,12 @@ export function xferWatch(env: usize, d: usize): void {
     }
   }
   // One that changes something only through a closure it captured leaves the report to that.
-  if ((head & D_SELF) != 0 && !ring && (copied || !heldOnce(at, d | 1)) && (t == 0 || lookup(t, at) != at)) {
+  if (
+    (head & D_SELF) != 0 &&
+    !ring &&
+    (copied || !heldOnce(at, d | 1)) &&
+    (t == 0 || lookup(t, at) != at)
+  ) {
     hold(t, at, d | 1);
   }
 }
