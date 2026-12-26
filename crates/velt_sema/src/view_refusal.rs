@@ -131,6 +131,40 @@ pub(crate) enum Fit {
     Wide(Vec<(TyId, TyId)>),
 }
 
+/// Those of `found` that `assumed` lacks.
+fn more_than(assumed: &[String], found: Vec<String>) -> Vec<String> {
+    found.into_iter().filter(|f| !assumed.contains(f)).collect()
+}
+
+/// `assumed` with `more` ([`more_than`]), sorted, as `Ctx::may_gain_field` looks classes up. It only
+/// grows: with a class of the round before given up for this one's, a class that comes back when it
+/// isn't assumed, and goes when it is, would start a round each time without end. (No program is
+/// known that does so: what a round assumes of a class hardly tells which views the next one has.)
+fn grow(assumed: &mut Vec<String>, more: Vec<String>) {
+    assumed.extend(more);
+    assumed.sort_unstable();
+}
+
+/// `assumed` from the next round on.
+fn assumed_now(assumed: &mut bool) -> ViewsFound {
+    match std::mem::replace(assumed, true) {
+        false => ViewsFound::More,
+        true => ViewsFound::Again,
+    }
+}
+
+/// What a round found of views ([`Ctx::views_changed`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum ViewsFound {
+    /// All of it was assumed: no round is needed for them.
+    Assumed,
+    /// More than was assumed, which the next round is.
+    More,
+    /// Nothing that wasn't assumed already, though the round didn't take it: the next one would
+    /// find it again.
+    Again,
+}
+
 impl Ctx<'_> {
     /// Once every body is checked: must the program be checked again, expecting views (a pair was
     /// accepted that the bodies weren't checked for), or with none (no pair was, or one an
@@ -139,38 +173,44 @@ impl Ctx<'_> {
     /// views of generic casts (`Ctx::generic_cast_views`), aren't known there, and the round that
     /// follows it (its throws sets grew) decides. A check by units stopped so in the round that
     /// first expected views and refused them for good.
-    pub(crate) fn views_changed(&mut self, assumed: &mut crate::body::lazy_std::Assumed) -> bool {
+    ///
+    /// A program may need several such rounds: what one assumes (a class that keeps an added field,
+    /// a write that throws) changes the bodies, in which the next finds another class or write.
+    pub(crate) fn views_changed(
+        &mut self,
+        assumed: &mut crate::body::lazy_std::Assumed,
+    ) -> ViewsFound {
         let views = &self.object_impls.views;
         if !self.copies_checked || views.refused || !views.expected && !views.asked() {
-            return false;
+            return ViewsFound::Assumed;
         }
         let (accepted, all, extended) = self.accepted_views();
         // The hooks that keep an added key are demanded in a round that knows of one.
-        let late = !extended.is_empty() && !self.object_impls.views.extends;
+        let extends = !extended.is_empty() && !self.object_impls.views.extends;
         // `extends` may be on for a write that names its object, before a class is found.
         let classes = crate::extra_keys::added_classes(self, &extended);
-        let late = late || classes.iter().any(|c| !assumed.added_classes.contains(c));
-        let tested = self.tested_writes();
-        let new = tested.iter().any(|t| !assumed.view_tests.contains(t));
+        let classes = more_than(&assumed.added_classes, classes);
+        let tests = more_than(&assumed.view_tests, self.tested_writes());
+        let late = extends || !classes.is_empty();
         self.object_impls.views.accepted = accepted;
         self.object_impls.views.extended = extended;
         let any = !self.object_impls.views.accepted.is_empty();
         if self.object_impls.views.expected && !(any && all) {
-            assumed.no_views = true;
-            return true;
+            return assumed_now(&mut assumed.no_views);
         }
-        if any && all && (late || new || !self.object_impls.views.expected) {
-            assumed.views = true;
-            assumed.view_extends |= late;
-            if late {
-                assumed.added_classes = classes;
-            }
-            assumed.view_tests.extend(tested);
-            return true;
+        if any && all && (late || !tests.is_empty() || !self.object_impls.views.expected) {
+            let mut more = !classes.is_empty() || !tests.is_empty();
+            more |= !std::mem::replace(&mut assumed.views, true);
+            more |= late && !std::mem::replace(&mut assumed.view_extends, true);
+            grow(&mut assumed.added_classes, classes);
+            grow(&mut assumed.view_tests, tests);
+            return match more {
+                true => ViewsFound::More,
+                false => ViewsFound::Again,
+            };
         }
         if !any && self.added_keys.hoped_view {
-            assumed.no_views = true;
-            return true;
+            return assumed_now(&mut assumed.no_views);
         }
         if !all {
             // The bodies weren't checked for the others either.
@@ -178,7 +218,7 @@ impl Ctx<'_> {
             self.object_impls.views.extended.clear();
             self.object_impls.views.tested.clear();
         }
-        false
+        ViewsFound::Assumed
     }
 
     /// Once the views are known ([`Self::views_changed`]): must the program be checked again without
@@ -789,5 +829,23 @@ fn stored(e: &Expr) -> TyId {
         E::WrapSome(inner) => stored(inner),
         E::Variant { args, .. } if args.len() == 1 => stored(&args[0]),
         _ => e.ty,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{grow, more_than};
+
+    #[test]
+    fn what_views_assume_only_grows() {
+        let names = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
+        let mut assumed = vec![];
+        // `B` is not found in the second round, and `C` only there.
+        for (found, more, after) in [("B D", 2, "B D"), ("C D", 1, "B C D"), ("B C", 0, "B C D")] {
+            let new = more_than(&assumed, names(found));
+            assert_eq!(new.len(), more, "{found}");
+            grow(&mut assumed, new);
+            assert_eq!(assumed, names(after));
+        }
     }
 }
