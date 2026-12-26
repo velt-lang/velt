@@ -102,11 +102,17 @@ pub(super) fn check_captured(
         // What a function that has none of these variables installs is none of theirs: another call
         // of this one, too, has variables of its own. A module variable may hold them for it.
         let mut apart: FxHashSet<DefId> = FxHashSet::default();
-        if holders.slots.is_empty() {
-            let held: Vec<TyId> = (list.iter())
-                .map(|h| f.body.locals[h.local.0 as usize].ty)
-                .collect();
-            let mut memo = ask.memo(false);
+        let held: Vec<TyId> = (list.iter())
+            .map(|h| f.body.locals[h.local.0 as usize].ty)
+            .collect();
+        let mut memo = ask.memo(false);
+        let slots: Vec<TyId> = (holders.slots.iter())
+            .filter_map(|&g| cx.global(g).map(|g| g.ty))
+            .collect();
+        let may_hold = |cx: &mut Ctx, t: TyId, memo: &mut super::changes::Memo| {
+            (slots.iter()).any(|&s| super::passed::handed(cx, t, s, memo).is_some())
+        };
+        if !held.iter().any(|&t| may_hold(cx, t, &mut memo)) {
             for code in all.iter().flat_map(|l| l.keys()).chain([&Code::Fn(d)]) {
                 if let Code::Fn(k) = *code {
                     if !apart.contains(&k)
