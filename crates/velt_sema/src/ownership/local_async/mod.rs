@@ -56,6 +56,7 @@
 mod as_error;
 mod call_sites;
 mod callbacks;
+mod carries;
 mod change_messages;
 mod changes;
 mod containers;
@@ -168,7 +169,8 @@ fn infer_local_async_walked(cx: &mut Ctx) {
     let below = types::subclass_map(cx);
     graph::finish_fn_fields(cx, &mut g, &below);
     let g = g;
-    let mut p = Propagation::new(cx, &g);
+    let carries = carries::functions(cx, &g, &below);
+    let mut p = Propagation::new(cx, &g, carries);
     p.error_ty = as_error::class(cx);
     for &(n, f, why) in &g.seeds {
         p.set(n, f, why);
@@ -510,6 +512,9 @@ struct Propagation {
     settlers: FxHashMap<usize, settles::As>,
     /// Those that started to cross along the graph since that looked.
     settlers_grew: Vec<usize>,
+    /// Per node: can a value of its type hold a function ([`carries`])? One that can't takes
+    /// nothing across, wherever it came from.
+    carries: Vec<bool>,
     /// Per node: is it of a package's function? What crosses there crosses in the package.
     packages: Vec<bool>,
     /// What is set now crosses by its type alone.
@@ -517,7 +522,7 @@ struct Propagation {
 }
 
 impl Propagation {
-    fn new(cx: &Ctx, g: &Graph) -> Self {
+    fn new(cx: &Ctx, g: &Graph, carries: Vec<bool>) -> Self {
         // A value of unknown origin that crosses where it is read (`Graph::roots`) and is of a
         // dynamic type holds what was made dynamic.
         let dynamic = (g.roots.iter())
@@ -554,6 +559,7 @@ impl Propagation {
             passed: Default::default(),
             settlers: FxHashMap::default(),
             settlers_grew: vec![],
+            carries,
             packages: (g.nodes.iter())
                 .map(|n| match *n {
                     Node::Local(d, _) | Node::Ret(d) => cx
@@ -573,6 +579,9 @@ impl Propagation {
 
     /// [`Self::set`], or as an error alone (`Why::error`).
     fn put(&mut self, n: usize, f: u8, why: Option<Why>) {
+        if f == CROSSES && !self.carries[n] {
+            return;
+        }
         let why = why.map(|w| Why {
             std: w.std && !self.packages[n],
             ..w
