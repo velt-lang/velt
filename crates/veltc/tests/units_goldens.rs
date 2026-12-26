@@ -168,6 +168,13 @@ fn a_proxy_has_its_target_s_class() {
     ]);
 }
 
+/// `Proxy`'s own bodies ask whether a value may be a typed proxy, which only a program makes
+/// (`Question::TypedProxies`): a descriptor that is one is read by its traps.
+#[test]
+fn a_typed_proxy_answers_std_by_its_traps() {
+    run_by_units(&["lang/proxy_descriptor_typed_traps"]);
+}
+
 /// A std body with a `catch` that only the program's generated code reaches (`ownToJSON` of
 /// `JSON.stringify`) asks what the functions it calls throw for the program (`glue::before_throws`).
 #[test]
