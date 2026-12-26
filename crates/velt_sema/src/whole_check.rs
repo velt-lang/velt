@@ -222,7 +222,7 @@ fn check_renaming(
     // unit's own check nothing.
     let ask_of_program = |cx: &mut ctx::Ctx| {
         #[cfg(test)]
-        let all = units::codec::hook::program_facts();
+        let all = opts.units && units::codec::hook::program_facts();
         #[cfg(not(test))]
         let all = false;
         let of = |found: bool| all || found && cx.units_stage != units::Stage::Std;
