@@ -21,6 +21,7 @@ fn a_function_std_shares_for_the_program_counts() {
     });
     let hook = Hook {
         inspect: Some(inspect),
+        program_facts: false,
     };
     let (program, diags) = check_by_units("console.log(1);", hook);
     assert!(program.is_some(), "{diags:?}");
