@@ -81,6 +81,14 @@ export function show(req: InstanceRequest, out: Output): void {
     for envs in [&[][..], &[], &units, &units] {
         assert_eq!(velt(dir.path(), &["run"], envs).0, "1.50 3 2\n", "{envs:?}");
     }
+    // Where std's unit is checked with the program each time, as nothing keeps it (#7445).
+    let main = format!(
+        "declare global {{\n  namespace Mine {{\n    interface Env {{ a: string }}\n  }}\n}}\n{main}"
+    );
+    std::fs::write(dir.path().join("main.velt"), main).unwrap();
+    for envs in [&[][..], &units, &units] {
+        assert_eq!(velt(dir.path(), &["run"], envs).0, "1.50 3 2\n", "{envs:?}");
+    }
 }
 
 /// It names globals no module of the program does, as if it were part of the module that declares

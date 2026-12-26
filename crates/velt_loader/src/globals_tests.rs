@@ -477,6 +477,40 @@ fn std_s_files_as_extra_roots_are_not_the_program_s() {
     assert_eq!(own, paths(&alone));
 }
 
+/// So are those loaded up front for a check again ([`LoadOptions::preload`]): the globals the
+/// program's generated code uses.
+#[test]
+fn preloaded_modules_are_the_program_s_beside_std_s_files() {
+    let t = bytes_tree();
+    let root = t.write(
+        "p/main.velt",
+        "const r = new Response();\nfunction main() {}\n",
+    );
+    let std: Vec<_> = [
+        "std/prelude/global/web_bytes.velt",
+        "std/web.velt",
+        "std/web_bytes.velt",
+    ]
+    .map(|f| t.path(f))
+    .into();
+    let preload = ["std/prelude/global/web_bytes".to_string()];
+    let load = |preload| {
+        let (mut sm, mut diags) = (SourceMap::new(), vec![]);
+        let opts = LoadOptions {
+            std_root: Some(t.path("std")),
+            extra_roots: &std,
+            preload,
+            ..Default::default()
+        };
+        let l = load_program(&mut sm, &root, opts, &mut diags).expect("loads");
+        assert!(diags.is_empty(), "{:?}", messages(&diags));
+        let extra = l.modules.iter().filter(|m| m.extra);
+        extra.map(|m| m.path.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(load(&[]), ["std/prelude/global/web_bytes", "std/web_bytes"]);
+    assert_eq!(load(&preload), [""; 0]);
+}
+
 /// `AggregateError` and `Promise.any` (std/prelude/global/promise_any.velt): loaded by either, and
 /// by nothing else a program does with errors and promises.
 #[test]

@@ -129,6 +129,7 @@ impl<'a, 'o> Loader<'a, 'o> {
             by_file: state.by_file,
             std_key: opts.std_root.as_deref().map(file_key),
             extra_phase: false,
+            preloaded: false,
             std_extras: false,
             dir_names: state.dir_names,
             keys: state.keys,
@@ -308,8 +309,12 @@ pub fn load_more(
 }
 
 /// [`LoadOptions::preload`]: those std modules, after everything else (a std root without one
-/// leaves it out, as a demand would find it missing).
+/// leaves it out, as a demand would find it missing), but before std's own files as extra roots:
+/// they are of the program's load ([`SourceModule::extra`]).
 pub(crate) fn preload(loader: &mut Loader, queue: &mut VecDeque<usize>) {
+    if std::mem::replace(&mut loader.preloaded, true) {
+        return;
+    }
     let Some(std) = loader.opts.std_root.clone() else {
         return;
     };
