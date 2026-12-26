@@ -7,11 +7,15 @@
 //! (`Promise<T, E>`) is kept: the reason is checked against it when the promise rejects.
 //! Lowering converts the held promise (velt_vir `any_promise_cast.rs`). `[f(1), g()] as
 //! Promise<T>[]` casts each element of the literal so, where one is dynamic.
+//!
+//! `p as Promise<T>` of a `Promise<unknown>` or `Promise<any>` `p`, which TypeScript allows too, is
+//! the same cast of `p` held as `any`: what `p` settles with is converted when it does, and the
+//! promise stays the one `p` is.
 
 use velt_syntax::ast;
 
 use crate::body::{FnCx, Want};
-use crate::hir::{TyId, TyKind};
+use crate::hir::{self, TyId, TyKind};
 
 /// Is the written cast type `ty` a `Promise<T>` without an error type, alone or with
 /// `| null` / `| undefined`?
@@ -51,6 +55,22 @@ pub(super) fn elements_reject_anything(ty: &ast::TypeExpr) -> bool {
 }
 
 impl FnCx<'_, '_> {
+    /// `inner`, the operand of a cast to `target`, as an `any` when it is a promise of a dynamic
+    /// value, or that or nothing, cast to a promise of another (module docs).
+    pub(super) fn unknown_promise_operand(&mut self, inner: hir::Expr, target: TyId) -> hir::Expr {
+        let settles = |s: &Self, t: TyId| s.cx.ty.promise_payload(s.cx.ty.core(t).unwrap_or(t));
+        let (Some(from), Some(to)) = (settles(self, inner.ty), settles(self, target)) else {
+            return inner;
+        };
+        if self.cx.dynamic(from).is_none() || self.cx.dynamic(to).is_some() {
+            return inner;
+        }
+        match self.any_ty() {
+            Some(any) => self.coerce(inner, any),
+            None => inner,
+        }
+    }
+
     /// The type array literal `expr` is asserted to be by `as ty` (`target`): with elements that
     /// reject with `unknown` where one of them is dynamic (module docs), else `target`.
     pub(super) fn open_element_errors(
@@ -87,7 +107,7 @@ impl FnCx<'_, '_> {
 
     /// The cast type `target` (a promise, or an optional one) rejecting with `unknown` (module
     /// docs).
-    pub(super) fn open_promise_error(&mut self, target: TyId) -> TyId {
+    pub(crate) fn open_promise_error(&mut self, target: TyId) -> TyId {
         let Some(defs) = self.cx.any else {
             return target;
         };

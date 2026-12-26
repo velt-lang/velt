@@ -1,0 +1,18 @@
+// An interface field whose type has an optional field the object's field lacks is the object's own
+// (#4705), also where the program adds that field through the interface (#5791).
+interface Counter {
+  n: number;
+  label?: string;
+}
+interface Holder {
+  counter: Counter;
+  run(): void;
+}
+const counter = { n: 1 };
+const h = { counter, run: () => {} } as unknown as Holder;
+console.log(JSON.stringify(h.counter), Object.keys(h.counter));
+if (h.counter.n > 5) h.counter.label = "x";
+console.log(h.counter.n, counter.n);
+h.counter.label = "y";
+h.counter.n = 7;
+console.log(counter, Object.keys(h.counter), h.counter === (counter as unknown as Counter));

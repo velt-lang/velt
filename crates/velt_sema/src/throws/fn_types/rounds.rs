@@ -48,6 +48,43 @@ impl FnTypeSeeds {
         }
     }
 
+    /// The seeds of a check in which everything a check with errors is started over without is
+    /// off (`crate::rounds`).
+    pub(crate) fn all_off() -> Self {
+        FnTypeSeeds {
+            any_calls_off: true,
+            any_loose_off: true,
+            proxy_fields_off: true,
+            ..Default::default()
+        }
+    }
+
+    /// Do calls through `any` throw nothing anywhere?
+    pub(crate) fn any_calls_off_everywhere(&self) -> bool {
+        self.any_calls_off
+    }
+
+    /// These seeds of a check from the start, with the sets of `sets`: those of the last round of
+    /// a check in which calls through `any` threw nothing anywhere. They are part of what this
+    /// one finds, where some throw, and all of it where none does: sets only grow with what
+    /// throws. Only when the two turn the same errors of proxies off.
+    pub(crate) fn with_settled(&self, sets: &Self) -> Self {
+        let same = self.any_loose_off == sets.any_loose_off
+            && self.proxy_fields_off == sets.proxy_fields_off
+            && self.proxy_fields_off_in == sets.proxy_fields_off_in;
+        if !same {
+            return self.clone();
+        }
+        FnTypeSeeds {
+            any_calls_off: self.any_calls_off,
+            any_calls_from: self.any_calls_from.clone(),
+            any_calls_off_in: self.any_calls_off_in.clone(),
+            any_calls_only: self.any_calls_only.clone(),
+            any_calls_tried: self.any_calls_tried,
+            ..sets.clone()
+        }
+    }
+
     /// The seeds of a check that starts over without what sites took by their type alone.
     pub(in crate::throws) fn without_any_loose(now: &FnTypeSeeds) -> Self {
         FnTypeSeeds {
@@ -104,6 +141,7 @@ impl FnTypeSeeds {
     fn kept_of(now: &FnTypeSeeds) -> Self {
         FnTypeSeeds {
             any_loose_off: now.any_loose_off,
+            held_in: now.held_in.clone(),
             proxy_fields_off: now.proxy_fields_off,
             proxy_fields_off_in: now.proxy_fields_off_in.clone(),
             any_calls_off_in: now.any_calls_off_in.clone(),
@@ -192,6 +230,12 @@ impl FnSites {
     pub(super) fn shows_vars(&self) -> bool {
         let none = self.vars.is_empty() || self.sets_empty == Some(true);
         self.use_vars && !none && !self.again()
+    }
+
+    /// Did this check count a typed proxy's field reads as throwing
+    /// (`Ctx::without_proxy_fields`)?
+    pub(crate) fn proxy_fields_on(&self) -> bool {
+        self.proxy_fields && !self.seeds.proxy_fields_off
     }
 
     /// Is this the last check, whatever it finds?

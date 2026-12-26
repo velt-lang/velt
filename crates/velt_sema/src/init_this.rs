@@ -195,6 +195,7 @@ fn method(name: ast::Ident, ret: Option<ast::TypeExpr>, init: ast::Expr) -> ast:
         decl,
         is_static: false,
         is_private: true,
+        is_protected: false,
         is_getter: false,
         is_setter: false,
         is_override: false,

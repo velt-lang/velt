@@ -15,7 +15,8 @@ use velt_syntax::ast;
 use super::object_builtins::strip_parens;
 use crate::body::narrow::Fact;
 use crate::body::FnCx;
-use crate::hir::{self, TyId};
+use crate::hir::{self, TyId, TyKind};
+use crate::object_copies::Copy;
 
 /// Which fields count as left out.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -154,6 +155,25 @@ impl FnCx<'_, '_> {
         out
     }
 
+    /// Is there an object literal with a spread among the values of `props`?
+    pub(super) fn spreads_below(&self, props: &[ast::ObjectProp]) -> bool {
+        (props.iter()).any(|p| matches!(p, ast::ObjectProp::KeyValue(_, v) if has_spread(v)))
+    }
+
+    /// Does no literal in an object literal of `props` lose a spread's field as an `m`?
+    pub(super) fn keeps_spreads(&mut self, props: &[ast::ObjectProp], m: TyId) -> bool {
+        self.holds_spreads(props, m)
+            && props.iter().all(|p| match p {
+                ast::ObjectProp::KeyValue(k, v) if !crate::symbols::is_computed_key(k) => {
+                    match self.field_of(m, &k.name) {
+                        Some((_, t)) => self.lost(v, t, Fields::Spread).is_empty(),
+                        None => true,
+                    }
+                }
+                _ => true,
+            })
+    }
+
     /// Does the object type `m` have the fields that the spreads among `props` give?
     fn holds_spreads(&mut self, props: &[ast::ObjectProp], m: TyId) -> bool {
         let known = self.field_names(m).unwrap_or_default();
@@ -188,21 +208,13 @@ impl FnCx<'_, '_> {
                 .is_some_and(|t| self.scoped(first_facts, |s| s.spread_apart(first, t, at)))
     }
 
-    /// Are the branches `a` and `b` of the conditional at `at`, checked as values of these types, two
-    /// members of the union `exp`, one with fields from a spread that the other lacks?
-    pub(super) fn members_apart(
-        &mut self,
-        (exp, at): (TyId, Span),
-        (a, t): (&ast::Expr, TyId),
-        (b, u): (&ast::Expr, TyId),
-    ) -> bool {
-        if t == u || !(has_spread(a) || has_spread(b)) {
-            return false;
-        }
+    /// Are the branches of a conditional, checked as values of the types `t` and `u`, two members of the
+    /// union `exp`? Then each stays the one it is: converted to the other's type it would lose what
+    /// that lacks (`n > 0 ? { a: n, b: 1 } : { a: n }` as an `A | B`).
+    pub(super) fn members_apart(&mut self, exp: TyId, t: TyId, u: TyId) -> bool {
         let members = self.value_members(exp);
-        members.contains(&t)
-            && members.contains(&u)
-            && (self.spread_apart(a, u, at) || self.spread_apart(b, t, at))
+        let object = |m: TyId| members.contains(&m) && self.cx.is_object_type(m);
+        t != u && object(t) && object(u)
     }
 
     /// `v ?? d` where `d`, checked alone, has fields that `v` lacks: both as their union.
@@ -222,6 +234,46 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// The object literal at `span`, a `to`, has no place for the fields `lost` of what it spreads:
+    /// a copy of the object JavaScript makes (#6344), refused as one where the program could see it.
+    pub(super) fn note_lost_fields(&mut self, to: TyId, lost: Vec<(String, TyId)>, span: Span) {
+        let off = lost.is_empty() || self.making_rest || self.cx.scopes[self.module].is_std;
+        if off || !self.cx.is_object_type(to) || self.cx.ty.has_error(to) {
+            return;
+        }
+        let names = self.field_names(to).unwrap_or_default();
+        let mut fields: Vec<(String, TyId)> = vec![];
+        for n in &names {
+            if let Some((_, t)) = self.field_of(to, n) {
+                fields.push((n.clone(), t));
+            }
+        }
+        fields.extend(lost);
+        if fields
+            .iter()
+            .any(|f| self.cx.ty.has_error(f.1) || self.cx.has_type_params(f.1))
+        {
+            return;
+        }
+        let (d, args) = self.anon_def(&fields);
+        let from = self.cx.ty.intern(TyKind::Adt(d, args));
+        self.cx.object_copies.copies.push(Copy {
+            from,
+            to,
+            fields: names,
+            absent: vec![],
+            span,
+            source: None,
+            fresh: true,
+            in_order: false,
+            generic: false,
+            record: false,
+            assign: false,
+            literal: true,
+            callees: vec![],
+        });
+    }
+
     /// The names of the fields the spreads among `props` give.
     pub(super) fn spread_names(&mut self, props: &[ast::ObjectProp]) -> Vec<String> {
         let mut out = vec![];
@@ -236,7 +288,7 @@ impl FnCx<'_, '_> {
 
     /// The type of `x` in `...x`, without its `null` and `undefined`: of a variable or path as it
     /// reads here, else on a remembered trial.
-    fn spread_type(&mut self, x: &ast::Expr) -> Option<TyId> {
+    pub(super) fn spread_type(&mut self, x: &ast::Expr) -> Option<TyId> {
         let t = match self.peek_ty(x) {
             Some(t) => t,
             None => self.remembered_type(x)?,

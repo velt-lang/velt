@@ -62,7 +62,9 @@ impl FnCx<'_, '_> {
     fn stmts_in_scope(&mut self, stmts: &[ast::Stmt], out: &mut Vec<hir::Stmt>) {
         // `const [f, g] = [() => …, () => …];`: a declaration per name (`closure_arrays`).
         let split = super::closure_arrays::split(stmts);
-        let stmts: &[ast::Stmt] = &split;
+        // `const w = f() as Callable; …; return Object.assign(w, { … });` (`callable_later`).
+        let later = self.callable_later(&split);
+        let stmts: &[ast::Stmt] = &later;
         // The property writes a cast took as members (#921).
         let mut taken: Vec<usize> = vec![];
         // `const`s that closures written before them use (`forward_consts`).
@@ -252,6 +254,12 @@ impl FnCx<'_, '_> {
             return h;
         }
         let unit = Some(self.cx.ty.unit);
+        if matches!(
+            e.kind,
+            ast::ExprKind::Assign { .. } | ast::ExprKind::Update { .. }
+        ) {
+            self.note_effect();
+        }
         match &e.kind {
             ast::ExprKind::Update { .. } | ast::ExprKind::Assign { op: Some(_), .. }
                 if self.late_let_rmw(e) =>
@@ -468,7 +476,11 @@ impl FnCx<'_, '_> {
                 name: format!("#d{}", self.f.locals.len()),
                 span,
             };
-            self.hidden_local(name.clone(), init, false, out);
+            let held = self.hidden_local(name.clone(), init, false, out);
+            // The keys `e` is known to have, the temporary has.
+            for fact in self.key_facts(e, held) {
+                self.narrow(&fact);
+            }
             let tmp = super::pattern_defaults::mk(ast::ExprKind::Ident(name), span);
             if array_rest {
                 return self.decl_with_defaults(v.kind, &v.pattern, tmp, out);
@@ -497,9 +509,10 @@ impl FnCx<'_, '_> {
         let split = self.split_nested(&v.pattern, init.ty);
         let pattern = split.as_ref().map_or(&v.pattern, |(p, _)| p);
         let pat = self.pattern(pattern, init.ty, ctx);
-        let numbers = self.std_number_bindings(&pat, &init, false);
+        let mut again = self.std_number_bindings(&pat, &init, false);
+        self.flat_bindings(&pat, None, &mut again);
         Self::push(out, S::LetPat { pat, init }, span);
-        out.extend(numbers);
+        out.extend(again);
         if let Some((_, nested)) = split {
             self.nested_decls(v.kind, nested, out);
         }
@@ -513,6 +526,8 @@ impl FnCx<'_, '_> {
         span: Span,
         out: &mut Vec<hir::Stmt>,
     ) {
+        // `let x: OneOrMore<string | null>` as if written out (`hidden_nothings.rs`).
+        let ann = ann.map(|t| self.flat_type(t, span).unwrap_or(t));
         let constant = ann.is_none() && v.kind == ast::VarKind::Const;
         if (constant && self.group_member_decl(v, name, span, out))
             || self.cast_null_let(v, name, ann, span, out)
@@ -524,7 +539,7 @@ impl FnCx<'_, '_> {
             .is_none()
             .then(|| self.literal_decided(name.span))
             .flatten();
-        let ann = ann.or(decided);
+        let ann = ann.or(decided).map(|t| self.spread_room(v, name, t));
         if let Some(e) = v.init.as_ref().filter(|_| ann.is_none()) {
             self.reject_untyped_init(e);
         }
@@ -650,6 +665,12 @@ impl FnCx<'_, '_> {
         self.note_index_local(local, v, init.as_ref());
         if let (LocalKind::Const, Some(h)) = (kind, &init) {
             self.note_const_init(local, v, h);
+            if ann.is_none() {
+                self.note_origins(local, h);
+            }
+        }
+        if let (LocalKind::Let, None, Some(h)) = (kind, ann, &init) {
+            self.note_let_store(local, h);
         }
         if v.kind == ast::VarKind::AwaitUsing {
             self.f.await_using.insert(local);

@@ -75,7 +75,7 @@ impl FnCx<'_, '_> {
         if sig.ret.is_none() && self.expected_gen_result(exp, sig.is_async) == self.cx.ty.unit {
             let declared = sig.throws.as_ref().map(|t| self.resolve_error(t));
             let unit = self.cx.ty.unit;
-            return self.gen_closure(d, (unit, unit), declared, true, span);
+            return self.gen_closure(d, (unit, unit), exp, declared, true, span);
         }
         let ret = match &sig.ret {
             // The declared result is no site (`throws::generator_sites`).
@@ -94,7 +94,20 @@ impl FnCx<'_, '_> {
         if written {
             declared = self.cx.join_errors(declared, Some(e));
         }
-        self.gen_closure(d, (ret, t), declared, false, span)
+        self.gen_closure(d, (ret, t), exp, declared, false, span)
+    }
+
+    /// The types of the parameters after the first `n` of the expected function type `exp`; none
+    /// where it has a rest parameter.
+    fn params_past(&self, n: usize, exp: Option<TyId>) -> Vec<TyId> {
+        match exp.map(|t| self.cx.ty.kind(t)) {
+            Some(TyKind::FnPtr {
+                params,
+                rest: false,
+                ..
+            }) => params.iter().skip(n).copied().collect(),
+            _ => vec![],
+        }
     }
 
     /// The result type of the expected function type `exp` when it is a generator's (`() =>
@@ -105,21 +118,9 @@ impl FnCx<'_, '_> {
             _ => return self.cx.ty.unit,
         };
         match self.cx.generator_result_kind(ret) {
-            Some((_, _, a)) if a == is_async => ret,
+            // One a call is still inferring (`run<T>(f: () => Iterable<T>)`) comes from the body.
+            Some((_, _, a)) if a == is_async && !self.cx.ty.has_error(ret) => ret,
             _ => self.cx.ty.unit,
-        }
-    }
-
-    /// `AsyncGenerator<t>` / `Generator<t>`: the result of a generator expression yielding `t`
-    /// with no result type written.
-    fn inferred_gen_result(&mut self, t: TyId, is_async: bool) -> TyId {
-        let never = self.cx.ty.never;
-        if is_async {
-            return self.cx.async_generator_ty(t, never);
-        }
-        match self.cx.generator_class() {
-            Some(g) => self.cx.ty.intern(TyKind::Adt(g, vec![t, never, never])),
-            None => self.cx.ty.error,
         }
     }
 
@@ -150,11 +151,13 @@ impl FnCx<'_, '_> {
 
     /// The closure of a generator expression yielding `t` with declared result `ret` and the
     /// declared error type `declared` (`throws`, or `E` in the result); `infer`: neither is
-    /// written, and the yield type is inferred from the body (`body::yield_infer`).
+    /// written, and the yield type is inferred from the body (`body::yield_infer`). `exp`: the
+    /// function type expected.
     pub(super) fn gen_closure(
         &mut self,
         d: &ast::FnDecl,
         (ret, t): (TyId, TyId),
+        exp: Option<TyId>,
         declared: Option<TyId>,
         infer: bool,
         span: Span,
@@ -166,7 +169,7 @@ impl FnCx<'_, '_> {
         frame.escaping = true;
         frame.is_async = sig.is_async;
         frame.yield_ty = Some(t);
-        frame.infer_yields = infer.then(Vec::new);
+        frame.infer_yields = infer.then(Default::default);
         frame.type_guards = self.f.type_guards.clone();
         let n = self.cx.generator_next_ty(ret);
         frame.next_ty = (!self.cx.ty.is_bottom(n)).then_some(n);
@@ -189,7 +192,31 @@ impl FnCx<'_, '_> {
             params.push(self.declare_local_mut(&p.name, ty, LocalKind::Param, false));
             ptys.push(ty);
         }
+        // One may take fewer parameters than the function type expected, as an arrow may
+        // (`closure.rs`): the rest are unnamed and unused.
+        for (k, ty) in self.params_past(ptys.len(), exp).into_iter().enumerate() {
+            let name = ast::Ident {
+                name: format!("#unused{k}"),
+                span: Span::new(span.file, span.lo, span.lo),
+            };
+            params.push(self.declare_local_mut(&name, ty, LocalKind::Param, false));
+            ptys.push(ty);
+        }
         let mut stmts = vec![];
+        self.flat_names(
+            sig.params.iter().map(|p| p.name.name.as_str()),
+            &|u| {
+                u.of_fn(
+                    sig.params.iter().filter_map(|p| p.default.as_ref()),
+                    &d.body,
+                )
+            },
+            &mut stmts,
+        );
+        self.destructure_params(
+            (sig.params.iter()).map(|p| (&p.name, p.pattern.as_ref(), p.optional)),
+            &mut stmts,
+        );
         self.cx.fn_value_depth += 1;
         self.stmts_into(&d.body.stmts, &mut stmts);
         self.cx.fn_value_depth -= 1;
@@ -202,7 +229,7 @@ impl FnCx<'_, '_> {
             true => {
                 let t = self.finish_inferred_yields(&mut block, span);
                 self.f.yield_ty = Some(t);
-                self.inferred_gen_result(t, sig.is_async)
+                self.cx.inferred_generator(t, sig.is_async)
             }
             false => ret,
         };

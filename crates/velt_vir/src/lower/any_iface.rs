@@ -170,7 +170,7 @@ impl Cx<'_> {
     /// The instance of the adapter `(k, d)` to `iface<to>` for a value of `iface<from>`, and the
     /// interface type it wraps: `from`'s arguments where `to`'s are dynamic, the others equal.
     /// `None` when the arguments differ elsewhere or one is a type the adapter's slots cannot
-    /// box (a promise, `void`, `never`).
+    /// box (a promise, `void`). No value is a `never`.
     fn adapter_instance(&mut self, (k, d): (u32, DefId), from: &[TyId]) -> Option<(TyId, TyId)> {
         let imp = &self.hir.imp(k);
         let (iface, to) = (imp.iface, imp.iface_args.clone());
@@ -184,7 +184,7 @@ impl Cx<'_> {
         let mut args = vec![];
         for ((p, f), t) in pattern.iter().zip(from).zip(&to) {
             match self.kind(*p) {
-                TyKind::Param(_) if self.boxable(*f, 0) => args.push(*f),
+                TyKind::Param(_) if self.is_never(*f) || self.boxable(*f, 0) => args.push(*f),
                 _ if p == t && f == t => {}
                 _ => return None,
             }
@@ -192,6 +192,43 @@ impl Cx<'_> {
         let aty = self.intern(TyKind::Adt(d, args));
         let wrapped = self.intern(TyKind::Dyn(iface, from.to_vec()));
         Some((aty, wrapped))
+    }
+
+    /// The instance of the adapter sema made for a value of `iface<from>` that has `never` where
+    /// `to` has another argument (velt_sema `iface_adapt_dynamic.rs` `never_adapter`), as
+    /// [`Self::adapter_instance`] gives one: over all of `to`.
+    fn never_adapter_instance(
+        &mut self,
+        iface: DefId,
+        from: &[TyId],
+        to: &[TyId],
+    ) -> Option<(u32, TyId, TyId)> {
+        if !from.iter().any(|f| self.is_never(*f)) || from.len() != to.len() {
+            return None;
+        }
+        let imps = self.hir.all_impls();
+        let (k, d) = (imps.iter().enumerate()).find_map(|(k, a)| {
+            let TyKind::Adt(d, _) = self.kind(a.ty) else {
+                return None;
+            };
+            if a.iface != iface || a.generics as usize != to.len() || !self.is_adapter(a.ty) {
+                return None;
+            }
+            let TyKind::Dyn(_, own) = self.kind(self.adt_def(d).fields[0].ty) else {
+                return None;
+            };
+            let param =
+                |i: usize, t: TyId| matches!(self.kind(t), TyKind::Param(p) if p as usize == i);
+            let fits = (own.iter().enumerate()).all(|(i, &o)| match self.is_never(o) {
+                true => self.is_never(from[i]) && !self.is_never(to[i]),
+                false => param(i, o) && from[i] == to[i],
+            });
+            let over = (a.iface_args.iter().enumerate()).all(|(i, &t)| param(i, t));
+            (fits && over).then_some((k as u32, d))
+        })?;
+        let aty = self.intern(TyKind::Adt(d, to.to_vec()));
+        let wrapped = self.intern(TyKind::Dyn(iface, from.to_vec()));
+        Some((k, aty, wrapped))
     }
 
     /// Can a value of the concrete type `t` go into an `any` and come back (what a generic
@@ -283,13 +320,18 @@ impl Cx<'_> {
                 let Some((imp, imp_ty, from)) = self.iface_impl_of(c, iface, &to) else {
                     continue;
                 };
-                let adapter = match (from == to, adapter) {
-                    (true, _) => None,
-                    (false, Some(a)) => match self.adapter_instance(a, &from) {
-                        Some((aty, wrapped)) => Some((a.0, aty, wrapped)),
-                        None => continue,
-                    },
-                    (false, None) => continue,
+                let adapter = match from == to {
+                    true => None,
+                    false => {
+                        let dynamic = adapter.and_then(|a| {
+                            let (aty, wrapped) = self.adapter_instance(a, &from)?;
+                            Some((a.0, aty, wrapped))
+                        });
+                        match dynamic.or_else(|| self.never_adapter_instance(iface, &from, &to)) {
+                            Some(a) => Some(a),
+                            None => continue,
+                        }
+                    }
                 };
                 out.push(Source {
                     desc_ty: t,
@@ -483,6 +525,9 @@ impl FnLower<'_, '_> {
         if member {
             sources.retain(|s| self.keeps_literals(s.imp_ty, ty));
         }
+        self.push_scope(ScopeKind::Block);
+        self.view_to_iface((data, desc, out), ty, member);
+        self.scopes.pop();
         let new = self.cx.facts.proxy_new.get();
         super::record::asked("proxy_new", || ().say(), || new.say());
         if self.cx.boxing.proxies_anywhere.get() || new {
@@ -579,6 +624,63 @@ impl FnLower<'_, '_> {
             Const::Bool(true),
             Ty::Bool,
         )));
+    }
+
+    /// An `any` holding a view (any_view.rs), as the receiver a getter reached through one gets,
+    /// converts as the object it views.
+    fn view_to_iface(
+        &mut self,
+        (data, desc, out): (vir::Local, vir::Local, vir::Local),
+        ty: TyId,
+        member: bool,
+    ) {
+        // (Not known in the first pass; the next one makes the glue again.)
+        if self.cx.boxing.proxy_class.get().is_none() {
+            return;
+        }
+        let d = Operand::Copy(Place::local(desc));
+        let pt = self.proxy_table();
+        let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, d.clone(), pt));
+        let (proxy, view, no) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(is, proxy, no);
+        self.switch_to(proxy);
+        let (pd, _) = self.proxy_def();
+        let obj = Place::local(data);
+        let is = self.proxy_is_view(pd, &obj);
+        self.branch(is, view, no);
+        self.switch_to(view);
+        let held = self.proxy_view_target(pd, &obj);
+        let part = |i| Operand::Copy(proj(&held, vir::Proj::Field(i)));
+        let g = match member {
+            true => Glue::AnyIfaceMember,
+            false => Glue::AnyIface,
+        };
+        let args = vec![part(0), part(1), Operand::Copy(Place::local(out))];
+        let f = self.cx.late_glue(g, ty);
+        let fits = Place::local(self.temp(Ty::Bool));
+        self.call(Callee::Func(f), args, Some(fits.clone()), false);
+        let fits = Operand::Copy(fits);
+        let (took, left) = (self.new_block(), self.new_block());
+        self.branch(fits, took, left);
+        let any = self.cx.any_ty();
+        // The view is taken with a match, else the caller's.
+        self.switch_to(took);
+        let avt = self.cx.ty(any);
+        let own = Operand::Copy(obj);
+        let own = self.build_agg(any, vec![own, d]);
+        let own = Place::local(self.copy_to_temp(own, avt));
+        self.drop_glue(own, any);
+        self.terminate(Terminator::Return(Operand::Const(
+            Const::Bool(true),
+            Ty::Bool,
+        )));
+        self.switch_to(left);
+        self.drop_glue(held.clone(), any);
+        self.terminate(Terminator::Return(Operand::Const(
+            Const::Bool(false),
+            Ty::Bool,
+        )));
+        self.switch_to(no);
     }
 
     /// In a program that makes proxies: an `any` holding a `Proxy` object (`desc` is the
@@ -678,7 +780,7 @@ impl Cx<'_> {
     /// `AnyNumeric`), built last ([`Cx::build_iface_glues`]).
     pub(super) fn late_glue(&mut self, g: Glue, ty: TyId) -> vir::FuncId {
         let id = self.find_late_glue(g, ty);
-        super::record::asked("callee", || super::record::Said::Func(id), || ().say());
+        super::record::called(id);
         id
     }
 

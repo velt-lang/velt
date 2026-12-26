@@ -1,0 +1,31 @@
+// check: no leaks
+// Functions that generic bodies convert to `any`, stored as a type that lists all they take and
+// then widened (#6363): nothing is dropped. The program has functions with optional parameters
+// too, which no `any` holds. The Node twin is boxed_generic_fn_widened.mjs.
+function box<T>(x: T): any {
+  return x;
+}
+class Cell<T> {
+  constructor(private v: T) {}
+  out(): any {
+    return { list: [this.v] };
+  }
+}
+function keep<T>(x: T): T {
+  return x;
+}
+
+const a: any = box(() => 9);
+const f = a as () => number;
+const g: (x: number) => number = f;
+console.log(g(5));
+
+const b: any = new Cell(() => "cell").out().list[0];
+const h = b as () => string;
+const k: (s: string) => string = h;
+console.log(k("given"));
+
+const own = keep((x?: number) => x ?? 1);
+console.log(own(), own(2), box(3) + box(4));
+const all = new Map([["own", own]]);
+console.log(all.get("own")!(7), [own].map((o) => o(8)).join());

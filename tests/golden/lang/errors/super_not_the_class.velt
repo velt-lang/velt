@@ -1,0 +1,40 @@
+// `super` in a method of an object literal or in a function is not the class's (#6545).
+class A {
+  x = 1;
+
+  hi(): string {
+    return "A";
+  }
+
+  get v(): number {
+    return this.x;
+  }
+}
+
+class B extends A {
+  override hi(): string {
+    const o = {
+      hi(): string {
+        return super.hi();
+      },
+    };
+    return o.hi();
+  }
+
+  a(): number {
+    const o = {
+      x: 50,
+      get w(): number {
+        return super.v;
+      },
+    };
+    return o.w;
+  }
+
+  b(): string {
+    const f = function (): string {
+      return super.hi();
+    };
+    return f();
+  }
+}

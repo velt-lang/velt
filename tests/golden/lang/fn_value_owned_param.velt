@@ -108,14 +108,20 @@ async function main() {
   m2.set("a", 1);
   console.log(kept[1].size, kept[0] == p);
 
-  // Spawned through the value: the task gets its own copy.
-  const tasks: Promise<i64>[] = [];
+  // Spawned through the value: the task gets its own copy (the object is kept as `any`: a task's
+  // change to a value read afterwards is an error, #2014).
+  const kept0: any[] = [s];
+  const many: S[] = [];
   for (let i = 0; i < 30; i++) {
-    tasks.push(spawn(b(s, 1, "")));
+    many.push(s);
+  }
+  const tasks: Promise<i64>[] = [];
+  for (const x of many) {
+    tasks.push(spawn(b(x, 1, "")));
   }
   let sum = 0;
   for (const r of await Promise.all(tasks)) {
     sum += r;
   }
-  console.log(sum, s.n);
+  console.log(sum, kept0[0].n);
 }
