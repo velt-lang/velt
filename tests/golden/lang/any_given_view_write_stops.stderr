@@ -1,1 +1,1 @@
-Uncaught TypeError: Cannot write 'a': the object declares it as `Inner`, `Small` as `{ n: number }`. Declare it alike, or write a value both take
+Uncaught TypeError: Cannot write 'a': the object declares it as `Inner`, `Small` as `{ n: number }`. Declare the object as `Small`, or write to a copy: `{ ...value }`

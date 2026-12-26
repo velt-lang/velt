@@ -1,0 +1,80 @@
+// check: no leaks
+// An object cast to a type with fewer fields is a view of it also where a write anywhere in the
+// program stores a value the object's own field can't hold: the writes that fit arrive (#7243).
+type T = { m: { n: number } | null; z: string };
+class Big {
+  m = { n: 1, k: 2 };
+  z = "z";
+  q = 1;
+}
+const b = new Big();
+const t = b as unknown as T;
+t.z = "y";
+if (t.m) t.m.n = 3;
+console.log(JSON.stringify(b));
+
+// Runs for no object that can't hold it.
+function clear(x: T): void {
+  x.m = null;
+}
+const own: T = { m: { n: 1 }, z: "own" };
+clear(own);
+console.log(JSON.stringify(own));
+
+interface Wide {
+  x: number | string;
+  n: number | null;
+}
+// Nothing but the cast's variable sees the object: whatever is written is read back.
+function alone(): void {
+  const o = { x: 1, n: 1, z: 1 };
+  const u: unknown = o;
+  const c = u as Wide;
+  c.x = "a";
+  c.n = null;
+  console.log(c.x, c.n);
+}
+function made(): void {
+  const c = { x: 1, n: 1, z: 2 } as unknown as Wide;
+  c.x = "b";
+  console.log(c.x);
+}
+// Seen again by its name, by a closure, and by the next turn of a loop.
+function named(): void {
+  const o = { x: 1, n: 1, z: 1 };
+  const c = o as unknown as Wide;
+  c.n = 5;
+  c.x = 6;
+  console.log(JSON.stringify(o));
+}
+function captured(): void {
+  const o = { x: 1, n: 1, z: 1 };
+  const read = () => o.n;
+  const c = o as unknown as Wide;
+  c.n = 7;
+  console.log(read());
+}
+function looped(): void {
+  const o = { x: 1, n: 1, z: 1 };
+  for (let i = 0; i < 3; i++) {
+    const c = o as unknown as Wide;
+    console.log(c.n);
+    c.n = 9 + i;
+  }
+}
+alone();
+made();
+named();
+captured();
+looped();
+
+// An object with a property for the function holds another one.
+interface Named {
+  hello: () => string;
+}
+function replace(v: unknown): void {
+  (v as Named).hello = () => "own";
+}
+const lit = { hello: () => "literal", n: 1 };
+replace(lit);
+console.log(lit.hello());

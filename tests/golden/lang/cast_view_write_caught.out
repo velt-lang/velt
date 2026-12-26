@@ -1,0 +1,10 @@
+Cannot write 'm': the object declares it as `{ n: number; k: number }`, `T` as `{ n: number } | null`. Declare the object as `T`, or write to a copy: `{ ...value }`
+Cannot write 'z': the object declares it as `string`, `T` as `string | f64`. Declare the object as `T`, or write to a copy: `{ ...value }`
+Cannot write 'tags': the object declares it as `string[]`, `T` as `(string | null)[]`. Declare the object as `T`, or write to a copy: `{ ...value }`
+written
+{"m":{"n":1,"k":2},"z":"fits","tags":["t"],"q":1}
+TypeError: Cannot assign to 'hello': a method can't be replaced on an instance of Base (not supported yet). Declare 'hello' as a field that holds a function
+TypeError: Cannot assign to 'hello': a method can't be replaced on an instance of Base (not supported yet). Declare 'hello' as a field that holds a function
+base4
+TypeError: Cannot write 'port': the object declares it as `number`, `Opts` as `string | f64`. Declare the object as `Opts`, or write to a copy: `{ ...value }`
+kept 80

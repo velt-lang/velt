@@ -15,9 +15,13 @@
 mod held;
 mod index;
 mod looks;
+mod objects;
 mod order;
 mod reads;
 mod unseen;
+mod unseen_objects;
+
+pub(crate) use self::unseen_objects::UnseenCasts;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;

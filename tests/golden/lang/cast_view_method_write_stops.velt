@@ -1,0 +1,16 @@
+// A method can't be replaced on one instance: the write stops the program, where it was lost
+// before. Node prints `own`.
+class Base {
+  hello(): string {
+    return "base";
+  }
+}
+const x = new Base();
+const o = { k: 1 };
+(o as unknown as { t?: number }).t = 1;
+function replace(v: unknown): void {
+  (v as { hello: () => string }).hello = () => "own";
+}
+console.log(x.hello(), JSON.stringify(o));
+replace(x);
+console.log(x.hello());
