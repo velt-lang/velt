@@ -1,0 +1,141 @@
+//! The tag of a union value that is a view (any_view.rs), read from the object it views.
+//!
+//! A union of object types told apart by literal fields (`{ st: "on"; n: number } | { st: "off"; n:
+//! number }`) is an enum: which member a value is was decided when it was made. A view is made of an
+//! object whose own field is no literal (`st: string`), and the program may write another tag to it
+//! through another name (`s.st = "off"` of an `s: any`), as a reducer does. In Node the value read
+//! again is that object, so it is the other member then (#7010).
+//!
+//! So a `match` on such a union asks the object: where the value is a view, the member whose literals
+//! its fields have now, among those an object can be viewed at. One with none of them (`st = "x"`, or
+//! `kind = "a"` of an object that lacks what that member needs) is a `TypeError` there, as the read of
+//! any other field of a view that isn't what its type says; a program that doesn't look goes on. A
+//! `match` only chooses by it: the payload is the same view for each of those members.
+//!
+//! Only a union with a member the program may write such a tag of asks (`ObjectViews::tested`,
+//! velt_sema view_refusal/tested.rs); any other is matched by its own tag.
+
+use velt_sema::hir::{TyId, TyKind};
+
+use super::operand::proj;
+use super::{cint, FnLower};
+use crate::vir::{BinOp, Const, Local, Operand, Place, Proj, Rvalue, Ty, STR_AGG};
+
+impl FnLower<'_, '_> {
+    /// The tag of the union value at `place` that a pattern tests: the object's, in a `match` that
+    /// asked it, else the value's own.
+    pub(super) fn union_tag(&self, place: &Place) -> Operand {
+        match &self.live_tag {
+            Some((p, tag)) if p == place => Operand::Copy(Place::local(*tag)),
+            _ => Operand::Copy(proj(place, Proj::Field(0))),
+        }
+    }
+
+    /// For the `match` on the value at `place`, a union or a `T | null` of one: the union's place and
+    /// a variable with the member it is now. `None` for a type whose values keep theirs.
+    pub(super) fn live_tag_of(&mut self, place: &Place, ty: TyId) -> Option<(Place, Local)> {
+        if self.dead() || self.cx.hir.object_views().tested.is_empty() || !self.views_on() {
+            return None;
+        }
+        let (union, option) = match self.cx.kind(ty) {
+            TyKind::Option(inner, _) => (inner, true),
+            _ => (ty, false),
+        };
+        let TyKind::Adt(d, _) = self.cx.kind(union) else {
+            return None;
+        };
+        if !self.cx.is_union(union) {
+            return None;
+        }
+        let n = self.cx.enum_def(d).variants.len() as u32;
+        let mut members = self.union_literal_members(union, n)?;
+        members.retain(|(_, t, _)| self.cx.proxiable(*t) && self.cx.ty(*t) == Ty::Ptr);
+        let names = self.written_tags(members.iter().map(|m| m.1).collect());
+        let (first, name) = (members.first()?.0, names.first()?.clone());
+        let tag = self.temp(Ty::U32);
+        let out = Place::local(tag);
+        self.assign(out.clone(), Rvalue::Use(cint(0, Ty::U32)));
+        let done = self.new_block();
+        let at = match option {
+            true => {
+                let some = self.option_is_some(place, ty);
+                self.when(some, done);
+                self.some_payload(place, ty)
+            }
+            false => place.clone(),
+        };
+        let own = Operand::Copy(proj(&at, Proj::Field(0)));
+        self.assign(out.clone(), Rvalue::Use(own.clone()));
+        if members.len() < n as usize {
+            let mut viewed = Operand::Const(Const::Bool(false), Ty::Bool);
+            for (v, ..) in &members {
+                let is = Rvalue::Binary(BinOp::Eq, own.clone(), cint(i128::from(*v), Ty::U32));
+                let is = self.rvalue_temp(Ty::Bool, is);
+                viewed = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitOr, viewed, is));
+            }
+            self.when(viewed, done);
+        }
+        // Each of them is a pointer: the payload lies in one place.
+        let (payload, _) = self.variant_part(&at, union, first, 0);
+        let ptr = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(payload)));
+        let ask = |lw: &mut Self, u: Operand| {
+            let (pd, pty) = lw.proxy_def();
+            let view = lw.proxy_hot_place(&u, pty, lw.proxy_field_index(pd, "#view"));
+            lw.when(Operand::Copy(view), done);
+            let target = lw.proxy_hot_place(&u, pty, lw.proxy_field_index(pd, "#target"));
+            let data = Operand::Copy(proj(&target, Proj::Field(0)));
+            let desc = Operand::Copy(proj(&target, Proj::Field(1)));
+            let any = lw.cx.any_ty();
+            let avt = lw.cx.ty(any);
+            let mut is: Vec<Operand> =
+                vec![Operand::Const(Const::Bool(true), Ty::Bool); members.len()];
+            for f in &names {
+                let held = Place::local(lw.temp(avt));
+                let key = lw.str_lit(f);
+                let key = lw.operand_addr(key, Ty::Agg(STR_AGG));
+                let to = lw.addr(held.clone());
+                lw.any_get_name(&data, &desc, f, (key, to));
+                for ((_, _, fields), is) in members.iter().zip(&mut is) {
+                    let Some((_, lit)) = fields.iter().find(|(g, _)| g == f) else {
+                        continue;
+                    };
+                    let has = lw.any_is_lit(&held, lit);
+                    *is = lw.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitAnd, is.clone(), has));
+                }
+                lw.drop_glue(held, any);
+            }
+            for ((v, ..), is) in members.iter().zip(is) {
+                let next = lw.new_block();
+                lw.when(is, next);
+                lw.assign(out.clone(), Rvalue::Use(cint(i128::from(*v), Ty::U32)));
+                lw.goto(done);
+                lw.switch_to(next);
+            }
+            let text = lw.any_target_name(union);
+            lw.panic_msg(&format!(
+                "TypeError: the object is no `{text}` any more: its `{name}` was written"
+            ));
+            lw.terminate(crate::vir::Terminator::Unreachable);
+        };
+        self.proxy_split(&ptr, ask, |_| {});
+        if !self.dead() {
+            self.goto(done);
+        }
+        self.switch_to(done);
+        Some((at, tag))
+    }
+
+    /// The names of the literal fields of one of `types` that the program writes to an object viewed
+    /// at it.
+    fn written_tags(&mut self, types: Vec<TyId>) -> Vec<String> {
+        let hir = self.cx.hir;
+        let mut out: Vec<String> = vec![];
+        for (_, t, name) in &hir.object_views().tested {
+            let t = self.cx.canon(*t);
+            if types.contains(&t) && !out.contains(name) {
+                out.push(name.clone());
+            }
+        }
+        out
+    }
+}

@@ -44,7 +44,7 @@
 //! write to one of the others must store a value of the object's own field's type
 //! ([`Ctx::takes_write`]): `c.x = v`, or an interface's or a bound's setter. A write through a
 //! key known only at run time (`c[k] = v` in a generic body), or through `any` where a value of
-//! the view's type may have become one, has no such value.
+//! the view's type may have become one, has no such value, but a tag takes any (view_refusal/tested.rs).
 //!
 //! **Copied keys.** A spread of a view (`{ ...v }`, a rest pattern) copies the object's own keys,
 //! those the view's type lacks into the hidden field of the new object (`crate::extra_keys`).
@@ -312,8 +312,8 @@ impl Ctx<'_> {
                 seen.clear();
                 known.tested.on = self.stops_otherwise(s, t);
                 fits = self.views_as(s, t, (&uses, &mut known, true), &mut seen);
-                known.tested.end(fits);
             }
+            known.tested.end(fits);
             // An object with an array in a field, whose copy says the same.
             fits &= !(copied.contains(&t) && !array && seen.iter().any(|p| self.is_list(p.0)));
             if fits {
@@ -430,10 +430,15 @@ impl Ctx<'_> {
             // A field that holds anything takes what is written through `any`.
             let takes_all = matches!(fit, Fit::Present)
                 || matches!(fit, Fit::Wide(_)) && self.dynamic(self.view_core(*have)).is_some();
+            let through_any = uses.dynamic.iter().any(|n| hit(n));
             // A record takes it by its own check.
-            if record.is_none()
+            if record.is_none() && self.literal_of(to, name, (*have, fit)) {
+                if through_any || uses.writes.iter().any(|w| hit(&w.name)) {
+                    known.tested.note((from, to), name);
+                }
+            } else if record.is_none()
                 && !takes_all
-                && uses.dynamic.iter().any(|n| hit(n))
+                && through_any
                 && *dynamic.get_or_insert_with(|| known.dynamic.has(self, to))
             {
                 return false;

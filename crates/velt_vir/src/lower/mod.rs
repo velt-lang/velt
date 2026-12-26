@@ -257,6 +257,7 @@ mod leave_levels;
 mod literal_accessors;
 mod literal_method;
 mod literal_moves;
+mod live_tags;
 mod match_switch;
 mod matching;
 mod math;
@@ -507,6 +508,7 @@ struct FnLower<'c, 'h> {
     /// (any_errors.rs).
     any_context: Option<String>,
     cast_fail: any_errors::CastFail, // Where a failed conversion goes: any_errors.rs `cast_failed`.
+    live_tag: Option<(vir::Place, vir::Local)>, // The tag of the union matched: live_tags.rs.
     /// Converting a value a write through `any` stores in an integer type (any_number.rs).
     any_write: bool,
     /// Converting the arguments of a program's own method called through `any`: an integer

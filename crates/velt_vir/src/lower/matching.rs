@@ -143,6 +143,8 @@ impl FnLower<'_, '_> {
             to: self.sub(ty),
             join: self.new_block(),
         };
+        let tag = self.live_tag_of(&sp, sty);
+        let outer_tag = std::mem::replace(&mut self.live_tag, tag);
         let pats: Vec<&Pat> = live.iter().map(|a| &a.pat).collect();
         let plan = live
             .iter()
@@ -184,6 +186,7 @@ impl FnLower<'_, '_> {
                 }
             }
         }
+        self.live_tag = outer_tag;
         // Sema guarantees exhaustiveness, except for a union view's variant (velt_sema
         // `union_views.rs`), which a match without an arm for it must never read as a member.
         if self.holds_union_view(sty) {
