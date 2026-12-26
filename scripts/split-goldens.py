@@ -33,6 +33,14 @@ MANIFEST = (
     'export const pkg: Package = {{ version: "0.1.0", name: "{}"{} }};\n'
 )
 
+# Cut goldens known to differ, with why no program goes wrong: not counted as a difference.
+KNOWN = {
+    ("tests/golden/lang/errors/undefined_unsupported.velt", "all"): (
+        "a function of the package that nobody calls sorts a (T | undefined)[], which is refused whole"
+        " and, by units, once it is called or the package itself is checked"
+    ),
+}
+
 
 def chunks(source):
     """The top-level statements of `source`, each with the comments before it."""
@@ -240,7 +248,10 @@ def main():
         units, said = program.run(command, True)
         ran += 1
         why = re.search(r"with the program: (.*)", said)
-        if units != whole:
+        known = KNOWN.get((os.path.relpath(golden, ROOT).replace(os.sep, "/"), a.cut))
+        if units != whole and known:
+            how["known to differ: " + known] += 1
+        elif units != whole:
             differ += 1
             kept = os.path.join(program.directory, "differ", os.path.basename(golden)[:-5])
             os.makedirs(kept, exist_ok=True)

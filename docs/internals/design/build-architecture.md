@@ -339,6 +339,11 @@ packages noted for the program's check (`Ctx::keep_of_packages`). With `VELT_UNI
 that makes a unit names each list a pass used up, and `crates/veltc/tests/units_packages_lists.rs`
 fails for one with a package's entries that isn't explained there.
 
+**One known difference**, of std's unit alone too: a dependency's function that nobody calls, and that
+sorts a `(T | undefined)[]` through a generic function, is refused whole (#930, not supported yet) and
+accepted by units, where `undefined_args` reads only std's code the program has. Once it is called both
+refuse it, and so does a check of the package itself.
+
 **Why not one unit for the whole package.** It would hold files a program doesn't import, and to that
 program those must be as if they were not there. A whole-program check counts every function of the
 files it loads, called or not: a write to a field in one refuses a copy that would miss it

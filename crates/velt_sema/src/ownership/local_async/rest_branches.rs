@@ -53,13 +53,14 @@ pub(super) fn dead_closures(cx: &Ctx) -> FxHashSet<DefId> {
 
 /// Is a function of the program, or std, hidden into a type by code that a later conversion calls
 /// with every argument? `dead`: the closures made only of such a function, which hide none in a
-/// program without one.
+/// program without one. By units, std's of the code the program has (`lazy_std::walks`): the unit
+/// holds the wrappers of all of std.
 fn hides(cx: &Ctx, dead: &FxHashSet<DefId>) -> bool {
     cx.generic_fns.wrappers.iter().any(|(d, w)| match w {
         FnWrapped::Rest(_)
         | FnWrapped::Hidden(_)
         | FnWrapped::HiddenLocal(..)
-        | FnWrapped::HiddenFn(..) => !dead.contains(d),
+        | FnWrapped::HiddenFn(..) => !dead.contains(d) && crate::body::lazy_std::walks(cx, *d),
         FnWrapped::Local(_) | FnWrapped::Fn(..) | FnWrapped::Entry(_) => false,
     })
 }
