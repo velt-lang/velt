@@ -1,6 +1,7 @@
 // A WebSocket over TLS whose connection is cut, without TLS's own end (close_notify), or whose
 // records are damaged: the messages end on both sides, and the server's side leaves its topics, as
 // without TLS.
+import { IoError } from "velt/io";
 import { connect, listen, TcpStream } from "velt/net";
 import { connectWebSocket, publish, WebSocket } from "velt/net/websocket";
 import { channel } from "velt/sync";
@@ -35,7 +36,7 @@ async function ending(ws: WebSocket): Promise<string> {
     }
     return `ended after ${n}`;
   } catch (e) {
-    return `threw ${e.code}`;
+    return `threw ${e instanceof IoError ? e.code : e}`;
   }
 }
 
@@ -44,7 +45,7 @@ async function sendCode(ws: WebSocket): Promise<string> {
     await ws.send("late");
     return "";
   } catch (e) {
-    return e.code;
+    return e instanceof IoError ? e.code : `${e}`;
   }
 }
 

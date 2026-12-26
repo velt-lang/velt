@@ -16,6 +16,9 @@ impl FnSites {
         self.last = last;
         self.grew = false;
         self.sites_grew = false;
+        // Whether the calls through `any` throw is asked of this round's seeds and program: std's
+        // answer, as it was checked alone, had the types of fields found again in every round.
+        self.any_now = AnyNow::default();
         self.quiet.clear();
         self.target_defs.clear();
         // What this round refuses (`FnCx::proxy_fn_refused`) is this round's.
@@ -44,6 +47,15 @@ impl FnTypeSeeds {
             any_calls_off: true,
             any_calls_from: from,
             any_calls_off_in: Default::default(),
+            ..Self::kept_of(now)
+        }
+    }
+
+    /// The seeds of a check that starts over with the calls of `off` giving a wrapper back without
+    /// its errors (`Ctx::without_wrappers`).
+    pub(in crate::throws) fn with_wrappers_off(now: &FnTypeSeeds, off: FxHashSet<Span>) -> Self {
+        FnTypeSeeds {
+            wrappers_off: off,
             ..Self::kept_of(now)
         }
     }
@@ -81,6 +93,8 @@ impl FnTypeSeeds {
             any_calls_off_in: self.any_calls_off_in.clone(),
             any_calls_only: self.any_calls_only.clone(),
             any_calls_tried: self.any_calls_tried,
+            wrappers: &self.wrappers | &sets.wrappers,
+            wrappers_off: self.wrappers_off.clone(),
             ..sets.clone()
         }
     }
@@ -137,10 +151,13 @@ impl FnTypeSeeds {
     }
 
     /// Fresh seeds that keep only where `now` turns the errors of a typed proxy's fields and of
-    /// calls through `any` off.
+    /// calls through `any` off, and which functions give back a wrapper.
     fn kept_of(now: &FnTypeSeeds) -> Self {
         FnTypeSeeds {
+            wrappers: now.wrappers.clone(),
+            wrappers_off: now.wrappers_off.clone(),
             any_loose_off: now.any_loose_off,
+            held_in: now.held_in.clone(),
             proxy_fields_off: now.proxy_fields_off,
             proxy_fields_off_in: now.proxy_fields_off_in.clone(),
             any_calls_off_in: now.any_calls_off_in.clone(),

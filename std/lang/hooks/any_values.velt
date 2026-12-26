@@ -20,7 +20,12 @@ export function anyValues(x: any, helper: bool): any {
     return x.toArray();
   }
   if (typeof x === "string") {
-    return [...x];
+    // Not `[...x]`, a `string[]` held in an `any` (any_walk.velt).
+    const chars: any[] = [];
+    for (const c of x as string) {
+      chars.push(c);
+    }
+    return chars;
   }
   if (x instanceof Map) {
     return x[MAP_WALK]().toArray();

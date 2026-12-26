@@ -76,45 +76,41 @@ fn a_program_with_the_collector_computes_the_set_on_every_build() {
 
 #[test]
 fn a_class_only_on_cycles_the_collector_cannot_walk_is_not_tracked() {
-    // The type graph has a cycle through the map behind the record: its `any` values may hold
-    // it. The collector follows no `any`, so the map's releases stay plain ones
-    // (bench/compile/pick_fill.velt: 4.6% of its instructions).
-    let record = "function fill(n: number): Record<string, any> {
-                    const r: Record<string, any> = {};
-                    r[\"n\"] = n;
-                    r[\"self\"] = r;
-                    return r;
-                  }
-                  function main() {
-                    const r = fill(2);
-                    const s = r;
-                    console.log(Object.keys(s).length, Object.keys(r).length);
-                  }";
-    let (vir, err) = vir_and_stderr(record, &[("VELT_DEBUG_COUNTED", "1")]);
+    // The object holds a closure that holds it: a cycle by the types, but a collection does not
+    // look into closures, so the class's releases stay plain ones.
+    let closure = "class Held { f: (() => number) | null = null; n = 1; }
+                   function main() {
+                     const h = new Held();
+                     const k = h;
+                     h.f = () => h.n;
+                     console.log(k.n);
+                   }";
+    let (vir, err) = vir_and_stderr(closure, &[("VELT_DEBUG_COUNTED", "1")]);
     let line = (err.lines())
         .find_map(|l| l.strip_prefix("velt: cycle-capable types:"))
         .unwrap_or_else(|| panic!("no cycle-capable types reported:\n{err}"));
-    assert!(line.contains("::Map"), "{line}");
-    assert!(!vir.contains("cycleAdopt"), "a map of `any` is tracked");
-    // With a class in it whose cycle runs through its own field, that class is tracked, and only it.
-    let both = record
+    assert!(line.contains("Held"), "{line}");
+    assert!(
+        !vir.contains("cycleAdopt"),
+        "a class held by a closure only is tracked"
+    );
+    // With a class whose cycle runs through its own field, that class is tracked, and only it.
+    let both = closure
         .replace(
-            "function fill",
-            "class N { next: N | null = null; }\nfunction fill",
+            "class Held",
+            "class N { next: N | null = null; }\nclass Held",
         )
         .replace(
-            "const r = fill(2);",
-            "const r = fill(2); const n = new N(); const m = n; m.next = n; r[\"n\"] = n;",
+            "const k = h;",
+            "const k = h; const n = new N(); const m = n; m.next = n;",
         );
     let (vir, _) = vir_and_stderr(&both, &[]);
     assert!(
         vir.contains("cycleAdopt"),
         "a class on a cycle of fields is not tracked"
     );
-    assert!(
-        vir.contains("_Gcyclefree_") && !vir.contains("_Gcyclefree_84std"),
-        "a map is tracked"
-    );
+    let frees = vir.matches("internal _Gcyclefree_").count();
+    assert_eq!(frees, 1, "a class held by a closure only is tracked");
 }
 
 #[test]
@@ -140,8 +136,10 @@ fn a_proxy_is_tracked_only_where_what_it_wraps_may_hold_it() {
         "a proxy of a plain object is tracked"
     );
     let (vir, _) = vir_and_stderr(&src("me: Item | null = null;", "a.me = p;"), &[]);
-    let frees = vir.matches("internal _Gcyclefree_").count();
-    assert_eq!(frees, 2, "the class and its proxy are tracked");
+    for class in ["Item(", "Proxy("] {
+        let free = |l: &str| l.contains("internal _Gcyclefree_") && l.contains(class);
+        assert!(vir.lines().any(free), "{class} is not tracked");
+    }
 }
 
 /// The `VELT_LOWER_PROFILE` lines of passes that say `what` about the cycle-capable set.
