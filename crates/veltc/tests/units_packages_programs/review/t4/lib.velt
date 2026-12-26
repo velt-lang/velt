@@ -1,0 +1,7 @@
+export abstract class Plugin {
+  abstract run(x: number): number;
+}
+
+export function use(p: Plugin): number {
+  return p.run(1);
+}
