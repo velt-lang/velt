@@ -1,0 +1,16 @@
+// A function read from a property of an object, kept in an object literal, where the program
+// assigned a class's method that uses `this` to the property (#7409).
+class Book {
+  k = 3;
+
+  page(n: number): number {
+    return n + this.k;
+  }
+}
+
+type Kind = { name: string; page: (n: number) => number };
+
+const kind: Kind = { name: "a", page: (n) => n };
+kind.page = new Book().page;
+const again = { name: "b", k: 100, page: kind.page };
+console.log(again.page(2));
