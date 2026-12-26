@@ -23,6 +23,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         freezable,              // "declarations" (with `assigned_objects`)
         disposed_explicitly,    // "declarations" (with `assigned_objects`)
         changes_held: _,        // Per function (`Hashing::function`).
+        closure_changes: _,     // Per function (`Hashing::function`).
         runs_code: _,           // Per function (`Hashing::function`).
         code_writes_values,     // "declarations" (with `code_written`)
         code_written,           // "declarations" (a flag sema infers from the hooks' bodies)
@@ -45,6 +46,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         generator_throw,        // "flags"
         nothing_slots,          // "flags"
         any_calls_throw,        // "flags"
+        refusals_caught,        // "flags"
         proxy_field_errors,     // "flags"
         any_generators,         // "flags"
         any_generator_casts,    // "flags"
@@ -292,7 +294,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         record_fills,
         generator_throw,
         nothing_slots,
-        any_calls_throw,
+        (any_calls_throw, refusals_caught),
         proxy_field_errors,
         any_generators,
         any_generator_casts,

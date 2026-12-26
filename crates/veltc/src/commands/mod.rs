@@ -10,6 +10,7 @@ mod build;
 pub(crate) mod check;
 mod clean;
 pub mod cpu;
+mod discarded_output;
 mod doc;
 mod doctor;
 mod fmt;
@@ -89,6 +90,7 @@ pub fn execute(cmd: Command) -> ExitCode {
             cpu,
             jobs,
             no_cache,
+            no_fallback,
         } => {
             let opts = test::TestOptions {
                 release,
@@ -101,6 +103,7 @@ pub fn execute(cmd: Command) -> ExitCode {
                 cpu,
                 jobs,
                 no_cache,
+                no_fallback,
             };
             return test::test_command(path.as_deref(), &opts, watch);
         }

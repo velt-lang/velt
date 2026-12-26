@@ -37,6 +37,7 @@ mod any_eq;
 mod any_eq_unboxed;
 mod any_errors;
 mod any_exact;
+mod any_field;
 mod any_fits;
 mod any_fn_props;
 mod any_generator;
@@ -55,12 +56,14 @@ mod any_known_source;
 mod any_length;
 mod any_literal;
 mod any_member;
+mod any_named_get;
 mod any_not_fn;
 mod any_nullish;
 mod any_number;
 mod any_object_fill;
 mod any_own;
 mod any_promise_cast;
+mod any_proto_key;
 mod any_proxy;
 mod any_ready;
 mod any_receiver;
@@ -78,6 +81,7 @@ mod any_to_record;
 mod any_try_set;
 mod any_tuple;
 mod any_unbox_slow;
+mod any_unbox_union;
 mod any_union_object;
 mod any_view;
 mod app_fn_values;
@@ -337,6 +341,7 @@ mod type_spelling;
 mod type_tests;
 mod types;
 mod undefined_array;
+mod undefined_union;
 mod unset_reads;
 mod upcast;
 mod view_options;
@@ -516,6 +521,9 @@ struct FnLower<'c, 'h> {
     /// The closure literal a `with`, `write` or `read` is about to call, and the read mode its
     /// code runs in.
     lock_callback: Option<(DefId, LkMode)>,
+    /// The function value of the adapter being made for a borrowed argument, which the adapter's
+    /// environment refers to and doesn't own (closure/lent_adapter.rs).
+    lent_capture: Option<crate::vir::Operand>,
     /// The owned arguments being lowered go into the caller's containers in a `read` callback
     /// (call.rs `call_def`, caller_stores.rs `keep_for_caller`).
     args_to_caller: bool,
@@ -691,6 +699,9 @@ struct FnLower<'c, 'h> {
     /// through `any` on its caller's behalf (`ANY_CALL_MODULES`): its calls through `any` throw
     /// what the callee throws, as velt_sema counts them (any_threw.rs).
     any_call_routes: bool,
+    /// Lowering a read through `any` by a name of the source that no object inherits
+    /// (any_named_get.rs `any_get_name`).
+    other_key: bool,
     /// The body of a function of a standard library module whose `catch` takes a conversion's
     /// `TypeError` (`CAST_CATCH_MODULES`), routed as in a user body (any_not_fn.rs).
     cast_routes: bool,
@@ -710,6 +721,8 @@ struct FnLower<'c, 'h> {
     held_targets: Vec<(usize, Operand)>,
     /// The `for (let …)` loops around the code (loop_cells.rs).
     for_heads: Vec<velt_sema::for_head::ForHead>,
+    /// How many loop conditions the code is in (async_fn/suspend.rs `awaits_anew`).
+    loop_conds: u32,
     /// The object the target being formed again lies in, read before the right-hand side, by the
     /// address of its HIR expression (assign_target.rs `place_after`).
     pinned_base: Option<(usize, Place)>,

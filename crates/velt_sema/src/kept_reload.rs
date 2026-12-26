@@ -279,6 +279,9 @@ pub(crate) fn reanalyze(
     if crate::body::lazy_std::too_late(&mut cx, &mut assumed) {
         return Err("std it now needs".into());
     }
+    if cx.record_views_late(&mut assumed) {
+        return Err("a view of an object as a record".into());
+    }
     crate::union_views::finish(&mut cx);
     cx.upcast_writes();
     if cx.checked_again(false).is_some() {

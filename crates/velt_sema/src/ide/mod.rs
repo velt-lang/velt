@@ -109,6 +109,7 @@ fn check_on_current_thread(
         prebuilt: None,
         // The editor asks what a body holds: it checks them.
         known: None,
+        same: None,
     });
     // As in `crate::check_with`: script variables module state refused move into `main`.
     let mut analysis = crate::script_locals::check(modules, root, |m| {
@@ -191,7 +192,7 @@ fn analyze(
     // As in `crate::check_with`: the error types of function types written without `throws`.
     let mut seeds = crate::throws::FnTypeSeeds::default();
     let mut cx = new_cx(true, &seeds, false);
-    if let Some(s) = cx.checked_again(!cx.diags.is_empty()) {
+    if let Some(s) = cx.checked_again(!cx.diags.is_empty() && !cx.only_settled_errors()) {
         seeds = s;
         cx = new_cx(true, &seeds, false);
     }
@@ -208,6 +209,8 @@ fn analyze(
         } else if !retried && crate::retry_sharing(&cx) {
             retried = true;
             cx = new_cx(false, &seeds, rounds == crate::FN_SITE_ROUNDS);
+        } else if before_kept.is_none() && cx.only_settled_errors() {
+            break;
         } else if crate::body::expr::catch_as_written::retry(&cx, &mut strict) {
             strict_catches.set(true);
             (seeds, rounds, retried) = (Default::default(), 0, false);
