@@ -1,0 +1,4 @@
+used again a closure that changes captured `n` went to another task, and the closure is still held by the task that made it: each would change a copy of its own; let go of it before, or share `n` with `shared(...)`, or give it to `spawn` where its type is a function for a copy
+given again a closure that changes captured `n` went to another task, and the closure is still held by the task that made it: each would change a copy of its own; let go of it before, or share `n` with `shared(...)`, or give it to `spawn` where its type is a function for a copy
+not used again 2
+a copy 11
