@@ -4,8 +4,8 @@
 //! It is built once into an executable in the build cache (`generate-host/<key>/host`, with its
 //! own build stamp, so a host whose generators did not change is neither compiled nor linked
 //! again) and run as a child process: a crash, an uncaught `throw` or `process.exit` in a
-//! generator ends the host, not the compiler. Without a build cache it is JIT-compiled and run
-//! by `velt __generate-host`, as `velt dev --host` runs a program.
+//! generator ends the host, not the compiler. Without a build cache, or with one that can't be
+//! written, it is JIT-compiled and run by `velt __generate-host`, as `velt dev --host` runs a program.
 
 use std::path::Path;
 use std::process::{Command, ExitCode};
@@ -105,7 +105,8 @@ fn prepare(root: &Path, src: &str, packages: Option<&vpm::PackageGraph>) -> Resu
     }
 }
 
-/// The cached executable host: `None` without a build cache.
+/// The cached executable host: `None` without a build cache, and with one nothing can be written to
+/// (a read-only disk) that has no such host yet.
 fn executable(
     root: &Path,
     src: &str,
@@ -119,6 +120,9 @@ fn executable(
     // lock, so it is never rebuilt while it runs.
     let _ = std::fs::create_dir_all(&home);
     let lock = std::fs::File::create(home.join(velt_build_cache::HOST_LOCK)).ok();
+    if lock.is_none() && !exe.is_file() {
+        return None;
+    }
     if let Some(l) = &lock {
         let _ = l.lock();
         // Used now, for the cache's collection.
