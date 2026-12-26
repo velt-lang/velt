@@ -627,6 +627,11 @@ impl FnCx<'_, '_> {
         if !casts.contains(&(from, core)) {
             casts.push((from, core));
         }
+        // What the value holds shows only at run time: a record `JSON.parse` made among them, which
+        // no view need be of, is copied entry by entry.
+        if made_dynamic(value).is_none() {
+            self.note_given_fill(h.ty);
+        }
         let record = made_dynamic(value).is_some_and(|from| {
             let from = self.cx.ty.opt_payload(from).unwrap_or(from);
             self.cx.view_record(from).is_some()

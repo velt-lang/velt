@@ -43,10 +43,12 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// [`Self::note_object_fill`] of a dynamic value given as `exp` without a cast, in the program's
+    /// [`Self::note_object_fill`] of a dynamic value given as `exp` without a cast, or cast to it
+    /// where nothing tells what it holds (`JSON.parse`'s result in a variable), in the program's
     /// own code: of any object type, or one `exp` holds as an option or a member of a union, as the
-    /// object may have more fields than the type. A cast of such an object is a view, or stops.
-    pub(super) fn note_given_fill(&mut self, exp: TyId) {
+    /// object may have more fields than the type. A cast of an object of a known type is a view, or
+    /// stops.
+    pub(crate) fn note_given_fill(&mut self, exp: TyId) {
         if self.cx.modules[self.module].is_std {
             return;
         }
