@@ -26,6 +26,8 @@ import tempfile
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 # A name that is missing: `@` and what follows a name.
 NAME = re.compile(r"@(?=[,)\]])")
+# Generated code is named by the round that asked for it, which the two checks count differently.
+ROUND = re.compile(r"(generated[/_])\d+(::|__)(__gen_r)\d+_")
 CLOSURE = re.compile(r"(___closure_\d+_)+(\.\d+)?$")
 
 # Bodies of the kind `other`, each looked at: what differs in it.
@@ -90,6 +92,8 @@ def bodies(velt, program, units, out, home):
         VELT_UNITS_MAKE="1",
         VELT_STD_SUMMARY=str(out / "all"),
         VELT_STD_SUMMARY_SHOW="std/",
+        # And what std's generators wrote for the program (`<generated>/std/...`): the writers of JSON.
+        VELT_STD_SUMMARY_ALL="1",
     )
     out.mkdir()
     subprocess.run(
@@ -98,10 +102,14 @@ def bodies(velt, program, units, out, home):
     if not (out / "all").exists():
         return None
     texts = {}
-    for f in out.glob("all.*.txt"):
+    for f in sorted(out.glob("all.*.txt")):
         # What stands beside a body (`beside: ...`) each check finds for itself.
-        lines = f.read_text(errors="replace").split("\n")
-        texts[f.name[4:-4]] = [l for l in lines if not l.startswith("beside:")]
+        lines = ROUND.sub(r"\1\2\3", f.read_text(errors="replace")).split("\n")
+        again = ROUND.sub(r"\1\2\3", f.name[4:-4])
+        # The same in several rounds: in their order.
+        while again in texts:
+            again += "+"
+        texts[again] = [l for l in lines if not l.startswith("beside:")]
     return texts
 
 
