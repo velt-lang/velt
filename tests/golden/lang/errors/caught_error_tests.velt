@@ -1,3 +1,0 @@
-// Each test that only a thrown value that is no `Error` could pass (#7066).
-function raise(v: any): void { throw v; }
-try { raise(1); } catch (e) { if (e) console.log(1); if (!e) console.log(2); if (e == null) console.log(3); if (e === undefined) console.log(4); if (Array.isArray(e)) console.log(5); if (typeof e === "string") console.log(6); if (typeof e === "object") console.log(7); const g = () => { if (typeof e !== "string") console.log(8); }; g(); const s = e ?? "none"; const t = e || "x"; }

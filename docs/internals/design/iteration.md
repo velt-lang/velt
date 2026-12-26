@@ -10,9 +10,8 @@ and `for await`. Arrays, strings, `Map`s and `Set`s are iterables, std's pull so
 file and stdin lines, WebSockets, tickers) are async iterables, and spread, `Array.from`, array
 destructuring, `new Map(src)` / `new Set(src)` and `yield*` take any iterable.
 
-Two things differ from TypeScript and shape the rest of the design. The protocol types carry a
-typed error, `E`, in place of TypeScript's return type: `Iterator<T, E>` is an iterator whose
-`next()` throws `E`. And a generator compiles to the same state machine as an async function,
+The protocol types are TypeScript's; an iterator's type doesn't say what its steps throw
+([errors](errors.md)). One thing shapes the rest of the design: a generator compiles to the same state machine as an async function,
 so a `for...of` over a direct generator call keeps the generator's state in the loop's frame
 and compiles to the instructions of a hand-written loop.
 
@@ -43,24 +42,24 @@ The protocol types live in `std/prelude/iter.velt`:
 ```ts ignore
 type IteratorResult<T> = { value: T; done: false } | { done: true };
 
-interface Iterator<T, E = never> {
-  next(): IteratorResult<T> throws E;
+interface Iterator<T, TReturn = any> {
+  next(): IteratorResult<T>;
   return(): IteratorResult<T> {           // early exit: release what the iterator holds
     return { done: true };
   }
 }
-interface Iterable<T, E = never> {
-  [Symbol.iterator](): Iterator<T, E>;
+interface Iterable<T, TReturn = any> {
+  [Symbol.iterator](): Iterator<T>;
 }
 
-interface AsyncIterator<T, E = never> {
-  next(): Promise<IteratorResult<T>, E>;
+interface AsyncIterator<T, TReturn = any> {
+  next(): Promise<IteratorResult<T>>;
   async return(): Promise<IteratorResult<T>> {
     return { done: true };
   }
 }
-interface AsyncIterable<T, E = never> {
-  [Symbol.asyncIterator](): AsyncIterator<T, E>;
+interface AsyncIterable<T, TReturn = any> {
+  [Symbol.asyncIterator](): AsyncIterator<T>;
 }
 ```
 
@@ -74,47 +73,29 @@ interface AsyncIterable<T, E = never> {
   `union_field`).
 - `value` comes first, so a result prints and serializes as in Node (`{ value: 1, done: false
   }`).
-- Errors are typed: `E` is what `next()` throws, and `for...of` rethrows it.
+- What `next()` throws leaves the `for...of`.
 - `Iterator.return()` has a default body returning `{ done: true }` (`AsyncIterator.return()`
   an `async` one), so iterators that hold nothing need not write it. TypeScript declares it
   optional (`return?()`). Loops ignore its result.
 - `[Symbol.iterator]()` of a class implementing `Iterable<T>` is declared to return
-  `Iterator<T, E>`, since an implementation matches the interface signature exactly (Velt has
+  `Iterator<T>`, since an implementation matches the interface signature exactly (Velt has
   no covariant returns). A class that does not declare `implements Iterable` may return its
   concrete iterator class, which `for...of` then calls directly.
 
-**TypeScript's spellings** (`crates/velt_sema/src/ts_protocol.rs`). TypeScript's
-`Generator<T, TReturn, TNext>`, `Iterator`, `Iterable`, `IterableIterator`, `IteratorObject` and
-the async twins take the return type second. In Velt the second argument is the error type:
-
-| Second argument | Meaning |
-|---|---|
-| `void`, `undefined`, `unknown` or `any` | dropped: `Generator<number, void>` is `Generator<number>` |
-| an error type (a class extending `Error`, a union of them, an interface, a type parameter) | `E` |
-| anything else | TypeScript's `TReturn`: an error at the annotation |
-
-The third argument of `Generator` is `TNext`, the type `next(value)` passes in (section 3); a
-third argument of the other types is dropped. `IteratorResult<T, TReturn>` with a "returns
-nothing" `TReturn` is `IteratorResult<T>`; any other `TReturn` is an error. The check of the
-second argument waits until base classes are known.
+**TypeScript's spellings** (`crates/velt_sema/src/ts_protocol.rs`). `Generator<T, TReturn, TNext>`,
+`Iterator`, `Iterable`, `IterableIterator`, `IteratorObject` and the async twins take TypeScript's
+arguments. `TReturn` may be `void`, `undefined`, `unknown` or `any`, which say that nothing is
+returned; any other one is an error at the annotation, as generators return no value. An error type
+written there is one too, with the type to write. The third argument of `Generator` is `TNext`, the
+type `next(value)` passes in (section 3); a third argument of the other types is dropped.
+`IteratorResult<T, TReturn>` with a "returns nothing" `TReturn` is `IteratorResult<T>`; any other
+`TReturn` is an error.
 
 The protocol relies on these type system features:
 
-- **Type parameter defaults** (`E = never`): the parser's `parse_generic_params` accepts
+- **Type parameter defaults** (`TReturn = any`): the parser's `parse_generic_params` accepts
   `T = Default`, and sema (`resolve.rs` `with_defaults`) fills missing arguments; a default may
   mention earlier parameters.
-- **A `throws` clause that names the interface's own type parameters.** A clause on a generic
-  interface's method may mention the interface's parameters: each member (implementation,
-  default body, override) sees it with the arguments of its own `implements`
-  (`throws/groups.rs`, `member_bound`), and a call through an `Iterator<T, E>` value throws the
-  clause substituted with the value's type arguments. This is sound because each instantiation
-  of a generic interface has its own vtables: `Iterator<string, IoError>` and
-  `Iterator<string, never>` entries never mix. HIR carries the slot's error type in
-  `InterfaceMethodDef::throws` ([hir_encodings.md](../contracts/hir_encodings.md) "Errors");
-  VIR substitutes it at `Callee::Dyn` calls.
-- **Inferring `E` from an implementation.** Matching `Iterable<i64, E>` against a class that
-  implements `Iterable<i64>` binds `E = never`: interface arguments are matched like error
-  types (`infer.rs` `match_iface_args`).
 - **Symbol method keys**: `[Symbol.iterator]` and `[Symbol.asyncIterator]` are method names, as
   `[Symbol.dispose]` is (`crates/velt_syntax/src/parser/symbol_keys.rs`).
 
@@ -122,7 +103,7 @@ The protocol relies on these type system features:
 
 `for (const x of src)` over an array, a `Map`, a string or a class with `entries()` keeps its
 own loop. When `src`'s type has a `[Symbol.iterator]()` method (a class or struct, an
-`Iterable<T, E>` value, a bounded type parameter), sema (`body/for_iter.rs`) desugars the
+`Iterable<T>` value, a bounded type parameter), sema (`body/for_iter.rs`) desugars the
 statement before checking it:
 
 ```text
@@ -132,7 +113,7 @@ statement before checking it:
   try {
     label: while (true) {
       <open@N> = false;
-      const <result@N> = <iterator@N>.next();       // throws E
+      const <result@N> = <iterator@N>.next();       // may throw
       if (<result@N>.done) { break; }
       <open@N> = true;
       const pattern = <result@N>.value;             // `let` for `for (let ...)`
@@ -149,8 +130,8 @@ statement before checking it:
   statement), and not on normal completion, `continue`, or an error thrown by `next()` itself:
   an iterator whose `next()` threw is finished, as in JavaScript.
 - Everything after the first statement is checked like source code, so the usual rules apply:
-  narrowing on `done`; typed errors (the `next()` call is an ordinary throwing call, so a
-  function containing the loop throws `E`); `try`/`finally` lowering; and ownership (the
+  narrowing on `done`; errors (the `next()` call is an ordinary call, so what it throws leaves
+  the function containing the loop); `try`/`finally` lowering; and ownership (the
   iterator is a local the block owns and drops at its end, and each `value` is moved into the
   binding).
 - The hidden names cannot be written in source and are unique per statement.
@@ -169,16 +150,15 @@ function* range(n: i64): Generator<i64> {
 
 - `function*` (and `*name()`, `static *name()`, `*[Symbol.iterator]()` methods) is a generator.
   Its declared result, or without one the `Generator<T>` its `yield`s give (velt_sema
-  `body/yield_infer.rs`), is `Generator<T, E>`, `Iterator<T, E>` or
-  `Iterable<T, E>` (or `IterableIterator<T, E>` / `IteratorObject<T, E>`, `known.rs`
-  `SYNC_RESULTS`). A written `E` is a `throws` clause; otherwise `E` is inferred from the body
-  like any `throws` (`collect/generator_sig.rs`, `body/generators.rs`). The call only creates
-  the generator and never throws.
+  `body/yield_infer.rs`), is `Generator<T>`, `Iterator<T>` or
+  `Iterable<T>` (or `IterableIterator<T>` / `IteratorObject<T>`, `known.rs`
+  `SYNC_RESULTS`). The call only creates the generator and never throws;
+  whether its steps can is `can_throw`'s answer, like any function's ([errors](errors.md)).
 - `yield` is allowed only in generators, not in an arrow inside one; `await` is not allowed in
   them; `return value` is an error (there is no `TReturn`); a bare `yield` needs
   `Generator<void>`.
-- `Generator<T, E, N>` is a prelude **class** (`std/prelude/iter.velt`) implementing
-  `Iterator<T, E>`, `Iterable<T, E>`, `IterableIterator<T, E>` and `IteratorObject<T, E>`:
+- `Generator<T, TReturn, N>` is a prelude **class** (`std/prelude/iter.velt`) implementing
+  `Iterator<T>`, `Iterable<T>`, `IterableIterator<T>` and `IteratorObject<T>`:
   `next()`, `throw(e)`, `return()`, `[Symbol.iterator]()` (returns `this`) and
   `[Symbol.dispose]()` (closes it, so `using g = gen()` works, and dropping it closes it). Its
   methods use std-only intrinsics (`generatorResume`, `generatorResumeWith`, `generatorThrow`,
@@ -215,7 +195,7 @@ function* range(n: i64): Generator<i64> {
   code, is the **resume** function `f$poll(state, cx)`. A plain resume passes a null `cx`; the
   liveness, spilling, frame-slot promotion (`velt_opt` `frame_slots`) and drop machinery apply
   unchanged. It returns `0` DONE, `1` YIELDED (the value in the result region at offset 0: the
-  `Ok` payload of `Result<T, E>` when the body throws, else `T`) or `2` THREW (the region holds
+  `Ok` payload of `Result<T>` when the body throws, else `T`) or `2` THREW (the region holds
   `Err(e)`). Each `yield` stores the value, sets the tag to its suspension `k` and returns 1.
 - `next(value)` resumes with `cx` pointing to the caller's value; the resume block of a
   `yield` of type `N` copies it from there. `throw(e)` calls the instance's throw function,
@@ -279,12 +259,11 @@ async function main() {
 
 - `async function*`, `async *name()`, `static async *name()` and
   `async *[Symbol.asyncIterator]()` are async generators. The declared result is
-  `AsyncGenerator<T, E>`, `AsyncIterator<T, E>`, `AsyncIterable<T, E>` or
-  `AsyncIterableIterator<T, E>`; a sync result on an `async function*`, or an async one on a
-  `function*`, is an error naming the fix. `E` is inferred from the body (awaited calls
-  included) or written. The body may `await` and `yield`. A call creates the generator, not a
+  `AsyncGenerator<T>`, `AsyncIterator<T>`, `AsyncIterable<T>` or
+  `AsyncIterableIterator<T>`; a sync result on an `async function*`, or an async one on a
+  `function*`, is an error naming the fix. The body may `await` and `yield`. A call creates the generator, not a
   promise: HIR `FnDef` has both `is_generator` and `is_async`.
-- `AsyncGenerator<T, E>` is a prelude class (`std/prelude/async_generator.velt`): `async
+- `AsyncGenerator<T>` is a prelude class (`std/prelude/async_generator.velt`): `async
   next()`, `async return()`, `[Symbol.asyncIterator]()` (itself), `async
   [Symbol.asyncDispose]()` (the awaited close) and `[Symbol.dispose]()` (the close without
   awaiting, also its drop), over the std-only intrinsics `asyncGeneratorResume`, `Value`,
@@ -367,15 +346,15 @@ Each std pull source is also an async iterable; the pull methods stay. The itera
 generator method, so a direct `for await` over the source embeds the generator's state in the
 caller (section 4): no allocation per item, the same runtime calls as the pull loop.
 
-| Source | How | Yields | `E` |
-|---|---|---|---|
+| Source | How | Yields |
+|---|---|---|
 | `Channel<T>` (`std/sync/channel.velt`) | `implements AsyncIterable<T>` | values until closed and drained | `never` |
-| `FileReader` (`std/fs/file_reader.velt`) | `async *lines(): AsyncGenerator<string, IoError>` | remaining lines | `IoError` |
-| `velt/process` (`std/process/stdin.velt`) | `export async function* lines()` | remaining lines of stdin | `IoError` |
-| `WebSocket` (`std/net/websocket/socket.velt`) | `implements AsyncIterable<WsMessage, IoError>` | messages until the peer closed | `IoError` |
-| `RedisSubscriber` (velt-lang/db, `packages/redis/src/subscriber.velt`) | `implements AsyncIterable<RedisMessage, RedisError>` | messages until `close()` | `RedisError` |
-| `Ticker` (`std/time/ticker.velt`) | `implements AsyncIterable<i64>` | tick numbers 1, 2, … until stopped | `never` |
-| `CopyReader` (velt-lang/db, `packages/postgres/src/copy_reader.velt`) | `implements AsyncIterable<string, PgError>` | `read()` chunks to the end | `PgError` |
+| `FileReader` (`std/fs/file_reader.velt`) | `async *lines(): AsyncGenerator<string>` | remaining lines |
+| `velt/process` (`std/process/stdin.velt`) | `export async function* lines()` | remaining lines of stdin |
+| `WebSocket` (`std/net/websocket/socket.velt`) | `implements AsyncIterable<WsMessage>` | messages until the peer closed |
+| `RedisSubscriber` (velt-lang/db, `packages/redis/src/subscriber.velt`) | `implements AsyncIterable<RedisMessage>` | messages until `close()` |
+| `Ticker` (`std/time/ticker.velt`) | `implements AsyncIterable<i64>` | tick numbers 1, 2, … until stopped |
+| `CopyReader` (velt-lang/db, `packages/postgres/src/copy_reader.velt`) | `implements AsyncIterable<string>` | `read()` chunks to the end |
 
 `FileReader` and stdin have a `lines()` method rather than being iterable themselves: a reader
 also reads bytes and chunks, so the line view is named, like Node's `filehandle.readLines()`.
@@ -387,25 +366,18 @@ one consumer's loop must not end everyone's stream; closing is an explicit `clos
 `stop()`. The generators are suspended at a `yield` whenever the loop body runs, so no
 received value is lost by a `break`.
 
-**Generator methods in dispatch groups** (`throws/groups.rs`, `collect/impls.rs`). A generator
-method implementing `[Symbol.asyncIterator](): AsyncIterator<T, E>` is checked against the
-interface with its written `E` restored into its result (a missing one is reported with
-"declare the generator's result as `AsyncIterator<T, E>`"). Generator methods are not members
-of dispatch groups: calling one never throws, and its `E` lives in the result type, so
-implementations with different error types (`IoError`, `PgError`, `RedisError`) do not merge.
+**Generator methods in dispatch groups** (`throws/groups.rs`, `collect/impls.rs`). Generator
+methods are not members of dispatch groups: calling one never throws.
 
 ### 6. Builtin iterables and TypeScript's iterator types
 
-An `extend` block defining `[Symbol.iterator](): Iterator<T, E>` makes its target implement
-`Iterable<T, E>`, and one defining `[Symbol.asyncIterator](): AsyncIterator<T, E>` makes it an
-`AsyncIterable<T, E>` (`collect/iterable.rs`: an entry in `Program::impls`, generic when the
+An `extend` block defining `[Symbol.iterator](): Iterator<T>` makes its target implement
+`Iterable<T>`, and one defining `[Symbol.asyncIterator](): AsyncIterator<T>` makes it an
+`AsyncIterable<T>` (`collect/iterable.rs`: an entry in `Program::impls`, generic when the
 block is). This applies to user blocks too, and to a generator method: one returning
-`Iterator<T, E>` is the impl's entry itself, and one returning `Generator<T, E>` gets a
+`Iterator<T>` is the impl's entry itself, and one returning `Generator<T>` gets a
 synthesized adapter (`collect/forwarders.rs` `Target::Generator`) that returns the generator as
-an `Iterator<T, E>`. A generator method implementing an interface method whose error type is
-not written must not throw (`throws/checks.rs` `iface_generator`), since the impl's `E` comes
-from the result as written, before bodies are checked; a throwing one is an error asking to
-write `E`. The prelude defines:
+an `Iterator<T>`. The prelude defines:
 
 | Type | `[Symbol.iterator]()` returns | Iterates |
 |---|---|---|
@@ -427,8 +399,8 @@ methods, and sema makes `it.map(f)` a call of `iterMap(it, f)` there, demanding 
 (`body/iter_helpers.rs`), so a program that calls none pays nothing for them; with std up front
 (`VELT_EAGER_STD`) the driver still serves these modules, and those of loops and spreads through
 `any`, on demand (`velt_sema::iteration_module`). The lazy ones
-return an `IteratorHelper<T, E>` (a prelude class holding a step closure) whose `next()` throws
-what the callbacks throw (`E`) and whose `return()` closes what it reads, as Node's does. A join
+return an `IteratorHelper<T>` (a prelude class holding a step closure) whose `next()` throws
+what the callbacks throw and whose `return()` closes what it reads, as Node's does. A join
 of such an iterator with an array or another kind of iterator (`b ? m.keys() : []`, `m?.values()
 ?? []`) is an `IteratorHelper` reading the arm it took live (`consume.rs` `iterator_join`); one
 over a map's iterator or an array has no `return()` to close, as they have none.
@@ -449,9 +421,9 @@ compaction, a pop or a clear renumbers them (`std/lang/map/layout.velt`, "Live i
 TypeScript's iterator types are prelude interfaces:
 
 ```ts ignore
-interface IterableIterator<T, E = never> extends Iterator<T, E>, Iterable<T, E> {}
-interface IteratorObject<T, E = never> extends Iterator<T, E>, Iterable<T, E> {}
-interface AsyncIterableIterator<T, E = never> extends AsyncIterator<T, E>, AsyncIterable<T, E> {}
+interface IterableIterator<T, TReturn = any> extends Iterator<T, TReturn>, Iterable<T, TReturn> {}
+interface IteratorObject<T, TReturn = any> extends Iterator<T, TReturn>, Iterable<T, TReturn> {}
+interface AsyncIterableIterator<T, TReturn = any> extends AsyncIterator<T, TReturn>, AsyncIterable<T, TReturn> {}
 ```
 
 `Generator`, `ArrayIterator` and `StringIterator` implement the first two, `AsyncGenerator` the
@@ -507,8 +479,7 @@ expressions (`ast::ExprKind::Function`); other `function` expressions are checke
 with the same parameters and body. Sema (`expr/gen_closure.rs`) checks a generator expression
 as a closure whose `FnDef` has `is_generator` (and `is_async`): its declared result is
 normalized like a `function*` declaration's, it always escapes (the generator outlives the
-call), and its parameters are owned. Its type is `(...) => R` with the body's error type as
-`E`. Lowering builds the generator object from the closure environment's captures, as for
+call), and its parameters are owned. Its type is `(...) => R`. Lowering builds the generator object from the closure environment's captures, as for
 async closures.
 
 - Each generator's state holds another reference to the captured objects (a share, not a
@@ -530,10 +501,10 @@ are properties holding generator functions, as in Node.
 
 **Iterable object literals.** `{ *[Symbol.iterator](): Generator<T> { ... } }` (or
 `[Symbol.iterator](): Iterator<T> { return ... }`, or `async *[Symbol.asyncIterator]()`) is an
-`Iterable<T, E>`. Velt's object literals are data, so a literal whose *one* member is the
+`Iterable<T>`. Velt's object literals are data, so a literal whose *one* member is the
 iterator method becomes `new IterableObject(f)` (`expr/object_method.rs`), where `f` is the
 method as a function value and `IterableObject` (`std/lang/hooks/iter.velt`;
-`AsyncIterableObject` in `async_iter.velt`) implements `Iterable<T, E>` by calling it. Each
+`AsyncIterableObject` in `async_iter.velt`) implements `Iterable<T>` by calling it. Each
 loop calls the method again, as in JavaScript. A literal implementing an interface with methods
 (`IterableIterator<T>`, with `next()` next to `[Symbol.iterator]()`) is an object of that
 interface instead, and `this` in its methods is the object.
@@ -599,8 +570,6 @@ The generator's state is embedded in the filling loop, so the only allocation is
 | `for (const x of 5)` | `` cannot iterate over a value of type `f64` ``, noting what `for...of` accepts |
 | iterating an iterator | the same, noting that the value looks like an iterator and to iterate the iterable that creates it |
 | `[Symbol.iterator](): Counter[]` | `` `[Symbol.iterator]()` must return an `Iterator<T>`, found `Counter[]` `` |
-| a loop over `Iterable<T, Read>` in a function `throws Other` | `` `f` throws `Read`, which its `throws` clause does not allow `` |
-| `next()` throwing in `implements Iterator<i64>` | `` `C.next` throws `Read`, but `Iterator.next` does not allow it `` |
 | `function* g() { yield* g(); }` | `` function `g` needs a return type annotation ``: its result would be inferred from itself |
 | `return 2;` in a generator | `a generator cannot return a value` |
 | `const x = yield 1;` without `N` | `` the value of `yield` cannot be used ``, suggesting `Generator<T, void, N>` |
@@ -608,7 +577,7 @@ The generator's state is embedded in the filling loop, so the only allocation is
 | `const r = yield* inner();` | `` the value of `yield*` cannot be used `` |
 | `yield` in a `finally` block | `` `yield` cannot be used in a `finally` block `` |
 | `break` out of a `finally` block | `` `break` cannot leave a `finally` block in a generator `` |
-| `Generator<number, string>` | `` the second type argument of `Generator` is the error type it throws, and `string` is not an error type `` |
+| `Generator<number, string>` | `` `Generator` takes no return type: `string` is TypeScript's `TReturn` `` |
 | `Generator<number, string, unknown>` | `` `Generator` takes no return type: `string` is TypeScript's `TReturn` `` |
 | `clone()` of a generator | `a generator cannot be copied` |
 | a generator passed to `spawn` | `` a generator (`Generator<i64, never>`) cannot be passed to another task `` |
@@ -622,10 +591,9 @@ and what to write.
 
 ## Compatibility
 
-- The second type argument of the protocol types is the error type, not TypeScript's
-  `TReturn`; TypeScript's "returns nothing" spellings are accepted (section 1).
-- `Generator<T, E, N>` is a class, not an interface, and `[Symbol.iterator]()` on generators
-  and builtins returns `Iterator<T, E>`, not TypeScript's `ArrayIterator<T>` / `MapIterator<T>`
+- `TReturn` may only say that nothing is returned (section 1).
+- `Generator<T, TReturn, N>` is a class, not an interface, and `[Symbol.iterator]()` on generators
+  and builtins returns `Iterator<T>`, not TypeScript's `ArrayIterator<T>` / `MapIterator<T>`
   and so on (Velt has no covariant returns).
 - A `finally` block in a generator cannot `yield`, or `break` / `continue` out of
   itself. `finally` blocks of an async generator may `await` when it is closed with `return()`;

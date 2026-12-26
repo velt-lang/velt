@@ -257,8 +257,9 @@ whether it is implemented, partly implemented, accepted or proposed.
   `keyof T`, `T[K]` and `T & U` in generic code.
 - [`Record<K, V>`](design/record.md): TypeScript object syntax over an insertion-ordered
   dictionary.
-- [Iteration, generators and `for await`](design/iteration.md): the iterator protocol with typed
-  errors.
+- [Errors](design/errors.md): every error is an `Error`, thrown values that are none, and which
+  functions can throw.
+- [Iteration, generators and `for await`](design/iteration.md): the iterator protocol.
 - [Operator overloading](design/operators.md): operators as methods with well-known symbol keys.
 - [TSX for server-side rendering](design/tsx.md) and
   [typed causes of render errors](design/jsx-render-errors.md).

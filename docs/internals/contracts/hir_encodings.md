@@ -776,6 +776,11 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   Payload variants exist only in compiler-generated enums (unions).
 
 ## Errors
+In a program every error is of the class `Error` ([design](../design/errors.md)): `throws` is
+`Some(Error)` or `None`, a catch local is an `Error`, and whether a function's code has a place for
+an error is velt_vir's `can_throw`. The rules below for unions and other classes hold for std's own
+functions with a written clause.
+
 - `FnDef::throws` is the function's error type: one type, or a union (canonical, see "Union
   types") when several can be thrown. It may mention type params (`function run<E>(f: () => T
   throws E): T throws E`); after substitution, `Some(Never)` — or a union whose members are all

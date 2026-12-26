@@ -47,9 +47,8 @@ impl FnCx<'_, '_> {
         span: Span,
         out: &mut Vec<hir::Stmt>,
     ) {
-        if self.decides_by_caught(disc, "switch", disc.span) {
-            return;
-        }
+        let caught = self.decided_by_caught(disc, "switch", disc.span);
+        let disc = caught.as_ref().unwrap_or(disc);
         // `switch (path as Route)` of a `string` compares the string (#1410).
         let plain = self.switch_string_operand(disc);
         let disc = plain.as_ref().unwrap_or(disc);

@@ -138,11 +138,10 @@ impl FnCx<'_, '_> {
         negate: bool,
         span: Span,
     ) -> hir::Expr {
-        if tag != "object"
-            && self.tests_caught(&s, &format!("`typeof` compared with \"{tag}\""), span)
-        {
-            return self.error_expr(span);
-        }
+        let s = match tag {
+            "object" => s,
+            _ => self.value_of_caught(s, &super::thrown_values::typeof_compared(tag), span),
+        };
         if self.cx.dynamic(s.ty).is_some() {
             let str_ = self.cx.ty.str_;
             let t = self.intrinsic(hir::Intrinsic::AnyTypeof, vec![s], str_, span);
