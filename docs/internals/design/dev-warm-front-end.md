@@ -104,6 +104,13 @@ don't use `this`, and a class once one does, under one name. So each counted set
 when what it names belongs in that set now (`lower/boxing/set_kinds.rs`), and where several types have
 one name, all that do. A debug compiler asks the same of every finished set.
 
+Two builds of one program can count different types and both be right. The first pass of a build from
+nothing copies an object that a later pass counts, and the copy's parts stay counted; over a start the
+object is counted from the first pass on. So a set isn't proved by comparing it with another build's, but
+by the last pass, whose code is the program's: what its facts ask for, closed from nothing, lies in the
+set. A debug compiler checks that at the end of every lowering (`lower/boxing/needed.rs`), and
+`VELT_DEBUG_COUNTED=1` prints it as `needed types`.
+
 Counted sets only grow within a lowering, so a type an edit stops needing stays counted until the
 host restarts: a representation the cold build would not pick, with the same behavior. The one
 counted fact that is behavior, whether an `RwLock`'s `read` is exclusive (`lock_exclusive`), is

@@ -391,6 +391,7 @@ fn lower_passes<'h>(
                     ice("the cycle-capable types changed after their pass closed");
                 }
                 eprintln!("velt: counted types: {}", cx.counted_names().join(", "));
+                eprintln!("velt: needed types: {}", cx.needed_names().join(", "));
                 eprintln!("velt: weak-capable types: {}", cx.weak_names().join(", "));
                 let (cycles, sites, witnesses) = cx.cycle_report();
                 eprintln!("velt: cycle-capable types: {}", cycles.join(", "));
@@ -409,6 +410,7 @@ fn lower_passes<'h>(
                 keep::report(&mut cx, &all);
                 *asked.borrow_mut() = cx.said(all, std::mem::take(&mut asked_before));
             }
+            cx.check_needed(&next);
             let mut diags = cx.nothing_clash_diagnostics();
             diags.extend(cx.too_large_diagnostics());
             diags.extend(cx.fresh_fn_diagnostics());

@@ -114,6 +114,8 @@ mod frozen_mark;
 mod kept;
 pub(crate) mod passes;
 mod view_record;
+#[cfg(test)]
+pub(crate) use boxing::needed::LEFT_OUT;
 pub use boxing::CountedSeed;
 pub use kept::{other_types, Delta, KeptLowering, Refused};
 pub use module_slot::{REFRESH, SLOT_INIT};

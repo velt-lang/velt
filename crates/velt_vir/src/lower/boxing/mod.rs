@@ -23,6 +23,7 @@ mod flags;
 mod kinds;
 mod locks;
 mod module_reach;
+mod needed;
 mod notes;
 mod reads_built;
 mod recursive;
@@ -549,7 +550,11 @@ pub(super) struct Facts {
 impl Cx<'_> {
     /// The counted types implied by this pass's facts (a superset of the current ones).
     pub(super) fn close_boxing(&mut self) -> Boxing {
-        let mut next = self.boxing.clone();
+        self.closed_from(self.boxing.clone())
+    }
+
+    /// `next` with the counted types this pass's facts ask for.
+    fn closed_from(&mut self, mut next: Boxing) -> Boxing {
         self.share_from.clear();
         self.shared_locks.clear();
         self.close_flags(&mut next);
