@@ -295,6 +295,23 @@ fn a_constant_a_gpu_function_reads_is_no_literal_edit() {
     assert_eq!(taken(&src, &edits), [false; 2]);
 }
 
+/// Nor in a function that such a one calls since an edit.
+#[test]
+fn a_literal_in_what_a_gpu_function_calls_by_now_is_no_literal_edit() {
+    let src = SHADED.replace(
+        "@gpu\n",
+        "function half(x: f32): f32 { return x * 0.5; }\n@gpu\n",
+    );
+    let edits = [
+        ("x * 0.5", "x * 0.7"),
+        ("+ 2.5", "+ half(2.5)"),
+        ("x * 0.7", "x * 0.2"),
+        ("+ half(2.5)", "+ 2.5"),
+        ("x * 0.2", "x * 0.4"),
+    ];
+    assert_eq!(taken(&src, &edits), [true, false, false, false, true]);
+}
+
 /// The rest of such a program is as any other: an edit there is one of literals alone, also after
 /// one in the `@gpu` function.
 #[test]
