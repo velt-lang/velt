@@ -69,6 +69,18 @@ pub(super) fn held<'e, F: Facts + ?Sized>(
     }
 }
 
+/// The named functions argument `a` passes as values: itself (`f`), or held inside it (`[f]`,
+/// `{ cb: f }`, `k ? f : g`). A function a closure there calls is the closure's, not passed.
+pub(super) fn passed_fns(a: &Expr) -> Vec<DefId> {
+    let mut out = vec![];
+    visit::exprs_in(a, &mut |e| {
+        if let E::FnRef(g, _) = &e.kind {
+            out.push(*g);
+        }
+    });
+    out
+}
+
 /// Is `t` a type parameter, or an array, a tuple or an optional of such?
 fn plain(ty: &Types, t: TyId) -> bool {
     match ty.kind(t) {

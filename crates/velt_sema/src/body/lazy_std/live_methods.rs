@@ -144,6 +144,13 @@ pub(super) fn open_methods(cx: &mut Ctx) {
     }
 }
 
+impl crate::body::lazy_std::Lazy {
+    /// Has the walk made every method of the live classes live?
+    pub(crate) fn every_method_live(&self) -> bool {
+        self.live.all_methods
+    }
+}
+
 /// Is every method of a live class live: does lowering give the `any` tables their member
 /// slots (`any::dyn_members`, which lists every class's), or does `VELT_LIVE_ALL_METHODS` ask?
 pub(super) fn every_method(cx: &Ctx) -> bool {

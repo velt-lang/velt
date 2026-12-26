@@ -95,7 +95,7 @@ impl FnCx<'_, '_> {
         self.f.any_try_off = try_off;
         if catch.is_some() {
             if std::mem::replace(&mut self.f.any_off_seen, off_seen) {
-                self.cx.any_off_catches.insert(span);
+                self.cx.note_place(|p| p.catches_off.push(span));
             }
             self.close_try_kept();
         }
@@ -184,7 +184,7 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> (Option<LocalId>, hir::Block) {
         if !self.cx.scopes[self.module].is_std {
-            self.cx.catch_spans.insert(span);
+            self.cx.note_place(|p| p.catches.push(span));
             self.cx.fn_sites.takes_errors = true;
         }
         let read = pat.is_some_and(|p| match &p.kind {

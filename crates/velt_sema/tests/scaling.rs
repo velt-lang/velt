@@ -23,6 +23,8 @@ mod concat_operands;
 mod copy_flow;
 #[path = "scaling/crossing_rounds.rs"]
 mod crossing_rounds;
+#[path = "scaling/dropped_interfaces.rs"]
+mod dropped_interfaces;
 #[path = "scaling/held_stores.rs"]
 mod held_stores;
 #[path = "scaling/held_types.rs"]
@@ -35,6 +37,8 @@ mod keyed_stores;
 mod left_out_fields;
 #[path = "scaling/literal_receivers.rs"]
 mod literal_receivers;
+#[path = "scaling/lock_summaries.rs"]
+mod lock_summaries;
 #[path = "scaling/locked_generators.rs"]
 mod locked_generators;
 #[path = "scaling/made_again.rs"]

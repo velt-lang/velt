@@ -120,17 +120,26 @@ pub(super) struct Remembered<'a, 'c, 'm> {
 impl Facts for Remembered<'_, '_, '_> {
     fn inert(&mut self, t: TyId) -> bool {
         let cx = &mut *self.cx;
-        *(self.facts.inert.entry(t)).or_insert_with(|| Facts::inert(cx, t))
+        *(self.facts.inert.entry(t)).or_insert_with(|| {
+            crate::check_work::add_lock_steps(1);
+            Facts::inert(cx, t)
+        })
     }
 
     fn holds_promise(&mut self, t: TyId) -> bool {
         let cx = &mut *self.cx;
-        *(self.facts.promise.entry(t)).or_insert_with(|| Facts::holds_promise(cx, t))
+        *(self.facts.promise.entry(t)).or_insert_with(|| {
+            crate::check_work::add_lock_steps(1);
+            Facts::holds_promise(cx, t)
+        })
     }
 
     fn holds_shared(&mut self, t: TyId) -> bool {
         let cx = &mut *self.cx;
-        *(self.facts.shared.entry(t)).or_insert_with(|| Facts::holds_shared(cx, t))
+        *(self.facts.shared.entry(t)).or_insert_with(|| {
+            crate::check_work::add_lock_steps(1);
+            Facts::holds_shared(cx, t)
+        })
     }
 
     fn structured_clone(&self) -> Option<DefId> {

@@ -255,7 +255,7 @@ pub(crate) fn demand_proxy(cx: &mut Ctx) {
     cx.hook_fn(&HOOKS[hook_index::any_string], Span::default());
     cx.hook_fn(&HOOKS[hook_index::any_concat_text], Span::default());
     cx.note_dyn_members(None);
-    cx.members_asked = true;
+    cx.fills_early.members_asked = true;
 }
 
 impl Ctx<'_> {
@@ -282,6 +282,7 @@ impl Ctx<'_> {
         self.object_impls.views.record_stopped = assumed.record_stopped.clone();
         self.object_impls.views.extends = assumed.view_extends && !assumed.no_views;
         self.object_impls.views.no_fills = assumed.no_fills;
+        self.fills_early.start(assumed.fills_late);
         self.object_impls.views.absent = assumed.deleted.clone();
         // `VELT_NO_OBJECT_VIEWS=1` (for the tests): as with none accepted.
         let off = std::env::var_os("VELT_NO_OBJECT_VIEWS").is_some_and(|v| v == "1");
