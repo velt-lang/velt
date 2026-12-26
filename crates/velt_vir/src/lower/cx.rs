@@ -229,6 +229,9 @@ pub(super) struct Cx<'h> {
     pub(super) known_calls: Option<std::rc::Rc<super::known_calls::KnownCalls>>,
     /// What direct callees write, once asked (callee_stores.rs).
     pub(super) callee_stores: FxHashMap<u32, Option<std::rc::Rc<super::callee_stores::Stores>>>,
+    /// The functions built with each answer about what a function writes; `None` stands for a
+    /// question outside of any (kept_answers.rs `Cx::note_reader`).
+    pub(super) readers: FxHashMap<kept::About, FxHashSet<Option<FuncId>>>,
     /// Whether each tuple a function returns is one it just made, once asked (plain_tuples.rs).
     pub(super) plain_returns: FxHashMap<DefId, bool>,
     /// Whether a function returns nothing but tuple literals, once asked (apart_returns.rs).
