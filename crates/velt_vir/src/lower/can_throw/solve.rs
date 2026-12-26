@@ -145,6 +145,7 @@ impl<'p, 't> Solver<'p, 't> {
     fn read(&mut self, missed: &BTreeSet<DefId>) {
         let p = self.p;
         let traps = p.proxy_field_errors && p.types.one_error.is_some();
+        self.out.runs_traps = traps || !self.views.is_empty();
         for (i, def) in p.defs.iter().enumerate() {
             let d = DefId(i as u32);
             match def {

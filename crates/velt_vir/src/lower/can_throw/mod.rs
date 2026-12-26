@@ -121,6 +121,8 @@ pub(super) struct CanThrow {
     promises: Option<Vec<TyId>>,
     /// What a proxy may stand in for, by which this was found.
     standing: Standing,
+    /// May a field's read or write throw at all in this program? Else `standing` says nothing.
+    runs_traps: bool,
     /// The function types asked about so far.
     values: RefCell<FxHashMap<TyId, bool>>,
 }

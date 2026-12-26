@@ -93,6 +93,6 @@ impl Cx<'_> {
         seeded: Option<Standing>,
     ) {
         self.standing = seeded.unwrap_or_else(|| self.find_standing(record::between()));
-        self.can_throw = c.filter(|c| c.standing == self.standing);
+        self.can_throw = c.filter(|c| !c.runs_traps || c.standing == self.standing);
     }
 }

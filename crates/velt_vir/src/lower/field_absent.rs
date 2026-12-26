@@ -85,7 +85,6 @@ impl FnLower<'_, '_> {
             return Some(gives);
         }
         let proxy = self.cx.proxiable(bt) && !self.is_spread_source(base);
-        let proxy = proxy && !self.is_new_this(base);
         proxy.then(|| self.proxy_field_present(base, bt, *index))
     }
 

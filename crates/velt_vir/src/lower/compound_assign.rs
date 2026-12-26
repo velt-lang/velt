@@ -22,8 +22,7 @@ impl FnLower<'_, '_> {
         if let hir::ExprKind::Field { base, index, .. } = &place.kind {
             let bty = self.sub(base.ty);
             self.cx.note_proxy_read(bty, *index);
-            let trapped = self.cx.proxiable(bty) && !self.is_new_this(base);
-            if trapped && !self.is_unit_field(bty, *index) {
+            if self.cx.proxiable(bty) && !self.is_unit_field(bty, *index) {
                 return self.proxy_compound(op, place, (base, *index), value);
             }
         }

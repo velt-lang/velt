@@ -18,7 +18,7 @@ use velt_sema::hir::{self, DefId, LocalId, TyId, TyKind};
 
 use super::flags::FlagScan;
 use super::{ice, Cx, FnLower, ScopeKind, Work};
-use crate::vir::{self, Function, Operand, Place, Ty};
+use crate::vir::{self, Function, Operand, Place, Rvalue, Ty};
 
 impl FnLower<'_, '_> {
     /// The concrete class type when `def` is that class's own constructor.
@@ -33,18 +33,20 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// Is `e` the `this` of the constructor being lowered: a new object, which no proxy stands in
-    /// for (a constructor can't return another one)?
-    pub(super) fn is_new_this(&self, e: &hir::Expr) -> bool {
-        self.ctor_self.is_some()
-            && self.init_locals.is_none()
-            && matches!(e.kind, hir::ExprKind::Local(LocalId(0), _))
-    }
-
-    /// Is `p` the pointer that [`is_new_this`](Self::is_new_this)?
-    pub(super) fn is_new_this_place(&self, p: &Place) -> bool {
+    /// Is `p` the `this` of the constructor being lowered: a new object, which no proxy stands in
+    /// for (a constructor can't return another one)? can_throw/ says that its fields run no trap.
+    pub(super) fn is_new_this(&self, p: &Place) -> bool {
         let this = self.info.first().and_then(|i| i.vir);
         self.ctor_self.is_some() && this == Some(p.local) && p.proj.is_empty()
+    }
+
+    /// `v`, the value of the class or object a field is read or written of, in a temporary; the
+    /// constructor's `this` as it is, by which [`proxy_split`](Self::proxy_split) knows it.
+    pub(super) fn object_ptr(&mut self, v: Operand) -> Operand {
+        match &v {
+            Operand::Copy(p) if self.is_new_this(p) => v,
+            _ => self.rvalue_temp(Ty::Ptr, Rvalue::Use(v)),
+        }
     }
 
     /// The constructor `super(...)` calls in a constructor of class `ty`, if any.
