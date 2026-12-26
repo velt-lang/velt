@@ -1,0 +1,20 @@
+// A field of an object that a task's async closure captured is written after the `spawn` that gave the
+// task its copy: it would go on with the old value, where Node has the one object. A plain object and
+// an instance of a class.
+class Config {
+  v = 1;
+}
+
+async function main() {
+  const plain = { v: 1 };
+  const a = spawn(async (): Promise<number> => plain.v);
+  plain.v = 7;
+
+  const made = new Config();
+  const b = spawn(async (): Promise<number> => made.v);
+  made.v = 7;
+
+  console.log(await a, await b);
+}
+
+main();

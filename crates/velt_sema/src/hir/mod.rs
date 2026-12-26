@@ -1,6 +1,5 @@
-//! HIR: fully name-resolved, type-checked, ownership-annotated program.
-//! Produced by `velt_sema::check`, consumed by `velt_vir::lower`.
-//! CONTRACT FILE — maintainer-owned (see docs/internals/contracts/README.md).
+//! HIR: fully name-resolved, type-checked, ownership-annotated program. Produced by `velt_sema::check`, consumed
+//! by `velt_vir::lower`. CONTRACT FILE — maintainer-owned (see docs/internals/contracts/README.md).
 //!
 //! Sections marked "M1" are frozen. Sections marked "M2+ draft" exist so downstream code can be
 //! written against them, but they may still change at a milestone boundary.
@@ -151,6 +150,18 @@ pub enum TyKind {
 
 // ─────────────────────────── Program & defs ───────────────────────────
 
+/// How a program calls a function of std that a prebuilt object the build links defines
+/// (`Program::entries`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Entry {
+    /// A plain function (`velt_obj_…`).
+    Plain,
+    /// One that takes its caller's site as its last parameter.
+    Sites,
+    /// A prebuilt hook (`velt_hook_…`), in a check by units, whose std has the hook itself.
+    Hook,
+}
+
 #[derive(Clone, Debug)]
 pub struct Program {
     pub types: TyTable,
@@ -187,14 +198,13 @@ pub struct Program {
     /// Closures lent to a callee that may keep them (velt_sema `ownership/kept_closures.rs`): where
     /// functions are compared, all it keeps of one is one function (#1417). Additive.
     pub kept_closures: HashSet<DefId>,
-    /// The object types (`Def::Adt`) whose values may be frozen at run time (#2623): a type
-    /// `Object.freeze` is given a value of that the program writes, or whose values reach
-    /// `Object.isFrozen`, and the types sharing its storage (`same_layout`). Each is a counted
-    /// object (hir_encodings.md "Sharing") with a frozen mark in its count word (rt_abi.md
-    /// "Counted objects", `RC_FROZEN`), set by `Intrinsic::Freeze` and read by
-    /// `Intrinsic::IsFrozen`; sema checks each field write `o.f = v` of one against the mark.
-    /// It may be weak-capable (its weak release masks the mark), never lock-set. A fact of the
-    /// whole program, kept out of the definitions (#2943).
+    /// The object types (`Def::Adt`) whose values may be frozen at run time (#2623): a type `Object.freeze`
+    /// is given a value of that the program writes, or whose values reach `Object.isFrozen`, and the types
+    /// sharing its storage (`same_layout`). Each is a counted object (hir_encodings.md "Sharing") with a
+    /// frozen mark in its count word (rt_abi.md "Counted objects", `RC_FROZEN`), set by `Intrinsic::Freeze`
+    /// and read by `Intrinsic::IsFrozen`; sema checks each field write `o.f = v` of one against the mark.
+    /// It may be weak-capable (its weak release masks the mark), never lock-set. A fact of the whole
+    /// program, kept out of the definitions (#2943).
     pub freezable: HashSet<DefId>,
     /// The classes the program calls `x[Symbol.dispose]()` on (`body/expr/dispose_call.rs`).
     pub disposed_explicitly: HashSet<DefId>,
@@ -216,16 +226,15 @@ pub struct Program {
     /// One of those reported by itself changes `this` alone: an arrow in a field of its object. The
     /// two hold each other, so the transfer says how it is handed over (velt_vir transfer_map.rs).
     pub own_object_changes: bool,
-    /// The functions that may run code of the program not known where they are called (a
-    /// conversion of a value that may be an object, an operation on an `any`, a call of a
-    /// function value, an `await`, or a call of such a function), and the classes and structs
-    /// whose objects such code may write: those with a hook (`toString`, `valueOf`,
-    /// `[Symbol.toPrimitive]`, `toJSON`, the inspect hook) whose `this` is inferred `BorrowMut`
-    /// (declared by them, a base or a subclass), those of the params a function value writes,
-    /// and those whose objects either may reach below them (`crate::ownership::exclusive`
-    /// runs_code.rs `code_written`). Such a function may change an object of such a class it
-    /// borrows through that code, while sema infers the parameter unchanged: lowering marks no
-    /// such parameter read-only (velt_vir `param_attrs.rs`, #4475, #4580).
+    /// The functions that may run code of the program not known where they are called (a conversion of a
+    /// value that may be an object, an operation on an `any`, a call of a function value, an `await`, or a
+    /// call of such a function), and the classes and structs whose objects such code may write: those with
+    /// a hook (`toString`, `valueOf`, `[Symbol.toPrimitive]`, `toJSON`, the inspect hook) whose `this` is
+    /// inferred `BorrowMut` (declared by them, a base or a subclass), those of the params a function value
+    /// writes, and those whose objects either may reach below them (`crate::ownership::exclusive`
+    /// runs_code.rs `code_written`). Such a function may change an object of such a class it borrows
+    /// through that code, while sema infers the parameter unchanged: lowering marks no such parameter
+    /// read-only (velt_vir `param_attrs.rs`, #4475, #4580).
     ///
     /// Code known where it is called counts too when it changes a param it only borrows (a
     /// closure's, one written through an upcast): the caller may hold the same object in another
@@ -254,9 +263,8 @@ pub struct Program {
     /// `any` values, hir_encodings.md "Spreads and conversions in generic bodies"): lowering's
     /// `AnyTo` of a record to an object type builds the object from the record's entries. Additive.
     pub record_fills: bool,
-    /// What each function says of itself as a value, by `FnDef::span`: a closure made from
-    /// another to fit a function type has the span of the one it stands for, so it reads the
-    /// same. Additive.
+    /// What each function says of itself as a value, by `FnDef::span`: a closure made from another to fit a
+    /// function type has the span of the one it stands for, so it reads the same. Additive.
     pub fn_shapes: HashMap<velt_common::Span, FnShape>,
     /// The program's module state (module-level `let`s), `None` when it has none
     /// (hir_encodings.md "Module state").
@@ -273,6 +281,11 @@ pub struct Program {
     /// too (`Dyn(object, [])`), with the same representation and tables as `any`.
     pub object: Option<DefId>,
     pub function: Option<DefId>,
+    /// The operations that throw by themselves, not as a call of a function that does: a `throw`,
+    /// a write a proxy's trap or a view's source refuses, a read whose trap throws, a
+    /// `JSON.stringify` of a value whose `toJSON` does, a closed handle given to C. A call of a
+    /// function value isn't one: its type says what it throws. Additive.
+    pub throwing_ops: HashSet<Span>,
     /// The spans of the `super.m(args)` calls (hir_encodings.md "Classes"): each is a
     /// `Callee::Def` call of the base implementation with `this` as `args[0]`, which JavaScript
     /// makes without reading `m` from `this` (so no proxy trap runs, typed proxies, #823).
@@ -288,9 +301,8 @@ pub struct Program {
     /// after U+0001 as lowering keeps them, the `stdUsed` names the check alone decides
     /// (`lazy_std::program_notes`).
     pub any_call_names: Vec<String>,
-    /// The program may call a generator's `throw()` (hir_encodings.md "Generators"): a
-    /// generator's resume function then also handles an error thrown in at each `yield`;
-    /// otherwise it has no code for that.
+    /// The program may call a generator's `throw()` (hir_encodings.md "Generators"): a generator's resume
+    /// function then also handles an error thrown in at each `yield`; otherwise it has no code for that.
     pub generator_throw: bool,
     /// The program's own code converts a literal `null` or `undefined` to a type that may not
     /// hold it (`null!`, `null as any`; hir_encodings.md "A nothing in a slot"): the targets of
@@ -303,10 +315,9 @@ pub struct Program {
     /// The program writes or calls through `any` in a `try` with a `catch`: a value or an argument
     /// of the wrong type is refused with its `TypeError` there (velt_vir `any_errors.rs`, #6622).
     pub refusals_caught: bool,
-    /// A user body counts a typed proxy's field read or write as throwing what its trap throws
-    /// (#4396, velt_sema `FnCx::proxy_field_src`): velt_vir then routes those reads' and writes'
-    /// errors (`lower/proxy_routed.rs`). Never in a program whose proxies all have an empty
-    /// handler. Additive.
+    /// A user body counts a typed proxy's field read or write as throwing what its trap throws (#4396,
+    /// velt_sema `FnCx::proxy_field_src`): velt_vir then routes those reads' and writes' errors
+    /// (`lower/proxy_routed.rs`). Never in a program whose proxies all have an empty handler. Additive.
     pub proxy_field_errors: bool,
     /// A value of the program's that converts to `any` may hold a generator (a `Generator` or an
     /// `AsyncGenerator`: itself, or in a field, an element, a type argument, an implementation of
@@ -339,11 +350,10 @@ pub struct Program {
     /// The generic interface methods called with type arguments of their own through tables:
     /// only their vtable slots hold instantiation tables (hir_encodings.md). Additive.
     pub generic_dyn_methods: HashSet<String>,
-    /// The generic function types' interfaces whose method doesn't mention the interface's type
-    /// parameters and whose own type parameters are bounded only by string types: all their
-    /// instances share one list of a call's type arguments, and an instance converts to another
-    /// as the same value where sema opens it (hir_encodings.md "Generic function values").
-    /// Additive.
+    /// The generic function types' interfaces whose method doesn't mention the interface's type parameters
+    /// and whose own type parameters are bounded only by string types: all their instances share one list
+    /// of a call's type arguments, and an instance converts to another as the same value where sema opens
+    /// it (hir_encodings.md "Generic function values"). Additive.
     pub arg_free_generic_fns: HashSet<DefId>,
     /// Closures each evaluation of which is a new function value where JavaScript has one
     /// function, and the conversions of function values to other function types (#943,
@@ -363,6 +373,11 @@ pub struct Program {
     /// word, a nullable reference to std's `ExtraKeys` (std/lang/hooks/extra_keys.velt), which
     /// a conversion fills with the source's other keys and the `any` slots read. Additive.
     pub extra_keys: Vec<DefId>,
+    /// Per class whose instances a literal of such a type spreads (`{ ...p }`), though its type hides
+    /// some of their keys (a `private` field, one a subclass adds; #6860): the method copying them all
+    /// into a new object, an `any`, whether an instance of just that class has a hidden one, and the names of
+    /// those. Additive.
+    pub whole_copies: HashMap<DefId, (DefId, bool, Vec<String>)>,
     /// The object and record types held as `any`, which objects of those types may come from.
     pub extra_sources: Vec<TyId>,
     /// Value types whose promises, whatever they reject with, are one type (a type parameter: all).
@@ -394,7 +409,7 @@ pub struct Program {
     pub unchecked: HashSet<DefId>,
     /// Std's functions the build calls in its prebuilt object, and whether each takes its caller's
     /// site (hir_encodings.md "Entries"), and the facts that object notes. Additive.
-    pub entries: HashMap<DefId, bool>,
+    pub entries: HashMap<DefId, Entry>,
     pub entry_facts: Vec<String>,
     /// The hooks lowering may call (velt_common `hook_demand.rs`): those the constructs of live
     /// code demand, and those no construct lists (hir_encodings.md "Unchecked definitions").

@@ -7,7 +7,7 @@ use velt_common::Diagnostic;
 
 use super::Facts;
 use crate::ctx::Ctx;
-use crate::hir::DefId;
+use crate::hir::{self, DefId};
 
 /// Why a function may reach module state: the `let` or kept `const` it uses, or that it calls a
 /// function value whose body is not known; with the next of the calls that lead there (`None`:
@@ -75,6 +75,47 @@ pub(super) fn propagate(facts: &FxHashMap<DefId, Facts>) -> FxHashMap<DefId, Rea
         }
     }
     reach
+}
+
+/// Does none of the callbacks `withs`, the functions exported to C and those C calls run code that
+/// uses module state? Only the bodies they reach are looked at. `false` when one is a function
+/// value whose body is not known.
+pub(super) fn none_reaches<'e>(
+    cx: &Ctx,
+    facts: &FxHashMap<DefId, Facts>,
+    im: &crate::replaced_holders::implicit::Implicit,
+    withs: impl Iterator<Item = &'e hir::Expr>,
+) -> bool {
+    let mut todo: Vec<DefId> = (cx.c_exports.iter().map(|e| e.def))
+        .chain(cx.c_thunks.iter().map(|t| t.0))
+        .chain(cx.any_thread_callbacks.iter().map(|c| c.0))
+        .collect();
+    for cb in withs {
+        match &cb.kind {
+            hir::ExprKind::Closure(d) | hir::ExprKind::FnRef(d, _) => todo.push(*d),
+            _ => return false,
+        }
+    }
+    let mut seen: FxHashSet<DefId> = FxHashSet::default();
+    let mut generators = false;
+    while let Some(d) = todo.pop() {
+        let Some(f) = facts.get(&d).filter(|_| seen.insert(d)) else {
+            continue;
+        };
+        super::count_work(f.edges.len());
+        if f.direct.is_some() {
+            return false;
+        }
+        todo.extend(&f.edges);
+        for &t in &f.tys {
+            todo.extend(im.hooks_reached(cx, t));
+        }
+        if f.resumes && !generators {
+            generators = true;
+            todo.extend(&im.generators);
+        }
+    }
+    true
 }
 
 /// Every module state variable the code from `todo` may reach (along the edges), so a

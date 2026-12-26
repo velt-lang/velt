@@ -132,6 +132,13 @@ impl FnCx<'_, '_> {
             }
             _ => f,
         };
+        // With one error type for every function (`throws::common`) it may throw: the lock is
+        // released and the error leaves the call.
+        if let TyKind::FnPtr { throws, .. } = *self.cx.ty.kind(f.ty) {
+            if throws != self.cx.ty.never {
+                self.throw_by_value(throws, span);
+            }
+        }
         let ret = match self.cx.ty.kind(f.ty).clone() {
             TyKind::FnPtr { params, ret, .. } if params == [value] => ret,
             TyKind::Error => return self.error_expr(span),

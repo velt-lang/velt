@@ -207,10 +207,7 @@ impl Supervisor {
             Outcome::Swapped(functions, files) => {
                 self.watcher
                     .set(files.into_iter().chain(manifest), &snapshot);
-                let plural = if functions == 1 { "" } else { "s" };
-                crate::style::line(format_args!(
-                    "velt dev: hot-swapped {functions} function{plural} in {ms} ms"
-                ));
+                crate::style::line(format_args!("velt dev: {} in {ms} ms", swapped(functions)));
             }
             Outcome::Restarted(reason, files) => {
                 self.watcher
@@ -553,6 +550,16 @@ impl Supervisor {
 
 /// How long a host whose reload channel failed gets to finish exiting.
 const LOST_HOST_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// What a save that swapped in `functions` functions did. With 0 it says that no function differs from
+/// the running one (a comment changed), so that it doesn't read as an edit that was left out.
+fn swapped(functions: usize) -> String {
+    match functions {
+        0 => "hot-swapped 0 functions (the code is the same)".into(),
+        1 => "hot-swapped 1 function".into(),
+        n => format!("hot-swapped {n} functions"),
+    }
+}
 
 /// What `velt dev` says when the running host ended (`status`) or stopped answering (`None`)
 /// during a reload.

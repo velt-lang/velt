@@ -1,0 +1,15 @@
+// An object held by a field that a write through `any` filled takes the field's optional member,
+// which it lacks, written through another `any` (#7321).
+
+type P = { id: number; tag?: string };
+
+class S {
+  held: P = { id: 0 };
+}
+
+const s = new S();
+const set: any = s;
+set.held = { id: 1, x: 2 };
+const held: any = s.held;
+held.tag = "a";
+console.log(held.tag, held.id);

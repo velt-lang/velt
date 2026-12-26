@@ -88,8 +88,10 @@ export class Layout {
   /** Is it a number, or `... n more items` (an entry of plain text alone)? */
   eNumber: bool = false;
   eMore: bool = false;
-  /** Raw line breaks in the last container read (exact only). */
+  /** In the last container read, of a value with pieces: raw line breaks (exact only). */
   nodeBreaks: u64 = 0;
+  /** And the columns of the brackets left off around its errors. */
+  nodeBrackets: u64 = 0;
   /**
    * How many containers the scanner is in, and the nesting of the last one it opened, in
    * preorder (Node's `ctx.currentDepth`, which `closeContainer` compares to a container's own).
