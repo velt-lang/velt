@@ -8,6 +8,7 @@ use velt_sema::hir::{self, Def, DefId, Mentions, Program, TyId, TyKind, TyTable}
 
 use super::super::any_proxy::PRELUDE_PROXY;
 use super::super::array_view_ops::STABLE_SORT;
+use super::promises::Walked;
 use super::types::{alike, fill, Binds};
 use super::{may_throw, scan, CanThrow, Made, Source, CHAIN};
 
@@ -16,7 +17,7 @@ const MOST: usize = 24;
 
 /// What an answer is of.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Node {
+pub(super) enum Node {
     Fn(DefId),
     Slot(DefId, u32),
     /// The body of an async function, for all its instances.
@@ -33,9 +34,16 @@ enum Node {
 }
 
 pub(super) struct Solver<'p, 't> {
-    p: &'p Program,
-    types: &'t mut TyTable,
-    out: CanThrow,
+    pub(super) p: &'p Program,
+    pub(super) types: &'t mut TyTable,
+    pub(super) out: CanThrow,
+    /// What each body calls and makes for promises.rs, and the functions in tables.
+    pub(super) walked: Vec<(Node, Walked)>,
+    pub(super) tabled: FxHashSet<DefId>,
+    /// Those an earlier pass found to throw where nothing was found in them.
+    pub(super) missed: BTreeSet<DefId>,
+    /// The bodies that `await` a promise, with the type of its value.
+    awaits: Vec<(TyId, Node)>,
     /// What throws in each function that may, and in the first values of each class's fields.
     sources: Vec<(Node, Vec<Source>)>,
     /// The functions whose answer is for any type arguments: members of a slot, async functions.
@@ -53,12 +61,12 @@ pub(super) struct Solver<'p, 't> {
     /// std's `anyLooseEq` (`Scan::loose_eq`).
     loose_eq: Option<DefId>,
     /// Does the program have std's `Proxy`?
-    proxies: bool,
+    pub(super) proxies: bool,
     /// Who throws when the node does.
     then: FxHashMap<Node, Vec<Node>>,
     /// The function types asked about.
     values: FxHashSet<TyId>,
-    yes: FxHashSet<Node>,
+    pub(super) yes: FxHashSet<Node>,
     work: Vec<Node>,
 }
 
@@ -69,6 +77,10 @@ impl<'p, 't> Solver<'p, 't> {
             p,
             types,
             out: CanThrow::default(),
+            walked: vec![],
+            tabled: FxHashSet::default(),
+            missed: BTreeSet::new(),
+            awaits: vec![],
             sources: vec![],
             fixed: FxHashSet::default(),
             by: FxHashMap::default(),
@@ -96,10 +108,30 @@ impl<'p, 't> Solver<'p, 't> {
 
     pub(super) fn solve(mut self, missed: &BTreeSet<DefId>) -> CanThrow {
         self.read(missed);
+        self.missed.clone_from(missed);
         self.find_by();
         self.find_made();
         self.edges();
         self.spread();
+        // A body that awaits a promise of some type throws where those reject, which another body
+        // that throws may be the first to do.
+        loop {
+            self.find_promises();
+            let mut again = false;
+            for (v, n) in std::mem::take(&mut self.awaits) {
+                match self.out.promise(self.p, self.types, v) {
+                    true => {
+                        again |= !self.yes.contains(&n);
+                        self.yes(n);
+                    }
+                    false => self.awaits.push((v, n)),
+                }
+            }
+            if !again {
+                break;
+            }
+            self.spread();
+        }
         self.finish()
     }
 
@@ -127,7 +159,7 @@ impl<'p, 't> Solver<'p, 't> {
                         .flatten()
                         .is_some_and(velt_common::std_hooks::prebuilt::entry_module);
                     let mut raw = vec![];
-                    let mut found = self.body(|w| {
+                    let mut found = self.body(Node::Fn(d), |w| {
                         w.traps = traps;
                         w.block(&f.body.block);
                         raw = std::mem::take(&mut w.raw);
@@ -175,13 +207,13 @@ impl<'p, 't> Solver<'p, 't> {
                 Def::Adt(a) => {
                     let firsts = a.fields.iter().filter_map(|f| f.default.as_ref());
                     let firsts = firsts.chain(a.inherited_inits.iter().map(|i| &i.init));
-                    let found = self.body(|w| firsts.for_each(|e| w.value(e)));
+                    let found = self.body(Node::Inits(d), |w| firsts.for_each(|e| w.value(e)));
                     if !found.is_empty() {
                         self.sources.push((Node::Inits(d), found));
                     }
                     self.table(d, a);
                 }
-                Def::Global(g) => _ = self.body(|w| w.value(&g.init)),
+                Def::Global(g) => _ = self.body(Node::Inits(d), |w| w.value(&g.init)),
                 _ => {}
             }
         }
@@ -208,6 +240,7 @@ impl<'p, 't> Solver<'p, 't> {
             };
             for (s, &m) in imp.methods.iter().enumerate() {
                 self.fixed.insert(m);
+                self.tabled.insert(m);
                 // With an error type of its own for each function, one that isn't async throws
                 // nothing in a promise's slot: velt_sema refuses it.
                 let one = p.types.one_error.is_some();
@@ -253,13 +286,15 @@ impl<'p, 't> Solver<'p, 't> {
     }
 
     /// Reads a body or a value: its sources, and the functions it makes values.
-    fn body(&mut self, read: impl FnOnce(&mut scan::Scan<'_, '_>)) -> Vec<Source> {
+    fn body(&mut self, of: Node, read: impl FnOnce(&mut scan::Scan<'_, '_>)) -> Vec<Source> {
         let mut w = scan::Scan::new(self.p);
         w.views = Some(&self.views);
         w.loose_eq = self.loose_eq;
+        w.walked = (self.p.types.one_error.is_some()).then(Walked::default);
         read(&mut w);
         let (made, closures, found) = (w.made, w.closures, w.found);
         self.out.plain.extend(w.addresses);
+        self.walked.extend(w.walked.map(|w| (of, w)));
         for (d, targs, t) in made {
             self.made.push((t, d, Some(targs)));
         }
@@ -334,6 +369,7 @@ impl<'p, 't> Solver<'p, 't> {
         if self.p.types.one_error.is_some() {
             for (s, &m) in a.vtable.iter().enumerate() {
                 self.fixed.insert(m);
+                self.tabled.insert(m);
                 if !quiet_call(self.p, m) {
                     let s = s as u32;
                     self.same(Node::Slot(slot_class(self.p, d, s), s), Node::Fn(m));
@@ -383,9 +419,12 @@ impl<'p, 't> Solver<'p, 't> {
                 return self.by.get(&Node::Inits(*d)).cloned().unwrap_or_default()
             }
             Source::Inits(d, Some(targs)) => (Node::Inits(*d), targs),
-            Source::Always | Source::Body(_) | Source::Getter | Source::Text | Source::Slot(..) => {
-                return vec![]
-            }
+            Source::Always
+            | Source::Body(_)
+            | Source::Promise(_)
+            | Source::Getter
+            | Source::Text
+            | Source::Slot(..) => return vec![],
         };
         let by = self.by.get(&n).cloned().unwrap_or_default();
         let binds: Binds = targs.iter().map(|&t| Some(t)).collect();
@@ -531,7 +570,7 @@ impl<'p, 't> Solver<'p, 't> {
         self.run_by_std();
         for (n, found) in std::mem::take(&mut self.sources) {
             if super::ask::explains() {
-                if let Node::Fn(d) = n {
+                if let Node::Fn(d) | Node::Body(d) = n {
                     if let Def::Fn(f) = self.p.def(d) {
                         let of: Vec<_> = found.iter().map(|s| (s, self.values_of(s))).collect();
                         let of: Vec<_> = of
@@ -555,6 +594,7 @@ impl<'p, 't> Solver<'p, 't> {
                     // A method called on a proxy may give another promise than its own.
                     Source::Body(d) if self.proxied(*d) => self.yes(n),
                     Source::Body(d) => self.edge(Node::Body(*d), n),
+                    Source::Promise(v) => self.awaits.push((*v, n)),
                     Source::Getter => self.edge(Node::Getter, n),
                     Source::Text => self.edge(Node::Text, n),
                     Source::Slot(d, s) => self.edge(Node::Slot(*d, *s), n),

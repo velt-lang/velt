@@ -8,6 +8,7 @@ use velt_sema::hir::{
 
 use super::super::any_proxy::PRELUDE_PROXY;
 use super::super::frame_envs::children;
+use super::promises::Walked;
 use super::types::viewable;
 use super::Source;
 
@@ -64,6 +65,8 @@ pub(super) struct Scan<'p, 'v> {
     pub addresses: Vec<DefId>,
     /// The function types whose values go into memory as they are, or come out of it.
     pub raw: Vec<TyId>,
+    /// What it calls and which promises it makes, where one error type is all's (promises.rs).
+    pub walked: Option<Walked>,
     /// Does a `finally` block have a source, or is another generator embedded?
     finally_throws: bool,
     /// In how many `try` blocks with a `catch` this is.
@@ -95,6 +98,7 @@ impl<'p> Scan<'p, '_> {
             closures: vec![],
             addresses: vec![],
             raw: vec![],
+            walked: None,
             caught: 0,
             finally_throws: false,
         }
@@ -113,16 +117,33 @@ impl<'p> Scan<'p, '_> {
             _ => {}
         }
         let E::Call { callee, args } = &x.kind else {
-            return self.source(Source::Always);
+            return self.source(self.held(x.ty));
         };
         match (callee, args.as_slice()) {
             (Callee::Def(d, _), _) if self.promises(*d) => self.source(Source::Body(*d)),
-            (Callee::Intrinsic(I::Sleep | I::YieldNow), _) => {}
+            // What the executor or C settles has no slot for an error, only what the host does.
+            (Callee::Def(d, _), _) if matches!(self.p.def(*d), Def::ExternFn(x) if x.is_async && x.host.is_none()) =>
+                {}
+            (Callee::Intrinsic(I::Sleep | I::YieldNow | I::PromiseAt), _) => {}
             (Callee::Intrinsic(I::PromiseAll | I::PromiseRace), [ps]) => match &ps.kind {
                 E::ArrayLit(ps) | E::Tuple(ps) => ps.iter().for_each(|p| self.awaited(p)),
-                _ => self.source(Source::Always),
+                _ => self.source(self.held(x.ty)),
             },
-            _ => self.source(Source::Always),
+            _ => self.source(self.held(x.ty)),
+        }
+    }
+
+    /// What an `await` of a value of type `t` throws: with one error type for all, what promises of
+    /// its value's type do.
+    fn held(&self, t: TyId) -> Source {
+        match self.p.types.kind(t) {
+            TyKind::Promise(v, _)
+                if self.p.types.one_error.is_some()
+                    && !self.p.types.may_mention(*v, Mentions::PARAM) =>
+            {
+                Source::Promise(*v)
+            }
+            _ => Source::Always,
         }
     }
 
@@ -227,6 +248,9 @@ impl<'p> Scan<'p, '_> {
     pub(super) fn value(&mut self, e: &Expr) {
         if self.p.throwing_ops.contains(&e.span) {
             self.source(Source::Always);
+        }
+        if let Some(w) = &mut self.walked {
+            walk(self.p, w, e);
         }
         match &e.kind {
             E::Block(b) => return self.block(b),
@@ -410,6 +434,31 @@ impl<'p> Scan<'p, '_> {
         matches!(self.p.types.kind(t), TyKind::Dyn(d, _)
             if [self.p.unknown, self.p.object, self.p.function].contains(&Some(*d))
                 || self.p.any_impl.is_some_and(|i| self.p.impls[i as usize].iface == *d))
+    }
+}
+
+/// Notes what `e` itself calls and which promises it makes.
+fn walk(p: &Program, w: &mut Walked, e: &Expr) {
+    match &e.kind {
+        E::FnRef(d, targs) => _ = w.calls.insert(Source::Fn(*d, targs.clone())),
+        E::Closure(d) => _ = w.calls.insert(Source::Body(*d)),
+        E::New { def, type_args, .. } => {
+            if let Def::Adt(a) = p.def(*def) {
+                w.calls
+                    .extend(a.ctor.map(|c| Source::Fn(c, type_args.clone())));
+            }
+            w.calls.insert(Source::Inits(*def, Some(type_args.clone())));
+        }
+        E::Call { callee, args } => match callee {
+            Callee::Def(d, targs) => match p.def(*d) {
+                Def::Fn(_) => _ = w.calls.insert(Source::Fn(*d, targs.clone())),
+                Def::ExternFn(x) if x.is_async && x.host.is_none() => {}
+                _ => w.given(p, e.ty),
+            },
+            Callee::Intrinsic(i) => w.intrinsic(p, *i, args, e.ty),
+            _ => {}
+        },
+        _ => {}
     }
 }
 
