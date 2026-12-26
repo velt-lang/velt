@@ -1,0 +1,72 @@
+http_hello a: total without 1265.5 with 1136.2 | lower without 305.4 with 269.9  (best total 1236 / 1128)
+   without: pass 0: 132.8 ms, 3656 functions, 22054 blocks, 0 statements, 117.7 
+   without: pass 1: 142.1 ms, 3930 functions, 64112 blocks, 90529 statements, 13
+   with: velt-lower: pass 0 kept: 0 of 3656 functions taken, 74 questions; 21.3 ms in all: 0.4 ms names read, 19.6 ms answers, 1.7 ms written, 0.0 ms telling; 3.8 ms names before
+   with: velt-lower: pass 0: 148.6 ms, 3656 functions, 22054 blocks, 0 statements, 118.1 ms lowering them
+   with: velt-lower: pass 1 kept: 3068 of 3930 functions taken, 14987 questions; 60.5 ms in all: 4.2 ms names read, 61.9 ms answers, 14.8 ms written, 14.3 ms telling; 3.6 ms names before
+   with: velt-lower: pass 1: 90.9 ms, 862 functions, 2151 blocks, 3509 statements, 12.9 ms lowering them
+   with: velt: 3554 functions: 3067 taken, 6 left for later
+   with: velt: versions with another answer to: {"def": 12, "file_text": 3, "frame": 6, "layout": 4, "literal_order": 3}
+   with: velt: kept functions written in 5.015902ms, waited for 5.919µs
+   with: velt:   kept code read    11.556 ms
+   check: rc 0 ['velt: kept check: 3029 compared, 0 differ']
+http_hello b: total without 1233.5 with 1106.2 | lower without 301.7 with 260.3  (best total 1231 / 1091)
+   without: pass 0: 131.4 ms, 3656 functions, 22054 blocks, 0 statements, 117.1 
+   without: pass 1: 137.1 ms, 3930 functions, 64112 blocks, 90529 statements, 12
+   with: velt-lower: pass 0 kept: 0 of 3656 functions taken, 31 questions; 7.9 ms in all: 0.0 ms names read, 6.2 ms answers, 1.5 ms written, 0.0 ms telling; 3.6 ms names before
+   with: velt-lower: pass 0: 137.6 ms, 3656 functions, 22054 blocks, 0 statements, 110.7 ms lowering them
+   with: velt-lower: pass 1 kept: 3063 of 3930 functions taken, 14963 questions; 53.9 ms in all: 3.9 ms names read, 53.5 ms answers, 13.5 ms written, 13.1 ms telling; 3.2 ms names before
+   with: velt-lower: pass 1: 82.1 ms, 867 functions, 2183 blocks, 3568 statements, 15.4 ms lowering them
+   with: velt: 3554 functions: 3062 taken, 11 left for later
+   with: velt: versions with another answer to: {"def": 96, "layout": 4}
+   with: velt: kept functions written in 3.417991ms, waited for 4.435µs
+   with: velt:   kept code read    13.674 ms
+   check: rc 0 ['velt: kept check: 3025 compared, 0 differ']
+http_hello c: total without 1251.6 with 1156.0 | lower without 298.9 with 275.9  (best total 1207 / 1120)
+   without: pass 0: 146.2 ms, 3656 functions, 22054 blocks, 0 statements, 129.4 
+   without: pass 1: 156.2 ms, 3930 functions, 64112 blocks, 90529 statements, 14
+   with: velt-lower: pass 0 kept: 0 of 3656 functions taken, 74 questions; 21.8 ms in all: 0.5 ms names read, 19.9 ms answers, 1.8 ms written, 0.0 ms telling; 4.0 ms names before
+   with: velt-lower: pass 0: 150.0 ms, 3656 functions, 22054 blocks, 0 statements, 119.3 ms lowering them
+   with: velt-lower: pass 1 kept: 3062 of 3930 functions taken, 14994 questions; 59.4 ms in all: 4.3 ms names read, 62.2 ms answers, 14.1 ms written, 13.7 ms telling; 3.2 ms names before
+   with: velt-lower: pass 1: 89.9 ms, 868 functions, 2305 blocks, 3720 statements, 14.5 ms lowering them
+   with: velt: 3554 functions: 3061 taken, 12 left for later
+   with: velt: versions with another answer to: {"def": 120, "frame": 8, "layout": 4}
+   with: velt: kept functions written in 3.94601ms, waited for 6.195µs
+   with: velt:   kept code read    12.488 ms
+   check: rc 0 ['velt: kept check: 3023 compared, 0 differ']
+chat a: total without 1917.1 with 1697.5 | lower without 559.2 with 481.7  (best total 1870 / 1642)
+   without: pass 0: 249.8 ms, 5961 functions, 41501 blocks, 0 statements, 227.4 
+   without: pass 1: 259.8 ms, 6547 functions, 117747 blocks, 171459 statements, 
+   with: velt-lower: pass 0 kept: 0 of 5961 functions taken, 54 questions; 11.4 ms in all: 0.0 ms names read, 10.7 ms answers, 0.4 ms written, 0.0 ms telling; 5.9 ms names before
+   with: velt-lower: pass 0: 262.0 ms, 5961 functions, 41501 blocks, 0 statements, 220.3 ms lowering them
+   with: velt-lower: pass 1 kept: 5368 of 6547 functions taken, 25650 questions; 114.9 ms in all: 8.3 ms names read, 95.4 ms answers, 27.9 ms written, 26.1 ms telling; 3.6 ms names before
+   with: velt-lower: pass 1: 161.9 ms, 1179 functions, 5001 blocks, 7436 statements, 26.0 ms lowering them
+   with: velt: 5952 functions: 5362 taken, 12 left for later
+   with: velt: versions with another answer to: {"def": 12, "file_text": 36, "layout": 10}
+   with: velt: kept functions written in 9.237837ms, waited for 6.678µs
+   with: velt:   kept code read    23.077 ms
+   check: rc 0 ['velt: kept check: 5320 compared, 0 differ']
+chat b: total without 1882.4 with 1637.3 | lower without 566.3 with 477.2  (best total 1837 / 1613)
+   without: pass 0: 244.8 ms, 5961 functions, 41501 blocks, 0 statements, 221.9 
+   without: pass 1: 279.2 ms, 6547 functions, 117747 blocks, 171462 statements, 
+   with: velt-lower: pass 0 kept: 0 of 5961 functions taken, 54 questions; 16.3 ms in all: 0.0 ms names read, 15.3 ms answers, 0.6 ms written, 0.0 ms telling; 7.9 ms names before
+   with: velt-lower: pass 0: 385.3 ms, 5961 functions, 41501 blocks, 0 statements, 326.2 ms lowering them
+   with: velt-lower: pass 1 kept: 5367 of 6547 functions taken, 25604 questions; 118.8 ms in all: 8.5 ms names read, 94.7 ms answers, 28.2 ms written, 26.3 ms telling; 5.0 ms names before
+   with: velt-lower: pass 1: 175.1 ms, 1180 functions, 4988 blocks, 7373 statements, 33.0 ms lowering them
+   with: velt: 5952 functions: 5361 taken, 13 left for later
+   with: velt: versions with another answer to: {"def": 38, "file_text": 28, "layout": 18, "literal_order": 42}
+   with: velt: kept functions written in 6.22748ms, waited for 7.36µs
+   with: velt:   kept code read    23.961 ms
+   check: rc 0 ['velt: kept check: 5319 compared, 0 differ']
+chat c: total without 1807.1 with 1605.2 | lower without 544.9 with 457.6  (best total 1764 / 1581)
+   without: pass 0: 227.5 ms, 5961 functions, 41501 blocks, 0 statements, 207.0 
+   without: pass 1: 245.4 ms, 6547 functions, 117747 blocks, 171459 statements, 
+   with: velt-lower: pass 0 kept: 0 of 5961 functions taken, 54 questions; 10.2 ms in all: 0.0 ms names read, 9.6 ms answers, 0.3 ms written, 0.0 ms telling; 5.3 ms names before
+   with: velt-lower: pass 0: 241.2 ms, 5961 functions, 41501 blocks, 0 statements, 202.4 ms lowering them
+   with: velt-lower: pass 1 kept: 5368 of 6547 functions taken, 25655 questions; 107.1 ms in all: 7.6 ms names read, 85.0 ms answers, 26.3 ms written, 24.1 ms telling; 3.7 ms names before
+   with: velt-lower: pass 1: 148.2 ms, 1179 functions, 3696 blocks, 5730 statements, 19.7 ms lowering them
+   with: velt: 5952 functions: 5362 taken, 13 left for later
+   with: velt: versions with another answer to: {"def": 82, "layout": 20}
+   with: velt: kept functions written in 7.59112ms, waited for 7.387µs
+   with: velt:   kept code read    23.858 ms
+   check: rc 0 ['velt: kept check: 5320 compared, 0 differ']
