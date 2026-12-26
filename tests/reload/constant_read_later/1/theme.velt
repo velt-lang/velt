@@ -1,0 +1,5 @@
+export const theme: { name: string } = named("one");
+
+function named(name: string): { name: string } {
+  return { name: name.toUpperCase() };
+}

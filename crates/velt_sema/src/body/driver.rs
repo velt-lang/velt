@@ -38,6 +38,7 @@ pub(crate) fn check_bodies(cx: &mut Ctx) {
 /// the bodies recorded. Also after the app's bodies in a check by units (`crate::units`).
 pub(crate) fn finish_bodies(cx: &mut Ctx, from: u32) {
     // What the checked code refers to of the standard library's deferred definitions.
+    super::recheck::once_done::check_left(cx);
     super::lazy_std::reach(cx);
     super::returns::check_deferred(cx);
     static_copy_uses(cx);
@@ -240,12 +241,10 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
             Some(fcx.untyped_global_init(e, mutable))
         }
         (None, Some(t)) if weak => Some(fcx.weak_global_null(t, decl_span)),
-        // `let x: T | undefined;` starts as `undefined`, as in JavaScript.
+        // `let x: T | undefined;` and `static x: T | undefined;` start as `undefined`, as in
+        // JavaScript.
         (None, Some(t))
-            if mutable
-                && owner.is_none()
-                && (fcx.cx.ty.nothing_of(t).is_some_and(|n| n.has_undefined())
-                    || fcx.cx.dynamic(t).is_some()) =>
+            if (mutable || owner.is_some()) && crate::any_defaults::takes_undefined(fcx.cx, t) =>
         {
             let u = ast::Expr {
                 id: ast::NodeId(u32::MAX),

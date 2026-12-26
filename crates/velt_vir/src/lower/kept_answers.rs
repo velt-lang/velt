@@ -8,6 +8,8 @@
 //! - `quiet`: whether a function runs user code (quiet.rs), from its body and its callees'.
 //! - `lazy_returns`: whether a synchronous function returns a call's promise unstarted
 //!   (async_fn/lazy_return.rs), from its body and its callees'.
+//! - `lazy_hands`: which promises it returns so (async_fn/hand.rs), from the same; transitive, so
+//!   the whole map is compared.
 //! - `cpu_checks.known`: whether a call is a CPU check this build answers (cpu_checks.rs), from
 //!   the body of a function that only returns checks; transitive, so the whole map is compared.
 //! - `plain_returns`: whether a function only returns tuples it has just made (plain_tuples.rs),
@@ -19,6 +21,10 @@
 //!   `key_orders`: what functions store, what code assigns and the order literals write keys
 //!   in (write_effects.rs, replaceable.rs, index_order.rs, module_state.rs, key_order.rs), from
 //!   every body.
+//!   A function that stores something else is the one difference that doesn't lower the program
+//!   whole: the functions that read its answer, or were built with one made of it, are lowered
+//!   again (`readers`).
+//! - `captured_types`: the types closures capture (clone_ring.rs), from every closure.
 //! - `value_params`: the params that may reach a function value (`velt_sema::value_params`), from
 //!   every body.
 //! - `refs`: which types' values refer to counted objects (boxing/refs.rs), from the captures of
@@ -33,6 +39,9 @@
 //!   `velt_main`), `facts`, `boxing` (kept.rs `relower`): whether a task is started, whether the
 //!   program runs on the executor, what lowering learned of the program, the counted types.
 //!
+//! **Taken out** and stored again when asked: `tables` of the edited files (kept.rs `relower`), whose
+//! data the functions that name them hold: a save that changes a table names the files of these too.
+//!
 //! **Taken out** and found again in the new program when asked: `known_calls`, by the address and
 //! the place of each call (known_calls.rs).
 //!
@@ -41,7 +50,7 @@
 //! it would change), the module state's slots (declarations), and `main`'s
 //! own signature (warm sema compares interfaces), and the statics table it registers
 //! (`statics_used`). The other code built once per program is
-//! built again by every splice: the module initializers (`Work::ModuleInit`), the function
+//! built again by every splice: the function
 //! tables and the function releasing the static atomics. (Removing the last start keeps a root
 //! task whose scheduler has nothing to run: the same output.)
 //!
@@ -53,7 +62,7 @@
 //! alone (warm sema refuses an edit of a declaration, and compares the interfaces and
 //! implementations):
 //! - `tracked`, `tracked_size`: caller-tracking is decided for std functions only.
-//! - `tables`, `static_atomics`, `module_desc`: from the module globals and the slots sema gave
+//! - `static_atomics`, `module_desc`: from the module globals and the slots sema gave
 //!   them (a changed slot is a changed declaration).
 //! - `dyn_modes_memo`: an interface slot's pass modes, which the interface check compares.
 //! - `iface_impls`, `impl_indexes`, `lay.adapters`: from `hir::Program::impls`, which the
@@ -77,10 +86,11 @@
 //!   splice starts them again, as it does `fn_views`, the program's callback conversions.)
 //! - `c_symbols`, `c_globals`, `reg_slot_agg`, `fut_header`:
 //!   `declare` items and C layouts.
-//! - `types`, `aggs`, `externs`, `extern_map`, `statics`, `static_map`, `str_objects`, `shapes_made`, `str_box_words`,
+//! - `types`, `aggs`, `externs`, `extern_map`, `statics`, `static_map`, `str_objects`, `shapes_made`,
+//!   `watch_descs`, `str_box_words`, `key_tables`, `text_tables`,
 //!   `symbol_records`, `numbered`, `callees`, `callee_ids`: tables keyed by content, which only
 //!   grow.
-//! - `cell_checks`, `heap_hooks`, `heap_checks`, `target`, `jit`, `facts_only`: the options and the pass.
+//! - `cell_checks`, `heap_hooks`, `heap_checks`, `target`, `jit`, `finds_keys_in_tables`, `facts_only`: the options and the pass.
 //! - `locs`: source locations, from the source map and std's root; handed from pass to pass
 //!   (passes.rs `Handed`).
 //!
@@ -102,7 +112,8 @@ use velt_sema::hir::{DefId, TyId};
 
 use super::super::boxing::refs::RefsMemo;
 use super::super::{
-    async_fn, index_order, key_order, module_state, quiet, replaceable, write_effects, Cx,
+    async_fn, clone_ring, index_order, key_order, module_state, quiet, replaceable, write_effects,
+    Cx,
 };
 use crate::vir;
 
@@ -110,6 +121,7 @@ use crate::vir;
 pub(super) struct Asked {
     quiet: Vec<((DefId, quiet::Quiet), bool)>,
     lazy_returns: Vec<(DefId, bool)>,
+    lazy_hands: FxHashMap<DefId, u32>,
     states: Vec<((DefId, Vec<TyId>), Shape)>,
     envs: Vec<((DefId, Vec<TyId>), Shape)>,
     by_ref: FxHashSet<(DefId, Vec<TyId>)>,
@@ -117,7 +129,8 @@ pub(super) struct Asked {
     plain_returns: FxHashMap<DefId, bool>,
     /// The runtime functions that observe `await` steps the program called (`no_await_steps`).
     observers: usize,
-    whole: Whole,
+    /// `None`: kept, as only literals changed.
+    whole: Option<Whole>,
     /// The files edited (`edited`).
     files: Vec<velt_common::FileId>,
 }
@@ -132,6 +145,7 @@ fn edited(hir: &velt_sema::hir::Program, files: &[velt_common::FileId], d: DefId
 struct Whole {
     reassigned_slots: Option<FxHashSet<DefId>>,
     assigned_fields: Option<index_order::AssignedFields>,
+    captured_types: Option<FxHashSet<TyId>>,
     key_orders: Option<key_order::KeyOrders>,
     fn_writes: Option<write_effects::FnWrites>,
     field_writes: Option<std::rc::Rc<replaceable::FieldWrites>>,
@@ -152,7 +166,28 @@ struct Shape {
     result: Option<vir::Ty>,
 }
 
+/// An answer about what one function writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(in crate::lower) enum About {
+    /// `Cx::summary_of` the callee with this id.
+    Stores(u32),
+    /// `Cx::fn_writes_of` this function.
+    Writes(DefId, bool),
+    /// None of the kept ones: the body itself (atomic_held.rs `may_free_atomics`).
+    Body(DefId),
+}
+
 impl Cx<'_> {
+    /// The function being built reads the answer `about`: a reload in which it is another lowers
+    /// the function again ([`Self::same_answers`]).
+    pub(in crate::lower) fn note_reader(&mut self, about: About) {
+        // Only a program that is kept has reloads.
+        if self.glue_slots.keep_all {
+            let reader = self.glue_slots.being_built();
+            self.readers.entry(about).or_default().insert(reader);
+        }
+    }
+
     fn shape(&self, agg: vir::AggId) -> Shape {
         let layout = &self.aggs[agg.0 as usize];
         let ty = |t: &vir::Ty| match t {
@@ -181,7 +216,11 @@ impl Cx<'_> {
 
     /// Take out the answers lowering keeps about the functions `edited` decides, and about the
     /// whole program (module docs), so that lowering the edited files again answers anew.
-    pub(super) fn forget_answers(&mut self, files: &[velt_common::FileId]) -> Asked {
+    pub(super) fn forget_answers(
+        &mut self,
+        files: &[velt_common::FileId],
+        literals: bool,
+    ) -> Asked {
         let hir = self.hir;
         let edited = |d: DefId| edited(hir.program(), files, d);
         let quiet: Vec<_> = (self.quiet.iter())
@@ -194,6 +233,7 @@ impl Cx<'_> {
             .map(|(d, r)| (*d, *r))
             .collect();
         self.lazy_returns.retain(|d, _| !edited(*d));
+        let lazy_hands = std::mem::take(&mut self.lazy_hands);
         let states: Vec<_> = (self.asyncs.iter())
             .filter(|((d, _), _)| edited(*d))
             .map(|(k, info)| (k.clone(), self.state_shape(info)))
@@ -216,19 +256,23 @@ impl Cx<'_> {
         let observers = self.observers();
         self.lay.value_wraps.retain(|(d, _), _| !edited(*d));
         self.lay.gen_tables.retain(|(d, _), _| !edited(*d));
-        let whole = Whole {
+        // Of the whole program's code but for the values of literals, which none reads: kept as
+        // they are where only such values changed.
+        let whole = (!literals).then(|| Whole {
             reassigned_slots: self.reassigned_slots.take(),
             assigned_fields: self.assigned_fields.take(),
+            captured_types: self.captured_types.take(),
             key_orders: self.key_orders.take(),
             fn_writes: self.fn_writes.take(),
             field_writes: self.field_writes.take(),
             value_params: self.value_params.take(),
             callee_stores: std::mem::take(&mut self.callee_stores),
             refs: std::mem::take(&mut self.refs),
-        };
+        });
         Asked {
             quiet,
             lazy_returns,
+            lazy_hands,
             states,
             envs,
             by_ref,
@@ -241,7 +285,8 @@ impl Cx<'_> {
     }
 
     /// The answers taken by [`Cx::forget_answers`] are what lowering answers now; why not.
-    pub(super) fn same_answers(&mut self, asked: Asked) -> Result<(), String> {
+    /// Gives the functions of other files to lower again for an answer they were built with alone.
+    pub(super) fn same_answers(&mut self, asked: Asked) -> Result<Vec<vir::FuncId>, String> {
         let name = |cx: &Self, d: DefId| cx.fn_def(d).name.clone();
         for ((d, level), was) in asked.quiet {
             if self.quiet_as(d, level) != was {
@@ -254,6 +299,14 @@ impl Cx<'_> {
                 let name = name(self, d);
                 return Err(format!(
                     "the edit changes whether `{name}` returns a promise unstarted"
+                ));
+            }
+        }
+        for (d, was) in asked.lazy_hands {
+            if self.lazy_hands(d) != was {
+                let name = name(self, d);
+                return Err(format!(
+                    "the edit changes which task runs the promise `{name}` returns"
                 ));
             }
         }
@@ -299,7 +352,10 @@ impl Cx<'_> {
         if self.no_await_steps && self.observers() > asked.observers {
             return Err("the edit makes `await` steps observable".into());
         }
-        self.same_whole(asked.whole)
+        match asked.whole {
+            Some(was) => self.same_whole(was, &asked.files),
+            None => Ok(vec![]),
+        }
     }
 
     /// How many of the jobs that observe `await` steps (async_fn/await_order.rs) the program does:
@@ -312,7 +368,13 @@ impl Cx<'_> {
     }
 
     /// The whole-program answers, computed again from the new program, are the old ones.
-    fn same_whole(&mut self, was: Whole) -> Result<(), String> {
+    /// Where what a function stores is another, who reads it is known: those functions, to build
+    /// again (`Cx::readers`).
+    fn same_whole(
+        &mut self,
+        was: Whole,
+        files: &[velt_common::FileId],
+    ) -> Result<Vec<vir::FuncId>, String> {
         let hir = self.hir;
         let differs = |what: &str| Err(format!("the edit changes {what}, which callers read"));
         if was.refs.differs(&self.refs) {
@@ -334,6 +396,14 @@ impl Cx<'_> {
             }
             self.assigned_fields = Some(now);
         }
+        if let Some(was) = was.captured_types {
+            let now =
+                (self.captured_types.take()).unwrap_or_else(|| clone_ring::captured_types(hir));
+            if now != was {
+                return differs("what closures capture");
+            }
+            self.captured_types = Some(now);
+        }
         if let Some(was) = was.key_orders {
             let now = (self.key_orders.take()).unwrap_or_else(|| key_order::key_orders(hir));
             if now != was {
@@ -341,11 +411,13 @@ impl Cx<'_> {
             }
             self.key_orders = Some(now);
         }
+        let mut changed = vec![];
         if let Some(was) = was.fn_writes {
             let now = (self.fn_writes.take()).unwrap_or_else(|| write_effects::fn_writes(hir));
-            if !now.same(&was, hir) {
-                return differs("what a function stores");
-            }
+            let Some(others) = now.changed(&was, hir) else {
+                return differs("what the program stores");
+            };
+            changed.extend(others.into_iter().map(|(d, v)| About::Writes(d, v)));
             self.fn_writes = Some(now);
         }
         if let Some(was) = was.field_writes {
@@ -369,13 +441,34 @@ impl Cx<'_> {
             self.value_params = Some(now);
         }
         for (callee, was) in was.callee_stores {
-            let now = self.summary_of(replaceable::CalleeId::of(callee));
+            let now = self.find_summary_of(replaceable::CalleeId::of(callee));
             if now.as_deref() != was.as_deref() {
-                let def = self.callees[callee as usize].0;
-                let name = self.fn_def(def).name.clone();
-                return differs(&format!("what `{name}` stores"));
+                changed.push(About::Stores(callee));
             }
         }
-        Ok(())
+        let bodies = self.readers.keys().filter(|about| match about {
+            About::Body(d) => edited(hir.program(), files, *d),
+            _ => false,
+        });
+        changed.extend(bodies);
+        let mut readers = FxHashSet::default();
+        for about in changed {
+            for reader in self.readers.get(&about).into_iter().flatten() {
+                let Some(f) = reader else {
+                    let d = match about {
+                        About::Stores(callee) => self.callees[callee as usize].0,
+                        About::Writes(d, _) | About::Body(d) => d,
+                    };
+                    let name = self.fn_def(d).name.clone();
+                    return differs(&format!("what `{name}` stores"));
+                };
+                readers.insert(*f);
+            }
+        }
+        // Those built since read the new answers.
+        let built: FxHashSet<_> = self.built_log.iter().flatten().copied().collect();
+        let mut again: Vec<_> = readers.difference(&built).copied().collect();
+        again.sort_unstable();
+        Ok(again)
     }
 }

@@ -1,0 +1,28 @@
+// check: no leaks
+// `concat` and `flatMap` of an array held as `any` take the elements of a proxied array, as
+// JavaScript does, reading them through its traps.
+const base: any = [1, 2];
+const read: string[] = [];
+const seen: any = new Proxy([3, 4] as any, {
+  get: (t: any, k: any) => {
+    read.push(String(k));
+    return t[k];
+  },
+});
+const plain: any = new Proxy([5, 6] as any, {});
+const twice: any = new Proxy(plain, {});
+const object: any = new Proxy({ length: 1 } as any, {});
+
+const joined: any = base.concat(seen);
+console.log(joined.length, joined.join());
+console.log(read.filter((k) => k === "0" || k === "1").join());
+console.log(base.concat(plain, twice, 7, [8]).length);
+console.log(base.concat([plain]).length, base.concat(object).length);
+
+const flat: any = base.flatMap((x: any) => (x === 1 ? plain : [x, x]));
+console.log(flat.length, flat.join());
+console.log(base.flatMap((x: any) => [plain]).length, base.flatMap((x: any) => object).length);
+
+const texts: any = ["a"];
+const names: any = new Proxy(["b", "c"] as any, {});
+console.log(texts.concat(names).join("-"), texts.flatMap((x: any) => names).join("-"));

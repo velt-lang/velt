@@ -2043,6 +2043,13 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   record that may be a view of a proxy counts the same way ("Record views", below). A function
   whose written `throws` clause doesn't allow such an error loses those of its own reads only
   (`throws/proxy_field_fns.rs`).
+- **Members by name**: the slots of a type's `any` table that take a key (`AnyGet`, `AnySet`, `AnyCall`,
+  `AnyHas`, `AnyDelete`, …) are functions of the type. Its members' names, in the order they are
+  tried, are in a debug build a static table that one call searches (std's `strAmong`; velt_vir
+  `lower/key_rows.rs`). A release build compares them one by one, as does a debug build up to three
+  names. What follows the members is the same for every type and
+  is one function a slot (`lower/slot_rest.rs`), as is the call of a member that holds a function
+  (`Glue::AnyCallHeld`).
 - Member writes: `x.f = v` / `x["f"] = v` / `x[k] = v` with a `string` or
   `any` key is `AnySet(x, key, v)`, with a number key `AnySetIndex(x, i as f64, v)`, of type
   `void`; `x` is borrowed and `v` boxed and moved in. Used as a value, the assignment is a block
@@ -2400,6 +2407,12 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   (`tupleViewAt`, converted unless `tupleViewKeeps` finds the same value). A write writes the
   element, then that element only to the original (`tupleViewSet`, a `TypeError` when the
   original cannot hold the value, as for array views): the mirror's other elements may be stale. Any other access to the contents brings every element up to date.
+  A conversion converts every element at once, but for the pairs `Object.entries` gives of an
+  object with keys its type lacks: `TupleView.read` has a bit for each element the mirror
+  holds, and another is converted where a read reaches it (velt_vir `lazy_parts.rs`). A name
+  that a pattern binds to such an element is an `any` (velt_sema `kept_pairs.rs`): a `Binding` of
+  type `any` in a `Tuple` pattern whose element has another type takes the original's element, and
+  each read of the name is `AnyTo(T, Share(v))`.
   The runtime's table of array views (rt_abi.md "Views") holds tuple views too, keyed by the
   original's data pointer and the view type, so two conversions of one value give one box. A
   view converts to `any` as its `target`. It drops its elements, the view object and its table
@@ -2749,9 +2762,10 @@ The full contract of the `Intrinsic` variants whose doc in `hir/intrinsic.rs` is
   `Symbol("d")`, from 2^40 registry symbols of `Symbol.for("k")` (`desc` is the key;
   `SymbolRegistry`). With `described` false, no description (`desc` `""`).
 - `AddressArray`: std only: `addressArray<T>(address: usize, length: usize) -> T[]`, `T` a number
-  type or `bool` (sema checks it): an array over memory it does not own (`cap == 0`, velt_vir
+  type, `bool` or `string`, of strings that own nothing (sema checks the type): an array over memory it does not own (`cap == 0`, velt_vir
   `lower/array`): dropping it frees nothing, a copy is an ordinary array. Unchecked, never written
-  or grown: std hands it out only as `shared<T[]>` (`MappedFile`). Additive.
+  or grown: std hands it out only as `shared<T[]>` (`MappedFile`), or to a `for...in` loop, which
+  borrows its list of keys (`recordLoopKeys`). Additive.
 - `StrbufPushAsciiWords`: std only: `(buf: Mut<string>, w0: u64, w1: u64, w2: u64, len: usize)`:
   appends the first `len` (at most 24) bytes of the words, ASCII, to the builder `buf` (which the
   call writes): stored after its text when its plain heap buffer has room for 24 more bytes, shifted

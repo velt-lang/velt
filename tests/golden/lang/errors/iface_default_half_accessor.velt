@@ -1,0 +1,56 @@
+// A getter and its setter are one property (#7232): a class with one half of its own, or of a base
+// class, doesn't get the other from an interface's default.
+interface Pair {
+  get value(): string {
+    return "default";
+  }
+  set value(v: string) {
+    console.log(v);
+  }
+}
+
+interface Read {
+  get value(): string {
+    return "default";
+  }
+}
+
+class GetterOnly {
+  get value(): string {
+    return "own";
+  }
+}
+
+class A extends GetterOnly implements Pair {}
+
+class B implements Pair {
+  get value(): string {
+    return "own";
+  }
+}
+
+class SetterOnly {
+  set value(v: string) {}
+}
+
+class C extends SetterOnly implements Read {}
+
+class Taken implements Pair {}
+
+class D extends Taken {
+  override get value(): string {
+    return "own";
+  }
+}
+
+// Both halves, or the one the interface has.
+class E extends D {
+  override get value(): string {
+    return "own";
+  }
+  override set value(v: string) {}
+}
+
+class F extends GetterOnly implements Read {}
+
+function main() {}

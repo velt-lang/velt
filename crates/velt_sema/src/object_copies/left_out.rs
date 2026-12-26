@@ -72,6 +72,11 @@ impl Apart {
         self.written.contains(&span)
     }
 
+    /// Every place in it.
+    pub(crate) fn places(&self) -> impl Iterator<Item = Span> + '_ {
+        (self.at.iter().chain(&self.written).chain(&self.given_up)).copied()
+    }
+
     /// Adds `found`: whether one is new.
     fn add(&mut self, mut found: Vec<Span>) -> bool {
         found.retain(|s| !self.holds(*s));

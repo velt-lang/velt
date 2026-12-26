@@ -1,8 +1,8 @@
 //! What a function key (its symbol) says about how `velt dev` may swap the function.
 //!
 //! - **Pinned** functions run state machines whose layout belongs to one version: async
-//!   `$poll`/`$drop` (and the value wrappers' `$value_poll`/`$value_drop`) and the
-//!   `Promise.all`/`allSettled` wrappers (`_Gall_…`). They never go through
+//!   `$poll`/`$drop` (and the value wrappers' `$value_poll`/`$value_drop`), what else a generator's
+//!   table names (`$close`, `$return`, …) and the `Promise.all`/`allSettled` wrappers (`_Gall_…`). They never go through
 //!   trampolines: a future keeps the `poll`/`drop` of the version that created it (its `VeltFut`
 //!   header), and code embedding a child's state calls the child's code of its own version.
 //! - Everything else is an **entry point**: every call and address goes through its trampoline,
@@ -10,7 +10,18 @@
 //! - Repeated symbols get a `$dup<n>` suffix in lowering; such keys are **ambiguous**.
 
 /// Suffixes of pinned state-machine functions.
-const PINNED_SUFFIXES: [&str; 4] = ["$poll", "$drop", "$value_poll", "$value_drop"];
+const PINNED_SUFFIXES: [&str; 10] = [
+    "$poll",
+    "$drop",
+    "$value_poll",
+    "$value_drop",
+    "$close",
+    "$return",
+    "$throw",
+    "$error",
+    "$free",
+    "$trace",
+];
 /// Prefixes of pinned glue.
 const PINNED_PREFIXES: [&str; 4] = [
     "_Gall_poll_",
@@ -46,10 +57,36 @@ pub(crate) fn closure_slot(symbol: &str) -> Option<(String, u32)> {
     Some((name[..start].to_string(), number.parse().ok()?))
 }
 
+/// The readable name of the closure `symbol`, without the type arguments of an instance.
+pub(crate) fn closure_name(symbol: &str) -> String {
+    let mut name = display(symbol);
+    if let Some((parent, number)) = closure_slot(symbol) {
+        name.truncate(format!("{parent}::{{closure#{number}}}").len());
+    }
+    name
+}
+
+/// The closure whose code the function `symbol` is, as its own symbol: an `async` one's code, and that of
+/// one that is a generator, is in the `$poll` of its state machine.
+pub(crate) fn closure_code(symbol: &str) -> Option<&str> {
+    let own = symbol.strip_suffix("$poll").unwrap_or(symbol);
+    closure_slot(own).map(|_| own)
+}
+
 /// The type a glue function was made for, as its symbol spells it (`_Gdyndrop_5Point`).
 pub(crate) fn glue_type(symbol: &str) -> Option<&str> {
     let (_, ty) = symbol.strip_prefix("_G")?.split_once('_')?;
     ty.split(DUPLICATE).next()
+}
+
+/// The function that `symbol`, one made to call it or to copy what it captures, is for
+/// (`_Gthunk_env__V4mainN17_7bclosure_230_7d`), or `symbol` itself.
+pub(crate) fn within(symbol: &str) -> &str {
+    let made = symbol
+        .starts_with("_G")
+        .then(|| symbol.find("__V"))
+        .flatten();
+    made.map_or(symbol, |at| &symbol[at + 1..])
 }
 
 /// The readable name of a type [`glue_type`] gives.
@@ -76,6 +113,7 @@ mod tests {
         assert!(is_pinned("_V4main$poll"));
         assert!(is_pinned("_Gall_poll_3i64"));
         assert!(is_pinned("_V1f$drop$dup2"));
+        assert!(is_pinned("_V1g$return"));
         assert!(!is_pinned("_V4main"));
         assert!(!is_pinned("_Gdrop_5Point"));
         assert!(is_ambiguous("_V1f$dup2"));
@@ -88,6 +126,15 @@ mod tests {
         let closure = velt_vir::mangle::mangle("main::{closure#1}");
         assert_eq!(closure_slot(&closure), Some(("main".to_string(), 1)));
         assert_eq!(closure_slot(&format!("{closure}$poll")), None);
+        assert_eq!(closure_code(&format!("{closure}$poll")), Some(&*closure));
+        assert_eq!(closure_code(&closure), Some(&*closure));
+        let instance = velt_vir::mangle::mangle("main::{closure#1}<string>");
+        assert_eq!(closure_name(&instance), "main::{closure#1}");
+        assert_eq!(closure_code(&format!("{closure}$drop")), None);
+        assert_eq!(closure_code("_V4main$poll"), None);
         assert_eq!(closure_slot("_V4main"), None);
+        assert_eq!(within(&format!("_Gthunk_env_{closure}")), closure);
+        assert_eq!(within("_Gdrop_5Point"), "_Gdrop_5Point");
+        assert_eq!(within("_V4main"), "_V4main");
     }
 }

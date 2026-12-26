@@ -1,0 +1,26 @@
+// check: no leaks
+// @jsxImportSource ./_jsx_automatic
+// The keys a cast adds to an object (#5791), or to an instance of a class (#7208), are props of an
+// element it is spread into; a symbol is no key that `Object.keys` or JSON shows there.
+import { render } from "./_jsx_automatic/component";
+
+type Point = { x: number };
+class Counter {
+  v = 1;
+}
+const S = Symbol("s");
+
+function Keys(props: { x?: number; v?: number; children?: any }): JSX.Element {
+  let names = "";
+  for (const k in props) names += ` ${k}`;
+  return <text>{`${Object.keys(props).join()};${names}; ${JSON.stringify(props)}`}</text>;
+}
+
+const p: Point = { x: 1 };
+(p as unknown as { [S]?: number })[S] = 4;
+(p as unknown as { more?: number }).more = 5;
+console.log(render(<Keys {...p} />));
+const c = new Counter();
+(c as unknown as { more?: number }).more = 6;
+console.log(render(<Keys {...c} />));
+console.log(Object.keys({ ...c }).join(), Object.keys({ ...p }).join(), S in p);

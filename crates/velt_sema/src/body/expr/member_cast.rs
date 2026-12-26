@@ -272,6 +272,7 @@ impl FnCx<'_, '_> {
         );
         let target_site = container.then(|| self.set_target(Some(written.span)));
         let inner = self.asserted_operand(expr, hint, want);
+        self.cx.added_keys.made_of(span, inner.ty);
         if let Some(outer) = target_site {
             self.set_target(outer);
         }
@@ -331,7 +332,9 @@ impl FnCx<'_, '_> {
         // its `undefined`: `(x as Shape | undefined) as Named` is refused.
         let asserted = match kept {
             Some(h) => Ok(h),
-            None => (self.extending_iface_cast(inner, target, span))
+            None => (self.adding_object_cast(inner, target, span))
+                .or_else(|h| self.written_iface_cast(h, target, span))
+                .or_else(|h| self.extending_iface_cast(h, target, span))
                 .or_else(|h| self.assert_value(h, target, span)),
         };
         self.cx.cast_range = cast;

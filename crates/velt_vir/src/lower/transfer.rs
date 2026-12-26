@@ -103,7 +103,8 @@ impl Cx<'_> {
     /// (#508). An interface value is followed into each type that implements it, and `any`,
     /// `unknown` and `object` may hold anything. Function values are not followed: a value that
     /// may hold one pays nothing for it (a scope per `clone()` cost a small object holding a
-    /// function 29%), and a cycle only through a closure's captures is not kept (#5090).
+    /// function 29%), and a cycle through a closure's captures is
+    /// `clone_rings`' to tell (clone_ring.rs).
     pub(super) fn may_cycle(&mut self, t: TyId) -> bool {
         self.may_cycle_in(t, &mut Vec::new(), &mut FxHashSet::default())
     }
@@ -634,7 +635,8 @@ impl FnLower<'_, '_> {
         if !self.cx.root_holds_counted(ty) {
             return self.clone_value(v, ty);
         }
-        self.xfer_begin();
+        let fns = self.cx.reaches_fn(ty);
+        self.xfer_begin_here(fns);
         let copy = self.clone_value(v, ty);
         self.xfer_end();
         copy

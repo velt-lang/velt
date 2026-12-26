@@ -1,11 +1,13 @@
 //! What a class may do with `protected` members it inherits or promises: an override may make a
 //! `protected` member public, but not a public one `protected`, nor a `protected` one `private`
-//! (TypeScript's TS2415), and an interface's members are public (TS2420).
+//! (TypeScript's TS2415), and an interface's members are public (TS2420): neither a `protected` nor
+//! a `private` one, the class's own or a base class's, stands in for them.
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast::{Ident, TypeDecl};
 
 use crate::ctx::Ctx;
+use crate::defs::member_key;
 use crate::hir::DefId;
 
 /// Who may use a member, from anyone to the class only.
@@ -74,18 +76,38 @@ fn nearest(
     })
 }
 
+/// The class, `d` or its nearest ancestor with a member `name`, that declares it `private`. Of a
+/// getter and a setter, the one asked for if the class has it.
+fn private(cx: &Ctx, d: DefId, name: &str, setter: bool) -> Option<DefId> {
+    let field = cx.adt(d)?.fields.iter().find(|f| f.name == name);
+    if let Some(f) = field {
+        return f.private_to;
+    }
+    let mut cur = Some(d);
+    for _ in 0..64 {
+        let c = cur?;
+        let method = |setter| {
+            let m = cx.adt(c)?.methods.get(&member_key(name, setter));
+            m.filter(|m| !m.is_static).map(|m| m.def)
+        };
+        if let Some(m) = method(setter).or_else(|| method(!setter)) {
+            return cx.fn_info(m).is_private.then_some(c);
+        }
+        cur = super::classes::base_of_def(cx, c);
+    }
+    None
+}
+
 /// Reports what class `d` may not do (module docs).
 pub(super) fn check(cx: &mut Ctx, d: DefId) {
-    if cx.protected_names.is_empty() {
-        return;
-    }
     let Some(a) = cx.adt(d) else { return };
     let (Some(t), name) = (a.decl.get(), a.name.clone()) else {
         return;
     };
     let shown = |cx: &Ctx, d: DefId| cx.adt(d).map(|a| a.name.clone()).unwrap_or_default();
     let mut found: Vec<(Span, String, String)> = vec![];
-    if let Some(base) = super::base_class(cx, d) {
+    let protects = !cx.protected_names.is_empty();
+    if let Some(base) = super::base_class(cx, d).filter(|_| protects) {
         for m in declared(t) {
             let base = nearest(cx, base, &m.name.name, m.is_static, m.setter);
             let Some((had, of)) = base.filter(|(had, _)| m.access > *had) else {
@@ -117,14 +139,18 @@ pub(super) fn check(cx: &mut Ctx, d: DefId) {
             None => (m.name.as_str(), false),
         });
         for (member, setter) in fields.chain(methods) {
-            let Some((Access::Protected, of)) = nearest(cx, d, member, false, setter) else {
+            let near = match protects && cx.protected_names.contains(member) {
+                true => nearest(cx, d, member, false, setter),
+                false => private(cx, d, member, setter).map(|of| (Access::Private, of)),
+            };
+            let Some((access, of)) = near.filter(|(access, _)| *access != Access::Public) else {
                 continue;
             };
-            let iface = &i.name;
+            let (iface, access) = (&i.name, access.word());
             found.push((
                 a.span,
-                format!("`{name}` does not implement `{iface}`: `{member}` is protected (TypeScript's TS2420)"),
-                format!("the members of an interface are public; `{}` declares `{member}` as `protected`", shown(cx, of)),
+                format!("`{name}` does not implement `{iface}`: `{member}` is {access} (TypeScript's TS2420)"),
+                format!("the members of an interface are public; `{}` declares `{member}` as `{access}`", shown(cx, of)),
             ));
         }
     }

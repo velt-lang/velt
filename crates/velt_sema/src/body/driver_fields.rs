@@ -11,6 +11,11 @@ pub(in crate::body) fn check_field_defaults(cx: &mut Ctx, d: DefId) {
     if cx.adt(d).is_none_or(|a| a.decl.get().is_none()) || !cx.field_defaults_checked.insert(d) {
         return;
     }
+    let what = crate::body::recheck::once_done::Once::Fields(d);
+    crate::body::recheck::once_done::check(cx, what, |cx| check_fields(cx, d));
+}
+
+fn check_fields(cx: &mut Ctx, d: DefId) {
     let a = cx.adt(d).expect("ICE: adt");
     let (decl, module, names, start, qual) = (
         a.decl.get().expect("ICE: decl"),
@@ -38,12 +43,13 @@ pub(in crate::body) fn check_field_defaults(cx: &mut Ctx, d: DefId) {
                 (h, throws) = field_init(cx, d, module, format!("{qual}.{}", f.name), init);
                 Some(h)
             }
-            None if f.optional && cx.dynamic(f.ty).is_some() => {
-                // `q?: any` left out holds the dynamic `undefined`, as in JavaScript.
+            None if f.has_default && cx.dynamic(f.ty).is_some() => {
+                // `q?: any` left out, or `q: any` without an initializer, holds the dynamic
+                // `undefined`, as in JavaScript.
                 let mut fcx = detached(cx, module, &names);
                 Some(fcx.dynamic_nothing(hir::Nothing::Undefined, f.ty, f.span))
             }
-            None if f.optional => Some(hir::Expr {
+            None if f.has_default => Some(hir::Expr {
                 kind: H::Lit(hir::Lit::Null),
                 ty: f.ty,
                 span: f.span,

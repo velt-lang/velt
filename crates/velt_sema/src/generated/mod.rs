@@ -41,6 +41,10 @@ use crate::hir::{AdtKind, DefId};
 /// generated files.
 pub const QUALIFIED: &str = "__qualified";
 
+/// What the name of a class starts with that sema itself puts after an `instanceof`, before the
+/// number of its definition: no program can write it.
+pub(crate) const CLASS: &str = "<class>";
+
 /// `__union<[<members>], …type arguments>` in generated code: a generic union at those type
 /// arguments, its members naming its type parameters `__T0`, `__T1`, … (written by the driver
 /// from [`spell`]: written out, `T | Mod<T>` at `T = unknown` would be `unknown`).
@@ -553,7 +557,14 @@ impl Ctx<'_> {
         let TypeExprKind::Named { path, args } = &t.kind else {
             return None;
         };
-        if path.len() != 1 || !self.in_generated_file(t.span) {
+        if path.len() != 1 {
+            return None;
+        }
+        // One that a rewrite of the compiler's names (`body/expr/dispose_iface.rs`).
+        if let Some(d) = path[0].name.strip_prefix(CLASS) {
+            return d.parse().ok().map(DefId);
+        }
+        if !self.in_generated_file(t.span) {
             return None;
         }
         if path[0].name == handles::TYPE {

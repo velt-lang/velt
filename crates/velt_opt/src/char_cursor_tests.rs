@@ -41,6 +41,9 @@ enum Extra {
     /// The string is the second field of a local (`o.1`, a `string | null`'s), its pointer
     /// assigned `&o.1` again in each step, as lowering does.
     FieldOfLocal,
+    /// As `FieldOfLocal`, with its pointer assigned the same address in front of the loop too, as in
+    /// a copy of the loop.
+    FieldOfLocalTwice,
     /// As `FieldOfLocal`, and the loop writes the local's first field (`o.0 = 0`).
     FieldOfLocalWritten,
     /// The local's address is stored in memory (`*pe = &l`, as a closure's environment holds
@@ -252,6 +255,11 @@ fn program(extra: Extra, form: Form) -> Program {
     let o = f.local(Ty::Agg(opt));
     let p = match extra {
         Extra::MovingPointer | Extra::FieldOfLocal | Extra::FieldOfLocalWritten => f.local(Ty::Ptr),
+        Extra::FieldOfLocalTwice => {
+            let p = f.local(Ty::Ptr);
+            f.assign(entry, p, Rvalue::AddrOf(field(o, 1)));
+            p
+        }
         _ if in_memory(extra) => f.param(1),
         _ => {
             let p = f.local(Ty::Ptr);
@@ -262,7 +270,10 @@ fn program(extra: Extra, form: Form) -> Program {
                 Extra::SliceIntoBase,
             ];
             if twice.contains(&extra) {
-                f.assign(entry, p, Rvalue::AddrOf(Place::local(s)));
+                // Another way to the same address, so what holds the string is not told from it.
+                let same = f.local(Ty::Ptr);
+                f.assign(entry, same, Rvalue::AddrOf(Place::local(s)));
+                f.assign(entry, p, Rvalue::Use(copy_local(same)));
             }
             p
         }
@@ -332,7 +343,10 @@ fn program(extra: Extra, form: Form) -> Program {
         let at = bin(BinOp::PtrAdd, copy_local(q), int(0, Ty::U64));
         f.assign(body, p, at);
     }
-    if matches!(extra, Extra::FieldOfLocal | Extra::FieldOfLocalWritten) {
+    if matches!(
+        extra,
+        Extra::FieldOfLocal | Extra::FieldOfLocalTwice | Extra::FieldOfLocalWritten
+    ) {
         f.assign(body, p, Rvalue::AddrOf(field(o, 1)));
         if extra == Extra::FieldOfLocalWritten {
             f.push(
@@ -535,6 +549,7 @@ fn a_loop_over_a_string_it_keeps_steps_from_its_last_read() {
             Extra::Param,
             Extra::CloneFrom,
             Extra::FieldOfLocal,
+            Extra::FieldOfLocalTwice,
         ] {
             let (p, q, changed) = run_pass(extra, form);
             assert!(changed, "{extra:?} {form:?}");

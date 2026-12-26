@@ -14,6 +14,10 @@
 //! checks see the declared fields. A class converted to `Ctx` gets no fields it doesn't declare
 //! (its objects have one layout per class, #379's decision), nor does an object type of another
 //! kind: the cast is a compile error naming the type and the field.
+//!
+//! A required field is added the same way where the program writes it through the cast itself
+//! (`(x as Marked).mark = true`, #5159). Until then a read of it is a `TypeError`, and an object that
+//! can't have it is no `Marked`: the cast stops at run time, as it does without the write.
 
 use rustc_hash::FxHashMap;
 use velt_common::{Diagnostic, Span};
@@ -126,7 +130,10 @@ impl Ctx<'_> {
                         }
                     }
                 }
-                if let Err(why) = r {
+                // A cast for required fields is checked at run time: an object without room for them
+                // is no such object there.
+                let required = a.fields.iter().any(|f| !f.optional);
+                if let (Err(why), false) = (r, required) {
                     if self.object_impls.widen.reported.insert((a.iface, ty)) {
                         self.no_room(ty, &a.fields, &a.cast, a.span, why);
                     }
@@ -327,6 +334,14 @@ impl Ctx<'_> {
         let cell = self.ty.opt_payload(slot).unwrap_or(slot);
         let copy = self.is_copy(value);
         let bool_t = self.ty.bool_;
+        let required = self.ty.opt_payload(value).is_none() && self.dynamic(value).is_none();
+        let missing = Expr {
+            kind: H::Lit(crate::hir::Lit::Str(format!(
+                "TypeError: `{fname}` was read before it was set: it is undefined"
+            ))),
+            ty: self.ty.str_,
+            span: Span::DUMMY,
+        };
         crate::collect::getters::value_getter(self, d, self_ty, &fname, value, |span| {
             let this = local(0, UseMode::Borrow, self_ty, span);
             let slot_e = field(this, i, UseMode::Borrow, slot, span);
@@ -343,8 +358,11 @@ impl Ctx<'_> {
                     intrinsic(Intrinsic::Share, vec![v], value, span)
                 }
             };
-            // `undefined` of the value type (also an `any`'s).
-            let undefined = intrinsic(Intrinsic::FieldAbsent, vec![], value, span);
+            // `undefined` of the value type (also an `any`'s), or for a required field a `TypeError`.
+            let undefined = match required {
+                true => intrinsic(Intrinsic::Panic, vec![missing.clone()], value, span),
+                false => intrinsic(Intrinsic::FieldAbsent, vec![], value, span),
+            };
             Expr {
                 kind: H::If {
                     cond: Box::new(absent),

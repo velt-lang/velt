@@ -1,0 +1,45 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// check: also with VELT_THREADS=1
+// Two installs, each with its own copy of module state (#5224): a property of a declared function
+// the program changes between them is out of date for the first one's tasks (#5423) and as it is
+// now for the second one's, also on a worker that runs both.
+import { installOnWorkers, workerCount } from "velt/task";
+
+function tag() {}
+
+class Holder {
+  f: () => void = tag;
+}
+
+(tag as any).a = 1;
+
+function read(key: string): string {
+  const f = new Holder().f as any;
+  try {
+    return `${f[key]}`;
+  } catch (e) {
+    return `${e}`.slice(0, 34);
+  }
+}
+
+async function look(f: () => string): Promise<string> {
+  return f();
+}
+
+async function main() {
+  const last = workerCount() - 1;
+  const handler = (): string => `${read("a")}, ${read("b")}`;
+  const first = installOnWorkers(handler);
+  console.log("first:", await first.spawnOn(last, look));
+  (new Holder().f as any).a = 2;
+  console.log("first:", await first.spawnOn(last, look));
+  const second = installOnWorkers(handler);
+  console.log("second:", await second.spawnOn(last, look));
+  (new Holder().f as any).b = 3;
+  console.log("second:", await second.spawnOn(last, look));
+  console.log("first:", await first.spawnOn(last, look));
+  console.log("main:", (tag as any).a, (tag as any).b);
+}
+
+await main();
