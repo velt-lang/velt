@@ -65,7 +65,7 @@ fn an_installed_toolchain_makes_the_unit_with_packages_once() {
         .success());
     let cache = home.join("cache");
     let units = velt_build_cache::Cache::new(&cache, u64::MAX).own_dir("std-unit");
-    let check = |program: &str| {
+    let check_once = |program: &str| {
         let env = [
             ("VELT_BUILD_CACHE", &*cache.to_string_lossy()),
             ("VELT_UNITS", "always"),
@@ -85,9 +85,23 @@ fn an_installed_toolchain_makes_the_unit_with_packages_once() {
         assert!(o.status.success(), "{err}");
         err
     };
+    // The other tests' makers may have the memory for a while.
+    let lacks_memory =
+        |said: &str| said.contains("not made in the background") && said.contains("of memory");
+    let check = |program: &str| {
+        let start = std::time::Instant::now();
+        loop {
+            let said = check_once(program);
+            let never = said.contains("the machine has");
+            if !lacks_memory(&said) || never || start.elapsed().as_secs() > 240 {
+                return said;
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+    };
     const STARTED: &str = "making the unit in the background";
     let first = check("app");
-    if first.contains("not made in the background") && first.contains("of memory") {
+    if lacks_memory(&first) {
         eprintln!("skipped: {first}");
         return;
     }

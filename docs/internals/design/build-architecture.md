@@ -379,12 +379,20 @@ them with `VELT_UNITS_SHARD=<i>/<n>` and `--ignored`.
 
 #### Packages in std's unit
 
-With `VELT_UNITS_PACKAGES` a program's listed packages (`crates/vpm/src/with_std.rs`,
+A program's listed packages (`crates/vpm/src/with_std.rs`,
 `PackageGraph::stored`) are checked with std, in one unit, before the program (velt_sema
-`units::at`). A program that changes what a package's code was checked with is checked over std's
+`units::at`), where a check or debug build starts from std's unit. `VELT_UNITS_PACKAGES=off` leaves
+them out. That unit is made in the background by the first check or build that lacks it
+(`driver/units_background.rs`), which goes over std's unit meanwhile: about 8 s of work at the lowest
+priority and 26 MB of the cache for each set of package versions and of what a program imports of
+them. A program that changes what a package's code was checked with is checked over std's
 unit alone, its packages with it (`units::fit`): the driver notes that for its next checks
 (`driver/packages_left_out.rs`). A package nobody listed, a path dependency and a checkout with an
-edited file are checked with the program always.
+edited file are checked with the program always. Of the packages in velt's own repository only
+those at the tag of the running velt's own release count (`vpm::with_std::set_release`): two releases may
+have a package under one version with other code, and the tests ran on this one's. So a server whose lock
+is at an older release's tag has its package checked with the program until the lock moves, and a velt
+built from a branch puts none into the unit.
 
 **The key** is std's, and the package's files as the check reads them (`units::disk::packages_key`):
 the files this program loads. Those follow from the entries it imports, so programs with the same
