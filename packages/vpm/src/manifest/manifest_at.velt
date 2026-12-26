@@ -1,6 +1,7 @@
 // vpm: the manifest of a package in a directory.
 
 import {
+  checkNativeTarget,
   LEGACY_MANIFEST_FILE,
   Manifest,
   MANIFEST_FILE,
@@ -62,4 +63,22 @@ export function manifestAt(dir: string): Manifest throws VpmError {
   } catch (e) {
     throw new ManifestRefused(path, (e as Error).message);
   }
+}
+
+/**
+ * The manifest of the user's own package at `dir`: it may have no targets or fields of `native.prebuilt`
+ * this velt doesn't know, which a package that a newer velt published may.
+ */
+export function ownManifestAt(dir: string): Manifest throws VpmError {
+  const manifest = manifestAt(dir);
+  for (const key of manifest.native?.unknownKeys ?? []) {
+    throw new ManifestRefused(join(dir, MANIFEST_FILE), `unknown key \`${key}\` in the manifest`);
+  }
+  for (const target of manifest.native?.targets ?? []) {
+    const problem = checkNativeTarget(target);
+    if (problem != null) {
+      throw new ManifestRefused(join(dir, MANIFEST_FILE), problem);
+    }
+  }
+  return manifest;
 }

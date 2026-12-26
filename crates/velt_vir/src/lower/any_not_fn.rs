@@ -33,27 +33,42 @@ impl FnLower<'_, '_> {
     /// `throw new TypeError(msg)` to the `catch` that takes it (module docs), ending the block;
     /// `false`, with nothing emitted, where none does.
     pub(super) fn throw_type_error(&mut self, msg: &str) -> bool {
-        let Some((d, te)) = self.type_error_routed() else {
+        let Some((_, te)) = self.type_error_routed() else {
             return false;
         };
-        let str_ty = self.cx.intern(TyKind::Str);
+        let new = self.type_error_new(msg, te);
+        self.throw(&new);
+        true
+    }
+
+    /// `new TypeError(msg)`, its class type `te`: the constructor's other parameters (`options`)
+    /// are left out.
+    pub(super) fn type_error_new(&mut self, msg: &str, te: TyId) -> hir::Expr {
+        let TyKind::Adt(def, _) = self.cx.kind(te) else {
+            super::ice("`TypeError` is not a class")
+        };
         let span = Span::DUMMY;
-        let lit = hir::Expr {
-            kind: hir::ExprKind::Lit(hir::Lit::Str(msg.to_string())),
-            ty: str_ty,
+        let lit = |lit, ty| hir::Expr {
+            kind: hir::ExprKind::Lit(lit),
+            ty,
             span,
         };
-        let new = hir::Expr {
+        let str_ty = self.cx.intern(TyKind::Str);
+        let mut args = vec![lit(hir::Lit::Str(msg.to_string()), str_ty)];
+        if let Some(ctor) = self.cx.adt_def(def).ctor {
+            // After `this` and the message.
+            let rest = self.cx.fn_def(ctor).params.iter().skip(2);
+            args.extend(rest.map(|p| lit(hir::Lit::Null, p.ty)));
+        }
+        hir::Expr {
             kind: hir::ExprKind::New {
-                def: d,
+                def,
                 type_args: vec![],
-                args: vec![lit],
+                args,
             },
             ty: te,
             span,
-        };
-        self.throw(&new);
-        true
+        }
     }
 
     /// `before` + the string at address `key` + `after`, in a fresh string local, its address,
@@ -257,26 +272,14 @@ impl FnLower<'_, '_> {
         let (yes, no) = (self.new_block(), self.new_block());
         self.branch(is, yes, no);
         self.switch_to(yes);
-        let hook = self
-            .cx
-            .std_hook_if_loaded(velt_common::std_hook!(class_call_error));
-        match (self.type_error_routed(), hook) {
-            (Some((_, te)), Some(h)) => {
-                let fid = self.cx.func_for(h, vec![]);
-                let unit = self.cx.intern(TyKind::Unit);
-                let oa = self.addr(out.clone());
-                self.finish_call(Callee::Func(fid), vec![oa], unit, Some(te));
-                self.drop_glue(out, any_ty);
-                self.terminate(Terminator::Unreachable);
-            }
-            _ => {
-                let str_ty = self.cx.intern(TyKind::Str);
-                let msg = self.any_unbox(&out, any_ty, str_ty);
-                let m = Place::local(self.copy_to_temp(msg, Ty::Agg(STR_AGG)));
-                let ma = self.addr(m);
-                self.panic_with_key("", &ma, "");
-                self.terminate(Terminator::Unreachable);
-            }
+        // The message is dropped on the error's way out: the call that throws never returns.
+        if !self.throw_type_error_text(out.clone()) {
+            let str_ty = self.cx.intern(TyKind::Str);
+            let msg = self.any_unbox(&out, any_ty, str_ty);
+            let m = Place::local(self.copy_to_temp(msg, Ty::Agg(STR_AGG)));
+            let ma = self.addr(m);
+            self.panic_with_key("", &ma, "");
+            self.terminate(Terminator::Unreachable);
         }
         self.switch_to(no);
     }

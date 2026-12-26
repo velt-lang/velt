@@ -266,6 +266,9 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.ctor_name_read(object, prop, e.span) {
             return Err(Some(h));
         }
+        if let Some(h) = self.known_key_member(object, prop, Want::Borrow, e.span) {
+            return Err(Some(h));
+        }
         let obj = self.expr(object, None, Want::Borrow);
         let Some(values) = self.cx.discriminant_values(obj.ty, &prop.name) else {
             return Err(Some(self.member_of(obj, prop, Want::Borrow, e.span)));

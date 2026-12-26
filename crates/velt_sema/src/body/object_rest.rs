@@ -129,6 +129,7 @@ impl FnCx<'_, '_> {
         let Some(mut fields) = self.cx.object_fields("...rest", ty, None, span) else {
             return self.declare_rest(kind, rest, err, None, out);
         };
+        self.cx.add_protected_fields(ty, &mut fields);
         fields.retain(|f| !taken.contains(&f.name));
         let rest_ty = self.cx.anon_type_with(&fields, self.module);
         let copy = mk(E::Object(vec![ast::ObjectProp::Spread(tmp.clone())]), span);

@@ -279,6 +279,8 @@ handlers (a panic is not an error: user code never sees it), then the resume of 
   `velt_eh_resume`. Links are cached per function by the entries and the states they read, so
   code size grows with the number of distinct ownership states at calls, not with calls ×
   entries.
+  The ways out an error takes (`route_error`: to a `catch` of the function or out of it) are
+  chains of links too (`lower/error_exits.rs`); one that runs a `finally` block is written out.
 - **Inside a pad** calls get no unwind edge.
 
 `VELT_UNWIND_PADS=0` turns the edges off in lowering. It exists for measuring (the same program

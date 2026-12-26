@@ -26,17 +26,21 @@ use crate::hir::{
 use crate::visit;
 
 /// Patch every call in `b`. `borrowed`: the body's borrowed function-typed params and captures
-/// (`fn_values::borrowed_fn_locals`). Returns whether a use mode changed; errors are reported
+/// (`fn_values::borrowed_fn_locals`). `awaits`: it is an `async` function's, so it may await a
+/// call. Returns whether a use mode changed; errors are reported
 /// once per span (`reported`).
 pub(super) fn patch_calls(
     cx: &mut Ctx,
-    b: &mut Block,
+    (b, awaits): (&mut Block, bool),
     borrowed: &FxHashSet<LocalId>,
     reported: &mut FxHashSet<Span>,
 ) -> bool {
     let mut changed = false;
     let mut errors = vec![];
-    let awaited = awaited_calls(b);
+    let awaited = match awaits {
+        true => awaited_calls(b),
+        false => FxHashSet::default(),
+    };
     // Only a program that reads a `shared` has values read out of one to check.
     let frozen = cx.frozen_reads;
     visit::exprs_mut(b, &mut |e: &mut Expr| {

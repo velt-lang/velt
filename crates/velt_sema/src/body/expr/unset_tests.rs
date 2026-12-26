@@ -99,6 +99,21 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.global_typeof_test(operand, tag, negate, span) {
             return h;
         }
+        if let Some(h) = self.typeof_element(operand, tag, negate, span) {
+            return h;
+        }
+        self.asks_for_element(operand);
+        self.typeof_present(operand, tag, negate, span)
+    }
+
+    /// `typeof_test` of a value that is there.
+    pub(super) fn typeof_present(
+        &mut self,
+        operand: &ast::Expr,
+        tag: &str,
+        negate: bool,
+        span: Span,
+    ) -> hir::Expr {
         self.note_null_kept(operand);
         let null_is = |s: &mut Self| s.bool_lit((tag == "object") != negate, span);
         let test = |s: &mut Self, e: &ast::Expr| s.typeof_test(e, tag, negate, span);
@@ -108,6 +123,7 @@ impl FnCx<'_, '_> {
         // The value as it is, unless its type has a `null` alone, which can't be asked for
         // `undefined` (#930).
         let as_is = tag != "undefined"
+            || self.may_be_past_end(operand)
             || (self.used_as_is(operand, |s| s.peek_ty(operand)))
                 .and_then(|t| self.cx.ty.nothing_of(t))
                 .is_some_and(|n| n.has_undefined());

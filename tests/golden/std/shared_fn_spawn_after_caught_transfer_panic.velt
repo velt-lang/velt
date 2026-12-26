@@ -11,5 +11,7 @@ async function main() {
   } catch (e) { console.log("caught"); }
   console.log(r.get());
   const b = new B();
-  console.log(await spawn(bump(b)), await spawn(bump(b)), b.n);
+  // Kept as `any`: a task's change to a value read afterwards is an error.
+  const first: any[] = [b], second: any[] = [b], left: any[] = [b];
+  console.log(await spawn(bump(first[0] as B)), await spawn(bump(second[0] as B)), left[0].n);
 }

@@ -96,6 +96,11 @@ export class Layout {
    */
   level: u64 = 0;
   lastLevel: u64 = 0;
+  /**
+   * The indentation widths are measured from: 0, but inside the object a custom inspect gives after
+   * a name (`Headers { … }`), which Node formats by itself, that object's.
+   */
+  origin: u64 = 0;
   /** The writer's next container and next split string, and how many containers there are. */
   wNode: u64 = 0;
   wNodes: u64 = 0;
@@ -145,6 +150,7 @@ export class Layout {
     this.changed = false;
     this.level = 0;
     this.lastLevel = 0;
+    this.origin = 0;
     // `ent` is empty and its buffer holds at least `entRoom` words: the constructor's room is
     // asked for only beyond that.
     const n = (end - start < 2048 ? end - start : 2048) as usize;
@@ -246,7 +252,7 @@ export function closeContainer(
     // The entries' display widths are word 2 of their records; the columns' widths follow the
     // entries in `ent`, padded to a whole record so that entries stay at whole records.
     const at = l.ent.length as u64;
-    const c = planColumnsIn(l.pend, base + 2, PEND_WORDS, shown, count, indent, l.ent);
+    const c = planColumnsIn(l.pend, base + 2, PEND_WORDS, shown, count, indent - l.origin, l.ent);
     if (c > 0) {
       while ((l.ent.length as u64) % ENT_WORDS != 0) {
         l.ent.push(0);
@@ -260,7 +266,7 @@ export function closeContainer(
     }
   }
   // Node's `isBelowBreakLength`: the entries, their count and where the container starts.
-  const start = count + indent + openLen + 10;
+  const start = count + (indent - l.origin) + openLen + 10;
   const fits = 2 * count + start <= BREAK_LENGTH && count + start + sumUnits <= BREAK_LENGTH;
   if (!anyLines && nested < COMPACT && fits) {
     // On one line it is its text as printed: `open entry, entry close`.

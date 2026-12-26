@@ -70,6 +70,8 @@ pub mod ty {
         ClassMarker,
         CommandSpec,
         Date,
+        EndingAsyncGenerator,
+        EndingGenerator,
         Error,
         Function,
         Generator,

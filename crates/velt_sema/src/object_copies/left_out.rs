@@ -276,6 +276,12 @@ pub(crate) fn retry(cx: &mut Ctx, assumed: &mut Apart) -> bool {
     assumed.add(own.filter(|s| !written.contains(s)).collect())
 }
 
+/// Does a round with errors that ended in `cx` have literals for [`retry`]?
+pub(crate) fn may_retry(cx: &Ctx) -> bool {
+    let left = &cx.object_copies.left_out;
+    !left.apart.off && (!left.made.is_empty() || !left.apart.at.is_empty())
+}
+
 /// Starts a round with what the rounds before found.
 pub(crate) fn assume(cx: &mut Ctx, assumed: &Apart) {
     cx.object_copies.left_out.apart = assumed.clone();

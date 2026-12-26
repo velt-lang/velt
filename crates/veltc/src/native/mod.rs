@@ -119,7 +119,8 @@ mod headers;
 mod missing_libs;
 pub use c_decls::{link_args as c_link_args, links as c_links};
 pub use c_sources::{
-    dev_libraries as c_dev_libraries, system_libraries as c_system_libraries, velt_h_dir,
+    dev_libraries as c_dev_libraries, first_for_target, system_libraries as c_system_libraries,
+    velt_h_dir,
 };
 pub use headers::{
     never_met as std_c_files_never_met, read_constants as read_c_constants,
