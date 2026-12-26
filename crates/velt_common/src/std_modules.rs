@@ -115,6 +115,7 @@ table! {
     lang_hooks_array_view => "lang/hooks/array_view",
     lang_hooks_async_iter => "lang/hooks/async_iter",
     lang_hooks_class_object => "lang/hooks/class_object",
+    lang_hooks_class_statics => "lang/hooks/class_statics",
     lang_hooks_cycles => "lang/hooks/cycles",
     lang_hooks_cycles_due => "lang/hooks/cycles_due",
     lang_hooks_deep_eq => "lang/hooks/deep_eq",
@@ -176,6 +177,7 @@ table! {
     lang_hooks_cpu => "lang/hooks/cpu",
     lang_hooks_cpu_found => "lang/hooks/cpu_found",
     lang_hooks_frozen => "lang/hooks/frozen",
+    lang_hooks_any_range => "lang/hooks/any_range",
     lang_hooks_range_array => "lang/hooks/range_array",
     lang_hooks_range_date => "lang/hooks/range_date",
     lang_hooks_range_fixed => "lang/hooks/range_fixed",
@@ -184,6 +186,7 @@ table! {
     lang_hooks_range_text => "lang/hooks/range_text",
     lang_hooks_proxy => "lang/hooks/proxy",
     lang_hooks_proxy_delete => "lang/hooks/proxy_delete",
+    lang_hooks_proxy_walk => "lang/hooks/proxy_walk",
     lang_hooks_proxy_literal => "lang/hooks/proxy_literal",
     lang_hooks_proxy_spread => "lang/hooks/proxy_spread",
     lang_hooks_proxy_equal => "lang/hooks/proxy_equal",
@@ -230,6 +233,7 @@ table! {
     lang_proxy => "lang/proxy",
     lang_proxy_array => "lang/proxy/array",
     lang_proxy_array_apply => "lang/proxy/array_apply",
+    lang_proxy_collection => "lang/proxy/collection",
     lang_proxy_descriptor => "lang/proxy/descriptor",
     lang_proxy_keys => "lang/proxy/keys",
     lang_proxy_reflect => "lang/proxy/reflect",
@@ -468,15 +472,18 @@ pub const PROXY_ARRAY_METHODS: [&str; 18] = [
 /// call slot.
 pub const PROXY_FN_KEYS: [&str; 3] = ["call", "apply", "bind"];
 
-/// The standard library modules that call functions through `any` on their caller's behalf
+/// The standard library modules (and a function of one) that call functions through `any` on their
+/// caller's behalf
 /// (`callOn` for `o[k](...)`, a `ThisFn`'s `apply`, an object literal's method read as a value
 /// (`literalMethod`), `Reflect.set`'s write, which runs a setter, a
 /// callback of `then`, `catch` and `finally` on a promise held as `any`, a
 /// helper's `toArray()` for a spread of an `any`, a generator's `next()` and `return()` for a
-/// spread or an array pattern of one (or of another iterator), or for one a typed function returns, the callback or comparator of an array method run on a
-/// proxy, the accessors of an object literal whose keys are known at run time, the function
+/// spread or an array pattern of one (or of another iterator), or for one a typed function returns, the callback or
+/// comparator of an array method run on a proxy, those of the built-in methods of a value held as
+/// `any` (an array's, a `Map`'s and a `Set`'s, a string's `replace`), the accessors of an object literal whose keys are known at run time, the function
 /// `toJSON` an object of the program has as a member, the `[Symbol.iterator]()` of a class that
-/// extends `Set` for a loop over one held as `any`):
+/// extends `Set` for a loop over one held as `any`, the iterator method a
+/// proxy's trap gives, the method of a `Map` or a `Set` a trap reads to bind it):
 /// their calls through `any` throw as a user module's do (sema `throws/any_calls.rs`, lowering's
 /// `any_threw.rs`), so the function's error reaches the caller.
 pub const ANY_CALL_MODULES: &[&str] = &[
@@ -490,11 +497,25 @@ pub const ANY_CALL_MODULES: &[&str] = &[
     "std/lang/hooks/any_promise",
     "std/lang/hooks/any_generators",
     "std/lang/hooks/any_generator_view",
+    "std/lang/hooks/any_array_methods",
+    "std/lang/hooks/any_array_sort",
+    "std/lang/hooks/any_methods",
+    "std/lang/hooks/any_string_patterns",
+    "std/collections/set::anySet_forEach",
     "std/lang/proxy/array_visit",
     "std/lang/proxy/array_order",
     "std/encoding/json/own_hook",
     "std/lang/hooks/proxy_literal",
+    "std/lang/hooks/proxy_walk",
+    "std/lang/proxy/collection",
 ];
+
+/// Does the module, or the function, `name` call through `any` on its caller's behalf
+/// ([`ANY_CALL_MODULES`])?
+pub fn calls_any_for_caller(name: &str) -> bool {
+    let within = |rest: &str| rest.is_empty() || rest.starts_with("::");
+    (ANY_CALL_MODULES.iter()).any(|m| name.strip_prefix(m).is_some_and(within))
+}
 
 /// The standard library modules whose own `catch` takes a conversion's `TypeError`, as a user
 /// module's does (#4712; sema `note_cast_fault`, lowering's `type_error_routed`): the array

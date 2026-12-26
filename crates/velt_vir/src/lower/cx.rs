@@ -44,6 +44,8 @@ pub(super) struct Cx<'h> {
     /// The build may link the executor's prebuilt object (`LowerOptions::executor_object`, and
     /// every WebAssembly build).
     pub(super) executor_object: bool,
+    /// Lower the entries of std's prebuilt object (`LowerOptions::entries`).
+    pub(super) entries: bool,
     /// Lower std's allocator hooks with the first allocator call of each kind (`heap_hooks`).
     pub(super) heap_hooks: bool,
     /// End `velt_main` and every exit with the checking allocator's report (`heap_checks`).
@@ -139,6 +141,8 @@ pub(super) struct Cx<'h> {
     /// The prelude's top-level `await` mark (async_fn/suspend.rs).
     pub(super) tla_mark: Option<Option<hir::DefId>>,
     pub(super) static_map: FxHashMap<(Vec<u8>, u32), StaticId>,
+    /// The unions a value may be `undefined` in, once asked for (undefined_union.rs).
+    pub(super) undefined_unions: Option<std::rc::Rc<super::undefined_union::UndefinedUnions>>,
     /// Each module constant table's stored elements (`table_read`): data and length, else `None`.
     pub(super) tables: FxHashMap<hir::DefId, Option<(StaticId, usize)>>,
     /// Each static atomic's data so far, `None` for a global that is not one (static_atomic.rs).
@@ -225,6 +229,8 @@ pub(super) struct Cx<'h> {
     pub(super) callee_stores: FxHashMap<u32, Option<std::rc::Rc<super::callee_stores::Stores>>>,
     /// Whether each tuple a function returns is one it just made, once asked (plain_tuples.rs).
     pub(super) plain_returns: FxHashMap<DefId, bool>,
+    /// Whether a function returns nothing but tuple literals, once asked (apart_returns.rs).
+    pub(super) literal_returns: FxHashMap<DefId, bool>,
     /// Direct callees asked about, by `replaceable::CalleeId`.
     pub(super) callees: Vec<(DefId, Vec<TyId>)>,
     /// Their ids, by definition and type arguments.

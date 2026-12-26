@@ -99,6 +99,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         freezable,
         disposed_explicitly,
         changes_held,
+        closure_changes,
         runs_code,
         code_written,
         code_writes_values,
@@ -138,6 +139,8 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         dyn_bounds,
         lock_free_callbacks,
         unchecked,
+        entries,
+        entry_facts,
         hooks_demanded,
         live,
         any_fn_views,
@@ -173,6 +176,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("freezable", set(freezable)),
         ("disposed_explicitly", set(disposed_explicitly)),
         ("changes_held", set(changes_held)),
+        ("closure_changes", set(closure_changes)),
         ("runs_code", set(runs_code)),
         ("code_written", set(code_written)),
         ("code_writes_values", one(code_writes_values)),
@@ -209,6 +213,15 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("dyn_bounds", set(dyn_bounds)),
         ("lock_free_callbacks", set(lock_free_callbacks)),
         ("unchecked", set(unchecked)),
+        ("entry_facts", one(entry_facts)),
+        (
+            "entries",
+            one({
+                let mut e: Vec<_> = entries.iter().collect();
+                e.sort_unstable();
+                e
+            }),
+        ),
         ("hooks_demanded", one(hooks_demanded)),
         ("live", one(live.as_ref().map(set))),
         ("any_fn_views", one((any_fn_views, object_views))),
@@ -268,7 +281,7 @@ fn build(
     let dyn_bounds = collect::ext_impls::dyn_bounds(&mut cx);
     let live = body::lazy_std::live_defs(&mut cx, &unchecked);
     let mut any_call_names = any_call_names;
-    any_call_names.extend(body::lazy_std::own_json_used(&cx));
+    any_call_names.extend(body::lazy_std::program_notes(&cx));
     let any_calls_throw = cx.any_calls_flagged();
     let proxy_field_errors = cx.fn_sites.proxy_fields;
     let any_generators = cx.any_generators();
@@ -309,6 +322,7 @@ fn build(
         disposed_explicitly,
         unset_fields,
         changes_held,
+        closure_changes,
         reaches_writes,
         weak_crossed,
         glue_bodies,
@@ -345,6 +359,7 @@ fn build(
         freezable: objects.freezable.iter().copied().collect(),
         disposed_explicitly: disposed_explicitly.into_iter().collect(),
         changes_held: changes_held.into_iter().collect(),
+        closure_changes: closure_changes.into_iter().collect(),
         runs_code: reaches_writes.into_iter().collect(),
         code_written: code_written.classes.into_iter().collect(),
         code_writes_values: code_written.values,
@@ -385,6 +400,8 @@ fn build(
         dyn_bounds: dyn_bounds.into_iter().collect(),
         lock_free_callbacks: lock_free_callbacks.into_iter().collect(),
         unchecked: unchecked.into_iter().collect(),
+        entries: std::mem::take(&mut cx.entries).into_iter().collect(),
+        entry_facts: std::mem::take(&mut cx.entry_facts),
         hooks_demanded,
         live: live.map(|l| l.into_iter().collect()),
         any_fn_views,

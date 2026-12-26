@@ -48,9 +48,26 @@
 //! that links the executor's links them with it ([`calls_objects`]). Only native debug builds link
 //! the executor's: a release build compiles the executor in ([`executor_object`]).
 //! Its private modules are imported by std modules outside them too (`AbortSignal`'s, the
-//! sockets', child processes'): a program that loads one loads the executor with it, and calls
-//! none of the object (`velt_sema` `lazy_std/hook_stubs.rs`: such a module loads before any hook
-//! is declared).
+//! sockets', child processes'): on WebAssembly a program that loads one loads the executor with
+//! it, and calls none of the object (`velt_sema` `lazy_std/hook_stubs.rs`: such a module loads
+//! before any hook is declared). Natively its entries serve such a program.
+//!
+//! **Entries.** The executor's native object also defines std's plain functions (#5249): of the
+//! modules [`entry_module`] names, every free function that crosses as a hook does (and takes or
+//! returns C addresses), throws nothing and is neither generic nor `async`, under
+//! `velt_obj_<its symbol>`; one that reports its caller's site when it stops takes that site as its
+//! last parameter, as in a program. A program loads those modules for their signatures: the body
+//! of an entry it reaches is neither checked, lowered nor compiled (`velt_sema` `entries.rs`,
+//! `velt_vir` `lower/entries.rs`), and the other functions of the module, generic or `async`, are
+//! the program's own. So both work on the module's state, which is the program's: each static
+//! atomic of a number or `bool` the object uses goes by a symbol made of its id (`velt_word_<id>`),
+//! which the program defines, and a thread-local value by its id's as always. What a program can
+//! have in one copy only is never in an entry, which the object's build enforces (veltc
+//! `std_cache/prebuilt_entries.rs`): a word that holds a reference, a function told by its address
+//! (`fnAddress`) that is no entry itself, a module constant's symbol, `async` code, and the catch of
+//! a panic, by which lowering knows that the program's frames unwind. The object is compiled for
+//! the general program: with panics that may unwind and every fact its code reads on. The facts
+//! its code notes hold for the program.
 //!
 //! Std's process statics (a `process_static` entry, #2779) are the exception to the first rule:
 //! the program defines their words, and hands the runtime the address of the one it reads
@@ -64,6 +81,10 @@
 //! world declares instead of compiling (`veltc` `prebuilt_object.rs`), so the object holds a
 //! call of the hook's symbol and the program that links it defines that function, exported. An
 //! object may call nothing else outside itself but the runtime.
+
+#[path = "entry_modules.rs"]
+mod entry_modules;
+pub use entry_modules::{entry_module, ENTRY_MODULES};
 
 use super::{Hook, BLOCKS_MODULE_ENTRY, HOOKS};
 use crate::hook_sig::{FnSig, Mode, Sig, T};
@@ -148,7 +169,8 @@ pub fn pure(h: &Hook) -> bool {
 }
 
 /// Per prebuilt module (its table entry): the std modules whose state its object keeps as its own
-/// (module docs, "State"), the module itself among them. Each is imported only by the others of
+/// (module docs, "State"), the module itself among them; the executor's native object shares its
+/// state with the program instead ("Entries"). Each is imported only by the others of
 /// its list and by tests (`veltc`'s `prebuilt_private_modules` test).
 const PRIVATE: &[(&str, &[&str])] = &[
     (
@@ -172,6 +194,7 @@ const PRIVATE: &[(&str, &[&str])] = &[
         "lang_hooks_cycles",
         &[
             "std/lang/hooks/cycles",
+            "std/lang/hooks/cycles_blocks",
             "std/lang/hooks/cycles_collect",
             "std/lang/hooks/cycles_group",
             "std/lang/hooks/cycles_holds",

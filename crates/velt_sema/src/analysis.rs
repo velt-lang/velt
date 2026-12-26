@@ -106,6 +106,7 @@ fn check_definitions(cx: &mut ctx::Ctx) {
         return;
     }
     timings::pass("body::check_bodies", || body::check_bodies(cx));
+    crate::field_inference::converted_partials(cx);
 }
 
 /// What follows the bodies' check: generated code, ownership and throws inferred, moves checked.
@@ -115,10 +116,12 @@ fn analyze_after_bodies(cx: &mut ctx::Ctx) {
     analyze_after_phase(cx);
 }
 
-/// What the checked bodies make of the program that generated code reads: the entries of generic
-/// methods called through `any`, and the key orders. Kept with the check: a reload asks whether an
-/// edit changes them ([`before_generated_differs`]).
+/// What the checked bodies make of the program that generated code reads: the implementations a
+/// wider bound implies, the entries of generic methods called through `any`, and the key orders.
+/// Kept with the check: a reload asks whether an edit changes the last two
+/// ([`before_generated_differs`]), and makes the first again (`analyze_after_phase`).
 fn before_generated(cx: &mut ctx::Ctx) {
+    cx.make_implied();
     crate::any_defaults::method_calls::generic_entries(cx);
     // Before generated code reads the key orders.
     key_order_writes::note_dynamic_writes(cx);
@@ -153,6 +156,10 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     // from std's unit may carry its stage's.
     cx.copies_checked = false;
     timings::pass("global_this::check_sites", || global_this::check_sites(cx));
+    // Before the passes that read conversions, and after every body is made.
+    timings::pass("fits_made::strip_unmade", || {
+        crate::fits_made::strip_unmade(cx)
+    });
     timings::pass("module_scripts::declare", || module_scripts::declare(cx));
     timings::pass("any_defaults::arrows", || {
         crate::any_defaults::arrows::default_fns(cx)
@@ -160,6 +167,7 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     timings::pass("make_dynamic_impls", || {
         body::expr::dynamic_fn_views::make_dynamic_impls(cx)
     });
+    cx.make_implied();
     // Every implementation exists now: those of interfaces whose methods are written get their
     // method setters (`iface_method_writes`).
     cx.finish_method_setters();

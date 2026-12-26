@@ -168,6 +168,7 @@ fn canonical(mut p: Box<velt_sema::hir::Program>) -> String {
         assigned_objects,
         unset_fields,
         changes_held,
+        closure_changes,
         runs_code,
         code_written,
         glue_bodies
@@ -383,7 +384,7 @@ fn a_reload_of_a_longer_edit_moving_later_definitions_is_refused() {
     let names = [("main".to_string(), "parse".to_string())];
     let why =
         (kept.reload(&l.modules, l.root, &names, CheckOptions::default())).expect_err("refused");
-    assert!(why.contains("moves definitions"), "{why}");
+    assert!(why.contains("moves other definitions"), "{why}");
 }
 
 #[test]
@@ -510,6 +511,21 @@ fn without_positions(text: &str) -> String {
 fn a_reload_of_an_edit_adding_a_wrapper_s_cast_is_refused() {
     let base = "function main(): void {\n  console.log(same((n: number) => n)(1));\n}\nfunction same<T extends (...a: any[]) => any>(f: T): T {\n  const g: any = (...a: any[]) => f(...a);\n  return f     ;\n}\n";
     let edited = base.replace("return f     ;", "return g as T;");
+    assert_eq!(base.len(), edited.len());
+    let (_, kept) = program_and_kept(base);
+    let l = load_src(&edited);
+    let names = vec![("main".to_string(), "same".to_string())];
+    let e =
+        (kept.reload(&l.modules, l.root, &names, CheckOptions::default())).expect_err("refused");
+    assert!(e.contains("returns or throws"), "{e}");
+}
+
+/// So does giving back a value of type `any` as that type, which only the types tell
+/// (`throws::wrappers::found`).
+#[test]
+fn a_reload_of_an_edit_giving_back_an_any_as_a_wrapper_is_refused() {
+    let base = "const held = new Map<string, any>();\nfunction main(): void {\n  console.log(same((n: number) => n)(1));\n}\nfunction same<T extends (...a: any[]) => any>(f: T): T {\n  return f            ;\n}\n";
+    let edited = base.replace("return f            ;", "return held.get(\"x\");");
     assert_eq!(base.len(), edited.len());
     let (_, kept) = program_and_kept(base);
     let l = load_src(&edited);

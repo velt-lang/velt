@@ -21,6 +21,7 @@ use crate::hir::{
     StmtKind as S, TyId, TyKind,
 };
 use crate::known::MAX_LEVELS;
+use crate::ownership::RUNS_ELSEWHERE;
 use crate::type_reach::Look;
 use crate::visit::{self, VisitMut};
 
@@ -299,7 +300,7 @@ fn report(cx: &mut Ctx, span: Span, name: &str, ty: TyId, copied: &Copied) {
             span,
         ),
         Copied::Crossing(at, label) => Diagnostic::error(
-            format!("this function captures `{name}`, and it runs on other threads, each with a copy of it: each copy would copy `{name}`, but {what}"),
+            format!("this function captures `{name}`, {RUNS_ELSEWHERE}, each with a copy of it: each copy would copy `{name}`, but {what}"),
             span,
         )
         .with_label(*at, label.clone()),
