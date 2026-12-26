@@ -333,7 +333,7 @@ impl FnCx<'_, '_> {
         let Some(imp) = self.cx.any_impl() else {
             return Err(h);
         };
-        self.cx.note_dyn_object_source(h.ty);
+        self.cx.note_dyn_object_source_in(h.ty, self.body_def);
         if !self.cx.scopes[self.module].is_std {
             self.cx.note_any_held(h.ty);
             self.note_held_text(h.ty);

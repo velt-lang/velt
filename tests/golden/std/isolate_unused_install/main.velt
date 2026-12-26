@@ -1,6 +1,6 @@
 // A function that installs a handler, in a module of which only another function is used: no
 // worker ever runs the view made here, so what it changes is no error (#5224).
-import { page, type Element } from "./_server";
+import { page, type Element } from "./server";
 
 function counter(start: number): Element {
   const count = { value: start, reads: 0 };

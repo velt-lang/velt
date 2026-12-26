@@ -99,11 +99,9 @@ pub(super) fn of_live_types(cx: &mut Ctx) {
 }
 
 /// Notes [`STRING_TAG`] for `stdUsed` in a program that names `Symbol.toStringTag`: one of its records
-/// or objects may have been given a tag, which their text is then to ask for. Looked for only where
-/// live code of std waits for the answer: a program that makes no such text isn't looked through.
+/// or objects may have been given a tag, which their text is then to ask for.
 fn string_tag_root(cx: &mut Ctx) {
-    let waits = (cx.lazy.live.std_guarded.iter()).any(|(name, _)| name == STRING_TAG);
-    if waits && cx.names_string_tag() {
+    if !cx.lazy.live.std_noted.contains(STRING_TAG) && cx.names_string_tag() {
         super::note_std_uses(cx, vec![STRING_TAG.to_string()], vec![]);
     }
 }

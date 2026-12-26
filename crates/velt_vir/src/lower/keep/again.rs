@@ -197,6 +197,7 @@ impl<'h> Cx<'h> {
             class_built: |t| TyId => cx.class_built(None, t);
             class_loaded: |n| String => cx.class_loaded(&n);
             class_named: |n| String => cx.class_named(&n);
+            collection_method_throws: |t| TyId => cx.collection_method_throws(t);
             class_order: |d| DefId => cx.class_order(d);
             fn_named: |n| String => cx.fn_named(&n);
             generated_code: |d| DefId => cx.generated_code(d);

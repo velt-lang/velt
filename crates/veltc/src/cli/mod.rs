@@ -185,6 +185,9 @@ pub enum Command {
     /// `<dir>/std.snapshot`, as a toolchain carries it in `lib/std-snapshot` (for packaging a
     /// release).
     CacheStdSnapshot { out: PathBuf },
+    /// `velt cache std-unit --out <dir>`: write std checked as a unit of its own into `<dir>`, as a
+    /// toolchain carries it in `lib/std-unit` (for packaging a release).
+    CacheStdUnit { out: PathBuf },
     /// `velt cache hook-library --target <t> --key <hex> [--say] <input>...` (internal, not in
     /// the help): link `velt dev`'s library of prebuilt hook objects and store it in the build
     /// cache, started detached by the host that found none (veltc `std_cache/prebuilt_jit.rs`);
@@ -325,6 +328,12 @@ fn parse_cache(rest: Vec<OsString>) -> Result<Command, String> {
                 out: PathBuf::from(out),
             }),
             _ => Err("usage: `velt cache std-snapshot --out <dir>`".into()),
+        },
+        Some((action, rest)) if action == "std-unit" => match rest {
+            [o, out] if o == "--out" => Ok(Command::CacheStdUnit {
+                out: PathBuf::from(out),
+            }),
+            _ => Err("usage: `velt cache std-unit --out <dir>`".into()),
         },
         // Internal: started by `velt dev`'s host with arguments it made (`CacheHookLibrary`).
         Some((action, rest)) if action == "hook-library" => match rest {
@@ -498,8 +507,16 @@ mod tests {
                 out: PathBuf::from("d")
             }
         );
+        assert_eq!(
+            p(&["cache", "std-unit", "--out", "d"]).unwrap(),
+            Command::CacheStdUnit {
+                out: PathBuf::from("d")
+            }
+        );
         for bad in [
-            &["cache", "std-snapshot"][..],
+            &["cache", "std-unit"][..],
+            &["cache", "std-unit", "--out", "d", "x"],
+            &["cache", "std-snapshot"],
             &["cache", "std-snapshot", "--out", "d", "x"],
             &["cache", "generator-host"],
             &["cache", "generator-host", "--out"],

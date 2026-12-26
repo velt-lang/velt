@@ -185,6 +185,15 @@ pub fn std_snapshot_command(out: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// `velt cache std-unit --out <dir>`: std checked as a unit of its own, for this `velt`'s version and
+/// its std, in `<dir>`, a toolchain's `lib/std-unit` (`driver::units_key`).
+pub fn std_unit_command(out: &Path) -> Result<(), String> {
+    let env = crate::driver::units_key::ship(out).map_err(|e| format!("{}: {e}", out.display()))?;
+    std_unit(out, true, Some(env))?;
+    eprintln!("velt: wrote std's unit to {}", out.display());
+    Ok(())
+}
+
 /// What a warm-up that had failures says: the programs that did not compile, then the prebuilt
 /// hook modules; `None` without either.
 fn failures(programs: &[String], hooks: &[String]) -> Option<String> {
@@ -333,7 +342,11 @@ fn make_std_unit() -> Result<(), String> {
             let _ = cache.own_dir_for_write("std-unit");
         }
     }
-    std_unit(&dir)?;
+    // The toolchain's own serves as well, unless it is damaged or std was edited.
+    if crate::driver::units_key::carried() && std_unit(&dir, false, None).is_ok() {
+        return Ok(());
+    }
+    std_unit(&dir, true, None)?;
     if disk.is_none() {
         keep_newest_units(&dir);
     }
@@ -389,8 +402,9 @@ fn remove_left_behind(dir: &Path) {
 
 /// Make std's unit in `disk`: a check by units of a
 /// program that shapes nothing of std's unit (`units::disk::shaped_by_program`), allowed to make
-/// it (`VELT_UNITS_MAKE`). A unit there already serves the check, which then makes nothing.
-fn std_unit(disk: &Path) -> Result<(), String> {
+/// it (`VELT_UNITS_MAKE`) where `make`. A unit there already serves the check, which then makes
+/// nothing, as the toolchain's does a check that may not. `env`: set for the check besides.
+fn std_unit(disk: &Path, make: bool, env: Option<(&str, &str)>) -> Result<(), String> {
     // The program, in a directory of this run's beside the units.
     let dir = disk.join(format!("warm-{}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create `{}`: {e}", dir.display()))?;
@@ -402,9 +416,10 @@ fn std_unit(disk: &Path) -> Result<(), String> {
     let made = Command::new(exe)
         .arg("check")
         .arg(&program)
+        .envs(env)
         .env("VELT_UNITS", "2")
         .env("VELT_UNITS_DISK", disk)
-        .env("VELT_UNITS_MAKE", "1")
+        .env("VELT_UNITS_MAKE", if make { "1" } else { "0" })
         .env("VELT_UNITS_SAY", "1")
         .stdin(Stdio::null())
         .output();

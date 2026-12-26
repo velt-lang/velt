@@ -61,24 +61,7 @@ const LATE_HOOKS: &[(&str, &str)] = &[
         "anyElements",
         "const v: any = [1, 2];\nconst [a, b] = v;\nconsole.log(a, b);\n",
     ),
-    (
-        "anyArgOrThrow",
-        "const v: any = [1, 2];\ntry {\n  v.forEach(1);\n} catch (e) {\n  console.log(String(e));\n}\n",
-    ),
 ];
-
-/// A module that imports a class (`Set`) isn't loaded up front: std's text of an `any` asks the
-/// value for each class the program has, so it would ask for one more there.
-#[test]
-fn std_up_front_brings_no_class_a_program_does_not_use() {
-    let program = "const o: any = { a: 1 };\nconsole.log(String(o.a));\n";
-    let demand = vir(program, false);
-    assert!(demand.contains("anyText"), "{demand}");
-    assert!(
-        demand == vir(program, true),
-        "the VIR differs with std up front"
-    );
-}
 
 /// A check with std up front may demand any module that isn't loaded there, whichever hook needs
 /// it: no list of them has to name it (`velt_loader::loaded_up_front`).

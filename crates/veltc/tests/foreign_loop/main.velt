@@ -3,7 +3,7 @@
 // worker, a modal loop, a C thread's task, an event whose handler's task awaits), `exit`
 // (`process.exit` while the loop runs), `order` (two runs asked for at once), `leave` (`main`
 // returns while it runs), `polls` (`ForeignLoop.polls()` grows in the turns that run a task and in no
-// other), `throw` (`main` throws while it runs), and the misuses that stop the program: `misuse-run` (`run` off the
+// other), `shared` (the loop's code uses a list of the tasks' after a call of C), `waits` (tasks go on while the loop waits in C), `owned` (a call of C is the whole loop), `throw` (`main` throws while it runs), and the misuses that stop the program: `misuse-run` (`run` off the
 // first thread), `misuse-poll` (`runReady()` from a task's own call into the loop),
 // `misuse-thread` (`runReady()` on another thread), `misuse-none` (`runReady()` before any run).
 import { connect, listen } from "velt/net";
@@ -61,6 +61,124 @@ async function all(other: i64): Promise<void> {
   const modalTurns = await fl.modal();
   console.log(`the modal loop returned: ${modalTurns > 1}`);
   fl.callFromThread(7);
+}
+
+const kept: ((s: string) => void)[] = [];
+let done = 0;
+
+/** The loop's code takes a closure from module state once, and calls it after calls of C, while
+ * tasks on other workers call it. */
+async function shared(other: i64): Promise<void> {
+  const names: string[] = [];
+  kept.push((s) => {
+    names.push(s);
+  });
+  const user = async (): Promise<void> => {
+    for (let i = 0; i < 20000; i++) {
+      kept[0]!(`task ${i}`);
+      if (i % 7 === 0) {
+        await yieldNow();
+      }
+    }
+    done++;
+  };
+  const all = [spawn(user(), { worker: other }), spawn(user(), { worker: 1 })];
+  const own = await ForeignLoop.run(
+    () => {
+      const push = kept[0]!;
+      let n = 0;
+      while (n < 2000 || done < 2) {
+        ForeignLoop.runReady();
+        for (let i = 0; i < 20; i++) {
+          if (fl.modalTurns() === 0) {
+            push("loop");
+            n++;
+          }
+        }
+      }
+      return n;
+    },
+    fl.wake("none"),
+  );
+  for (const t of all) {
+    await t;
+  }
+  console.log(`the loop and the tasks pushed all: ${names.length === 40000 + own}`);
+}
+
+// A task's turns that use module state, counted where the loop's code reads them without it.
+let used = 0;
+const turns = new Atomic<i64>(0);
+const stop = new Atomic<bool>(false);
+
+/** What the loop's code calls uses module state, and the loop then waits in C: the tasks go on. */
+async function waits(other: i64): Promise<void> {
+  const user = spawn(
+    async () => {
+      while (!stop.load()) {
+        used++;
+        turns.add(1);
+        await yieldNow();
+      }
+    },
+    { worker: other },
+  );
+  const touch = async (): Promise<void> => {
+    used++;
+    await yieldNow();
+    used++;
+  };
+  const said = await ForeignLoop.run(
+    () => {
+      ForeignLoop.runReady();
+      const _ = touch();
+      let from = turns.load();
+      for (let i = 0; i < 1000 && turns.load() < from + 2; i++) {
+        fl.nap();
+      }
+      const after = turns.load() >= from + 2;
+      from = turns.load();
+      const during = fl.waitFor(() => {
+        used++;
+        return turns.load() >= from + 2;
+      });
+      return `after an async call: ${after}, between a handler's calls: ${during}`;
+    },
+    fl.wake("none"),
+  );
+  stop.store(true);
+  await user;
+  console.log(`the tasks go on while the loop waits in C, ${said}`);
+}
+
+const list: string[] = [];
+
+/** One call of C is the whole loop: it waits, and calls back for each turn. The app awaits tasks of
+ * another worker that use module state, as the turns do. */
+async function owned(other: i64): Promise<void> {
+  const app = spawn(
+    async () => {
+      const add = async (i: number): Promise<void> => {
+        list.push(`task ${i}`);
+      };
+      for (let i = 0; i < 20; i++) {
+        await spawn(add(i), { worker: other });
+      }
+      stop.store(true);
+    },
+    { on: firstThread },
+  );
+  const ended = await ForeignLoop.run(
+    () => fl.waitFor(() => {
+      ForeignLoop.runReady();
+      // The frame, drawn from what the tasks changed.
+      used += list.length;
+      return stop.load();
+    }),
+    fl.wake("none"),
+  );
+  await app;
+  console.log(`C's own loop ended: ${ended}, the tasks added ${list.length}`);
 }
 
 async function main() {
@@ -137,6 +255,18 @@ async function main() {
     const turns = await ForeignLoop.run(() => fl.run(watch), wake);
     await stepping;
     console.log(fl.pollCounts());
+    return;
+  }
+  if (scenario === "shared") {
+    await shared(other);
+    return;
+  }
+  if (scenario === "waits") {
+    await waits(other);
+    return;
+  }
+  if (scenario === "owned") {
+    await owned(other);
     return;
   }
   if (scenario === "order") {

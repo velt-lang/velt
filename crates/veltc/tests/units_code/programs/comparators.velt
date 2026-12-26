@@ -1,0 +1,49 @@
+// comparators and callbacks that change the elements
+class P {
+  n = 0;
+  toJSON(): any {
+    this.n++;
+    return { n: this.n };
+  }
+  toString(): string {
+    this.n += 10;
+    return "P" + this.n;
+  }
+}
+
+class V {
+  n = 0;
+  valueOf(): number {
+    this.n += 100;
+    return this.n;
+  }
+}
+
+class G {
+  c = 0;
+  get v(): number {
+    this.c++;
+    return this.c;
+  }
+}
+
+const ps = [new P(), new P(), new P()].map((p, i) => {
+  p.n = 3 - i;
+  return p;
+});
+const s = ps.toSorted((a, b) => {
+  const r = a.n - b.n;
+  a.toString();
+  return r;
+});
+console.log(s.length, ps.map((x) => x.n > 9).join());
+ps.sort((a, b) => a.n - b.n);
+console.log(
+  ps.map((x) => x.n).join() === ps.map((x) => x.n).join(),
+  ps.find((x) => {
+    x.n++;
+    return false;
+  }) ===
+    undefined,
+  ps[0].n > 0,
+);
