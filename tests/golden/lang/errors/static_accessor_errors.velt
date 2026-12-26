@@ -1,0 +1,30 @@
+// What a static accessor doesn't take (#1579).
+class A {
+  static get only(): number {
+    return 1;
+  }
+
+  static get both(): number {
+    return 1;
+  }
+
+  static set both(n) {}
+
+  static set text(s: string) {}
+
+  private static get hidden(): number {
+    return 1;
+  }
+}
+
+class B extends A {
+  static override get both(): number {
+    return 2;
+  }
+}
+
+A.only = 2;
+B.both = 2;
+A.text = 5;
+A.only();
+console.log(A.hidden, A.text, new A().only);

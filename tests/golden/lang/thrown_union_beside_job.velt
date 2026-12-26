@@ -1,0 +1,67 @@
+// A job for another worker that may throw anything (it calls through `any`), beside a class that
+// throws a value of a union holding a handler. The handler never leaves its thread: it may capture
+// an object with `[Symbol.dispose]` and change what it captured, and the `catch`es get their errors.
+import { installOnWorkers } from "velt/task";
+
+class Res {
+  items: string[] = ["x"];
+  [Symbol.dispose](): void {}
+}
+class Tool {
+  res: Res = new Res();
+  name: string = "t";
+}
+type Value = boolean | string | number | ((e: number) => unknown);
+
+class El {
+  table: Map<string, Value> = new Map();
+  attribute(name: string, value: Value): void {
+    if (name === "") throw value;
+    this.table.set(name, value);
+  }
+}
+class View {
+  tool: Tool = new Tool();
+  el: El = new El();
+  start(): void {
+    this.el.attribute("click", (e) => {
+      this.tool.name = "u" + e;
+      return this.tool.res.items.length;
+    });
+  }
+}
+
+function thrower(s: string): string {
+  if (s.length > 3) throw new Error("no " + s);
+  return s;
+}
+const h: any = thrower;
+
+const v = new View();
+v.start();
+const f = v.el.table.get("click");
+if (typeof f === "function") console.log(f(1), v.tool.name);
+
+const workers = installOnWorkers({ n: 1 });
+function run(job: (x: { n: number }) => Promise<number>): Promise<number> {
+  return workers.spawnOn(0, job);
+}
+console.log(await run(async (x) => h("abc").length + x.n));
+try {
+  console.log(await run(async (x) => h("long one").length + x.n));
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}
+try {
+  await workers.spawnOn(0, async (x) => {
+    if (x.n === 1) throw new RangeError("of the job");
+    return x.n;
+  });
+} catch (e) {
+  console.log(e instanceof RangeError, (e as Error).message);
+}
+try {
+  v.el.attribute("", "a value");
+} catch (e) {
+  console.log("thrown", typeof e);
+}

@@ -1,0 +1,34 @@
+// As rwlock_read_caught_error, in a program with `Promise.any`, whose `AggregateError` has `errors`
+// of any type: what is in them is what the promises were rejected with, which here is no part of
+// what the lock holds, so a caught `Error` still leaves the `read` callback (#6660).
+class Store {
+  xs: number[] = [1];
+}
+
+async function main() {
+  const lk = new RwLock(new Store());
+  const errs: Error[] = [];
+  lk.read((s) => {
+    try {
+      if (s.xs.length < 5) {
+        throw new Error("short");
+      }
+    } catch (e) {
+      if (e instanceof Error) {
+        errs.push(e);
+      }
+    }
+  });
+  console.log(errs.length, errs[0].message);
+  console.log(await Promise.any([Promise.resolve(1)]));
+  try {
+    await Promise.any([Promise.reject(new RangeError("one")), Promise.reject(new Error("two"))]);
+  } catch (e) {
+    if (e instanceof Error) {
+      errs.push(e);
+    }
+  }
+  console.log(errs.length, errs[1].message);
+}
+
+main();

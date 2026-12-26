@@ -366,7 +366,7 @@ impl FnCx<'_, '_> {
 
     /// `v` converted to `ty`, except that for a nullable `ty` a value that is never null keeps
     /// its non-null type (TypeScript's type of the expression; the setter call wraps it).
-    fn value_for(&mut self, v: &ast::Expr, ty: hir::TyId) -> hir::Expr {
+    pub(super) fn value_for(&mut self, v: &ast::Expr, ty: hir::TyId) -> hir::Expr {
         let h = self.expr_coerce(v, ty, Want::Move);
         match h.kind {
             H::WrapSome(inner) => *inner,

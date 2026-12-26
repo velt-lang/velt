@@ -1,0 +1,37 @@
+new, a text that takes a block, number 5 | a, a text that takes a block, number 3
+new, a text that takes a block, number 6 | b, a text that takes a block, number 4
+102 b, a text that takes a block, number 8
+new, a text that takes a block, number 11 | a, a text that takes a block, number 9
+new, a text that takes a block, number 13 | last, a text that takes a block, number 12
+new, a text that takes a block, number 15 | new, a text that takes a block, number 13
+new, a text that takes a block, number 17 | last, a text that takes a block, number 16
+map: false new, a text that takes a block, number 13 / false last, a text that takes a block, number 16
+new, a text that takes a block, number 19 | new, a text that takes a block, number 17
+new, a text that takes a block, number 21 | last, a text that takes a block, number 20
+new, a text that takes a block, number 23 | new, a text that takes a block, number 21
+new, a text that takes a block, number 25 | last, a text that takes a block, number 24
+new, a text that takes a block, number 27 | last, a text that takes a block, number 26
+new, a text that takes a block, number 29 | new, a text that takes a block, number 27
+some: false -1 -1
+new, a text that takes a block, number 31 | new, a text that takes a block, number 29
+new, a text that takes a block, number 33 | last, a text that takes a block, number 32
+reduce: 83
+read true, a text that takes a block | read true, a text that takes a block
+read true, a text that takes a block | b, a text that takes a block, number 2
+filter, replaced: a, a text that takes a block, number 35
+new, a text that takes a block, number 41 | a, a text that takes a block, number 39
+new, a text that takes a block, number 42 | b, a text that takes a block, number 40
+filter, read again: a, a text that takes a block, number 39
+102 a, a text that takes a block, number 43
+202 b, a text that takes a block, number 44
+filter, grown: a, a text that takes a block, number 43
+0 a, a text that takes a block, number 47
+filter, shrunk: a, a text that takes a block, number 47
+new, a text that takes a block, number 51 | a, a text that takes a block, number 49
+new, a text that takes a block, number 52 | b, a text that takes a block, number 50
+filter, objects: a, a text that takes a block, number 49
+new, a text that takes a block, number 55 | b, a text that takes a block, number 54
+findLast, replaced: b, a text that takes a block, number 54
+0 b, a text that takes a block, number 57
+findLast, shrunk: b, a text that takes a block, number 57
+own: a, a text that takes a block, number 58 2

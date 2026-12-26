@@ -295,7 +295,7 @@ fn entry_params(
 /// Does a parameter of type `t` take `undefined` as it is (`any`, `unknown`, `T | undefined`,
 /// `T | null | undefined`), so that its callers pass `undefined` for a default the function
 /// applies itself? A `T | null` doesn't: its `undefined` would be `null`.
-fn takes_undefined(cx: &Ctx, t: TyId) -> bool {
+pub(crate) fn takes_undefined(cx: &Ctx, t: TyId) -> bool {
     cx.dynamic(t).is_some() || cx.ty.nothing_of(t).is_some_and(Nothing::has_undefined)
 }
 

@@ -1,0 +1,12 @@
+literal Bad literal
+typed Bad literal
+nested Bad literal
+generic Bad literal
+method Bad literal
+reads Bad literal
+toJSON Bad in toJSON
+defined Bad defined
+fine {"ok":1}
+fine2 {"q":"z"}
+1,2
+async Error: literal

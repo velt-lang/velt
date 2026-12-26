@@ -1,0 +1,129 @@
+// check: no leaks
+// A closure given to a method of an interface value may call that value's own changing methods, as
+// in Node (#6517): `ctx.onMounted(() => { ctx.onUnmounted(…) })`, the way a component sets something
+// up and undoes it. It was refused where the same with `const t = ctx` was accepted. The closure
+// is kept, runs during the call (while the method walks what it changes, or of a method that only
+// reads), or is kept in another.
+interface Hooks {
+  name: string;
+  count: number;
+  onMounted(f: () => void): void;
+  onGone(f: () => void): void;
+  now(f: (n: number) => void): number;
+}
+
+class Impl implements Hooks {
+  name = "impl";
+  count = 0;
+  mounted: (() => void)[] = [];
+  gone: (() => void)[] = [];
+  onMounted(f: () => void): void {
+    this.mounted.push(f);
+  }
+  onGone(f: () => void): void {
+    this.gone.push(f);
+    this.count++;
+  }
+  now(f: (n: number) => void): number {
+    for (let i = 0; i < this.gone.length && i < 5; i++) {
+      f(this.count);
+    }
+    this.count += 100;
+    f(this.count);
+    return this.count;
+  }
+  run(): void {
+    for (const f of this.mounted) {
+      f();
+    }
+    for (const f of this.gone) {
+      f();
+    }
+    this.mounted = [];
+    this.gone = [];
+  }
+}
+
+function component(setup: (ctx: Hooks) => () => string): string {
+  const c = new Impl();
+  const render = setup(c);
+  c.run();
+  return `${render()} ${c.count} ${c.name}`;
+}
+
+const seen: string[] = [];
+
+console.log(
+  component((ctx) => {
+    ctx.onMounted(() => {
+      seen.push("mounted");
+      ctx.onGone(() => seen.push(`gone ${ctx.count}`));
+    });
+    return () => "kept";
+  }),
+);
+
+console.log(
+  component((ctx) => {
+    ctx.onGone(() => seen.push("first"));
+    const n = ctx.now((k) => {
+      ctx.count += 1;
+      ctx.name = `now ${k}`;
+      ctx.onGone(() => seen.push(`during ${k}`));
+    });
+    return () => `now ${n}`;
+  }),
+);
+
+console.log(
+  component((ctx) => {
+    ctx.onMounted(() => ctx.onMounted(() => ctx.onGone(() => seen.push("nested"))));
+    return () => "nested";
+  }),
+);
+
+function both(a: Hooks, b: Hooks): void {
+  a.onMounted(() => b.onGone(() => seen.push(b.name)));
+}
+
+const one = new Impl();
+both(one, one);
+one.run();
+console.log(seen.join());
+
+// Methods that change nothing themselves: one runs the closure at once, one keeps it elsewhere.
+interface Reads {
+  label: string;
+  run(f: () => void): string;
+  later(f: () => void): void;
+  add(n: number): void;
+}
+
+const kept: (() => void)[] = [];
+
+class Reader implements Reads {
+  label = "a";
+  private n = 0;
+  run(f: () => void): string {
+    const before = `${this.label}${this.n}`;
+    f();
+    return `${before} ${this.label}${this.n}`;
+  }
+  later(f: () => void): void {
+    kept.push(f);
+  }
+  add(n: number): void {
+    this.n += n;
+  }
+}
+
+function reads(r: Reads): void {
+  console.log(r.run(() => r.add(2)));
+  console.log(r.run(() => { r.label = "b"; }));
+  console.log(r.run(() => r.later(() => r.add(10))));
+  r.later(() => { r.label += "!"; });
+  for (const f of kept) f();
+  console.log(r.run(() => {}));
+}
+reads(new Reader());
+kept.length = 0;

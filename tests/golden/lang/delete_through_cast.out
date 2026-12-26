@@ -1,0 +1,11 @@
+true
+cast false id,note { id: 1, note: 'n' }
+true true
+again false id { id: 1 }
+element false id { id: 2 }
+element false id { id: 3 }
+call false id { id: 1 }
+call, own type false id { id: 1 }
+2
+{"list":[{"id":4,"note":"m"}]} false
+[ { id: 5 }, { id: 6 } ]
