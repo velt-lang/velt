@@ -1,0 +1,8 @@
+isolate_spawn_with_changed.velt:8:3: error: request handlers change `seen`, but each worker would have its own copy of it
+isolate_spawn_with_changed.velt:5:1: `seen` is declared here
+isolate_spawn_with_changed.velt:8:3: `seen.set(…)` changes `seen` here, in code that runs on every worker
+isolate_spawn_with_changed.velt:13:16: the handler is installed on the workers here
+= note: Node keeps one copy for the whole process: a change made on one worker would not be seen on the others
+= note: help: keep one copy for the process, as Node does: list the file of `seen` in `workers.process` in package.velt (requests take turns on it)
+= note: help: or hold it in a value made for threads: `shared(new Mutex(...))` around what `seen` holds
+= note: help: or, if each worker may keep its own (a cache), list the file in `workers.perWorker` in package.velt

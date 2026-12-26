@@ -7,8 +7,7 @@
 //! target's default CPU (what `velt build` builds for). The build cache then holds std's
 //! functions, so a project's first build compiles little more than its own code; with clang, as
 //! objects optimized by LLVM (`VELT_STD_OBJECT_FILL`, `std_cache::serve`), so its debug builds
-//! run them too; and then each again in release, for the same two CPUs, which stores the objects
-//! of the std functions marked `@noInline` that release builds link (`std_cache::no_inline`).
+//! run them too. Not in release, whose builds link no function kept so (`std_cache::Use::Hooks`).
 //! With clang it then compiles the object of every prebuilt hook module (`std_cache::prebuilt`),
 //! and those WebAssembly builds link for each WebAssembly target (`WASM_HOOK_TARGETS`),
 //! the cache lacks, whether a warm-up program calls its hooks or not.
@@ -85,15 +84,12 @@ pub fn warm_command(background: bool) -> Result<(), String> {
         false => vec![],
     };
     let mut failed = vec![];
-    // Release builds need clang, without which a release build stores nothing.
-    let modes: &[bool] = if clang { &[false, true] } else { &[false] };
-    for &release in modes {
-        for cpu in CPUS {
-            for program in &programs {
-                let name = program.display().to_string();
-                if !compile(program, cpu, release, &out) && !failed.contains(&name) {
-                    failed.push(name);
-                }
+    // Debug builds only: a release build links none of the functions one would store.
+    for cpu in CPUS {
+        for program in &programs {
+            let name = program.display().to_string();
+            if !compile(program, cpu, &out) && !failed.contains(&name) {
+                failed.push(name);
             }
         }
     }
@@ -253,10 +249,9 @@ fn wanted_in_background() -> bool {
     !set("CI") && !off
 }
 
-/// Build `program` as an executable in `out` for `cpu`, in release or debug, by a child `velt
-/// build`, so one program that fails stops nothing else. The build stamp is off: an unchanged
+/// Build `program` as a debug executable in `out` for `cpu`, by a child `velt build`, so one program that fails stops nothing else. The build stamp is off: an unchanged
 /// stamp would skip codegen.
-fn compile(program: &Path, cpu: Option<&str>, release: bool, out: &Path) -> bool {
+fn compile(program: &Path, cpu: Option<&str>, out: &Path) -> bool {
     let Ok(exe) = std::env::current_exe() else {
         return false;
     };
@@ -273,9 +268,6 @@ fn compile(program: &Path, cpu: Option<&str>, release: bool, out: &Path) -> bool
         .stderr(Stdio::null());
     if let Some(cpu) = cpu {
         cmd.args(["--cpu", cpu]);
-    }
-    if release {
-        cmd.arg("--release").env_remove("VELT_STD_OBJECT");
     }
     cmd.status().is_ok_and(|s| s.success())
 }

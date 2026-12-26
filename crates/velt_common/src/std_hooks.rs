@@ -402,7 +402,9 @@ with_outside_hooks! {
     /// Before a call of a C function the program declares (or calls through a `CFunction`), in
     /// such a program: the module lock that a foreign loop's code holds goes, so the loop never
     /// waits in C with it (#4942).
-    sched_foreign_before_c => lang_hooks_sched_foreign_loop, "beforeC", sig(() -> void), lowered;
+    sched_foreign_before_c => lang_hooks_sched_foreign_loop, "beforeC", sig(() -> u8), lowered;
+    /// After that call returned, with what `beforeC` answered: the loop's code holds the lock again.
+    sched_foreign_after_c => lang_hooks_sched_foreign_loop, "afterC", sig((u8) -> void), lowered;
     /// `velt_main`'s root on a JS host (sched_host.velt): `(poll, state, size, finish, stay)`;
     /// the turns the host drives run it.
     sched_host_main => lang_hooks_sched_host, "schedHostMain", sig((usize, usize, u64, usize, u64) -> void), lowered, prebuilt;
@@ -416,10 +418,12 @@ with_outside_hooks! {
     sched_finish => lang_hooks_sched, "schedFinish", sig((i32) -> void), lowered, prebuilt;
     /// A boxed promise of an initial state: `(poll, drop, state, size, align)`, lazy.
     sched_box => lang_hooks_sched, "schedBox", sig((usize, usize, usize, u64, u64) -> usize), lowered, prebuilt;
-    /// Is a lazy promise one that the task that made it runs (`schedBox`'s mark, `schedCallStays`'s)?
+    /// Is a lazy promise one that the task that made it runs (`schedBox`'s mark)?
     sched_stays => lang_hooks_sched_node_transfer, "schedPromiseStays", sig((usize) -> bool), lowered, prebuilt;
-    /// The promise of a call that a function returns is one that this task runs, if it is lazy.
-    sched_call_stays => lang_hooks_sched_node_transfer, "schedCallStays", sig((usize) -> void), lowered, prebuilt;
+    /// The promise of a call that a function returns is one that a new task may run, if it is lazy.
+    sched_call_free => lang_hooks_sched_node_transfer, "schedCallFree", sig((usize) -> void), lowered, prebuilt;
+    /// Is it one marked so?
+    sched_free => lang_hooks_sched_node_transfer, "schedPromiseFree", sig((usize) -> bool), lowered, prebuilt;
     /// A promise started now (`(f, result_drop, rejecting)`), and one its owner gives up
     /// without cancelling it (`(f, quiet_drop)`).
     sched_start => lang_hooks_sched, "schedStart", sig((usize, usize, bool) -> void), lowered, prebuilt;

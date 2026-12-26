@@ -27,10 +27,6 @@ function start(c: C): Promise<void> {
   return spawn(work(c));
 }
 
-function later(f: () => Promise<void>): Promise<void> {
-  return spawn(f());
-}
-
 async function main(): Promise<void> {
   const argument = new C();
   await spawn(work(argument));
@@ -54,15 +50,6 @@ async function main(): Promise<void> {
   const wrapped = new C();
   await start(wrapped);
   console.log(wrapped.n);
-
-  const passed = new C();
-  await later(() => work(passed));
-  console.log(passed.n);
-
-  const plain = new C();
-  const go = () => work(plain);
-  await spawn(go());
-  console.log(plain.n);
 
   // Two tasks, each with a copy of its own.
   const both = new C();

@@ -1,0 +1,52 @@
+// Several `@variant`s on a function (velt/compiler): a call takes the first, in the order written,
+// whose conditions all hold, and `oneOf` tests a property against `true` and `false` too. Every
+// other call is the function itself: one whose property is no literal, is another one, is left
+// out, or may come from a spread.
+import { variant } from "velt/compiler";
+
+type Options = { port: number; tls?: string; http2?: bool; mode?: string };
+
+function neither(o: Options): string {
+  return "neither";
+}
+
+function noHttp2(o: Options): string {
+  return "noHttp2";
+}
+
+function noTls(o: Options): string {
+  return "noTls";
+}
+
+function on(o: Options): string {
+  return "on";
+}
+
+@variant("neither", { arg: 0, lacks: "tls" }, { arg: 0, field: "http2", oneOf: [false] })
+@variant("noHttp2", { arg: 0, field: "http2", oneOf: [false] })
+@variant(
+  "on",
+  { arg: 0, field: "http2", oneOf: ["yes", true] },
+  { arg: 0, field: "mode", oneOf: ["x"] },
+)
+@variant("noTls", { arg: 0, lacks: "tls" })
+function serve(o: Options): string {
+  return "all";
+}
+
+function main() {
+  const off = false;
+  const rest: Options = { port: 1, http2: false };
+  console.log(serve({ port: 1, http2: false }));
+  console.log(serve({ port: 1, tls: "t", http2: false }));
+  console.log(serve({ port: 1 }));
+  console.log(serve({ port: 1, http2: true, mode: "x" }));
+  console.log(serve({ port: 1, tls: "t", http2: true, mode: "y" }));
+  console.log(serve({ port: 1, http2: off }));
+  console.log(serve({ port: 1, tls: "t", http2: off }));
+  console.log(serve({ port: 1, tls: "t" }));
+  console.log(serve({ ...rest }));
+  console.log(serve(rest));
+  const f = serve;
+  console.log(f({ port: 1, http2: false }));
+}

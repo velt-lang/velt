@@ -3,12 +3,18 @@
 //! generic closure or an implementation's generic method, the calls through its interface
 //! (`super::generic_closures`).
 
+use rustc_hash::FxHashSet;
+
 use crate::ctx::Ctx;
 use crate::defs::FnKind;
 use crate::hir::{Def, DefId, TyId, TyKind};
 
 use super::graph::Graph;
 use super::types;
+
+/// How many callers up a type is followed: a package's entry point is some generic functions above
+/// the one that spawns (http-server's `serveHttp`, five above `serveAccepted`).
+const MOST_DEEP: u32 = 16;
 
 /// The function whose instantiations resolve the type parameters a type in function `c` mentions:
 /// the outermost function `c` is in, or the first generic closure on the way whose calls give its
@@ -36,7 +42,12 @@ pub(super) fn instances(cx: &mut Ctx, g: &Graph, c: DefId, ty: TyId) -> Vec<TyId
     let owner = instance_owner(cx, g, c);
     let mut out = vec![];
     let mut work = vec![(owner, ty, 0)];
+    // A function that calls itself, or is reached on two ways, with the same type gives the same.
+    let mut seen = FxHashSet::default();
     while let Some((f, t, depth)) = work.pop() {
+        if !seen.insert((f, t)) {
+            continue;
+        }
         let mut params = vec![];
         crate::types::collect_params(&cx.ty, t, &mut params);
         if params.is_empty() {
@@ -68,7 +79,7 @@ pub(super) fn instances(cx: &mut Ctx, g: &Graph, c: DefId, ty: TyId) -> Vec<TyId
             _ => None,
         };
         if let Some(sites) = class {
-            if depth > 4 || out.len() + work.len() > 64 {
+            if depth > MOST_DEEP || out.len() + work.len() > 64 {
                 out.push(t);
                 continue;
             }
@@ -115,7 +126,7 @@ pub(super) fn instances(cx: &mut Ctx, g: &Graph, c: DefId, ty: TyId) -> Vec<TyId
         if sites.is_empty() && (library || (free && !g.held.referenced.contains(&f))) {
             continue;
         }
-        if sites.is_empty() || depth > 4 || out.len() + work.len() > 64 {
+        if sites.is_empty() || depth > MOST_DEEP || out.len() + work.len() > 64 {
             out.push(t);
             continue;
         }

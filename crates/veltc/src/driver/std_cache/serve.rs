@@ -102,11 +102,12 @@ pub(in crate::driver) fn serve(
         compiled = stored.len();
         found.extend(stored);
     }
+    let catches = super::prebuilt_pair::catches(program);
     place.clear();
     let mut objects = vec![];
     let mut taken = vec![];
     for (i, path) in found {
-        if let Ok(object) = place.put(objects.len(), &path) {
+        if let Ok(object) = place.put(objects.len(), &path, catches) {
             objects.push(object);
             taken.push(i);
         }
