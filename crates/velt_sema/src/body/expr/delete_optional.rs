@@ -187,7 +187,10 @@ impl FnCx<'_, '_> {
         );
         let unit = self.cx.ty.unit;
         let bool_ = self.cx.ty.bool_;
-        let guard = self.frozen_delete_check(object, t, name, span);
+        let guard = match self.cx.object_impls.views.lost.contains(&operand.span) {
+            true => Some(self.lost_record_write(name, true, span)),
+            false => self.frozen_delete_check(object, t, name, span),
+        };
         let mut assigned = self.expr(&assign, Some(unit), Want::Move);
         // Absent, not a present `undefined`: a presence flag is cleared (velt_vir `assign_expr`).
         // The value is the `undefined` made above, also where a dynamic field (`a?: any`)

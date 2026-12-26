@@ -1,0 +1,3 @@
+action: restart
+reason: the layout of source::{closure#0} generator changed
+get /: each 3, later 2, declared 2

@@ -51,7 +51,7 @@ impl Cx<'_> {
         if let Some(found) = self.own_iface_impl_of(t, iface, to) {
             return Some(found);
         }
-        if self.hir.extension_impls().is_empty() {
+        if !self.impl_index(iface).extended {
             return None;
         }
         let fit = self.ext_impl_for(iface, None, t)?;
@@ -64,67 +64,16 @@ impl Cx<'_> {
             .then_some((fit.index, fit.ty, from))
     }
 
-    /// [`Self::iface_impl_of`] among the impls of the type and its base classes: the first one,
-    /// or one at the arguments `to` when the type has several (an object type converted to the
-    /// interface at several arguments, velt_sema `object_ifaces.rs`).
-    fn own_iface_impl_of(
-        &mut self,
-        t: TyId,
-        iface: DefId,
-        to: &[TyId],
-    ) -> Option<(u32, TyId, Vec<TyId>)> {
-        let mut cur = t;
-        let impls = self.impls_of(iface);
-        let mut first = None;
-        for _ in 0..64 {
-            for &j in impls.iter() {
-                if self.hir.extension_impls().contains_key(&j) {
-                    continue;
-                }
-                let j = j as usize;
-                let imp = &self.hir.all_impls()[j];
-                if imp.iface != iface || self.is_adapter(imp.ty) || self.is_dynamic(imp.ty) {
-                    continue;
-                }
-                let (ty, n, args) = (imp.ty, imp.generics, imp.iface_args.clone());
-                if n == 0 {
-                    if ty == cur && args.as_slice() == to {
-                        return Some((j as u32, cur, args));
-                    }
-                    if ty == cur && first.is_none() {
-                        first = Some((j as u32, cur, args));
-                    }
-                    continue;
-                }
-                if first.is_some() {
-                    continue;
-                }
-                if let Some(xs) = self.identity_instance(ty, n, cur) {
-                    let from: Vec<TyId> = args.iter().map(|a| self.subst(*a, &xs)).collect();
-                    if from.iter().all(|a| self.closed(*a, 0)) {
-                        return Some((j as u32, cur, from));
-                    }
-                }
-            }
-            if first.is_some() {
-                return first;
-            }
-            let TyKind::Adt(d, xs) = self.kind(cur) else {
-                return None;
-            };
-            match self.adt_def(d).base {
-                Some(b) if self.is_class(cur) => cur = self.subst(b, &xs),
-                _ => return None,
-            }
-        }
-        None
-    }
-
     /// The type arguments of `t` when it is an instance of `pat`, a generic type whose type
     /// arguments are among its implementation's `generics` parameters (`G<T0, …>`; an object
     /// literal's struct in a generic function may name some of them only, in another order), or
     /// an array `T0[]` (the prelude's `extend<T> Array<T>` makes arrays `Iterable<T>`, #4284).
-    fn identity_instance(&mut self, pat: TyId, generics: u32, t: TyId) -> Option<Vec<TyId>> {
+    pub(super) fn identity_instance(
+        &mut self,
+        pat: TyId,
+        generics: u32,
+        t: TyId,
+    ) -> Option<Vec<TyId>> {
         let (params, args) = match (self.kind(pat), self.kind(t)) {
             (TyKind::Adt(d, params), TyKind::Adt(e, args)) if d == e => (params, args),
             (TyKind::Array(p), TyKind::Array(a)) => (vec![p], vec![a]),
@@ -255,7 +204,7 @@ impl Cx<'_> {
     }
 
     /// Does `t` mention no type parameter (nor a deferred type)?
-    fn closed(&self, t: TyId, depth: u32) -> bool {
+    pub(super) fn closed(&self, t: TyId, depth: u32) -> bool {
         let all = |ts: &[TyId]| ts.iter().all(|x| self.closed(*x, depth + 1));
         if depth > 32 {
             return false;
@@ -273,30 +222,6 @@ impl Cx<'_> {
             } => all(params) && all(&[*ret, *throws]),
             _ => true,
         }
-    }
-
-    /// Does some `any` value made so far hold a `t`?
-    pub(super) fn held_as_any(&self, t: TyId) -> bool {
-        // So far: which functions were built before this one.
-        super::record::own("what any values hold so far");
-        self.facts.dyn_types.contains(&t)
-    }
-
-    /// The types `any` values hold so far, in an order that only the program decides.
-    pub(super) fn types_held_as_any(&mut self) -> Vec<TyId> {
-        super::record::own("what any values hold so far");
-        let mut held: Vec<TyId> = self.facts.dyn_types.iter().copied().collect();
-        // In the order of the types' spelling, not of their ids: sema numbers types in the order
-        // it meets them, which differs as std's modules load on demand or up front, and the order
-        // of the comparisons (and of the layouts they lower first) is in the VIR. Types that spell
-        // the same (object literals with the same fields and other methods) go in the order of
-        // their descriptors, which lowering made as it met their values.
-        let any_imp = self.hir.any_impl().unwrap_or(0);
-        held.sort_by_cached_key(|t| {
-            let desc = self.lay.vtables.get(&VtableKey::Impl(any_imp, *t));
-            (self.type_key(*t), desc.map_or(u32::MAX, |s| s.0))
-        });
-        held
     }
 
     /// The types `any` values hold that convert to the interface type `ty` (module docs).

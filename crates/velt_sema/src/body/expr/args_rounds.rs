@@ -11,6 +11,7 @@ use super::tuple_rest_lit::{holds_literal, tuple_shaped};
 use super::widen_fresh::is_fresh;
 use crate::body::{FnCx, Want};
 use crate::hir::{self, PassMode, TyId, TyKind};
+use crate::infer::UntoldSlots;
 
 impl FnCx<'_, '_> {
     /// Check `args` (typed ones first, then context-typed literals, then arrows), binding
@@ -21,7 +22,7 @@ impl FnCx<'_, '_> {
         &mut self,
         (c, call): (&Callable, Span),
         slots: &mut [Option<TyId>],
-        context: &[Option<TyId>],
+        (context, open): (&[Option<TyId>], &UntoldSlots),
         args: &[ast::Expr],
         (collect, system, ret_core, c_fn): (bool, bool, Option<(usize, TyId)>, CCall),
     ) -> Vec<hir::Expr> {
@@ -38,7 +39,9 @@ impl FnCx<'_, '_> {
             .collect();
         self.annotations_before_literals(c, args, slots);
         let mut out: Vec<Option<hir::Expr>> = (0..args.len()).map(|_| None).collect();
-        for i in order {
+        let mut order = std::collections::VecDeque::from(order);
+        let mut put_off = vec![];
+        while let Some(i) = order.pop_front() {
             let p = &c.params[i];
             if untyped(&args[i]) {
                 self.number_slot_from_callback(
@@ -51,10 +54,17 @@ impl FnCx<'_, '_> {
             }
             self.class_arg_slots((i, args), c, slots, &given);
             // `{ handler: (rq: Ctx, n: number) => … }` for `Options<S, R>` (`object_arg_infer`).
-            self.infer_from_object_members(&args[i], p.ty, (slots, context));
-            let absent = self.infer_from_elements(&args[i], p.ty, slots);
+            let mut absent = self.infer_from_object_members(&args[i], p.ty, (slots, context));
+            // `f({ next: () => stop() }, 5)`: the other arguments give the slot first.
+            if !absent.is_empty() && !order.is_empty() && !put_off.contains(&i) {
+                put_off.push(i);
+                order.push_back(i);
+                continue;
+            }
+            absent.extend(self.infer_from_elements(&args[i], p.ty, slots));
             let mut known: Vec<Option<TyId>> =
                 slots.iter().zip(context).map(|(s, c)| s.or(*c)).collect();
+            self.unsaid_slots(c, (args, i), open, &mut known);
             for k in absent {
                 known[k] = known[k].or(Some(self.cx.ty.never));
             }
