@@ -234,6 +234,30 @@ pub(crate) fn say_lists(cx: &crate::ctx::Ctx) {
         let shape = shape.unwrap_or_else(|| "unknown".into());
         units_say(format_args!("list {field}: {shape}"));
     }
+    NOTED.set(super::codec::unit::saved_lists(cx));
+}
+
+thread_local! {
+    /// How many entries each list a unit saves had at [`say_lists`].
+    static NOTED: std::cell::RefCell<Vec<(String, usize)>> = const { std::cell::RefCell::new(vec![]) };
+}
+
+/// With `VELT_UNITS_LISTS`, say which lists of the finished unit `cx` hold less than they did once
+/// its bodies were checked: a pass used them up. One that decides over the whole program has only
+/// the unit there, and the program's check doesn't get what it took.
+pub(super) fn say_taken(cx: &crate::ctx::Ctx) {
+    let before = NOTED.take();
+    if before.is_empty() {
+        return;
+    }
+    let now: rustc_hash::FxHashMap<String, usize> =
+        super::codec::unit::saved_lists(cx).into_iter().collect();
+    for (list, had) in before {
+        let has = now.get(&list).copied().unwrap_or(0);
+        if has < had {
+            units_say(format_args!("taken {list}: {has} of {had}"));
+        }
+    }
 }
 
 /// Does a check by units say nothing about them?

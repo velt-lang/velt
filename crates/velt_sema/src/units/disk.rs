@@ -231,6 +231,7 @@ impl OnDisk {
 /// Keep std's unit `cx` at `path`, whole: written to a temporary file, then renamed into place,
 /// so a check that reads it meanwhile reads the old unit or the new one. Gives the unit as it is there.
 pub(crate) fn save(path: &Path, cx: &Ctx) -> OnDisk {
+    super::at::say_taken(cx);
     let bytes = std::rc::Rc::new(codec::encode_unit(cx));
     let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
     let written = path

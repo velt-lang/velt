@@ -4,6 +4,8 @@
 //! `units::codec::unit`). With a package's code in the unit that has to hold for what its code
 //! notes too: once the unit's bodies are checked, each field left out that holds something it does
 //! not hold for std alone is named here with why nothing of it is lost (`VELT_UNITS_LISTS`).
+//! And a list it saves must still hold what the package noted once the passes over the unit are
+//! done, which decide over the whole program and have only the unit there.
 
 mod no_window;
 mod test_dir;
@@ -175,14 +177,43 @@ const KNOWN: &[(&str, &str)] = &[
     ),
 ];
 
+/// The lists a unit saves that one of its passes uses up, with entries of a package among them, and
+/// why the program's check loses nothing.
+const TAKEN: &[(&str, &str)] = &[
+    (
+        "fn_sites.var_sets.assumed",
+        "of what a package's error sets were when it was checked: a program that adds to one has its packages checked with it (`throws::package_vars`)",
+    ),
+    (
+        "fn_sites.var_sets.exact",
+        "as `fn_sites.var_sets.assumed`",
+    ),
+    (
+        "iface_writes.copied_names",
+        "found again for the program's interfaces too (`IfaceWrites::forget_names`)",
+    ),
+    (
+        "unit_sums.declared_modes",
+        "of the functions whose modes the inference changed, which are kept (`units::modes`)",
+    ),
+];
+
 fn put(path: &Path, text: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, text).unwrap();
 }
 
-/// The fields a unit leaves out, with what each holds once the unit's bodies are checked: std's
-/// unit alone, or with the package at `lib` in it.
-fn lists(dir: &Path, lib: &str, with: bool) -> BTreeMap<String, String> {
+/// What a unit says of its lists (`VELT_UNITS_LISTS`).
+#[derive(Clone)]
+struct Lists {
+    /// The fields it leaves out, with what each holds once its bodies are checked.
+    left_out: BTreeMap<String, String>,
+    /// The lists it saves with fewer entries than they had then, and how many fewer.
+    taken: BTreeMap<String, usize>,
+}
+
+/// The lists of std's unit alone, or with the package at `lib` in it.
+fn lists(dir: &Path, lib: &str, with: bool) -> Lists {
     let manifest = |rest: &str| {
         format!("import type {{ Package }} from \"velt/package\";\n\nexport const pkg: Package = {{ version: \"0.1.0\", {rest} }};\n")
     };
@@ -217,7 +248,25 @@ fn lists(dir: &Path, lib: &str, with: bool) -> BTreeMap<String, String> {
         .map(|(field, holds)| (field.to_string(), holds.to_string()))
         .collect();
     assert!(!found.is_empty(), "{name}: {said}");
-    found
+    // Of the last unit made: std's alone, after one whose packages are refused.
+    let mut taken = BTreeMap::new();
+    for l in said.lines() {
+        let Some(l) = l.strip_prefix("velt-units: ") else {
+            continue;
+        };
+        if let Some((list, held)) = (l.strip_prefix("taken ")).and_then(|l| l.split_once(": ")) {
+            let (has, had) = held.split_once(" of ").unwrap();
+            let less = had.parse::<usize>().unwrap() - has.parse::<usize>().unwrap();
+            if taken.contains_key(list) {
+                taken.clear();
+            }
+            taken.insert(list.to_string(), less);
+        }
+    }
+    Lists {
+        left_out: found,
+        taken,
+    }
 }
 
 #[test]
@@ -243,14 +292,23 @@ fn what_a_package_s_code_notes_is_saved_or_known_not_to_matter() {
     assert!(libs.len() >= 10, "{libs:?}");
     libs.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/http-server"));
     let mut fills: BTreeMap<String, String> = BTreeMap::new();
+    let mut used_up: BTreeMap<String, String> = BTreeMap::new();
     let mut std_alone = None;
     for lib in libs {
         let lib = lib.canonicalize().unwrap();
         let lib = lib.to_string_lossy();
         let lib = lib.strip_prefix(r"\\?\").unwrap_or(&lib).to_string();
         let alone = std_alone.get_or_insert_with(|| lists(tmp, &lib, false));
-        for (field, holds) in lists(tmp, &lib, true) {
-            if holds == "unknown" || alone.get(&field) != Some(&holds) {
+        let with = lists(tmp, &lib, true);
+        for (list, less) in &with.taken {
+            if alone.taken.get(list).is_none_or(|l| less > l) {
+                used_up
+                    .entry(list.clone())
+                    .or_insert(format!("{less} with {lib}"));
+            }
+        }
+        for (field, holds) in with.left_out {
+            if holds == "unknown" || alone.left_out.get(&field) != Some(&holds) {
                 fills.entry(field).or_insert(format!("{holds} with {lib}"));
             }
         }
@@ -271,6 +329,16 @@ fn what_a_package_s_code_notes_is_saved_or_known_not_to_matter() {
         lost.is_empty(),
         "a package's code fills what the unit doesn't save: save it (velt_sema units/codec/unit.rs), \
          or name it here with why the program's check loses nothing:\n{}",
+        lost.join("\n")
+    );
+    let lost: Vec<String> = (used_up.iter())
+        .filter(|(list, _)| !TAKEN.iter().any(|t| t.0 == list.as_str()))
+        .map(|(list, less)| format!("{list}: {less}"))
+        .collect();
+    assert!(
+        lost.is_empty(),
+        "a pass over a unit uses up what a package's code noted: keep it for the program's check \
+         (velt_sema `Ctx::keep_of_packages`), or name it here with why that loses nothing:\n{}",
         lost.join("\n")
     );
 }

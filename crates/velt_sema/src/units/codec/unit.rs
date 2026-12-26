@@ -80,6 +80,13 @@ macro_rules! unit_fields {
             ]
         }
 
+        /// How many entries each list in the fields a unit saves holds, by its place.
+        pub(crate) fn saved_lists(cx: &Ctx) -> Vec<(String, usize)> {
+            let mut out = vec![];
+            $(Codec::lists(&cx.$p, stringify!($p), &mut out);)*
+            out
+        }
+
         /// The `empty` fields of a finished unit `cx` that are not as in `fresh` (a context
         /// `Ctx::over` made): name, then each one's shape ([`Fresh`]).
         #[cfg(test)]

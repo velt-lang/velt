@@ -857,3 +857,27 @@ fn an_error_in_a_package_s_body_is_told_once() {
     assert!(!ran.ok, "{}", ran.said);
     assert_eq!(ran.err.matches("error:").count(), 1, "{}", ran.said);
 }
+
+/// What a package converts an `any` to is for the program's objects too: asserted, or as the
+/// parameter of a function the program calls through `any`.
+#[test]
+fn a_package_converts_the_program_s_objects() {
+    let programs = [("asserted", None), ("called", None), ("generic", None)];
+    check_programs("anys", &programs);
+}
+
+/// What a package's bodies note and only the program decides: a write through its interface that a
+/// class of the program has no setter for, a change of an array the program converts, and an
+/// assertion taking a union's member that the program alone makes.
+#[test]
+fn what_a_package_leaves_open_is_settled_with_the_program() {
+    let errors = Some("it has errors");
+    let programs = [
+        ("adapted", errors),
+        ("getter", errors),
+        ("literal", errors),
+        ("member", None),
+        ("part", errors),
+    ];
+    check_programs("settled", &programs);
+}

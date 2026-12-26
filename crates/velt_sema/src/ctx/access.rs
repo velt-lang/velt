@@ -206,6 +206,18 @@ impl Ctx<'_> {
         notes.iter().filter(package).cloned().collect()
     }
 
+    /// [`Ctx::keep_of_packages`], by the span each note is of.
+    pub(crate) fn keep_of_package_spans<T: Clone>(
+        &self,
+        notes: &[T],
+        of: impl Fn(&T) -> Span,
+    ) -> Vec<T> {
+        self.keep_of_packages(notes, |cx, n| {
+            let file = of(n).file;
+            cx.modules.iter().position(|m| m.file == file)
+        })
+    }
+
     /// Is `d` a finished unit's definition (`crate::units`), which nothing writes any more?
     pub(crate) fn is_frozen(&self, d: DefId) -> bool {
         self.info.is_frozen(d.0 as usize)

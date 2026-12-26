@@ -331,6 +331,14 @@ the files this program loads. Those follow from the entries it imports, so progr
 imports share a unit: of the example servers all but the chat take one, and it the second, as it
 imports `http-server/websocket` too. A package has as many units as sets of its entries are imported.
 
+**What a unit leaves open.** A pass that decides over the whole program sees only the unit when the
+unit is made. For std that is enough where std's code has nothing the program answers; a package's
+often has: which of the program's objects an `any` it converts holds, whether the program's class has
+a setter for a field it writes. Such a pass either doesn't run for a unit (`fits_made`) or keeps what
+packages noted for the program's check (`Ctx::keep_of_packages`). With `VELT_UNITS_LISTS` a check
+that makes a unit names each list a pass used up, and `crates/veltc/tests/units_packages_lists.rs`
+fails for one with a package's entries that isn't explained there.
+
 **Why not one unit for the whole package.** It would hold files a program doesn't import, and to that
 program those must be as if they were not there. A whole-program check counts every function of the
 files it loads, called or not: a write to a field in one refuses a copy that would miss it
