@@ -229,41 +229,7 @@ pub(crate) fn close_over_views(cx: &mut Ctx, found: &[TyId]) {
     }
 }
 
-/// Are the values of `a` and `b` the same objects, which one frozen mark is for: one object type as
-/// conversions see it (`object_copies::related`), or once read-only arrays are mutable ones. An
-/// interface with a `readonly number[]` field is two steps from the type lowering sees: its
-/// anonymous object type, then that one's twin with a `number[]` (`Ctx::array_twins`).
-pub(crate) fn one_object(cx: &mut Ctx, a: TyId, b: TyId) -> bool {
-    crate::object_copies::related(cx, a, b)
-        || !cx.array_twins.is_empty() && {
-            let (x, y) = (laid_out(cx, a), laid_out(cx, b));
-            crate::object_copies::related(cx, x, y)
-        }
-}
-
-/// The type lowering sees for object type `t` (`crate::readonly`): an interface's is its anonymous
-/// object type, and read-only arrays are mutable ones.
-fn laid_out(cx: &mut Ctx, t: TyId) -> TyId {
-    let TyKind::Adt(d, args) = cx.ty.kind(t) else {
-        return t;
-    };
-    let (d, args) = (*d, args.clone());
-    let (plain, template) = match cx.readonly_twins.get(&d) {
-        Some((twin, template)) => (*twin, template.clone()),
-        None => (d, None),
-    };
-    let last = cx.array_twins.get(&plain).copied().unwrap_or(plain);
-    if last == d {
-        return t;
-    }
-    let args = match template {
-        Some(of) => of.into_iter().map(|x| cx.subst(x, &args)).collect(),
-        None => args,
-    };
-    cx.ty.intern(TyKind::Adt(last, args))
-}
-
-/// `types`, and the object types sharing the storage of one ([`one_object`]).
+/// `types`, and the object types sharing the storage of one (`object_copies::related`).
 fn with_related(cx: &mut Ctx, types: &[TyId]) -> Vec<TyId> {
     let mut out = types.to_vec();
     if types.is_empty() {
@@ -285,19 +251,14 @@ fn with_related(cx: &mut Ctx, types: &[TyId]) -> Vec<TyId> {
             objects.push(t);
         }
     }
-    // As `one_object` asks each pair, what a type is laid out as looked up once.
-    let twins = !cx.array_twins.is_empty();
-    let laid: Vec<TyId> = match twins {
-        true => objects.iter().map(|&o| laid_out(cx, o)).collect(),
-        false => objects.clone(),
-    };
+    // What each is laid out as, looked up once.
+    let laid: Vec<TyId> = (objects.iter())
+        .map(|&o| crate::object_copies::laid_out(cx, o))
+        .collect();
     for &f in types {
-        let of = if twins { laid_out(cx, f) } else { f };
+        let of = crate::object_copies::laid_out(cx, f);
         for (&o, &at) in objects.iter().zip(&laid) {
-            if o != f
-                && (crate::object_copies::related(cx, o, f)
-                    || twins && crate::object_copies::related(cx, at, of))
-            {
+            if o != f && crate::object_copies::related_as(cx, (o, at), (f, of)) {
                 out.push(o);
             }
         }
