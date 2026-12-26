@@ -169,8 +169,9 @@ pub fn is_entry(p: &hir::Program, d: DefId) -> bool {
         })
 }
 
-/// The facts of a program (`noteStdUse`, `stdUsed`) std's code in `p` notes, and those it reads.
-pub fn facts(p: &hir::Program) -> (Vec<String>, Vec<String>) {
+/// The facts of a program (`noteStdUse`, `stdUsed`) std's code in `p` notes, each with the name of
+/// the function that does, and those it reads.
+pub fn facts(p: &hir::Program) -> (Vec<(String, String)>, Vec<String>) {
     use crate::hir::{Callee, ExprKind as E, Intrinsic as I};
     let (mut noted, mut read) = (vec![], vec![]);
     for d in &p.defs {
@@ -185,16 +186,16 @@ pub fn facts(p: &hir::Program) -> (Vec<String>, Vec<String>) {
             };
             if let Some(E::Lit(hir::Lit::Str(n))) = args.first().map(|a| &a.kind) {
                 match i {
-                    I::NoteStdUse => noted.push(n.clone()),
+                    I::NoteStdUse => noted.push((f.name.clone(), n.clone())),
                     _ => read.push(n.clone()),
                 }
             }
         });
     }
-    for list in [&mut noted, &mut read] {
-        list.sort_unstable();
-        list.dedup();
-    }
+    noted.sort_unstable();
+    noted.dedup();
+    read.sort_unstable();
+    read.dedup();
     (noted, read)
 }
 

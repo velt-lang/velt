@@ -6,6 +6,7 @@
 // (velt_common `std_hooks::text_faults`, #4372): a `catch` of the function that calls
 // `JSON.stringify` takes it; anywhere else it ends the program with Node's `Uncaught …` report.
 
+import { Thrown } from "velt/lang/hooks/thrown";
 import { noInline, rawAlloc, rawFree, slotStore, slotTake, stdUsed } from "velt/lang/intrinsics";
 import { JSON_DEPTH, JSON_FAULTED } from "velt/encoding/json/deep";
 
@@ -16,10 +17,10 @@ export const JSON_BIGINT: u64 = 2;
 /** A value nested deeper than the stack has room for. */
 export const JSON_TOO_DEEP: u64 = 3;
 
-/** The bytes an `any` takes: its two words (rt_abi.md). */
-const ANY_BYTES: usize = 16;
+/** The bytes an error takes: its reference (rt_abi.md). */
+const ERROR_BYTES: usize = 8;
 
-/** This thread's error: one of the codes above, or the address of a block holding the `any`. */
+/** This thread's error: one of the codes above, or the address of a block holding the error thrown. */
 const FAULT = new ThreadLocal<u64>(0);
 
 /** Whether an error is kept: the writers stop. */
@@ -35,24 +36,28 @@ export function jsonFault(code: u64): void {
   }
 }
 
-/** Keeps `e`, what the program's code called for `JSON.stringify` threw, when none is kept. */
+/**
+ * Keeps `e`, what the program's code called for `JSON.stringify` threw, when none is kept. As an
+ * `Error`: thrown again as an `any` it would bring the class of thrown values that are none, and the
+ * text of every `any`, into each program that writes JSON (velt/lang/hooks/thrown).
+ */
 @noInline
-export function jsonThrew(e: any): void {
+export function jsonThrew(e: Thrown): void {
   if (jsonFaulted()) {
     return;
   }
-  const p = rawAlloc(ANY_BYTES);
-  // SAFETY: `p` came from `rawAlloc` with room for an `any`, holding none yet. The error is
+  const p = rawAlloc(ERROR_BYTES);
+  // SAFETY: `p` came from `rawAlloc` with room for an error, holding none yet. The error is
   // stored as it is, not transferred (`slotPut` copies for another thread): this thread takes
   // it back, and the program's `catch` gets the object it threw.
   unsafe {
-    slotStore<any>(p, e);
+    slotStore<Thrown>(p, e);
   }
   jsonFault(p as u64);
 }
 
 /** The error kept, which no longer is. */
-function taken(): any {
+function taken(): Thrown {
   JSON_DEPTH.set(JSON_DEPTH.get() - JSON_FAULTED);
   const f = FAULT.get();
   if (f == JSON_CIRCULAR) {
@@ -69,8 +74,8 @@ function taken(): any {
   const p = f as usize;
   // SAFETY: `p` is the block `jsonThrew` made, holding its error; nothing reads it again.
   unsafe {
-    const e = slotTake<any>(p);
-    rawFree(p, ANY_BYTES);
+    const e = slotTake<Thrown>(p);
+    rawFree(p, ERROR_BYTES);
     return e;
   }
 }
@@ -103,7 +108,7 @@ export function jsonStopIfFaulted(): void throws TypeError {
  * what that returned: one of its typed errors.
  */
 @noInline
-export function jsonWalkThrew(e: any, called: bool): never throws RangeError | TypeError {
+export function jsonWalkThrew(e: Thrown, called: bool): never throws RangeError | TypeError {
   if (called && e instanceof TypeError) {
     throw e as TypeError;
   }

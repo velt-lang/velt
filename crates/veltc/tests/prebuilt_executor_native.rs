@@ -477,3 +477,45 @@ async function main() {
         assert_eq!(linked(&err), hooks.is_empty(), "{err}");
     }
 }
+
+/// The class of thrown values that are no `Error` (std/lang/hooks/thrown.velt) brings the text of
+/// every `any` with it, about 200 KB of code. A program that throws errors alone has none of it,
+/// neither for the object it links nor for `JSON.stringify`, which hands on what a `toJSON` throws
+/// (#7066); one that throws another value has it.
+#[test]
+fn only_a_program_that_throws_other_values_has_their_class() {
+    const ERRORS: &str = r#"async function late(n: number): Promise<string> {
+  await yieldNow();
+  if (n > 1) {
+    throw new RangeError("late");
+  }
+  return JSON.stringify({ n });
+}
+
+async function main() {
+  try {
+    console.log(await late(1));
+    await late(2);
+  } catch (e) {
+    console.log(e.message);
+  }
+}
+"#;
+    /// A text of that class alone, in the program's static data.
+    const ITS_TEXT: &[u8] = b"a value without a text";
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    fill(dir);
+    let other = ERRORS.replace("new RangeError(\"late\")", "(\"late\" as any)");
+    for (src, has) in [(ERRORS, false), (other.as_str(), true)] {
+        for hooks in [&[][..], &[OFF]] {
+            let (err, ran) = velt(dir, src, &[], hooks);
+            let out = text(&ran.stdout);
+            assert_eq!(out, "{\"n\":1}\nlate\n", "{}", text(&ran.stderr));
+            assert_eq!(linked(&err), hooks.is_empty(), "{err}");
+            let exe = std::fs::read(dir.join(format!("a{}", std::env::consts::EXE_SUFFIX)));
+            let found = (exe.unwrap().windows(ITS_TEXT.len())).any(|w| w == ITS_TEXT);
+            assert_eq!(found, has, "hooks {hooks:?}:\n{src}");
+        }
+    }
+}
