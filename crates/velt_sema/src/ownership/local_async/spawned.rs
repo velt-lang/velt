@@ -33,7 +33,8 @@ use super::change_messages::{text, written_call};
 use super::changes::{callee_changes, changes, in_library, Memo, Root, Roots};
 use super::fed::Field;
 use super::fn_names::callee_name;
-use super::reach::{plain, reaches, sharing};
+use super::held_types::shares;
+use super::reach::{plain, reaches};
 use super::targets::{self, Read, Target};
 
 mod body;
@@ -97,6 +98,7 @@ struct Lost {
 /// Report the changes spawned calls lose (module docs). After the captures' and arguments' modes
 /// are final: a value moved into the task is the task's own.
 pub(crate) fn check_spawned_changes(cx: &mut Ctx) {
+    cx.local_async = Default::default();
     let fns: Vec<DefId> = (cx.unit_fns().into_iter())
         .filter(|&d| !in_library(cx, d))
         .collect();
@@ -113,14 +115,14 @@ pub(crate) fn check_spawned_changes(cx: &mut Ctx) {
         return;
     }
     crate::body::lazy_std::prepare_walk(cx);
-    let lits = Rc::new(targets::Literals::scan(cx));
+    let lits = super::WholeProgram::literals(cx);
     // First as if any field might hold what is stored nowhere: that finds every change there is
     // and more, and the fields' scan reads the whole program (`fed.rs`).
     if !check_sites(cx, &fns, &sites, &lits, None) {
         return;
     }
     let keyed = super::keyed::keyed_fields(cx, &lits, &[]);
-    let fed = super::fed::fed_fields(cx, keyed.keys().copied().collect());
+    let fed = super::WholeProgram::fed(cx, keyed.keys().copied());
     check_sites(cx, &fns, &sites, &lits, Some((keyed, fed)));
 }
 
@@ -445,7 +447,7 @@ impl Search<'_, '_, '_> {
         };
         for (i, a) in args.iter().enumerate() {
             let (root, direct, ty) = match module_part(unshared(a)) {
-                Some(g) if !plain(self.cx, a.ty) && !sharing(self.cx, a.ty) => {
+                Some(g) if !plain(self.cx, a.ty) && !shares(self.cx, a.ty, self.memo) => {
                     (Whose::Global(g), true, a.ty)
                 }
                 _ => match reaches(self.cx, a, &self.taint, self.memo) {
@@ -583,7 +585,7 @@ impl Search<'_, '_, '_> {
                 && !known
                 && !l.name.starts_with('#')
                 && !plain(self.cx, l.ty)
-                && !sharing(self.cx, l.ty)
+                && !shares(self.cx, l.ty, self.memo)
             {
                 // One made of another value is judged as its holder.
                 let of = self.taint.get(&cap.outer).copied();
