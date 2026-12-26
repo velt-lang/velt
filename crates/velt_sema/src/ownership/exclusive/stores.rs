@@ -11,6 +11,7 @@ use crate::hir::{
     Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, LocalId, StmtKind as S, TyKind,
     UseMode,
 };
+use crate::ownership::by_program::may_override;
 use crate::visit_ref::{self, Visit};
 
 /// A path from a param to a place below it.
@@ -77,12 +78,15 @@ impl Stores {
     /// call may choose.
     pub(super) fn callees(&self, cx: &Ctx, callee: &Callee, args: &[Expr]) -> Option<Vec<DefId>> {
         match callee {
+            Callee::Def(d, _) if may_override(cx, *d) => None,
             Callee::Def(d, _) => Some(vec![*d]),
             Callee::Indirect(c) => match c.kind {
                 E::Closure(d) | E::FnRef(d, _) => Some(vec![d]),
                 E::Global(g) => crate::ownership::evidence::global_closure(cx, g).map(|d| vec![d]),
                 _ => None,
             },
+            // A program's class may override it too.
+            Callee::Virtual { .. } if cx.units_stage == crate::units::Stage::Std => None,
             Callee::Virtual { slot } => {
                 let (class, _) = cx.class_of(args.first()?.ty)?;
                 self.virtuals.get(&(class, *slot)).cloned()

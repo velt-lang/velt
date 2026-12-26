@@ -242,7 +242,11 @@ pub(crate) fn fresh_functions(cx: &Ctx, roots: impl Iterator<Item = DefId>) -> F
         if deps.contains_key(&d) {
             continue;
         }
-        let own = own_fresh(cx, d);
+        // A program's override may give any value, one it keeps too.
+        let own = match crate::ownership::by_program::may_override(cx, d) {
+            true => None,
+            false => own_fresh(cx, d),
+        };
         if let Some(ds) = &own {
             work.extend(ds.iter().copied());
         }

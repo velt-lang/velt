@@ -49,8 +49,10 @@ pub(super) fn patch_calls(
         let mut modified = 0u64;
         // The function called, and the index of its parameter the first argument fills.
         let mut shared_from = None;
+        let mut by_program = false;
         let (modes, args, unknown) = match &mut e.kind {
             E::Call { callee, args } => {
+                by_program = super::by_program::may_run_program(cx, callee);
                 // A closure literal passed to a parameter of a generic type may be kept as a
                 // `T` (`forward<T>(sink, t)` handing it to a method that stores it), so it
                 // escapes (`super::kept_fns`).
@@ -105,7 +107,11 @@ pub(super) fn patch_calls(
             _ => return,
         };
         if unknown {
-            table_args(cx, args, &mut errors);
+            table_args(cx, args, "a function value", &mut errors);
+        } else if by_program {
+            let to = "a method that a program may write (`crate::units`)";
+            // The object whose method it is keeps its own rules (`super::exclusive`).
+            table_args(cx, args.get(1..).unwrap_or_default(), to, &mut errors);
         }
         if let Some(values) = shaped_values(args) {
             for v in values {
@@ -434,7 +440,7 @@ fn iface_modes(cx: &mut Ctx, iface: DefId, slot: u32) -> Option<Vec<PassMode>> {
 /// modify them, and they are read-only data.
 /// A module constant passed to such a callee, which may modify it, is the one object the module
 /// state keeps (`crate::kept_consts::keep`); a table that can't be kept is an error.
-fn table_args(cx: &mut Ctx, args: &[Expr], errors: &mut Vec<Diagnostic>) {
+fn table_args(cx: &mut Ctx, args: &[Expr], to: &str, errors: &mut Vec<Diagnostic>) {
     for a in args {
         let table = table_arg(cx, a);
         if !table && !object_global_arg(cx, a) {
@@ -444,7 +450,7 @@ fn table_args(cx: &mut Ctx, args: &[Expr], errors: &mut Vec<Diagnostic>) {
             continue;
         }
         let name = global_root(cx, a).unwrap_or_default();
-        let msg = format!("cannot pass module constant `{name}` to a function value");
+        let msg = format!("cannot pass module constant `{name}` to {to}");
         errors.push(crate::body::pure_init::table_escapes(&name, msg, a.span));
     }
     // The same for a value read out of a `shared<T>`, which other tasks read at the same time.
@@ -452,7 +458,7 @@ fn table_args(cx: &mut Ctx, args: &[Expr], errors: &mut Vec<Diagnostic>) {
         let tn = cx.display(a.ty);
         errors.push(
             Diagnostic::error(
-                format!("cannot pass a `{tn}` read out of a `shared` value to a function value"),
+                format!("cannot pass a `{tn}` read out of a `shared` value to {to}"),
                 a.span,
             )
             .with_note("the function may modify it, and a shared value is read-only: pass a copy, or call a named function"),

@@ -5,6 +5,9 @@
 //! on the program (`bench/compile/std_identity.sh`). `VELT_STD_SUMMARY_SHOW=<part>` also writes the
 //! hashed form of each std definition whose name contains `<part>` to `<file>.<name>.txt`, the
 //! name made a file name every OS takes (`file_name`).
+//!
+//! `VELT_STD_KEEPS=<file>` writes `<name>\t<kept>\t<taken over>` of each function of std the program
+//! has (`velt_sema::interface::std_keeps`): what a body from std's unit lends is compared with it.
 
 use std::io::Write;
 
@@ -12,6 +15,14 @@ use velt_sema::hir;
 
 /// Appends `hir`'s std definitions to the file `VELT_STD_SUMMARY` names, if it is set.
 pub(super) fn write(hir: &hir::Program, root: &str) {
+    if let Some(path) = std::env::var_os("VELT_STD_KEEPS") {
+        let lines = velt_sema::interface::std_keeps(hir).into_iter();
+        let text: String = lines.map(|(n, k, t)| format!("{n}\t{k}\t{t}\n")).collect();
+        if let Err(e) = std::fs::write(&path, text) {
+            let path = path.to_string_lossy();
+            eprintln!("velt: VELT_STD_KEEPS: cannot write {path}: {e}");
+        }
+    }
     let Some(path) = std::env::var_os("VELT_STD_SUMMARY") else {
         return;
     };
