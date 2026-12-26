@@ -38,6 +38,7 @@ impl Glue {
                 | Glue::QueuedDrop
                 | Glue::Transfer
                 | Glue::TransferRoot
+                | Glue::TransferResult
                 | Glue::ManyCheck
                 | Glue::ManyCheckStrict
                 | Glue::ManyCheckScoped

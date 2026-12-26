@@ -20,6 +20,7 @@
 
 import {
   fnAddress,
+  noteStdUse,
   promiseAt,
   slotSize,
   slotStore,
@@ -58,6 +59,8 @@ export function bodyCatching(on: bool): void {
  * after the run), and must leave it there when it is done.
  */
 export function arm(): u64 {
+  // The executor looks for what catches only in a program that may.
+  noteStdUse("catchesPanics");
   const g = t.main();
   if (m.ld(g + nc.E_CATCH_POLL) === 0) {
     m.st(g + nc.E_CATCH_AGAIN, fnAddress(again));

@@ -9,7 +9,7 @@
 // worker 0's block: a program that never calls `catchPanic` has no `catchUnwind` in its live
 // code, so no catch, no panic hook and no cleanup pads.
 
-import { noInline, statePoll } from "velt/lang/intrinsics";
+import { fnAddress, noInline, stateDrop, statePoll } from "velt/lang/intrinsics";
 import { abandonReads } from "./rw_self";
 import * as m from "./sched_mem";
 import * as aw from "./sched_node_await";
@@ -17,6 +17,7 @@ import * as nd from "./sched_node";
 import * as lost from "./sched_node_lost";
 import * as lt from "./sched_task_lost";
 import * as t from "./sched_task";
+import * as x from "./sched_node_ext";
 
 /**
  * The worker block's catch words (inside sched_task.velt's `E_CATCH`): twice the catching polls
@@ -92,6 +93,36 @@ export function caughtPoll(e: usize, poll: usize, state: usize, cx: usize): u32 
     abandonReads();
   }
   return r;
+}
+
+/**
+ * Runs transfer glue `glue` on the result at `at`, of a task's root or a promise that catches,
+ * through the catch on worker `e`: whether it panicked (the exception at `caughtPanic(e)`). A
+ * result that can't go to the task awaiting it, or has a closure that both tasks would change
+ * (transfer_watch.velt), is told where it is awaited, as a panic of the poll is. The result goes
+ * then, by the same glue: nobody gets it.
+ */
+@noInline
+export function caughtTransfer(e: usize, glue: usize, at: usize): bool {
+  if (caughtPoll(e, fnAddress(transferPoll), at, glue) !== 2) {
+    return false;
+  }
+  // SAFETY: in a program that catches, a result's transfer glue drops it where the low bit of its
+  // address is set (velt_vir `Glue::TransferResult`). What was transferred of it is in its place.
+  unsafe {
+    stateDrop(glue, at | 1);
+  }
+  return true;
+}
+
+/** `caughtTransfer`'s call, as a poll: of the result at `at`, with the glue in place of a `cx`. */
+function transferPoll(at: usize, glue: usize): u32 {
+  // SAFETY: `at` holds a finished result, and `glue` is its transfer glue, which has a drop glue's
+  // signature (`(slot) -> void`).
+  unsafe {
+    stateDrop(glue, at);
+  }
+  return 1;
 }
 
 /** The exception of the catching poll on worker `e` that returned 2. */
@@ -189,6 +220,10 @@ export function adoptCaught(e: usize, task: usize, n: usize, cx: usize, claim: b
   m.and32(n + nd.N_FLAGS, ~nd.RUNNING);
   if (r === 1) {
     nd.adoptedDone(task, n, claim ? nd.FINISHED | nd.DELIVERED : nd.FINISHED);
+    if (claim && (m.load32(n + nd.N_FLAGS) & nd.PANICKED) !== 0) {
+      // Its result couldn't be handed over (sched_node_transfer.velt `finished`).
+      again(m.ld(n + nd.N_POLL));
+    }
     return 1;
   }
   panicked(n, caughtPanic(e));
@@ -200,17 +235,22 @@ export function adoptCaught(e: usize, task: usize, n: usize, cx: usize, claim: b
 }
 
 /**
- * Node `n`'s poll panicked with exception `x`: it is finished with no result (nothing dropped,
- * reported or handed over), and keeps `x`, the message, for its owner. Its state is never
+ * Node `n`'s poll panicked with exception `thrown`: it is finished with no result (nothing dropped,
+ * reported or handed over), and keeps `thrown`, the message, for its owner. Its state is never
  * polled or dropped again: the cleanup pads of its poll dropped what it held (where they exist:
  * docs/internals/design/unwinding.md "Async state machines"). The node is freed with its last
- * reference like any other, and `x` with it (sched_node_ext.velt `free`): a leaf still holding
+ * reference like any other, and `thrown` with it (sched_node_ext.velt `free`): a leaf still holding
  * its waker holds a reference.
  */
-function panicked(n: usize, x: usize): void {
+export function panicked(n: usize, thrown: usize): void {
   m.st(n + nd.N_RESULT_DROP, 0);
-  m.and32(n + nd.N_FLAGS, ~nd.REJECTING);
-  m.st(n + nd.N_POLL, x);
+  const fl = m.and32(n + nd.N_FLAGS, ~nd.REJECTING);
+  if ((fl & x.EXT) !== 0) {
+    // One that stands for another promise has a quiet drop of its own (sched_share_alias.velt
+    // `resultDrop`).
+    m.st(x.get(n) + x.X_QUIET, 0);
+  }
+  m.st(n + nd.N_POLL, thrown);
   nd.setFlags(n, nd.PANICKED);
 }
 
