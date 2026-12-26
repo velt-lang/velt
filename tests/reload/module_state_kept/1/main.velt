@@ -1,8 +1,7 @@
 // Module state across hot swaps (#2654): a swapped-in function reads and writes the block the
 // running code uses, so an edit that leaves the module-level declarations alone keeps their
-// values (step 2). An edit to an initializer starts the state over for all code, swapped and
-// unchanged alike (step 3: `count` is the same in every version). A restart (`--exe` mode)
-// starts over each time.
+// values (step 2). An edited initializer runs again, for all code, swapped and unchanged alike
+// (step 3: `count` is the same in every version). A restart (`--exe` mode) starts over each time.
 import { serve } from "http-server";
 
 let saved: string[] = [];

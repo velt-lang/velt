@@ -116,9 +116,7 @@ pub(super) fn check_captured(
             for code in all.iter().flat_map(|l| l.keys()).chain([&Code::Fn(d)]) {
                 if let Code::Fn(k) = *code {
                     if !apart.contains(&k)
-                        && held
-                            .iter()
-                            .all(|&t| super::passed::apart(cx, k, t, &mut memo))
+                        && held.iter().all(|&t| super::passed::apart(cx, lits, k, t))
                     {
                         apart.insert(k);
                     }

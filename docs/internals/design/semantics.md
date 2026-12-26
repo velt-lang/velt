@@ -368,7 +368,10 @@ which goes through the transfer glue (`crates/velt_vir/src/lower/transfer.rs`,
 - `spawn(...)` and `spawn(..., { worker })` (`Intrinsic::Spawn`, `SpawnHandled`), a task scope's
   `spawn`, and a spawn inside a library the program hands a callback to: the
   spawned promise's callee, arguments and result;
-- a channel send, and a value that settles a promise another task awaits (`Intrinsic::Transfer`);
+- a channel send, and a value that settles a promise another task awaits (`Intrinsic::Transfer`):
+  one whose `resolve` or `reject` may run on another task. std makes these of every promise with
+  one closure, so sema tells them apart by the promise's type
+  (`velt_sema/src/ownership/local_async/settles.rs`);
 - `shared(...)`, `new Mutex(...)` and `new RwLock(...)`, whose value every thread may reach, and
   an HTTP handler's environment;
 - a native thread's entry.
@@ -422,11 +425,18 @@ reaches it through one of the places above, never through a runtime hook of its 
   site (`crossing_params`), and a crossing value whose type mentions a type parameter crosses
   with that parameter's instantiations, so one spawn helper does not make every closure of its
   function type cross. What a thrown or rejected value of a dynamic type holds (`catch (e)`, the
-  error of a `Promise<T, any>`) isn't followed, as it may be anything the program throws: when
+  error of a `Promise<T, any>`) isn't followed, as it may be anything the program throws, nor is
+  a store through a type an object or an array is only seen as (`(e as unknown as Record<string,
+  F>)["data"] = f`, `(xs as F[]).push(f)` of an `unknown[]`): a rule by types there would refuse
+  programs in which nothing crosses. When
   the transfer ends, a closure in it that changes a captured variable, itself or through a
   closure it captured, panics while the task that made it still holds the closure or the variable
   (`Program::closure_changes`, velt_vir `lower/glue/closure_left.rs`). Held is enough, also where
-  the task doesn't use it again. An arrow in a class field is reported for changing `this` only where the value
+  the task doesn't use it again. A change is also one a captured object's method makes (`m.set(k, v)`),
+  unless the analysis saw the closure cross. A plain closure in what the program gives its own `spawn`
+  isn't reported at a place whose type says that there is a function, nor is one in what it puts in
+  `shared(...)`: these are copies by design. One reached through an `any` or `unknown` is, whatever
+  else the value holds. An arrow in a class field is reported for changing `this` only where the value
   crosses as an `any` (thrown, rejected with), and not given to the program's own `spawn`: the two
   hold each other, so the counts don't tell whether anything else holds them. Where the analysis does not follow a path, the transfer at the boundary
   still copies what is shared, and the many-threads check (`lower/glue/many.rs`) panics on the
@@ -538,6 +548,11 @@ Valid TypeScript that shares objects, arrays, maps and closures behaves as in No
   task, its arguments, the receiver and the captures, is copied as one, so an object reached twice
   is one object there too (`lower/spawn_args.rs`); a function value or a resource with a `clone()`
   of its own reached twice is two;
+- what `spawn` gives a task is the call written in it. In `spawn(go(c))` with `go` not async, `go`
+  is called first, as in Node, and an async call it returns runs where it was made, on `c` itself:
+  a task of its own runs it in `spawn(async () => go(c))`, or with `go` async. One given nothing but
+  numbers, strings and the like holds nothing of the first task, and the new task runs it
+  (`lower/async_fn/hand.rs`);
 - `Map` and `Set` keys of tuple type compare part by part (JavaScript compares arrays by
   identity).
 

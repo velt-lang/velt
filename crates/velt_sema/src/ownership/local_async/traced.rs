@@ -210,6 +210,13 @@ pub(super) fn fns_of(cx: &Ctx, e: &Expr, body: &Block) -> Option<Vec<DefId>> {
     Some(vals.into_iter().map(|v| v.def).collect())
 }
 
+/// The functions variable `l` of `body` may be, if they are known.
+pub(super) fn fns_in(cx: &Ctx, l: LocalId, body: &Block) -> Option<Vec<DefId>> {
+    let mut trace = Trace { cx, values: 0 };
+    let vals = trace.local(l, Some(body), &Bound::default(), 0)?;
+    Some(vals.into_iter().map(|v| v.def).collect())
+}
+
 struct Trace<'a, 'm> {
     cx: &'a Ctx<'m>,
     values: usize,

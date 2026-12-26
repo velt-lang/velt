@@ -12,6 +12,7 @@ import {
   TOKEN,
   trimSpace,
 } from "velt/net/http/cookie_text";
+import { parseDateText } from "velt/time/date_text";
 
 /** A cookie to set, or one read back from a `Set-Cookie` header (`getSetCookies`). */
 export interface Cookie {
@@ -213,7 +214,8 @@ function parseSetCookie(line: string): Cookie | null {
     const at = attr.indexOf("=");
     const key = (at < 0 ? attr : attr.slice(0, at)).trim().toLowerCase();
     const val = at < 0 ? "" : attr.slice(at + 1).trim();
-    const time = key == "expires" ? Date.parse(val) : NaN;
+    // A cookie's date is GMT, also without a zone (RFC 6265 §5.1.1).
+    const time = key == "expires" ? parseDateText(val, true) : NaN;
     if (key == "secure") {
       c.secure = true;
     } else if (key == "httponly") {

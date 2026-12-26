@@ -549,7 +549,7 @@ impl Before {
                     let lits = self.lits.clone();
                     let mut stop: FxHashSet<DefId> = FxHashSet::default();
                     for &g in lits.values() {
-                        if super::passed::apart(cx, g, root, &mut self.memo) {
+                        if super::passed::has_none(cx, &self.uses, g, root) {
                             stop.insert(g);
                         }
                     }

@@ -8,4 +8,4 @@ record_rest_moved_copy_kept.velt:51:20: error: the function this `Record<string,
 record_rest_moved_copy_kept.velt:44:3: written here
 record_rest_moved_copy_kept.velt:60:17: error: the function this `Record<string, string | undefined>` is given to writes a `boolean` to it, which a `Record<string, string | undefined>` cannot hold
 record_rest_moved_copy_kept.velt:44:3: written here
-= note: TypeScript allows this and the record then holds a value its own type does not have; pass a copy, `{ ...x }`, or declare the record as
+  = note: TypeScript allows this and the record then holds a value its own type does not have; pass a copy, `{ ...x }`, or declare the record as
