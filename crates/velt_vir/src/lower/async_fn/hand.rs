@@ -290,7 +290,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         lw.xfer_begin();
         for (field, ty) in given {
             let at = proj(&state, Proj::Field(field));
-            lw.given_any(ty, |lw| lw.transfer_root_in_place(at, ty));
+            lw.xfer_given(ty, |lw| lw.transfer_root_in_place(at, ty));
         }
         lw.xfer_end();
         if let (Some(field), Some(ty)) = (info.ctx, lw.cx.context_frame_ty()) {

@@ -1,0 +1,21 @@
+// check: no leaks
+// A method read by name from `Array.prototype` and called with a `this` (#7208), in a program that
+// makes no `Proxy`.
+
+const xs: number[] = [1];
+
+const push = (Array.prototype as unknown as Record<string, unknown>)["push"];
+if (typeof push === "function") {
+  console.log(push.call(xs, 2), push.apply(xs, [3, 4]));
+}
+console.log(xs);
+
+const slice = (Array.prototype as any).slice as Function;
+console.log(slice.call(xs, 1), slice.apply(xs, [0, 2]), xs.length);
+
+const join = (Array.prototype as any)["join"];
+console.log(join.call(xs, "-"), join.call(["a", "b"], "+"));
+
+const plain = ((a: number, b: number) => a + b) as Function;
+console.log(plain.call(null, 1, 2), plain.apply(undefined, [3, 4]));
+console.log(Object.getPrototypeOf(xs) === Array.prototype);

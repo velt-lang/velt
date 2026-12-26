@@ -10,11 +10,12 @@ import { cold } from "velt/lang/intrinsics/decorators";
 
 /**
  * An object that has `e` is spread into the record `r`: its keys, in their order (`own` and `have` as
- * for `extraKeyNames`). A field of its type is set after this, in its place.
+ * for `extraKeyNames`). A field of its type is set after this, in its place. Not the symbol keys: the
+ * record would list one as a string.
  */
 @cold
 export function extraInto(r: Record<string, any>, e: ExtraKeys, own: string[], have: string[]) {
-  for (const k of extraKeyNames(e, own, have)) {
+  for (const k of extraKeyNames(e, own, have, false)) {
     r[RECORD_SET](k, indexIn(own, k) >= 0 ? undefined : extraGet(e, k));
   }
 }
