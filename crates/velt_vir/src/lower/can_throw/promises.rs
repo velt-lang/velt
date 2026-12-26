@@ -305,7 +305,8 @@ impl Solver<'_, '_> {
     /// Is `n` called from where no body says it: through a table, or by lowering?
     fn elsewhere(&self, n: Node, hooks: &mut Option<FxHashSet<String>>) -> bool {
         let Node::Fn(d) = n else { return false };
-        if self.tabled.contains(&d) {
+        // (One missed may have an instance no call here shows.)
+        if self.tabled.contains(&d) || self.missed.contains(&d) {
             return true;
         }
         let Def::Fn(f) = self.p.def(d) else {

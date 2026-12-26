@@ -41,6 +41,8 @@ pub(super) struct Solver<'p, 't> {
     /// What each body calls and makes for promises.rs, and the functions in tables.
     pub(super) walked: Vec<(Node, Walked)>,
     pub(super) tabled: FxHashSet<DefId>,
+    /// Those an earlier pass found to throw where nothing was found in them.
+    pub(super) missed: BTreeSet<DefId>,
     /// The bodies that `await` a promise, with the type of its value.
     awaits: Vec<(TyId, Node)>,
     /// What throws in each function that may, and in the first values of each class's fields.
@@ -79,6 +81,7 @@ impl<'p, 't> Solver<'p, 't> {
             out: CanThrow::default(),
             walked: vec![],
             tabled: FxHashSet::default(),
+            missed: BTreeSet::new(),
             awaits: vec![],
             sources: vec![],
             fixed: FxHashSet::default(),
@@ -108,6 +111,7 @@ impl<'p, 't> Solver<'p, 't> {
 
     pub(super) fn solve(mut self, missed: &BTreeSet<DefId>) -> CanThrow {
         self.read(missed);
+        self.missed.clone_from(missed);
         self.find_by();
         self.find_made();
         self.edges();
