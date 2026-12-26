@@ -451,6 +451,7 @@ reload_goldens! {
     awaited_in_loop
     closed_server_exits
     closure_captures
+    closure_removed
     compile_error
     console_program
     counted_change

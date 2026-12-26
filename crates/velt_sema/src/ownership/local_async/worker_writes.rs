@@ -106,6 +106,7 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
         // One per body, as `check_crossing_changes` keeps one per callback.
         let mut memo = Memo {
             lits: lits.clone(),
+            types: ask.types.clone(),
             held: true,
             ..Memo::default()
         };
