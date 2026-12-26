@@ -1,0 +1,7 @@
+// The program reads them: each is evaluated once.
+import { EditMenu } from "menus";
+import { bits, label } from "tools";
+
+const { Item, Popup } = EditMenu;
+console.log(Item.name, Item.render({ text: "Cut" }), Popup.render({ at: 3 }));
+console.log(label("a"), bits(true, false), bits(true, true), Item === EditMenu.Item);
