@@ -1,0 +1,11 @@
+// A record with named members whose values have a type that says what they hold is copied.
+interface Sizes {
+  name?: string;
+  [key: string]: string | number[] | undefined;
+}
+
+const a: Sizes = { name: "a", list: [1, 2] };
+const b = structuredClone(a);
+b["list"] = [3];
+b.name = "b";
+console.log(a, b);
