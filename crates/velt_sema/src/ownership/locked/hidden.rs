@@ -4,18 +4,21 @@
 //!   `JSON.stringify`);
 //! - a member read, written or called through an `any` runs a getter, a setter or a method.
 //!
+//! An `any` holds an object of a class only where the program makes one of it ([`Made`]).
+//!
 //! What `` `${x}` `` runs of an `x` whose class is known is a call by name already
 //! (`body/expr`), and a member read by a key that is not written out is not followed.
 
 use std::cell::{OnceCell, RefCell};
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 
 use super::summary::{bit, Summaries};
 use crate::body::expr::iface_adapt::has_params;
 use crate::ctx::Ctx;
-use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Intrinsic as I, Lit, TyKind};
+use crate::defs::DefInfo;
+use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Intrinsic as I, Lit, TyId, TyKind};
 use crate::replaced_holders::implicit::Implicit;
 
 /// Written as text, and as JSON: bits of [`Hidden::writes`].
@@ -32,6 +35,8 @@ pub(crate) struct Hidden {
     /// The program's methods and accessors, by name.
     methods: OnceCell<FxHashMap<String, Vec<DefId>>>,
     implicit: OnceCell<Implicit>,
+    /// The classes whose objects an `any` of the program may hold.
+    held: OnceCell<FxHashSet<DefId>>,
     /// How each generic function writes a value whose type its type arguments give.
     writes: RefCell<FxHashMap<DefId, u8>>,
 }
@@ -59,7 +64,11 @@ impl Hidden {
     pub(super) fn targets(&self, cx: &Ctx, callee: &Callee, args: &[Expr]) -> Vec<(DefId, usize)> {
         let how = match callee {
             Callee::Intrinsic(i) => match i {
-                I::AnyGet | I::AnyCall | I::AnySet => return self.member(cx, *i, args),
+                I::AnyGet | I::AnyCall | I::AnySet => {
+                    let mut out = self.member(cx, *i, args);
+                    out.retain(|t| self.in_any(cx, t.0));
+                    return out;
+                }
                 I::ToString | I::TemplateToString | I::ConcatToString | I::ErrorText => TEXT,
                 _ => return vec![],
             },
@@ -82,11 +91,14 @@ impl Hidden {
         }
         let mut out = vec![];
         for (i, a) in args.iter().enumerate() {
-            // A method of the program may be on any object an `any` holds.
             let of = given(a);
             if cx.dynamic(of.ty).is_some() {
                 let all = names.iter().flat_map(|n| self.named(cx, n));
-                out.extend(all.map(|&d| (d, i)));
+                out.extend(all.filter(|&&d| self.in_any(cx, d)).map(|&d| (d, i)));
+                continue;
+            }
+            // The call of the generic function knows the type (`writes`).
+            if has_params(cx, of.ty) {
                 continue;
             }
             // What a weak map drops is not written.
@@ -133,6 +145,36 @@ impl Hidden {
             .collect()
     }
 
+    /// May an `any` hold an object that has method `m`?
+    fn in_any(&self, cx: &Ctx, m: DefId) -> bool {
+        let held = self.held.get_or_init(|| {
+            let mut made = Made::default();
+            let mut each = |e: &Expr| made.note(cx, e);
+            for &d in &cx.fn_defs {
+                if cx.scopes[cx.fn_info(d).module].is_std {
+                    continue;
+                }
+                if let Some(Some(Def::Fn(f))) = cx.defs.get(d.0 as usize) {
+                    crate::visit_ref::exprs(&f.body.block, &mut each);
+                }
+            }
+            for i in &cx.info {
+                let inits = match i {
+                    DefInfo::Global(g) => g.init.as_ref().into_iter().collect::<Vec<_>>(),
+                    DefInfo::Adt(a) => (a.fields.iter().filter_map(|f| f.default.as_ref()))
+                        .chain(a.redefined.iter().filter_map(|r| r.init.as_ref()))
+                        .collect(),
+                    _ => continue,
+                };
+                for e in inits {
+                    crate::visit_ref::exprs_in(e, &mut each);
+                }
+            }
+            made.classes(cx)
+        });
+        is_held(cx, held, m)
+    }
+
     /// Does generic function `g` write a value whose type its type arguments give, as text or as
     /// JSON, itself or through the functions and closures in it?
     fn writes(&self, cx: &Ctx, g: DefId) -> u8 {
@@ -166,6 +208,75 @@ impl Hidden {
         self.writes.borrow_mut().insert(g, out);
         out
     }
+}
+
+/// The types of the values the program makes an `any` of, and of those it makes interface values of.
+#[derive(Default)]
+pub(crate) struct Made {
+    any: FxHashSet<TyId>,
+    iface: FxHashSet<TyId>,
+}
+
+impl Made {
+    /// Adds what `e` makes one of.
+    pub(crate) fn note(&mut self, cx: &Ctx, e: &Expr) {
+        match &e.kind {
+            E::ToDyn { expr, .. } if cx.dynamic(e.ty).is_none() => self.iface.insert(expr.ty),
+            E::ToDyn { expr, .. } => self.any.insert(expr.ty),
+            E::Call {
+                callee: Callee::Intrinsic(I::ToAny),
+                args,
+            } => args.first().is_some_and(|a| self.any.insert(a.ty)),
+            _ => false,
+        };
+    }
+
+    pub(crate) fn add(&mut self, other: Made) {
+        self.any.extend(other.any);
+        self.iface.extend(other.iface);
+    }
+
+    /// The classes whose objects an `any` may hold, itself or in what it holds.
+    pub(crate) fn classes(self, cx: &Ctx) -> FxHashSet<DefId> {
+        let Made { any, mut iface } = self;
+        let (mut out, mut seen) = (FxHashSet::default(), FxHashSet::default());
+        let mut todo: Vec<TyId> = any.into_iter().collect();
+        while let Some(t) = todo.pop() {
+            if !seen.insert(t) {
+                continue;
+            }
+            match cx.ty.kind(t) {
+                TyKind::Array(e) | TyKind::Option(e, _) | TyKind::Shared(e) => todo.push(*e),
+                TyKind::Map(a, b) | TyKind::Result(a, b) | TyKind::Promise(a, b) => {
+                    todo.extend([*a, *b]);
+                }
+                TyKind::Tuple(ts) => todo.extend(ts.iter().copied()),
+                TyKind::Dyn(..) if cx.dynamic(t).is_none() => todo.extend(iface.drain()),
+                TyKind::Adt(d, args) => {
+                    todo.extend(args.iter().copied());
+                    match cx.adt(*d) {
+                        Some(a) => {
+                            out.insert(*d);
+                            todo.extend(a.fields.iter().map(|f| f.ty));
+                            todo.extend(a.base);
+                        }
+                        None => {
+                            let variants = cx.enum_info(*d).into_iter().flat_map(|e| &e.variants);
+                            todo.extend(variants.flat_map(|v| v.payload.iter().copied()));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+}
+
+/// Is an object that has method `m` one of the classes `held`, a class below or one above it?
+pub(crate) fn is_held(cx: &Ctx, held: &FxHashSet<DefId>, m: DefId) -> bool {
+    (cx.fn_info(m).owner)
+        .is_none_or(|o| (held.iter()).any(|&c| cx.class_extends(c, o) || cx.class_extends(o, c)))
 }
 
 /// The value an `any` is made of where `e` makes one, else `e`.

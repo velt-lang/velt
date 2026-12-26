@@ -11,7 +11,7 @@ use super::locked_props;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{self, DefId, ExprKind as E, TyId, TyKind};
-use crate::ownership::locked::hidden::Hidden;
+use crate::ownership::locked::hidden::{is_held, Hidden, Made};
 
 /// What one body does with module state: its own first use, and the code it may run (calls,
 /// closures it makes, functions it takes as values, the methods a dynamic call may pick, the
@@ -86,10 +86,10 @@ pub(super) fn scan(cx: &mut Ctx, dispatch: &locked_props::Dispatch) -> Scanned {
     let mut withs: Vec<(hir::Expr, velt_common::Span, &'static str)> = vec![];
     let mut proxies = locked_props::Proxies::default();
     let hidden = Hidden::default();
-    // The bodies that reach into an `any`, with what each may run there, and the classes whose
-    // objects the program makes one of.
+    // The bodies that reach into an `any`, with what each may run there, and what the
+    // program makes one of.
     let mut members: Vec<(DefId, Vec<DefId>)> = vec![];
-    let mut to_any: FxHashSet<DefId> = FxHashSet::default();
+    let mut made = Made::default();
     for &d in &fns {
         let std = cx.modules[cx.fn_info(d).module].is_std;
         let Some(hir::Def::Fn(mut f)) = cx.defs[d.0 as usize].take() else {
@@ -101,7 +101,7 @@ pub(super) fn scan(cx: &mut Ctx, dispatch: &locked_props::Dispatch) -> Scanned {
         }
         crate::visit::block(&mut f.body.block, &mut v);
         members.push((d, v.members));
-        to_any.extend(v.to_any);
+        made.add(v.made);
         let (fd, ws) = (v.facts, v.withs);
         callbacks.extend(v.callbacks);
         proxies.add(v.proxies);
@@ -137,7 +137,7 @@ pub(super) fn scan(cx: &mut Ctx, dispatch: &locked_props::Dispatch) -> Scanned {
             crate::visit::expr(&mut x, &mut v);
         }
         members.push((DefId(i as u32), v.members));
-        to_any.extend(v.to_any);
+        made.add(v.made);
         let (fd, ws) = (v.facts, v.withs);
         init_callbacks.extend(v.callbacks);
         if !std {
@@ -145,13 +145,14 @@ pub(super) fn scan(cx: &mut Ctx, dispatch: &locked_props::Dispatch) -> Scanned {
         }
         facts.insert(DefId(i as u32), fd);
     }
-    for (d, runs) in members {
-        let held = |m: &DefId| {
-            (cx.fn_info(*m).owner).is_none_or(|o| to_any.iter().any(|&c| related(cx, c, o)))
-        };
-        if let Some(f) = facts.get_mut(&d) {
-            f.written
-                .extend(runs.into_iter().filter(held).map(Edge::Def));
+    members.retain(|(_, runs)| !runs.is_empty());
+    if !members.is_empty() {
+        let held = made.classes(cx);
+        for (d, runs) in members {
+            if let Some(f) = facts.get_mut(&d) {
+                let runs = runs.into_iter().filter(|&m| is_held(cx, &held, m));
+                f.written.extend(runs.map(Edge::Def));
+            }
         }
     }
     if cx.units_stage == Stage::Std {
@@ -172,11 +173,6 @@ pub(super) fn scan(cx: &mut Ctx, dispatch: &locked_props::Dispatch) -> Scanned {
         callbacks,
         proxies,
     }
-}
-
-/// Is one of the classes `a` and `b` the other or a class below it?
-fn related(cx: &Ctx, a: DefId, b: DefId) -> bool {
-    cx.class_extends(a, b) || cx.class_extends(b, a)
 }
 
 /// Make `f`'s written edges its edges, with the methods each call through a slot may run (an
@@ -213,8 +209,8 @@ struct FactsOf<'a, 'm> {
     hidden: &'a Hidden,
     /// The methods its reads, writes and calls through an `any` may run, by their names.
     members: Vec<DefId>,
-    /// The classes whose objects it makes an `any` of.
-    to_any: FxHashSet<DefId>,
+    /// What it makes an `any` or an interface value of.
+    made: Made,
     facts: Facts,
     withs: Vec<(hir::Expr, velt_common::Span, &'static str)>,
     /// The callbacks of every `with`, `read` and `write` written as a closure or a named
@@ -230,7 +226,7 @@ impl<'a, 'm> FactsOf<'a, 'm> {
             std,
             hidden,
             members: vec![],
-            to_any: FxHashSet::default(),
+            made: Made::default(),
             facts: Facts {
                 direct: None,
                 vars: vec![],
@@ -331,6 +327,7 @@ impl crate::visit::VisitMut for FactsOf<'_, '_> {
         if !self.std {
             self.facts.tys.insert(e.ty);
             self.proxies.note(e);
+            self.made.note(self.cx, e);
         }
         match &e.kind {
             E::Global(d) => match self.cx.global(*d) {
@@ -364,11 +361,6 @@ impl crate::visit::VisitMut for FactsOf<'_, '_> {
                     if !ctor.is_some_and(|c| locked_props::has_body(self.cx, c)) {
                         self.dynamic_args(args);
                     }
-                }
-            }
-            E::ToDyn { expr, .. } if !self.std => {
-                if let TyKind::Adt(d, _) = self.cx.ty.kind(expr.ty) {
-                    self.to_any.insert(*d);
                 }
             }
             E::AdtLit { def, .. } => self.facts.written.push(Edge::Def(*def)),
