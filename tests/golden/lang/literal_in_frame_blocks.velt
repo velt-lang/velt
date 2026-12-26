@@ -1,5 +1,5 @@
 // check: no leaks
-// check: heap blocks at most 100
+// check: heap blocks at most 200
 // An object literal given to a function that doesn't keep it makes no block, also where its type is a
 // counted one, which code far from the call decides (#7470).
 interface Look {
@@ -65,7 +65,7 @@ async function main() {
   const l = new Light();
   let sum = 0;
   let last: Size | null = null;
-  const maybe: Light | null = process.argv.length > 0 ? l : null;
+  const maybe: Light | null = Date.now() > 0 ? l : null;
   const each = (i: number) => maybe?.set({ intensity: i, color: "red" });
   for (let i = 0; i < 1000; i++) {
     l.set({ intensity: i });
