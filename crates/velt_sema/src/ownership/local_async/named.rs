@@ -90,6 +90,8 @@ pub(super) fn named(cx: &Ctx) -> Named {
         calls: Vec<(DefId, Vec<TyId>)>,
         extracted: Vec<TyId>,
         any_args: Vec<TyId>,
+        /// std's code, of which neither what it throws nor what it gives dynamic calls is asked.
+        std: bool,
     }
     impl Visit for Types {
         fn expr(&mut self, e: &Expr) {
@@ -100,9 +102,11 @@ pub(super) fn named(cx: &Ctx) -> Named {
                     callee: Callee::Intrinsic(I::AnyTo | I::AnyToExact),
                     ..
                 } => self.extracted.push(e.ty),
+                _ if self.std => {}
                 _ => any_call_args(e, &mut |t| self.any_args.push(t)),
             }
             match &e.kind {
+                E::Throw(_) if self.std => {}
                 E::Throw(x) => parts(x, &mut |x| self.thrown.push(x.ty)),
                 E::Call {
                     callee: Callee::Def(d, args),
@@ -118,6 +122,7 @@ pub(super) fn named(cx: &Ctx) -> Named {
         ..Types::default()
     };
     let (mut own, mut std) = (new(), new());
+    std.std = true;
     // std's functions that convert a value of a type parameter of theirs, and the calls that
     // give one's type parameter to another.
     let mut opens: FxHashSet<DefId> = FxHashSet::default();

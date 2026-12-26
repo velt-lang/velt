@@ -235,7 +235,13 @@ pub(super) fn isolate_from(
             continue;
         }
         out.fns.push(d);
-        let mut calls = Calls::default();
+        let library = library_fn(cx, d);
+        let std = cx.try_fn(d).is_none_or(|i| is_std(cx, i.module));
+        let mut calls = Calls {
+            gifts: known && !library,
+            values_made: !std,
+            ..Calls::default()
+        };
         if let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] {
             walk::block(&f.body.block, &mut calls);
         }
@@ -255,7 +261,6 @@ pub(super) fn isolate_from(
                 }
             }
         }
-        let library = library_fn(cx, d);
         if let Some(h) = &mut holds {
             held_by(cx, lits, (d, library), &calls, h);
         }
@@ -294,7 +299,7 @@ pub(super) fn isolate_from(
             waiting.extend(values.into_iter().map(|g| (g, library)));
         }
         // std's own code is generic: its caller names the types of the values it gets.
-        if cx.try_fn(d).is_some_and(|i| !is_std(cx, i.module)) {
+        if !std {
             for (callee, tys) in calls.given {
                 if callee.is_some_and(|g| cx.try_fn(g).is_some_and(|i| !is_std(cx, i.module))) {
                     continue;
@@ -375,26 +380,47 @@ struct Calls {
     given: Vec<(Option<DefId>, Vec<TyId>)>,
     /// What it gives away, by whom to (`super::holds`).
     gives: Vec<(To, Given)>,
+    /// Whether `gives` is asked for: of the program's own code.
+    gifts: bool,
+    /// Whether `made` and `given` are: of code that isn't std's.
+    values_made: bool,
+}
+
+impl Calls {
+    fn make(&mut self, t: TyId) {
+        if self.values_made {
+            self.made.push(t);
+        }
+    }
+
+    fn give(&mut self, to: Option<DefId>, args: &[Expr]) {
+        if self.values_made {
+            self.given.push((to, args.iter().map(|a| a.ty).collect()));
+        }
+    }
 }
 
 impl Visit for Calls {
     fn expr(&mut self, e: &Expr) {
-        self.gives.extend(gives(e));
+        if self.gifts {
+            self.gives.extend(gives(e));
+        }
         match &e.kind {
             E::Call { callee, args } => {
-                self.made.push(e.ty);
-                let tys = || args.iter().map(|a| a.ty).collect::<Vec<_>>();
+                self.make(e.ty);
                 match callee {
                     Callee::Def(d, _) => {
                         self.direct.push(*d);
-                        self.given.push((Some(*d), tys()));
+                        self.give(Some(*d), args);
                     }
                     Callee::Virtual { .. } | Callee::Dyn { .. } | Callee::ParamMethod { .. } => {
                         self.slots.push((callee.clone(), args.clone()))
                     }
-                    Callee::Indirect(fv) => self.values.push((fv.ty, tys())),
+                    Callee::Indirect(fv) => {
+                        (self.values).push((fv.ty, args.iter().map(|a| a.ty).collect()))
+                    }
                     Callee::Intrinsic(i) => {
-                        self.given.push((None, tys()));
+                        self.give(None, args);
                         let called = matches!(i, Intrinsic::AnyCall);
                         let member = any_member(callee, args);
                         self.members
@@ -405,11 +431,11 @@ impl Visit for Calls {
             E::Closure(k) | E::FnRef(k, _) => self.direct.push(*k),
             E::New { def, .. } => {
                 self.news.push(*def);
-                self.made.push(e.ty);
+                self.make(e.ty);
             }
             E::Global(g) => self.globals.push(*g),
-            E::Assign { place, .. } => self.made.push(place.ty),
-            E::ToDyn { expr, .. } => self.made.push(expr.ty),
+            E::Assign { place, .. } => self.make(place.ty),
+            E::ToDyn { expr, .. } => self.make(expr.ty),
             _ => {}
         }
     }
