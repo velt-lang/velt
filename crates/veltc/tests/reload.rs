@@ -22,6 +22,8 @@
 
 mod no_window;
 mod reload_support;
+#[path = "reload_support/save_styles.rs"]
+mod save_styles;
 mod test_dir;
 
 use std::collections::HashMap;
@@ -29,6 +31,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use reload_support::{get, Background, Dev, Mark, Probe};
+use save_styles::{save_as, SaveStyle};
 use test_dir::TestDir;
 
 /// One `expect` line.
@@ -292,6 +295,51 @@ fn a_module_that_comes_back_unchanged_reloads() {
     std::fs::rename(&away, &word).unwrap();
     dev.wait_stdout(Mark::default(), "a2")
         .unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// Each way an editor saves a file, the entry file and an imported one by turns, runs the new
+/// text.
+#[test]
+fn every_way_an_editor_saves_reloads() {
+    let dir = TestDir::new();
+    manifest(dir.path());
+    std::fs::create_dir(dir.path().join("lib")).unwrap();
+    let (main, word) = (
+        dir.path().join("main.velt"),
+        dir.path().join("lib/word.velt"),
+    );
+    let word_text = |n: usize| format!("export function word(): string {{ return \"w{n}\"; }}\n");
+    let main_text = |n: usize| {
+        format!(
+            "import {{ word }} from \"./lib/word\";
+function show(): string {{ return \"m{n} \" + word(); }}
+async function main() {{
+  let last = \"\";
+  while (true) {{
+    const now = show();
+    if (now !== last) console.log(now);
+    last = now;
+    await sleep(5);
+  }}
+}}
+"
+        )
+    };
+    save(&word, word_text(0));
+    save(&main, main_text(0));
+    let dev = Dev::start(dir.path(), &[]);
+    let shown = |line: &str, style: SaveStyle| {
+        let r = dev.wait_stdout(Mark::default(), line);
+        r.unwrap_or_else(|e| panic!("{style:?}: {e}"));
+    };
+    shown("m0 w0", SaveStyle::InPlace);
+    let styles = [SaveStyle::InPlace, SaveStyle::RenameOver, SaveStyle::Backup];
+    for (i, style) in styles.into_iter().enumerate() {
+        save_as(style, &main, &main_text(i + 1));
+        shown(&format!("m{} w{i}", i + 1), style);
+        save_as(style, &word, &word_text(i + 1));
+        shown(&format!("m{} w{}", i + 1, i + 1), style);
+    }
 }
 
 impl Run<'_> {
