@@ -1,21 +1,18 @@
 //! TypeScript's `Object.keys`, `Object.values` and `Object.entries` (the prelude's `Object`,
 //! std/prelude/record.velt), checked here rather than as ordinary generic calls:
 //!
-//! - `Object.keys(x)` accepts any object, as in TypeScript (issue #230), and returns a
-//!   `string[]`: a record's keys in insertion order (`r[RECORD_KEY_NAMES]()`), or the field names of an
-//!   object type, struct or class instance in declaration order (base class fields first, as
-//!   JS defines them). The names are known statically; only an optional field of a struct or
-//!   object type (`b?: T`) is tested at run time, and listed while it is present, as
-//!   `JSON.stringify` writes it: not null, or for `b?: T | null` its presence flag (a present
-//!   `null` is listed). A class field is always listed, optional or not, as TS-compiled classes
-//!   define every field.
+//! - `Object.keys(x)` accepts any object, as in TypeScript (issue #230), and returns a `string[]`: a record's
+//!   keys in insertion order (`r[RECORD_KEY_NAMES]()`), or the field names of an object type, struct or class
+//!   instance in declaration order (base class fields first, as JS defines them). The names are known statically;
+//!   only an optional field of a struct or object type (`b?: T`) is tested at run time, and listed while it is
+//!   present, as `JSON.stringify` writes it: not null, or for `b?: T | null` its presence flag (a present `null`
+//!   is listed). A class field is always listed, optional or not, as TS-compiled classes define every field.
 //! - `Object.values(r)` / `Object.entries(r)` of a `Record` (an object literal is read as one,
 //!   `record_literal.rs`), and of another object (`object_values.rs`).
 //!
-//! A value of a class with subclasses may hold a subclass instance, whose own fields JS lists
-//! too: the names are chosen by the dynamic class, testing the subclasses deepest first
-//! (`PatKind::InstanceOf`, a vtable read; `expr::downcast`). An interface value is tested the
-//! same way against every class whose instances it can hold.
+//! A value of a class with subclasses may hold a subclass instance, whose own fields JS lists too: the names are
+//! chosen by the dynamic class, testing the subclasses deepest first (`PatKind::InstanceOf`, a vtable read;
+//! `expr::downcast`). An interface value is tested the same way against every class whose instances it can hold.
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;

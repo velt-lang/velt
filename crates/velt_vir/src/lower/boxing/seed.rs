@@ -492,24 +492,6 @@ impl Cx<'_> {
         }
     }
 
-    /// The names of the program's types whose objects keep extra keys ([`CountedSeed::keeping`]);
-    /// those made around a placeholder of an earlier pass left out, as in [`Self::known_names`].
-    fn keeping_types(&self) -> BTreeSet<String> {
-        if self.hir.extra_keys().is_empty() {
-            return BTreeSet::new();
-        }
-        let stale = self.stale_ph_types();
-        let types = (0..self.types.len()).filter(|&i| !stale.get(i).copied().unwrap_or(true));
-        // (A placeholder of this pass is no object type.)
-        let keeps = |t: &TyId| {
-            !self.is_ph(*t)
-                && matches!(self.raw_kind(*t), TyKind::Adt(d, _) if self.keeps_extras(*d))
-        };
-        (types.map(|i| TyId(i as u32)).filter(keeps))
-            .map(|t| self.type_key(t))
-            .collect()
-    }
-
     /// Every type key and definition name of the program ([`CountedSeed::known`]). Types made
     /// in an earlier pass around one of its shape placeholders are left out: no value has them.
     fn known_names(&self) -> FxHashSet<String> {

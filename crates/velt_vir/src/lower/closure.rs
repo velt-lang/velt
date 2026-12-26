@@ -28,6 +28,7 @@ use crate::vir::{BinOp, Function, Local, Operand, Place, Proj, Rvalue, Terminato
 /// entries (module docs).
 pub(super) const ENV_HEADER: u32 = 3;
 
+mod captures;
 pub(super) mod fn_wrappers;
 mod kept_copy;
 mod lent_adapter;
@@ -576,67 +577,6 @@ impl<'c, 'h> FnLower<'c, 'h> {
             li.weak = f.body.locals[c.inner.0 as usize].weak.then_some(ty);
             info[c.inner.0 as usize] = Some(li);
         }
-    }
-
-    /// The captures closure `def` takes by move (not shared), with their env field index and
-    /// concrete type: what a `with` callback took along into the lock.
-    pub(super) fn moved_captures(&mut self, def: DefId) -> Vec<(u32, TyId)> {
-        let f = self.cx.fn_def(def);
-        let header = self.cx.env_header(def);
-        let mut out = vec![];
-        for (k, c) in f.captures.iter().enumerate() {
-            let cell = f.body.locals[c.inner.0 as usize].boxed;
-            let ty = self.sub(f.body.locals[c.inner.0 as usize].ty);
-            if c.mode == PassMode::Owned && !c.share && !cell && self.cx.ty(ty) != Ty::Unit {
-                out.push((header + k as u32, ty));
-            }
-        }
-        out
-    }
-
-    /// The value `v` of type `ty`, captured as a copy (`PassMode::Copy`): another reference to a
-    /// counted tuple in it (boxing/tuples.rs), which what keeps it owns.
-    pub(super) fn capture_copy(&mut self, v: Operand, ty: TyId) -> Operand {
-        self.cx.note_tuple_copy(ty);
-        match self.cx.needs_drop(ty) {
-            true => self.share_value(v, ty),
-            false => v,
-        }
-    }
-
-    /// [`frame_captures`](Self::frame_captures) in a heap env, where a copy that holds a share
-    /// (`capture_copy`) is owned.
-    pub(super) fn value_captures(&mut self, def: DefId) -> Vec<(u32, PassMode, TyId)> {
-        let mut out = self.frame_captures(def);
-        for (_, mode, ty) in &mut out {
-            if self.cx.needs_drop(*ty) {
-                *mode = PassMode::Owned;
-            }
-        }
-        out
-    }
-
-    /// Value captures of closure `def` with their env field index and concrete type (shared
-    /// cells are `cell_captures`, `weak` variables `weak_env_captures`), as an env in the frame
-    /// of the function that made it holds them.
-    fn frame_captures(&mut self, def: DefId) -> Vec<(u32, PassMode, TyId)> {
-        let f = self.cx.fn_def(def);
-        let header = self.cx.env_header(def);
-        let mut out = vec![];
-        for (k, c) in f.captures.iter().enumerate() {
-            if f.body.locals[c.inner.0 as usize].weak {
-                continue;
-            }
-            let cell = f.body.locals[c.inner.0 as usize].boxed;
-            let ty = self.sub(f.body.locals[c.inner.0 as usize].ty);
-            if matches!(c.mode, PassMode::Copy | PassMode::Owned)
-                && !cell
-                && self.cx.ty(ty) != Ty::Unit
-            {
-                out.push((header + k as u32, c.mode, ty));
-            }
-        }
-        out
     }
 
     /// `(env: ptr)`: release one reference to the (counted) env box; the last one drops the

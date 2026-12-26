@@ -1,5 +1,4 @@
-//! Expression checking (bidirectional: `exp` is the type demanded by context, if any).
-//! One submodule per concern.
+//! Expression checking (bidirectional: `exp` is the type demanded by context, if any), one submodule per concern.
 
 mod abstract_ctor;
 mod access;
