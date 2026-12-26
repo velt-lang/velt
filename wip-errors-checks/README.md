@@ -10,8 +10,10 @@ Not for merging: the scripts, short programs and results of the golden runs.
 - c205bf72e2 and fc572c9451: std in debug, the same 39 of 1,423 red (`red-std-fc572c9451.txt`): one compiler error (`w1` in `programs.txt`, with cloud-bcc8), two lost compile errors, 36 refused. The `typeof` fault is mended in fc572c9451.
 - 71a638b025: all 38 runs of `short-programs.sh` right. std in debug: 38 of 1,423 red (`red-std-71a638b025.txt`), two of them lost compile errors (`weak_task_throw`, `weak_task_throw_inferred`), the rest refused at compile time. On fc572c9451 std with `--release`, shards 1 and 2 of 6, had the same reds as debug.
 
+- 71a638b025, std with `--release`: shards 1 and 2 of 6 have the same reds as debug (11 of 475). Shard 3 runs.
+
 **Next**
-1. The lead of the errors work pushes once more. On that head: `errs4.sh <sha>` (short programs, std in debug, std with `--release` to the end). Another runner has lang and the rest.
+1. The lead of the errors work pushes once more. On that head: `errs4.sh <sha>` (short programs, std in debug, std with `--release` to the end). If no push comes, finish shards 3-6 on 71a638b025: only reds that debug does not have are news. Another runner has lang and the rest.
 2. `sum2.sh <log dir> <shard>` lists the reds that are no refusals. Report crashes first, then other output, with a short program each; refusals are the goldens' own changes.
 
 **Good to know**
