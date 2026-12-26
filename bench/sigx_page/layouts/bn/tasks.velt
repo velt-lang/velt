@@ -1,0 +1,22 @@
+import { renderCart } from "./page";
+
+async function many(k: number, n: number): Promise<number> {
+  let size = 0;
+  for (let i = 0; i < n; i++) { size += (await renderCart("user " + (i % 7), 20)).length; }
+  return size;
+}
+
+async function main(): Promise<void> {
+  const w = Number(process.env.W ?? "1"); const n = Number(process.env.N ?? "200");
+  if (process.env.SHOW === "1") { console.log(await renderCart("Ada", 3)); return; }
+  await many(0, 5);
+  const a = performance.now();
+  const ps: Promise<number>[] = [];
+  for (let i = 0; i < w; i++) { ps.push(spawn(many(i, n))); }
+  let s = 0;
+  for (const p of ps) { s += await p; }
+  const ms = performance.now() - a;
+  console.log(s, `${(ms * 1000 / (n * w)).toFixed(1)} us a page`);
+}
+
+await main();
