@@ -1,0 +1,8 @@
+// `v?.isNull()` of a `JsonValue` is never true, as `?.` skips the `null` it asks about (#7383): a
+// warning. Any other way to ask, and any other method after `?.`, has none.
+const doc = JSON.parseValue('{"nil":null,"n":1}');
+const held: JsonValue = doc.get("nil")!;
+console.log(held?.isNull(), held.isNull(), held === null);
+const maybe = doc.get("nil");
+console.log(maybe?.isNull() ?? "skipped", maybe!.isNull(), doc.get("n")?.isNull());
+console.log(doc.get("n")?.isNumber(), doc.get("n")?.asNumber());
