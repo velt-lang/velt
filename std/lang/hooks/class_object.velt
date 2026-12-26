@@ -60,20 +60,12 @@ export function keyTypeError(before: string, key: string, after: string): any {
 }
 
 /**
- * `throw new TypeError(msg)` of a message (a string) held as `any`: a value that is not of the type
- * it is converted to.
- */
-@cold
-export function anyTextError(msg: any): void {
-  throw new TypeError(msg as string);
-}
-
-/**
  * `throw new TypeError(msg)`: what is done with an `any` that Node refuses (velt_vir `any_not_fn.rs`
- * `throw_type_error`). Cold, and an `any` it never makes, as `keyTypeError`.
+ * `throw_type_error`), or one of a check of the program's own: no `any` in its signature, which a
+ * program without one has no code for. Cold, as `keyTypeError`.
  */
 @cold
-export function textTypeError(msg: string): any {
+export function textTypeError(msg: string): void {
   throw new TypeError(msg);
 }
 

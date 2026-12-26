@@ -12,8 +12,9 @@ use velt_common::Span;
 use velt_sema::hir::{self, TyId, TyKind};
 
 use super::any_member::ST_CLASS_CALL;
+use super::operand::proj;
 use super::{cint, FnLower, ScopeKind};
-use crate::vir::{self, BinOp, Callee, Operand, Place, Rvalue, Terminator, Ty, STR_AGG};
+use crate::vir::{self, BinOp, Callee, Operand, Place, Proj, Rvalue, Terminator, Ty, STR_AGG};
 
 impl FnLower<'_, '_> {
     /// `TypeError: <text> is not a function`, thrown or stopping (module docs). Ends the block.
@@ -54,13 +55,12 @@ impl FnLower<'_, '_> {
     /// The call of std's `h`, which only throws a `TypeError`, with `args`: it ends the block.
     fn call_type_error(&mut self, h: hir::DefId, args: Vec<Operand>, te: TyId) {
         let fid = self.cx.func_for(h, vec![]);
-        // (What its signature gives; it only throws.)
-        let any = self.cx.any_ty();
-        let throws = self.cx.call_sig(h, &[]).1.or(Some(te));
+        let (ret, throws) = self.cx.call_sig(h, &[]);
+        let throws = throws.or(Some(te));
         // The result it never gives is no temporary of the statement: every later exit of that
         // would drop it.
         self.push_scope(ScopeKind::Temps);
-        self.finish_call(Callee::Func(fid), args, any, throws);
+        self.finish_call(Callee::Func(fid), args, ret, throws);
         if !self.dead() {
             self.terminate(Terminator::Unreachable);
         }
@@ -163,19 +163,34 @@ impl FnLower<'_, '_> {
 
     /// Can [`throw_type_error_text`](Self::throw_type_error_text) throw here?
     pub(super) fn throws_type_error_text(&mut self) -> bool {
-        let hook = velt_common::std_hook!(any_text_error);
+        let hook = velt_common::std_hook!(text_type_error);
         self.type_error_routed().is_some() && self.cx.std_hook_if_loaded(hook).is_some()
     }
 
     /// `throw new TypeError(msg)` of the string `msg` (taken) held as `any`, made at run time, to
     /// the `catch` that takes it, ending the block; `false`, with nothing emitted, where none does.
     pub(super) fn throw_type_error_text(&mut self, msg: Place) -> bool {
-        // std's `anyTextError(msg)`: `throw new TypeError(msg)` of a message held as `any`.
-        let hook = match self.cx.conversions_run_code() {
-            true => velt_common::std_hook!(any_thrown_error),
-            false => velt_common::std_hook!(any_text_error),
+        if self.cx.conversions_run_code() {
+            return self.throw_text_by(velt_common::std_hook!(any_thrown_error), msg);
+        }
+        let Some((_, te)) = self.type_error_routed() else {
+            return false;
         };
-        self.throw_text_by(hook, msg)
+        let hook = velt_common::std_hook!(text_type_error);
+        let Some(h) = self.cx.std_hook_if_loaded(hook) else {
+            return false;
+        };
+        // Read where the `any` holds it, unchecked: it was boxed here.
+        let (any, str_ty) = (self.cx.any_ty(), self.cx.str_ty());
+        self.push_scope(ScopeKind::Block);
+        self.own_place(msg.clone(), any);
+        let data = self.copy_to_temp(Operand::Copy(proj(&msg, Proj::Field(0))), Ty::Ptr);
+        let held = self.any_value_place(data, str_ty);
+        let text = self.clone_value(Operand::Copy(held), str_ty);
+        let text = self.operand_addr(text, Ty::Agg(STR_AGG));
+        self.call_type_error(h, vec![text], te);
+        self.pop_scope();
+        true
     }
 
     /// [`throw_type_error_text`](Self::throw_type_error_text) by the function `hook` of std.

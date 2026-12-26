@@ -182,9 +182,9 @@ export function frozenOther(target: any, key: any, value: any): bool {
 }
 
 /**
- * The `TypeError` of a message held as `any` (`anyTextError`, class_object.velt), in a program whose
+ * The `TypeError` of a message held as `any` (`textTypeError`, class_object.velt), in a program whose
  * proxies' traps may run while a value is converted: what one threw is in the message's place, and
- * is thrown as it is. Here, not beside `anyTextError`, which every program with an `any` loads: an
+ * is thrown as it is. Here, not beside `textTypeError`, which every program with an `any` loads: an
  * `any` that may be an error brings the code that prints any value (70 KB).
  */
 export function anyThrownError(msg: any): void {

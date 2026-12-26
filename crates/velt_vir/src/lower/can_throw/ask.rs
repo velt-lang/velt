@@ -81,7 +81,7 @@ impl Cx<'_> {
                 let of = c.explain(self.hir.program(), &mut self.types, t);
                 eprintln!(
                     "can_throw: {t:?} {:?}: {yes} (solved: {known:?}): {of}",
-                    self.kind(t)
+                    self.types.kind(t)
                 );
             }
             yes

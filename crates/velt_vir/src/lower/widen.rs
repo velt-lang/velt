@@ -443,6 +443,9 @@ impl FnLower<'_, '_> {
                     self.assign(Place::local(dst), Rvalue::Use(w));
                     self.goto(join);
                 }
+                // (velt_sema `values_thrown.rs` finds the programs that throw another value: the
+                // report of any value, with what reads it, is for no other.)
+                None if one => self.panic_msg("a value that is no `Error` was thrown"),
                 None => self.uncaught_error(Operand::Copy(Place::local(src)), any),
             }
         }
