@@ -4,7 +4,7 @@
 use super::counted_seed::{lower, reads, writes};
 
 /// A lock whose value holds counted `Item`s, and the class of a cycle that may hold one.
-const HEAD: &str = "class Item { n: number; constructor(n: number) { this.n = n; } }
+pub(super) const HEAD: &str = "class Item { n: number; constructor(n: number) { this.n = n; } }
 class Ring { next: Ring | null = null; item: Item; constructor(item: Item) { this.item = item; } }
 class Own { next: Own | null = null; n: number; constructor(n: number) { this.n = n; } }
 function hold(item: Item): number { const r = new Ring(item); r.next = r; return r.item.n; }
@@ -26,7 +26,7 @@ class Reader {
 ";
 
 /// A program that reads such a lock with `read`, and runs `outside` beside it.
-fn program(read: &str, outside: &str) -> String {
+pub(super) fn program(read: &str, outside: &str) -> String {
     format!(
         "{HEAD}function main() {{
   const it = new Item(1);

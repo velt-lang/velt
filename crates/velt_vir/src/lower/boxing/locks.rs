@@ -66,16 +66,39 @@ impl Cx<'_> {
         }
     }
 
+    /// Whether a lock of `next` is exclusive for a weak or proxy fact alone. Those are found by walking
+    /// counted types, so in a lowering that started from a seed (seed.rs) the seed may be why, and
+    /// readers would wait for each other where a cold build lets them read together. A lock that is
+    /// exclusive by the shape of its value is so in both.
+    pub(in crate::lower) fn excludes_by_facts(&mut self, next: &Boxing) -> bool {
+        let exclusive: Vec<TyId> = next
+            .lock_exclusive
+            .all(record::between())
+            .copied()
+            .collect();
+        (exclusive.into_iter()).any(|v| self.lock_reach_by(None, v, &mut vec![]))
+    }
+
     /// [`lock_reach`](Self::lock_reach) collecting every class, array and object type `v`
     /// reaches, counted or not, into `reached`.
     fn lock_reach_all(&mut self, b: &Boxing, v: TyId, reached: &mut Vec<TyId>) -> bool {
+        self.lock_reach_by(Some(b), v, reached)
+    }
+
+    /// [`lock_reach_all`](Self::lock_reach_all); `None`: as if nothing were weak-capable or a proxy.
+    pub(super) fn lock_reach_by(
+        &mut self,
+        b: Option<&Boxing>,
+        v: TyId,
+        reached: &mut Vec<TyId>,
+    ) -> bool {
         let mut seen = FxHashSet::default();
         let mut work = vec![v];
         while let Some(t) = work.pop() {
             if !seen.insert(t) {
                 continue;
             }
-            if self.proxiable_in(b, t) {
+            if b.is_some_and(|b| self.proxiable_in(b, t)) {
                 return false;
             }
             let parts = match self.kind(t) {
@@ -86,7 +109,8 @@ impl Cx<'_> {
                 | TyKind::Promise(..) => return false,
                 TyKind::Adt(d, _) if self.is_class(t) => {
                     let root = self.class_root(d);
-                    if root != d || self.has_subclasses(d) || self.weak_class(t).is_some() {
+                    let is_weak = b.is_some() && self.weak_class(t).is_some();
+                    if root != d || self.has_subclasses(d) || is_weak {
                         return false;
                     }
                     reached.push(t);
