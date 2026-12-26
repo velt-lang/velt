@@ -1,0 +1,135 @@
+// `maxConnections`: a client that has read its connection to the end finds the place free.
+import { connect, connectTls, listen, TcpStream } from "velt/net";
+import { connectWebSocket } from "velt/net/websocket";
+import { describe, expect, it } from "velt/test";
+import { ConnectionLimit } from "../src/connection_limit";
+import { HttpRequest, HttpResponse, serveHttp } from "../src/lib";
+import { acceptWebSocket } from "../src/websocket";
+import { TEST_CA, TEST_CERT, TEST_KEY } from "./_tls";
+
+/** What `c` reads to its end, or null where it is refused. */
+async function answer(port: number, tls: bool): Promise<string | null> {
+  let all = "";
+  try {
+    const c =
+      tls
+        ? await connectTls(`localhost:${port}`, { ca: TEST_CA })
+        : await connect(`127.0.0.1:${port}`);
+    await c.write("GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+    while (true) {
+      const text = await c.readString();
+      if (text == "") {
+        break;
+      }
+      all += text;
+    }
+    c.close();
+  } catch (e) {
+    return null;
+  }
+  return all == "" ? null : all;
+}
+
+describe("maxConnections", () => {
+  it("counts a connection until its end goes out", async () => {
+    const l = await listen("127.0.0.1:0");
+    const open: TcpStream[] = [];
+    for (let i = 0; i < 3; i++) {
+      open.push(await connect(`127.0.0.1:${l.port}`));
+    }
+    const [a, b, c] = [open[0], open[1], open[2]];
+    const limit = new ConnectionLimit(1);
+    expect(limit.enter(a)).toBe(true);
+    expect(limit.enter(b)).toBe(false);
+    limit.leave(a);
+    expect(limit.enter(b)).toBe(true);
+    // The task's end comes later: nothing to count then.
+    limit.leave(a);
+    expect(limit.enter(c)).toBe(false);
+    // An end that can't go out: the connection counts again.
+    limit.leave(b);
+    limit.stays(b);
+    expect(limit.enter(c)).toBe(false);
+    limit.leave(b);
+    expect(limit.enter(c)).toBe(true);
+    for (const s of open) {
+      s.close();
+    }
+    l.close();
+  });
+
+  for (const tls of [false, true]) {
+    it(
+      `refuses no client that asks again after its connection's end${tls ? ", over TLS" : ""}`,
+      async () => {
+        const server = await serveHttp(
+          { port: 0, maxConnections: 1, tls: tls ? { cert: TEST_CERT, key: TEST_KEY } : undefined },
+          async (req: HttpRequest, res: HttpResponse) => {
+            res.send("ok");
+          },
+        );
+        let refused = 0;
+        for (let i = 0; i < (tls ? 100 : 3000); i++) {
+          const got = await answer(server.port, tls);
+          if (got == null || !got.endsWith("ok")) {
+            refused++;
+          }
+        }
+        await server.shutdown();
+        expect(refused).toBe(0);
+      },
+    );
+  }
+
+  it("counts a connection whose client doesn't read its answer", async () => {
+    // More than the sockets hold.
+    const body = "a".repeat(20000000);
+    const server = await serveHttp({ port: 0, maxConnections: 1 }, async (
+      req: HttpRequest,
+      res: HttpResponse,
+    ) => {
+      res.send(req.pathIs("/large") ? body : "ok");
+    });
+    const c = await connect(`127.0.0.1:${server.port}`);
+    await c.write("GET /large HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+    expect((await c.read(9)).length).toBe(9);
+    for (let i = 0; i < 20; i++) {
+      expect(await answer(server.port, false)).toBe(null);
+    }
+    c.close();
+    let got: string | null = null;
+    while (got == null) {
+      // The server hears of the reset a moment later.
+      await yieldNow();
+      got = await answer(server.port, false);
+    }
+    expect(got.endsWith("ok")).toBe(true);
+    await server.shutdown();
+  });
+
+  it("lets a client in once the WebSocket before it is closed", async () => {
+    const server = await serveHttp({ port: 0, maxConnections: 1 }, async (
+      req: HttpRequest,
+      res: HttpResponse,
+    ) => {
+      const ws = acceptWebSocket(req, res);
+      // Any other request is answered 426.
+      await ws?.receive();
+      await ws?.close(1000);
+    });
+    for (let i = 0; i < 20; i++) {
+      const ws = await connectWebSocket(`ws://127.0.0.1:${server.port}/`);
+      expect(await answer(server.port, false)).toBe(null);
+      await ws.send("bye");
+      // It neither reads the close frame nor closes: its place is free all the same.
+      let got: string | null = null;
+      while (got == null) {
+        await yieldNow();
+        got = await answer(server.port, false);
+      }
+      expect(got.startsWith("HTTP/1.1 426 ")).toBe(true);
+      await ws.close(1000);
+    }
+    await server.shutdown();
+  });
+});

@@ -47,3 +47,17 @@ export async function takenOrDropped(conn: TcpStream, limit: number) {
     // The client went away, or was given up.
   }
 }
+
+/// How long the end of a connection may take to go out before the connection counts as open again
+/// (`ConnectionLimit`).
+const END_MS: number = 20;
+
+/// Whether what `conn` still has to send, its end, goes out at once.
+export async function endedSoon(conn: TcpStream): Promise<bool> {
+  try {
+    return await conn.drainedWithin(0, END_MS);
+  } catch (e) {
+    // The client went away.
+    return true;
+  }
+}

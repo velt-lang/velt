@@ -118,16 +118,20 @@ describe("maxConnections", () => {
   it("counts a connection a handler took over once", async () => {
     const listener = await listen("127.0.0.1:0");
     const conn = await connect(`127.0.0.1:${listener.port}`);
+    const second = await connect(`127.0.0.1:${listener.port}`);
+    const third = await connect(`127.0.0.1:${listener.port}`);
     const limit = new ConnectionLimit(2);
-    expect(limit.enter()).toBe(true);
+    expect(limit.enter(conn)).toBe(true);
     // The handler has it now: it counts as one, and a second gets in.
     limit.take(conn);
-    expect(limit.enter()).toBe(true);
-    expect(limit.enter()).toBe(false);
+    expect(limit.enter(second)).toBe(true);
+    expect(limit.enter(third)).toBe(false);
     // The second leaves, the first still counts.
-    limit.leave();
-    expect(limit.enter()).toBe(true);
-    expect(limit.enter()).toBe(false);
+    limit.leave(second);
+    expect(limit.enter(third)).toBe(true);
+    expect(limit.enter(second)).toBe(false);
+    second.close();
+    third.close();
     conn.close();
     listener.close();
   });

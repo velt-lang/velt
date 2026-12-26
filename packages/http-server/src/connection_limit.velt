@@ -12,8 +12,8 @@ const LOOK_AT = 4;
 export class ConnectionLimit {
   /** As Node takes it: 0 and less let none in, a fraction as many as the next whole number. */
   private max: number;
-  /** How many connections a task of the server serves. */
-  private served: number = 0;
+  /** The connections a task of the server serves, until their end goes out (`leave`). */
+  private served: Map<u64, TcpStream> = new Map<u64, TcpStream>();
   /** Those a handler took over (`upgradeConnection`, a WebSocket): open until they are closed. */
   private taken: Map<u64, TcpStream> = new Map<u64, TcpStream>();
   /** Their ids, to look at in turn. */
@@ -25,8 +25,8 @@ export class ConnectionLimit {
     this.max = max;
   }
 
-  /** Whether the server may serve one more connection, which then counts until `leave`. */
-  enter(): bool {
+  /** Whether the server may serve `conn` too, which then counts until `leave`. */
+  enter(conn: TcpStream): bool {
     if (this.full() && !this.endOne()) {
       // Nothing tells the server when a stream it gave away has ended: it looks when it is full, but
       // at all of them not for each connection it refuses.
@@ -40,16 +40,23 @@ export class ConnectionLimit {
         return false;
       }
     }
-    this.served++;
+    this.served.set(conn.id(), conn);
     return true;
   }
 
   /**
    * Closes the first of those that only wait for their client to close too (`closeLingering`): a
-   * client that doesn't keeps no other out.
+   * client that doesn't keeps no other out. One of a WebSocket may be served still, for the moment
+   * until its handler and its task end.
    */
   private endOne(): bool {
     for (const id of TcpStream.lingering()) {
+      const serving = this.served.get(id);
+      if (serving != null) {
+        serving.endLingering();
+        this.served.delete(id);
+        return !this.full();
+      }
       const conn = this.taken.get(id);
       if (conn != null) {
         conn.endLingering();
@@ -76,12 +83,20 @@ export class ConnectionLimit {
   }
 
   private full(): bool {
-    return this.served + this.taken.size >= this.max;
+    return this.served.size + this.taken.size >= this.max;
   }
 
-  /** The task of a connection has ended. */
-  leave() {
-    this.served--;
+  /**
+   * The task of `conn` has ended, or its end goes out now: a client that sees it may ask again at
+   * once, on another connection, and finds the place free.
+   */
+  leave(conn: TcpStream) {
+    this.served.delete(conn.id());
+  }
+
+  /** The end of `conn` is held up, by a client that takes nothing: it counts until `leave`. */
+  stays(conn: TcpStream) {
+    this.served.set(conn.id(), conn);
   }
 
   /**
@@ -89,7 +104,7 @@ export class ConnectionLimit {
    * so once at every moment.
    */
   take(conn: TcpStream) {
-    this.served--;
+    this.served.delete(conn.id());
     this.taken.set(conn.id(), conn);
     this.turns.add(conn.id());
   }
@@ -106,7 +121,7 @@ function hasEnded(conn: TcpStream): bool {
 
 /** Whether the server may serve `conn`, just accepted: past `limit` it is closed, as Node does. */
 export function admitted(conn: TcpStream, limit: shared<Mutex<ConnectionLimit>>): bool {
-  const may = limit.with((l) => l.enter());
+  const may = limit.with((l) => l.enter(conn));
   if (!may) {
     conn.close();
   }
@@ -130,7 +145,7 @@ export async function counted(
       if (given) {
         l.take(conn);
       } else {
-        l.leave();
+        l.leave(conn);
       }
     });
   }
