@@ -28,7 +28,7 @@ impl FnLower<'_, '_> {
             lw.view_resync(src.clone(), mirror, ty);
             let sp = lw.record_place(src);
             let target = lw.field_place(&sp, sty, 0);
-            let key = lw.record_view_key(&target);
+            let key = lw.record_view_key(&target, false);
             let tyn = lw.record_view_tyn(ty);
             lw.record_view_remove(key, tyn, me);
             lw.drop_glue(sp, sty);
@@ -50,7 +50,7 @@ impl FnLower<'_, '_> {
         self.when_view(r, ty, |lw, src, _| {
             let sp = lw.record_place(src);
             let target = lw.field_place(&sp, sty, 0);
-            let key = lw.record_view_key(&target);
+            let key = lw.record_view_key(&target, false);
             let tyn = lw.record_view_tyn(ty);
             lw.record_view_remove(key, tyn, me);
             lw.drop_glue(sp, sty);
