@@ -129,7 +129,7 @@ unit_fields! {
         generic_defaults, defaults_open, adding,
         write_refusals, refusals_caught,
         // Made after the bodies of every check of a program (`any_defaults::arrows`).
-        arrow_defaults,
+        arrow_defaults, any_arguments,
         // What the source rewrites found, installed again by every check.
         promoted_consts, asserted_rmw, read_bases, wider_bases, global_props, generic_arrow_fns, generic_arrow_all,
         unsafe_arrow_fns, c_async_fns, alias_blocked, kept_nested, closure_groups, group_names,
