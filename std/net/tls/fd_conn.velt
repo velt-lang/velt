@@ -8,14 +8,13 @@
 
 import { IoError } from "velt/io/error";
 import { utf8DecodeLossy } from "velt/encoding/utf8";
-import { addressCopy } from "velt/lang/intrinsics";
+import { addressCopy, hookCall } from "velt/lang/intrinsics";
 import { arrayReserve, arraySetLen } from "velt/lang/intrinsics/array";
 import { ioError } from "velt/native/error";
 import { tcpClose } from "#net-tcp";
 import { incompleteTail } from "velt/net/fd_utf8";
 import { CLOSE_NOTIFY, TlsFailure } from "velt/net/tls/alert";
 import { bytesAt } from "velt/net/tls/bytes_at";
-import * as eng from "velt/net/tls/engine_handle";
 import { READY, TlsSession, WAIT } from "velt/net/tls/fd_session";
 import * as b from "velt/net/tls/handle_block";
 import { readAt, writeAt, writeLaterAt } from "velt/net/tls/transport_at";
@@ -56,7 +55,7 @@ export class FdTlsConn implements TlsSession {
   }
 
   [Symbol.dispose]() {
-    eng.free(this.e);
+    hookCall("tls_free", this.e);
   }
 
   /** The socket's handle. */
@@ -71,7 +70,7 @@ export class FdTlsConn implements TlsSession {
 
   /** The protocol ALPN chose ("" for none). */
   alpn(): string {
-    return eng.alpn(this.e);
+    return hookCall("tls_alpn", this.e);
   }
 
   // Sends what the engine has for the socket: now as far as it takes it (`now`), the rest when the
@@ -116,13 +115,13 @@ export class FdTlsConn implements TlsSession {
       if (!this.wants) {
         const r =
           op == FILL
-            ? eng.fill(this.e, got)
-            : op == STEP ? eng.step(this.e, got) : eng.ready(this.e, got);
-        if (r == eng.FAILED) {
+            ? hookCall("tls_fill", this.e, got)
+            : op == STEP ? hookCall("tls_step", this.e, got) : hookCall("tls_ready", this.e, got);
+        if (r == b.FAILED) {
           throw this.failed();
         }
         this.send(false);
-        if (r != eng.MORE) {
+        if (r != b.MORE) {
           return r;
         }
       }
@@ -132,7 +131,7 @@ export class FdTlsConn implements TlsSession {
         throw this.lost(ioError(read.code, read.message));
       }
       if (this.wants) {
-        return eng.MORE;
+        return b.MORE;
       }
       got = read.value == 0 ? b.ENDED_NOW : read.value;
     }
@@ -141,11 +140,11 @@ export class FdTlsConn implements TlsSession {
   // The engine failed: its alert goes now as far as the socket takes it, which closes next.
   private failed(): IoError {
     const e = this.e;
-    const text = eng.errorText(e);
+    const text = hookCall("tls_error_text", e);
     const err: IoError =
-      eng.errorIsCut(e)
+      hookCall("tls_error_is_cut", e)
         ? new TlsFailure(CLOSE_NOTIFY, text.slice(5), false)
-        : new IoError(eng.errorCode(e), text);
+        : new IoError(hookCall("tls_error_code", e), text);
     if (b.load(e as usize, b.CLOSED) != 0) {
       try {
         this.send(true);
@@ -166,7 +165,7 @@ export class FdTlsConn implements TlsSession {
     if (!this.settled) {
       // What the client says first.
       this.send(false);
-      if (this.run(STEP) == eng.MORE) {
+      if (this.run(STEP) == b.MORE) {
         return WAIT;
       }
       this.settled = true;
@@ -188,8 +187,8 @@ export class FdTlsConn implements TlsSession {
     let at: usize = 0;
     let left: i64 = 0;
     while (at < n) {
-      const took = eng.seal(this.e, p + at, n - at);
-      if (took == eng.FAILED) {
+      const took = hookCall("tls_seal", this.e, p + at, n - at);
+      if (took == b.FAILED) {
         throw this.failed();
       }
       left = this.send(now);
@@ -213,7 +212,7 @@ export class FdTlsConn implements TlsSession {
    * bytes, not at once for bytes already read.
    */
   ready(): bool {
-    return this.step() == READY && this.run(LOOK) != eng.MORE;
+    return this.step() == READY && this.run(LOOK) != b.MORE;
   }
 
   // Copies `n` of the `have` bytes `run(FILL)` just found to `p`.
@@ -315,7 +314,7 @@ export class FdTlsConn implements TlsSession {
   shutdown() {
     if (this.failure == null && this.settled) {
       try {
-        if (eng.shut(this.e) == eng.FAILED) {
+        if (hookCall("tls_shut", this.e) == b.FAILED) {
           throw this.failed();
         }
         this.send(false);

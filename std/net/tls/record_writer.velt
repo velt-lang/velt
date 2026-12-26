@@ -13,7 +13,8 @@
 
 import { CryptoError } from "velt/crypto/errors";
 import { IoError } from "velt/io/error";
-import { ByteStream, TryStream } from "velt/net/byte_stream";
+import { ByteStream } from "velt/net/byte_stream";
+import { DirectStream } from "velt/net/direct_stream";
 import { CLOSE_NOTIFY, TlsFailure } from "velt/net/tls/alert";
 import { KEY_UPDATE } from "velt/net/tls/client_handshake";
 import { nextSecret } from "velt/net/tls/key_schedule";
@@ -43,9 +44,10 @@ const KEY_RECORDS: u64 = 16777216;
 
 /** What goes out on one TLS 1.3 connection. */
 export class RecordWriter {
-  private t: ByteStream;
+  // The transport, for the writes that wait: null behind a handle, which has none.
+  private t: ByteStream | null;
   /** `t`, when it can read and write without waiting. */
-  direct: TryStream | null;
+  direct: DirectStream | null;
   /** The write keys (null before the handshake keys). */
   cipher: RecordCipher | null = null;
   /** The application secret the write keys came from, and their suite. */
@@ -71,10 +73,10 @@ export class RecordWriter {
   /** Why the connection failed. */
   failure: IoError | null = null;
 
-  /** The writing half of a connection over `t`. */
-  constructor(t: ByteStream) {
+  /** The writing half of a connection over `t`, or `direct` where it writes without waiting. */
+  constructor(t: ByteStream | null, direct: DirectStream | null) {
     this.t = t;
-    this.direct = t.tryStream();
+    this.direct = direct;
     this.writeLimit = KEY_RECORDS;
     // Not zeroed: only what a record is sealed into is ever written out, and the pages a
     // handshake-only connection never fills are never touched.
@@ -106,7 +108,7 @@ export class RecordWriter {
         }
         const n = this.seal(writer, bytes, off, to);
         off += this.sealedPlain;
-        await this.t.writeBytes(this.buf, 0, n as number);
+        await this.t!.writeBytes(this.buf, 0, n as number);
       }
     } catch (e) {
       // The sealed records are gone and the sequence has moved on: nothing after them would open.
@@ -231,7 +233,7 @@ export class RecordWriter {
   }
 
   /** The transport, for the operations that don't wait. */
-  tryTransport(): TryStream throws IoError {
+  tryTransport(): DirectStream throws IoError {
     const t = this.direct;
     if (t == null) {
       throw new IoError(
@@ -264,7 +266,7 @@ export class RecordWriter {
     await this.turns.turn();
     try {
       await this.sendProtected(ALERT, [1, CLOSE_NOTIFY]);
-      await this.t.halfClose();
+      await this.t!.halfClose();
     } catch (e) {
       throw await this.failed(e);
     } finally {
@@ -275,7 +277,16 @@ export class RecordWriter {
   /** Closes the transport at once. */
   close() {
     this.shutDown = true;
-    this.t.close();
+    this.closeTransport();
+  }
+
+  private closeTransport() {
+    const t = this.t;
+    if (t != null) {
+      t.close();
+    } else {
+      this.direct?.close();
+    }
   }
 
   /**
@@ -327,7 +338,7 @@ export class RecordWriter {
   // makes of it, so this says what it throws whatever the transport is (see the top of the file).
   private async send(records: u8[]): Promise<void> throws IoError {
     try {
-      await this.t.writeBytes(records, 0);
+      await this.t!.writeBytes(records, 0);
     } catch (e: unknown) {
       throw transportError(e);
     }
@@ -418,7 +429,7 @@ export class RecordWriter {
           // The peer may be gone already; the failure is what matters.
         }
       }
-      this.t.close();
+      this.closeTransport();
     }
     return err;
   }
@@ -444,7 +455,7 @@ export class RecordWriter {
           // The peer may be gone already; the failure is what matters.
         }
       }
-      this.t.close();
+      this.closeTransport();
     }
     return err;
   }

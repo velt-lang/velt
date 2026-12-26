@@ -369,6 +369,10 @@ table! {
     /// `body/expr/operator_bigint.rs` names the fix for a mixed one).
     math_bigint => "math/bigint",
     net_dns_lookup_sched => "net/dns/lookup_sched",
+    /// The TLS engine behind a handle, whose hooks one prebuilt object serves (`std_hooks/prebuilt.rs`).
+    net_tls_engine_client => "net/tls/engine_client",
+    net_tls_engine_handle => "net/tls/engine_handle",
+    net_tls_engine_server => "net/tls/engine_server",
     net_tls_fd_client => "net/tls/fd_client",
     net_tls_fd_server => "net/tls/fd_server",
     /// `ClientGoneError` and `BodyTooLarge`, which end only the task they are uncaught in.
