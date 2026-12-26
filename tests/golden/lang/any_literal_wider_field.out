@@ -25,3 +25,4 @@ round null
 round null
 text undefined true
 5
+s null { v: 's', u: null, k: 3 }

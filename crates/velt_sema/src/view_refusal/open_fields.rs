@@ -164,7 +164,9 @@ impl Ctx<'_> {
         let members = self.union_members(core).unwrap_or_else(|| vec![core]);
         let mut parts: Vec<(TyId, TyId)> = vec![];
         for m in members {
-            if self.only_primitives(m) || matches!(self.ty.kind(m), TyKind::Array(_)) {
+            // (An `any` or an `unknown` is read as the value itself.)
+            let whole = self.only_primitives(m) || self.dynamic(m).is_some();
+            if whole || matches!(self.ty.kind(m), TyKind::Array(_)) {
                 continue;
             }
             // An enum's value is a number or a string there. One object at its type too: a class

@@ -10,9 +10,13 @@
 //!
 //! What it reads before the write alone is no such read. The order in the file is that at run time
 //! only where the code runs once: at the top of a module, or in a function called there in one
-//! place, the write in no loop. Elsewhere what is read may be an object of an earlier call or
+//! place, and in no loop that has both. Elsewhere what is read may be an object of an earlier call or
 //! round, but not where it is a constant the literal was just given to
 //! ([`Read::fresh`]). Anything read in another function may be read after the write.
+//!
+//! Nor is a read of another object of the type one: a `{ v: 1 }` that is never converted says nothing
+//! of one that is. Whether the object read may be one converted is told by where both may come from
+//! (`crate::copy_flow::Objects`).
 
 use std::cell::RefCell;
 
@@ -21,6 +25,7 @@ use velt_common::Span;
 
 use super::{Known, Uses};
 use crate::any_iface_sites::std_def;
+use crate::copy_flow::{self, CopyIndex, Objects, Store};
 use crate::ctx::Ctx;
 use crate::hir::{
     Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalDef, LocalId, Pat, PatKind, Stmt,
@@ -62,6 +67,20 @@ pub(super) struct Reads {
     /// Where a function is called or taken as a value.
     used: Vec<(DefId, Span)>,
     loops: Vec<Span>,
+    /// Which values may be one object, once asked for.
+    objects: Option<Objects>,
+    /// Where the objects read, looked at or written may come from, and which of these is that of the
+    /// one at a place.
+    of: Vec<Vec<Store>>,
+    of_at: FxHashMap<Span, u32>,
+    /// The conversions of a dynamic value: to which type, and where the value may come from.
+    casts: Vec<(TyId, Vec<Store>)>,
+    /// The writes of constructors to their own `this`: made before anything converts it.
+    filled: FxHashSet<Span>,
+    /// Where the names of an object's keys are listed (`Object.keys(o)`), which a copy has too, and
+    /// where a call gives anything else, which may be the values.
+    names: FxHashSet<Span>,
+    called: FxHashSet<Span>,
 }
 
 /// Where a field is read.
@@ -70,6 +89,8 @@ struct Read {
     at: Span,
     /// The literal, where it is read of a constant that is given one in the same function.
     fresh: Option<Span>,
+    /// Where the object may come from ([`Reads::of`]).
+    of: Option<u32>,
 }
 
 /// The reads through an `any`, and the looks at a whole value (`Views::reads`).
@@ -79,13 +100,15 @@ pub(crate) struct AnyReads {
     pub names: Vec<(String, Span)>,
     /// The type looked at and where.
     pub looks: Vec<(TyId, Span)>,
+    /// The looks that may be at the names of the keys alone.
+    pub keys: Vec<Span>,
     /// The writes to a field: at which type (`None`: through an `any`), its name, as in `names`, and
     /// where.
     pub writes: Vec<(Option<TyId>, String, Span)>,
 }
 
 crate::units::codec::structs! {
-    AnyReads { names, looks, writes }
+    AnyReads { names, looks, keys, writes }
 }
 
 fn within(a: Span, b: Span) -> bool {
@@ -105,11 +128,106 @@ struct Gather<'a, 'c, 'm> {
     /// The body's variables, and the literals of its constants.
     locals: &'a [LocalDef],
     made: FxHashMap<LocalId, Span>,
+    /// The function, and the objects the program makes.
+    f: DefId,
+    objects: &'a CopyIndex,
+    /// The places of the looks.
+    looks: &'a FxHashSet<Span>,
 }
 
 impl Gather<'_, '_, '_> {
+    /// Is `e` the `this` of the constructor walked?
+    fn own_this(&self, e: &Expr) -> bool {
+        let E::Local(l, _) = &e.kind else {
+            return false;
+        };
+        let class = self.cx.class_of(e.ty).and_then(|c| self.cx.adt(c.0));
+        class.is_some_and(|a| a.ctor == Some(self.f))
+            && (self.locals.get(l.0 as usize)).is_some_and(|l| l.name == "this")
+    }
+
+    /// The entry of `Reads::of` for the place `at`.
+    fn place(&mut self, at: Span) -> u32 {
+        let of = &mut self.out.of;
+        *self.out.of_at.entry(at).or_insert_with(|| {
+            of.push(vec![]);
+            of.len() as u32 - 1
+        })
+    }
+
+    /// Notes `e` where it is one of the values a look is at: the look's own expression, or one written
+    /// within it (`JSON.stringify(x)`), and not what the compiler makes for it.
+    fn looked(&mut self, e: &Expr) {
+        // One that shows primitives alone is at no object.
+        if self.looks.contains(&e.span) {
+            self.place(e.span);
+        }
+        let written = match &e.kind {
+            E::Local(l, _) => self.named(*l),
+            E::Call { callee, .. } => match callee {
+                Callee::Def(d, _) => !std_def(self.cx, *d) || !self.looks.contains(&e.span),
+                Callee::Intrinsic(_) => !self.looks.contains(&e.span),
+                _ => true,
+            },
+            E::Global(_) | E::Field { .. } | E::Index { .. } | E::New { .. } | E::AdtLit { .. } => {
+                true
+            }
+            _ => false,
+        };
+        if !written || self.cx.no_object(e.ty) {
+            return;
+        }
+        for at in self.looks.iter().filter(|&&at| within(e.span, at)) {
+            self.object(*at, e);
+        }
+    }
+
+    /// Is `t` the type of names, or of a list of them?
+    fn lists(&self, t: TyId) -> bool {
+        match self.cx.ty.kind(t) {
+            TyKind::Array(e) => *self.cx.ty.kind(*e) == TyKind::Str,
+            _ => self.cx.no_object(t),
+        }
+    }
+
+    /// Notes whether `e` lists names.
+    fn names(&mut self, e: &Expr) {
+        let literal = |x: &Expr| matches!(x.kind, E::Lit(_));
+        match &e.kind {
+            E::Call { callee, .. } => match callee {
+                Callee::Intrinsic(Intrinsic::AnyKeys) => _ = self.out.names.insert(e.span),
+                Callee::Def(..) if !self.lists(e.ty) => _ = self.out.called.insert(e.span),
+                _ => {}
+            },
+            E::ArrayLit(xs) if xs.iter().all(literal) => _ = self.out.names.insert(e.span),
+            _ => {}
+        }
+    }
+
+    /// Is `l` a variable of the program's? One of the compiler's stands where the look does, and may
+    /// hold anything.
+    fn named(&self, l: LocalId) -> bool {
+        (self.locals.get(l.0 as usize)).is_some_and(|l| !l.name.starts_with(['<', '#']))
+    }
+
+    /// Notes where the object `base`, read or written at `at`, may come from.
+    fn object(&mut self, at: Span, base: &Expr) -> u32 {
+        let mut from = copy_flow::sources(self.f, base, self.objects);
+        // What an array, a tuple or a record holds was put there.
+        let core = self.cx.view_core(base.ty);
+        let whole = self.cx.dynamic(core).is_some()
+            || self.cx.is_object_type(core)
+            || self.cx.class_of(core).is_some();
+        if !whole {
+            from.push(Store::Heap);
+        }
+        let i = self.place(at);
+        self.out.of[i as usize].extend(from);
+        i
+    }
+
     /// The read at `at` of a field of `base`.
-    fn read(&self, at: Span, mut base: &Expr) -> Read {
+    fn read(&mut self, at: Span, mut base: &Expr) -> Read {
         while let E::Upcast(x) | E::Cast(x) | E::UnwrapSome(x, _) = &base.kind {
             base = x;
         }
@@ -117,7 +235,8 @@ impl Gather<'_, '_, '_> {
             E::Local(l, _) => self.made.get(l).copied(),
             _ => None,
         };
-        Read { at, fresh }
+        let of = Some(self.object(at, base));
+        Read { at, fresh, of }
     }
 }
 
@@ -167,14 +286,23 @@ impl Visit for Gather<'_, '_, '_> {
             Read {
                 at: p.span,
                 fresh: None,
+                of: None,
             },
         );
     }
 
     fn expr(&mut self, e: &Expr) {
+        self.looked(e);
+        self.names(e);
         match &e.kind {
             E::Assign { place, .. } => {
                 let mut place = &**place;
+                if let E::Field { base, .. } = &place.kind {
+                    self.object(e.span, base);
+                    if self.own_this(base) {
+                        self.out.filled.insert(e.span);
+                    }
+                }
                 self.stored.push(place);
                 while let E::UnwrapSome(x, _) | E::UnwrapVariant { expr: x, .. } | E::Downcast(x) =
                     &place.kind
@@ -189,6 +317,11 @@ impl Visit for Gather<'_, '_, '_> {
             } => {
                 if let (Intrinsic::AnyGet | Intrinsic::AnyIndex, Some(x)) = (i, args.first()) {
                     self.based.push(x);
+                    self.object(e.span, x);
+                }
+                if let (Intrinsic::AnyTo | Intrinsic::AnyToExact, [x]) = (i, &args[..]) {
+                    let from = copy_flow::sources(self.f, x, self.objects);
+                    self.out.casts.push((self.cx.view_core(e.ty), from));
                 }
             }
             E::FnRef(d, _) | E::Closure(d) => self.out.used.push((*d, e.span)),
@@ -201,8 +334,7 @@ impl Visit for Gather<'_, '_, '_> {
                     self.out.used.push((*d, e.span));
                 }
                 let named = match &e.kind {
-                    E::Local(l, _) => (self.locals.get(l.0 as usize))
-                        .is_some_and(|l| !l.name.starts_with(['<', '#'])),
+                    E::Local(l, _) => self.named(*l),
                     E::Global(_) => true,
                     _ => {
                         self.out.calls.push(e.span);
@@ -253,6 +385,9 @@ impl Ctx<'_> {
                 // A spread is noted where the value is.
                 Seen::Spread(_) if self.dynamic(t).is_some() => out.names.push((String::new(), at)),
                 Seen::Printed | Seen::Serialized | Seen::Keys | Seen::Spread(_) => {
+                    if how == Seen::Keys {
+                        out.keys.push(at);
+                    }
                     out.looks.push((t, at))
                 }
                 _ => {}
@@ -270,8 +405,54 @@ impl Ctx<'_> {
         }
     }
 
-    fn gather_reads(&self) -> Reads {
+    /// Is a value of type `t` a primitive?
+    fn no_object(&self, t: TyId) -> bool {
+        matches!(
+            self.ty.kind(self.view_core(t)),
+            TyKind::Str | TyKind::Bool | TyKind::Int(_) | TyKind::Float(_) | TyKind::Literal(_)
+        )
+    }
+
+    /// Which values of the program may be one object. `looks`: where values are looked at whole.
+    fn one_objects(&mut self, looks: &FxHashSet<Span>) -> Objects {
+        let mut made: Vec<(Span, TyId)> = vec![];
+        // A function of std's that shows a value keeps none.
+        let mut shown = looks.clone();
+        for (i, d) in self.defs.iter().enumerate() {
+            if std_def(self, DefId(i as u32)) {
+                continue;
+            }
+            let mut note = |e: &Expr| match &e.kind {
+                E::AdtLit { .. } | E::New { .. } => made.push((e.span, e.ty)),
+                E::Call { callee, args } if looks.contains(&e.span) => {
+                    let std = match callee {
+                        Callee::Def(d, _) => std_def(self, *d),
+                        callee => matches!(callee, Callee::Intrinsic(_)),
+                    };
+                    if std {
+                        shown.extend(args.iter().map(|a| a.span));
+                    }
+                }
+                E::ArrayLit(xs) if looks.contains(&e.span) => {
+                    shown.extend(xs.iter().map(|x| x.span));
+                }
+                _ => {}
+            };
+            match d {
+                Some(Def::Fn(f)) => visit::exprs(&f.body.block, &mut note),
+                Some(Def::Global(x)) => visit::exprs_in(&x.init, &mut note),
+                _ => {}
+            }
+        }
+        Objects::new(self, &made, &shown)
+    }
+
+    fn gather_reads(&mut self) -> Reads {
         let mut out = Reads::default();
+        let looks: FxHashSet<Span> = (self.object_impls.views.reads.looks.iter())
+            .map(|l| l.1)
+            .collect();
+        let objects = self.one_objects(&looks);
         for (i, d) in self.defs.iter().enumerate() {
             if std_def(self, DefId(i as u32)) {
                 continue;
@@ -288,6 +469,12 @@ impl Ctx<'_> {
                 noted: vec![],
                 locals,
                 made: FxHashMap::default(),
+                f: match d {
+                    Some(Def::Fn(_)) => DefId(i as u32),
+                    _ => copy_flow::GLOBAL,
+                },
+                objects: &objects.made,
+                looks: &looks,
             };
             match d {
                 Some(Def::Fn(f)) => {
@@ -300,6 +487,7 @@ impl Ctx<'_> {
                 _ => {}
             }
         }
+        out.objects = Some(objects);
         out.any = self.object_impls.views.reads.clone();
         for (at, name, span) in std::mem::take(&mut out.any.writes) {
             out.writes.entry(name).or_default().push((at, span));
@@ -318,8 +506,12 @@ impl Ctx<'_> {
         uses: &Uses,
         known: &mut Known,
     ) -> bool {
+        let mut reads = self.reads(known);
+        let written = self.converted(to, pairs.len() > 1, &mut reads);
+        known.reads = Some(reads);
+        let written = written.as_ref();
         for (from, name) in std::mem::take(&mut known.dynamic_writes) {
-            if self.loses((from, &name), Span::DUMMY, known) {
+            if self.loses((from, &name), (Span::DUMMY, written), known) {
                 return true;
             }
         }
@@ -348,7 +540,7 @@ impl Ctx<'_> {
                 || names.iter().any(|name| {
                     (writes.get(name).into_iter().flatten())
                         .filter(|w| w.0.is_none_or(|t| t == *to))
-                        .any(|w| self.loses((*from, name), w.1, known))
+                        .any(|w| self.loses((*from, name), (w.1, written), known))
                 });
         }
         let mut reads = self.reads(known);
@@ -360,7 +552,7 @@ impl Ctx<'_> {
         // One through an `any` may be to the view, whose copy has it. An object that takes any value
         // is right as a view all the same; another would stop.
         let any = !known.opens.is_empty() || !known.dynamic.has(self, to);
-        self.written_after(to, (&shared, any), known)
+        self.written_after(to, (&shared, any), written, known)
     }
 
     /// Is a field of `shared` written on the object itself (through an `any`, where `any`, or at its own type)
@@ -369,6 +561,7 @@ impl Ctx<'_> {
         &mut self,
         to: TyId,
         (shared, any): (&[Shared], bool),
+        written: Option<&FxHashSet<Store>>,
         known: &mut Known,
     ) -> bool {
         let views = &self.object_impls.views;
@@ -386,28 +579,63 @@ impl Ctx<'_> {
                     None => any,
                     Some(t) => t == *from || self.one_type(t, *from),
                 })
-                .any(|w| !casts.iter().all(|&c| reads.before(w.1, c)))
+                .any(|w| {
+                    let of = reads.of_at.get(&w.1).copied();
+                    !casts.iter().all(|&c| reads.before(w.1, c))
+                        && !reads.filled.contains(&w.1)
+                        && reads.may_be(of, written)
+                })
         });
         known.reads = Some(reads);
         after
     }
 
     /// Could the program see that the write at `w` (`DUMMY` where that isn't known) to field `name`
-    /// of a view never reached the object of type `from` (module docs)?
-    fn loses(&mut self, (from, name): (TyId, &str), w: Span, known: &mut Known) -> bool {
+    /// of a view never reached the object of type `from` (module docs)? `written`: where the objects
+    /// viewed may come from ([`Self::converted`]).
+    fn loses(
+        &mut self,
+        (from, name): (TyId, &str),
+        (w, written): (Span, Option<&FxHashSet<Store>>),
+        known: &mut Known,
+    ) -> bool {
         let mut reads = self.reads(known);
         let key = (from, name.to_string());
         if !reads.read.contains_key(&key) {
             let at = self.read_at(key.clone(), &mut reads);
             reads.read.insert(key.clone(), at);
         }
-        let lost = reads.read[&key].iter().any(|&r| !reads.earlier(r, w));
+        let lost = reads.read[&key]
+            .iter()
+            .any(|&r| !reads.earlier(r, w) && reads.may_be(r.of, written));
         known.reads = Some(reads);
         lost
     }
 
+    /// Where the objects converted to type `to` may come from; `None` where a conversion is at no place
+    /// known here (a generic function's, a union's member). `within`: also those in the fields of
+    /// others, or in an array.
+    fn converted(&mut self, to: TyId, within: bool, reads: &mut Reads) -> Option<FxHashSet<Store>> {
+        let views = &self.object_impls.views;
+        if views.generic || views.members.contains(&to) || views.given.contains(&(to, Span::DUMMY))
+        {
+            return None;
+        }
+        let heap = within || views.elements.contains(&to);
+        let mut from: Vec<Store> = vec![];
+        let mut found = heap;
+        for (t, of) in &reads.casts {
+            if *t == to || self.one_type(*t, to) {
+                found = true;
+                from.extend(of);
+            }
+        }
+        from.extend(heap.then_some(Store::Heap));
+        found.then(|| reads.objects.as_ref().map(|o| o.origins(&from)))?
+    }
+
     /// The program's reads, gathered once.
-    fn reads(&self, known: &mut Known) -> Reads {
+    fn reads(&mut self, known: &mut Known) -> Reads {
         known.reads.take().unwrap_or_else(|| self.gather_reads())
     }
 
@@ -415,7 +643,12 @@ impl Ctx<'_> {
     fn read_at(&mut self, (from, name): (TyId, String), reads: &mut Reads) -> Vec<Read> {
         let of = self.class_chain(from);
         let mut at: Vec<Read> = vec![];
-        let look = |at: Span| Read { at, fresh: None };
+        let of_at = &reads.of_at;
+        let look = |at: Span| Read {
+            at,
+            fresh: None,
+            of: of_at.get(&at).copied(),
+        };
         for (t, span) in reads.fields.get(&name).into_iter().flatten() {
             if of.iter().any(|&x| x == *t || self.one_type(x, *t)) {
                 at.push(*span);
@@ -430,6 +663,9 @@ impl Ctx<'_> {
         if !reads.whole.contains_key(&from) {
             let (mut whole, mut holders) = (vec![], Holders::default());
             for &(t, span) in &reads.any.looks {
+                if reads.lists_names(span) {
+                    continue;
+                }
                 let any = self.any_or_list(t)
                     && (reads.anys.iter())
                         .any(|&(a, named)| (named || a != span) && within(a, span));
@@ -445,6 +681,20 @@ impl Ctx<'_> {
 }
 
 impl Reads {
+    /// Is the look at `at` one at the names of an object's keys alone?
+    fn lists_names(&self, at: Span) -> bool {
+        self.any.keys.contains(&at) && self.names.contains(&at) && !self.called.contains(&at)
+    }
+
+    /// May the object of `of` be one of those from `written` ([`Ctx::converted`])? Not where nothing
+    /// says so for sure.
+    fn may_be(&self, of: Option<u32>, written: Option<&FxHashSet<Store>>) -> bool {
+        let (Some(of), Some(written), Some(o)) = (of, written, &self.objects) else {
+            return true;
+        };
+        !o.origins(&self.of[of as usize]).is_disjoint(written)
+    }
+
     /// Is `r` plainly read before the write at `w` (module docs)?
     fn earlier(&self, r: Read, w: Span) -> bool {
         if self.before(r.at, w) {
@@ -460,7 +710,7 @@ impl Reads {
             && !(self.calls.iter()).any(|c| c.file == lit.file && lit.hi <= c.lo && c.hi <= r.at.lo)
     }
 
-    /// Does the code at `r` run before that at `w`, and neither again?
+    /// Does the code at `r` run before that at `w`, each time either does?
     fn before(&self, r: Span, w: Span) -> bool {
         // A value read for the write itself comes before it too.
         if w == Span::DUMMY || r.file != w.file || r.hi > w.hi {
@@ -468,7 +718,7 @@ impl Reads {
         }
         let home = self.home(r);
         home.map(|h| h.0) == self.home(w).map(|h| h.0)
-            && !self.looped(w)
+            && !(self.loops.iter()).any(|&l| within(w, l) && within(r, l))
             && home.is_none_or(|h| self.once(h.0))
     }
 

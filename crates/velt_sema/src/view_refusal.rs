@@ -346,10 +346,9 @@ impl Ctx<'_> {
             fits &= !(copied.contains(&t) && !array && seen.iter().any(|p| self.is_list(p.0)));
             // A copy, which costs less, does where the object can't hold what is written and the
             // program sees no write to either (view_refusal/lost_writes.rs).
-            fits &= !known.misfit
-                || getter
-                || self.stops_otherwise(s, t)
-                || self.sees_write(t, &seen, &uses, &mut known);
+            let unseen =
+                fits && known.misfit && !getter && !self.sees_write(t, &seen, &uses, &mut known);
+            fits &= !unseen;
             known.tested.end(fits && known.opens.is_empty());
             if fits && !getter && !known.opens.is_empty() {
                 self.open_fields(std::mem::take(&mut known.opens));
@@ -359,7 +358,8 @@ impl Ctx<'_> {
                 out.extend(seen.into_iter().filter(|p| found.insert(*p)));
             } else {
                 all &= !getter;
-                if self.stops_otherwise(s, t) {
+                // (A copy that the program can't tell needs no stop.)
+                if self.stops_otherwise(s, t) && !unseen {
                     self.object_impls.views.stopped |= self.cast_told(s, t, &mut known);
                 }
             }

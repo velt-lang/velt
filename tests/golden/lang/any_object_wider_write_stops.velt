@@ -1,5 +1,5 @@
 // A value the object's own field can't hold, written through a wider type (#6861): the program
-// reads the field of the object afterwards, so the write stops as one through an `any` does. It
+// reads the field of the object afterwards, so the write stops, and says which field. It
 // was lost without a word.
 
 const o = { v: 1 };

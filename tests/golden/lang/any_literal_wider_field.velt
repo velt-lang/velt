@@ -157,3 +157,11 @@ const plain: any = { total: 2 };
 const sum = plain as { total: number };
 sum.total += 3;
 console.log(plain.total);
+
+// Through a type whose field is an `any` or an `unknown`.
+const loose: any = { v: 1, u: "u", k: 2 };
+const free: { v: any; u: unknown; k: number } = loose;
+free.v = "s";
+free.u = null;
+free.k = 3;
+console.log(loose.v, loose.u, loose);
