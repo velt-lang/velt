@@ -204,6 +204,7 @@ fn warm_inner(
                 // What the cold front end would report: the warnings of the code the edit left
                 // alone, printed again on every reload.
                 sess.diagnostics.extend(diags);
+                super::error_arguments::settle(sess, opts);
                 *p
             }
             Err(why) => {
@@ -539,6 +540,7 @@ fn reparsed(
         Ok(velt_sema::Reloaded::Literals(edit, diags)) => {
             sess.diagnostics.extend(said);
             sess.diagnostics.extend(diags);
+            super::error_arguments::settle(sess, opts);
             Fast::Literals(edit, edited_files)
         }
         Ok(velt_sema::Reloaded::Program(checked, diags)) => {
@@ -546,6 +548,7 @@ fn reparsed(
             // reports them.
             sess.diagnostics.extend(said);
             sess.diagnostics.extend(diags);
+            super::error_arguments::settle(sess, opts);
             Fast::Checked(checked, edited_files, named)
         }
         Err(why) => Fast::Refused(why),

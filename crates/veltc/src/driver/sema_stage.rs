@@ -150,6 +150,7 @@ fn finish_sema(
     opts: &BuildOptions,
     mut hir: Option<hir::Program>,
 ) -> Result<hir::Program, BuildError> {
+    super::error_arguments::settle(sess, opts);
     if let Some(hir) = &mut hir {
         let std_root = loader::std_root();
         let std_files = sess.std_files.iter().copied().collect();

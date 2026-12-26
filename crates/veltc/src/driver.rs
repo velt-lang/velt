@@ -17,6 +17,7 @@ use velt_loader as loader;
 pub(crate) mod all_std;
 mod cpu_check;
 mod debug_runtime;
+mod error_arguments;
 mod executable;
 mod heap_hooks;
 mod host_modules;

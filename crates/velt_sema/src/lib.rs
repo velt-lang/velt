@@ -291,6 +291,7 @@ pub use units::{
 };
 pub use visit::{init_this_of, is_init_method, rebase_detached_locals};
 
+pub use error_arguments::one_a_package as error_arguments_by_package;
 pub(crate) use whole_check::{check_on_current_thread, check_timed};
 
 mod sema_stack;
