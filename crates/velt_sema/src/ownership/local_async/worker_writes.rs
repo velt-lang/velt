@@ -95,6 +95,10 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
     let never = never_made(cx, &uses, &all);
     list.retain(|x| at(x).is_none_or(|s| !never.contains(&s)));
     values.retain(|x| !never.contains(&x.at));
+    if !never.is_empty() && values.is_empty() && !list.iter().any(|x| x.installed) {
+        // No worker finds what was kept for one.
+        list.retain(|x| x.held.is_none());
+    }
     let known: Vec<Crossing> = list.iter().filter(|x| x.held.is_none()).cloned().collect();
     let installed: Vec<&Crossing> = known.iter().filter(|x| x.installed).collect();
     let objects = values.iter().filter(|x| x.object).map(|x| x.at);
@@ -103,6 +107,9 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
     let Some(&first) = spans.first() else {
         return;
     };
+    for x in list.iter_mut().filter(|x| never.contains(&x.at)) {
+        x.at = first;
+    }
     let of_types: FxHashSet<DefId> = installed.iter().map(|x| x.closure).collect();
     let mut roots: Vec<DefId> = installed.iter().map(|x| x.closure).collect();
     // A library's own calls run what it installed: the methods of an object it was given.

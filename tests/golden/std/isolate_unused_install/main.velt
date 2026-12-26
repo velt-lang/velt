@@ -1,13 +1,18 @@
 // A function that installs a handler, in a module of which only another function is used: no
-// worker ever runs `Counter`'s function, so what it changes is no error (#5224).
-import { page, type View } from "./server";
+// worker ever runs the view made here, so what it changes is no error (#5224).
+import { page, type Element } from "./server";
 
-function counter(start: number): View {
+function counter(start: number): Element {
   const count = { value: start, reads: 0 };
-  return () => {
-    count.reads += 1;
-    return `${count.value + count.reads}`;
+  return {
+    view: () => {
+      count.reads += 1;
+      return `${count.value + count.reads}`;
+    },
   };
 }
 
-console.log(await page("<p>*</p>", counter(1)));
+const elements = [counter(1), counter(10)];
+for (const e of elements) {
+  console.log(await page("<p>*</p>", e));
+}
