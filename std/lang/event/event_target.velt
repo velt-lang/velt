@@ -3,7 +3,14 @@
 
 import { EventTarget as Target } from "velt/lang/dom/types";
 import { Event } from "velt/lang/event/event";
-import { INSPECT } from "velt/lang/hooks/keys";
+import {
+  EVENT_AT_TARGET,
+  EVENT_BEGIN,
+  EVENT_END,
+  EVENT_PASSIVE,
+  EVENT_STOPPED,
+  INSPECT,
+} from "velt/lang/hooks/keys";
 import { AbortSignal } from "velt/task/signal";
 
 /** A listener function: called with the event. */
@@ -90,7 +97,7 @@ class Listener {
  * target has no parent: its capture listeners and the others run in the order they were added.
  */
 export class EventTarget implements Target {
-  private lists: Map<string, Listener> = new Map();
+  #lists: Map<string, Listener> = new Map();
 
   /** A target without listeners. */
   constructor() {}
@@ -122,10 +129,10 @@ export class EventTarget implements Target {
     if (signal !== null && signal.aborted) {
       return;
     }
-    let head = this.lists.get(type);
+    let head = this.#lists.get(type);
     if (head === undefined) {
       const h = new Listener(null, false, false, false, null);
-      this.lists.set(type, h);
+      this.#lists.set(type, h);
       head = h;
     }
     let last: Listener = head;
@@ -162,7 +169,7 @@ export class EventTarget implements Target {
     } else if (options !== undefined) {
       capture = options.capture ?? false;
     }
-    const head = this.lists.get(type);
+    const head = this.#lists.get(type);
     if (head === undefined) {
       return;
     }
@@ -185,20 +192,17 @@ export class EventTarget implements Target {
    */
   dispatchEvent(event: Event): boolean throws Error {
     // The type is read through its getter, which a subclass may override, as Node reads it.
-    if (event.dispatching) {
+    if (!event[EVENT_BEGIN](this)) {
       throw new Error(`The event "${event.type}" is already being dispatched`);
     }
-    event.targetNow = this;
-    event.dispatching = true;
-    const head = this.lists.get(event.type);
+    const head = this.#lists.get(event.type);
     if (head === undefined || head.next === null) {
-      event.dispatching = false;
+      event[EVENT_END]();
       return !event.defaultPrevented;
     }
-    event.currentNow = this;
-    event.phase = Event.AT_TARGET;
+    event[EVENT_AT_TARGET]();
     let cur: Listener | null = head.next;
-    while (!event.stoppedNow) {
+    while (!event[EVENT_STOPPED]()) {
       const l = cur;
       if (l === null) {
         break;
@@ -216,7 +220,7 @@ export class EventTarget implements Target {
       }
       const callback = l.callback;
       if (callback !== null) {
-        event.passiveNow = l.passive;
+        event[EVENT_PASSIVE](l.passive);
         try {
           if (typeof callback === "function") {
             callback(event);
@@ -228,13 +232,11 @@ export class EventTarget implements Target {
             throw e;
           });
         }
-        event.passiveNow = false;
+        event[EVENT_PASSIVE](false);
       }
       cur = next;
     }
-    event.currentNow = null;
-    event.phase = Event.NONE;
-    event.dispatching = false;
+    event[EVENT_END]();
     return !event.defaultPrevented;
   }
 

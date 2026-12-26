@@ -11,4 +11,7 @@ function main() {
   structuredClone(new C());
   const m = new Map<string, C[]>();
   structuredClone(m);
+  // At any depth (#7094).
+  const deep = { a: { a: { a: { a: { a: { a: { a: { a: { a: { a: [f] } } } } } } } } } };
+  structuredClone({ b: { b: { b: { b: { b: { b: { b: { b: deep } } } } } } } });
 }

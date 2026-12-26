@@ -28,7 +28,8 @@ impl FnLower<'_, '_> {
                 self.never_layout_stop(from, to);
                 self.cx.note_proxy_cast(from, to);
                 self.read_copy = read;
-                return self.consume(inner);
+                let v = self.consume(inner);
+                return self.union_upcast(v, from, to);
             }
         }
         if let K::Downcast(inner) = &e.kind {
@@ -274,7 +275,8 @@ impl FnLower<'_, '_> {
                 }
                 self.never_layout_stop(from, to);
                 self.cx.note_proxy_cast(from, to);
-                self.expr(inner)
+                let v = self.expr(inner);
+                self.union_upcast(v, from, to)
             }
             K::Downcast(inner) => {
                 self.note_narrowed(inner.ty, e.ty);
