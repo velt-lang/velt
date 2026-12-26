@@ -1,112 +1,174 @@
 // http-server (internal): `maxConnections`, the most connections a server has open at once.
 
 import { TcpStream } from "velt/net";
-import { InTurn } from "./in_turn";
 
 /** How often the server looks which connections it gave away have ended, at the most (ms). */
 const LOOK_MS = 100;
-/** How many of them it looks at for each connection it would refuse meanwhile. */
-const LOOK_AT = 4;
+/** How many places it looks at for each connection it would refuse meanwhile. */
+const LOOK_AT: i64 = 8;
 
-/** The connections of a server with `maxConnections`, whichever worker serves them. */
+/** What there is to say of a connection (`ConnectionLimit.tell`). */
+export const ENTERS: u8 = 0;
+export const LEAVES: u8 = 1;
+export const STAYS: u8 = 2;
+export const TAKEN: u8 = 3;
+
+/**
+ * The connections of a server with `maxConnections`, whichever worker serves them: those a task of
+ * the server serves, until their end goes out, and those a handler took over (`upgradeConnection`, a
+ * WebSocket), open until they are closed. In a hash table by the stream's id, at most half full,
+ * each behind its place where others have that; not a `Map`, which every server would compile, also
+ * one without `maxConnections`.
+ */
 export class ConnectionLimit {
   /** As Node takes it: 0 and less let none in, a fraction as many as the next whole number. */
   private max: number;
-  /** How many connections a task of the server serves. */
-  private served: number = 0;
-  /** Those a handler took over (`upgradeConnection`, a WebSocket): open until they are closed. */
-  private taken: Map<u64, TcpStream> = new Map<u64, TcpStream>();
-  /** Their ids, to look at in turn. */
-  private turns: InTurn = new InTurn();
-  /** When the last look at all of `taken` was over. */
+  /** For each place: `STAYS` or `TAKEN` for the connection there, 0 for none (`conns` has any). */
+  private states: u8[] = [];
+  private conns: TcpStream[] = [];
+  private size: i64 = 0;
+  /** How many of them handlers took over. */
+  private given: i64 = 0;
+  /** The place looked at next, for those that have ended. */
+  private next: i64 = 0;
+  /** When the last look at all of them was over. */
   private looked: number = -LOOK_MS;
 
   constructor(max: number) {
     this.max = max;
   }
 
-  /** Whether the server may serve one more connection, which then counts until `leave`. */
-  enter(): bool {
-    if (this.full() && !this.endOne()) {
-      // Nothing tells the server when a stream it gave away has ended: it looks when it is full, but
-      // at all of them not for each connection it refuses.
-      if (performance.now() - this.looked >= LOOK_MS) {
-        this.dropEnded(this.taken.size);
-        this.looked = performance.now();
-      } else {
-        this.dropEnded(LOOK_AT);
-      }
-      if (this.full()) {
-        return false;
-      }
+  /**
+   * `conn` asks to be served (`ENTERS`): whether the server may, and it counts then. Its task has
+   * ended or its end goes out now (`LEAVES`): a client that sees it may ask again at once, on another
+   * connection, and finds the place free. That end is held up by a client that takes nothing
+   * (`STAYS`), or a handler took it over (`TAKEN`): it counts, once, whatever it counted as.
+   */
+  tell(conn: TcpStream, what: u8): bool {
+    if (what == ENTERS && this.full() && !this.makeRoom()) {
+      return false;
     }
-    this.served++;
+    if (this.states.length > 0) {
+      this.remove(this.placeOf(conn.id()));
+    }
+    if (what != LEAVES) {
+      this.add(conn, what == TAKEN ? TAKEN : STAYS);
+    }
     return true;
   }
 
-  /**
-   * Closes the first of those that only wait for their client to close too (`closeLingering`): a
-   * client that doesn't keeps no other out.
-   */
-  private endOne(): bool {
+  private full(): bool {
+    return (this.size as number) >= this.max;
+  }
+
+  /** Whether there is room for one more, once those that needn't be there are gone. */
+  private makeRoom(): bool {
+    if (this.size == 0) {
+      return false;
+    }
+    // The first of those that only wait for their client to close too (`closeLingering`): a client that
+    // doesn't keeps no other out. One of a WebSocket may be served still, until its task ends.
     for (const id of TcpStream.lingering()) {
-      const conn = this.taken.get(id);
-      if (conn != null) {
-        conn.endLingering();
-        this.taken.delete(id);
-        this.turns.remove(id);
+      const at = this.placeOf(id);
+      if (this.states[at] != 0) {
+        this.conns[at].endLingering();
+        this.remove(at);
         return !this.full();
       }
     }
-    return false;
+    // Nothing tells the server when a stream it gave away has ended: it looks when it is full, but at
+    // all of them not for each connection it refuses.
+    const all = performance.now() - this.looked >= LOOK_MS;
+    let left = this.given == 0 ? 0 : all ? this.states.length as i64 : LOOK_AT;
+    for (; left > 0; left--) {
+      this.next = (this.next + 1) & this.mask();
+      const conn = this.conns[this.next];
+      if (this.states[this.next] == TAKEN && conn.peerAddr() == "" && !conn.isLingering()) {
+        this.remove(this.next);
+      }
+    }
+    if (all) {
+      this.looked = performance.now();
+    }
+    return !this.full();
   }
 
-  /** Looks at the next `n` it gave away, in turn, and forgets those that have ended. */
-  private dropEnded(n: number) {
-    for (let left = Math.min(n, this.taken.size); left > 0; left--) {
-      const id = this.turns.current();
-      const conn = this.taken.get(id);
-      if (conn == null || hasEnded(conn)) {
-        this.taken.delete(id);
-        this.turns.drop();
-      } else {
-        this.turns.keep();
+  private add(conn: TcpStream, state: u8) {
+    if (this.size * 2 >= (this.states.length as i64)) {
+      const states = this.states;
+      const conns = this.conns;
+      const length = states.length == 0 ? 4 : (states.length as i64) * 2;
+      this.states = [];
+      this.conns = [];
+      for (let i: i64 = 0; i < length; i++) {
+        this.states.push(0);
+        this.conns.push(conn);
+      }
+      for (let i: i64 = 0; i < (states.length as i64); i++) {
+        if (states[i] != 0) {
+          this.put(conns[i], states[i]);
+        }
+      }
+    }
+    this.put(conn, state);
+    this.size++;
+    this.given += state == TAKEN ? 1 : 0;
+  }
+
+  private put(conn: TcpStream, state: u8) {
+    const at = this.placeOf(conn.id());
+    this.states[at] = state;
+    this.conns[at] = conn;
+  }
+
+  private mask(): i64 {
+    return (this.states.length as i64) - 1;
+  }
+
+  /** The place of the connection `id`, or the empty one where it would be. */
+  private placeOf(id: u64): i64 {
+    let at = this.home(id);
+    while (this.states[at] != 0 && this.conns[at].id() != id) {
+      at = (at + 1) & this.mask();
+    }
+    return at;
+  }
+
+  private home(id: u64): i64 {
+    // A handle's number is in its low half, or (TLS) above that. There are 2^n places.
+    return (((((id ^ (id >> 32)) & 0xffffffff) * 0x9e3779b1) >> 12) as i64) & this.mask();
+  }
+
+  /** Empties place `at`, if one is there, and moves up those that lay behind it for it. */
+  private remove(at: i64) {
+    if (this.states[at] == 0) {
+      return;
+    }
+    this.size--;
+    this.given -= this.states[at] == TAKEN ? 1 : 0;
+    this.states[at] = 0;
+    let empty = at;
+    const mask = this.mask();
+    for (let i = (at + 1) & mask; this.states[i] != 0; i = (i + 1) & mask) {
+      // Its own place isn't between the empty one and where it is: it moves.
+      if (((i - this.home(this.conns[i].id())) & mask) >= ((i - empty) & mask)) {
+        this.states[empty] = this.states[i];
+        this.conns[empty] = this.conns[i];
+        this.states[i] = 0;
+        empty = i;
       }
     }
   }
-
-  private full(): bool {
-    return this.served + this.taken.size >= this.max;
-  }
-
-  /** The task of a connection has ended. */
-  leave() {
-    this.served--;
-  }
-
-  /**
-   * A handler took over `conn`, whose task has ended: it counts as taken now, no longer as served,
-   * so once at every moment.
-   */
-  take(conn: TcpStream) {
-    this.served--;
-    this.taken.set(conn.id(), conn);
-    this.turns.add(conn.id());
-  }
 }
 
-/**
- * Whether `conn` has ended: closed (its socket too, `closeLingering`) or, where the system tells (not
- * on Windows), ended by both sides, as a WebSocket is that the client closed and the handler forgot
- * to.
- */
-function hasEnded(conn: TcpStream): bool {
-  return conn.peerAddr() == "" && !conn.isLingering();
+/** `ConnectionLimit.tell` of a limit that all workers share. */
+export function tell(limit: shared<Mutex<ConnectionLimit>>, conn: TcpStream, what: u8): bool {
+  return limit.with((l) => l.tell(conn, what));
 }
 
 /** Whether the server may serve `conn`, just accepted: past `limit` it is closed, as Node does. */
 export function admitted(conn: TcpStream, limit: shared<Mutex<ConnectionLimit>>): bool {
-  const may = limit.with((l) => l.enter());
+  const may = tell(limit, conn, ENTERS);
   if (!may) {
     conn.close();
   }
@@ -126,13 +188,7 @@ export async function counted(
   try {
     given = await served;
   } finally {
-    limit.with((l) => {
-      if (given) {
-        l.take(conn);
-      } else {
-        l.leave();
-      }
-    });
+    tell(limit, conn, given ? TAKEN : LEAVES);
   }
   return given;
 }
