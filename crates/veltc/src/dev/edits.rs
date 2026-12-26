@@ -7,6 +7,8 @@
 //! front end handles. Comparing source text is conservative: a comment or a blank line inside a
 //! body counts as a body edit, and one between definitions as another change.
 
+mod users;
+
 use std::path::{Path, PathBuf};
 
 use std::collections::{HashMap, HashSet};
@@ -31,6 +33,8 @@ struct File {
     defs: Vec<Def>,
     /// The text between and around the definitions (comments, blank lines).
     rest: String,
+    /// The text of its top-level statements, which `rest` has too.
+    script: Vec<String>,
 }
 
 /// One top-level definition.
@@ -41,8 +45,18 @@ struct Def {
     /// Its text with every body cut out.
     shape: String,
     /// Its bodies by name (`greet`, `User.greet`, `User.constructor`, `const App` for each
-    /// function literal in a variable's initializer), with their text.
-    bodies: Vec<(String, String)>,
+    /// function literal in a variable's initializer).
+    bodies: Vec<Body>,
+    /// It is an import or a list of exports.
+    import: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Body {
+    name: String,
+    text: String,
+    /// `velt_syntax::bodies::Body::copied`.
+    copied: bool,
 }
 
 /// What a save changed.
@@ -160,6 +174,14 @@ impl File {
             .filter(|(_, item)| !script(item))
             .collect();
         items.sort_by_key(|(_, item)| item.span.lo);
+        for item in module.items.iter().filter(|item| script(item)) {
+            if let ast::ItemKind::Function(f) = &item.kind {
+                let text = |s: &ast::Stmt| src.get(s.span.lo as usize..s.span.hi as usize);
+                // One made by the parser, of nothing: the whole file.
+                let text = |s| text(s).filter(|t| !t.is_empty()).unwrap_or(src).to_string();
+                file.script = f.body.stmts.iter().map(text).collect();
+            }
+        }
         for (i, item) in items {
             let (lo, hi) = (item.span.lo as usize, item.span.hi as usize);
             if lo < at || hi > src.len() {
@@ -190,24 +212,28 @@ impl Def {
             },
             _ => format!("#{index}"),
         };
-        let mut bodies: Vec<(String, Span)> = (velt_syntax::bodies::bodies(src, item).iter())
-            .map(|b| (velt_sema::body_name(&name, b.of), b.span))
+        let mut bodies: Vec<(String, Span, bool)> = (velt_syntax::bodies::bodies(src, item).iter())
+            .map(|b| (velt_sema::body_name(&name, b.of), b.span, b.copied))
             .collect();
         // Bodies the parser recovered without a span, or out of the item: none of them.
         let (lo, hi) = (item.span.lo as usize, item.span.hi as usize);
-        bodies.retain(|(_, s)| lo <= s.lo as usize && s.lo <= s.hi && s.hi as usize <= hi);
-        bodies.sort_by_key(|(_, s)| s.lo);
+        bodies.retain(|(_, s, _)| lo <= s.lo as usize && s.lo <= s.hi && s.hi as usize <= hi);
+        bodies.sort_by_key(|(_, s, _)| s.lo);
         let mut shape = String::new();
         let mut at = lo;
         let mut texts = vec![];
-        for (name, s) in bodies {
+        for (name, s, copied) in bodies {
             let (blo, bhi) = (s.lo as usize, s.hi as usize);
             if blo < at {
                 continue;
             }
             shape.push_str(&src[at..blo]);
             shape.push_str("{…}");
-            texts.push((name, src[blo..bhi].to_string()));
+            texts.push(Body {
+                name,
+                text: src[blo..bhi].to_string(),
+                copied,
+            });
             at = bhi;
         }
         shape.push_str(&src[at..hi]);
@@ -215,6 +241,7 @@ impl Def {
             name,
             shape,
             bodies: texts,
+            import: matches!(item.kind, ast::ItemKind::Import(_)),
         }
     }
 }
@@ -252,13 +279,13 @@ pub fn located(old: &Snapshot, new: &Snapshot) -> Result<Vec<(PathBuf, String)>,
             if x.name != y.name || x.shape != y.shape || x.bodies.len() != y.bodies.len() {
                 return Err(format!("{}: `{}` changed", path.display(), y.name));
             }
-            for ((xn, xt), (yn, yt)) in x.bodies.iter().zip(&y.bodies) {
-                if xn != yn {
+            for (was, now) in x.bodies.iter().zip(&y.bodies) {
+                if was.name != now.name {
                     return Err(format!("{}: `{}` changed", path.display(), y.name));
                 }
-                let edit = (path.clone(), yn.clone());
+                let edit = (path.clone(), now.name.clone());
                 // (An initializer's function literals share its name.)
-                if xt != yt && !changed.contains(&edit) {
+                if was.text != now.text && !changed.contains(&edit) {
                     changed.push(edit);
                 }
             }
@@ -293,13 +320,12 @@ pub fn functions(old: &Snapshot, new: &Snapshot, root: &Path) -> Vec<String> {
             let Some(was) = defs.get(&*def.name) else {
                 continue;
             };
-            let bodies: HashMap<&str, &str> = (was.bodies.iter())
-                .map(|(name, text)| (&**name, &**text))
-                .collect();
+            let bodies: HashMap<&str, &str> =
+                (was.bodies.iter()).map(|b| (&*b.name, &*b.text)).collect();
             let other = def.shape != was.shape;
-            let changed = (def.bodies.iter())
-                .filter(|(name, text)| other || bodies.get(&**name) != Some(&&**text));
-            out.extend(changed.map(|(name, _)| named(name)));
+            let changed =
+                (def.bodies.iter()).filter(|b| other || bodies.get(&*b.name) != Some(&&*b.text));
+            out.extend(changed.map(|b| named(&b.name)));
         }
     }
     out
@@ -308,7 +334,8 @@ pub fn functions(old: &Snapshot, new: &Snapshot, root: &Path) -> Vec<String> {
 /// The function bodies a warm reload checks and lowers again: those changed from `base` (the kept
 /// check's sources) to `new`, and those changed from `last` (the running version's) to `new`. A
 /// body edited and then undone is the kept check's again, but not the running version's: its file
-/// is lowered again all the same.
+/// is lowered again all the same. With them, those that may hold a copy of the value of an edited
+/// constant (`users`).
 pub fn located_since(
     base: &Snapshot,
     last: Option<&Snapshot>,
@@ -322,7 +349,8 @@ pub fn located_since(
             }
         }
     }
-    Ok(found)
+    let before: Vec<&Snapshot> = [base].into_iter().chain(last).collect();
+    users::with_users(&before, new, found)
 }
 
 /// What the interface summaries (velt_sema `interface`, design step 3 "B") of the running and
@@ -413,11 +441,12 @@ const SPEED = 5;
             bodies(&["const on"])
         );
         assert_eq!(to("return 3;", "return 4;"), bodies(&["const T.f"]));
-        // One that makes its value is a body as a whole.
+        // One that makes its value, or has no function literal, is a body as a whole.
+        assert_eq!(to("= 5", "= [6, 7]"), bodies(&["const SPEED"]));
         assert_eq!(to("}, 1);", "}, 2);"), bodies(&["const App"]));
         for (a, b) in [
             ("App = component(", "App: Part = component("),
-            ("SPEED = 5", "SPEED = 6"),
+            ("SPEED = 5", "SPEED: number = 5"),
             ("() => 1", "(x) => 1"),
         ] {
             assert!(matches!(to(a, b), Edit::Other(_)), "{b}");

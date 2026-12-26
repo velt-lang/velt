@@ -97,3 +97,13 @@ the initializers' code before it is in the first row.
 Linux x86_64, 4 vCPUs; the saves with a release `velt`, `made_of_at_size` with the dev profile. Of the
 13.9 s, 5.7 s lower every function again and 4.1 s compare the whole program. `velt run` and
 `velt build` have none of it: three programs are the same bytes before and after, in both profiles.
+
+## A literal constant, 2026-12-25
+
+`const DOT: f64 = 24.0` edited in the program of 33,273 functions, with the branches of #7222, #7227,
+#7202 and #7194 merged; a release `velt`, Linux x86_64, 4 vCPUs, one save each way.
+
+| | The whole save | check | lower | jit |
+|---|---:|---:|---:|---:|
+| checked cold | 36.0 s, 36.6 s | 26.3 s | 5.7 s | 1.4 s |
+| checked warm, with the code that names it | 3.9 s, 4.1 s | 2.8 s | 0.6 s | 0.2 s |
