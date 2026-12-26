@@ -17,7 +17,7 @@ import { Received } from "./received";
 import { HttpRequest } from "./request";
 import { HttpResponse } from "./response";
 import { variant } from "velt/compiler";
-import { serveHttp, serveHttpPlain } from "./serve";
+import { serveHttp, serveHttp1, serveHttp1Plain, serveHttpPlain } from "./serve";
 import { HttpServeOptions } from "./serve_options";
 import { HttpServer } from "./server";
 import { ServeInfo } from "./serve_info";
@@ -39,6 +39,8 @@ import { closeFailedSocket } from "./websocket/failed";
  * that reads it later stops the program, so read what the body needs before returning. Its own
  * body stays readable until the response was written, so `new Response(req.body)` echoes it.
  */
+@variant("serve1Plain", { arg: 0, lacks: "tls" }, { arg: 0, field: "http2", oneOf: [false] })
+@variant("serve1", { arg: 0, field: "http2", oneOf: [false] })
 @variant("servePlain", { arg: 0, lacks: "tls" })
 export async function serve<E, F>(
   opts: HttpServeOptions,
@@ -59,6 +61,33 @@ async function servePlain<E, F>(
   handler: (req: Request, info: ServeInfo) => Response | Promise<Response, E> throws F,
 ): Promise<HttpServer> throws IoError {
   return await serveHttpPlain(opts, async (hreq: HttpRequest, out: HttpResponse): Promise<void> => {
+    await serveOne(hreq, out, false, handler);
+  });
+}
+
+/**
+ * `serve` with `http2: false` written in its options (`@variant` makes such a call this one): a
+ * program that serves only so neither checks nor builds the HTTP/2 server.
+ */
+async function serve1<E, F>(
+  opts: HttpServeOptions,
+  handler: (req: Request, info: ServeInfo) => Response | Promise<Response, E> throws F,
+): Promise<HttpServer> throws IoError {
+  const secure = opts.tls != null;
+  return await serveHttp1(opts, async (hreq: HttpRequest, out: HttpResponse): Promise<void> => {
+    await serveOne(hreq, out, secure, handler);
+  });
+}
+
+/** `serve` with options written without `tls` and with `http2: false`: neither of the two. */
+async function serve1Plain<E, F>(
+  opts: HttpServeOptions,
+  handler: (req: Request, info: ServeInfo) => Response | Promise<Response, E> throws F,
+): Promise<HttpServer> throws IoError {
+  return await serveHttp1Plain(opts, async (
+    hreq: HttpRequest,
+    out: HttpResponse,
+  ): Promise<void> => {
     await serveOne(hreq, out, false, handler);
   });
 }
