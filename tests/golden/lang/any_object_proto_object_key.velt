@@ -1,0 +1,15 @@
+// `hasOwnProperty` through `any` with an object as the key: its `toString()` gives the name, in a
+// program that also calls it with text.
+class C {
+  m(): number {
+    return 3;
+  }
+  toString(): string {
+    return "m";
+  }
+}
+
+const c: any = new C();
+console.log(c.hasOwnProperty("m"), c.hasOwnProperty("x"), c.propertyIsEnumerable("m"));
+const o: any = { a: 1, m: 2 };
+console.log(o.hasOwnProperty(c), o.hasOwnProperty("a"), o.hasOwnProperty(1 as any));

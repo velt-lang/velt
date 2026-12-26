@@ -39,3 +39,17 @@ pub(super) fn check(cx: &mut Ctx, d: DefId, decl: &ast::TypeDecl, module: usize,
         r.throws = throws;
     }
 }
+
+/// Those of class `d` that [`check`] checked, not checked any more (`once_done`).
+pub(super) fn unset(cx: &mut Ctx, d: DefId) {
+    let Some(a) = cx.adt(d) else { return };
+    let Some(decl) = a.decl.get().filter(|_| !a.redefined.is_empty()) else {
+        return;
+    };
+    for r in &mut cx.adt_mut(d).redefined {
+        // (A constructor's parameter property is no field of the declaration's.)
+        if (decl.fields.iter()).any(|af| !af.is_static && af.name.name == r.name) {
+            (r.init, r.throws) = (None, vec![]);
+        }
+    }
+}

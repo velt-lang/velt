@@ -175,3 +175,19 @@ pub(crate) fn units_unreached_hooks(cx: &mut Ctx) -> FxHashSet<DefId> {
     );
     out
 }
+
+/// `anyTagText`, where no live code asks for it: the program never names `Symbol.toStringTag`
+/// (`Ctx::writes_string_tag`), so none of its objects has a tag, and lowering, which looks for this
+/// function for any object a tag may have been written to, writes the text by itself. A check of all
+/// of std leaves nothing out.
+pub(crate) fn unasked_tag_text(cx: &mut Ctx) -> Option<DefId> {
+    let d = match cx.std_def(velt_common::std_hook!(any_tag_text)) {
+        Some(Item::Def(d)) => d,
+        _ => return None,
+    };
+    let live = match cx.units && cx.units_stage == crate::units::Stage::App {
+        true => super::units_live_set(cx).contains(&d),
+        false => !super::deferred(cx, d) || cx.lazy.live.live.contains(&d),
+    };
+    (!live).then_some(d)
+}

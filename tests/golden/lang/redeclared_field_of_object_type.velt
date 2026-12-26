@@ -1,0 +1,66 @@
+// check: no leaks
+// A subclass gives a field of an object type a new initializer: the object is built in the layout
+// the field's type has in the base class, whatever the order its fields are written in.
+interface Size {
+  w: number;
+  name: string;
+  tag?: string;
+}
+
+class Box {
+  size: Size = { w: 1, name: "box" };
+  readonly sizes: Size[] = [{ w: 2, name: "b" }];
+  describe(): string {
+    return `${this.size.name} ${this.size.w} ${this.size.tag ?? "-"} ${this.sizes.length}`;
+  }
+}
+
+class Crate extends Box {
+  size: Size = { name: "crate", w: 3, tag: "t" };
+}
+
+class Pallet extends Crate {
+  readonly sizes: Size[] = [this.size, { tag: "u", w: 5, name: "p" }];
+}
+
+class Inner extends Pallet {
+  size: Size = { name: "inner", w: 4 };
+}
+
+for (const b of [new Box(), new Crate(), new Pallet(), new Inner()]) {
+  console.log(b.describe(), b.size.w, b.sizes[0].name);
+}
+
+class Holder<T> {
+  at: { value: T; count: number };
+  first: Size = { w: 7, name: "h" };
+  constructor(value: T) {
+    this.at = { value, count: 0 };
+  }
+}
+class Counted extends Holder<string> {
+  first: Size = { tag: "c", name: "counted", w: 8 };
+}
+const c = new Counted("v");
+console.log(c.first.name, c.first.tag, c.at.value, new Holder(2).first.name);
+
+// Types that are one once `readonly` is dropped, and a union of them.
+interface Point {
+  readonly x: number;
+}
+class Shape {
+  at: Point | number = 1;
+  names: readonly string[] = ["s"];
+  text(): string {
+    return `${typeof this.at === "number" ? this.at : `x${this.at.x}`} ${this.names.join()}`;
+  }
+}
+class Dot extends Shape {
+  at: Point | number = { x: 4 };
+  names: readonly string[] = ["d", "o"];
+}
+const plain: { x: number } | number = Math.random() < 2 ? { x: 9 } : 1;
+class Far extends Shape {
+  at: Point | number = plain;
+}
+console.log(new Shape().text(), new Dot().text(), new Far().text());
