@@ -9,6 +9,7 @@ use velt_sema::hir::{self, AdtKind, DefId, TyId, TyKind};
 
 use super::any_proxy::PRELUDE_PROXY;
 use super::boxing::Boxing;
+use super::proxy_typed::own_slots;
 use super::Cx;
 
 impl Cx<'_> {
@@ -16,7 +17,7 @@ impl Cx<'_> {
     /// proxies (it has loaded `Proxy`; whether it makes one, only the whole pass tells, and the
     /// first pass's reads found again by the second one cost a pass): on a proxiable `bty` it
     /// converts the `get` trap's answer to the field's type, which `close_proxies` closes over. A
-    /// private name (`#f`) is never asked of a trap.
+    /// private name (`#f`), or a field of a `Map`, is never asked of a trap.
     pub(super) fn note_proxy_read(&mut self, bty: TyId, index: u32) {
         if !super::record::answer("proxy_loaded", (), || self.proxy_loaded) {
             return;
@@ -29,7 +30,7 @@ impl Cx<'_> {
         };
         if a.fields
             .get(index as usize)
-            .is_none_or(|f| f.name.starts_with('#'))
+            .is_none_or(|f| f.name.starts_with('#') || own_slots(a))
         {
             return;
         }
