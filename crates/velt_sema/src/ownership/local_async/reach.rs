@@ -44,9 +44,9 @@ fn yields_part(cx: &mut Ctx, e: &Expr, memo: &mut Memo) -> bool {
     })
 }
 
-/// Is `t` a `WeakMap`? Its fields don't show what it holds. One the program keeps is a cache by the
-/// caller's own objects, which each worker may have for itself: only one that the body made is
-/// followed ([`reaches`]).
+/// Is `t` a `WeakMap`? Its fields don't show what it holds. One the program keeps is a cache by
+/// objects of a call's own, and no closure for the workers can capture it: only one that the body
+/// made is followed ([`reaches`]).
 fn weak_map(cx: &Ctx, t: TyId) -> bool {
     let t = cx.ty.opt_payload(t).unwrap_or(t);
     matches!(cx.ty.kind(t), TyKind::Adt(d, _) if cx.std_class(*d, &["WeakMap"]))

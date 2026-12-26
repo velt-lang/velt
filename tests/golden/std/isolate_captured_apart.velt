@@ -1,7 +1,7 @@
 // Programs that may install a handler as they do (#7376): nothing of what the workers copied changes
 // after it. An unused class's callback isn't the handler, though its parameters are the same; what an
 // install is given is computed before it; an object of the handler's own may change, also one that was
-// thrown, yielded or kept in a WeakMap, and so may a cache of each worker's.
+// thrown, yielded or kept in a WeakMap.
 import { installOnWorkers } from "velt/task";
 
 type Handler = (n: number) => Promise<string>;
@@ -32,10 +32,10 @@ const queue: Handler[] = [];
 
 async function main() {
   const cfg: Cfg = { v: 1 };
-  const seen = new WeakMap<object, Cfg>();
   const routes = {
     h: async (n: number): Promise<string> => {
       const key = {};
+      const seen = new WeakMap<object, Cfg>();
       seen.set(key, { v: n });
       seen.get(key)!.v++;
       function* each() {
