@@ -1,0 +1,249 @@
+// A connection the server ends while the client is still sending isn't reset: the client can go on
+// writing, and reads all of the server's last words (a reset fails its next write, and on Windows
+// takes away what it had not read yet). Each test has the client's bytes arrive before the handler
+// goes on.
+import { readDirSync } from "velt/fs";
+import { connect, connectTls, listen, TcpStream } from "velt/net";
+import { platform } from "velt/os";
+import { channel } from "velt/sync";
+import { AbortController } from "velt/task";
+import { afterAll, beforeAll, describe, expect, it } from "velt/test";
+import { NoHttp2 } from "../src/h2/options";
+import { connection, Limits } from "../src/http1/connection";
+import { byteClasses } from "../src/http1/head_parser";
+import { HeadParts } from "../src/http1/head_parts";
+import { HttpRequest, HttpResponse, HttpServer, serveHttp } from "../src/lib";
+import { acceptWebSocket } from "../src/websocket";
+import { Gate, arrivals, gate, hold, release, shut } from "./_gate";
+import { TEST_CA, TEST_CERT, TEST_KEY } from "./_tls";
+
+async function readAll(c: TcpStream): Promise<u8[]> {
+  let all: u8[] = [];
+  while (true) {
+    const chunk = await c.read();
+    if (chunk.length == 0) {
+      return all;
+    }
+    all = all.concat(chunk);
+  }
+}
+
+function text(bytes: u8[]): string {
+  return Buffer.from(bytes).toString();
+}
+
+/** Writes `data`; whether the connection took it. */
+async function takes(c: TcpStream, data: string): Promise<bool> {
+  try {
+    await c.write(data);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+/** Whether the connection goes on taking what `c` writes: a reset by the server shows by then. */
+async function staysOpen(c: TcpStream): Promise<bool> {
+  for (let i = 0; i < 200; i++) {
+    if (!(await takes(c, "more"))) {
+      return false;
+    }
+    await yieldNow();
+  }
+  return true;
+}
+
+const HANDSHAKE =
+  "GET /ws HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+  "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n";
+/** The first bytes of a client's frame, which the server never parses. */
+const FRAME: string = "\x01\x02";
+
+describe("a connection the server ends with input unread", () => {
+  let g: Gate = gate();
+  let plain: HttpServer;
+  let secure: HttpServer;
+  const handler = async (req: HttpRequest, res: HttpResponse) => {
+    if (req.pathIs("/ws")) {
+      acceptWebSocket(req, res);
+    }
+    await hold(g);
+    if (req.pathIs("/ok")) {
+      res.send("last words");
+      return;
+    }
+    throw new Error("the handler fails (expected)");
+  };
+  beforeAll(async () => {
+    plain = await serveHttp({ port: 0 }, handler);
+    secure = await serveHttp({ port: 0, tls: { cert: TEST_CERT, key: TEST_KEY } }, handler);
+  });
+  afterAll(async () => {
+    shut(g);
+    await plain.shutdown();
+    await secure.shutdown();
+  });
+
+  for (const tls of [false, true]) {
+    it(`sends 1011 to a WebSocket whose handler failed${tls ? ", over TLS" : ""}`, async () => {
+      const c =
+        tls
+          ? await connectTls(`localhost:${secure.port}`, { ca: TEST_CA })
+          : await connect(`127.0.0.1:${plain.port}`);
+      await c.write(HANDSHAKE);
+      await arrivals(g);
+      const head = text(await c.read());
+      expect(head.startsWith("HTTP/1.1 101 ")).toBe(true);
+      expect(await takes(c, FRAME)).toBe(true);
+      release(g);
+      expect(await readAll(c)).toEqual([0x88, 2, 3, 243]);
+      expect(await staysOpen(c)).toBe(true);
+      c.close();
+    });
+  }
+
+  it("answers 500 to a request with a large body that it didn't read", async () => {
+    const c = await connect(`127.0.0.1:${plain.port}`);
+    await c.write(
+      "POST /fails HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: 8000000\r\n\r\n",
+    );
+    await arrivals(g);
+    release(g);
+    // More than the sockets hold: written only while the server reads.
+    expect(await takes(c, "b".repeat(8000000))).toBe(true);
+    const answer = text(await readAll(c));
+    expect(answer.startsWith("HTTP/1.1 500 ")).toBe(true);
+    expect(answer.endsWith("Internal Server Error")).toBe(true);
+    expect(await staysOpen(c)).toBe(true);
+    c.close();
+  });
+
+  it("answers the last request where the client sent another", async () => {
+    // The connection as the server runs it, on a socket the handler can look at: it answers once the
+    // second request is there (a write that has returned may still be on its way, on macOS).
+    const listener = await listen("127.0.0.1:0");
+    const c = await connect(`127.0.0.1:${listener.port}`);
+    const conn = await listener.accept();
+    const started = channel<bool>(1);
+    const there = channel<bool>(1);
+    const answers = async (req: HttpRequest, res: HttpResponse) => {
+      started.trySend(true);
+      there.trySend(await conn.readableWithin(10000));
+      res.send("last words");
+    };
+    const served = spawn(
+      connection(
+        conn,
+        answers,
+        65536,
+        65536,
+        10000,
+        {
+          headMs: 10000,
+          requestMs: 10000,
+          writeMs: 10000,
+          maxHeaders: 100,
+          connections: null,
+          webSockets: null,
+          parts: shared(new HeadParts()),
+          classes: shared(byteClasses()),
+        } as Limits,
+        new AbortController().signal,
+        null,
+        new NoHttp2(),
+        false,
+      ),
+    );
+    await c.write("GET /ok HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+    // The server has read the first request alone.
+    await started.receive();
+    expect(await takes(c, "GET /ok HTTP/1.1\r\nHost: x\r\n\r\n")).toBe(true);
+    expect(await there.receive()).toBe(true);
+    expect(text(await readAll(c)).endsWith("last words")).toBe(true);
+    // It isn't closed yet, though its task has ended.
+    expect(await served).toBe(true);
+    expect(await staysOpen(c)).toBe(true);
+    c.close();
+    listener.close();
+  });
+
+  it("answers the last request where another came with it", async () => {
+    const c = await connect(`127.0.0.1:${plain.port}`);
+    await c.write(
+      "GET /ok HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\nGET /ok HTTP/1.1\r\nHost: x\r\n\r\n",
+    );
+    await arrivals(g);
+    release(g);
+    expect(text(await readAll(c)).endsWith("last words")).toBe(true);
+    expect(await staysOpen(c)).toBe(true);
+    c.close();
+  });
+});
+
+/**
+ * A connection that sent `request` and read the answer, to its end. The server counts a connection
+ * a moment longer than its client sees it (the end is sent, then its task ends), so with a few of
+ * them it can refuse the next client: that one asks again. Refused for a second: null, well before a
+ * connection that waits for its client is given up (2 seconds).
+ */
+async function answered(port: number, request: string, status: string): Promise<TcpStream | null> {
+  const until = performance.now() + 1000;
+  while (performance.now() < until) {
+    const c = await connect(`127.0.0.1:${port}`);
+    try {
+      await c.write(request);
+      if (text(await readAll(c)).startsWith(status)) {
+        return c;
+      }
+    } catch (e) {
+      // Closed by the server with the request unread.
+    }
+    c.close();
+    await yieldNow();
+  }
+  return null;
+}
+
+/** The open descriptors of this process, where the system lists them (Linux), else 0. */
+function descriptors(): number {
+  return platform() === "linux" ? readDirSync("/proc/self/fd").length as number : 0;
+}
+
+describe("connections that wait for their clients to close", () => {
+  const MAX = 4;
+  const REQUEST = "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n";
+  it("count against maxConnections, and keep no other client out", async () => {
+    const server = await serveHttp({ port: 0, maxConnections: MAX }, async (
+      req: HttpRequest,
+      res: HttpResponse,
+    ) => {
+      const ws = acceptWebSocket(req, res);
+      if (ws != null) {
+        await ws.close(1000);
+      }
+    });
+    const before = descriptors();
+    const strangers: TcpStream[] = [];
+    let most = 0;
+    try {
+      for (let i = 0; i < 60; i++) {
+        // It reads the close frame, and neither closes nor stops sending.
+        const c = await answered(server.port, HANDSHAKE, "HTTP/1.1 101 ");
+        expect(c != null).toBe(true);
+        strangers.push(c!);
+        await takes(c!, "x");
+        const other = await answered(server.port, REQUEST, "HTTP/1.1 426 ");
+        expect(other != null).toBe(true);
+        other!.close();
+        most = Math.max(most, descriptors() - before - strangers.length);
+      }
+      // The server's ends, and the few the process opens for itself meanwhile.
+      expect(most <= MAX + 8).toBe(true);
+    } finally {
+      for (const c of strangers) {
+        c.close();
+      }
+      await server.shutdown();
+    }
+  });
+});

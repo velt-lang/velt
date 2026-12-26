@@ -1,2 +1,2 @@
 Uncaught TypeError: Cannot assign to read only property 'anon' of object '#<Object>' at
-frozen_expected_written_generic.velt:6:
+frozen_expected_written_generic.velt:11:
