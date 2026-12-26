@@ -26,11 +26,9 @@ use super::known_calls::{Held, KnownCalls};
 use super::scan_intrinsics::{changes_array, runs_nothing};
 use super::Cx;
 
-mod program;
-
 /// The fields some code writes outside constructors.
 #[derive(Default, PartialEq, Eq)]
-struct Written {
+pub(super) struct Written {
     classes: FxHashSet<(DefId, String)>,
     /// Fields of object types and, through a write on such a view, of any class.
     plain: FxHashSet<String>,
@@ -46,14 +44,23 @@ struct Written {
 }
 
 /// The fields the program writes outside constructors (module docs).
-#[derive(Default, PartialEq, Eq)]
+#[derive(Default)]
 pub(super) struct FieldWrites {
     /// Any code.
-    all: Written,
+    pub(super) all: Written,
     /// Code that may run in a call of a function that isn't known (loose.rs).
-    loose: Written,
+    pub(super) loose: Written,
     /// Fields constructors write once others may see the object (ctor_writes.rs).
     pub(super) late: LateWrites,
+    /// What each definition does, by its number (field_scans.rs), which the rest is made of.
+    pub(super) scans: Vec<Scan>,
+}
+
+/// The same answers, whatever definitions they come from.
+impl PartialEq for FieldWrites {
+    fn eq(&self, other: &FieldWrites) -> bool {
+        self.all == other.all && self.loose == other.loose && self.late == other.late
+    }
 }
 
 /// A direct callee with the type arguments of a call (`Cx::callee_id`).
@@ -68,6 +75,7 @@ impl CalleeId {
 }
 
 /// A call of a function whose body is known.
+#[derive(PartialEq, Eq)]
 pub(super) struct Called {
     pub(super) def: DefId,
     pub(super) targs: Vec<TyId>,
@@ -76,7 +84,7 @@ pub(super) struct Called {
 }
 
 /// What one body does.
-#[derive(Default)]
+#[derive(Default, PartialEq, Eq)]
 pub(super) struct Scan {
     classes: Vec<(DefId, String)>,
     plain: Vec<String>,
@@ -109,9 +117,36 @@ pub(super) struct Scan {
     /// assigns, or changes the length of, something that holds one.
     pub(super) atomics: Option<bool>,
     /// `this` in a constructor: a write of a field of it is the field's first value.
-    ctor_this: Option<hir::LocalId>,
+    pub(super) ctor_this: Option<hir::LocalId>,
+    /// Of a definition: it may be a function that is only called by name (loose.rs).
+    pub(super) named: bool,
     /// How many more expressions are looked at, when that is limited (scope_stores.rs).
     pub(super) budget: Option<u32>,
+}
+
+impl Written {
+    pub(super) fn add(&mut self, s: &Scan) {
+        // A name is copied the first time: most are written in many places.
+        for c in &s.classes {
+            if !self.classes.contains(c) {
+                self.classes.insert(c.clone());
+            }
+        }
+        let sets = [
+            (&mut self.plain, &s.plain),
+            (&mut self.names, &s.names),
+            (&mut self.moved, &s.moved),
+        ];
+        for (set, names) in sets {
+            for n in names {
+                if !set.contains(n) {
+                    set.insert(n.clone());
+                }
+            }
+        }
+        self.tuples |= s.tuples;
+        self.keyed |= s.keyed;
+    }
 }
 
 impl Scan {
@@ -306,20 +341,40 @@ impl<'h> Cx<'h> {
 
     /// [`Self::held_fn`] of the expression at `at` (keep/again.rs).
     pub(super) fn held_fn_at(&mut self, at: velt_common::Span) -> Option<Held> {
-        self.known_calls().at(at)
+        let hir = self.hir;
+        self.known_calls().at(hir, at)
     }
 
     /// What the callee or argument `e` of a call is known to be, when it is a function.
     fn held_fn(&mut self, e: &hir::Expr) -> Option<Held> {
-        super::record::answer("held_fn", e.span, |_| self.known_calls().get(e))
+        super::record::answer("held_fn", e.span, |_| {
+            let hir = self.hir;
+            // A default argument is of its declaration's file, and in the function that leaves it out.
+            if let Some(hir::Def::Fn(f)) = self.cur_def.map(|d| hir.def(d)) {
+                self.look_for_calls(f.span.file);
+            }
+            self.known_calls().get(hir, e)
+        })
     }
 
     fn known_calls(&mut self) -> &KnownCalls {
         let hir = self.hir;
-        let known = (self.known_calls)
-            .get_or_insert_with(|| super::record::table(|o| Rc::new(KnownCalls::of(hir, o))));
+        if self.known_calls.is_none() {
+            let reassigned = self.reassigned();
+            let known = super::record::table(|o| KnownCalls::of(hir, reassigned, o));
+            self.known_calls = Some(Rc::new(known));
+        }
+        let Some(known) = &self.known_calls else {
+            super::ice("no known calls")
+        };
         debug_assert!(known.is_of(hir), "ICE: the known calls of another program");
         known
+    }
+
+    /// The calls in the functions of `file` are asked for next.
+    pub(super) fn look_for_calls(&mut self, file: velt_common::FileId) {
+        let hir = self.hir;
+        self.known_calls().look(hir, file);
     }
 
     /// Argument `x` of a call. A known function is only lent; a literal's environment is dropped
@@ -724,3 +779,7 @@ pub(super) fn ctor_this(f: &hir::FnDef) -> Option<hir::LocalId> {
     let ctor = f.self_ty.is_some() && f.name.ends_with(".constructor");
     ctor.then(|| f.params.first().map(|p| p.local)).flatten()
 }
+
+#[cfg(test)]
+#[path = "replaceable_tests.rs"]
+mod tests;
