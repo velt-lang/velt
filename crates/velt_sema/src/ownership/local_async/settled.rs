@@ -16,7 +16,7 @@ use crate::hir::{Def, DefId, FnDef, TyId};
 use super::changes::{changes, Memo, Roots};
 
 /// The function, the parameter, whether the argument may be the captured value itself, and that
-/// value's type.
+/// value's type, or the one that stands for it ([`super::held_types::alike`]).
 pub(super) type Key = (DefId, usize, bool, TyId);
 
 /// A walk under way.
