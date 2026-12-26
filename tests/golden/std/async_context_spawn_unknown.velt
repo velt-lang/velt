@@ -1,0 +1,64 @@
+// check: no leaks
+// A task that `spawn` makes of a call through a function value, an interface or a class with a
+// subclass starts from the empty async context, as one made of a call by name does. A function
+// that is not async runs in the caller's.
+import { AsyncLocalStorage } from "velt/async_context";
+
+const id = new AsyncLocalStorage<string>();
+const store = () => id.getStore() ?? "-";
+
+async function named(tag: string): Promise<string> {
+  const first = store();
+  await null;
+  return `${tag} ${first} ${store()}`;
+}
+
+interface Go {
+  go(tag: string): Promise<string>;
+}
+
+class Async implements Go {
+  async go(tag: string): Promise<string> {
+    return named(tag);
+  }
+}
+
+class Sync implements Go {
+  go(tag: string): Promise<string> {
+    return named(`${tag} ${store()}`);
+  }
+}
+
+class Base implements Go {
+  async go(tag: string): Promise<string> {
+    return named(tag);
+  }
+}
+
+class Sub extends Base {
+  override async go(tag: string): Promise<string> {
+    return `sub ${await named(tag)}`;
+  }
+}
+
+async function main(): Promise<void> {
+  const fns: ((tag: string) => Promise<string>)[] = [named, async (t) => named(t), (t) => named(t)];
+  await id.run("outer", async () => {
+    console.log(await spawn(named("by name")));
+    for (const f of fns) {
+      console.log(await spawn(f("value")));
+    }
+    for (const g of [new Async(), new Sync()] as Go[]) {
+      console.log(await spawn(g.go("interface")));
+    }
+    for (const b of [new Base(), new Sub()]) {
+      console.log(await spawn(b.go("class")));
+    }
+    for (const g of [new Base(), new Sub()] as Go[]) {
+      console.log(await spawn(g.go("overridden")));
+    }
+    console.log(await named("here"));
+  });
+}
+
+await main();

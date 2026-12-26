@@ -1,0 +1,61 @@
+// A class that extends `Map` or `Set`, behind a proxy: what it has of its own is read and written through
+// the traps, what the collection keeps inside never is.
+class Named extends Map<string, number> {
+  label = "none";
+  uses = 0;
+  describe(): string {
+    this.uses++;
+    return `${this.label} ${this.uses}`;
+  }
+}
+class Tags extends Set<string> {
+  owner = "me";
+}
+
+const log: string[] = [];
+const traps = {
+  get(t: any, k: any, r: any): any {
+    log.push("get " + String(k));
+    const v = k === "size" ? Reflect.get(t, k) : Reflect.get(t, k, r);
+    return typeof v === "function" ? v.bind(t) : v;
+  },
+  set(t: any, k: any, v: any, r: any): boolean {
+    log.push("set " + String(k));
+    return Reflect.set(t, k, v, r);
+  },
+};
+function shown(what: string): void {
+  console.log(what, log.join(", "));
+  log.length = 0;
+}
+
+const inner = new Named([["a", 1]]);
+const named: Named = new Proxy(inner, traps);
+named.label = "first";
+console.log(named.label, inner.label);
+shown("typed field:");
+// A method of the program's own, whose writes run the `set` trap of a proxy.
+const written: Named = new Proxy(inner, { set: traps.set });
+console.log(written.describe(), inner.uses, written.label);
+shown("typed method:");
+
+const dyn: any = named;
+dyn.set("b", 2);
+console.log(dyn.get("a"), dyn.get("b"), dyn.has("c"), dyn.size, dyn.label);
+shown("bound methods:");
+console.log(dyn.delete("a"), inner.size);
+for (const [k, v] of dyn) console.log(k, v);
+dyn.forEach((v: any, k: any) => console.log(k, v));
+shown("walks:");
+
+const tags: any = new Proxy(new Tags(["x"]), traps);
+tags.add("y");
+tags.owner = "you";
+console.log(tags.has("y"), tags.size, tags.owner, [...tags]);
+shown("set:");
+
+// The collections themselves, changed while proxies of their classes exist.
+inner.set("z", 26);
+inner.delete("b");
+console.log([...inner.keys()], inner.size);
+shown("none:");

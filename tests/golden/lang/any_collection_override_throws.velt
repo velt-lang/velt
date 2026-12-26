@@ -1,0 +1,95 @@
+// check: no leaks
+// Subclasses of Map and Set whose overrides throw, in a program that also reads, writes and lists
+// records, by their type and through `any` (#7501): a record keeps its entries in a Map of std's own,
+// which none of the overrides is called for, and so do other parts of std. Each error of an override reaches its `catch`.
+class Bag extends Map<string, number> {
+  override get(k: string): number | undefined {
+    if (k === "bad") {
+      throw new RangeError("get");
+    }
+    return super.get(k);
+  }
+  override has(k: string): boolean {
+    if (k === "bad") {
+      throw new RangeError("has");
+    }
+    return super.has(k);
+  }
+  override set(k: string, v: number): this {
+    if (k === "bad") {
+      throw new RangeError("set");
+    }
+    return super.set(k, v);
+  }
+  override delete(k: string): boolean {
+    if (k === "bad") {
+      throw new RangeError("delete");
+    }
+    return super.delete(k);
+  }
+}
+
+class Tags extends Set<string> {
+  override has(k: string): boolean {
+    if (k === "bad") {
+      throw new RangeError("has");
+    }
+    return super.has(k);
+  }
+  override add(k: string): this {
+    if (k === "bad") {
+      throw new RangeError("add");
+    }
+    return super.add(k);
+  }
+}
+
+function t(name: string, f: () => any): void {
+  try {
+    console.log(name, f());
+  } catch (e) {
+    console.log(name, String(e));
+  }
+}
+
+// The collections, through `any`.
+const b: any = new Bag([["a", 1]]);
+const s: any = new Tags(["x"]);
+t("get", () => b.get("a") + b.get("bad"));
+t("has", () => b.has("a") && b.has("bad"));
+t("set", () => b.set("c", 3).size + b.set("bad", 1).size);
+t("delete", () => b.delete("c") && b.delete("bad"));
+t("add", () => s.add("y").size + s.add("bad").size);
+t("set has", () => s.has("x") && s.has("bad"));
+t("new Bag", () => new Bag([["bad", 1]]).size);
+t("new Tags", () => new Tags(["bad"]).size);
+t("spread", () => [...b, ...s].join());
+t("Reflect.has", () => Reflect.has(b, "get"));
+t("Reflect.get", () => Reflect.get(b, "size"));
+t("Reflect.ownKeys", () => Reflect.ownKeys(b).length);
+
+// A record through `any`.
+const r: any = { x: 1 } as Record<string, number>;
+t("own", () => r.hasOwnProperty("x") && !("bad" in r));
+t("record get", () => String(Reflect.get(r, "x")) + Reflect.get(r, "bad"));
+t("record has", () => Reflect.has(r, "bad"));
+t("record set", () => Reflect.set(r, "bad", 2));
+t("record keys", () => Reflect.ownKeys(r).join());
+t("record delete", () => Reflect.deleteProperty(r, "x"));
+t("record text", () => JSON.stringify(r) + r);
+
+// A record by its type.
+const p: Record<string, number> = { q: 1 };
+p["bad"] = 2;
+t("typed", () => JSON.stringify(p) + ("bad" in p) + p["bad"] + Object.entries(p).join());
+t("clone", () => structuredClone(p)["bad"]);
+const o = new Proxy(p, {});
+t("proxy", () => Object.keys(o).join() + o["bad"]);
+delete p["bad"];
+t("deleted", () => Object.keys({ ...p, z: 3 }).join());
+
+// Std's other maps: the registry of symbols, a parsed document.
+t("Symbol.for", () => Symbol.for("bad") === Symbol.for("bad"));
+t("keyFor", () => Symbol.keyFor(Symbol.for("bad")));
+const doc: any = JSON.parse('{ "bad": { "a": [1, { "bad": 2 }] } }');
+t("parsed", () => JSON.stringify(doc) + doc.bad.a[1].bad);

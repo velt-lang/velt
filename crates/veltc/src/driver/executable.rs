@@ -82,6 +82,10 @@ pub(super) fn build_on_current_thread(
     sess.one_go = false;
     let mut program = memory::Noted::new(program?, "vir freed", &sess.lifetimes);
     check_generator_host(sess, &program)?;
+    // The build needs none of them, but `velt cache warm` made it for them.
+    if let Some(why) = std_cache::not_stored() {
+        eprintln!("velt: {why}");
+    }
     // For the stamp: what the program reaches outside itself (`velt test` keeps a result only
     // for a program that reaches nothing).
     let reaches = match sess.reaches.take() {

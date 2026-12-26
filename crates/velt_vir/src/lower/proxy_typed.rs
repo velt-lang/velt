@@ -23,6 +23,9 @@
 //!
 //! The receiver the traps see is the proxy itself, as an `any`.
 
+mod private;
+pub(super) use private::own_slots;
+
 use velt_sema::hir::{self, TyId, TyKind};
 
 use super::any_proxy::ProxyKey;
@@ -43,19 +46,6 @@ impl Cx<'_> {
                 b.proxy_roots.contains(&self.class_root(*d)) && !b.record_views.contains(&t)
             }
             _ => b.proxy_types.contains(&t),
-        }
-    }
-
-    /// Is field `index` of the class `ty` a private one (`#x`)? No trap answers for it: a proxy has
-    /// no such field, and a read or write through one is Node's `TypeError`.
-    pub(super) fn private_field(&self, ty: TyId, index: u32) -> bool {
-        match self.raw_kind(self.ph_rep(ty)) {
-            TyKind::Adt(d, _) => match self.hir.def(*d) {
-                hir::Def::Adt(a) => (a.fields.get(index as usize))
-                    .is_some_and(|f| f.name.starts_with('#') && !f.weak),
-                _ => false,
-            },
-            _ => false,
         }
     }
 
@@ -291,14 +281,6 @@ impl FnLower<'_, '_> {
         proj(&proj(&pp, Proj::Deref(agg)), Proj::Field(f))
     }
 
-    /// Stop with Node's error for a private name read through a proxy.
-    pub(super) fn proxy_private(&mut self, name: &str) {
-        self.panic_msg(&format!(
-            "TypeError: Cannot read private member {name} from an object whose class did not declare it"
-        ));
-        self.terminate(Terminator::Unreachable);
-    }
-
     /// The key `name` as a static string, by address.
     pub(super) fn proxy_key_addr(&mut self, name: &str) -> Operand {
         let s = self.str_lit(name);
@@ -343,13 +325,19 @@ impl FnLower<'_, '_> {
         }
         let bp = self.place_of(v, bty);
         let ptr = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(bp)));
+        self.proxy_unit_read_at(&ptr, &name);
+        super::unit()
+    }
+
+    /// [`Self::proxy_unit_field_read`] of field `name` of the value at `ptr`.
+    pub(super) fn proxy_unit_read_at(&mut self, ptr: &Operand, name: &str) {
         let any = self.cx.any_ty();
         self.proxy_split(
-            &ptr,
+            ptr,
             |lw, u| {
                 let avt = lw.cx.ty(any);
                 let slot = Place::local(lw.temp(avt));
-                let key = lw.proxy_key_addr(&name);
+                let key = lw.proxy_key_addr(name);
                 let out = lw.addr(slot.clone());
                 let f = lw.cx.func(Work::Glue(Glue::ProxyGet, any));
                 lw.call(Callee::Func(f), vec![u, key, out], None, false);
@@ -357,7 +345,6 @@ impl FnLower<'_, '_> {
             },
             |_| {},
         );
-        super::unit()
     }
 
     /// The value of field `index` of the `bty` value at `ptr`, in a temporary (borrowed; a
@@ -682,17 +669,8 @@ impl FnLower<'_, '_> {
         });
     }
 
-    /// [`Self::proxy_guard`] of field `index` of the proxiable `ty`: Node's error for a private one.
-    pub(super) fn proxy_field_guard(&mut self, base: &Place, ty: TyId, index: u32) {
-        if !self.cx.private_field(ty, index) {
-            return self.proxy_guard(base);
-        }
-        let (name, _) = self.proxy_field(ty, index);
-        self.proxy_refused(base, |lw| lw.proxy_private(&name));
-    }
-
     /// Where `base` holds a tagged pointer, `stop` ends the program.
-    fn proxy_refused(&mut self, base: &Place, stop: impl FnOnce(&mut Self)) {
+    pub(super) fn proxy_refused(&mut self, base: &Place, stop: impl FnOnce(&mut Self)) {
         if self.dead() || self.is_spread_place(base) {
             return;
         }

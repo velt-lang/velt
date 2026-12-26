@@ -2,7 +2,7 @@
 //! interface (an adapter, an object literal's), whose methods join the groups of the interface's
 //! slots. Building all groups anew for each was 4% of the check of a page of sigx (#7066).
 
-use super::{set_bound, Group, GroupBound, GroupOwner, Groups};
+use super::{joins, set_bound, Group, GroupBound, GroupOwner, Groups};
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::DefId;
@@ -48,7 +48,7 @@ fn gain(cx: &mut Ctx, g: &mut Groups, i: u32) -> bool {
     let imp = &cx.impls[i as usize];
     let (iface, methods) = (imp.iface, imp.methods.clone());
     // As `super::link_interfaces` leaves out what the program doesn't have.
-    if !(methods.iter()).any(|&m| crate::body::lazy_std::exists(cx, m)) {
+    if !joins(cx, imp, super::operators_left_out(cx)) {
         return methods.is_empty();
     }
     // One made again (a body checked again): what its methods were before may have to go.

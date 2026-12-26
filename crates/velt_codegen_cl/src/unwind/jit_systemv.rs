@@ -25,23 +25,24 @@ extern "C" {
     fn __register_frame(begin: *const u8);
 }
 
-/// After `finalize_definitions`: describe every function of `infos` and register the table.
-pub(crate) fn register(module: &JITModule, infos: &[FunctionUnwind]) -> CodegenResult<()> {
+/// After `finalize_definitions`: describe every function of `infos` and register the table,
+/// which stays: its size.
+pub(crate) fn register(module: &JITModule, infos: &[FunctionUnwind]) -> CodegenResult<usize> {
     let Some(section) = eh_frame(module, infos)? else {
-        return Ok(());
+        return Ok(0);
     };
     let section: &'static [u8] = Box::leak(section.into_boxed_slice());
     if cfg!(all(target_os = "linux", target_env = "gnu")) {
         // SAFETY: `section` is a complete, zero-terminated eh_frame section that lives forever,
         // and every FDE in it covers finalized code that is never freed while the process runs.
         unsafe { __register_frame(section.as_ptr()) };
-        return Ok(());
+        return Ok(section.len());
     }
     for offset in fde_offsets(section)? {
         // SAFETY: as above; `offset` is the start of an FDE whose CIE precedes it in `section`.
         unsafe { __register_frame(section[offset..].as_ptr()) };
     }
-    Ok(())
+    Ok(section.len())
 }
 
 /// The eh_frame section (one CIE, one FDE per function, zero terminator); `None` without

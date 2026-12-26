@@ -797,3 +797,17 @@ fn a_variant_names_another_function_of_its_module() {
         "{missing}"
     );
 }
+
+/// `@variant`'s `oneOf` takes strings, `true` and `false`, nothing else.
+#[test]
+fn a_variant_tests_a_property_against_strings_and_booleans() {
+    let src = |value: &str| {
+        format!(
+            "import {{ variant }} from \"velt/compiler\";\n\ntype O = {{ a?: bool }};\n\nfunction g(o: O): i64 {{\n  return 2;\n}}\n\n@variant(\"g\", {{ arg: 0, field: \"a\", oneOf: [{value}] }})\nfunction f(o: O): i64 {{\n  return 1;\n}}\n\nfunction main() {{\n  console.log(f({{ a: false }}));\n}}\n"
+        )
+    };
+    ok_src(&src("false"));
+    ok_src(&src("true, \"x\""));
+    let number = err_src(&src("1"));
+    assert!(!number.is_empty(), "{number}");
+}

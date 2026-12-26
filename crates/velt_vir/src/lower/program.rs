@@ -186,6 +186,7 @@ impl<'h> Cx<'h> {
             spellings: Default::default(),
             generated_canon: None,
             cur_def: None,
+            cur_func: None,
             cur_mode: super::LkMode::Plain,
             cur_own: false,
             cur_own_deep: false,
@@ -437,6 +438,7 @@ impl<'h> Cx<'h> {
             self.note_isolates(d);
         }
         self.cur_def = work_def(work).or(outer);
+        let outer_func = self.cur_func.replace(fid);
         let site = self.fn_sites.get(&fid).copied();
         let outer_site = std::mem::replace(&mut self.user_site, site.unwrap_or_default());
         let outer_inst = self.inst.enter(fid, site.unwrap_or_default());
@@ -480,6 +482,7 @@ impl<'h> Cx<'h> {
         let func = self.finish_shared(fid, func, shared, deferred_mark);
         self.cur_mode = outer_mode;
         self.cur_def = outer;
+        self.cur_func = outer_func;
         self.user_site = outer_site;
         self.inst.leave(outer_inst);
         self.finish_fn_tuples(fid, outer_tuples);

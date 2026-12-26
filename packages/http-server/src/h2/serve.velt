@@ -8,10 +8,23 @@ import { HttpRequest } from "../request";
 import { HttpResponse } from "../response";
 import { closeDoor } from "./far_writer";
 import { H2Connection } from "./connection";
-import { H2Options } from "./options";
+import { H2Options, Http2 } from "./options";
 import { H2Request } from "./request";
 import { H2Response } from "./response";
 import { closeFailedSocket } from "../websocket/failed";
+
+/// The HTTP/2 of a server that speaks it.
+export class SpeaksH2 implements Http2 {
+  async serve<E>(
+    conn: TcpStream,
+    initial: u8[],
+    opts: H2Options,
+    stopped: AbortSignal,
+    handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
+  ): Promise<void> {
+    await serveH2(conn, initial, opts, stopped, handler);
+  }
+}
 
 /**
  * Serves `conn` as an HTTP/2 connection until it ends (`initial`: the bytes read from it
