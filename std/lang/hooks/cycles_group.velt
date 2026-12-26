@@ -9,7 +9,7 @@
 // their blocks. After disposes the count is made again, with what those attached to the garbage.
 
 import { addressCall3, addressCallWord, fnAddress } from "velt/lang/intrinsics";
-import { free, ld, st, vat, vecPop, vlen, vpush, vset, vtruncate } from "./weak_mem";
+import { free, ld, st, vat, vecPop, vlen, vpush, vroom, vset, vtruncate } from "./weak_mem";
 import { BLOCK, D_DISPOSE, D_TRACE, descOf } from "./cycles_table";
 import {
   blockLess,
@@ -20,8 +20,20 @@ import {
   traceBlocks,
 } from "./cycles_blocks";
 import { freeGarbage, resurrected } from "./cycles_garbage";
+import { noteCollection } from "./cycles_stats";
 import { pin } from "./cycles_walks";
-import { NEW, ONE, R_BLOCKS, R_MEMBERS, R_SET, R_STACK, lower, note, noteOf } from "./cycles_notes";
+import {
+  NEW,
+  ONE,
+  R_BLOCKS,
+  R_FREED,
+  R_MEMBERS,
+  R_SET,
+  R_STACK,
+  lower,
+  note,
+  noteOf,
+} from "./cycles_notes";
 import * as ts from "./cycles_roots";
 
 /**
@@ -38,25 +50,45 @@ export function group(set: usize, r: usize, members: usize): usize {
     trace(vat(members, j), fnAddress(visitMember), r);
   }
   mark(r, members);
-  let dead: usize = 0;
+  let dead = vroom(n * 2);
   for (let j: usize = 0; j < n; j++) {
     dead = collectDead(dead, vat(members, j));
   }
-  if (members !== 0) {
-    free(members);
-  }
-  if (dead === 0) {
+  free(members);
+  if (vlen(dead) === 0) {
+    free(dead);
     return 0;
   }
-  dead = dispose(set, r, dead);
+  return bury(set, r, dead);
+}
+
+/** Runs the disposes of the garbage `dead` (pairs: object, descriptor; given back here) and frees it. */
+export function bury(set: usize, r: usize, found: usize): usize {
+  const dead = dispose(set, r, found);
   freeGarbage(dead);
   const freed = vlen(dead) / 2;
   free(dead);
   return freed;
 }
 
+/** `bury` for the search `r`: the garbage `dead` (given back here), if any, counted as freed. */
+export function buryFound(r: usize, dead: usize): void {
+  if (vlen(dead) === 0) {
+    free(dead);
+    return;
+  }
+  // The search's blocks are not looked at after a dispose: the program may have freed some since.
+  const blocks = ld(r + R_BLOCKS);
+  st(r + R_BLOCKS, 0);
+  const freed = bury(ld(r + R_SET), r, dead);
+  dropBlocks(r + R_BLOCKS);
+  st(r + R_BLOCKS, blocks);
+  st(r + R_FREED, ld(r + R_FREED) + freed);
+  noteCollection(0, freed);
+}
+
 /** `dead` with the object in slot `s` (and its descriptor), if it has no reference left. */
-function collectDead(dead: usize, s: usize): usize {
+export function collectDead(dead: usize, s: usize): usize {
   if (ts.slotRefs(s) !== ONE) {
     return dead;
   }
@@ -65,7 +97,7 @@ function collectDead(dead: usize, s: usize): usize {
 }
 
 /** Runs the trace glue of slot `s`'s object, and of the blocks it leads to, with `visit` and `r`. */
-function trace(s: usize, visit: usize, r: usize): void {
+export function trace(s: usize, visit: usize, r: usize): void {
   const t = ld(ts.slotDesc(s) + D_TRACE);
   if (t !== 0) {
     // SAFETY: the trace glue of a live object, which calls `visit` with the search `r`.
@@ -80,7 +112,7 @@ function trace(s: usize, visit: usize, r: usize): void {
  * Marks the slots in `members` that still have references, and the members those and the blocks
  * referenced from outside reach, live. The blocks are done with then.
  */
-function mark(r: usize, members: usize): void {
+export function mark(r: usize, members: usize): void {
   blocksHeld(r + R_BLOCKS);
   traceBlocks(r + R_BLOCKS, fnAddress(visitMark), r);
   markStack(r);
@@ -111,7 +143,7 @@ export function visitMark(ctx: u64, child: u64, t: u64): void {
   }
   const r = ctx as usize;
   if (d === BLOCK) {
-    blockLive(r + R_BLOCKS, child as usize);
+    blockLive(r + R_BLOCKS, child as usize, t as usize);
     return;
   }
   const s = noteOf(child as usize, ld(r + R_SET));
@@ -132,10 +164,7 @@ function visitMember(ctx: u64, child: u64, t: u64): void {
     blockLess(r + R_BLOCKS, child as usize, t as usize);
     return;
   }
-  const s = noteOf(child as usize, ld(r + R_SET));
-  if (s !== 0) {
-    lower(s);
-  }
+  lower(ts.numberOf(child as usize), ld(r + R_SET));
 }
 
 /** Pins the garbage `dead` (pairs: object, descriptor) from pair `from` on, and runs its disposes. */
@@ -248,8 +277,5 @@ function visitDisposed(ctx: u64, child: u64, t: u64): void {
     st(r + R_MEMBERS, vpush(ld(r + R_MEMBERS), s));
     return;
   }
-  s = noteOf(o, set);
-  if (s !== 0) {
-    lower(s);
-  }
+  lower(n, set);
 }

@@ -28,7 +28,18 @@ export const R_JOINS: usize = 88;
 export const R_MEMBERS: usize = 96;
 /** The blocks looked through (cycles_blocks.velt): the search's, then the checked group's. */
 export const R_BLOCKS: usize = 104;
-export const RUN: usize = 112;
+/** The members of a small group (cycles_candidates.velt `small`), then the garbage among them. */
+export const R_SMALL: usize = 112;
+export const R_DEAD: usize = 120;
+/** Not 0: a member of the small group leads to a block. */
+export const R_OPEN: usize = 128;
+export const RUN: usize = 136;
+
+/**
+ * The slots, and the candidates, one step looks at. Fewer in tests, so that the program changes the graph
+ * in the middle of a pass over a small one.
+ */
+export const SLICE = new Atomic<u64>(64);
 
 /** The notes in a slot: an object that joined since the search began, */
 export const NEW: usize = 0;
@@ -56,11 +67,21 @@ export function noteOf(o: usize, set: usize): usize {
   return v >= ONE && v < GROUPED ? s : 0;
 }
 
-/** One reference less in the note of slot `s` (`noteOf`), if it has any left. */
+/**
+ * One reference to an object, whose slot has the number `n` (0: none), is from
+ * `set`: one less in its note, if it has any left.
+ */
 @inline("always")
-export function lower(s: usize): void {
+export function lower(n: usize, set: usize): void {
+  if (n === 0) {
+    return;
+  }
+  const s = slotAt(n);
+  if (setOfSlot(s, n) !== set) {
+    return;
+  }
   const v = slotRefs(s);
-  if (v > ONE) {
+  if (v > ONE && v < GROUPED) {
     setSlotRefs(s, v - 1);
   }
 }
