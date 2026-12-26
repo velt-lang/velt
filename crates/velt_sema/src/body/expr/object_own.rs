@@ -430,7 +430,11 @@ impl FnCx<'_, '_> {
             .into_iter()
             .map(|d| (self.class_depth(d), d))
             .collect();
-        classes.sort_by(|a, b| b.0.cmp(&a.0).then(a.1 .0.cmp(&b.1 .0)));
+        // `instanceof` asks a proxy's target, so a proxy fits its target's class too: its own arm,
+        // where there is one, asks its traps and comes first. No other value fits two classes of
+        // one depth, whose order is that of their numbers: by units std's come before the program's.
+        let proxy = self.cx.prelude_adt("Proxy");
+        classes.sort_by_key(|&(depth, d)| (Some(d) != proxy, std::cmp::Reverse(depth), d.0));
         let mut arms = vec![];
         for (_, c) in classes {
             let body = class(self, c, read.clone());
