@@ -40,6 +40,7 @@ pub(crate) mod units_key;
 mod units_lowering;
 mod units_memory;
 mod units_pay;
+mod units_power;
 mod verify_stage;
 mod vir_key;
 pub(crate) use debug_runtime::debug_runtime;
