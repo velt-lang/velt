@@ -173,6 +173,11 @@ impl Ctx<'_> {
             return assumed_now(&mut assumed.no_views);
         }
         if any && all && (late || !tests.is_empty() || !self.object_impls.views.expected) {
+            crate::timings::say(|| {
+                let first = !self.object_impls.views.expected;
+                let (c, t) = (assumed::told(&classes), assumed::told(&tests));
+                format!("views: first {first}, first to add a field {extends}, classes that gain one {c}, tested writes {t}")
+            });
             let mut more = !classes.is_empty() || !tests.is_empty();
             more |= !std::mem::replace(&mut assumed.views, true);
             more |= late && !std::mem::replace(&mut assumed.view_extends, true);
