@@ -146,7 +146,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // Two captures that reach one object get one copy of it (#6555).
         let as_one = lw.copied_captures(def) > 1;
         if as_one {
-            lw.xfer_begin();
+            let fns = lw.value_captures(def).iter().any(|c| lw.cx.reaches_fn(c.2));
+            lw.xfer_begin_here(fns);
         }
         let mut vals = vec![];
         for (k, (p, inc)) in f.params.iter().zip(incoming).enumerate() {
