@@ -97,9 +97,10 @@ ask for, and says on the error output when no unit is on disk. `velt` refuses an
 the same as one built without it but is not byte for byte the same, so builds of one source may
 differ between machines, or before and after the unit is made: a release build is not to take it with
 nothing asked for. A toolchain carries the unit of its std (`<prefix>/lib/std-unit`,
-`driver/units_key.rs`). For any other std, a checkout's or an edited one, `velt cache warm` makes one
-on the user's machine, in the build cache (`std-unit/`, the newest three) or in `VELT_UNITS_DISK`,
-which is looked at first. A check never makes one and never waits for one. The key of one made there
+`driver/units_key.rs`). For any other std, a checkout's or an edited one, one is made
+on the user's machine, in the build cache (`std-unit/`, the last used ones up to 200 MB) or in
+`VELT_UNITS_DISK`, which is looked at first: by `velt cache warm`, or in the background by the first
+build or check that lacks it (`driver/units_background.rs`). None waits for it. The key of one made there
 has the compiler's executable, the contents of every std file, the build's conditions, what the source
 scans found and the unit's format; it is written beside its place and renamed there. A file that
 fails its checksum is none.
