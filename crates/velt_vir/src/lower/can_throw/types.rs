@@ -22,6 +22,12 @@ pub(super) fn alike(
     Alike { p, types }.ty(made, asked, binds, 0)
 }
 
+/// May an array of the type `t` be a view, where those of the types `views` may, some of them in
+/// type parameters?
+pub(super) fn may_be_view(p: &Program, types: &TyTable, views: &[TyId], t: TyId) -> bool {
+    views.contains(&t) || (views.iter()).any(|&v| alike(p, types, v, t, &mut vec![]))
+}
+
 struct Alike<'a> {
     p: &'a Program,
     /// The program's types, or lowering's, which begin with them.

@@ -10,7 +10,7 @@ use super::super::any_proxy::PRELUDE_PROXY;
 use super::super::array_view_ops::STABLE_SORT;
 use super::promises::Walked;
 use super::settlers::{reject_param, Makers};
-use super::types::{alike, fill, Binds};
+use super::types::{alike, fill, may_be_view, Binds};
 use super::{may_throw, scan, CanThrow, Made, Source, Standing, CHAIN};
 
 /// How many function types a generic function may throw by; one with more throws.
@@ -160,10 +160,14 @@ impl<'p, 't> Solver<'p, 't> {
             // (As array_view.rs `note_array_view`: std's own conversions make none.)
             let mut w = scan::Scan::new(p);
             for def in &p.defs {
-                if let Def::Fn(f) = def {
-                    if !is_std(&f.name) {
-                        w.block(&f.body.block);
+                match def {
+                    Def::Fn(f) if !is_std(&f.name) => w.block(&f.body.block),
+                    // A module's variables and constants, and what fields begin with.
+                    Def::Global(g) if !is_std(&g.name) => w.value(&g.init),
+                    Def::Adt(a) if !is_std(&a.name) => {
+                        firsts(a).for_each(|e| w.value(e));
                     }
+                    _ => {}
                 }
             }
             self.arrays = w.from_any;
@@ -241,13 +245,17 @@ impl<'p, 't> Solver<'p, 't> {
                                 }
                             }
                         }
+                        // (One body is every instance's of a shape: shape/mod.rs.)
+                        if super::super::shape::shares(&f.name) {
+                            for s in found.iter_mut().filter(|s| matches!(s, Source::Viewed(_))) {
+                                *s = Source::Getter;
+                            }
+                        }
                         self.sources.push((Node::Fn(d), found));
                     }
                 }
                 Def::Adt(a) => {
-                    let firsts = a.fields.iter().filter_map(|f| f.default.as_ref());
-                    let firsts = firsts.chain(a.inherited_inits.iter().map(|i| &i.init));
-                    let found = self.body(Node::Inits(d), |w| firsts.for_each(|e| w.value(e)));
+                    let found = self.body(Node::Inits(d), |w| firsts(a).for_each(|e| w.value(e)));
                     if !found.is_empty() {
                         self.sources.push((Node::Inits(d), found));
                     }
@@ -455,7 +463,7 @@ impl<'p, 't> Solver<'p, 't> {
     /// the terms of the body it is in.
     fn values_of(&mut self, s: &Source) -> Vec<TyId> {
         let (n, targs) = match s {
-            Source::Value(t) => return vec![*t],
+            Source::Value(t) | Source::Viewed(t) => return vec![*t],
             Source::Fn(d, targs) => match self.out.closures.get(d) {
                 Some(&t) => return vec![self.filled(t, *d, targs)],
                 None => (Node::Fn(*d), targs),
@@ -599,7 +607,7 @@ impl<'p, 't> Solver<'p, 't> {
                     Source::Text => self.edge(Node::Text, n),
                     Source::Slot(d, s) => self.edge(Node::Slot(*d, *s), n),
                     Source::Inits(d, _) => self.edge(Node::Inits(*d), n),
-                    Source::Value(_) => {}
+                    Source::Value(_) | Source::Viewed(_) => {}
                 }
                 for t in self.values_of(s) {
                     // What it throws by its type parameters is asked per instance.
@@ -618,6 +626,12 @@ impl<'p, 't> Solver<'p, 't> {
     /// Finds what makes a value of the function type `t` throw.
     pub(super) fn value(&mut self, t: TyId, chain: u32) {
         if !self.values.insert(t) {
+            return;
+        }
+        if matches!(self.types.kind(t), TyKind::Array(_)) {
+            if may_be_view(self.p, self.types, &self.arrays, t) {
+                self.edge(Node::Getter, Node::Value(t));
+            }
             return;
         }
         // What `throw(e)` of a generator gives it comes back out of it.
@@ -683,6 +697,10 @@ impl<'p, 't> Solver<'p, 't> {
             );
         }
         self.finish_traps();
+        if self.yes.contains(&Node::Getter) {
+            self.out.arrays = std::mem::take(&mut self.arrays);
+            self.out.arrays.sort_unstable();
+        }
         self.out.texts = self.yes.contains(&Node::Text);
         for d in self.out.plain.clone() {
             self.yes.remove(&Node::Fn(d));
@@ -722,6 +740,12 @@ impl<'p, 't> Solver<'p, 't> {
         self.out.held = self.yes.contains(&Node::Held);
         self.out
     }
+}
+
+/// What the fields of `a` begin with.
+fn firsts(a: &hir::AdtDef) -> impl Iterator<Item = &hir::Expr> {
+    (a.fields.iter().filter_map(|f| f.default.as_ref()))
+        .chain(a.inherited_inits.iter().map(|i| &i.init))
 }
 
 /// Whether a key in a map is a deleted one's (std/lang/map/gone.velt).

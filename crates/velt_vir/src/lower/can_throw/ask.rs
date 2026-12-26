@@ -244,6 +244,7 @@ impl Cx<'_> {
             TyKind::Adt(_, args) if args.len() > 1 => {
                 self.error_ty(Some(args[1])).is_some() && self.value_throws(t)
             }
+            TyKind::Array(_) => self.value_throws(t),
             _ => true,
         }
     }

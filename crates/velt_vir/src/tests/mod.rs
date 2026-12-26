@@ -88,6 +88,7 @@ pub(crate) mod std_src;
 mod store_hold;
 mod table_marks;
 mod throw_sites;
+mod throws_by_array;
 mod transfer_passes;
 mod transfer_sites;
 mod trimmed_lists;

@@ -41,7 +41,7 @@ use std::collections::BTreeSet;
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{DefId, Program, TyId, TyKind, TyTable};
 
-use types::{alike, fill};
+use types::{alike, fill, may_be_view};
 
 pub(super) use ask::explains;
 #[cfg(test)]
@@ -75,6 +75,9 @@ enum Source {
     Inits(DefId, Option<Vec<TyId>>),
     /// A call of a value of this function type, or a step of a generator of this type.
     Value(TyId),
+    /// An operation on an array of this type, whose elements are of a type parameter: where such
+    /// an array may be a view of a proxy, it may run a trap (`Scan::arrays`).
+    Viewed(TyId),
 }
 
 /// A function made a value, or the generator a generator function's call gives.
@@ -129,7 +132,10 @@ pub(super) struct CanThrow {
     standing: Standing,
     /// May a field's read or write throw at all in this program? Else `standing` says nothing.
     runs_traps: bool,
-    /// The function types asked about so far.
+    /// The array types whose values may be views of a proxy with a trap that throws, some in type
+    /// parameters.
+    arrays: Vec<TyId>,
+    /// The function types asked about so far, and the array types.
     values: RefCell<FxHashMap<TyId, bool>>,
 }
 
@@ -178,6 +184,9 @@ impl CanThrow {
     ) -> bool {
         if let Some(&known) = self.values.borrow().get(&t) {
             return known;
+        }
+        if matches!(types.kind(t), TyKind::Array(_)) {
+            return may_be_view(p, types, &self.arrays, t);
         }
         let given = p.generator_throw && matches!(types.kind(t), TyKind::Adt(..));
         if chain > CHAIN || given {
@@ -244,6 +253,7 @@ impl CanThrow {
             ("plain functions", self.plain == new.plain),
             ("accessors", self.views == new.views),
             ("traps", self.traps == new.traps),
+            ("arrays that may be views", self.arrays == new.arrays),
             ("a proxy's code", self.trapped == new.trapped),
             ("members of an `any`", self.held == new.held),
             ("texts", self.texts == new.texts),
