@@ -8,12 +8,10 @@
 //! when the first of such a cycle is done and found none either; where that one does find a
 //! change, the others are forgotten and walked again when they are asked for.
 //!
-//! The answer depends on the type of the captured value, by what that may hold ([`can_hold`]): a program
-//! whose classes each keep the same state, and whose closures each capture one of them, asked about
-//! every function once per class. So it is asked first about a value that may hold anything
-//! ([`changes_kept`]).
-//!
-//! [`can_hold`]: super::held_types::can_hold
+//! An answer is kept with what the walk asked about the type of the captured value
+//! (`super::replies`), and is that of every type with the same replies.
+
+use std::cell::RefCell;
 
 use rustc_hash::FxHashMap;
 
@@ -21,6 +19,7 @@ use crate::ctx::Ctx;
 use crate::hir::{Def, DefId, FnDef, TyId};
 
 use super::changes::{changes, param_changes, Memo, Roots, MAX_DEPTH};
+use super::replies::{Bits, Question, Replies};
 
 /// The function, the parameter, whether the argument may be the captured value itself, and that
 /// value's type.
@@ -34,12 +33,33 @@ struct Walk {
     on: usize,
     /// How many were in [`Settled::open`] when it started.
     open: usize,
+    /// What it asked about the captured value's type, and those it is made of did.
+    asked: RefCell<Bits>,
+    /// How many calls down it started, and the most it went.
+    depth: u32,
+    deepest: u32,
 }
+
+/// An answer, for each type that says yes to `yes` of the questions `asked`, and no to the others.
+struct Answer {
+    asked: Bits,
+    yes: Bits,
+    change: Option<String>,
+    /// How many calls further down its walk went.
+    height: u32,
+}
+
+/// How many answers of a function other types are compared with. Where most types reply differently,
+/// more would only cost: each then has its own walk, as if none were shared.
+const SHARED: usize = 16;
 
 /// What was asked, answered and is being walked.
 #[derive(Default)]
 pub(super) struct Settled {
-    done: FxHashMap<Key, Option<String>>,
+    done: FxHashMap<(DefId, usize, bool), Vec<Answer>>,
+    /// The answer in `done` that a type was found to get, by its place there.
+    by_type: RefCell<FxHashMap<Key, usize>>,
+    replies: RefCell<Replies>,
     walking: Vec<Walk>,
     at: FxHashMap<Key, usize>,
     /// The walks that found none and read one still under way: which, in the order they ended.
@@ -48,10 +68,45 @@ pub(super) struct Settled {
 }
 
 impl Settled {
+    /// The walk under way asked the captured value's type `root` `q`.
+    pub(super) fn ask(&self, root: TyId, q: Question, yes: bool) {
+        // One that is in no function called yet is kept for no other closure.
+        if let Some(w) = self.walking.last() {
+            debug_assert_eq!(w.key.3, root, "ICE: a walk asks about another value's type");
+            let mut replies = self.replies.borrow_mut();
+            replies.note(root, q, yes, &mut w.asked.borrow_mut());
+        }
+    }
+
+    /// The place in `done` of the answer for `key`.
+    fn answer(&self, cx: &mut Ctx, key: &Key, depth: u32, memo: &Memo) -> Option<usize> {
+        if let Some(&n) = self.by_type.borrow().get(key) {
+            return Some(n);
+        }
+        // With `exact` more is asked of the type than the questions kept.
+        if memo.exact || memo.alone {
+            return None;
+        }
+        let (d, i, direct, root) = *key;
+        let answers = self.done.get(&(d, i, direct))?;
+        let mut replies = self.replies.borrow_mut();
+        // A change that this type's own walk would end before is none for it.
+        let near = |a: &Answer| memo.deep || a.change.is_none() || depth + a.height <= MAX_DEPTH;
+        let n = (answers.iter().take(SHARED))
+            .position(|a| near(a) && replies.same(cx, (root, memo), (&a.asked, &a.yes)))?;
+        self.by_type.borrow_mut().insert(*key, n);
+        Some(n)
+    }
+
     /// The answer for `key`, or none so far where it is open.
-    pub(super) fn known(&mut self, key: &Key) -> Option<Option<String>> {
-        if let Some(r) = self.done.get(key) {
-            return Some(r.clone());
+    fn known(&mut self, key: &Key, depth: u32, answer: Option<usize>) -> Option<Option<String>> {
+        if let Some(n) = answer {
+            let a = &self.done[&(key.0, key.1, key.2)][n];
+            if let Some(w) = self.walking.last_mut() {
+                w.asked.borrow_mut().add(&a.asked);
+                w.deepest = w.deepest.max(depth + a.height);
+            }
+            return Some(a.change.clone());
         }
         let on = (self.at.get(key))
             .or_else(|| self.opened.get(key))
@@ -61,8 +116,29 @@ impl Settled {
     }
 
     /// Is it settled that there is no change for `key`?
-    pub(super) fn unchanged(&self, key: &Key) -> bool {
-        matches!(self.done.get(key), Some(None))
+    pub(super) fn unchanged(&self, cx: &mut Ctx, key: &Key, depth: u32, memo: &Memo) -> bool {
+        let n = self.answer(cx, key, depth, memo);
+        n.is_some_and(|n| self.done[&(key.0, key.1, key.2)][n].change.is_none())
+    }
+
+    /// `change` is the answer for `key`, whose walk asked `asked`.
+    fn keep(&mut self, key: Key, asked: &Bits, change: Option<String>, height: u32) {
+        let yes = self.replies.borrow().yes(key.3, asked);
+        let answers = self.done.entry((key.0, key.1, key.2)).or_default();
+        self.by_type.borrow_mut().insert(key, answers.len());
+        answers.push(Answer {
+            asked: asked.clone(),
+            yes,
+            change,
+            height,
+        });
+    }
+
+    /// The walk under way is in a closure `depth` calls down.
+    pub(super) fn went(&mut self, depth: u32) {
+        if let Some(w) = self.walking.last_mut() {
+            w.deepest = w.deepest.max(depth);
+        }
     }
 
     /// The walk under way was cut short.
@@ -76,11 +152,14 @@ impl Settled {
         }
     }
 
-    pub(super) fn enter(&mut self, key: Key) {
+    pub(super) fn enter(&mut self, key: Key, depth: u32) {
         self.walking.push(Walk {
             key,
             on: usize::MAX,
             open: self.open.len(),
+            asked: RefCell::default(),
+            depth,
+            deepest: depth,
         });
         self.at.insert(key, self.walking.len());
     }
@@ -88,9 +167,24 @@ impl Settled {
     /// The innermost walk ended with `r`.
     pub(super) fn leave(&mut self, r: Option<String>) {
         let me = self.walking.len();
-        let Some(Walk { key, on, open }) = self.walking.pop() else {
+        let Some(Walk {
+            key,
+            on,
+            open,
+            asked,
+            depth,
+            deepest,
+        }) = self.walking.pop()
+        else {
             return;
         };
+        let asked = asked.into_inner();
+        // The one it is within is made of it.
+        if let Some(w) = self.walking.last() {
+            w.asked.borrow_mut().add(&asked);
+        }
+        self.went(deepest);
+        let height = deepest - depth;
         self.at.remove(&key);
         // Those that ended open within this walk. They read it, or one it is within.
         let outermost = self.walking.is_empty();
@@ -107,52 +201,27 @@ impl Settled {
             }
             _ => {
                 let none = r.is_none() && on >= me;
-                for k in self.open.drain(open..) {
+                for k in self.open.split_off(open) {
                     self.opened.remove(&k);
+                    // It read some of what this one is made of.
                     if none {
-                        self.done.insert(k, None);
+                        self.keep(k, &asked, None, height);
                     }
                 }
                 if none || r.is_some() {
-                    self.done.insert(key, r);
+                    self.keep(key, &asked, r, height);
                 }
             }
         }
     }
 }
 
-/// [`super::changes::callee_changes`] with answers kept. Where a value that may hold anything (an
-/// `any`) is not changed, none is, whatever its type. Every such question comes before the one it
-/// answers, so that a change settled for one type is settled for the `any` as well.
-pub(super) fn changes_kept(
-    cx: &mut Ctx,
-    (d, i, direct, root): Key,
-    depth: u32,
-    memo: &mut Memo,
-) -> Option<String> {
-    // Not where only a known change counts: an `any` is then not taken to hold the value.
-    let any = cx.any_type().filter(|&any| !memo.exact && any != root);
-    let Some(any) = any else {
-        return asked(cx, (d, i, direct, root), depth, memo);
-    };
-    // A function is told apart from what holds one (`super::reach::reaches`), an `any` is not.
-    if super::held_types::holds_any(cx, root, memo) && !super::types::fn_like(cx, root) {
-        return asked(cx, (d, i, direct, any), depth, memo);
-    }
-    asked(cx, (d, i, true, any), depth, memo)?;
-    asked(cx, (d, i, direct, root), depth, memo)
-}
-
-/// Is it settled before this walk ([`Memo::before`]) that there is no change for `key`: for the value's
-/// own type, or for one that may hold anything?
-pub(super) fn settled_unchanged(cx: &mut Ctx, key: Key, memo: &Memo) -> bool {
-    let Some(s) = &memo.before else { return false };
-    let (d, i, direct, _) = key;
-    let any = cx.any_type().filter(|_| !memo.exact);
-    s.unchanged(&key)
-        || any.is_some_and(|any| {
-            s.unchanged(&(d, i, true, any)) || !direct && s.unchanged(&(d, i, false, any))
-        })
+/// Is each answer that another type gave compared with a walk ([`Memo::checked`])? For the compiler's
+/// tests: `VELT_CHANGES_CHECK=1`.
+pub(super) fn checks() -> bool {
+    use std::sync::OnceLock;
+    static ON: OnceLock<bool> = OnceLock::new();
+    cfg!(debug_assertions) && *ON.get_or_init(|| std::env::var_os("VELT_CHANGES_CHECK").is_some())
 }
 
 /// Does a walk end `depth` calls down? With [`Memo::deep`] only where the stack does.
@@ -163,22 +232,53 @@ pub(super) fn too_deep(cx: &Ctx, depth: u32, memo: &Memo) -> bool {
     }
 }
 
-fn asked(cx: &mut Ctx, key: Key, depth: u32, memo: &mut Memo) -> Option<String> {
+/// [`super::changes::callee_changes`] with answers kept.
+pub(super) fn changes_kept(cx: &mut Ctx, key: Key, depth: u32, memo: &mut Memo) -> Option<String> {
     let too_deep = too_deep(cx, depth, memo);
+    let answer = (memo.settled.as_ref()).and_then(|s| s.answer(cx, &key, depth, memo));
+    if let Some(n) = answer.filter(|_| memo.checked && !memo.alone) {
+        check_shared(cx, key, depth, n, memo);
+    }
     let s = memo.settled.as_mut()?;
-    if let Some(r) = s.known(&key) {
+    if let Some(r) = s.known(&key, depth, answer) {
         return r;
     }
     if too_deep {
         s.cut();
         return None;
     }
-    s.enter(key);
+    s.enter(key, depth);
     let r = param_changes(cx, key, depth, memo);
     if let Some(s) = &mut memo.settled {
         s.leave(r.clone());
     }
     r
+}
+
+/// Stops the compiler where the answer `n` for `key` is not that of a walk for its own type
+/// ([`Memo::checked`]).
+fn check_shared(cx: &mut Ctx, key: Key, depth: u32, n: usize, memo: &Memo) {
+    let shared =
+        (memo.settled.as_ref()).and_then(|s| s.done[&(key.0, key.1, key.2)][n].change.clone());
+    let mut own = Memo {
+        fresh: Default::default(),
+        fed: memo.fed.clone(),
+        fed_sites: memo.fed_sites.clone(),
+        lits: memo.lits.clone(),
+        types: memo.types.clone(),
+        settled: Some(Default::default()),
+        held: memo.held,
+        deep: memo.deep,
+        alone: true,
+        ..Memo::default()
+    };
+    let walked = changes_kept(cx, key, depth, &mut own);
+    let name = &cx.fn_info(key.0).name;
+    assert!(
+        walked == shared,
+        "ICE: what `{name}` changes of its argument {} is {shared:?} for another type, {walked:?} for its own",
+        key.1
+    );
 }
 
 /// What the checks that report an error ask with first, one for all the bodies they look at
@@ -187,6 +287,7 @@ pub(super) fn asking(lits: &std::rc::Rc<super::targets::Literals>) -> Memo {
     Memo {
         lits: lits.clone(),
         held: true,
+        checked: checks(),
         settled: Some(Default::default()),
         ..Memo::default()
     }
@@ -239,11 +340,12 @@ mod tests {
     /// Answers `key(d)` as `callee_changes` does in a program where function `d` calls `calls[d]`
     /// and those in `writes` change their parameter.
     fn ask(s: &mut Settled, calls: &[&[u32]], writes: &[u32], d: u32, walks: &mut usize) -> bool {
-        if let Some(r) = s.known(&key(d)) {
+        let answer = s.by_type.borrow().get(&key(d)).copied();
+        if let Some(r) = s.known(&key(d), 0, answer) {
             return r.is_some();
         }
         *walks += 1;
-        s.enter(key(d));
+        s.enter(key(d), 0);
         let found = calls[d as usize]
             .iter()
             .any(|&c| ask(s, calls, writes, c, walks))

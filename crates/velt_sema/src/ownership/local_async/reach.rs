@@ -18,6 +18,7 @@ use super::fed::field_of;
 use super::fn_names::callee_name;
 use super::held_types::{can_hold, held_types};
 use super::rejected::can_reject;
+use super::replies::Question;
 use super::settled::{body, give_back};
 
 /// Calls that return a new value, not one reached from their arguments.
@@ -296,7 +297,14 @@ pub(super) fn reaches(
         cx.ty.kind(e.ty),
         TyKind::Array(_) | TyKind::Tuple(_) | TyKind::Adt(..)
     );
-    Some((r, direct && !(holder && super::types::fn_like(cx, r.ty))))
+    let function = direct && holder && {
+        let function = super::types::fn_like(cx, r.ty);
+        if let Some(s) = &memo.settled {
+            s.ask(r.ty, Question::IsFunction, function);
+        }
+        function
+    };
+    Some((r, direct && !function))
 }
 
 /// [`reaches`], a function captured like any other value.

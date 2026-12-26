@@ -77,6 +77,7 @@ pub(crate) fn record_changed_captures(cx: &mut Ctx) {
         lits,
         settled: Some(Default::default()),
         deep: true,
+        checked: super::settled::checks(),
         ..Memo::default()
     };
     for c in closures {

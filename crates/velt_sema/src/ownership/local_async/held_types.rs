@@ -13,6 +13,7 @@ use crate::hir::{DefId, TyId, TyKind};
 
 use super::changes::Memo;
 use super::reach::{open, plain, sharing};
+use super::replies::Question;
 use super::types;
 
 /// The types a value of a type may be or hold.
@@ -53,6 +54,15 @@ pub(super) struct HeldTypes {
 /// Can a value of type `part` (a part of a new value) be, or hold, a value of type `root` or
 /// something it holds? A type parameter or an `any` may hold anything.
 pub(super) fn can_hold(cx: &mut Ctx, part: TyId, root: TyId, memo: &Memo) -> bool {
+    let b = holds(cx, part, root, memo);
+    if let Some(s) = &memo.settled {
+        s.ask(root, Question::Holds(part), b);
+    }
+    b
+}
+
+/// [`can_hold`], not noted as asked by the walk under way.
+pub(super) fn holds(cx: &mut Ctx, part: TyId, root: TyId, memo: &Memo) -> bool {
     let key = (part, root, memo.exact);
     if let Some(&b) = memo.types.can_hold.borrow().get(&key) {
         return b;
@@ -73,11 +83,6 @@ fn holds_part(cx: &mut Ctx, part: TyId, root: TyId, memo: &Memo) -> bool {
     }
     let mut both = from_part.types.intersection(&from_root.types);
     both.any(|&t| !plain(cx, t) && !open(cx, t))
-}
-
-/// May a value of type `t` hold one of any type?
-pub(super) fn holds_any(cx: &mut Ctx, t: TyId, memo: &Memo) -> bool {
-    held_types(cx, t, memo).open
 }
 
 /// The types a value of type `t` may be or hold, through fields (also of subclasses), elements,

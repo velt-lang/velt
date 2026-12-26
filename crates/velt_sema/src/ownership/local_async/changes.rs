@@ -220,6 +220,10 @@ pub(super) struct Memo {
     /// Calls are followed however deep they go (`super::record`): what a walk cut short at
     /// [`MAX_DEPTH`] found is not kept, so each closure walked all it reaches again.
     pub deep: bool,
+    /// Each type's walks are its own: no answer another type gave is taken.
+    pub alone: bool,
+    /// An answer another type gave is compared with a walk for the own type (`super::settled`).
+    pub checked: bool,
 }
 
 /// One change in a body: (root, where, the place written, the call, where a field fed by key got it).
@@ -400,6 +404,9 @@ pub(super) fn changes(
                         s.cut();
                     }
                     continue;
+                }
+                if let Some(s) = &mut memo.settled {
+                    s.went(depth + 1);
                 }
                 let Some(kf) = body(cx, k, memo) else {
                     continue;
@@ -697,7 +704,7 @@ pub(super) fn callee_changes(
     if memo.settled.is_some() {
         return super::settled::changes_kept(cx, key, depth, memo);
     }
-    if super::settled::settled_unchanged(cx, key, memo) {
+    if (memo.before.as_ref()).is_some_and(|s| s.unchanged(cx, &key, depth, memo)) {
         return None;
     }
     if let Some(r) = memo.calls.get(&key) {
