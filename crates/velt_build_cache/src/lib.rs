@@ -33,6 +33,7 @@ mod hosts;
 mod index;
 mod limit;
 mod pack;
+pub mod versions;
 mod warm;
 
 use std::collections::HashMap;
@@ -42,6 +43,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
+pub use files::Looked;
 pub use hosts::{HOSTS, HOST_LOCK};
 use pack::Packs;
 use warm::WARM;
@@ -452,6 +454,18 @@ impl Cache {
     /// it as an input stays valid.
     pub fn path_of(&self, kind: &str, key: &Key) -> Option<PathBuf> {
         files::path_of(&self.files_dir(kind), key)
+    }
+
+    /// What `key`'s file entry of `kind` is, for [`Self::paths_of`]: this reads it, and may be asked
+    /// by several threads at once.
+    pub fn look(&self, kind: &str, key: &Key) -> Looked {
+        files::look(&self.files_dir(kind), key)
+    }
+
+    /// [`Self::path_of`] of each of `keys`, which [`Self::look`] gave `looked` for: a debug build asks
+    /// for a thousand small objects.
+    pub fn paths_of(&self, kind: &str, keys: &[Key], looked: Vec<Looked>) -> Vec<Option<PathBuf>> {
+        files::hand_out(&self.files_dir(kind), keys, looked)
     }
 
     /// Remove `key`'s file entry of `kind` (one its user found unusable, so that the next store

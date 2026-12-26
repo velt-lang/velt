@@ -1,0 +1,20 @@
+1
+closing ok
+ok fine
+1
+closing break
+break RangeError finally break
+closing return
+return RangeError finally return
+closing throw
+throw TypeError body 1
+closing call
+call RangeError finally call
+true
+unstarted fine
+closing destructure
+destructure RangeError finally destructure
+1
+2
+closing end
+end RangeError finally end

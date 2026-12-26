@@ -1,11 +1,11 @@
 //! Operands: place reads, constants, and symbol references (functions, externs, statics).
 
 use cranelift_codegen::ir::{self, types, InstBuilder};
-use cranelift_module::FuncId;
 use velt_vir::vir::{self, Const, Operand, StaticId, Ty};
 
 use super::{Translator, Val};
 use crate::abi::cl_type;
+use crate::ids::{Data, Func};
 use crate::CodegenResult;
 
 impl Translator<'_, '_> {
@@ -49,11 +49,11 @@ impl Translator<'_, '_> {
             bail!("constant of aggregate type {ty:?}")
         };
         let v = match c {
-            Const::Int(i) if ty == Ty::F32 => self.builder.ins().f32const(*i as f32),
-            Const::Int(i) if ty == Ty::F64 => self.builder.ins().f64const(*i as f64),
-            Const::Int(0) if ty == Ty::V128 => self.zero_vector(),
+            Const::Int(i) if ty == Ty::F32 => self.builder.ins().f32const(i.get() as f32),
+            Const::Int(i) if ty == Ty::F64 => self.builder.ins().f64const(i.get() as f64),
+            &Const::ZERO if ty == Ty::V128 => self.zero_vector(),
             Const::Int(_) if ty == Ty::V128 => bail!("non-zero constant of type V128"),
-            Const::Int(i) => self.iconst(t, *i),
+            Const::Int(i) => self.iconst(t, i.get()),
             Const::Float(x) if ty == Ty::F32 => self.builder.ins().f32const(*x as f32),
             Const::Float(x) if ty == Ty::F64 => self.builder.ins().f64const(*x),
             Const::Float(_) => bail!("float constant with non-float type {ty:?}"),
@@ -65,11 +65,11 @@ impl Translator<'_, '_> {
             Const::Static(id) => self.static_addr(*id)?,
             Const::Func(id) => {
                 let func = self.func_id(*id)?;
-                self.func_addr(func)
+                self.func_addr(func)?
             }
             Const::Extern(id) => {
                 let func = self.extern_id(*id)?;
-                self.func_addr(func)
+                self.func_addr(func)?
             }
             Const::Unit => unreachable!("ICE: handled above"),
         };
@@ -77,9 +77,10 @@ impl Translator<'_, '_> {
     }
 
     fn static_addr(&mut self, id: StaticId) -> CodegenResult<ir::Value> {
-        let Some(&data) = self.decls.statics.get(id.0 as usize) else {
+        if id.0 as usize >= self.program.statics.len() {
             bail!("unknown static #{}", id.0)
-        };
+        }
+        let data = Data::Static(id.0);
         let gv = match self.data_refs.get(&data) {
             Some(g) => *g,
             None => {
@@ -98,46 +99,46 @@ impl Translator<'_, '_> {
         Ok(self.builder.ins().symbol_value(types::I64, gv))
     }
 
-    fn func_addr(&mut self, func: FuncId) -> ir::Value {
-        let r = self.addr_ref(func);
-        self.builder.ins().func_addr(types::I64, r)
+    fn func_addr(&mut self, func: Func) -> CodegenResult<ir::Value> {
+        let r = self.addr_ref(func)?;
+        Ok(self.builder.ins().func_addr(types::I64, r))
     }
 
     /// Function reference for direct calls.
-    pub(super) fn func_ref(&mut self, id: FuncId) -> ir::FuncRef {
+    pub(super) fn func_ref(&mut self, id: Func) -> CodegenResult<ir::FuncRef> {
         if let Some(r) = self.func_refs.get(&id) {
-            return *r;
+            return Ok(*r);
         }
-        let r = self.module.declare_func_in_func(id, self.builder.func);
+        let r = self.module.declare_func_in_func(id, self.builder.func)?;
         self.func_refs.insert(id, r);
-        r
+        Ok(r)
     }
 
     /// Function reference for `func_addr` (non-colocated when `far_addresses`).
-    fn addr_ref(&mut self, id: FuncId) -> ir::FuncRef {
+    fn addr_ref(&mut self, id: Func) -> CodegenResult<ir::FuncRef> {
         if !self.far_addresses {
             return self.func_ref(id);
         }
         if let Some(r) = self.addr_refs.get(&id) {
-            return *r;
+            return Ok(*r);
         }
-        let r = self.module.declare_func_in_func(id, self.builder.func);
+        let r = self.module.declare_func_in_func(id, self.builder.func)?;
         self.builder.func.dfg.ext_funcs[r].colocated = false;
         self.addr_refs.insert(id, r);
-        r
+        Ok(r)
     }
 
-    pub(super) fn func_id(&self, id: vir::FuncId) -> CodegenResult<FuncId> {
-        match self.decls.funcs.get(id.0 as usize) {
-            Some(x) => Ok(*x),
+    pub(super) fn func_id(&self, id: vir::FuncId) -> CodegenResult<Func> {
+        match self.program.funcs.get(id.0 as usize) {
+            Some(_) => Ok(Func::Vir(id.0)),
             None => bail!("unknown function #{}", id.0),
         }
     }
 
-    pub(super) fn extern_id(&self, id: vir::ExternId) -> CodegenResult<FuncId> {
-        match self.decls.externs.get(id.0 as usize) {
-            Some(Some(x)) => Ok(*x),
-            Some(None) => bail!(
+    pub(super) fn extern_id(&self, id: vir::ExternId) -> CodegenResult<Func> {
+        match self.module.extern_(id) {
+            Some(f) => Ok(f),
+            None if (id.0 as usize) < self.program.externs.len() => bail!(
                 "inline operation #{} (SIMD, atomic or `velt_math_*`) is called with another \
                  signature, or its address is taken",
                 id.0

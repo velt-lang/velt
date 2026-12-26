@@ -4,8 +4,8 @@
 //
 // An object of a tracked cycle-capable class is made in no set. It joins its owner's tracked set
 // (cycles_roots.velt) at its first release that leaves it shared (`cycleAdopt`), and leaves it
-// when it is freed or sent to another task (lowering empties its slot inline; `cycleUntrack` in
-// std); its releases are the plain inline sequence and a compare. Every cyclic garbage group has
+// when it is freed (lowering empties its slot inline) or sent to another task (`cycleUntrack`);
+// its releases are the plain inline sequence and a compare. Every cyclic garbage group has
 // such a member: the release of its last reference from outside left it shared. While it
 // subtracts, a collection adds to the set every object in no set that the set reaches (`visit`),
 // so it counts the references among all of a group's members.
@@ -33,7 +33,7 @@
 // collection adds it.
 
 import { fnAddress, noInline } from "velt/lang/intrinsics";
-import { ld, st } from "./weak_mem";
+import { free, ld, st, vat, vlen } from "./weak_mem";
 import { collect, collectCompacted } from "./cycles_collect";
 import { beginHold, endHold, heldOff } from "./cycles_holds";
 import { step } from "./cycles_steps";
@@ -41,13 +41,21 @@ import { addPause, pauseEnds, pauseStarts, setClock, statOf } from "./cycles_sta
 import { dropSet, isEmpty, untrackAll } from "./cycles_walks";
 import * as ts from "./cycles_roots";
 import { numberOf, setWord } from "./cycles_slots";
-import { setTable } from "./cycles_table";
-import { DUE, isLocked, STATE } from "./cycles_due";
+import { envTrace, setTable } from "./cycles_table";
+import { callbackEnds, callbackLeft, joinCallback, lockGone, lockSet } from "./cycles_callback";
+import { DUE, LOCK, lockWord, OPEN, STATE } from "./cycles_due";
 import { xferActive } from "./transfer";
 import { ownerSet, setTaskEnd, takeTaskSet, taskSet } from "#cycles-owner";
 
 export { cycleCollections, cycleFreed } from "./cycles_stats";
-export { cycleHold, cycleLocked, cycleSafepoint, cycleUnhold, cycleUnlocked } from "./cycles_due";
+export {
+  cycleHold,
+  cycleLocked,
+  cycleSafepoint,
+  cycleUnhold,
+  cycleUnlocked,
+  cycleUnlockedUnwinding,
+} from "./cycles_due";
 
 /**
  * Sets the program's table of cycle-capable types: `n` pairs `(trace, descriptor)` at `src`.
@@ -58,7 +66,18 @@ export function cycleTableSet(src: usize, n: usize, slots: usize): void {
   setTable(src, n);
 }
 
-/** A tracked object `obj` is freed or sent to another task: its slot is emptied. */
+/**
+ * The trace glue of environment `env` (0: none) of a function value, which the trace glue of what
+ * holds the value visits it with: by the environment's drop entry, its first word. 0 for one of no
+ * closure in the program's table (cycles_table.velt `envTrace`), which is left out.
+ */
+@noInline
+export function cycleEnvTrace(env: usize): usize {
+  return env === 0 ? 0 : envTrace(ld(env));
+}
+
+/** A tracked object `obj` is sent to another task: its slot, if it has one, is emptied. */
+@noInline
 export function cycleUntrack(obj: usize): void {
   if (numberOf(obj) !== 0) {
     ts.leave(obj);
@@ -87,12 +106,22 @@ export function cycleCollectDue(): void {
  * it joins the running owner's set. Every cyclic garbage group has such a member (the release
  * of its last reference from outside left it shared), so the set holds one of each; a
  * collection adds what they reach (`visit`). It never collects: the release may be one of a drop
- * or of a container's change, whose objects cannot be traced. Under a lock nothing joins
- * (`cycleLocked`).
+ * or of a container's change, whose objects cannot be traced. Under a lock it joins the set of the
+ * lock or of its callback (cycles_callback.velt).
  */
 @noInline
 export function cycleAdopt(obj: usize, desc: usize): void {
-  if (xferActive() || isLocked()) {
+  if (xferActive()) {
+    return;
+  }
+  const under = STATE.get();
+  if (under >= LOCK) {
+    const mine = (under & OPEN) === 0 ? lockSet(lockWord()) : 0;
+    if (mine !== 0) {
+      ts.add(mine, obj, desc);
+    } else {
+      joinCallback(obj, desc);
+    }
     return;
   }
   const set = ownerSet();
@@ -101,6 +130,32 @@ export function cycleAdopt(obj: usize, desc: usize): void {
     return;
   }
   ts.add(set, obj, desc);
+}
+
+/** The callback of a lock returned, and objects joined its set (cycles_due.velt `cycleUnlocked`). */
+@noInline
+export function cycleCallbackEnds(): void {
+  callbackEnds();
+}
+
+/** A panic is leaving such a callback. */
+@noInline
+export function cycleCallbackLeft(): void {
+  callbackLeft();
+}
+
+/**
+ * The lock with its set's word at `at` is freed, its value next: the objects of its set join the one that
+ * an object released here joins. Nothing but the value and each other can refer to them.
+ */
+export function cycleLockGone(at: usize): void {
+  const objects = lockGone(at);
+  for (let i: usize = 0; i < vlen(objects); i += 2) {
+    cycleAdopt(vat(objects, i), vat(objects, i + 1));
+  }
+  if (objects !== 0) {
+    free(objects);
+  }
 }
 
 /** `cycleAdopt` of the running owner's first object. */
@@ -214,7 +269,7 @@ function endOfTask(k: u64): void {
 }
 
 /** The running owner's set, made when it has none (with the task's end hook). */
-function ownSet(): usize {
+export function ownSet(): usize {
   const set = ownerSet();
   if (set !== 0) {
     return set;

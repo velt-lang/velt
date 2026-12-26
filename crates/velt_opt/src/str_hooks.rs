@@ -57,7 +57,7 @@ impl StrHook {
         match callee {
             Callee::Extern(e) => self.ext == Some(*e),
             Callee::Func(f) => self.fns.contains(f),
-            Callee::Ptr { .. } => false,
+            Callee::Ptr(_) => false,
         }
     }
 

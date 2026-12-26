@@ -37,7 +37,7 @@ impl FnCx<'_, '_> {
         let inner = self.cx.ty.core(s.ty).unwrap_or(s.ty);
         let members = self.cx.union_members(inner).unwrap_or_else(|| vec![inner]);
         // A record `Object.create(null)` made is told when the program runs.
-        let no_proto = self.cx.objects.null_proto_records;
+        let no_proto = self.cx.has_null_prototypes();
         let record = self.cx.prelude_adt("Record").filter(|_| no_proto);
         let open = |cx: &Ctx, t: TyId| match cx.ty.kind(t) {
             TyKind::Param(_) => true,

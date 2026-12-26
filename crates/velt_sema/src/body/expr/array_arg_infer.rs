@@ -42,7 +42,10 @@ impl FnCx<'_, '_> {
             return vec![];
         }
         let mut all = !elems.is_empty();
+        let given: Vec<bool> = slots.iter().map(Option::is_some).collect();
         for e in elems {
+            // `E` of `(() => Promise<T, E>)[]` is what any of the functions rejects with.
+            let errors = self.open_error_slots(want, slots, &given);
             if slots.iter().all(Option::is_some) {
                 return vec![];
             }
@@ -57,6 +60,7 @@ impl FnCx<'_, '_> {
                 // has no type of its own.
                 None => says_nothing(e),
             };
+            self.join_error_slots(errors, slots);
         }
         let absent = |cx: &mut Self, k: usize| {
             slots[k].is_none() && union_member_only(cx.cx, ret, k as u32) == Some(true)
