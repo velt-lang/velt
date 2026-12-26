@@ -1,0 +1,43 @@
+// velt/lang/hooks (internal): the methods of `Object.prototype` an object held as `any` answers
+// through its call slot (velt_vir `any_object_proto.rs`, #6581), after its own members and its
+// class's. Loaded for a program that calls one through `any` (velt_sema `any_object_methods.rs`).
+// Each takes the object and the arguments of the call.
+
+import { anyHasOwn, anyOwnEnumerable } from "velt/lang/hooks/any_object";
+import { anyPrimitive } from "velt/lang/hooks/any_ops";
+
+/** The property key the first argument is: JavaScript's `ToPropertyKey`. */
+export function anyOwnKey(args: any[]): string | symbol {
+  const given: any = args.length > 0 ? args[0] : undefined;
+  // `String(object)` here would be its printed form.
+  const k: any =
+    typeof given === "object" && given !== null ? anyPrimitive(given, "string", "") : given;
+  if (typeof k === "symbol") {
+    return k as symbol;
+  }
+  return String(k);
+}
+
+/** `o.hasOwnProperty(k)`. */
+export function anyOwnHas(o: any, args: any[]): any {
+  return anyHasOwn(o, anyOwnKey(args));
+}
+
+/**
+ * `o.hasOwnProperty("k")`, in a program that calls it with text alone. `anyOwnKey` calls the
+ * `toString()` and `valueOf()` of an object given as a key, which every class would answer then.
+ */
+export function anyOwnHasNamed(o: any, args: any[]): any {
+  return anyHasOwn(o, args[0] as string);
+}
+
+/** `o.propertyIsEnumerable(k)`. */
+export function anyOwnListed(o: any, args: any[]): any {
+  return anyOwnEnumerable(o, anyOwnKey(args));
+}
+
+/** `o.toString()` of an object with a `[Symbol.toStringTag]`. */
+export function anyTagText(o: any, args: any[]): any {
+  const tag: any = o[Symbol.toStringTag];
+  return typeof tag === "string" ? `[object ${tag}]` : "[object Object]";
+}

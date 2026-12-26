@@ -19,7 +19,8 @@ use velt_common::Span;
 
 use crate::ctx::Ctx;
 use crate::hir::{TyId, TyKind};
-use crate::object_copies::{holders::Holders, holds_by, Seen};
+use crate::object_copies::holders::{value_parts, Holders};
+use crate::object_copies::{holds_by, Seen};
 
 impl Ctx<'_> {
     /// The pairs (value's type, target) of the generic casts of typed values the program could
@@ -90,7 +91,10 @@ impl Ctx<'_> {
             let told = match at {
                 // Through a type parameter or an interface: whatever has the field.
                 None => name.is_empty() || self.has_field(from, &name) || self.has_field(to, &name),
-                Some(t) => self.either(t, from, to),
+                // Of a generic function: at each type it is called with.
+                Some(t) => {
+                    self.either(t, from, to) || self.may_become(t, from) || self.may_become(t, to)
+                }
             };
             if told {
                 return true;
@@ -202,6 +206,7 @@ impl Ctx<'_> {
             );
             if out.len() > before {
                 let places = sites.iter().filter(|s| s.0 == t).map(|s| s.1);
+                let places = places.filter(|&at| at != Span::DUMMY);
                 self.object_impls.views.casts.extend(places);
             }
         }
@@ -254,7 +259,12 @@ impl Ctx<'_> {
             if self.has_type_params(*x) {
                 return types;
             }
-            holds_by(self, *x, &mut |_, _| false, &mut held);
+            let mut work = vec![*x];
+            while let Some(x) = work.pop() {
+                if held.insert(x) {
+                    work.extend(value_parts(self, x));
+                }
+            }
         }
         let cores: FxHashSet<TyId> = held.iter().map(|&x| self.core_of(x)).collect();
         types.retain(|&t| cores.contains(&t) || cores.iter().any(|&x| self.one_type(x, t)));

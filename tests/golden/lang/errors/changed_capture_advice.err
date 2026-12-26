@@ -1,0 +1,24 @@
+changed_capture_advice.velt:14:5: error: this async closure modifies captured `c`, so it must stay on the task that created it
+  = note: the spawned task runs it on another thread, with its own copy of what it captured: pass `c` as a parameter instead, or take it shared: `c: shared<Mutex<Counter>>`, changed with `c.with(...)`, given a `shared(new Mutex(...))`
+changed_capture_advice.velt:26:5: error: this async closure modifies captured `n`, so it must stay on the task that created it
+  = note: the spawned task runs it on another thread, with its own copy of what it captured: pass `n` as a parameter instead, or keep it in a `Mutex` under another name: `const held = shared(new Mutex({ n }))`, changed with `held.with((v) => { v.n = ...; })`
+changed_capture_advice.velt:27:5: error: this async closure modifies captured `text`, so it must stay on the task that created it
+  = note: the spawned task runs it on another thread, with its own copy of what it captured: pass `text` as a parameter instead, or keep it in a `Mutex` under another name: `const held = shared(new Mutex({ text }))`, changed with `held.with((v) => { v.text = ...; })`
+changed_capture_advice.velt:35:5: error: this async closure modifies captured `c`, so it must stay on the task that created it
+  = note: the spawned task runs it on another thread, with its own copy of what it captured: pass `c` as a parameter instead, or keep it in a `Mutex` under another name: `const held = shared(new Mutex({ c }))`, changed with `held.with((v) => { v.c = ...; })`
+changed_capture_advice.velt:36:5: error: this async closure modifies captured `list`, so it must stay on the task that created it
+  = note: the spawned task runs it on another thread, with its own copy of what it captured: pass `list` as a parameter instead, or keep it in a `Mutex` under another name: `const held = shared(new Mutex({ list }))`, changed with `held.with((v) => { v.list = ...; })`
+changed_capture_advice.velt:60:5: error: this async closure modifies captured `k`, so it must stay on the task that created it
+  = note: the spawned task runs it on another thread, with its own copy of what it captured: pass `k` as a parameter instead, or share it with `shared`: `const k = shared(...)` and `k.add(1)` / `k.set(v)`
+changed_capture_advice.velt:61:5: error: this async closure modifies captured `last`, so it must stay on the task that created it
+  = note: the spawned task runs it on another thread, with its own copy of what it captured: pass `last` as a parameter instead, or share it in a `Mutex`: `const last = shared(new Mutex({ value: ... }))`, changed with `last.with((v) => { v.value = ...; })`
+changed_capture_advice.velt:62:5: error: this async closure modifies captured `own`, so it must stay on the task that created it
+  = note: the spawned task runs it on another thread, with its own copy of what it captured: pass `own` as a parameter instead, or share it in a `Mutex`: `const own = shared(new Mutex(...))`, changed with `own.with(...)`
+changed_capture_advice.velt:63:5: error: this async closure modifies captured `other`, so it must stay on the task that created it
+  = note: the spawned task runs it on another thread, with its own copy of what it captured: pass `other` as a parameter instead, or share it in a `Mutex`: `const other = shared(new Mutex({ value: ... }))`, changed with `other.with((v) => { v.value = ...; })`
+changed_capture_advice.velt:7:7: error: this async closure modifies captured `this`, so it must stay on the task that created it
+  = note: the spawned task runs it on another thread, with its own copy of what it captured: pass what it needs as parameters instead, or keep what changes in a field that is shared (`count = shared(new Mutex({ value: 0 }))`, changed with `this.count.with((v) => { v.value += 1; })`), or share the object where it is made: `const c = shared(new Mutex(new Counter(…)))`, changed with `c.with(...)`
+changed_capture_advice.velt:45:7: error: this async closure modifies captured `this`, so it must stay on the task that created it
+  = note: the spawned task runs it on another thread, with its own copy of what it captured: pass what it needs as parameters instead, or keep what changes in a field that is shared (`count = shared(new Mutex({ value: 0 }))`, changed with `this.count.with((v) => { v.value += 1; })`), or share the object where it is made: `const c = shared(new Mutex(new Box(…)))`, changed with `c.with(...)`
+changed_capture_advice.velt:18:7: error: this async closure modifies captured `list`, so it must stay on the task that created it
+  = note: the spawned task runs it on another thread, with its own copy of what it captured: pass `list` as a parameter instead, or take it shared: `list: shared<Mutex<f64[]>>`, changed with `list.with(...)`, given a `shared(new Mutex(...))`

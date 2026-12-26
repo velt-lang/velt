@@ -1,0 +1,8 @@
+// The code of a package's `@gpu` functions, which the program doesn't call itself: `Math`'s functions
+// are the graphics card's, and the package's own `cos` and `sign` are its own.
+import { bits, pixel, waves } from "shades";
+import { gpuCode } from "velt/gpu";
+
+console.log(gpuCode(pixel).text);
+console.log(gpuCode(waves).text);
+console.log(gpuCode(bits).text);
