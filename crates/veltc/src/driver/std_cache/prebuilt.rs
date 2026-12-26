@@ -186,7 +186,7 @@ impl Finder {
         let mut base = KeyHasher::new();
         base.part(MANIFEST_HEADER.as_bytes())
             .part(&crate::build_cache::compiler_identity().0)
-            .part(velt_codegen_llvm::opt_flag().as_bytes())
+            .part(velt_codegen_llvm::mode_key().as_bytes())
             .part(target.as_bytes())
             .part(cpu.as_deref().unwrap_or("").as_bytes())
             .part(std_root.as_os_str().as_encoded_bytes())

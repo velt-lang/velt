@@ -1,0 +1,89 @@
+// A recursive function whose arms each keep strings of their own across the recursive call.
+import { noInline } from "velt/compiler";
+
+@noInline
+function word(n: number, tail: string): string {
+  return `${n}-${tail}-of-a-level-of-the-walk`;
+}
+
+function walk(depth: number): number {
+  if (depth === 0) return 0;
+  switch (depth % 12) {
+    case 0: {
+      const a = word(depth, "a0");
+      const b = word(depth + 0, a);
+      const c = word(depth - 0, b);
+      return walk(depth - 1) + a.length + b.length + c.length;
+    }
+    case 1: {
+      const a = word(depth, "a1");
+      const b = word(depth + 1, a);
+      const c = word(depth - 1, b);
+      return walk(depth - 1) + a.length + b.length + c.length;
+    }
+    case 2: {
+      const a = word(depth, "a2");
+      const b = word(depth + 2, a);
+      const c = word(depth - 2, b);
+      return walk(depth - 1) + a.length + b.length + c.length;
+    }
+    case 3: {
+      const a = word(depth, "a3");
+      const b = word(depth + 3, a);
+      const c = word(depth - 3, b);
+      return walk(depth - 1) + a.length + b.length + c.length;
+    }
+    case 4: {
+      const a = word(depth, "a4");
+      const b = word(depth + 4, a);
+      const c = word(depth - 4, b);
+      return walk(depth - 1) + a.length + b.length + c.length;
+    }
+    case 5: {
+      const a = word(depth, "a5");
+      const b = word(depth + 5, a);
+      const c = word(depth - 5, b);
+      return walk(depth - 1) + a.length + b.length + c.length;
+    }
+    case 6: {
+      const a = word(depth, "a6");
+      const b = word(depth + 6, a);
+      const c = word(depth - 6, b);
+      return walk(depth - 1) + a.length + b.length + c.length;
+    }
+    case 7: {
+      const a = word(depth, "a7");
+      const b = word(depth + 7, a);
+      const c = word(depth - 7, b);
+      return walk(depth - 1) + a.length + b.length + c.length;
+    }
+    case 8: {
+      const a = word(depth, "a8");
+      const b = word(depth + 8, a);
+      const c = word(depth - 8, b);
+      return walk(depth - 1) + a.length + b.length + c.length;
+    }
+    case 9: {
+      const a = word(depth, "a9");
+      const b = word(depth + 9, a);
+      const c = word(depth - 9, b);
+      return walk(depth - 1) + a.length + b.length + c.length;
+    }
+    case 10: {
+      const a = word(depth, "a10");
+      const b = word(depth + 10, a);
+      const c = word(depth - 10, b);
+      return walk(depth - 1) + a.length + b.length + c.length;
+    }
+    case 11: {
+      const a = word(depth, "a11");
+      const b = word(depth + 11, a);
+      const c = word(depth - 11, b);
+      return walk(depth - 1) + a.length + b.length + c.length;
+    }
+    default:
+      return -1;
+  }
+}
+
+console.log(walk(4000));

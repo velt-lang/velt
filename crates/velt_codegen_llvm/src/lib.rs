@@ -65,7 +65,7 @@ mod units;
 #[cfg(test)]
 mod tests;
 
-pub use clang::opt_flag;
+pub use clang::{mode_key, opt_flag};
 pub use clang_probe::{ask_every_clang, set_probe_memo};
 pub use clang_search::{
     available, clang_version, describe_clang, find_clang, no_clang_compiles, rejected_clang,

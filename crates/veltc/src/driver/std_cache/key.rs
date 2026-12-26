@@ -35,7 +35,7 @@ use crate::driver::BuildOptions;
 pub(super) struct Inputs {
     pub compiler: Key,
     pub backend: String,
-    /// clang's optimization flag (`VELT_LLVM_OPT`, `-O3` by default).
+    /// clang's optimization flag (`VELT_LLVM_OPT`, `-O3` by default) and its mode (`mode_key`).
     pub opt: String,
     pub target: String,
     pub cpu: Option<String>,
@@ -130,7 +130,7 @@ impl Inputs {
                 "clang\0{path}\0{size}\0{time}\0{}",
                 velt_codegen_llvm::clang_version().unwrap_or_default()
             ),
-            opt: velt_codegen_llvm::opt_flag().to_string(),
+            opt: velt_codegen_llvm::mode_key(),
             target: cg.target.clone(),
             cpu: cg.cpu.clone(),
             release: opts.release,
@@ -143,7 +143,7 @@ impl Inputs {
         Inputs {
             compiler: crate::build_cache::compiler_identity(),
             backend: "llvm".into(),
-            opt: velt_codegen_llvm::opt_flag().to_string(),
+            opt: velt_codegen_llvm::mode_key(),
             target: target.to_string(),
             cpu: None,
             release: false,

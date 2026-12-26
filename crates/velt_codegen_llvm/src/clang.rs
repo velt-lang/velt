@@ -347,6 +347,15 @@ pub fn opt_flag() -> &'static str {
     })
 }
 
+/// What a std object's key holds of how this backend compiles: [`opt_flag`], and `VELT_SLOT_MARKS`
+/// where it is set, as the objects of one of its modes are no other's.
+pub fn mode_key() -> String {
+    match std::env::var_os("VELT_SLOT_MARKS") {
+        Some(marks) => format!("{} slot marks {marks:?}", opt_flag()),
+        None => opt_flag().to_string(),
+    }
+}
+
 fn parse_opt_level(level: &str) -> Option<&'static str> {
     Some(match level.trim().trim_start_matches("-O") {
         "1" => "-O1",

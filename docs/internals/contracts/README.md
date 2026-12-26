@@ -365,8 +365,9 @@ the crate. The same inputs give the same modules, diagnostics and order for ever
 - A callee only borrows a `Ptr` argument for the duration of the call: it carries the
   argument's address, or one computed from it, out of the call only through a `Ptr` result,
   never by storing it in memory (module state, memory it was given, an aggregate it returns
-  through its out-pointer). The Cranelift backend relies on this to share stack slots
-  (`velt_codegen_cl` `function/slots`): a local whose address a call receives is live up to the
+  through its out-pointer). Both backends rely on this to share stack slots
+  (`velt_vir::memory_lives`; Cranelift's `function/slots`, LLVM's `function/lifetimes.rs`,
+  which marks where each local starts and ends): a local whose address a call receives is live up to the
   call, or up to the last use of a `Ptr` the call returns.
 - A function's out-pointer (its last param, which lowering names `ret.out`) points to memory
   the caller has not initialized: the callee writes its whole result there before it reads it,
