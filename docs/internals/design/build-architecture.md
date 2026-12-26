@@ -334,6 +334,36 @@ file with the program, as a cached std unit would hold it, so differences that o
 makes drop out. Under the structural rule the oracle is a regression test of the frozen boundary,
 not the method for finding dependencies.
 
+### Std by the unit and whole
+
+Std's unit is checked before any program is known, and a program that takes it must get what a check
+of the whole program gives it. Where a body of std asks something of the program (which classes there
+are, whether a value may be a proxy), the unit notes the question with the body
+(`crates/velt_sema/src/units/asked.rs`), and the body is checked again for a program that answers
+otherwise.
+
+`bench/compile/units_bodies.py` looks for a question nothing notes. It checks programs both ways and
+compares the checked form of every body of std that both have. Those that differ are of these kinds,
+told by the first line that differs:
+
+| Kind | What differs | Why no program can tell |
+|---|---|---|
+| arms and constants | the order of a dispatch's arms, and the numbers of constants | Definitions have other numbers. A value fits one class of a depth; a proxy also fits its target's class, so its arm comes first or its target is taken before the dispatch. |
+| slot | a call goes through the object's table, or through another slot of it | The unit gives a slot to a method a program may override. The table leads to the same method. |
+| record of a class | the hooks and the table of a class | They name the same functions, some through such a slot. |
+| how a value is taken | a parameter borrowed, borrowed to change it, or owned; a value held as one that changes | The unit takes a parameter as declared, which allows at least what a whole check infers. It may cost a share. |
+| unset field | a test whether an array or a union is the `undefined` of a field not set | The unit always asks. Lowering takes the test out where the program has no such field. |
+| hook's stub | a call of a hook by its stub, or of the hook | Both are the same function. |
+| what it throws | the errors a body or a closure throws, and types with them | The unit counts at least those the program's own classes add; a body that gave a type to such errors is checked again. |
+| other | anything else | Each body is looked at and listed in the script. A new one fails the run. |
+
+What the checks note beside a body (whether it runs code of the program, whether a callback needs no
+lock) is found again for every program, so it isn't compared. Nor is `stdUsed(name)`, which the walk of
+the program's code and lowering answer.
+
+The comparison sees only bodies its programs reach both ways, tells a body by its first difference
+alone, and has no packages. The nightly run takes a third of the end-to-end tests each night.
+
 ### Caches that exist
 
 `velt_build_cache` owns every compiled artifact on a machine (`<root>/v5/<kind>/`, content-keyed,
