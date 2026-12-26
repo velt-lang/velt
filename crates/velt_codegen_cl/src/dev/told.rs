@@ -24,7 +24,7 @@ impl DevSession {
             .into_iter()
             .filter_map(word)
         {
-            swaps.store(u64::from(self.swaps), Ordering::Release);
+            swaps.store(u64::from(self.old_code.swaps()), Ordering::Release);
         }
         let wake = word(ON_SWAP).map_or(0, |w| w.load(Ordering::Acquire));
         if wake != 0 {

@@ -337,3 +337,15 @@ fn swaps_under_concurrent_calls() {
     });
     assert_eq!(i64::from(main()), GENERATIONS);
 }
+
+/// A value that is dragged is a swap of one function many times over: the program goes on.
+#[test]
+fn many_small_swaps_need_no_restart() {
+    let mut session = DevSession::new(&stub_symbols());
+    session.set_debug_info(false);
+    session.load(&program(&V1)).expect("load");
+    for value in 2..=251 {
+        let next = session.reload(&program(&Edit { value, ..V1 }));
+        assert_eq!(next, Ok(Reload::Swapped { functions: 1 }), "{value}");
+    }
+}

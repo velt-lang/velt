@@ -25,6 +25,7 @@ mod classify;
 mod facts;
 mod kept;
 pub(crate) mod notes;
+mod old_code;
 mod part;
 pub(crate) mod positions;
 mod refresh;
@@ -44,9 +45,6 @@ use crate::module::DevFunction;
 use classify::Decision;
 use facts::Facts;
 use trampoline::Slot;
-
-/// Swaps after which the host restarts to reclaim the memory of old versions.
-const MAX_SWAPS: u32 = 200;
 
 /// The symbol a version imports the running module state descriptor under (`Naming::Dev`).
 const SHARED_MODULE_DESC: &str = "velt_dev_module_desc";
@@ -76,7 +74,8 @@ pub struct DevSession {
     /// Indexes over the running version, to compare the next with by its changed functions alone
     /// ([`Self::keep_running`]).
     kept: Option<kept::Kept>,
-    swaps: u32,
+    /// The swaps so far, whose code stays.
+    old_code: old_code::OldCode,
     /// Register each version's line tables with debuggers (`debug_info::jit`).
     debug_info: bool,
     /// The slot of each `ThreadLocal`'s operating-system key, by its id (`velt_vir::tls`): one
@@ -258,7 +257,7 @@ impl DevSession {
             pinned: FxHashMap::default(),
             running: None,
             kept: None,
-            swaps: 0,
+            old_code: old_code::OldCode::default(),
             debug_info: true,
             tls_keys: FxHashMap::default(),
             static_atomics: FxHashMap::default(),
@@ -412,7 +411,7 @@ impl DevSession {
             if let Err(e) = done {
                 return Some(Err(e));
             }
-            self.swaps += 1;
+            self.old_code.add(keys.len());
         }
         let compiled: FxHashSet<&str> = keys.iter().map(String::as_str).collect();
         self.move_positions(program, Some(changed), &compiled);
@@ -436,8 +435,7 @@ impl DevSession {
             return Err("ICE: reload before load".into());
         }
         self.again.clear();
-        if self.swaps >= MAX_SWAPS {
-            let reason = format!("reclaiming the memory of {MAX_SWAPS} hot swaps");
+        if let Some(reason) = self.old_code.full() {
             return Ok(Reload::Restart(reason));
         }
         if let Some(changed) = changed {
@@ -481,7 +479,7 @@ impl DevSession {
                     let statics = Statics::of(&facts, own);
                     timings.push(("part", start.elapsed()));
                     self.install(&part.program, &define, false, &statics, state, timings)?;
-                    self.swaps += 1;
+                    self.old_code.add(keys.len());
                 }
                 let compiled: FxHashSet<&str> = keys.iter().map(String::as_str).collect();
                 self.move_positions(program, changed, &compiled);
