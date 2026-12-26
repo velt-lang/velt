@@ -153,16 +153,34 @@ impl<'a> Holders<'a> {
                 );
             }
         }
-        for (d, e) in values.iter().flat_map(|v| &v.given) {
-            h.made_from(cx, *d, e, (e.ty, false));
+        let given = |through: bool| {
+            (values
+                .iter()
+                .filter(move |v| v.through.is_some() == through))
+            .flat_map(|v| v.given.iter().map(|(d, e)| (*d, e, v.through)))
+        };
+        for (d, e, _) in given(false) {
+            h.made_from(cx, d, e, (e.ty, false));
         }
-        if !h.work.is_empty() {
-            h.find_by_value(cx);
+        if h.work.is_empty() && given(true).next().is_none() {
+            return h;
         }
-        while let Some((d, x)) = h.work.pop() {
-            h.step(cx, d, x);
+        h.find_by_value(cx);
+        h.follow(cx);
+        // What a function of the program is given: known by its parameter, if that was found.
+        for (d, e, through) in given(true) {
+            if through.is_none_or(|p| !h.found.contains_key(&p)) {
+                h.made_from(cx, d, e, (e.ty, false));
+                h.follow(cx);
+            }
         }
         h
+    }
+
+    fn follow(&mut self, cx: &mut Ctx) {
+        while let Some((d, x)) = self.work.pop() {
+            self.step(cx, d, x);
+        }
     }
 
     /// The bodies that have some, each with its own.

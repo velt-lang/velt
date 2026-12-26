@@ -48,6 +48,23 @@ class Router {
     return async (n: number) => { const c = new Ctx(); for (const a of all) await a.route(c); return "" + c.n; };
   }
 }
+class WebCtx<V> { names: string[] = []; vars: V; constructor(vars: V) { this.vars = vars; } }
+type WebRoute<V> = (c: WebCtx<V>) => Promise<string>;
+class Web<V> {
+  added: { route: WebRoute<V>; name: string }[] = [];
+  names: string[] = [];
+  vars: () => V;
+  constructor(vars: () => V) { this.vars = vars; }
+  get(route: WebRoute<V>): Web<V> {
+    this.added.push({ route: (c: WebCtx<V>): Promise<string> => route(c), name: "a" });
+    return this;
+  }
+  handler(): Handler {
+    const added = this.added.slice();
+    const vars = this.vars;
+    return async (n: number) => await added[0].route(new WebCtx<V>(vars()));
+  }
+}
 class Res { sent: boolean = false; fail(): void { this.sent = true; } }
 async function guard(f: () => Promise<void>): Promise<void> { await f(); }
 function connection(h: (r: Res) => Promise<void>): Handler {
@@ -65,6 +82,7 @@ class Items {
   add(): void { this.list.push({ v: 1 }); }
 }
 async function it(name: string, f: () => Promise<void>): Promise<void> { await f(); }
+async function serveApp(render: (p: string) => string): Promise<void> { installOnWorkers(async (n: number) => render("" + n)); }
 function startLater(c: Cfg): void { c.v = 5; start(c); }
 function start(c: Cfg): void { installOnWorkers(async (n: number) => "" + c.v); }
 function handlerOf(c: Cfg): Handler { return async (n: number) => "" + c.v; }
@@ -121,6 +139,10 @@ fn a_change_after_the_install_is_refused() {
         "const m = new Map<string, () => void>(); m.set(\"a\", () => { cfg.v = 2; }); installOnWorkers(h); m.get(\"a\")!();",
         "const bus = new Bus(); bus.on((v) => { cfg.v = v; }); installOnWorkers(h); bus.emit(2);",
         "installOnWorkers(h); for (const c of [cfg]) c.v = 2;",
+        "const fs: ((c: Cfg) => void)[] = []; fs.push((c) => { c.v = 2; }); installOnWorkers(h); for (const f of fs) f(cfg);",
+        "const f = async (c: Cfg) => { await Promise.resolve(1); c.v = 2; }; const fs = [f]; fs[0](cfg); installOnWorkers(h);",
+        "const fs: ((e: { c: Cfg }) => Promise<void>)[] = [async (e) => { await Promise.resolve(1); e.c.v = 2; }]; fs[0]({ c: cfg }); installOnWorkers(h);",
+        "setTimeout((c: Cfg) => { c.v = 2; }, 0, cfg); installOnWorkers(h);",
         "installOnWorkers(h); await setLater(cfg);",
         "setLater(cfg); installOnWorkers(h);",
         "const bump = () => { cfg.v++; }; bump(); installOnWorkers(h); bump();",
@@ -154,6 +176,7 @@ fn a_change_after_the_install_is_refused() {
         "const app = new Items(); installOnWorkers(async (n: number) => { for (const x of app.all()) x.v++; return \"\"; });",
         "const app = new Items(); installOnWorkers(async (n: number) => { for (const x of app.each()) x.v++; return \"\"; });",
         "const app = new Items(); installOnWorkers(async (n: number) => { app.weak((c) => { c.deref()!.add(); }); return \"\"; });",
+        "const c: Cfg = { v: 1 }; const bump = (p: string): string => { c.v++; return p; }; await serveApp(bump);",
         "const app = new Items(); const w = new WeakRef(app); installOnWorkers(async (n: number) => \"\" + w.deref()!.list.length); app.add();",
         "let c = 0; const h: Handler = async (n) => { c++; return \"\" + c; }; let g: Handler = async (n) => \"y\"; new Set([h]).forEach((x) => { g = x; }); installOnWorkers(g);",
         "await with1(async (c) => { installOnWorkers(async (n: number) => \"\" + c.v); });",
@@ -185,7 +208,10 @@ fn a_change_before_the_install_or_a_read_after_it_is_accepted() {
         "for (let i = 0; i < 2; i++) { const c: Cfg = { v: 1 }; set(c); installOnWorkers(handlerOf(c)); }",
         "const a: Cfg = { v: 1 }; installOnWorkers(handlerOf(a)); const b: Cfg = { v: 1 }; set(b); installOnWorkers(handlerOf(b));",
         "const c: Cfg = { v: 1 }; startLater(c);",
+        "const c: Cfg = { v: 1 }; const bump = (p: string): string => { c.v++; return p; }; console.log(bump(\"a\"), c.v);",
+        "const c: Cfg = { v: 1 }; const bump = (p: string): string => { c.v++; return p; }; await serveApp((p) => p + \"!\"); console.log(bump(\"a\"));",
         "const app = new Router(); app.get(async (c) => { c.n++; return \"\"; }).get(async (c) => \"\"); installOnWorkers(app.handler());",
+        "const app = new Web<number>(() => 0); app.get(async (c) => { c.names.push(\"a\"); return \"\"; }); const k = app.handler(); installOnWorkers((n: number) => k(n));",
         "await it(\"a\", async () => { const app = new Router(); app.get(async (c) => { c.n++; return \"\"; }); const h = app.handler(); installOnWorkers(h); });",
         "const api = new Router(); api.get(async (c) => { c.n++; return \"\"; }); const app = new Router(); app.mount(api); const h = app.handler(); installOnWorkers((n: number) => h(n));",
         "installOnWorkers(connection(async (r) => { r.sent = true; }));",

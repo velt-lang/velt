@@ -163,6 +163,8 @@ pub(crate) struct ValueInstall {
     pub package: Option<crate::hir::DefId>,
     /// The values it installs, each with the body that gives it (none: a module's initializer).
     pub given: Vec<(Option<crate::hir::DefId>, crate::hir::Expr)>,
+    /// The program's function and its parameter that gets it there, when no library installs it here.
+    pub through: Option<(crate::hir::DefId, crate::hir::LocalId)>,
 }
 
 /// Decide which async closures are local, mark them (`FnDef::shares_captures`), and report the
