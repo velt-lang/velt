@@ -444,6 +444,16 @@ pub(super) struct ArgReach {
     pub(super) moved: bool,
 }
 
+impl ArgReach {
+    /// Of a call through a pointer: `sibling` is all that is known.
+    pub(super) fn beside(sibling: bool) -> ArgReach {
+        ArgReach {
+            sibling,
+            ..ArgReach::default()
+        }
+    }
+}
+
 /// Is `e` a part of a place, not the place itself?
 fn is_part(e: &hir::Expr) -> bool {
     use hir::ExprKind as K;
@@ -605,10 +615,7 @@ impl FnLower<'_, '_> {
     /// through `a` while `this` still points at the old `a.y`.
     pub(super) fn dispatched_recv_reach(&mut self, args: &[hir::Expr]) -> ArgReach {
         let sibling = is_part(&args[0]) && self.sibling_container(args, 0);
-        ArgReach {
-            sibling,
-            ..ArgReach::default()
-        }
+        ArgReach::beside(sibling)
     }
 
     /// Does an argument beside `args[i]` hold something a part of `args[i]` could lie in: `r` in

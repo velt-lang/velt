@@ -1,0 +1,95 @@
+// check: no leaks
+// check: also with VELT_THREADS=1
+// check: also with VELT_THREADS=8
+// What a `[Symbol.dispose]` starts runs like any other work, also when its task is over: the
+// cycle a promise nobody awaits left is collected then, and its dispose may start a promise, a
+// microtask, a timer or another task, or leave another cycle.
+
+let steps = 0;
+
+class Ring {
+  me: Ring | null = null;
+  gone: () => void;
+  constructor(gone: () => void) {
+    this.gone = gone;
+  }
+  [Symbol.dispose](): void {
+    steps += 1;
+    this.gone();
+  }
+}
+
+async function more(): Promise<void> {
+  await null;
+  steps += 10;
+  await null;
+  steps += 10;
+}
+
+async function leaves(kind: string): Promise<void> {
+  await null;
+  await null;
+  const r = new Ring(() => starts(kind));
+  r.me = r;
+}
+
+function starts(kind: string): void {
+  if (kind === "promise") {
+    void more();
+  } else if (kind === "microtask") {
+    queueMicrotask(() => {
+      steps += 100;
+      queueMicrotask(() => {
+        steps += 100;
+      });
+    });
+  } else if (kind === "timer") {
+    setTimeout(
+      () => {
+        steps += 1000;
+        void more();
+      },
+      0,
+    );
+  } else if (kind === "task") {
+    void spawn(more());
+  } else if (kind === "cycle") {
+    void leaves("promise");
+  } else if (kind === "last") {
+    setTimeout(() => console.log("last"), 0);
+  } else if (kind === "never") {
+    void new Promise<void>(() => {}).then(() => {
+      steps += 5000;
+    });
+  }
+}
+
+async function one(kind: string): Promise<number> {
+  void leaves(kind);
+  return 1;
+}
+
+async function main(): Promise<void> {
+  const kinds: [string, number][] = [
+    ["nothing", 1],
+    ["promise", 21],
+    ["microtask", 201],
+    ["timer", 1021],
+    ["task", 21],
+    ["cycle", 22],
+    ["never", 1],
+  ];
+  for (const [kind, all] of kinds) {
+    steps = 0;
+    await spawn(one(kind));
+    // Timers started later fire too.
+    while (steps < all) {
+      await new Promise<void>((r) => setTimeout(r, 1));
+    }
+    console.log(kind, steps);
+  }
+  // At the end of the program's own task.
+  void leaves("last");
+}
+
+await main();

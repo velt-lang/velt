@@ -278,7 +278,7 @@ impl FnLower<'_, '_> {
         }
         self.publish_before_c(x.span);
         let std = self.cx.locs.as_ref().is_some_and(|m| m.is_std(x.span));
-        self.foreign_before_c(std);
+        let had = self.foreign_before_c(std);
         if c.ret == CTy::Struct || structs.iter().any(Option::is_some) {
             let call = super::c_struct_call::StructCall {
                 def,
@@ -287,6 +287,7 @@ impl FnLower<'_, '_> {
                 span: x.span,
             };
             let result = self.c_call_by_value(call, &c, (ctys, cargs, structs));
+            self.foreign_after_c(had);
             self.leave_handles(&handles);
             return result;
         }
@@ -367,12 +368,12 @@ impl FnLower<'_, '_> {
             dest.map(Place::local),
             false,
         );
-        // Before any drop or other call of the statement: `lastOsError()` reads this. Only for a
-        // declaration that asks: it is a call and a store per C call, about 9% of a query that
-        // reads a hundred rows from SQLite, whose failures come back as results.
+        // Before any drop or other call of the statement, for `lastOsError()`. Only where the
+        // declaration asks: it is about 9% of a query that reads a hundred rows from SQLite.
         if c.errno {
             self.capture_errno(&c.library);
         }
+        self.foreign_after_c(had);
         // After `errno` is read: the last leave of a closed handle runs its release, C code.
         self.leave_handles(&handles);
         for (place, t) in written {
@@ -381,7 +382,6 @@ impl FnLower<'_, '_> {
         let Some(d) = dest else {
             return unit();
         };
-        // The result as this declaration types it.
         let mut result = Operand::Copy(Place::local(d));
         if vret != cret {
             result = self.rvalue_temp(cret, Rvalue::Cast(result, cret));

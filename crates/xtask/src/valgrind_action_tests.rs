@@ -158,7 +158,7 @@ fn cached_packages_that_do_not_install_are_replaced() {
 #[test]
 fn ci_and_nightly_install_valgrind_through_the_action() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows");
-    for (file, uses) in [("ci.yml", 2), ("nightly.yml", 3)] {
+    for (file, uses) in [("ci.yml", 3), ("nightly.yml", 3)] {
         let text = std::fs::read_to_string(dir.join(file)).unwrap();
         let direct: Vec<&str> = text
             .lines()

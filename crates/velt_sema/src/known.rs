@@ -231,7 +231,8 @@ impl Ctx<'_> {
     }
 
     /// An ADT exported by the prelude under `name`, or the compiler hook class with qualified
-    /// name `name` (`velt_common::std_hook!`).
+    /// name `name` (`velt_common::std_hook!`). By units std's unit has it whatever the program names:
+    /// whether the program has a class is [`Self::loads_adt`]'s to say.
     pub fn prelude_adt(&self, name: &str) -> Option<DefId> {
         let found = match self.prelude.get(name) {
             Some(it) => Some(*it),

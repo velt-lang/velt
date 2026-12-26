@@ -18,6 +18,7 @@ impl Ctx<'_> {
         crate::check_work::add_source_list();
         let mut sources = self.object_impls.sources.clone();
         sources.extend(self.object_impls.views.classes.iter().copied());
+        self.own_sources(&mut sources);
         sources.extend(self.noted_subclasses());
         let literal = |cx: &Self, t: TyId| matches!(cx.ty.kind(t), TyKind::Dyn(..));
         if sources
@@ -46,8 +47,10 @@ impl Ctx<'_> {
     /// whose values are converted to `any`, or one that extends it: `ctx as unknown as Marked` of
     /// a `ctx: Ctx` views the object `ctx` is.
     fn iface_objects(&mut self) -> Vec<TyId> {
-        let ifaces: FxHashSet<DefId> = (self.object_impls.views.ifaces.iter())
-            .filter_map(|&t| match self.ty.kind(t) {
+        let mut ifaces = self.object_impls.views.ifaces.clone();
+        self.own_sources(&mut ifaces);
+        let ifaces: FxHashSet<DefId> = (ifaces.into_iter())
+            .filter_map(|t| match self.ty.kind(t) {
                 TyKind::Dyn(i, _) => Some(*i),
                 _ => None,
             })
@@ -298,20 +301,18 @@ impl Ctx<'_> {
             return (false, false);
         };
         let d = *d;
-        if self.view_class(t) {
+        // A literal's accessors are functions in its fields: asked for those first, as it may be a
+        // class too (one whose methods use `this`).
+        if !self.literal_structs.contains(&d) {
             let field = |a: &crate::defs::AdtInfo| a.fields.iter().any(|f| f.name == name);
-            if self.adt(d).is_some_and(field) {
+            if !self.view_class(t) || self.adt(d).is_some_and(field) {
                 return (false, false);
             }
             let members = self.class_members(t);
             let own = members.iter().find(|m| m.0 == name);
             return own.map_or((false, false), |m| (m.1.is_some(), m.2.is_some()));
         }
-        let d = &d;
-        if !self.literal_structs.contains(d) {
-            return (false, false);
-        }
-        let iface = (self.adt(*d))
+        let iface = (self.adt(d))
             .and_then(|a| a.implements.first())
             .and_then(|b| self.iface(b.iface));
         iface.map_or((false, false), |i| {

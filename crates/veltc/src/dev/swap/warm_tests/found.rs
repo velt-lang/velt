@@ -159,6 +159,49 @@ fn an_edit_that_needs_another_round_refuses() {
     }
 }
 
+/// A function made once for all the bodies that list the keys of a type is the edited body's, the
+/// first that did: the others' call would reach none.
+#[test]
+fn the_first_body_that_lists_a_type_is_checked_with_the_others() {
+    let src = "type Wide = { a?: string; b?: number };
+function first(w: Wide): number { return Object.entries(w).length + 1; }
+function second(w: Wide): string { return Object.entries(w).map(([k, v]) => k + String(v)).join(); }
+function main() { const w: Wide = { a: \"x\" }; (w as any).c = 1; console.log(first(w), second(w)); }
+";
+    refused(
+        &edit(src, "length + 1", "length * 2 + 1"),
+        "the first to need",
+    );
+}
+
+/// The function that makes a function type of an `any` has the place of the first conversion to it: an
+/// edit that writes one in an earlier body gives it another place, and one in a later body doesn't.
+#[test]
+fn a_function_type_first_converted_to_in_an_earlier_body() {
+    let src = "interface Module { default: () => string; [key: string]: any }
+function early(m: any): string { let s = \"e\"; try { s += \"x\"; } catch { s += \"c\"; } return s; }
+function middle(m: any): string { let s = \"m\"; try { s += (m as Module).default(); } catch { s += \"c\"; } return s; }
+function late(m: any): string { let s = \"l\"; try { s += \"y\"; } catch { s += \"c\"; } return s; }
+function main() { const m: any = { default: () => \"d\", x: 1 }; console.log(early(m), middle(m), late(m)); }
+";
+    // (The `try` keeps what the function throws as it was, which another edit is refused for.)
+    refused(
+        &edit(src, "s += \"x\";", "s += (m as Module).default();"),
+        "first converted to",
+    );
+    let later = edit(src, "s += \"y\";", "s += (m as Module).default();");
+    assert!(matches!(later[0], Reload::Warm), "{later:?}");
+    // The same of a body that an earlier save changed, and of two bodies changed in one save (each
+    // warm version is compared with the cold one).
+    let other = src.replace("s += \"x\";", "s += \"xx\";");
+    let first = src.replace("s += \"x\";", "s += (m as Module).default();");
+    let out = reloads(src, &[other, first.clone()]);
+    assert!(matches!(out[0], Reload::Warm), "{out:?}");
+    refused(&out[1..], "first converted to");
+    let both = first.replace("let s = \"m\";", "let s = \"mm\";");
+    reloads(src, &[both, src.to_string()]);
+}
+
 /// The parser's warnings (a line that goes on with the one before) are the edited file's as it is
 /// now, and are said again after each save.
 #[test]
@@ -234,6 +277,7 @@ fn random_edits_that_once_gave_another_program_give_the_cold_one() {
         ("any_text_lists", 605, 10),
         ("any_union_cast_own_code", 576, 6),
         ("class_ctor_name_compare", 1154, 6),
+        ("index_signature_named_any", 2653, 6),
         ("spread_in_written_type_passed", 4845, 10),
     ] {
         let ((w, _), ..) = random_edits(name, seed, edits, false).expect("it keeps its check");

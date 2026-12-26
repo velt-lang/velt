@@ -38,7 +38,7 @@ function del<K extends Comparable<K>>(p: Pool<K, i64>, key: K): bool {
     return false;
   }
   const edge = isEdge(p, key, win);
-  removeAt(p, leaf, s);
+  removeAt(p, leaf, s, p.paths);
   if (edge || p.size == 0) {
     afterRemove(p);
   }

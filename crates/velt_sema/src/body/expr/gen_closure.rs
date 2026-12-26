@@ -257,6 +257,7 @@ impl FnCx<'_, '_> {
         let parent = self.outer.pop().expect("ICE: closure frame");
         self.finish_using_shares();
         let frame = std::mem::replace(&mut self.f, parent);
+        self.note_closure(def, &frame);
         self.no_captured_generators(&frame);
         let captures = self.capture_modes(&frame, span);
         let clause = sig
