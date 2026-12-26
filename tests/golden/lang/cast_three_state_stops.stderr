@@ -1,1 +1,1 @@
-panic: TypeError: type assertion failed: the value is undefined
+Uncaught TypeError: type assertion failed: the value is undefined
