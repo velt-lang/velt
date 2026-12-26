@@ -32,17 +32,19 @@ mod prebuilt_object;
 mod prebuilt_pair;
 mod select;
 mod serve;
+mod share;
 pub(crate) mod shipped;
 pub(super) mod stage;
 mod statics;
 mod turn;
 
-pub(super) use prebuilt::{found as prebuilt_found, link as prebuilt_link};
 pub(crate) use prebuilt::{
-    library_entries as prebuilt_library_entries, library_file_changed,
-    library_files as prebuilt_library_files, library_waits, link_library as prebuilt_link_library,
-    say_link as prebuilt_say_link, warm as prebuilt_warm, Finder, Found, SAY as PREBUILT_SAY,
+    decline_library, library_entries as prebuilt_library_entries, library_file_changed,
+    library_files as prebuilt_library_files, library_runs, library_waits,
+    link_library as prebuilt_link_library, say_link as prebuilt_say_link, warm as prebuilt_warm,
+    Finder, Found, SAY as PREBUILT_SAY,
 };
+pub(super) use prebuilt::{found as prebuilt_found, link as prebuilt_link};
 pub(super) use prebuilt_object::export_calls_out as prebuilt_export_calls_out;
 pub(crate) use shipped::ship as prebuilt_ship;
 
@@ -76,7 +78,11 @@ pub(super) enum Use {
     Off,
     /// [`split`] and [`link`] (`VELT_STD_OBJECT=1`).
     Release,
-    /// A release build's default, [`no_inline::serve`]: only what std marks `@noInline`.
+    /// A release build's default: the prebuilt hook modules' objects (`prebuilt`) and no function
+    /// kept for itself. Which of those there are depends on what the cache was filled with, and a
+    /// release program must not (#7417).
+    Hooks,
+    /// [`no_inline::serve`] (`VELT_STD_OBJECT=noinline`): only what std marks `@noInline`.
     NoInline,
     /// [`serve::serve`].
     Debug,
@@ -88,8 +94,9 @@ pub(super) enum Use {
 /// (`commands::host`).
 ///
 /// Release builds: by LLVM without debug info (the cached objects carry no line info, and the
-/// cache holds LLVM's code); with `VELT_STD_OBJECT=1` every function the cache serves, unless
-/// `VELT_STD_OBJECT=0` those std marks `@noInline`. Debug builds: unless `VELT_STD_OBJECT=0`,
+/// cache holds LLVM's code); with `VELT_STD_OBJECT=1` every function the cache serves, with
+/// `noinline` those std marks `@noInline`, by default the prebuilt hook modules alone, and with
+/// `0` nothing. Debug builds: unless `VELT_STD_OBJECT=0`,
 /// with either backend and with `-g`: stepping stays in the program's own code, as the objects
 /// have no lines to step through. WebAssembly has no objects to find: its programs compile
 /// everything (unless `VELT_STD_OBJECT=1`).
@@ -109,7 +116,8 @@ pub(super) fn wanted(opts: &BuildOptions) -> Use {
             Ok("1") => Use::Release,
             Ok("0") => Use::Off,
             _ if wasm => Use::Off,
-            _ => Use::NoInline,
+            Ok("noinline") => Use::NoInline,
+            _ => Use::Hooks,
         };
     }
     match setting.is_ok_and(|v| v == "0") || velt_codegen_llvm::is_wasm(&opts.target()) {
@@ -188,9 +196,10 @@ impl Place {
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 
-    /// Link (or copy) the cached file `from` in as object `n`.
-    fn put(&self, n: usize, from: &std::path::Path) -> Result<PathBuf, String> {
-        self.put_named(&n.to_string(), from)
+    /// Link (or copy) the cached file `from` in as object `n`: of one in two versions, that for a
+    /// program that `catches` panics or doesn't (`prebuilt_pair`).
+    fn put(&self, n: usize, from: &std::path::Path, catches: bool) -> Result<PathBuf, String> {
+        prebuilt_pair::put_one(self, &n.to_string(), from, catches)
     }
 
     /// Write `object` as object `name`.
@@ -404,6 +413,7 @@ fn link_with(
     place: &Place,
 ) -> Result<Linked, String> {
     let mut out = Linked::default();
+    let catches = prebuilt_pair::catches(program);
     place.clear();
     // What the program still calls, and what those objects call in turn.
     let mut needed: HashSet<&str> = (program.funcs.iter())
@@ -436,7 +446,8 @@ fn link_with(
             Object::Found(key) => {
                 let path = (cache.path_of(KIND, &key))
                     .ok_or_else(|| format!("{}: no longer in the cache", entry.symbol))?;
-                out.objects.push(place.put(out.objects.len(), &path)?);
+                out.objects
+                    .push(place.put(out.objects.len(), &path, catches)?);
                 out.hits += 1;
             }
             Object::Compile(key, alone) => {
@@ -450,7 +461,8 @@ fn link_with(
         let object = object.map_err(|e| format!("{symbol}: {e}"))?;
         let path = compile::store(cache, key, &object)
             .ok_or_else(|| format!("{symbol}: its object could not be stored"))?;
-        out.objects.push(place.put(out.objects.len(), &path)?);
+        out.objects
+            .push(place.put(out.objects.len(), &path, catches)?);
         out.misses += 1;
     }
     Ok(out)
@@ -646,11 +658,11 @@ mod tests {
         };
         let (a, b) = (file("a"), file("b"));
         let read = |p: &std::path::Path| std::fs::read_to_string(p).unwrap();
-        let first = place.put(0, &a).unwrap();
+        let first = place.put_named("0", &a).unwrap();
         assert_eq!(first, place.dir.join("0.o"));
-        assert_eq!(read(&place.put(1, &a).unwrap()), "a");
-        assert_eq!(read(&place.put(0, &b).unwrap()), "b");
+        assert_eq!(read(&place.put_named("1", &a).unwrap()), "a");
+        assert_eq!(read(&place.put_named("0", &b).unwrap()), "b");
         assert_eq!((read(&a), read(&b)), ("a".into(), "b".into()));
-        assert!(place.put(2, &tmp.path().join("gone")).is_err());
+        assert!(place.put_named("2", &tmp.path().join("gone")).is_err());
     }
 }

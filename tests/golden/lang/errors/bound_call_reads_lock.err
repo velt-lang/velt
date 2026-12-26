@@ -1,0 +1,8 @@
+bound_call_reads_lock.velt:13:21: error: `Mutex<Topic>` is read here without its lock (printed, formatted or converted to `any` through a type parameter)
+  = note: a value holding a lock is read only under it (`with`): pass what a callback returns instead
+
+bound_call_reads_lock.velt:15:17: error: `Box<Mutex<Topic>>` is read here without its lock (printed, formatted or converted to `any` through a type parameter)
+  = note: a value holding a lock is read only under it (`with`): pass what a callback returns instead
+
+bound_call_reads_lock.velt:15:17: error: `Mutex<Topic>` is read here without its lock (printed, formatted or converted to `any` through a type parameter)
+  = note: a value holding a lock is read only under it (`with`): pass what a callback returns instead

@@ -1,0 +1,43 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// A table of functions a module fills before the install, which the installed code calls (E2,
+// #5224): storing a function that changes what it is given runs none of it, so the table changes
+// at no other time.
+import { installOnWorkers } from "velt/task";
+
+interface Context {
+  body: string;
+}
+
+const routes = new Map<string, (ctx: Context) => void>();
+const after: ((ctx: Context, n: number) => void)[] = [];
+
+function hello(ctx: Context): void {
+  ctx.body = "hello";
+}
+
+function add<T extends Context>(ctx: T, n: number): void {
+  ctx.body += n;
+}
+
+routes.set("/", hello);
+routes.set("/bye", (ctx) => {
+  ctx.body = "bye";
+});
+after.push(add);
+
+async function main() {
+  const inst = installOnWorkers((path: string): string => {
+    const ctx: Context = { body: "" };
+    routes.get(path)!(ctx);
+    for (const f of after) {
+      f(ctx, 1);
+    }
+    return ctx.body;
+  });
+  for (const path of ["/", "/bye"]) {
+    console.log(await inst.spawnOn(0, async (f: (path: string) => string) => f(path)));
+  }
+}
+
+main();

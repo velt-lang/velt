@@ -15,7 +15,8 @@ use crate::ownership::local_closures::walk::{self, Visit};
 
 use super::gives::parts;
 use super::graph::{Boundary, Graph, Node, To};
-use super::holds::captured;
+use super::holds::{captured, library_fn};
+use super::reach::constructor;
 use super::why::Why;
 use super::{Crossing, Propagation, ValueInstall, CROSSES};
 
@@ -107,6 +108,26 @@ pub(super) fn named_installs(
     (out, calls)
 }
 
+/// An error names an install of the program's: one inside std (`installOnWorkers`'s own body), what
+/// is known of a value of any type, says nothing to the reader.
+pub(super) fn labels_in_program(cx: &mut Ctx) {
+    let in_std = |cx: &Ctx, s: Span| (cx.modules.iter()).any(|m| m.is_std && m.file == s.file);
+    let installs = (cx.crossing_callbacks.iter())
+        .filter(|x| x.installed)
+        .map(|x| x.at);
+    let first = (cx.value_installs.iter().map(|x| x.at).chain(installs))
+        .filter(|&s| !in_std(cx, s))
+        .min_by_key(|s| (s.file.0, s.lo));
+    let Some(first) = first else { return };
+    let mut list = std::mem::take(&mut cx.crossing_callbacks);
+    for x in list.iter_mut().filter(|x| x.installed) {
+        if in_std(cx, x.at) {
+            x.at = first;
+        }
+    }
+    cx.crossing_callbacks = list;
+}
+
 /// Adds the functions given to the installing calls that `code` walks over, in function body `body`
 /// (none: in an initializer), with where they are installed; the calls.
 fn installs(
@@ -126,10 +147,7 @@ fn installs(
     code(&mut calls);
     let value = |(at, args): &(Span, Vec<Expr>)| {
         let mut types = vec![];
-        let mut lets = Lets::default();
-        if let Some(b) = body {
-            walk::block(b, &mut lets);
-        }
+        let lets = body.map(|b| Lets::of(cx, b)).unwrap_or_default();
         for a in args {
             parts(a, &mut |x| {
                 if !lets.names_fn(cx, x) {
@@ -211,10 +229,7 @@ struct Fns<'a, 'm> {
 impl Fns<'_, '_> {
     /// Those of `values`, expressions of function body `body` (none: of an initializer).
     fn values(&mut self, values: &[Expr], body: Option<&Block>) {
-        let mut lets = Lets::default();
-        if let Some(b) = body {
-            walk::block(b, &mut lets);
-        }
+        let mut lets = body.map(|b| Lets::of(self.cx, b)).unwrap_or_default();
         values.iter().for_each(|e| self.value(e, &mut lets));
     }
 
@@ -259,7 +274,7 @@ impl Fns<'_, '_> {
 }
 
 /// The values a function body returns.
-struct Returned(Vec<Expr>);
+pub(super) struct Returned(pub(super) Vec<Expr>);
 
 impl Visit for Returned {
     fn stmt(&mut self, s: &Stmt) {
@@ -271,12 +286,38 @@ impl Visit for Returned {
 
 /// What the variables of a function body are declared with, and those assigned later.
 #[derive(Default)]
-struct Lets {
+pub(super) struct Lets {
     made: Vec<(LocalId, Expr)>,
     assigned: Vec<LocalId>,
+    closures: Vec<DefId>,
 }
 
 impl Lets {
+    /// Those of body `b`, what its closures assign (`xs.forEach((x) => { g = x; })`) counted.
+    pub(super) fn of(cx: &Ctx, b: &Block) -> Lets {
+        let mut lets = Lets::default();
+        walk::block(b, &mut lets);
+        for k in std::mem::take(&mut lets.closures) {
+            if let Some(Def::Fn(f)) = &cx.defs[k.0 as usize] {
+                if !f.captures.is_empty() {
+                    let inner = Lets::of(cx, &f.body.block).assigned;
+                    let given = f.captures.iter().filter(|c| inner.contains(&c.inner));
+                    lets.assigned.extend(given.map(|c| c.outer));
+                }
+            }
+        }
+        lets
+    }
+
+    /// What variable `l` holds, when it is declared once and never assigned.
+    pub(super) fn only(&self, l: LocalId) -> Option<&Expr> {
+        let mut made = self.made.iter().filter(|(x, _)| *x == l);
+        match (made.next(), made.next()) {
+            (Some((_, init)), None) if !self.assigned.contains(&l) => Some(init),
+            _ => None,
+        }
+    }
+
     /// Is `e` a function known by where it is written: a literal, a declared function, or a
     /// variable or constant that only ever holds one?
     fn names_fn(&self, cx: &Ctx, e: &Expr) -> bool {
@@ -318,6 +359,66 @@ impl Visit for Lets {
             if let E::Local(l, _) = place.kind {
                 self.assigned.push(l);
             }
+        }
+        if let E::Closure(k) = e.kind {
+            self.closures.push(k);
+        }
+    }
+}
+
+/// The functions of packages that may install a value on the workers: those that call
+/// `installOnWorkers`, and those that name one of these.
+pub(super) fn installers(cx: &Ctx) -> FxHashSet<DefId> {
+    let mut out: FxHashSet<DefId> = FxHashSet::default();
+    let mut uses: Vec<(DefId, Vec<DefId>)> = vec![];
+    for d in cx.unit_fns() {
+        let info = cx.fn_info(d);
+        if !library_fn(cx, d) || cx.modules[info.module].is_std {
+            continue;
+        }
+        if let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] {
+            let mut named = Named { cx, out: vec![] };
+            walk::block(&f.body.block, &mut named);
+            let installs = |&g: &DefId| {
+                cx.try_fn(g)
+                    .is_some_and(|i| i.name == "std/task/install::installOnWorkers")
+            };
+            if named.out.iter().any(installs) {
+                out.insert(d);
+            }
+            uses.push((d, named.out));
+        }
+    }
+    loop {
+        let before = out.len();
+        for (d, named) in &uses {
+            if named.iter().any(|g| out.contains(g)) {
+                out.insert(*d);
+            }
+        }
+        if out.len() == before {
+            return out;
+        }
+    }
+}
+
+/// The functions a body names or makes.
+struct Named<'a, 'm> {
+    cx: &'a Ctx<'m>,
+    out: Vec<DefId>,
+}
+
+impl Visit for Named<'_, '_> {
+    fn expr(&mut self, e: &Expr) {
+        match &e.kind {
+            E::Call {
+                callee: Callee::Def(d, _),
+                ..
+            }
+            | E::Closure(d)
+            | E::FnRef(d, _) => self.out.push(*d),
+            E::New { def, .. } => self.out.extend(constructor(self.cx, *def)),
+            _ => {}
         }
     }
 }

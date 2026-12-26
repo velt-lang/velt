@@ -1,0 +1,32 @@
+a true
+300 true false
+v65,,v211
+299 0
+3:v219,4:v292,5:v65
+200 1,2,4,5
+20 1,2,3
+1 2
+1,2,3
+old1,new11,new12,new13
+get 0 true 0
+get 3 true 3
+get 500 true 500
+set 0 true 0
+set 3 true 3
+set 500 true 500
+delete 0 true 0
+delete 3 true 3
+delete 500 true 500
+range 0 true 0
+range 3 true 3
+range 500 true 500
+tied get true 0
+tied set true 0
+tied delete true 0
+tied floor true 0
+get in a set 500 true
+set in a set true
+delete in a set true
+get in a delete 300 true
+set in a delete true
+delete in a delete true

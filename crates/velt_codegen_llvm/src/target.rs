@@ -46,6 +46,9 @@ pub(crate) struct Target {
     /// The object is one the link takes parts of ([`crate::emit_parts_object`]): a section per
     /// function and per constant on every system, and code for size.
     pub parts: bool,
+    /// The object gets a section per constant, beside [`Target::function_sections`]
+    /// ([`crate::emit_hook_object`]).
+    pub data_sections: bool,
 }
 
 /// Validate `target` (empty / `native` / `host` = the host triple).
@@ -65,6 +68,7 @@ pub(crate) fn normalize(target: &str) -> CodegenResult<Target> {
             half_ops: crate::clang::HalfOps::default(),
             lanes: false,
             parts: false,
+            data_sections: false,
         });
     }
     let mut parts = triple.split('-');
@@ -90,6 +94,7 @@ pub(crate) fn normalize(target: &str) -> CodegenResult<Target> {
             half_ops: default_half_ops(os, arch),
             lanes: true,
             parts: false,
+            data_sections: false,
             triple,
             os,
             cpu: None,
