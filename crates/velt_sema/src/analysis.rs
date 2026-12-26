@@ -25,7 +25,7 @@ pub(crate) fn analyze(
         before_generated(cx);
         generated_phase(cx);
         // What the phase demanded last; nothing when it had no generated code to check.
-        cx.kept_demand = cx.gen.binding.last_found.clone();
+        cx.for_reload.kept_demand = cx.gen.binding.last_found.clone();
         kept::stash(cx);
         analyze_after_phase(cx);
     } else {
@@ -129,8 +129,8 @@ fn before_generated(cx: &mut ctx::Ctx) {
 
 /// Would [`before_generated`] make something else of the bodies as they are now?
 pub(crate) fn before_generated_differs(cx: &mut ctx::Ctx) -> bool {
-    crate::any_defaults::method_calls::called(cx) != cx.any_called_methods
-        || key_order_writes::dynamic_orders(cx) != cx.dynamic_orders
+    crate::any_defaults::method_calls::called(cx) != cx.for_reload.any_called_methods
+        || key_order_writes::dynamic_orders(cx) != cx.for_reload.dynamic_orders
 }
 
 /// The generated code collected, checked and bound ([`generated::phase`]).
@@ -236,6 +236,7 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     });
     timings::pass("replaced_holders::check", || replaced_holders::check(cx));
     timings::pass("gpu::check", || crate::gpu::check(cx));
+    kept_const_reads::at_uses(cx);
     cx.module_slots = module_state::order(cx);
     // Over the std code the program has, in one context too (`lazy_std::program_walk`, #5128).
     timings::pass("module_state::check_locked_access", || {
@@ -306,6 +307,9 @@ fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::U
     });
     timings::pass("ownership::check_spawned_changes", || {
         ownership::check_spawned_changes(cx)
+    });
+    timings::pass("ownership::check_changes_after_handover", || {
+        ownership::check_changes_after_handover(cx)
     });
     let weak = timings::pass("ownership::check_locked", || ownership::check_locked(cx));
     timings::pass("ownership::record_changed_captures", || {

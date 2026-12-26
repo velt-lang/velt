@@ -53,7 +53,9 @@ mod tuple_conversions;
 mod units_defs;
 
 pub(crate) use record_conversions::record_args;
-pub(crate) use record_conversions::{converts_to_record, holds_string_record_once};
+pub(crate) use record_conversions::{
+    converts_to_record, holds_string_record_once, params_reach_record,
+};
 use sched_lists::SCHED_CELL_HOOKS;
 pub(crate) use sched_lists::{HOST_HOOKS, SCHED_HOOKS};
 
@@ -72,10 +74,10 @@ pub(crate) use units_defs::{
 };
 
 pub(crate) use live::{
-    assume, demanded as hooks_demanded, finish as finish_live, first_loaded, forget_walk,
-    has_keyed_types, live_defs, live_keepers, mark_hook, methods_by_owner, prepare_walk,
-    program_walk, reach_again, std_then_program, too_late, units_live_set, walk_base, walk_throws,
-    walks, Assumed, UnitsWalked,
+    ask_hook, assume, demanded as hooks_demanded, finish as finish_live, first_loaded, forget_walk,
+    has_keyed_types, live_defs, live_keepers, methods_by_owner, prepare_walk, program_walk,
+    reach_again, std_then_program, too_late, units_live_set, walk_base, walk_throws, walks,
+    Assumed, UnitsWalk,
 };
 
 /// Is `d` live (for the passes after [`finish_live`])? Lowering builds only live definitions (a
@@ -244,9 +246,14 @@ pub(crate) struct Lazy {
     modules: Vec<Mode>,
     /// Per class: the classes that extend it directly.
     subclasses: FxHashMap<DefId, Vec<DefId>>,
+    /// The hooks the bodies checked asked for ([`ask_hook`]), by their index in the table.
+    asked_hooks: Vec<usize>,
     /// Does checked code of a non-std module give a type parameter a type holding a record with
     /// string keys (`record_conversions::gives_record`)?
     user_record: bool,
+    /// Does it give one of the program's own generic functions or classes such a type
+    /// (`record_conversions::note_given`)?
+    own_record: bool,
     /// Does checked code of a non-std module convert a value of a type parameter to or from an
     /// `any` (`<T>(x: any): T`), which may be a record at run time?
     generic_any: bool,
@@ -316,6 +323,11 @@ impl Lazy {
         self.live.finishing
     }
 
+    /// Forgets the hooks the bodies checked so far asked for ([`ask_hook`]): a finished unit's.
+    pub(crate) fn forget_asked(&mut self) {
+        self.asked_hooks.clear();
+    }
+
     /// On, unless `VELT_CHECK_ALL_STD` is set; the editor's analysis turns it off.
     pub(crate) fn new() -> Lazy {
         Lazy {
@@ -324,8 +336,10 @@ impl Lazy {
             jit: false,
             check_only: false,
             modules: vec![],
+            asked_hooks: vec![],
             subclasses: FxHashMap::default(),
             user_record: false,
+            own_record: false,
             generic_any: false,
             record_conversion: false,
             no_string_record: FxHashSet::default(),
@@ -522,11 +536,14 @@ pub(crate) fn reach(cx: &mut Ctx) {
         }
         // A std function C calls (`@export`) is live though no checked code refers to it; in a
         // walk of std's unit, only once its module is loaded, as in lazy std (`loaded_for`).
-        found.extend(
-            (cx.c_exports.iter())
-                .map(|e| e.def)
-                .filter(|&d| live::loaded_for(cx, d, None) && !crate::std_known::unseen(cx, d)),
-        );
+        let mut exported: FxHashSet<DefId> = (cx.c_exports.iter())
+            .map(|e| e.def)
+            .filter(|&d| live::loaded_for(cx, d, None) && !crate::std_known::unseen(cx, d))
+            .collect();
+        crate::entries::leave_exports(cx, &mut exported);
+        let from = found.len();
+        found.extend(exported);
+        found[from..].sort_unstable();
         if lowers {
             sched_hooks(cx, &mut found);
             module_hooks(cx, &mut found);
@@ -715,7 +732,7 @@ mod tests;
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     Lazy {
-        on, check_all, jit, check_only, modules, subclasses, user_record, generic_any,
+        on, check_all, jit, check_only, modules, asked_hooks, subclasses, user_record, own_record, generic_any,
         record_conversion, no_string_record, record_hooks, sched_hooks, cpu_hook, string_core, float_text, dyn_held,
         dyn_generic, dyn_array, cycle_closed, cycle_seen, cycles, live, stubs, printable, module_hooks,
         share_off_hooks, literal_this_names, literal_boxed_seen, literal_method_hook,

@@ -9,12 +9,13 @@ import {
   holdsNull,
   nullAs,
   share,
+  slotSize,
 } from "velt/lang/intrinsics";
 import { MAP_LIVE_AT, MAP_LIVE_POSITIONS } from "velt/lang/hooks/keys";
 import { equalByContent, equalByFields } from "velt/lang/equal/generated";
 import { bitAt, pushEntry, pushNullEntry, pushShared } from "velt/lang/map/slots";
 import { FIB, POS_MASK } from "velt/lang/map/layout";
-import { isGone } from "velt/lang/map/gone";
+import { isGone, STRING_BYTES } from "velt/lang/map/gone";
 import { mapPlaceOf } from "velt/lang/map/spread";
 
 /**
@@ -125,7 +126,9 @@ export function mapLiveNull<K, V>(m: Map<K, V>, e: usize): bool {
   if (m.dead == 0) {
     return true;
   }
-  if (holdsString(m.entryKeys[e]) && !holdsDynamic(m.entryKeys[e])) {
+  if (
+    holdsString(m.entryKeys[e]) && !holdsDynamic(m.entryKeys[e]) && slotSize<K>() == STRING_BYTES
+  ) {
     return !isGone(m.entryKeys[e]);
   }
   const mask = m.slots.length - 1;

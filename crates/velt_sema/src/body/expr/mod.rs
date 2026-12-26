@@ -195,6 +195,7 @@ mod gen_closure;
 mod gen_value;
 mod generator_widen;
 pub(crate) use dynamic_fn_throws::DynFnState;
+mod generic_closure_type;
 mod generic_conversions;
 pub(crate) mod generic_instance;
 mod generic_member;
@@ -450,6 +451,7 @@ mod union_view;
 mod union_write;
 mod unique_symbol_eq;
 mod unset_tests;
+mod update;
 mod value_of;
 mod viewed_elements;
 pub(crate) mod virtual_defaults;
@@ -458,6 +460,7 @@ mod widen_fresh;
 pub(crate) mod widening_consts;
 pub(crate) mod wrapped_args;
 pub(crate) mod written_literals;
+pub(crate) use written_literals::found_again as arrays_written_again;
 mod written_order;
 
 use velt_common::Span;
@@ -476,7 +479,6 @@ pub(crate) use key_tests::decide as key_reads_decide;
 pub use key_tests::{KeyBodies, KeyBody, KeyUse};
 pub(crate) use native_handle_args::CCall;
 pub(crate) use optional_chain::in_optional_chain;
-pub(crate) use written_literals::edited as written_literals_edited;
 
 impl FnCx<'_, '_> {
     fn unsupported_expr(&mut self, what: &str, span: Span) -> hir::Expr {
