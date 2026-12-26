@@ -669,12 +669,12 @@ fn std_supports_by_units_what_it_does_whole() {
     assert!(said.into_inner() > 0, "no golden was refused anything");
 }
 
-/// What a program gets that sets nothing: std's unit from the disk `velt cache warm` left it on,
-/// where that costs less than a whole check. A small program is checked whole whatever it does, so
+/// What a program gets with `VELT_UNITS=auto`: std's unit from the disk `velt cache warm` left it on,
+/// where that costs less than a whole check. With nothing set none goes by units. A small program is checked whole whatever it does, so
 /// these load much of std (a `Response`) beside a `Proxy`, whose target has the class `constructor`
 /// gives, and whose `has` trap is asked for each field of a descriptor.
 #[test]
-fn a_program_that_sets_nothing_has_the_unit_and_node_s_answers_of_a_proxy() {
+fn a_program_that_asks_for_it_has_the_unit_and_node_s_answers_of_a_proxy() {
     let dir = test_dir::TestDir::new();
     let (file, disk) = (dir.path().join("main.velt"), dir.path().join("units"));
     let velt = |args: &[&str], mode: Option<&str>| {
@@ -713,13 +713,15 @@ fn a_program_that_sets_nothing_has_the_unit_and_node_s_answers_of_a_proxy() {
         let src = format!("{program}console.log(await new Response(\"read\").text());\n");
         std::fs::write(&file, &src).unwrap();
         let want = format!("{prints}read\n");
-        let (out, said) = velt(&["run", "main.velt"], None);
+        let (out, said) = velt(&["run", "main.velt"], Some("auto"));
         assert!(
             said.contains("std's unit loaded from disk"),
             "{src}\n{said}"
         );
         assert_eq!(out, want, "{src}");
-        assert_eq!(velt(&["run", "main.velt"], Some("off")).0, want, "{src}");
+        let (out, said) = velt(&["run", "main.velt"], None);
+        assert!(!said.contains("loaded from disk"), "{src}\n{said}");
+        assert_eq!(out, want, "{src}");
     }
 }
 
