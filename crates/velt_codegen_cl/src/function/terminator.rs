@@ -82,6 +82,9 @@ impl Translator<'_, '_> {
     }
 
     fn ret(&mut self, op: &Operand) -> CodegenResult<()> {
+        if let (Some(notes), Some(started)) = (self.notes(), self.noting) {
+            notes.end(&mut self.builder, started);
+        }
         let ret = self.function.ret;
         if ret == Ty::Unit {
             self.builder.ins().return_(&[]);
@@ -120,6 +123,9 @@ impl Translator<'_, '_> {
     ) -> CodegenResult<()> {
         if self.resume(callee)? {
             return Ok(());
+        }
+        if let Some(notes) = self.notes().filter(|n| n.code.goes_on(callee)) {
+            notes.goes_on(&mut self.builder);
         }
         let (params, ret) = self.callee_signature(callee)?;
         let mut values = Vec::with_capacity(args.len());

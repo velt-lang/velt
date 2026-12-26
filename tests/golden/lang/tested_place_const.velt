@@ -1,0 +1,114 @@
+// A `const` that reads a tested field or element holds what is there where something since the
+// test may have given the place another value: of another type, another literal, one of several
+// types a test left, or by the caller of a generator between two of its values.
+function text(s: string): string {
+  return `<${s}>`;
+}
+function either(v: string | number): string {
+  return `(${v})`;
+}
+
+class Value {
+  v: string | number = "abc";
+  n: string | number | null = "abc";
+  k: "a" | "b" | null = "a";
+  m: string | number | boolean = "abc";
+  seen = 0;
+  num(b: boolean): void {
+    if (b) {
+      this.v = 5;
+      this.n = 6;
+      this.k = "b";
+      this.m = true;
+    }
+  }
+  look(): void {
+    this.seen++;
+  }
+  type(b: boolean): string {
+    if (typeof this.v !== "string") return "none";
+    this.num(b);
+    const w = this.v;
+    const x = w;
+    const later = () => `${w} ${x}`;
+    return `${w} ${later()} ${typeof w === "string" ? "text" : "other"} ${w === "abc"} ` + x;
+  }
+  nullable(b: boolean): string {
+    if (this.n === null || typeof this.n === "number") return "none";
+    this.num(b);
+    const w = this.n;
+    const x = w;
+    return `${w} ${x} ${w === "abc"}`;
+  }
+  literal(b: boolean): string {
+    if (this.k !== "a") return "none";
+    this.num(b);
+    const w = this.k;
+    return `${w}`;
+  }
+  several(b: boolean): string {
+    if (typeof this.m === "boolean") return "none";
+    this.num(b);
+    const w = this.m;
+    return `${w} ${typeof w === "string" ? "text" : "other"}`;
+  }
+  // The value has the type the test left where that is needed.
+  used(): string {
+    if (typeof this.v !== "string" || this.n === null || typeof this.n === "number") return "none";
+    if (typeof this.m === "boolean" || this.k !== "a") return "none";
+    this.num(false);
+    const v = this.v;
+    const n = this.n;
+    const m = this.m;
+    const k = this.k;
+    const same: typeof n = n;
+    const x = n;
+    const only: "a" = k;
+    return [text(v), text(n), v.length, n.length, x.length, either(m), same.length, only].join(" ");
+  }
+  only(): number {
+    if (typeof this.v !== "string") return 0;
+    this.look();
+    const v = this.v;
+    let t = 0;
+    for (let i = 0; i < v.length; i++) t += v.charCodeAt(i);
+    return t;
+  }
+  // Where the value goes on through another expression, it goes on as what the test left.
+  passed(yes: boolean): string {
+    if (typeof this.v !== "string" || typeof this.m === "boolean") return "none";
+    this.num(false);
+    const w = this.v;
+    const a = w ?? "o";
+    const b = w || "o";
+    const c = w && w;
+    let d = w;
+    d = w;
+    const m = this.m;
+    const o = { m };
+    const l = [m, m];
+    const picked = yes ? m : m;
+    const sizes = [a.length, b.length, c.length, d.length].join("");
+    return [sizes, either(o.m), either(l[0]!), either(picked), either(m!)].join(" ");
+  }
+  *each(): Generator<string> {
+    if (this.n === null) return;
+    yield "first";
+    const w = this.n;
+    yield `${w}`;
+  }
+}
+
+for (const b of [false, true]) {
+  console.log(new Value().type(b));
+  console.log(new Value().nullable(b));
+  console.log(new Value().literal(b));
+  console.log(new Value().several(b));
+}
+const value = new Value();
+console.log(value.used(), value.only());
+console.log(value.passed(true));
+const it = value.each();
+console.log(it.next().value);
+value.n = null;
+console.log(it.next().value);

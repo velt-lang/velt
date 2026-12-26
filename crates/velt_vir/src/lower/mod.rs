@@ -62,6 +62,7 @@ mod any_not_fn;
 mod any_nullish;
 mod any_number;
 mod any_object_fill;
+mod any_object_proto;
 mod any_own;
 mod any_promise_cast;
 mod any_proto_key;
@@ -75,6 +76,7 @@ mod any_rest;
 mod any_same_fn;
 mod any_set;
 mod any_set_site;
+mod any_set_tested;
 mod any_subclass;
 mod any_symbol_fields;
 mod any_threw;
@@ -115,6 +117,7 @@ mod passes;
 mod view_record;
 pub use boxing::CountedSeed;
 pub use kept::{other_types, Delta, KeptLowering, Refused};
+pub use module_slot::{REFRESH, SLOT_INIT};
 use passes::lower_program_kept;
 pub(crate) use passes::{lower_program, lower_program_cycle_sites, lower_program_seeded};
 pub use record::{AskedProgram, FnAsked, RECORDS as RECORDS_ASKED};
@@ -130,6 +133,7 @@ mod c_struct_call;
 mod c_struct_wasm;
 mod c_thunk;
 mod call;
+mod changed_params;
 mod consts;
 use consts::{cfunc, cint, ice, unit};
 mod callee;
@@ -145,11 +149,13 @@ mod class_ids;
 mod class_order;
 mod class_test;
 mod cleanup;
+mod clone_ring;
 mod closure;
 mod closure_assigns;
 mod code_cache;
 mod console;
 mod console_format;
+mod constant_fn;
 mod copied_args;
 mod cpu_checks;
 mod ctor_init;
@@ -253,6 +259,7 @@ mod matching;
 mod math;
 mod module_copy;
 mod module_lock;
+mod module_slot;
 mod module_state;
 mod narrowed_paths;
 mod numbering;
@@ -574,6 +581,9 @@ struct FnLower<'c, 'h> {
     in_any_error_glue: bool,
     /// The return values of this synchronous function left unstarted (async_fn/lazy_return.rs).
     lazy_returns: Vec<*const hir::Expr>,
+    /// The parameters and captures of a function that only returns a call's promise so: nothing
+    /// else is stored in them (async_fn/hand.rs).
+    own_params: Vec<LocalId>,
     /// The next call through `any` lowered is awaited at once, and, in its slot, whether the call
     /// is (any_awaited.rs).
     awaited_call: bool,
@@ -648,6 +658,8 @@ struct FnLower<'c, 'h> {
     /// from this index on (`consume_detached`). Those locals (the temporaries of a `Record`
     /// literal, ...) belong to no function body: declared at their `let` (`declare_init_local`).
     init_locals: Option<u32>,
+    /// The function is one module state slot's initializer (`Work::ModuleSlot`).
+    in_module_slot: bool,
     /// By local, those of that expression that need a drop flag (`FlagScan::flagged_in`).
     init_flagged: Vec<bool>,
     /// Those of that expression a pattern binds without owning them (matching.rs

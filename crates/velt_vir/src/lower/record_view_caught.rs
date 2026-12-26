@@ -30,9 +30,9 @@ impl FnLower<'_, '_> {
             return arm;
         }
         let (get, set) = match self.cx.hir.def(def) {
-            hir::Def::Fn(f) => match f.name.rsplit_once("Record.") {
-                Some((_, velt_common::std_key!(record_get))) => (true, false),
-                Some((_, velt_common::std_key!(record_set))) => (false, true),
+            hir::Def::Fn(f) => match velt_sema::record_traps::record_method(&f.name) {
+                Some(velt_common::std_key!(record_get)) => (true, false),
+                Some(velt_common::std_key!(record_set)) => (false, true),
                 _ => return arm,
             },
             _ => return arm,

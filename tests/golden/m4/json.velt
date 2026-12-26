@@ -19,7 +19,7 @@ function main() {
   }
 
   const v = JSON.parseValue(`{"a":[1,2.5,{"b":null}],"c":true,"s":"x\\ny"}`);
-  console.log(v.get("a")?.at(2)?.get("b")?.isNull() ?? false);
+  console.log(v.get("a")?.at(2)?.get("b") === null);
   console.log(JSON.stringify(v));
   console.log(JSON.stringify([1, 2, 3]), JSON.stringify("q\"uote"));
 }

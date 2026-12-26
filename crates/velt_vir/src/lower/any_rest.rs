@@ -56,8 +56,8 @@ impl FnLower<'_, '_> {
             // A number in an integer element is taken as a fixed parameter takes it
             // (`any_method_params`).
             let v = match lw.any_exact_args {
-                true => lw.any_unbox_written(&ap, elem),
-                false => lw.any_unbox(&ap, any, elem),
+                true => lw.any_unbox_view_kept(&ap, elem),
+                false => lw.any_unbox_view(&ap, any, elem),
             };
             let dst = lw.elem_place(&Place::local(t), k, elem);
             lw.store(dst, v);
