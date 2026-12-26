@@ -318,6 +318,7 @@ impl Ctx<'_> {
             self.fn_sites.found.any_calls_off = true;
             self.any_calls_off_at.get_or_insert((key, t));
         }
+        self.for_reload.any_dropped = true;
         true
     }
 

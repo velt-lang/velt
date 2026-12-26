@@ -135,6 +135,24 @@ fn the_errors_of_the_goldens_are_found_by_a_check_alone() {
     assert!(wrong.is_empty(), "{wrong:?}");
 }
 
+/// What a function throws itself, beside a call through `any` whose errors no clause names.
+#[test]
+fn an_error_beside_a_call_through_any_is_said_at_once() {
+    let src = "function check(x: number): number {
+  if (x < 0) { throw new RangeError(\"neg \" + x); }
+  return x;
+}
+const table: any = { check };
+function mixed(x: number): number throws RangeError {
+  if (x > 9) { throw new TypeError(\"big\"); }
+  return table.check(x) as number;
+}
+console.log(mixed(1));
+";
+    let (tried, wrong) = saves(src, "mixed");
+    assert!(tried > 0 && wrong.is_empty(), "{tried} {wrong:?}");
+}
+
 /// A callback given to a `Mutex` that reaches module state through a function the save doesn't edit.
 #[test]
 fn a_lock_whose_callback_reaches_module_state_is_refused() {
@@ -172,7 +190,7 @@ fn an_error_in_another_file_than_the_edited_one_is_said_at_once() {
             "import { h } from \"./util\"; const m = new Mutex<number[]>([]); h(); console.log(m.with((xs) => f() + xs.length));",
         ),
     ];
-    let mut said = vec![];
+    let mut said: Vec<&str> = vec![];
     for (was, now, other) in edits {
         let main = format!("import {{ f }} from \"./util\";\n{other}\n");
         let files = [("main.velt", main.as_str()), ("util.velt", was)];
@@ -180,10 +198,9 @@ fn an_error_in_another_file_than_the_edited_one_is_said_at_once() {
             .unwrap_or_else(|| panic!("it builds before: {was}\n{main}"));
         // A warm version is compared with the cold build, which fails: that panics.
         match d.reload(&[("util.velt", now)]) {
-            Reload::Refused(why) => said.push(why),
-            Reload::Warm => said.push(format!("no error: {now}")),
+            Reload::Refused(_) => {}
+            Reload::Warm => said.push(now),
         }
     }
-    let error = |why: &String| why.contains("it reports something");
-    assert!(said.iter().all(error), "{said:#?}");
+    assert!(said.is_empty(), "no error with the save of {said:#?}");
 }

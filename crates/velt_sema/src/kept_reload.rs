@@ -105,6 +105,9 @@ pub(crate) struct ForReload {
     /// The functions that reach module state (`module_state::check_locked_access`), where some
     /// callback is run under a lock.
     pub reach_state: std::sync::Arc<rustc_hash::FxHashSet<DefId>>,
+    /// A report of the `any` that calls through `any` throw was dropped (`Ctx::any_call_report`): it
+    /// may stand for an error of the function's own, which the check without that `any` tells.
+    pub any_dropped: bool,
     /// Values are installed on the workers: what an edit changes may be code they run on copies of the
     /// module state, which is looked for in the whole program (`ownership::local_async`).
     pub on_workers: bool,

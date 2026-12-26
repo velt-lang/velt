@@ -182,7 +182,11 @@ pub(crate) fn check<'m>(
     }
     crate::body::lazy_std::adopt_walk(cx);
     let sums = &(cx.unit_sums.clone(), cx.for_reload.reach_state.clone());
+    cx.for_reload.any_dropped = false;
     crate::timings::pass("unit: passes", || crate::analysis::analyze_after_phase(cx));
+    if cx.for_reload.any_dropped {
+        return Err("a call through `any` hides what else the edited function throws".into());
+    }
     if let Some(d) = cx.diags.get(from) {
         return Err(format!("it reports something: {}", d.message));
     }
