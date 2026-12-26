@@ -69,6 +69,7 @@ pub(crate) struct WholeProgram {
     lits: OnceCell<Rc<Literals>>,
     /// The fields some code stores a value that is not new in ([`super::fed::fed_fields`]).
     fed: OnceCell<Option<Rc<FxHashSet<Field>>>>,
+    pub(super) shares: super::passed::Shares,
 }
 
 impl WholeProgram {

@@ -1,0 +1,8 @@
+isolate_app_state_yielded.velt:33:27: error: request handlers change `hall`, but each worker would have its own copy of it
+isolate_app_state_yielded.velt:12:1: `hall` is declared here
+isolate_app_state_yielded.velt:33:27: `s.taken` is written here, in code that runs on every worker
+isolate_app_state_yielded.velt:39:16: the handler is installed on the workers here
+isolate_app_state_yielded.velt:41:28: error: `office` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_yielded.velt:13:1: `office` is declared here
+isolate_app_state_yielded.velt:41:28: `d.taken` is written here, after the install
+isolate_app_state_yielded.velt:39:16: the handler is installed on the workers here, and reads `office`

@@ -1,0 +1,7 @@
+isolate_app_state_late_kept.velt:11:3: error: `cfg` changes after the handler that uses it is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_kept.velt:8:7: `cfg` is declared here
+isolate_app_state_late_kept.velt:11:3: `cfg.v` is written here, after the install
+isolate_app_state_late_kept.velt:10:13: this function is used as a value, which may be called at any time
+isolate_app_state_late_kept.velt:18:14: a handler is installed on the workers here
+  = note: Node keeps one copy for the whole process: the code on the workers would see the change
+  = note: help: make the change itself before the install, not in a function that is kept and called from there, or share the object, `const cfg = shared(new Mutex(new { v: f64 }(…)))` changed with `cfg.with(…)`, or keep what changes in a `shared(...)` or an `Atomic`

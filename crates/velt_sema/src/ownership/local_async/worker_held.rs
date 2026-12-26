@@ -72,17 +72,24 @@ pub(super) fn held(
         if crosses && !generator || !crosses && !seen[n] {
             continue;
         }
-        out.push(Crossing {
-            closure: c,
+        out.push(Crossing::kept(c, at));
+    }
+    out
+}
+
+impl Crossing {
+    /// Closure `closure`, kept where the code installed at `at` may find it.
+    pub(super) fn kept(closure: DefId, at: Span) -> Crossing {
+        Crossing {
+            closure,
             at,
             label: "what the workers run is installed here, and may call it".to_string(),
             made_dyn: None,
             given: None,
             installed: true,
             held: Some(vec![]),
-        });
+        }
     }
-    out
 }
 
 /// Keeps in `list` the kept closures the workers' code may run, with the captures that are the
@@ -91,7 +98,7 @@ pub(super) fn held(
 pub(super) fn check_held(
     cx: &mut Ctx,
     list: &mut Vec<Crossing>,
-    (isolate, roots): (&Isolate, Vec<DefId>),
+    (isolate, roots): (&Isolate, &[DefId]),
     holds: &Holds,
     (lits, uses): (&Literals, &Uses),
 ) {
@@ -100,9 +107,9 @@ pub(super) fn check_held(
     if list.iter().all(|x| x.held.is_none()) {
         return;
     }
-    let parents = &lits.made_in;
+    let parents = holds.parents();
     // What the program runs itself: every function the workers don't, and what those run.
-    let stop: FxHashSet<DefId> = roots.into_iter().collect();
+    let stop: FxHashSet<DefId> = roots.iter().copied().collect();
     let rest: Vec<DefId> = (cx.unit_fns().into_iter())
         .filter(|d| !ran.contains(d))
         .filter(|d| !cx.modules[cx.fn_info(*d).module].is_std)

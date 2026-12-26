@@ -5,6 +5,7 @@
 #![allow(dead_code, unused_imports)]
 
 pub mod hir_walk;
+pub mod installs;
 pub mod process_work;
 pub mod programs;
 

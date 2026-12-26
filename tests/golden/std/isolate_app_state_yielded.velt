@@ -1,0 +1,44 @@
+// #7376: what a generator yields of the app's state is the state itself, not a new value: a
+// handler that changes it, and a change of it after the install, are refused like a change
+// through a function that returns it.
+import { installOnWorkers } from "velt/task";
+
+type Handler = (n: number) => Promise<string>;
+
+class Seat {
+  taken = 0;
+}
+
+const hall: Seat[] = [new Seat(), new Seat()];
+const office: Seat[] = [new Seat()];
+
+function* free(): Generator<Seat> {
+  for (const s of hall) yield s;
+}
+
+function* desks(): Generator<Seat> {
+  yield office[0];
+}
+
+// Yields new objects: whoever gets one may change it.
+function* copies(): Generator<Seat> {
+  for (const s of hall) {
+    const c = new Seat();
+    c.taken = s.taken;
+    yield c;
+  }
+}
+
+const book: Handler = async (n) => {
+  for (const s of free()) s.taken = n;
+  for (const c of copies()) c.taken = n;
+  return `${office[0].taken}`;
+};
+
+async function main(): Promise<void> {
+  const inst = installOnWorkers(book);
+  console.log(await inst.spawnOn(0, async (f: Handler): Promise<string> => await f(1)));
+  for (const d of desks()) d.taken = 3;
+}
+
+await main();
