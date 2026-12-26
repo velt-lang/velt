@@ -1,0 +1,204 @@
+// check: no leaks
+// A key whose `compareTo` writes: to a field of itself and of the key it is given (#7566), in every
+// ordered collection of std; and to the map that called it, which stops there and says so.
+import { BTreeMap, InlineKey, PriorityQueue, SortedMap } from "velt/collections";
+import { catchPanic } from "velt/task";
+
+class Key implements Comparable<Key> {
+  uses = 0;
+  constructor(public n: number) {}
+  compareTo(o: Key): i64 {
+    o.uses++;
+    this.uses++;
+    return (this.n - o.n) as i64;
+  }
+}
+
+function searches(): void {
+  const m = new BTreeMap<Key, string>();
+  const first = new Key(1);
+  m.set(first, "a");
+  console.log(m.get(new Key(1)), first.uses > 0);
+  for (let i = 0; i < 300; i++) {
+    m.set(new Key((i * 37) % 300), `v${i}`);
+  }
+  console.log(m.size, m.has(new Key(299)), m.has(new Key(300)));
+  console.log(m.getMany([new Key(5), new Key(900), new Key(7)]).join());
+  console.log(m.floorKey(new Key(1000))?.n, m.ceilingKey(new Key(-4))?.n);
+  console.log(m.range(new Key(3), new Key(6)).map(([k, v]) => `${k.n}:${v}`).join());
+  // Every first key of the map goes, the one its unused slots hold too.
+  for (let i = 0; i < 300; i += 3) {
+    m.delete(new Key(i));
+  }
+  console.log(m.size, m.keys().slice(0, 4).map((k) => k.n).join());
+}
+
+function others(): void {
+  const s = new SortedMap<Key, number>();
+  for (const n of [3, 1, 2]) {
+    s.set(new Key(n), n * 10);
+  }
+  console.log(s.get(new Key(2)), s.keys().map((k) => k.n).join());
+  const q = new PriorityQueue<Key>((a, b) => {
+    a.uses++;
+    b.uses++;
+    return (a.n - b.n) as i64;
+  });
+  for (const n of [3, 1, 2]) {
+    q.push(new Key(n));
+  }
+  console.log(q.pop()?.n, q.pop()?.n);
+  const xs = [new Key(3), new Key(1), new Key(2)];
+  xs.sort((a, b) => {
+    a.uses++;
+    b.uses++;
+    return a.n - b.n;
+  });
+  console.log(xs.map((k) => k.n).join());
+}
+
+// A walk goes on in what the callback put there, also when it emptied the map first and as many
+// keys went in as before.
+function walk(): void {
+  const m = new BTreeMap<Key, string>();
+  for (const n of [1, 2, 3]) {
+    m.set(new Key(n), `old${n}`);
+  }
+  const same = m;
+  const seen: string[] = [];
+  m.forEach((v) => {
+    seen.push(v);
+    if (v === "old1") {
+      same.clear();
+      for (const n of [11, 12, 13]) {
+        same.set(new Key(n), `new${n}`);
+      }
+    }
+  });
+  console.log(seen.join());
+}
+
+let map = new BTreeMap<Changes, number>();
+let refill = -1;
+
+class Changes implements Comparable<Changes> {
+  constructor(public n: number) {}
+  compareTo(o: Changes): i64 {
+    const n = refill;
+    if (n >= 0) {
+      refill = -1;
+      map.clear();
+      for (let i = 0; i < n; i++) {
+        map.set(new Changes(1000 + i), i);
+      }
+    }
+    return (this.n - o.n) as i64;
+  }
+}
+
+async function changed(what: string, use: (k: Changes) => void): Promise<void> {
+  for (const left of [0, 3, 500]) {
+    map = new BTreeMap<Changes, number>();
+    for (let i = 0; i < 400; i++) {
+      map.set(new Changes(i), i);
+    }
+    refill = left;
+    try {
+      await catchPanic(async () => use(new Changes(200)));
+      console.log(what, left, "went on");
+    } catch (e) {
+      console.log(
+        what,
+        left,
+        (e as Error).message.includes("compareTo changed the BTreeMap"),
+        map.size,
+      );
+    }
+  }
+}
+
+// Keys whose encodings tie: the smallest and the largest are compared before the map is searched.
+let tied = new BTreeMap<Tied, number>();
+// Runs in the compare after `wait` others.
+let act: (() => void) | null = null;
+let wait = 0;
+
+class Tied implements Comparable<Tied>, InlineKey {
+  constructor(public n: number) {}
+  hasInlineKey(): bool {
+    return true;
+  }
+  inlineKey(offset: usize): u64 {
+    return 0;
+  }
+  compareTo(o: Tied): i64 {
+    if (act !== null && wait-- === 0) {
+      const f = act;
+      act = null;
+      f();
+    }
+    return (this.n - o.n) as i64;
+  }
+}
+
+async function ties(what: string, use: (k: Tied) => void): Promise<void> {
+  tied = new BTreeMap<Tied, number>();
+  for (let i = 0; i < 40; i++) {
+    tied.set(new Tied(i), i);
+  }
+  wait = 0;
+  act = () => tied.clear();
+  try {
+    await catchPanic(async () => use(new Tied(-1)));
+    console.log(what, "went on");
+  } catch (e) {
+    console.log(what, (e as Error).message.includes("compareTo changed the BTreeMap"), tied.size);
+  }
+}
+
+// A write that leaves the keys as they were, while another one is on its way to split a leaf or to
+// merge two: it stops too. A `get` there does no harm.
+async function nested(what: string, inner: () => void, use: (i: number) => void): Promise<void> {
+  tied = new BTreeMap<Tied, number>();
+  for (let i = 0; i < 400; i++) {
+    tied.set(new Tied(i * 2), i * 2);
+  }
+  try {
+    await catchPanic(async () => {
+      for (let i = 0; i < 100; i++) {
+        wait = 4;
+        act = inner;
+        use(200 + i);
+      }
+    });
+    act = null;
+    console.log(what, tied.size, tied.keys().every((k) => tied.get(k) === k.n));
+  } catch (e) {
+    console.log(what, (e as Error).message.includes("compareTo changed the BTreeMap"));
+  }
+}
+
+async function main() {
+  searches();
+  others();
+  walk();
+  await changed("get", (k) => void map.get(k));
+  await changed("set", (k) => map.set(k, -1));
+  await changed("delete", (k) => void map.delete(k));
+  await changed("range", (k) => void map.range(k, new Changes(300)));
+  await ties("tied get", (k) => void tied.get(k));
+  await ties("tied set", (k) => tied.set(k, -1));
+  await ties("tied delete", (k) => void tied.delete(k));
+  await ties("tied floor", (k) => void tied.floorKey(k));
+  const gets = () => void tied.get(new Tied(4));
+  const sets = () => tied.set(new Tied(4), 4);
+  const deletes = () => void tied.delete(new Tied(3));
+  const add = (i: number) => tied.set(new Tied(i * 2 + 1), i * 2 + 1);
+  const drop = (i: number) => void tied.delete(new Tied(i * 2));
+  await nested("get in a set", gets, add);
+  await nested("set in a set", sets, add);
+  await nested("delete in a set", deletes, add);
+  await nested("get in a delete", gets, drop);
+  await nested("set in a delete", sets, drop);
+  await nested("delete in a delete", deletes, drop);
+}
