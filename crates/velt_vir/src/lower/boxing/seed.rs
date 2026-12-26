@@ -499,8 +499,10 @@ impl Cx<'_> {
         let stale = self.stale_ph_types();
         let types = (0..self.types.len()).filter(|&i| !stale.get(i).copied().unwrap_or(true));
         // (A placeholder of this pass is no object type.)
-        let keeps =
-            |t: &TyId| matches!(self.types.kind(*t), TyKind::Adt(d, _) if self.keeps_extras(*d));
+        let keeps = |t: &TyId| {
+            !self.is_ph(*t)
+                && matches!(self.raw_kind(*t), TyKind::Adt(d, _) if self.keeps_extras(*d))
+        };
         (types.map(|i| TyId(i as u32)).filter(keeps))
             .map(|t| self.type_key(t))
             .collect()
