@@ -419,19 +419,20 @@ fn record_calls(cx: &mut Ctx, generated: &FxHashSet<DefId>, recorded: &mut Calls
     crate::body::lazy_std::prepare_walk(cx);
     let cx = &*cx;
     let kept = kept_calls::Kept::of(cx, generated);
-    // The callees of the program's fields' defaults come after those of std's.
-    let mut own_fields = None;
+    // Those of the defaults of the program's fields.
+    let mut own_fields = vec![];
     for (i, done) in done.iter_mut().enumerate().take(cx.info.len()) {
         let d = DefId(i as u32);
         if !crate::body::lazy_std::walks(cx, d) {
             continue;
         }
-        if d.0 >= cx.unit_base {
-            own_fields.get_or_insert(fields.len());
-        }
+        let before = fields.len();
         match kept.field_calls(cx, d) {
             Some(callees) => fields.extend(callees.iter().map(|(_, callee)| *callee)),
             None => kept_calls::field_calls_in(cx, d, &mut |callee| fields.push(callee)),
+        }
+        if checked_whole(cx, d) {
+            own_fields.extend_from_slice(&fields[before..]);
         }
         if *done {
             continue;
@@ -446,15 +447,19 @@ fn record_calls(cx: &mut Ctx, generated: &FxHashSet<DefId>, recorded: &mut Calls
             None => kept_calls::calls_in(cx, d, &mut |callee, args| look(d, callee, args)),
         };
     }
-    let own_fields = &fields[own_fields.unwrap_or(fields.len())..];
-    record_unreached(cx, &kept, own_fields, (calls, targs), unreached);
+    record_unreached(cx, &kept, &own_fields, (calls, targs), unreached);
+}
+
+/// Is `d` code of the program or of a package, which is checked whether or not it is reached?
+fn checked_whole(cx: &Ctx, d: DefId) -> bool {
+    d.0 >= cx.unit_base || cx.of_unit_package(d)
 }
 
 /// In the app's stage of a check by units: record the calls of std's functions that lead to a
 /// generated one where only code calls them that the program doesn't reach: a dependency package's,
 /// or the default of a field (`own_fields`: their callees) of a class nothing makes. Such code is
-/// checked whole (`lazy_std`'s live set leaves it out, and with it what of std it alone calls), and
-/// a whole-program check has std's bodies it calls: what a generator refuses for a type there
+/// checked whole ([`checked_whole`]; `lazy_std`'s live set leaves it out, and with it what of std it
+/// alone calls), and a whole-program check has std's bodies it calls: what a generator refuses for a type there
 /// (`JSON.parse<{ a: number | undefined }>`) is an error of the program.
 fn record_unreached(
     cx: &Ctx,
@@ -467,7 +472,7 @@ fn record_unreached(
         return;
     }
     let mut work: Vec<DefId> = (calls.iter())
-        .filter(|(caller, ..)| *caller >= cx.unit_base)
+        .filter(|(caller, ..)| checked_whole(cx, DefId(*caller)))
         .map(|(_, callee, _)| *callee)
         .chain(own_fields.iter().copied())
         .collect();
