@@ -1,0 +1,35 @@
+// check: no leaks
+// The prototype itself is no value yet: reading `__proto__` of an object through `any`, or writing an
+// object to it, is an error. The key may be known at run time only, so a `catch` of the function that uses
+// it takes the error (#6516); it ended the program.
+class P {
+  n = 1;
+}
+
+function read(o: any, key: string): string {
+  try {
+    return String(o[key]);
+  } catch (e) {
+    return `${e instanceof TypeError} ${(e as Error).message}`;
+  }
+}
+
+function write(o: any, key: string, v: any): string {
+  try {
+    o[key] = v;
+    return "written";
+  } catch (e) {
+    return `${e instanceof TypeError} ${(e as Error).message}`;
+  }
+}
+
+const key = ["__", "proto", "__"].join("");
+for (const o of [new P(), { n: 1 }, [1], "text"] as any[]) {
+  console.log(read(o, key));
+}
+console.log(read({ n: 1 }, "n"), read({ n: 1 }, "none"));
+for (const o of [new P(), { n: 1 }, [1]] as any[]) {
+  console.log(write(o, key, { x: 1 }));
+  console.log(write(o, key, null));
+  console.log(write(o, key, "text " + 1));
+}

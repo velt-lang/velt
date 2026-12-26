@@ -74,6 +74,7 @@ impl FnCx<'_, '_> {
             generic: false,
             record: false,
             assign: false,
+            literal: false,
             callees: vec![],
         });
         // A literal that reads no field of its source says what it is a copy of, for a view of it
