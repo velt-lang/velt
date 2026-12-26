@@ -1,0 +1,153 @@
+// A function declared in a block shadows a variable of its name outside the block (#6761).
+{
+  const t = 5;
+  {
+    function t(x: number): number {
+      return x + 1;
+    }
+    console.log(t(1));
+  }
+  console.log(t);
+}
+{
+  const t = 5;
+  {
+    async function t(x: number): Promise<number> {
+      return x + 1;
+    }
+    console.log(await t(1));
+  }
+  console.log(t);
+}
+{
+  function f(): number {
+    const t = 5;
+    {
+      function t(x: number): number {
+        return x + 1;
+      }
+      return t(1) + 0;
+    }
+  }
+  console.log(f());
+}
+{
+  const t = 5;
+  {
+    console.log(t(1));
+    function t(x: number): number {
+      return x + 1;
+    }
+  }
+  console.log(t);
+}
+const add = 1;
+const nums = [1, 2, 3];
+
+function outer(n: number): string {
+  let out = "";
+  for (const add of nums) {
+    if (add > 1) {
+      function add(a: number, b = 10): number {
+        return a + b + n;
+      }
+      out += add(1) + "," + add(1, 2) + ";";
+      const g = add;
+      out += g.name + ";";
+    }
+    out += add + "|";
+  }
+  {
+    function fact(k: number): number {
+      return k < 2 ? 1 : k * fact(k - 1);
+    }
+    out += fact(5);
+  }
+  const fact = "F";
+  return out + fact;
+}
+
+console.log(outer(100), add);
+const even = "e";
+const odd = "o";
+const log: string[] = [];
+{
+  function even(n: number): boolean {
+    return n === 0 ? true : odd(n - 1);
+  }
+  function odd(n: number): boolean {
+    return n === 0 ? false : even(n - 1);
+  }
+  console.log(even(4), odd(4));
+}
+console.log(even, odd);
+
+class K {
+  v = 2;
+  run(x: number): number {
+    const v = this.v;
+    if (x) {
+      function v(q: number): number {
+        return q * 3;
+      }
+      return v(x);
+    }
+    return v;
+  }
+}
+
+console.log(new K().run(0), new K().run(5));
+try {
+  function log(s: string): void {
+    console.log("fn", s);
+  }
+  log("a");
+} finally {
+  log.push("z");
+}
+console.log(log);
+switch (list().length) {
+  case 2: {
+    function list(): string {
+      return "inner";
+    }
+    console.log(list());
+    break;
+  }
+}
+
+function list(): number[] {
+  return [1, 2];
+}
+
+{
+  function* odd(): Generator<number> {
+    yield 1;
+    yield 3;
+  }
+  console.log([...odd()]);
+}
+const t = (a: number) => a - 1;
+{
+  function t(a: number): number {
+    return a + 1;
+  }
+  console.log(t(1));
+  {
+    const t = 9;
+    console.log(t);
+  }
+  console.log([1, 2].map(t));
+}
+console.log(t(1));
+
+function p(q: number): number {
+  {
+    function q(): number {
+      return 4;
+    }
+    return q() + 1;
+  }
+}
+
+console.log(p(1));

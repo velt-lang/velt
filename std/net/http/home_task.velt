@@ -1,0 +1,16 @@
+// velt/net/http (internal): `HomeTask`, which task an object of a server belongs to.
+
+import { taskId } from "velt/lang/hooks/sched_id";
+
+/**
+ * For a server: remembers the task that made it, also in the copy another task gets of the object it
+ * is part of.
+ */
+export class HomeTask {
+  #home: u64 = taskId();
+
+  /** Whether this is that task. */
+  isHere(): bool {
+    return taskId() == this.#home;
+  }
+}

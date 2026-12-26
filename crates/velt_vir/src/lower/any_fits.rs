@@ -114,7 +114,7 @@ impl FnLower<'_, '_> {
                 let other = self.new_block();
                 self.branch(own, yes, other);
                 self.switch_to(other);
-                if ask != Fits::Own {
+                if ask != Fits::Own && !self.when_members_fit(vp, t, yes) {
                     self.when_converts(vp, t, yes);
                 }
             }
@@ -152,8 +152,13 @@ impl FnLower<'_, '_> {
                     let look = self.new_block();
                     self.branch(is, look, no);
                     self.switch_to(look);
-                    let ok = self.items_fit(vp, e);
-                    self.branch(ok, yes, no);
+                    if self.first_items > 0 {
+                        self.when_first_fits(vp, e, yes);
+                        self.goto(no);
+                    } else {
+                        let ok = self.items_fit(vp, e);
+                        self.branch(ok, yes, no);
+                    }
                 } else {
                     self.goto(no);
                 }
@@ -182,6 +187,36 @@ impl FnLower<'_, '_> {
     /// says it does?
     fn converts_when_read(&mut self, t: TyId) -> bool {
         self.cx.any_unboxable(t) || self.str_literals(t).is_some()
+    }
+
+    /// Goes to `yes` when type `e` takes the first element of the array the `any` at `vp` holds, or it
+    /// has none there (an empty array, a record); on in the current block when not.
+    fn when_first_fits(&mut self, vp: &Place, e: TyId, yes: BlockId) {
+        if self.first_items == 1 {
+            self.goto(yes);
+            let next = self.new_block();
+            return self.switch_to(next);
+        }
+        let any = self.cx.any_ty();
+        let avt = self.cx.ty(any);
+        let at = Place::local(self.temp(avt));
+        let ta = self.addr(at.clone());
+        let key = self.str_lit("0");
+        let key = self.operand_addr(key, Ty::Agg(STR_AGG));
+        let part = |i| Operand::Copy(proj(vp, Proj::Field(i)));
+        self.any_get_str(&part(0), &part(1), key, ta);
+        let (fits, misfit) = (self.new_block(), self.new_block());
+        let desc = Operand::Copy(proj(&at, Proj::Field(1)));
+        self.when_tag(&desc, TAG_UNDEFINED, fits);
+        self.first_items -= 1;
+        self.when_fits(&at, e, Fits::Inner, fits);
+        self.first_items += 1;
+        self.goto(misfit);
+        self.switch_to(fits);
+        self.drop_glue(at.clone(), any);
+        self.goto(yes);
+        self.switch_to(misfit);
+        self.drop_glue(at, any);
     }
 
     /// Does type `e` take each element of the array, or entry of the object, the `any` at `vp`

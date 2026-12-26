@@ -1,0 +1,10 @@
+// A conversion that drops a property makes a copy, which a record of it would show: refused, as
+// where the program lists its keys (and not a record without `b`).
+const full = { a: "1", b: "2" };
+const less: { a: string } = full;
+
+function keys(r: Record<string, string>): string {
+  return Object.keys(r).join();
+}
+
+console.log(keys(less));

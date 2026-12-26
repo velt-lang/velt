@@ -1,0 +1,50 @@
+// check: no leaks
+// check: also with VELT_THREADS=1
+// A stored promise that loses in `await Promise.all([…])` runs on in a spawned task too (#6600), whose
+// promises only their owner polls are counted: one nobody can settle is given up as before.
+async function bad(n: number, m: string): Promise<number> {
+  for (let i = 0; i < n; i++) {
+    await null;
+  }
+  throw new Error(m);
+}
+
+async function work(n: number, log: string[]): Promise<number> {
+  try {
+    await bad(n, "a");
+  } finally {
+    log.push(`cleaned ${n}`);
+  }
+  return 0;
+}
+
+async function never(): Promise<number> {
+  return await new Promise<number>((_done) => {});
+}
+
+async function task(name: string): Promise<string> {
+  const log: string[] = [];
+  for (const n of [0, 2, 5]) {
+    const p = work(n, log);
+    const q = never();
+    try {
+      await Promise.all([p, q, bad(1, `b${n}`)]);
+    } catch (e) {
+      log.push((e as Error).message);
+    }
+    for (let i = 0; i < 12; i++) {
+      await null;
+    }
+  }
+  return `${name}: ${log.join(", ")}`;
+}
+
+async function main(): Promise<void> {
+  console.log(await task("main"));
+  console.log(await spawn(task("spawned")));
+  for (const line of await Promise.all([spawn(task("one")), spawn(task("two"))])) {
+    console.log(line);
+  }
+}
+
+main();

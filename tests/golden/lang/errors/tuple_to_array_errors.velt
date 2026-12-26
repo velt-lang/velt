@@ -66,9 +66,7 @@ function first<T>(a: T): T {
 }
 first(1);
 
-// Elements an `any` can't be read as yet: number literals and enums (TypeScript accepts them).
-const codes: [200 | 404, string] = [404, "gone"];
-const l1: readonly (200 | 404 | string)[] = codes;
+// Elements an `any` can't be read as yet: enums (TypeScript accepts them).
 enum Level {
   Low,
   High = 5,
@@ -78,15 +76,27 @@ const l2: readonly Level[] = levels;
 const inside: [[Level, Level], [Level, Level]] = [[Level.Low, Level.High], [Level.High, Level.Low]];
 const l3: readonly (readonly Level[])[] = inside;
 
-// The same inside a union, and a tuple inside another one that a union takes as an array, which
-// is not supported for any element type (TypeScript accepts them); the last is TS2322.
+// The same inside a union (TypeScript accepts them); the others are TS2322: an element that fits
+// no member, `null` where only `undefined` is expected, an interface (no index signature), and
+// what is inside an array or an object. (The last is accepted by TypeScript: an array that may be
+// written through.)
 const mixed: [[Level, Level], string] = [[Level.Low, Level.High], "x"];
 const l4: readonly (readonly Level[] | string)[] = mixed;
-const found: [[200 | 404, 200], string] = [[404, 200], "x"];
-const l5: readonly (readonly (200 | 404)[] | string)[] = found;
 const deep: [[[Level, Level], string], number] = [[[Level.Low, Level.High], "x"], 1];
 const l6: readonly (readonly (readonly Level[] | string)[] | number)[] = deep;
-const numbers: [[number, number], string] = [[1, 2], "x"];
-const l7: readonly (readonly number[] | string)[] = numbers;
 const texts: [[string, string], string] = [["p", "q"], "x"];
 const e5: readonly (readonly Level[] | string)[] = texts;
+type Json = string | number | readonly Json[] | { readonly [k: string]: Json };
+const none: [string | null, string] = [null, "x"];
+const e6: readonly (string | undefined)[] = none;
+interface Row {
+  id: number;
+}
+const row: [Row, string] = [{ id: 1 }, "x"];
+const e7: readonly Json[] = row;
+const gaps: [string, (number | null)[]] = ["a", [null]];
+const e8: readonly Json[] = gaps;
+const calls: [{ f: () => void }, string] = [{ f: () => {} }, "x"];
+const e9: readonly Json[] = calls;
+const list: [number[], string] = [[1], "s"];
+const e10: readonly ((number | string)[] | string)[] = list;

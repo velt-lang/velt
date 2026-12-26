@@ -8,11 +8,16 @@
 //! (#4651). One whose traps all `return true;` compiles as before. Where it isn't counted, the
 //! `TypeError` is a runtime fault: a `catch` of the function making the write takes it, and elsewhere
 //! the program stops (velt_common `std_hooks::fault_variants`).
+//!
+//! The write of a value an object can't hold, through a record that views the object (#379), counts
+//! the same way ([`FnCx::view_refusal_src`]), in a program that may have such a view
+//! (`throws::record_views`).
 
 use velt_common::{std_key, Span};
 use velt_syntax::ast;
 
 use crate::body::FnCx;
+use crate::ctx::Ctx;
 use crate::defs::ThrowSrc;
 use crate::hir::{TyId, TyKind};
 
@@ -22,7 +27,15 @@ pub(super) const REFUSING: [&str; 2] = ["set", "deleteProperty"];
 impl FnCx<'_, '_> {
     /// What a refusal of trap `trap` throws (module docs); `None` in a program with none.
     pub(super) fn refusal_error(&mut self, trap: &str) -> Option<TyId> {
-        if self.cx.fn_sites.seeds.proxy_fields_off || !self.program_refuses(trap) {
+        if !self.program_refuses(trap) {
+            return None;
+        }
+        self.counted_type_error()
+    }
+
+    /// `TypeError`, unless a check without these errors is under way.
+    fn counted_type_error(&mut self) -> Option<TyId> {
+        if self.cx.fn_sites.seeds.proxy_fields_off {
             return None;
         }
         let d = self.cx.prelude_adt("TypeError")?;
@@ -39,28 +52,93 @@ impl FnCx<'_, '_> {
         if leaves && (self.f.proxy_kept || self.f.refusals_kept || self.proxy_fields_off_here()) {
             return;
         }
-        let Some(te) = self.refusal_error(trap) else {
+        if let Some(te) = self.refusal_error(trap) {
+            if self.count_refusal(te, leaves, span) {
+                self.cx.fn_sites.proxy_fields = true;
+            }
+        }
+    }
+
+    /// The write or `delete` at `span`, by `Record`'s method `method` on a record of type `t` that
+    /// may be a view of an object (#379), throws the `TypeError` of a value the object can't hold,
+    /// as [`Self::refusal_src`] counts a trap's.
+    pub(super) fn view_refusal_src(&mut self, t: TyId, method: &str, span: Span) {
+        let writes = [
+            std_key!(record_set),
+            std_key!(record_delete),
+            std_key!(record_extend),
+        ];
+        if !writes.contains(&method) || !self.record_of_strings(t) {
             return;
-        };
+        }
+        if self.cx.scopes[self.module].is_std || self.cx.is_generated_module(self.module) {
+            return;
+        }
+        let leaves = self.f.catch_depth == 0;
+        if leaves && (self.f.proxy_kept || self.f.refusals_kept || self.proxy_fields_off_here()) {
+            return;
+        }
+        if !self.cx.record_views_refuse() {
+            self.cx.fn_sites.record_views.uncounted();
+            return;
+        }
+        if let Some(te) = self.counted_type_error() {
+            if self.count_refusal(te, leaves, span) {
+                self.cx.fn_sites.view_refusals = true;
+            }
+        }
+    }
+
+    /// May the program make a view of an object as the record type `t`, as far as this check can
+    /// tell while bodies are checked (module docs)?
+    fn may_view_record(&mut self, t: TyId) -> bool {
+        let sites = &self.cx.fn_sites;
+        sites.seeds.record_views || sites.is_last() || self.record_of_dynamic(t) || self.names_any()
+    }
+
+    /// Does the program's own code name the type `any`?
+    fn names_any(&mut self) -> bool {
+        struct Find(bool);
+        impl<'a> velt_syntax::visit::Visit<'a> for Find {
+            fn ty(&mut self, t: &'a ast::TypeExpr) {
+                if let ast::TypeExprKind::Named { path, .. } = &t.kind {
+                    self.0 |= path.len() == 1 && path[0].name == "any";
+                }
+            }
+        }
+        if let Some(b) = self.cx.object_copies.names_any {
+            return b;
+        }
+        let mut f = Find(false);
+        for m in self.cx.modules.iter().filter(|m| !m.is_std) {
+            velt_syntax::visit::walk_module(&m.ast, &mut f);
+        }
+        self.cx.object_copies.names_any = Some(f.0);
+        f.0
+    }
+
+    /// The error `te` of the operation at `span`, counted (`leaves`: outside a `try` with a
+    /// `catch` in its function); whether it was.
+    fn count_refusal(&mut self, te: TyId, leaves: bool, span: Span) -> bool {
         // A `throws` clause that names other errors: the refusal stays a fault there.
         let clause = (self.body_def.filter(|_| leaves && self.outer.is_empty()))
             .and_then(|d| self.cx.fn_info(d).declared_throws)
             .filter(|t| !t.from_body);
         if clause.is_some_and(|c| self.cx.error_outside(c.ty, Some(te)).is_some()) {
-            return;
+            return false;
         }
         let list = self.f.tries.last().unwrap_or(&self.f.uncaught);
         if (list.iter()).any(|s| matches!(s, ThrowSrc::Direct(t, _) if *t == te)) {
-            return;
+            return false;
         }
-        self.cx.fn_sites.proxy_fields = true;
         self.proxy_field_spans.insert(span);
         self.throw_src(ThrowSrc::Direct(te, span));
+        true
     }
 
     /// Does `err`, the `throws` clause of a closure, leave out what a refused write throws?
     pub(super) fn clause_keeps_refusals(&mut self, err: Option<TyId>) -> bool {
-        let te = REFUSING.iter().find_map(|t| self.refusal_error(t));
+        let te = self.counted_type_error();
         te.is_some() && self.cx.error_outside(err, te).is_some()
     }
 
@@ -70,6 +148,21 @@ impl FnCx<'_, '_> {
             std_key!(proxy_set) => Some("set"),
             std_key!(proxy_delete_property) => Some("deleteProperty"),
             _ => None,
+        }
+    }
+}
+
+impl Ctx<'_> {
+    /// After the bodies: a check that left the writes of records uncounted, of a program found to
+    /// convert to such a record, is made again with them.
+    pub(crate) fn note_record_views(&mut self) {
+        let sites = &self.fn_sites;
+        if sites.uncounted_views
+            && !sites.seeds.record_views
+            && !sites.seeds.proxy_fields_off
+            && crate::body::lazy_std::makes_record_views(self)
+        {
+            self.fn_sites.find_record_views();
         }
     }
 }

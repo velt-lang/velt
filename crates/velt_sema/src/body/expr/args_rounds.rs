@@ -121,7 +121,7 @@ impl FnCx<'_, '_> {
                 Some(_) => None,
             };
             // A closure created for the parameter throws into its site (`throws::fn_flows`).
-            let site = self.param_site(p);
+            let site = self.checked_arg_site(p, args[i].span);
             let outer_target = self.set_target(site);
             let want = want_of(p.mode);
             // An object or array literal holding a tuple for a spread still being inferred
@@ -162,6 +162,12 @@ impl FnCx<'_, '_> {
                 true => self.collected_arg(h, p.ty),
                 false => h,
             };
+            // An `undefined` that stands for the parameter's default says nothing of its type.
+            let takes = (self.cx.ty.nothing_of(p.ty)).is_some_and(|n| n.has_undefined());
+            if p.default.is_some() && !takes && h.ty == self.cx.ty.undefined() {
+                out[i] = Some(h);
+                continue;
+            }
             if let Some(k) = keys {
                 self.add_literal_key(k, h.ty, slots);
             }

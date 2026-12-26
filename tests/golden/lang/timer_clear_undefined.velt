@@ -1,0 +1,4 @@
+// `clearTimeout` of a timer that was never set, in a program that sets none.
+let timer: ReturnType<typeof setTimeout> | undefined;
+clearTimeout(timer);
+console.log("done");

@@ -1,0 +1,44 @@
+// check: no leaks
+// A value of a spread literal that throws, where the object spread has a key its type lacks: the
+// keys taken for the new object are given back.
+interface Row {
+  id: number;
+  tags: string[];
+}
+
+function fail(why: string): string {
+  throw new Error(why);
+}
+
+function show(f: () => Row): void {
+  try {
+    console.log(JSON.stringify(f()));
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+}
+
+const raw: any = { id: 1, tags: ["a"], more: "m", deep: { list: [1, 2] } };
+const row = raw as Row;
+show(() => ({ ...row, tags: [...row.tags, "x"] }));
+show(() => ({ ...row, tags: [...row.tags, fail("one value")] }));
+show(() => ({ ...row, id: 2, tags: [fail("the second value")] }));
+show(() => ({ ...row, tags: ["b"], id: fail("the last value").length }));
+show(() => ({ ...row, ...{ ...row, tags: [fail("in a literal within")] } }));
+for (let i = 0; i < 3; i++) show(() => ({ ...row, tags: i < 2 ? [fail("round " + i)] : ["round"] }));
+
+async function later(r: Row, ok: boolean): Promise<Row> {
+  return { ...r, tags: [...r.tags, ok ? await Promise.resolve("ok") : await refuse()] };
+}
+
+async function refuse(): Promise<string> {
+  throw new Error("refused");
+}
+
+async function main(): Promise<void> {
+  console.log(JSON.stringify(await later(row, true)));
+  await later(row, false).catch((e: unknown) => console.log((e as Error).message));
+  console.log(JSON.stringify(row));
+}
+
+main();

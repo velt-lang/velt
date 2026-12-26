@@ -149,6 +149,8 @@ impl FnCx<'_, '_> {
     /// `e` checked as an expression statement (`expr_stmt`): a call of a method that hands
     /// back its receiver there needs no receiver back.
     pub(crate) fn discarded_expr(&mut self, e: &ast::Expr) -> hir::Expr {
+        // `xs[i]?.f();`: nothing takes the value.
+        self.asks_for_element(e);
         let outer = self.discard_at.replace(e.span);
         let h = self.expr(e, None, Want::Borrow);
         self.discard_at = outer;

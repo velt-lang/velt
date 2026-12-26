@@ -1,8 +1,3 @@
-// velt/net/http (internal): the errors of the HTTP server.
+// http-server (internal): the errors of the HTTP server (`BodyTooLarge`, of velt/net/http).
 
-/** The body a handler collects (`body()`) is larger than the server's `maxBodySize`. */
-export class BodyTooLarge extends Error {
-  constructor(limit: i64) {
-    super(`request body larger than ${limit} bytes`);
-  }
-}
+export { BodyTooLarge } from "velt/net/http";

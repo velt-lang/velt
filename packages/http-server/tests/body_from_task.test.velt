@@ -1,0 +1,348 @@
+// A request's body read by a task the handler spawned, over HTTP/1.1 and HTTP/2: it gets every byte
+// as the handler would, the connection still knows where the body ends, and what follows it is
+// answered as it is without the task.
+import { connect, TcpStream } from "velt/net";
+import { ClientGoneError } from "velt/net/http";
+import { channel, Channel } from "velt/sync";
+import { timeout } from "velt/task";
+import { afterEach, describe, expect, it } from "velt/test";
+import { BodyTooLarge, HttpRequest, HttpResponse, HttpServer, serveHttp } from "../src/lib";
+import { Client, closeAll, startServer } from "./h2/_h2";
+
+afterEach(closeAll);
+
+const LIMIT: i64 = 10000;
+
+async function pieces(req: HttpRequest): Promise<string> {
+  let text = "";
+  let piece = await req.read();
+  while (piece != null) {
+    text += Buffer.from(piece).toString();
+    piece = await req.read();
+  }
+  return text;
+}
+
+async function whole(req: HttpRequest): Promise<string> {
+  try {
+    return await req.bodyText();
+  } catch (e) {
+    return e instanceof BodyTooLarge ? "too large" : `${e}`;
+  }
+}
+
+// Reads until it hears that there is no more, and says what it got.
+async function left(req: HttpRequest, said: Channel<string>): Promise<void> {
+  let text = "";
+  try {
+    let piece = await req.read();
+    while (piece != null) {
+      text += Buffer.from(piece).toString();
+      piece = await req.read();
+    }
+  } catch (e) {
+    // The request is over.
+  }
+  said.trySend(text);
+}
+
+// Reads one piece, and what comes after `go`.
+async function slowly(req: HttpRequest, go: Channel<string>, said: Channel<string>): Promise<void> {
+  try {
+    await req.read();
+    said.trySend("one");
+    await go.receive();
+    while ((await req.read()) != null) {}
+    said.trySend("all");
+  } catch (e) {
+    said.trySend(e instanceof ClientGoneError ? e.code : `${e}`);
+  }
+}
+
+const go = channel<string>(8);
+const said = channel<string>(8);
+
+// Every request that came, by its path.
+async function handler(req: HttpRequest, res: HttpResponse, seen: Channel<string>): Promise<void> {
+  const path = req.path();
+  seen.trySend(path);
+  switch (path) {
+    case "/pieces":
+      res.send(await spawn(pieces(req)));
+      break;
+    case "/whole":
+      res.send(await spawn(whole(req)));
+      break;
+    case "/signal": {
+      const signal = res.signal();
+      res.send(`${await spawn(pieces(req))} ${signal.aborted}`);
+      break;
+    }
+    case "/both": {
+      const first = Buffer.from((await req.read()) ?? []).toString();
+      res.send(first + (await spawn(pieces(req))));
+      break;
+    }
+    case "/answered":
+      res.send("answered");
+      said.trySend(await spawn(pieces(req)));
+      break;
+    case "/returns":
+      spawn(slowly(req, go, said));
+      expect(await said.receive()).toBe("one");
+      res.send("returned");
+      break;
+    case "/behind":
+      spawn(left(req, said));
+      await sleep(1); // timing: the task's read waits, mostly
+      res.send("behind");
+      break;
+    case "/waits":
+      await go.receive();
+      res.send("waited");
+      break;
+    case "/leaves":
+      res.send("left");
+      break;
+    default:
+      res.send("next");
+  }
+}
+
+async function server(seen: Channel<string>): Promise<HttpServer> {
+  return await serveHttp({ port: 0, maxBodySize: 100000 }, async (
+    req: HttpRequest,
+    res: HttpResponse,
+  ) => {
+    await handler(req, res, seen);
+  });
+}
+
+// The bodies of the next `n` responses on `conn`, each with a length; "EOF" once it closed.
+async function answers(conn: TcpStream, n: number): Promise<string[]> {
+  let text = "";
+  const out: string[] = [];
+  while (out.length < n) {
+    const at = text.indexOf("\r\n\r\n");
+    if (at >= 0) {
+      const head = text.slice(0, at);
+      if (head.startsWith("HTTP/1.1 100")) {
+        text = text.slice(at + 4);
+        continue;
+      }
+      const length = parseInt(head.toLowerCase().split("content-length: ")[1]);
+      if (text.length >= at + 4 + length) {
+        out.push(text.slice(at + 4, at + 4 + length));
+        text = text.slice(at + 4 + length);
+        continue;
+      }
+    }
+    const more = await conn.read();
+    if (more.length == 0) {
+      out.push("EOF");
+      return out;
+    }
+    text += Buffer.from(more).toString();
+  }
+  return out;
+}
+
+const INNER = "GET /inner HTTP/1.1\r\nhost: x\r\n\r\n";
+const NEXT = "GET /next HTTP/1.1\r\nhost: x\r\n\r\n";
+
+function head(path: string, more: string): string {
+  return `POST ${path} HTTP/1.1\r\nhost: x\r\n${more}\r\n\r\n`;
+}
+
+describe("a request's body read by a spawned task, over HTTP/1.1", () => {
+  it("arrives whole, and the next request is read after it", async () => {
+    const seen = channel<string>(64);
+    const s = await server(seen);
+    const text = `begin ${INNER}end`;
+    for (const path of ["/pieces", "/whole", "/both", "/signal"]) {
+      for (const chunked of [false, true]) {
+        const conn = await connect(`127.0.0.1:${s.port}`);
+        const parts = [text.slice(0, 6), text.slice(6, 20), text.slice(20)];
+        await conn.write(head(path, chunked ? "transfer-encoding: chunked" : "content-length: 41"));
+        for (const p of parts) {
+          await sleep(2); // timing: the parts arrive apart, mostly
+          await conn.write(chunked ? `${p.length.toString(16)}\r\n${p}\r\n` : p);
+        }
+        // A trailer, and the next request right behind the body.
+        await conn.write((chunked ? "0\r\nx-t: 1\r\n\r\n" : "") + NEXT);
+        const got = await timeout(answers(conn, 2), LIMIT);
+        expect(got).toEqual([path == "/signal" ? `${text} false` : text, "next"]);
+        expect(await seen.receive()).toBe(path);
+        expect(await seen.receive()).toBe("/next");
+        conn.close();
+      }
+    }
+    await s.shutdown();
+    expect(seen.tryReceive()).toBe(null);
+  });
+
+  it("arrives after a request whose handler waited and did not read", async () => {
+    const seen = channel<string>(64);
+    const s = await server(seen);
+    for (const path of ["/waits", "/pieces"]) {
+      const conn = await connect(`127.0.0.1:${s.port}`);
+      for (let round = 0; round < 5; round++) {
+        await conn.write(head(path, "content-length: 6") + "abc");
+        expect(await timeout(seen.receive(), LIMIT)).toBe(path);
+        await sleep(2); // timing: the handler waits, mostly
+        // The next request comes with the end of this body, and its own end later.
+        await conn.write("def" + head("/pieces", "content-length: 6") + "one");
+        if (path == "/waits") {
+          await sleep(2); // timing: it is there before the handler goes on, mostly
+          go.trySend("go");
+        }
+        expect(await timeout(answers(conn, 1), LIMIT)).toEqual([
+          path == "/waits" ? "waited" : "abcdef",
+        ]);
+        expect(await timeout(seen.receive(), LIMIT)).toBe("/pieces");
+        await conn.write("two");
+        expect(await timeout(answers(conn, 1), LIMIT)).toEqual(["onetwo"]);
+      }
+      conn.close();
+    }
+    await s.shutdown();
+  });
+
+  it("is asked for with 100 Continue, and refused when it is too large", async () => {
+    const seen = channel<string>(64);
+    const s = await server(seen);
+    const conn = await connect(`127.0.0.1:${s.port}`);
+    await conn.write(head("/pieces", "content-length: 4\r\nexpect: 100-continue"));
+    expect(Buffer.from(await timeout(conn.read(), LIMIT)).toString()).toBe(
+      "HTTP/1.1 100 Continue\r\n\r\n",
+    );
+    await conn.write("body");
+    expect(await timeout(answers(conn, 1), LIMIT)).toEqual(["body"]);
+    await conn.write(head("/whole", "content-length: 100001") + "x");
+    expect(await timeout(answers(conn, 1), LIMIT)).toEqual(["too large"]);
+    conn.close();
+    await s.shutdown();
+  });
+
+  it("is never taken for a request when the handler returns before its end", async () => {
+    const seen = channel<string>(64);
+    const s = await server(seen);
+    for (const path of ["/returns", "/leaves", "/answered"]) {
+      const conn = await connect(`127.0.0.1:${s.port}`);
+      const rest = `${INNER}${INNER}`;
+      await conn.write(head(path, `content-length: ${3 + rest.length}`));
+      await conn.write("abc");
+      const first = timeout(answers(conn, 1), LIMIT);
+      if (path != "/answered") {
+        expect(await first).toEqual([path == "/returns" ? "returned" : "left"]);
+      }
+      go.trySend("go");
+      try {
+        await conn.write(rest + NEXT);
+      } catch (e) {
+        // Closed already.
+      }
+      if (path == "/returns") {
+        // The connection closes: a task was in the middle of the body.
+        expect(await timeout(said.receive(), LIMIT)).toBe("ECANCELED");
+      } else if (path == "/answered") {
+        expect(await first).toEqual(["answered"]);
+        expect(await timeout(said.receive(), LIMIT)).toBe(`abc${rest}`);
+      }
+      conn.close();
+      go.tryReceive();
+    }
+    await s.shutdown();
+    let path = seen.tryReceive();
+    while (path != null) {
+      expect(path == "/inner").toBe(false);
+      path = seen.tryReceive();
+    }
+  });
+});
+
+describe("a task that reads on after the handler returned", () => {
+  // timing: the pauses only vary what the server finds in a read; each result is awaited
+  it("gets nothing of what comes after the request", async () => {
+    const seen = channel<string>(256);
+    const s = await server(seen);
+    for (let round = 0; round < 40; round++) {
+      const conn = await connect(`127.0.0.1:${s.port}`);
+      try {
+        await conn.write(head("/behind", "content-length: 6") + "a");
+        await sleep((round % 3) as i64);
+        await conn.write("a");
+        await sleep((round % 2) as i64);
+        await conn.write("aaaa" + head("/pieces", "content-length: 6") + "bb");
+        await sleep((round % 3) as i64);
+        await conn.write("bb");
+        await sleep(1);
+        await conn.write("bb");
+      } catch (e) {
+        // Closed already.
+      }
+      const got = (await timeout(said.receive(), LIMIT)) ?? "nothing";
+      expect(got.replaceAll("a", "")).toBe("");
+      conn.close();
+    }
+    await s.shutdown();
+  });
+});
+
+describe("a request's body read by a spawned task, over HTTP/2", () => {
+  it("arrives whole, also after the response", async () => {
+    const seen = channel<string>(64);
+    const s = await startServer(async (req, res) => {
+      await handler(req, res, seen);
+    });
+    const c = await Client.open(s.port);
+    let id: i64 = 1;
+    for (const path of ["/pieces", "/whole", "/both", "/signal", "/answered"]) {
+      c.headers(
+        id,
+        [":method", "POST", ":scheme", "http", ":path", path, ":authority", "x"],
+        false,
+      );
+      await c.flush();
+      for (const part of ["one ", "two ", "three"]) {
+        await sleep(2); // timing: the parts arrive apart, mostly
+        const bytes: u8[] = Buffer.from(part);
+        c.frame(0, part == "three" ? 1 : 0, id, bytes);
+        await c.flush();
+      }
+      if (path == "/answered") {
+        expect(await timeout(said.receive(), LIMIT)).toBe("one two three");
+      } else {
+        let text = "";
+        let done = false;
+        while (!done) {
+          const f = await timeout(c.next(), LIMIT);
+          if (f == null) {
+            break;
+          }
+          if (f.type == 0 && f.id == id) {
+            text += Buffer.from(f.payload).toString();
+          }
+          done = f.id == id && f.type < 2 && (f.flags & 1) == 1;
+        }
+        expect(text).toBe(path == "/signal" ? "one two three false" : "one two three");
+      }
+      id += 2;
+    }
+  });
+
+  it("ends with the request", async () => {
+    const seen = channel<string>(64);
+    const s = await startServer(async (req, res) => {
+      await handler(req, res, seen);
+    });
+    const c = await Client.open(s.port);
+    const post = [":method", "POST", ":scheme", "http", ":path", "/returns", ":authority", "x"];
+    c.headers(1, post, false);
+    c.frame(0, 0, 1, [97]);
+    await c.flush();
+    await timeout(c.until((f) => f.type == 0), LIMIT);
+    go.trySend("go");
+    expect(await timeout(said.receive(), LIMIT)).toBe("ECANCELED");
+  });
+});

@@ -1,0 +1,33 @@
+// check: no leaks
+// The `length` of an array held as `any` or `unknown`, read at once through a type that has it
+// (`(x as { length: number }).length`), in a program that reads no other member of an `any`. What
+// Node prints.
+interface Len {
+  length: number;
+}
+
+function len(x: unknown): number {
+  return (x as { length: number }).length;
+}
+
+const words: any = ["a", "b", "c"];
+const pair: unknown = [4, "x"] as [number, string];
+console.log(len([1, 2]), len([]), (words as Len).length, (pair as Len).length);
+
+const bytes: unknown = new Uint8Array(5);
+const nested: unknown = { items: [1, 2] };
+console.log(len(bytes), (nested as { items: Len }).items.length);
+
+const add: unknown = (a: number, b: number) => a + b;
+console.log(len(add));
+
+class Holder {
+  constructor(private held: unknown) {}
+
+  async size(): Promise<number> {
+    await null;
+    return (this.held as Len).length;
+  }
+}
+
+new Holder([true, false]).size().then((n) => console.log(n));
