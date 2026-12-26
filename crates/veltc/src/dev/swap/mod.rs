@@ -19,7 +19,7 @@ use crate::driver::{self, BuildOptions, Session};
 
 /// For tests: a host with this set crashes when asked to reload, as one whose swap faults
 /// would: `segv` by a write to an inaccessible page once the build is done, anything else by an
-/// abort at once.
+/// abort at once; with `exit` its program ends while it does.
 pub const CRASH_ON_RELOAD_ENV: &str = "VELT_DEV_CRASH_ON_RELOAD";
 
 /// Answer reload requests on `channel` on a background thread for the life of the program;
@@ -40,9 +40,11 @@ pub fn serve_reloads(
     let spawned = std::thread::Builder::new()
         .name("velt-dev-reload".into())
         .spawn(move || {
+            carried.prepare();
             while let Ok(changed) = wait_reload(&channel) {
                 step(Step::Started);
                 match crash.as_deref() {
+                    Some("exit") => super::host::ending(),
                     Some("segv") => FAULT_IN_SWAP.store(true, Ordering::Relaxed),
                     Some(_) => std::process::abort(),
                     None => {}
@@ -59,6 +61,12 @@ pub fn serve_reloads(
                     reload(&mut session, &opts, flags, &mut carried, &changed)
                 };
                 step(Step::Done);
+                if super::host::is_ending() {
+                    if crash.as_deref() == Some("exit") {
+                        std::process::exit(0);
+                    }
+                    break;
+                }
                 if reply_reload(&channel, &reply).is_err() {
                     break;
                 }
@@ -67,6 +75,7 @@ pub fn serve_reloads(
                 if let Some((running, _)) = &carried.dev_program {
                     session.keep_running(running);
                 }
+                carried.prepare();
             }
         });
     if let Err(e) = spawned {
@@ -116,8 +125,8 @@ pub struct Carried {
     pub seed: Option<velt_vir::CountedSeed>,
     /// The program's own definitions (`super::edits`): what the next save changed.
     pub own: Option<super::edits::Snapshot>,
-    /// The checked program's interfaces (velt_sema `interface`), kept with `-v` to say whether
-    /// a body edit kept everything else's.
+    /// The checked program's interfaces (velt_sema `interface`): a body edit that changes another
+    /// function's, or a fact of the whole program, is checked cold.
     pub interfaces: Option<velt_sema::interface::Summary>,
     /// The last cold build's kept check (velt_sema `KeptCheck`, dev-warm-front-end.md step 3):
     /// a save that edits function bodies alone is checked from it (`driver::compile_for_jit_warm`).
@@ -140,12 +149,41 @@ pub struct Carried {
     pub dev_program: Option<(velt_vir::vir::Program, velt_opt::DebugKept)>,
 }
 
-/// Whether `velt dev` keeps a check to reload body edits from: `VELT_DEV_WARM=1` (or `on`)
-/// turns it on. Off by default until #3822 is fixed: a JIT host that reloads warm now and then
-/// crashes in the reload's check (memory the kept check or lowering reads is gone).
-pub fn warm_enabled() -> bool {
-    std::env::var("VELT_DEV_WARM").is_ok_and(|v| v == "1" || v == "on")
+impl Carried {
+    /// What the next reload needs and can be made while nobody waits: after the program started
+    /// and after each reload was answered.
+    fn prepare(&self) {
+        if let Some(kept) = self.kept.as_ref().filter(|_| self.warm) {
+            kept.prepare();
+        }
+    }
 }
+
+/// Whether `velt dev` keeps a check to reload body edits from: unless `VELT_DEV_WARM=off` (or
+/// `0`) turns it off.
+pub fn warm_enabled() -> bool {
+    warm_by(std::env::var("VELT_DEV_WARM").ok().as_deref())
+}
+
+/// [`warm_enabled`] for a value of the variable.
+fn warm_by(value: Option<&str>) -> bool {
+    !matches!(value, Some("0" | "off"))
+}
+
+/// The session of a version built cold, from the counted types `running` of the version that runs.
+fn cold_session(flags: Report, running: &velt_vir::CountedSeed) -> Session {
+    let mut sess = Session::of_reload();
+    sess.show_details = flags.details;
+    sess.verbose = flags.verbose;
+    sess.counted_seed = Some(running.clone());
+    sess.keep_check = flags.verbose || warm_enabled();
+    sess.keep_lowering = warm_enabled();
+    sess.interfaces = (flags.verbose || warm_enabled()).then(Default::default);
+    sess
+}
+
+/// What `VELT_DEV_VERIFY=1` says of a warm version that isn't the cold one.
+const UNLIKE_COLD: &str = "the warm version is not the cold one";
 
 /// What `-v` says of a kept check: its size, and the process's memory with it kept.
 pub fn kept_report(kept: &velt_sema::KeptCheck) -> String {
@@ -204,17 +242,11 @@ fn attempt(
     let began = std::time::SystemTime::now();
     let missing = settled::missing(edited);
     let verbose = flags.verbose;
-    let mut sess = Session::new();
-    sess.show_details = flags.details;
-    sess.verbose = verbose;
     // The running version's counted types are what live values were made with: they stay the
     // baseline until a version is taken in (swapped in, or restarted into). A version that fails
     // after lowering never ran, so its seed must not become the next comparison's baseline.
     let running = carried.seed.take().unwrap_or_default();
-    sess.counted_seed = Some(running.clone());
-    sess.keep_check = verbose || warm_enabled();
-    sess.keep_lowering = warm_enabled();
-    sess.interfaces = verbose.then(Default::default);
+    let mut sess = cold_session(flags, &running);
     // A save that edits function bodies alone is checked from the kept check; anything else, or
     // anything it refuses, goes through the cold front end (which keeps a new check).
     let mut warm = false;
@@ -223,16 +255,20 @@ fn attempt(
     // Why every function is lowered again, for `-v`.
     let mut whole = match (carried.warm, &carried.kept) {
         (false, _) => "warm reloads are off (`VELT_DEV_WARM=1`)",
-        (true, None) => "the last build kept no check (a generator ran, or it failed)",
+        (true, None) => {
+            "the last build kept no check (it failed, or a script's variables moved into `main`)"
+        }
         (true, Some(_)) => "",
     }
     .to_string();
     // Only the version taken in last is what a splice changes; a cold build keeps none.
     let last_program = carried.dev_program.take();
+    let mut unused = None;
     let base = (carried.kept_own.clone()).zip(carried.kept_files.as_ref());
     let kept = carried.kept.take_if(|_| carried.warm);
     if let (Some(kept), Some((base, cold_files))) = (kept, base) {
         sess.kept = Some(kept);
+        sess.running = carried.interfaces.clone();
         sess.kept_lowering = carried.kept_lowering.take();
         if let Some((program, kept)) = last_program {
             sess.dev_program = Some(program);
@@ -250,10 +286,19 @@ fn attempt(
             }
             found
         };
+        let started = Instant::now();
         let out = driver::compile_for_jit_warm(&mut sess, opts, cold_files, edited);
         snapshot = taken.lock().ok().and_then(|mut c| c.take());
         carried.kept = sess.kept.take();
         carried.kept_lowering = sess.kept_lowering.take();
+        if verbose && sess.literals_only {
+            crate::style::line(format_args!("velt dev: only literals changed"));
+        }
+        // A save that fails before its lowering leaves the last version as it was: the next save
+        // still changes only some of its functions. (Lowering takes both.)
+        if !matches!(out, Ok(Some(_))) {
+            unused = sess.dev_program.take().zip(sess.debug_kept.take());
+        }
         if let Some(why) = sess.splice_refused.take() {
             whole = why;
         }
@@ -262,21 +307,29 @@ fn attempt(
                 warm = true;
                 carried.warm_reloads += 1;
                 program = Some(Ok(p));
+                if let (true, Some(Ok(p))) = (compare::verify_enabled(), &program) {
+                    let mut cold = cold_session(flags, &running);
+                    // Names the compiler makes hold offsets, which the room for edits moves.
+                    cold.edit_room = Some(velt_loader::EditRoom::of(cold_files));
+                    if let Err(unlike) = compare::verify(opts, &sess, p, &mut cold) {
+                        let (built, why) = *unlike;
+                        // The cold version is the right one: it goes on as if built first.
+                        crate::style::error(&format!("velt dev: {UNLIKE_COLD}: {why}"));
+                        (warm, sess, program) = (false, cold, Some(built));
+                    }
+                }
             }
             Ok(None) => {
                 if verbose {
                     whole = sess.warm_refused.take().unwrap_or_default();
                     crate::style::line(format_args!("velt dev: the cold front end: {whole}"));
                 }
-                // The cold build starts from a fresh session (its timings, files, diagnostics).
-                let details = sess.show_details;
-                sess = Session::new();
-                sess.show_details = details;
-                sess.verbose = verbose;
-                sess.counted_seed = Some(running.clone());
-                sess.keep_check = true;
-                sess.keep_lowering = true;
-                sess.interfaces = verbose.then(Default::default);
+                // The cold build starts from a fresh session (its files, diagnostics); its timings
+                // say what the warm front end took until it gave up.
+                let before = sess.before;
+                sess = cold_session(flags, &running);
+                sess.before = before;
+                sess.record_time("warm try", started.elapsed());
             }
             Err(e) => program = Some(Err(e)),
         }
@@ -286,6 +339,7 @@ fn attempt(
     // Values the running code made that the new code would count, free or call differently
     // (a class that is counted in one version only, #2653): only a restart is safe.
     let changed = (next.as_ref()).and_then(|next| running.representation_change(next));
+    let mut edited = vec![];
     if program.is_ok() {
         let own = match snapshot.take().filter(|_| warm) {
             Some(own) => own,
@@ -294,6 +348,9 @@ fn attempt(
             }
         };
         let interfaces = sess.interfaces.take();
+        if let Some(before) = &carried.own {
+            edited = super::edits::functions(before, &own, &opts.input);
+        }
         if let (true, Some(before)) = (verbose, &carried.own) {
             let edit = super::edits::classify(before, &own);
             crate::style::line(format_args!("velt dev: edit: {edit}"));
@@ -327,6 +384,7 @@ fn attempt(
         Ok(program) => program,
         Err(err) => {
             carried.seed = Some(running);
+            carried.dev_program = unused;
             if !last && settled::unsettled(&sess, began, &missing) {
                 return None;
             }
@@ -364,6 +422,10 @@ fn attempt(
     }
     let start = Instant::now();
     let mut steps = vec![];
+    if let Some(memory) = crate::driver::memory::read() {
+        session.memory_is(memory.rss);
+    }
+    session.edited_are(edited);
     let outcome = match sess.dev_changed.take() {
         Some(changed) => session.reload_changed(&program, &changed, &mut steps),
         None => session.reload_timed(&program, &mut steps),
@@ -375,6 +437,15 @@ fn attempt(
         return None;
     }
     carried.seed = next;
+    if verbose && !session.made_again().is_empty() {
+        let names = session.made_again();
+        let some = names[..names.len().min(5)].join(", ");
+        let more = match names.len() {
+            0..=5 => String::new(),
+            n => format!(" and {} more", n - 5),
+        };
+        crate::style::line(format_args!("velt dev: made again: {some}{more}"));
+    }
     // The hook library's calls out reach the swapped-in version (`calls_out.rs`).
     crate::dev::calls_out::reloaded(session, &outcome);
     // The version taken in is what the next splice changes.
@@ -395,6 +466,9 @@ fn attempt(
         },
     })
 }
+
+mod compare;
+mod settled;
 
 /// What `-v` says of the functions of `program` a save lowered again: those a splice `changed`,
 /// the first by name, or all of them and why (`whole`).
@@ -442,8 +516,6 @@ fn reload_with(
 ) -> Reloaded {
     attempt(session, opts, flags, carried, (&[], false), load).expect("the sources are written")
 }
-
-mod settled;
 
 #[cfg(test)]
 mod std_use_tests;

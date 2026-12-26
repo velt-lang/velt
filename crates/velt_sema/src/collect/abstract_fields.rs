@@ -10,6 +10,7 @@ use super::abstracts::implements_abstract;
 use super::getters::{field_getter, field_setter};
 use super::hidden_accessors;
 use super::lookup::{lookup_method, Found};
+use super::member_halves::hides_default;
 use crate::ctx::Ctx;
 use crate::defs::{member_key, MethodRef};
 use crate::hir::{DefId, TyId, TyKind};
@@ -25,6 +26,7 @@ pub(super) fn field_impls(cx: &Ctx, d: DefId) -> Vec<(String, usize)> {
             let own = a.methods.get(&key).is_some_and(|m| !m.is_static);
             let fills = implements_abstract(cx, d, &key)
                 || hidden_accessors::hides(cx, d, &key)
+                || hides_default(cx, d, i, &key)
                 || super::method_fields::replaces(cx, d, i, &key);
             if !own && fills {
                 out.push((key, i));
@@ -43,18 +45,25 @@ pub(super) fn field_methods(cx: &mut Ctx, d: DefId) -> Vec<(String, DefId)> {
     }
     let n = cx.adt(d).expect("ICE: adt").generics.len();
     let self_args: Vec<TyId> = (0..n as u32).map(|i| cx.ty.param(i)).collect();
-    let self_ty = cx.ty.intern(TyKind::Adt(d, self_args));
+    let self_ty = cx.ty.intern(TyKind::Adt(d, self_args.clone()));
     let mut out = vec![];
     let mut reported = vec![];
     for (key, i) in impls {
         if reported.contains(&i) {
             continue;
         }
-        let Some(base) = abstract_member(cx, d, &key) else {
+        let default = hides_default(cx, d, i, &key);
+        // One `d` itself would get from an interface is no base class's.
+        let Some(base) = abstract_member(cx, d, &key).or_else(|| {
+            let found = default.then(|| lookup_method(cx, d, &self_args, &key));
+            found.flatten()
+        }) else {
             continue;
         };
-        if hidden_accessors::hides(cx, d, &key) {
+        let accessor = cx.fn_info(base.def()).is_getter || key.starts_with("set ");
+        if hidden_accessors::hides(cx, d, &key) || (default && accessor) {
             if let Some(def) = hidden_accessors::method(cx, d, self_ty, i, &base, &key) {
+                cx.fn_info_mut(def).is_getter = !key.starts_with("set ");
                 let r = MethodRef {
                     def,
                     is_static: false,
@@ -85,6 +94,8 @@ pub(super) fn field_methods(cx: &mut Ctx, d: DefId) -> Vec<(String, DefId)> {
             reported.push(i);
             continue;
         };
+        // The property an interface asks for, too, where the class also names one.
+        cx.fn_info_mut(def).is_getter = is_getter;
         let r = MethodRef {
             def,
             is_static: false,

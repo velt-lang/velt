@@ -54,7 +54,7 @@ export async function acceptAll<E>(
             h2,
             secure,
           );
-          const task = scope.spawn(guarded(limit == null ? served : counted(served, limit)));
+          const task = scope.spawn(guarded(limit == null ? served : counted(served, conn, limit)));
         } catch (e) {
           if (stopped.aborted || (e instanceof IoError && e.code == "EBADF")) {
             break;
@@ -273,6 +273,7 @@ export async function acceptOn<E>(
               : spawn(
                 counted(
                   connection(conn, handler, maxHead, maxBody, idle, limits, stopped, h2, secure),
+                  conn,
                   limit,
                 ),
                 { worker: to },
@@ -311,7 +312,7 @@ export async function listenOwn(addr: string): Promise<TcpListener | null> {
 }
 
 /** A connection's task: what it throws ends only that connection. */
-async function guarded(served: Promise<void>): Promise<void> {
+async function guarded(served: Promise<bool>): Promise<void> {
   try {
     await served;
   } catch (e) {}

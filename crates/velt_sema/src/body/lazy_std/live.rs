@@ -49,8 +49,8 @@ use crate::hir::{DefId, TyId, TyKind};
 /// (std/lang/hooks/any_ops.velt, #4233).
 pub const ANY_BIGINT: &str = "anyBigint";
 pub use collections::ANY_COLLECTIONS;
-pub use own_json::OWN_TO_JSON;
-pub(crate) use own_json::{own_json_used, OWN_JSON_MODULE};
+pub(crate) use own_json::{program_notes, OWN_JSON_MODULE};
+pub use own_json::{FN_METHODS, OWN_TO_JSON};
 use std_uses::note_std_uses;
 
 /// The live set of one check.
@@ -111,8 +111,8 @@ pub(crate) struct Live {
     pub(crate) finishing: bool,
     /// The constructs met in live code.
     pub(super) present: ConstructSet,
-    /// The classes that lead to no cycle of classes ([`counted::note_class`]).
-    pub(super) acyclic: FxHashSet<DefId>,
+    /// What was live and held as `any` when [`counted::note_demand`] last asked for a cycle.
+    pub(super) cycles_asked: ((usize, usize, usize), (usize, ConstructSet)),
     /// The object types (or type parameters) the program's own code converts an `any` to, and
     /// the keys live code writes through one ([`extra_keys`]).
     pub(super) extra_targets: Vec<TyId>,
@@ -148,7 +148,7 @@ pub(crate) struct Live {
     pub(super) units: bool,
     /// The names of the `noteStdUse(name)` calls in live code: std's `if (stdUsed(name) …)`
     /// blocks are walked from then on ([`walk::std_guard`]).
-    std_noted: FxHashSet<String>,
+    pub(super) std_noted: FxHashSet<String>,
     /// Live definitions with such a block whose name isn't noted yet, walked again once it is.
     std_guarded: Vec<(String, DefId)>,
     /// Live code may hold an overload set as an `any`, and the definitions walked without the
@@ -245,10 +245,15 @@ struct Walk {
     program: bool,
     /// The names of its `noteStdUse(name)` calls.
     std_noted: Vec<String>,
+    /// The C functions whose address was taken (indexes of `Ctx::c_exports`).
+    exports: Vec<usize>,
     /// Its definitions with an `if (stdUsed(name) …)` block it left out, not noted when walked.
     std_guarded: Vec<(String, DefId)>,
     /// The type arguments it gives ([`sets`]).
     targs: Vec<TyId>,
+    /// The program's: each with the function, class or object type it is given to, `None` for a
+    /// method called through an interface or a type parameter's bound.
+    given: Vec<(Option<DefId>, TyId)>,
     /// Types a type parameter was given that hold no record ([`super::record_conversions`]).
     asked_records: FxHashSet<TyId>,
     /// Its definitions making an overload set, whose function it left out ([`sets`]).
@@ -311,6 +316,7 @@ pub(crate) fn assume(cx: &mut Ctx, assumed: &Assumed) {
     cx.lazy.live.promises = assumed.promises;
     cx.lazy.live.host_text = assumed.host_text;
     cx.lazy.stubs.demand_at_check(&assumed.hooks);
+    cx.lazy.stubs.not_linked = assumed.own.clone();
 }
 
 /// The live definitions for lowering to check against (`hir::Program::live`), when it does, with
@@ -352,7 +358,7 @@ pub(crate) fn live_defs(cx: &mut Ctx, unchecked: &FxHashSet<DefId>) -> Option<Fx
 pub(super) fn step(cx: &mut Ctx) -> Vec<TyId> {
     loop {
         walk_set(cx);
-        extra_keys::note_demand(cx);
+        counted::note_demand(cx);
         if !(demand_hooks(cx) | constructs::demand_gated(cx) | super::literal_method::demand(cx)) {
             return std::mem::take(&mut cx.lazy.live.texts);
         }
@@ -387,7 +393,7 @@ fn demand_hooks(cx: &mut Ctx) -> bool {
     }
     let mut marked = false;
     for h in newly_demanded(before, now).filter(|h| !constructs::gated(h.name)) {
-        if super::hook_stubs::declared_lowered(cx, h) {
+        if super::hook_stubs::declared_lowered(cx, h) || crate::std_known::unneeded(cx, h) {
             continue;
         }
         cx.demand_std(&h.module());
@@ -434,6 +440,7 @@ fn walk_set(cx: &mut Ctx) {
                 pending.push(d);
                 continue;
             }
+            crate::body::recheck::once_done::no_orphans(cx, d, &w.refs[refs..]);
             crate::std_known::leave_out(cx, d, &mut w.refs, refs);
             roots::forget_own_atomic(cx, d, &mut w.types, start.0);
             super::hook_stubs::demand_hook_calls(cx, d);
@@ -497,8 +504,9 @@ fn add_walk(cx: &mut Ctx, w: Walk) {
     cx.lazy.live.held.roots.extend(&w.formats);
     cx.lazy.live.held.targs.extend(&w.targs);
     for &t in &w.conversions {
-        if !cx.lazy.record_to && super::holds_string_record_once(cx, t) {
-            (cx.lazy.record_conversion, cx.lazy.record_to) = (true, true);
+        if !cx.lazy.record_conversion {
+            let holds = super::holds_string_record_once(cx, t);
+            cx.lazy.record_conversion = holds;
         }
     }
     cx.lazy.live.kinds |= w.kinds;
@@ -524,6 +532,11 @@ fn add_walk(cx: &mut Ctx, w: Walk) {
     }
     for d in w.refs {
         mark(cx, bound.get(&d).copied().unwrap_or(d));
+    }
+    for i in w.exports {
+        if let Some(d) = cx.c_exports.get(i).map(|e| e.def) {
+            mark(cx, d);
+        }
     }
     let mut types = w.types;
     types.extend(w.formats.iter().chain(&w.texts));
@@ -744,6 +757,7 @@ mod own_json;
 
 #[path = "live_std_uses.rs"]
 mod std_uses;
+pub(crate) use std_uses::{note_facts, walk_again};
 
 #[path = "live_collections.rs"]
 mod collections;
@@ -762,8 +776,8 @@ mod class_methods;
 #[path = "live_roots.rs"]
 mod roots;
 pub(super) use constructs::def_name;
+pub(crate) use constructs::{ask_hook, too_late, Assumed};
 use constructs::{demanded_for, evaluate, format_bit, hook_class};
-pub(crate) use constructs::{mark_hook, too_late, Assumed};
 pub(crate) use extra_keys::{has_keyed_types, live_keepers};
 use impls::live_impls;
 use roots::{kind_bit, seed, DYNAMIC};
@@ -775,7 +789,7 @@ mod units_walk;
 mod walk;
 pub(crate) use units_walk::{
     first_loaded, forget_walk, prepare_walk, program_walk, std_then_program, units_live_set,
-    walk_base, walk_throws, walks, UnitsWalked,
+    walk_base, walk_throws, walks, UnitsWalk,
 };
 use walk::{defaults, walk_def};
 #[path = "live_counted.rs"]

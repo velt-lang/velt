@@ -15,11 +15,13 @@ impl FnCx<'_, '_> {
         // there, which drops this report (`throws::promise_sites`).
         // What they add to sites is stored there by this value (`throws::store_origins`).
         let before = self.cx.fn_sites.added;
+        self.cx.note_wrapper_refused(found.ty);
         self.cx.storing_at(found.span, |cx| {
             cx.seed_reject(found.ty, expected);
             cx.seed_reject_fn(found.ty, expected);
             cx.seed_promise_site(found.ty, expected);
             cx.seed_source_sites(found.ty, expected);
+            cx.seed_returned_fn(found.ty, expected);
         });
         // A function value whose errors take a `ReferenceError` of a `const` read before its
         // declaration: checked again with those reads stopping the program instead
@@ -113,7 +115,10 @@ impl FnCx<'_, '_> {
             return;
         }
         let undefined = |t: TyId| self.cx.ty.nothing_of(t).is_some_and(|n| n.has_undefined());
-        if undefined(found.ty) && !undefined(expected) && self.optional_slot_error(found.span, true)
+        if undefined(found.ty)
+            && !undefined(expected)
+            && (self.json_chain_error(expected, found)
+                || self.optional_slot_error(found.span, true))
         {
             return;
         }
@@ -194,6 +199,9 @@ impl FnCx<'_, '_> {
                 "a `number[]` is not a byte array (`u8[]`): `Uint8Array.from(xs)` converts its numbers to bytes as JavaScript does (256 is 0, -1 is 255), or declare the array `u8[]`",
             );
         }
+        if let Some(note) = self.null_element_note(expected, found) {
+            d = d.with_note(note);
+        }
         if let Some(note) = self.narrowing_note(found.ty) {
             d = d.with_note(note);
         }
@@ -263,6 +271,9 @@ impl FnCx<'_, '_> {
             d = d.with_note(
                 "the two object types look the same but a field's union type was built differently (a generic union instantiated with a union or nullable member is not the written union yet); write the union type the same way in both",
             );
+        }
+        if self.cx.settled_mismatch(expected, found.ty) {
+            self.cx.settle(&d);
         }
         self.cx.error(d);
     }
@@ -393,6 +404,12 @@ impl FnCx<'_, '_> {
         let Some(iface) = self.cx.partial_source(expected, found) else {
             return false;
         };
+        // The check starts over with this interface's `Partial` as an interface.
+        if let TyKind::Dyn(i, _) = *self.cx.ty.kind(iface) {
+            if let Some(i) = self.cx.iface(i).map(|i| i.span) {
+                crate::field_inference::note_partial(self.cx, i, span);
+            }
+        }
         let f = self.cx.display(found);
         let d = self.cx.partial_limit_error(&f, expected, iface, span);
         self.cx.error(d);

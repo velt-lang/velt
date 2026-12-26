@@ -1,0 +1,27 @@
+// Row for #379: `for...in` with a body that calls a function, over a record that never got a key
+// (a component without props), 400,000 times. Count instructions (cachegrind), base and head
+// compiler with their std.
+type R = Record<string, any>;
+
+let seen = 0;
+
+function hit(k: string, v: any): void {
+  seen += k.length;
+}
+
+function walk(r: R): void {
+  for (const k in r) {
+    hit(k, r[k]);
+  }
+}
+
+const none: R = {};
+const one: R = {};
+one["a" + String(seen)] = 1;
+for (let i = 0; i < 400000; i++) {
+  walk(none);
+  if (i % 100 == 0) {
+    walk(one);
+  }
+}
+console.log(seen);

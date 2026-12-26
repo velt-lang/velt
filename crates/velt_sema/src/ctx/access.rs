@@ -24,21 +24,34 @@ impl<'m> Ctx<'m> {
         }
         let note = crate::not_found_notes::note(&msg, name);
         let d = Diagnostic::error(msg, span);
-        self.diags.push(match note {
+        let d = match note {
             Some(n) => d.with_note(n),
             None => d,
-        });
+        };
+        self.settle(&d);
+        self.diags.push(d);
     }
 
     /// Define the closure of a rolled-back check again as `info` (`body::recheck`).
     pub(crate) fn redefine_closure(&mut self, id: DefId, span: Span, info: DefInfo<'m>) {
         self.fn_defs.push(id);
+        self.rec.orphans.remove(&id);
         self.defs[id.0 as usize] = None;
         self.info[id.0 as usize] = info;
         self.def_spans[id.0 as usize] = span;
     }
 
     pub fn alloc_def(&mut self, span: Span, info: DefInfo<'m>) -> DefId {
+        if let Some(id) = self.taken_again(&info) {
+            if matches!(info, DefInfo::Fn(_)) && !self.fn_defs.contains(&id) {
+                self.fn_defs.push(id);
+            }
+            self.rec.orphans.remove(&id);
+            self.defs[id.0 as usize] = None;
+            self.info[id.0 as usize] = info;
+            self.def_spans[id.0 as usize] = span;
+            return id;
+        }
         let id = DefId(self.defs.len() as u32);
         if matches!(info, DefInfo::Fn(_)) {
             self.fn_defs.push(id);
@@ -138,7 +151,7 @@ impl<'m> Ctx<'m> {
         if self.names_unqualified(module) {
             name.to_string()
         } else {
-            format!("{}::{}", self.modules[module].path, name)
+            [&self.modules[module].path, "::", name].concat()
         }
     }
 }

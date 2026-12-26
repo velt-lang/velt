@@ -48,7 +48,12 @@ pub(crate) fn shaped_by_program(
     global_namespaces: &crate::namespaces::GlobalNamespaces,
     facts: Option<&super::std_facts::StdFacts>,
 ) -> bool {
-    let why = shaped_why(modules, brands, global_namespaces, facts);
+    use velt_syntax::ast::ItemKind;
+    let block =
+        |i: &velt_syntax::ast::Item| matches!(&i.kind, ItemKind::Augment(a) if a.module.is_some());
+    let augments =
+        |ms: &[SourceModule]| (ms.iter()).any(|m| !m.is_std && m.ast.items.iter().any(block));
+    let why = shaped_why(modules, (brands, global_namespaces), facts, augments);
     if let Some(why) = why {
         if super::at::dir().is_some() {
             units_say(format_args!(
@@ -59,13 +64,15 @@ pub(crate) fn shaped_by_program(
     why.is_some()
 }
 
-/// [`shaped_by_program`], for what else holds of std's own check alone (`crate::std_known`).
+/// [`shaped_by_program`], for what else holds of std's own check alone (`crate::std_known`). A
+/// `declare module` block counts when it adds to an interface of std.
 pub(crate) fn shapes_std(
     modules: &[SourceModule],
     brands: &crate::defined_props::Brands,
     global_namespaces: &crate::namespaces::GlobalNamespaces,
 ) -> bool {
-    shaped_why(modules, brands, global_namespaces, None).is_some()
+    let augments = crate::interface_merge::augments_std;
+    shaped_why(modules, (brands, global_namespaces), None, augments).is_some()
 }
 
 /// Does std's unit `cx` depend on the program's direct writes, which `brands` has? Then it is
@@ -83,19 +90,21 @@ pub(crate) fn direct_writes_differ(cx: &Ctx, brands: &crate::defined_props::Bran
 /// Which of [`shaped_by_program`]'s reasons the program has, the first one.
 fn shaped_why(
     modules: &[SourceModule],
-    brands: &crate::defined_props::Brands,
-    global_namespaces: &crate::namespaces::GlobalNamespaces,
+    (brands, global_namespaces): (
+        &crate::defined_props::Brands,
+        &crate::namespaces::GlobalNamespaces,
+    ),
     facts: Option<&super::std_facts::StdFacts>,
+    augments: impl Fn(&[SourceModule]) -> bool,
 ) -> Option<&'static str> {
-    use velt_syntax::ast::ItemKind;
-    let augments = |m: &SourceModule| {
-        (m.ast.items.iter()).any(|i| matches!(&i.kind, ItemKind::Augment(a) if a.module.is_some()))
-    };
+    // std has one of its own (`NodeJS`), the same in every check.
+    let own_namespace =
+        (global_namespaces.values().flatten()).any(|&m| modules.get(m).is_none_or(|m| !m.is_std));
     match () {
         _ if !brands.sites.is_empty() => Some("defines a symbol brand"),
         _ if !brands.added.is_empty() => Some("adds a property with `Object.defineProperty`"),
-        _ if !global_namespaces.is_empty() => Some("defines a global namespace"),
-        _ if modules.iter().any(|m| !m.is_std && augments(m)) => Some("augments a module"),
+        _ if own_namespace => Some("defines a global namespace"),
+        _ if augments(modules) => Some("augments a module"),
         _ if crate::overloads::reaches_std(modules, facts.map(|f| &f.lookups)) => {
             Some("has a class named as one std's overloads look up")
         }

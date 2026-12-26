@@ -1,0 +1,10 @@
+// A program that imports a function which installs a value on the workers, and never calls it, has
+// no isolates: its start arms nothing for them.
+import { serve } from "installer";
+
+async function main(): Promise<void> {
+  await Promise.resolve();
+  console.log("nothing installed");
+}
+
+main();

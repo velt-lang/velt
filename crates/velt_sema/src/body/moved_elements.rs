@@ -282,6 +282,34 @@ impl FnCx<'_, '_> {
         })
     }
 
+    /// Does nothing the function being checked runs replace what field path `l` of a variable holds
+    /// (`element_movers`)? What a test of the path left is then still there. `members`: the test
+    /// left some members of a union, one of which a number or a string may not be.
+    pub(super) fn stays_as_tested(&mut self, l: LocalId, members: bool) -> bool {
+        let Some((root, path)) = self.token_path(l) else {
+            return false;
+        };
+        // A getter may answer anew though nothing was replaced.
+        if path
+            .iter()
+            .any(|p| self.cx.element_movers().may_be_accessor(p))
+        {
+            return false;
+        }
+        let Some(root) = self.f.locals.get(root.0 as usize).map(|v| v.name.clone()) else {
+            return false;
+        };
+        let source = (self.body_def).and_then(|d| self.cx.fn_info(d).source.get());
+        let Some(FnSource::Decl(d)) = source else {
+            return false;
+        };
+        !self
+            .cx
+            .element_movers()
+            .may_replace(&d.sig.name.name, members)
+            && !self.loses_facts(&root)
+    }
+
     /// Is `callee` a function of std, or a method of one of its globals (`console.log`)?
     fn is_std_callee(&self, callee: &ast::Expr) -> bool {
         let id = match &callee.kind {

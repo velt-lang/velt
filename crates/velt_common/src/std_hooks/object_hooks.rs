@@ -24,6 +24,18 @@ macro_rules! with_object_hooks {
             rest_any => lang_hooks_any_object, "restAny", sig((&any, &any) -> any);
             /// `Object.hasOwn(o, k)` of an `any` (`velt_sema` `object_own.rs`).
             any_has_own => lang_hooks_any_object, "anyHasOwn", sig((&any, &union(string, symbol)) -> bool);
+            /// `o.hasOwnProperty(k)`, `o.propertyIsEnumerable(k)`, and `o.toString()` of an object with
+            /// a `[Symbol.toStringTag]`, called through `any` with these arguments (`velt_vir`
+            /// `any_object_proto.rs`).
+            any_own_has => lang_hooks_any_own, "anyOwnHas", sig((&any, &[any]) -> any), lowered;
+            /// `any_own_has` where the program's calls name the key as text alone (`o.hasOwnProperty("k")`).
+            any_own_has_named => lang_hooks_any_own, "anyOwnHasNamed", sig((&any, &[any]) -> any), lowered;
+            any_own_listed => lang_hooks_any_own, "anyOwnListed", sig((&any, &[any]) -> any), lowered;
+            any_own_has_proxy => lang_hooks_any_own_proxy, "anyOwnHasProxy", sig((&any, &[any]) -> any), lowered;
+            any_own_listed_proxy => lang_hooks_any_own_proxy, "anyOwnListedProxy", sig((&any, &[any]) -> any), lowered;
+            /// `(proxy, name)`: has the proxy's target its own member of that name?
+            any_own_shadowed => lang_hooks_any_own_proxy, "anyOwnShadowed", sig((&any, &string) -> bool), lowered;
+            any_tag_text => lang_hooks_any_own, "anyTagText", sig((&any, &[any]) -> any), lowered;
             /// `o[i]` of a string an `any` holds (`velt_vir` `any_index_body`).
             any_string_index => lang_hooks_any_methods, "anyCharIndex", sig((&string, f64) -> any), lowered;
             /// Member `k` (one of `Object.keys(o)`) of an `any`: std's `spreadAny` & co. call it, not the compiler.
@@ -36,8 +48,6 @@ macro_rules! with_object_hooks {
             any_prototype => lang_hooks_any_object, "anyPrototype", sig((&any) -> or_null(ObjectPrototype));
             /// `Object.getPrototypeOf(r)` of an `any` holding a record.
             any_record_prototype => lang_hooks_any_object, "anyRecordPrototype", sig((&any) -> or_null(ObjectPrototype));
-            /// `Object.getPrototypeOf(v)` of an instance of a class Velt doesn't name: an error.
-            any_prototype_unsupported => lang_hooks_any_object, "anyPrototypeUnsupported", sig((&string) -> or_null(ObjectPrototype));
             /// `Object.prototype.toString.call(v)` of an `any` holding no class instance (`object_own.rs`).
             any_object_tag => lang_hooks_any_object, "anyObjectTag", sig((&any) -> string);
             /// `Object.prototype.toString.call(v)` of an instance whose tag Velt doesn't know: an error.

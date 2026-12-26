@@ -20,6 +20,7 @@ use crate::body::FnCx;
 use crate::ctx::Ctx;
 use crate::hir::{self, Callee, DefId, ExprKind as H, Intrinsic, TyId, TyKind, TyOp};
 use crate::object_copies::{holders::Holders, related};
+use crate::record_cast_views::made_dynamic;
 
 /// The global module that declares `Proxy`.
 pub(crate) const PROXY_GLOBAL: &str = "std/prelude/global/proxy";
@@ -38,7 +39,7 @@ pub(crate) struct Views {
     /// could tell the copy (`Ctx::member_pairs`).
     pub members: Vec<TyId>,
     /// The object types dynamic values are given to without a cast (`const r: Row = o`, an
-    /// argument), each with the value's span: a view only where the program could tell the copy, and
+    /// argument), each with the value's span (`DUMMY`: an argument of a call through `any`): a view only where the program could tell the copy, and
     /// does nothing with the object that a view can't (`Ctx::given_pairs`, #5908).
     pub given: Vec<(TyId, Span)>,
     /// The types that are the only reason for member slots (`FnCx::note_wider_fill`): one whose copy
@@ -111,6 +112,11 @@ pub(crate) struct Views {
     pub getters: Vec<DefId>,
     /// The pairs (object type, view type) a view works for (`Ctx::accepted_views`).
     pub accepted: Vec<(TyId, TyId)>,
+    /// The fields of those that a write is tested at (`view_refusal/tested.rs`).
+    pub tested: Vec<(TyId, TyId, String)>,
+    /// A round before found them (`Assumed::view_tests`): each such write counts as one that throws
+    /// (`FnCx::tested_write_src`).
+    pub tests: Vec<String>,
     /// The object types an `any` is converted to that hold a generator type which takes `any`'s
     /// errors (`Ctx::note_generators_of`): one that is no view would be a copy.
     pub generator_holders: Vec<TyId>,
@@ -120,10 +126,13 @@ pub(crate) struct Views {
     /// The object types among them that a write through a view adds a field to, which keep the
     /// keys their type lacks (`crate::extra_keys`, #5791).
     pub extended: Vec<TyId>,
-    /// A round before found one (`Assumed::view_extends`): the hooks that keep such keys are
-    /// demanded.
+    /// A round before found one, or a write that names the object and a key its type lacks
+    /// (`Assumed::view_extends`): the hooks that keep such keys are demanded.
     pub extends: bool,
-    /// The classes whose instances are converted to `any`.
+    /// The classes that round found among them, with those that extend them, by qualified name.
+    pub added_classes: Vec<String>,
+    /// The classes whose instances are converted to `any`, and the object types with type arguments
+    /// whose objects are.
     pub classes: Vec<TyId>,
     /// The program's interfaces whose values are converted to `any`: the objects are of the object
     /// types that implement one (`Ctx::iface_objects`).
@@ -135,6 +144,17 @@ pub(crate) struct Views {
     pub spreads: Vec<TyId>,
     /// The types of `Object.assign`'s sources.
     pub assigned: Vec<TyId>,
+    /// Those of `targets` a record is cast to (`crate::record_cast_views`).
+    pub records: Vec<TyId>,
+    /// The writes a round before found that go to a copy of a record, by the span of the field
+    /// written (`crate::record_cast_views`).
+    pub lost: Vec<Span>,
+    /// The casts of a record the program may write to after, by the span of the value cast.
+    pub late: Vec<Span>,
+    /// What rounds before found of casts of records (`Ctx::build_records`): copies are built, but
+    /// for these.
+    pub built: bool,
+    pub record_stopped: Vec<Span>,
 }
 
 /// How a dynamic value gets to an object type (`FnCx::note_view_cast`).
@@ -163,6 +183,8 @@ impl Views {
     ) -> hir::ObjectViews {
         // Types that are one once lowered need no view.
         self.accepted.retain(|(s, t)| s != t);
+        // An argument of a call through `any` (`Views::given`) is converted in glue.
+        self.casts.retain(|&at| at != Span::DUMMY);
         let uncopied = self.uncopied;
         if self.accepted.is_empty() {
             (self.casts, self.getters) = Default::default();
@@ -170,6 +192,7 @@ impl Views {
         if self.accepted.is_empty() && self.literal_casts.is_empty() {
             return hir::ObjectViews {
                 uncopied,
+                extended,
                 strings,
                 ..hir::ObjectViews::default()
             };
@@ -179,6 +202,7 @@ impl Views {
         self.casts.sort_unstable_by_key(|s| (s.file.0, s.lo, s.hi));
         hir::ObjectViews {
             pairs: self.accepted,
+            tested: self.tested,
             casts: self.casts,
             getters: self.getters,
             uncopied,
@@ -201,13 +225,13 @@ impl Views {
 }
 
 crate::units::codec::structs! {
-    Views { targets, casts_from, members, given, fills, stopped, no_fills, deletes, deleted, absent, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, literals, literals_taken, literal_views, literal_casts, literal_pairs, literals_anywhere, pairs, fields, writes, write_backs, casts, getters, accepted, generator_holders, uncopied, extended, extends, classes, ifaces, frozen, spreads, assigned }
+    Views { targets, casts_from, members, given, fills, stopped, no_fills, deletes, deleted, absent, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, literals, literals_taken, literal_views, literal_casts, literal_pairs, literals_anywhere, pairs, fields, writes, write_backs, casts, getters, accepted, tested, tests, generator_holders, uncopied, extended, extends, added_classes, classes, ifaces, frozen, spreads, assigned, records, lost, late, built, record_stopped }
 }
 
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that
 /// expects views demands ([`demand_proxy`]) and a caller with std up front (`VELT_EAGER_STD`) still
 /// serves on demand, as without it? Up front it holds only the global modules a module names.
-pub fn object_views_module(path: &str) -> bool {
+pub(crate) fn object_views_module(path: &str) -> bool {
     path == PROXY_GLOBAL
 }
 
@@ -243,6 +267,12 @@ pub(crate) fn demand_proxy(cx: &mut Ctx) {
     cx.hook_fn(&HOOKS[hook_index::any_concat_text], Span::default());
     cx.note_dyn_members(None);
     cx.members_asked = true;
+    if !cx.object_impls.views.tests.is_empty() {
+        cx.write_refusals = true;
+        cx.set_refusal(Span::default());
+        // Does an array fit: its elements are asked (velt_vir any_fits.rs).
+        cx.hook_fn(&HOOKS[hook_index::record_view_items], Span::default());
+    }
 }
 
 impl Ctx<'_> {
@@ -264,7 +294,20 @@ impl Ctx<'_> {
     /// (`Ctx::views_changed`).
     pub(crate) fn assume_views(&mut self, assumed: &crate::body::lazy_std::Assumed) {
         self.object_impls.views.expected = assumed.views && !assumed.no_views;
-        self.object_impls.views.extends = assumed.view_extends && !assumed.no_views;
+        self.object_impls.views.lost = assumed.record_lost.clone();
+        self.object_impls.views.built = assumed.records_built;
+        self.object_impls.views.record_stopped = assumed.record_stopped.clone();
+        self.object_impls.views.extends = assumed.view_extends;
+        self.object_impls.views.added_classes = match assumed.no_views {
+            false => assumed.added_classes.clone(),
+            true => vec![],
+        };
+        if self.object_impls.views.expected {
+            self.object_impls
+                .views
+                .tests
+                .clone_from(&assumed.view_tests);
+        }
         self.object_impls.views.no_fills = assumed.no_fills;
         self.object_impls.views.absent = assumed.deleted.clone();
         // `VELT_NO_OBJECT_VIEWS=1` (for the tests): as with none accepted.
@@ -339,6 +382,34 @@ impl Ctx<'_> {
     fn note_given_target(&mut self, t: TyId, at: Span) {
         if self.view_object(t) && !self.object_impls.views.given.contains(&(t, at)) {
             self.object_impls.views.given.push((t, at));
+        }
+    }
+
+    /// A call through `any` converts an argument to `t`, in glue (`dynamic_write_views`): its
+    /// objects are given without a cast, at no place of the program.
+    pub(crate) fn note_argument_views(&mut self, t: TyId) {
+        let core = self.ty.opt_payload(t).unwrap_or(t);
+        self.any_arguments.insert(core);
+        let mut work = vec![(t, false)];
+        let mut seen: Vec<TyId> = vec![];
+        while let Some((t, element)) = work.pop() {
+            let t = self.ty.opt_payload(t).unwrap_or(t);
+            if seen.contains(&t) {
+                continue;
+            }
+            seen.push(t);
+            match self.ty.kind(t).clone() {
+                TyKind::Array(e) => work.push((e, true)),
+                TyKind::Tuple(es) => work.extend(es.into_iter().map(|e| (e, true))),
+                TyKind::Adt(d, args) if self.prelude_adt("Record") == Some(d) => {
+                    work.extend(args.get(1).map(|&v| (v, true)));
+                }
+                _ => match self.union_members(t) {
+                    Some(members) => work.extend(members.into_iter().map(|m| (m, element))),
+                    None if element => self.note_element_target(t),
+                    None => self.note_given_target(t, Span::DUMMY),
+                },
+            }
         }
     }
 
@@ -555,6 +626,20 @@ impl FnCx<'_, '_> {
         let casts = &mut self.cx.object_impls.views.casts_from;
         if !casts.contains(&(from, core)) {
             casts.push((from, core));
+        }
+        let record = made_dynamic(value).is_some_and(|from| {
+            let from = self.cx.ty.opt_payload(from).unwrap_or(from);
+            self.cx.view_record(from).is_some()
+        });
+        if record {
+            // A copy is built from the entries, which lowering reads through the member slots
+            // (`Ctx::build_records`).
+            if self.cx.object_impls.views.built {
+                self.cx.note_dyn_members(self.body_def);
+            }
+            if !self.cx.object_impls.views.records.contains(&core) {
+                self.cx.object_impls.views.records.push(core);
+            }
         }
         // `v as { n: number; tag?: string }` of a `v: T`: the objects it converts are those `T`
         // is where the function is instantiated (`Ctx::generic_cast_views`, #4984).

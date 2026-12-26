@@ -1,0 +1,35 @@
+// TypeScript's and Node's library names for types of std (#7031): `RegExpExecArray`,
+// `RegExpMatchArray`, `ArrayBufferLike` and `BufferEncoding`.
+const re = /(\d+)(x)?/g;
+let m: RegExpExecArray | null;
+while ((m = re.exec("a1b22x")) !== null) console.log(m[1], m.index, m[2], m.length);
+
+function show(m: RegExpExecArray): string {
+  return m[0] + "@" + m.index + " in " + m.input;
+}
+const year: RegExpExecArray | null = /(?<y>\d{4})/.exec("in 2024");
+if (year) console.log(show(year), year.groups?.y);
+
+const pairs: RegExpExecArray[] = [..."k=1;j=2".matchAll(/(\w)=(\d)/g)];
+const byKey = new Map<string, RegExpExecArray>();
+for (const p of pairs) byKey.set(p[1], p);
+console.log(byKey.get("j")?.[2], byKey.size);
+
+const digits: RegExpMatchArray | null = "a1b2".match(/\d/g);
+console.log(digits?.length, digits?.join("-"));
+function first(m: RegExpMatchArray | null): string {
+  return m ? m[0] + "/" + m[1] : "none";
+}
+console.log(first("in 2024".match(/(\d)\d+/)), first("abc".match(/(z)/)));
+
+function size(b: ArrayBufferLike): number {
+  return b.byteLength;
+}
+const bytes: Uint8Array<ArrayBufferLike> = new Uint8Array([1, 2, 3]);
+console.log(size(bytes.buffer), size(new ArrayBuffer(8)));
+
+function encode(s: string, encoding: BufferEncoding): string {
+  return Buffer.from(s, "utf8").toString(encoding);
+}
+const usual: BufferEncoding = "utf-8";
+console.log(encode("hi", "hex"), encode("hi", "base64"), Buffer.from("6869", "hex").toString(usual));

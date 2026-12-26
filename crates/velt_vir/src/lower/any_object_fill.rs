@@ -159,7 +159,7 @@ impl FnLower<'_, '_> {
                         }
                     }
                 }
-                None => self.any_get_str(&data, &desc, ka, ta),
+                None => self.any_get_name(&data, &desc, name, (ka, ta)),
             }
             if !optional {
                 let mut v = self.any_unbox_member(&tmp, fty);
@@ -434,7 +434,8 @@ impl FnLower<'_, '_> {
             || (self.cx.boxing.proxies_anywhere.get() && !viewless)
             || self.record_fill >= super::any_record::FILL_DEPTH
             || !(a.kind == hir::AdtKind::Anon || value)
-            || a.fields.is_empty()
+            // An `{}` where the program reads all of its keys (extra_keys.rs).
+            || (a.fields.is_empty() && self.cx.extras_slot(ty).is_none())
             || (a.fields.iter().enumerate())
                 .any(|(i, f)| f.name.starts_with('#') && (i, f.name.as_str()) != (0, "#call"))
             || self.prelude_record(ty).is_some())

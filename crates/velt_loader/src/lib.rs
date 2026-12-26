@@ -53,6 +53,7 @@
 mod ambient;
 mod case;
 mod conditional;
+mod edit_room;
 mod globals;
 mod import_meta;
 mod jsx;
@@ -83,12 +84,11 @@ use velt_common::{std_modules, Diagnostic, Diagnostics, FileId, SourceMap, Span}
 use velt_sema::SourceModule;
 use velt_syntax::ast;
 
+pub use edit_room::{is_edited_here, EditRoom};
 pub use globals::LaterGlobals;
 use locate::Origin;
 pub use locate::{module_path, PackageImports, PackageResolver};
-pub use more::{
-    demand_std_on, executor_module, json_replace_module, load_more, tls_module, LoadState,
-};
+pub use more::{demand_std_on, load_more, loaded_up_front, LoadState};
 pub use options::{lazy_std_bodies, LoadOptions};
 use paths::{file_key, is_std_path, shown_in_package, shown_path};
 pub use resolve::resolve_module;
@@ -117,8 +117,14 @@ pub struct Loaded {
 /// the load as it was. `None` when the load would have read more from the parse than the module
 /// (ambient declarations) or when it has syntax errors:
 /// the caller loads the program again. The program's `defines` are not applied: the caller
-/// checks that the file's previous text parses this way to its loaded module.
-pub fn reparse(path: &Path, file: FileId, src: &str, main: bool) -> Option<ast::Module> {
+/// checks that the file's previous text parses this way to its loaded module. With it come the
+/// parser's warnings, which the load reports.
+pub fn reparse(
+    path: &Path,
+    file: FileId,
+    src: &str,
+    main: bool,
+) -> Option<(ast::Module, Diagnostics)> {
     let opts = velt_syntax::ParseOptions {
         plain_ts: vpm::sources::is_plain_ts(path),
         tsx: path.extension().is_some_and(|e| e == "tsx"),
@@ -130,7 +136,7 @@ pub fn reparse(path: &Path, file: FileId, src: &str, main: bool) -> Option<ast::
     }
     let mut ast = parsed.module;
     import_meta::fill(&mut ast, path, main);
-    Some(ast)
+    Some((ast, parsed.diags))
 }
 
 pub fn load_program(
@@ -341,7 +347,18 @@ impl Loader<'_, '_> {
         canonical: String,
         origin: Origin,
     ) -> usize {
-        let file = self.sm.add(path, src);
+        let edited = || {
+            !self.overlay.contains_key(&key)
+                && match &origin {
+                    Origin::Std(_) => false,
+                    Origin::Root(_) => true,
+                    Origin::Package { .. } => is_edited_here(path),
+                }
+        };
+        let file = match self.opts.edit_room.as_ref().filter(|_| edited()) {
+            Some(room) => room.add(self.sm, path, src),
+            None => self.sm.add(path, src),
+        };
         let is_std = matches!(origin, Origin::Std(_));
         self.warn_old_extension(file, path, &origin);
         let plain_ts = vpm::sources::is_plain_ts(path);
@@ -387,8 +404,8 @@ impl Loader<'_, '_> {
             worker_class: locate::workers::class(self.opts.packages, path, &origin),
             extra: is_std && self.std_extras,
             file,
-            ast,
-            imports: vec![],
+            ast: ast.into(),
+            imports: Default::default(),
             jsx_runtime: None,
             lazy_bodies,
         });
@@ -494,7 +511,8 @@ impl Loader<'_, '_> {
             return;
         }
         for (i, vars) in vars {
-            ambient::declare_global_types(&mut self.modules[i].ast, &vars);
+            let ast = std::sync::Arc::make_mut(&mut self.modules[i].ast);
+            ambient::declare_global_types(ast, &vars);
         }
     }
 

@@ -294,9 +294,10 @@ impl FnLower<'_, '_> {
             .map(|e| {
                 // A call's promise returned unstarted (async_fn/lazy_return.rs).
                 self.lazy_call |= self.lazy_return(e);
-                let v = self.consume(e);
+                let v = self.returned_value(e);
                 // Not taken in dead code (`expr`): it must not reach a later call.
                 self.lazy_call = false;
+                self.mark_returned(e, &v);
                 v
             })
             .filter(|v| !matches!(v, Operand::Const(Const::Unit, _)));
@@ -479,7 +480,9 @@ impl FnLower<'_, '_> {
         self.goto(cond_bb);
         self.switch_to(cond_bb);
         self.push_scope(ScopeKind::Temps);
+        self.loop_conds += 1;
         let c = self.expr(cond);
+        self.loop_conds -= 1;
         let c = self.pop_temps(c, Ty::Bool);
         self.branch(c, body_bb, exit);
         self.switch_to(body_bb);

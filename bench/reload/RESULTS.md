@@ -39,3 +39,71 @@ All three runs on 2026-10-01, compiler commit not recorded:
   Excluding the target directory from real-time scanning should remove the latter (not
   measured).
 - No connection is refused during a reload (the reload goldens' probe checks it in both modes).
+
+## By phase, 2026-12-24
+
+`node bench/reload/measure.mjs --velt target/release/velt` (its header says what the programs and
+the edits are): the median time in ms from writing the file until the running program shows the new
+code, and what `velt dev -v` says each phase took. Main e4593ea1c6, release `velt`, Linux x86_64, 4
+vCPUs, nothing else running, `VELT_DEV_WARM=1`; 5 saves each (`large`, `views` and `app`: 3) after a first
+one that isn't counted. The phases left out (interfaces, verify, optimize) are what a row lacks to its
+sum: 6 to 140 ms. "Outside the phases" includes, before a cold build, what the warm front end took
+until it gave up.
+
+| Program (lines) | Edit | Visible | sema | lower | jit | parse | outside the phases | Front end |
+|---|---|---:|---:|---:|---:|---:|---:|---|
+| loop (20) | same length | **351** | 256 | 27 | 18 | | 44 | warm |
+| | other length | 1278 | 915 | 95 | 47 | 19 | 177 | cold |
+| | constant | 1275 | 951 | 99 | 37 | 19 | 143 | cold |
+| | constant with an array | 1215 | 921 | 100 | 36 | 18 | 114 | cold |
+| server | same length | **1094** | 804 | 100 | 80 | | 89 | warm |
+| | other length | 4015 | 2190 | 910 | 180 | 137 | 487 | cold |
+| | constant | 3542 | 2092 | 799 | 173 | 122 | 253 | cold |
+| | constant with an array | 3758 | 2111 | 872 | 171 | 131 | 364 | cold |
+| large, 50 modules (11,800) | same length | **733** | 552 | 55 | 43 | | 69 | warm |
+| | other length | 2803 | 1681 | 476 | 111 | 67 | 385 | cold |
+| | constant | 2817 | 1854 | 485 | 119 | 73 | 205 | cold |
+| | constant with an array | 3065 | 2049 | 532 | 139 | 69 | 184 | cold |
+| views, 50 modules of components (4,700) | same length | 3176 | 1426 | 520 | 941 | 50 | 167 | cold |
+| | other length | 3139 | 1377 | 521 | 899 | 51 | 221 | cold |
+| | constant | 2812 | 1272 | 458 | 823 | 47 | 152 | cold |
+| | constant with an array | 3090 | 1387 | 484 | 986 | 47 | 122 | cold |
+| app, 20 packages of components with their own JSX (9,900) | same length | 4685 | 1670 | 1026 | 1491 | 72 | 286 | cold |
+| | other length | 4358 | 1661 | 874 | 1421 | 66 | 218 | cold |
+| | constant | 4199 | 1578 | 858 | 1409 | 62 | 159 | cold |
+| | constant with an array | 4752 | 1772 | 917 | 1661 | 71 | 206 | cold |
+
+- One kind of edit takes the warm front end: the same length, in a function with a name. A
+  component is an arrow function given to a call at module level, which never does.
+- A warm save's sema is 22 passes over the whole program and the std code it uses: 211 of 270 ms for
+  the 20 lines of `loop`, in one save with `VELT_SEMA_TIMINGS=1`.
+- `views` spends eight times as long in the JIT as `large`, which has more than twice its lines, and
+  `app` more: the fingerprints spell the type of the whole module state, which holds every
+  component. At 100 modules (`--features 100`) that alone is 5.4 s of a save.
+
+## Which values a changed constant makes again, 2026-12-25
+
+What a reload pays to find the module-level values made of a changed one. A program notes while its
+initializers run what each reads (`crates/velt_codegen_cl/src/dev/notes.rs`); the search through
+the initializers' code before it is in the first row.
+
+| Program | Edit | Asking | The whole save |
+|---|---|---:|---:|
+| 33,273 functions, by the search | an object constant | about 100 s | 151 s, restarted |
+| the same, by the notes | the same | (in the save) | 13.9 s, state kept |
+| 30,000 functions, 1,500 values that ran 100 each (`made_of_at_size`) | 1 function changed | 1.9 ms | |
+| the same | all 30,000 changed | 4.3 ms | |
+
+Linux x86_64, 4 vCPUs; the saves with a release `velt`, `made_of_at_size` with the dev profile. Of the
+13.9 s, 5.7 s lower every function again and 4.1 s compare the whole program. `velt run` and
+`velt build` have none of it: three programs are the same bytes before and after, in both profiles.
+
+## A literal constant, 2026-12-25
+
+`const DOT: f64 = 24.0` edited in the program of 33,273 functions, with the branches of #7222, #7227,
+#7202 and #7194 merged; a release `velt`, Linux x86_64, 4 vCPUs, one save each way.
+
+| | The whole save | check | lower | jit |
+|---|---:|---:|---:|---:|
+| checked cold | 36.0 s, 36.6 s | 26.3 s | 5.7 s | 1.4 s |
+| checked warm, with the code that names it | 3.9 s, 4.1 s | 2.8 s | 0.6 s | 0.2 s |

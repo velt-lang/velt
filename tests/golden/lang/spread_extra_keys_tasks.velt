@@ -1,0 +1,37 @@
+// check: no leaks
+// States that share the keys their type lacks (#7311), each given to a task of its own: a task gets
+// a copy of what more than one object has.
+type State = { count: number; name: string };
+
+function state(from: any): State {
+  return from as State;
+}
+
+async function work(s: State): Promise<string> {
+  let t = s;
+  for (let i = 0; i < 1000; i++) {
+    t = { ...t, count: t.count + 1 };
+  }
+  (t as any).extra = "w" + t.count;
+  return JSON.stringify(t);
+}
+
+async function main() {
+  let s = state({ count: 0, extra: "e", name: "n" });
+  s = { ...s, count: 1 };
+  const jobs: Promise<string>[] = [];
+  for (let i = 0; i < 8; i++) {
+    const mine = { ...s, count: i * 10 };
+    jobs.push(spawn(work(mine)));
+  }
+  for (let i = 0; i < 2000; i++) {
+    s = { ...s, count: s.count + 1 };
+  }
+  (s as any).extra = "main";
+  for (const j of jobs) {
+    console.log(await j);
+  }
+  console.log(JSON.stringify(s));
+}
+
+main();

@@ -86,10 +86,17 @@ const WALKED: &str = "<walked>";
 pub(crate) struct Movers {
     /// The names of the program's functions, and whether each may.
     fns: FxHashMap<String, bool>,
+    /// Those of them that may give a field any other value, also a number, a string or a boolean.
+    writers: FxHashSet<String>,
     /// The names that also stand for something else.
     other: FxHashSet<String>,
     /// Code that no name shows may run anywhere: a proxy, a conversion that moves elements.
     any: bool,
+    /// The program's getters and setters, by name, each of which may answer anew.
+    accessors: FxHashSet<String>,
+    /// It also makes them for a key no declaration shows: in an object literal, by
+    /// `defineProperty`.
+    made_accessors: bool,
 }
 
 impl Movers {
@@ -102,6 +109,21 @@ impl Movers {
             _ => return true,
         };
         self.any || self.other.contains(name) || self.fns.get(name).copied().unwrap_or(true)
+    }
+
+    /// May a function of the program called `name` put another element at an index or another
+    /// object in a field, itself, in the closures in it or by what it calls?
+    /// `value`: also a number, a string or a boolean, which clears nothing but may be of another
+    /// type than a test saw.
+    pub(crate) fn may_replace(&self, name: &str, value: bool) -> bool {
+        self.any
+            || self.fns.get(name).copied().unwrap_or(true)
+            || value && self.writers.contains(name)
+    }
+
+    /// May a member called `name` be a getter of the program?
+    pub(crate) fn may_be_accessor(&self, name: &str) -> bool {
+        self.made_accessors || self.accessors.contains(name)
     }
 
     fn of(cx: &Ctx) -> Self {
@@ -117,6 +139,7 @@ impl Movers {
             accessors,
             walked,
             proxy,
+            made_accessors,
         } = names;
         let mut may: FxHashSet<&str> = FxHashSet::default();
         let mut users: FxHashMap<&str, Vec<&str>> = FxHashMap::default();
@@ -141,11 +164,12 @@ impl Movers {
                 users.entry(n).or_default().push(group);
             }
         }
-        let mut next: Vec<&str> = may.iter().copied().collect();
-        while let Some(n) = next.pop() {
-            let new = users.get(n).into_iter().flatten().filter(|u| may.insert(u));
-            next.extend(new.copied());
-        }
+        spread(&users, &mut may);
+        let mut writers: FxHashSet<&str> = (fns.iter())
+            .filter(|(_, code)| code.writes)
+            .map(|(name, _)| *name)
+            .collect();
+        spread(&users, &mut writers);
         // `[Symbol.toPrimitive]`, `[Symbol.dispose]`: nothing names them where they run.
         let symbol = |n: &str| n.starts_with('[') && !ITERATORS.contains(&n);
         let any = proxy || may.iter().any(|n| UNNAMED.contains(n) || symbol(n));
@@ -154,9 +178,21 @@ impl Movers {
                 .keys()
                 .map(|n| (n.to_string(), may.contains(n)))
                 .collect(),
+            writers: writers.into_iter().map(str::to_string).collect(),
             other: other.into_iter().map(str::to_string).collect(),
             any,
+            accessors: accessors.into_iter().map(str::to_string).collect(),
+            made_accessors,
         }
+    }
+}
+
+/// Adds the names of the code that names one of `may`, whatever the way.
+fn spread<'a>(users: &FxHashMap<&'a str, Vec<&'a str>>, may: &mut FxHashSet<&'a str>) {
+    let mut next: Vec<&str> = may.iter().copied().collect();
+    while let Some(n) = next.pop() {
+        let new = users.get(n).into_iter().flatten().filter(|u| may.insert(u));
+        next.extend(new.copied());
     }
 }
 
@@ -170,6 +206,8 @@ impl Ctx<'_> {
 #[derive(Default)]
 struct Code<'a> {
     moves: bool,
+    /// Does it give a field or an element a value, of any type?
+    writes: bool,
     /// The names in it: of a variable, or of a member (a getter, a method).
     named: FxHashSet<&'a str>,
     /// The variables it calls, or gives to a method of std that calls them.
@@ -191,6 +229,7 @@ struct Names<'a> {
     accessors: FxHashSet<&'a str>,
     walked: FxHashSet<&'a str>,
     proxy: bool,
+    made_accessors: bool,
 }
 
 impl<'a> Names<'a> {
@@ -327,7 +366,13 @@ impl<'a> Visit<'a> for Names<'a> {
 
     fn expr(&mut self, e: &'a ast::Expr) {
         match &e.kind {
-            E::Ident(id) => self.proxy |= id.name == "Proxy",
+            E::Ident(id) => {
+                self.proxy |= id.name == "Proxy";
+                self.made_accessors |= id.name == ast::OBJECT_GET_FN;
+            }
+            E::Member { prop, .. } => {
+                self.made_accessors |= prop.name.starts_with("defineProp");
+            }
             E::New { class, .. } => {
                 self.proxy |= matches!(&class.kind, ast::TypeExprKind::Named { path, .. }
                     if path.last().is_some_and(|n| n.name == "Proxy"));
@@ -357,7 +402,7 @@ impl<'a> Visit<'a> for Code<'a> {
             E::Index { index, .. } if !matches!(index.kind, E::Lit(ast::Lit::Int { .. })) => {
                 self.named.insert(ACCESSORS);
             }
-            E::Spread(_) | E::Yield { delegate: true, .. } => {
+            E::Spread(_) => {
                 self.named.insert(WALKED);
             }
             E::Object(props) | E::StructLit { props, .. } => {
@@ -392,9 +437,12 @@ impl<'a> Visit<'a> for Code<'a> {
             },
             E::Assign { op, target, value } => self.assign(*op, target, value),
             E::Update { target, .. } => {
+                self.writes |= !matches!(target.kind, E::Ident(_));
                 self.moves |= super::moved_elements::writes_element(target);
             }
-            E::Await(_)
+            // The caller runs on until it asks for the next value.
+            E::Yield { .. }
+            | E::Await(_)
             | E::Jsx(_)
             | E::Unsafe(_)
             | E::Unary {
@@ -474,6 +522,7 @@ impl<'a> Code<'a> {
     /// a field. A number, a string or a boolean is none.
     fn assign(&mut self, op: Option<ast::BinaryOp>, target: &'a ast::Expr, value: &'a ast::Expr) {
         use ast::BinaryOp as B;
+        self.writes |= !matches!(target.kind, E::Ident(_));
         self.moves |= super::moved_elements::writes_element(target);
         let kept = match op {
             Some(op) => !matches!(op, B::And | B::Or | B::Nullish),

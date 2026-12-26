@@ -1,0 +1,141 @@
+// A union of object types is spread, and its keys, values and entries listed, as the member it holds
+// (#6344).
+type A = { a: number };
+type B = { a: number; b: number };
+
+function mk(n: number): A | B {
+  if (n > 0) {
+    return { a: n, b: 1 };
+  }
+  return { a: n };
+}
+
+function t1(): void {
+  // Alone, before and after other properties.
+  const u = mk(1);
+  const w = mk(0);
+  console.log({ ...u }, { ...w }, { ...u, z: 1 }, { z: 2, ...mk(1), a: 9 }, { ...mk(0), b: 5 });
+  const c = { ...u, a: 7 };
+  c.a++;
+  console.log(c, u, JSON.stringify({ ...u, k: [1] }));
+}
+
+t1();
+
+function t2(): void {
+  // In callbacks, and as the union again: the member it was.
+  const us = [mk(0), mk(1), mk(2)];
+  console.log(us.map((u) => ({ ...u, id: u.a + 1 })));
+  const f = (u: A | B): A | B => ({ ...u, a: u.a + 1 });
+  console.log(us.map(f), f(f(us[1])));
+  const x: A | B = { ...us[2] };
+  console.log(x, x === us[2]);
+  let y = us[0];
+  y = { ...us[1], a: 3 };
+  console.log(y);
+  const g = (u: A | B): A | B => ({ ...u, b: 5 });
+  console.log(us.map(g));
+  const h: (A | B)[] = us.map((u) => ({ ...u }));
+  console.log(h);
+}
+
+t2();
+
+function t3(): void {
+  // With a tag, narrowed after.
+  type S = { k: "c"; r: number } | { k: "s"; w: number; h: number };
+  function mk(c: boolean): S {
+    if (c) {
+      return { k: "c", r: 2 };
+    }
+    return { k: "s", w: 3, h: 4 };
+  }
+  const area = (s: S): number => s.k === "c" ? s.r * s.r : s.w * s.h;
+  for (const s of [mk(true), mk(false)]) {
+    const t = { ...s };
+    console.log(t, area(t));
+    if (t.k === "s") {
+      console.log(t.w);
+    }
+    const g: S = { ...s };
+    console.log(area(g));
+    const m = { ...s, name: "n" };
+    console.log(m.name, m.k, m);
+  }
+}
+
+t3();
+
+function t4(): void {
+  // `Object.keys` and `for…in`.
+  const u = mk(1);
+  const w = mk(0);
+  console.log(Object.keys(u), Object.keys(w), Object.keys(mk(2)).length);
+  for (const k in u) {
+    console.log(k);
+  }
+  for (const k in w) {
+    if (k === "a") {
+      console.log("in", k);
+    }
+  }
+  console.log(Object.keys({ ...u, z: 1 }));
+}
+
+t4();
+
+function t5(): void {
+  // Values and entries.
+  const u = mk(1);
+  console.log(Object.values(u), Object.entries(u), Object.entries(mk(0)).map(([k, v]) => k + v));
+  let s = 0;
+  for (const v of Object.values(mk(3))) {
+    s += v;
+  }
+  console.log(s);
+}
+
+t5();
+
+function t6(): void {
+  // An optional field, there or not.
+  type A = { a: number; c?: string };
+  type B = { a: number; b: number };
+  function mk(n: number): A | B {
+    if (n > 0) {
+      return { a: n, b: 1 };
+    }
+    if (n < 0) {
+      return { a: n, c: "c" };
+    }
+    return { a: n };
+  }
+  for (const n of [0, 1, -1]) {
+    const u = mk(n);
+    console.log({ ...u }, { ...u, d: 1 }, Object.keys(u));
+  }
+}
+
+t6();
+
+function t7(): void {
+  // The value once, then the properties.
+  let calls = 0;
+  const log: string[] = [];
+  function mk(n: number): A | B {
+    calls++;
+    log.push("mk");
+    if (n > 0) {
+      return { a: n, b: 1 };
+    }
+    return { a: n };
+  }
+  const v = (s: string): number => {
+    log.push(s);
+    return 1;
+  };
+  console.log({ ...mk(1), x: v("x"), y: v("y") }, calls, log.join());
+  console.log(Object.keys(mk(1)), calls);
+}
+
+t7();

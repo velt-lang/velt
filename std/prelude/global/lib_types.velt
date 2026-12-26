@@ -1,0 +1,3 @@
+// Global (loaded when a module names one of these): TypeScript's library names for types Velt
+// has under another name (velt/lang/lib_types).
+export { ArrayLike, NoInfer, WeakKey } from "velt/lang/lib_types/shapes";
