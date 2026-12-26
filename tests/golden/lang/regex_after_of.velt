@@ -1,0 +1,19 @@
+// A regex literal right after a `for...of`'s `of`, and a variable named `of` divided.
+for (const f of /b/gi.flags) {
+  console.log(f);
+}
+for (const [m] of "a1b2".matchAll(/[a-z]\d/g)) {
+  for (const { length } of /x|y/.source.split("|")) {
+    console.log(m, length);
+  }
+}
+let word = "";
+for (word of /a b/.source.split(/ /)) {
+  console.log(word);
+}
+const of = 12;
+const g = 2;
+console.log(of / 3 / g, [of / 4, of /g/ 1]);
+let half = g
+of / 2 / half;
+console.log(half);

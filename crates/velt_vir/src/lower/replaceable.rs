@@ -52,8 +52,6 @@ pub(super) struct FieldWrites {
     loose: Written,
     /// Fields constructors write once others may see the object (ctor_writes.rs).
     pub(super) late: LateWrites,
-    /// The direct subclasses of each class.
-    pub(super) subclasses: rustc_hash::FxHashMap<DefId, Vec<DefId>>,
 }
 
 /// A direct callee with the type arguments of a call (`Cx::callee_id`).
@@ -311,14 +309,10 @@ impl<'h> Cx<'h> {
         let mut out = FieldWrites::default();
         let hir = self.hir;
         let mut scans = Vec::new();
-        for (i, def) in hir.all_defs().iter().enumerate() {
+        for def in hir.all_defs().iter() {
             let mut s = Scan::default();
             match def {
                 hir::Def::Adt(a) => {
-                    if let Some(TyKind::Adt(b, _)) = a.base.map(|t| self.raw_kind(t)) {
-                        let sub = DefId(i as u32);
-                        out.subclasses.entry(*b).or_default().push(sub);
-                    }
                     for f in &a.fields {
                         f.default.iter().for_each(|e| self.scan_expr(e, &mut s));
                     }

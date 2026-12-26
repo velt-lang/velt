@@ -83,4 +83,9 @@ fn only_a_program_that_catches_contains_the_unwinder() {
     // The build that fills the cache links none of the prebuilt objects: the next one does.
     has(PLAIN, Some("fill"), &[]);
     assert!(!has(PLAIN, None, &[]), "with std's prebuilt objects");
+    // The executor's object is there in two versions: one that catches links the other.
+    assert!(
+        has(CATCHING, None, &[]),
+        "catching with the prebuilt objects"
+    );
 }
