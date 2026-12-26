@@ -569,7 +569,7 @@ jobs:
   # the program's stage reads (#3887, where std's dispatch groups outlived std's stage). It runs the
   # goldens of overrides, async dispatch and classes, about 150 files (`VELT_GOLDEN`).
   # Two `installed` legs build every golden as a user's debug build is: nothing asked for, so from
-  # std's unit where that pays, and each built twice on a build cache that a whole `velt cache warm`
+  # std's unit where that pays, and each built twice on a build cache that `velt cache warm --all`
   # filled. Every other run starts from an empty cache, where a fault that needs std's compiled
   # functions in it doesn't show.
   # No golden may differ there, so golden_known_failing.txt's `units` entries don't apply.

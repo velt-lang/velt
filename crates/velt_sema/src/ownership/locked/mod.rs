@@ -394,6 +394,7 @@ fn check_callback(
         false => FxHashSet::default(),
     };
     let (mut bodies, resolved, named) = take_bodies(cx, res, c);
+    crate::body::lazy_std::bodies_taken(cx);
     weak_across(cx, (c, direct), &bodies, reported, weak);
     let found = crossings(
         cx,
@@ -404,9 +405,7 @@ fn check_callback(
         named,
         (&moved, read, lock_tys),
     );
-    for (d, f) in bodies {
-        cx.defs[d.0 as usize] = Some(Def::Fn(f));
-    }
+    crate::body::lazy_std::put_bodies_back(cx, bodies);
     for (n, at) in found.stored_fns {
         for (ty, name, _, is_weak) in crate::weak_threads::captures(cx, n) {
             let what = crate::body::GenCopy::LockFn(name);

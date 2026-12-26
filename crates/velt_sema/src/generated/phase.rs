@@ -102,6 +102,8 @@ pub(crate) fn run(cx: &mut Ctx) {
                 // key order.
                 let reached: Vec<_> = found.iter().map(|(d, a, _)| (*d, a.clone())).collect();
                 crate::key_order::note_parsed(cx, &reached);
+                let written: Vec<TyId> = reached.iter().flat_map(|(_, a)| a.clone()).collect();
+                crate::object_copies::whole_copies::find(cx, &written);
                 // Only a check that keeps itself compares it (`kept`): no copy otherwise.
                 if cx.body_records.is_some() {
                     cx.gen.binding.last_found = Some(
@@ -173,7 +175,12 @@ pub(crate) fn run(cx: &mut Ctx) {
         if generator.stopped() {
             break;
         }
-        let bound = std::mem::take(&mut cx.gen.binding.bound);
+        // By units a walk made meanwhile follows a generated function to its bodies, as in
+        // [`super::instances`].
+        let bound = match cx.units {
+            true => cx.gen.binding.bound.clone(),
+            false => std::mem::take(&mut cx.gen.binding.bound),
+        };
         let demand = super::demand_with_keys(cx, &found, &bound, &keyed);
         cx.gen.binding.bound = bound;
         match demand {

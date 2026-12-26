@@ -1,0 +1,10 @@
+// `Popup` and `Item` are taken over by `EditMenu`, so each is one object: module state.
+type Part<P> = { name: string; render: (p: P) => string };
+
+function part<P>(render: (p: P) => string, options: { name: string }): Part<P> {
+  return { name: options.name, render };
+}
+
+const Popup = part<{ at: number }>((p) => "popup " + p.at, { name: "EditMenu.Popup" });
+const Item = part<{ text: string }>((p) => "item " + p.text, { name: "EditMenu.Item" });
+export const EditMenu = { Popup, Item };

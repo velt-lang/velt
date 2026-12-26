@@ -236,6 +236,7 @@ pub(super) fn on_container(i: Intrinsic) -> OnContainer {
         | I::PerfNow
         | I::IsTypedProxy
         | I::KeepsKeys
+        | I::WholeSource
         | I::KeptKey
         | I::DateNow
         | I::SharedAdd

@@ -602,9 +602,8 @@ struct FnLower<'c, 'h> {
     in_any_error_glue: bool,
     /// The return values of this synchronous function left unstarted (async_fn/lazy_return.rs).
     lazy_returns: Vec<*const hir::Expr>,
-    /// The parameters and captures of a function that only returns a call's promise so: nothing
-    /// else is stored in them (async_fn/hand.rs).
-    own_params: Vec<LocalId>,
+    /// A `spawn`'s question whether a function is async (async_fn/ask.rs).
+    ask: async_fn::Ask,
     /// The next call through `any` lowered is awaited at once, and, in its slot, whether the call
     /// is (any_awaited.rs).
     awaited_call: bool,
@@ -727,9 +726,9 @@ struct FnLower<'c, 'h> {
     proxy_routes: bool,
     /// The spread sources whose key order was read early (held_order.rs).
     held_orders: Vec<held_order::HeldOrder>,
-    /// The copy of a spread's source that has the keys it kept where it stands, or null, by its
-    /// variable (held_order.rs).
+    /// The keys a spread's source kept where it stands, or null, by its variable (held_order.rs).
     kept_now: FxHashMap<hir::LocalId, Place>,
+    rest_took: FxHashMap<hir::LocalId, Vec<String>>, // The keys a rest took (whole_copies.rs).
     /// The sources that variables of the compiler's name again (held_order.rs).
     named_again: FxHashMap<hir::LocalId, hir::Expr>,
     /// How the spread source the next statement declares is read (spread_source.rs).
