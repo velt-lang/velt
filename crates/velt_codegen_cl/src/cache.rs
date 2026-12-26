@@ -6,14 +6,13 @@
 //! machine however many programs contain it (std's functions and generic instances); the key
 //! covers the target and every setting, and Cranelift rejects entries of another version.
 
-use std::hash::{Hash, Hasher};
+use std::hash::BuildHasher;
 use std::sync::{Mutex, PoisonError};
 
 use cranelift_codegen::control::ControlPlane;
 use cranelift_codegen::isa::TargetIsa;
 use cranelift_codegen::{CompiledCode, Context};
-use foldhash::quality::FoldHasher;
-use foldhash::SharedSeed;
+use foldhash::quality::RandomState;
 use rustc_hash::FxHashMap;
 
 use crate::CodegenResult;
@@ -108,56 +107,38 @@ pub(crate) fn compile_cached(
 /// and closures often are the same IR (a quarter of a server's functions). For the functions stored
 /// under the key of their lowered code (ready.rs), which aren't in a [`CodeCache`].
 #[derive(Default)]
-pub(crate) struct Twins(Mutex<FxHashMap<u128, Vec<u8>>>);
-
-/// Two hashes of 64 bits side by side, each with constants of its own: for the millions of small
-/// numbers in a program's IR, and only while it is compiled (nothing stored goes by them).
-struct Wide(FoldHasher<'static>, FoldHasher<'static>);
-
-impl Wide {
-    fn new() -> Wide {
-        static SEEDS: [SharedSeed; 2] = [SharedSeed::from_u64(1), SharedSeed::from_u64(2)];
-        let [a, b] = [0, 1].map(|i| FoldHasher::with_seed(i as u64 + 1, &SEEDS[i]));
-        Wide(a, b)
-    }
+pub(crate) struct Twins {
+    made: Mutex<FxHashMap<Twin, Vec<u8>>>,
+    /// Another in every process, so no source can be written to hash as another does.
+    seed: RandomState,
 }
 
-macro_rules! both {
-    ($($write:ident $t:ty),*) => {
-        $(#[inline]
-        fn $write(&mut self, n: $t) {
-            self.0.$write(n);
-            self.1.$write(n);
-        })*
-    };
-}
-
-impl Hasher for Wide {
-    fn finish(&self) -> u64 {
-        self.0.finish()
-    }
-    both!(write &[u8], write_u8 u8, write_u16 u16, write_u32 u32, write_u64 u64, write_usize usize);
-}
+/// What functions of the same IR have in common: its hash, how many instructions, blocks, values and
+/// stack slots it has, and whether it is for the baseline CPU.
+type Twin = (u64, [usize; 4], bool);
 
 impl Twins {
     /// `ctx`'s function compiled, and whether the program has another of the same IR whose code this
-    /// is. Of what Cranelift keys by, all but the ISA goes in: the caller names it (`isa_number`).
+    /// is. `baseline`: whether `isa` is that of the start-up code.
     pub(crate) fn compile(
         &self,
-        (isa, isa_number): (&dyn TargetIsa, u8),
+        (isa, baseline): (&dyn TargetIsa, bool),
         ctx: &mut Context,
         symbol: &str,
     ) -> CodegenResult<(CompiledCode, bool)> {
         use cranelift_codegen::incremental_cache::{serialize_compiled, try_finish_recompile};
-        let mut h = Wide::new();
-        h.write_u8(isa_number);
-        ctx.func.stencil.hash(&mut h);
-        let key = u128::from(h.0.finish()) << 64 | u128::from(h.1.finish());
-        let of = || self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(blob) = of().get(&key).cloned() {
-            if let Ok(code) = try_finish_recompile(&ctx.func, &blob) {
-                return Ok((code, true));
-            }
+        let dfg = &ctx.func.dfg;
+        let counts = [
+            dfg.num_insts(),
+            dfg.num_blocks(),
+            dfg.num_values(),
+            ctx.func.stencil.sized_stack_slots.len(),
+        ];
+        let key = (self.seed.hash_one(&ctx.func.stencil), counts, baseline);
+        let made = || self.made.lock().unwrap_or_else(PoisonError::into_inner);
+        let found = made().get(&key).cloned();
+        if let Some(code) = found.and_then(|b| try_finish_recompile(&ctx.func, &b).ok()) {
+            return Ok((code, true));
         }
         let mut plane = ControlPlane::default();
         let stencil = ctx
@@ -165,7 +146,7 @@ impl Twins {
             .map_err(|e| failed(&ctx.func, symbol, e))?;
         let (stencil, blob) = serialize_compiled(stencil);
         if let Ok(blob) = blob {
-            of().insert(key, blob);
+            made().insert(key, blob);
         }
         Ok((stencil.apply_params(&ctx.func.params), false))
     }
@@ -193,6 +174,7 @@ fn function_key(isa: &dyn TargetIsa, func: &cranelift_codegen::ir::Function) -> 
 /// (a test checks SHA-256 of them is Cranelift's own `compute_cache_key`, so a Cranelift that
 /// adds to its key fails the test instead of sharing code built for other settings).
 fn key_bytes(isa: &dyn TargetIsa, func: &cranelift_codegen::ir::Function) -> Vec<u8> {
+    use std::hash::{Hash, Hasher};
     struct Bytes(Vec<u8>);
     // The bytes `write` gets of a number by default, without its call: a program's functions give
     // millions of them, which was a quarter of the time a key takes.
