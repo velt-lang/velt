@@ -587,7 +587,9 @@ impl FnCx<'_, '_> {
         if matches!(e.kind, A::Call { .. } | A::New { .. } | A::Assign { .. }) {
             self.note_effect();
         }
-        self.note_assigning(e);
+        if matches!(e.kind, A::Assign { .. } | A::Unary { .. }) {
+            self.note_assigning(e);
+        }
         if let Some(h) = self.short_circuit(e, exp, want) {
             return h;
         }

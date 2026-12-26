@@ -83,6 +83,7 @@ mod srclocs;
 mod start_up_allocs;
 mod static_address;
 mod statics_table;
+mod std_asks;
 mod std_defs;
 pub(crate) mod std_src;
 mod store_hold;

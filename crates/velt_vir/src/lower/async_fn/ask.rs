@@ -54,7 +54,7 @@ impl Cx<'_> {
 
     /// Does function `def`, which is not async, pass the question on to the one it calls (module docs)?
     pub(in crate::lower) fn passes_asked(&mut self, def: DefId) -> bool {
-        self.std_used(ASKS) && made_to_call(self.fn_def(def)) && self.returns_lazy(def)
+        made_to_call(self.fn_def(def)) && self.std_used(ASKS) && self.returns_lazy(def)
     }
 
     /// Is the promise a function returns marked where the new task may run it (hand.rs)?

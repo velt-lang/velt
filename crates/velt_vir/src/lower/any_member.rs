@@ -147,10 +147,11 @@ impl Cx<'_> {
     /// the call keys under the prefix U+0001, and grows from pass to pass like them. A method a
     /// program itself names with that prefix could only turn a guard on, which is safe.
     pub(super) fn std_used(&self, name: &str) -> bool {
-        let name = format!("\u{1}{name}");
-        let yes = self.boxing.any_call_keys.contains(&name);
+        // Asked at every return of a program: the key is spelled into one buffer.
+        let key = self.late.std_key(name);
+        let yes = self.boxing.any_call_keys.contains(key.as_str());
         if !yes {
-            self.late.note(|| No::Name(name));
+            self.late.note_name(&key);
         }
         yes
     }

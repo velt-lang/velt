@@ -43,9 +43,10 @@ fn view_path(f: &Frame, l: LocalId) -> (LocalId, Vec<String>) {
 
 /// The view of `l` as a `ty`, when a test in frame `f` made one.
 fn view_in(f: &Frame, l: LocalId, ty: TyId) -> Option<LocalId> {
-    if !(f.field_tokens.iter()).any(|t| t.path.last().is_some_and(|p| p == VIEW)) {
+    if !f.has_views {
         return None;
     }
+    crate::check_work::view_look();
     let (root, path) = view_path(f, l);
     let mut tokens = f.field_tokens.iter();
     let view = tokens.find(|t| t.root == root && t.ty == Some(ty) && t.path == path);
@@ -54,6 +55,9 @@ fn view_in(f: &Frame, l: LocalId, ty: TyId) -> Option<LocalId> {
 
 /// What is known in frame `f` of the view of `l`, if it has one.
 pub(super) fn view_facts(f: &Frame, l: LocalId) -> Option<ViewFacts> {
+    if !f.has_views {
+        return None;
+    }
     let ty = scope_known(&f.scopes, l)?.class()?;
     let view = view_in(f, l, ty)?;
     let scopes = || f.scopes.iter();
@@ -97,6 +101,7 @@ impl FnCx<'_, '_> {
         let (root, path) = view_path(&self.f, l);
         let span = self.f.locals[l.0 as usize].span;
         let token = self.new_local("<view>", ty, false, span, LocalKind::Temp);
+        self.f.has_views = true;
         self.f.field_tokens.push(FieldToken {
             root,
             path,
@@ -136,6 +141,10 @@ impl FnCx<'_, '_> {
 
     /// The view of `l`, when it has one here.
     pub(in crate::body) fn live_view(&self, l: LocalId) -> Option<LocalId> {
+        // Asked at every read of a variable, and few functions have a view.
+        if !self.f.has_views {
+            return None;
+        }
         view_in(&self.f, l, self.narrowed_class(l)?)
     }
 

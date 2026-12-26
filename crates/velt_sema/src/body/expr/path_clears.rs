@@ -143,6 +143,7 @@ impl FnCx<'_, '_> {
     /// written path has may clear the path, through whatever name the object has here.
     pub(crate) fn note_assigning(&mut self, e: &ast::Expr) {
         use ast::{BinaryOp as Op, ExprKind as A};
+        crate::check_work::assigning_look();
         let target = match &e.kind {
             // Any other operator gives a number or text.
             A::Assign {

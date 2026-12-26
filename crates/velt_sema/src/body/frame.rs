@@ -343,6 +343,8 @@ pub(crate) struct Frame {
     pub stmt_depth: u32,
     /// Field paths that conditions narrow (`field_narrow`).
     pub field_tokens: Vec<field_narrow::FieldToken>,
+    /// Is one of them a view of an `unknown` that a type predicate narrowed (`guard_views`)?
+    pub has_views: bool,
     /// Variables declared as a union that reduces an enum (`x: Kind | string`), with the enums:
     /// one assigned a `Kind` reads as that until the next assignment (`expr::enum_values`).
     pub enum_locals: FxHashMap<LocalId, Vec<TyId>>,
@@ -608,6 +610,7 @@ impl Frame {
             before_super: false,
             stmt_depth: 0,
             field_tokens: vec![],
+            has_views: false,
             enum_locals: FxHashMap::default(),
             enum_values: FxHashMap::default(),
             enum_claimed: rustc_hash::FxHashSet::default(),

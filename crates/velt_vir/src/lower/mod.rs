@@ -259,7 +259,7 @@ mod key_order_word;
 mod key_rows;
 mod keys;
 mod kinds;
-mod late_answers;
+pub(crate) mod late_answers;
 mod layout;
 mod lazy_parts;
 mod leave_levels;

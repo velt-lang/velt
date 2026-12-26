@@ -18,7 +18,7 @@
 //! hold one ([`Cx::late_view_maker`]). Nothing depends on
 //! it being complete: the last pass is still the one that finds nothing new.
 
-use std::cell::RefCell;
+use std::cell::{RefCell, RefMut};
 use std::collections::BTreeSet;
 
 use velt_common::std_hooks::hook_index;
@@ -46,6 +46,20 @@ pub(super) enum No {
     Interior(TyId),
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The questions by a name of std ([`Late::std_key`]) and the strings made to keep them
+    /// (tests/std_asks.rs).
+    pub(crate) static STD_ASKS: std::cell::Cell<[usize; 2]> = const { std::cell::Cell::new([0; 2]) };
+}
+
+/// Counts for [`STD_ASKS`].
+#[cfg(test)]
+fn count(asks: usize, strings: usize) {
+    let [a, s] = STD_ASKS.get();
+    STD_ASKS.set([a + asks, s + strings]);
+}
+
 /// Who got a "no" in this pass.
 #[derive(Default)]
 pub(super) struct Late {
@@ -53,6 +67,8 @@ pub(super) struct Late {
     pub on: bool,
     /// Those of the function being built.
     noes: RefCell<Vec<No>>,
+    /// What [`Late::std_key`] spells into.
+    key: RefCell<String>,
     askers: Vec<(FuncId, Work, Vec<No>)>,
     /// The object types converted to a dynamic type that had no identity by then, with that type
     /// (`Cx::note_dyn_identity`): one that gets it has them counted, whoever converts them.
@@ -76,6 +92,27 @@ impl Late {
             if !noes.contains(&no) {
                 noes.push(no);
             }
+        }
+    }
+
+    /// The key of `name`, one that code of std notes its use by: U+0001 in front of it.
+    pub(super) fn std_key(&self, name: &str) -> RefMut<'_, String> {
+        #[cfg(test)]
+        count(1, 0);
+        let mut key = self.key.borrow_mut();
+        key.clear();
+        key.push('\u{1}');
+        key.push_str(name);
+        key
+    }
+
+    /// [`Late::note`] of [`No::Name`]: a string is made only for the first "no" a function gets.
+    pub(super) fn note_name(&self, name: &str) {
+        let kept = |no: &No| matches!(no, No::Name(n) if n == name);
+        if self.on && !self.noes.borrow().iter().any(kept) {
+            #[cfg(test)]
+            count(0, 1);
+            (self.noes.borrow_mut()).push(No::Name(name.to_string()));
         }
     }
 

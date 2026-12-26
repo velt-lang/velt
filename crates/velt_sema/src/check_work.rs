@@ -50,6 +50,8 @@ static SLOT_PAIRS: AtomicU64 = AtomicU64::new(0);
 static ALIKE_TYPES: AtomicU64 = AtomicU64::new(0);
 static CLASS_STEPS: AtomicU64 = AtomicU64::new(0);
 static BODY_SCANS: AtomicU64 = AtomicU64::new(0);
+static ASSIGNING_LOOKS: AtomicU64 = AtomicU64::new(0);
+static VIEW_LOOKS: AtomicU64 = AtomicU64::new(0);
 static FROZEN_PAIRS: AtomicU64 = AtomicU64::new(0);
 static ALIKE_PAIRS: AtomicU64 = AtomicU64::new(0);
 static GROUP_BUILDS: AtomicU64 = AtomicU64::new(0);
@@ -78,6 +80,16 @@ pub(crate) fn add_alike_types(n: u64) {
 /// A body was read for the conversions and instantiations it holds (`any_iface_sites::scan`).
 pub(crate) fn add_body_scan() {
     add(&BODY_SCANS, 1);
+}
+
+/// An expression was looked at for a write of a narrowed path (`FnCx::note_assigning`).
+pub(crate) fn assigning_look() {
+    add(&ASSIGNING_LOOKS, 1);
+}
+
+/// The view of a narrowed `unknown` was looked for (`body::guard_views`).
+pub(crate) fn view_look() {
+    add(&VIEW_LOOKS, 1);
 }
 
 /// A freezable type was compared with an object type (`freezable::with_related`).
@@ -381,6 +393,10 @@ pub struct CheckWork {
     pub class_steps: u64,
     /// Bodies read for the conversions and instantiations they hold (`any_iface_sites`).
     pub body_scans: u64,
+    /// Expressions looked at for a write of a narrowed path (`FnCx::note_assigning`).
+    pub assigning_looks: u64,
+    /// Looks for the view of a narrowed `unknown` (`body::guard_views`).
+    pub view_looks: u64,
     /// Freezable types compared with the object types of the program (`freezable`).
     pub frozen_pairs: u64,
     /// Types, and parts of them, compared beside what the functions in them throw
@@ -439,6 +455,8 @@ pub fn check_work() -> CheckWork {
         alike_types: ALIKE_TYPES.load(Ordering::Relaxed),
         class_steps: CLASS_STEPS.load(Ordering::Relaxed),
         body_scans: BODY_SCANS.load(Ordering::Relaxed),
+        assigning_looks: ASSIGNING_LOOKS.load(Ordering::Relaxed),
+        view_looks: VIEW_LOOKS.load(Ordering::Relaxed),
         frozen_pairs: FROZEN_PAIRS.load(Ordering::Relaxed),
         alike_pairs: ALIKE_PAIRS.load(Ordering::Relaxed),
         group_builds: GROUP_BUILDS.load(Ordering::Relaxed),

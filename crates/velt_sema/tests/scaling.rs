@@ -57,6 +57,8 @@ mod or_any;
 mod part_access;
 #[path = "scaling/promise_tuples.rs"]
 mod promise_tuples;
+#[path = "scaling/rare_facts.rs"]
+mod rare_facts;
 #[path = "scaling/record_casts.rs"]
 mod record_casts;
 #[path = "scaling/repeated_types.rs"]
