@@ -42,7 +42,7 @@ use crate::hir::{
 };
 use crate::ownership::local_closures::walk::{self, Visit};
 
-use super::worker_caught::Caught;
+use super::worker_caught::{says_no_error, Caught};
 
 /// What becomes of a call's promise (module docs); nothing known: no entry.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -393,7 +393,7 @@ impl Bodies<'_, '_> {
             fn expr(&mut self, e: &Expr) {
                 self.1 |= match &e.kind {
                     E::Call { callee, .. } => match callee {
-                        Callee::Def(d, _) => !self.0.throws_unsaid(*d),
+                        Callee::Def(d, _) => !says_no_error(self.0, *d),
                         Callee::Intrinsic(_) => false,
                         _ => true,
                     },
