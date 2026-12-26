@@ -79,7 +79,7 @@ impl FnCx<'_, '_> {
         self.f.catch_depth += catches;
         self.cx.refusal_and_catch.1 |= catches > 0 && !self.cx.scopes[self.module].is_std;
         let (any_calls, faults) = (self.f.any_calls, self.f.frozen_faults);
-        let (casts, reads) = (self.f.cast_faults, self.f.any_reads);
+        let (casts, reads, pairs) = (self.f.cast_faults, self.f.any_reads, self.f.pair_reads);
         let ranges = self.f.range_faults;
         let json_calls = self.f.json_calls;
         let (outer, before) = (self.f.locals.len(), self.narrow_state());
@@ -107,6 +107,7 @@ impl FnCx<'_, '_> {
         let read_any = self.f.any_reads != reads;
         let calls_any = called_any
             || read_any
+            || self.f.pair_reads != pairs
             || super::catch_any::reads_member(body, !self.cx.scopes[self.module].is_std);
         // A write of a frozen value raises its `TypeError` the same way (`emit_fault`); the
         // writes it guards (a member's or an element's) don't make the `try` any less plain.

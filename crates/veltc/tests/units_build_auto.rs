@@ -1,8 +1,8 @@
-//! A debug build, and every build with `VELT_UNITS=auto`: a program with `async` code outside std
+//! A build with `VELT_UNITS=auto`: a program with `async` code outside std
 //! that loads enough of std (`driver::units_pay`) starts from std's checked unit where one is on
 //! disk, one without is built as without the unit, however much of std it uses (#5249). Whichever build runs, the program does the same, and
-//! nothing is said about units. A release build and a check take the unit only when asked to, and
-//! nothing does with `VELT_UNITS=off`.
+//! nothing is said about units. With nothing set, as with `VELT_UNITS=off`, every build and check is
+//! whole-program, also with a unit on disk.
 
 mod no_window;
 mod std_copy;
@@ -31,9 +31,8 @@ fn velt(args: &[&str], dir: &Path, disk: &Path) -> std::process::Command {
     cmd
 }
 
-/// Does `velt run` of `src` start from std's unit in `disk`, by default and with
-/// `VELT_UNITS=auto` alike? After comparing both with a run without the unit, which must print
-/// `prints`.
+/// Does `velt run` of `src` start from std's unit in `disk` with `VELT_UNITS=auto`? After comparing it
+/// with a run without the unit, which must print `prints`. With nothing set none ever does.
 fn served(src: &str, prints: &str, disk: &Path) -> bool {
     let dir = test_dir::TestDir::new();
     std::fs::write(dir.path().join("main.velt"), src).unwrap();
@@ -56,9 +55,8 @@ fn served(src: &str, prints: &str, disk: &Path) -> bool {
         assert!(!refused, "{src}: {said}");
         said.contains(LOADED)
     };
-    let by_default = served(&[]);
-    assert_eq!(by_default, served(&[("VELT_UNITS", "auto")]), "{src}");
-    by_default
+    assert!(!served(&[]), "{src}: from the unit with nothing set");
+    served(&[("VELT_UNITS", "auto")])
 }
 
 /// What a build or check that starts from std's unit says with `VELT_UNITS_SAY`.
@@ -140,11 +138,13 @@ fn a_build_starts_from_stds_unit_where_the_program_has_async_code_and_only_there
         assert!(loads(args, Some("auto")), "{args:?}");
     }
     let debug = ["build", "main.velt", "-o", "main"];
-    assert!(loads(&debug, None));
+    assert!(!loads(&debug, None));
+    assert!(loads(&debug, Some("auto")));
     // The same build again takes the executable as it is, and says so only when asked.
     let again = |say: bool| {
         let mut cmd = velt(&debug, tmp.path(), &disk);
-        cmd.envs(say.then_some(("VELT_UNITS_SAY", "1")));
+        cmd.env("VELT_UNITS", "auto")
+            .envs(say.then_some(("VELT_UNITS_SAY", "1")));
         String::from_utf8_lossy(&cmd.output().unwrap().stderr).into_owned()
     };
     assert!(again(true).contains("used again"));
@@ -155,7 +155,8 @@ fn a_build_starts_from_stds_unit_where_the_program_has_async_code_and_only_there
     let test = "import { expect, it } from \"velt/test\";\n\
                 it(\"adds\", async () => {\n  await sleep(1);\n  expect(JSON.stringify(2)).toBe(\"2\");\n});\n";
     std::fs::write(tmp.path().join("main.test.velt"), test).unwrap();
-    assert!(loads(&["test", "main.test.velt"], None));
+    assert!(!loads(&["test", "main.test.velt"], None));
+    assert!(loads(&["test", "main.test.velt"], Some("auto")));
     assert!(!loads(&["test", "main.test.velt"], Some("off")));
     assert!(!dev_loads(tmp.path(), &disk));
 }
@@ -221,7 +222,9 @@ fn a_unit_made_with_another_std_compiler_or_target_is_not_read() {
             };
         }
         cmd = other;
-        cmd.env("VELT_STD", &std).env("VELT_UNITS_SAY", "1");
+        cmd.env("VELT_STD", &std)
+            .env("VELT_UNITS", "auto")
+            .env("VELT_UNITS_SAY", "1");
         let out = cmd.output().unwrap();
         let text = |b: Vec<u8>| String::from_utf8_lossy(&b).into_owned();
         let said = text(out.stderr);
@@ -251,7 +254,6 @@ fn a_unit_made_with_another_std_compiler_or_target_is_not_read() {
     let check = |exe: &Path, more: &[&str]| {
         let mut args = vec!["check", "main.velt"];
         args.extend(more);
-        // Asked for: a check takes none by itself.
         let mut cmd = no_window::command(exe);
         cmd.args(&args).current_dir(dir);
         cmd.env("VELT_STD", &std)
@@ -279,7 +281,7 @@ fn a_unit_made_with_another_std_compiler_or_target_is_not_read() {
 }
 
 /// What the installers start leaves std's unit in the build cache, which the next debug build
-/// starts from with nothing asked for: also when the cache is warm but for the unit. A build
+/// starts from with `VELT_UNITS=auto`: also when the cache is warm but for the unit. A build
 /// before it or beside it does the same, by whichever way.
 #[test]
 fn a_background_warm_up_leaves_a_unit_the_next_build_starts_from() {
@@ -300,6 +302,7 @@ fn a_background_warm_up_leaves_a_unit_the_next_build_starts_from() {
             .env("VELT_BUILD_STAMP", "off")
             .env("VELT_SHARE", dir.join("share"))
             .env("VELT_CLANG", dir.join("no-clang"))
+            .env("VELT_UNITS", "auto")
             .envs(say.then_some(("VELT_UNITS_SAY", "1")));
         let out = cmd.output().unwrap();
         let text = |b: Vec<u8>| String::from_utf8_lossy(&b).into_owned();
@@ -378,7 +381,6 @@ fn a_program_with_a_message_getter_of_an_error_does_not_read_the_unit() {
     );
     let imported = format!("import {{ E }} from \"./other\";\n{throws}");
     let exported = format!("export class E extends Error {{\n{getter}}}\n");
-    let say = [("VELT_UNITS_SAY", "1")];
     let auto = [("VELT_UNITS_SAY", "1"), ("VELT_UNITS", "auto")];
     let always = [("VELT_UNITS_SAY", "1"), ("VELT_UNITS", "always")];
     let whole = [("VELT_UNITS", "off")];
@@ -389,7 +391,7 @@ fn a_program_with_a_message_getter_of_an_error_does_not_read_the_unit() {
     ] {
         std::fs::write(dir.join("main.velt"), main).unwrap();
         std::fs::write(dir.join("other.velt"), other).unwrap();
-        let (out, said) = run("run", &say);
+        let (out, said) = run("run", &auto);
         assert_eq!(out, "got Error: got\n", "{main}");
         let why = "`get message()` on a class extending `Error`";
         assert!(

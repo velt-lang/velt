@@ -304,7 +304,10 @@ pub(crate) fn unwritable(cx: &Ctx, m: DefId) -> bool {
 /// Is `t` the type `ErrorOptions`, or that or nothing?
 fn is_options(cx: &Ctx, t: TyId, options: DefId) -> bool {
     let t = cx.ty.opt_payload(t).unwrap_or(t);
-    matches!(cx.ty.kind(t), TyKind::Adt(d, _) if *d == options)
+    // Asked first once the bodies are readied for lowering (`crate::readonly`), the object type of
+    // its fields stands for it there.
+    let twin = cx.readonly_twins.get(&options).map(|t| t.0);
+    matches!(cx.ty.kind(t), TyKind::Adt(d, _) if *d == options || Some(*d) == twin)
 }
 
 struct Named {

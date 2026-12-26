@@ -138,16 +138,18 @@ function ended(code: i32): void {
   done(code);
 }
 
-// A host promise's leaf: the heap future's header (poll, drop), its result (`HostSettled<W>`: two
-// strings and a value of at most 24 bytes, zeroed for the glue to fill), the id, its flags, the
-// waker of the task waiting for it (0: none yet), the next pending leaf.
+// A host promise's leaf: the heap future's header (poll, drop), its result (a promise's, which may
+// be an error: the tag, 0 for a value and always 0 here, then `HostSettled<W>`: two strings and a
+// value of at most 24 bytes, zeroed for the glue to fill), the id, its flags, the waker of the task
+// waiting for it (0: none yet), the next pending leaf.
 const H_RESULT: usize = 16;
-const H_RESULT_SIZE: usize = 72;
-const H_ID: usize = 88;
-const H_FLAGS: usize = 92;
-const H_WAKER: usize = 96;
-const H_NEXT: usize = 104;
-const H_SIZE: usize = 112;
+const H_SETTLED: usize = 24;
+const H_SETTLED_SIZE: usize = 72;
+const H_ID: usize = 96;
+const H_FLAGS: usize = 100;
+const H_WAKER: usize = 104;
+const H_NEXT: usize = 112;
+const H_SIZE: usize = 120;
 
 /** The host promise settled (`velt_settle`), and its outcome was taken into the result. */
 const SETTLED: u32 = 1;
@@ -230,7 +232,7 @@ export function hostPoll(f: usize, cx: usize): u32 {
   }
   unlist(f);
   m.st32(f + H_FLAGS, flags | TAKEN);
-  take(m.ld32(f + H_ID), (f + H_RESULT) as u32);
+  take(m.ld32(f + H_ID), (f + H_SETTLED) as u32);
   return 1;
 }
 

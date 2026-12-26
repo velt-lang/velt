@@ -163,6 +163,9 @@ impl FnLower<'_, '_> {
 
     /// `any_unbox` of the value written at `span`, as `Program::object_views` says it converts.
     pub(super) fn any_unbox_at(&mut self, p: &Place, from: TyId, ty: TyId, span: Span) -> Operand {
+        if let Some(pair) = self.lazy_pair(p, ty) {
+            return pair;
+        }
         self.string_site = self.cx.hir.object_views().strings().contains(&span);
         let v = match self.cx.view_site(span) {
             true => self.any_unbox_view(p, from, ty),

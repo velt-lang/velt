@@ -11,6 +11,8 @@ pub(super) struct Cx<'h> {
     /// The functions lowering found an error to leave that the answers said throw nothing, and
     /// those of the passes before, which the answers count (`FnLower::own_error`).
     pub(super) missed: std::collections::BTreeSet<DefId>,
+    /// What a proxy may stand in for in this pass, by which `can_throw` is found.
+    pub(super) standing: super::can_throw::Standing,
     pub(super) counted_missed: std::collections::BTreeSet<DefId>,
     pub(super) answered_shapes: super::can_throw::AnsweredShapes,
     pub(super) instances_throw: FxHashMap<(DefId, Vec<TyId>), bool>,
@@ -25,6 +27,8 @@ pub(super) struct Cx<'h> {
     /// The roots of the class hierarchies whose dispose hooks may keep `this`
     /// (`type_kinds::keeping_roots`), found on first use.
     pub(super) keeps_roots: std::cell::OnceCell<rustc_hash::FxHashSet<velt_sema::hir::DefId>>,
+    /// The types of the pairs whose parts convert where they are read (lazy_parts.rs).
+    pub(super) lazy_tuples: std::cell::OnceCell<rustc_hash::FxHashSet<velt_sema::hir::TyId>>,
     /// Each class hierarchy's `Disposed`-table link slot (`Cx::disposed_link_slot`), by root;
     /// none for one with a generic class. Found in one pass on first use.
     pub(super) link_slots: std::cell::OnceCell<FxHashMap<DefId, Option<i128>>>,
@@ -264,6 +268,12 @@ pub(super) struct Cx<'h> {
     pub(super) shapes_made: FxHashMap<Vec<String>, StaticId>,
     /// The descriptors of closures a transfer watches, by content (glue/closure_left.rs).
     pub(super) watch_descs: FxHashMap<(Vec<u8>, Vec<crate::vir::FuncId>), StaticId>,
+    /// A key is searched in a table of names, not compared with each (key_rows.rs): debug builds.
+    pub(super) finds_keys_in_tables: bool,
+    /// The tables of names a key is searched in, by their rows (key_rows.rs).
+    pub(super) key_tables: FxHashMap<Vec<(String, u32)>, StaticId>,
+    /// The tables of the messages of failed conversions, by their texts (any_errors.rs).
+    pub(super) text_tables: FxHashMap<Vec<String>, StaticId>,
     /// The words of static string boxes, by the literal (str_box.rs).
     pub(super) str_box_words: FxHashMap<String, StaticId>,
     /// The records of the compiler's symbols (`Intrinsic::SymbolStatic`, symbols.rs).

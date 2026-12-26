@@ -1,0 +1,100 @@
+// Spreads of a type with many optional fields in a program without a proxy, one source twice among
+// them (#6744; spread_many_optional has the others).
+
+type Wide = {
+  f0?: string;
+  f1?: number;
+  f2?: boolean;
+  f3?: string;
+  f4?: number;
+  f5?: boolean;
+  f6?: string;
+  f7?: number;
+  f8?: boolean;
+  f9?: string;
+  f10?: number;
+  f11?: boolean;
+  f12?: string;
+  f13?: number;
+  f14?: boolean;
+  f15?: string;
+  f16?: number;
+  f17?: boolean;
+  f18?: string;
+  f19?: number;
+  f20?: boolean;
+  f21?: string;
+  f22?: number;
+  f23?: boolean;
+  f24?: string;
+  f25?: number;
+  f26?: boolean;
+  f27?: string;
+  f28?: number;
+  f29?: boolean;
+  f30?: string;
+  f31?: number;
+  f32?: boolean;
+  f33?: string;
+  f34?: number;
+  f35?: boolean;
+  f36?: string;
+  f37?: number;
+  f38?: boolean;
+  f39?: string;
+  f40?: number;
+  f41?: boolean;
+  f42?: string;
+  f43?: number;
+  f44?: boolean;
+  f45?: string;
+  f46?: number;
+  f47?: boolean;
+  f48?: string;
+  f49?: number;
+  f50?: boolean;
+  f51?: string;
+  f52?: number;
+  f53?: boolean;
+  f54?: string;
+  f55?: number;
+  f56?: boolean;
+  f57?: string;
+  f58?: number;
+  f59?: boolean;
+  f60?: string;
+  f61?: number;
+  f62?: boolean;
+  f63?: string;
+  f64?: number;
+  f65?: boolean;
+};
+
+const a: Wide = { f0: "a0", f1: 1, f2: true, f3: "a3", f63: undefined, f65: false };
+const b: Wide = { f0: "b0", f4: 4, f5: false, f63: "b63" };
+
+const again = (x: Wide, y: Wide): Wide => ({ ...x, ...y, ...x });
+const same = (x: Wide): Wide => ({ ...x, ...x });
+const own = (x: Wide, y: Wide, n: number): Wide => ({ ...x, f1: n, f3: `own ${n}`, ...y });
+const after = (x: Wide, y: Wide, n: number): Wide => ({ ...x, ...y, f4: n, f0: "after" });
+const ownAgain = (x: Wide, y: Wide, n: number): Wide => ({ ...x, f1: n, ...y, f3: "set", ...x });
+
+function show(name: string, w: Wide): void {
+  const values = Object.entries(w).map(([k, v]) => `${k}=${String(v)}`);
+  console.log(name, values.sort().join(" "));
+}
+
+for (const [x, y] of [
+  [a, b],
+  [b, a],
+  [a, {}],
+  [{}, b],
+] as [Wide, Wide][]) {
+  show("again", again(x, y));
+  show("same", same(x));
+  show("own", own(x, y, 7));
+  show("after", after(x, y, 8));
+  show("ownAgain", ownAgain(x, y, 9));
+}
+show("a", a);
+show("b", b);

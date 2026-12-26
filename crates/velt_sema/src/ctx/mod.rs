@@ -664,6 +664,8 @@ pub(crate) struct Ctx<'m> {
     pub delegate_closes: rustc_hash::FxHashMap<velt_common::Span, bool>,
     /// Functions hidden into types listing fewer parameters, and widenings (`crate::fn_hiding`).
     pub fn_hiding: Vec<crate::fn_hiding::Event>,
+    /// The functions listing the values of objects with keys their types lack (`body/expr/kept_lists.rs`).
+    pub(crate) kept_lists: Vec<crate::body::expr::kept_lists::KeptList>,
     /// Objects converted by copying their fields, and telling writes (`crate::object_copies`).
     pub object_copies: crate::object_copies::Copies,
     /// What bodies do that lets a program hold an array method under another name.
@@ -699,14 +701,12 @@ pub(crate) struct Ctx<'m> {
     /// A std module was demanded that the check could not load (it loads none: a kept check's
     /// clone, `kept`).
     pub std_missed: bool,
-    /// The hooks `hook_fn` found missing and reported (each once, not again at every use).
-    pub missing_hooks: Vec<&'static str>,
+    pub missing_hooks: Vec<&'static str>, // `hook_fn` reported them: once each
     /// A write through `any` may be refused: live code has `Construct::Refusals`.
     pub write_refusals: bool,
     /// One in a `try` with a `catch`, or a call through `any` (`hir::Program::refusals_caught`).
     pub refusals_caught: bool,
-    /// A write or a call through `any` in the program's code, and a `catch` (`settle_refusals`).
-    pub refusal_and_catch: (bool, bool),
+    pub refusal_and_catch: (bool, bool), // of the program's own code (`settle_refusals`)
     /// A body calls std's `addedDefine` (`body::expr::added_props`): live code has
     /// `Construct::AddedProps`.
     pub added_props: bool,
@@ -734,16 +734,15 @@ pub(crate) struct Ctx<'m> {
     pub js_api_modules: std::cell::OnceCell<FxHashMap<usize, Option<FxHashSet<String>>>>,
     /// Where the native libraries' modules are (`json::handles`): computed when first asked.
     pub native_libraries: std::cell::OnceCell<crate::json::handles::NativeLibraries>,
-    /// Does the program's text give a `cause` (`names_cause.rs` `writes_cause`)?
-    pub cause_written: std::cell::OnceCell<bool>,
+    pub tag_written: std::cell::Cell<(usize, bool)>, // `writes_string_tag`: modules seen, found
+    pub cause_written: std::cell::OnceCell<bool>,    // `names_cause.rs` `writes_cause`
     /// May the program give an error a `cause` (`names_cause.rs` `gives_cause`)?
     pub cause_given: std::cell::OnceCell<bool>,
     /// What the program's `Promise.any` calls may be rejected with (`names_errors.rs`).
     pub any_reasons: std::cell::OnceCell<Option<Vec<TyId>>>,
     /// The types of the values that are no errors and that the program throws (`names_errors.rs`).
     pub values_thrown: std::cell::OnceCell<Option<Vec<TyId>>>,
-    /// The program's functions that may move elements (`body::element_movers`): found when first
-    /// asked.
+    /// The program's functions that may move elements (`body::element_movers`), found when asked.
     pub(crate) element_movers: std::cell::OnceCell<crate::body::element_movers::Movers>,
     /// Each module's scopes below module level, for its decorators (`decorators::scope`):
     /// found for a module when one of them first asks.

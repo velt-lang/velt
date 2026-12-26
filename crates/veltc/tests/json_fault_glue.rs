@@ -47,7 +47,7 @@ fn a_program_that_throws_nothing_reports_std_errors_without_the_any_glue() {
 #[test]
 fn a_program_that_throws_its_own_values_keeps_the_any_report() {
     let src = format!(
-        "class Mine {{ tag = 1; }}\nclass Bad {{ toJSON(): string {{ throw new Mine(); }} }}\n\
+        "class Mine extends Error {{ tag = 1; }}\nclass Bad {{ toJSON(): string {{ throw new Mine(); }} }}\n\
          {REPLACED}console.log(JSON.stringify([new Bad()], swap));\n"
     );
     let ir = ir_of(&src);

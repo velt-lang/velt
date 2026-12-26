@@ -64,6 +64,8 @@ pub(super) struct LInfo {
     pub(super) held: bool,
     /// Whether the local's option holds a value, tested where it is declared (checked_place.rs).
     pub(super) some: Option<vir::Local>,
+    /// The part of a pair the local was bound to, not converted yet (lazy_parts.rs).
+    pub(super) raw: Option<super::lazy_parts::RawPart>,
 }
 
 /// A pending drop obligation.

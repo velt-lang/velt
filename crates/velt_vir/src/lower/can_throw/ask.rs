@@ -63,6 +63,7 @@ impl Cx<'_> {
             self.hir.program(o),
             &mut self.types,
             &self.counted_missed,
+            self.standing.clone(),
         ));
         if std::env::var_os("VELT_LOWER_PROFILE").is_some() {
             eprintln!("velt-lower: what can throw: {:?}, {c}", start.elapsed());
@@ -187,13 +188,16 @@ impl Cx<'_> {
     /// Does velt_sema count what a trap throws (`Program::proxy_field_errors`), or may an accessor
     /// read through a view of its object throw? With one error type for all, whether a trap may.
     pub(in crate::lower) fn trap_errors(&mut self) -> bool {
-        let throw = |cx: &mut Self| {
-            record::answer("views_throw", (), |o| {
-                let c = cx.can_throw(o);
-                c.views || c.traps
-            })
-        };
-        self.hir.proxy_field_errors() || self.hir.types().one_error.is_some() && throw(self)
+        let one = self.hir.types().one_error.is_some();
+        self.hir.proxy_field_errors() || one && self.views_throw()
+    }
+
+    /// May an accessor read through a view of its object throw, or a trap of a proxy?
+    pub(in crate::lower) fn views_throw(&mut self) -> bool {
+        record::answer("views_throw", (), |o| {
+            let c = self.can_throw(o);
+            c.views || c.traps
+        })
     }
 
     /// The function type of closure `d`, in its own terms.

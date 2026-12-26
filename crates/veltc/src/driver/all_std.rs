@@ -15,15 +15,14 @@ pub(crate) fn wanted() -> bool {
 /// What `VELT_UNITS` asks for.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Asked {
-    /// Unset or empty: a debug build goes by units where a unit of std on disk serves it
-    /// ([`by_default`]), checks and release builds don't.
+    /// Unset or empty: nothing goes by units.
     Nothing,
-    /// `off`: nothing goes by units.
+    /// `off`: nothing goes by units, and `velt cache warm` makes no unit.
     Off,
     /// `auto`: checks and builds of every kind go by units where a unit of std on disk serves.
     Auto,
     /// `always`: as `auto`, also a program that costs more so (`units_pay` isn't asked), for tests
-    /// of the way debug builds take. Unlike with `2`, they call what std's prebuilt objects define.
+    /// of the way such builds take. Unlike with `2`, they call what std's prebuilt objects define.
     Always,
     /// Any other value: every check and build goes by units.
     All,
@@ -63,20 +62,6 @@ pub(crate) fn always() -> bool {
     Asked::now() == Asked::Always
 }
 
-/// Does this build of an executable go by units where a unit of std on disk serves it, with
-/// nothing asked for? A debug build for this machine does. A release build doesn't: what it
-/// builds must not depend on whether a unit is on disk, and a program built by units is not byte
-/// for byte the one built without. Nor does one for another target, which no unit `velt cache
-/// warm` makes serves.
-pub(crate) fn by_default(opts: &BuildOptions, scope: &CheckScope) -> bool {
-    let executable = scope.prebuilt && !scope.jit;
-    executable
-        && !opts.release
-        && opts.target.is_none()
-        && Asked::now() == Asked::Nothing
-        && std::env::var_os("VELT_STD_SUMMARY_EAGER").is_none()
-}
-
 /// Does nothing go by units, so that no unit of std is to be made?
 pub(crate) fn off() -> bool {
     Asked::now() == Asked::Off
@@ -92,7 +77,7 @@ pub(crate) fn units_dir() -> Option<PathBuf> {
     Some(velt_build_cache::Cache::new(&root, u64::MAX).own_dir("std-unit"))
 }
 
-/// The scope of a `velt check` with [`auto`], or of a build with it or [`by_default`]: by units when a unit of std is on disk, which
+/// The scope of a `velt check` or a build with [`auto`]: by units when a unit of std is on disk, which
 /// [`load`] or the check may still refuse for the whole-program check `scope` is (another std,
 /// target or compiler, a damaged file, a program that shapes std). It never makes one: `velt
 /// cache warm` does. Whichever check runs, it says the same.

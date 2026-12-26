@@ -34,7 +34,7 @@ stamp stays off, so a debug build compiles again instead of finding its own outp
 The modes `ui-...` measure a large user interface (ui.py, #7053) in place of the application, at
 each of `--ui-sizes` components: what the application, checked in a round or two, never showed.
 - `ui-check`: `velt check`, with the caches of the mode `check`;
-- `ui-warm`: a debug build again, nothing changed, as `debug-warm`;
+- `ui-warm`: a debug build again, nothing changed, as `debug-warm`; the program is run once too;
 - `ui-edit`: as `ui-warm`, with one line of one component changed before each run: what a change
   costs (at the first size only, as `ui-warm`). It counts the functions too: a wider list of
   what a `Proxy` may stand in for shows there before it shows anywhere else;
@@ -472,6 +472,13 @@ def measure(velt, std, mode, size, src, lines, work, children, cores, ir_only=Fa
         if n is None:
             sys.exit(f"{mode} at {size}: velt -v said nothing of its rounds")
         res["rounds"] = n
+    # The program that was built runs, and prints its one line of five values.
+    if mode == "ui-warm" and not ir_only:
+        ran = subprocess.run([os.path.join(work, "app")], cwd=src, capture_output=True, text=True,
+                             timeout=60)
+        if ran.returncode != 0 or len(ran.stdout.split()) != 5:
+            sys.exit(f"{mode} at {size}: the program built ends with {ran.returncode} and prints "
+                     f"{ran.stdout!r}\n{ran.stderr[-2000:]}")
     if mode == "ui-rounds":
         return save()
 

@@ -423,7 +423,7 @@ async function main() {
   } catch (e) {
     console.log(\"all:\", e.message);
   }
-  const racers: Promise<i64, Failed>[] = [spawn(value()), spawn(failLater(go))];
+  const racers: Promise<i64>[] = [spawn(value()), spawn(failLater(go))];
   console.log(\"race:\", await Promise.race(racers));
   go.close();
   await yieldNow();

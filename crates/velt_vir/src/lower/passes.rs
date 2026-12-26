@@ -91,8 +91,6 @@ impl Handed {
         cx.captured_types = self.captured_types;
         cx.reassigned_slots = self.reassigned_slots;
         cx.fn_writes = self.fn_writes;
-        cx.can_throw = self.can_throw;
-        cx.counted_missed = self.counted_missed;
         self.locs
     }
 }
@@ -167,8 +165,10 @@ pub(super) fn lower_program_kept<'h>(
         let pass_start = std::time::Instant::now();
         let mut cx = Cx::new(Whole::new(hir), types, counted.clone());
         // Types are asked for from here on, which depend on what throws.
-        cx.can_throw = handed.can_throw.clone();
-        cx.counted_missed = handed.counted_missed.clone();
+        cx.counted_missed = std::mem::take(&mut handed.counted_missed);
+        let seed = opts.counted_seed.filter(|_| pass == 0);
+        let standing = seed.map(|s| cx.seeded_standing(s));
+        cx.take_can_throw(handed.can_throw.take(), standing);
         cx.find_rejecting();
         cx.find_answered_shapes();
         cx.proxy_loaded = cx.find_proxy_class().is_some();
@@ -196,6 +196,7 @@ pub(super) fn lower_program_kept<'h>(
         cx.cycle_facts = cx.report_sites || cx.collects_cycles();
         cx.glue_slots.keep_all = want_seed || glue::demand_off();
         cx.shapes.wanted = shape::wanted(opts.shapes);
+        cx.finds_keys_in_tables = opts.shapes;
         cx.shapes.on = cx.shapes.wanted;
         cx.locs = locs.or_else(|| {
             opts.source_map

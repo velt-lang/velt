@@ -173,7 +173,6 @@ fn a_refused_program_is_the_program_without_views() {
         "object_view_refused_any_delete",
         "object_view_refused_any_held",
         "object_view_refused_class_delete",
-        "object_view_refused_class_throws",
         "object_view_refused_delete",
         "object_view_refused_fn",
         "object_view_refused_getter",
@@ -183,7 +182,6 @@ fn a_refused_program_is_the_program_without_views() {
         "object_view_refused_record",
         "object_view_refused_record_delete",
         "object_view_refused_set",
-        "object_view_refused_throws",
         "object_view_refused_wider",
     ] {
         let (with, without) = (vir_of(name, true), vir_of(name, false));

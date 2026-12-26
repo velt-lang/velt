@@ -150,6 +150,7 @@ mod cfg;
 mod checked_place;
 mod class_ids;
 mod class_order;
+mod class_statics;
 mod class_test;
 mod cleanup;
 mod clone_ring;
@@ -252,10 +253,12 @@ mod key_any;
 mod key_order;
 mod key_order_names;
 mod key_order_word;
+mod key_rows;
 mod keys;
 mod kinds;
 mod late_answers;
 mod layout;
+mod lazy_parts;
 mod leave_levels;
 mod literal_accessors;
 mod literal_method;
@@ -322,9 +325,11 @@ mod set_identity;
 mod shape;
 mod share;
 mod simd;
+mod slot_rest;
 mod spawn_args;
 mod spawn_reach;
 mod spread_object;
+mod spread_run;
 mod spread_source;
 mod spread_update;
 mod spread_word;
@@ -557,18 +562,15 @@ struct FnLower<'c, 'h> {
     /// The function value of the adapter being made for a borrowed argument, which the adapter's
     /// environment refers to and doesn't own (closure/lent_adapter.rs).
     lent_capture: Option<crate::vir::Operand>,
-    /// The owned arguments being lowered go into the caller's containers in a `read` callback
-    /// (call.rs `call_def`, caller_stores.rs `keep_for_caller`).
+    /// The owned arguments go into the caller's containers in a `read` callback (`keep_for_caller`).
     args_to_caller: bool,
     /// The arguments being lowered (bit `i`: `args[i]`) that are the reader's containers a
     /// call changing the caller's containers changes (caller_stores.rs `kept_args_of`).
     kept_args: u64,
-    /// The arguments being lowered (bit `i`: `args[i]`) the callee may change although they are
-    /// passed `Borrow` (a modified param of a function also used as a value, call.rs
-    /// `call_def`): they stay where they are, not held against later arguments.
+    /// The arguments (bit `i`: `args[i]`) the callee may change although passed `Borrow` (a modified
+    /// param of a function also used as a value): they stay, not held against later arguments.
     changed_args: u64,
-    /// Those arguments as passed, handed back to the reader after the call (with whether each
-    /// was the reader's own, referenced once: caller_stores.rs `hand_back`).
+    /// Those as passed, for `hand_back` after the call; was each the reader's own, referenced once?
     kept_handed: Vec<(Operand, TyId, Option<Local>)>,
     /// Those of them the call's own values, dropped after that in the mode given.
     kept_drops: Vec<(Place, TyId, LkMode)>,
@@ -578,8 +580,9 @@ struct FnLower<'c, 'h> {
     scope_ends: FxHashMap<LocalId, SrcLoc>,
     /// Set while lowering the body of an async function (a poll function).
     asyncx: Option<async_fn::AsyncCx>,
-    /// The next call lowered is awaited or spawned right away: its promise is not started
-    /// (async_fn/start.rs).
+    /// Tests of a key against names, written when the function is finished (key_rows.rs).
+    key_chains: Vec<key_rows::Chain>,
+    /// The next call lowered is awaited or spawned at once: its promise isn't started (start.rs).
     lazy_call: bool,
     /// The function called next for a tuple that is taken apart at once, and what the instance being
     /// lowered returns when it is one of those (apart_returns.rs).
@@ -765,8 +768,7 @@ struct FnLower<'c, 'h> {
     for_heads: Vec<velt_sema::for_head::ForHead>,
     /// How many loop conditions the code is in (async_fn/suspend.rs `awaits_anew`).
     loop_conds: u32,
-    /// The object the target being formed again lies in, read before the right-hand side, by the
-    /// address of its HIR expression (assign_target.rs `place_after`).
+    /// The object the target formed again lies in, by its HIR expression (assign_target.rs).
     pinned_base: Option<(usize, Place)>,
     /// The body of a function of a user module (not the standard library's).
     user_body: bool,
@@ -777,13 +779,11 @@ struct FnLower<'c, 'h> {
     record_fill: u32,
     /// In `any_object_fill`: no value is a union of number literals' (`any_holds_literal_member`).
     copied_members: bool,
-    /// The conversion being made takes a string as an object with its `length`
-    /// (`ObjectViews::strings`), until `any_string_fill` asks.
+    /// The conversion takes a string as an object with its `length`, until `any_string_fill` asks.
     string_site: bool,
     /// The object `any_object_fill` makes is of a string.
     string_fill: bool,
-    /// The element of the innermost loop over a shared array its conversion may take
-    /// (loop_element.rs).
+    /// The innermost loop's element of a shared array, if taken (loop_element.rs).
     element: Option<loop_element::Element>,
     /// In `Glue::AnyUnbox`, the address of its memo's word (any_memo.velt), shared with callees.
     any_memo: Option<vir::Local>,

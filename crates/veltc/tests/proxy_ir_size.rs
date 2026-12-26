@@ -416,7 +416,9 @@ fn a_slot_compares_only_the_names_called() {
         one, 1,
         "only `m`: no other member or `Object.prototype` name"
     );
-    // Each of a field, a method and an `Object.prototype` name is compared once it is called.
+    // Each of a field, a method and an `Object.prototype` name the type answers is compared once
+    // it is called: its answer is made of the object's own type (`object_proto_call`). The other
+    // names of `Object.prototype` are compared in the function all types share.
     let field = call_compares(&format!("{class}c.m();\nc.f();\n"));
     assert_eq!(field, 2);
     let method = call_compares(&format!("{class}c.m();\nc.n();\n"));

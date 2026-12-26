@@ -11,7 +11,7 @@ use super::super::array_view_ops::STABLE_SORT;
 use super::promises::Walked;
 use super::settlers::{reject_param, Makers};
 use super::types::{alike, fill, Binds};
-use super::{may_throw, scan, CanThrow, Made, Source, CHAIN};
+use super::{may_throw, scan, CanThrow, Made, Source, Standing, CHAIN};
 
 /// How many function types a generic function may throw by; one with more throws.
 const MOST: usize = 24;
@@ -59,6 +59,8 @@ pub(super) struct Solver<'p, 't> {
     generators: Option<DefId>,
     /// The types of views of objects with accessors, and what those throw.
     pub(super) views: scan::Views,
+    /// The types no proxy stands in for (standing.rs).
+    never_proxies: FxHashSet<DefId>,
     /// std's `anyLooseEq` (`Scan::loose_eq`).
     loose_eq: Option<DefId>,
     /// The array types whose values may be views of a proxy (`Scan::arrays`).
@@ -79,7 +81,7 @@ pub(super) struct Solver<'p, 't> {
 }
 
 impl<'p, 't> Solver<'p, 't> {
-    pub(super) fn new(p: &'p Program, types: &'t mut TyTable) -> Self {
+    pub(super) fn new(p: &'p Program, types: &'t mut TyTable, standing: &Standing) -> Self {
         let loose_eq = HOOKS[hook_index::any_loose_eq].qualified();
         Solver {
             p,
@@ -98,6 +100,7 @@ impl<'p, 't> Solver<'p, 't> {
                 .map(DefId)
                 .find(|&d| super::is_generator(p, d)),
             views: scan::views(p),
+            never_proxies: super::standing::never_proxies(p, standing),
             loose_eq: (p.types.one_error)
                 .and_then(|_| {
                     p.defs
@@ -163,6 +166,7 @@ impl<'p, 't> Solver<'p, 't> {
             }
             self.arrays = w.from_any;
         }
+        self.out.runs_traps = traps || !self.views.is_empty();
         for (i, def) in p.defs.iter().enumerate() {
             let d = DefId(i as u32);
             match def {
@@ -177,6 +181,7 @@ impl<'p, 't> Solver<'p, 't> {
                     #[cfg(debug_assertions)]
                     super::stored::check(p, self.types, f);
                     let traps = traps && is_std(&f.name);
+                    let ctor = super::standing::constructs(p, d, f);
                     // (A module of entries may be compiled into an object of its own.)
                     let shared = (p.types.one_error.is_some())
                         .then(|| f.name.split("::").next())
@@ -185,6 +190,7 @@ impl<'p, 't> Solver<'p, 't> {
                     let mut raw = vec![];
                     let mut found = self.body(Node::Fn(d), |w| {
                         w.traps = traps;
+                        w.ctor = ctor;
                         if let Some(k) = &mut w.walked {
                             k.reject = reject_param(p, f);
                         }
@@ -325,6 +331,7 @@ impl<'p, 't> Solver<'p, 't> {
     fn body(&mut self, of: Node, read: impl FnOnce(&mut scan::Scan<'_, '_>)) -> Vec<Source> {
         let mut w = scan::Scan::new(self.p);
         w.views = Some(&self.views);
+        w.never_proxies = Some(&self.never_proxies);
         w.loose_eq = self.loose_eq;
         w.arrays = Some(&self.arrays);
         w.walked = (self.p.types.one_error.is_some()).then(|| Walked {

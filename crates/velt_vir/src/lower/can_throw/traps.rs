@@ -1,6 +1,6 @@
 //! What std's or lowering's own code runs for whoever asks (`run_by_std`): getters, what writes a
-//! text, and a proxy's traps. Does the program have a proxy whose handler has a trap? With an empty handler alone no read of a
-//! proxy throws, though std's own code that runs the traps of any handler may.
+//! text, and a proxy's traps. With an empty handler alone no read of a proxy throws, though std's
+//! own code that runs the traps of any handler may (`has_trap`).
 
 use velt_common::std_hooks::{hook_index, HOOKS};
 use velt_sema::hir::{self, Def, DefId, TyId, TyKind};
