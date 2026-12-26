@@ -1,7 +1,7 @@
 //! The std cache (#1728): std functions compiled once per key, stored in the build cache, linked
-//! into every program that compiles the same code: release builds with `VELT_STD_OBJECT=1` (by
-//! default those marked `@noInline`), debug builds by default, where only `velt cache warm`
-//! stores objects.
+//! into every program that compiles the same code: release builds with `VELT_STD_OBJECT=1` (or
+//! `noinline`, those marked `@noInline`), none by default; debug builds by default, where only
+//! `velt cache warm` stores objects.
 
 use std::path::{Path, PathBuf};
 use std::process::Output;
@@ -770,8 +770,9 @@ const NO_INLINE_PROGRAM: &str = "function main() {
 const NO_INLINE_OUTPUT: &str =
     "x=3 0.42857142857142855 3000.000\nhttps://example.com:8080/a/c?q=1 8080\n";
 
-/// A release build without `VELT_STD_OBJECT` (the default), in `dir`, to `out`.
-fn release_default(
+/// A release build serving the `@noInline` functions (`VELT_STD_OBJECT=noinline`, unless `extra`
+/// says otherwise), in `dir`, to `out`.
+fn release_no_inline(
     dir: &Path,
     file: &str,
     out: &str,
@@ -779,7 +780,7 @@ fn release_default(
     extra: &[(&str, &str)],
 ) -> Output {
     let mut cmd = debug_command(dir, file, out, cache);
-    cmd.arg("--release");
+    cmd.arg("--release").env("VELT_STD_OBJECT", "noinline");
     for (k, v) in extra {
         cmd.env(k, v);
     }
@@ -788,10 +789,10 @@ fn release_default(
     o
 }
 
-/// By default a release build links the objects of the `@noInline` std functions that the
-/// warm-up stored, and prints what a build compiling all of std prints. A build serving everything
+/// With `VELT_STD_OBJECT=noinline` a release build links the objects of the `@noInline` std
+/// functions a build that fills the cache stored, and prints what a build compiling all of std prints. A build serving everything
 /// (`VELT_STD_OBJECT=1`) finds none of them: its objects call the program's copies of what they
-/// don't inline, the default's have their own, so their keys differ. It compiles its own.
+/// don't inline, these have their own, so their keys differ. It compiles its own.
 #[test]
 fn a_release_build_links_the_no_inline_functions_stored() {
     let tmp = test_dir::TestDir::new();
@@ -799,23 +800,23 @@ fn a_release_build_links_the_no_inline_functions_stored() {
     let cache = dir.join("cache");
     std::fs::write(dir.join("a.velt"), NO_INLINE_PROGRAM).unwrap();
     let fill = [("VELT_STD_OBJECT_FILL", "1")];
-    let cold = release_default(dir, "a.velt", "cold", &cache, &[]);
+    let cold = release_no_inline(dir, "a.velt", "cold", &cache, &[]);
     assert!(
         !text(&cold.stderr).contains("found,"),
         "nothing to look for"
     );
     assert!(entries(&cache).is_empty(), "a release build stores nothing");
     assert_eq!(run(dir, "cold"), NO_INLINE_OUTPUT);
-    let filled = release_default(dir, "a.velt", "filled", &cache, &fill);
+    let filled = release_no_inline(dir, "a.velt", "filled", &cache, &fill);
     let (_, compiled) = counts(&filled);
     assert!(compiled > 0, "{}", text(&filled.stderr));
     assert_eq!(run(dir, "filled"), NO_INLINE_OUTPUT);
-    let served = release_default(dir, "a.velt", "served", &cache, &[]);
+    let served = release_no_inline(dir, "a.velt", "served", &cache, &[]);
     assert_eq!(counts(&served), (compiled, 0), "{}", text(&served.stderr));
     let err = text(&served.stderr);
     assert!(err.contains("std cache: links"), "{err}");
     assert_eq!(run(dir, "served"), NO_INLINE_OUTPUT);
-    let off = release_default(dir, "a.velt", "off", &cache, &[("VELT_STD_OBJECT", "0")]);
+    let off = release_no_inline(dir, "a.velt", "off", &cache, &[("VELT_STD_OBJECT", "0")]);
     assert!(!text(&off.stderr).contains("found,"), "the escape hatch");
     assert_eq!(run(dir, "off"), NO_INLINE_OUTPUT);
     let all = build(
@@ -839,20 +840,20 @@ fn a_release_build_compiles_its_misses_and_never_links_a_debug_object() {
     let cache = dir.join("cache");
     std::fs::write(dir.join("a.velt"), NO_INLINE_PROGRAM).unwrap();
     let debug = fill(dir, "a.velt", &cache);
-    let release = release_default(dir, "a.velt", "r", &cache, &[]);
+    let release = release_no_inline(dir, "a.velt", "r", &cache, &[]);
     let (found, compiled) = counts(&release);
     assert_eq!((found, compiled), (0, 0), "{}", text(&release.stderr));
     assert!(left(&release) > 0, "{}", text(&release.stderr));
     assert_eq!(run(dir, "r"), NO_INLINE_OUTPUT);
     let stored = entries(&cache).len();
-    release_default(dir, "a.velt", "f", &cache, &[("VELT_STD_OBJECT_FILL", "1")]);
+    release_no_inline(dir, "a.velt", "f", &cache, &[("VELT_STD_OBJECT_FILL", "1")]);
     assert!(entries(&cache).len() > stored);
     let again = debug_build(dir, "a.velt", "d", &cache, &[]);
     assert_eq!(counts(&again), (debug, 0), "{}", text(&again.stderr));
     for e in entries(&cache) {
         std::fs::write(e, b"damaged").unwrap();
     }
-    let damaged = release_default(dir, "a.velt", "x", &cache, &[]);
+    let damaged = release_no_inline(dir, "a.velt", "x", &cache, &[]);
     assert_eq!(counts(&damaged), (0, 0), "{}", text(&damaged.stderr));
     assert_eq!(run(dir, "x"), NO_INLINE_OUTPUT);
 }
@@ -885,7 +886,7 @@ fn vir_functions(dir: &Path, file: &str) -> std::collections::HashMap<String, bo
         .collect()
 }
 
-/// Every function a release build serves by default is one std marks `@noInline` (as the
+/// Every function a release build serves with `noinline` is one std marks `@noInline` (as the
 /// program's own VIR shows it), and the rest of std stays in the program (`inlinable`).
 #[test]
 fn every_function_a_release_build_serves_is_marked_no_inline() {
@@ -894,8 +895,8 @@ fn every_function_a_release_build_serves_is_marked_no_inline() {
     let cache = dir.join("cache");
     std::fs::write(dir.join("a.velt"), NO_INLINE_PROGRAM).unwrap();
     let fill = [("VELT_STD_OBJECT_FILL", "1")];
-    release_default(dir, "a.velt", "filled", &cache, &fill);
-    let served = release_default(dir, "a.velt", "served", &cache, &[]);
+    release_no_inline(dir, "a.velt", "filled", &cache, &fill);
+    let served = release_no_inline(dir, "a.velt", "served", &cache, &[]);
     let err = text(&served.stderr);
     let symbols = served_symbols(&served);
     assert!(!symbols.is_empty(), "{err}");
@@ -916,10 +917,10 @@ fn every_function_a_release_build_serves_is_marked_no_inline() {
 }
 
 /// Objects `VELT_STD_OBJECT=1` stored (compiled with the small functions they call, calling the
-/// program's copies of the rest) are not a default build's, whose objects have their own copies:
-/// a default release build after one links and prints the same.
+/// program's copies of the rest) are not a `noinline` build's, whose objects have their own
+/// copies: such a build after one links and prints the same.
 #[test]
-fn a_default_release_build_links_after_one_serving_everything() {
+fn a_no_inline_release_build_links_after_one_serving_everything() {
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
     let cache = dir.join("cache");
@@ -928,7 +929,7 @@ fn a_default_release_build_links_after_one_serving_everything() {
     let filled = build(dir, "a.velt", "all", &cache, &all);
     assert!(counts(&filled).1 > 0, "{}", text(&filled.stderr));
     assert_eq!(run(dir, "all"), NO_INLINE_OUTPUT);
-    let default = release_default(dir, "a.velt", "default", &cache, &[]);
+    let default = release_no_inline(dir, "a.velt", "default", &cache, &[]);
     assert_eq!(counts(&default).0, 0, "{}", text(&default.stderr));
     assert_eq!(run(dir, "default"), NO_INLINE_OUTPUT);
 }
@@ -954,7 +955,7 @@ function main() {
 }
 ";
 
-/// The warm-up stores a `@noInline` function twice where its parameter attributes depend on the
+/// A build that fills the cache stores a `@noInline` function twice where its parameter attributes depend on the
 /// whole program (#2672): with the filling program's, and without those, compiled with none of
 /// them. A program whose attributes differ (one that sorts: here none of them hold) finds the
 /// second, which is right in any program, and prints what a build compiling all of std prints;
@@ -967,18 +968,18 @@ fn a_program_with_other_whole_program_attributes_links_the_object_that_assumes_n
     std::fs::write(dir.join("a.velt"), LOCALE_PROGRAM).unwrap();
     std::fs::write(dir.join("sorts.velt"), LOCALE_SORTING_PROGRAM).unwrap();
     let off = [("VELT_STD_OBJECT", "0")];
-    release_default(dir, "sorts.velt", "sorts_off", &cache, &off);
+    release_no_inline(dir, "sorts.velt", "sorts_off", &cache, &off);
     let expected = run(dir, "sorts_off");
     assert_eq!(expected, "-1 1 1\n");
     let fill = [("VELT_STD_OBJECT_FILL", "1")];
-    let filled = release_default(dir, "a.velt", "filled", &cache, &fill);
+    let filled = release_no_inline(dir, "a.velt", "filled", &cache, &fill);
     let (_, compiled) = counts(&filled);
     assert!(compiled > 0, "{}", text(&filled.stderr));
     // With their `string` params `readonly frozen`, and without.
     assert!(entries(&cache).len() > compiled, "{}", text(&filled.stderr));
-    let served = release_default(dir, "a.velt", "served", &cache, &[]);
+    let served = release_no_inline(dir, "a.velt", "served", &cache, &[]);
     assert_eq!(counts(&served), (compiled, 0), "{}", text(&served.stderr));
-    let sorts = release_default(dir, "sorts.velt", "sorts", &cache, &[]);
+    let sorts = release_no_inline(dir, "sorts.velt", "sorts", &cache, &[]);
     let err = text(&sorts.stderr);
     assert_eq!(counts(&sorts), (compiled, 0), "{err}");
     assert!(
@@ -988,4 +989,52 @@ fn a_program_with_other_whole_program_attributes_links_the_object_that_assumes_n
         "{err}"
     );
     assert_eq!(run(dir, "sorts"), expected);
+}
+
+/// By default a release program is the same whatever the cache holds of std's functions (#7417):
+/// it links the prebuilt hook modules, which a toolchain carries, and nothing kept from another
+/// program's build.
+#[test]
+fn a_release_program_does_not_depend_on_the_kept_functions() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    std::fs::write(dir.join("a.velt"), NO_INLINE_PROGRAM).unwrap();
+    let default = |cache: &Path, extra: &[(&str, &str)]| {
+        let mut cmd = debug_command(dir, "a.velt", "a", cache);
+        cmd.arg("--release").env_remove("VELT_STD_OBJECT");
+        let o = (cmd
+            .env("VELT_PREBUILT_HOOKS", "fill")
+            .envs(extra.iter().copied()))
+        .output()
+        .unwrap();
+        assert!(o.status.success(), "{}", text(&o.stderr));
+        o
+    };
+    let program = |cache: &Path| {
+        let o = default(cache, &[]);
+        let err = text(&o.stderr);
+        assert!(!err.contains("std cache: links"), "{err}");
+        if velt_codegen_llvm::available() {
+            assert!(err.contains("objects linked"), "{err}");
+        }
+        assert_eq!(run(dir, "a"), NO_INLINE_OUTPUT);
+        let exe = dir
+            .join("a")
+            .with_extension(std::env::consts::EXE_EXTENSION);
+        std::fs::metadata(exe).unwrap().len()
+    };
+    let (hooks, full) = (dir.join("hooks"), dir.join("full"));
+    default(&hooks, &[]);
+    assert!(
+        entries(&hooks).is_empty(),
+        "a release build keeps no function"
+    );
+    default(&full, &[]);
+    let filled = [
+        ("VELT_STD_OBJECT", "noinline"),
+        ("VELT_STD_OBJECT_FILL", "1"),
+    ];
+    let filled = default(&full, &filled);
+    assert!(counts(&filled).1 > 0, "{}", text(&filled.stderr));
+    assert_eq!(program(&hooks), program(&full));
 }
