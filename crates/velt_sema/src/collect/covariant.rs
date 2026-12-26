@@ -161,10 +161,7 @@ pub(super) fn converts_later(cx: &mut Ctx, imp: Imp, want: TyId) -> bool {
 /// Is `def` a generator whose values are written to throw? Its signature keeps the result with
 /// `E = never` (`generator_sig`), so an entry would convert to an iterator of another `E`.
 fn throwing_generator(cx: &Ctx, def: DefId) -> bool {
-    return false;
-    let f = cx.fn_info(def);
-    let written = f.declared_throws.and_then(|t| t.ty);
-    f.is_generator && written.is_some_and(|e| e != cx.ty.never)
+    false
 }
 
 /// How `have` converts to `want` (`conversion`).

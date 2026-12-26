@@ -142,19 +142,6 @@ impl Ctx<'_> {
         }
     }
 
-    /// The methods the program writes through interface values, as `` `update` of `Ctx` ``, in
-    /// source order: what the limit of the function-type inference names (`throws/checks.rs`).
-    pub(crate) fn written_methods_shown(&self) -> Vec<String> {
-        let mut ms: Vec<(Span, String)> = (self.method_writes.methods.iter())
-            .filter_map(|(&(iface, j), &at)| {
-                let i = self.iface(iface)?;
-                Some((at, format!("`{}` of `{}`", i.methods.get(j)?.name, i.name)))
-            })
-            .collect();
-        ms.sort_by_key(|(at, _)| (at.file, at.lo));
-        ms.into_iter().map(|(_, s)| s).collect()
-    }
-
     /// The sites of the written methods named `name`, and of the fields storing them: where a
     /// write of `name` through `any` stores its value (`body/expr/dynamic_write.rs`).
     pub(crate) fn method_sites_named(&self, name: &str) -> Vec<Span> {

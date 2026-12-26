@@ -35,31 +35,6 @@ impl FnSites {
 }
 
 impl FnTypeSeeds {
-    /// The seeds of a check that starts over without `any_calls_throw`
-    /// (`Ctx::without_any_calls`), keeping where `now` (the current seeds) turns a typed proxy's
-    /// field errors off. `from`: where this check reported errors and what it refused
-    /// (`any_calls_from`), when one with the calls off in some functions may come after it.
-    pub(in crate::throws) fn without_any_calls(
-        now: &FnTypeSeeds,
-        from: Option<(Vec<Span>, FxHashSet<Span>)>,
-    ) -> Self {
-        FnTypeSeeds {
-            any_calls_off: true,
-            any_calls_from: from,
-            any_calls_off_in: Default::default(),
-            ..Self::kept_of(now)
-        }
-    }
-
-    /// The seeds of a check that starts over with the calls of `off` giving a wrapper back without
-    /// its errors (`Ctx::without_wrappers`).
-    pub(in crate::throws) fn with_wrappers_off(now: &FnTypeSeeds, off: FxHashSet<Span>) -> Self {
-        FnTypeSeeds {
-            wrappers_off: off,
-            ..Self::kept_of(now)
-        }
-    }
-
     /// The seeds of a check in which calls through `any` throw it by rule (`throws::common`), and
     /// what a program holds as `any` may reject or be a generator: nothing about it is found late.
     pub(crate) fn any_by_rule() -> Self {
@@ -110,29 +85,6 @@ impl FnTypeSeeds {
             wrappers: &self.wrappers | &sets.wrappers,
             wrappers_off: self.wrappers_off.clone(),
             ..sets.clone()
-        }
-    }
-
-    /// The seeds of a check that starts over without what sites took by their type alone.
-    pub(in crate::throws) fn without_any_loose(now: &FnTypeSeeds) -> Self {
-        FnTypeSeeds {
-            any_loose_off: true,
-            ..Self::kept_of(now)
-        }
-    }
-
-    /// The seeds of a check that starts over with the calls through `any` throwing nothing in
-    /// `off_in` only (`throws::any_call_fns`).
-    pub(in crate::throws) fn any_calls_off_in(
-        now: &FnTypeSeeds,
-        off_in: FxHashSet<Span>,
-        only: FxHashSet<Span>,
-    ) -> Self {
-        FnTypeSeeds {
-            any_calls_off_in: off_in,
-            any_calls_only: only,
-            any_calls_tried: now.any_calls_tried + 1,
-            ..Self::kept_of(now)
         }
     }
 

@@ -64,23 +64,7 @@ impl Ctx<'_> {
         if !self.mentions_err_var(t) {
             return Some(t);
         }
-        return self.common_error();
-        let mut keep = vec![];
-        for m in self.error_members(t) {
-            let Some(v) = self.err_var(m) else {
-                keep.push(m);
-                continue;
-            };
-            let known = self.var_known(v);
-            let set = self.error_union(&known).unwrap_or(self.ty.never);
-            self.fn_sites.var_sets.assumed.push((v, set));
-            for k in known {
-                if !keep.contains(&k) {
-                    keep.push(k);
-                }
-            }
-        }
-        self.error_union(&keep)
+        self.common_error()
     }
 
     /// The members of variable `v`'s set from the constraints recorded so far (a fixpoint over

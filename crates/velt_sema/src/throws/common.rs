@@ -85,8 +85,7 @@ impl Ctx<'_> {
     /// The common error type.
     pub(crate) fn common_error(&mut self) -> Option<TyId> {
         let d = self.prelude_adt("Error")?;
-        return Some(self.ty.intern(TyKind::Adt(d, vec![])));
-        self.any_type()
+        Some(self.ty.intern(TyKind::Adt(d, vec![])))
     }
 
     /// What a call through an `any` throws, which may be anything: the `any` itself, or the class
@@ -100,29 +99,6 @@ impl Ctx<'_> {
     pub(crate) fn hides_thrown(&self, t: TyId) -> bool {
         let t = self.ty.opt_payload(t).unwrap_or(t);
         matches!(self.ty.kind(t), TyKind::Adt(d, _) if Some(*d) == self.prelude_adt("Error"))
-    }
-
-    /// Does one of `srcs` call through a function value, an interface or an `any`, or a function whose
-    /// body is being checked (its errors aren't known yet)?
-    pub(crate) fn calls_by_value(&mut self, srcs: &[crate::defs::ThrowSrc]) -> bool {
-        use crate::defs::ThrowSrc;
-        let Some(common) = self.common_error() else {
-            return false;
-        };
-        let direct = srcs.iter().any(|s| match s {
-            ThrowSrc::Direct(t, _) => self.mentions_err_var(*t),
-            ThrowSrc::Through(t, _) => *t != self.ty.never,
-            ThrowSrc::AnyCall(_) | ThrowSrc::Indirect(..) => true,
-            ThrowSrc::Slot { iface, slot, .. } => super::slot_clause(self, *iface, *slot).is_none(),
-            _ => false,
-        });
-        if direct {
-            return true;
-        }
-        let (t, open) = asks_open(|| super::srcs_now(self, srcs));
-        open || t.is_some_and(|t| {
-            t == common || self.mentions_err_var(t) || self.error_members(t).contains(&common)
-        })
     }
 
     /// With `sets`: is all that `have` holds outside of `want` the common type, or a variable that may
@@ -302,41 +278,6 @@ impl Ctx<'_> {
             .collect()
     }
 
-    /// With `types`: does one of `srcs` call a function value whose body isn't known there, itself or
-    /// through the functions it calls by name (up to their written clauses)?
-    fn calls_unknown(&mut self, srcs: &[ThrowSrc], seen: &mut FxHashSet<DefId>) -> bool {
-        srcs.iter().any(|s| {
-            let of = match s {
-                ThrowSrc::Direct(t, _) => return self.common_error() == Some(*t),
-                ThrowSrc::Through(t, _) => return *t != self.ty.never,
-                ThrowSrc::AnyCall(_) | ThrowSrc::Indirect(..) => return true,
-                ThrowSrc::Call(g, ..) => vec![*g],
-                ThrowSrc::Slot { iface, slot, .. } => {
-                    let groups = self.throw_groups();
-                    let group = groups.slot_group(*iface, *slot);
-                    group.map_or(vec![], |g| groups.list[g].members.clone())
-                }
-                ThrowSrc::Defaults(c, args, at) => {
-                    let own = match seen.insert(*c) {
-                        true => super::defaults_srcs(self, *c, args, *at),
-                        false => vec![],
-                    };
-                    return self.calls_unknown(&own, seen);
-                }
-            };
-            of.into_iter().any(|g| {
-                let Some(f) = self.try_fn(g) else {
-                    return false;
-                };
-                let never = f
-                    .declared_throws
-                    .is_some_and(|t| !t.from_body && t.ty.is_none());
-                let own = f.throw_srcs.clone();
-                !never && seen.insert(g) && self.calls_unknown(&own, seen)
-            })
-        })
-    }
-
     /// Does the error type `t` of a function type say that nothing is thrown, or, with `types`,
     /// nothing at all?
     pub(crate) fn no_errors(&self, t: TyId) -> bool {
@@ -359,30 +300,6 @@ impl Ctx<'_> {
                 velt_common::Diagnostic::error("a function type can't say `throws never`", at)
                     .with_note("any function of these parameters and result may be stored in it, also one that throws: leave the clause out, and call the function in a `try` where nothing may leave"),
             );
-        }
-    }
-
-    /// With `types`: the error that the body of `d`, which has the clause `decl`, throws and the
-    /// clause as written doesn't allow. A clause that says it throws nothing allows no call through
-    /// a function value that may throw (`throws` is all the errors `d` may throw).
-    pub(super) fn clause_broken(
-        &mut self,
-        d: DefId,
-        decl: DeclaredThrows,
-        throws: Option<TyId>,
-    ) -> Option<TyId> {
-        let allowed = decl.written.or(decl.ty);
-        let certain = self.certain_error(d);
-        if let Some(m) = self.error_outside(allowed, certain) {
-            return Some(m);
-        }
-        let srcs = match allowed.is_none() && !decl.by_c {
-            true => self.fn_info(d).throw_srcs.clone(),
-            false => return None,
-        };
-        match self.calls_unknown(&srcs, &mut FxHashSet::from_iter([d])) {
-            true => self.error_outside(None, throws),
-            false => None,
         }
     }
 

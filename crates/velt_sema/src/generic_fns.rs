@@ -519,43 +519,6 @@ impl Ctx<'_> {
     /// they can't be.
     pub(crate) fn add_generic_errors(&mut self, d: DefId, e: TyId, args: &[TyId], span: Span) {
         return;
-        let allowed = self
-            .iface(d)
-            .and_then(|i| i.methods.first())
-            .and_then(|m| m.throws)
-            .and_then(|t| t.ty);
-        let have = match allowed {
-            Some(a) => {
-                let a = self.subst(a, args);
-                self.error_members(a)
-            }
-            None => vec![],
-        };
-        let (unit, never) = (self.ty.unit, self.ty.never);
-        let extra: Vec<TyId> = (self.error_members(e).into_iter())
-            .filter(|m| *m != unit && *m != never && !have.contains(m))
-            .collect();
-        let Some(extra) = self.error_union(&extra) else {
-            return;
-        };
-        let site: Vec<Span> = self
-            .generic_fns
-            .sites
-            .get(&d)
-            .copied()
-            .into_iter()
-            .collect();
-        if !self.seed_generic_sites(&site, extra) {
-            let gt = self.ty.intern(TyKind::Dyn(d, args.to_vec()));
-            let (e, t) = (self.display(extra), self.display(gt));
-            self.error(
-                Diagnostic::error(
-                    format!("this function throws `{e}`, which `{t}` does not allow"),
-                    span,
-                )
-                .with_note("a type the standard library declares throws only what it declares"),
-            );
-        }
     }
 
     /// Is `t` a generic function type?

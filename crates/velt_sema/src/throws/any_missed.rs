@@ -93,16 +93,6 @@ impl Ctx<'_> {
         });
     }
 
-    /// The `throws` of the closure at `at`, which allows `allowed`, is reported for throwing `m`:
-    /// if that is the error of a call through `any`, it is what stands in the way.
-    pub(super) fn note_clause_any(&mut self, at: Span, m: TyId, allowed: Option<TyId>) {
-        if self.any_calls_flagged() && Some(m) == self.any_error() {
-            if let Some(t) = allowed {
-                self.any_calls_off_at.get_or_insert((at, t));
-            }
-        }
-    }
-
     /// In a check about to be given up for following the errors of calls through `any`: what stood
     /// in the way, and the first `catch` of the program's own code that takes one.
     pub(crate) fn missed_catch(&mut self) -> Option<Missed> {

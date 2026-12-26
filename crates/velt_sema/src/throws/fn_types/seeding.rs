@@ -101,18 +101,6 @@ impl Ctx<'_> {
         e
     }
 
-    /// Did this check start with error `m` in the sets of `sites` (some)?
-    pub(in crate::throws) fn sites_had(&self, sites: &[Span], m: TyId) -> bool {
-        let Some(m) = self.port_thrown(m) else {
-            return false;
-        };
-        let had = |s| {
-            let set = self.fn_sites.seeds.sites.get(s);
-            set.is_some_and(|v| v.contains(&m))
-        };
-        !sites.is_empty() && sites.iter().all(had)
-    }
-
     /// Add `members` to the seeds of site `s`.
     pub(in crate::throws) fn add_seed(&mut self, s: Span, members: Vec<Portable>) {
         self.add_to_site(s, &members);

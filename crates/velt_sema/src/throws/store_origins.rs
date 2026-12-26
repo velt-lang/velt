@@ -123,38 +123,4 @@ impl Ctx<'_> {
     pub(crate) fn note_value_call(&mut self, call: Span, fn_ty: TyId, site: Option<Span>) {
         (self.fn_sites.found.origins.calls).insert(call, (fn_ty, site));
     }
-
-    /// The sites the function value called at `at` may come from: the one it is read from, or
-    /// those whose type is the value's, or else the generic ones it is an instance of (a
-    /// generic alias's `type Thunk<T> = () => T`, whose site's type is written with `T`).
-    pub(super) fn called_sites(&self, at: Span) -> Vec<Span> {
-        let t = match self.fn_sites.found.origins.calls.get(&at) {
-            Some(&(_, Some(s))) => return vec![s],
-            Some(&(t, None)) => t,
-            None => return vec![],
-        };
-        let equal: Vec<Span> = (self.fn_sites.sites.iter())
-            .filter(|(_, g)| *g == t)
-            .map(|(s, _)| *s)
-            .collect();
-        if !equal.is_empty() {
-            return equal;
-        }
-        let generic: Vec<(Span, TyId)> = (self.fn_sites.sites.iter())
-            .filter(|(_, g)| self.mentions_params(*g))
-            .copied()
-            .collect();
-        (generic.into_iter())
-            .filter(|(_, g)| self.site_matches(*g, t, 0))
-            .map(|(s, _)| s)
-            .collect()
-    }
-
-    /// The store recorded as adding error `m` to site `s`.
-    pub(super) fn recorded_store(&self, s: Span, m: TyId) -> Option<(Span, bool)> {
-        let p = self.port_thrown(m)?;
-        let stores = self.fn_sites.found.origins.by_site.get(&s)?;
-        let (_, at, shape) = stores.iter().find(|(q, ..)| *q == p)?;
-        Some((*at, *shape))
-    }
 }

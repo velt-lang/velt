@@ -139,40 +139,6 @@ impl Ctx<'_> {
         wraps.refused.extend(of.map(|w| w.0));
     }
 
-    /// The seeds to check the program with again when this check has errors and some calls took the
-    /// errors of a wrapper: without those of the calls a value of which didn't fit where it goes, or
-    /// that an error is reported at; if there is none, without any (module docs).
-    pub(in crate::throws) fn without_wrappers(&self) -> Option<super::super::FnTypeSeeds> {
-        let sites = &self.fn_sites;
-        let wraps = &sites.wraps;
-        if wraps.widened.is_empty() {
-            return None;
-        }
-        let errors = self.diags.iter().filter(|d| d.is_error());
-        // One at a function sema made, at no place in the source, is no wrapper's.
-        let at: Vec<Span> = (errors.filter_map(|d| d.labels.first()))
-            .map(|l| l.span)
-            .filter(|s| *s != Span::DUMMY)
-            .collect();
-        let holds = |a: &Span, b: &Span| a.file == b.file && a.lo <= b.lo && b.hi <= a.hi;
-        let calls = wraps.widened.iter().map(|w| w.0);
-        let mut refused = wraps.refused.clone();
-        refused.extend((calls.clone()).filter(|c| at.iter().any(|s| holds(s, c) || holds(c, s))));
-        if refused.is_empty() {
-            if at.is_empty() {
-                return None;
-            }
-            refused.extend(calls);
-        }
-        let mut off = sites.seeds.wrappers_off.clone();
-        off.extend(refused);
-        crate::timings::mark("mark: any_calls started over without some wrappers");
-        Some(super::super::FnTypeSeeds::with_wrappers_off(
-            &sites.seeds,
-            off,
-        ))
-    }
-
     /// What the body of `def` tells of the wrappers given back, to compare it before and after an
     /// edit.
     pub(crate) fn wrappers_by(&self, def: DefId) -> Vec<(Span, Option<Span>)> {
