@@ -19,6 +19,7 @@ import {
   slotPut,
   slotSize,
   slotTake,
+  promiseAt,
 } from "velt/lang/intrinsics";
 import { heapFree } from "velt/lang/hooks/heap";
 import { strictText } from "velt/lang/bytes/utf8_text";
@@ -83,7 +84,8 @@ export unsafe async function nativeComplete<R>(
   c.keep(b, () => {
     const held = call;
   });
-  await parkAfterWake<bool>(h);
+  // SAFETY: a new heap future of a unit result, awaited once.
+  await unsafe { promiseAt<void>(parkAfterWake<bool>(h)) };
   if (c.state(b) == c.FAILED) {
     const [code, message] = c.failure(b);
     throw new IoError(code, message);

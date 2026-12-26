@@ -44,7 +44,14 @@
 
 import { export as cExport } from "velt/ffi/export";
 import { Ptr } from "velt/ffi/ptr";
-import { exportedAddress, inline, slotPut, slotSize, slotTake } from "velt/lang/intrinsics";
+import {
+  exportedAddress,
+  inline,
+  slotPut,
+  slotSize,
+  slotTake,
+  promiseAt,
+} from "velt/lang/intrinsics";
 import { HandOff, parkAfterWake, waiting } from "velt/sync/hand_off";
 import * as r from "#reactor";
 import * as th from "#sched-thread";
@@ -120,7 +127,8 @@ export async function run<T>(work: () => T): Promise<T> {
       dbg.jobGave();
     }
   });
-  await parkAfterWake<T>(h);
+  // SAFETY: a new heap future of a unit result, awaited once.
+  await unsafe { promiseAt<void>(parkAfterWake<T>(h)) };
   return h.claim()!;
 }
 
@@ -133,7 +141,8 @@ export async function run<T>(work: () => T): Promise<T> {
 export async function ready<T>(work: () => T): Promise<T> {
   const h = shared(new HandOff<T>());
   const left = h.give(work());
-  await parkAfterWake<T>(h);
+  // SAFETY: a new heap future of a unit result, awaited once.
+  await unsafe { promiseAt<void>(parkAfterWake<T>(h)) };
   return h.claim()!;
 }
 
