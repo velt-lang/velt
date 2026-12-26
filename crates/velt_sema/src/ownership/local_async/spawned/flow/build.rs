@@ -1,6 +1,5 @@
 //! Makes the graph of a body ([`super`]) in the order its parts run.
 
-use rustc_hash::FxHashMap;
 use velt_common::Span;
 
 use crate::ctx::Ctx;
@@ -31,7 +30,6 @@ pub(super) fn build(
         flow: Flow::default(),
         cur: None,
         jumps: vec![],
-        closures: FxHashMap::default(),
         within: vec![],
         given: vec![],
         span: Span::DUMMY,
@@ -73,8 +71,6 @@ struct Build<'a, 'c> {
     /// The last node made, `None` where nothing leads here.
     cur: Option<Node>,
     jumps: Vec<Jump>,
-    /// The closures `const`s hold: reading one reads what it captured.
-    closures: FxHashMap<LocalId, DefId>,
     /// The `await`s and the locals of [`Call`], where the walk is.
     within: Vec<usize>,
     given: Vec<LocalId>,
@@ -256,7 +252,7 @@ impl Build<'_, '_> {
                     self.literals.made(*local, e);
                     self.given_to(Some(*local), |b| b.value(e));
                     if let E::Closure(k) = unshared(e).kind {
-                        self.closures.insert(*local, k);
+                        self.flow.closures.insert(*local, k);
                     }
                     if let Some(of) = place(self.cx, e).filter(|_| object(self.cx, e.ty)) {
                         self.flow.parts.insert(*local, of);
@@ -587,7 +583,10 @@ impl Build<'_, '_> {
                 // What the call does with them, once all are there.
                 if let Callee::Indirect(c) = callee {
                     if let E::Local(l, _) = unshared(c).kind {
-                        if let Some(k) = self.closures.get(&l).copied() {
+                        let at = self.step();
+                        self.flow.called.push((l, at));
+                        // Calling one reads what it captured.
+                        if let Some(k) = self.flow.closures.get(&l).copied() {
                             self.captures(k);
                         }
                     }

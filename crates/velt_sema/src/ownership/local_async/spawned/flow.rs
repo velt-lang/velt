@@ -11,7 +11,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 
 use crate::ctx::Ctx;
-use crate::hir::{Block, Expr, ExprKind as E, LocalId, TyId};
+use crate::hir::{Block, DefId, Expr, ExprKind as E, LocalId, TyId};
 
 use super::super::change_messages::field_name;
 use super::touched::{Into, Touch, ELEMENT};
@@ -135,6 +135,10 @@ pub(super) struct Flow {
     dropped: FxHashSet<Span>,
     /// The `const`s that are a part of another value (`const x = c.inner`, `for (const j of jobs)`).
     parts: FxHashMap<LocalId, (Whose, Vec<String>)>,
+    /// The closures `const`s and variables are declared with.
+    closures: FxHashMap<LocalId, DefId>,
+    /// The calls of functions in locals (`f()`): which local, and where.
+    called: Vec<(LocalId, Node)>,
     /// Does it wait for something, so that what it changes may change after the call returned?
     pub late: bool,
     loops: Vec<Loop>,
