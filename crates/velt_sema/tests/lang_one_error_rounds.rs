@@ -21,6 +21,10 @@ fn errors_of_any_values_cost_no_round() {
     let of = "class P<V> extends Error {}\n\
               function f(): void { throw new P<number>(\"x\"); }\n\
               try { f(); } catch (e) { if (e instanceof P) { console.log(e.name, e.message); } }\n";
+    // A callback that gives a value or a promise, by the type its call through `any` has.
+    let either = "const lib: any = { load: (x: string): number => { if (x === \"\") throw new RangeError(x); return x.length; } };\n\
+                  async function either<T>(body: () => T | Promise<T>): Promise<T> { return await body(); }\n\
+                  console.log(await either(() => lib.load(\"a\")), await either(async () => lib.load(\"b\")));\n";
     for (src, what) in [
         (
             format!("{id}const a: Promise<any> = id(\"s\");\nconsole.log(await a);\n"),
@@ -31,6 +35,7 @@ fn errors_of_any_values_cost_no_round() {
             "an any given",
         ),
         (of.to_string(), "a generic class"),
+        (either.to_string(), "a value or a promise"),
     ] {
         assert_eq!(rounds(&src), 1, "{what}:\n{src}");
     }

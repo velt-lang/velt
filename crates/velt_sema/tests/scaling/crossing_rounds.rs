@@ -4,23 +4,27 @@
 use super::common::programs::{err_src, ok_src};
 use super::{check_work, serial};
 
-/// A program checked again for what its functions throw: a callback of `either` gives a value or a
-/// promise, by the type its call through `any` is found to have. `body` runs on another thread.
+/// A program checked again for what its functions throw: a function held as an `any` becomes one of
+/// a class's type parameter, whose own functions throw something. `body` runs on another thread.
 fn thrown_late(body: &str) -> String {
     format!(
-        "const lib: any = {{ load: (x: string): number => {{ if (x === \"\") throw new RangeError(x); return x.length; }} }};
-async function either<T>(body: () => T | Promise<T>): Promise<T> {{
-  return await body();
+        "const lib: any = (x: string): number => {{ if (x === \"\") throw new RangeError(x); return x.length; }};
+class Like<T> {{
+  constructor(readonly sample: {{ f: T }}) {{}}
+  of(x: any): T {{ return x as T; }}
 }}
+const own = (x: string): number => {{ if (x === \"b\") throw new RangeError(x); return 1; }};
+const load = new Like({{ f: own }}).of(lib);
 function late() {{
   const a = new Uint8Array(2);
   const work = shared(() => {{ {body} }});
   work();
 }}
-async function main() {{
+function main() {{
   late();
-  console.log(await either(() => lib.load(\"a\")), await either(async () => lib.load(\"b\")));
+  try {{ console.log(load(\"a\")); }} catch (e) {{ console.log(String(e)); }}
 }}
+console.log(String(lib(\"a\")));
 main();
 "
     )

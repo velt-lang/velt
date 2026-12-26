@@ -20,16 +20,17 @@ fn callbacks(n: usize, body: &str) -> String {
     )
 }
 
-/// `program` with a callback that gives a value or a promise, by the type its call through `any` is
-/// found to have: what the functions throw is known once the bodies are checked.
+/// `program` with a function held as an `any` that becomes one of a class's type parameter, whose
+/// own functions throw something: what the functions throw is known once the bodies are checked.
 fn thrown_late(program: &str) -> String {
     program.replace(
         "function main() {",
         "class Late extends Error {}\n\
-         const lib: any = { load: (x: string): number => { if (x === \"\") throw new Late(x); return x.length; } };\n\
-         async function either<T>(body: () => T | Promise<T>): Promise<T> { return await body(); }\n\
-         async function loads() {\n  console.log(await either(() => lib.load(\"a\")), await either(async () => lib.load(\"b\")));\n}\n\
-         function main() {\n  loads().catch(() => {});",
+         const lib: any = (x: string): number => { if (x === \"\") throw new Late(x); return x.length; };\n\
+         class Like<T> {\n  constructor(readonly sample: { f: T }) {}\n  of(x: any): T { return x as T; }\n}\n\
+         const own = (x: string): number => { if (x === \"b\") throw new Late(x); return 1; };\n\
+         const load = new Like({ f: own }).of(lib);\n\
+         function main() {\n  console.log(String(lib(\"a\")));\n  try { console.log(load(\"a\")); } catch (e) { console.log(String(e)); }",
     )
 }
 
