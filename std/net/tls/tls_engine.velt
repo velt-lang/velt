@@ -12,9 +12,7 @@
 import { IoError } from "velt/io/error";
 import { ByteStream, TryStream } from "velt/net/byte_stream";
 import { TlsFailure, UNEXPECTED_MESSAGE } from "velt/net/tls/alert";
-import * as ch from "velt/net/tls/client_handshake";
 import * as cs from "velt/net/tls/client_steps";
-import { HelloInput } from "velt/net/tls/client_hello";
 import { HandshakeBuffer } from "velt/net/tls/handshake_buffer";
 import { nextSecret } from "velt/net/tls/key_schedule";
 import { RecordCipher } from "velt/net/tls/record_cipher";
@@ -55,14 +53,9 @@ export class TlsEngine {
   }
 
   /**
-   * Runs the client handshake for `input` with the X25519 key `privateKey`. A non-empty session
-   * id turns on middlebox compatibility (a ChangeCipherSpec before the second flight).
+   * Runs the client handshake `h`, waiting on the transport. A non-empty session id turns on
+   * middlebox compatibility (a ChangeCipherSpec before the second flight).
    */
-  async handshake(input: HelloInput, privateKey: u8[]): Promise<void> {
-    await this.connect(new ch.ClientHandshake(input, privateKey));
-  }
-
-  /** Runs the client handshake `h`, waiting on the transport. */
   async connect(h: cs.ClientSteps): Promise<void> {
     this.out.hold(true);
     try {

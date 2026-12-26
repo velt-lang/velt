@@ -7,7 +7,7 @@ import {
   TlsFailure,
   UNEXPECTED_MESSAGE,
 } from "velt/net/tls/alert";
-import { KEY_UPDATE, NEW_SESSION_TICKET } from "velt/net/tls/client_handshake";
+import { KEY_UPDATE, NEW_SESSION_TICKET } from "velt/net/tls/message_types";
 import { afterHandshake12 } from "velt/net/tls/suites12";
 
 /**
