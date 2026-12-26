@@ -504,7 +504,7 @@ pub(super) struct Facts {
     /// Concrete types an `any` table was built for: the types dynamic values hold.
     pub(super) dyn_types: Notes<TyId>,
     /// Those of them a value is held at, not only compared with (`Cx::vtable_compared`).
-    pub(super) dyn_held: Notes<TyId>,
+    pub(in crate::lower) dyn_held: Notes<TyId>,
     /// The function types looked for in values held as `any` (`Boxing::direct_fns`).
     fns_asked: Notes<TyId>,
     /// Concrete types converted to `object` straight from a typed value.
@@ -554,11 +554,11 @@ pub(super) struct Facts {
     pub(super) gens_ask: Notes<DefId>,
     /// Closure environments built, `(key, closure, type arguments)`: the key is the function
     /// type the closure was made at (cycles_keys.rs; `None`: a generic closure's own type).
-    pub(super) closure_envs: Notes<(Option<CycleKey>, DefId, Vec<TyId>)>,
+    pub(in crate::lower) closure_envs: Notes<(Option<CycleKey>, DefId, Vec<TyId>)>,
     /// `(interface, implementation index, concrete type)` of the implementation tables built:
     /// read by the cycle analysis (cycles.rs) and, in a program with weak references, by the
     /// trace glue of interface values (glue/trace.rs).
-    pub(super) iface_impls: Notes<(DefId, u32, TyId)>,
+    pub(in crate::lower) iface_impls: Notes<(DefId, u32, TyId)>,
     /// Where values of each type are made (`new`, literals, closures), recorded only for
     /// `VELT_DEBUG_COUNTED` (cycles_sites.rs).
     pub(super) alloc_sites: Notes<(TyId, velt_common::Span)>,
