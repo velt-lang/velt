@@ -295,6 +295,10 @@ impl Vir {
     ///   by units more classes have one: their objects are traced through it (glue/trace_dyn.rs).
     /// - `f` compares function values, which looks behind a wrapper only where the program makes one
     ///   (`Boxing::fn_wrappers`): the whole build has the code for that, this program has none.
+    /// - `w` also reads an object's extra keys from the object they came from, to which the pointer
+    ///   leads directly, marked by a tag in it (velt_vir `extra_tags.rs`), and this program takes such
+    ///   a tag off nowhere. One with locks has no tags, and by units std's locks count; what sets a tag
+    ///   and what reads one ask the same (`Cx::extra_tags`).
     fn excuse_calls(&self, whole: &Vir, symbol: &str, (f, w): (&Func, &Func)) -> bool {
         let missing = w.indirect - f.indirect;
         let inlined = f.direct.difference(&w.direct);
@@ -309,6 +313,7 @@ impl Vir {
         there >= missing
             || traces && self.more_tables(whole) >= missing
             || compares && missing == 1 && wraps(whole) && !wraps(self)
+            || w.untags() && !self.fns.values().any(Func::untags)
     }
 
     /// How many classes have a table in their objects here, and none in `whole`, whose objects have
@@ -400,6 +405,11 @@ impl Func {
             }
         }
         out
+    }
+
+    /// Does it take the tag off a pointer to the object that extra keys came from?
+    fn untags(&self) -> bool {
+        (self.body.iter()).any(|l| l.contains(" = bitand ") && l.ends_with(", -8_u64"))
     }
 
     /// Is all of what `name` points to read at once, and nothing written through it?
@@ -537,6 +547,26 @@ mod tests {
         // The program makes a wrapper by units too, or the whole build none.
         assert_eq!(faults(&(same("") + root), &(test.clone() + root)), 1);
         assert_eq!(faults(&same(""), &test), 1);
+    }
+
+    #[test]
+    fn extra_keys_are_read_through_a_tag_only_where_the_program_has_some() {
+        let keys = |tag: &str| {
+            let calls = match tag {
+                "" => "",
+                _ => "    call (_1: fn(ptr) -> ptr)(_0) -> bb1\n",
+            };
+            format!("fn#4 internal _Ganykeys_1a(ptr) -> unit {{\n  bb0:\n{tag}{calls}}}\n")
+        };
+        let whole = keys("    _2 = bitand _1, -8_u64\n");
+        assert_eq!(faults(&keys(""), &whole), 0);
+        // Another function of the program does read one: this one should too.
+        let other =
+            "fn#5 internal _Gdrop_1a(ptr) -> unit {\n  bb0:\n    _2 = bitand _1, -8_u64\n}\n";
+        assert_eq!(faults(&(keys("") + other), &whole), 1);
+        // The whole build's call has nothing to do with a tag.
+        let plain = keys("    nop\n");
+        assert_eq!(faults(&keys(""), &plain), 1);
     }
 
     #[test]
