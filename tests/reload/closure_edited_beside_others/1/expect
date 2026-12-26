@@ -1,0 +1,2 @@
+action: start
+stdout: a2,b2,own2; held: a1,b1,own1

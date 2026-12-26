@@ -22,7 +22,7 @@
 //! run over the running block, and those that read what they make ([`super::refresh`]). An edit
 //! that changes the layout restarts (`module_state_change`).
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 use velt_vir::fingerprint::Fingerprint;
 
 use super::facts::{Facts, FunctionFacts};
@@ -201,36 +201,10 @@ pub(crate) fn removed(old: &Facts, gone: impl Fn(&str) -> bool) -> Option<String
     ))
 }
 
-/// Closures are numbered in source order: a new closure before existing ones renumbers them,
-/// and a live closure would then run another closure's code. Detected as: a parent whose
-/// closure count changed while one of the closures both versions have changed, or where one of
-/// them is now what another was ([`moved_closures`]).
+/// A live closure would run another closure's code where one of them is now what another was
+/// ([`moved_closures`]). Each keeps its number over the versions (velt_sema `ClosureNames`), so an
+/// edit seldom does that.
 fn shifted_closures(old: &Facts, new: &Facts) -> Option<String> {
-    let count = |facts: &Facts| {
-        let mut parents: FxHashMap<String, Vec<String>> = FxHashMap::default();
-        for key in facts.funcs.keys() {
-            if let Some((parent, _)) = roles::closure_slot(key) {
-                parents.entry(parent).or_default().push(key.clone());
-            }
-        }
-        parents
-    };
-    let (before, after) = (count(old), count(new));
-    let mut parents: Vec<&String> = before.keys().collect();
-    parents.sort();
-    for parent in parents {
-        let Some(now) = after.get(parent) else {
-            continue;
-        };
-        let was = &before[parent];
-        if was.len() != now.len()
-            && was
-                .iter()
-                .any(|k| new.funcs.contains_key(k) && changed(old, new, k))
-        {
-            return Some(closures_shifted(parent));
-        }
-    }
     let both = (new.funcs.iter()).filter_map(|(k, now)| {
         let was = old.funcs.get(k)?;
         (was.fingerprint != now.fingerprint).then_some((k.as_str(), was, now))
