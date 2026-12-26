@@ -1,0 +1,43 @@
+valueOf + true
+valueOf + in a call true
+valueOf * true
+valueOf < true
+valueOf == true
+valueOf Number true
+toPrimitive + true
+toPrimitive + in a call true
+toPrimitive * true
+toPrimitive < true
+toPrimitive == true
+toPrimitive Number true
+toPrimitive template true
+toPrimitive template in a call true
+toPrimitive String true
+toPrimitive join true
+literal + true
+literal + in a call true
+literal * true
+literal < true
+literal == true
+literal Number true
+literal template true
+literal template in a call true
+literal String true
+literal join true
+proxy + true
+proxy + in a call true
+proxy * true
+proxy < true
+proxy == true
+proxy Number true
+proxy template true
+proxy template in a call true
+proxy String true
+proxy join true
+TypeError: default
+TypeError: string
+RangeError: no conversion true
+typed valueOf true
+typed toPrimitive true
+finally
+after finally true

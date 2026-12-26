@@ -1,0 +1,19 @@
+// The `finally` around a conversion whose `valueOf()` throws runs before the error, which nothing
+// catches, ends the program (#4438).
+class Value {
+  valueOf(): number {
+    throw new RangeError("no value");
+  }
+}
+
+function text(v: any): string {
+  try {
+    return "" + v;
+  } finally {
+    console.log("finally");
+  }
+}
+
+console.log("before");
+console.log(text(new Value()));
+console.log("not reached");
