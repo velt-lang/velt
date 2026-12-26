@@ -228,6 +228,16 @@ class Chains:
             path.write_text(original)
 
 
+def copied(work):
+    """The directory `work`, with a copy of the checkout's programs in it."""
+    work.mkdir(parents=True, exist_ok=True)
+    work = work.resolve()
+    for d in COPIED:
+        if not (work / "repo" / d).exists():
+            shutil.copytree(ROOT / d, work / "repo" / d, symlinks=True)
+    return work
+
+
 def together(repo, programs):
     """The programs in groups, each group's one after another: a chain that edits a module would
     change the program of another chain that builds it, so those of a package with such an edit are
@@ -255,11 +265,7 @@ def main():
     p.add_argument("programs", nargs="*")
     a = p.parse_args()
     programs = a.programs + (a.list.read_text().split() if a.list else [])
-    a.work.mkdir(parents=True, exist_ok=True)
-    work = a.work.resolve()
-    for d in COPIED:
-        if not (work / "repo" / d).exists():
-            shutil.copytree(ROOT / d, work / "repo" / d, symlinks=True)
+    work = copied(a.work)
     chains = Chains(a.velt.resolve(), work)
     with ThreadPoolExecutor(a.jobs) as pool:
         list(pool.map(lambda args: [chains.chain(x) for x in args], together(work / "repo", programs)))
