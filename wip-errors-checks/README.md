@@ -13,7 +13,7 @@ Not for merging: the scripts, short programs and results of the golden runs.
 - 71a638b025, std with `--release`: shards 1-3 of 6 (712 files) have no red that debug does not have; stopped there for the next head.
 
 **Next**
-1. e8c91d97d1, the one head to measure: short programs right, std in debug 11 of 1,425 red (`red-std-e8c91d97d1.txt`), reported. One is a real fault (`x1` in `programs.txt`: a lost compile error), with cloud-5f74. std with `--release` runs (`errs4.sh`, second half): only reds that debug does not have are news.
+1. e8c91d97d1, the one head to measure: short programs right, std in debug 11 of 1,425 red (`red-std-e8c91d97d1.txt`), reported. One is a real fault (`x1` in `programs.txt`: a lost compile error), with cloud-5f74. std with `--release`: shards 1-3 of 6 as in debug, the rest runs (`errs4.sh`, second half): only reds that debug does not have are news.
 2. `sum2.sh <log dir> <shard>` lists the reds that are no refusals. Report crashes first, then other output, with a short program each; refusals are the goldens' own changes.
 
 **Good to know**
