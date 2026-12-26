@@ -1,0 +1,80 @@
+// A line printed to a pipe by a worker that stays busy reaches the reader soon also when a few
+// quick polls come between the line and polls of 100 milliseconds ("quick"), and when the line is
+// printed in a round of yields of several tasks, of which one goes on alone ("round"). The next
+// look at the output held back was set by the pace of the quick polls, 61 polls later, or was
+// forgotten when the round ended, and the line came some 5 seconds late. The child is this very
+// program, with one thread and with the executor's.
+// timing: when the line arrives is what the test checks: within a few polls of 100 ms, or some 50
+// polls later; the bound between is 3 seconds.
+import * as child from "velt/process/child";
+import { argv, args } from "velt/process";
+
+async function spin(quick: i64): Promise<void> {
+  let n: i64 = 0;
+  while (true) {
+    if (n >= quick) {
+      const until = performance.now() + 100.0;
+      while (performance.now() < until) {}
+    }
+    n += 1;
+    await yieldNow();
+  }
+}
+
+async function nothing(): Promise<void> {}
+
+async function printer(polls: i64): Promise<void> {
+  for (let i: i64 = 0; i < polls; i++) {
+    await yieldNow();
+  }
+  console.log("line 1");
+}
+
+function busy(mode: string): void {
+  setTimeout(() => {
+    process.exit(3);
+  }, 20000);
+  if (mode == "quick") {
+    console.log("line 1");
+    for (let i = 0; i < 3; i++) {
+      spawn(nothing(), { worker: 0 });
+    }
+    spawn(spin(0), { worker: 0 });
+    return;
+  }
+  spawn(spin(5), { worker: 0 });
+  spawn(printer(5), { worker: 0 });
+}
+
+async function read(self: string, mode: string, threads: string): Promise<void> {
+  const env = new Map<string, string>();
+  if (threads != "") {
+    env.set("VELT_THREADS", threads);
+  }
+  const start = performance.now();
+  const p = child.spawn(self, [mode], { stdout: "pipe", env: env });
+  const text = await p.readStdout();
+  const early = performance.now() - start < 3000.0;
+  try {
+    // A child that came to its exit meanwhile may refuse it (Windows).
+    p.kill();
+  } catch (e) {}
+  await p.wait();
+  p.close();
+  const label = threads == "" ? "all threads" : `${threads} thread`;
+  console.log(`${mode}, ${label}: read ${JSON.stringify(text)} in time: ${early}`);
+}
+
+async function main(): Promise<i32> {
+  const a = args();
+  if (a.length > 0) {
+    busy(a[0]);
+    return 0;
+  }
+  const self = argv()[0].clone();
+  for (const mode of ["quick", "round"]) {
+    await read(self, mode, "");
+    await read(self, mode, "1");
+  }
+  return 0;
+}
