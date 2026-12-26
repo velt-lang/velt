@@ -42,7 +42,6 @@ pub fn source_files(dir: &Path) -> Result<Vec<PathBuf>, String> {
 fn files_where(dir: &Path, keep: &dyn Fn(&str) -> bool) -> Result<Vec<PathBuf>, String> {
     let mut out = vec![];
     collect(dir, keep, &mut out)?;
-    out.sort();
     Ok(out)
 }
 
@@ -51,10 +50,19 @@ fn collect(dir: &Path, keep: &dyn Fn(&str) -> bool, out: &mut Vec<PathBuf>) -> R
     // file is a change.
     let entries =
         vpm::probe::read_dir(dir).map_err(|e| format!("cannot read `{}`: {e}", dir.display()))?;
-    for entry in entries {
+    // Each directory in the order of its names, the files of one below it in its place: the
+    // order of the paths, whose components compare one by one.
+    let mut entries: Vec<_> = (entries.into_iter()).map(|e| (e.file_name(), e)).collect();
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    for (name, entry) in entries {
         let path = entry.path();
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if path.is_dir() {
+        let name = name.to_string_lossy();
+        // The listing says what an entry is; only a link's target has to be asked for.
+        let dir = match entry.file_type() {
+            Ok(kind) if !kind.is_symlink() => kind.is_dir(),
+            _ => path.is_dir(),
+        };
+        if dir {
             if vpm::sources::walks_into(&path) {
                 collect(&path, keep, out)?;
             }
@@ -371,6 +379,28 @@ fn inert(e: &ast::Expr) -> bool {
 mod tests {
     use super::*;
     use velt_common::FileId;
+
+    #[test]
+    fn files_come_in_the_order_of_their_paths() {
+        let tmp = tempfile::tempdir().unwrap();
+        for f in [
+            "b.velt",
+            "a.velt",
+            "a/z.velt",
+            "a-b/c.velt",
+            "a/b/c.velt",
+            "a/b.velt",
+        ] {
+            let p = tmp.path().join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "").unwrap();
+        }
+        let found = source_files(tmp.path()).unwrap();
+        let mut sorted = found.clone();
+        sorted.sort();
+        assert_eq!(found.len(), 6);
+        assert_eq!(found, sorted);
+    }
 
     #[test]
     fn finds_test_files_recursively() {

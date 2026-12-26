@@ -22,9 +22,9 @@ impl FnLower<'_, '_> {
         let Some(hook) = self.cx.std_hook_if_loaded(hook) else {
             return false;
         };
-        super::record::answer("never_taken", (), || {
+        super::record::answer("never_taken", (), |o| {
             *self.cx.never_taken.get_or_init(|| {
-                (self.cx.hir.all_defs().iter()).any(|d| {
+                (self.cx.hir.all_defs(o).iter()).any(|d| {
                     matches!(d, hir::Def::Fn(f)
                         if f.body.block.stmts.first().is_some_and(|s| takes_kept(s, hook)))
                 })

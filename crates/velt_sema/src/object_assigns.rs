@@ -306,7 +306,9 @@ impl Ctx<'_> {
         if !self.object_impls.views.pairs.contains(&(from, to)) {
             self.object_impls.views.pairs.push((from, to));
         }
-        if !self.object_impls.views.expected || self.prelude_adt("Proxy").is_none() {
+        if !crate::view_refusal::early::expected(self, "mark: views asked: getter")
+            || self.prelude_adt("Proxy").is_none()
+        {
             return false;
         }
         self.any_impl().is_some()

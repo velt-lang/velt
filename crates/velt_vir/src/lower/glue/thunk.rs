@@ -98,7 +98,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let mut args = vec![];
         let skip = match kind {
             ThunkKind::Env(_) => 0,
-            ThunkKind::SelfData | ThunkKind::Unbound => 1,
+            ThunkKind::Closure(_) => {
+                args.push(Operand::Copy(Place::local(first)));
+                f.captures.len()
+            }
+            ThunkKind::SelfData | ThunkKind::SelfThrows(_) | ThunkKind::Unbound => 1,
             // The closure's code takes its env (when it captures anything), then the declared
             // params.
             ThunkKind::BoxedClosure => {
@@ -114,7 +118,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         };
         // An owned receiver is copied once the params are declared (they come first).
         let mut owned_this = None;
-        if kind == ThunkKind::SelfData {
+        if matches!(kind, ThunkKind::SelfData | ThunkKind::SelfThrows(_)) {
             let this = f
                 .params
                 .first()
@@ -191,12 +195,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
             };
             incoming.push((l, vt, pty, adapt));
         }
-        let (ret, throws) = lw.cx.call_sig(f);
-        let ret = lw.sub(ret);
-        let throws = throws.map(|e| lw.sub(e));
-        let throws = lw.cx.error_ty(throws);
+        let (ret, throws) = lw.cx.call_sig(def, targs);
         let own = match kind {
-            ThunkKind::Env(Some(e)) => lw.cx.error_ty(Some(e)),
+            ThunkKind::Env(Some(e)) | ThunkKind::Closure(e) | ThunkKind::SelfThrows(e) => {
+                lw.cx.error_ty(Some(e))
+            }
             _ => throws,
         };
         let abi = lw.cx.ret_abi(ret, own);
@@ -230,8 +233,20 @@ impl<'c, 'h> FnLower<'c, 'h> {
                     lw.cx.number_of(crate::lower::program::Numbered::Type, e.0)
                 )
             }
+            ThunkKind::Closure(e) => {
+                format!(
+                    "closure_E{}",
+                    lw.cx.number_of(crate::lower::program::Numbered::Type, e.0)
+                )
+            }
             ThunkKind::Env(None) => "env".into(),
             ThunkKind::SelfData => "self".into(),
+            ThunkKind::SelfThrows(e) => {
+                format!(
+                    "self_E{}",
+                    lw.cx.number_of(crate::lower::program::Numbered::Type, e.0)
+                )
+            }
             ThunkKind::BoxedClosure => "boxfn".into(),
             ThunkKind::Unbound => crate::lower::ice("a method read as a value has code of its own"),
         };

@@ -1,0 +1,63 @@
+// check: no leaks
+// timing: the tasks take turns by sleeping
+// A ring behind a lock whose closure shares a variable with another closure behind the same lock. A
+// second task lets the ring go, and its collection frees it; the first one still calls the other
+// closure, also under the lock: the two never use the variable at the same time.
+class Ring {
+  me: Ring | null = null;
+  on: (() => number) | null = null;
+  constructor(public id: number) {}
+}
+
+class Box {
+  ring: Ring | null = null;
+  other: (() => number) | null = null;
+}
+
+async function first(lock: shared<Mutex<Box>>): Promise<number> {
+  lock.with((d) => {
+    let r = new Ring(1);
+    let n = 0;
+    r.me = r;
+    r.on = () => {
+      n += 1;
+      return n + r.id;
+    };
+    r = r.me!;
+    d.other = () => {
+      n += 10;
+      return n;
+    };
+    d.ring = r;
+  });
+  await sleep(100);
+  let last = 0;
+  for (let i = 0; i < 5; i++) {
+    last = lock.with((d) => d.other!());
+  }
+  return last;
+}
+
+async function second(lock: shared<Mutex<Box>>): Promise<number> {
+  await sleep(30);
+  lock.with((d) => {
+    d.ring = null;
+  });
+  for (let i = 0; i < 20; i++) {
+    lock.with((d) => {
+      const r = new Ring(i);
+      r.me = r;
+      d.ring = r;
+    });
+  }
+  return 1;
+}
+
+async function main(): Promise<void> {
+  const lock = shared(new Mutex(new Box()));
+  const a = spawn(first(lock));
+  const b = spawn(second(lock));
+  console.log(await a, await b);
+}
+
+await main();

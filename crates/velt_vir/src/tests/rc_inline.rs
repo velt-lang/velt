@@ -18,7 +18,7 @@ fn callee(p: &Program, b: &vir::BasicBlock) -> Option<String> {
     Some(match callee {
         Callee::Extern(id) => p.externs[id.0 as usize].symbol.clone(),
         Callee::Func(id) => p.funcs[id.0 as usize].symbol.clone(),
-        Callee::Ptr { .. } => return None,
+        Callee::Ptr(_) => return None,
     })
 }
 
