@@ -159,3 +159,26 @@ fn what_a_program_does_changes_only_the_bodies_that_asked() {
     let not: Vec<_> = not.iter().map(|f| &f.0).collect();
     assert!(not.is_empty(), "no question noted: {not:?}");
 }
+
+/// The hook is one for the process, and the tests run beside each other: a check of a whole
+/// program doesn't ask it.
+#[test]
+fn a_check_of_a_whole_program_is_the_same_beside_an_installed_hook() {
+    use crate::hir::Def;
+    use crate::script_locals::sema_tests::programs;
+    let bodies = || -> Vec<String> {
+        let p = programs::ok_src("const v: any = { a: 1 };\nconsole.log(v + \"\", `${v}`);\n");
+        let checked = |d: &Def| match d {
+            Def::Fn(f) if !f.body.block.stmts.is_empty() => Some(f.name.clone()),
+            _ => None,
+        };
+        p.defs.iter().filter_map(checked).collect()
+    };
+    let hook = Hook {
+        inspect: None,
+        program_facts: true,
+    };
+    let beside = crate::units::codec::hook::with(hook, bodies);
+    assert!(beside.len() > 100, "{} bodies", beside.len());
+    assert_eq!(beside, bodies());
+}
