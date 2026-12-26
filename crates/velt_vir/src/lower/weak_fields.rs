@@ -74,6 +74,22 @@ impl Cx<'_> {
             .collect()
     }
 
+    /// The fields of [`Self::adt_edge_tys`] (for an object type of `part_types`), by index: none
+    /// for a type with no fields.
+    pub(super) fn edge_fields(&self, ty: TyId) -> Vec<u32> {
+        let TyKind::Adt(d, _) = self.kind(ty) else {
+            return vec![];
+        };
+        let hir::Def::Adt(a) = self.hir.def(d) else {
+            return vec![];
+        };
+        let class = a.kind == hir::AdtKind::Class;
+        (a.fields.iter().zip(0..))
+            .filter(|(f, _)| !(class && f.weak))
+            .map(|(_, i)| i)
+            .collect()
+    }
+
     /// May an object of class `t` be weakly held by `weak` fields alone, without a release gate:
     /// is it in the hierarchy of a `weak` field's target? Its release then decrements it inline
     /// while its count stays above 0 (rc.rs `release_weak`); any other weak-capable type's goes
