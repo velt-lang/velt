@@ -459,9 +459,10 @@ impl FnLower<'_, '_> {
         let hook = self
             .cx
             .std_hook_if_loaded(&HOOKS[hook_index::thrown_error].qualified())?;
-        let hir = self.cx.hir;
-        let live = hir.live().as_ref().is_none_or(|l| l.contains(&hook));
-        if !live || hir.unchecked().contains(&hook) {
+        // What the check found of the program, not whether the hook is in the live set: that is given
+        // to lowering for its assertions alone (`assert_live`), by a compiler that makes them.
+        let thrown = self.cx.std_used(super::thrown_value::USED);
+        if !thrown || self.cx.hir.unchecked().contains(&hook) {
             return None;
         }
         // It takes the value: the `ThrownValue` holds it.
