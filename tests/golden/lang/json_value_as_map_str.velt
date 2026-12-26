@@ -1,0 +1,5 @@
+interface Size { w: number; tags: string[] }
+const v: any = JSON.parse('{"w":1,"tags":["a"]}');
+const m = new Map<string, Size>();
+m.set("a", v as Size);
+console.log(m.get("a")?.w, m.has("b"));

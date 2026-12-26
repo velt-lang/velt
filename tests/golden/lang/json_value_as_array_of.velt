@@ -1,0 +1,4 @@
+interface Row { id: number }
+const v: any = JSON.parse('[{"id":1},{"id":2}]');
+const rows = v as Row[];
+console.log(rows[1].id);

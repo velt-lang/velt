@@ -1,0 +1,4 @@
+interface Size { w: number; h: number }
+function f(v: unknown): Size | string { try { return v as Size; } catch (e) { return "caught"; } }
+const r = f(JSON.parse('{"w":1,"h":2}'));
+console.log(typeof r === "string" ? r : r.w);

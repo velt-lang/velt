@@ -1,0 +1,4 @@
+interface L { xs: number[]; n: number }
+const v: any = JSON.parse('{"xs":[1],"n":2}');
+const s = v as L;
+console.log(s === v, s.xs.length);

@@ -1,0 +1,6 @@
+interface Size { w: number; h: number }
+function f(v: unknown): Size { return v as Size; }
+const o = { w: 1, h: 2, d: [1] };
+const s = f(o);
+s.w = 7;
+console.log(o.w, s.w, JSON.stringify(s));

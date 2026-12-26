@@ -1,0 +1,4 @@
+interface Size { w: number; tags: string[] }
+function f(v: unknown): Size | undefined { return v as Size | undefined; }
+const s = f(JSON.parse('{"w":1,"tags":["a"]}'));
+if (s !== undefined && s) console.log(s.w, s.tags.join());

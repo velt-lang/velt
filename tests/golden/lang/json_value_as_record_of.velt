@@ -1,0 +1,4 @@
+interface Size { w: number; h: number }
+const v: any = JSON.parse('{"a":{"w":1,"h":2}}');
+const r = v as Record<string, Size>;
+console.log(r["a"].h);
