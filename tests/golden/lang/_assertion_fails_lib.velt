@@ -1,0 +1,8 @@
+// The module of assertion_fails_in_module.velt: no `catch` here.
+export type Row = { kind: "n"; n: number } | { kind: "s"; s: string } | { kind: "none" };
+type Named = { kind: "s"; s: string } | { kind: "none" };
+
+export function named(r: Row): string {
+  const x = r as Named;
+  return x.kind === "s" ? x.s : "-";
+}

@@ -219,6 +219,8 @@ pub(crate) struct Walk {
     /// and not inspected (`console.log`): one that may hold containers needs the line breaking's
     /// hooks ([`super::live_constructs::may_hold_containers`]).
     prints: Vec<(TyId, bool)>,
+    /// It has a type assertion that may fail, which throws a `TypeError` lowering makes.
+    asserts: bool,
     /// The types the program (std throws in nearly every one) throws, printed when not caught.
     thrown: Vec<TyId>,
     /// The interfaces whose methods it calls on a type parameter's value.
@@ -414,6 +416,9 @@ fn walk_set(cx: &mut Ctx) {
             if !walk_def(cx, d, &mut w) {
                 pending.push(d);
                 continue;
+            }
+            if std::mem::take(&mut w.asserts) {
+                std_uses::live_type_error(cx, &mut w);
             }
             crate::body::recheck::once_done::no_orphans(cx, d, &w.refs[refs..]);
             crate::std_known::leave_out(cx, d, &mut w.refs, refs);

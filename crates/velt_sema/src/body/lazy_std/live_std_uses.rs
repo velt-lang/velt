@@ -5,7 +5,7 @@
 use super::{def_name, live_classes, OWN_TO_JSON};
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
-use crate::hir::DefId;
+use crate::hir::{DefId, TyKind};
 
 /// Record the `noteStdUse` names a walk found, and the definitions whose `if (stdUsed(name) …)`
 /// blocks it left out: such a definition is walked again, whole, once live code notes its name
@@ -34,6 +34,19 @@ pub(super) fn note_std_uses(cx: &mut Ctx, noted: Vec<String>, guarded: Vec<(Stri
         live.std_guarded = still;
         live.todo.extend(now.into_iter().map(|(_, d)| d));
     }
+}
+
+/// What `throw new TypeError(message)` makes live, for the one lowering writes where a type assertion of
+/// the program fails (velt_vir `throw_type_error`): the program may have no other error.
+pub(super) fn live_type_error(cx: &mut Ctx, w: &mut super::Walk) {
+    let Some(class) = cx.prelude_adt("TypeError") else {
+        return;
+    };
+    let t = cx.ty.intern(TyKind::Adt(class, vec![]));
+    w.types.push(t);
+    w.formats.push(t);
+    w.thrown.push(t);
+    w.refs.extend(cx.adt(class).and_then(|a| a.ctor));
 }
 
 /// Notes the facts std's prebuilt object notes in its code, which no walk sees (`crate::entries`).

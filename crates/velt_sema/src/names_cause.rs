@@ -144,8 +144,8 @@ fn writes_cause(cx: &Ctx) -> bool {
 ///   an initializer, and where the class is called as a value;
 /// - an assignment: the setter, or a write through an `any` by that name;
 /// - what writes keys it is given (`Object.assign`, `Object.defineProperty`);
-/// - an assertion of an error to a class it may not be of (`e as MyError`, std's `errorNotAs`): what
-///   that throws has the error as its cause;
+/// - an assertion of an error to a class it may not be of (`e as MyError`, std's `errorNotAs`), and a
+///   handler of a rejection with a type of its own (`reasonAs`): what those throw has it as its cause;
 /// - anything else that names a `cause` other than to read it: a literal's member may get to a
 ///   constructor through an `any`.
 ///
@@ -167,8 +167,11 @@ fn find_given(cx: &Ctx) -> bool {
     let (Some(options), Some(set)) = (options(cx), of_error(cx, SETTER)) else {
         return true;
     };
-    let not_as = velt_common::std_hook!(error_not_as);
-    let not_as = |d: DefId| matches!(&cx.defs[d.0 as usize], Some(Def::Fn(f)) if f.name == not_as);
+    let not_as = [
+        velt_common::std_hook!(error_not_as),
+        velt_common::std_hook!(reason_as),
+    ];
+    let not_as = |d: DefId| matches!(&cx.defs[d.0 as usize], Some(Def::Fn(f)) if not_as.contains(&f.name.as_str()));
     let mut found = false;
     // `std`: in a function or a type of std, which gives none of its own; but the compiler makes
     // functions there for the program too (an error's class as a value, called with an `any`).
