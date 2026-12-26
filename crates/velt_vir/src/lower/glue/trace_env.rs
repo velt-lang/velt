@@ -13,7 +13,7 @@
 //! requires of every trace glue (rt_abi.md "Weak references").
 //!
 //! A program that collects cycles looks the drop entry up in the collector's table instead
-//! (`Cx::table_envs`, std's `cycleEnvVisit`), a call where the glue comes to a function value:
+//! (`Cx::table_envs`, std's `cycleEnvTrace`), a call where the glue comes to a function value:
 //! comparisons would be most of the time a collection of a page's handlers takes, and most of
 //! this glue's code.
 //!
@@ -171,11 +171,17 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 self.cx.func(Work::EnvDrop(def, targs.clone()));
                 self.cx.func(Work::EnvTrace(def, targs));
             }
-            let word = |lw: &mut Self, o| ty::USize::arg(lw.as_usize(o));
-            let env = word(self, env);
-            let visit = word(self, Operand::Copy(Place::local(tv.0)));
-            let ctx = word(self, Operand::Copy(Place::local(tv.1)));
-            hooks::cycle_env_visit(self, Construct::Cycles, env, visit, ctx).emit(self);
+            let word = ty::USize::arg(self.as_usize(env.clone()));
+            let glue = (hooks::cycle_env_trace(self, Construct::Cycles, word).emit(self)).op();
+            let glue = self.rvalue_temp(Ty::Ptr, Rvalue::Cast(glue, Ty::Ptr));
+            let done = self.new_block();
+            let known = self.non_null(glue.clone());
+            self.when(known, done);
+            // Not by std: a call by an address there passes pointers, and `visit` takes 64-bit words,
+            // which WebAssembly tells apart.
+            self.visit_child(env, glue, tv);
+            self.goto(done);
+            self.switch_to(done);
             return;
         }
         let done = self.new_block();

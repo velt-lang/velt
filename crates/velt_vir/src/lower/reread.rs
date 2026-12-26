@@ -9,6 +9,7 @@ use velt_sema::hir::{self, DefId};
 use super::super::index_order::AssignedFields;
 use super::super::known_calls::KnownCalls;
 use super::super::module_state::Reassigned;
+use super::super::record::between;
 use super::super::Cx;
 
 /// The definitions of `new` whose code may be another than in `old`, the program before, when the
@@ -46,25 +47,25 @@ impl Cx<'_> {
         let hir = self.hir;
         let differs = |what: &str| Err(format!("the edit changes {what}, which callers read"));
         if let Some(r) = self.reassigned_slots.as_mut() {
-            if !r.read_again(hir, again) {
+            if !r.read_again((hir, between()), again) {
                 return differs("which module slots code assigns as a whole");
             }
         }
         if let Some(known) = self.known_calls.take() {
-            let now = KnownCalls::of(hir, self.reassigned());
+            let now = KnownCalls::of(hir, self.reassigned(), between());
             if !now.same_constants(&known) {
                 return differs("which function a constant holds");
             }
             self.known_calls = Some(Rc::new(now));
         }
         if let Some(a) = self.assigned_fields.as_mut() {
-            if !a.read_again(hir, again) {
+            if !a.read_again((hir, between()), again) {
                 return differs("which fields code assigns");
             }
         }
         if let Some(mut was) = self.field_writes.take() {
             let same = match Rc::get_mut(&mut was) {
-                Some(was) => self.field_writes_again(was, again),
+                Some(was) => self.field_writes_again(was, again, between()),
                 None => false,
             };
             if !same {
@@ -73,7 +74,8 @@ impl Cx<'_> {
             self.field_writes = Some(was);
         }
         if let Some(mut was) = self.value_params.take() {
-            let same = Rc::get_mut(&mut was).is_some_and(|w| w.read_again(hir.program(), again));
+            let same =
+                Rc::get_mut(&mut was).is_some_and(|w| w.read_again(hir.program(between()), again));
             if !same {
                 return differs("which params may reach a function value");
             }
@@ -90,29 +92,33 @@ impl Cx<'_> {
     fn assert_read_again(&mut self) {
         let hir = self.hir;
         if let Some(r) = &self.reassigned_slots {
-            assert!(*r == Reassigned::of(hir), "ICE: reread: assigned slots");
+            assert!(
+                *r == Reassigned::of(hir, between()),
+                "ICE: reread: assigned slots"
+            );
         }
         if let Some(a) = &self.assigned_fields {
             assert!(
-                *a == AssignedFields::of(hir),
+                *a == AssignedFields::of(hir, between()),
                 "ICE: reread: assigned fields"
             );
         }
         if let Some(was) = self.field_writes.clone() {
             assert!(
-                *was == self.scan_field_writes(),
+                *was == self.scan_field_writes(between()),
                 "ICE: reread: field writes"
             );
         }
         if let Some(v) = &self.value_params {
-            let now = velt_sema::value_params::of_program(hir.program());
+            let now = velt_sema::value_params::of_program(hir.program(between()));
             assert!(**v == now, "ICE: reread: value params");
         }
         self.assert_callees();
         // The walks above asked about every file. What is asked from here on is found as in a
         // build without them.
         if self.known_calls.is_some() {
-            self.known_calls = Some(Rc::new(KnownCalls::of(hir, self.reassigned())));
+            let known = KnownCalls::of(hir, self.reassigned(), between());
+            self.known_calls = Some(Rc::new(known));
         }
     }
 }

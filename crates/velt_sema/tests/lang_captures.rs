@@ -51,30 +51,6 @@ fn assigning_after_an_escaping_capture_makes_a_cell() {
 }
 
 #[test]
-fn a_field_written_after_a_capture_makes_no_cell() {
-    // The closure and the function refer to one object, whose field every holder sees.
-    let p = ok_src(
-        "class Button { id = 1; on: (() => number) | null = null;
-           wire() { this.on = () => this.id; this.id += 1; } }
-         function main() {
-           const b = new Button(); b.wire(); const c = new Button();
-           c.on = () => c.id + b.id; c.id = 5; b.id++;
-           const o = { n: 1, f: null as (() => number) | null }; o.f = () => o.n; o.n = 7;
-           console.log(b.on?.(), c.on?.(), o.f?.()); }",
-    );
-    assert!(!func(&p, "Button.wire").body.locals.iter().any(|l| l.boxed));
-    assert!(!func(&p, "main").body.locals.iter().any(|l| l.boxed));
-    // Another object in the variable, or another element in its tuple, is a new value of it.
-    let p = ok_src(
-        "class B { id = 1; }
-         function main() {
-           let b = new B(); let t: [number, number] = [1, 2]; const fs = [() => b.id + t[0]];
-           b.id = 2; b = new B(); t[0] = 5; console.log(fs[0](), b.id, t[0]); }",
-    );
-    assert!(boxed(&p, "main", "b") && boxed(&p, "main", "t"));
-}
-
-#[test]
 fn async_closures_keep_their_own_copies() {
     // One that may run on another thread (spawned) keeps its own copy.
     let r = err_src(

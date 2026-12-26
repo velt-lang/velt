@@ -116,7 +116,7 @@ fn functions_a_weak_map_s_trace_visits_share_apart() {
 #[test]
 fn functions_the_collector_traces_share_their_glue() {
     let vir = vir(CYCLES);
-    assert!(vir.contains("cycleEnvVisit"), "the program collects cycles");
+    assert!(vir.contains("cycleEnvTrace"), "the program collects cycles");
     for name in ["drop", "clone", "manycheck", "transfer"] {
         assert_eq!(glue(&vir, name), 1, "{name}");
         assert_eq!(glue_of(&vir, name, "Option_3cfn_28"), 1, "optional {name}");
