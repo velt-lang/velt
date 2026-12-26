@@ -15,6 +15,8 @@ use crate::types::children;
 
 #[path = "demand_kept.rs"]
 pub(crate) mod kept_calls;
+#[path = "demand_unit.rs"]
+pub(crate) mod of_unit;
 
 /// How deeply what a function needs may nest its type parameters, and how deep the fields of a
 /// type without one are followed before [`grows`] asks whether they end. A type may nest deeper
@@ -49,6 +51,8 @@ pub(crate) struct Walked {
     /// In a check by units, std's definitions collected so far: the walk of std's code the
     /// program has (`lazy_std::walks`) grows as generated code is added, below `upto`.
     std_collected: FxHashSet<DefId>,
+    /// It reads every definition of std's unit ([`compare`]).
+    every: bool,
 }
 
 /// A call: the caller, the callee and the range of its type arguments ([`Calls`]).
@@ -79,6 +83,7 @@ pub(crate) fn compute(cx: &mut Ctx) -> Vec<Instance> {
         Some((n, found)) if *n == cx.defs.len() => found.clone(),
         _ => {
             let mut found = compute_with(cx, &mut walked);
+            compare(cx, &found);
             // A type with an error in it (an unknown name, a bad type argument) is reported
             // where it is written: no generator is asked about it, which would report it again
             // as a value it cannot handle (`_`).
@@ -94,6 +99,28 @@ pub(crate) fn compute(cx: &mut Ctx) -> Vec<Instance> {
     };
     cx.gen.binding.walked = walked;
     found
+}
+
+/// `VELT_UNITS_KEPT_CHECK`: reading every definition the program has of std's unit finds the
+/// instances `found`, for which those that add nothing were left out ([`of_unit`]).
+fn compare(cx: &mut Ctx, found: &[Instance]) {
+    if cx.units_stage != crate::units::Stage::App || !crate::body::lazy_std::kept_check() {
+        return;
+    }
+    let mut walked = Walked {
+        every: true,
+        ..Walked::default()
+    };
+    let every = compute_with(cx, &mut walked);
+    let set = |of: &[Instance]| -> FxHashSet<(DefId, Vec<TyId>)> {
+        of.iter().map(|(d, targs, _)| (*d, targs.clone())).collect()
+    };
+    let (every, found) = (set(&every), set(found));
+    assert!(
+        every == found,
+        "ICE: std's unit leaves out what adds to the demand: {:?}",
+        every.symmetric_difference(&found).collect::<Vec<_>>()
+    );
 }
 
 /// Does no concrete code reach a generated function ([`may_reach`])? Told without the instances
@@ -191,14 +218,14 @@ fn compute_with(cx: &mut Ctx, walked: &mut Walked) -> Vec<Instance> {
         walked.upto = cx.defs.len();
         let full = walked.full;
         if full {
-            for m in dyn_method_args(cx, from) {
+            for m in of_unit::method_args(cx, from) {
                 if !walked.margs.contains(&m) {
                     walked.margs.push(m);
                 }
             }
         }
         let mut new = crate::timings::pass("demand::collect", || {
-            crate::inst_sites::collect_from(cx, false, from, full)
+            of_unit::uses_from(cx, from, full, walked.every)
         });
         collect_std_reached(cx, walked, full, &mut new);
         let mut dispatch = Dispatch::default();
@@ -220,6 +247,7 @@ fn compute_with(cx: &mut Ctx, walked: &mut Walked) -> Vec<Instance> {
         }
         *walked = Walked {
             full: true,
+            every: walked.every,
             ..Walked::default()
         };
     }
@@ -243,6 +271,7 @@ fn collect_std_reached(
     let extra: FxHashSet<DefId> = (crate::body::lazy_std::units_live_set(cx).into_iter())
         .chain(walked.calls.unreached.iter().copied())
         .filter(|d| d.0 < base && !walked.std_collected.contains(d))
+        .filter(|d| walked.every || of_unit::adds(cx, *d))
         .collect();
     if extra.is_empty() {
         return;
@@ -602,63 +631,6 @@ fn dispatch_targets(cx: &Ctx) -> FxHashSet<DefId> {
     }
     for imp in cx.impls.iter().filter(|i| cx.has_impl(i)) {
         out.extend(imp.methods.iter().copied());
-    }
-    out
-}
-
-/// The concrete type arguments of the generic interface methods the program calls through an
-/// interface value or a bounded type parameter (`Callee::Dyn`, `Callee::ParamMethod`), by the
-/// method's name.
-fn dyn_method_args(cx: &mut Ctx, from: usize) -> Vec<(String, Vec<TyId>)> {
-    let mut calls: Vec<(DefId, u32, Vec<TyId>)> = vec![];
-    // Read in place (a finished unit's, in a check by units, is never written).
-    let tys = &cx.ty;
-    for d in cx.defs.iter().skip(from) {
-        let Some(crate::hir::Def::Fn(f)) = d else {
-            continue;
-        };
-        crate::visit_ref::exprs(&f.body.block, &mut |e: &crate::hir::Expr| {
-            let crate::hir::ExprKind::Call { callee, args } = &e.kind else {
-                return;
-            };
-            match callee {
-                crate::hir::Callee::Dyn {
-                    slot,
-                    method_type_args,
-                } if !method_type_args.is_empty() => {
-                    if let Some(TyKind::Dyn(iface, _)) =
-                        args.first().map(|a| tys.kind(a.ty).clone())
-                    {
-                        calls.push((iface, *slot, method_type_args.clone()));
-                    }
-                }
-                crate::hir::Callee::ParamMethod {
-                    iface,
-                    slot,
-                    method_type_args,
-                    ..
-                } if !method_type_args.is_empty() => {
-                    calls.push((*iface, *slot, method_type_args.clone()));
-                }
-                _ => {}
-            }
-        });
-    }
-    let mut out: Vec<(String, Vec<TyId>)> = vec![];
-    for (iface, slot, targs) in calls {
-        if targs.iter().any(|t| cx.ty.mentions_param(*t)) {
-            continue;
-        }
-        let Some(name) = cx
-            .iface(iface)
-            .and_then(|i| i.methods.get(slot as usize))
-            .map(|m| m.name.clone())
-        else {
-            continue;
-        };
-        if !out.iter().any(|(n, a)| *n == name && *a == targs) {
-            out.push((name, targs));
-        }
     }
     out
 }
