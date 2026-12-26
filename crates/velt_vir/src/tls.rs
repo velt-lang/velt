@@ -108,6 +108,14 @@ pub const SWAPS_WORD: &str = "velt.lower.swaps";
 /// std/lang/hooks/transfer.velt, named the same way (lower/transfer_map.rs `xfer_open`).
 pub const XFER_DEPTH_SLOT: &str = "std/lang/hooks/transfer::DEPTH:U32";
 
+/// The environment of the one function value the transfer under way is of (0: none): std's `FN`
+/// there (`xfer_is_fn`).
+pub const XFER_FN_SLOT: &str = "std/lang/hooks/transfer::FN:U64";
+
+/// The environment of the function called while the transfer that made it is set aside (0: none):
+/// std's `PARKED` there (`xfer_parked_for`).
+pub const XFER_PARKED_SLOT: &str = "std/lang/hooks/transfer::PARKED:U64";
+
 /// A constant's id: the 64-bit FNV-1a hash of its qualified name (`module::name`), stable across
 /// versions of a program, unlike its `DefId`.
 pub fn stable_id(qualified_name: &str) -> u64 {

@@ -12,6 +12,10 @@
 //! results; and the parameters of the functions it converts, when it calls through `any`. A
 //! function type that can't take such errors (one written with a `throws`, or inferred from a literal)
 //! keeps the exact check.
+//!
+//! An object such a call passes is converted to the parameter's type there too, with no conversion
+//! in the program's code to tell: its types are noted for the views of objects
+//! (`Ctx::note_argument_views`, #7010).
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
@@ -93,6 +97,8 @@ pub(super) fn note(cx: &mut Ctx) {
     let mut seen: FxHashSet<TyId> = FxHashSet::default();
     let mut work = crate::any_iface_sites::held_types(cx);
     let mut stored: Vec<TyId> = vec![];
+    // The parameters' types among them.
+    let mut taken: Vec<TyId> = vec![];
     // The function types the program holds as `any`.
     let mut held: Vec<TyId> = vec![];
     while let Some(t) = work.pop() {
@@ -109,7 +115,7 @@ pub(super) fn note(cx: &mut Ctx) {
             TyKind::FnPtr { params, ret, .. } => {
                 held.push(t);
                 if uses.calls {
-                    stored.extend(params);
+                    taken.extend(params);
                 }
                 work.push(*ret);
             }
@@ -128,17 +134,23 @@ pub(super) fn note(cx: &mut Ctx) {
             // What a call of one of its methods takes (`Map.set`, `Set.add`); what it holds is its
             // type arguments.
             TyKind::Adt(d, args) if std_class(cx, *d) => {
-                called_params(cx, *d, args, &uses, &mut stored);
+                called_params(cx, *d, args, &uses, &mut taken);
                 work.extend(args);
             }
             TyKind::Adt(d, args) if cx.adt(*d).is_some() => {
-                members(cx, *d, args, &uses, &mut stored, &mut work);
+                members(cx, *d, args, &uses, (&mut stored, &mut taken), &mut work);
             }
             TyKind::Adt(..) => work.extend(cx.union_members(t).unwrap_or_default()),
             _ => work.extend(crate::types::children(&k)),
         }
     }
     // In the order the types were made, which doesn't depend on the walk.
+    taken.sort_unstable_by_key(|t| t.0);
+    taken.dedup();
+    for &t in &taken {
+        cx.note_argument_views(t);
+    }
+    stored.append(&mut taken);
     stored.sort_unstable_by_key(|t| t.0);
     stored.dedup();
     let module = match uses.at == Span::DUMMY {
@@ -281,13 +293,14 @@ impl Held {
 }
 
 /// The members of the class or object type `d` at `args`: the types of those `uses` writes, and
-/// of the parameters of the setters and methods it runs, to `stored`, and what `d` holds to `work`.
+/// of the parameters of the setters it runs, to `stored`, those of the methods it calls to `taken`,
+/// and what `d` holds to `work`.
 fn members(
     cx: &mut Ctx,
     d: DefId,
     args: &[TyId],
     uses: &Uses,
-    stored: &mut Vec<TyId>,
+    (stored, taken): (&mut Vec<TyId>, &mut Vec<TyId>),
     work: &mut Vec<TyId>,
 ) {
     let Some(a) = cx.adt(d) else {
@@ -318,7 +331,7 @@ fn members(
             stored.push(at(cx, p));
         }
     }
-    called_params(cx, d, args, uses, stored);
+    called_params(cx, d, args, uses, taken);
     if let Some(b) = base {
         work.push(at(cx, b));
     }

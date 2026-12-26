@@ -1,0 +1,47 @@
+// check: no leaks
+// A promise of the program settled on its own task keeps the very value it is settled with, also in
+// a program that awaits `openWrite` of velt/fs, whose own promise another thread settles: the
+// functions in the value change what they captured, and one may hold a resource.
+import { openWrite, readFileSync, removeSync } from "velt/fs";
+import { tmpdir } from "velt/os";
+
+class Shape {
+  size = 2;
+
+  [Symbol.dispose](): void {
+    console.log("disposed");
+  }
+}
+
+type Job = { run: () => Promise<number>; size: () => number };
+
+async function main(): Promise<void> {
+  const shape = new Shape();
+  let runs = 0;
+  const size = (): number => shape.size;
+  const job: Job = {
+    run: async () => {
+      runs++;
+      await null;
+      shape.size++;
+      return size();
+    },
+    size,
+  };
+  const typed = await new Promise<Job>((resolve) => resolve(job));
+  const loose = await new Promise<any>((resolve) => resolve({ run: job.run, size }));
+  const later = Promise.withResolvers<() => Promise<number>>();
+  // timing: settled by a later turn of the event loop, which the `await` below waits for.
+  setTimeout(() => later.resolve(job.run), 1);
+  const run = await later.promise;
+  console.log(await typed.run(), await loose.run(), await run(), await job.run());
+  console.log(runs, shape.size, typed.size(), loose.size());
+  const path = `${tmpdir()}/velt-golden-settles-open-write-${process.pid}`;
+  const file = await openWrite(path);
+  await file.write("text");
+  await file.close();
+  console.log(readFileSync(path));
+  removeSync(path);
+}
+
+await main();

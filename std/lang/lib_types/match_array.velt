@@ -1,0 +1,8 @@
+// velt/lang/lib_types (internal): TypeScript's `RegExpMatchArray`
+// (std/prelude/global/regex_match.velt).
+
+/**
+ * What a string's `match` gives: the matches, or without the `g` flag the match and its groups.
+ * It has no `index`, `input` or `groups` (#3566): use the regex's `exec` for those.
+ */
+export type RegExpMatchArray = string[];
