@@ -58,6 +58,7 @@ pub(in crate::driver::std_cache) const FACTS: &[&str] = &[
     "Date",
     "anyBigint",
     "askedSymbol",
+    "catchesPanics",
     "datePrimitive",
     "foreignLoop",
     "isolates",

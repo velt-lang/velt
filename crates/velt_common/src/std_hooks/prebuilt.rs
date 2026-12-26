@@ -496,8 +496,9 @@ pub fn copied(object: &str) -> &'static [&'static str] {
 /// takes the general path, right for any program (the executor's Node timer order, empty in a
 /// program without Node timers). A fact its modules note needs no entry: the object reaches them.
 const FACTS_ON: &[(&str, &[&str])] = &[
-    // std/prelude/timers.velt and std/task/signal_timeout.velt note it.
-    (EXECUTOR, &["nodeTimers"]),
+    // std/prelude/timers.velt and std/task/signal_timeout.velt note the first, std/task/catch_sched.velt
+    // the second.
+    (EXECUTOR, &["nodeTimers", "catchesPanics"]),
 ];
 
 /// The facts object `object` is compiled with on ([`FACTS_ON`]): none for most.

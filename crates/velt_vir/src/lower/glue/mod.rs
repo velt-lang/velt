@@ -26,6 +26,7 @@
 //! | DynShare  | `(data: ptr) -> ptr`               | data of another reference (share.rs)     |
 //! | Transfer  | `(p: ptr)`                         | make `*p` safe for another thread, in place (transfer.rs) |
 //! | TransferRoot | `(p: ptr)`                      | Transfer of a whole value: one copy per object reached twice (std's transfer map) |
+//! | TransferResult | `(p: ptr)`                    | `TransferRoot` of a promise's result, in a program that catches panics; with the low bit of `p` set, drops it: its transfer panicked |
 //! | ObjTransfer/DynTransfer | `(obj: ptr) -> ptr`  | the same for a class object / interface data (a tagged pointer: check for many threads, many.rs) |
 //! | UntoldClone/UntoldTransfer | `(obj: ptr) -> ptr` | DynClone/DynTransfer in the `any` table of a type with functions: they are no copies by design (transfer_map.rs) |
 //! | ManyCheck | `(p: ptr)`                         | panic if `*p` holds a function value that cannot be called from several threads, and in the strict walk what a call's copy would break (many.rs) |
@@ -89,6 +90,7 @@ mod trace_env;
 mod transfer;
 mod transfer_env;
 pub(in crate::lower) use transfer_env::callers_captures;
+mod transfer_result;
 mod transfer_settle;
 pub(in crate::lower) mod vtable;
 
@@ -174,6 +176,7 @@ pub(crate) enum Glue {
     DynShare,
     Transfer,
     TransferRoot,
+    TransferResult,
     ObjTransfer,
     DynTransfer,
     UntoldClone,
@@ -383,6 +386,7 @@ impl Glue {
             Glue::DynShare => "dynshare",
             Glue::Transfer => "transfer",
             Glue::TransferRoot => "transferroot",
+            Glue::TransferResult => "transferresult",
             Glue::ObjTransfer => "objtransfer",
             Glue::DynTransfer => "dyntransfer",
             Glue::UntoldClone => "untoldclone",
@@ -483,6 +487,7 @@ impl Glue {
             | Glue::DynDrop
             | Glue::Transfer
             | Glue::TransferRoot
+            | Glue::TransferResult
             | Glue::ManyCheck
             | Glue::ManyCheckStrict
             | Glue::ManyCheckScoped
@@ -621,6 +626,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::DynShare => lw.dyn_share_body(args[0], ty),
             Glue::Transfer => lw.transfer_body(args[0], ty),
             Glue::TransferRoot => lw.transfer_root_body(args[0], ty),
+            Glue::TransferResult => lw.transfer_result_body(args[0], ty),
             Glue::ObjTransfer => lw.obj_transfer_body(args[0], ty),
             Glue::DynTransfer => lw.dyn_transfer_body(args[0], ty),
             Glue::UntoldClone => lw.untold_body(Glue::DynClone, args[0], ty),
