@@ -162,11 +162,20 @@ impl FnLower<'_, '_> {
     pub(super) fn kept_copy_body(&mut self, obj: vir::Local, ty: TyId) {
         self.push_scope(ScopeKind::Block);
         let from = Place::local(obj);
-        let e = hooks::extra_spread(self, Construct::ExtraKeys)
+        let e = Place::local(self.temp(Ty::Ptr));
+        let (anew, taken) = (self.new_block(), self.new_block());
+        match self.share_extras(&from, ty, &e, anew) {
+            Some(()) => self.goto(taken),
+            None => self.goto(anew),
+        }
+        self.switch_to(anew);
+        let made = hooks::extra_spread(self, Construct::ExtraKeys)
             .emit(self)
             .op();
-        let e = Place::local(self.copy_to_temp(e, Ty::Ptr));
+        self.assign(e.clone(), Rvalue::Use(made));
         self.spread_taken(&e, (&from, ty), ty);
+        self.goto(taken);
+        self.switch_to(taken);
         let value = self.content(&from, ty);
         let slot = self.cx.extras_slot(ty);
         let mut ops = vec![];

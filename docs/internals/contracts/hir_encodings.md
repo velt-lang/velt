@@ -2743,9 +2743,10 @@ The full contract of the `Intrinsic` variants whose doc in `hir/intrinsic.rs` is
   `Symbol("d")`, from 2^40 registry symbols of `Symbol.for("k")` (`desc` is the key;
   `SymbolRegistry`). With `described` false, no description (`desc` `""`).
 - `AddressArray`: std only: `addressArray<T>(address: usize, length: usize) -> T[]`, `T` a number
-  type or `bool` (sema checks it): an array over memory it does not own (`cap == 0`, velt_vir
+  type, `bool` or `string`, of strings that own nothing (sema checks the type): an array over memory it does not own (`cap == 0`, velt_vir
   `lower/array`): dropping it frees nothing, a copy is an ordinary array. Unchecked, never written
-  or grown: std hands it out only as `shared<T[]>` (`MappedFile`). Additive.
+  or grown: std hands it out only as `shared<T[]>` (`MappedFile`), or to a `for...in` loop, which
+  borrows its list of keys (`recordLoopKeys`). Additive.
 - `StrbufPushAsciiWords`: std only: `(buf: Mut<string>, w0: u64, w1: u64, w2: u64, len: usize)`:
   appends the first `len` (at most 24) bytes of the words, ASCII, to the builder `buf` (which the
   call writes): stored after its text when its plain heap buffer has room for 24 more bytes, shifted

@@ -33,23 +33,14 @@ const PREFIX: &str = "#init ";
 /// The program with its initializers that use `this` made methods (`None`: there are none).
 pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Vec<SourceModule>> {
     // Std has none: they were an error before.
-    let found = crate::par::map(modules, crate::par::module_weight(modules), |m| {
+    let done = crate::kept_scans::each("init_this", modules, |_, m| {
         let mut f = Finds(false);
         if !m.is_std {
             visit::walk_module(&m.ast, &mut f);
         }
-        f.0
+        (f.0).then(|| m.changed(|items| items.iter_mut().for_each(|i| Rw.item(i))))
     });
-    if !found.contains(&true) {
-        return None;
-    }
-    let mut out: Vec<SourceModule> = modules.to_vec();
-    for (m, _) in out.iter_mut().zip(found).filter(|(_, f)| *f) {
-        for i in &mut m.ast.items {
-            Rw.item(i);
-        }
-    }
-    Some(out)
+    crate::kept_scans::rewritten(modules, done.iter().map(|m| m.as_ref().as_ref()))
 }
 
 /// Does some class have an initializer that uses `this`?

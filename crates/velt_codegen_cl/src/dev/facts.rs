@@ -11,7 +11,9 @@ use velt_vir::vir::{
 };
 
 use super::roles;
-use velt_vir::fingerprint::{is_state_layout, Canon, Fingerprint, Mode};
+use velt_vir::fingerprint::{
+    fingerprint, has_entry, hooks_as_entries, is_state_layout, Canon, Fingerprint, Mode,
+};
 
 /// Facts about one function of a version.
 #[derive(Clone, PartialEq)]
@@ -21,6 +23,13 @@ pub(crate) struct FunctionFacts {
     /// Parameter and return types (scalars only, VIR invariant 2).
     pub signature: (Vec<Ty>, Ty),
     pub fingerprint: Fingerprint,
+    /// The same with a call of a std hook spelled alike through its function and through its entry in
+    /// the hook library (`Canon::function_hooks_as_entries`): what tells whether it makes the
+    /// values it made before.
+    pub makes: Fingerprint,
+    /// Of a closure: the print of its code without its own number, which another closure of the
+    /// function has whose place it takes.
+    pub unnumbered: Option<Fingerprint>,
     /// Keys of the pinned functions it calls or takes the address of.
     pub pinned_refs: Vec<String>,
     /// Keys of the functions whose address it takes.
@@ -69,7 +78,8 @@ pub(crate) struct ModuleState {
     /// drop the block) and the fingerprints of those functions, which spell the block's layout
     /// and the initializers, a std hook's call the same through its function or its entry in
     /// the hook library (`Canon::function_hooks_as_entries`): two versions with the same key can
-    /// share one block.
+    /// share one block. The initializers are functions each (`velt_vir::SLOT_INIT`), which the
+    /// one of the whole block only calls: they are not in the key ([`super::refresh`]).
     pub key: Vec<Fingerprint>,
     /// Keys of the functions that reach the block (pass the descriptor to the runtime: a slot's
     /// address, or the whole block's).
@@ -104,8 +114,9 @@ impl Facts {
                 }
             }
         }
+        let pinned = PinnedStatics::of_all(program);
         for (i, func) in program.funcs.iter().enumerate() {
-            let (fn_facts, main) = function_facts(program, &canon, i, func);
+            let (fn_facts, main) = function_facts(program, &canon, &pinned, i, func);
             facts.main.extend(main);
             facts.funcs.insert(func.symbol.clone(), fn_facts);
         }
@@ -144,6 +155,7 @@ impl Facts {
                 }
             }
         }
+        let pinned = PinnedStatics::of_some();
         let mut redo = vec![false; program.funcs.len()];
         changed.iter().for_each(|&i| redo[i] = true);
         for (i, func) in program.funcs.iter().enumerate() {
@@ -154,7 +166,7 @@ impl Facts {
                     ..f.clone()
                 },
                 None => {
-                    let (f, main) = function_facts(program, &canon, i, func);
+                    let (f, main) = function_facts(program, &canon, &pinned, i, func);
                     if func.symbol == "velt_main" {
                         facts.main = main;
                     }
@@ -210,6 +222,7 @@ fn main_code(program: &Program, canon: &Canon, facts: &Facts) -> FxHashMap<Strin
 pub(crate) fn function_facts(
     program: &Program,
     canon: &Canon,
+    pinned: &PinnedStatics,
     index: usize,
     func: &Function,
 ) -> (FunctionFacts, FxHashSet<String>) {
@@ -220,9 +233,10 @@ pub(crate) fn function_facts(
         .collect();
     address_refs.sort();
     address_refs.dedup();
-    let mut pinned_refs: Vec<String> = refs
-        .iter()
-        .map(|&(f, _)| symbol(program, f))
+    let direct = refs.iter().map(|&(f, _)| f);
+    let mut pinned_refs: Vec<String> = direct
+        .chain(pinned.of(program, func))
+        .map(|f| symbol(program, f))
         .filter(|s| roles::is_pinned(s))
         .collect();
     pinned_refs.sort();
@@ -231,18 +245,56 @@ pub(crate) fn function_facts(
         true => main_keys(program, &refs),
         false => FxHashSet::default(),
     };
+    let text = canon.text(func);
+    let unnumbered = roles::closure_code(&func.symbol)
+        .map(|closure| unnumbered(program, canon, func, &text, closure));
+    let print = fingerprint(&text);
+    let calls_hook = refs
+        .iter()
+        .any(|&(f, _)| has_entry(&program.funcs[f as usize].symbol));
     let fn_facts = FunctionFacts {
         index,
         signature: (func.params.clone(), func.ret),
-        fingerprint: canon.function(func),
+        fingerprint: print,
+        makes: match calls_hook {
+            true => hooks_as_entries(&text),
+            false => print,
+        },
+        unnumbered,
         pinned_refs,
         address_refs,
     };
     (fn_facts, main)
 }
 
+/// [`FunctionFacts::unnumbered`] of `func`, the code of `closure`, whose canonical text is `text`: the
+/// closure's name, which has its number, is in its symbol and in the name of what it captures, or of
+/// its state.
+fn unnumbered(
+    program: &Program,
+    canon: &Canon,
+    func: &Function,
+    text: &str,
+    closure: &str,
+) -> Fingerprint {
+    let name = roles::display(closure);
+    let mut own = text.replace(closure, "itself").replace(&name, "itself");
+    // Its layouts are those of every instance, named without the type arguments.
+    let plain = roles::closure_name(closure);
+    let captured = deref_agg(func).filter(|a| {
+        let layout = program.aggs[a.0 as usize].name.strip_prefix(&plain);
+        matches!(layout, Some(" env" | " state"))
+    });
+    if let Some(a) = captured {
+        let printed = format!("#{:x}", fingerprint(canon.agg(a)));
+        own = own.replace(&printed, "captured");
+    }
+    fingerprint(&own)
+}
+
 /// The functions of `program` that no exported one reaches by calls and addresses, nor a static
-/// (velt_opt `dead_funcs`, whose rule this is).
+/// (velt_opt `dead_funcs`, whose rule this is). A static no code uses any more counts too, as an
+/// earlier version's data may point at it.
 pub(crate) fn unused(program: &Program) -> FxHashSet<String> {
     let funcs = &program.funcs;
     let mut live: Vec<bool> = (funcs.iter())
@@ -543,36 +595,120 @@ fn state_of(key: &str) -> &str {
     key.split('$').next().unwrap_or(key)
 }
 
+/// Finds the pinned functions that code reaches through the read-only data it names: a generator's
+/// object points at a table of them, which is the constructor's only way to its `$poll`.
+pub(crate) struct PinnedStatics {
+    /// The statics that reach one; `None`: not looked for, for a few functions.
+    reaching: Option<FxHashSet<u32>>,
+}
+
+impl PinnedStatics {
+    /// For every function of `program`.
+    pub fn of_all(program: &Program) -> PinnedStatics {
+        let mut users: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
+        let mut work = vec![];
+        for (i, s) in program.statics.iter().enumerate() {
+            for (_, target) in &s.relocs {
+                match target {
+                    Const::Func(f) if is_pinned_at(program, f.0) => work.push(i as u32),
+                    Const::Static(t) => users.entry(t.0).or_default().push(i as u32),
+                    _ => {}
+                }
+            }
+        }
+        let mut reaching = FxHashSet::default();
+        while let Some(s) = work.pop() {
+            if reaching.insert(s) {
+                work.extend(users.get(&s).into_iter().flatten());
+            }
+        }
+        PinnedStatics {
+            reaching: Some(reaching),
+        }
+    }
+
+    /// For a few functions.
+    pub fn of_some() -> PinnedStatics {
+        PinnedStatics { reaching: None }
+    }
+
+    /// The pinned functions reached through the statics `func` names.
+    fn of(&self, program: &Program, func: &Function) -> Vec<u32> {
+        let mut work = static_references(func);
+        let (mut seen, mut found) = (FxHashSet::default(), vec![]);
+        while let Some(s) = work.pop() {
+            let leads = self.reaching.as_ref().is_none_or(|r| r.contains(&s));
+            if !leads || !seen.insert(s) {
+                continue;
+            }
+            let data = program.statics.get(s as usize);
+            for (_, target) in data.into_iter().flat_map(|d| &d.relocs) {
+                match target {
+                    Const::Func(f) if is_pinned_at(program, f.0) => found.push(f.0),
+                    Const::Static(t) => work.push(t.0),
+                    _ => {}
+                }
+            }
+        }
+        found
+    }
+}
+
+fn is_pinned_at(program: &Program, f: u32) -> bool {
+    (program.funcs.get(f as usize)).is_some_and(|f| roles::is_pinned(&f.symbol))
+}
+
 /// Functions `func` refers to: (VIR function index, whether as an address rather than a call).
 pub(crate) fn references(func: &Function) -> Vec<(u32, bool)> {
     let mut out = vec![];
-    let operand = |op: &velt_vir::vir::Operand, out: &mut Vec<(u32, bool)>| {
-        if let velt_vir::vir::Operand::Const(Const::Func(f), _) = op {
-            out.push((f.0, true));
+    constants(func, &mut |c, address| {
+        if let Const::Func(f) = c {
+            out.push((f.0, address));
+        }
+    });
+    out
+}
+
+/// The statics `func` names.
+fn static_references(func: &Function) -> Vec<u32> {
+    let mut out = vec![];
+    constants(func, &mut |c, _| {
+        if let Const::Static(s) = c {
+            out.push(s.0);
+        }
+    });
+    out
+}
+
+/// Calls `visit` with every constant of `func`'s code, and whether it is a value rather than what
+/// a call calls.
+fn constants(func: &Function, visit: &mut impl FnMut(&Const, bool)) {
+    let operand = |op: &velt_vir::vir::Operand, visit: &mut dyn FnMut(&Const, bool)| {
+        if let velt_vir::vir::Operand::Const(c, _) = op {
+            visit(c, true);
         }
     };
     for block in &func.blocks {
         for stmt in &block.stmts {
             for op in stmt_operands(stmt) {
-                operand(op, &mut out);
+                operand(op, visit);
             }
         }
         match &block.term {
             Terminator::Call { callee, args, .. } => {
                 match callee {
-                    Callee::Func(f) => out.push((f.0, false)),
-                    Callee::Ptr { target, .. } => operand(target, &mut out),
+                    Callee::Func(f) => visit(&Const::Func(*f), false),
+                    Callee::Ptr { target, .. } => operand(target, visit),
                     Callee::Extern(_) => {}
                 }
-                args.iter().for_each(|a| operand(a, &mut out));
+                args.iter().for_each(|a| operand(a, visit));
             }
             Terminator::Branch { cond: op, .. }
             | Terminator::Switch { value: op, .. }
-            | Terminator::Return(op) => operand(op, &mut out),
+            | Terminator::Return(op) => operand(op, visit),
             Terminator::Goto(_) | Terminator::Unreachable => {}
         }
     }
-    out
 }
 
 /// The operands a statement reads.

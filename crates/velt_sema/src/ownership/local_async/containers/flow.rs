@@ -26,7 +26,7 @@ pub(super) struct Flow<'a, 'm> {
     pub c: &'a mut Containers,
     conversions: &'a Conversions,
     /// The function walked; none for a field's initializer.
-    of: Option<(DefId, &'a FnDef)>,
+    pub of: Option<(DefId, &'a FnDef)>,
 }
 
 /// The body of the function `of`; `unseen`: calls the walk doesn't see may reach it.

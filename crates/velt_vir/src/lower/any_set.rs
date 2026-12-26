@@ -270,6 +270,7 @@ impl FnLower<'_, '_> {
                 self.any_set_refuse(v, ST_UNSUPPORTED);
             } else {
                 self.refuse_kept_nothing(v, fty, false);
+                self.refuse_tested(v, ty, (name, fty));
                 let val = self.any_set_value(v, fty);
                 let fp = self.field_place(&vp, ty, i as u32);
                 let order = self.order_before_write(&fp, ty, i as u32);

@@ -1,0 +1,23 @@
+// A parameter without a default has to be passed, and a field whose type has no `undefined` be set.
+const add = (a: number, b = 10): number => a + b;
+const sub = (a: number, b: number): number => a - b;
+const g = add;
+console.log(g());
+console.log(g(1, "x"));
+console.log(g(1, 2, 3));
+const h: (a: number, b: number) => number = add;
+console.log(h(1));
+const fs = [add, sub];
+console.log(fs[0](1));
+const t = [{ f: add }, { f: sub }];
+console.log(t[0].f(1));
+
+class C {
+  q: number;
+}
+
+class D {
+  q: number | null;
+}
+
+console.log(new C(), new D());

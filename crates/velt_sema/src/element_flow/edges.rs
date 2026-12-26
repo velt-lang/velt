@@ -119,6 +119,7 @@ pub(super) fn flow(
             continue;
         };
         edges.f = r;
+        edges.taken(f);
         visit::block(&f.body.block, &mut edges);
         if let Some(v) = &f.body.block.value {
             edges.flow(v, Place::Ret(r));
@@ -411,6 +412,18 @@ impl<'a> Edges<'a, '_> {
     fn element_cast(&self, args: &[Expr]) -> bool {
         let casts = &self.cx.object_impls.views.element_casts;
         (args.first()).is_some_and(|a| casts.contains(&a.span))
+    }
+
+    /// The parameters of `f` that a call through `any` may give what it converts.
+    fn taken(&mut self, f: &FnDef) {
+        for p in &f.params {
+            let t = self.core(p.ty);
+            let rows = self.container(t) || self.with_rows.contains(&t);
+            if rows && self.cx.any_arguments.contains(&t) {
+                let to = Place::Local(self.f, p.local);
+                self.flow.link(Place::Converted, to);
+            }
+        }
     }
 
     /// Is `t` an array, a tuple or a record, or an optional one?

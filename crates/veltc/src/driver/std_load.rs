@@ -207,7 +207,7 @@ impl<'a> StdLoad<'a> {
         self.served.extend(batch.modules.iter().map(|m| Served {
             path: m.path.clone(),
             file: m.file,
-            imports: m.imports.clone(),
+            imports: m.imports.to_vec(),
         }));
         batch
     }

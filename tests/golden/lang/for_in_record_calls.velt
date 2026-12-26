@@ -1,0 +1,146 @@
+// `for...in` over a record literal whose body calls the program's code, which may delete, add and
+// add again keys of the record or turn it into a plain one: as in JavaScript, the keys it had when
+// the loop started are visited, in order, while it has them (#379).
+type R = Record<string, any>;
+
+function drop(r: R, k: string): void {
+  delete r[k];
+}
+
+function put(r: R, k: string, v: any): void {
+  r[k] = v;
+}
+
+function text(k: string, v: any): string {
+  return ` ${k}="${v}"`;
+}
+
+function attributes(r: R): string {
+  let s = "";
+  for (const k in r) {
+    if (k === "children") {
+      continue;
+    }
+    s += text(k, r[k]);
+  }
+  return s;
+}
+
+function visit(name: string, body: (r: R, k: string) => void): void {
+  const r: R = { a: 1, b: 2, c: 3, d: 4 };
+  const seen: string[] = [];
+  for (const k in r) {
+    seen.push(k);
+    body(r, k);
+  }
+  console.log(name, seen.join(), Object.keys(r).join());
+}
+
+async function main() {
+  console.log(attributes({ id: "x", class: "row", children: [1], title: 5 }));
+  visit("nothing", () => {});
+  visit("delete ahead", (r, k) => {
+    if (k === "a") {
+      drop(r, "c");
+    }
+  });
+  visit("delete itself", (r, k) => drop(r, k));
+  visit("delete behind", (r, k) => {
+    if (k === "c") {
+      drop(r, "a");
+    }
+  });
+  visit("add", (r, k) => put(r, k + "!", 0));
+  visit("delete and add ahead", (r, k) => {
+    if (k === "a") {
+      drop(r, "b");
+      put(r, "b", 9);
+    }
+  });
+  visit("delete, add, delete", (r, k) => {
+    if (k === "a") {
+      drop(r, "d");
+      put(r, "d", 9);
+      drop(r, "d");
+    }
+  });
+  visit("array index", (r, k) => {
+    if (k === "b") {
+      put(r, "7", 0);
+    }
+  });
+  visit("many keys", (r, k) => {
+    if (k === "a") {
+      for (let i = 0; i < 20; i++) {
+        put(r, `n${i}`, i);
+      }
+    }
+  });
+  visit("all gone", (r, k) => {
+    for (const x of Object.keys(r)) {
+      if (x !== k) {
+        drop(r, x);
+      }
+    }
+  });
+
+  // A shape after a delete, a record from a rest pattern, one with an added key.
+  const cut: R = { a: 1, b: 2, c: 3 };
+  drop(cut, "a");
+  const { b, ...rest } = cut;
+  put(rest, "z", b);
+  console.log(attributes(cut), attributes(rest), attributes({}));
+
+  // Two loops over one record, a label, a key kept by a closure, a wait in the body.
+  const r: R = { a: 1, b: 2, c: 3 };
+  const pairs: string[] = [];
+  outer: for (const k in r) {
+    for (const j in r) {
+      if (j === "c") {
+        continue outer;
+      }
+      if (k === "c") {
+        break outer;
+      }
+      pairs.push(k + j + text(j, 0).length);
+    }
+  }
+  const kept: (() => string)[] = [];
+  for (const k in r) {
+    kept.push(() => k + r[k]);
+  }
+  put(r, "a", 10);
+  let waited = "";
+  for (const k in r) {
+    await Promise.resolve();
+    waited += k;
+    drop(r, "b");
+  }
+  console.log(pairs.join(), kept.map((f) => f()).join(), waited);
+
+  // The variable given another record in the body.
+  let which: R = { p: 1, q: 2 };
+  let names = "";
+  for (const k in which) {
+    names += k + text(k, which[k]);
+    which = { other: 1 };
+  }
+  console.log(names);
+
+  // The loop variable assigned, and a list of keys where the record has no shape.
+  const plain: R = {};
+  for (const k of ["x", "y", "a key too long to be held inline"]) {
+    plain[k] = k.length;
+  }
+  let changed = "";
+  for (let k in plain) {
+    k += text("", plain[k]);
+    changed += k;
+  }
+  for (let v in r) {
+    changed += (v = v + text(v, 1));
+  }
+  console.log(changed);
+}
+
+main();

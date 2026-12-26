@@ -36,7 +36,7 @@ mod untyped;
 mod wire;
 
 use super::call_sites::{Held, Indirect};
-pub(super) use super::why::{Boundary, Why};
+pub(super) use super::why::{Boundary, Home, Why};
 pub(super) use dynamic::untraced_input;
 pub(super) use dynamic::{inspects_only, DynConv};
 pub(super) use fields::{field_key, untraced_field, untraced_value, AnyStore, FieldKey, Read};
@@ -98,15 +98,15 @@ pub(super) struct Settle {
 }
 
 /// A dispatched call: the methods it may reach, the argument node at each position after the
-/// receiver, and the call's span and whether it is in a library.
-pub(super) type Dispatched = (Vec<DefId>, Vec<Option<usize>>, Span, bool);
+/// receiver, and the call's span and whose code it is in.
+pub(super) type Dispatched = (Vec<DefId>, Vec<Option<usize>>, Span, Home);
 
 /// Node flags.
 pub(super) const CROSSES: u8 = 1;
 pub(super) const STORED: u8 = 4;
 
-/// The call passing an argument into a parameter: its span, and whether it is in a library.
-pub(super) type Site = Option<(Span, bool)>;
+/// The call passing an argument into a parameter: its span, and whose code it is in.
+pub(super) type Site = Option<(Span, Home)>;
 
 #[derive(Default)]
 pub(super) struct Graph {
@@ -119,7 +119,7 @@ pub(super) struct Graph {
     pub nodes: Vec<Node>,
     pub tys: Vec<TyId>,
     /// Per node: the nodes whose values flow into it, each with the call passing them (an
-    /// argument flowing into a parameter: the call's span and whether it is in a library).
+    /// argument flowing into a parameter: the call's span and whose code it is in).
     pub srcs: Vec<Vec<(usize, Site)>>,
     /// Per node: may it hold a value of unknown origin?
     pub unknown: Vec<bool>,
@@ -168,6 +168,11 @@ pub(super) struct Graph {
     pub opaque: Vec<bool>,
     /// The same, for a value std's own code gives on (to a callback of the program's).
     pub std_opaque: Vec<bool>,
+    /// The keys an object has beside its type's are spread into a record (`Intrinsic::SpreadExtra`).
+    pub spreads_extra: bool,
+    /// The nodes a value of unknown origin flows into that is no object literal without a spread
+    /// (`{ ...o }` has the other keys of `o`).
+    pub not_literal: FxHashSet<usize>,
     /// Per node: the elements of containers of dynamic values that flow in (`fields::Read`).
     pub reads: FxHashMap<usize, Vec<Read>>,
     /// Of these, the parameters of callbacks, which std's calls give the elements.
@@ -176,7 +181,7 @@ pub(super) struct Graph {
     /// where it is used (the instantiation of a generic one).
     pub fn_values: Vec<(DefId, TyId)>,
     /// Virtual, interface and bounded method calls: the methods each may reach, its argument nodes
-    /// by position (none for the receiver), and the call (span, in a library). A method's
+    /// by position (none for the receiver), and the call (span, whose code). A method's
     /// parameter that crosses makes the matching argument cross ([`super::crossing_params`]).
     pub dispatched_calls: Vec<Dispatched>,
     /// Values of unknown origin, outside std, of a type that mentions a type parameter, that cross
@@ -263,7 +268,7 @@ pub(super) enum To {
     /// Used here (read, compared, called, borrowed, matched): nowhere the graph follows.
     Drop,
     /// Into a node, passed by the call at the span (an argument), if any.
-    Node(usize, Option<(Span, bool)>),
+    Node(usize, Site),
     /// Into a sink: a boundary (`CROSSES`) or the heap (`STORED`), where an unknown callee
     /// (a call through a function value or an interface) may keep it too.
     Flag(u8, Option<Why>),
@@ -295,7 +300,7 @@ pub(super) fn build(cx: &Ctx) -> Graph {
         if info.state != BodyState::Done {
             continue;
         }
-        let library = cx.scopes[info.module].is_library;
+        let home = Home::of(cx, info.module);
         let std = cx.scopes[info.module].is_std;
         // A std body that isn't live never runs (`body::lazy_std::is_live`): one checked with its
         // module, which no live code calls, would otherwise feed the graph values nothing makes
@@ -311,7 +316,7 @@ pub(super) fn build(cx: &Ctx) -> Graph {
             g: &mut g,
             d,
             f,
-            library,
+            home,
             std,
             no_rest: !dead.is_empty(),
         };
@@ -338,7 +343,7 @@ struct Walk<'a, 'm> {
     g: &'a mut Graph,
     d: DefId,
     f: &'a FnDef,
-    library: bool,
+    home: Home,
     /// Is this function in std (`Graph::generic_roots` leaves std out)?
     std: bool,
     /// No function hides parameters (`super::rest_branches`).
@@ -371,7 +376,8 @@ impl Walk<'_, '_> {
         Some(Why {
             span,
             boundary,
-            library: self.library,
+            library: self.home.library(),
+            std: self.home == Home::Std,
             in_library: false,
             via: None,
             depth: 0,
@@ -397,6 +403,9 @@ impl Walk<'_, '_> {
         match to {
             To::Node(m, site) => {
                 self.g.unknown[m] = true;
+                if !self.literal(e) {
+                    self.g.not_literal.insert(m);
+                }
                 self.trace_fn(e, m);
                 // An element of a container is what was put in it, of whatever type.
                 let read = self.trace(e, m);

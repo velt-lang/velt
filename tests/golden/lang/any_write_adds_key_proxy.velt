@@ -1,0 +1,47 @@
+// check: no leaks
+// A key written through an `any` made of the object right there (`any_write_adds_key`), in a program with
+// proxies: a proxy and its target show each other's.
+const S = Symbol("s");
+const target = { a: 1 };
+const seen = new Proxy(target, {});
+(seen as any).mark = 1;
+(target as any).two = 2;
+function symbol(o: { a: number }): void {
+  (o as any)[S] = 3;
+}
+symbol(target);
+console.log((target as any).mark, (seen as any).two, (seen as any)[S], S in target, target);
+console.log(Object.keys(seen).join(), JSON.stringify(seen), "two" in seen);
+
+const log: string[] = [];
+const traced = new Proxy(target, {
+  set(t: any, key: any, value: any) {
+    log.push(String(key));
+    return Reflect.set(t, key, value);
+  },
+});
+(traced as any).three = 3;
+(traced as any).a = 4;
+console.log(log, target.a, (target as any).three);
+
+interface Shown {
+  a: number;
+  go(): number;
+}
+const own: Shown = {
+  a: 1,
+  go() {
+    return this.a;
+  },
+};
+(own as any).mark = true;
+console.log((own as any).mark, "mark" in own, own.go());
+
+// A frozen object takes no key.
+const frozen = Object.freeze({ b: 1 });
+try {
+  (frozen as any).mark = 1;
+} catch (e) {
+  console.log(e instanceof TypeError, (e as Error).message);
+}
+console.log(frozen, "mark" in frozen);
