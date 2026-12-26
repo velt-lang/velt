@@ -15,4 +15,6 @@
 export struct Mutex<T> {
   private lock: u64;
   private value: T;
+  // The set of the cycle collector's that the lock keeps, or 0 (std/lang/hooks/cycles_callback.velt).
+  private suspects: u64;
 }

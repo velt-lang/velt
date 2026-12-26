@@ -33,7 +33,8 @@ export struct RwLock<T> {
   private until: u64;
   private inhibit: u64;
   private value: T;
-  private tail1: u64;
+  // The set of the cycle collector's that the lock keeps, or 0 (std/lang/hooks/cycles_callback.velt).
+  private suspects: u64;
   private tail2: u64;
   private tail3: u64;
   private tail4: u64;

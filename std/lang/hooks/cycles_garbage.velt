@@ -1,0 +1,82 @@
+// velt/lang/hooks (internal): the garbage a collection of the cycle collector found (cycles_collect.velt):
+// taken from its set, and freed.
+
+import { addressCallWord, noInline } from "velt/lang/intrinsics";
+import { ld, ld64, vat, vlen, vpush } from "./weak_mem";
+import { D_BLOCK, D_DROP, D_HIDES, D_RUNS } from "./cycles_table";
+import { heapFree } from "./heap";
+import { clearWeak } from "./cycles_walks";
+import * as ts from "./cycles_roots";
+
+/** Has `set` an object without a reference from outside it, and without a dispose? */
+export function anyFree(set: usize): bool {
+  const end = ld(set + ts.TS_END);
+  let ch = ld(set + ts.TS_FIRST);
+  while (ch !== 0) {
+    const lim = ts.limitOf(ch, end);
+    for (let s = ch + ts.CH_SLOTS; s !== lim; s += ts.SLOT) {
+      if (ts.slotRefs(s) === 0 && !disposes(s)) {
+        return true;
+      }
+    }
+    ch = lim === end ? 0 : ld(ch + ts.CH_NEXT);
+  }
+  return false;
+}
+
+/** May the end of the object in slot `s` run a dispose, its own or one of what it holds? */
+export function disposes(s: usize): bool {
+  return (ld(ts.slotDesc(s) + D_HIDES) & D_RUNS) !== 0;
+}
+
+/**
+ * Adds to `dead` (0: none yet) the objects of `set` that `findLive` left unmarked, as (object,
+ * descriptor) pairs: the set stays as it is.
+ */
+export function gather(set: usize, found: usize): usize {
+  let dead = found;
+  const end = ld(set + ts.TS_END);
+  let ch = ld(set + ts.TS_FIRST);
+  while (ch !== 0) {
+    const lim = ts.limitOf(ch, end);
+    for (let s = ch + ts.CH_SLOTS; s !== lim; s += ts.SLOT) {
+      if (ts.slotRefs(s) < ts.REFS_DEAD) {
+        dead = vpush(dead, ts.slotObject(s));
+        dead = vpush(dead, ts.slotDesc(s));
+      }
+    }
+    ch = lim === end ? 0 : ld(ch + ts.CH_NEXT);
+  }
+  return dead;
+}
+
+@noInline
+export function resurrected(): never {
+  panic(
+    "a [Symbol.dispose]() of cyclic garbage stored an object of that garbage where the " +
+      "program still reaches it",
+  );
+}
+
+/** Frees the pinned garbage `dead`: every member's fields, then every block. */
+export function freeGarbage(dead: usize): void {
+  const n = vlen(dead) / 2;
+  for (let j: usize = 0; j < n; j++) {
+    // SAFETY: the object's field drop glue; the members it releases are pinned.
+    unsafe {
+      addressCallWord(ld(vat(dead, j * 2 + 1) + D_DROP), vat(dead, j * 2) as u64);
+    }
+  }
+  for (let j: usize = 0; j < n; j++) {
+    // Weak references a dispose made, to another object of the garbage.
+    const o = vat(dead, j * 2);
+    clearWeak(o, vat(dead, j * 2 + 1));
+    // Its fields are gone: out of its set, and the block given back.
+    if (ts.numberOf(o) !== 0) {
+      ts.leave(o);
+    }
+    const block = ld64(vat(dead, j * 2 + 1) + D_BLOCK);
+    const header = block >> 32;
+    heapFree((o as u64) - header, block & 0xffff_ffff, header);
+  }
+}
