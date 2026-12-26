@@ -79,9 +79,21 @@ impl<'h> super::Cx<'h> {
         (at.unwrap_or_else(|| "?".into()), known)
     }
 
-    /// The path of `file` as the program's texts, its debug information and a symbol have it: where
-    /// the file is, as the build was told. Asked, as the same module is elsewhere in a copy of the
-    /// program; std's is the same in every program.
+    /// The path of `file` as its debug information has it: where the file is, as the build was told.
+    /// Asked, as the same module is elsewhere in a copy of the program; std's is the same in every
+    /// program.
+    pub(super) fn path_loaded(&self, file: FileId) -> Option<&str> {
+        let locs = self.locs.as_deref()?;
+        let path = locs.loaded_path(file)?;
+        let start = Span::new(file, 0, 0);
+        if super::record::on() && !locs.is_std(start) {
+            asked("path_loaded", || Said::At(start), || path.say());
+        }
+        Some(path)
+    }
+
+    /// The path of `file` as the program's texts and a symbol have it (`LowerOptions::shown`).
+    /// Asked, as the same module may have another place in another program.
     pub(super) fn path_shown(&self, file: FileId) -> Option<&str> {
         let locs = self.locs.as_deref()?;
         let path = locs.shown_path(file)?;

@@ -797,8 +797,12 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   info (`.velt` file:line in debuggers and symbolizers); with Cranelift, DWARF line tables in ELF,
   Mach-O and COFF objects (the bundled `lld-link` keeps them in the `.exe`, beside the PDB; a
   build that `link.exe` links emits none, leaving function symbols).
-- Panics print `panic: <msg> at <path>:<line>:<col>` (path as given to the compiler; a
-  standard-library file as `std/<path below the std root>`) and exit 101;
+- Panics print `panic: <msg> at <path>:<line>:<col>` (a relative path as given
+  to the compiler; an absolute one, as another package's files have, never as it is on the machine
+  that builds: from the workspace's folder for a file of its members, `<package>/src/file.velt` for
+  one that was fetched, `<folder>/file.velt` for one of no package far from the root file,
+  `driver/shown_paths.rs`; a standard-library file as
+  `std/<path below the std root>`) and exit 101;
   an uncaught error prints `Uncaught <Type>[: <message>] at <throw location>` and exits 1.
 - `run` builds then executes the program with inherited stdio and **exits with the program's exit
   code**. Compiler errors → exit code 1, nothing executed. Internal compiler errors → 101.

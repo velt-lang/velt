@@ -138,6 +138,7 @@ fn world(
     let lower = velt_vir::LowerOptions {
         source_map: Some(&sess.sm),
         std_root: Some(std_root),
+        shown: None,
         cell_checks: false,
         debug_info: false,
         debug_std: false,
