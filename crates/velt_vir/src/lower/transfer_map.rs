@@ -18,7 +18,8 @@ use velt_sema::hir::TyId;
 
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::{cint, FnLower};
-use crate::vir::{BinOp, Operand, Place, Rvalue, Ty};
+use crate::tls::TlsCall;
+use crate::vir::{BinOp, BlockId, Operand, Place, Rvalue, Ty};
 
 /// What `xferFind` returns outside a transfer.
 pub(in crate::lower) const NO_TRANSFER: i128 = 1;
@@ -94,6 +95,26 @@ impl FnLower<'_, '_> {
             false => cint(0, Ty::U8),
         };
         self.assign(dest, Rvalue::Use(v));
+    }
+
+    /// In a program that installs values on workers, goes on only where a transfer is under way on
+    /// this thread, else to `none`: std's `DEPTH`, read in line. The types of its module variables
+    /// are copied across threads there (module_copy.rs), so every clone of one asks, also where
+    /// nothing else in the program hands such an object to a thread. Elsewhere `xfer_find` asks.
+    pub(in crate::lower) fn xfer_open(&mut self, none: BlockId) {
+        if !self.cx.std_used("isolates") || !self.has_xfer() {
+            return;
+        }
+        let id = crate::tls::stable_id(crate::tls::XFER_DEPTH_SLOT);
+        let depth = TlsCall::Get {
+            id,
+            bits: 32,
+            init: 0,
+        };
+        let depth = self.tls_call(depth, vec![]);
+        let open = Rvalue::Binary(BinOp::Ne, depth, cint(0, Ty::U32));
+        let open = self.rvalue_temp(Ty::Bool, open);
+        self.when(open, none);
     }
 
     /// Into `dest` (a pointer): the copy made of the counted object `obj` in this transfer, null

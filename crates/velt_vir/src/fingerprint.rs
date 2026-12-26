@@ -16,7 +16,8 @@
 //!   by the digest of its spelling, and statics deeper than 8 levels are named only, for speed.
 //!   The location an error records for an `Uncaught …` report (the argument of std's
 //!   `setThrownAt`) is left out: nearly every call into the standard library records one, so
-//!   counting it would make an edit that only moves lines change `main` and force a restart.
+//!   counting it would make an edit that only moves lines change `main` and force a restart. So
+//!   is every other text that says where in the source something is (`StaticData::position`).
 //! - [`Mode::Link`] (the cached std object, docs/internals/design/std-object.md): whether a
 //!   function's code compiled elsewhere is right for this program. Nothing recompiles a function
 //!   the other way, so every omission above is unsound there: state aggregates and every nesting
@@ -221,8 +222,9 @@ impl<'p> Canon<'p> {
     }
 
     /// The spelling of aggregate `id`, once per aggregate (`memo`; aggregates nest by value, never
-    /// in a cycle). Link: whole. Hot reload: one inside it by the digest of its spelling, state
-    /// machines by name.
+    /// in a cycle). Link: whole, but for a long one inside it, which goes by the digest of its
+    /// spelling: written out, types that hold two of the next one double at each level. Hot
+    /// reload: each one inside it by its digest, state machines by name.
     fn agg_text(&self, id: AggId, memo: &mut Vec<Option<String>>) -> String {
         let done = self.names.aggs.get(id.0 as usize);
         if let Some(done) = done.or_else(|| memo.get(id.0 as usize)?.as_ref()) {
@@ -239,7 +241,7 @@ impl<'p> Canon<'p> {
                 match ty {
                     Ty::Agg(inner) => {
                         let mut inner = self.agg_text(*inner, memo);
-                        if !link {
+                        if !link || inner.len() > WHOLE {
                             inner = digest(&inner);
                         }
                         let _ = write!(out, " {inner}@{offset}");
@@ -278,6 +280,16 @@ impl<'p> Canon<'p> {
         let Some(data) = self.program.statics.get(id.0 as usize) else {
             return 0;
         };
+        // Only shown: `velt dev` writes the text an edit moved into the running program.
+        if data.position && self.mode == Mode::HotReload {
+            return fingerprint("a position");
+        }
+        // The cycle collector's list of types, given to it by `main`, which has run: what the list
+        // of a later version adds, the collector takes for something it can't look through.
+        let glue = |(_, t): &(u32, Const)| matches!(t, Const::Func(_));
+        if self.mode == Mode::HotReload && data.address_free && data.relocs.iter().any(glue) {
+            return fingerprint("a list of glue");
+        }
         let depth = path.len();
         path.push(id);
         let mut out = format!("{} {:?}", data.align, data.bytes);
@@ -590,6 +602,20 @@ pub fn attrs_hold(compiled: &Function, here: &Function) -> bool {
         })
 }
 
+/// The positions `func`'s code names (`StaticData::position`), in the order of its operands:
+/// functions with one hot-reload fingerprint name as many, each where the other does.
+pub fn positions(program: &Program, func: &Function) -> Vec<StaticId> {
+    let mut out = vec![];
+    for op in operands(func) {
+        if let Operand::Const(Const::Static(s), _) = op {
+            if (program.statics.get(s.0 as usize)).is_some_and(|d| d.position) {
+                out.push(*s);
+            }
+        }
+    }
+    out
+}
+
 /// Every operand of `func`'s code.
 pub fn operands(func: &Function) -> Vec<&Operand> {
     let mut out = vec![];
@@ -646,6 +672,9 @@ fn hook_entries() -> &'static std::collections::HashMap<String, String> {
             .collect()
     })
 }
+
+/// The longest spelling of an aggregate that one around it repeats (`Canon::agg_text`).
+const WHOLE: usize = 256;
 
 /// The [`fingerprint`] of an aggregate's spelling, as a word of a text.
 fn digest(text: &str) -> String {

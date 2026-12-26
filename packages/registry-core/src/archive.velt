@@ -11,6 +11,7 @@
 import { sha256 } from "velt/crypto";
 import { hexEncode, utf8Decode, utf8Encode } from "velt/encoding";
 import { ArchiveError } from "./archive_error";
+import { isLicenseFile } from "./license_names";
 import { shownPath } from "./shown_path";
 
 /** The first bytes of every archive. */
@@ -160,8 +161,8 @@ function text(bytes: u8[], message: string): string {
 }
 
 /**
- * Checks that a package archive's entries are what a package may hold: `package.velt`, files
- * under `src/`, and files under the directory of its C sources (`nativeDir`, `native`, when it
+ * Checks that a package archive's entries are what a package may hold: `package.velt`, its license
+ * files (`isLicenseFile`), files under `src/`, and files under the directory of its C sources (`nativeDir`, `native`, when it
  * has them), with the record of its prebuilt libraries. Throws `ArchiveError` otherwise, or for a `velt.toml`.
  */
 export function checkPackagePaths(entries: ArchiveEntry[], nativeDir: string | null): void {
@@ -179,6 +180,7 @@ export function checkPackagePaths(entries: ArchiveEntry[], nativeDir: string | n
     const allowed =
       e.path == MANIFEST_FILE ||
       e.path == C_HEADERS_FILE ||
+      isLicenseFile(e.path) ||
       e.path.startsWith(`${SRC_DIR}/`) ||
       (
         nativeDir != null && (e.path == NATIVE_LIBRARIES_FILE || e.path.startsWith(`${nativeDir}/`))

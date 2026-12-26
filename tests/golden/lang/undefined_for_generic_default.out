@@ -1,0 +1,14 @@
+string string string number string
+undefined undefined string
+0 1 0
+number string
+null null x
+0 2 2 0
+0 1 undefined [ 1 ] a
+undefined undefined undefined 1 1 undefined
+1 2 2
+undefinednumber numberundefined undefinedundefined
+undefined 1 undefined
+4 a 2
+a b
+undefined 2 z 1

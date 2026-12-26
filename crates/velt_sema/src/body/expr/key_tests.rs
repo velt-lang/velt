@@ -45,6 +45,14 @@ pub struct KeyBodies {
     plain: FxHashSet<DefId>,
 }
 
+impl KeyBodies {
+    /// Forgets the body `def`, which was edited.
+    pub(crate) fn forget(&mut self, def: DefId) {
+        self.used.remove(&def);
+        self.plain.remove(&def);
+    }
+}
+
 /// Whether `def`'s body, whose last check reported errors when `failed`, is checked again with
 /// its reads by an asserted key as their `V` ([`KeyBodies`]).
 pub(crate) fn decide(cx: &mut Ctx, def: DefId, failed: bool) -> bool {
