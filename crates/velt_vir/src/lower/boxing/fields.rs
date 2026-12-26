@@ -79,6 +79,7 @@ fields! {
     iface_traced
     gen_types
     weak_envs
+    closures_traced
     dyn_to_any
     class_instances
     proxy_roots

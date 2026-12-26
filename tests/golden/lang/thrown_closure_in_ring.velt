@@ -1,0 +1,106 @@
+// A closure and the object, list or variable that holds it hold each other. Thrown by a
+// task that is over, nothing else holds either, so they go along to the other task (#7219).
+type Step = () => Promise<number>;
+
+class Kept {
+  n = 0;
+  step: Step | null = null;
+}
+
+class Base {
+  step: Step | null = null;
+}
+
+class Below extends Base {
+  n = 10;
+}
+
+interface Holds {
+  has(): bool;
+}
+
+class Holder implements Holds {
+  step: Step | null = null;
+
+  has(): bool {
+    return this.step !== null;
+  }
+}
+
+async function inObject(): Promise<number> {
+  await Promise.resolve();
+  const s = new Kept();
+  const step = async () => {
+    s.n++;
+    return s.n;
+  };
+  s.step = step;
+  throw { step } as any;
+}
+
+async function inList(): Promise<number> {
+  await Promise.resolve();
+  let n = 1;
+  const steps: Step[] = [];
+  const step = async () => {
+    n++;
+    return n + steps.length - 1;
+  };
+  steps.push(step);
+  throw { step } as any;
+}
+
+// Two objects on the way round, one of a class below its static type.
+async function further(): Promise<number> {
+  await Promise.resolve();
+  const s = new Below();
+  const bases: Base[] = [s];
+  const step = async () => {
+    s.n++;
+    return s.n + bases.length;
+  };
+  bases[0]!.step = step;
+  throw { step } as any;
+}
+
+async function byInterface(): Promise<number> {
+  await Promise.resolve();
+  let n = 20;
+  const own = new Holder();
+  const h: Holds = own;
+  const step = async () => {
+    n++;
+    return h.has() ? n : 0;
+  };
+  own.step = step;
+  throw { step } as any;
+}
+
+async function twice(e: any): Promise<void> {
+  console.log(await e.step(), await e.step());
+}
+
+async function main(): Promise<void> {
+  try {
+    await spawn(inObject());
+  } catch (e) {
+    await twice(e);
+  }
+  try {
+    await spawn(inList());
+  } catch (e) {
+    await twice(e);
+  }
+  try {
+    await spawn(further());
+  } catch (e) {
+    await twice(e);
+  }
+  try {
+    await spawn(byInterface());
+  } catch (e) {
+    await twice(e);
+  }
+}
+
+await main();
