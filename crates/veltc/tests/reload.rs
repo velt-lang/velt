@@ -462,6 +462,7 @@ reload_goldens! {
     counted_change
     counted_seed
     fatal_keeps_stdout
+    first_std_module
     fn_identity_change
     generator_expressions
     generic_edit
