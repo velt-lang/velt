@@ -348,6 +348,15 @@ pub struct LowerOptions<'a> {
     pub entries: bool,
     /// What each function asked about the whole program (lower/record.rs), given here.
     pub asked: Option<&'a std::cell::RefCell<AskedProgram>>,
+    /// Functions earlier builds compiled, taken in place of lowering them again.
+    pub kept: Option<&'a Kept>,
+}
+
+/// The functions of earlier builds a lowering may take ([`LowerOptions::kept`]), and what it
+/// leaves for this build's code generation and for the next build.
+pub struct Kept {
+    pub from: std::sync::Arc<dyn KeptFunctions>,
+    pub out: std::cell::RefCell<KeptAndMade>,
 }
 
 /// A cycle-capable entry of a program, for the `perf/cycle-capable` lint
@@ -432,9 +441,10 @@ pub fn lower_with_cycle_sites(
     }
 }
 
-pub use lower::entries::PREFIX as ENTRY_PREFIX;
+pub use lower::entries::{LINKED_PREFIX, PREFIX as ENTRY_PREFIX};
 pub use lower::{
-    other_types, AskedProgram, CountedSeed, Delta, FnAsked, KeptLowering, Refused, RECORDS_ASKED,
+    other_types, AskedProgram, CountedSeed, Delta, FnAsked, Found, KeptAndMade, KeptFunctions,
+    KeptLowering, KeptVersion, MadeFunction, NeverKept, PassEnd, Refused, RECORDS_ASKED,
 };
 
 /// CONTRACT: lower a checked program. Infallible for any `Program` sema accepted
@@ -487,6 +497,11 @@ pub fn lower_seeded(
 /// spliced versions, `KeptLowering`).
 pub fn verify_changed(program: &vir::Program, changed: &[usize]) -> Result<(), Vec<String>> {
     verify::verify_changed(program, changed)
+}
+
+/// Is the extern `symbol` an operation that backends emit in place: no function, without an address?
+pub fn is_inline_extern(symbol: &str) -> bool {
+    verify::inline_extern(symbol)
 }
 
 /// [`verify`]'s checks of `func`, function `id` of `program`, of whose other functions they read the

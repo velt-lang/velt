@@ -6,6 +6,22 @@ use super::*;
 /// Program-level lowering state.
 pub(super) struct Cx<'h> {
     pub(super) hir: Whole<'h>,
+    /// The context that lowered this very pass before, whose functions are taken over
+    /// (keep/beside.rs, `VELT_LOWER_BESIDE`).
+    pub(super) beside: Option<Box<super::keep::Beside<'h>>>,
+    /// The functions kept from earlier builds, taken in place of lowering them
+    /// (keep/versions.rs, `LowerOptions::kept`).
+    pub(super) keeper: Option<std::rc::Rc<super::keep::Keeper>>,
+    /// The functions to lower that no kept version fits, and the one being lowered now.
+    pub(super) anew: std::collections::VecDeque<(FuncId, Work)>,
+    pub(super) not_kept: Option<FuncId>,
+    /// With it: what each function is built for.
+    pub(super) works: Option<FxHashMap<FuncId, Work>>,
+    /// Of those, the glues that wait until everything else is built: with the types that `any`
+    /// values hold (any_iface.rs `late_glue`), else with the functions there are (`fn_table_of`).
+    pub(super) built_last: FxHashMap<FuncId, bool>,
+    /// The functions that an earlier build found can't be kept: what they ask is not recorded.
+    pub(super) unnoted: FxHashSet<FuncId>,
     /// Which functions and function types throw (can_throw/), once asked, and the instances asked.
     pub(super) can_throw: Option<std::rc::Rc<super::can_throw::CanThrow>>,
     /// The functions lowering found an error to leave that the answers said throw nothing, and

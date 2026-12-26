@@ -140,6 +140,23 @@ impl Kept {
         self.files.get(id.file as usize)?.version(id.version)
     }
 
+    /// The signature and the frame of `id`, and what it calls.
+    pub fn outside(&self, id: VersionId) -> Option<Outside<'_>> {
+        let file = self.files.get(id.file as usize)?;
+        let (mut words, ..) = file.record(id.version)?;
+        let signature = file.text(words.next()?)?;
+        let frame = match words.next()? {
+            0 => None,
+            f => Some(file.text(f - 1)?),
+        };
+        let calls = words.list()?.map(|t| file.text(t));
+        Some(Outside {
+            signature,
+            frame,
+            calls: calls.collect::<Option<_>>()?,
+        })
+    }
+
     /// What `id` told in pass `pass`.
     pub fn told(&self, id: VersionId, pass: usize) -> Option<Vec<&[u8]>> {
         let file = self.files.get(id.file as usize)?;
@@ -526,8 +543,7 @@ impl Iterator for Words<'_> {
 }
 
 /// This program's answers in one pass, each question asked when a version first needs it, and once.
-pub struct Answers<'k> {
-    kept: &'k Kept,
+pub struct Answers {
     /// By question: the answer, once there was one. A question without one is asked again: it can
     /// make sense where another version asks it, after other answers.
     answers: Vec<Option<Box<[u8]>>>,
@@ -535,10 +551,10 @@ pub struct Answers<'k> {
     same: Vec<Option<bool>>,
 }
 
-impl<'k> Answers<'k> {
-    pub fn new(kept: &'k Kept) -> Answers<'k> {
+impl Answers {
+    /// Of the versions `kept`, which every call is given.
+    pub fn new(kept: &Kept) -> Answers {
         Answers {
-            kept,
             answers: vec![None; kept.questions.len()],
             same: vec![None; kept.files.iter().map(|f| f.question.len()).sum()],
         }
@@ -550,42 +566,97 @@ impl<'k> Answers<'k> {
     /// `None` when it can't, which fits no version.
     pub fn fits(
         &mut self,
+        kept: &Kept,
         id: VersionId,
         pass: usize,
         mut ask: impl FnMut(&[u8]) -> Option<Vec<u8>>,
     ) -> bool {
-        let Some(file) = self.kept.files.get(id.file as usize) else {
-            return false;
-        };
-        let Some((mut asked, _)) = file.pass(id.version, pass) else {
-            return false;
-        };
-        asked.all(|pair| {
-            let at = file.first_pair + pair as usize;
-            if pair >= file.counts.pairs {
-                return false;
+        let mut at = 0;
+        loop {
+            match self.step(kept, id, pass, &mut at) {
+                Step::Same => return true,
+                Step::Other => return false,
+                Step::Ask(number, question) => match ask(question) {
+                    Some(answer) => self.answered(number, answer),
+                    None => return false,
+                },
             }
-            if let Some(same) = self.same[at] {
-                return same;
-            }
-            let same = self.compare(file, pair, &mut ask);
-            self.same[at] = same;
-            same == Some(true)
-        })
+        }
     }
 
-    fn compare(
+    /// [`Self::fits`] a question at a time, for one whose answer takes looking for other versions:
+    /// goes on from the `at`-th question (0 at first) to the next that has no answer yet.
+    pub fn step<'k>(
         &mut self,
-        file: &Opened,
-        pair: u32,
-        ask: &mut dyn FnMut(&[u8]) -> Option<Vec<u8>>,
-    ) -> Option<bool> {
-        let (question, answer) = file.pair(pair)?;
-        let number = *file.question.get(pair as usize)? as usize;
-        let known = self.answers.get_mut(number)?;
-        if known.is_none() {
-            *known = ask(file.text(question)?).map(Vec::into_boxed_slice);
+        kept: &'k Kept,
+        id: VersionId,
+        pass: usize,
+        at: &mut usize,
+    ) -> Step<'k> {
+        let Some(file) = kept.files.get(id.file as usize) else {
+            return Step::Other;
+        };
+        let Some((asked, _)) = file.pass(id.version, pass) else {
+            return Step::Other;
+        };
+        for pair in asked.skip(*at) {
+            let place = file.first_pair + pair as usize;
+            if pair >= file.counts.pairs {
+                return Step::Other;
+            }
+            let same = match self.same[place] {
+                Some(same) => same,
+                None => {
+                    let Some((question, answer)) = file.pair(pair) else {
+                        return Step::Other;
+                    };
+                    let number = file.question[pair as usize];
+                    let (Some(question), Some(answer)) = (file.text(question), file.text(answer))
+                    else {
+                        return Step::Other;
+                    };
+                    match self.answers.get(number as usize) {
+                        Some(Some(known)) => {
+                            let same = **known == *answer;
+                            self.same[place] = Some(same);
+                            same
+                        }
+                        Some(None) => return Step::Ask(number, question),
+                        None => return Step::Other,
+                    }
+                }
+            };
+            if !same {
+                return Step::Other;
+            }
+            *at += 1;
         }
-        Some(known.as_deref()? == file.text(answer)?)
+        Step::Same
     }
+
+    /// The answer to the question that [`Self::step`] gave `number` for.
+    pub fn answered(&mut self, number: u32, answer: Vec<u8>) {
+        if let Some(place) = self.answers.get_mut(number as usize) {
+            *place = Some(answer.into_boxed_slice());
+        }
+    }
+}
+
+/// What others go by of a version ([`Kept::outside`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Outside<'k> {
+    pub signature: &'k [u8],
+    /// Of an `async` function.
+    pub frame: Option<&'k [u8]>,
+    pub calls: Vec<&'k [u8]>,
+}
+
+/// What [`Answers::step`] came to.
+pub enum Step<'k> {
+    /// All the answers are this program's.
+    Same,
+    /// One isn't, or the version is no whole one.
+    Other,
+    /// This question has to be answered first, under this number.
+    Ask(u32, &'k [u8]),
 }

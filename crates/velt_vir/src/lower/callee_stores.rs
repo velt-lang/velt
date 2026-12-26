@@ -157,27 +157,28 @@ impl Cx<'_> {
         targs: &[TyId],
         budget: Option<u32>,
     ) -> Option<Rc<Stores>> {
-        let first = stmts.first().map(|s| s.span);
-        let at = first.or(value.map(|e| e.span));
-        // What it calls may be known already: the answer is what the function goes by.
-        record::answer("stores_of_rest", (at, stmts.len(), targs, budget), |_| {
-            self.find_stores_of_rest(stmts, value, targs, budget)
-        })
-    }
-
-    fn find_stores_of_rest(
-        &mut self,
-        stmts: &[hir::Stmt],
-        value: Option<&hir::Expr>,
-        targs: &[TyId],
-        budget: Option<u32>,
-    ) -> Option<Rc<Stores>> {
+        // `drops_dispose` asks for the subclasses.
+        if self.field_writes.is_none() {
+            self.field_writes = Some(Rc::new(record::table(|o| self.scan_field_writes(o))));
+        }
         let mut s = Scan::of_callee(targs.to_vec());
         s.budget = budget;
         self.scan_rest(stmts, value, &mut s);
         let node = self.node(s)?;
-        let s = self.reach(CalleeId::of(BODY), node, targs)?;
-        (s.params == 0).then(|| Rc::new(s))
+        let calls = record::on().then(|| node.calls.clone());
+        let s = record::aside(|| self.reach(CalleeId::of(BODY), node, targs));
+        // The statements are the function's own; of the rest it goes by what each function they
+        // call writes, and each closure they pass on, which that one may call.
+        for (callee, given) in calls.into_iter().flatten() {
+            self.summary_of(callee);
+            for held in given.into_iter().flatten() {
+                if let Held::Closure(d) = held {
+                    let closure = self.callee_id(d, targs);
+                    self.summary_of(closure);
+                }
+            }
+        }
+        s.filter(|s| s.params == 0).map(Rc::new)
     }
 
     /// The fixpoint for `root`, whose own scan is `node` (`targs`: a loop body's type arguments).

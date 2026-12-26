@@ -85,6 +85,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         any_rejecting, // "type tables"
         source_members, // "type tables"
         symbol_members, // "type tables"
+        alias_names: _, // Names of what "types" compares.
     } = h.p;
     let declarations = (defs.iter()).filter_map(|d| h.declaration(d)).collect();
     // Which object types have a field assigned: a flag of each declaration until it became a table

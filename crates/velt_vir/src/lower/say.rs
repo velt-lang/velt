@@ -52,6 +52,12 @@ impl Say for super::impl_lookup::Fit {
     }
 }
 
+impl Say for velt_sema::hir::FnShape {
+    fn say(&self) -> Said {
+        (self.name.clone(), self.length, self.wraps).say()
+    }
+}
+
 impl Say for super::async_fn::AsyncInfo {
     fn say(&self) -> Said {
         (self.state, self.inputs.as_slice(), self.result, self.ctx).say()

@@ -101,7 +101,7 @@ impl Late {
 }
 
 /// Is `work` a poll function? Its state is part of what builds it: left to the next pass.
-fn polls(work: &Work) -> bool {
+pub(super) fn polls(work: &Work) -> bool {
     match work {
         Work::Checked(w)
         | Work::Read(w)
@@ -132,9 +132,18 @@ impl Cx<'_> {
         self.build_now(f, work);
     }
 
+    /// Builds what functions lowered after the pass's others asked for.
+    pub(super) fn build_asked_for(&mut self) {
+        self.drain(true);
+        self.build_iface_glues();
+        self.build_fn_tables();
+    }
+
     /// Lowers the functions again that got a "no" which is a "yes" in `next`, what the pass
     /// closed with, and gives what it closes with then.
     pub(super) fn again_late(&mut self, mut next: Boxing) -> Boxing {
+        // Another pass follows: nothing this one notes is kept.
+        super::record::off();
         let started = self.boxing.clone();
         for _ in 0..TIMES {
             // These answers alone: how values are held stays as it was for the whole pass, which
@@ -169,9 +178,7 @@ impl Cx<'_> {
             for (f, work) in stale {
                 self.lower_again(f, &work);
             }
-            self.drain(true);
-            self.build_iface_glues();
-            self.build_fn_tables();
+            self.build_asked_for();
             next = self.close_boxing();
         }
         self.boxing = started;

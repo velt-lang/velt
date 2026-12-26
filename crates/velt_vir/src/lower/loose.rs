@@ -34,7 +34,7 @@ pub(super) fn of_program(hir: Whole<'_>, scans: &[(DefId, Scan)], o: Overview<'_
         .copied()
         .collect();
     used.extend(hir.c_exports().all(o).iter().map(|e| e.def));
-    used.extend(hir.decorators().all(o).filter_map(|(t, _)| match t {
+    used.extend(hir.all_decorators(o).filter_map(|(t, _)| match t {
         DecoratorTarget::Def(d) | DecoratorTarget::Param(d, _) => Some(*d),
         DecoratorTarget::Field(..) => None,
     }));

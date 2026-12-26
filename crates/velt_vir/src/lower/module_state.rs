@@ -63,7 +63,7 @@ impl Cx<'_> {
     /// the program's code uses, which every other function has said by then.
     pub(super) fn drain(&mut self, main: bool) {
         loop {
-            while let Some((fid, work)) = self.queue.pop_front() {
+            while let Some((fid, work, anew)) = self.next_work() {
                 if let (Work::ModuleAccess(_), Some(held)) = (&work, &mut self.held) {
                     held.push((fid, work));
                     continue;
@@ -73,6 +73,17 @@ impl Cx<'_> {
                     self.queue.push_back((fid, work));
                     if self.queue.len() == 1 && self.held_any() {
                         break;
+                    }
+                    continue;
+                }
+                if anew {
+                    self.not_kept = Some(fid);
+                } else if self.keeper.is_some() && !matches!(work, Work::StaticsDrop) {
+                    self.building.insert(fid);
+                    let taken = self.take_kept(fid, &work);
+                    self.building.remove(&fid);
+                    if !taken {
+                        self.anew.push_back((fid, work));
                     }
                     continue;
                 }
@@ -103,6 +114,20 @@ impl Cx<'_> {
         }
     }
 
+    /// The next function to build, and whether no kept version of it fits. Those that don't are
+    /// lowered when nothing else is left to take: what any value holds, say, is asked of the
+    /// functions so far (`Cx::held_as_any`), and those taken have told it at once.
+    fn next_work(&mut self) -> Option<(super::FuncId, Work, bool)> {
+        let last = |(_, w): &(super::FuncId, Work)| matches!(w, Work::StaticsDrop);
+        if self.queue.iter().all(last) {
+            if let Some((fid, work)) = self.anew.pop_front() {
+                return Some((fid, work, true));
+            }
+        }
+        let (fid, work) = self.queue.pop_front()?;
+        Some((fid, work, false))
+    }
+
     fn held_any(&self) -> bool {
         self.held.as_ref().is_some_and(|h| !h.is_empty())
     }
@@ -118,7 +143,8 @@ impl Cx<'_> {
             Some(m) => m,
             None => {
                 let name = velt_common::std_hook!(sched_isolate_ask);
-                let m = self.std_hook_if_loaded(name);
+                // The pass's question, once, not the function's being built.
+                let m = record::aside(|| self.std_hook_if_loaded(name));
                 self.isolate_mark = Some(m);
                 m
             }
@@ -141,6 +167,10 @@ impl Cx<'_> {
     /// that no value has, tells it from a tuple type of the program with the same elements, which
     /// may be a counted object or have a view's word (#7028).
     pub(super) fn module_state_ty(&mut self) -> Option<hir::TyId> {
+        record::answer("module_state_ty", (), |_| self.find_module_state_ty())
+    }
+
+    fn find_module_state_ty(&mut self) -> Option<hir::TyId> {
         let ty = self.hir.module_state()?.ty;
         let ty = self.canon(ty);
         let hir::TyKind::Tuple(mut slots) = self.kind(ty) else {
@@ -151,7 +181,7 @@ impl Cx<'_> {
     }
 
     /// The descriptor `{ size, align, init, drop, names }` of the program's module state.
-    fn module_desc(&mut self) -> StaticId {
+    pub(super) fn module_desc(&mut self) -> StaticId {
         record::named("module", || ().say());
         if let Some(d) = self.module_desc {
             return d;
@@ -521,7 +551,7 @@ impl FnLower<'_, '_> {
     /// Initialize the module state before `main` runs, as Node evaluates the modules first
     /// (the root file's slots excepted: its `main` initializes them, `init_slots`).
     pub(super) fn init_module_state(&mut self) {
-        if self.cx.hir.module_state().is_some() {
+        if self.cx.hir.has_module_state() {
             self.whole_block();
         }
     }
@@ -548,7 +578,7 @@ fn ready_count(n: usize, len: usize) -> i128 {
 /// program, only for a program with module state).
 pub(super) fn reassigned_slots(hir: Whole<'_>, o: Overview<'_>) -> FxHashSet<hir::DefId> {
     let mut out = FxHashSet::default();
-    if hir.module_state().is_none() {
+    if !hir.has_module_state() {
         return out;
     }
     walk_writes(hir, o, &mut |_, e| {

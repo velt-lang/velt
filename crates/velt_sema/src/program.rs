@@ -161,6 +161,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         any_rejecting,
         source_members,
         symbol_members,
+        alias_names,
     } = p;
     let n = types.len() as u32;
     let kinds: Vec<_> = (0..n).map(|t| types.kind(hir::TyId(t))).collect();
@@ -243,7 +244,28 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("any_rejecting", one(any_rejecting)),
         ("source_members", one(source_members)),
         ("symbol_members", one(symbol_members)),
+        ("alias_names", one(alias_names)),
     ]
+}
+
+/// `Program::alias_names`.
+fn alias_names(cx: &Ctx) -> Vec<String> {
+    let name = |a: &crate::defs::AliasInfo| match a.outer.is_empty() {
+        true => cx.qualify(a.module, &a.decl.name.name),
+        false => String::new(),
+    };
+    let mut names: Vec<String> = cx.aliases.iter().map(name).collect();
+    let mut times: rustc_hash::FxHashMap<&str, u32> = Default::default();
+    for n in &names {
+        *times.entry(n).or_default() += 1;
+    }
+    let several: Vec<usize> = (0..names.len())
+        .filter(|&i| times[names[i].as_str()] > 1)
+        .collect();
+    for i in several {
+        names[i].clear();
+    }
+    names
 }
 
 /// [`build_checked`] without the clone check.
@@ -317,6 +339,7 @@ fn build(
         (Some(m), false) => crate::extra_keys::source_members(&cx, m, &extra_keys),
         _ => vec![],
     };
+    let alias_names = alias_names(&cx);
     let symbol_members = match cx.objects.record_fills {
         true => cx.symbol_members().to_vec(),
         false => vec![],
@@ -448,6 +471,7 @@ fn build(
         any_rejecting,
         source_members,
         symbol_members,
+        alias_names,
         added_keys: {
             let mut k = cx.added_hidden.clone();
             k.sort_unstable();

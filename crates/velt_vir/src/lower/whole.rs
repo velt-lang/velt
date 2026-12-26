@@ -184,7 +184,6 @@ questions! {
         closure_changes: DefId => (bool, Vec<(String, Span)>),
         type_names: TyId => String,
         generated: (DefId, Vec<TyId>) => DefId,
-        decorators: DecoratorTarget => Vec<Decorator>,
     }
     lists {
         counted_objects: TyId,
@@ -226,6 +225,14 @@ impl<'h> Whole<'h> {
     pub(super) fn def(self, d: DefId) -> &'h Def {
         record::asked("def", || d.say(), || Said::Content(d));
         self.0.def(d)
+    }
+
+    /// The compile-time decorators of every target.
+    pub(super) fn all_decorators(
+        self,
+        _: Overview<'_>,
+    ) -> std::collections::hash_map::Iter<'h, DecoratorTarget, Vec<Decorator>> {
+        self.0.decorators.iter()
     }
 
     /// The compile-time decorators of `d`, as [`DefTable`].
@@ -295,6 +302,29 @@ impl<'h> Whole<'h> {
         Hooks(&self.0.hooks_demanded)
     }
 
+    /// Whether the program has module state.
+    pub(super) fn has_module_state(self) -> bool {
+        let some = self.0.module_state.is_some();
+        record::asked("module_state", || ().say(), || some.say());
+        some
+    }
+
+    /// Does the module state name declared function `d` (`ModuleState::fns`)?
+    pub(super) fn module_state_fn(self, d: DefId) -> bool {
+        let named = (self.0.module_state.as_ref()).is_some_and(|m| m.fns.binary_search(&d).is_ok());
+        record::asked("module_state_fn", || d.say(), || named.say());
+        named
+    }
+
+    /// Is slot `slot` one of a `workers.process` module's (`ModuleState::process`)?
+    pub(super) fn process_slot(self, slot: u32) -> bool {
+        let state = self.0.module_state.as_ref();
+        let process = state.is_some_and(|m| m.process.binary_search(&slot).is_ok());
+        record::asked("process_slot", || slot.say(), || process.say());
+        process
+    }
+
+    /// All of it, for what is made of the whole of it: every build makes that.
     #[track_caller]
     pub(super) fn module_state(self) -> Option<&'h ModuleState> {
         match self.0.module_state {
@@ -320,6 +350,12 @@ impl<'h> Whole<'h> {
     /// The functions the program can reach, `None` when sema didn't say.
     pub(super) fn live(self) -> Option<SetOf<'h, DefId>> {
         self.0.live.as_ref().map(|s| SetOf("live", s))
+    }
+
+    /// The names of the program's type aliases, by sema's number: of what has a number, as
+    /// [`Self::digests`] are.
+    pub(super) fn alias_names(self) -> &'h [String] {
+        &self.0.alias_names
     }
 
     /// `Program::c_exports[index]`.
@@ -420,17 +456,13 @@ impl<'h, T: Eq + Hash> SetOf<'h, T> {
 
 impl<'h, K: Eq + Hash, V> TableOf<'h, K, V> {
     #[inline]
-    #[track_caller]
     pub(super) fn get<Q: Eq + Hash + Say + ?Sized>(self, k: &Q) -> Option<&'h V>
     where
         K: std::borrow::Borrow<Q>,
+        V: Say,
     {
         let v = self.1.get(k);
-        // What it has is the program's; that it has none is an answer.
-        match v {
-            Some(_) => record::own(self.0),
-            None => record::asked(self.0, || k.say(), || false.say()),
-        }
+        record::asked(self.0, || k.say(), || said_of(v));
         v
     }
 
@@ -551,16 +583,27 @@ impl<'h> Hooks<'h> {
     }
 }
 
-// Asked again (again.rs): what a table has is the program's, so only that it has none is said.
+// Asked again (again.rs).
 impl<T: Eq + Hash + Unsay> SetOf<'_, T> {
     fn ask(self, of: &Said) -> Option<Said> {
         ask_set(of, self.1.is_empty(), |t| self.1.contains(t))
     }
 }
 
-impl<K: Eq + Hash + Unsay, V> TableOf<'_, K, V> {
+impl<K: Eq + Hash + Unsay, V: Say> TableOf<'_, K, V> {
     fn ask(self, of: &Said) -> Option<Said> {
-        ask_set(of, self.1.is_empty(), |t| self.1.contains_key(t))
+        match K::unsay(of).and_then(|k| self.1.get(&k)) {
+            Some(v) => Some(said_of(Some(v))),
+            None => ask_set(of, self.1.is_empty(), |t| self.1.contains_key(t)),
+        }
+    }
+}
+
+/// What a table has.
+fn said_of<V: Say>(v: Option<&V>) -> Said {
+    match v {
+        Some(v) => (true, v).say(),
+        None => false.say(),
     }
 }
 

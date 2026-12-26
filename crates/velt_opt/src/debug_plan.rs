@@ -5,7 +5,8 @@
 use velt_vir::vir::{AggLayout, Callee, ExternFn, FuncId, Function, Inline, Program, Terminator};
 
 use crate::{
-    debug_inlined, heap_calls, inline, numrep, numrep_cleanup, parallel, simplify_cfg, PassTimings,
+    debug_inlined, heap_calls, inline, numrep, numrep_cleanup, parallel, simplify_cfg, KeptCalls,
+    PassTimings,
 };
 
 /// What the passes over one function read of the others.
@@ -20,12 +21,19 @@ impl DebugPlan {
     /// The plan for `program`. The compiler's helpers are inlined here, std's heap hooks and the
     /// functions they inline go through the passes, and the wrappers the hooks need are added.
     pub fn new(program: &mut Program, t: &mut PassTimings) -> DebugPlan {
-        let helpers = debug_inlined(&program.funcs);
+        let none = KeptCalls::default();
+        let helpers = debug_inlined(&program.funcs, &none);
         if helpers.contains(&true) {
             t.time("inline", || inline::run_helpers(program, &helpers));
         }
         let params = numrep::params::of(&program.funcs, &program.statics);
-        let env = numrep::Env::with_params(&program.externs, &program.funcs, &program.aggs, params);
+        let env = numrep::Env::debug(
+            &program.externs,
+            &program.funcs,
+            &program.aggs,
+            params,
+            &none,
+        );
         let env = env.owned();
         let before = program.funcs.len();
         let heap = heap_calls::Plan::new(program);

@@ -138,7 +138,8 @@ impl<'h> Cx<'h> {
             // That it is here is the answer.
             ("imp", _) => return Some(().say()),
             ("dyn_members_known", _) => return Some(self.hir.dyn_members().is_some().say()),
-            ("module_state", _) => return Some(self.hir.module_state().is_some().say()),
+            ("module_state", _) => return Some(self.hir.has_module_state().say()),
+            ("process_slot", _) => return Some(self.hir.process_slot(u32::unsay(of)?).say()),
             ("hooks_demanded", _) => {
                 return Some(self.hir.hooks_demanded().contains(usize::unsay(of)?).say())
             }
@@ -170,6 +171,15 @@ impl<'h> Cx<'h> {
                 };
                 return Some(self.number_of(kind, id).say());
             }
+            ("generic_slot", _) => {
+                let (iface, iargs, slot, margs) = Unsay::unsay(of)?;
+                self.dyn_call_lookup = true;
+                let i = self.generic_slot_index((iface, iargs, slot), margs);
+                self.dyn_call_lookup = false;
+                return Some(i.say());
+            }
+            ("canon", Said::Ty(t)) => return self.canon_again(*t).map(|t| t.say()),
+            ("file_text", Said::At(at)) => return Some(self.file_text(at.file)),
             ("path_shown", Said::At(at)) => {
                 return Some(self.path_shown(at.file)?.say());
             }
@@ -185,6 +195,20 @@ impl<'h> Cx<'h> {
         self.ask_method(what, of)
     }
 
+    /// [`Self::canon`], where the program has a type for `t`: one put off that it never comes to is
+    /// an error only where a function of the program has it.
+    fn canon_again(&mut self, t: TyId) -> Option<TyId> {
+        let before = self.unreduced.len();
+        let canon = self.canon(t);
+        if self.unreduced.len() == before {
+            return Some(canon);
+        }
+        self.unreduced.truncate(before);
+        // Its parts too: asked again in earnest, they are errors.
+        self.anon.memo = Default::default();
+        None
+    }
+
     fn ask_method(&mut self, what: &str, of: &Said) -> Option<Said> {
         let cx = self;
         questions! { cx, what, of;
@@ -197,6 +221,7 @@ impl<'h> Cx<'h> {
             class_loaded: |n| String => cx.class_loaded(&n);
             class_named: |n| String => cx.class_named(&n);
             class_order: |d| DefId => cx.class_order(d);
+            extra_tags: |()| () => cx.extra_tags();
             fn_named: |n| String => cx.fn_named(&n);
             generated_code: |d| DefId => cx.generated_code(d);
             held_types: |()| () => cx.held_types(None);
@@ -204,6 +229,8 @@ impl<'h> Cx<'h> {
             holds_values: |t| TyId => cx.holds_values(t);
             iface_slots: |()| () => cx.iface_slots();
             implements: |t| TyId => cx.implements(t);
+            module_state_fn: |d| DefId => cx.hir.module_state_fn(d);
+            module_state_ty: |()| () => cx.module_state_ty();
             method_named: |n| String => cx.method_named(&n);
             nothing_carrier: |()| () => cx.nothing_carrier();
             proxy_traced_as: |t| TyId => cx.proxy_traced_as(None, t);
@@ -218,7 +245,6 @@ impl<'h> Cx<'h> {
             views_arrays: |t| TyId => cx.views_arrays(t);
             bound_holds: |i, ts, t| DefId, Vec<TyId>, TyId => cx.bound_holds(i, ts, t);
             by_ref_param: |d, ts| DefId, Vec<TyId> => cx.by_ref_param(d, &ts);
-            canon: |t| TyId => cx.canon(t);
             closure_type: |d| DefId => cx.closure_type(d);
             counted_throwing: |at| velt_common::Span => cx.counted_throwing(at);
             finally_may_throw: |d| DefId => cx.finally_may_throw(d);
@@ -241,6 +267,8 @@ impl<'h> Cx<'h> {
             debug_info: |()| () => cx.debug.is_some();
             debug_std: |()| () => cx.debug_std;
             entry_no_steps: |()| () => cx.entry_takes_no_steps();
+            has_rejecting: |()| () => cx.has_rejecting();
+            rejects_any: |t| TyId => cx.rejects_any(t);
             has_primitives: |()| () => cx.has_primitives();
             no_await_steps: |()| () => cx.takes_no_steps();
             primitive_below: |d| DefId => cx.primitive_below(d);

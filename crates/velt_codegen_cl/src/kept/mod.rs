@@ -19,6 +19,7 @@ pub(crate) mod out;
 mod reloc_kind;
 mod shape;
 
+pub use bytes::{externs_from_bytes, externs_to_bytes};
 pub use shape::call_shape;
 pub(crate) use shape::has_out_pointer;
 

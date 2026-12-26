@@ -48,7 +48,7 @@ use velt_vir::vir::{
     LocalDecl, Operand, Place, Program, Rvalue, Stmt, Terminator, Ty,
 };
 
-use crate::{constfold, copyprop, dce, inline, simplify_cfg};
+use crate::{constfold, copyprop, dce, inline, simplify_cfg, KeptCalls};
 
 /// Lowering's allocator externs and std's hook for each.
 pub(crate) const HOOKS: [(&str, &str); 3] = [
@@ -121,11 +121,24 @@ pub(crate) fn pairs(program: &Program) -> Vec<(ExternId, FuncId)> {
     out
 }
 
+/// [`run_noting`], for callers that don't ask what was inlined.
+pub(crate) fn run(program: &mut Program, speed: bool) -> bool {
+    let kept = KeptCalls::default();
+    run_noting(program, speed, &kept, &mut inline::Inlined::default())
+}
+
 /// Turns every call of an allocator extern that has its hook into a call of the hook; without
 /// the hooks, in an optimized program (`speed`), sends the run-time sizes through the runtime's
-/// own wrapper (module docs). Whether any changed.
-pub(crate) fn run(program: &mut Program, speed: bool) -> bool {
+/// own wrapper (module docs). Whether any changed; `inlined` gets what [`flatten`] inlined;
+/// a wrapper is made for the functions of `kept` that call it, too.
+pub(crate) fn run_noting(
+    program: &mut Program,
+    speed: bool,
+    kept: &KeptCalls,
+    inlined: &mut inline::Inlined,
+) -> bool {
     let exits = exit_calls(program);
+    declare_for(program, kept);
     let pairs = pairs(program);
     if pairs.is_empty() {
         return (speed && runtime_wrapper(program)) || exits;
@@ -155,6 +168,17 @@ pub(crate) fn run(program: &mut Program, speed: bool) -> bool {
             }
         }
     }
+    let kept_ones = [
+        (ALLOC_WRAPPER, &mut wrappers.alloc),
+        (REALLOC_WRAPPER, &mut wrappers.realloc),
+    ];
+    for ((wrapper, first), symbol) in kept_ones.into_iter().zip(WRAPPED) {
+        if first.is_none() && kept.call(program, wrapper) {
+            let pair =
+                |(e, _): &&(ExternId, FuncId)| program.externs[e.0 as usize].symbol == symbol;
+            *first = pairs.iter().find(pair).copied();
+        }
+    }
     let alloc = wrappers
         .alloc
         .map(|(e, h)| wrapper_of(program, e, h, ALLOC_WRAPPER));
@@ -167,7 +191,7 @@ pub(crate) fn run(program: &mut Program, speed: bool) -> bool {
     if !speed {
         let own = hooks.iter().copied().chain(alloc).chain(realloc);
         for f in own.collect::<Vec<_>>() {
-            flatten(program, f);
+            flatten(program, f, inlined);
         }
     }
     changed || exits
@@ -260,7 +284,7 @@ impl Plan {
     /// The hooks and wrappers in one piece ([`flatten`]), once the functions they call are done.
     pub(crate) fn flatten(&self, program: &mut Program) {
         for f in self.flattened() {
-            flatten(program, f);
+            flatten(program, f, &mut inline::Inlined::default());
         }
     }
 }
@@ -272,7 +296,7 @@ const FLATTEN_LEVELS: usize = 8;
 /// that the hook (or wrapper) `f` calls, and what those call, into it. Every allocation of the
 /// program is then one call that calls mimalloc, as the runtime's function was, not a call per
 /// function std splits the hook into.
-fn flatten(program: &mut Program, f: FuncId) {
+fn flatten(program: &mut Program, f: FuncId, inlined: &mut inline::Inlined) {
     let at = f.0 as usize;
     let mut changed = false;
     for _ in 0..FLATTEN_LEVELS {
@@ -291,7 +315,12 @@ fn flatten(program: &mut Program, f: FuncId) {
             break;
         }
         let mut which = vec![false; program.funcs.len()];
-        bodies.keys().for_each(|&c| which[c] = true);
+        let mut callees: Vec<usize> = bodies.keys().copied().collect();
+        callees.sort_unstable();
+        for c in callees {
+            which[c] = true;
+            inlined.note(at, c);
+        }
         inline::run_helpers_into(program, at, &which, &bodies);
         changed = true;
     }
@@ -397,6 +426,33 @@ fn calling(ext: &ExternFn, e: ExternId, symbol: &str) -> Function {
         },
     ];
     f
+}
+
+/// The extern each wrapper stands for: [`ALLOC_WRAPPER`]'s and [`REALLOC_WRAPPER`]'s.
+const WRAPPED: [&str; 2] = [HOOKS[0].0, HOOKS[1].0];
+
+/// Declares the externs of the wrappers that `kept` functions call, where lowering had no use for
+/// them: a wrapper takes its signature from its extern.
+fn declare_for(program: &mut Program, kept: &KeptCalls) {
+    let signatures = [
+        (ALLOC_WRAPPER, vec![Ty::U64, Ty::U64]),
+        (REALLOC_WRAPPER, vec![Ty::Ptr, Ty::U64, Ty::U64, Ty::U64]),
+    ];
+    for ((wrapper, params), symbol) in signatures.into_iter().zip(WRAPPED) {
+        let known = program.externs.iter().any(|e| e.symbol == symbol);
+        if !known && kept.call(program, wrapper) {
+            program.externs.push(ExternFn {
+                symbol: symbol.into(),
+                params,
+                ret: Ty::Ptr,
+                noreturn: false,
+                host: None,
+                c_decl: None,
+                variadic: false,
+                c_abi: None,
+            });
+        }
+    }
 }
 
 /// The first call of each wrapper (module docs): its extern and that extern's hook.

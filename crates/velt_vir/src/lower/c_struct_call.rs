@@ -21,7 +21,8 @@
 
 use velt_sema::hir::{self, CTy, DefId, TyId};
 
-use super::c_call::{base_symbol, shown_signature, CDecl, CSig};
+use super::c_call::CDecl;
+use super::c_sig::{base_symbol, shown_signature, CSig};
 use super::{ice, unit, FnLower};
 use crate::c_struct_abi::{self, Arg, Pass, Ret, StructShape};
 use crate::vir::{

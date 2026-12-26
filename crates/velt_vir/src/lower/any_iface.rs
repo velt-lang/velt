@@ -714,9 +714,7 @@ impl Cx<'_> {
         if let Some(&f) = self.work_map.get(&work) {
             return f;
         }
-        let f = vir::FuncId(self.funcs.len() as u32);
-        self.funcs.push(None);
-        self.work_map.insert(work.clone(), f);
+        let f = self.new_built_last(&work, true);
         self.iface_glues.push((f, work, None));
         f
     }

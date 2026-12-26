@@ -1,8 +1,10 @@
 //! Unit tests for the inliner's policy on hand-built call graphs.
 
+use super::helpers::trivial_std;
 use super::*;
 use crate::testkit::builder::*;
 use crate::testkit::validate::assert_valid;
+use crate::KeptCalls;
 use rustc_hash::FxHashMap;
 use velt_vir::vir::{BinOp, Const, Linkage, Operand, Rvalue, Ty};
 
@@ -505,7 +507,7 @@ fn debug_builds_inline_std_forwarders_only() {
     ));
     let p = pb.finish();
     let mut helpers = vec![false; p.funcs.len()];
-    std_forwarders(&p.funcs, &mut helpers);
+    std_forwarders(&p.funcs, &KeptCalls::default(), &mut helpers);
     assert!(helpers[leaf.0 as usize]);
     assert!(!helpers[user.0 as usize]);
     assert!(!helpers[fwd.0 as usize]);
@@ -513,6 +515,62 @@ fn debug_builds_inline_std_forwarders_only() {
     assert!(!helpers[hook.0 as usize]);
     // std/lang/equal's helpers are only called by generated code: inlined too.
     assert!(helpers[pair.0 as usize]);
+}
+
+/// A std function that calls a trivial one stays a function, also where only the stand-in of a
+/// function kept from an earlier build is there, which is no trivial function itself.
+#[test]
+fn a_kept_callee_is_as_trivial_as_it_was() {
+    let mut pb = ProgramBuilder::new();
+    let kept = pb.add(adder("_V3stdP1aN4kept", 2, Linkage::Internal));
+    let fwd = pb.add(caller_named(
+        "_V3stdP1aN3fwd",
+        &[kept],
+        1,
+        Linkage::Internal,
+    ));
+    let mut p = pb.finish();
+    assert!(trivial_std(&p.funcs[kept.0 as usize]));
+    p.funcs[kept.0 as usize].blocks.truncate(1);
+    p.funcs[kept.0 as usize].blocks[0].term = Terminator::Unreachable;
+    let marked = |kept: &KeptCalls| {
+        let mut helpers = vec![false; 2];
+        std_forwarders(&p.funcs, kept, &mut helpers);
+        helpers
+    };
+    let symbol = "_V3stdP1aN4kept".to_string();
+    let mut of = KeptCalls::default();
+    of.calls.insert(symbol.clone(), vec![]);
+    assert_eq!(marked(&of), [false, true]);
+    of.trivial.insert(symbol);
+    assert_eq!(marked(&of), [false, false]);
+    assert_eq!(fwd.0, 1);
+}
+
+/// A debug build says which functions' code went into which: each callee once, and nothing of a
+/// function that is only called.
+#[test]
+fn a_debug_build_says_what_it_inlined() {
+    let mut pb = ProgramBuilder::new();
+    let leaf = pb.add(adder("_V3stdP1aN4leaf", 2, Linkage::Internal));
+    let other = pb.add(adder("_V3stdP1aN5other", 2, Linkage::Internal));
+    let big = pb.add(adder("_V3stdP1aN3big", 50, Linkage::Internal));
+    pb.add(caller_named(
+        "both",
+        &[other, leaf, big, leaf],
+        1,
+        Linkage::Export,
+    ));
+    pb.add(caller_named("none", &[big], 1, Linkage::Export));
+    let mut p = pb.finish();
+    let passed = crate::Passed::by(&p);
+    let t = &mut crate::PassTimings::new();
+    let noted = crate::optimize_debug_noting(&mut p, &Default::default(), passed, t);
+    let into = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    let both = into(&["_V3stdP1aN5other", "_V3stdP1aN4leaf"]);
+    assert_eq!(noted, [("both".to_string(), both)]);
+    let left: Vec<_> = p.funcs.iter().map(|f| f.symbol.as_str()).collect();
+    assert_eq!(left, ["_V3stdP1aN3big", "both", "none"]);
 }
 
 /// What [`math_callee`]'s `f` computes besides its additions.

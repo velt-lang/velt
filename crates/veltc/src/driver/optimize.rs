@@ -24,7 +24,8 @@ pub(super) fn optimize_serving(
     program: &mut vir::Program,
     served: &std::collections::HashSet<String>,
 ) -> Result<(), BuildError> {
-    if sess.one_go {
+    // Kept functions' callers and callees are looked at side by side.
+    if sess.one_go && !super::kept_fns::keeps(sess) {
         sess.ready = Some(super::one_go::run(sess, opts, program)?);
         return Ok(());
     }
@@ -35,7 +36,11 @@ pub(super) fn optimize_serving(
         velt_opt::OptLevel::None
     };
     let mut passes = velt_opt::PassTimings::new();
-    velt_opt::optimize_served(program, level, &mut passes, served);
+    let kept = super::kept_fns::optimize(sess, program, &mut passes);
+    let kept = kept.map_err(|why| super::kept_fns::failed(sess, why))?;
+    if !kept {
+        velt_opt::optimize_served(program, level, &mut passes, served);
+    }
     let verify_start = Instant::now();
     let verified = velt_vir::verify(program);
     let mut steps = passes.entries().to_vec();

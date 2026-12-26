@@ -42,7 +42,7 @@
 //! This is found while lowering an instantiation, so `velt check`, which stops before lowering,
 //! doesn't report it; `velt build` and `velt run` do.
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use velt_common::{Diagnostic, Span};
 use velt_sema::hir::{self, DefId, TyId, TyKind};
 
@@ -63,11 +63,6 @@ pub(super) struct InstanceFacts {
     pub(super) outer: Span,
     /// The casts built by copy ([`CastLack::Fill`]).
     filled: Vec<Filled>,
-    /// The object types whose fields the program assigns.
-    written: FxHashSet<TyId>,
-    /// The object types whose values the program compares by identity (`===`, a `Map` or `Set`
-    /// key, a weak key: boxing `note_identity`, glue/eq.rs `identity_hash`).
-    pub(in crate::lower) compared: FxHashSet<TyId>,
 }
 
 /// A cast built by copy: its value's and its target's types and names, and its error (the
@@ -79,6 +74,12 @@ struct Filled {
 }
 
 impl InstanceFacts {
+    /// How many casts are built by copy: a function that has one is lowered in every build, as
+    /// whether it is an error depends on the others (`Cx::errors_found`).
+    pub(super) fn copies(&self) -> usize {
+        self.filled.len()
+    }
+
     /// Building the function `fid`, first requested at `site`: the sites before, for `leave`.
     pub(super) fn enter(&mut self, fid: FuncId, site: Span) -> (Span, Span) {
         let outer = self.outer_sites.get(&fid).copied().unwrap_or_default();
@@ -119,7 +120,7 @@ impl Cx<'_> {
     fn copy_observed(&self, f: &Filled) -> Option<String> {
         let glue = [Glue::AnySet, Glue::AnyTrySet, Glue::AnyDelete];
         for (t, name) in [&f.to, &f.from] {
-            let written = self.inst.written.contains(t)
+            let written = self.facts.object_writes.contains(t)
                 || (glue.iter()).any(|g| self.work_map.contains_key(&Work::Glue(*g, *t)));
             if written {
                 return Some(format!(
@@ -128,7 +129,7 @@ impl Cx<'_> {
             }
         }
         for (t, name) in [&f.to, &f.from] {
-            if self.inst.compared.contains(t) {
+            if self.facts.object_compares.contains(t) {
                 return Some(format!("this program compares objects of type `{name}` by identity, where the copy is another object"));
             }
         }
@@ -184,7 +185,7 @@ impl FnLower<'_, '_> {
     pub(super) fn note_object_write(&mut self, place: &hir::Expr) {
         if let hir::ExprKind::Field { base, .. } = &place.kind {
             let t = self.sub(base.ty);
-            self.cx.inst.written.insert(t);
+            self.cx.facts.object_writes.insert(t);
             // A part of a tuple or an object the value assigned may replace, of a type with type
             // parameters (velt_sema `replaced_holders`): this instance's is counted too.
             if t != base.ty && self.cx.hir.counted_objects().contains(&base.ty) {

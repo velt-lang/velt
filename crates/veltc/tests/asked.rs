@@ -306,10 +306,9 @@ fn keeping_what_is_asked_changes_no_program() {
 
 /// Kinds of question no later build can ask (lower/keep/again.rs): a function that asked one is
 /// lowered each time. Keep it short: a new question gets its line in the table there.
-const NOT_ASKED_AGAIN: [&str; 8] = [
+const NOT_ASKED_AGAIN: [&str; 7] = [
     // Of a place in a body, not of a definition.
     "called_fn",
-    "stores_of_rest",
     // In the order the program came to them.
     "generic_slot",
     "proxy_new",

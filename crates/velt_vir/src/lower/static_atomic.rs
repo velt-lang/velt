@@ -41,7 +41,7 @@ impl FnLower<'_, '_> {
 
     /// The data holding static atomic `d`'s word, made on first use; `None` for any other
     /// global.
-    fn static_atomic_data(&mut self, d: hir::DefId) -> Option<StaticId> {
+    pub(super) fn static_atomic_data(&mut self, d: hir::DefId) -> Option<StaticId> {
         // What the definition alone rules out is no question of its own.
         if !matches!(self.cx.hir.def(d), hir::Def::Global(g)
             if !g.is_slot && matches!(g.init.kind, K::AdtLit { .. }))

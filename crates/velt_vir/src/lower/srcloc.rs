@@ -53,6 +53,11 @@ pub(super) struct LocMap {
     rooms: Vec<Room>,
     /// Paths (per `FileId`) that belong to the standard library.
     std_files: Vec<bool>,
+    /// Those under the std root ([`Self::fixed`]).
+    fixed: Vec<bool>,
+    /// The fingerprint of the text of each file but those under the std root, where questions are
+    /// recorded.
+    texts: Vec<Option<crate::fingerprint::Fingerprint>>,
 }
 
 /// The byte offset of the start of each line of `text`. Eight bytes at a time: a searcher that starts
@@ -83,13 +88,20 @@ const GENERATED_STD: &str = "<generated>/std/";
 
 impl LocMap {
     /// Tables for every file of `sm`. `std_root` marks standard-library files.
-    pub(super) fn new(sm: &SourceMap, std_root: Option<&std::path::Path>) -> LocMap {
+    /// `with_texts`: with the fingerprints of the files' texts ([`Self::text_of`]).
+    pub(super) fn new(
+        sm: &SourceMap,
+        std_root: Option<&std::path::Path>,
+        with_texts: bool,
+    ) -> LocMap {
         let mut files = vec![];
         let mut line_starts = vec![];
         let mut unread = vec![];
         let mut rooms = vec![];
         let mut std_files = vec![];
         let mut shown = vec![];
+        let mut texts = vec![];
+        let mut fixed = vec![];
         // The loader names a file a conditional import picks (`#name`, std/imports.velt) by its
         // canonical path, which a std root spelled another way (`crates/x/../../std`, a symlink,
         // another drive-letter case) doesn't prefix, and a file it reaches by a plain import by
@@ -132,6 +144,9 @@ impl LocMap {
             // generated modules) is std's too: an error it throws is reported at the user's
             // call, as one thrown in std is.
             std_files.push(in_std.is_some() || generated_std);
+            let own = with_texts && in_std.is_none();
+            fixed.push(in_std.is_some());
+            texts.push(own.then(|| crate::fingerprint::fingerprint(f.text())));
         }
         LocMap {
             files,
@@ -140,6 +155,8 @@ impl LocMap {
             unread,
             rooms,
             std_files,
+            fixed,
+            texts,
         }
     }
 
@@ -171,6 +188,22 @@ impl LocMap {
             .get(span.file.0 as usize)
             .copied()
             .unwrap_or(false)
+    }
+
+    /// Is `file` under the std root: the same in every program one compiler builds with it? Code
+    /// generated for a std module isn't.
+    pub(super) fn fixed(&self, file: velt_common::FileId) -> bool {
+        self.fixed.get(file.0 as usize) == Some(&true)
+    }
+
+    /// The fingerprint of the text of `file`; `None` for a file under the std root, which is the
+    /// same in every program one compiler builds with it. Code generated for a std module is the
+    /// program's.
+    pub(super) fn text_of(
+        &self,
+        file: velt_common::FileId,
+    ) -> Option<crate::fingerprint::Fingerprint> {
+        *self.texts.get(file.0 as usize)?
     }
 
     /// The path of `file` as texts of the program show it.
@@ -225,7 +258,7 @@ pub(super) struct DigestFiles(pub(super) Option<Rc<LocMap>>);
 impl velt_sema::Files for DigestFiles {
     fn lines(&self, file: FileId) -> &[u32] {
         // (Std's needn't be found.)
-        let own = self.0.as_ref().filter(|m| !m.is_std(Span::new(file, 0, 0)));
+        let own = self.0.as_ref().filter(|m| !m.fixed(file));
         let lines = own.and_then(|m| m.starts(file.0 as usize));
         lines.unwrap_or_default()
     }
@@ -415,7 +448,7 @@ mod tests {
         let shown = |path: &str| {
             let mut sm = SourceMap::new();
             sm.add(path, "x");
-            let m = LocMap::new(&sm, None);
+            let m = LocMap::new(&sm, None, false);
             let at = m.loc(Span::new(FileId(0), 0, 0)).unwrap();
             (m.shown_path(FileId(0)).map(String::from), m.describe(at))
         };
@@ -429,7 +462,7 @@ mod tests {
     fn line_and_column() {
         let mut sm = SourceMap::new();
         sm.add("a.velt", "ab\ncd\n\nxyz");
-        let m = LocMap::new(&sm, None);
+        let m = LocMap::new(&sm, None, false);
         let at = |lo| m.loc(Span::new(FileId(0), lo, lo)).unwrap();
         assert_eq!((at(0).line, at(0).col), (1, 1));
         assert_eq!((at(1).line, at(1).col), (1, 2));
@@ -453,7 +486,7 @@ mod tests {
         let read = sm.add_deferred("b.velt", Box::new(|| Ok("x\nyz\n".to_string())));
         let never = sm.add_deferred("c.velt", Box::new(|| Ok("z".to_string())));
         let failed = sm.add_deferred("d.velt", Box::new(|| Err("gone".to_string())));
-        let m = LocMap::new(&sm, None);
+        let m = LocMap::new(&sm, None, false);
         assert!(sm.get(read).is_unread() && sm.get(never).is_unread());
         let at = |file, lo| m.loc(Span::new(file, lo, lo)).map(|l| (l.line, l.col));
         assert_eq!(at(read, 3), Some((2, 2)));
@@ -470,7 +503,7 @@ mod tests {
         let mut sm = SourceMap::new();
         sm.add("/home/me/app.velt", "x");
         sm.add(root.join("encoding/json").join("scan.velt"), "\n y");
-        let m = LocMap::new(&sm, Some(root));
+        let m = LocMap::new(&sm, Some(root), false);
         let loc = |file, line, col| SrcLoc { file, line, col };
         assert_eq!(m.describe(loc(0, 1, 1)), "/home/me/app.velt:1:1");
         assert_eq!(m.describe(loc(1, 2, 2)), "std/encoding/json/scan.velt:2:2");
@@ -497,7 +530,7 @@ mod tests {
             .join("a.velt");
         let mut sm = SourceMap::new();
         sm.add(spelled, "x");
-        let m = LocMap::new(&sm, Some(&root));
+        let m = LocMap::new(&sm, Some(&root), false);
         let _ = std::fs::remove_dir_all(&base);
         let loc = SrcLoc {
             file: 0,

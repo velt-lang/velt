@@ -207,7 +207,8 @@ impl KeptLowering {
         cx.known_calls = None;
         cx.hook_externs = std::cell::OnceCell::new();
         drop(self.hir.replace(program));
-        cx.locs = (opts.source_map).map(|sm| super::srcloc::LocMap::new(sm, opts.std_root).into());
+        cx.locs =
+            (opts.source_map).map(|sm| super::srcloc::LocMap::new(sm, opts.std_root, false).into());
         let has = |at: &Vec<u32>| at.iter().any(|f| files.contains(&FileId(*f)));
         let holds: FxHashSet<u32> = (self.places.iter())
             .filter(|(_, at)| has(at))

@@ -7,7 +7,8 @@ use std::ops::Deref;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::record::{so_far, told_field, Say};
+use super::keep::Unsay;
+use super::record::{so_far, told_field, Said, Say};
 
 /// Facts of one kind: types, pairs of types, names.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -140,5 +141,33 @@ impl<K: Eq + Hash, V> Deref for Table<K, V> {
     fn deref(&self) -> &FxHashMap<K, V> {
         so_far();
         &self.0
+    }
+}
+
+/// A field of the facts, told what a function told in another context or build (keep/take.rs).
+pub(super) trait Tell {
+    /// `None` when `of` is no fact of this field.
+    fn tell(&mut self, of: &Said) -> Option<()>;
+}
+
+impl<T: Eq + Hash + Unsay + Say> Tell for Notes<T> {
+    fn tell(&mut self, of: &Said) -> Option<()> {
+        self.insert(T::unsay(of)?);
+        Some(())
+    }
+}
+
+impl Tell for Note {
+    fn tell(&mut self, _: &Said) -> Option<()> {
+        self.set();
+        Some(())
+    }
+}
+
+impl<K: Eq + Hash + Unsay + Say, V: Unsay + Say> Tell for Table<K, V> {
+    fn tell(&mut self, of: &Said) -> Option<()> {
+        let (k, v) = <(K, V)>::unsay(of)?;
+        self.insert(k, v);
+        Some(())
     }
 }

@@ -144,6 +144,7 @@ mod copyprop;
 mod dce;
 mod dead_fills;
 mod dead_funcs;
+mod debug;
 mod debug_kept;
 mod debug_plan;
 mod decided_tests;
@@ -169,6 +170,7 @@ mod noalias;
 mod null_exits;
 mod numrep;
 mod parallel;
+mod passed;
 mod range_versions;
 mod return_slots;
 mod scc;
@@ -186,27 +188,18 @@ mod vtable_loads;
 mod whole_copies;
 
 pub use callgraph::used_externs;
+pub use debug::{debug_inlined, optimize_debug_noting, KeptCalls};
 pub use debug_kept::{
     debug_delta_heap_calls, optimize_debug_delta, optimize_debug_kept, DebugKept,
 };
 pub use debug_plan::DebugPlan;
+pub use inline::helpers::trivial_std;
 /// The inliner's caller limit and small-callee size, which the LLVM backend's caps on LLVM's
 /// inlining mirror (`velt_codegen_llvm::inlining`, whose tests hold them equal).
 pub use inline::{CALLER_LIMIT as INLINE_CALLER_LIMIT, SMALL_COST as INLINE_SMALL_COST};
 pub use numrep::{Unnarrowed, Why as UnnarrowedWhy};
+pub use passed::{passes, KeptPasses, Passed};
 pub use timings::PassTimings;
-
-/// Per function of `funcs`: is it one a debug build inlines into its callers ([`OptLevel::None`]):
-/// the compiler's small helpers and std's trivial functions, whose calls never reach the backend.
-pub fn debug_inlined(funcs: &[vir::Function]) -> Vec<bool> {
-    let mut helpers = numrep::int32_helpers(funcs);
-    // The push at an array's length (`append_versions`): inline, as lowering once wrote it.
-    for (h, f) in helpers.iter_mut().zip(funcs) {
-        *h |= inline::is_append(f);
-    }
-    inline::std_forwarders(funcs, &mut helpers);
-    helpers
-}
 
 /// The `number` variables inside loops of the (optimized) `program` that stay doubles, with
 /// why, per function symbol (`velt build --report numbers`).
@@ -615,7 +608,12 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
     let speed = matches!(level, OptLevel::Speed);
     // Call-site hints stand for one call site (`inline::hints`); `settle` ran at `Speed` only.
     t.time("inline_hints", || inline::hints::check(program, speed));
-    t.time("dead_funcs", || dead_funcs::run(program));
+    remove_unused(program, &KeptCalls::default(), t);
+}
+
+/// What every pipeline ends with: the unused functions go, and the others' spare room.
+fn remove_unused(program: &mut vir::Program, kept: &KeptCalls, t: &mut PassTimings) {
+    t.time("dead_funcs", || dead_funcs::run_keeping(program, kept));
     // The passes built lists again one entry at a time, after lowering trimmed them.
     each_function(with_bodies(&mut program.funcs), t, |t, func| {
         t.time("trim", || func.trim());

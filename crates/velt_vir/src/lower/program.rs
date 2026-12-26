@@ -12,10 +12,7 @@ use super::rt::Rt;
 use super::whole::Whole;
 use super::work_defs::work_def;
 use super::{ice, Cx, Work};
-use crate::vir::{self, AggLayout, ExternFn, ExternId, FuncId, Function, StaticData, StaticId, Ty};
-
-/// Before a position's text in `Cx::str_objects`, apart from an ordinary string of that text.
-const POSITION: char = '\u{0}';
+use crate::vir::{self, AggLayout, ExternFn, ExternId, FuncId, Function, Ty};
 
 impl<'h> Cx<'h> {
     /// A pass over `hir` with the type table `types` (the HIR's, plus what earlier passes
@@ -25,6 +22,13 @@ impl<'h> Cx<'h> {
             rejecting: Default::default(),
             numbered: Default::default(),
             hir,
+            beside: None,
+            keeper: None,
+            anew: Default::default(),
+            not_kept: None,
+            works: None,
+            built_last: Default::default(),
+            unnoted: Default::default(),
             can_throw: None,
             missed: Default::default(),
             counted_missed: Default::default(),
@@ -304,8 +308,24 @@ impl<'h> Cx<'h> {
         self.func_in(work, mode)
     }
 
+    /// A new function for the glue `work`, which is built last ([`Cx::built_last`]).
+    pub(super) fn new_built_last(&mut self, work: &Work, late: bool) -> FuncId {
+        let f = FuncId(self.funcs.len() as u32);
+        self.funcs.push(None);
+        self.work_map.insert(work.clone(), f);
+        if let Some(works) = &mut self.works {
+            works.insert(f, work.clone());
+        }
+        self.built_last.insert(f, late);
+        f
+    }
+
     fn func_in(&mut self, work: Work, mode: super::LkMode) -> FuncId {
         let id = self.find_func_in(work, mode);
+        if record::on() && self.works.is_some() && self.shapes.insts.contains_key(&id) {
+            // Its name has the places of types in it.
+            record::own("it calls a body that several types share");
+        }
         record::called(id);
         id
     }
@@ -360,6 +380,9 @@ impl<'h> Cx<'h> {
         let id = FuncId(self.funcs.len() as u32);
         self.funcs.push(None);
         self.work_map.insert(work.clone(), id);
+        if let Some(works) = &mut self.works {
+            works.insert(id, work.clone());
+        }
         if self.user_site != velt_common::Span::DUMMY {
             self.fn_sites.insert(id, self.user_site);
             self.inst.outer_sites.insert(id, self.inst.site);
@@ -371,18 +394,75 @@ impl<'h> Cx<'h> {
         id
     }
 
+    /// How many errors the functions built so far have, of those only lowering finds, and casts that
+    /// may turn out to be one. Nothing a
+    /// function told says them, so one with an error is lowered wherever it is needed.
+    fn errors_found(&self) -> usize {
+        self.atomic_copies.len()
+            + self.instance_errors.len()
+            + self.c_clashes.len()
+            + self.nothing_clashes.len()
+            + self.too_large.len()
+            + self.unavailable.len()
+            + self.unreduced.len()
+            + self.inst.copies()
+    }
+
+    /// Puts the stand-in of a kept version there for `fid`, built for `work`, when one fits: is it
+    /// there?
+    pub(super) fn take_kept(&mut self, fid: FuncId, work: &Work) -> bool {
+        let at = fid.0 as usize;
+        if self.funcs[at].is_none() && self.not_kept != Some(fid) {
+            if let Some(keeper) = self.keeper.clone() {
+                let code = keeper.take(self, fid, work);
+                // Asking may have built it (its own frame).
+                if self.funcs[at].is_none() {
+                    self.funcs[at] = code;
+                }
+            }
+        }
+        self.funcs[at].is_some()
+    }
+
     /// Build the function for `work` now unless it is already built or being built (in which
     /// case the caller sees no result: recursion through eagerly built poll functions).
     pub(super) fn build_now(&mut self, fid: FuncId, work: &Work) {
         if self.funcs[fid.0 as usize].is_some() || !self.building.insert(fid) {
             return;
         }
+        if let Some(mut from) = self.beside.take() {
+            let code = from.take(self, fid, work);
+            self.beside = Some(from);
+            // Asking may have built it (its own frame).
+            if self.funcs[fid.0 as usize].is_none() {
+                self.funcs[fid.0 as usize] = code;
+            }
+            if self.funcs[fid.0 as usize].is_some() {
+                self.building.remove(&fid);
+                return;
+            }
+        }
+        if self.keeper.is_some() && self.sketches() {
+            // Another pass follows: nothing this one notes is kept.
+            let vain = record::off();
+            if lower_profile_wanted() && vain.times > 0 {
+                eprintln!("velt-lower: recorded in vain: {}", vain.sizes());
+            }
+        }
+        if self.take_kept(fid, work) {
+            self.building.remove(&fid);
+            return;
+        }
         self.glue_slots.enter(fid);
         let outer_noes = self.late.enter();
-        super::record::enter();
+        super::record::enter(!self.unnoted.contains(&fid));
+        let errors = self.errors_found();
         if let Some(d) = work_def(work) {
             // One of the program makes the function the program's own.
             record::asked("def", || d.say(), || Said::Content(d));
+            if record::on() && self.works.is_some() && self.digest(d).is_none() {
+                record::own("a definition without a digest");
+            }
         }
         record::asked("debug_info", || ().say(), || self.debug.is_some().say());
         record::asked("debug_std", || ().say(), || self.debug_std.say());
@@ -456,6 +536,9 @@ impl<'h> Cx<'h> {
         }
         self.building.remove(&fid);
         self.late.leave(fid, work, outer_noes);
+        if self.errors_found() != errors {
+            record::own("an error of its own");
+        }
         super::record::leave(fid);
         self.glue_slots.leave();
         self.claim_deferred(fid, deferred_mark);
@@ -535,7 +618,7 @@ impl<'h> Cx<'h> {
         self.lower_heap_hook(velt_common::std_hook!(heap_exit));
     }
 
-    fn lower_heap_hook(&mut self, name: &str) {
+    pub(super) fn lower_heap_hook(&mut self, name: &str) {
         let def = self.std_hook(name);
         if self.hir.unchecked().contains(&def) {
             ice(format_args!("std hook `{name}` left unchecked"))
@@ -650,93 +733,8 @@ impl<'h> Cx<'h> {
         *slot = Some(import);
         id
     }
+}
 
-    /// The immortal box of `undefined` as an `any` (an `Option<bool>` that holds nothing: its
-    /// first two bytes, zero): `any_nothing_into` points every `undefined` at it, and the box's
-    /// drop glue frees every box but this one (`dyn_drop_body`). It is a static of its own, never
-    /// shared with other zero bytes, and its relocation (a pointer to itself, past the payload)
-    /// gives it identity: std code served from the std cache refers to the program's box, not a
-    /// copy of its own (veltc `std_cache::statics::has_identity`). Memoized under a key no
-    /// content has (alignment 0).
-    pub(super) fn undefined_box(&mut self) -> StaticId {
-        let key = (b"undefined box".to_vec(), 0);
-        if let Some(&id) = self.static_map.get(&key) {
-            return id;
-        }
-        let id = StaticId(self.statics.len() as u32);
-        self.statics.push(StaticData {
-            bytes: vec![0; 16],
-            align: 8,
-            relocs: vec![(8, vir::Const::Static(id))],
-            mutable: None,
-            ..Default::default()
-        });
-        self.static_map.insert(key, id);
-        id
-    }
-
-    /// The read-only static `bytes`, whose address means nothing (`StaticData::address_free`):
-    /// equal bytes are one static, and the program may have copies of it.
-    pub(super) fn static_bytes(&mut self, bytes: Vec<u8>, align: u32) -> StaticId {
-        let key = (bytes, align);
-        if let Some(&id) = self.static_map.get(&key) {
-            return id;
-        }
-        let id = StaticId(self.statics.len() as u32);
-        self.statics.push(StaticData {
-            bytes: key.0.clone(),
-            align,
-            address_free: true,
-            ..Default::default()
-        });
-        self.static_map.insert(key, id);
-        id
-    }
-
-    /// A read-only `VeltStr` object (not just its bytes) holding `s`, for pointers that must
-    /// outlive any stack frame (e.g. the throw location kept by the runtime). Memoized.
-    pub(super) fn static_str_object(&mut self, s: &str) -> StaticId {
-        if let Some(&id) = self.str_objects.get(s) {
-            return id;
-        }
-        let mut bytes = s.as_bytes().to_vec();
-        if bytes.is_empty() {
-            bytes.push(0);
-        }
-        let text = self.static_bytes(bytes, 1);
-        let mut object = vec![0u8; 24];
-        object[8..16].copy_from_slice(&super::strings::str_w1(s).to_le_bytes());
-        let id = StaticId(self.statics.len() as u32);
-        self.statics.push(StaticData {
-            bytes: object,
-            align: 8,
-            relocs: vec![(0, vir::Const::Static(text))],
-            mutable: None,
-            ..Default::default()
-        });
-        self.str_objects.insert(s.to_string(), id);
-        id
-    }
-
-    /// The string object of `s`, a text that says where in the source something is
-    /// (`StaticData::position`), at `place`. Memoized apart from other strings of that text.
-    pub(super) fn position_object(&mut self, s: &str, place: Option<vir::SrcLoc>) -> StaticId {
-        let key = format!("{POSITION}{s}");
-        if let Some(&id) = self.str_objects.get(&key) {
-            return id;
-        }
-        let text = self.static_bytes(s.as_bytes().to_vec(), 1);
-        let id = StaticId(self.statics.len() as u32);
-        self.statics.push(StaticData {
-            bytes: vir::position_words(s).to_vec(),
-            align: 8,
-            relocs: vec![(0, vir::Const::Static(text))],
-            address_free: true,
-            position: true,
-            place,
-            ..Default::default()
-        });
-        self.str_objects.insert(key, id);
-        id
-    }
+fn lower_profile_wanted() -> bool {
+    std::env::var_os("VELT_LOWER_PROFILE").is_some()
 }

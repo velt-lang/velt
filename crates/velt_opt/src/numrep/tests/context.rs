@@ -80,6 +80,19 @@ fn constant_arguments_bound_a_parameter() {
     );
 }
 
+/// A debug build narrows by it too: what the callers pass is part of what kept code is found by
+/// (`crate::Passed`).
+#[test]
+fn a_debug_build_reads_a_parameters_constants_in_the_calls() {
+    let debug = |other| {
+        let (mut p, _) = param_program(other);
+        crate::optimize(&mut p, crate::OptLevel::None);
+        let g = p.funcs.iter().find(|f| f.symbol == "g").unwrap();
+        format!("{g:?}")
+    };
+    assert_ne!(debug(false), debug(true));
+}
+
 #[test]
 fn an_address_taken_function_has_no_parameter_facts() {
     let (mut p, k) = param_program(false);

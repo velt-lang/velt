@@ -70,7 +70,7 @@ impl FnLower<'_, '_> {
         let leaves_any = (kept
             || self.cx.hir.any_calls_throw()
             || self.cx.hir.proxy_field_errors()
-            || !self.cx.rejecting.is_empty())
+            || self.cx.has_rejecting())
             && self.cx.hir.any_impl().is_some()
             && from == self.cx.any_ty();
         self.own_error(Some(from));
