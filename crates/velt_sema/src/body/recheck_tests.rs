@@ -18,29 +18,30 @@ fn a_closure_name_gives_its_function_and_number() {
 }
 
 /// Notes with the closures `ids`.
-fn closures(ids: &[u32]) -> Lists {
-    Lists {
+fn closures(ids: &[u32], diags: Vec<Diagnostic>) -> Noted {
+    Noted::of(Lists {
+        diags,
         closures: ids.iter().map(|&i| DefId(i)).collect(),
         ..Lists::default()
-    }
+    })
 }
 
 /// How long the lists are when `n` closures were noted.
-fn at(n: usize) -> Lens {
+fn at(n: u32) -> Lens {
     Lens {
         closures: n,
         ..Lens::default()
     }
 }
 
-fn node(d: u32, from: usize, own: &[u32], children: Vec<Node>) -> Node {
+fn node(d: u32, from: u32, own: &[u32], children: Vec<Node>) -> Node {
     Node {
         of: Of::Body(DefId(d), Checked::default()),
         id: d,
         at: at(from),
         defs: (0, 0),
         open: false,
-        lists: closures(own),
+        noted: closures(own, vec![]),
         children,
     }
 }
@@ -71,7 +72,9 @@ fn the_places_of_nested_bodies_are_those_they_were_checked_at() {
 fn a_diagnostic_moves_where_it_is_written_out() {
     fn said(n: &mut Node) {
         let text = |d: &DefId| Diagnostic::error(format!("{}", d.0), velt_common::Span::DUMMY);
-        n.lists.diags = n.lists.closures.iter().map(text).collect();
+        let own = n.noted.closures().to_vec();
+        let ids: Vec<u32> = own.iter().map(|d| d.0).collect();
+        n.noted = closures(&ids, own.iter().map(text).collect());
         n.at.diags = n.at.closures;
         n.children.iter_mut().for_each(said);
     }

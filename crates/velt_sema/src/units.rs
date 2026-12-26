@@ -484,6 +484,9 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     // std's own order: the app's is made anew, over the modules it links.
     cx.module_slots.clear();
     (cx.made, cx.checked) = Default::default();
+    // The unit has them in `Ctx::key_orders`.
+    debug_assert!(cx.rec.type_orders.is_empty());
+    cx.rec.type_orders_at.clear();
     cx.freeze_defs();
     let locked = crate::ownership::locked_of_unit(cx);
     cx.unit_sums.locked = codec::lazy_value::LazyValue::ready(locked);

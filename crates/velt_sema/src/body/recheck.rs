@@ -12,7 +12,7 @@
 //!   (`recheck_parts`), as those of what is made once per program ([`made_once`]) do. The
 //!   closures it created are created again in order, their definitions (and names) reused.
 
-use super::notes::{Checked, Lens, Lists, Made, Node, Of};
+use super::notes::{Checked, Lens, Lists, Made, Node, Noted, Of};
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, RetSource};
 use crate::hir::{Def, DefId};
@@ -30,7 +30,7 @@ pub(crate) use records::{forget_all, made_otherwise, put_back, recorded_at, Body
 #[derive(Clone, Default)]
 pub(crate) struct Frame {
     /// The lists of the check around it.
-    pub(super) saved: Lists,
+    pub(super) saved: Noted,
     /// What was checked meanwhile, and what is made once per program at its first use
     /// ([`made_once`]), in the order they ended.
     pub(super) children: Vec<Node>,
@@ -87,14 +87,14 @@ impl Mark {
 
     /// How many diagnostics the check had then.
     pub(crate) fn diags(&self) -> usize {
-        self.lens.diags
+        self.lens.diags as usize
     }
 
     /// The diagnostics the check since the mark reported itself. Those of the bodies it checked on
     /// demand meanwhile are theirs: a trial doesn't fail for them, and its rollback unchecks those
     /// bodies, whose next check reports them again, or keeps them with what they reported (#4945).
     pub(crate) fn own_diags<'a>(&self, cx: &'a Ctx) -> impl Iterator<Item = &'a Diagnostic> {
-        cx.diags.iter().skip(self.lens.diags)
+        cx.diags.iter().skip(self.diags())
     }
 
     /// Did the check since the mark report a diagnostic of its own ([`Self::own_diags`])?
@@ -147,7 +147,7 @@ impl Mark {
         let closures = drop_notes(cx, &self.lens, &dropped, &kept, true);
         let mut still: Vec<DefId> = vec![];
         for n in &kept {
-            n.each(&mut |n| still.extend(&n.lists.closures));
+            n.each(&mut |n| still.extend(n.noted.closures()));
         }
         renumber(cx, &closures, &still);
         for n in &dropped {
@@ -230,12 +230,15 @@ fn uncheck(cx: &mut Ctx, n: &Node) {
 /// check, not defined again in the same definitions.
 fn drop_notes(cx: &mut Ctx, at: &Lens, dropped: &[Node], kept: &[Node], all: bool) -> Vec<DefId> {
     let own = Lists::since(cx, at);
+    if cx.rechecks.is_empty() {
+        cx.keep_type_orders(at.key_orders as usize, &own.key_orders);
+    }
     cx.type_level.expanded.types.clear(); // Resolved again, what they note is noted again.
     let (mut made, mut closures) = (Made::default(), vec![]);
     for n in dropped {
         n.each(&mut |n| {
-            made.add(&n.lists.made);
-            closures.extend(&n.lists.closures);
+            n.noted.made().into_iter().for_each(|m| made.add(m));
+            closures.extend(n.noted.closures());
         });
     }
     made.add(&own.made);
@@ -406,7 +409,7 @@ fn closure_number(name: &str) -> Option<(&str, u32)> {
 /// A check whose notes are kept apart starts: a body's, a constant's, or of what is made once.
 pub(crate) fn enter(cx: &mut Ctx) {
     let at = cx.checking.len();
-    let saved = Lists::take(cx);
+    let saved = Noted::take(cx);
     cx.rec.frames += 1;
     cx.rechecks.push(Frame {
         saved,
@@ -459,8 +462,8 @@ fn leave(cx: &mut Ctx, mut of: Of) {
         Of::Once => frame.open.is_some(),
         _ => frame.open.is_some_and(|at| at < frame.at),
     };
-    let lists = Lists::take(cx);
-    cut_children(&mut frame.children, Lens::of(&lists));
+    let noted = Noted::take(cx);
+    cut_children(&mut frame.children, noted.lens());
     frame.saved.put(cx);
     let node = Node {
         at: Lens::now(cx),
@@ -468,7 +471,7 @@ fn leave(cx: &mut Ctx, mut of: Of) {
         defs: (frame.defs, cx.info.len()),
         of,
         open,
-        lists,
+        noted,
         children: frame.children,
     };
     let Some(outer) = cx.rechecks.last_mut() else {
@@ -506,6 +509,31 @@ fn done(cx: &mut Ctx, node: Node) {
     // A try outside every body cuts the lists to what they were, and unchecks these.
     cx.checked.push(node.bare());
     node.write_out(cx);
+    // What types say stands behind it, in no body's notes.
+    let orders = std::mem::take(&mut cx.rec.type_orders);
+    cx.add_type_orders(orders);
+    cx.places_done();
+}
+
+impl Ctx<'_> {
+    /// Adds what types say of their keys' order, outside every body ([`RecState::type_orders`]).
+    ///
+    /// [`RecState::type_orders`]: super::recursion::RecState::type_orders
+    pub(crate) fn add_type_orders(&mut self, orders: Vec<(DefId, Vec<u32>)>) {
+        let at = self.key_orders.len();
+        self.rec.type_orders_at.extend(at..at + orders.len());
+        self.key_orders.extend(orders);
+    }
+
+    /// `Ctx::key_orders` was cut to `to`, and `cut` is what stood behind: what types say of it is
+    /// added again.
+    fn keep_type_orders(&mut self, to: usize, cut: &[(DefId, Vec<u32>)]) {
+        let at = std::mem::take(&mut self.rec.type_orders_at);
+        let (before, behind): (Vec<_>, Vec<_>) = at.into_iter().partition(|&i| i < to);
+        self.rec.type_orders_at = before;
+        let orders = behind.iter().filter_map(|i| cut.get(i - to).cloned());
+        self.add_type_orders(orders.collect());
+    }
 }
 
 /// The body being checked reads something whose type is not known yet, as it is being checked

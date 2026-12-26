@@ -340,7 +340,8 @@ impl FnCx<'_, '_> {
         if at.local == crate::key_order::NO_LOCAL {
             return None;
         }
-        self.cx.note_parts_order(&[source.ty], exp);
+        let orders = self.cx.parts_order(&[source.ty], exp);
+        self.cx.key_orders.extend(orders);
         // It has the keys the source's type lacks too, being the same object in JavaScript.
         let kept = match self.cx.ty.kind(source.ty) {
             TyKind::Adt(d, _) if crate::extra_keys::keeps(self.cx, *d) => {
