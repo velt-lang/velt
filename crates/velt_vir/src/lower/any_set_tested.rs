@@ -57,7 +57,7 @@ impl FnLower<'_, '_> {
     }
 
     /// Is `t` a literal type, or a union of them?
-    fn of_literals(&mut self, t: TyId) -> bool {
+    pub(super) fn of_literals(&mut self, t: TyId) -> bool {
         match self.cx.kind(t) {
             TyKind::Literal(_) => true,
             TyKind::Option(x, _) => self.of_literals(x),

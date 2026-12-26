@@ -272,7 +272,9 @@ impl FnLower<'_, '_> {
             } else {
                 self.refuse_kept_nothing(v, fty, false);
                 self.refuse_tested(v, ty, (name, fty));
+                let outer = std::mem::replace(&mut self.field_write, true);
                 let val = self.any_set_value(v, fty);
+                self.field_write = outer;
                 let fp = self.field_place(&vp, ty, i as u32);
                 let order = self.order_before_write(&fp, ty, i as u32);
                 // An optional field that keeps "absent" apart (`a?: T`) is present once written.

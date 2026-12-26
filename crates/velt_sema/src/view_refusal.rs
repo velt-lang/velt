@@ -65,7 +65,7 @@ use crate::any_iface_sites::std_def;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{
-    Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LitValue, LocalDef, StmtKind, TyId, TyKind,
+    Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalDef, StmtKind, TyId, TyKind,
 };
 use crate::key_order::SPREAD_RESULT;
 use crate::object_copies::holders::{Held, Holders};
@@ -393,6 +393,7 @@ impl Ctx<'_> {
             // An optional field can be deleted, unlike one that is always there and may hold
             // `undefined`; of one the object lacks (`None`) a `delete` does nothing.
             let optional = held.iter().find(|f| f.0 == *name).map(|f| f.2);
+            let tag = record.is_none() && self.literal_of(to, name, (*have, fit));
             for w in uses.writes.iter().filter(|w| hit(&w.name)) {
                 let here = match w.at {
                     None => true,
@@ -423,7 +424,8 @@ impl Ctx<'_> {
                 if tested && known.tested.takes(w, (from, to), name) {
                     continue;
                 }
-                if here && !fits {
+                // A tag's, of a value the object's own field can't hold, stops where it is made.
+                if here && !fits && !(tag && !w.delete && w.at != Some(to)) {
                     return false;
                 }
             }
@@ -432,7 +434,7 @@ impl Ctx<'_> {
                 || matches!(fit, Fit::Wide(_)) && self.dynamic(self.view_core(*have)).is_some();
             let through_any = uses.dynamic.iter().any(|n| hit(n));
             // A record takes it by its own check.
-            if record.is_none() && self.literal_of(to, name, (*have, fit)) {
+            if tag {
                 if through_any || uses.writes.iter().any(|w| hit(&w.name)) {
                     known.tested.note((from, to), name);
                 }
@@ -579,23 +581,6 @@ impl Ctx<'_> {
             Some(_) => true,
             None => false,
         })
-    }
-
-    /// Is `t` a literal type, or a union of them, whose values all are of the primitive type
-    /// `of`?
-    pub(crate) fn holds_literals_of(&mut self, of: TyId, t: TyId) -> bool {
-        match self.union_members(t) {
-            Some(members) => members.into_iter().all(|m| self.holds_literals_of(of, m)),
-            None => matches!(
-                (self.ty.kind(of), self.ty.kind(t)),
-                (TyKind::Str, TyKind::Literal(LitValue::Str(_)))
-                    | (TyKind::Bool, TyKind::Literal(LitValue::Bool(_)))
-                    | (
-                        TyKind::Float(_) | TyKind::Int(_),
-                        TyKind::Literal(LitValue::Int(..) | LitValue::Float(..))
-                    )
-            ),
-        }
     }
 
     /// The fields of object type `t`, its type arguments put in, and which are optional.

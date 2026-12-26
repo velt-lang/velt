@@ -420,6 +420,11 @@ impl FnLower<'_, '_> {
             // Node reads any object as a record; Velt's objects of a fixed shape are not one.
             msg.push_str(": only a Record converts to a Record (an object of a fixed shape does not yet, #1219)");
         }
+        if self.field_write && self.of_literals(ty) {
+            // A field an object literal gave one value for good (`{ st: "off" }` as a member of a
+            // union): it has no room for another.
+            msg.push_str(". The object was made with a field for that alone: give it a type whose field takes both, or make a new object");
+        }
         msg
     }
 
