@@ -36,7 +36,9 @@ impl Manifest {
                 velt_vir::tls::TlsCall::of_symbol(t)?;
                 tls.push(t.to_string());
             } else if let Some(t) = line.strip_prefix("static ") {
-                prebuilt::of_static_symbol(t)?;
+                prebuilt::of_static_symbol(t)
+                    .map(|_| ())
+                    .or_else(|| super::entries::word_of(t).map(|_| ()))?;
                 statics.push(t.to_string());
             } else if let Some(f) = line.strip_prefix("held ") {
                 held.push(f.to_string());

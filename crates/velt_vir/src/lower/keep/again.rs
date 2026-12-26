@@ -225,6 +225,7 @@ impl<'h> Cx<'h> {
             literal_order: |at| velt_common::Span => cx.literal_entry(at);
             module_hook: |n| String => cx.lw().module_hook_live(&n);
             needs_drop: |t| TyId => cx.needs_drop(t);
+            new_tags: |from, to| TyId, TyId => cx.lw().new_tags(from, to);
             tracked: |t| TyId => cx.tracked(t);
             object: |t| TyId => cx.obj_agg(t);
             own_clone: |t| TyId => cx.own_clone(t);
@@ -232,6 +233,7 @@ impl<'h> Cx<'h> {
             per_object: |d| DefId => cx.per_object(d);
             prelude_error: |()| () => cx.prelude_error();
             prelude_proxy_ty: |()| () => cx.prelude_proxy_ty();
+            proxy_loaded: |()| () => cx.proxy_loaded;
             reaches_fn: |t| TyId => cx.reaches_fn(t);
             referring_closures: |t| TyId => cx.referring_closures(t);
             refers: |t| TyId => cx.refers(t);
