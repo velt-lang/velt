@@ -2,7 +2,7 @@
 // maps (`anyMap_<name>`) called through `any` (issue #924; any_methods.velt has the strings',
 // numbers' and booleans', and the argument conversions these share).
 
-import { anyArg, anyFnArg, anyIntArg } from "./any_methods";
+import { anyArg, anyComparatorError, anyFnArg, anyIntArg } from "./any_methods";
 import { anyJoin, anyString, anyText } from "./any_text";
 import { anySort } from "./any_array_sort";
 import { anyToKept, hookCall } from "velt/lang/intrinsics";
@@ -98,9 +98,7 @@ export function anyArr_fill<T>(a: T[], args: any[]): any {
 export function anyArr_sort<T>(a: T[], args: any[]): any {
   const f = anyArg(args, 0);
   if (f !== undefined && typeof f !== "function") {
-    panic(
-      `TypeError: The comparison function must be either a function or undefined: ${anyText(f, "")}`,
-    );
+    panic(`TypeError: ${anyComparatorError(f)}`);
   }
   anySort(a, f);
   return a;
