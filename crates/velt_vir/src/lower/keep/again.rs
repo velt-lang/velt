@@ -263,6 +263,7 @@ impl<'h> Cx<'h> {
             variable_hook_writes: |()| () => cx.hook_writes(true);
             held_fn: |at| velt_common::Span => cx.held_fn_at(at);
             narrow_identity: |()| () => cx.narrow_identity();
+            keeps_param: |d, i| DefId, u32 => cx.keeps_param(d, i);
             quiet: |d, level| DefId, u32 => cx.quiet_as(d, level_of(level)?);
             stores: |of| Option<(DefId, Vec<TyId>)> => {
                 let (d, ts) = of?;

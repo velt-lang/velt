@@ -1,5 +1,6 @@
 // Cycles made and dropped in the callback of a lock are given back when it returns; whatever the callback, the
 // lock or the caller still holds stays. `freed` counts objects the cycle collector gave back.
+// requires: unwinding
 import { cycles } from "velt/mem";
 import { catchPanic } from "velt/task";
 
