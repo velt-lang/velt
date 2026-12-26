@@ -1,0 +1,31 @@
+// A static method runs without a value of its class, so it may be where a value of a type that
+// grows without end is made: it is looked at as any function is, also beside an instance method of
+// the same name, and so is a function in it.
+class Node<X> {
+  v: X | null = null;
+  next: Node<{ x: X }> | null = null;
+}
+
+class Host {
+  me: Host | null = null;
+  n: Node<number> | null = null;
+  static run(): void {
+    const h = new Host();
+    h.me = h;
+  }
+  run(): Node<number> | null {
+    return this.n;
+  }
+}
+
+class Later {
+  n: Node<string> | null = null;
+  static later(): () => void {
+    return () => {
+      console.log(new Later().n === null);
+    };
+  }
+}
+
+Host.run();
+Later.later()();

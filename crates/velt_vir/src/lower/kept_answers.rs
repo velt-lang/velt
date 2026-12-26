@@ -76,7 +76,7 @@
 //! - `literal_returns`: never asked in a dev build (apart_returns.rs).
 //! - `glue_slots`: a dev build keeps every table entry (`GlueSlots::keep_all`).
 //! - `lay` but the three above: layouts per type and class hierarchy (`value`, `views`,
-//!   `objs`, `boxes`, `headers`, `extended`, `class_ids`, `class_displays`, `empty_display`,
+//!   `objs`, `boxes`, `headers`, `extended`, `endless`, `class_ids`, `class_displays`, `empty_display`,
 //!   `fn_wrapper_env`, `fn_hidden_wrapper_env`, `array`, `text`,
 //!   `closure`, `dyn_value`, `poll_cx`, `all_wrap`, `settle_wraps`, `race_boxes`, `widen_boxes`,
 //!   `adopt_boxes`, `vtables`, `slot_tables`, `generic_slots`, `drop_memo`, `foreign`).

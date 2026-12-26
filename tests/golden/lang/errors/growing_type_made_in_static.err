@@ -1,0 +1,4 @@
+growing_type_made_in_static.velt:13:
+`Node<X>` refers to itself at a growing type argument (`Node<{ x: X }>`), so a value of `Host` cannot be compiled
+growing_type_made_in_static.velt:25:
+`Node<X>` refers to itself at a growing type argument (`Node<{ x: X }>`), so a value of `Node<string> | null` cannot be compiled
