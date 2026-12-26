@@ -87,6 +87,9 @@
 //!     counts holds or was lent a reference, so `*q` is not 0 there. The LLVM backend says so
 //!     (`llvm.assume`): once a function that returns a share is inlined, the caller's release
 //!     then can't find a count of 1, and the two cancel out.
+//! 17. Rare tests (additive, optional, #7066): `LocalDecl::rare` marks a `Bool` temporary that is
+//!     hardly ever true, as the test of a call's result for an error. A branch on it keeps its
+//!     `then` way out of the hot code. Losing the mark changes no meaning.
 
 mod debug;
 mod display;
@@ -431,6 +434,9 @@ pub struct LocalDecl {
     /// The address of the count word of an object that is alive wherever this is used to count it
     /// up: the count it reads then is at least 1 (invariant 16).
     pub counts_live: bool,
+    /// A test that is hardly ever true (did the call throw?): the way a branch on it takes then is
+    /// laid out of the hot code (invariant 17).
+    pub rare: bool,
 }
 
 impl LocalDecl {
@@ -442,6 +448,7 @@ impl LocalDecl {
             debug: None,
             lent: false,
             counts_live: false,
+            rare: false,
         }
     }
 }

@@ -116,6 +116,30 @@ fn a_wasm_start_calls_velt_main_by_its_name() {
     assert!(entries(&sample(), "x86_64-unknown-linux-gnu").is_empty());
 }
 
+/// The way a branch on a test that is hardly ever true takes then (`LocalDecl::rare`) is weighed as
+/// such; another branch has no weights.
+#[test]
+fn a_rare_tests_branch_has_weights() {
+    let ir_of = |rare: bool| {
+        let mut p = sample();
+        let mut fb = FuncBuilder::internal("tested", &[Bool], Unit);
+        let test = fb.param(0);
+        let (b, yes, no) = (fb.block(), fb.block(), fb.block());
+        let (cond, then, els) = (copy_local(test), yes, no);
+        fb.term(b, Terminator::Branch { cond, then, els });
+        for at in [yes, no] {
+            fb.term(at, Terminator::Return(Operand::Const(Const::Unit, Unit)));
+        }
+        let mut f = fb.finish();
+        f.locals[test.0 as usize].rare = rare;
+        p.funcs.push(f);
+        emit_ir(&p, "x86_64-unknown-linux-gnu").expect("emit_ir")
+    };
+    let weights = "!prof !{!\"branch_weights\", i32 1, i32 2000}";
+    let count = |ir: &str| ir.matches(weights).count();
+    assert_eq!(count(&ir_of(true)), count(&ir_of(false)) + 1);
+}
+
 #[test]
 fn functions_that_never_return_are_cold() {
     // `oob` has no `return` (a panic helper); `fail` returns only its error (`Function::cold`,

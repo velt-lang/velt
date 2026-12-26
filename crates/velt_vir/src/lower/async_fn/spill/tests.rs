@@ -19,6 +19,7 @@ fn func(locals: usize, blocks: Vec<BasicBlock>) -> Function {
         debug: None,
         lent: false,
         counts_live: false,
+        rare: false,
     };
     Function {
         symbol: "t$poll".into(),

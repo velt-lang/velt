@@ -50,6 +50,12 @@ impl Translator<'_, '_> {
             bail!("branch condition must be Bool, found {ty:?}");
         }
         let (then, els) = (self.block(then)?, self.block(els)?);
+        // A test that is hardly ever true (`LocalDecl::rare`).
+        if matches!(cond, Operand::Copy(p) if p.proj.is_empty()
+            && self.function.locals[p.local.0 as usize].rare)
+        {
+            self.builder.set_cold_block(then);
+        }
         self.builder.ins().brif(c, then, &[], els, &[]);
         Ok(())
     }
