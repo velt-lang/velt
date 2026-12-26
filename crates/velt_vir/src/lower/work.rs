@@ -30,9 +30,6 @@ pub(super) enum Work {
     /// `(env: ptr) -> ptr`: the environment of closure `(def, targs)` made safe for another
     /// thread (glue/transfer.rs).
     EnvTransfer(DefId, Vec<TyId>),
-    /// `(slot: ptr)`: what a transfer of closure `(def, targs)` held until it ended, given back,
-    /// or reported when something else holds it still (glue/closure_left.rs).
-    EnvLeft(DefId, Vec<TyId>, super::glue::closure_left::Watched),
     /// `(code, env, out: ptr)`: the function the function value `{ code, env }` leads to through
     /// wrappers, written to `out` (closure/fn_wrappers.rs).
     FnRoot,
@@ -108,6 +105,9 @@ pub(super) enum Work {
     Poll(DefId, Vec<TyId>),
     /// `(state: ptr)` drop function of an async function instance.
     AsyncDrop(DefId, Vec<TyId>),
+    /// `(state: ptr)`: the unstarted state of an async function instance goes to another task
+    /// (async_fn/hand.rs).
+    AsyncHand(DefId, Vec<TyId>),
     /// `(state: ptr)`: request the awaited close of an async generator instance (sets
     /// `CLOSE_BIT`; async_fn/generator.rs).
     AsyncCloseStart(DefId, Vec<TyId>),
@@ -157,6 +157,13 @@ pub(super) enum Work {
     /// `(state: ptr)`: the initializer of module state slots `from..to` (module_state.rs):
     /// the state's own (`0..deferred`), or the root file's slots its `main` initializes.
     ModuleInit(u32, u32),
+    /// `(state: ptr)`: the initializer of one module state slot, in a program for `velt dev`
+    /// alone: `ModuleInit` calls it, and a reload that changed it runs it over the running value
+    /// (module_state.rs, std's module_blocks.velt `takeOver`).
+    ModuleSlot(u32),
+    /// `(out: ptr)`: the value of a constant evaluated at each use, in a program for `velt dev`
+    /// alone (constant_fn.rs).
+    Constant(DefId),
     /// `(state: ptr)`: the module state's drop at exit when a slot is a `weak` module `let`
     /// (weak_globals.rs); otherwise the state tuple's drop glue.
     ModuleDrop,
@@ -207,8 +214,8 @@ impl Cx<'_> {
             | Work::EnvClone(def, _)
             | Work::EnvTrace(def, _)
             | Work::EnvTransfer(def, _)
-            | Work::EnvLeft(def, ..)
             | Work::AsyncDrop(def, _)
+            | Work::AsyncHand(def, _)
             | Work::AsyncCloseStart(def, _)
             | Work::GenThrow(def, _)
             | Work::GenReturn(def, _)

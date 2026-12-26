@@ -38,7 +38,7 @@ impl Rounds {
             let text = self.offer.files.iter().find(|f| f.path == m.path);
             let text = text.unwrap_or_else(|| unreachable!("ICE: no text of `{}`", m.path));
             // It parsed without errors when it was generated.
-            m.ast = velt_syntax::parse_file(m.file, &text.text).0;
+            m.ast = velt_syntax::parse_file(m.file, &text.text).0.into();
             self.sources.push(m);
         }
     }
@@ -57,12 +57,12 @@ pub(super) fn without_ast(m: &SourceModule) -> SourceModule {
         path: m.path.clone(),
         is_std: m.is_std,
         file: m.file,
-        ast: velt_syntax::ast::Module {
+        ast: std::sync::Arc::new(velt_syntax::ast::Module {
             items: vec![],
             span: m.ast.span,
             jsx_import_source: None,
             fn_names: vec![],
-        },
+        }),
         imports: m.imports.clone(),
         jsx_runtime: m.jsx_runtime.clone(),
         lazy_bodies: m.lazy_bodies.clone(),

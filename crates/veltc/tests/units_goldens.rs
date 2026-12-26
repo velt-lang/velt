@@ -774,3 +774,11 @@ fn properties_the_program_defines_are_known_to_std() {
         "lang/proxy_define_property_fixed",
     ]);
 }
+
+/// `o.hasOwnProperty(k)` of an `any` is answered by std's functions, which only lowering calls: the
+/// walk for the code the program has of std's unit left them out, and a program with nothing else
+/// that names them stopped ("calling 'hasOwnProperty' through `any` is not supported", #6581).
+#[test]
+fn an_any_answers_the_methods_of_object_prototype() {
+    run_by_units(&["lang/any_object_proto_tag_written"]);
+}

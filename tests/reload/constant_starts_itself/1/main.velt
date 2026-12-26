@@ -1,0 +1,26 @@
+// A module-level initializer edited while the program runs: it runs again, with those that read what
+// it makes, itself or in a function they call; every other module-level value stays. `/log` lists
+// what ran, `/hits` says whether requests from before the edit are still known. An initializer that throws leaves the old value, and
+// runs again with the next version. (`--exe` mode restarts: everything starts over each time.)
+import { serve } from "http-server";
+import { card, doubled, hits, label, limit, ran, theme } from "./theme";
+
+function handle(path: string): string {
+  hits.push(path);
+  switch (path) {
+    case "/log":
+      return ran.join(" ");
+    case "/hits":
+      return hits.length > 3 ? "kept" : "new";
+    default:
+      return `${card.draw()} ${doubled.n} ${label} ${limit.n} ${theme.names.join("")}`;
+  }
+}
+
+async function main() {
+  const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    return new Response(handle(new URL(req.url).pathname));
+  });
+  console.log(`listening on ${server.port}`);
+  await sleep(1000000000);
+}

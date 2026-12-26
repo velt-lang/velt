@@ -1,0 +1,6 @@
+box 1 - 1 1 b
+crate 3 t 1 3 b
+crate 3 t 2 3 crate
+inner 4 - 2 4 crate
+counted c v h
+1 s x4 d,o x9 s

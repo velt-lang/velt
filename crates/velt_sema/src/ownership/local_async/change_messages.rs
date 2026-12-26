@@ -8,7 +8,7 @@ use crate::hir::{Callee, DefId, Expr, ExprKind as E, StmtKind as S, TyId, TyKind
 use crate::ownership::MUST_STAY;
 
 use super::changes::in_library;
-use super::labels::qualified_name;
+use super::fn_names::qualified_name;
 use super::labels::share_fix;
 use super::record::any_writer;
 use super::Crossing;
@@ -130,7 +130,7 @@ pub(super) fn text(cx: &Ctx, names: &[String], e: &Expr) -> String {
                         ..
                     },
                 ..
-            })) => match super::labels::callee_name(cx, *d) {
+            })) => match super::fn_names::callee_name(cx, *d) {
                 Some((name, _)) => format!("{name}()"),
                 None => "…".to_string(),
             },

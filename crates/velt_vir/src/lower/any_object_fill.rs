@@ -434,7 +434,8 @@ impl FnLower<'_, '_> {
             || (self.cx.boxing.proxies_anywhere.get() && !viewless)
             || self.record_fill >= super::any_record::FILL_DEPTH
             || !(a.kind == hir::AdtKind::Anon || value)
-            || a.fields.is_empty()
+            // An `{}` where the program reads all of its keys (extra_keys.rs).
+            || (a.fields.is_empty() && self.cx.extras_slot(ty).is_none())
             || (a.fields.iter().enumerate())
                 .any(|(i, f)| f.name.starts_with('#') && (i, f.name.as_str()) != (0, "#call"))
             || self.prelude_record(ty).is_some())

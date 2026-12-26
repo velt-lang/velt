@@ -105,8 +105,8 @@ fn blank(file: velt_common::FileId) -> crate::SourceModule {
         extra: false,
         worker_class: Default::default(),
         file,
-        ast: velt_syntax::parse_file(file, "").0,
-        imports: vec![],
+        ast: velt_syntax::parse_file(file, "").0.into(),
+        imports: Default::default(),
         jsx_runtime: None,
         lazy_bodies: Default::default(),
     }
@@ -135,7 +135,7 @@ fn load(src: &str) -> programs::Loaded {
             extra: false,
             worker_class: Default::default(),
             file,
-            ast,
+            ast: ast.into(),
             imports: (import.into_iter())
                 .map(|(spec, path)| (spec.to_string(), path.to_string()))
                 .collect(),
@@ -151,7 +151,7 @@ fn load(src: &str) -> programs::Loaded {
         .collect();
     let mut index = crate::SourceModule {
         path: super::make::PRELUDE.to_string(),
-        imports: prelude,
+        imports: prelude.into(),
         ..blank(l.sm.add("index.velt", String::new()))
     };
     index.is_std = true;

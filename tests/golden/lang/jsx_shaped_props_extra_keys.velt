@@ -1,0 +1,49 @@
+// @jsxImportSource ./_jsx_props
+// check: no leaks
+// An object spread into an element whose other names are written: the keys that its type lacks
+// come with it, in its place, so the props are not one shape that the written names give.
+type At = { title: string };
+
+const order: string[] = [];
+
+function log<T>(name: string, v: T): T {
+  order.push(name);
+  return v;
+}
+
+function hidden(more: object): At {
+  return Object.assign({ title: "a title of its own" }, more) as any as At;
+}
+
+function Comp(props: { a?: number; title?: string; z?: unknown; children?: any }): string {
+  return "never called by this runtime";
+}
+
+function main() {
+  const at = hidden({ extra: 1, list: [1, 2] });
+  // Before and after it, and on both sides.
+  console.log(<div a={1} {...at} />);
+  console.log(<div {...at} z={2} />);
+  console.log(<div a={1} {...at} z={2} />);
+  // A written name that the object keeps hidden, and one its type has.
+  console.log(<div extra="before" {...at} />);
+  console.log(<div {...at} extra="after" title="after" />);
+  console.log(
+    <Comp a={log("a", 1)} {...log("at", hidden({ a: 7, b: 8 }))} key="k" z={log("z", 3)}>
+      text
+    </Comp>,
+  );
+  console.log(order.join());
+  // Two of them, and one with nothing more.
+  console.log(<div {...at} between={0} {...hidden({ extra: 3, more: 4 })} />);
+  const plain: At = { title: "plain" };
+  console.log(<div a={1} {...plain} z={2} />, <div {...hidden({})} z={2} />);
+  // In a loop: the keys are another object's each time.
+  for (let i = 0; i < 3; i++) {
+    console.log(
+      <div n={i} {...hidden(i % 2 === 0 ? { even: i } : { odd: i, z: "hidden" })} z={i} />,
+    );
+  }
+}
+
+main();

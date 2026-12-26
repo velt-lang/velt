@@ -1,0 +1,38 @@
+// The closure gives a list it captured to a function with a callback that changes each element.
+class Counter {
+  n = 0;
+
+  up(): void {
+    this.n += 1;
+  }
+}
+
+function bump(c: Counter): void {
+  c.up();
+}
+
+function each(all: Counter[], f: (c: Counter) => void): void {
+  for (const c of all) {
+    f(c);
+  }
+}
+
+async function use(p: Promise<number, any>): Promise<void> {
+  try {
+    await p;
+  } catch (e) {
+    await (e as any)();
+  }
+}
+
+async function main(): Promise<void> {
+  const all = [new Counter()];
+  const later = async (): Promise<void> => {
+    each(all, bump);
+  };
+  await spawn(use(Promise.reject<number>(later as any)));
+  await later();
+  console.log("lost", all[0]!.n);
+}
+
+await main();

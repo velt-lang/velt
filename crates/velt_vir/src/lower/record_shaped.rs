@@ -46,6 +46,11 @@ impl Cx<'_> {
         yes
     }
 
+    /// May any record of the program be shaped?
+    pub(super) fn has_record_shapes(&self) -> bool {
+        !self.boxing.record_shaped.is_empty()
+    }
+
     /// The shaped types implied by this pass's facts.
     pub(super) fn close_record_shaped(&mut self, next: &mut super::boxing::Boxing) {
         let targets = self.facts.record_shaped_targets.iter().copied();

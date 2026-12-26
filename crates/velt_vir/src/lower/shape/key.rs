@@ -245,6 +245,7 @@ impl Cx<'_> {
             // pointer array (`any as Ptr<T>[]`); this keeps the two apart once more is shared.
             self.c_pointer(t),
             self.tracked(t),
+            self.read_builds(t),
         ];
         answers
             .iter()

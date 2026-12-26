@@ -226,6 +226,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let bx = self.cx.gen_box(def, targs, info);
         let gty = self.cx.gen_class_ty(def, targs);
         self.cx.note_gen_frame(gty, def, targs);
+        self.note_generator(def, false);
         let size = self.cx.aggs[bx.0 as usize].size;
         let obj = match (self.cx.gen_lead(def, targs, info), self.cx.counted(gty)) {
             (None, true) => self.counted_alloc(Ty::Agg(bx)),

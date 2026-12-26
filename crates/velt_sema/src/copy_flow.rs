@@ -22,7 +22,8 @@ use crate::visit_ref::{self as visit, Visit};
 /// Where an object value may come from or go to.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) enum Store {
-    /// A local or parameter of a function (`DefId(u32::MAX)`: a constant's initializer).
+    /// A local or parameter of a function (`DefId(u32::MAX)`: a constant's or a field's
+    /// initializer).
     Local(DefId, LocalId),
     /// What a function returns.
     Ret(DefId),
@@ -32,7 +33,7 @@ pub(crate) enum Store {
     Copy(u32),
 }
 
-/// The function a constant's initializer is evaluated in, for [`Store::Local`].
+/// The function a constant's or a field's initializer is evaluated in, for [`Store::Local`].
 pub(crate) const GLOBAL: DefId = DefId(u32::MAX);
 
 /// The copies of a program (`Copies::copies`): the index of each, by the span of the object literal
@@ -176,6 +177,7 @@ pub(crate) fn keeps_nothing(i: Intrinsic) -> bool {
             | Intrinsic::KeepsKeys
             | Intrinsic::KeptKey
             | Intrinsic::SpreadClaims
+            | Intrinsic::SpreadExtra
             | Intrinsic::IsExactClass
             | Intrinsic::AnyReflectInfo
             | Intrinsic::AnyReflectCount
@@ -284,6 +286,16 @@ impl Edges<'_> {
             if self.seen.insert((s, to)) {
                 self.to.entry(s).or_default().push(to);
             }
+        }
+    }
+
+    /// The defaults of method `d`'s parameters: a call through `any` fills them in with no code
+    /// yet that says so (`any_defaults::default_entry`).
+    fn defaults(&mut self, cx: &Ctx, d: DefId) {
+        let params = self.params;
+        for (e, l) in defaults_of(cx, d, params) {
+            visit::expr(e, self);
+            self.flow(e, Store::Local(d, l));
         }
     }
 
@@ -423,6 +435,18 @@ impl Visit for Finder<'_> {
     }
 }
 
+/// The defaults of `d`'s parameters, each with the parameter's variable.
+fn defaults_of<'a>(
+    cx: &'a Ctx,
+    d: DefId,
+    params: &FxHashMap<DefId, Vec<LocalId>>,
+) -> Vec<(&'a Expr, LocalId)> {
+    let locals = params.get(&d).into_iter().flatten().rev();
+    (cx.fn_info(d).params.iter().rev().zip(locals))
+        .filter_map(|(p, &l)| Some((p.default.as_ref()?, l)))
+        .collect()
+}
+
 /// Where each copy may go.
 pub(crate) struct CopyFlow {
     /// The stores each copy reaches (`None`: the heap among them).
@@ -446,13 +470,11 @@ impl CopyFlow {
         let index = CopyIndex::new(copies.iter().copied());
         let inits: Vec<&Expr> = crate::body::lazy_std::walked(cx, cx.info.len())
             .into_iter()
-            .filter_map(|i| match &cx.info[i] {
-                crate::defs::DefInfo::Global(g) => g.init.as_ref(),
-                _ => None,
-            })
+            .flat_map(|i| crate::inst_sites::inits_of(&cx.info[i]))
             .collect();
         let mut params: FxHashMap<DefId, Vec<LocalId>> = FxHashMap::default();
         let mut captures: Vec<(DefId, LocalId, LocalId)> = vec![];
+        let mut methods: Vec<DefId> = vec![];
         let mut find = Finder {
             f: GLOBAL,
             copies: &index,
@@ -468,11 +490,15 @@ impl CopyFlow {
                 // Methods may be called virtually or through an interface.
                 if f.self_ty.is_some() {
                     find.out.values.insert(d);
+                    methods.push(d);
                 }
             }
         }
         find.f = GLOBAL;
         inits.iter().for_each(|e| visit::expr(e, &mut find));
+        for &d in &methods {
+            (defaults_of(cx, d, &params).into_iter()).for_each(|(e, _)| visit::expr(e, &mut find));
+        }
         let places = find.out;
         // A closure's captures are its enclosing function's variables: both ways. The
         // enclosing function is found from the closure expression.
@@ -508,6 +534,7 @@ impl CopyFlow {
                     visit::expr(e, edges);
                     edges.flow(e, Store::Heap);
                 }
+                methods.iter().for_each(|&d| edges.defaults(cx, d));
             } else if let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] {
                 visit::block(&f.body.block, edges);
                 if let Some(v) = &f.body.block.value {

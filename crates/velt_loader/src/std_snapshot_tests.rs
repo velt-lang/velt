@@ -103,7 +103,7 @@ fn core(l: &Loaded, sm: &SourceMap) -> (String, String) {
 /// `m`'s AST with the function bodies the load kept encoded (`velt_sema::lazy_bodies`) put back:
 /// what the check reads of it.
 pub(super) fn whole(m: &velt_sema::SourceModule) -> velt_syntax::ast::Module {
-    let mut ast = m.ast.clone();
+    let mut ast = (*m.ast).clone();
     for item in &mut ast.items {
         if let velt_syntax::ast::ItemKind::Function(f) = &mut item.kind {
             if let Some(kept) = m.lazy_bodies.at(f.body.span.lo) {
