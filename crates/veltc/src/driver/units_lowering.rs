@@ -114,12 +114,20 @@ fn load_where_it_pays(
         sess.units_unserved = None;
     };
     let note = units_pay::Note::of(opts, scope);
+    let pays = |sess: &mut Session, scope: &CheckScope, loaded: &velt_loader::Loaded| {
+        let mut note = note.clone();
+        // What a check's note tells of rounds is of one unit, whose key only a load tells.
+        if units_pay::asks_rounds(scope, loaded) {
+            note = note.of_std(super::units_key::units_std_key(sess, &by_units, loaded));
+        }
+        units_pay::pays(sess, scope, &note, loaded)
+    };
     if units_pay::loads_for_unit(opts, scope, &note) {
         // Loaded for the unit at once. What it reports it reports again below, as the load of a
         // whole-program check does.
         let loaded = load(sess, opts, &by_units);
         if let (Ok(loaded), None) = (loaded, sess.units_unserved) {
-            if units_pay::pays(sess, scope, &note, &loaded) {
+            if pays(sess, scope, &loaded) {
                 *scope = by_units;
                 return Ok(loaded);
             }
@@ -129,7 +137,7 @@ fn load_where_it_pays(
     }
     let loaded = load(sess, opts, scope)?;
     // One with syntax errors ends at them: nothing of it is checked.
-    if sess.has_errors() || !units_pay::pays(sess, scope, &note, &loaded) {
+    if sess.has_errors() || !pays(sess, scope, &loaded) {
         return Ok(loaded);
     }
     if !served(sess, &by_units, &loaded) {
