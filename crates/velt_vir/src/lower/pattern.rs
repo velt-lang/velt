@@ -81,7 +81,7 @@ impl FnLower<'_, '_> {
     /// `place.f` does (`proxy_read_at`; the value is borrowed from a slot of the scope).
     fn pat_field(&mut self, place: &Place, ty: TyId, index: u32) -> Place {
         self.cx.note_proxy_read(ty, index);
-        if !self.cx.proxiable(ty) {
+        if !self.cx.trapped_field(ty, index) {
             return self.field_place(place, ty, index);
         }
         let hop = self.retained_hop(place, ty);
