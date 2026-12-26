@@ -183,7 +183,7 @@ impl FnLower<'_, '_> {
             _ => ty,
         };
         let field = match self.cx.kind(base) {
-            TyKind::Adt(..) => self.cx.adt_field_tys(base)[index as usize],
+            TyKind::Adt(..) => self.cx.fields_of(base)[index as usize],
             TyKind::Tuple(es) => es[index as usize],
             _ => return false,
         };

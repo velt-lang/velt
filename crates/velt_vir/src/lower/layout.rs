@@ -113,6 +113,8 @@ pub(super) struct Layouts {
     pub(super) slot_tables: FxHashMap<(u32, TyId, u32), crate::vir::StaticId>,
     pub(super) generic_slots: FxHashMap<super::glue::SlotKey, super::glue::GenericSlot>,
     pub(super) drop_memo: FxHashMap<TyId, bool>,
+    /// `Cx::fields_of` per type.
+    pub(super) fields_of: FxHashMap<TyId, std::rc::Rc<[TyId]>>,
     /// `Cx::tracked` per type.
     pub(super) tracked_memo: FxHashMap<TyId, bool>,
     /// Memoized `collected` answers, by hierarchy (boxing/cycles.rs).
@@ -287,17 +289,17 @@ impl Cx<'_> {
     /// VIR field index of HIR field `i` of a struct/tuple value or class object `t` (after the
     /// vtable pointer, skipping `void` fields). Meaningless for a `void` field itself.
     pub(super) fn vir_field(&mut self, t: TyId, i: u32) -> u32 {
-        let (tys, base) = match self.kind(t) {
-            TyKind::Tuple(es) => (es, self.tuple_view_base(t)),
+        let (tys, base): (std::rc::Rc<[TyId]>, u32) = match self.kind(t) {
+            TyKind::Tuple(es) => (es.into(), self.tuple_view_base(t)),
             TyKind::Adt(d, _) if self.is_class(t) => {
                 let mut base = self.obj_field_base(t);
                 // Past the key order record (class_order.rs).
                 if let Some(rec) = self.class_record(d).filter(|r| i as usize >= r.after) {
                     base += rec.words;
                 }
-                (self.adt_field_tys(t), base)
+                (self.fields_of(t), base)
             }
-            TyKind::Adt(..) => (self.adt_field_tys(t), 0),
+            TyKind::Adt(..) => (self.fields_of(t), 0),
             k => ice(format_args!("field of {k:?}")),
         };
         // Past the fields: a struct's presence flags (`Cx::part_types`, `Cx::presence_slot`),
