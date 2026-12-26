@@ -1,7 +1,7 @@
 //! What an `await` takes out of the result of a promise that settled: its value, or the error it rejected
 //! with, which goes on as a throw.
 
-use velt_sema::hir::{TyId, TyKind};
+use velt_sema::hir::{self, TyId, TyKind};
 
 use crate::lower::operand::proj;
 use crate::lower::{unit, FnLower};
@@ -52,6 +52,26 @@ impl FnLower<'_, '_> {
                 Ty::Unit => unit(),
                 vt => self.own_value(Operand::Copy(proj(&base, Proj::Deref(vt))), ret),
             },
+        }
+    }
+
+    /// Does the promise `e` gives surely fulfill, though others of its type reject? What an `await` of
+    /// it throws is nothing by the same rule (can_throw/scan.rs `awaited`).
+    pub(super) fn fulfills(&mut self, e: &hir::Expr) -> bool {
+        use hir::{Callee, ExprKind as E, Intrinsic as I};
+        let E::Call { callee, args } = &e.kind else {
+            return false;
+        };
+        match (callee, args.as_slice()) {
+            (Callee::Def(d, _), _) if self.cx.is_async_fn(*d) => self.calm_call(e),
+            (Callee::Def(d, _), _) => matches!(self.cx.hir.def(*d),
+                hir::Def::ExternFn(x) if x.is_async && x.host.is_none()),
+            (Callee::Intrinsic(I::Sleep | I::YieldNow | I::PromiseAt), _) => true,
+            (Callee::Intrinsic(I::PromiseAll | I::PromiseRace), [ps]) => match &ps.kind {
+                E::ArrayLit(ps) | E::Tuple(ps) => ps.iter().all(|p| self.fulfills(p)),
+                _ => false,
+            },
+            _ => false,
         }
     }
 }

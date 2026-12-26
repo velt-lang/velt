@@ -119,7 +119,7 @@ impl FnLower<'_, '_> {
             let fut = self.take_promise(inner);
             return self.await_heap(fut, leaf);
         }
-        let calm = self.calm_call(inner);
+        let calm = self.fulfills(inner);
         let fut = self.take_promise(inner);
         self.await_heap_of(fut, pty, calm)
     }
