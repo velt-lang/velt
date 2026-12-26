@@ -310,11 +310,6 @@ const KNOWN: &[(&str, Kind)] = &[
     ("golden/lang/nested_fn_before_local.velt", Kind::Rounds),
     ("golden/lang/object_type_generic_alias_rejects.velt", Kind::Rounds),
     ("golden/lang/object_type_two_places_rejects.velt", Kind::Rounds),
-    // The promise of a rejected `any` is started by another function of std's (#7271).
-    (
-        "golden/lang/rejected_closure_object_panics.velt",
-        Kind::Vir("static# align= \" at std/lang/hooks/sched.velt::\""),
-    ),
 ];
 
 /// Where the VIR starts in what [`vir`] returns for a program that builds.

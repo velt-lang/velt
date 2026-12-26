@@ -1,0 +1,259 @@
+// Code with a body of its own that a shared `read` runs counts what the lock holds as the callback does:
+// generators, accessors, field initializers, callbacks of std, conversions, dispose. Each is run by
+// readers beside each other, with a writer in between.
+class Item {
+  constructor(public n: number) {}
+}
+
+type Store = { items: Item[]; byId: Map<number, Item> };
+type Locked = shared<RwLock<Store>>;
+
+// Shares the item four times, and lets go of it.
+function use(x: Item): number {
+  const a = [x, x];
+  const b = a[0]!;
+  a.push(b);
+  const c = [a, a];
+  return c.length + (b.n >= 0 ? 0 : 1);
+}
+
+function* steps(x: Item): Generator<number> {
+  const a = [x, x];
+  yield a.length;
+  yield use(x);
+}
+
+function* each(xs: Item[]): Generator<Item> {
+  const kept = [...xs];
+  try {
+    for (const x of xs) {
+      const y = x;
+      yield y;
+    }
+  } finally {
+    use(kept[0]!);
+  }
+}
+
+function* inner(xs: Item[]): Generator<Item> {
+  const kept = [xs[0]!, xs[1]!];
+  yield* each(xs);
+  yield* kept;
+}
+
+class Bag {
+  constructor(public xs: Item[]) {}
+  *[Symbol.iterator](): Generator<Item> {
+    for (const x of this.xs) {
+      const y = [x, x];
+      yield y[1]!;
+    }
+  }
+}
+
+class Steps implements Iterator<Item> {
+  i = 0;
+  constructor(public xs: Item[]) {}
+  next(): IteratorResult<Item> {
+    if (this.i >= this.xs.length) {
+      return { done: true, value: undefined };
+    }
+    const x = this.xs[this.i++]!;
+    use(x);
+    return { done: false, value: x };
+  }
+  [Symbol.iterator](): Steps {
+    return this;
+  }
+}
+
+class Pair {
+  first: Item[];
+  second: Item[] = [];
+  constructor(public x: Item) {
+    this.first = [x, x];
+    this.second.push(x);
+  }
+  get both(): Item[] {
+    return [this.x, this.x];
+  }
+  set both(v: Item[]) {
+    this.x = v[1]!;
+    use(this.x);
+  }
+  static two(x: Item): Item[] {
+    return [x, x];
+  }
+  toJSON(): number {
+    return use(this.x);
+  }
+  toString(): string {
+    return "" + use(this.x);
+  }
+  valueOf(): number {
+    return use(this.x);
+  }
+  [Symbol.dispose](): void {
+    use(this.x);
+  }
+}
+
+class Wide extends Pair {
+  third: Item[] = [...this.first];
+}
+
+function defaults(x: Item, a: Item[] = [x, x], n: number = use(x)): number {
+  return a.length + n;
+}
+
+function run(kind: number, d: Store, i: number): number {
+  const x = d.items[i % 3]!;
+  let s = 0;
+  switch (kind) {
+    case 0:
+      for (const n of steps(x)) {
+        s += n;
+      }
+      return s;
+    case 1: {
+      const g = steps(x);
+      s += g.next().value ?? 0;
+      return s + (g.next().value ?? 0);
+    }
+    case 2:
+      for (const y of each(d.items)) {
+        s += use(y);
+      }
+      return s;
+    case 3:
+      for (const y of each(d.items)) {
+        s += use(y);
+        break;
+      }
+      return s;
+    case 4:
+      return [...each(d.items)].length;
+    case 5:
+      for (const y of inner(d.items)) {
+        s += use(y);
+      }
+      return s;
+    case 6:
+      for (const y of new Bag(d.items)) {
+        s += use(y);
+      }
+      return s;
+    case 7:
+      for (const y of new Steps(d.items)) {
+        s += use(y);
+      }
+      return s;
+    case 8: {
+      const o = new Pair(x);
+      s += o.both.length;
+      o.both = [d.items[1]!, d.items[2]!];
+      return s + use(o.x);
+    }
+    case 9: {
+      const o = new Wide(x);
+      return o.third.length + use(o.third[1]!) + Pair.two(x).length;
+    }
+    case 10:
+      s +=
+        d.items
+          .map((y) => [y])
+          .flat()
+          .filter((y) => use(y) > 0).length;
+      return s + d.items.reduce((a, y) => a + use(y), 0);
+    case 11:
+      d.byId.forEach((y) => {
+        s += use(y);
+      });
+      return s + [...d.byId.values()].map((y) => use(y)).length;
+    case 13:
+      return [...d.items].sort((a, b) => use(a) - use(b) + b.n - a.n).length;
+    case 14:
+      return "xay".replaceAll("a", () => "" + use(x)).length;
+    case 15:
+      return JSON.stringify([new Pair(x), new Pair(x)]).length;
+    case 16: {
+      const o = new Pair(x);
+      return `${o}`.length + +o;
+    }
+    case 17: {
+      using o = new Pair(x);
+      return o.first.length;
+    }
+    default:
+      return defaults(x) + defaults(x, [x]);
+  }
+}
+
+async function work(m: Locked, kind: number): Promise<number> {
+  let done = 0;
+  for (let i = 0; i < 300; i++) {
+    if (kind === 12) {
+      done += m.read(
+        (d) => d.byId
+          .values()
+          .drop(1)
+          .flatMap((y) => [y, y])
+          .reduce((a, y) => a + use(y), 0),
+      );
+    } else {
+      done += m.read((d) => run(kind, d, i));
+    }
+    if (i % 60 === 0) {
+      m.write((d) => {
+        d.items[i % 3] = new Item(i);
+        d.byId.set(i % 3, new Item(i));
+      });
+      await Promise.resolve();
+    }
+  }
+  return done;
+}
+
+async function main(): Promise<void> {
+  const kinds = [
+    "generator",
+    "next",
+    "elements",
+    "left early",
+    "spread",
+    "yield*",
+    "generator method",
+    "iterator",
+    "accessors",
+    "initializers",
+    "array callbacks",
+    "map callbacks",
+    "iterator helpers",
+    "sort",
+    "replace",
+    "toJSON",
+    "conversions",
+    "dispose",
+    "defaults",
+  ];
+  for (let kind = 0; kind < kinds.length; kind++) {
+    const items = [new Item(0), new Item(1), new Item(2)];
+    const byId = new Map([
+      [0, new Item(0)],
+      [1, new Item(1)],
+      [2, new Item(2)],
+    ]);
+    const m = shared(new RwLock<Store>({ items, byId }));
+    const tasks: Promise<number>[] = [];
+    for (let k = 0; k < 6; k++) {
+      tasks.push(spawn(work(m, kind)));
+    }
+    let done = 0;
+    for (const t of tasks) {
+      done += await t;
+    }
+    console.log(kinds[kind], done, m.read((d) => d.items.length + d.byId.size));
+  }
+}
+
+await main();
