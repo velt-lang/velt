@@ -26,7 +26,8 @@ mod places;
 mod records;
 pub(in crate::body) use places::ListPlaces;
 pub(crate) use records::{
-    forget_all, made_otherwise, put_back, record, record_global, recorded_at, BodyRecord,
+    forget_all, forget_notes, forget_places, generator_values_in, made_otherwise, put_back, record,
+    record_global, recorded_at, Bodies, BodyRecord,
 };
 
 /// One body being checked (`Ctx::rechecks`, innermost last).

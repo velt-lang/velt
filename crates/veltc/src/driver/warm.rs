@@ -67,6 +67,7 @@ fn reload_options(opts: &BuildOptions) -> velt_sema::CheckOptions {
         check_only: false,
         make_std_known: false,
         entry_world: false,
+        keep_finished: false,
     }
 }
 
@@ -122,6 +123,7 @@ fn warm_inner(
             sess.diagnostics.truncate(said);
             found = reparsed(sess, opts, kept, cold_files, &edited, sema_opts, false);
         }
+        sess.checked_alone = kept.checked_alone();
         match found {
             Fast::Checked(checked, edited_files, edited) => {
                 sess.record("sema (warm)", t);

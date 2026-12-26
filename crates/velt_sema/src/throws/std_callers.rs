@@ -94,7 +94,8 @@ impl Grown {
         let raised = &cx.unit_sums.raised.throws;
         Grown {
             groups: dispatched,
-            functions: raised.keys().chain(&cx.unit_glue).any(|&d| function(cx, d)),
+            functions: (raised.keys().chain(&cx.unit_glue))
+                .any(|&d| cx.global(d).is_none() && function(cx, d)),
             any_calls: cx.any_calls_flagged(),
         }
     }

@@ -97,6 +97,7 @@ fn check_recovering_once(
         check_only: scope.check_only,
         make_std_known: false,
         entry_world: false,
+        keep_finished: false,
     };
     // The std modules the check demands are served as for a program that loaded cleanly
     // (`sema_stage`): the load left them to the check (#3150).

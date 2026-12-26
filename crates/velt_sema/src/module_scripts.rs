@@ -96,7 +96,8 @@ fn declare_one(cx: &mut Ctx, m: usize, script: &ast::FnDecl) {
                 .with_note("start it from a function that the program calls"),
             );
         }
-        if !work.is_empty() {
+        // A reload checks edited functions over a program that has its slots (`crate::kept_unit`).
+        if !work.is_empty() || declared(cx, f) {
             return;
         }
         let call = hir::Expr {
@@ -134,6 +135,17 @@ fn declare_one(cx: &mut Ctx, m: usize, script: &ast::FnDecl) {
         let g = cx.alloc_def(span, DefInfo::Global(Box::new(global)));
         cx.module_scripts.push(g);
     }
+}
+
+/// Has the program a slot that runs `f`?
+fn declared(cx: &Ctx, f: DefId) -> bool {
+    let runs = |g: &DefId| {
+        let init = cx.global(*g).and_then(|g| g.init.as_ref());
+        init.is_some_and(
+            |e| matches!(&e.kind, E::Call { callee: Callee::Def(d, _), .. } if *d == f),
+        )
+    };
+    cx.module_scripts.iter().any(runs)
 }
 
 /// Where the body of `f` (not the closures it makes) starts asynchronous work, outermost

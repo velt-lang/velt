@@ -11,6 +11,7 @@ use crate::driver::{self, BuildOptions, Session};
 
 use super::warm_harness::{mutate, Rng};
 
+mod alone;
 mod bodies;
 mod c_constants;
 mod copied_constants;
@@ -23,6 +24,7 @@ mod plain_tuples;
 mod readers;
 mod same_types;
 mod std_modules;
+mod two;
 
 use differential::{edit, refused, reloads, write, Differential, Reload};
 

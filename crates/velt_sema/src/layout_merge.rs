@@ -9,6 +9,8 @@
 //! after `finalize::build_defs`, before `crate::readonly::erase` replaces the types by their
 //! twins.
 
+use std::sync::Arc;
+
 use rustc_hash::FxHashMap;
 
 use crate::ctx::Ctx;
@@ -153,9 +155,9 @@ pub(crate) fn merge(cx: &mut Ctx) {
             _ => None,
         })
         .collect();
+    let places = Arc::new(Places { remap, field_tys });
     let mut r = Renumber {
-        remap: &remap,
-        field_tys: &field_tys,
+        places: &places,
         ty: &cx.ty,
     };
     for def in cx.defs.iter_mut().flatten() {
@@ -165,6 +167,22 @@ pub(crate) fn merge(cx: &mut Ctx) {
             Def::Adt(a) => a.inits_mut().for_each(|d| visit::expr(d, &mut r)),
             _ => {}
         }
+    }
+    cx.for_reload.places = Some(places);
+}
+
+/// Where the fields of the program's widened object types are ([`merge`]), for a reload to give the
+/// functions it checks again the same (`crate::kept_unit`).
+pub(crate) struct Places {
+    remap: FxHashMap<DefId, Remap>,
+    /// Per layout, the types of its fields.
+    field_tys: FxHashMap<DefId, Vec<TyId>>,
+}
+
+impl Places {
+    /// What renumbers code by them ([`merge`]), with the types of the program it is in.
+    pub(crate) fn renumber<'a>(&'a self, ty: &'a crate::types::Types) -> impl VisitMut + 'a {
+        Renumber { places: self, ty }
     }
 }
 
@@ -211,8 +229,7 @@ fn field_names(cx: &Ctx, d: DefId) -> Vec<String> {
 }
 
 struct Renumber<'a> {
-    remap: &'a FxHashMap<DefId, Remap>,
-    field_tys: &'a FxHashMap<DefId, Vec<TyId>>,
+    places: &'a Places,
     ty: &'a crate::types::Types,
 }
 
@@ -224,7 +241,7 @@ impl Renumber<'_> {
             _ => t,
         };
         match self.ty.kind(t) {
-            TyKind::Adt(d, _) => self.remap.get(d),
+            TyKind::Adt(d, _) => self.places.remap.get(d),
             _ => None,
         }
     }
@@ -245,10 +262,10 @@ impl VisitMut for Renumber<'_> {
                 fields,
                 ..
             } => {
-                let Some(r) = self.remap.get(def) else {
+                let Some(r) = self.places.remap.get(def) else {
                     return;
                 };
-                let tys = &self.field_tys[&r.layout];
+                let tys = &self.places.field_tys[&r.layout];
                 let mut slots: Vec<Option<Expr>> = (0..tys.len()).map(|_| None).collect();
                 for (i, f) in std::mem::take(fields).into_iter().enumerate() {
                     match r.at.get(i).and_then(|&k| slots.get_mut(k as usize)) {

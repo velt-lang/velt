@@ -281,7 +281,8 @@ impl FnCx<'_, '_> {
 
 /// `Program::array_methods_open` and `Program::any_call_names`.
 pub(crate) fn finish(cx: &mut Ctx) -> (bool, Vec<String>) {
-    let mut names = std::mem::take(&mut cx.method_facts.call_names);
+    // A copy: a reload that checks its functions alone starts from this program's (`kept_unit`).
+    let mut names = cx.method_facts.call_names.clone();
     if !cx.loads_adt("Proxy") {
         return (false, names.into_iter().collect());
     }

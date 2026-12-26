@@ -82,7 +82,7 @@ const ACCESSORS: &str = "<accessors>";
 const WALKED: &str = "<walked>";
 
 /// The functions that may move elements ([module docs](self)), by name.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub(crate) struct Movers {
     /// The names of the program's functions, and whether each may.
     fns: FxHashMap<String, bool>,

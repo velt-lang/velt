@@ -36,6 +36,9 @@ pub(super) struct Differential {
     /// then the one of the text as written. Otherwise they have the kept build's, as names the
     /// compiler makes (`<generator@1704>`) hold the offsets the room changes.
     pub(super) roomless: bool,
+    /// Whether the last warm reload checked the edited functions alone
+    /// (`velt_sema::KeptCheck::checked_alone`).
+    pub(super) alone: Option<Result<(), String>>,
 }
 
 /// What one reload did.
@@ -79,6 +82,15 @@ impl Differential {
 
     /// [`Self::start`] of a program whose root is `root` among `files`.
     pub(super) fn start_at(files: &[(&str, &str)], root: &str) -> Option<Differential> {
+        Differential::start_with(files, root, crate::dev::swap::alone_enabled())
+    }
+
+    /// [`Self::start`]; with `alone`, reloads check the edited functions alone where that does.
+    pub(super) fn start_with(
+        files: &[(&str, &str)],
+        root: &str,
+        alone: bool,
+    ) -> Option<Differential> {
         let dir = tempfile::tempdir().expect("a temporary directory");
         write(dir.path(), files);
         // With a manifest, the program is a package, its dependencies directories beside it.
@@ -96,6 +108,7 @@ impl Differential {
         let cold_build = || {
             let mut sess = Session::new();
             sess.keep_check = true;
+            sess.keep_finished = alone;
             sess.keep_lowering = true;
             sess.interfaces = Some(Default::default());
             sess.counted_seed = Some(velt_vir::CountedSeed::default());
@@ -131,6 +144,7 @@ impl Differential {
             interfaces: sess.interfaces.take(),
             last_own: None,
             roomless: false,
+            alone: None,
         })
     }
 
@@ -189,6 +203,10 @@ impl Differential {
         self.spliced += usize::from(whole.is_none());
         self.whole = whole;
         self.literals += usize::from(warm.literals_only);
+        self.alone = warm.checked_alone.take();
+        if std::env::var_os("VELT_WARM_SAY").is_some() {
+            eprintln!("checked alone: {:?}", self.alone);
+        }
         // What the next version starts from, as `swap::reload_with` carries it.
         self.lowering = warm.kept_lowering.take();
         self.interfaces = warm.interfaces.take();

@@ -15,6 +15,10 @@ impl KeptCheck {
         if let Some(before) = &self.owned.before {
             self.copies.prepare(before);
             self.gpu.get_or_init(|| GpuCode::of(before));
+            if let Some((done, program)) = &self.owned.finished {
+                let copy = || crate::kept_unit::copy(self.cx(), done, program);
+                self.copies.prepare_unit(copy);
+            }
             self.scan(opts);
         }
     }

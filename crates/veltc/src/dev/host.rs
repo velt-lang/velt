@@ -67,6 +67,7 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
     // Lowering's counted types, carried from each version to the next (dev-warm-front-end.md).
     sess.counted_seed = Some(velt_vir::CountedSeed::default());
     sess.keep_check = args.build.verbose || super::swap::warm_enabled();
+    sess.keep_finished = super::swap::alone_enabled();
     sess.keep_lowering = super::swap::warm_enabled();
     sess.interfaces = (args.build.verbose || super::swap::warm_enabled()).then(Default::default);
     session.set_debug_info(std::env::var_os(DEBUG_INFO_ENV).is_none_or(|v| v != "0"));

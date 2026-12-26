@@ -34,13 +34,13 @@ use crate::ctx::Ctx;
 use crate::defs::{DefInfo, FnSource};
 use crate::generated::Slots;
 use crate::hir::DefId;
+use crate::kept_again::{check_again, finish, swap_modules};
 use crate::kept_c::CRead;
 use crate::kept_copies::{Copies, Shallow};
 use crate::kept_literals::{self, GpuCode, Reloaded, Version, Versions};
 use crate::kept_probe::probe;
 use crate::kept_reload::{
-    code_at, find_code, others_stay, same_at, same_nested_items, same_signature, same_source,
-    signature, Code,
+    code_at, find_code, others_stay, same_at, same_nested_items, same_source, Code,
 };
 use crate::std_load::StdLoads;
 use crate::SourceModule;
@@ -60,8 +60,13 @@ fn place(modules: &[SourceModule]) -> Place {
 thread_local! {
     /// The check's context after its bodies were checked (`crate::analyze`), the last round's.
     static STASH: RefCell<Option<Detached>> = const { RefCell::new(None) };
+    /// The context the check's program was finished from, and the program (`stash_finished`).
+    static FINISHED: RefCell<Option<(Detached, Option<Box<crate::hir::Program>>)>> =
+        const { RefCell::new(None) };
     /// Set on sema's thread for one check: keep the check of exactly these modules.
     static REQUEST: Cell<Option<Place>> = const { Cell::new(None) };
+    /// With it: keep the finished program as well ([`stash_finished`]).
+    static KEEP_FINISHED: Cell<bool> = const { Cell::new(false) };
     /// What the check kept, for [`take`].
     static OFFER: RefCell<Option<PendingKept>> = const { RefCell::new(None) };
 }
@@ -72,12 +77,33 @@ pub(crate) fn stash(cx: &Ctx<'_>) {
     STASH.with(|s| *s.borrow_mut() = Some(detach(cx.clone())));
 }
 
+/// The context `cx` a check that keeps itself has finished its program from, where it was asked to
+/// (`CheckOptions::keep_finished`): a reload finishes its edited functions as that did
+/// (`crate::kept_unit`).
+pub(crate) fn stash_finished(cx: &Ctx<'_>) {
+    if KEEP_FINISHED.with(|k| k.get()) && REQUEST.with(|r| r.get()).is_some() {
+        FINISHED.with(|s| *s.borrow_mut() = Some((detach(cx.clone()), None)));
+    }
+}
+
+/// The program made of the context [`stash_finished`] kept.
+pub(crate) fn stash_program(program: &crate::hir::Program) {
+    FINISHED.with(|s| {
+        if let Some((_, p)) = s.borrow_mut().as_mut() {
+            *p = Some(Box::new(program.clone()));
+        }
+    });
+}
+
 /// Ask the check about to run on this thread to keep itself, if it checks `modules`. The
 /// request lasts while the guard returned lives: a check that panics leaves none behind.
-pub(crate) fn request(modules: &[SourceModule]) -> Request {
+/// `finished`: keep the finished program too.
+pub(crate) fn request(modules: &[SourceModule], finished: bool) -> Request {
     REQUEST.with(|r| r.set(Some(place(modules))));
+    KEEP_FINISHED.with(|k| k.set(finished));
     OFFER.with(|o| o.borrow_mut().take());
     STASH.with(|s| s.borrow_mut().take());
+    FINISHED.with(|s| s.borrow_mut().take());
     Request
 }
 
@@ -151,10 +177,17 @@ pub(crate) fn offer(
             b.gen.generate = None;
             ManuallyDrop::new(Box::new(b))
         });
+    let finished = FINISHED.with(|s| s.borrow_mut().take());
+    let finished = finished.and_then(|(Detached(mut f), program)| {
+        f.loads = None;
+        f.gen.generate = None;
+        Some((ManuallyDrop::new(Box::new(f)), program?))
+    });
     let pending = PendingKept {
         owned: Owned {
             ctx: ManuallyDrop::new(Box::new(ctx)),
             before,
+            finished,
             stage,
             made,
             input: None,
@@ -178,6 +211,8 @@ struct Owned {
     ctx: ManuallyDrop<Box<Ctx<'static>>>,
     /// The context after its bodies were checked, before the passes that follow (`stash`).
     before: Option<ManuallyDrop<Box<Ctx<'static>>>>,
+    /// The context the program was finished from, and the program (`stash_finished`).
+    finished: Option<(ManuallyDrop<Box<Ctx<'static>>>, Box<crate::hir::Program>)>,
     /// Held for the modules the context borrows from it.
     stage: Option<Box<dyn Any>>,
     /// The modules a generator made during the check.
@@ -196,6 +231,10 @@ impl Drop for Owned {
         if let Some(b) = &mut self.before {
             // SAFETY: as above.
             unsafe { ManuallyDrop::drop(b) }
+        }
+        if let Some((f, _)) = &mut self.finished {
+            // SAFETY: as above.
+            unsafe { ManuallyDrop::drop(f) }
         }
     }
 }
@@ -261,6 +300,7 @@ impl PendingKept {
             std_files: vec![],
             c: CRead::default(),
             scans: Default::default(),
+            alone: Default::default(),
         })
     }
 }
@@ -293,6 +333,8 @@ pub struct KeptCheck {
     c: CRead,
     /// What the source rewrites and scans of its last reload found in each module.
     scans: std::sync::Mutex<crate::kept_scans::Scans>,
+    /// What [`Self::checked_alone`] says.
+    alone: RefCell<Option<Result<(), String>>>,
 }
 
 // SAFETY: as for `PendingKept`.
@@ -496,13 +538,15 @@ impl KeptCheck {
             &'a Copies,
             &'a std::sync::Mutex<crate::kept_scans::Scans>,
             &'a std::sync::OnceLock<GpuCode>,
+            &'a Ctx<'static>,
+            Option<(&'a Ctx<'static>, &'a crate::hir::Program)>,
         );
         // SAFETY: as in `reload_unchanged`; the edited modules are only read, and the copies are
         // only taken and put on sema's thread, while this thread waits for it.
         unsafe impl Sync for Shared<'_> {}
         impl<'a> Shared<'a> {
             // A method, so that the closure captures the wrapper, not its fields.
-            fn get(&self) -> &Self {
+            fn get(&self) -> &Shared<'a> {
                 self
             }
         }
@@ -513,6 +557,7 @@ impl KeptCheck {
             return Err("a warning of the whole check".into());
         }
         let kept_said = &self.owned.ctx.diags;
+        let finished = (self.owned.finished.as_ref()).map(|(c, p)| (&***c, &**p));
         let shared = Shared(
             before,
             modules,
@@ -520,11 +565,14 @@ impl KeptCheck {
             &self.copies,
             &self.scans,
             &self.gpu,
+            self.cx(),
+            finished,
         );
         let last = self.versions.borrow().last.clone();
         self.versions.borrow_mut().next = None;
-        let (mut out, next) = crate::generating::on_sema_thread(|_| {
-            let &Shared(kept, modules, assumed, copies, scans, gpu) = shared.get();
+        let (mut out, next, alone) = crate::generating::on_sema_thread(|_| {
+            let &Shared(kept, modules, assumed, copies, scans, gpu, final_cx, finished) =
+                shared.get();
             // `VELT_SEMA_TIMINGS`: the steps and passes of the reload.
             crate::timings::start();
             // Declared before the clone, which borrows the modules in it: dropped after it.
@@ -602,27 +650,11 @@ impl KeptCheck {
                     }
                 }
             }
-            for (m, new) in &probed.modules {
-                // The module is the edited one from here on: what a body's check reads of its
-                // module (the names its function literals take, `ast::Module::fn_names`) is the
-                // new text's. Its other definitions keep their old declarations, which are where
-                // the new ones are (`others_stay`) and only their bodies set apart from them.
-                // SAFETY: the clone, and every definition it makes from this module, lives only
-                // until this closure returns, and is dropped before `probed`, which is not
-                // changed from here on.
-                cx.modules[*m] = unsafe { &*(new as *const SourceModule) };
-                // Found by place in the module's text.
-                cx.decorator_scopes.borrow_mut().remove(m);
-            }
-            for (m, new) in &probed.modules {
-                let of = |places: &[velt_common::Span]| -> Vec<_> {
-                    (places.iter().copied())
-                        .filter(|p| p.file == new.file)
-                        .collect()
-                };
-                if !crate::body::arrays_written_again(&mut cx, *m, &of(&were), &of(&are)) {
-                    return Err("the edit changes which array literals hold any value".into());
-                }
+            // SAFETY: the clone, and every definition it makes from these modules, lives only until
+            // this closure returns, and is dropped before `probed`, which is not changed from here
+            // on. (So does the unit's below, or it is dropped without reading them, `Copies`.)
+            if !unsafe { swap_modules(&mut cx, &probed.modules, (&were, &are)) } {
+                return Err("the edit changes which array literals hold any value".into());
             }
             let ids: Vec<DefId> = defs.iter().map(|d| d.0).collect();
             let again = std::time::Instant::now();
@@ -654,19 +686,58 @@ impl KeptCheck {
                         crate::timings::finish();
                         copies.drop_later(cx);
                         let next = Version::of(next.clone(), said);
-                        return Ok((Reloaded::Literals(edit, said.clone()), Some(next)));
+                        return Ok((Reloaded::Literals(edit, said.clone()), Some(next), None));
                     }
+                }
+            }
+            // The edited functions as a unit over the finished program.
+            let decls: Vec<(DefId, Code<'static>)> = (defs.iter())
+                .map(|&(d, code)| match code {
+                    // SAFETY: as for the module above, in both.
+                    Code::Fn(decl) => (d, Code::Fn(unsafe { &*(decl as *const _) })),
+                    Code::Init(e) => (d, Code::Init(unsafe { &*(e as *const _) })),
+                })
+                .collect();
+            let mut alone = None;
+            if let Some((done, program)) = finished {
+                crate::timings::pass("unit: before", || {
+                    crate::kept_reload::same_before_passes(&mut cx)
+                })?;
+                let swap = |unit: &mut Ctx<'static>| {
+                    // SAFETY: as above.
+                    unsafe { swap_modules(unit, &probed.modules, (&were, &are)) };
+                };
+                let (mut unit, copy) =
+                    copies.take_unit(|| crate::kept_unit::copy(final_cx, done, program));
+                let made = crate::kept_unit::reload(&mut unit, copy, done, kept, &decls, swap);
+                copies.drop_later(unit);
+                match made {
+                    Ok((p, diags)) => {
+                        crate::timings::finish();
+                        copies.drop_later(cx);
+                        let next = next.map(|bodies| Version::of(bodies, &diags));
+                        return Ok((Reloaded::Program(Box::new(p), diags), next, Some(Ok(()))));
+                    }
+                    Err(why) => alone = Some(Err(why)),
                 }
             }
             let (program, diags) = finish(cx, opts, from, assumed.clone())?;
             let next = next.map(|bodies| Version::of(bodies, &diags));
-            Ok((Reloaded::Program(program, diags), next))
+            Ok((Reloaded::Program(program, diags), next, alone))
         })?;
         self.versions.borrow_mut().next = next;
+        *self.alone.borrow_mut() = alone;
         if let Reloaded::Program(program, _) = &mut out {
             self.c.give(program);
         }
         Ok(out)
+    }
+
+    /// Whether the last reload checked the edited functions alone, over the finished program
+    /// (`crate::kept_unit`), or why it could not; `None` when it was not asked to, or only literals
+    /// changed.
+    pub fn checked_alone(&self) -> Option<Result<(), String>> {
+        self.alone.borrow().clone()
     }
 
     /// The names of the program's own functions with a recorded body (the root module and the
@@ -696,76 +767,4 @@ fn find_fn(cx: &Ctx, name: &str) -> Result<crate::hir::DefId, String> {
                 && cx.fn_info(d).name == name
         })
         .ok_or_else(|| format!("no function `{name}`"))
-}
-
-/// Checks the bodies of `defs` again in `cx`: their first checks undone, all at once
-/// (`recheck::forget_all`), each given its new declaration (`swap`) and checked again in the
-/// order of the first checks, and what they now reach of std walked. `Err` when an edit changes
-/// what other bodies' checks read of its function (`signature`), or makes std code live that the
-/// kept check did not check or load. `Ok`: how many diagnostics the context had before the
-/// bodies were checked again (the edited bodies' own went with their first checks).
-fn check_again(
-    cx: &mut Ctx<'static>,
-    defs: &[DefId],
-    mut swap: impl FnMut(&mut Ctx<'static>, DefId) -> Result<(), String>,
-) -> Result<usize, String> {
-    // The clone checks on this thread: how deep its checks nest is measured from here.
-    cx.stack_base = crate::stack_address();
-    let name = |cx: &Ctx, d: DefId| match cx.global(d) {
-        Some(g) => g.name.clone(),
-        None => cx.fn_info(d).name.clone(),
-    };
-    let mut order: Vec<(usize, DefId)> = vec![];
-    for &d in defs {
-        let at = crate::body::recheck::recorded_at(cx, d);
-        order.push((
-            at.ok_or_else(|| format!("`{}` was not recorded", name(cx, d)))?,
-            d,
-        ));
-    }
-    order.sort_by_key(|&(at, d)| (at, d.0));
-    let before: Vec<_> = defs.iter().map(|&d| (d, signature(cx, d))).collect();
-    if let Err(d) = crate::body::recheck::forget_all(cx, defs) {
-        return Err(format!("`{}` was not recorded", name(cx, d)));
-    }
-    let from = cx.diags.len();
-    for &(_, d) in &order {
-        swap(cx, d)?;
-    }
-    for &(_, d) in &order {
-        match cx.global(d).is_some() {
-            true => crate::body::ensure_global(cx, d),
-            false => crate::body::ensure_body(cx, d),
-        }
-    }
-    crate::body::recheck::put_back(cx);
-    if let Some(why) = crate::body::recheck::made_otherwise(cx) {
-        return Err(why);
-    }
-    for (d, sig) in before {
-        if !same_signature(cx, d, &sig) {
-            return Err(format!(
-                "the edit changes what other code sees of `{}`: its type, what it returns or throws",
-                name(cx, d)
-            ));
-        }
-    }
-    if crate::body::lazy_std::reach_again(cx, defs) {
-        return Err("the edit reaches std code the kept check did not check or load".into());
-    }
-    Ok(from)
-}
-
-/// The passes after the bodies' check, on a context whose edited bodies were checked again;
-/// any diagnostic past the first `from` refuses the reload. The program and its diagnostics.
-fn finish(
-    cx: Ctx<'static>,
-    opts: crate::CheckOptions,
-    from: usize,
-    assumed: Assumed,
-) -> Result<(Box<crate::hir::Program>, velt_common::Diagnostics), String> {
-    let r = crate::kept_reload::reanalyze(cx, opts, from, assumed);
-    crate::timings::finish();
-    r.map(|(program, diags)| (Box::new(program), diags))
-        .map_err(|why| format!("the cold check: {why}"))
 }

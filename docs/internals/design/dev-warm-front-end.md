@@ -239,6 +239,22 @@ What a reload can do before or after someone waits for it is done then: the clon
 context is made once the host has answered the reload before (`KeptCheck::prepare`), and the used
 one is dropped there.
 
+**D. Per-function passes** (`crates/velt_sema/src/kept_unit.rs`), with `VELT_WARM_UNIT=1` until the
+edits of every golden have been compared with cold builds. The passes after `check_bodies` (ownership
+modes, throws, moves, exclusive access, the lock and thread checks) run for the edited functions
+alone. A check by units has the form for this: std is a finished unit there, which the app's passes
+read and don't write. Here the whole kept program is the finished unit, and the edited functions, the
+closures in them and what they make anew are the unit after it. They are finished as the program's
+functions were and put into a copy of its finished program.
+
+That holds only while the edit concerns nothing else. The reload compares what other definitions and
+lowering read: the edited functions' interfaces as the passes left them, the modes, errors and method
+tables of the kept definitions, object layouts, key orders, the solutions of error sets, reduced types,
+and each fact of the program (`kept_unit/facts.rs`, which names every field of the context, so a new
+one has to be decided about). Where one is another, the edit is checked in the whole program as before,
+and `velt dev -v` says which (`checked in the whole program: …`). The copies it works on are made when
+nobody waits (`KeptCheck::prepare`).
+
 **E. Splicing into the lowering** (`crates/velt_vir/src/lower/kept.rs`, `velt_opt`,
 `velt_codegen_cl`). A dev build keeps its final lowering pass (`KeptLowering`), its optimized
 program and what the debug optimizer learned (`velt_opt::DebugKept`). A warm reload's program is
@@ -333,10 +349,6 @@ memory.
 
 ## Not yet implemented
 
-- **D. Per-function passes.** The passes after `check_bodies` (ownership modes, throws, moves,
-  exclusive access, the lock and thread checks) run for the edited functions with every other
-  definition's results fixed, instead of over the whole program. This is most of a warm save's
-  remaining time.
 - **Warm parse for every edit.** The host keeps each file's AST keyed by its contents' hash and the
   parse options (conditions, `define`s), with one source map for the session so unchanged files
   keep their `FileId`s; a reload that takes the cold front end parses only files whose hash

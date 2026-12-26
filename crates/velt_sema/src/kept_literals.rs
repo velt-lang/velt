@@ -536,7 +536,7 @@ impl Shape {
 }
 
 /// `text`, `Debug` output, without its positions, and these in order.
-fn cut_spans(text: &str) -> Option<(String, Vec<Span>)> {
+pub(crate) fn cut_spans(text: &str) -> Option<(String, Vec<Span>)> {
     const START: &str = "Span { file: FileId(";
     let (mut out, mut spans) = (String::with_capacity(text.len()), vec![]);
     let mut rest = text;

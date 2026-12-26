@@ -184,6 +184,13 @@ pub fn warm_enabled() -> bool {
     warm_by(std::env::var("VELT_DEV_WARM").ok().as_deref())
 }
 
+/// Whether a reload checks the edited functions alone, over the kept check's finished program, and
+/// goes through the whole program only where that doesn't do: with `VELT_WARM_UNIT=1`, until every
+/// golden's edits have been compared with the cold build.
+pub(crate) fn alone_enabled() -> bool {
+    std::env::var_os("VELT_WARM_UNIT").is_some_and(|v| v != "0")
+}
+
 /// [`warm_enabled`] for a value of the variable.
 fn warm_by(value: Option<&str>) -> bool {
     !matches!(value, Some("0" | "off"))
@@ -196,6 +203,7 @@ fn cold_session(flags: Report, running: &velt_vir::CountedSeed) -> Session {
     sess.verbose = flags.verbose;
     sess.counted_seed = Some(running.clone());
     sess.keep_check = flags.verbose || warm_enabled();
+    sess.keep_finished = alone_enabled();
     sess.keep_lowering = warm_enabled();
     sess.interfaces = (flags.verbose || warm_enabled()).then(Default::default);
     sess
@@ -312,6 +320,11 @@ fn attempt(
         carried.kept_lowering = sess.kept_lowering.take();
         if verbose && sess.literals_only {
             crate::style::line(format_args!("velt dev: only literals changed"));
+        }
+        if let (true, Some(Err(why))) = (verbose, sess.checked_alone.take()) {
+            crate::style::line(format_args!(
+                "velt dev: checked in the whole program: {why}"
+            ));
         }
         // A save that fails before its lowering leaves the last version as it was: the next save
         // still changes only some of its functions. (Lowering takes both.)
