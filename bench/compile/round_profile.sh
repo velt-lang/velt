@@ -56,7 +56,7 @@ END {
 }
 AWK
 # Names of code alone: no path, no closure's place.
-clean() { sed -E 's#([^ :<>()]*/)[^ :<>()/]+\.(rs|c|h|S|cc|cpp)[0-9:]*##g; s# +# #g' | cut -c1-260; }
+clean() { sed -E 's#([^ :<>()]*/)[^ :<>()/]+\.(rs|c|h|S|cc|cpp)[0-9:]*##g; s# +# #g' | cut -c1-900; }
 {
   echo "rounds $A to $B of $rounds; $("$V" --version 2>/dev/null | head -1)"
   echo "OWN: instructions, share, function. INC: with all it calls, share, times called, function ('2: it was called from inside itself; such a share may be over 100 %)."
