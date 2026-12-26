@@ -1,0 +1,7 @@
+interface on a b c plain1x2 later 2
+interface, async on a b c 112
+class on a b c plain1x0 later 0
+subclass on a b c sub1x0 later 1
+value f a b f12 later 2
+value, async f a b 12
+throws 1 f a b fails

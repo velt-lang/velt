@@ -103,7 +103,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             awaited_error: false,
             in_any_error_glue: false,
             lazy_returns: vec![],
-            own_params: vec![],
+            ask: Default::default(),
             awaited_call: false,
             awaited_result: None,
             view_widen: false,
@@ -391,8 +391,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         let abi = lw.cx.ret_abi(ret, lw.throws);
         lw.lazy_returns = lw.cx.lazy_returns_of(def, f);
-        lw.own_params = super::async_fn::own_params(f);
         lw.call_same_fn(def, f);
+        lw.ask.passes = lw.cx.passes_asked(def);
         lw.lower_body(f);
         lw.by_mode_done();
         lw.describe_locals(f, f.params.len());
@@ -715,6 +715,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 }
                 // A call's promise returned unstarted (async_fn/lazy_return.rs).
                 self.lazy_call |= self.lazy_return(v);
+                self.pass_ask(v);
                 let op = self.returned_value(v);
                 self.lazy_call = false;
                 self.mark_returned(v, &op);
