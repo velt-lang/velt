@@ -316,6 +316,9 @@ impl<'h> Cx<'h> {
             lazy_hands: |d| DefId => cx.lazy_hands(d);
             clone_rings: |t| TyId => cx.clone_rings(t);
             tested_for: |t, n| TyId, String => cx.tested_for(t, &n);
+            viewed_as_both: |a, b| TyId, TyId => cx.lw().viewed_as_both(a, b);
+            written_tags: |ts| Vec<TyId> => cx.lw().written_tags(ts);
+            keeps_param: |d, i| DefId, u32 => cx.keeps_param(d, i);
             cast_adds: |n| String => cx.cast_adds(&n);
             settle: |t| TyId => cx.settle_agg(t);
             shared_box: |t| TyId => cx.shared_box(t);
