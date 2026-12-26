@@ -207,6 +207,19 @@ impl FnCx<'_, '_> {
         vec![x.clone(), syn.int(n), proxied]
     }
 
+    /// Before the hook call at `span` that takes an `any` apart by an array pattern: does the
+    /// `TypeError` of a value that isn't iterable count as thrown here? It is never a compile
+    /// error, as what a proxy's trap throws ([`Self::proxy_field_src`]): where a function type
+    /// allows none (`rows.sort(([a], [b]) => a - b)`), it is uncaught.
+    pub(super) fn pattern_errors_count(&mut self, span: Span) -> bool {
+        let counts = self.proxy_errors_count();
+        if counts {
+            self.cx.fn_sites.proxy_fields = true;
+            self.proxy_field_spans.insert(span);
+        }
+        counts
+    }
+
     /// `const <elements> = Array.isArray(tmp) ? tmp : anyElements(tmp, n, proxied)` into `out`: what an array pattern of `n`
     /// elements reads by index from the `any` `tmp`, where that may hold a `Set`, a string or
     /// another iterable (std/lang/hooks/any_elements.velt). The name; `tmp` where the hook cannot
@@ -221,7 +234,10 @@ impl FnCx<'_, '_> {
         if self.cx.scopes[self.module].is_std {
             return tmp.clone();
         }
-        let hook = &HOOKS[ix::any_elements];
+        let hook = match self.pattern_errors_count(span) {
+            true => &HOOKS[ix::any_elements],
+            false => &HOOKS[ix::any_elements_uncaught],
+        };
         let Some(d) = self.cx.hook_fn(hook, span) else {
             return tmp.clone();
         };

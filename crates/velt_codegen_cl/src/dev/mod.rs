@@ -441,6 +441,7 @@ impl DevSession {
                 self.move_positions(program, changed, &compiled);
                 self.tell(keys.len());
                 self.running = Some(facts);
+                self.tell(keys.len());
                 Ok(Reload::Swapped {
                     functions: keys.len(),
                 })

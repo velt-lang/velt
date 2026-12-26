@@ -5,6 +5,7 @@
 
 import { Set } from "velt/collections/set";
 import { ANY_NEXT, ANY_VALUE } from "velt/lang/hooks/keys";
+import { accessorUncaught } from "velt/lang/record/uncaught";
 import { Symbol } from "velt/lang/symbol";
 
 /**
@@ -58,6 +59,15 @@ export function anyElements(x: any, n: usize, proxied: bool): any {
   }
   const what = x === null ? "null" : x === undefined ? "undefined" : typeof x;
   throw new TypeError(`${what} is not iterable`);
+}
+
+/** `anyElements` where its error has nowhere to go: it is uncaught. */
+export function anyElementsUncaught(x: any, n: usize, proxied: bool): any {
+  try {
+    return anyElements(x, n, proxied);
+  } catch (e) {
+    return accessorUncaught(e);
+  }
 }
 
 // The first `n` values of a `Map`'s or a `Set`'s iterator, stepped itself: it keeps the rest.

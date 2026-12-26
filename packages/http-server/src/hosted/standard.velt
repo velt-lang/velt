@@ -37,7 +37,7 @@ import { ServeInfo } from "../serve_info";
 export async function serve<E, F>(
   opts: HttpServeOptions,
   handler: (req: Request, info: ServeInfo) => Response | Promise<Response, E> throws F,
-): Promise<HttpServer, IoError> {
+): Promise<HttpServer> throws IoError {
   const stop = new AbortController();
   const maxBody = (opts.maxBodySize ?? MAX_BODY) as i64;
   const done = spawn(acceptAll(handler, maxBody, stop.signal));
@@ -71,12 +71,12 @@ async function acceptAll<E, F>(
 }
 
 /** The next request. */
-async function accepted(): Promise<HostRef | null, IoError> {
+async function accepted(): Promise<HostRef | null> throws IoError {
   return await worker.accept();
 }
 
 /** Null once `stopped` is aborted. */
-async function whenStopped(stopped: AbortSignal): Promise<HostRef | null, IoError> {
+async function whenStopped(stopped: AbortSignal): Promise<HostRef | null> throws IoError {
   await stopped.whenAborted();
   return null;
 }
