@@ -1,0 +1,81 @@
+// velt/net (internal): the end of a connection this side closes first, while its peer may still be
+// sending. A socket closed with input unread, or sent more once it is closed, resets the
+// connection: the peer's next write fails, and Windows drops what the peer had received and not
+// read, the last thing this side sent. So the socket stays open here, its writing side shut down,
+// until the peer has closed its side: what comes is read and dropped.
+//
+// Bounded in all it can hold: a number of sockets at once (more are closed at once), the time and
+// the bytes of each. A socket that waits has a task with its handle, and nothing of the connection it
+// was. Its wait is an idle one (sched_io_wait.velt `waitIdle`): the program doesn't stay alive for
+// it.
+
+import { promiseAt } from "velt/lang/intrinsics";
+import * as io from "velt/lang/hooks/sched_io";
+import * as wt from "velt/lang/hooks/sched_io_wait";
+import * as fio from "velt/net/fd_io";
+
+/** The most sockets that wait at once. */
+const MAX_SOCKETS: i64 = 1024;
+/** The longest pause in what the peer sends, and the longest it all lasts, in nanoseconds. */
+const PAUSE_NS: u64 = 2000000000;
+const MAX_NS: u64 = 10000000000;
+/** The most that is read from one. */
+const MAX_BYTES: i64 = 16777216;
+/** Read at a time: mostly a close frame, or nothing, and more once that was full. */
+const FIRST: usize = 64;
+const CHUNK: usize = 16384;
+
+/** How many wait now. */
+const WAITING = new Atomic<i64>(0);
+
+/** Closes stream `h`: its socket once the peer has closed, or a bound above is reached. */
+export function closeLingering(h: u64): void {
+  if (WAITING.add(1) >= MAX_SOCKETS) {
+    WAITING.sub(1);
+    fio.close(h);
+    return;
+  }
+  const own = fio.renew(h);
+  if (own === 0) {
+    WAITING.sub(1);
+    fio.close(h);
+    return;
+  }
+  spawn(linger(own));
+}
+
+async function linger(h: u64): Promise<void> {
+  const until = wt.now() + MAX_NS;
+  let left = MAX_BYTES;
+  const first = Buffer.alloc(FIRST);
+  let more = false;
+  while (left > 0) {
+    const pause = wt.now() + PAUSE_NS;
+    const deadline = pause < until ? pause : until;
+    // Ends at once when there is something. SAFETY: `waitIdle` makes a heap future, given up to
+    // the promise.
+    await unsafe { promiseAt<void>(wt.waitIdle(h, io.K_READ, 0, deadline)) };
+    // The pause was too long, or a counted run ends.
+    if (wt.now() >= deadline || wt.idleEnded()) {
+      break;
+    }
+    // The large buffer isn't kept while the socket waits.
+    const n = dropped(h, more ? Buffer.alloc(CHUNK) : first);
+    if (n < 0) {
+      break;
+    }
+    left -= n;
+    more = more || n === (FIRST as i64);
+  }
+  fio.close(h);
+  WAITING.sub(1);
+}
+
+/** Reads what is there into `chunk`: how many bytes, or -1 at the stream's end or a failure. */
+function dropped(h: u64, chunk: u8[]): i64 {
+  const r = fio.tryReadInto(h, chunk, 0, chunk.length as u64);
+  if (r.code !== 0 || r.value === 0) {
+    return -1;
+  }
+  return r.value > 0 ? r.value : 0;
+}

@@ -11,6 +11,7 @@ import {
   tcpAbort,
   tcpAlpn,
   tcpClose,
+  tcpCloseLingering,
   tcpDrained,
   tcpDrainedWithin,
   tcpPark,
@@ -281,6 +282,15 @@ export struct TcpStream implements TryStream {
    */
   close() {
     tcpClose(this.handle);
+  }
+
+  /**
+   * `close()`, but the connection stays open until the peer has closed its side, or for a bounded
+   * time (std only; std/net/fd_linger.velt): closed while the peer still sends, it would be reset,
+   * and the peer may then lose what it hasn't read yet. The writing side is shut down already.
+   */
+  private closeLingering() {
+    tcpCloseLingering(this.handle);
   }
 
   /**

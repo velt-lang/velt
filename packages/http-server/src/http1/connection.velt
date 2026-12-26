@@ -13,7 +13,7 @@ import { LentValue, statusText } from "velt/net/http";
 import { BadRequest } from "./bad_request";
 import { H2Options } from "../h2/options";
 import { serveH2 } from "../h2/serve";
-import { linger } from "../linger";
+import { linger, lingerIfSent } from "../linger";
 import { takenOrDropped } from "../unsent";
 import { ReadDeadline } from "../read_deadline";
 import { HttpRequest } from "../request";
@@ -302,7 +302,7 @@ export async function connection<E>(
       }
       if (rejected) {
         conn.shutdown();
-        await linger(conn, Buffer.alloc(16384));
+        await linger(conn, Buffer.alloc(16384), stopped);
       }
     } catch (e) {
       // The client went away.
@@ -318,6 +318,9 @@ export async function connection<E>(
     // Already gone.
   }
   await takenOrDropped(conn, limits.writeMs);
+  if (!rejected) {
+    await lingerIfSent(conn, stopped);
+  }
   conn.close();
   return false;
 }

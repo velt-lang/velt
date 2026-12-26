@@ -1,0 +1,111 @@
+// velt/net/websocket (tests): a connection this side closes stays open until its peer has closed
+// too, so the peer gets the close frame whatever it was sending. A socket closed with input unread
+// resets the connection: the peer's next write fails, and on Windows it loses the close frame it had
+// not read yet.
+import { readDirSync } from "velt/fs";
+import { IoError } from "velt/io";
+import { connect, listen, TcpListener, TcpStream } from "velt/net";
+import { WebSocket, webSocketOver } from "velt/net/websocket";
+import { platform } from "velt/os";
+import { afterAll, beforeAll, describe, expect, it } from "velt/test";
+
+/** The open descriptors of this process, where the system lists them (Linux), else 0. */
+function descriptors(): i64 {
+  return platform() === "linux" ? readDirSync("/proc/self/fd").length as i64 : 0;
+}
+
+async function code(p: Promise<void, IoError>): Promise<string> {
+  try {
+    await p;
+    return "";
+  } catch (e) {
+    return e instanceof IoError ? e.code : `${e}`;
+  }
+}
+
+/** Everything `peer` gets until the other side ends. */
+async function rest(peer: TcpStream): Promise<u8[]> {
+  let all: u8[] = [];
+  while (true) {
+    const chunk = await peer.read();
+    if (chunk.length == 0) {
+      return all;
+    }
+    all = all.concat(chunk);
+  }
+}
+
+/** A client's text frame "ok". */
+function ok(): u8[] {
+  return [0x81, 0x82, 0, 0, 0, 0, 111, 107];
+}
+
+/** A server's close frame with code 1011. */
+const CLOSE_1011: u8[] = [0x88, 2, 3, 243];
+
+describe("a WebSocket this side closes", () => {
+  let listener: TcpListener;
+  beforeAll(async () => {
+    listener = await listen("127.0.0.1:0");
+  });
+  afterAll(() => {
+    listener.close();
+  });
+
+  // A server's socket, its stream, and the peer's raw stream.
+  async function pair(): Promise<[WebSocket, TcpStream, TcpStream]> {
+    const peer = await connect(`127.0.0.1:${listener.port}`);
+    const stream = await listener.accept();
+    return [webSocketOver(stream, true), stream, peer];
+  }
+
+  it("isn't reset by a message that wasn't received", async () => {
+    const [ws, stream, peer] = await pair();
+    await peer.writeBytes(ok());
+    await stream.readable();
+    await ws.close(1011);
+    // The handle is given back at once.
+    expect(await code(stream.writeBytes([1u8]))).toBe("EBADF");
+    // The socket is still there: the peer can write, now and later, and reads the close frame.
+    expect(await code(peer.writeBytes(ok()))).toBe("");
+    expect(await code(peer.writeBytes(ok()))).toBe("");
+    expect(await rest(peer)).toEqual(CLOSE_1011);
+    expect(await code(peer.writeBytes(ok()))).toBe("");
+    peer.close();
+  });
+
+  it("isn't reset by what comes after the close", async () => {
+    const [ws, _stream, peer] = await pair();
+    await ws.close(1011);
+    for (let i = 0; i < 100; i++) {
+      expect(await code(peer.writeBytes(ok()))).toBe("");
+      await yieldNow();
+    }
+    expect(await rest(peer)).toEqual(CLOSE_1011);
+    peer.close();
+  });
+
+  it("ends the task that waits for a message at once", async () => {
+    const [ws, _stream, peer] = await pair();
+    const waiting = ws.receive();
+    await ws.close(1011);
+    // The peer has neither sent nor closed anything.
+    expect(await waiting).toBeNull();
+    peer.close();
+  });
+
+  it("is closed once the peer closes, however many there are", async () => {
+    const before = descriptors();
+    for (let i = 0; i < 200; i++) {
+      const [ws, stream, peer] = await pair();
+      await peer.writeBytes(ok());
+      await stream.readable();
+      await ws.close(1011);
+      peer.close();
+    }
+    while (descriptors() > before) {
+      await yieldNow();
+    }
+    expect(descriptors()).toBe(before);
+  });
+});
