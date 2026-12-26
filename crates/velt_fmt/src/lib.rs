@@ -88,13 +88,15 @@ fn print_module(module: Module, src: &str) -> Result<String, KeptLine> {
 /// One pass of [`print_module`], with the first of the lines the usual layout would break, which
 /// are kept.
 fn print_once(module: &Module, src: &str) -> Result<(String, Option<KeptLine>), KeptLine> {
-    let doc = print::Printer::new(src, vec![]).module(module);
+    let comments = comments::scan(src);
+    let code = comments::blanked(src, &comments);
+    let doc = print::Printer::new(src, &code, comments, vec![]).module(module);
     let out = doc::render(&doc, MAX_WIDTH);
     let lost = safety::lost(module, src, &out);
     let Some(first) = lost.first().copied() else {
         return Ok((out, None));
     };
-    let doc = print::Printer::new(src, lost).module(module);
+    let doc = print::Printer::new(src, &code, comments::scan(src), lost).module(module);
     let kept = doc::keep_lines(&doc).map(|doc| doc::render(&doc, MAX_WIDTH));
     match kept {
         Some(out) if safety::lost(module, src, &out).is_empty() => Ok((out, Some(first))),

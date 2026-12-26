@@ -42,6 +42,10 @@ use crate::safety::KeptLine;
 /// Builds the document for one source file.
 pub(crate) struct Printer<'a> {
     src: &'a str,
+    /// `src` with spaces in place of its comments, at the same offsets: what the AST doesn't keep
+    /// (a parameter's name in a function type, `declare`, `!:`) is looked up here, so a comment in
+    /// between, or its words, can't hide or fake it.
+    code: &'a str,
     comments: Comments,
     /// Start offsets of the elements that are the body of an arrow passed to a call directly
     /// inside `{…}` (`{xs.map((x) => <li />)}`): their parentheses always break (prettier).
@@ -56,19 +60,29 @@ pub(crate) struct Printer<'a> {
     /// End offsets of the array and object literals that are assignment targets ending in a rest
     /// element (`patterns::note_rest_targets`).
     rest_targets: HashSet<u32>,
+    /// Start offset of the element whose comments are printed in parentheses with it
+    /// (`jsx::expr_on_same_line`): the expressions that start with it leave them to it.
+    commented_element: Option<u32>,
     /// The lines below safety comments that must not break before their last `unsafe`.
     kept_lines: Vec<KeptLine>,
 }
 
 impl<'a> Printer<'a> {
-    pub(crate) fn new(src: &'a str, kept_lines: Vec<KeptLine>) -> Self {
+    pub(crate) fn new(
+        src: &'a str,
+        code: &'a str,
+        comments: Vec<Comment>,
+        kept_lines: Vec<KeptLine>,
+    ) -> Self {
         Printer {
             src,
-            comments: Comments::new(src),
+            code,
+            comments: Comments::new(comments),
             broken_jsx_bodies: HashSet::new(),
             var_ends: HashSet::new(),
             readonly_properties: HashSet::new(),
             rest_targets: HashSet::new(),
+            commented_element: None,
             kept_lines,
         }
     }
@@ -168,6 +182,9 @@ impl<'a> Printer<'a> {
 
     /// Flushes the comments before `pos` and prefixes them to `doc`.
     fn with_leading(&mut self, pos: u32, doc: impl FnOnce(&mut Self) -> Doc) -> Doc {
+        if self.commented_element == Some(pos) {
+            return doc(self);
+        }
         let leading = self.comments.take_before(pos);
         let doc = doc(self);
         if leading.is_empty() {
