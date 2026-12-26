@@ -118,3 +118,47 @@ fn a_walk_that_goes_on_ends_where_one_from_the_roots_does() {
         assert_eq!(out, want, "{src}\n{err}");
     }
 }
+
+/// Which variables of its modules a program initializes is told after a walk. One of a package that
+/// no code reads is among them, with what its initializer reaches of std.
+#[test]
+fn a_walk_asked_again_has_a_package_s_variables_that_nothing_reads() {
+    let dir = test_dir::TestDir::new();
+    let files = [
+        (
+            "package.velt",
+            "import type { Package } from \"velt/package\";\n\
+             export const pkg: Package = {\n  name: \"app\",\n  version: \"0.1.0\",\n  \
+             dependencies: { names: { path: \"names\" } },\n};\n",
+        ),
+        (
+            "names/package.velt",
+            "import type { Package } from \"velt/package\";\n\
+             export const pkg: Package = { name: \"names\", version: \"0.1.0\" };\n",
+        ),
+        (
+            "names/src/lib.velt",
+            "class Names {\n  private all = new Map<string, any>();\n  \
+             add(name: string): void {\n    this.all.set(name, name);\n  }\n}\n\
+             const names = new Names();\n\
+             export function add(name: string): void {\n  names.add(name);\n}\n\
+             export function twice(n: number): number {\n  return n * 2;\n}\n",
+        ),
+        (
+            "main.velt",
+            "import { twice } from \"names\";\nconsole.log(twice(2));\n",
+        ),
+    ];
+    std::fs::create_dir_all(dir.path().join("names/src")).unwrap();
+    for (name, text) in files {
+        std::fs::write(dir.path().join(name), text).unwrap();
+    }
+    let ran = velt(dir.path(), "run").output().unwrap();
+    let err = String::from_utf8_lossy(&ran.stderr);
+    assert!(ran.status.success(), "{err}");
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout).trim_end(),
+        "4",
+        "{err}"
+    );
+}
