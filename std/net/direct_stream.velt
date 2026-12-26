@@ -1,0 +1,20 @@
+// velt/net (internal): `DirectStream`, the half of a `TryStream` (std/net/byte_stream.velt) that never
+// waits. A TLS engine behind a handle runs over one that is nothing else
+// (std/net/tls/handle_pipe.velt), so its code reaches no `async` function.
+
+import { Uint8Array } from "velt/lang/typed_array/uint8_array";
+
+/** A duplex byte stream read and written without waiting. */
+export interface DirectStream {
+  /**
+   * Reads what has arrived into `buf[start..end]`: the number of bytes, 0 when nothing has yet, or
+   * null at the end of the stream.
+   */
+  tryRead(buf: u8[] | Uint8Array, start: number, end?: number): number | null;
+  /** Writes what can go now of `data[start..end]`, and returns how many bytes that was. */
+  tryWrite(data: u8[] | Uint8Array, start: number, end?: number): i64;
+  /** Queues `data[start..end]`, copied, for the task's next wait: the bytes left to send. */
+  writeBytesLater(data: u8[] | Uint8Array, start: number, end?: number): i64;
+  /** Closes the stream at once, both ways. */
+  close(): void;
+}

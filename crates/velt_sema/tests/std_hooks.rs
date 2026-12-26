@@ -43,6 +43,8 @@ const LOADS_ALL: &str = "import \"velt/lang/this_fn\";\nimport \"velt/lang/this_
     import \"velt/lang/hooks/sched_cells\";\n\
     import \"velt/process/child/child_reactor\";\nimport \"velt/net/dns/lookup_sched\";\n\
     import \"velt/net/tls/fd_server\";\nimport \"velt/net/tls/fd_client\";\n\
+    import \"velt/net/tls/engine_client\";\nimport \"velt/net/tls/engine_handle\";\n\
+    import \"velt/net/tls/engine_server\";\n\
     import \"velt/lang/hooks/json_replace\";\n\
     import \"velt/lang/hooks/timer_callback\";\n\
     import \"velt/lang/hooks/class_statics\";\n\
