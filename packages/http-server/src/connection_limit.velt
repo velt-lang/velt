@@ -1,6 +1,7 @@
 // http-server (internal): `maxConnections`, the most connections a server has open at once.
 
 import { TcpStream } from "velt/net";
+import { InTurn } from "./in_turn";
 
 /** How often the server looks which connections it gave away have ended, at the most (ms). */
 const LOOK_MS = 100;
@@ -15,7 +16,9 @@ export class ConnectionLimit {
   private served: number = 0;
   /** Those a handler took over (`upgradeConnection`, a WebSocket): open until they are closed. */
   private taken: Map<u64, TcpStream> = new Map<u64, TcpStream>();
-  /** When `taken` was last looked at. */
+  /** Their ids, to look at in turn. */
+  private turns: InTurn = new InTurn();
+  /** When the last look at all of `taken` was over. */
   private looked: number = -LOOK_MS;
 
   constructor(max: number) {
@@ -27,12 +30,12 @@ export class ConnectionLimit {
     if (this.full() && !this.endOne()) {
       // Nothing tells the server when a stream it gave away has ended: it looks when it is full, but
       // at all of them not for each connection it refuses.
-      const now = performance.now();
-      const all = now - this.looked >= LOOK_MS;
-      if (all) {
-        this.looked = now;
+      if (performance.now() - this.looked >= LOOK_MS) {
+        this.dropEnded(this.taken.size);
+        this.looked = performance.now();
+      } else {
+        this.dropEnded(LOOK_AT);
       }
-      this.dropEnded(all ? this.taken.size : LOOK_AT);
       if (this.full()) {
         return false;
       }
@@ -51,28 +54,29 @@ export class ConnectionLimit {
       if (conn != null) {
         conn.endLingering();
         this.taken.delete(id);
+        this.turns.remove(id);
         return !this.full();
       }
     }
     return false;
   }
 
-  /** Looks at the next `n` it gave away, in turn, and drops those that have ended. */
+  /** Looks at the next `n` it gave away, in turn, and forgets those that have ended. */
   private dropEnded(n: number) {
-    for (let i = Math.min(n, this.taken.size); i > 0; i--) {
-      for (const [id, conn] of this.taken) {
+    for (let left = Math.min(n, this.taken.size); left > 0; left--) {
+      const id = this.turns.current();
+      const conn = this.taken.get(id);
+      if (conn == null || hasEnded(conn)) {
         this.taken.delete(id);
-        if (isOpen(conn)) {
-          // To the end: the others come first the next time.
-          this.taken.set(id, conn);
-        }
-        break;
+        this.turns.drop();
+      } else {
+        this.turns.keep();
       }
     }
   }
 
   private full(): bool {
-    return this.served + (this.taken.size as number) >= this.max;
+    return this.served + this.taken.size >= this.max;
   }
 
   /** The task of a connection has ended. */
@@ -87,16 +91,17 @@ export class ConnectionLimit {
   take(conn: TcpStream) {
     this.served--;
     this.taken.set(conn.id(), conn);
+    this.turns.add(conn.id());
   }
 }
 
 /**
- * Whether `conn` is open: neither closed (its socket too, `closeLingering`) nor, where the system
- * tells (not on Windows), ended by both sides, as a WebSocket is that the client closed and the
- * handler forgot to.
+ * Whether `conn` has ended: closed (its socket too, `closeLingering`) or, where the system tells (not
+ * on Windows), ended by both sides, as a WebSocket is that the client closed and the handler forgot
+ * to.
  */
-function isOpen(conn: TcpStream): bool {
-  return conn.peerAddr() != "" || conn.isLingering();
+function hasEnded(conn: TcpStream): bool {
+  return conn.peerAddr() == "" && !conn.isLingering();
 }
 
 /** Whether the server may serve `conn`, just accepted: past `limit` it is closed, as Node does. */
