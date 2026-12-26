@@ -514,6 +514,8 @@ with_outside_hooks! {
     sched_cell_give => lang_hooks_sched_cells, "schedCellGive", sig((usize) -> void), lowered, prebuilt;
     sched_cell_copy => lang_hooks_sched_cells, "schedCellCopy", sig((usize, usize) -> void), lowered, prebuilt;
     sched_cell_free => lang_hooks_sched_cells, "schedCellFree", sig((usize) -> void), lowered, prebuilt;
+    /// `(on)`: a call whose promise goes to another task is being made (1), or no more (0).
+    sched_cell_handing => lang_hooks_sched_cells, "schedCellHanding", sig((u8) -> void), lowered, prebuilt;
     // The executor in Velt's blocking pool (std/lang/hooks/sched_blocking.velt) and reactor
     // (sched_io.velt), which the `std-scheduler` variants of `#fs-rt`, `#process-rt`, `#net-dns`
     // and velt/net's address lookup call by role (`hookCall`): a program loads them, and the

@@ -8,6 +8,8 @@
 //   checked or claimed;
 // - `give` (the transfer glue moving the only reference to another task) and `copy` (the
 //   transfer's fresh copy) leave the cell unowned, for the receiving task to claim;
+// - `handing` brackets a call whose promise goes to another task (`spawn(run())`): what the call was
+//   given are copies for that task, and a use in between leaves an unowned cell unowned;
 // - `free` forgets it;
 // - a collection of the cycle collector may free what another task made (`FREES_GARBAGE`: what lay
 //   behind a lock), and lets go of the cells the garbage's closures captured. Where only garbage
@@ -27,6 +29,7 @@
 
 import { noInline, stdUsed } from "velt/lang/intrinsics";
 import * as fl from "./sched_foreign_loop";
+import { HANDING } from "./cell_handing";
 import * as m from "./sched_mem";
 import * as mod from "./sched_module";
 import { STD_ID, taskId } from "./sched_id";
@@ -251,8 +254,20 @@ function ownerId(): usize {
   return taskId() as usize;
 }
 
+/**
+ * A call starts whose promise goes to another task (1), or it is made and what it was given is
+ * released (0). The call copies what its function captured, which changes the counts of cells that
+ * are that task's already.
+ */
+export function schedCellHanding(on: u8): void {
+  HANDING.set(on as u32);
+}
+
 /** This task uses `cell` (changes its count, or calls a closure assigning it). */
 export function schedCellUse(cell: usize): void {
+  if (HANDING.get() !== 0 && cellOwner(cell) === 0) {
+    return;
+  }
   const me = ownerId();
   const frees = FREES_GARBAGE.get();
   if (frees !== 0) {

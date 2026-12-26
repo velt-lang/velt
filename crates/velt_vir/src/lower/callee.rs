@@ -251,7 +251,13 @@ impl FnLower<'_, '_> {
         let (mut argv, mut params) = self.borrow_args(args, arg_modes, receiver_mut, on.as_mut());
         let open = on.as_mut().and_then(Self::open_of);
         let first = match on {
-            Some(on) => self.spawned_first(on),
+            Some(on) => {
+                // Until the spawn released the rest of what it was given (async_fn/spawn.rs).
+                let given: Vec<TyId> = args.iter().map(|a| a.ty).collect();
+                let promises = self.promise_given(on.ty(), &given);
+                self.call_handing(promises);
+                self.spawned_first(on)
+            }
             None => first,
         };
         argv.insert(0, first.clone());
@@ -275,7 +281,27 @@ impl FnLower<'_, '_> {
         ty: TyId,
         transfer: bool,
     ) -> Operand {
-        self.unfrozen_args(|lw| lw.call_indirect_in(f, args, ty, transfer))
+        if transfer || !self.args_go_early(args, ty) {
+            return self.unfrozen_args(|lw| lw.call_indirect_in(f, args, ty, transfer));
+        }
+        self.start_given();
+        let v = self.unfrozen_args(|lw| lw.call_indirect_in(f, args, ty, false));
+        self.end_given(&[(v.clone(), ty)], &[], false);
+        v
+    }
+
+    /// Are the temporaries made for `args` let go of as the call returns, not at the end of the
+    /// statement? Where it makes a promise, whose state has shares of its own then, and a closure in
+    /// one could be reported as held here while that runs (closure_left.rs): `await f(counter())`.
+    fn args_go_early(&mut self, args: &[hir::Expr], ty: TyId) -> bool {
+        let ret = self.sub(ty);
+        matches!(self.kind(ret), TyKind::Promise(..))
+            && self.has_xfer()
+            && !self.cx.hir.closure_changes().is_empty()
+            && (args.iter()).any(|a| {
+                let t = self.sub(a.ty);
+                self.cx.reaches_fn(t)
+            })
     }
 
     fn call_indirect_in(
@@ -330,10 +356,10 @@ impl FnLower<'_, '_> {
         let waits = matches!(self.kind(ret_ty), TyKind::Promise(..));
         let fv = match transfer {
             // A spawned call: transferred with the arguments (spawn_args.rs).
-            true => {
-                let v = self.consume(f);
-                self.own_value(v, fty)
-            }
+            true => self.given_on((true, fty), |lw| {
+                let v = lw.consume(f);
+                lw.own_value(v, fty)
+            }),
             // A function value read from a holder another reference reaches (a field of a
             // counted object, an element, a shared cell): the call may replace it there
             // (`this.f = …` in the function itself), which would drop its environment while it
