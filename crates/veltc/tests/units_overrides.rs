@@ -26,7 +26,7 @@ macro_rules! set {
     };
 }
 
-const SETS: [(&str, &str, &str, &str); 9] = [
+const SETS: [(&str, &str, &str, &str); 10] = [
     // A value of a field held while the override replaces the field.
     set!("held"),
     // The same in the loops over a list and by index.
@@ -35,6 +35,8 @@ const SETS: [(&str, &str, &str, &str); 9] = [
     set!("kept"),
     // An argument held by the caller of the function that calls the override.
     set!("lent"),
+    // A proxy, a conversion or a getter of the program's that std's code asks while it holds a value.
+    set!("looked"),
     // An object of a program's class, whose dispose empties the list the loop goes over, which then
     // ends after the first (Node runs no dispose for an object that is dropped).
     set!("dropped"),

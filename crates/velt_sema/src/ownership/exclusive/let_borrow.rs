@@ -712,7 +712,9 @@ impl VisitMut for ValueCalls<'_, '_, '_> {
         match callee {
             Callee::Indirect(_) => args.iter().for_each(|a| self.argument(a)),
             Callee::Def(d, _) => {
-                let bits = match crate::ownership::by_program::may_override(self.col.cx, *d) {
+                use crate::ownership::by_program::{may_be_another, may_override};
+                let cx = self.col.cx;
+                let bits = match may_override(cx, *d) || may_be_another(cx, *d) {
                     true => u64::MAX,
                     false => self.col.value_params.of_args(*d, args.len()),
                 };

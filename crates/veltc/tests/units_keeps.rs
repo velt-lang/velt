@@ -16,7 +16,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 /// Programs that reach much of std, override its methods or replace what it iterates over.
-const ALWAYS: [&str; 6] = [
+const ALWAYS: [&str; 7] = [
+    "lang/jsx_host_spread_keys.velt",
     "lang/jsx_automatic_runtime.velt",
     "std/map_set_live_iterators.velt",
     "std/fs_line_reads.velt",

@@ -347,6 +347,7 @@ where it is right for every program:
 | keeps to itself its object, or a closure it is given to fill a list with | assumed not to: the list isn't a new value then (`fresh_returns.rs` `keeps_this`, `fresh_returns/lent.rs`) |
 | changes nothing, so that the call could go | never asked: every call counts as one that changes memory (`effects.rs`), and calls are inlined or dropped in the program's own code, after its overrides have their slots |
 | leaves a field as a test before the call found it | never asked: after any call a use of a field tested for null or by its tag is checked again (`body/checked_copies.rs`) |
+| has the body it has here | not where it asked something of the whole program (`units/asked.rs`, `units/glue.rs`): it is checked again for a program that answers otherwise, and its callers aren't. Such a body counts as one that may run and replace anything (`by_program::may_be_another`) |
 | throws nothing, or what std's throws | inferred with the program (`throws::std_callers`); a body that gave a type those errors is checked again |
 | suspends or not | its signature says: an override of an `async` method gives a promise, one of any other can't |
 | runs under a lock, or with module state | summarized with the unit and settled with the program (`locked/of_unit.rs`, `Summaries::state_facts`) |

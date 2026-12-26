@@ -116,6 +116,19 @@ fn named_def(cx: &Ctx, mut item: Item) -> Option<DefId> {
     None
 }
 
+/// In the check of a unit: may `d`, or the function it is a closure of, have another body in a program
+/// than the one here (`units::glue::may_check_again`)? It may run the program's code then
+/// (`Object.entries` of a proxy), and those that call it are not checked again for that.
+pub(crate) fn may_be_another(cx: &Ctx, mut d: DefId) -> bool {
+    if cx.units_stage != Stage::Std {
+        return false;
+    }
+    while let Some(&outer) = cx.kept_fns.parents.get(&d) {
+        d = outer;
+    }
+    crate::units::glue::may_check_again(cx, d)
+}
+
 /// In the check of a unit: may a call of `callee` run a method that a program writes: an override, or
 /// its implementation of an interface?
 pub(super) fn may_run_program(cx: &Ctx, callee: &Callee) -> bool {
