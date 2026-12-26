@@ -77,6 +77,17 @@ impl FnLower<'_, '_> {
         ))
     }
 
+    /// The variant of union `u` whose member is nullable, at any depth.
+    fn nullable_member(&mut self, u: TyId) -> Option<u32> {
+        if !self.cx.is_union(u) {
+            return None;
+        }
+        (0..self.union_len(u)).find(|&k| {
+            let m = self.cx.variant_tys(u, k)[0];
+            matches!(self.cx.kind(m), TyKind::Option(..)) || self.nullable_member(m).is_some()
+        })
+    }
+
     /// The variant of union `u` that can hold an error of type `m`: `m` itself, a union member
     /// containing it, a base class of it, or its class at other type arguments.
     pub(super) fn member_variant(&mut self, u: TyId, m: TyId) -> Option<u32> {
@@ -325,6 +336,11 @@ impl FnLower<'_, '_> {
     /// branched on (its `null` is `to`'s), any other value is widened into the payload.
     fn widen_into_option(&mut self, v: Operand, from: TyId, to: TyId, tb: TyId) -> Operand {
         let TyKind::Option(fa, nothing) = self.cx.kind(from) else {
+            // `E | V` of a generic function at a nullable `V` is a union with a nullable member,
+            // whose nothing is `to`'s: sema keeps what is thrown flat (`error_union`).
+            if self.nullable_member(from).is_some() {
+                return self.retag(v, from, to);
+            }
             let w = self.widen_error(v, from, tb);
             return self.some_of(to, w);
         };
