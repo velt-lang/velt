@@ -1,0 +1,55 @@
+// check: no leaks
+// An object literal given to a function that doesn't keep it, of an object type the cycle collector
+// tracks: collections run while the call goes on, and in it.
+interface Item {
+  name: string;
+  next: Item | null;
+  kids?: Item[];
+}
+
+function ring(n: number): Item {
+  const a: Item = { name: `a${n}`, next: null };
+  const b: Item = { name: `b${n}`, next: a };
+  a.next = b;
+  return a;
+}
+
+function read(o: Item): number {
+  const hold = o.next;
+  return o.name.length + (hold ? hold.name.length : 0);
+}
+
+function busy({ name, next, kids = [] }: Item, n: number): number {
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    sum += ring(i).name.length;
+  }
+  return sum + name.length + kids.length + (next?.next?.name.length ?? 0);
+}
+
+function again(o: Item): number {
+  const p = o;
+  const q: Item | null = p.next;
+  return read(p) + read(o) + (q === null ? 1 : 0);
+}
+
+function tie(o: Item): number {
+  // The object is written into another, and taken out: it is one that may be kept.
+  const r = ring(1);
+  r.next!.next = o;
+  o.next = r;
+  const n = r.next!.next!.name.length;
+  o.next = null;
+  return n;
+}
+
+let sum = 0;
+const live = ring(7);
+for (let i = 0; i < 300; i++) {
+  sum += read({ name: "one", next: live });
+  sum += busy({ name: `n${i}`, next: ring(i) }, 40);
+  sum += again({ name: "two", next: null });
+  sum += tie({ name: `t${i}`, next: null });
+  sum += busy({ name: "k", next: live, kids: [ring(i), live] }, 3);
+}
+console.log(sum, live.name, live.next!.name, live.next!.next === live);
