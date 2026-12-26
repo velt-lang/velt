@@ -105,11 +105,56 @@ const px = new Proxy(d, {});
 console.log(JSON.stringify(e), px.y);
 "#;
 
+/// The error a method throws is known once inference has run, after a walk: what reports it uncaught
+/// is for the walk the program's build starts with.
+const THROWS_FOUND_LATE: &str = r#"class Code {
+  value: u32 = 1;
+}
+interface Task {
+  run(): void throws Code;
+}
+class Quiet implements Task {
+  run(): void {}
+}
+new Quiet().run();
+console.log("done");
+"#;
+
+/// `Kind` is `string | symbol` once the build has erased it, which holds no object: before, a walk
+/// had a value of it be a view and break lines.
+const UNION_RENAMED: &str = r#"const FLUSH = Symbol("flush");
+type Kind = string | typeof FLUSH;
+type Suspend = { p: number } | typeof FLUSH;
+function kind(t: any): string {
+  const k = t as Kind;
+  return `tag ${k}`;
+}
+function step(x: symbol): string {
+  const s = x as Suspend;
+  return s === FLUSH ? "flush" : `p ${s.p}`;
+}
+console.log(step(FLUSH));
+"#;
+
+/// The build gives the options' type, which has a `signal`, the name of an equal type of std's.
+const OPTIONS_RENAMED: &str = r#"class Source {
+  listen(o?: AddEventListenerOptions | boolean): string {
+    return typeof o;
+  }
+}
+const s: any = new Source();
+console.log(s.listen(true), s.listen({ once: true }));
+"#;
+
 #[test]
 fn a_walk_that_goes_on_ends_where_one_from_the_roots_does() {
     let dir = test_dir::TestDir::new();
     let views = (VIEWS_FOUND_LATE, "{\"y\":1,\"s\":5,\"z\":1} 1\n");
-    for (src, want) in [(READS_ANY, "1\n"), (READONLY, "2 n\n"), views] {
+    let throws = (THROWS_FOUND_LATE, "done\n");
+    let union = (UNION_RENAMED, "flush\n");
+    let options = (OPTIONS_RENAMED, "boolean object\n");
+    let (any, readonly) = ((READS_ANY, "1\n"), (READONLY, "2 n\n"));
+    for (src, want) in [any, readonly, views, throws, union, options] {
         std::fs::write(dir.path().join("main.velt"), src).unwrap();
         let ran = velt(dir.path(), "run").output().unwrap();
         let err = String::from_utf8_lossy(&ran.stderr);

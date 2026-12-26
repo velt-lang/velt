@@ -229,6 +229,9 @@ fn walk_units_on(cx: &mut Ctx, mut loaded: Vec<bool>) -> FxHashSet<DefId> {
         seed_units_named(cx, base, &new);
         mark_slots(cx, &new);
     }
+    if walk_check() && !cx.units_walk.as_thrown {
+        cx.units_walk.thrown = thrown;
+    }
     // The program's definitions are also the classes, structs and interfaces live code has
     // values of: the passes that build the program (readonly erasure writing the solved error
     // sets into field types, the layouts) read their definitions.
@@ -320,6 +323,7 @@ fn mark_thrown(cx: &mut Ctx, seen: &mut FxHashSet<crate::hir::TyId>) -> bool {
     let mut thrown: Vec<crate::hir::TyId> = (live.into_iter())
         .filter(|d| matches!(cx.info[d.0 as usize], DefInfo::Fn(_)))
         .filter_map(|d| cx.fn_throws(d))
+        .filter(|t| !cx.units_walk.as_thrown || cx.units_walk.thrown.contains(t))
         .filter(|&t| seen.insert(t))
         .collect();
     thrown.sort();
@@ -618,6 +622,10 @@ pub(crate) struct UnitsWalk {
     /// While `units::glue` checks bodies one after another: those checked, of which the walk is told
     /// at the end ([`walk_bodies_again`]).
     pub(crate) checked: Option<Vec<DefId>>,
+    /// [`walk_check`]: what the last walk found functions to throw, and whether a walk goes by that
+    /// alone ([`check_kept`]).
+    thrown: FxHashSet<crate::hir::TyId>,
+    as_thrown: bool,
     /// [`walk_check`]: the bodies the walk had read before they were replaced ([`note_replaced`]).
     replaced: Vec<(usize, Option<crate::hir::Def>)>,
 }

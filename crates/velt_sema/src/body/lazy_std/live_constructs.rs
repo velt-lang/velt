@@ -50,7 +50,7 @@ pub(super) fn evaluate(cx: &mut Ctx, w: &Walk) {
 
 /// Live code prints values of these types at the top level, as text (`String(x)`, a template) or
 /// inspected: line breaking is needed once one may hold containers. `thrown`: printed if uncaught.
-fn note_prints(cx: &mut Ctx, prints: impl Iterator<Item = (TyId, bool)>, thrown: bool) {
+pub(super) fn note_prints(cx: &mut Ctx, prints: impl Iterator<Item = (TyId, bool)>, thrown: bool) {
     for (t, text) in prints {
         cx.lazy.live.error_prints.note(t, text || thrown);
         if cx.lazy.live.prints_containers {
@@ -761,6 +761,13 @@ pub(super) fn note_program_code(
             &w.conversions[conversions..],
             &w.into_any[into_any..],
         );
+    }
+}
+
+/// Notes [`Construct::View`] where a conversion of an `any` to one of `types` may make a view.
+pub(super) fn note_views(cx: &mut Ctx, types: &[TyId]) {
+    if may_view(cx, types, &[]) {
+        cx.lazy.live.present |= Construct::View.bit();
     }
 }
 
