@@ -100,6 +100,11 @@ pub(super) fn check_all(cx: &mut Ctx, fns: &[DefId], groups: &Groups) {
     }
     cx.flush_structural();
     cx.seed_loose_promises();
+    // What these gave the sites goes on to the ones their values are stored into, in a program
+    // that is checked again: the next check would find it only at its end.
+    if !vars && cx.fn_sites.again() {
+        cx.bring_value_stores();
+    }
     // The program is checked again with the solved sets also when this check grew a set
     // the variables don't hold (a closure's error a site's type can't keep): the next check
     // has no variables, and starts from what they found.

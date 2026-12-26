@@ -1,0 +1,52 @@
+// An async generator held as `any` cast to `AsyncGenerator<T>` rejects with what its body throws, in
+// `for await`, `next()`, `yield*`, as a parameter, a result and in an object type (#5864).
+// Node twin: any_as_async_generator.mjs.
+// check: no leaks
+async function* gen(fail: boolean): AsyncGenerator<number> {
+  yield 1;
+  if (fail) throw new Error("x");
+  yield 2;
+}
+async function read(at: string, h: AsyncGenerator<number>) {
+  try {
+    for await (const v of h) console.log(at, v);
+  } catch (e) {
+    console.log(at, "caught", (e as Error).message);
+  }
+}
+async function* outer(inner: any): AsyncGenerator<number> {
+  yield 0;
+  yield* inner as AsyncGenerator<number>;
+  yield 9;
+}
+function result(x: any): AsyncGenerator<number> {
+  return x as AsyncGenerator<number>;
+}
+type Source = { items: AsyncGenerator<number>; start(): AsyncGenerator<number> };
+
+async function main() {
+  const held: any = gen(true);
+  try {
+    for await (const v of held as AsyncGenerator<number>) console.log("loop", v);
+  } catch (e) {
+    console.log("loop caught", (e as Error).message);
+  }
+  const stepped = (gen(true) as any) as AsyncGenerator<number>;
+  console.log((await stepped.next()).value);
+  try {
+    await stepped.next();
+  } catch (e) {
+    console.log("next caught", (e as Error).message);
+  }
+  console.log((await stepped.next()).done);
+  await read("delegate", outer(gen(true)));
+  await read("delegate", outer(gen(false)));
+  const arg: any = gen(true);
+  await read("argument", arg);
+  await read("result", result(gen(true)));
+  const object: any = { items: gen(true), start: () => gen(true) };
+  const source = object as Source;
+  await read("field", source.items);
+  await read("method", source.start());
+}
+main();

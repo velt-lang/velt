@@ -1,0 +1,23 @@
+// A conditional whose condition narrows, with branches of different types where a wider one is
+// expected: each branch becomes the type expected.
+type Row = { id: number };
+
+function f(rest: { name: string }, row: Row | null): object | null {
+  return row == null ? rest : { ...rest, row };
+}
+
+function mixed(x: string | number | null): string | number | boolean | null {
+  return x === null ? false : typeof x === "string" ? x + "!" : x + 1;
+}
+
+function text(x: string | null): unknown {
+  return x ? "some " + x : "none";
+}
+
+function shape(k: "a" | "b" | null): { kind: string } | string | null {
+  return k === "a" ? { kind: k } : k ? "text " + k : k;
+}
+
+console.log(f({ name: "x" }, null), f({ name: "y" }, { id: 1 }));
+console.log(mixed(null), mixed("s"), mixed(4), text("t"), text(null));
+console.log(shape("a"), shape("b"), shape(null));

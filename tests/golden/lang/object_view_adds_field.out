@@ -1,0 +1,10 @@
+1 2 -1 1
+d new 3 2
+name,run,tag,count true false true
+name,run,tag,count {"name":"d","tag":"new","count":3}
+name,run,tag,count
+new 3
+undefined false name,run,count
+name,run,count,tag again
+undefined true
+9 first true

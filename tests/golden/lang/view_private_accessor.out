@@ -1,0 +1,10 @@
+proxied a
+b! b! b! true
+b!c! b!c!
+1 2 3
+base,over/base,base,z,proxied derived
+r r r r
+qs qs
+qs
+b
+d set value|get value|set value|set on|get value|get on

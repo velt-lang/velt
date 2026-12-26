@@ -1,0 +1,161 @@
+// check: no leaks
+// `instanceof` of a class narrows a union that holds its base and a subclass of it too (#6562): what
+// a `catch` gets of an error hierarchy, one of whose classes is thrown beside a plain `Error`.
+class Io extends Error {
+  constructor(public code: string, m: string) {
+    super(m);
+  }
+  hint(): string {
+    return "io " + this.code;
+  }
+}
+
+class Gone extends Io {
+  constructor(readonly at = 7) {
+    super("E", "gone");
+  }
+  override hint(): string {
+    return "gone " + super.hint();
+  }
+}
+
+class Far extends Gone {
+  constructor() {
+    super(9);
+  }
+}
+
+class Net extends Error {
+  port = 1;
+}
+
+function f(n: number): number {
+  if (n === 0) {
+    throw new Io("A", "io");
+  }
+  if (n === 1) {
+    throw new Gone();
+  }
+  if (n === 2) {
+    throw new Error("x");
+  }
+  if (n === 3) {
+    throw new Far();
+  }
+  if (n === 4) {
+    throw new Net("net");
+  }
+  return n;
+}
+
+for (let i = 0; i < 6; i++) {
+  try {
+    console.log("ok", f(i));
+  } catch (e) {
+    console.log(e instanceof Io && e.code == "E");
+    if (e instanceof Io) {
+      console.log(e.code, e.message, e.hint(), e.name);
+      if (e instanceof Gone) {
+        console.log("at", e.at);
+      } else {
+        console.log("not gone", e.code);
+      }
+      e.code = "Z";
+      console.log(e.code, e.hint());
+    } else if (e instanceof Net) {
+      console.log("net", e.port);
+    } else {
+      console.log("other", (e as Error).message);
+    }
+  }
+}
+
+function keep(e: Io | Error | Gone): Io | null {
+  if (!(e instanceof Io)) {
+    return null;
+  }
+  const k: Io = e;
+  k.code += "!";
+  return e;
+}
+
+const g = new Gone();
+const h = keep(g);
+console.log(h === g, g.code, keep(new Error("n")), h instanceof Gone);
+
+function re(i: number): string {
+  try {
+    f(i);
+    return "none";
+  } catch (e) {
+    if (e instanceof Io) {
+      throw e;
+    }
+    return "swallowed";
+  }
+}
+
+for (let i = 0; i < 5; i++) {
+  try {
+    console.log(re(i));
+  } catch (e) {
+    console.log("again", (e as Io).hint(), e instanceof Gone);
+  }
+}
+
+function sw(e: Error | Io | Gone | null): string {
+  if (e === null) {
+    return "null";
+  }
+  if (e instanceof Io) {
+    const show = (): string => e.hint();
+    return show();
+  }
+  return e.message;
+}
+
+console.log(sw(null), sw(new Far()), sw(new Error("p")), sw(new Io("q", "r")));
+
+class Shape {
+  n = 1;
+}
+
+class Sq extends Shape {
+  side = 2;
+}
+
+class Cube extends Sq {
+  d = 3;
+}
+
+class Dot {
+  n = 0;
+}
+
+function area(s: Shape | Sq | Cube | Dot): number {
+  if (s instanceof Sq) {
+    return s.side * s.n;
+  }
+  if (s instanceof Shape) {
+    return s.n;
+  }
+  return -1;
+}
+
+console.log(area(new Shape()), area(new Sq()), area(new Cube()), area(new Dot()));
+
+async function later(i: number): Promise<string> {
+  try {
+    await null;
+    f(i);
+    return "ok";
+  } catch (e) {
+    if (e instanceof Io) {
+      await null;
+      return e.hint();
+    }
+    return (e as Error).message;
+  }
+}
+
+Promise.all([0, 1, 2, 3, 4, 5].map(later)).then((x) => console.log(x.join()));

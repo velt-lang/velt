@@ -1,0 +1,30 @@
+// An object literal with a spread, checked as a type that has no place for a field the spread gives,
+// is refused where the program could see that the field is missing (#6344).
+type A = { a: number };
+const n = { b: 3 };
+
+// Printed by the function it is given to.
+function show(x: A): void {
+  console.log(x);
+}
+show({ a: 1, ...n });
+
+// Returned.
+function made(): A {
+  return { a: 2, ...n };
+}
+console.log(made());
+
+// Kept by an object.
+class Box {
+  v: A;
+  constructor(v: A) {
+    this.v = v;
+  }
+}
+console.log(new Box({ a: 3, ...n }).v);
+
+// Assigned to a variable whose type comes from its first value.
+let cur = { a: 1 };
+cur = { a: 4, ...n };
+console.log(cur);
