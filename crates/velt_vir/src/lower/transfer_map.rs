@@ -33,6 +33,10 @@ const ENDED: i128 = 0;
 const SPAWNED: i128 = 1;
 const WHOLE: i128 = 2;
 const HANDED: i128 = 3;
+const CAPTURED: i128 = 4;
+/// What an argument of a spawned call is, at a place whose type says that there is a function: a copy
+/// by design. As [`HANDED`], a closure in it that its maker still holds would be reported there too.
+const ARGUMENT: i128 = SPAWNED;
 
 impl Cx<'_> {
     /// `glue`, one that clones or transfers what an `any` holds, in the `any` table of `ty`: a value
@@ -174,10 +178,30 @@ impl FnLower<'_, '_> {
         let ty = self.sub(ty);
         let given = self.given(ty);
         if given {
-            self.xfer_spawned(SPAWNED);
+            self.xfer_spawned(ARGUMENT);
         }
         f(self);
         if given {
+            self.xfer_spawned(ENDED);
+        }
+    }
+
+    /// Of what is transferred from here on (`on`) no closure is reported, or from here on they are
+    /// again.
+    pub(in crate::lower) fn xfer_quiet(&mut self, on: bool) {
+        self.xfer_spawned(if on { WHOLE } else { ENDED });
+    }
+
+    /// `f`, inside a transfer, transfers the function value of type `ty` a spawned call runs: a closure
+    /// it captured that its maker still holds is reported, whatever the call is given (#7455).
+    pub(in crate::lower) fn xfer_captured(&mut self, ty: TyId, f: impl FnOnce(&mut Self)) {
+        let ty = self.sub(ty);
+        let tells = self.given(ty);
+        if tells {
+            self.xfer_spawned(CAPTURED);
+        }
+        f(self);
+        if tells {
             self.xfer_spawned(ENDED);
         }
     }
@@ -207,7 +231,16 @@ impl FnLower<'_, '_> {
     pub(in crate::lower) fn transfer_spawned(&mut self, v: Operand, ty: TyId) -> Operand {
         let ty = self.sub(ty);
         if !self.dead() && self.given(ty) && self.cx.root_transfers(ty) {
-            self.xfer_spawned(SPAWNED);
+            self.xfer_spawned(ARGUMENT);
+        }
+        self.transfer_value(v, ty)
+    }
+
+    /// [`Self::transfer_value`] of a value a spawned async literal captured ([`Self::xfer_captured`]).
+    pub(in crate::lower) fn transfer_captured(&mut self, v: Operand, ty: TyId) -> Operand {
+        let ty = self.sub(ty);
+        if !self.dead() && self.given(ty) && self.cx.root_transfers(ty) {
+            self.xfer_spawned(CAPTURED);
         }
         self.transfer_value(v, ty)
     }
@@ -224,11 +257,29 @@ impl FnLower<'_, '_> {
     /// `Glue::UntoldClone` and `Glue::UntoldTransfer`: `glue` of the data pointer `data` of an `any`
     /// that holds a `ty`, in which nothing is a copy by design because a `spawn` was given it.
     pub(in crate::lower) fn untold_body(&mut self, glue: Glue, data: Local, ty: TyId) {
+        let data = Operand::Copy(Place::local(data));
+        let out = self.untold(|lw| {
+            let out = lw.call_glue(glue, ty, vec![data]);
+            lw.rvalue_temp(Ty::Ptr, Rvalue::Use(out))
+        });
+        self.terminate(Terminator::Return(out));
+    }
+
+    /// `f`, which hands over a promise of `slot`: what it settled with is no copy by design either,
+    /// as one that settles later isn't, which its task hands over when it finishes.
+    pub(in crate::lower) fn xfer_untold_in(&mut self, slot: TyId, f: impl FnOnce(&mut Self)) {
+        let reports = self.has_xfer() && !self.cx.hir.closure_changes().is_empty();
+        match reports && self.cx.reaches_fn(slot) {
+            true => self.untold(f),
+            false => f(self),
+        }
+    }
+
+    /// `f`, in which nothing is a copy by design because a `spawn` was given it.
+    fn untold<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
         let was = hooks::xfer_untold(self, Construct::Transfer).emit(self);
         let was = self.rvalue_temp(Ty::U8, Rvalue::Use(was.op()));
-        let data = Operand::Copy(Place::local(data));
-        let out = self.call_glue(glue, ty, vec![data]);
-        let out = self.rvalue_temp(Ty::Ptr, Rvalue::Use(out));
+        let out = f(self);
         let on = Rvalue::Binary(BinOp::Ne, was, cint(0, Ty::U8));
         let on = self.rvalue_temp(Ty::Bool, on);
         let done = self.new_block();
@@ -236,7 +287,7 @@ impl FnLower<'_, '_> {
         self.xfer_spawned(SPAWNED);
         self.goto(done);
         self.switch_to(done);
-        self.terminate(Terminator::Return(out));
+        out
     }
 
     /// The closure whose environment is at `env` is transferred, described by `d`

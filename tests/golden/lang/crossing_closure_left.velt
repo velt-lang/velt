@@ -1,0 +1,212 @@
+// check: no leaks
+// A closure two tasks would change that leaves its task in what the task gives back or throws, or
+// that a promise settled with (#7446): the report reaches a `catchPanic` round the `await`, as one
+// of a `spawn`'s argument does. After a timer, a generator and a `Mutex` too; a closure only the
+// other task has goes over, and the program goes on after each.
+import { catchPanic } from "velt/task";
+
+type F = () => number;
+
+class Box {
+  v: unknown = null;
+}
+
+function box(v: unknown): Box {
+  const b = new Box();
+  b.v = v;
+  return b;
+}
+
+const keep: F[] = [];
+
+function held(): F {
+  let k = 0;
+  const g = () => {
+    k += 1;
+    return k;
+  };
+  keep.push(g);
+  return g;
+}
+
+function own(): F {
+  let k = 0;
+  return () => {
+    k += 1;
+    return k;
+  };
+}
+
+async function call(b: Box): Promise<number> {
+  return (await (b.v as Promise<F>))();
+}
+
+class Boom extends Error {
+  g: unknown = null;
+}
+
+async function gives(f: F): Promise<Box> {
+  return box(f);
+}
+
+async function throwsIt(f: F): Promise<number> {
+  const e = new Boom("x");
+  e.g = f;
+  throw e;
+}
+
+async function afterTimer(make: () => F): Promise<Box> {
+  await sleep(1);
+  return box(make());
+}
+
+function* two(): Generator<number> {
+  yield 1;
+  yield 2;
+}
+
+async function gen(make: () => F): Promise<number> {
+  let t = 0;
+  for (const x of two()) {
+    t += x;
+  }
+  const e = new Boom("g" + t);
+  e.g = make();
+  throw e;
+}
+
+async function* agen(): AsyncGenerator<number> {
+  yield 1;
+  await sleep(1);
+  yield 2;
+}
+
+async function ag(make: () => F): Promise<Box> {
+  let t = 0;
+  for await (const x of agen()) {
+    t += x;
+  }
+  return box(make());
+}
+
+const lock = new Mutex(0);
+
+async function locked(make: () => F): Promise<Box> {
+  const n = lock.with((v) => 5);
+  await sleep(1);
+  const f = make();
+  lock.with((v) => 6);
+  return box(f);
+}
+
+async function tried(name: string, run: () => Promise<unknown>): Promise<void> {
+  try {
+    console.log(name, await catchPanic(run));
+  } catch (p) {
+    console.log(
+      name,
+      p instanceof Boom ? "Boom " + (p.g as F)() : (p as Error).message.slice(0, 39),
+    );
+  }
+}
+
+async function main() {
+  await tried("gives held", async () => {
+    await spawn((async () => box(held()))());
+  });
+  await tried("gives own", async () => (((await spawn((async () => box(own()))())).v) as F)());
+  await tried(
+    "throws own",
+    async () => await spawn((async (): Promise<number> => await throwsIt(own()))()),
+  );
+  await tried(
+    "throws held",
+    async () => await spawn((async (): Promise<number> => await throwsIt(held()))()),
+  );
+  await tried("timer held", async () => {
+    await spawn(afterTimer(() => held()));
+  });
+  await tried("timer own", async () => (((await spawn(afterTimer(() => own()))).v) as F)());
+  await tried("gen held", async () => await spawn(gen(() => held())));
+  await tried("gen own", async () => await spawn(gen(() => own())));
+  await tried("async gen held", async () => {
+    await spawn(ag(() => held()));
+  });
+  await tried("async gen own", async () => (((await spawn(ag(() => own()))).v) as F)());
+  await tried("mutex held", async () => {
+    await spawn(locked(() => held()));
+  });
+  await tried("mutex own", async () => (((await spawn(locked(() => own()))).v) as F)());
+  await tried("mutex after", async () => lock.with((v) => 7));
+  await tried("promise own", async () => await spawn(call(box(Promise.resolve(own())))));
+  await tried(
+    "promise own later",
+    async () => await spawn(
+      call(
+        box(
+          (async () => {
+            await sleep(1);
+            return own();
+          })(),
+        ),
+      ),
+    ),
+  );
+  await tried("promise settled", async () => {
+    const f = held();
+    return (await spawn(call(box(Promise.resolve(f))))) + f();
+  });
+  await tried("promise settled by its function", async () => {
+    const f = held();
+    return (await spawn(call(box(new Promise<F>((ok) => ok(f)))))) + f();
+  });
+  await tried("promise settled later", async () => {
+    const f = held();
+    const w = Promise.withResolvers<F>();
+    const p = spawn(call(box(w.promise)));
+    await sleep(1);
+    w.resolve(f);
+    return (await p) + f();
+  });
+  await tried("two joined", async () => {
+    const a = spawn(gives(own()));
+    const b = spawn(afterTimer(() => held()));
+    const r = await Promise.all([a, b]);
+    return r.length;
+  });
+  await tried("settled", async () => {
+    const r = await Promise.allSettled([spawn(gives(own())), spawn(throwsIt(own()))]);
+    return r.map((x) => x.status).join();
+  });
+  await tried("not awaited", async () => {
+    const p = spawn(afterTimer(() => held()));
+    await sleep(10);
+    return "fine";
+  });
+  await tried(
+    "nested",
+    async () => await spawn(
+      (async () => {
+        try {
+          await catchPanic(async () => {
+            await spawn(afterTimer(() => held()));
+          });
+          return "no";
+        } catch (p) {
+          return "inner";
+        }
+      })(),
+    ),
+  );
+  let n = 0;
+  for (let i = 0; i < 20; i++) {
+    try {
+      await catchPanic(async () => {
+        await spawn(afterTimer(() => held()));
+      });
+    } catch (p) {
+      n++;
+    }
+  }
+  console.log("twenty", n);
+}

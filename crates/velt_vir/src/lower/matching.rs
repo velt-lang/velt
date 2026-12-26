@@ -396,7 +396,10 @@ impl FnLower<'_, '_> {
         // A share of the place (another name of the pattern is given away) is the same object.
         let at = shared_place(init).unwrap_or(init);
         let by_ref = binds_by_ref(pat);
-        let (how, written) = if by_ref && local_place(at) {
+        let apart = !matches!(pat.kind, hir::PatKind::Binding(..)) && self.let_go_apart(at, ty);
+        let (how, written) = if apart {
+            (RefBinds::Share, true)
+        } else if by_ref && local_place(at) {
             // A counted object is held to the end of the scope (`own_rest`), whatever happens to
             // the place: a part stays unless something writes a field on the way to it.
             let held = self.cx.counted(ty) && self.init_locals.is_none();
@@ -421,7 +424,17 @@ impl FnLower<'_, '_> {
             && !self.needs_drop(init.ty);
         self.push_scope(ScopeKind::Temps);
         // Each binding records whether it names a tuple (pattern.rs `bind_local`).
-        let v = self.consume_read(init);
+        let v = match (apart, &init.kind) {
+            // A parameter that is only this pattern: nothing else names it.
+            (true, hir::ExprKind::Local(l, _)) => {
+                let kind = hir::ExprKind::Local(*l, UseMode::Move);
+                self.consume(&hir::Expr {
+                    kind,
+                    ..init.clone()
+                })
+            }
+            _ => self.consume_read(init),
+        };
         let vt = self.cx.ty(ty);
         let v = match in_place {
             true => {
@@ -459,7 +472,30 @@ impl FnLower<'_, '_> {
         if whole {
             self.take_temp(&sp);
         }
+        if apart && !self.dead() {
+            return self.drop_rest(sp, ty, pat);
+        }
         self.own_rest(sp, ty, Rc::new(pat.clone()));
+    }
+
+    /// Is the value `init`, of type `ty`, let go of once a pattern has taken its parts, and not at the
+    /// end of the block? One no name holds, in a program where a closure in it may go to another task
+    /// and is reported if this one still holds it (closure_left.rs): `const { inc } = counter()`.
+    fn let_go_apart(&mut self, init: &hir::Expr, ty: TyId) -> bool {
+        let named = match &init.kind {
+            hir::ExprKind::Local(l, _) => {
+                let info = &self.info[l.0 as usize];
+                let name = info
+                    .vir
+                    .and_then(|v| self.locals[v.0 as usize].name.as_deref());
+                !(info.droppable && name.is_some_and(|n| n.starts_with("#param")))
+            }
+            _ => local_place(init) || self.rooted_in_slot(init),
+        };
+        !named
+            && self.has_xfer()
+            && !self.cx.hir.closure_changes().is_empty()
+            && self.cx.reaches_fn(ty)
     }
 }
 
