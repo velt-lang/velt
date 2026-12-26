@@ -135,7 +135,8 @@ impl Ctx<'_> {
         }
         let fields = self.view_fields(to).unwrap_or_default();
         for (name, t, optional) in fields {
-            if !optional && !self.has_field(from, &name) && !self.replaces_method(from, &name, t) {
+            let has = optional || self.has_field(from, &name) || self.has_getter(from, &name);
+            if !has && !self.replaces_method(from, &name, t) {
                 return false;
             }
         }

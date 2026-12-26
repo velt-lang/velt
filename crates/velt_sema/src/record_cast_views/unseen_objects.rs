@@ -86,9 +86,9 @@ impl Ctx<'_> {
     }
 }
 
-struct Query<'a, 'm> {
-    cx: &'a mut Ctx<'m>,
-    objects: &'a Objects,
+pub(super) struct Query<'a, 'm> {
+    pub cx: &'a mut Ctx<'m>,
+    pub objects: &'a Objects,
     writes: &'a FieldWrites,
     known: &'a mut UnseenCasts,
 }
@@ -100,7 +100,7 @@ impl<'a> Query<'a, '_> {
         let Some(made) = made.filter(|_| self.step()) else {
             return false;
         };
-        if !self.makers_keep_none(made) {
+        if !self.makers_keep_none(made, to) {
             return false;
         }
         for &l in &made.vars {
@@ -136,8 +136,9 @@ impl<'a> Query<'a, '_> {
         self.known.steps > 0
     }
 
-    /// Do the classes and functions that make `made` keep it to themselves?
-    fn makers_keep_none(&mut self, made: &Made) -> bool {
+    /// Do the classes and functions that make `made` keep it to themselves, and does no code of the
+    /// object's own tell a copy as `to` from it (own_code.rs)?
+    fn makers_keep_none(&mut self, made: &Made, to: Option<TyId>) -> bool {
         let mut by = made.by.clone();
         for c in &made.called {
             let Some(d) = self.function(c) else {
@@ -146,7 +147,11 @@ impl<'a> Query<'a, '_> {
             by.push(d);
         }
         let fresh = fresh_functions(self.cx, by.iter().copied());
-        fresh.iter().all(|&d| !self.converts_result(d)) && by.iter().all(|d| fresh.contains(d))
+        let mut classes = fresh.iter().filter(|&&d| self.cx.adt(d).is_some());
+        let classes: Vec<DefId> = classes.by_ref().copied().collect();
+        fresh.iter().all(|&d| !self.converts_result(d))
+            && by.iter().all(|d| fresh.contains(d))
+            && classes.into_iter().all(|d| self.leaves_alone(d, to))
     }
 
     /// Does the function or the constructor of the class `d` give what it returns, or makes, to
@@ -317,7 +322,12 @@ impl<'a> Query<'a, '_> {
     /// The type a copy as `to` copies the member `name` of type `ty` as, where that tells: as another
     /// type, whose objects the program writes to. `None`: it holds the member's object itself, or no
     /// write tells.
-    fn copied_as(&mut self, ty: TyId, name: &str, to: Option<TyId>) -> Option<Option<TyId>> {
+    pub(super) fn copied_as(
+        &mut self,
+        ty: TyId,
+        name: &str,
+        to: Option<TyId>,
+    ) -> Option<Option<TyId>> {
         if self.cx.plain_value(ty) {
             return None;
         }

@@ -2,6 +2,7 @@
 // Objects that something else sees, though each cast's own expression makes or names them once: the
 // writes that fit arrive, and the one that doesn't is refused (#7243). Node takes that one too.
 type T = { x: number | string; z: string };
+
 function write(o: unknown): void {
   const r = o as T;
   r.z = "written";
@@ -14,13 +15,16 @@ function write(o: unknown): void {
 
 // Kept by what makes it.
 let last: { x: number; z: string; more: number } | null = null;
+
 function make() {
   const o = { x: 1, z: "a", more: 1 };
   last = o;
   return o;
 }
+
 write(make());
 console.log(last!.z);
+
 class Own {
   x = 1;
   z = "a";
@@ -30,6 +34,7 @@ class Own {
     this.self = this;
   }
 }
+
 const own = new Own();
 write(own.self);
 console.log(own.z);
@@ -39,6 +44,7 @@ interface Writes {
   put(o: unknown): void;
   take(o: unknown): void;
 }
+
 class Writer implements Writes {
   put(o: unknown): void {
     write(o);
@@ -53,12 +59,14 @@ class Writer implements Writes {
     }
   }
 }
+
 const writer = new Writer();
 writer.take({ x: 1, z: "a", more: 1 });
 const through: Writes = writer;
 const first = { x: 1, z: "a", more: 1 };
 through.take(first);
 console.log(first.z);
+
 class Other {
   move(o: unknown): void {
     const r = o as T;
@@ -70,6 +78,7 @@ class Other {
     }
   }
 }
+
 const other = new Other();
 other.move({ x: 1, z: "a", more: 1 });
 const second = { x: 1, z: "a", more: 1 };
@@ -79,16 +88,20 @@ console.log(second.z);
 // What the object holds is copied with it, and written.
 type Holder = { m: { n: number }; x: number | string };
 const inner = { n: 1, k: 2 };
+
 function fill(o: unknown): void {
   const h = o as Holder;
   h.m.n = 3;
   h.x = 5;
 }
+
 fill({ m: inner, x: 1 });
 console.log(inner.n);
+
 function text(o: unknown): void {
   (o as Holder).x = "text";
 }
+
 text({ m: { n: 1 }, x: 1 });
 
 // Compared with itself.
@@ -97,6 +110,7 @@ function same(o: unknown): boolean {
   r.z = "b";
   return r === o;
 }
+
 console.log(same({ x: 1, z: "a", q: 1 }));
 
 // A field the type doesn't name, written through an `any`.
@@ -109,6 +123,27 @@ function more(o: unknown): void {
     console.log("refused");
   }
 }
+
 const counted = { x: 1, z: "a", more: 1 };
 more(counted);
 console.log(counted.more);
+
+// Seen by its own code (cast_view_own_code.velt has the writes that fit).
+class Shows {
+  x = 1;
+  z = "a";
+  more = 1;
+  show = () => this.z;
+}
+
+class Sets {
+  x = 1;
+  z = "a";
+  more = 1;
+  set v(s: string) {
+    this.z = s;
+  }
+}
+
+write(new Shows());
+write(new Sets());
