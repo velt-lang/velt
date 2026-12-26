@@ -5,14 +5,17 @@
 //! instead. std's own classes (`Map`, `Set`, `Date`, `RegExp`, `Error`, ...) are the ones JS
 //! clones as themselves, so they are copied; their type arguments are looked into.
 
+use rustc_hash::FxHashSet;
+
 use velt_common::{Diagnostic, Span};
 
 use crate::body::FnCx;
 use crate::defs::DefInfo;
 use crate::hir::{AdtKind, TyId, TyKind};
 
-/// Deeper than this, a type is not looked into (recursive types).
-const MAX_DEPTH: u32 = 16;
+/// More types than this are not looked into: only a type that holds larger and larger ones of
+/// itself (`type N<T> = { v: T; next: N<T[]> | null }`) has so many.
+const MAX_TYPES: usize = 4096;
 
 /// What JS's structured clone does not copy.
 enum Uncloneable {
@@ -26,15 +29,38 @@ enum Uncloneable {
 }
 
 impl FnCx<'_, '_> {
-    /// Does a value of type `t` hold a `Record` (at any depth looked into)?
-    fn holds_record(&mut self, t: TyId, depth: u32) -> bool {
-        if depth > MAX_DEPTH {
-            return false;
+    /// The first answer of `look` for `t` and the types of what a value of it holds, each looked
+    /// at once, at any depth: `Err` is what else to look into.
+    fn first_held<R>(
+        &mut self,
+        t: TyId,
+        look: impl Fn(&mut Self, TyId) -> Result<R, Vec<TyId>>,
+    ) -> Option<R> {
+        let mut seen = FxHashSet::default();
+        let mut left = vec![t];
+        while let Some(t) = left.pop() {
+            if seen.len() >= MAX_TYPES || !seen.insert(t) {
+                continue;
+            }
+            match look(self, t) {
+                Ok(found) => return Some(found),
+                // The first part is looked into before the second.
+                Err(parts) => left.extend(parts.into_iter().rev()),
+            }
         }
+        None
+    }
+
+    /// Does a value of type `t` hold a `Record`?
+    fn holds_record(&mut self, t: TyId) -> bool {
+        self.first_held(t, Self::record_or_parts).is_some()
+    }
+
+    fn record_or_parts(&mut self, t: TyId) -> Result<(), Vec<TyId>> {
         if self.record_args(t).is_some() {
-            return true;
+            return Ok(());
         }
-        let parts: Vec<TyId> = match self.cx.ty.kind(t).clone() {
+        Err(match self.cx.ty.kind(t).clone() {
             TyKind::Array(e) => vec![e],
             TyKind::Option(p, _) => vec![p],
             TyKind::Tuple(ts) => ts,
@@ -52,14 +78,13 @@ impl FnCx<'_, '_> {
                 parts
             }
             _ => vec![],
-        };
-        parts.into_iter().any(|p| self.holds_record(p, depth + 1))
+        })
     }
 
     /// Report an error if a value of type `t` (`structuredClone`'s argument, at `span`) holds
     /// something JS's structured clone throws for or copies as a plain object.
     pub(super) fn check_structured_clone(&mut self, t: TyId, span: Span) {
-        if self.cx.has_null_prototypes() && self.holds_record(t, 0) {
+        if self.cx.has_null_prototypes() && self.holds_record(t) {
             // A copy keeps the record's mark (`Object.create(null)`), where JS's copy has
             // `Object.prototype`.
             let tn = self.cx.display(t);
@@ -72,7 +97,7 @@ impl FnCx<'_, '_> {
             );
             return;
         }
-        let Some((found, at)) = self.uncloneable(t, 0) else {
+        let Some((found, at)) = self.first_held(t, Self::uncloneable) else {
             return;
         };
         let tn = self.cx.display(t);
@@ -111,22 +136,20 @@ impl FnCx<'_, '_> {
         );
     }
 
-    /// The first thing in a value of type `t` that JS does not clone, and its type.
-    fn uncloneable(&mut self, t: TyId, depth: u32) -> Option<(Uncloneable, TyId)> {
-        if depth > MAX_DEPTH {
-            return None;
-        }
-        let parts: Vec<TyId> = match self.cx.ty.kind(t).clone() {
-            TyKind::FnPtr { .. } | TyKind::Closure(_) => return Some((Uncloneable::Function, t)),
-            TyKind::Promise(..) => return Some((Uncloneable::Promise, t)),
+    /// What JS does not clone about a value of type `t` itself, and `t`; else the types of what
+    /// it holds.
+    fn uncloneable(&mut self, t: TyId) -> Result<(Uncloneable, TyId), Vec<TyId>> {
+        Err(match self.cx.ty.kind(t).clone() {
+            TyKind::FnPtr { .. } | TyKind::Closure(_) => return Ok((Uncloneable::Function, t)),
+            TyKind::Promise(..) => return Ok((Uncloneable::Promise, t)),
             TyKind::Dyn(..) if self.cx.dynamic(t).is_some() => {
-                return Some((Uncloneable::Dynamic(t), t))
+                return Ok((Uncloneable::Dynamic(t), t))
             }
-            TyKind::Dyn(..) => return Some((Uncloneable::Class(t), t)),
+            TyKind::Dyn(..) => return Ok((Uncloneable::Class(t), t)),
             TyKind::Adt(d, args) => match &self.cx.info[d.0 as usize] {
                 DefInfo::Adt(a) if a.kind == AdtKind::Class => {
                     if !self.cx.scopes[a.module].is_std {
-                        return Some((Uncloneable::Class(t), t));
+                        return Ok((Uncloneable::Class(t), t));
                     }
                     // A std class: what JS clones as itself; its contents are its type
                     // arguments (`Map<K, V>`, `Set<T>`).
@@ -144,9 +167,6 @@ impl FnCx<'_, '_> {
                 _ => args,
             },
             k => crate::types::contents(&k),
-        };
-        parts
-            .into_iter()
-            .find_map(|p| self.uncloneable(p, depth + 1))
+        })
     }
 }
