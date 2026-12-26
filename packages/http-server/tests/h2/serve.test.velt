@@ -56,7 +56,7 @@ describe("serveHttp over HTTP/2", () => {
       console.log("skipped: no curl with HTTP/2");
       return;
     }
-    const plain = await serveHttp({ port: 0 }, handler);
+    const plain = await serveHttp({ port: 0, http2: true }, handler);
     const secure = await serveHttp({ port: 0, tls: { cert: TEST_CERT, key: TEST_KEY } }, handler);
     try {
       const p = `http://127.0.0.1:${plain.port}`;
@@ -97,7 +97,7 @@ describe("serveHttp over HTTP/2", () => {
       console.log("skipped: no curl with HTTP/2");
       return;
     }
-    const server = await serveHttp({ port: 0 }, handler);
+    const server = await serveHttp({ port: 0, http2: true }, handler);
     try {
       const urls: string[] = ["--http2-prior-knowledge", "-Z", "--parallel-max", "50"];
       for (let i = 0; i < 100; i++) {

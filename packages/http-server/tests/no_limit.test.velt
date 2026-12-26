@@ -8,7 +8,7 @@ import { Client, endOf } from "./h2/_h2";
 
 /// What a request gets whose connection, head and body each keep the server waiting a little.
 async function slowly(opts: HttpServeOptions): Promise<string> {
-  const server = await serveHttp(opts, async (req: HttpRequest, res: HttpResponse) => {
+  const server = await serveHttp({ ...opts, http2: true }, async (req: HttpRequest, res: HttpResponse) => {
     res.send(await req.bodyText());
   });
   const c = await connect(`127.0.0.1:${server.port}`);

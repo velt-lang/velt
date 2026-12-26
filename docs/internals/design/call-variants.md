@@ -19,8 +19,9 @@ Since the checker loads and checks a std module only once live code reaches it
 ([lazy std](lazy-std.md)), a costly part that some arguments never need is neither loaded,
 checked nor built for a program whose calls all show they don't: `fetch("http://…", { redirect:
 "manual" })` has no TLS client, `connectWebSocket("ws://…")` neither, `serve({ port: 8080 }, …)`
-no TLS server, and `serve({ port: 8080, http2: false }, …)` no HTTP/2 either. A plain `fetch("http://…")` keeps the client: it follows redirects, and one may lead
-to `https:`, as in Node.
+neither the TLS server nor HTTP/2, and `serve({ port: 8443, tls, http2: false }, …)` no HTTP/2. A
+plain `fetch("http://…")` keeps the client: it follows redirects, and one may lead to `https:`, as in
+Node.
 
 ## Motivation
 

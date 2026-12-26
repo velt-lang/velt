@@ -2,7 +2,7 @@
 
 `import { serve, ServeInfo, HttpServer } from "http-server"`. An HTTP server written in Velt on
 [velt/net](https://veltlang.com/docs/std/net/)'s TCP and TLS streams: HTTP/1.1 keep-alive and pipelining,
-[HTTP/2](docs/serve-http.md#http2) (h2c with prior knowledge, or ALPN over TLS), HTTPS, response
+[HTTP/2](docs/serve-http.md#http2) (ALPN over TLS, or h2c with prior knowledge with `http2: true`), HTTPS, response
 streaming with backpressure, graceful stops (also under `velt dev`, through
 [velt/dev](https://veltlang.com/docs/std/dev/)) and [WebSockets](docs/websocket.md). Handlers take the global
 [`Request`](https://veltlang.com/docs/std/net/http/#request) and return the global
@@ -71,7 +71,8 @@ async function main() {
 Promise<Response, E> throws F): Promise<HttpServer, IoError>`. `HttpServeOptions` holds `port`
 (0 picks a free port), `host` (default 127.0.0.1; `"0.0.0.0"` listens on every interface), `tls`
 (`{ cert, key }` in PEM: the server speaks HTTPS and offers HTTP/2 with ALPN), `http2` (default
-true; with `http2: false` written in the call, the program is built without the HTTP/2 server), and the limits and timeouts of [docs/serve-http.md](docs/serve-http.md#servehttpopts-handler)
+true with `tls`, else false; a program whose calls show that they speak no HTTP/2 is built without
+it), and the limits and timeouts of [docs/serve-http.md](docs/serve-http.md#servehttpopts-handler)
 (`maxBodySize`, `idleTimeout`, …). A `serve` that fails (an address in use, a TLS certificate or
 key that does not parse) throws `IoError`.
 

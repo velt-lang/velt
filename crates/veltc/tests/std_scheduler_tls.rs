@@ -570,9 +570,10 @@ async function main() {
     assert_no_tls(&vir(dir.path(), None), "a plain serve");
 }
 
-/// `serve` and `serveHttp` with `http2: false` written in their options take the variants that never
-/// name the HTTP/2 server: a program whose servers all do builds none of it, and serves. One server
-/// without it keeps HTTP/2 in the program, which is what makes the first half mean anything.
+/// `serve` without `tls` and `http2`, and `serveHttp` with `http2: false`, written in their options, take
+/// the variants that never name the HTTP/2 server: a program whose servers all do builds none of it,
+/// and serves. One server with `http2: true` keeps HTTP/2 in the program, which is what makes the
+/// first half mean anything. A client that starts with HTTP/2 is refused, and the server says so once.
 #[test]
 fn a_serve_without_http2_builds_no_http2_server() {
     const H2_SERVER: &str = "http_2dserverP2h2P10connection";
@@ -588,9 +589,10 @@ fn a_serve_without_http2_builds_no_http2_server() {
     .unwrap();
     std::fs::create_dir_all(dir.path().join("src")).unwrap();
     let src = r#"import { HttpRequest, HttpResponse, serve, serveHttp } from "http-server";
+import { connect } from "velt/net";
 
 async function main() {
-  const a = await serve({ port: 0, http2: false }, (req: Request) => new Response("a"));
+  const a = await serve({ port: 0 }, (req: Request) => new Response("a"));
   const b = await serveHttp(
     { http2: false, port: 0 },
     async (req: HttpRequest, res: HttpResponse) => res.send("b"),
@@ -598,8 +600,16 @@ async function main() {
   for (const server of [a, b]) {
     const res = await fetch(`http://127.0.0.1:${server.port}/`, { redirect: "manual" });
     console.log(await res.text());
-    server.close();
   }
+  for (let i = 0; i < 2; i++) {
+    const c = await connect(`127.0.0.1:${a.port}`);
+    await c.write("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n");
+    const answer = Buffer.from(await c.read()).toString("latin1");
+    console.log(answer.slice(0, answer.indexOf("\r\n")));
+    c.close();
+  }
+  a.close();
+  b.close();
 }
 "#;
     let main = dir.path().join("src/main.velt");
@@ -616,15 +626,22 @@ async function main() {
         .output()
         .unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    assert_eq!(run(&exe, 1), "a\nb\n");
+    let o = command(&exe).output().unwrap();
+    let refused = "HTTP/1.1 400 Bad Request\n".repeat(2);
+    assert_eq!(
+        String::from_utf8_lossy(&o.stdout),
+        format!("a\nb\n{refused}")
+    );
+    let said = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(said.matches("`http2: true`").count(), 1, "{said}");
     assert!(
         !vir(dir.path(), None).contains(H2_SERVER),
-        "servers with `http2: false` build the HTTP/2 server"
+        "servers that speak no HTTP/2 build the HTTP/2 server"
     );
-    std::fs::write(&main, src.replacen("http2: false, ", "", 1)).unwrap();
+    std::fs::write(&main, src.replacen("{ port: 0 }", "{ port: 0, http2: true }", 1)).unwrap();
     assert!(
         vir(dir.path(), None).contains(H2_SERVER),
-        "a server that may speak HTTP/2 must keep it: the marker is what it builds"
+        "a server with `http2: true` must keep it: the marker is what it builds"
     );
 }
 

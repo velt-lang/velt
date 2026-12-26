@@ -110,7 +110,7 @@ async function handler(req: HttpRequest, res: HttpResponse, seen: Channel<string
 }
 
 async function server(seen: Channel<string>): Promise<HttpServer> {
-  return await serveHttp({ port: 0, maxBodySize: 100000 }, async (
+  return await serveHttp({ port: 0, http2: true, maxBodySize: 100000 }, async (
     req: HttpRequest,
     res: HttpResponse,
   ) => {

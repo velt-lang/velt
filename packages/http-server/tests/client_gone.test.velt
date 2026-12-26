@@ -80,7 +80,7 @@ async function again(s: HttpStream, ended: Channel<string>): Promise<void> {
 
 // The handler waits for the end of the task without awaiting it, so that the stream stays open.
 async function server(ended: Channel<string>): Promise<HttpServer> {
-  return await serveHttp({ port: 0, maxBodySize: 1000 }, async (
+  return await serveHttp({ port: 0, http2: true, maxBodySize: 1000 }, async (
     req: HttpRequest,
     res: HttpResponse,
   ) => {

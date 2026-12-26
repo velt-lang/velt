@@ -1,8 +1,15 @@
-// `http2: false` written in the options: the server is built without HTTP/2 (`serve`'s and
-// `serveHttp`'s variants). It serves HTTP/1.1 as before, and answers a client that starts with the
+// A server without `tls` whose options don't say `http2: true`, or one with `http2: false`: built
+// without HTTP/2 where the call shows it (`serve`'s and `serveHttp`'s variants). It serves HTTP/1.1 as before, and answers a client that starts with the
 // HTTP/2 preface with a 400 and the end of the connection, as Node's `http` server does; so does one
 // whose `http2` is false in a variable.
-import { HttpRequest, HttpResponse, HttpServer, serve, serveHttp } from "../src/lib";
+import {
+  HttpRequest,
+  HttpResponse,
+  HttpServeOptions,
+  HttpServer,
+  serve,
+  serveHttp,
+} from "../src/lib";
 import { connect, connectTls, TcpStream } from "velt/net";
 import { describe, expect, it } from "velt/test";
 import { TEST_CA, TEST_CERT, TEST_KEY } from "./_tls";
@@ -32,6 +39,19 @@ async function rest(c: TcpStream): Promise<string> {
 /** The preface of an HTTP/2 connection, and an empty SETTINGS frame. */
 const PREFACE: string = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\0\0\0\x04\0\0\0\0\0";
 const GET: string = "GET /a HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n";
+
+/** Whether `server`, closed after it, answers the HTTP/2 preface with its own SETTINGS frame (type 4). */
+async function speaksHttp2(server: HttpServer): Promise<bool> {
+  try {
+    const c = await connect(`127.0.0.1:${server.port}`);
+    await c.write(PREFACE);
+    const first = await c.read();
+    c.close();
+    return first.length > 9 && first[3] == 4;
+  } finally {
+    server.close();
+  }
+}
 
 async function answers(server: HttpServer) {
   const plain = await answerTo(server.port, GET);
@@ -68,6 +88,45 @@ describe("a server without HTTP/2", () => {
     } finally {
       server.close();
     }
+  });
+
+  it("is what a server without TLS is by default", async () => {
+    const server = await serve({ port: 0 }, (req: Request) => {
+      return new Response(`hello ${new URL(req.url).pathname}`);
+    });
+    try {
+      await answers(server);
+    } finally {
+      server.close();
+    }
+  });
+
+  it("is what options in a variable without `http2` give", async () => {
+    const opts: HttpServeOptions = { port: 0 };
+    const server = await serve(opts, (req: Request) => {
+      return new Response(`hello ${new URL(req.url).pathname}`);
+    });
+    try {
+      await answers(server);
+    } finally {
+      server.close();
+    }
+  });
+
+  it("speaks HTTP/2 with `http2: true`, however the options say it", async () => {
+    const hello = (req: Request) => new Response("x");
+    const on: bool = Date.now() > 0;
+    const whole: HttpServeOptions = { port: 0, http2: true };
+    expect(await speaksHttp2(await serve({ port: 0, http2: true }, hello))).toBe(true);
+    expect(await speaksHttp2(await serve(whole, hello))).toBe(true);
+    expect(await speaksHttp2(await serve({ ...whole }, hello))).toBe(true);
+    expect(await speaksHttp2(await serve({ port: 0, http2: on }, hello))).toBe(true);
+    expect(await speaksHttp2(await serve(on ? whole : { port: 0 }, hello))).toBe(true);
+    expect(await speaksHttp2(await serve(on ? { port: 0 } : whole, hello))).toBe(false);
+    const send = async (req: HttpRequest, res: HttpResponse) => res.send("x");
+    expect(await speaksHttp2(await serveHttp({ port: 0, http2: true }, send))).toBe(true);
+    expect(await speaksHttp2(await serveHttp({ ...whole }, send))).toBe(true);
+    expect(await speaksHttp2(await serveHttp({ port: 0 }, send))).toBe(false);
   });
 
   it("does the same with the option in a variable", async () => {

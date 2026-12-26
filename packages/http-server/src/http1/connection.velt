@@ -49,6 +49,18 @@ export struct Limits {
   /// worker (`shared`: one copy, not one per connection task).
   parts: shared<HeadParts>;
   classes: shared<u8[]>;
+  /// Whether the server said already that a client started with HTTP/2 (`sayHttp2`).
+  told: shared<Atomic<bool>>;
+}
+
+/// Says, once per server, why a client that starts with HTTP/2 is refused: a proxy told to speak it
+/// to this server shows its own users nothing but a failed request.
+function sayHttp2(limits: Limits) {
+  if (!limits.told.exchange(true, "acqrel")) {
+    console.error(
+      "http-server: refused a client that started with HTTP/2: without `tls` a server speaks it only with `http2: true` in its options",
+    );
+  }
 }
 
 export async function connection<E, H extends Http2>(
@@ -291,6 +303,11 @@ export async function connection<E, H extends Http2>(
           }
         } catch (e) {
           if (e instanceof BadRequest) {
+            if (h2 == null && !tls && parser.available() >= 3) {
+              if (parser.buf.utf8Equals("PRI", parser.pos, parser.pos + 3)) {
+                sayHttp2(limits);
+              }
+            }
             res.begin(false, true);
             res.status(e.status);
             res.send(statusText(e.status));

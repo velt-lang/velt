@@ -13,7 +13,9 @@ describe("serve over HTTP/2", () => {
   it("aborts the handler's req.signal when the client resets its stream", async () => {
     // #2074: the stream's reset reaches the web-standard `Request` as in Deno and Bun.
     const seen = channel<string>();
-    const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    const server = await serve({ port: 0, http2: true }, async (
+      req: Request,
+    ): Promise<Response> => {
       const signal = req.signal;
       await seen.send("started");
       await signal.whenAborted();
@@ -36,7 +38,7 @@ describe("serve over HTTP/2", () => {
   });
 
   it("names the host of the request in its url, localhost without one", async () => {
-    const server = await serve({ port: 0 }, (req: Request): Response => {
+    const server = await serve({ port: 0, http2: true }, (req: Request): Response => {
       const u = new URL(req.url);
       return new Response(`${u.host} ${u.pathname} ${req.headers.get("host")}`);
     });
@@ -66,7 +68,7 @@ describe("serve over HTTP/2", () => {
   });
 
   it("gives the handler the stream's request as a Request", async () => {
-    const server = await serve({ port: 0 }, (req: Request): Response => {
+    const server = await serve({ port: 0, http2: true }, (req: Request): Response => {
       const h = req.headers;
       return new Response(`${req.method} ${req.url} ${h.get("x-two")} ${h.get("host")}`);
     });
@@ -102,7 +104,7 @@ describe("serve over HTTP/2", () => {
 
   it("reads split cookie fields as one cookie header, iterated first or not", async () => {
     // RFC 9113 §8.2.3: joined with "; ", in `headers` iteration as in `get`.
-    const server = await serve({ port: 0 }, (req: Request): Response => {
+    const server = await serve({ port: 0, http2: true }, (req: Request): Response => {
       const seen: string[] = [];
       for (const [name, value] of req.headers) {
         if (name == "cookie") {
@@ -129,7 +131,9 @@ describe("a client that resets a streamed Response over HTTP/2", () => {
   it("cancels the ReadableStream, and the connection's other streams go on", async () => {
     const seen = channel<string>();
     const pulled = channel<string>(1);
-    const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    const server = await serve({ port: 0, http2: true }, async (
+      req: Request,
+    ): Promise<Response> => {
       if (new URL(req.url).pathname == "/other") {
         return new Response("other");
       }
@@ -168,7 +172,9 @@ describe("a client that resets a streamed Response over HTTP/2", () => {
 
   it("cancels a ReadableStream with nothing to send", async () => {
     const seen = channel<string>();
-    const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    const server = await serve({ port: 0, http2: true }, async (
+      req: Request,
+    ): Promise<Response> => {
       return new Response(
         new ReadableStream<Uint8Array>({
           start: (ctl) => {
@@ -197,7 +203,9 @@ describe("a client that resets a streamed Response over HTTP/2", () => {
   it("cancels a body that starts after the stream was reset", async () => {
     const started = channel<string>();
     const seen = channel<string>();
-    const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    const server = await serve({ port: 0, http2: true }, async (
+      req: Request,
+    ): Promise<Response> => {
       const signal = req.signal;
       await started.send("started");
       await signal.whenAborted();
@@ -228,7 +236,9 @@ describe("a client that resets a streamed Response over HTTP/2", () => {
   it("cancels a body with a length that starts after the connection ended", async () => {
     const started = channel<string>();
     const seen = channel<string>();
-    const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    const server = await serve({ port: 0, http2: true }, async (
+      req: Request,
+    ): Promise<Response> => {
       const signal = req.signal;
       await started.send("started");
       await signal.whenAborted();
@@ -255,7 +265,9 @@ describe("a client that resets a streamed Response over HTTP/2", () => {
   });
 
   it("echoes the request's body as the response's", async () => {
-    const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    const server = await serve({ port: 0, http2: true }, async (
+      req: Request,
+    ): Promise<Response> => {
       return new Response(req.body);
     });
     const c = await Client.open(server.port);
@@ -285,7 +297,9 @@ describe("a client that resets a streamed Response over HTTP/2", () => {
         seen.trySend("ended");
       }
     }
-    const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    const server = await serve({ port: 0, http2: true }, async (
+      req: Request,
+    ): Promise<Response> => {
       return new Response(BodyStream.from(rows()));
     });
     const c = await Client.open(server.port);
@@ -309,7 +323,7 @@ describe("a streamed Response with a Content-Length over HTTP/2", () => {
     yield utf8Encode("two");
   }
   async function exchange(length: string): Promise<string> {
-    const server = await serve({ port: 0 }, (req: Request): Response => {
+    const server = await serve({ port: 0, http2: true }, (req: Request): Response => {
       return new Response(BodyStream.from(pieces()), {
         headers: { "content-type": "text/plain", "content-length": length },
       });

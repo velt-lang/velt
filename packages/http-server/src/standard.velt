@@ -39,6 +39,7 @@ import { closeFailedSocket } from "./websocket/failed";
  * that reads it later stops the program, so read what the body needs before returning. Its own
  * body stays readable until the response was written, so `new Response(req.body)` echoes it.
  */
+@variant("serve1Plain", { arg: 0, lacks: "tls" }, { arg: 0, lacks: "http2" })
 @variant("serve1Plain", { arg: 0, lacks: "tls" }, { arg: 0, field: "http2", oneOf: [false] })
 @variant("serve1", { arg: 0, field: "http2", oneOf: [false] })
 @variant("servePlain", { arg: 0, lacks: "tls" })
@@ -53,7 +54,7 @@ export async function serve<E, F>(
 }
 
 /**
- * `serve` with options written without `tls` (`@variant` makes such a call this one): a program
+ * `serve` with options written without `tls`, but with `http2` (`@variant` makes such a call this one): a program
  * that serves only so neither loads nor builds the TLS server.
  */
 async function servePlain<E, F>(
@@ -79,7 +80,10 @@ async function serve1<E, F>(
   });
 }
 
-/** `serve` with options written without `tls` and with `http2: false`: neither of the two. */
+/**
+ * `serve` with options written without `tls`, and without `http2` or with `http2: false`: a program
+ * that serves only so builds neither.
+ */
 async function serve1Plain<E, F>(
   opts: HttpServeOptions,
   handler: (req: Request, info: ServeInfo) => Response | Promise<Response, E> throws F,
