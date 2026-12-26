@@ -507,13 +507,8 @@ fn check_locked_access_of(cx: &mut Ctx) {
     let mut resumed = false;
     for f in facts.values_mut() {
         let mut hooks: Vec<DefId> = vec![];
-        // Many types may run any class's hooks: they give the same list, taken once.
-        let mut lists: FxHashSet<*const DefId> = FxHashSet::default();
         for &t in &f.tys {
-            let v = im.hooks_reached(cx, t);
-            if lists.insert(v.as_ptr()) {
-                hooks.extend(v.iter());
-            }
+            hooks.extend(im.hooks_reached(cx, t));
         }
         if f.resumes {
             hooks.push(ANY_GENERATOR);
