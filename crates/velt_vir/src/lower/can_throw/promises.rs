@@ -19,7 +19,9 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::std_hooks::HOOKS;
-use velt_sema::hir::{self, Def, DefId, Intrinsic as I, Mentions, Program, TyId, TyKind, TyTable};
+use velt_sema::hir::{
+    self, Def, DefId, Intrinsic as I, LocalId, Mentions, Program, TyId, TyKind, TyTable,
+};
 
 use super::settlers::Makers;
 use super::solve::{Node, Solver};
@@ -39,8 +41,11 @@ pub(super) struct Walked {
     pub values: Vec<TyId>,
     /// It may make one of any (settlers.rs).
     pub any: bool,
-    /// The value types of those it makes with an executor that takes no `reject`, each with that.
+    /// The value types of those it makes with an executor, each with that.
     pub executors: Vec<(TyId, Option<DefId>)>,
+    /// Its parameter that is an executor's `reject`, and whether it reads that.
+    pub reject: Option<LocalId>,
+    pub reject_read: bool,
     pub makers: Makers,
 }
 
@@ -191,12 +196,34 @@ impl Solver<'_, '_> {
             self.out.promises = None;
             return;
         }
+        let mut hooks: Option<FxHashSet<String>> = None;
+        let reading: FxHashSet<DefId> = (walked.iter().filter(|(_, w)| w.reject_read))
+            .filter_map(|(n, _)| match n {
+                Node::Fn(d) => Some(*d),
+                _ => None,
+            })
+            .collect();
+        // An async function of std's that no code calls and no table has makes none. (Should lowering
+        // call one after all, the error it is found not to have asks for another pass, `missed`.)
+        let called: FxHashSet<Node> = (walked.iter().flat_map(|(_, w)| &w.calls))
+            .filter_map(|s| callee(s).map(|(n, _)| n))
+            .collect();
+        let uncalled: FxHashSet<Node> = (walked.iter().map(|(n, _)| *n))
+            .filter(|n| {
+                let std = matches!(n, Node::Fn(d) if matches!(p.def(*d), Def::Fn(f)
+                    if f.is_async && super::solve::is_std(&f.name)));
+                std && !called.contains(n) && !self.elsewhere(*n, &mut hooks)
+            })
+            .collect();
         let mut own: FxHashMap<Node, Vec<TyId>> = FxHashMap::default();
         for (n, w) in &walked {
+            if uncalled.contains(n) {
+                continue;
+            }
             if !w.values.is_empty() {
                 own.insert(*n, w.values.clone());
             }
-            for t in self.executors_that_throw(w) {
+            for t in self.executors_that_reject(w, &reading) {
                 let its = own.entry(*n).or_default();
                 if !its.contains(&t) {
                     its.push(t);
@@ -266,7 +293,6 @@ impl Solver<'_, '_> {
             return;
         }
         let mut all = vec![];
-        let mut hooks: Option<FxHashSet<String>> = None;
         for (n, ts) in own {
             for t in ts {
                 let known = self.types.may_mention(t, Mentions::PARAM)
@@ -288,15 +314,17 @@ impl Solver<'_, '_> {
         self.out.promises = Some(all);
     }
 
-    /// The value types of the promises `w` makes with an executor that takes no `reject` and may
-    /// throw (one that throws by its type parameters may).
-    fn executors_that_throw(&self, w: &Walked) -> Vec<TyId> {
-        let throws = |d: DefId| {
+    /// The value types of the promises `w` makes with an executor that reads its `reject`, one of
+    /// `reading`, or may throw (one that throws by its type parameters may).
+    fn executors_that_reject(&self, w: &Walked, reading: &FxHashSet<DefId>) -> Vec<TyId> {
+        let rejects = |d: DefId| {
             let n = Node::Fn(d);
-            self.yes.contains(&n) || self.by.get(&n).is_some_and(|by| !by.is_empty())
+            reading.contains(&d)
+                || self.yes.contains(&n)
+                || self.by.get(&n).is_some_and(|by| !by.is_empty())
         };
         (w.executors.iter())
-            .filter(|(_, d)| d.is_none_or(throws))
+            .filter(|(_, d)| d.is_none_or(rejects))
             .map(|&(t, _)| held_in_the_end(self.types, t))
             .collect()
     }

@@ -90,6 +90,14 @@ class V22 {
   constructor(public n: number) {}
 }
 
+class V23 {
+  constructor(public n: number) {}
+}
+
+class V24 {
+  constructor(public n: number) {}
+}
+
 type Named = { n: number };
 
 async function show<T extends Named>(name: string, p: Promise<T>): Promise<void> {
@@ -158,6 +166,9 @@ async function main() {
     }),
   );
   await show("takes a reject", new Promise<V7>((_, no) => no(new Error("no"))));
+
+  await show("reads no reject", new Promise<V23>((ok, no) => ok(new V23(23))));
+  await show("a rest parameter", new Promise<V24>((...both) => both[1](new Error("both"))));
 
   // By the `reject` of an object with settlers.
   const resolved = Promise.withResolvers<V8>();

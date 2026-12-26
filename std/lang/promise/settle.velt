@@ -53,7 +53,7 @@ export function settlers<T>(b: usize): Settlers<T> {
   return { resolve: resolve, reject: reject };
 }
 
-// The `reject` of `Promise.withResolvers()`; where nobody can reject a promise of a `T`, no code
+// The `reject` a program is given; where nobody can reject a promise of a `T`, no code
 // reads it (velt_vir can_throw/settlers.rs), and it holds nothing.
 function readRejecter<T>(ref: shared<BlockRef<T>>, home: u64): (reason: any) => void {
   if (promiseRejectsOfFirst()) {
@@ -147,7 +147,7 @@ export function runExecutor<T>(
   const home = velt_sched_task_id();
   const ref = shared(new BlockRef<T>(b, true));
   const resolve = resolver<T>(ref.clone(), home);
-  const reject = rejecter<T>(ref.clone(), home);
+  const reject = readRejecter<T>(ref, home);
   try {
     executor(resolve, reject);
   } catch (e) {

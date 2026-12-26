@@ -5,6 +5,8 @@ deep rejected deep
 by a type parameter rejected deep
 a value rejected 5
 takes a reject rejected no
+reads no reject 23
+a rest parameter rejected both
 resolved 8
 read rejected read
 taken apart rejected 3

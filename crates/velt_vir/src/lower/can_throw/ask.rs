@@ -132,8 +132,8 @@ impl Cx<'_> {
 
     /// May a promise of a `t` reject, in a program with one error type for all (promises.rs)?
     pub(in crate::lower) fn promise_rejects(&mut self, t: TyId) -> bool {
-        record::answer("promise_rejects", t, || {
-            self.can_throw().promise(self.hir.program(), &self.types, t)
+        record::answer("promise_rejects", t, |o| {
+            (self.can_throw(o)).promise(self.hir.program(o), &self.types, t)
         })
     }
 

@@ -110,6 +110,16 @@ class V22 {
     this.n = n;
   }
 }
+class V23 {
+  constructor(n) {
+    this.n = n;
+  }
+}
+class V24 {
+  constructor(n) {
+    this.n = n;
+  }
+}
 
 async function show(name, p) {
   try {
@@ -164,6 +174,9 @@ async function main() {
     ok(new V6(1));
   }));
   await show("takes a reject", new Promise((_, no) => no(new Error("no"))));
+
+  await show("reads no reject", new Promise((ok, no) => ok(new V23(23))));
+  await show("a rest parameter", new Promise((...both) => both[1](new Error("both"))));
 
   // By the `reject` of an object with settlers.
   const resolved = Promise.withResolvers();

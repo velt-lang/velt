@@ -9,7 +9,7 @@ use velt_sema::hir::{self, Def, DefId, Mentions, Program, TyId, TyKind, TyTable}
 use super::super::any_proxy::PRELUDE_PROXY;
 use super::super::array_view_ops::STABLE_SORT;
 use super::promises::Walked;
-use super::settlers::Makers;
+use super::settlers::{reject_param, Makers};
 use super::types::{alike, fill, Binds};
 use super::{may_throw, scan, CanThrow, Made, Source, CHAIN};
 
@@ -164,6 +164,9 @@ impl<'p, 't> Solver<'p, 't> {
                     let mut raw = vec![];
                     let mut found = self.body(Node::Fn(d), |w| {
                         w.traps = traps;
+                        if let Some(k) = &mut w.walked {
+                            k.reject = reject_param(p, f);
+                        }
                         w.block(&f.body.block);
                         raw = std::mem::take(&mut w.raw);
                     });
@@ -784,7 +787,7 @@ pub(super) fn slot_class(p: &Program, d: DefId, slot: u32) -> DefId {
 }
 
 /// Is it a function of std, or one velt_sema generates into a module of it (a `writeJson`)?
-fn is_std(name: &str) -> bool {
+pub(super) fn is_std(name: &str) -> bool {
     (name.strip_prefix("<generated>/").unwrap_or(name))
         .starts_with(velt_common::std_modules::CANONICAL_PREFIX)
 }

@@ -452,8 +452,14 @@ impl<'p> Scan<'p, '_> {
 fn walk(p: &Program, w: &mut Walked, e: &Expr) {
     w.settling(p, e);
     match &e.kind {
+        E::Local(l, _) => w.reject_read |= w.reject == Some(*l),
         E::FnRef(d, targs) => _ = w.calls.insert(Source::Fn(*d, targs.clone())),
-        E::Closure(d) => _ = w.calls.insert(Source::Body(*d)),
+        E::Closure(d) => {
+            w.calls.insert(Source::Body(*d));
+            if let Def::Fn(c) = p.def(*d) {
+                w.reject_read |= (c.captures.iter()).any(|c| w.reject == Some(c.outer));
+            }
+        }
         E::New { def, type_args, .. } => {
             if let Def::Adt(a) = p.def(*def) {
                 w.calls

@@ -87,6 +87,7 @@ async function bad(n: number): Promise<B> { if (n > 1) { throw new Error(\"no\")
 async function more() { try { await bad(2); } catch (e) { console.log(\"caught\"); } }",
         // Settled by hand, where nobody has a `reject` and the executor throws nothing.
         "async function more() { console.log((await new Promise<A>((ok) => ok(new A(4)))).n); }",
+        "async function more() { console.log((await new Promise<A>((ok, no) => ok(new A(4)))).n); }",
         "async function more() {
   const r = Promise.withResolvers<A>();
   r.resolve(new A(4));
@@ -112,6 +113,10 @@ async function more() {
         "function low(n: number): number { if (n > 1) { throw new Error(\"no\"); } return n; }
 async function more() {
   try { await new Promise<A>((ok) => ok(new A(low(2)))); } catch (e) { console.log(\"caught\"); }
+}",
+        "async function more() {
+  try { await new Promise<A>((ok, no) => { setTimeout(() => no(new Error(\"no\")), 1); }); }
+  catch (e) { console.log(\"caught\"); }
 }",
         "async function more() {
   const { promise, reject } = Promise.withResolvers<A>();

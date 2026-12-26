@@ -1,7 +1,8 @@
 //! Who may reject a promise its program settles by hand (promises.rs). std gives both kinds a promise
 //! that never rejects where nobody can (std/lang/promise/settle.velt `settlement`):
 //!
-//! - `new Promise(executor)` may reject where the executor takes a `reject`, or may throw.
+//! - `new Promise(executor)` may reject where the executor reads the `reject` it is given, or may
+//!   throw.
 //! - `Promise.withResolvers()` may where some code reads the `reject` of such an object, or gives the
 //!   object to code that can't be seen to leave it alone: makes it an `any` or another type, hands
 //!   it to an operation of the compiler's or to a generic function.
@@ -9,8 +10,8 @@
 use rustc_hash::FxHashSet;
 use velt_common::std_item;
 use velt_sema::hir::{
-    AdtKind, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic as I, Pat, PatKind, Program, TyId,
-    TyKind,
+    AdtKind, Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic as I, LocalId, Param, Pat,
+    PatKind, Program, TyId, TyKind,
 };
 
 use super::promises::Walked;
@@ -40,6 +41,14 @@ impl Makers {
             settled: find(std_item!(lang_promise_settle, "settled")),
         }
     }
+}
+
+/// The `reject` of the function `f`, as an executor (`None`: it names none); a rest parameter in
+/// place of `resolve` holds it too.
+pub(super) fn reject_param(p: &Program, f: &FnDef) -> Option<LocalId> {
+    let own = f.params.get(f.captures.len()..)?;
+    let rest = |x: &&Param| !matches!(p.types.kind(x.ty), TyKind::FnPtr { .. });
+    own.get(1).or(own.first().filter(rest)).map(|p| p.local)
 }
 
 /// The value type of the promise in an object as `Promise.withResolvers()` gives it, and the place of
@@ -78,10 +87,8 @@ impl Walked {
             args,
         } = &e.kind
         {
-            if let (true, Some(&t)) = (m.new == Some(*d), targs.first()) {
-                self.value(&p.types, t);
-            }
-            if let (true, Some(&t)) = (m.resolving == Some(*d), targs.first()) {
+            let new = [m.new, m.resolving].contains(&Some(*d));
+            if let (true, Some(&t)) = (new, targs.first()) {
                 self.executors.push((t, args.first().and_then(literal)));
             }
         }
