@@ -17,20 +17,38 @@ fn crates() -> PathBuf {
 /// release object's key, docs/internals/design/std-object.md).
 const PORTS_WITHOUT_A_HOOK: [&str; 4] = ["prng", "fnv", "html_escape", "html_escape_jsx"];
 
+/// Ports whose benchmark is only on the longer list (`all.txt`): a debug program made of nothing but
+/// the port's work runs at most 1.2 times faster with its objects (`html_escape_jsx` 1.4 times, but
+/// it takes the most work of all but regular expressions).
+const GAIN_LITTLE: [&str; 5] = [
+    "html_escape_jsx",
+    "mutex_with",
+    "pow_int",
+    "string_join",
+    "string_order",
+];
+
 /// The warm-up stores what debug builds link (`velt cache warm`, std_cache/serve.rs), and prebuilt
 /// objects will be what it reaches: a port not on its list runs unoptimized in debug builds, as
 /// `localeCompare` did (+163% against the Rust). A port's benchmark exercises it, so it goes there.
 #[test]
 fn every_ported_hook_is_warmed() {
-    let list = crates().join("../share/velt/warm/programs.txt");
-    let list = std::fs::read_to_string(list).expect("the warm-up list");
+    let list = |name: &str| {
+        let path = crates().join("../share/velt/warm").join(name);
+        std::fs::read_to_string(path).expect("the warm-up list")
+    };
+    let (few, all) = (list("programs.txt"), list("all.txt"));
     let hooked = HOOKS.iter().filter_map(|h| Some((h.name, h.bench?)));
     let unhooked = PORTS_WITHOUT_A_HOOK.iter().map(|&row| (row, row));
     for (name, row) in hooked.chain(unhooked) {
         let line = format!("../../../bench/stdport/{row}.velt");
+        let (list, file) = match GAIN_LITTLE.contains(&row) {
+            true => (&all, "all.txt"),
+            false => (&few, "programs.txt"),
+        };
         assert!(
             list.lines().any(|l| l.trim() == line),
-            "{name}: share/velt/warm/programs.txt has no `{line}`, so debug builds would compile \
+            "{name}: share/velt/warm/{file} has no `{line}`, so debug builds would compile \
              this port unoptimized",
         );
     }

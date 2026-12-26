@@ -22,3 +22,14 @@
 ../../../tests/golden/std/url.velt
 ../../../tests/golden/std/map_null_values.velt
 ../../../tests/golden/std/concurrent_map.velt
+# Ports of runtime code that a debug program runs at most 1.2 times faster for (`html_escape_jsx`
+# 1.4 times, for a tenth of the whole list's work).
+../../../bench/stdport/html_escape_jsx.velt
+../../../bench/stdport/mutex_with.velt
+../../../tests/golden/lang/number_to_exponential_precision.velt
+../../../tests/golden/lang/number_parse_long.velt
+../../../bench/stdport/pow_int.velt
+../../../bench/stdport/string_order.velt
+../../../bench/stdport/string_join.velt
+# Regular expressions, 1.8 times faster for as much work as half of programs.txt.
+regex.velt

@@ -163,7 +163,7 @@ Then add \`~/.velt/bin\` to PATH and run \`velt doctor\`.
     velt new app && cd app && velt run
 
 Layout: bin/ (the velt command, its compiler veltc, and the launcher), lib/ (runtime library linked into every program),
-std/ (standard library sources), share/ (debugger scripts), packages/ (what `velt cache warm` builds servers with). Full guide:
+std/ (standard library sources), share/ (debugger scripts), packages/ (what the warm-up of the build cache builds). Full guide:
 https://veltlang.com/docs/tooling/platforms/.
 EOF
 

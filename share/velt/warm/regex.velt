@@ -1,5 +1,5 @@
-// A regular expression over 120 KB of text, for the warm-up (programs.txt): `replace` with a group,
-// `exec` in a loop, `split` and `test`. Debug programs match twice as fast for it.
+// A regular expression over 120 KB of text, for the long warm-up (all.txt): `replace` with a group,
+// `exec` in a loop, `split` and `test`. Debug programs match 1.8 times as fast for it.
 function main() {
   let text = "";
   for (let i = 0; i < 4096; i++) {

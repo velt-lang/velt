@@ -904,7 +904,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   `server/src` there, a package that uses the one at `../../../../packages/http-server`
   (`<prefix>/packages/http-server`, which packaging copies for this alone; without it they are left
   out). They are built without `VELT_STD_OBJECT_FILL`, so they store what a user's debug build does:
-  most of the functions of another server. A build with it stores no LLVM codegen units, only `stdfn`
+  most of the functions of another server; those for `--cpu native` with `VELT_DEBUG_VARS=off` (no
+  variables described for debuggers), as `velt run` and `velt test` build. A build with it stores no LLVM codegen units, only `stdfn`
   entries, and the `stdhook` objects of the prebuilt hook modules it calls and misses. Before them,
   with clang found, it compiles, itself, the object of every module with a `prebuilt` hook that
   neither the cache nor the toolchain has (`stdhook`, with its manifest; above), whether a warm-up

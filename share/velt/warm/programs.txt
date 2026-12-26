@@ -1,18 +1,13 @@
 # The programs `velt cache warm` compiles std into the build cache with, in the background after an
 # install (paths relative to this file; scripts/package.sh and package.ps1 copy them into the
-# toolchain's share/velt/warm/). They take seconds, and should: each is a hot part of std that debug
-# programs run up to three times faster for it. A first build takes the same time without them.
-# all.txt has those `velt cache warm --all` builds too. A program listed in either must build on its
-# own (no relative imports) and use std alone.
+# toolchain's share/velt/warm/). They take seconds, and should: each is a hot part of std that a
+# debug program which lives of it runs 1.3 to three times faster for. What makes a first build faster
+# are the servers beside this list (server/src). A program listed here or in all.txt, which `velt
+# cache warm --all` builds too, must build on its own (no relative imports) and use std alone.
 #
-# Every port of runtime code to std has its benchmark here (`bench(...)` in velt_common's
-# std_hooks.rs; its test `hook_benches.rs` checks): debug builds run std at the speed of what this
-# list reaches. A port's release objects are keyed by the parameter attributes of the program they
-# were compiled in, so a port may have a second row in another program's shape (html_escape_jsx).
-#
-# Several are built side by side, so the longest comes first: regular expressions, which no port's
-# benchmark reaches.
-regex.velt
+# A port of runtime code to std has its benchmark here (`bench(...)` in velt_common's std_hooks.rs),
+# so that debug builds run std at the speed of what this list reaches, or in all.txt where debug
+# programs gain little from it (velt_common's test `hook_benches.rs` names those).
 ../../../bench/stdport/int_to_string.velt
 ../../../bench/stdport/float_to_string.velt
 ../../../bench/stdport/prng.velt
@@ -20,26 +15,16 @@ regex.velt
 ../../../bench/stdport/fnv.velt
 ../../../bench/stdport/bytes_utf8.velt
 ../../../bench/stdport/html_escape.velt
-../../../bench/stdport/html_escape_jsx.velt
 ../../../bench/stdport/clock_now.velt
-../../../bench/stdport/mutex_with.velt
 ../../../tests/golden/lang/number_to_string_radix.velt
-../../../tests/golden/lang/number_to_exponential_precision.velt
 ../../../tests/golden/lang/number_parse_int.velt
-../../../tests/golden/lang/number_parse_long.velt
-# toFixed alone: there `u8[]` is laid out otherwise than in the golden above (inline, not
-# behind a pointer), so the release object of toFixed's exact printer has another key.
+# toFixed alone.
 ../../../bench/stdport/to_fixed.velt
 ../../../bench/stdport/pow.velt
-../../../bench/stdport/pow_int.velt
 # The string methods in Velt (#2198): trim, repeat, pad, split, replace and the ASCII case mapping.
 ../../../bench/stdport/string_methods.velt
 # String keys' hash in Velt (#2196): `Map.getUtf8` and `Map.get` of string keys.
 ../../../bench/stdport/map_get_utf8.velt
-# The order of strings in Velt (#2196): `<`, `compareTo` and `sort()`.
-../../../bench/stdport/string_order.velt
-# `Array<string>.join` and a boolean's text in Velt (#2196).
-../../../bench/stdport/string_join.velt
 # `Number(s)` of a string held as `any` (#2196): velt/lang/number/parse's `toNumber`.
 ../../../bench/stdport/parse_float.velt
 # Deep equality's cycle guard in Velt (#2196).

@@ -371,7 +371,8 @@ fn compile(program: &Path, cpu: Option<&str>, how: Builds, out: &Path) -> Done {
         cmd.env("VELT_STD_OBJECT_FILL", "1");
     }
     if let Some(cpu) = cpu {
-        cmd.args(["--cpu", cpu]);
+        // As `velt run` and `velt test` build: their code has no variables for a debugger.
+        cmd.args(["--cpu", cpu]).env("VELT_DEBUG_VARS", "off");
     }
     match cmd.output() {
         Ok(o) if String::from_utf8_lossy(&o.stderr).contains(crate::driver::NOT_STORED) => {
