@@ -550,8 +550,13 @@ impl<'h> Cx<'h> {
             "fields_of",
             t,
             |_| {
-                if let Some(known) = self.lay.fields_of.get(&t) {
-                    return known.clone();
+                if let Some(known) = self.lay.fields_of.get(&t).cloned() {
+                    // Another answer by now, as of `boxing.set_fns`, would be a wrong layout.
+                    debug_assert!(
+                        *known == *self.find_fields_of(t),
+                        "ICE: the field types of a type changed in a pass"
+                    );
+                    return known;
                 }
                 let clashes = self.nothing_clashes.len();
                 let tys: std::rc::Rc<[TyId]> = self.find_fields_of(t).into();
