@@ -385,7 +385,7 @@ impl FnLower<'_, '_> {
                 };
                 let mut p = self.operand_addr(v, STR);
                 let tracked = self.panic_loc() == Some(super::srcloc::ARG_LOC);
-                if tracked || !self.panic_suffix().is_empty() {
+                if !self.names_place() && (tracked || !self.panic_suffix().is_empty()) {
                     // The process ends right after: the concatenation is never freed.
                     let at = self.panic_at();
                     let str_ty = self.cx.str_ty();

@@ -107,6 +107,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         glue_bodies,
         null_proto_records,
         void_members_kept,
+        own_object_changes,
         record_fills,
         fn_shapes,
         module_state,
@@ -185,6 +186,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("glue_bodies", set(glue_bodies)),
         ("null_proto_records", one(null_proto_records)),
         ("void_members_kept", one(void_members_kept)),
+        ("own_object_changes", one(own_object_changes)),
         ("record_fills", one(record_fills)),
         ("fn_shapes", set(fn_shapes)),
         ("module_state", one(module_state)),
@@ -253,6 +255,7 @@ fn build(
     body::lazy_std::walk_throws(&mut cx);
     let mut unchecked = finalize::build_defs(&mut cx);
     unchecked.extend(body::lazy_std::units_unreached_hooks(&mut cx));
+    unchecked.extend(body::lazy_std::unasked_tag_text(&mut cx));
     let built = cx.info.len();
     let hooks_demanded = body::lazy_std::hooks_demanded(&mut cx);
     finalize::build_late_adts(&mut cx, built);
@@ -344,7 +347,11 @@ fn build(
     } = cx;
     let any_fn_views = fn_views.into_program();
     let object_views = (object_impls.views).into_program(extended, string_sites);
+    let own_object_changes = (closure_changes.values()).any(|(alone, changes)| {
+        *alone && !changes.is_empty() && changes.iter().all(|(name, _)| name == "this")
+    });
     let mut program = hir::Program {
+        own_object_changes,
         types: ty.table,
         defs: (defs.into_vec().into_iter())
             .map(|d| d.expect("ICE: definition left unfilled without an error"))

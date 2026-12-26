@@ -129,6 +129,8 @@ pub(crate) struct Views {
     /// A round before found one, or a write that names the object and a key its type lacks
     /// (`Assumed::view_extends`): the hooks that keep such keys are demanded.
     pub extends: bool,
+    /// The classes that round found among them, with those that extend them, by qualified name.
+    pub added_classes: Vec<String>,
     /// The classes whose instances are converted to `any`, and the object types with type arguments
     /// whose objects are.
     pub classes: Vec<TyId>,
@@ -223,7 +225,7 @@ impl Views {
 }
 
 crate::units::codec::structs! {
-    Views { targets, casts_from, members, given, fills, stopped, no_fills, deletes, deleted, absent, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, literals, literals_taken, literal_views, literal_casts, literal_pairs, literals_anywhere, pairs, fields, writes, write_backs, casts, getters, accepted, tested, tests, generator_holders, uncopied, extended, extends, classes, ifaces, frozen, spreads, assigned, records, lost, late, built, record_stopped }
+    Views { targets, casts_from, members, given, fills, stopped, no_fills, deletes, deleted, absent, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, literals, literals_taken, literal_views, literal_casts, literal_pairs, literals_anywhere, pairs, fields, writes, write_backs, casts, getters, accepted, tested, tests, generator_holders, uncopied, extended, extends, added_classes, classes, ifaces, frozen, spreads, assigned, records, lost, late, built, record_stopped }
 }
 
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that
@@ -296,6 +298,10 @@ impl Ctx<'_> {
         self.object_impls.views.built = assumed.records_built;
         self.object_impls.views.record_stopped = assumed.record_stopped.clone();
         self.object_impls.views.extends = assumed.view_extends;
+        self.object_impls.views.added_classes = match assumed.no_views {
+            false => assumed.added_classes.clone(),
+            true => vec![],
+        };
         if self.object_impls.views.expected {
             self.object_impls
                 .views

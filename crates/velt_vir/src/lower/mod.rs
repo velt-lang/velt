@@ -62,6 +62,7 @@ mod any_not_fn;
 mod any_nullish;
 mod any_number;
 mod any_object_fill;
+mod any_object_proto;
 mod any_own;
 mod any_promise_cast;
 mod any_proto_key;

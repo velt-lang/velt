@@ -91,6 +91,11 @@ pub use module_hooks::BLOCKS_MODULE_ENTRY;
 /// program holds a promise (velt_sema `lazy_std` `share_off_hooks`), wherever std is loaded.
 pub const SHARE_OFF_MODULE_ENTRY: &str = "lang_hooks_share_off";
 
+/// The modules of the methods of `Object.prototype` an object held as `any` answers
+/// (std/lang/hooks/any_own.velt, any_own_proxy.velt): their hooks are live only in a program that
+/// calls one (velt_sema `Ctx::calls_object_method`), wherever std is loaded.
+pub const OWN_MODULE_ENTRIES: [&str; 2] = ["lang_hooks_any_own", "lang_hooks_any_own_proxy"];
+
 // The table: these rows, then each `*_hooks.rs` file's (the `with_*_hooks!` chain), to `hooks!`.
 with_outside_hooks! {
     // array.velt: array constructors.
@@ -507,6 +512,8 @@ with_outside_hooks! {
     sched_cell_give => lang_hooks_sched_cells, "schedCellGive", sig((usize) -> void), lowered, prebuilt;
     sched_cell_copy => lang_hooks_sched_cells, "schedCellCopy", sig((usize, usize) -> void), lowered, prebuilt;
     sched_cell_free => lang_hooks_sched_cells, "schedCellFree", sig((usize) -> void), lowered, prebuilt;
+    /// `(on)`: a call whose promise goes to another task is being made (1), or no more (0).
+    sched_cell_handing => lang_hooks_sched_cells, "schedCellHanding", sig((u8) -> void), lowered, prebuilt;
     // The executor in Velt's blocking pool (std/lang/hooks/sched_blocking.velt) and reactor
     // (sched_io.velt), which the `std-scheduler` variants of `#fs-rt`, `#process-rt`, `#net-dns`
     // and velt/net's address lookup call by role (`hookCall`): a program loads them, and the

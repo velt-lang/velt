@@ -121,15 +121,16 @@ pub(crate) fn record_changed_captures(cx: &mut Ctx) {
 /// Records in `Ctx::closure_changes` the closures that change what they captured, for the report
 /// where one leaves its task on a way the analysis doesn't follow (velt_vir glue/closure_left.rs),
 /// with what each changes itself. An async one always (with nothing, when it only calls a closure
-/// that does). A plain one where what the program `threw` may cross, unless the analysis saw it
-/// cross (`flags`): then it was refused, or runs on a copy as documented. Else only where an async
-/// closure changes something through it. Also where a thrown value may cross: each closure not seen
-/// to cross that captures something, for [`add_object_changes`].
+/// that does). A plain one of the program where anything `leaves` its task: also one the analysis saw
+/// cross (`flags`), which it may not have refused; what the program gives its own `spawn` runs on a copy
+/// as documented, which the run time tells apart. Else only where an async closure changes something
+/// through it. Where anything leaves its task also each closure not seen to cross that captures
+/// something, for [`add_object_changes`].
 pub(super) fn record_closure_changes(
     cx: &mut Ctx,
     g: &super::graph::Graph,
     flags: &[u8],
-    threw: bool,
+    leaves: bool,
 ) {
     let mut closures: Vec<(DefId, bool)> = (g.nodes.iter().zip(flags))
         .filter_map(|(n, f)| match n {
@@ -154,7 +155,7 @@ pub(super) fn record_closure_changes(
             cx.closure_changes.insert(c, (true, own));
         }
     }
-    if through.is_empty() && !threw {
+    if through.is_empty() && !leaves {
         return;
     }
     for &(c, crosses) in &closures {
@@ -163,7 +164,7 @@ pub(super) fn record_closure_changes(
             continue;
         }
         let own = &cx.fn_info(c).mutated_captures;
-        let alone = threw && !crosses && !in_library(cx, c);
+        let alone = leaves && (!crosses || plain && !own.is_empty()) && !in_library(cx, c);
         if alone || own.iter().any(|m| through.contains(m)) {
             let own = own.clone();
             cx.closure_changes.insert(c, (alone, own));

@@ -157,6 +157,9 @@ impl Ctx<'_> {
         let (accepted, all, extended) = self.accepted_views();
         // The hooks that keep an added key are demanded in a round that knows of one.
         let late = !extended.is_empty() && !self.object_impls.views.extends;
+        // `extends` may be on for a write that names its object, before a class is found.
+        let classes = crate::extra_keys::added_classes(self, &extended);
+        let late = late || classes.iter().any(|c| !assumed.added_classes.contains(c));
         let tested = self.tested_writes();
         let new = tested.iter().any(|t| !assumed.view_tests.contains(t));
         self.object_impls.views.accepted = accepted;
@@ -169,6 +172,9 @@ impl Ctx<'_> {
         if any && all && (late || new || !self.object_impls.views.expected) {
             assumed.views = true;
             assumed.view_extends |= late;
+            if late {
+                assumed.added_classes = classes;
+            }
             assumed.view_tests.extend(tested);
             return true;
         }

@@ -38,6 +38,7 @@ pub(crate) fn check_bodies(cx: &mut Ctx) {
 /// the bodies recorded. Also after the app's bodies in a check by units (`crate::units`).
 pub(crate) fn finish_bodies(cx: &mut Ctx, from: u32) {
     // What the checked code refers to of the standard library's deferred definitions.
+    super::recheck::once_done::check_left(cx);
     super::lazy_std::reach(cx);
     super::returns::check_deferred(cx);
     static_copy_uses(cx);

@@ -293,7 +293,7 @@ impl FnCx<'_, '_> {
             }
             // A key the program adds with `defineProperty` (added_props.rs): asked at run time.
             // So is one a view may have added to an interface's object (#5791).
-            let gained = matches!(key, InKey::Str(_)) && self.may_gain_keys(m);
+            let gained = self.may_gain_keys(m);
             let added = *p == Presence::No && (gained || self.may_be_added(m, &key));
             let (pat, body) = match p {
                 Presence::No if held.is_empty() && !added && !by_value => continue,

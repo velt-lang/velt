@@ -22,7 +22,8 @@ use crate::visit_ref::{self as visit, Visit};
 /// Where an object value may come from or go to.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) enum Store {
-    /// A local or parameter of a function (`DefId(u32::MAX)`: a constant's initializer).
+    /// A local or parameter of a function (`DefId(u32::MAX)`: a constant's or a field's
+    /// initializer).
     Local(DefId, LocalId),
     /// What a function returns.
     Ret(DefId),
@@ -32,7 +33,7 @@ pub(crate) enum Store {
     Copy(u32),
 }
 
-/// The function a constant's initializer is evaluated in, for [`Store::Local`].
+/// The function a constant's or a field's initializer is evaluated in, for [`Store::Local`].
 pub(crate) const GLOBAL: DefId = DefId(u32::MAX);
 
 /// The copies of a program (`Copies::copies`): the index of each, by the span of the object literal
@@ -298,6 +299,19 @@ impl Edges<'_> {
         }
     }
 
+    /// The defaults of method `d`'s parameters: a call through `any` fills them in with no code
+    /// yet that says so (`any_defaults::default_entry`).
+    fn defaults(&mut self, cx: &Ctx, d: DefId) {
+        let (params, given) = (self.params, &cx.fn_info(d).params);
+        let locals = params.get(&d).into_iter().flatten().rev();
+        for (p, &l) in given.iter().rev().zip(locals) {
+            if let Some(e) = &p.default {
+                visit::expr(e, self);
+                self.flow(e, Store::Local(d, l));
+            }
+        }
+    }
+
     fn bind(&mut self, p: &Pat, init: &Expr) {
         let mut ls = vec![];
         bindings(p, &mut ls);
@@ -442,17 +456,15 @@ impl CopyFlow {
             if let Some(Def::Fn(f)) = d {
                 if f.self_ty.is_some() {
                     edges.called_anywhere(DefId(i as u32));
+                    edges.f = GLOBAL;
+                    edges.defaults(cx, DefId(i as u32));
                 }
             }
         }
         edges.f = GLOBAL;
-        for i in cx.info.iter() {
-            if let crate::defs::DefInfo::Global(g) = i {
-                if let Some(e) = &g.init {
-                    visit::expr(e, &mut edges);
-                    edges.flow(e, Store::Heap);
-                }
-            }
+        for e in cx.info.iter().flat_map(crate::inst_sites::inits_of) {
+            visit::expr(e, &mut edges);
+            edges.flow(e, Store::Heap);
         }
         // A closure's captures are its enclosing function's variables: both ways. The
         // enclosing function is found from the closure expression.

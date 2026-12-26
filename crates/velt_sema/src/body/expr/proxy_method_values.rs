@@ -5,8 +5,10 @@
 //! `any` or `Reflect.get` whose key names the method. So the names called cover what can run unless
 //! the program's own code
 //!
-//! - reads a member through `any` or `Reflect.get` by a computed key, or by a literal key naming an
-//!   array method or `get`;
+//! - reads a member through `any` or `Reflect.get` by a computed key, or by the literal key `get`
+//!   (one naming an array method can give that method alone, which counts as called);
+//! - holds `Array.prototype` as a value (`velt_syntax::array_prototype_reads`), but for a member
+//!   read from a cast of it by its name, which counts the same;
 //! - calls a member `get` through `any`, which may be `Reflect.get` held as a value;
 //! - reads a property descriptor, whose `value` is such a read;
 //! - makes a proxy whose handler isn't an object literal written directly as the second argument of
@@ -65,8 +67,10 @@ pub(crate) struct MethodFacts {
     reads: Vec<Span>,
     /// The ones a forwarding trap makes with its own key.
     forwards: FxHashSet<Span>,
-    /// One of its reads has a literal key naming an array method or `get`.
+    /// One of its reads has the literal key `get`, or it can read a method in another way above.
     named: bool,
+    /// It names `Array.prototype`.
+    array_prototype: bool,
     /// The literal keys of its reads (lazy_std `literal_method.rs`).
     pub(crate) read_names: BTreeSet<String>,
     /// The `get` members of handlers written directly in `new Proxy(...)`.
@@ -91,10 +95,6 @@ impl MethodFacts {
     }
 }
 
-fn names_a_method(name: &str) -> bool {
-    name == "get" || ARRAY_METHODS.contains(&name)
-}
-
 impl FnCx<'_, '_> {
     fn in_user_module(&self) -> bool {
         !self.cx.scopes[self.module].is_std
@@ -105,7 +105,7 @@ impl FnCx<'_, '_> {
         if !self.in_user_module() {
             return;
         }
-        self.cx.method_facts.named |= names_a_method(name);
+        self.cx.method_facts.named |= name == "get";
         if !self.cx.method_facts.read_names.contains(name) {
             self.cx.method_facts.read_names.insert(name.to_string());
         }
@@ -167,6 +167,11 @@ impl FnCx<'_, '_> {
                 }
             }
         }
+    }
+
+    /// The program's own code names `Array.prototype` ([`finish`]).
+    pub(crate) fn note_array_prototype(&mut self) {
+        self.cx.method_facts.array_prototype |= self.in_user_module();
     }
 
     /// A property descriptor is read: its `value` is a read of that key.
@@ -276,19 +281,29 @@ impl FnCx<'_, '_> {
 
 /// `Program::array_methods_open` and `Program::any_call_names`.
 pub(crate) fn finish(cx: &mut Ctx) -> (bool, Vec<String>) {
+    let mut names = std::mem::take(&mut cx.method_facts.call_names);
+    if !cx.loads_adt("Proxy") {
+        return (false, names.into_iter().collect());
+    }
     let f = &cx.method_facts;
-    let open = cx.loads_adt("Proxy")
-        && (f.named
-            || f.call_names.contains("get")
-            || f.reads.iter().any(|r| !f.forwards.contains(r)));
-    let names = std::mem::take(&mut cx.method_facts.call_names);
+    let mut open =
+        f.named || names.contains("get") || f.reads.iter().any(|r| !f.forwards.contains(r));
+    let mut read: Vec<String> = f.read_names.iter().cloned().collect();
+    if f.array_prototype && !open {
+        for m in cx.modules.iter().filter(|m| !m.is_std) {
+            let from = velt_syntax::array_prototype_reads(&m.ast);
+            open |= from.any;
+            read.extend(from.names);
+        }
+    }
+    names.extend((read.into_iter()).filter(|n| ARRAY_METHODS.contains(&n.as_str())));
     (open, names.into_iter().collect())
 }
 
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     MethodFacts {
-        reads, forwards, named, read_names, traps, call_names, any_iterated, glue_keys,
+        reads, forwards, named, array_prototype, read_names, traps, call_names, any_iterated, glue_keys,
         computed_glue,
     }
 }

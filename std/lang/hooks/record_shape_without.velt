@@ -212,9 +212,7 @@ function blockOf(from: u64, taken: u64, key: string): usize {
       }
     }
     // SAFETY: a finished block, never freed: its first words are its pair.
-    if (unsafe { addressLoad<u64>(block) } == from && unsafe {
-      addressLoad<u64>(block + 8)
-    } == taken) {
+    if (unsafe { addressLoad<u64>(block) == from && addressLoad<u64>(block + 8) == taken }) {
       return block;
     }
     at = (at + 1) % PLACES;

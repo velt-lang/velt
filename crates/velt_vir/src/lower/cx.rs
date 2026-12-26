@@ -248,6 +248,8 @@ pub(super) struct Cx<'h> {
     pub(super) str_objects: FxHashMap<String, StaticId>,
     /// The static shapes of record literals, by their keys (record_shaped.rs).
     pub(super) shapes_made: FxHashMap<Vec<String>, StaticId>,
+    /// The descriptors of closures a transfer watches, by content (glue/closure_left.rs).
+    pub(super) watch_descs: FxHashMap<(Vec<u8>, Vec<crate::vir::FuncId>), StaticId>,
     /// The words of static string boxes, by the literal (str_box.rs).
     pub(super) str_box_words: FxHashMap<String, StaticId>,
     /// The records of the compiler's symbols (`Intrinsic::SymbolStatic`, symbols.rs).
