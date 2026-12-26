@@ -25,15 +25,24 @@ use crate::vir::{AggId, Operand, Place, Proj, Rvalue, Ty};
 const MOST: u32 = 512;
 
 impl FnLower<'_, '_> {
-    /// Is the argument `a` for parameter `i` of `def`, passed as `mode`, a literal whose box the frame
-    /// can hold?
-    pub(super) fn frame_literal(
+    /// [`Self::frame_literal`] of argument `i` of the `n` given to `callee`, whose parameters before
+    /// them, if any, are its receiver.
+    pub(super) fn frames_arg(
         &mut self,
         a: &hir::Expr,
         mode: PassMode,
-        def: DefId,
-        i: usize,
+        callee: Option<DefId>,
+        (i, n): (usize, usize),
     ) -> bool {
+        callee.is_some_and(|d| {
+            let first = self.cx.fn_def(d).params.len().saturating_sub(n);
+            self.frame_literal(a, mode, d, first + i)
+        })
+    }
+
+    /// Is the argument `a` for parameter `i` of `def`, passed as `mode`, a literal whose box the frame
+    /// can hold?
+    fn frame_literal(&mut self, a: &hir::Expr, mode: PassMode, def: DefId, i: usize) -> bool {
         // (To a parameter that may be left out, as one that is there.)
         let a = match &a.kind {
             E::WrapSome(x) => x,
