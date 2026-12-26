@@ -462,7 +462,9 @@ fn attempt(
     }
     let start = Instant::now();
     let mut steps = vec![];
-    if let Some(memory) = crate::driver::memory::read() {
+    // A comparison's cold builds take hundreds of megabytes, more or less of them freed when this is
+    // read: the process's memory says nothing of replaced values then.
+    if let (false, Some(memory)) = (compare::verify_enabled(), crate::driver::memory::read()) {
         session.memory_is(memory.rss);
     }
     session.edited_are(changes.edited.clone());

@@ -199,7 +199,8 @@ optimized from the running version's kept state; see [the warm front end](dev-wa
    - A replaced value is not dropped: code that runs since before the save may hold it uncounted,
      as nothing assigns a module `const`. So that this is bounded, a save that would replace one
      when the process has grown by 512 MB since the first was replaced restarts it (`reclaiming the
-     memory of replaced module-level values`).
+     memory of replaced module-level values`). Not with `VELT_DEV_VERIFY=1`, whose cold builds
+     take more than that.
 
    An edit that changes the layout (a module-level `let`
    added or removed, a slot whose type changes) restarts (`module state gained a slot`, `module
