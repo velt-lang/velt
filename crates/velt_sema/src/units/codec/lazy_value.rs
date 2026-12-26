@@ -109,18 +109,19 @@ mod tests {
 
     use super::super::Arena;
     use super::*;
+    use crate::units::disk::bytes::Bytes;
 
     fn value() -> Vec<String> {
         (0..40).map(|i| "y".repeat(i)).collect()
     }
 
     /// `v` then `7`, encoded: the unit's bytes and files.
-    fn encoded(v: &LazyValue<Vec<String>>) -> (Rc<Vec<u8>>, Rc<Vec<velt_common::FileId>>) {
+    fn encoded(v: &LazyValue<Vec<String>>) -> (Rc<Bytes>, Rc<Vec<velt_common::FileId>>) {
         let mut w = Writer::new();
         v.enc(&mut w);
         7u32.enc(&mut w);
         let (bytes, files) = w.finish();
-        (Rc::new(bytes), Rc::new(files))
+        (Rc::new(bytes.into()), Rc::new(files))
     }
 
     #[test]
@@ -149,7 +150,7 @@ mod tests {
         assert_eq!(back.get(), &value());
         assert_eq!(copy.get(), &value());
         // Encoded again, it is the same bytes.
-        assert_eq!(encoded(&back).0, bytes);
+        assert_eq!(encoded(&back).0[..], bytes[..]);
         assert!(!r.src.as_ref().expect("a unit's reader").damaged());
     }
 
@@ -159,11 +160,11 @@ mod tests {
         let arena = Arena::default();
         // The size says one byte less than the value has: its decoder runs out of bytes. The
         // size is the first thing after the frame an empty encoding has (no fragments).
-        let mut bad = (*bytes).clone();
+        let mut bad = bytes.to_vec();
         let h = Writer::new().finish().0.len();
         let size = u64::from_le_bytes(bad[h..h + 8].try_into().expect("8 bytes"));
         bad[h..h + 8].copy_from_slice(&(size - 1).to_le_bytes());
-        let bad = Rc::new(bad);
+        let bad = Rc::new(bad.into());
         // SAFETY: as above.
         let mut r = unsafe { Reader::over_unit(&bad, 0, &files, &arena) };
         let back: LazyValue<Vec<String>> = Codec::dec(&mut r);
@@ -172,7 +173,7 @@ mod tests {
         assert!(src.damaged(), "a value that doesn't decode marks the unit");
         // Cut short, the reader fails.
         for cut in [1, h + 4, bytes.len() / 2] {
-            let part = Rc::new(bytes[..cut].to_vec());
+            let part = Rc::new(bytes[..cut].to_vec().into());
             // SAFETY: as above.
             let mut r = unsafe { Reader::over_unit(&part, 0, &files, &arena) };
             let _: LazyValue<Vec<String>> = Codec::dec(&mut r);
