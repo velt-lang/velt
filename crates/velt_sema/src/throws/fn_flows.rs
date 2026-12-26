@@ -74,6 +74,9 @@ impl Ctx<'_> {
             return None;
         }
         let have = self.join_errors(Some(e), re);
+        // A std trap's type is as std's unit has it: what the program stores into it throws, the
+        // rounds have found.
+        let f = self.app_trap_throws(f);
         let want = self.join_errors(Some(f), se);
         if self.error_outside(want, have).is_none() {
             return Some(true);
