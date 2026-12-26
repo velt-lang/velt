@@ -6,8 +6,8 @@
 //! Such a conversion often runs in std: the element conversion of an array view
 //! (`arrayViewSyncAt`), a record view's value conversion. Those don't note view types
 //! (`note_record_view`), so a union's record members, and those inside the arrays and records it
-//! holds, are noted where the program's own code converts to the union or to an array of it
-//! (`note_inner_records`).
+//! holds, are noted where the program's own code converts to the union, to an array of it or to
+//! a record of it (`note_inner_records`).
 
 use rustc_hash::FxHashSet;
 use velt_sema::hir::{TyId, TyKind};
@@ -18,7 +18,7 @@ use crate::lower::{cint, Cx, FnLower};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
 
 impl Cx<'_> {
-    /// Record, for an `AnyTo` in the program's own code to `t` (a union, or an array of
+    /// Record, for an `AnyTo` in the program's own code to `t` (a union, a record, or an array of
     /// elements `t`), the record types with string keys among `t`'s union members, as an
     /// option's payload or inside an array or record it holds, as view types (module docs).
     pub(in crate::lower) fn note_inner_records(&mut self, t: TyId) {
@@ -43,11 +43,34 @@ impl Cx<'_> {
                 TyKind::Adt(..) => {
                     if let Some(v) = self.view_record_value(t) {
                         self.facts.record_view_targets.insert(t);
+                        self.note_inner_sources(v);
                         work.push(v);
                     }
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// Where the values `v` of a record that may be a view hold records, those are views too, of
+    /// the objects inside the source: these are counted, the one object the source and the
+    /// view share, not a copy boxed for the view (as `FnLower::note_viewed` has it for the
+    /// views of object types).
+    fn note_inner_sources(&mut self, v: TyId) {
+        let mut inner = v;
+        while let TyKind::Option(x, _) = self.raw_kind(inner).clone() {
+            inner = x;
+        }
+        let parts = match self.is_union(inner) {
+            true => self.part_types(inner),
+            false => vec![inner],
+        };
+        if parts
+            .into_iter()
+            .any(|p| self.view_record_value(p).is_some())
+        {
+            let any = self.any_ty();
+            self.note_identity(any);
         }
     }
 }
