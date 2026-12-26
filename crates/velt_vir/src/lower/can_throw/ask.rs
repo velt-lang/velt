@@ -122,12 +122,18 @@ impl Cx<'_> {
     }
 
     /// Do the slots of an `any` carry the error of a function they call back to who asked
-    /// (`Program::any_calls_throw`)? With one error type for all also that of an accessor.
+    /// (`Program::any_calls_throw`)? With one error type for all also that of an accessor, and
+    /// velt_sema says yes of every program: whether an `any` of this one can hold such a function is
+    /// known here. A program without one has no report of an uncaught `any`, which prints whatever an
+    /// `any` holds.
     pub(in crate::lower) fn any_calls_throw(&mut self) -> bool {
-        self.hir.any_calls_throw() || self.hir.types().one_error.is_some() && self.held_throws()
+        match self.hir.types().one_error {
+            Some(_) => self.held_throws(),
+            None => self.hir.any_calls_throw(),
+        }
     }
 
-    /// May a function of the program throw that an `any` can hold, or a member of what one holds?
+    /// May a function throw that an `any` can hold, or a member of what one holds?
     pub(in crate::lower) fn held_throws(&mut self) -> bool {
         record::answer("held_throws", (), || self.can_throw().held)
     }

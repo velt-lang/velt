@@ -161,6 +161,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         extra_keys,
         extra_sources,
         any_rejecting,
+        any_held,
         source_members,
         symbol_members,
     } = p;
@@ -245,6 +246,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("extra_keys", one(extra_keys)),
         ("extra_sources", one(extra_sources)),
         ("any_rejecting", one(any_rejecting)),
+        ("any_held", one(any_held)),
         ("source_members", one(source_members)),
         ("symbol_members", one(symbol_members)),
     ]
@@ -297,6 +299,16 @@ fn build(
     let any_rejecting = (std::mem::take(&mut cx.fn_sites.rejecting).into_iter())
         .map(|t| cx.erase_type(t))
         .collect();
+    let any_held = match cx.ty.table.one_error {
+        Some(_) => crate::any_held::held(&mut cx, dyn_members.as_ref()),
+        None => None,
+    };
+    let any_held = any_held.map(|ts| {
+        let mut ts: Vec<_> = ts.into_iter().map(|t| cx.erase_type(t)).collect();
+        ts.sort_unstable_by_key(|t| t.0);
+        ts.dedup();
+        ts
+    });
     let c_callbacks = c_callbacks(&cx);
     let string_sites = cx.string_sites();
     let code_written = crate::ownership::code_written(&cx);
@@ -434,6 +446,7 @@ fn build(
         extra_keys,
         extra_sources,
         any_rejecting,
+        any_held,
         source_members,
         symbol_members,
         added_keys: {

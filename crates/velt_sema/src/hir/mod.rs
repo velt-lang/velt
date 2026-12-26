@@ -368,6 +368,10 @@ pub struct Program {
     pub extra_sources: Vec<TyId>,
     /// Value types whose promises, whatever they reject with, are one type (a type parameter: all).
     pub any_rejecting: Vec<TyId>,
+    /// The class, object and function types a value of which an `any` of the program can hold
+    /// (velt_sema `any_held.rs`), where one error type makes `any_calls_throw` true of every program;
+    /// `None`: any type. Additive.
+    pub any_held: Option<Vec<TyId>>,
     /// The members of the program's own types that matter where an object keeps its source's keys
     /// (velt_vir `extra_members.rs`): the accessors, and the methods using `this`. Sorted.
     pub source_members: Vec<(DefId, ThisUse)>,
