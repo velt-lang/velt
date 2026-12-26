@@ -17,36 +17,52 @@ pub(crate) fn wanted() -> bool {
 enum Asked {
     /// Unset or empty: nothing goes by units.
     Nothing,
-    /// `off`: nothing goes by units, and `velt cache warm` makes no unit.
+    /// `off`, `0`, `no` or `false`: nothing goes by units, and `velt cache warm` makes no unit.
     Off,
     /// `auto`: checks and builds of every kind go by units where a unit of std on disk serves.
     Auto,
     /// `always`: as `auto`, also a program that costs more so (`units_pay` isn't asked), for tests
     /// of the way such builds take. Unlike with `2`, they call what std's prebuilt objects define.
     Always,
-    /// Any other value: every check and build goes by units.
+    /// `1` or `2`: every check and build goes by units, with std and the program in one context or
+    /// std a unit of its own (velt_sema `units::at`).
     All,
 }
 
 impl Asked {
+    /// What is asked now. A value that is none of them asks for nothing: `velt` refused it at its
+    /// start ([`check_setting`]).
     fn now() -> Asked {
-        Asked::of(std::env::var_os("VELT_UNITS").as_deref())
+        Asked::of(std::env::var_os("VELT_UNITS").as_deref()).unwrap_or(Asked::Nothing)
     }
 
-    fn of(value: Option<&std::ffi::OsStr>) -> Asked {
-        match value {
-            None => Asked::Nothing,
-            Some(v) if v.is_empty() => Asked::Nothing,
-            Some(v) if v == "off" => Asked::Off,
-            Some(v) if v == "auto" => Asked::Auto,
-            Some(v) if v == "always" => Asked::Always,
-            Some(_) => Asked::All,
-        }
+    /// `None` for a value that is none of them.
+    fn of(value: Option<&std::ffi::OsStr>) -> Option<Asked> {
+        Some(match value.map_or(Some(""), |v| v.to_str())? {
+            "" => Asked::Nothing,
+            "off" | "0" | "no" | "false" => Asked::Off,
+            "auto" => Asked::Auto,
+            "always" => Asked::Always,
+            "1" | "2" => Asked::All,
+            _ => return None,
+        })
     }
 }
 
-/// Is every check and build asked to go by units (`VELT_UNITS` set, but to `auto`, `always`
-/// or `off`)?
+/// `Err` with what to write instead where `VELT_UNITS` is set to a value that is none of its own: a
+/// slip (`on`, `alwyas`) must not choose how a program is checked.
+pub(crate) fn check_setting() -> Result<(), String> {
+    let value = std::env::var_os("VELT_UNITS");
+    match Asked::of(value.as_deref()) {
+        Some(_) => Ok(()),
+        None => Err(format!(
+            "`VELT_UNITS` is `{}`; it takes `off` (or `0`, `no`, `false`), `auto`, `always`, `1` or `2`",
+            value.unwrap_or_default().to_string_lossy()
+        )),
+    }
+}
+
+/// Is every check and build asked to go by units (`VELT_UNITS=1` or `2`)?
 pub(crate) fn by_units() -> bool {
     Asked::now() == Asked::All
 }
@@ -84,6 +100,10 @@ pub(crate) fn units_dir() -> Option<PathBuf> {
 pub(crate) fn auto_units(scope: CheckScope) -> CheckScope {
     velt_sema::units_auto(units_dir());
     if !velt_sema::units_kept_any() {
+        // `auto` takes the whole-program check without a word.
+        if always() {
+            say_unserved();
+        }
         return scope;
     }
     CheckScope {
@@ -93,6 +113,17 @@ pub(crate) fn auto_units(scope: CheckScope) -> CheckScope {
         whole: Some(Box::new(scope.clone())),
         ..scope
     }
+}
+
+/// Say that no unit on disk is of this std, once: on the standard error where a check by units was
+/// asked for (`VELT_UNITS=2` or `always`), with `auto` as `velt_sema::units_say`.
+pub(super) fn say_unserved() {
+    const NONE: &str = "no std unit on disk for these std sources: checked whole-program";
+    static SAID: std::sync::Once = std::sync::Once::new();
+    SAID.call_once(|| match always() {
+        true => eprintln!("velt-units: {NONE}"),
+        false => velt_sema::units_say(format_args!("{NONE}")),
+    });
 }
 
 /// `scope` with every std file, each std definition checked whether or not the program reaches
@@ -132,7 +163,7 @@ pub(crate) fn for_units(
     // start, without the load with stubs it would throw away ([`load`]), which loads std eagerly
     // and costs more than the whole-program check's own load.
     if !making() && !velt_sema::units_kept_any() {
-        eprintln!("velt-units: no std unit on disk for these std sources: checked whole-program");
+        say_unserved();
         let mut whole = scope.clone();
         whole.whole = None;
         return Ok(whole);
@@ -209,9 +240,7 @@ pub(crate) fn load(
     let unserved = scope.std_stubs && !sess.stubbed && scope.whole.is_some() && !making();
     sess.units_unserved = unserved.then_some(before.0);
     if unserved {
-        velt_sema::units_say(format_args!(
-            "no std unit on disk for these std sources: checked whole-program"
-        ));
+        say_unserved();
     }
     if sess.stubbed || !scope.std_stubs || unserved {
         return Ok(loaded);
@@ -429,11 +458,17 @@ mod tests {
     #[test]
     fn velt_units_asks_for() {
         let of = |v: &str| Asked::of(Some(std::ffi::OsStr::new(v)));
-        assert_eq!(Asked::of(None), Asked::Nothing);
-        assert_eq!(of(""), Asked::Nothing);
-        assert_eq!(of("off"), Asked::Off);
-        assert_eq!((of("auto"), of("always")), (Asked::Auto, Asked::Always));
-        assert_eq!((of("1"), of("2")), (Asked::All, Asked::All));
+        assert_eq!(Asked::of(None), Some(Asked::Nothing));
+        assert_eq!(of(""), Some(Asked::Nothing));
+        for off in ["off", "0", "no", "false"] {
+            assert_eq!(of(off), Some(Asked::Off), "{off}");
+        }
+        assert_eq!(of("auto"), Some(Asked::Auto));
+        assert_eq!(of("always"), Some(Asked::Always));
+        assert_eq!((of("1"), of("2")), (Some(Asked::All), Some(Asked::All)));
+        for slip in ["on", "yes", "true", "3", "alwyas", "OFF", " off"] {
+            assert_eq!(of(slip), None, "{slip}");
+        }
     }
 
     #[test]
