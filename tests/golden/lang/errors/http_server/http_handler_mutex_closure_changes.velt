@@ -1,0 +1,28 @@
+// A closure given to `Mutex.with` changes the shared value it is handed, but the list it captured
+// from the handler is still each request's own copy: changing that is lost, whatever it returns.
+// A callback that gets its own result back (`reduce`) changes what it captured by its parameter.
+import { serve } from "http-server";
+
+class Hall {
+  n: number = 0;
+}
+
+async function main() {
+  const names: string[] = ["a"];
+  const all: string[] = ["b"];
+  const hall = shared(new Mutex<Hall>(new Hall()));
+  const inside = hall.clone();
+  const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    const last = inside.with((h) => {
+      h.n++;
+      names.push("x");
+      return names.length > 3 ? names[0] : null;
+    });
+    const joined = [1, 2].reduce((acc: string[], n) => {
+      acc.push(`${n}`);
+      return all;
+    }, []);
+    return new Response(`${last} ${joined.length}`);
+  });
+  await server.shutdown();
+}

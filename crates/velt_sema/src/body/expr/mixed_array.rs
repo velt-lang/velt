@@ -69,6 +69,10 @@ impl FnCx<'_, '_> {
                 (None, Some(m)) => self.expr(e, Some(m), Want::Move),
                 (None, None) => self.beside_f32s(&before, |s| s.mixed_elem(e, elem, others)),
             };
+            let h = match partial {
+                None => self.group_in_literal(h),
+                Some(_) => h,
+            };
             before.extend(self.f32_places(&h));
             // An `f32` beside a number is one (`number_beside_f32`).
             let beside = self.is_f32(h.ty) && elem == self.cx.ty.f64;
@@ -227,8 +231,9 @@ impl FnCx<'_, '_> {
         let spreads = self.spreads_more(e, elem) || self.spread_apart(e, elem, e.span);
         let nested = nested || spreads;
         // `elem` is only what the first element suggests: a narrowed module variable or field
-        // that a call may have cleared is read as it is (`checked_copies`).
-        if !nested && self.as_is_source(e) {
+        // that a call may have cleared is read as it is (`checked_copies`); a copy of an element
+        // is what its test left, as the first is.
+        if !nested && self.as_is_source(e) && !self.names_element_copy(e) {
             return self.as_is_expr(e, Some(elem), Want::Move);
         }
         if !nested {

@@ -63,4 +63,20 @@ impl SourceModule {
     pub fn is_dependency(&self) -> bool {
         self.package.is_some()
     }
+
+    /// This module with the syntax tree `ast` instead of its own.
+    pub(crate) fn with_ast(&self, ast: ast::Module) -> SourceModule {
+        SourceModule {
+            path: self.path.clone(),
+            is_std: self.is_std,
+            package: self.package.clone(),
+            worker_class: self.worker_class,
+            extra: self.extra,
+            file: self.file,
+            ast,
+            imports: self.imports.clone(),
+            jsx_runtime: self.jsx_runtime.clone(),
+            lazy_bodies: self.lazy_bodies.clone(),
+        }
+    }
 }

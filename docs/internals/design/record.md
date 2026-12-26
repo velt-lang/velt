@@ -61,8 +61,15 @@ A struct or object type does not convert to a record implicitly, except to a rec
 `unknown` values: an object of an object literal type, or a record of other values, converts to
 one as a view of the one object (`crates/velt_vir/src/lower/record_view.rs`), as
 `x as Record<string, any>` of an `any` holding an object does. Reads see the object's current
-entries and writes reach it; adding a key the object type has no field for throws a `TypeError`
-where Node adds it.
+entries and writes reach it; a write the object can't take (a key its type has no field for, a
+value the field's type doesn't hold) throws a `TypeError` where Node makes it.
+
+An object of an object literal type (not an interface or a class) also converts to a
+`Record<string, V>` of another value type, the same way, when each of its properties is a `V` as it
+stands: `const h: Record<string, string> = NO_STORE` with `NO_STORE = { "cache-control":
+"no-store" } as const`. A property that would have to be converted itself (an object of a wider
+type) is an error. Spread into a record literal (`{ ...NO_STORE, vary: "x" }`), such an object's
+properties are set one by one, without a view.
 
 **Key order.** Entries follow JavaScript's order: keys that are array indices (canonical `"0"`
 to `"4294967294"`) first, ascending, then the others in insertion order. This applies to
@@ -101,6 +108,14 @@ cannot. Those methods are keyed by internal symbols, so programs cannot call the
 an array index marks the record unordered; the readers then sort the entries they read without
 changing the record, and a record without such keys pays one byte test per new key.
 
+The map (field 0, `Map<K, V> | null`) is made at the first write to the record: a shaped
+record, an empty record and a spread copy of a shaped one have none. An empty map is three heap
+blocks in a program that shares arrays of its key and value types (the map and its two entry
+arrays, boxed), about 650 instructions to make and drop, which every JSX element's props paid
+twice. The glue that reads field 0 directly takes a null one as no entries
+(`crates/velt_vir/src/lower/glue/format_map.rs` `record_map`); it never makes the map, which would
+write a record it was lent to read.
+
 **Shaped records** (#379; `crates/velt_sema/src/body/expr/record_shaped.rs`,
 `std/lang/hooks/record_shaped.velt`, `crates/velt_vir/src/lower/record_shaped.rs`). A literal of
 the program's own code that builds a `Record<string, V>` with every key written as a name or a
@@ -110,7 +125,7 @@ string literal is `recordShapedNew(shape, slots)`, not a map filled one key at a
   (its byte length and its first, last and middle bytes), then the keys as static strings;
 - the values are a slot array in the shape's order;
 - both sit in a `RecordShaped` object, which the record's field 4 (`view`) holds with bit 0
-  set. The map stays empty.
+  set. The record has no map until it turns into a plain one.
 
 A literal keeps its map when a key is computed, a symbol, an array index (Node lists those
 first), `__proto__` or written twice, when it has a spread, an accessor or a method, and when it
@@ -149,7 +164,8 @@ spread, a rest pattern and `Object.assign` copy its symbol keys (`lang/record_sh
 Lowering calls `recordUnshape` where it brings a record view's mirror up to date.
 
 Only the *shaped types* pay for this, as only view types pay for views: the record types such a
-literal builds, found as facts while lowering. In any other record type the shape intrinsics are
+literal builds, found as facts while lowering, which starts from the literals' types where it
+doesn't compute the types that form cycles. In any other record type the shape intrinsics are
 `false` or no code, so a program without such literals compiles to the same code as before. A
 type can be both: field 4 then holds a view's source (an object's address, bit 0 clear), a shape
 or 0.

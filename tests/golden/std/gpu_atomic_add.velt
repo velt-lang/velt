@@ -1,0 +1,98 @@
+// `atomicAdd` gives each run a number that no other gets, a place in a list: `atomicAdd(&born[0u], 1u)`
+// in the text, and `out[slot]` is the turn's own element.
+import { atomicAdd, gpu, gpuCode, index, Texture2D, vec2i, vec4f, WritableTexture2D } from "velt/gpu";
+import { show } from "./_gpu_shown";
+
+struct Particle {
+  at: f32;
+  speed: f32;
+}
+
+const COUNT: u32 = 0;
+const LOST: u32 = 1;
+
+/** Those that still move, behind each other. */
+@gpu
+function keep(count: u32[], out: Particle[], from: readonly Particle[], dt: f32): void {
+  for (let i = 0; i < from.length; i++) {
+    const p = from[i];
+    if (Math.abs(p.speed) < 0.5) {
+      count[LOST] += 1;
+      continue;
+    }
+    const slot = atomicAdd(count, COUNT, 1);
+    if (slot < out.length) {
+      out[slot] = { at: p.at + p.speed * dt, speed: p.speed };
+    }
+  }
+}
+
+function put(to: u32[], at: u32, x: u32): void {
+  to[at] = x * 10;
+}
+
+/** Several places for one turn, and a helper that writes to them. */
+@gpu
+function split(count: u32[], out: u32[], from: readonly u32[]): void {
+  for (let i: u32 = 0; i < from.length; i++) {
+    for (let k: u32 = 0; k < from[i]; k++) {
+      const slot = atomicAdd(count, 0, 1);
+      put(out, slot, i);
+      out[slot] += k;
+    }
+  }
+}
+
+/** An image turned dark, and a list of its bright pixels. */
+@gpu
+function bright(count: u32[], out: i32[], to: WritableTexture2D, image: Texture2D): void {
+  for (let y: i32 = 0; y < to.size().y; y++) {
+    for (let x: i32 = 0; x < to.size().x; x++) {
+      const color = image.load(vec2i(x, y), 0);
+      to.store(vec2i(x, y), color * 0.5);
+      if (color.x > 0.5) {
+        const slot = atomicAdd(count, 0, 1);
+        out[slot] = y * 100 + x;
+      }
+    }
+  }
+}
+
+/** The author numbers the runs: any amount, and any place. */
+@gpu
+function blocks(ends: u32[], out: u32[], sizes: readonly u32[], @index i: u32): void {
+  const first = atomicAdd(ends, i % 2, sizes[i]);
+  for (let k: u32 = 0; k < sizes[i]; k++) {
+    out[(i % 2) * 8 + first + k] = i;
+  }
+}
+
+const none: Particle = { at: 0, speed: 0 };
+const count: u32[] = [0, 0];
+const out = [none, none, none];
+keep(count, out, [1, 0, -2, 0.25, 4, 5].map((s, i) => ({ at: i as f32, speed: s as f32 })), 0.5);
+console.log(count, out);
+
+const pieces: u32[] = [0];
+const list = Array.from({ length: 6 }, (): u32 => 0);
+split(pieces, list, [1, 0, 3, 2]);
+console.log(pieces, list);
+
+const seen: u32[] = [0];
+const places: i32[] = [0, 0, 0];
+const light = vec4f(1);
+const dark = vec4f(0);
+bright(seen, places, WritableTexture2D.of(3, 2), Texture2D.of(3, 2, [light, dark, light, dark, light, dark], []));
+console.log(seen, places);
+
+const ends: u32[] = [0, 0];
+const parts = Array.from({ length: 16 }, (): u32 => 9);
+for (let i: u32 = 0; i < 4; i++) {
+  blocks(ends, parts, [2, 1, 3, 2], i);
+}
+console.log(ends, parts.join(" "));
+
+show(gpuCode(keep));
+show(gpuCode(split));
+show(gpuCode(bright));
+show(gpuCode(blocks));

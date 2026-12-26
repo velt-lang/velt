@@ -226,7 +226,7 @@ impl FnCx<'_, '_> {
             return set;
         }
         // A promise stored as the value of a `Record` of promises (`throws::promise_sites`).
-        let pushed = self.site_of_value(&obj).map(|s| (value.span, s));
+        let pushed = self.place_site(&obj).map(|s| (value.span, s));
         let outer = std::mem::replace(&mut self.cx.fn_sites.push, pushed);
         let set = self.record_call_keyed(
             obj,
@@ -330,6 +330,7 @@ impl FnCx<'_, '_> {
             return h;
         }
         let obj = self.expr(object, None, Want::Borrow);
+        let obj = self.present_record(obj, "TypeError: Cannot convert undefined or null to object");
         let Some((k, _)) = self.record_args(obj.ty) else {
             if !self.cx.ty.is_bottom(obj.ty) {
                 let tn = self.cx.display(obj.ty);

@@ -1,0 +1,9 @@
+id,title,value id,title,value id,title,value
+{ id: 'a', title: 't', value: 1 } { id: 'a', title: 't', value: 's' }
+a:title,value:{"id":"a","title":"t","value":1,"last":true} a:title,value:{"id":"a","title":"t","value":"s","last":true}
+id,title,value { id: 'a', title: 't', value: 2 }
+id,value,extra { id: 'w', value: 3, extra: [ 1 ] } { id: 'plain', value: 4 }
+[
+  { id: 'a', title: 't', in: { a: 1 } },
+  { id: 'a', title: 't', in: { a: 1 }, more: 1 }
+] { id: 'a', title: 't', in: { a: 's' }, more: 's' }

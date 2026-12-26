@@ -65,7 +65,8 @@ pub(crate) fn check(
     let root_path = (modules.get(root)).map(|m| vpm::relpath::absolute(&sess.sm.get(m.file).path));
     let offer_key = (declares.then_some(root_path).flatten()).and_then(|p| {
         let whole_package = more.0.as_ref().is_some_and(|m| m.whole_package());
-        cache::offer_key(&p, opts.require_main, opts.eager_std, whole_package)
+        let (main, std) = (opts.require_main, opts.eager_std);
+        cache::offer_key(&p, main, std, whole_package, opts.check_only)
     });
     if let Some(offer) = offer_key.as_ref().and_then(cache::load_offer) {
         let mark = sess.diagnostics.len();
@@ -82,6 +83,9 @@ pub(crate) fn check(
         sess.pending_kept = None;
         // Not covered: forget what checking with it reported, and start from scratch.
         sess.diagnostics.truncate(mark);
+        if !sess.globals_wanted.is_empty() {
+            return None;
+        }
     }
     let mut st = Rounds::default();
     let program = rounds(
@@ -95,10 +99,8 @@ pub(crate) fn check(
     hand_late_refusals(more.0, &kept);
     if let Some(pending) = st.pending.take() {
         sess.pending_kept = Some(KeptHandover {
-            pending,
-            input: None,
-            sources: vec![],
             loads: Some(kept),
+            ..pending
         });
     }
     let program = program?;
@@ -140,17 +142,28 @@ fn check_without_generators(
     let known = more.as_ref().and_then(|m| m.known);
     let linked = |hook: usize| finder.is_some_and(|f| f.linked(hook));
     let prebuilt = finder.map(|_| &linked as &velt_sema::PrebuiltFn);
+    let entry = |name: &str| finder.and_then(|f| f.entry(name));
+    let entries = finder.map(|_| &entry as &velt_sema::EntryFn);
+    let facts = || finder.map_or_else(Vec::new, |f| f.entry_facts());
+    let entry_facts = finder.map(|_| &facts as &(dyn Fn() -> Vec<String> + Sync));
     let shared = std::sync::Mutex::new((&mut *sess, more));
     let serve = |demanded: &[String]| {
         let mut guard = shared.lock().ok()?;
         let (sess, more) = &mut *guard;
         Some(more.as_mut()?.serve(sess, demanded))
     };
+    let same = |module: &str| {
+        let guard = shared.lock().ok();
+        guard.is_some_and(|mut g| g.1.as_mut().is_some_and(|m| m.is_same(module)))
+    };
     let loads = has_more.then_some(velt_sema::Loads {
         run: &serve,
         kept,
         prebuilt,
+        entries,
+        entry_facts,
         known,
+        same: Some(&same),
     });
     let (out, diags) =
         velt_sema::check_generating(modules, root, opts, &GenInput::default(), &[], None, loads);
@@ -200,13 +213,18 @@ fn check_offered(
             return None;
         }
         let declaring = Declaring::of(modules, &[]);
-        sources.push(generated_module(declaring, &f.module, &f.path, file, ast)?);
+        let module = generated_module(declaring, &f.module, &f.path, file, ast)?;
+        want_globals(sess, declaring, &f.module, (&f.text, &module.ast));
+        sources.push(module);
         input.files.push(file);
         input.modules.push(GenModule {
             path: f.path,
             declaring: f.module,
             access: f.access,
         });
+    }
+    if !sess.globals_wanted.is_empty() {
+        return None;
     }
     input.instances = offer.instances;
     // Generated code a check would rewrite (`needs_rewrite`) is checked as a program module.
@@ -222,17 +240,28 @@ fn check_offered(
     let known = more.as_ref().and_then(|m| m.known);
     let linked = |hook: usize| finder.is_some_and(|f| f.linked(hook));
     let prebuilt = finder.map(|_| &linked as &velt_sema::PrebuiltFn);
+    let entry = |name: &str| finder.and_then(|f| f.entry(name));
+    let entries = finder.map(|_| &entry as &velt_sema::EntryFn);
+    let facts = || finder.map_or_else(Vec::new, |f| f.entry_facts());
+    let entry_facts = finder.map(|_| &facts as &(dyn Fn() -> Vec<String> + Sync));
     let shared = std::sync::Mutex::new((&mut *sess, more));
     let serve = |demanded: &[String]| {
         let mut guard = shared.lock().ok()?;
         let (sess, more) = &mut *guard;
         Some(more.as_mut()?.serve(sess, demanded))
     };
+    let same = |module: &str| {
+        let guard = shared.lock().ok();
+        guard.is_some_and(|mut g| g.1.as_mut().is_some_and(|m| m.is_same(module)))
+    };
     let loads = has_more.then_some(velt_sema::Loads {
         run: &serve,
         kept,
         prebuilt,
+        entries,
+        entry_facts,
         known,
+        same: Some(&same),
     });
     let keep = shared.lock().ok()?.0.keep_check;
     let ((out, diags), pending) = match keep {
@@ -282,8 +311,9 @@ struct Rounds {
     files: Vec<(FileId, Vec<Described>)>,
     /// What to offer the next build.
     offer: cache::Offer,
-    /// The kept check of the first round, when the session asked for one (`Session::kept`).
-    pending: Option<velt_sema::PendingKept>,
+    /// The kept check of the round that gave the program, with what that round was given, when the
+    /// session asked for one (`Session::kept`).
+    pending: Option<KeptHandover>,
 }
 
 fn rounds(
@@ -299,6 +329,10 @@ fn rounds(
     let known = more.as_ref().and_then(|m| m.known);
     let linked = |hook: usize| finder.is_some_and(|f| f.linked(hook));
     let prebuilt = finder.map(|_| &linked as &velt_sema::PrebuiltFn);
+    let entry = |name: &str| finder.and_then(|f| f.entry(name));
+    let entries = finder.map(|_| &entry as &velt_sema::EntryFn);
+    let facts = || finder.map_or_else(Vec::new, |f| f.entry_facts());
+    let entry_facts = finder.map(|_| &facts as &(dyn Fn() -> Vec<String> + Sync));
     let keep = sess.keep_check;
     let mut owned: Option<Vec<SourceModule>> = None;
     for round in 1..=MAX_ROUNDS + 1 {
@@ -323,15 +357,19 @@ fn rounds(
             let (sess, _, _, more) = &mut *guard;
             Some(more.as_mut()?.serve(sess, demanded))
         };
+        let same = |module: &str| {
+            let guard = shared.lock().ok();
+            guard.is_some_and(|mut g| g.3.as_mut().is_some_and(|m| m.is_same(module)))
+        };
         let loads = has_more.then_some(velt_sema::Loads {
             run: &serve,
             kept,
             prebuilt,
+            entries,
+            entry_facts,
             known,
+            same: Some(&same),
         });
-        // The first check of the program's own modules, with nothing generated yet, can be
-        // kept (`velt_sema::kept`).
-        let keep = keep && round == 1 && sources.is_empty();
         let (gen, srcs) = (&input, &sources[..]);
         let ((out, diags), pending) = if keep {
             velt_sema::check_generating_kept(current, root, opts, gen, srcs, Some(&generate), loads)
@@ -341,10 +379,6 @@ fn rounds(
             (checked, None)
         };
         let (_, st, spent, _) = shared.into_inner().ok()?;
-        st.pending = pending;
-        let mut sources = sources;
-        sources.append(&mut st.sources);
-        st.sources = sources;
         let mut blamed = vec![];
         let diags = blame_generators(&sess.sm, diags, &st.files, &mut blamed);
         sess.diagnostics.extend(diags);
@@ -355,15 +389,32 @@ fn rounds(
             sess.record_time("generate", spent);
         }
         let demand = match out {
-            Some(Checked::Program(p)) => return Some(*p),
-            Some(Checked::Demand(d)) => d,
-            Some(Checked::Again) => {
+            Some(Checked::Program(p)) => {
+                // It borrows what this round was given, moved here as it is.
+                st.pending = pending.map(|pending| KeptHandover {
+                    pending,
+                    input: owned,
+                    sources,
+                    loads: None,
+                });
+                return Some(*p);
+            }
+            Some(Checked::Demand(d)) => Some(d),
+            Some(Checked::Again) => None,
+            None => return None,
+        };
+        // What this round generated, after what it was given, for the next one.
+        let mut sources = sources;
+        sources.append(&mut st.sources);
+        st.sources = sources;
+        let demand = match demand {
+            Some(d) => d,
+            None => {
                 if let Some(next) = with_generated(current, st) {
                     owned = Some(next);
                 }
                 continue;
             }
-            None => return None,
         };
         if round > MAX_ROUNDS {
             for r in &demand.requests {
@@ -502,6 +553,7 @@ fn generate_now(
         let Some(gm) = generated_module(current, &g.declaring, &path, file, ast) else {
             continue;
         };
+        want_globals(sess, current, &g.declaring, (&g.text, &gm.ast));
         let module = GenModule {
             path: path.clone(),
             declaring: g.declaring.clone(),
@@ -520,6 +572,9 @@ fn generate_now(
             text: g.text,
             access: g.access,
         });
+    }
+    if !sess.globals_wanted.is_empty() {
+        return None;
     }
     for inst in &mut generated.instances {
         inst.body_module = module_path(&inst.module, batch_no);
@@ -572,6 +627,22 @@ fn generated_module(
 
 fn file_path_of(sm: &velt_common::SourceMap, file: FileId) -> String {
     sm.get(file).path.display().to_string()
+}
+
+/// Note the globals (velt_loader `globals`) not loaded that the code `text`, generated for module
+/// `declaring` of `modules` and parsed as `ast`, uses: this check ends, and the program is loaded
+/// again with them (`sema_stage`). What std's generators write uses what their std module imports.
+fn want_globals(
+    sess: &mut Session,
+    modules: Declaring,
+    declaring: &str,
+    (text, ast): (&str, &velt_syntax::ast::Module),
+) {
+    if !declaring.starts_with(velt_common::std_modules::CANONICAL_PREFIX) {
+        let own = modules.modules.iter().find(|m| m.path == declaring);
+        let used = (sess.later_globals).used_by(text, ast, own.map(|m| &m.ast));
+        sess.globals_wanted.extend(used);
+    }
 }
 
 /// Whether module `m` declares a generated function.

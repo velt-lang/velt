@@ -479,6 +479,8 @@ fn decide(cx: &mut Ctx, f: DefId) -> Result<(), Impure> {
     if info.state == BodyState::InProgress {
         return at("depends on the constant it initializes", name_span);
     }
+    // Its body decides, whether or not the build links an object that defines it.
+    crate::entries::keep(cx, f);
     super::driver::ensure_body(cx, f);
     let info = cx.fn_info(f);
     for s in &info.throw_srcs {
@@ -668,6 +670,7 @@ fn effect_of(i: Intrinsic) -> Option<String> {
         | I::ArrayPop
         | I::ArraySwap
         | I::ArrayRemove
+        | I::ArrayTake
         | I::ArrayTruncate
         | I::ArrayClearPair
         | I::Hash

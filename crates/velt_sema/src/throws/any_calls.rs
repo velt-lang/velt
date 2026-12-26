@@ -15,7 +15,9 @@
 //! program, as `FnTypeSeeds::any_calls_throw`: when no committed type said no, inference and
 //! its checks run again with the flag in the same check (`infer_all`, [`Before`]); otherwise
 //! the program is checked again with it, like the sets of function types written without
-//! `throws` (`fn_types`). An early yes that the whole program doesn't confirm, or that leaves the check
+//! `throws` (`fn_types`). So does a program that binds a function it holds as `any` where it may
+//! hold a method of a `Map` or a `Set`, which throws for a wrong `this`, and has a `catch`
+//! (`FnSites::fn_methods`). An early yes that the whole program doesn't confirm, or that leaves the check
 //! without the flag unable to tell its own `any` from the committed types' (`AnyNow::unclear`),
 //! checks the program again from clean seeds, finding the flag after inference only
 //! (`FnTypeSeeds::no_early`). A program that converts no throwing function to `any`, or calls
@@ -28,14 +30,19 @@
 //! an `any` now), the program is checked again without the flag, and then with it but for the
 //! functions the errors come from ([`Ctx::without_any_calls`], `any_call_fns`).
 
-use rustc_hash::{FxHashMap, FxHashSet};
-use velt_common::std_modules::ANY_CALL_MODULES;
+use rustc_hash::FxHashSet;
+use velt_common::std_modules::{calls_any_for_caller, is_any_builtin, PROXY_FN_KEYS};
 use velt_common::Span;
 
 use crate::body::FnCx;
 use crate::ctx::Ctx;
 use crate::defs::ThrowSrc;
 use crate::hir::{self, TyId, TyKind};
+
+pub(crate) use super::type_sizes::{larger_than, type_size, MAX_TYPE_SIZE};
+
+/// The class of an iterator helper.
+const HELPER: &str = velt_common::std_item!(lang_map_iterator_helper, "IteratorHelper");
 
 /// How many types the search looks at, at most: a program past it counts as converting a
 /// throwing function (a call through `any` throws `any`, which is always sound).
@@ -46,50 +53,6 @@ pub(crate) const MAX_TYPES: usize = 1 << 14;
 /// deeper type at each step, and each costs more to make (#4883). A program past it counts as
 /// [`MAX_TYPES`] does.
 pub(crate) const MAX_NESTING: u32 = 64;
-
-/// How large, written out, a type the search reaches may be ([`larger_than`]): a method of
-/// `T<X>` that returns a `T<[X, X]>`, `T<[X, X, X]>` or `T<{ a: X; b: X }>` multiplies its type
-/// at each step, and the walks over a type's parts (substitution's canonical object types, which
-/// are named by their written form; `has_error`) take time in its written-out size (#4906). A
-/// program past it counts as [`MAX_TYPES`] does.
-pub(crate) const MAX_TYPE_SIZE: usize = 1 << 12;
-
-/// Is `t`, written out, made of more than `most` types? Its parts are its type arguments,
-/// elements and payloads, and an object type's fields (an object type made by substitution holds
-/// its parts there, `{ a: X; b: X }` at a deeper `X`). Each type is measured once, so the count
-/// costs a visit per distinct type, however often a part appears; a type that reaches itself
-/// (a recursive object type) counts no more through itself.
-pub(crate) fn larger_than(cx: &Ctx, t: TyId, most: usize) -> bool {
-    type_size(cx, t, most) > most
-}
-
-/// How many types `t`, written out, is made of ([`larger_than`]); `most + 1` for one of more.
-pub(crate) fn type_size(cx: &Ctx, t: TyId, most: usize) -> usize {
-    fn size(cx: &Ctx, t: TyId, most: usize, memo: &mut FxHashMap<TyId, usize>) -> usize {
-        if let Some(&s) = memo.get(&t) {
-            return s;
-        }
-        memo.insert(t, 0);
-        let k = cx.ty.kind(t);
-        let mut parts = crate::types::children(k);
-        if let TyKind::Adt(d, _) = k {
-            if let Some(a) = cx.adt(*d).filter(|a| a.kind == hir::AdtKind::Anon) {
-                parts.extend(a.fields.iter().map(|f| f.ty));
-            }
-        }
-        let mut s = 1usize;
-        for p in parts {
-            s = s.saturating_add(size(cx, p, most, memo));
-            if s > most {
-                break;
-            }
-        }
-        let s = s.min(most + 1);
-        memo.insert(t, s);
-        s
-    }
-    size(cx, t, most, &mut FxHashMap::default())
-}
 
 impl FnCx<'_, '_> {
     /// Is `h` a promise that rejects with the `any` of calls through `any`, where a promise of the
@@ -119,16 +82,20 @@ impl FnCx<'_, '_> {
     ) -> hir::Expr {
         let user = !self.cx.scopes[self.module].is_std;
         let path = self.cx.modules[self.module].path.as_str();
-        if user || ANY_CALL_MODULES.contains(&path) {
+        if user || calls_any_for_caller(path) || calls_any_for_caller(&self.fn_name) {
             // Such a module's calls are the program's own (a program that loads `ThisFn`
-            // calls through `any` with its helpers).
-            self.cx.fn_sites.any_calls = true;
+            // calls through `any` with its helpers). A built-in method's of an `any` are not: the
+            // program has those by holding one, and runs one by a call that counts itself.
+            self.cx.fn_sites.any_calls |=
+                user || !(is_any_builtin(path) || is_any_builtin(&self.fn_name));
             // The keys glue is called with (`instantiation_cycles::any_growth`), as lowering
             // notes them: a literal key by its text, any other key as every name.
             if matches!(i, hir::Intrinsic::AnyCall) {
                 match args.get(1).map(|k| &k.kind) {
                     Some(hir::ExprKind::Lit(hir::Lit::Str(name))) => {
                         let name = name.to_string();
+                        self.cx.fn_sites.fn_methods |=
+                            user && PROXY_FN_KEYS.contains(&&name[..]) && self.uses_proxy();
                         self.cx.method_facts.glue_keys.insert(name);
                     }
                     _ => self.cx.method_facts.computed_glue = true,
@@ -145,8 +112,7 @@ impl FnCx<'_, '_> {
             // compiles as it does there.
             // So is it in a function or a `try` whose calls through `any` are off
             // (`throws::any_call_fns`).
-            let kept =
-                (self.f.any_calls_kept && self.f.catch_depth == 0) || self.any_calls_off_here();
+            let kept = self.any_errors_kept();
             let off = self.cx.fn_sites.seeds.any_calls_off;
             if !off && !kept && self.cx.any_type().is_some() {
                 // One source per list: a body's calls through `any` throw the same `any`, or
@@ -161,6 +127,12 @@ impl FnCx<'_, '_> {
             }
         }
         self.any_op(i, args, ty, span)
+    }
+
+    /// Do the errors of calls through `any` stay in what is being checked: a closure whose function
+    /// type can take none, or a function or `try` where such calls are off?
+    pub(crate) fn any_errors_kept(&self) -> bool {
+        (self.f.any_calls_kept && self.f.catch_depth == 0) || self.any_calls_off_here()
     }
 
     /// Does the error type `t` a closure is checked against leave out `any` (a function type
@@ -184,6 +156,13 @@ impl super::FnSites {
     fn uses_any(&self) -> bool {
         self.any_calls || self.any_promises
     }
+
+    /// Does a method of a `Map` or a `Set` that the program binds as an `any` count as a function that
+    /// throws ([`super::FnSites::fn_methods`])? Only where something takes the error: elsewhere it
+    /// ends the program either way, and each call through `any` would test for it.
+    fn throws_from_fn_methods(&self) -> bool {
+        self.fn_methods && self.takes_errors
+    }
 }
 
 impl Ctx<'_> {
@@ -192,6 +171,11 @@ impl Ctx<'_> {
     pub(crate) fn any_calls_flagged(&self) -> bool {
         let s = &self.fn_sites;
         s.seeds.any_calls_throw || s.any_now.flagged
+    }
+
+    /// Does this check leave out what the calls through `any` throw (its seeds say so)?
+    pub(crate) fn any_calls_off(&self) -> bool {
+        self.fn_sites.seeds.any_calls_off
     }
 
     /// Do the calls through `any` throw `any` for a type committed now, while bodies are
@@ -207,6 +191,10 @@ impl Ctx<'_> {
         }
         if s.seeds.any_calls_off {
             return false;
+        }
+        if s.throws_from_fn_methods() && !s.seeds.no_early {
+            self.fn_sites.any_now.live = true;
+            return true;
         }
         // Looking at `held` checks bodies, whose types are committed as nothing too. Until user
         // code calls through `any`, no call throws: a program that never does is not flagged.
@@ -258,9 +246,13 @@ impl Ctx<'_> {
     /// declaration: a `catch` around the sort takes it, as in JavaScript (#4505), where
     /// stopping the reads (`throws::tdz_stops`) would end the program.
     pub(crate) fn any_sort_found(&mut self, span: Span, m: TyId) -> bool {
-        if !self.sort_error(m) {
-            return false;
-        }
+        self.sort_error(m) && self.throwing_sort_found(span)
+    }
+
+    /// The comparator at `span` of a sort that sorts as before throws an error a `catch` around
+    /// the sort takes in JavaScript: checked again as [`Self::any_sort_found`] says, whatever the
+    /// error. True when so.
+    pub(crate) fn throwing_sort_found(&mut self, span: Span) -> bool {
         let sites = &mut self.fn_sites;
         if sites.is_last() || !sites.sort_cmps.contains(&span) {
             return false;
@@ -373,10 +365,11 @@ pub(super) fn note(cx: &mut Ctx, dead: bool, saved: bool) -> bool {
         return false;
     }
     // A program whose own code calls nothing through `any` is not flagged, whatever it converts.
-    let throwing = sites.uses_any() && {
-        let held = crate::any_iface_sites::held_types(cx);
-        holds_throwing(cx, &held, false)
-    };
+    let throwing = sites.throws_from_fn_methods()
+        || sites.uses_any() && {
+            let held = crate::any_iface_sites::held_types(cx);
+            holds_throwing(cx, &held, false)
+        };
     if !throwing {
         if cx.fn_sites.any_now.live {
             // What this check found rests on the types committed with the `any`.
@@ -592,6 +585,23 @@ fn holds(cx: &mut Ctx, held: &[TyId], now: bool, what: Holds) -> bool {
                 work.extend(args.iter().map(|&a| (a, n)));
                 continue;
             }
+            // An async generator, in a program that takes one out of an `any`: its `next()`
+            // rejects with what its body throws (`Ctx::seed_any_generators`).
+            TyKind::Adt(d, args) if cx.casts_async_generators(*d) => {
+                if known_throwing(cx, args.get(1).copied(), now) {
+                    return true;
+                }
+                work.extend(args.iter().map(|&a| (a, n)));
+                continue;
+            }
+            // An iterator helper runs the program's callbacks, which throw its `E` (#6787).
+            TyKind::Adt(d, args) if cx.prelude_adt(HELPER) == Some(*d) => {
+                if !rejecting && known_throwing(cx, args.get(1).copied(), now) {
+                    return true;
+                }
+                work.extend(args.iter().map(|&a| (a, n)));
+                continue;
+            }
             // A standard library class holds the program's functions only through its type
             // arguments (a `Map`'s values, a `ThisFn`'s function): its private fields and its
             // methods are its own and don't set the flag (when another value sets it, their
@@ -673,7 +683,9 @@ fn program_subclasses(cx: &Ctx) -> Vec<(hir::DefId, hir::DefId)> {
         _ => None,
     };
     let mut out = vec![];
-    for s in (0..cx.info.len() as u32).map(hir::DefId) {
+    // Std's unit, whose definitions come first, has none of them: reading one decodes it.
+    let first = crate::body::lazy_std::walk_base(cx).unwrap_or(0);
+    for s in (first..cx.info.len() as u32).map(hir::DefId) {
         if base_of(s).is_none() || crate::any_iface_sites::std_def(cx, s) {
             continue;
         }

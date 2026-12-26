@@ -5,7 +5,7 @@ use velt_common::std_hooks::Construct;
 
 use super::{add_walk, constructs, evaluate, kind_bit, sets, Walk};
 use crate::ctx::Ctx;
-use crate::defs::DefInfo;
+use crate::defs::{DefInfo, FnKind};
 use crate::hir::{self, Callee, DefId, ExprKind as E, Intrinsic as I, TyId, TyKind};
 /// Walk the checked code of live definition `d` into `w`; false if it is not checked yet.
 pub(super) fn walk_def(cx: &mut Ctx, d: DefId, w: &mut Walk) -> bool {
@@ -16,12 +16,18 @@ pub(super) fn walk_def(cx: &mut Ctx, d: DefId, w: &mut Walk) -> bool {
     }
     let i = d.0 as usize;
     let ty = &cx.ty;
+    w.program = super::program_code(cx, d);
     if let DefInfo::Fn(f) = &cx.info[i] {
         w.async_host |= f.host.is_some() && f.is_async;
         w.host_text |= f.host.as_ref().is_some_and(|h| {
             let text = |t: &hir::HostTy| matches!(t, hir::HostTy::Str | hir::HostTy::Bytes { .. });
             h.params.iter().any(text) || text(&h.ret)
         });
+        // The runtime's declaration, not the executor's own `declare c` of the symbol. Read from
+        // the record: `finalize` makes a declared function's definition only after this walk.
+        w.tasks |= f.kind == FnKind::Extern
+            && f.c.is_none()
+            && velt_common::std_hooks::SCHED_EXTERNS.contains(&f.name.as_str());
     }
     let visit = |e: &hir::Expr, w: &mut Walk| walk_expr(ty, e, w);
     let noted = &cx.lazy.live.std_noted;
@@ -93,12 +99,6 @@ pub(super) fn walk_def(cx: &mut Ctx, d: DefId, w: &mut Walk) -> bool {
                 };
                 crate::visit_ref::expr(e, &mut v);
             }
-            true
-        }
-        (Some(hir::Def::ExternFn(x)), _) => {
-            // The runtime's declaration, not the executor's own `declare c` of the symbol.
-            let sched = velt_common::std_hooks::SCHED_EXTERNS.contains(&x.symbol.as_str());
-            w.tasks |= sched && x.c.is_none();
             true
         }
         _ => true,
@@ -231,6 +231,13 @@ fn note_ty(ty: &crate::types::Types, t: TyId, w: &mut Walk) {
     }
 }
 
+/// The program's code gives `to` (`Walk::given`) the type arguments `targs`.
+fn note_given(w: &mut Walk, to: Option<DefId>, targs: &[TyId]) {
+    if w.program {
+        w.given.extend(targs.iter().map(|&t| (to, t)));
+    }
+}
+
 pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
     // The function named in `fnAddress(f)` (the call's first argument, visited right after it) is
     // live, but no function value is made: its type would make std's `Function` methods live,
@@ -244,6 +251,15 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
             callee: Callee::Intrinsic(I::FnAddress),
             ..
         } => w.fn_address = true,
+        // `exportedAddress`: the index of the C function in `Ctx::c_exports`.
+        E::Call {
+            callee: Callee::Intrinsic(I::ExportedAddress),
+            args,
+        } => {
+            if let Some(E::Lit(hir::Lit::Int(index))) = args.first().map(|a| &a.kind) {
+                w.exports.push(*index as usize);
+            }
+        }
         E::Call {
             callee: Callee::Def(d, targs),
             ..
@@ -252,11 +268,27 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
             w.refs.push(*d);
             w.types.extend(targs);
             w.targs.extend(targs);
+            note_given(w, Some(*d), targs);
         }
         E::Global(d) | E::Closure(d) => w.refs.push(*d),
+        E::Call {
+            callee: Callee::Intrinsic(I::AnyCall),
+            args,
+        } if w.program && super::own_json::calls_fn_method(args) => {
+            w.std_noted.push(super::own_json::FN_METHODS.to_string());
+        }
+        // It may be a key an object is given ([`super::own_json`]).
+        E::Lit(hir::Lit::Str(s)) if w.program && s == crate::hooks::TO_JSON => {
+            w.std_noted.push(super::OWN_TO_JSON.to_string());
+        }
         E::AdtLit { type_args, .. } | E::Variant { type_args, .. } | E::New { type_args, .. } => {
             w.types.extend(type_args);
             w.targs.extend(type_args);
+            let of = match ty.kind(e.ty) {
+                TyKind::Adt(d, _) => Some(*d),
+                _ => None,
+            };
+            note_given(w, of, type_args);
         }
         E::ToDyn { expr, .. } => {
             w.formats.push(expr.ty);
@@ -293,7 +325,8 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
             w.formats.extend(glued);
         }
         E::Call {
-            callee: Callee::Intrinsic(i @ (I::Inspect | I::InspectNested | I::ErrorText)),
+            callee:
+                Callee::Intrinsic(i @ (I::Inspect | I::InspectNested | I::ErrorText | I::Uncaught)),
             args,
         } => {
             w.formats.extend(args.iter().map(|a| a.ty));
@@ -390,6 +423,7 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
         } => {
             w.types.extend(method_type_args);
             w.targs.extend(method_type_args);
+            note_given(w, None, method_type_args);
         }
         E::Call {
             callee:
@@ -404,6 +438,7 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
             w.ifaces.push(*iface);
             w.types.extend(method_type_args.iter().chain(iface_args));
             w.targs.extend(method_type_args);
+            note_given(w, None, method_type_args);
         }
         // A write through `any` (also `o[k] = v` where `o` may be one once instantiated) and a
         // record view: function values may get properties there (velt_vir `any_fn_props.rs`,

@@ -1,0 +1,43 @@
+// An object converted to one type and then to another, whose field `width` the program assigns:
+// only a copy has room for it, which the program tells from the object by what it prints or by a
+// write (#6526).
+type M = { height: number; width?: number };
+type Style = { width?: number; height?: number };
+
+const made = new Proxy({ a: 1 }, {});
+console.log(made.a);
+
+function printed(): void {
+  const src = { height: 5, deep: 1 };
+  const m: M = src;
+  const s: Style = m;
+  s.width = 3;
+  console.log(s, src.deep);
+}
+printed();
+
+type P = { size: number; gap?: number };
+type Q = { gap?: number; size?: number };
+
+function written(): void {
+  const src = { size: 5 };
+  const p: P = src;
+  const q: Q = p;
+  q.gap = 3;
+  q.size = 9;
+  console.log(src.size);
+}
+written();
+
+type A = { h: number; w?: number };
+type B = { w?: number; h?: number };
+
+// The object itself is shown: Node lists the field there too.
+function source(): void {
+  const src = { h: 5 };
+  const a: A = src;
+  const b: B = a;
+  b.w = 3;
+  console.log(JSON.stringify(src), Object.keys(src).join());
+}
+source();

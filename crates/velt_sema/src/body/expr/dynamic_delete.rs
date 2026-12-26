@@ -31,16 +31,27 @@ impl FnCx<'_, '_> {
             super::setters::synth(ast::ExprKind::Lit(ast::Lit::Str(name)), span)
         };
         self.note_dyn_members();
+        self.cx.object_impls.views.deletes |= !self.cx.scopes[self.module].is_std;
         // A delete through `any` writes whatever object the value holds (`crate::object_copies`).
         match key {
-            super::record::RecordKey::Name(p) => self.note_dynamic_write(&p.name, span),
-            _ => self.note_dynamic_write("", span),
+            super::record::RecordKey::Name(p) => {
+                self.note_dynamic_write(&p.name, span);
+                self.note_deleted(None, &p.name);
+            }
+            _ => {
+                self.note_dynamic_write("", span);
+                if let super::record::RecordKey::Index(e) = key {
+                    if let ast::ExprKind::Lit(ast::Lit::Str(name)) = &e.kind {
+                        self.note_deleted(None, name);
+                    }
+                }
+            }
         }
         let k = match key {
             super::record::RecordKey::Name(p) => lit(p.name.clone(), p.span),
             super::record::RecordKey::Index(e) | super::record::RecordKey::Computed(e) => {
                 // A symbol constant names the member it keys; a proxy's trap sees the symbol.
-                match self.symbol_key_of(e) {
+                match self.symbol_const_of(e) {
                     Some(name) if self.uses_proxy() => {
                         let call = hooks::any_delete_sym(
                             ty::Any::of(object.clone()),

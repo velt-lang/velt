@@ -3,8 +3,9 @@
 //! (velt_sema `literal_this.rs`); a call through `any` passes it (`any_call_body`'s slot method).
 //! Read as a value (`o.m`, `Reflect.get(o, "m", r)`, a proxy's `get` trap forwarding to it), the
 //! function alone would take its first argument as the object. `AnyGet` gives instead
-//! std/lang/this_fn/literal_method.velt's `literalMethod(m, name, length)`, a `ThisFn`: a call
-//! through a proxy or an `any` passes the object it reads the function from (a proxy's target),
+//! std/lang/this_fn/literal_method.velt's `literalMethod(m, name, length, anyThis)`, a `ThisFn`: a
+//! call through a proxy or an `any` passes the object it reads the function from (a proxy itself
+//! where the literal has the method for any `this`, velt_sema `literal_receiver.rs`, else its target),
 //! and `call`, `apply` and `bind` take it as an argument, as JavaScript's method value; two reads
 //! of one method are the same value (`ThisFn` `[THIS_FN_SAME]`, `any_same_body`). A program that
 //! can't read such a method as a value doesn't load the hook (velt_sema lazy_std
@@ -45,6 +46,15 @@ impl FnLower<'_, '_> {
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
         let vp = self.any_value_place(data, ty);
+        // The function that takes any object, where sema stored one (`literal_receiver.rs`).
+        let open = match self.plain_adt(ty) {
+            Some((d, _)) => {
+                let fields = &self.cx.adt_def(d).fields;
+                let open = format!("#call {}", fields[i as usize].name);
+                fields.iter().position(|f| f.name == open)
+            }
+            None => None,
+        };
         let fp = self.field_place(&vp, ty, i);
         // Its `length` and `name`, as the function itself gives them (fn_shapes.rs).
         let code = Operand::Copy(proj(&fp, Proj::Field(0)));
@@ -56,12 +66,21 @@ impl FnLower<'_, '_> {
         let name = Place::local(self.temp(avt));
         let st = self.cx.str_ty();
         self.any_box_into(s, st, &name);
+        let (fp, fty) = match open {
+            Some(j) => (
+                self.field_place(&vp, ty, j as u32),
+                self.cx.member_ty(ty, j as u32),
+            ),
+            None => (fp, fty),
+        };
         let f = self.share_value(Operand::Copy(fp), fty);
         let m = Place::local(self.temp(avt));
         self.any_box_into(f, fty, &m);
         let (ma, na, la) = (self.addr(m), self.addr(name), self.addr(len));
         let (ma, na, la) = (ty::Any::moved(ma), ty::Any::moved(na), ty::Any::moved(la));
-        let r = hooks::literal_method(self, ma, na, la).emit_std(self);
+        let any_this = Operand::Const(vir::Const::Bool(open.is_some()), Ty::Bool);
+        let any_this = ty::Bool::arg(any_this);
+        let r = hooks::literal_method(self, ma, na, la, any_this).emit_std(self);
         self.assign(out.clone(), Rvalue::Use(r));
         true
     }

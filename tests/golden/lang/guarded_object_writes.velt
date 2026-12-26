@@ -1,0 +1,112 @@
+// A type guard on an `unknown` gives the object itself, as `as` does: a write through it reaches
+// an object with more keys than the guard's type, an instance of a class and a record.
+type P = { a: number };
+
+const isP = (x: unknown): x is P => typeof x === "object" && x !== null && "a" in x;
+
+function set(x: unknown, to: number): void {
+  if (isP(x)) {
+    x.a = to;
+  }
+}
+
+const wide = { a: 1, b: 2 };
+set(wide, 5);
+console.log(wide.a, JSON.stringify(wide));
+
+class C {
+  a = 1;
+  z = 2;
+}
+
+const c = new C();
+set(c, 7);
+console.log(c.a, c.z);
+set("text", 1);
+
+// Through a constant that holds the guarded object, and through a field.
+function viaConst(x: unknown): void {
+  if (!isP(x)) {
+    return;
+  }
+  const p = x;
+  p.a++;
+}
+
+viaConst(wide);
+
+class Box {
+  constructor(public held: unknown) {}
+}
+
+const box = new Box(wide);
+if (isP(box.held)) {
+  box.held.a *= 2;
+}
+console.log(wide.a);
+
+// The elements a guard filters.
+const list: unknown[] = [wide, 3, { a: 4 }];
+for (const it of list) {
+  if (isP(it)) {
+    it.a += 1;
+  }
+}
+list.filter(isP)[1].a = 100;
+console.log(JSON.stringify(list));
+
+// A record.
+function isRecord(x: unknown): x is Record<string, unknown> {
+  return typeof x === "object" && x !== null;
+}
+
+const plain = { a: 1 };
+const held: unknown = plain;
+if (isRecord(held)) {
+  held.a = 2;
+  console.log(plain.a, Object.keys(held).join());
+}
+
+// An interface with a method, which an object literal is too.
+interface Counter {
+  n: number;
+  show(): string;
+}
+
+function isCounter(x: unknown): x is Counter {
+  return typeof x === "object" && x !== null && "show" in x;
+}
+
+class Named implements Counter {
+  constructor(public n: number, public name: string) {}
+  show(): string {
+    return this.name + this.n;
+  }
+}
+
+function bump(x: unknown): string {
+  if (!isCounter(x)) {
+    return "no counter";
+  }
+  x.n = 10;
+  return x.show();
+}
+
+const named = new Named(1, "e");
+console.log(bump(named), named.n, bump({ n: 1, show: () => "literal" }), bump({ n: 2 }));
+
+// A member that is an object itself, written in place and through a constant.
+type Outer = { id: number; inner: { text: string } };
+
+function isOuter(x: unknown): x is Outer {
+  return typeof x === "object" && x !== null && "inner" in x;
+}
+
+const deep: unknown = { id: 1, inner: { text: "q", extra: 1 } };
+if (isOuter(deep)) {
+  deep.id = 5;
+  deep.inner.text = "w";
+  const inner = deep.inner;
+  inner.text += "!";
+}
+console.log(JSON.stringify(deep));

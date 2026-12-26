@@ -1,0 +1,12 @@
+// A nested function in a loop, used before a local it uses is declared: each round has its own
+// (#6287; the other cases are in nested_fn_before_local.velt).
+function rounds(): number[] {
+  const all: (() => number)[] = [];
+  for (let i = 0; i < 3; i++) {
+    all.push(() => twice());
+    function twice(): number { return k * 2; }
+    const k = i + 1;
+  }
+  return all.map((f) => f());
+}
+console.log(rounds().join(" "));

@@ -8,6 +8,7 @@
 // stream whose handshake `serveWebSockets` answered (`webSocketAccept`, `webSocketOver`), as a
 // server outside std builds it. (Were tests/std/websocket/protocol.test.velt and internals.test.velt.)
 import { Set } from "velt/collections";
+import { IoError } from "velt/io/error";
 import { channel, Channel } from "velt/sync";
 import { base64Decode, utf8Decode, utf8Encode } from "velt/encoding";
 import { connect, listen, TcpListener, TcpStream } from "velt/net";
@@ -421,7 +422,7 @@ function where(url: string): string {
     const t = target(url);
     return `${t.secure ? "tls " : ""}${t.host} ${t.port} ${t.path}`;
   } catch (e) {
-    return `${e.code}: ${e.message}`;
+    return e instanceof IoError ? `${e.code}: ${e.message}` : `${e}`;
   }
 }
 
@@ -469,7 +470,7 @@ describe("the opening handshake", () => {
     try {
       await connectWebSocket("https://example.com/");
     } catch (e) {
-      why = `${e.code} ${e.message}`;
+      why = e instanceof IoError ? `${e.code} ${e.message}` : `${e}`;
     }
     expect(why).toBe("EINVAL WebSocket URLs start with ws:// or wss://");
   });

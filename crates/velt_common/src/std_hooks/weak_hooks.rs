@@ -16,6 +16,10 @@ macro_rules! with_weak_hooks {
             /// (the caller drops and frees it).
             weak_release => lang_hooks_weak, "weakRelease", sig((usize) -> bool), lowered, constructs(Weak),
                 prebuilt;
+            /// An object of a class the cycle collector tracks is about to be freed: the weak
+            /// references to `(obj)` are cleared, and its mark.
+            weak_gone => lang_hooks_weak, "weakGone", sig((usize) -> void), lowered, constructs(Weak),
+                prebuilt;
             /// A new weak map: `(key trace, value retain, value release, value trace)`, its handle.
             weak_map_new => lang_hooks_weak, "weakMapNew", sig((usize, usize, usize, usize) -> u32),
                 lowered, constructs(Weak), prebuilt;
@@ -99,6 +103,12 @@ macro_rules! with_weak_hooks {
             cycle_hold => lang_hooks_cycles_due, "cycleHold", sig(() -> void), lowered,
                 constructs(Cycles);
             cycle_unhold => lang_hooks_cycles_due, "cycleUnhold", sig(() -> void), lowered,
+                constructs(Cycles);
+            /// Around a `with` of a lock that may hold a tracked object: what is released meanwhile
+            /// joins no set.
+            cycle_locked => lang_hooks_cycles_due, "cycleLocked", sig(() -> void), lowered,
+                constructs(Cycles);
+            cycle_unlocked => lang_hooks_cycles_due, "cycleUnlocked", sig(() -> void), lowered,
                 constructs(Cycles);
             // fn_props.velt: the properties of function values (#924, #2196; rt_abi.md
             // "Function properties"), keyed by the function's environment (`env`), in a

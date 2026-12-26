@@ -52,12 +52,14 @@ mod stubs;
 mod tuple_conversions;
 mod units_defs;
 
-use record_conversions::holds_string_record_once;
 pub(crate) use record_conversions::record_args;
+pub(crate) use record_conversions::{
+    converts_to_record, holds_string_record_once, params_reach_record,
+};
 use sched_lists::SCHED_CELL_HOOKS;
 pub(crate) use sched_lists::{HOST_HOOKS, SCHED_HOOKS};
 
-pub(crate) use hook_stubs::{declared as declared_hook, stub as hook_stub};
+pub(crate) use hook_stubs::{declared as declared_hook, entries_linked, stub as hook_stub};
 pub(crate) use stubs::{fn_stub, stub_unreached};
 
 /// The hook (its index in `HOOKS`) whose stub is `d` ([`hook_stubs`]).
@@ -65,16 +67,17 @@ pub(crate) fn stub_hook(cx: &Ctx, d: DefId) -> Option<usize> {
     cx.lazy.stubs.hook_of(d)
 }
 
-pub use live::{ANY_BIGINT, ANY_COLLECTIONS};
+pub(crate) use live::{note_facts, program_notes, walk_again, OWN_JSON_MODULE};
+pub use live::{ANY_BIGINT, ANY_COLLECTIONS, FN_METHODS, OWN_TO_JSON};
 pub(crate) use units_defs::{
     defs_of, defs_of_modules, exists, module_exists, units_stubs, units_unreached_hooks, walked,
 };
 
 pub(crate) use live::{
-    assume, demanded as hooks_demanded, finish as finish_live, first_loaded, forget_walk,
-    has_keyed_types, live_defs, live_keepers, mark_hook, methods_by_owner, prepare_walk,
-    program_walk, reach_again, std_then_program, too_late, units_live_set, walk_base, walk_throws,
-    walks, Assumed, UnitsWalked,
+    ask_hook, assume, demanded as hooks_demanded, finish as finish_live, first_loaded, forget_walk,
+    has_keyed_types, live_defs, live_keepers, methods_by_owner, prepare_walk, program_walk,
+    reach_again, std_then_program, too_late, units_live_set, walk_base, walk_throws, walks,
+    Assumed, UnitsWalk,
 };
 
 /// Is `d` live (for the passes after [`finish_live`])? Lowering builds only live definitions (a
@@ -144,6 +147,7 @@ pub(crate) const HELPER_NAMES: &[&str] = &[
     velt_common::std_key!(proxy_keys),
     velt_common::std_key!(map_live_at),
     velt_common::std_key!(proxy_plain),
+    velt_common::std_key!(record_map),
     velt_common::std_key!(record_positions),
     velt_common::std_key!(record_set),
     velt_common::std_key!(proxy_target),
@@ -156,6 +160,8 @@ pub(crate) const HELPER_NAMES: &[&str] = &[
     velt_common::std_key!(proxy_is_function),
     velt_common::std_key!(proxy_fn_method),
     velt_common::std_key!(map_value_at),
+    velt_common::std_key!(any_next),
+    velt_common::std_key!(any_value),
 ];
 
 /// Is the definition `qualified` (its full name) one of the compiler's helpers: a hook lowering
@@ -198,7 +204,11 @@ pub(crate) const RECORD_HOOKS: &[&str] = &[
     velt_common::std_hook!(record_view_key_list),
     velt_common::std_hook!(record_view_own_keys),
     velt_common::std_hook!(record_view_enumerable),
-    velt_common::std_hook!(record_view_try_set_one),
+    velt_common::std_hook!(record_view_set_rest),
+    velt_common::std_hook!(record_view_set_rest_or_throw),
+    velt_common::std_hook!(record_view_delete_one_or_throw),
+    velt_common::std_hook!(record_delete_caught),
+    velt_common::std_hook!(record_extend_caught),
 ];
 
 /// Which free functions of a module lowering looks up by name.
@@ -236,8 +246,14 @@ pub(crate) struct Lazy {
     modules: Vec<Mode>,
     /// Per class: the classes that extend it directly.
     subclasses: FxHashMap<DefId, Vec<DefId>>,
-    /// Has checked code of a non-std module a type holding a record with string keys in it?
+    /// The hooks the bodies checked asked for ([`ask_hook`]), by their index in the table.
+    asked_hooks: Vec<usize>,
+    /// Does checked code of a non-std module give a type parameter a type holding a record with
+    /// string keys (`record_conversions::gives_record`)?
     user_record: bool,
+    /// Does it give one of the program's own generic functions or classes such a type
+    /// (`record_conversions::note_given`)?
+    own_record: bool,
     /// Does checked code of a non-std module convert a value of a type parameter to or from an
     /// `any` (`<T>(x: any): T`), which may be a record at run time?
     generic_any: bool,
@@ -277,11 +293,13 @@ pub(crate) struct Lazy {
     /// and whether the program's own code puts a type parameter's value into one.
     dyn_held: FxHashSet<TyId>,
     dyn_generic: bool,
+    /// The program's own code puts an array, or a value holding one, into an `any`.
+    dyn_array: bool,
     /// Live types found unable to reach themselves (`live_constructs.rs` `may_cycle`), while
-    /// the live classes, `dyn_held`, `dyn_generic`, the live instantiations of generic
-    /// subclasses and the implementations of interfaces are `cycle_seen`; and whether one can, so the cycle hooks are reached.
+    /// the live classes, `dyn_held`, `dyn_generic`, `dyn_array`, the live instantiations of
+    /// generic subclasses and the implementations of interfaces are `cycle_seen`; and whether one can, so the cycle hooks are reached.
     cycle_closed: FxHashSet<TyId>,
-    cycle_seen: ((usize, usize), bool, (usize, usize)),
+    cycle_seen: ((usize, usize), (bool, bool), (usize, usize)),
     cycles: bool,
     /// Per live type `may_cycle` asked about: whether `console.log` takes it (`printable`).
     printable: FxHashMap<TyId, bool>,
@@ -305,6 +323,11 @@ impl Lazy {
         self.live.finishing
     }
 
+    /// Forgets the hooks the bodies checked so far asked for ([`ask_hook`]): a finished unit's.
+    pub(crate) fn forget_asked(&mut self) {
+        self.asked_hooks.clear();
+    }
+
     /// On, unless `VELT_CHECK_ALL_STD` is set; the editor's analysis turns it off.
     pub(crate) fn new() -> Lazy {
         Lazy {
@@ -313,8 +336,10 @@ impl Lazy {
             jit: false,
             check_only: false,
             modules: vec![],
+            asked_hooks: vec![],
             subclasses: FxHashMap::default(),
             user_record: false,
+            own_record: false,
             generic_any: false,
             record_conversion: false,
             no_string_record: FxHashSet::default(),
@@ -332,8 +357,9 @@ impl Lazy {
             float_text: false,
             dyn_held: FxHashSet::default(),
             dyn_generic: false,
+            dyn_array: false,
             cycle_closed: FxHashSet::default(),
-            cycle_seen: ((0, 0), false, (0, 0)),
+            cycle_seen: ((0, 0), (false, false), (0, 0)),
             cycles: false,
             printable: FxHashMap::default(),
             live: live::Live::new(),
@@ -510,11 +536,14 @@ pub(crate) fn reach(cx: &mut Ctx) {
         }
         // A std function C calls (`@export`) is live though no checked code refers to it; in a
         // walk of std's unit, only once its module is loaded, as in lazy std (`loaded_for`).
-        found.extend(
-            (cx.c_exports.iter())
-                .map(|e| e.def)
-                .filter(|&d| live::loaded_for(cx, d, None) && !crate::std_known::unseen(cx, d)),
-        );
+        let mut exported: FxHashSet<DefId> = (cx.c_exports.iter())
+            .map(|e| e.def)
+            .filter(|&d| live::loaded_for(cx, d, None) && !crate::std_known::unseen(cx, d))
+            .collect();
+        crate::entries::leave_exports(cx, &mut exported);
+        let from = found.len();
+        found.extend(exported);
+        found[from..].sort_unstable();
         if lowers {
             sched_hooks(cx, &mut found);
             module_hooks(cx, &mut found);
@@ -689,9 +718,9 @@ pub(super) fn demand_record_module(cx: &mut Ctx) {
 /// Does the program need [`RECORD_HOOKS`]: an explicit conversion of an `any` to a type holding
 /// a record with string keys; for the conversions lowering's glue makes (a member written
 /// through `any`), a non-std module putting a value whose members, elements or values hold such
-/// a record into an `any`; or a non-std module with such a record converting a value of a type
-/// parameter to or from an `any`? A program that converts nothing to a record does not check
-/// them, whatever `any` values and records it has.
+/// a record into an `any`; or a non-std module converting a value of a type parameter to or from
+/// an `any`, and one giving a type parameter a type with such a record? A program that converts
+/// nothing to a record does not check them, whatever `any` values and records it has.
 fn record_hooks_needed(cx: &Ctx) -> bool {
     cx.lazy.record_conversion || (cx.lazy.generic_any && cx.lazy.user_record)
 }
@@ -703,9 +732,9 @@ mod tests;
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     Lazy {
-        on, check_all, jit, check_only, modules, subclasses, user_record, generic_any,
+        on, check_all, jit, check_only, modules, asked_hooks, subclasses, user_record, own_record, generic_any,
         record_conversion, no_string_record, record_hooks, sched_hooks, cpu_hook, string_core, float_text, dyn_held,
-        dyn_generic, cycle_closed, cycle_seen, cycles, live, stubs, printable, module_hooks,
+        dyn_generic, dyn_array, cycle_closed, cycle_seen, cycles, live, stubs, printable, module_hooks,
         share_off_hooks, literal_this_names, literal_boxed_seen, literal_method_hook,
         literal_generic_box, literal_scan_from,
         units_live_memo, units_live_constructs, units_loaded_memo,

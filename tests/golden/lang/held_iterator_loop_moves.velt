@@ -1,0 +1,70 @@
+// check: no leaks
+// A loop over a held iterator of a map or a set moves the iterator: `next()` in the body, a second
+// loop, a `break`, and entries added or deleted while it runs.
+const m = new Map([
+  ["a", 1],
+  ["b", 2],
+  ["c", 3],
+]);
+const it = m.entries();
+for (const [k, v] of it) {
+  console.log(k, v);
+  if (k == "a") {
+    m.delete("b");
+    m.set("d", 4);
+    console.log(it.next().value, it);
+  }
+  if (k == "d") {
+    break;
+  }
+}
+console.log(it.next().done, [...it]);
+
+const s = new Set([1, 2, 3]);
+const elements = s.values();
+for (const x of elements) {
+  s.delete(1);
+  s.add(5);
+  if (x == 2) {
+    break;
+  }
+}
+console.log(elements);
+for (const x of elements) {
+  console.log("rest", x);
+}
+s.add(6);
+console.log([...elements], elements.next().done);
+
+// Enough deletes that the map moves its entries while the iterator is between two of them.
+function crowded(): number {
+  const big = new Map<number, number>();
+  for (let i = 0; i < 200; i++) {
+    big.set(i, i);
+  }
+  const values = big.values();
+  let sum = 0;
+  for (const v of values) {
+    sum = sum * 3 + v;
+    sum %= 1000003;
+    if (v < 150) {
+      big.delete(v);
+    }
+    if (v % 7 == 0) {
+      big.set(1000 + v, v + 1);
+    }
+    if (v % 50 == 0) {
+      values.next();
+    }
+  }
+  for (const v of values) {
+    sum += v;
+  }
+  return sum;
+}
+console.log(crowded());
+
+const pairs = new Set(["x", "y"]).entries();
+for (const [a, b] of pairs) {
+  console.log(a, b, pairs.next().value);
+}

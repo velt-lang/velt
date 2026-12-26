@@ -31,6 +31,7 @@ pub(crate) fn moves_elements(i: I) -> bool {
         i,
         I::ArrayPop
             | I::ArrayRemove
+            | I::ArrayTake
             | I::ArrayTruncate
             | I::ArrayClearPair
             | I::ArraySetLen
@@ -57,6 +58,7 @@ pub(crate) fn runs_program_code(i: I) -> Code {
         | I::Inspect
         | I::InspectNested
         | I::ErrorText
+        | I::Uncaught
         => Code::Hooks,
         // Calls of code they are given or resumes of it: a callback (a lock's, `attempt`,
         // `catchUnwind`), a C function by address, a future's or state machine's poll, a
@@ -134,6 +136,7 @@ pub(crate) fn runs_program_code(i: I) -> Code {
         | I::ArrayPop
         | I::ArraySwap
         | I::ArrayRemove
+        | I::ArrayTake
         | I::ArrayTruncate
         | I::ArrayClearPair
         | I::ArrayMove
@@ -220,6 +223,7 @@ pub(crate) fn runs_program_code(i: I) -> Code {
         | I::PromiseWiden
         | I::PromiseSame
         | I::PromiseLazy
+        | I::PromisesHandled
         | I::PerfNow
         | I::DateNow
         | I::SharedAdd
@@ -328,6 +332,8 @@ pub(crate) fn runs_program_code(i: I) -> Code {
         | I::AnyRecordSymbols
         | I::AnySymbolField
         | I::AnyProxyTarget
+        | I::AnyAccessor
+        | I::AnyHasAccessor
         | I::AnyZeroSign
         | I::NoteStdUse
         | I::StdUsed

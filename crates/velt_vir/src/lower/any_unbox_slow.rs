@@ -24,6 +24,7 @@
 //! `catch` of its function takes that `TypeError` (#4712), the site calls `Glue::AnyUnboxTry`
 //! instead, which gives back the message rather than stopping, and throws it there.
 
+mod never_call;
 mod union_fn_view;
 mod union_literal_fields;
 mod union_number;
@@ -144,7 +145,7 @@ impl FnLower<'_, '_> {
                 self.drop_glue(q, t);
             }
         }
-        self.emit_return(Some(Operand::Const(vir::Const::Bool(false), Ty::Bool)));
+        self.cast_returned();
     }
 
     /// As [`Self::any_unbox_try_pass`] for a lookup's key (any_errors.rs `cast_missed`): one that
@@ -170,6 +171,7 @@ impl FnLower<'_, '_> {
         done: BlockId,
     ) {
         let glue = match self.keeps_members && self.builds_integers(ty) {
+            _ if self.cast_fail.written => Glue::AnyUnboxTryWritten,
             true => Glue::AnyUnboxTryKept,
             false => Glue::AnyUnboxTry,
         };
@@ -317,6 +319,29 @@ impl FnLower<'_, '_> {
         self.switch_to(ok);
     }
 
+    /// Where the conversion's site takes a string as an object with its `length`
+    /// (`ObjectViews::strings`), and the `any` at `p` holds one: that object, into `out`, and on to
+    /// `done`. Any other value goes on in the current block.
+    pub(super) fn any_string_fill(
+        &mut self,
+        p: &Place,
+        from: TyId,
+        ty: TyId,
+        out: &Place,
+        done: BlockId,
+    ) {
+        if !std::mem::take(&mut self.string_site) {
+            return;
+        }
+        let outer = self.cast_fail.drop.replace((p.clone(), from));
+        let site = self.cast_fail.site.replace((self.scopes.len(), None, None));
+        self.string_fill = true;
+        self.any_object_fill(p, (from, None), ty, out, done);
+        self.string_fill = false;
+        self.cast_fail.drop = outer;
+        self.cast_fail.site = site;
+    }
+
     /// The slow path written out here (module docs).
     fn any_unbox_rest_here(&mut self, p: &Place, from: TyId, ty: TyId, out: &Place, done: BlockId) {
         let outer = self.cast_fail.drop.replace((p.clone(), from));
@@ -342,6 +367,8 @@ impl FnLower<'_, '_> {
                 TyKind::Adt(d, _) => self.cx.enum_def(d).variants.len() as u32,
                 _ => 0,
             };
+            // A function with properties as one whose call can't be made (never_call.rs).
+            self.union_never_call(p, ty, n, out, done);
             self.union_array_view(p, desc.clone(), ty, n, out, done);
             // An object of another type whose literal fields name a member
             // (union_literal_fields.rs), before one taken as a record member, which any object is.
@@ -371,6 +398,10 @@ impl FnLower<'_, '_> {
             self.any_type_error(desc, ty);
             return;
         }
+        // A function with properties as one whose call can't be made (never_call.rs).
+        self.any_to_never_call(p, ty, out, done);
+        // A primitive as the `JsonValue` that holds it (any_json_value.rs).
+        self.any_to_json_value(p, from, ty, out, done);
         // A promise of another type, converted when it settles (any_promise_cast.rs).
         self.any_to_promise(p, from, ty, out, done);
         // A record built by `{} as D` (sema's `empty_as_deferred`) where `D` is an object type.

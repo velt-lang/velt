@@ -40,7 +40,7 @@ isValidPackageName("my-pkg"); // true; checkName("std") says why a name is refus
 Version.parse("1.2.3-rc.1").compare(Version.parse("1.2.3")); // negative: a pre-release orders first
 
 const entries = readArchive(body, (path: string): bool => true); // ArchiveError when malformed
-checkPackagePaths(entries, null); // only package.velt, src/ and the native crate's directory
+checkPackagePaths(entries, null); // only package.velt, license files, src/ and the native crate's directory
 const sum = contentChecksum(entries); // "sha256:…", as `velt` records it
 const manifest = readManifest(text); // ManifestError when vpm would refuse it
 ```
@@ -59,7 +59,8 @@ const manifest = readManifest(text); // ManifestError when vpm would refuse it
   problem, and `Manifest.toJson()` is `velt manifest --json`.
 - **Archives** (`src/archive.velt`, `src/package_archive.velt`): the `VELTPKG1` archive `velt
   publish` uploads, its path rules (`readPackageArchive` allows the native crate's directory its
-  manifest declares), and the content checksum of its files.
+  manifest declares, and the license files at the root: `isLicenseFile`), and the content checksum
+  of its files.
 
 - **The API** (`src/server/`): `Registry.handle(req)` answers `/api/v1/…` as `velt registry
   serve` does: publishing (`PUT /api/v1/<name>/<version>`, checked before anything is stored),
@@ -76,7 +77,9 @@ const manifest = readManifest(text); // ManifestError when vpm would refuse it
   characters Windows refuses, a trailing dot or space), for `target` directories and `.git`
   under any spelling, above a size and file-count limit, and for native code where the host
   takes none, or only under roots of its own (`RegistryLimits`). Requests for native libraries answer 501: registry-core does not
-  serve them. A publish reads its body
+  serve them, and refuses a package whose `native.targets` promises some, unless the package's release has them
+  (`native.prebuilt`, whose checksums are in the package) or the host says that it
+  answers those requests itself (`RegistryLimits.nativeLibraries`, as `velt registry serve` does). A publish reads its body
   and checks the archive before it commits anything, so a stalled or large upload holds up no
   other write. A cache purge that fails after a write is logged and fails nothing: the write
   stands, and the cache shows old answers until they expire.

@@ -14,8 +14,30 @@ thread_local! {
 static ROUNDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// One more round of the whole program.
-pub(crate) fn note_round() {
+fn note_round() {
     ROUNDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// How many rounds one check may take. Each round is there because the one before found something,
+/// so they end by themselves (the most seen is 69, in a large program that gives up what throws):
+/// this only stops a check whose rounds find the same again and again, before it takes all memory.
+const MOST_ROUNDS: usize = 250;
+
+/// The rounds of one check, counted as each starts.
+#[derive(Default)]
+pub(crate) struct Rounds(std::cell::Cell<usize>);
+
+impl Rounds {
+    /// Round `name` starts.
+    pub(crate) fn start(&self, name: &str) {
+        let nth = self.0.get() + 1;
+        self.0.set(nth);
+        assert!(
+            nth <= MOST_ROUNDS,
+            "ICE: the check doesn't end: it started over {MOST_ROUNDS} times, the last time for `{name}`"
+        );
+        note_round();
+    }
 }
 
 /// How many times this process has checked a whole program so far (a new `Ctx` per round, each
@@ -58,6 +80,19 @@ const MARK: &str = "mark: ";
 pub(crate) fn mark(name: &'static str) {
     debug_assert!(name.starts_with(MARK));
     record(name, Duration::ZERO);
+}
+
+/// Print the first error of `diags`, what a check starts over for, when timing is on.
+pub(crate) fn started_over_for(diags: &[velt_common::Diagnostic]) {
+    if PASSES.with(|p| p.borrow().is_none()) {
+        return;
+    }
+    if let Some(d) = diags.iter().find(|d| d.is_error()) {
+        eprintln!("velt-sema: started over for: {}", d.message);
+        for l in d.labels.iter().skip(1) {
+            eprintln!("velt-sema:   {}", l.message);
+        }
+    }
 }
 
 /// Print the passes timed since [`start`]: those that took at least a millisecond, in order,

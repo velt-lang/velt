@@ -55,7 +55,7 @@ pub(super) fn build(mut cx: Ctx) -> Analysis {
         })
         .collect();
     let module_items = (0..cx.modules.len())
-        .map(|m| sorted_items(cx.scopes[m].items.iter(), &mut resolve))
+        .map(|m| sorted_items(cx.scopes[m].items.all().iter(), &mut resolve))
         .collect();
     let prelude = sorted_items(cx.prelude.iter(), &mut resolve);
     let files = (0..cx.modules.len()).map(|m| (file_of(m), m)).collect();
@@ -97,7 +97,7 @@ fn jsx_tags(
     // Built once per runtime (by its `IntrinsicElements` type), shared by its modules.
     let mut by_type: FxHashMap<DefId, JsxTags> = FxHashMap::default();
     let mut out = FxHashMap::default();
-    for (&m, provider) in &cx.jsx_providers {
+    for (&m, provider) in &cx.jsx.providers {
         let Some(p) = provider else { continue };
         let TyKind::Adt(d, _) = cx.ty.kind(p.intrinsics) else {
             continue;
@@ -130,7 +130,7 @@ fn jsx_common(
     resolve: &mut impl FnMut(&Target) -> Option<DefRef>,
 ) -> FxHashMap<FileId, JsxTags> {
     let mut out = FxHashMap::default();
-    for (&m, provider) in &cx.jsx_providers {
+    for (&m, provider) in &cx.jsx.providers {
         let Some(attrs) = provider.as_ref().and_then(|p| p.component_attrs.as_ref()) else {
             continue;
         };

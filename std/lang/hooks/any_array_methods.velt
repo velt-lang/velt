@@ -4,6 +4,7 @@
 
 import { anyArg, anyFnArg, anyIntArg } from "./any_methods";
 import { anyJoin, anyString, anyText } from "./any_text";
+import { anySort } from "./any_array_sort";
 import { anyToKept } from "velt/lang/intrinsics";
 
 // Arrays: `T` is the element type of the array held; arguments are converted to it as
@@ -77,42 +78,26 @@ export function anyArr_copyWithin<T>(a: T[], args: any[]): any {
   return a;
 }
 
+export function anyArr_fill<T>(a: T[], args: any[]): any {
+  const x = anyToKept<T>(anyArg(args, 0), true);
+  const n = a.length as i64;
+  const start = anyPos(anyIntArg(args, 1, 0), n);
+  const end = anyPos(anyIntArg(args, 2, 9223372036854775807), n);
+  if (start < end) {
+    a.fill(x, start, end);
+  }
+  return a;
+}
+
 export function anyArr_sort<T>(a: T[], args: any[]): any {
   const f = anyArg(args, 0);
-  if (f === undefined) {
-    a.sort((x: T, y: T): number => anySortDefault(x, y));
-    return a;
-  }
-  if (typeof f !== "function") {
+  if (f !== undefined && typeof f !== "function") {
     panic(
       `TypeError: The comparison function must be either a function or undefined: ${anyText(f, "")}`,
     );
   }
-  a.sort((x: T, y: T): number => {
-    const ex: any = x;
-    const ey: any = y;
-    // `SortCompare` puts `undefined` last before it calls the comparator.
-    if (ex === undefined || ey === undefined) {
-      return anySortDefault(ex, ey);
-    }
-    // The comparator's result is `ToNumber`ed; `NaN` counts as equal.
-    const n: number = +f(ex, ey);
-    return n !== n ? 0 : n;
-  });
+  anySort(a, f);
   return a;
-}
-
-/** `sort`'s default order: by `ToString`, `undefined` last. */
-function anySortDefault(x: any, y: any): number {
-  if (x === undefined) {
-    return y === undefined ? 0 : 1;
-  }
-  if (y === undefined) {
-    return -1;
-  }
-  const sx = anyString(x, "");
-  const sy = anyString(y, "");
-  return sx < sy ? -1 : sx > sy ? 1 : 0;
 }
 
 export function anyArr_concat<T>(a: T[], args: any[]): any {
@@ -123,8 +108,11 @@ export function anyArr_concat<T>(a: T[], args: any[]): any {
   for (let k: i64 = 0; k < (args.length as i64); k++) {
     const x = args[k as usize];
     if (Array.isArray(x)) {
-      for (const y of x) {
-        out.push(y);
+      // By index: the steps of a loop over an `any` may throw, and the glue calls this as one that
+      // doesn't.
+      const n = x.length as number;
+      for (let i = 0; i < n; i++) {
+        out.push(x[i]);
       }
     } else {
       out.push(x);

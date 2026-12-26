@@ -6,7 +6,7 @@
 // `SHAPE_MAX` keys) and that builds a `Record<string, V>` is made by `recordShapedNew`: its keys
 // are a static the compiler made for the literal (the *shape*: their number, a tag per key, then
 // the strings), its values a slot array in the shape's order, both in a `RecordShaped` that the
-// record's field 4 (`view`) holds, tagged. The map (field 0) stays empty. Only the record types
+// record's field 4 (`view`) holds, tagged. The record has no map (field 0). Only the record types
 // such a literal builds can be shaped: in any other, `recordShapedIs` is `false` and the other
 // intrinsics are no code, so a program without such literals compiles as before.
 //
@@ -52,7 +52,9 @@ import {
   strWord0,
   strWord1,
   strWord2,
+  recordViewSet,
 } from "velt/lang/intrinsics";
+import type { Owned } from "velt/lang/intrinsics/modes";
 import { RECORD_SET, RECORD_UNSHAPE } from "velt/lang/hooks/keys";
 
 /**
@@ -366,6 +368,31 @@ export function recordShapedExtend<K, V>(into: Record<K, V>, other: Record<K, V>
   for (let i: usize = 0; i < n; i++) {
     into[RECORD_SET](share(recordShapeKey<K>(shape, i)), share(s.slots[i]));
   }
+}
+
+/**
+ * `recordShapedExtend` into a record view, whose source may refuse an entry
+ * (std/lang/hooks/any_record.velt `recordExtendCaught`).
+ */
+export function recordShapedExtendCaught<V>(
+  into: Record<string, V>,
+  other: Record<string, V>,
+): void throws TypeError {
+  const s = recordShapedOf<string, V, RecordShaped<V>>(other);
+  const shape = shapeAt(s.shape);
+  const n = recordShapeLen(shape);
+  for (let i: usize = 0; i < n; i++) {
+    viewSetCaught(into, share(recordShapeKey<string>(shape, i)), share(s.slots[i]));
+  }
+}
+
+/** `r[k] = v` of a view `r` (the write takes `v` over, so `v` is this function's). */
+export function viewSetCaught<V>(
+  r: Record<string, V>,
+  k: string,
+  v: Owned<V>,
+): void throws TypeError {
+  recordViewSet(r, k, v);
 }
 
 /**
