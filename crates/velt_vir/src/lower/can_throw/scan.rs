@@ -55,6 +55,11 @@ pub(super) struct Scan<'p, 'v> {
     pub traps: bool,
     /// What a `==` of an `any` may call, which velt_sema counts as nothing: std's `anyLooseEq`.
     pub loose_eq: Option<DefId>,
+    /// The array types whose values may be views of a proxy (array_view.rs), in a program with
+    /// traps that may throw: what is done with one may run a trap.
+    pub arrays: Option<&'v [TyId]>,
+    /// The array types an `any` is converted to.
+    pub from_any: Vec<TyId>,
     pub found: Vec<Source>,
     /// The named functions made values, and the closures, each with the value's type.
     pub made: Vec<(DefId, Vec<TyId>, TyId)>,
@@ -92,6 +97,8 @@ impl<'p> Scan<'p, '_> {
             views: None,
             traps: false,
             loose_eq: None,
+            arrays: None,
+            from_any: vec![],
             found: vec![],
             made: vec![],
             closures: vec![],
@@ -230,6 +237,9 @@ impl<'p> Scan<'p, '_> {
         if self.p.throwing_ops.contains(&e.span) {
             self.source(Source::Always);
         }
+        if self.viewed_array(e.ty) {
+            self.source(Source::Getter);
+        }
         match &e.kind {
             E::Block(b) => return self.block(b),
             E::Throw(x) if !self.never(x.ty) => self.source(Source::Always),
@@ -256,6 +266,26 @@ impl<'p> Scan<'p, '_> {
             _ => {}
         }
         children(e, &mut |x| self.value(x));
+    }
+
+    /// May a value of type `t` be an array that is a view of a proxy ([`Scan::arrays`])?
+    fn viewed_array(&self, t: TyId) -> bool {
+        let Some(views) = self.arrays.filter(|v| !v.is_empty()) else {
+            return false;
+        };
+        matches!(self.p.types.kind(t), TyKind::Array(_))
+            && (views.contains(&t) || self.p.types.may_mention(t, Mentions::PARAM))
+    }
+
+    /// Notes the array types in `t`, what an `any` is converted to.
+    fn converted(&mut self, t: TyId) {
+        let mut t = t;
+        while let TyKind::Array(e) | TyKind::Option(e, _) = self.p.types.kind(t) {
+            if matches!(self.p.types.kind(t), TyKind::Array(_)) && !self.from_any.contains(&t) {
+                self.from_any.push(t);
+            }
+            t = *e;
+        }
     }
 
     /// A pattern reads the value it takes apart, which may be a proxy.
@@ -346,6 +376,13 @@ impl<'p> Scan<'p, '_> {
             // Of a type parameter's object, which may be a record or an `any`, whose own access may
             // run an accessor or refuse.
             Callee::Intrinsic(I::KeyRead | I::KeyWrite) => self.source(Source::Always),
+            // A type assertion or a conversion that failed is a `TypeError`.
+            Callee::Intrinsic(I::Panic)
+                if matches!(args, [Expr { kind: E::Lit(velt_sema::hir::Lit::Str(s)), .. }]
+                    if velt_sema::hir::failed_conversion(s).or(velt_sema::hir::failed_assertion(s)).is_some()) =>
+            {
+                self.source(Source::Always);
+            }
             Callee::Intrinsic(I::RecordViewGet) => self.source(Source::Getter),
             Callee::Intrinsic(I::RecordViewSet | I::RecordViewDelete) => {
                 self.source(Source::Always);
@@ -371,6 +408,9 @@ impl<'p> Scan<'p, '_> {
                 for a in args {
                     self.called(a.ty);
                     self.generator(a.ty);
+                }
+                if args.iter().any(|a| self.any(a.ty)) {
+                    self.converted(ret);
                 }
                 if let (I::AnyLooseEq | I::LooseEq, Some(d)) = (i, self.loose_eq) {
                     return self.source(Source::Fn(d, vec![]));

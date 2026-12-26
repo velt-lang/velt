@@ -18,6 +18,7 @@ use velt_common::{Diagnostic, Span};
 use crate::body::places::set_place_mode;
 use crate::body::{FnCx, LocalKind, Want};
 use crate::hir::{self, DefId, LocalId, PatKind as P, TyId, TyKind, UseMode};
+use crate::hook_calls::{self as hooks, ty, HookTy};
 
 /// How a (non-null) value of some type relates to a class.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -136,10 +137,8 @@ impl FnCx<'_, '_> {
         let value = self.downcast_value(value, l, want, span);
         let then = self.mk(hir::ExprKind::Downcast(Box::new(value)), target, span);
         let name = self.cx.display(target);
-        let msg = format!("TypeError: type assertion failed: the value is not of type `{name}`");
-        let m = self.str_lit(&msg, span);
-        let never = self.cx.ty.never;
-        let els = self.intrinsic(hir::Intrinsic::Panic, vec![m], never, span);
+        let held = self.expr(expr, None, crate::body::Want::Borrow);
+        let els = self.not_downcast(&name, held, span);
         let kind = hir::ExprKind::If {
             cond: Box::new(cond),
             then: Box::new(then),
@@ -291,6 +290,22 @@ impl FnCx<'_, '_> {
         Some(classes)
     }
 
+    /// What a failed assertion of `held` (a borrowed read) to the type shown as `name` does: an error
+    /// keeps the one it was as its `cause`, with one error type for all, where a `catch` takes
+    /// what it throws; any other stops with the message (velt_vir throws that one too).
+    fn not_downcast(&mut self, name: &str, held: hir::Expr, span: Span) -> hir::Expr {
+        let msg = format!("type assertion failed: the value is not of type `{name}`");
+        let never = self.cx.ty.never;
+        let error = crate::error_message::error_class(self.cx, held.ty).is_some();
+        if error && crate::throws::common::common().types {
+            let m = self.str_lit(&msg, span);
+            return hooks::error_not_as(ty::Str::of(m), ty::Error::of(held))
+                .emit(self, never, span);
+        }
+        let m = self.str_lit(&format!("TypeError: {msg}"), span);
+        self.intrinsic(hir::Intrinsic::Panic, vec![m], never, span)
+    }
+
     /// `h` bound to a temporary, then `tmp instanceof C ? tmp : panic` (`type assertion failed`)
     /// for each class `C` of `classes`, whose type is `target` or a member of it.
     fn tested_downcast(
@@ -359,10 +374,8 @@ impl FnCx<'_, '_> {
         let (from_class, _) = self.cx.class_of(from)?;
         let classes = self.subclass_members(from, from_class, target)?;
         let name = self.cx.display(target);
-        let msg = format!("TypeError: type assertion failed: the value is not of type `{name}`");
-        let m = self.str_lit(&msg, span);
-        let never = self.cx.ty.never;
-        let mut out = self.intrinsic(hir::Intrinsic::Panic, vec![m], never, span);
+        let held = self.expr(expr, None, crate::body::Want::Borrow);
+        let mut out = self.not_downcast(&name, held, span);
         for (class, member) in classes.into_iter().rev() {
             let test = self.expr(expr, None, crate::body::Want::Borrow);
             let cond = self.class_test(test, class, span)?;

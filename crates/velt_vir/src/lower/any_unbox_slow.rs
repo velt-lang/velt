@@ -205,8 +205,29 @@ impl FnLower<'_, '_> {
     /// return runs the scope's cleanup, which gives an outermost conversion's memo back).
     pub(super) fn any_unbox_try_body(&mut self, args: &[vir::Local], ty: TyId) {
         let any = self.cx.any_ty();
-        self.cast_fail.msg = Some(self.deref_param(args[4], any));
+        let msg = self.deref_param(args[4], any);
+        self.cast_fail.msg = Some(msg.clone());
+        let Some(e) = self.cx.hir.types().one_error else {
+            return self.any_unbox_body(args[0], args[1], (args[2], args[3]), ty);
+        };
+        // What the program's code throws meanwhile (a proxy's trap, an accessor) goes back in the
+        // message's place: std's `anyTextError` throws it as it is.
+        let vt = self.cx.ty(e);
+        let slot = self.new_local(vt, Some("threw".into()));
+        let handler = self.new_block();
+        self.push_scope(ScopeKind::Try {
+            handler,
+            slot,
+            ty: e,
+        });
         self.any_unbox_body(args[0], args[1], (args[2], args[3]), ty);
+        self.scopes.pop();
+        self.switch_to(handler);
+        self.any_into(Operand::Copy(Place::local(slot)), e, any, &msg);
+        self.terminate(Terminator::Return(Operand::Const(
+            vir::Const::Bool(false),
+            Ty::Bool,
+        )));
     }
 
     /// `Glue::AnyUnbox` of `ty`: the slow path (module docs) for the `any` of data `data` and

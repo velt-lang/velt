@@ -655,6 +655,8 @@ with_outside_hooks! {
     thrown_message => lang_hooks_thrown, "thrownMessage", sig((&Error) -> string);
     /// The reason of a rejection as the type of a handler's parameter.
     reason_as => lang_hooks_thrown, "reasonAs", sig(<A>(&any) -> A throws any);
+    /// `e as MyError` of an error that is none (`velt_sema` `downcast.rs`): a `TypeError` whose `cause` is `e`.
+    error_not_as => lang_hooks_thrown, "errorNotAs", sig((&string, &Error) -> never throws any);
 
     // string.velt: the characters a `for...of` over a string iterates.
     /// The code points `for (const c of s)` iterates (`velt_sema` `loops.rs`).

@@ -63,7 +63,7 @@ pub use impl_bound::{ImplBound, ImplDef};
 pub use interface_enum::{EnumDef, InterfaceDef, InterfaceMethodDef, VariantDef};
 pub use intrinsic::Intrinsic;
 pub use local_def::LocalDef;
-pub use modes::{failed_conversion, Conversion, PassMode, ThisUse, UseMode};
+pub use modes::{failed_assertion, failed_conversion, Conversion, PassMode, ThisUse, UseMode};
 pub use module_state::{CConst, CGlobal, CValue, GlobalDef, ModuleState};
 pub use nothing::Nothing;
 pub use numeric::{

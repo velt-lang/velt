@@ -1,0 +1,60 @@
+// check: no leaks
+// A trap of a proxied array held as `any` that throws while the array is spread, read or walked in a
+// function: the caller's `catch` takes it (#6950).
+const target: number[] = [3, 1, 2];
+const p: any = new Proxy(target, {
+  get(t: number[], key: string | symbol): any {
+    if (key === "2") {
+      throw new RangeError("trap");
+    }
+    return Reflect.get(t, key);
+  },
+});
+
+function spread(q: any): number {
+  const r: any[] = [...q];
+  return r.length;
+}
+
+function index(q: any[]): any {
+  return q[2];
+}
+
+function joined(q: any[]): string {
+  return q.join("-");
+}
+
+function rest(...xs: any[]): number {
+  return xs.length;
+}
+
+function called(q: any): number {
+  return rest(...q);
+}
+
+function loop(q: any[]): number {
+  let n = 0;
+  for (const x of q) {
+    n += x;
+  }
+  return n;
+}
+
+function mapped(q: any[]): any[] {
+  return q.map((x) => x);
+}
+
+for (const f of [spread, called]) {
+  try {
+    console.log(f(p));
+  } catch (e) {
+    console.log("caught", String(e));
+  }
+}
+for (const f of [index, joined, loop, mapped]) {
+  try {
+    console.log(f(p as any[]));
+  } catch (e) {
+    console.log("caught", String(e));
+  }
+}

@@ -1,0 +1,22 @@
+symList: TypeError
+symText: TypeError
+symPlus: TypeError
+neg: TypeError
+mul: TypeError
+callClass: TypeError
+callNum: TypeError
+newNum: TypeError
+readNull: TypeError
+writeNull: TypeError
+callNull: TypeError
+writeRo: TypeError
+delRo: TypeError
+getterOnly: TypeError
+spreadNum: TypeError
+destr: TypeError
+arrDestr: TypeError
+callMissing: TypeError
+jsonBad: SyntaxError
+regex: SyntaxError
+reduceEmpty: TypeError
+21

@@ -143,6 +143,19 @@ impl FnLower<'_, '_> {
         self.throws
     }
 
+    /// With `VELT_CAN_THROW=why`: this function calls `def`, which may throw, where the error can
+    /// go nowhere, though the function's type says it throws.
+    pub(super) fn say_uncaught(&mut self, def: hir::DefId) {
+        if self.never_throws.is_some() && super::can_throw::explains() {
+            let name = |lw: &Self, d| lw.cx.fn_def(d).name.clone();
+            let from = self.cx.cur_def.map_or("?".into(), |d| name(self, d));
+            eprintln!(
+                "can_throw: uncaught in {from}: what {} throws",
+                name(self, def)
+            );
+        }
+    }
+
     /// [`own_error`](Self::own_error) for a question: would such an error leave the function? With
     /// one error type for every function the type doesn't say, and what is found is the answer.
     pub(super) fn may_leave(&mut self, err: Option<TyId>) -> Option<TyId> {

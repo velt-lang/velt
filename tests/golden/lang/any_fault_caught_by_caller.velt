@@ -1,0 +1,245 @@
+// check: no leaks
+// An error the runtime makes for what is done with an `any` (a member of `null`, a call of a number, a
+// write to a frozen object) is an error as any other: the `catch` of a caller takes it, through any
+// number of functions, and `finally` blocks on the way run (#7066).
+const sym: any = Symbol("s");
+
+class K {
+  v = 1;
+}
+
+const cls: any = K;
+const nul: any = null;
+const num: any = 5;
+const ro: any = Object.freeze({ a: 1, list: Object.freeze([1]) });
+const acc: any = {
+  get only(): number {
+    return 1;
+  },
+};
+const bad: any = { b: "text" };
+
+function symList(): string {
+  const xs: any[] = [sym];
+  return `${xs}`;
+}
+
+function symText(): string {
+  return `${sym}`;
+}
+
+function symPlus(): string {
+  return "" + sym;
+}
+
+function neg(): number {
+  return -sym;
+}
+
+function mul(): number {
+  return sym * 2;
+}
+
+function callClass(): unknown {
+  return cls();
+}
+
+function callNum(): unknown {
+  return num();
+}
+
+function newNum(): unknown {
+  return new num();
+}
+
+function readNull(): unknown {
+  return nul.x;
+}
+
+function writeNull(): void {
+  nul.x = 1;
+}
+
+function callNull(): unknown {
+  return nul.f();
+}
+
+function writeRo(): void {
+  ro.a = 2;
+}
+
+function delRo(): void {
+  delete ro.a;
+}
+
+function getterOnly(): void {
+  acc.only = 2;
+}
+
+function spreadNum(): unknown {
+  return [...num];
+}
+
+function destr(): unknown {
+  const { a } = nul;
+  return a;
+}
+
+function arrDestr(): unknown {
+  const [a] = num;
+  return a;
+}
+
+function callMissing(): unknown {
+  return bad.f();
+}
+
+function jsonBad(): unknown {
+  return JSON.parse("{");
+}
+
+function regex(): unknown {
+  return new RegExp("(");
+}
+
+function reduceEmpty(): unknown {
+  const xs: number[] = [];
+  return xs.reduce((a, b) => a + b);
+}
+
+function between(f: () => unknown): unknown {
+  try {
+    return f();
+  } finally {
+    count++;
+  }
+}
+
+let count = 0;
+try {
+  between(() => symList());
+  console.log("symList: no error");
+} catch (e) {
+  console.log("symList:", (e as Error).name);
+}
+try {
+  between(() => symText());
+  console.log("symText: no error");
+} catch (e) {
+  console.log("symText:", (e as Error).name);
+}
+try {
+  between(() => symPlus());
+  console.log("symPlus: no error");
+} catch (e) {
+  console.log("symPlus:", (e as Error).name);
+}
+try {
+  between(() => neg());
+  console.log("neg: no error");
+} catch (e) {
+  console.log("neg:", (e as Error).name);
+}
+try {
+  between(() => mul());
+  console.log("mul: no error");
+} catch (e) {
+  console.log("mul:", (e as Error).name);
+}
+try {
+  between(() => callClass());
+  console.log("callClass: no error");
+} catch (e) {
+  console.log("callClass:", (e as Error).name);
+}
+try {
+  between(() => callNum());
+  console.log("callNum: no error");
+} catch (e) {
+  console.log("callNum:", (e as Error).name);
+}
+try {
+  between(() => newNum());
+  console.log("newNum: no error");
+} catch (e) {
+  console.log("newNum:", (e as Error).name);
+}
+try {
+  between(() => readNull());
+  console.log("readNull: no error");
+} catch (e) {
+  console.log("readNull:", (e as Error).name);
+}
+try {
+  between(() => writeNull());
+  console.log("writeNull: no error");
+} catch (e) {
+  console.log("writeNull:", (e as Error).name);
+}
+try {
+  between(() => callNull());
+  console.log("callNull: no error");
+} catch (e) {
+  console.log("callNull:", (e as Error).name);
+}
+try {
+  between(() => writeRo());
+  console.log("writeRo: no error");
+} catch (e) {
+  console.log("writeRo:", (e as Error).name);
+}
+try {
+  between(() => delRo());
+  console.log("delRo: no error");
+} catch (e) {
+  console.log("delRo:", (e as Error).name);
+}
+try {
+  between(() => getterOnly());
+  console.log("getterOnly: no error");
+} catch (e) {
+  console.log("getterOnly:", (e as Error).name);
+}
+try {
+  between(() => spreadNum());
+  console.log("spreadNum: no error");
+} catch (e) {
+  console.log("spreadNum:", (e as Error).name);
+}
+try {
+  between(() => destr());
+  console.log("destr: no error");
+} catch (e) {
+  console.log("destr:", (e as Error).name);
+}
+try {
+  between(() => arrDestr());
+  console.log("arrDestr: no error");
+} catch (e) {
+  console.log("arrDestr:", (e as Error).name);
+}
+try {
+  between(() => callMissing());
+  console.log("callMissing: no error");
+} catch (e) {
+  console.log("callMissing:", (e as Error).name);
+}
+try {
+  between(() => jsonBad());
+  console.log("jsonBad: no error");
+} catch (e) {
+  console.log("jsonBad:", (e as Error).name);
+}
+try {
+  between(() => regex());
+  console.log("regex: no error");
+} catch (e) {
+  console.log("regex:", (e as Error).name);
+}
+try {
+  between(() => reduceEmpty());
+  console.log("reduceEmpty: no error");
+} catch (e) {
+  console.log("reduceEmpty:", (e as Error).name);
+}
+console.log(count);

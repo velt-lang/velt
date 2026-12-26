@@ -65,6 +65,12 @@ export function keyTypeError(before: string, key: string, after: string): any {
  */
 @cold
 export function anyTextError(msg: any): void {
+  if (msg instanceof Error) {
+    // What the program's own code threw while the value was converted. (A share of it: the caller
+    // lends `msg`.)
+    const thrown = msg as Error;
+    throw thrown;
+  }
   throw new TypeError(msg as string);
 }
 

@@ -8,6 +8,7 @@ import { anyString } from "velt/lang/hooks/any_text";
 import { ERROR_NAME } from "velt/lang/hooks/error";
 import { INSPECT } from "velt/lang/hooks/keys";
 import { noteStdUse, stdUsed } from "velt/lang/intrinsics";
+import { cold } from "velt/lang/intrinsics/decorators";
 
 /** What everything that throws throws. */
 export type Thrown = Error;
@@ -117,6 +118,12 @@ export function reasonAs<T>(reason: any): T {
   } catch (e) {
     throw new TypeError(e.message, { cause: reason });
   }
+}
+
+/** `e as MyError` of an error `e` that is none: a `TypeError` saying so, `msg`, with `e` as its `cause`. */
+@cold
+export function errorNotAs(msg: string, e: Thrown): never {
+  throw new TypeError(msg, { cause: e });
 }
 
 /** The thrown value that `e` stands for, where it becomes an `any`. */

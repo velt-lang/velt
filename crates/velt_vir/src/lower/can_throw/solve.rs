@@ -50,6 +50,8 @@ pub(super) struct Solver<'p, 't> {
     views: scan::Views,
     /// std's `anyLooseEq` (`Scan::loose_eq`).
     loose_eq: Option<DefId>,
+    /// The array types whose values may be views of a proxy (`Scan::arrays`).
+    arrays: Vec<TyId>,
     /// Does the program have std's `Proxy`?
     proxies: bool,
     /// Who throws when the node does.
@@ -83,6 +85,7 @@ impl<'p, 't> Solver<'p, 't> {
                         .position(|d| matches!(d, Def::Fn(f) if f.name == loose_eq))
                 })
                 .map(|i| DefId(i as u32)),
+            arrays: vec![],
             proxies: (p.defs.iter())
                 .any(|d| matches!(d, Def::Adt(a) if !a.absent && a.name == PRELUDE_PROXY)),
             then: FxHashMap::default(),
@@ -105,6 +108,18 @@ impl<'p, 't> Solver<'p, 't> {
     fn read(&mut self) {
         let p = self.p;
         let traps = p.proxy_field_errors && p.types.one_error.is_some();
+        if traps {
+            // (As array_view.rs `note_array_view`: std's own conversions make none.)
+            let mut w = scan::Scan::new(p);
+            for def in &p.defs {
+                if let Def::Fn(f) = def {
+                    if !is_std(&f.name) {
+                        w.block(&f.body.block);
+                    }
+                }
+            }
+            self.arrays = w.from_any;
+        }
         for (i, def) in p.defs.iter().enumerate() {
             let d = DefId(i as u32);
             match def {
@@ -248,6 +263,7 @@ impl<'p, 't> Solver<'p, 't> {
         let mut w = scan::Scan::new(self.p);
         w.views = Some(&self.views);
         w.loose_eq = self.loose_eq;
+        w.arrays = Some(&self.arrays);
         read(&mut w);
         let (made, closures, found) = (w.made, w.closures, w.found);
         self.out.plain.extend(w.addresses);
