@@ -336,3 +336,10 @@ fn to_fill(cx: &mut Ctx) -> Vec<usize> {
         .map(|(i, _)| i)
         .collect()
 }
+
+// The encoding of a finished unit (`units::codec`). Those of a package in std's unit are all written:
+// the unit has `Proxy`, with which `to_fill` finds each. A program's own lists of the same type take
+// them.
+crate::units::codec::structs! {
+    KeptList { def, object, out, entries, span, module, filled }
+}
