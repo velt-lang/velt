@@ -88,6 +88,18 @@ impl Modules {
 /// Keeps what the check of all of std `cx` found of the functions `fns`, once their errors are
 /// inferred: the last round's stands.
 pub(crate) fn make(cx: &mut Ctx, fns: &[DefId]) {
+    let (made, _) = found(cx, fns);
+    *MADE.lock().unwrap_or_else(|e| e.into_inner()) = Some(made);
+}
+
+/// [`make`] for std's unit, which keeps it (`units::Summaries::known`).
+pub(crate) fn make_unit(cx: &mut Ctx, fns: &[DefId]) {
+    let (made, records) = found(cx, fns);
+    cx.unit_sums.known = super::UnitKnown::of(cx, &records, |id| made.names_of(id));
+}
+
+/// The table of `fns`, and the record in it of each.
+fn found(cx: &mut Ctx, fns: &[DefId]) -> (Made, Vec<(DefId, Record)>) {
     let mut seen: FxHashMap<DefId, Seen> = FxHashMap::default();
     let mut holds = HoldsCode::default();
     for &d in fns {
@@ -108,6 +120,7 @@ pub(crate) fn make(cx: &mut Ctx, fns: &[DefId]) {
         .filter(|d| new.contains(&result(d)))
         .collect();
     let mut made = Made::default();
+    let mut by_def = vec![];
     let mut of_module: FxHashMap<usize, Vec<Record>> = FxHashMap::default();
     for &d in fns {
         if cx.fn_info(d).kind == FnKind::Closure {
@@ -115,6 +128,7 @@ pub(crate) fn make(cx: &mut Ctx, fns: &[DefId]) {
         }
         if let Some((module, r)) = function(cx, d, (&seen, &within, &new), &mut made) {
             of_module.entry(module).or_default().push(r);
+            by_def.push((d, r));
         }
     }
     for i in 0..cx.info.len() {
@@ -128,7 +142,7 @@ pub(crate) fn make(cx: &mut Ctx, fns: &[DefId]) {
         let to = (cx.import_targets[i].values()).map(|&t| cx.modules[t].path.clone());
         made.imports.insert(m.path.clone(), to.collect());
     }
-    *MADE.lock().unwrap_or_else(|e| e.into_inner()) = Some(made);
+    (made, by_def)
 }
 
 /// What the check of `d` alone shows.
@@ -149,7 +163,10 @@ fn look(cx: &mut Ctx, d: DefId, holds: &mut HoldsCode) -> Seen {
                     todo.extend(crate::throws::defaults_srcs(cx, c, &args, at));
                 }
             }
-            ThrowSrc::Slot { .. } | ThrowSrc::Indirect(..) | ThrowSrc::AnyCall(_) => s.open = true,
+            ThrowSrc::Slot { .. }
+            | ThrowSrc::Indirect(..)
+            | ThrowSrc::Through(..)
+            | ThrowSrc::AnyCall(_) => s.open = true,
         }
     }
     if let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] {

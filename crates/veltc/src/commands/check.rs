@@ -278,7 +278,6 @@ fn resolve(
     // whole as its own unit.
     let scope = match driver::all_std::wanted() {
         true => driver::all_std::for_units(scope, &opts)?,
-        false if driver::all_std::auto() => driver::all_std::auto_units(scope),
         false => scope,
     };
     Ok((opts, scope, same_path))

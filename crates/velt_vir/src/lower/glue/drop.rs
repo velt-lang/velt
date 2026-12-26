@@ -464,19 +464,15 @@ impl FnLower<'_, '_> {
 
     fn dispose_hook_call(&mut self, this: Operand, ty: TyId, m: velt_sema::hir::DefId) {
         let targs = self.cx.method_targs(m, ty);
-        let fd = self.cx.fn_def(m);
-        let (ret, throws) = self.cx.call_sig(fd);
+        let (ret, throws) = self.cx.call_sig(m, &targs);
         let f = self.cx.func_for_direct(m, targs.clone(), self.mode);
-        let Some(e) = throws else {
+        if throws.is_none() {
             self.call(vir::Callee::Func(f), vec![this], None, false);
             return;
-        };
+        }
         // A drop has nowhere to throw to: an error out of the hook is uncaught (`Uncaught …`,
         // exit 1), as one out of a module state initializer is. The hook takes its error's
         // out-pointer, so the call is a throwing function's.
-        let ret = self.cx.subst(ret, &targs);
-        let e = self.cx.subst(e, &targs);
-        let throws = self.cx.error_ty(Some(e));
         self.push_scope(ScopeKind::Uncaught);
         let v = self.finish_call(vir::Callee::Func(f), vec![this], ret, throws);
         self.scopes.pop();

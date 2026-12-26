@@ -120,18 +120,10 @@ fn main_fn(e: &Edit, rt: &Rt, answer: FuncId, task: FuncId) -> Function {
         Rvalue::Use(Operand::Const(Const::Func(answer), Ptr)),
     );
     let params = if e.param { vec![I64] } else { vec![] };
-    let callee = Callee::Ptr {
-        target: copy_local(f),
-        params,
-        ret: I64,
-    };
+    let callee = Callee::ptr(copy_local(f), params, I64);
     cur = fb.call(cur, callee, args, Some(Place::local(pointer)));
     cur = fb.call(cur, Callee::Func(task), vec![], Some(Place::local(f)));
-    let poll = Callee::Ptr {
-        target: copy_local(f),
-        params: vec![Ptr, Ptr],
-        ret: U32,
-    };
+    let poll = Callee::ptr(copy_local(f), vec![Ptr, Ptr], U32);
     let null = || int(0, Ptr);
     cur = fb.call(cur, poll, vec![null(), null()], Some(Place::local(state)));
     let mut out = Out {

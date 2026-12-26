@@ -79,7 +79,7 @@ impl FnLower<'_, '_> {
         n: Operand,
         copied: &[(u32, hir::DefId)],
     ) {
-        let zero = Rvalue::Binary(vir::BinOp::Eq, src, Operand::Const(Const::Int(0), Ty::Ptr));
+        let zero = Rvalue::Binary(vir::BinOp::Eq, src, Operand::Const(Const::int(0), Ty::Ptr));
         let zero = self.rvalue_temp(Ty::Bool, zero);
         let (drop, copy) = (self.new_block(), self.new_block());
         self.branch(zero, drop, copy);

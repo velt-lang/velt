@@ -141,7 +141,7 @@ pub(crate) enum RetWant {
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum FnSource<'m> {
     Decl(&'m ast::FnDecl),
-    Default(&'m ast::FnSig, &'m ast::Block),
+    Default(&'m ast::FnSig, &'m ast::Body),
 }
 
 /// Something inside a body that may throw (see `crate::throws`).
@@ -173,6 +173,9 @@ pub(crate) enum ThrowSrc {
     /// through `any` throw, nothing in one whose don't. Which one a program is, is known while
     /// its bodies are checked or after inference (`Ctx::any_calls_now`).
     AnyCall(Span),
+    /// A call through a function value of this type, whatever the type says it throws: throws nothing
+    /// by itself, and tells such a call from a `throw` (only with the switch of `throws::common`).
+    Through(TyId, Span),
 }
 
 impl ThrowSrc {
@@ -180,6 +183,7 @@ impl ThrowSrc {
         match self {
             ThrowSrc::AnyCall(s)
             | ThrowSrc::Direct(_, s)
+            | ThrowSrc::Through(_, s)
             | ThrowSrc::Call(_, _, s)
             | ThrowSrc::Defaults(_, _, s)
             | ThrowSrc::Indirect(_, _, s)
@@ -192,6 +196,7 @@ impl ThrowSrc {
     pub fn used_at(&self, span: Span, mut f: impl FnMut(TyId) -> TyId) -> ThrowSrc {
         match self {
             ThrowSrc::Direct(t, _) => ThrowSrc::Direct(f(*t), span),
+            ThrowSrc::Through(t, _) => ThrowSrc::Through(f(*t), span),
             ThrowSrc::AnyCall(_) => ThrowSrc::AnyCall(span),
             ThrowSrc::Indirect(t, site, _) => ThrowSrc::Indirect(f(*t), *site, span),
             ThrowSrc::Call(d, args, _) => {
@@ -222,6 +227,11 @@ pub(crate) struct DeclaredThrows {
     /// A closure without a written or expected error type: `ty` is what its body was known to
     /// throw where it was created (its function type needs one error type right away).
     pub from_body: bool,
+    /// The clause as written, where `ty` allows more: what a call through a function value throws
+    /// (`throws::common`). The body's own errors are checked against this.
+    pub written: Option<TyId>,
+    /// C calls the function: an error of a call through a function value ends the program there.
+    pub by_c: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -346,6 +356,9 @@ pub(crate) struct FnInfo<'m> {
     /// Its declaration's result is written `this` ([`FnInfo::returns_this`], read without the
     /// declaration).
     pub ret_this: bool,
+    /// What its body says to checks of other functions, for a function of a finished unit
+    /// (`units::body_facts`, which answers for the others too).
+    pub body_facts: Option<crate::units::body_facts::BodyFacts>,
 }
 
 impl<'m> FnInfo<'m> {
@@ -362,6 +375,7 @@ impl<'m> FnInfo<'m> {
         self.ret_this = matches!(source, Some(FnSource::Decl(d))
             if d.sig.ret.as_ref().is_some_and(is_this_type));
         self.source = crate::units::codec::lazy_source::LazySource::ready(source);
+        self.body_facts = None;
     }
 }
 

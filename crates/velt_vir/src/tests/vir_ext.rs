@@ -9,7 +9,7 @@ fn local(l: u32) -> Operand {
 }
 
 fn int(v: i128, ty: Ty) -> Operand {
-    Operand::Const(Const::Int(v), ty)
+    Operand::Const(Const::int(v), ty)
 }
 
 fn assign(l: u32, rv: Rvalue) -> Stmt {
@@ -35,11 +35,7 @@ fn leaf(symbol: &str, v: i128) -> Function {
 
 fn indirect_call(target: u32, dest: u32, next: u32) -> Terminator {
     Terminator::Call {
-        callee: Callee::Ptr {
-            target: local(target),
-            params: vec![],
-            ret: Ty::I64,
-        },
+        callee: Callee::ptr(local(target), vec![], Ty::I64),
         args: vec![],
         dest: Some(Place::local(Local(dest))),
         next: BlockId(next),
@@ -245,7 +241,7 @@ fn verify_rejects_bad_relocs() {
         (4, Const::Func(FuncId(1)), "not 8-aligned"),
         (24, Const::Func(FuncId(1)), "out of bounds"),
         (8, Const::Func(FuncId(9)), "unknown function"),
-        (8, Const::Int(0), "not an address"),
+        (8, Const::int(0), "not an address"),
         (8, Const::Static(StaticId(1)), "overlapping"),
     ];
     for (off, target, needle) in bad {
