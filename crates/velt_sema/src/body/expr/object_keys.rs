@@ -263,6 +263,10 @@ impl FnCx<'_, '_> {
         if self.record_args(obj.ty).is_some() {
             return self.record_call(obj, velt_common::std_key!(record_key_names), &[], span);
         }
+        if self.part_caught(&obj) {
+            let any = self.maybe_caught_as_any(obj);
+            return self.any_keys(any, span);
+        }
         match self.cx.dynamic(obj.ty) {
             // TypeScript takes `{}`, which an `unknown` is not (TS2345).
             Some(crate::any::Dynamic::Unknown) => {

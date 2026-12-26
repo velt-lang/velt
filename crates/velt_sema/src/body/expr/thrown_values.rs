@@ -248,14 +248,33 @@ impl FnCx<'_, '_> {
         if !self.is_plain_catch(h) {
             return false;
         }
-        self.cx.error(
-            Diagnostic::error(
-                format!("{what} tells nothing here: a caught error is always an `Error`"),
-                span,
-            )
-            .with_note("to see a thrown value that is no `Error`, write `catch (e: unknown)`"),
-        );
+        self.cx.error(told_nothing(what, span));
         true
+    }
+
+    /// Is `h` what a plain `catch (e)` gave as one of several values (what a function returns that
+    /// returns `e` or an object)?
+    pub(super) fn part_caught(&mut self, h: &hir::Expr) -> bool {
+        self.is_plain_catch(h) && self.cx.union_members(h.ty).is_some() && self.any_ty().is_some()
+    }
+
+    /// The caught error `h`, or a value that may be one, as the `any` JavaScript has there.
+    pub(super) fn maybe_caught_as_any(&mut self, h: hir::Expr) -> hir::Expr {
+        let Some(any) = self.any_ty() else {
+            return h;
+        };
+        let h = self.share_if_place(h);
+        self.coerce(h, any)
+    }
+
+    /// [`Self::maybe_caught_as_any`] of `h` if it is what a plain `catch` gave, whose test `what` only a
+    /// thrown value that is no `Error` could pass: a warning.
+    pub(super) fn value_of_caught(&mut self, h: hir::Expr, what: &str, span: Span) -> hir::Expr {
+        if !self.is_plain_catch(&h) {
+            return h;
+        }
+        self.cx.error(warned(told_nothing(what, span)));
+        self.maybe_caught_as_any(h)
     }
 
     /// The variable `l` takes its type from its first value `h`.
@@ -359,20 +378,41 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// The type a `catch` clause gives its variable when it isn't `Error`: `any` or `unknown`.
-    pub(super) fn catches_value(&mut self, pat: &ast::Pattern) -> Option<ast::TypeExpr> {
-        let any = self.cx.modules[self.module].ast.value_catch(pat.span)?;
-        let name = if any { "any" } else { "unknown" };
-        Some(ast::TypeExpr {
-            kind: ast::TypeExprKind::Named {
-                path: vec![ast::Ident {
-                    name: name.into(),
-                    span: pat.span,
-                }],
-                args: vec![],
-            },
-            span: pat.span,
-        })
+    /// How a plain `Error` becomes one of the classes where `expected` names them (`which(e)` with a
+    /// parameter of the type `A | B`): what a `catch` gives says nothing of the class.
+    pub(super) fn error_class_note(&mut self, expected: TyId, found: TyId) -> Option<String> {
+        if !self.is_plain_error(found) || !self.is_error(expected) {
+            return None;
+        }
+        let to = self.cx.display(expected);
+        let first = match self.cx.union_members(expected) {
+            Some(ms) => self.cx.display(*ms.first()?),
+            None => to.clone(),
+        };
+        Some(format!(
+            "an `Error` can be of any class: test it first (`if (e instanceof {first})`), or write `e as {to}`, which is checked when it runs"
+        ))
+    }
+
+    /// The type a `catch` clause gives its variable when it isn't `Error`: `any` or `unknown`. A plain
+    /// `catch (e)` with a `switch (typeof e)` asks for the thrown value, as JavaScript has it: an
+    /// `any`, with a warning.
+    pub(super) fn catches_value(
+        &mut self,
+        pat: &ast::Pattern,
+        blk: &ast::Block,
+    ) -> Option<ast::TypeExpr> {
+        let name = match self.cx.modules[self.module].ast.value_catch(pat.span) {
+            Some(true) => "any",
+            Some(false) => "unknown",
+            None => {
+                let at = switches_on(pat, blk)?;
+                self.cx
+                    .error(warned(told_nothing("a `switch` on its `typeof`", at)));
+                "any"
+            }
+        };
+        Some(named(name, pat.span))
     }
 
     /// `h`, an `Error` that is expected as the `any` or `unknown` type `exp`: the value it stands
@@ -396,4 +436,79 @@ impl FnCx<'_, '_> {
             false => self.try_coerce(v, exp),
         }
     }
+}
+
+/// A test, `what`, that no `Error` passes.
+fn told_nothing(what: &str, span: Span) -> Diagnostic {
+    Diagnostic::error(
+        format!("{what} tells nothing here: a caught error is always an `Error`"),
+        span,
+    )
+    .with_note("to see a thrown value that is no `Error`, write `catch (e: unknown)`")
+}
+
+fn warned(d: Diagnostic) -> Diagnostic {
+    Diagnostic {
+        severity: velt_common::Severity::Warning,
+        ..d
+    }
+}
+
+/// The type `name`, written at `span`.
+fn named(name: &str, span: Span) -> ast::TypeExpr {
+    let name = ast::Ident {
+        name: name.into(),
+        span,
+    };
+    ast::TypeExpr {
+        kind: ast::TypeExprKind::Named {
+            path: vec![name],
+            args: vec![],
+        },
+        span,
+    }
+}
+
+/// `e as any`.
+pub(super) fn as_any(e: &ast::Expr) -> ast::Expr {
+    let cast = ast::ExprKind::Cast {
+        expr: Box::new(e.clone()),
+        ty: named("any", e.span),
+    };
+    super::setters::synth(cast, e.span)
+}
+
+/// Where `blk` has a `switch (typeof e)` of the variable `e` that `pat` is.
+fn switches_on(pat: &ast::Pattern, blk: &ast::Block) -> Option<Span> {
+    struct Switches<'n> {
+        name: &'n str,
+        at: Option<Span>,
+    }
+    impl<'a> velt_syntax::visit::Visit<'a> for Switches<'_> {
+        fn stmt(&mut self, s: &'a ast::Stmt) {
+            let ast::StmtKind::Switch { discriminant, .. } = &s.kind else {
+                return;
+            };
+            let of = super::object_builtins::strip_parens(discriminant);
+            if let ast::ExprKind::Unary {
+                op: ast::UnaryOp::TypeOf,
+                expr,
+            } = &of.kind
+            {
+                let e = super::object_builtins::strip_parens(expr);
+                if matches!(&e.kind, ast::ExprKind::Ident(i) if i.name == self.name) {
+                    self.at.get_or_insert(discriminant.span);
+                }
+            }
+        }
+    }
+    let ast::PatternKind::Ident(n) = &pat.kind else {
+        return None;
+    };
+    let mut s = Switches {
+        name: &n.name,
+        at: None,
+    };
+    velt_syntax::visit::walk_block(blk, &mut s);
+    s.at
 }
