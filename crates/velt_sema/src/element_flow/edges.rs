@@ -1,6 +1,6 @@
 //! The edges of [`super::Flow`]: a walk of the program's own bodies.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -30,6 +30,8 @@ pub(super) struct Edges<'a, 'm> {
     pub f: Run,
     /// The program's own functions.
     pub fns: FxHashMap<DefId, &'a FnDef>,
+    /// Those of them that are a class's methods, by name, in the order of the classes.
+    named: OnceCell<FxHashMap<&'a str, Vec<DefId>>>,
     pub runs: Table,
     /// The function values whose calls are followed: given to std or to a run of its own, called
     /// where they stand, or held by a `const`.
@@ -65,6 +67,7 @@ pub(super) fn flow(
         with_rows,
         f: (DefId(0), 0),
         fns,
+        named: OnceCell::new(),
         runs: Table::default(),
         followed: FxHashSet::default(),
         held,
@@ -374,16 +377,28 @@ impl<'a> Edges<'a, '_> {
                 else {
                     return vec![];
                 };
-                (self.cx.info.iter())
-                    .filter_map(|i| match i {
-                        DefInfo::Adt(a) => a.methods.get(&m.name).map(|m| m.def),
-                        _ => None,
-                    })
-                    .filter(|d| self.fns.contains_key(d))
-                    .collect()
+                let named = self.named.get_or_init(|| self.methods_by_name());
+                named.get(m.name.as_str()).cloned().unwrap_or_default()
             }
             _ => vec![],
         }
+    }
+
+    /// The program's methods by name: looking through all definitions at each call through an
+    /// interface took the number of calls times that of the definitions.
+    fn methods_by_name(&self) -> FxHashMap<&'a str, Vec<DefId>> {
+        let cx: &'a Ctx = self.cx;
+        let mut out: FxHashMap<&str, Vec<DefId>> = FxHashMap::default();
+        super::count(cx.info.len());
+        for i in cx.info.iter() {
+            let DefInfo::Adt(a) = i else { continue };
+            for (name, m) in &a.methods {
+                if self.fns.contains_key(&m.def) {
+                    out.entry(name).or_default().push(m.def);
+                }
+            }
+        }
+        out
     }
 
     fn interface(&self, callee: &Callee, args: &[Expr]) -> Option<DefId> {

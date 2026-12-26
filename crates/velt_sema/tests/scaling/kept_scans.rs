@@ -208,3 +208,33 @@ fn what_closures_call_is_walked_once() {
         "no function is walked"
     );
 }
+
+/// `n` calls through an interface in a program that asks where the objects held as `any` get to.
+fn calls_through_an_interface(n: usize) -> String {
+    let calls: String = (0..n).map(|_| "  sum += s.size();\n").collect();
+    format!(
+        "interface Sized {{ size(): number }}\n\
+         class One implements Sized {{ size(): number {{ return 1; }} }}\n\
+         class Two implements Sized {{ size(): number {{ return 2; }} }}\n\
+         type T = {{ a: number; b?: string }};\n\
+         function sizes(s: Sized): number {{\n  let sum = 0;\n{calls}  return sum;\n}}\n\
+         function main() {{\n  const all: any[] = [];\n  const o: T = {{ a: 1 }};\n  const u: any = o;\n  \
+         all.push(u);\n  for (const x of all) {{ x.b = \"x\"; }}\n  \
+         console.log(o, all.length, sizes(new One()), sizes(new Two()));\n}}\n"
+    )
+}
+
+/// The methods a call through an interface may run are found by name: each call looked through all
+/// definitions of the program, std's among them.
+#[test]
+fn calls_through_an_interface_do_not_each_look_through_the_program() {
+    let steps = || [check_work().element_flow_steps];
+    let _serial = serial();
+    let work = |n| counted_work(&load_src(&calls_through_an_interface(n)), &steps)[0];
+    let (few, many) = (work(5), work(100));
+    assert!(
+        few > 1000,
+        "the program's definitions are not looked through"
+    );
+    assert!(many < 2 * few, "{few} steps for 5 calls, {many} for 100");
+}
