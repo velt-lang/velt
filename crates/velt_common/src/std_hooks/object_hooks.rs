@@ -28,6 +28,8 @@ macro_rules! with_object_hooks {
             /// a `[Symbol.toStringTag]`, called through `any` with these arguments (`velt_vir`
             /// `any_object_proto.rs`).
             any_own_has => lang_hooks_any_own, "anyOwnHas", sig((&any, &[any]) -> any), lowered;
+            /// `any_own_has` where the program's calls name the key as text alone (`o.hasOwnProperty("k")`).
+            any_own_has_named => lang_hooks_any_own, "anyOwnHasNamed", sig((&any, &[any]) -> any), lowered;
             any_own_listed => lang_hooks_any_own, "anyOwnListed", sig((&any, &[any]) -> any), lowered;
             any_own_has_proxy => lang_hooks_any_own_proxy, "anyOwnHasProxy", sig((&any, &[any]) -> any), lowered;
             any_own_listed_proxy => lang_hooks_any_own_proxy, "anyOwnListedProxy", sig((&any, &[any]) -> any), lowered;
