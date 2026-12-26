@@ -51,7 +51,7 @@ pub(crate) fn lower_program_cycle_sites(
 /// (`tracked` stays per pass: an answer inside a recursion depends on which function was asked
 /// first, so it is only as stable as the pass's order of asking.)
 #[derive(Default)]
-struct Handed {
+struct Handed<'h> {
     locs: Option<std::rc::Rc<srcloc::LocMap>>,
     value_params: Option<std::rc::Rc<velt_sema::value_params::ValueParams>>,
     field_writes: Option<std::rc::Rc<super::replaceable::FieldWrites>>,
@@ -61,11 +61,13 @@ struct Handed {
     fn_writes: Option<super::write_effects::FnWrites>,
     can_throw: Option<std::rc::Rc<super::can_throw::CanThrow>>,
     counted_missed: std::collections::BTreeSet<hir::DefId>,
+    /// What definitions say, for the functions recorded and for those taken.
+    names: std::cell::OnceCell<super::names::Names<'h>>,
 }
 
-impl Handed {
+impl<'h> Handed<'h> {
     /// Take the answers out of the pass that computed them.
-    fn take(cx: &mut Cx) -> Handed {
+    fn take(cx: &mut Cx<'h>) -> Handed<'h> {
         Handed {
             locs: cx.locs.take(),
             value_params: cx.value_params.take(),
@@ -76,12 +78,13 @@ impl Handed {
             fn_writes: cx.fn_writes.take(),
             can_throw: cx.can_throw.take(),
             counted_missed: std::mem::take(&mut cx.counted_missed),
+            names: std::mem::take(&mut cx.names),
         }
     }
 
     /// Give the answers to the next pass; the source locations are returned, for the pass to
     /// set with its other options.
-    fn give(self, cx: &mut Cx) -> Option<std::rc::Rc<srcloc::LocMap>> {
+    fn give(self, cx: &mut Cx<'h>) -> Option<std::rc::Rc<srcloc::LocMap>> {
         cx.value_params = self.value_params;
         cx.field_writes = self.field_writes;
         cx.known_calls = self.known_calls;
@@ -90,6 +93,7 @@ impl Handed {
         cx.fn_writes = self.fn_writes;
         cx.can_throw = self.can_throw;
         cx.counted_missed = self.counted_missed;
+        cx.names = self.names;
         self.locs
     }
 }
@@ -126,7 +130,7 @@ fn start_cx<'h>(
     counted: &boxing::Boxing,
     opts: &LowerOptions,
     of: PassOptions,
-    handed: Handed,
+    handed: Handed<'h>,
 ) -> Cx<'h> {
     let mut cx = Cx::new(Whole::new(hir), types, counted.clone());
     cx.find_rejecting();
