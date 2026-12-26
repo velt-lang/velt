@@ -50,6 +50,10 @@ pub(super) fn note_uses_of(
             .filter(|w| !std.contains(&w.span.file))
             .map(|w| (w.ty, w.name.clone(), w.dynamic || w.view))
             .collect();
+        cx.object_impls.views.any_writes = (writes.iter())
+            .filter(|w| w.dynamic && !w.view && !std.contains(&w.span.file))
+            .map(|w| w.name.clone())
+            .collect();
         if !cx.object_impls.views.given.is_empty() {
             let dynamic: Vec<&Write> = (writes.iter())
                 .filter(|w| (w.dynamic || w.view) && !std.contains(&w.span.file))

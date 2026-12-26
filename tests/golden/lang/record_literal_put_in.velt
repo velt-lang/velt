@@ -1,0 +1,9 @@
+// check: no leaks
+// A literal the program puts into a parsed value takes nothing from the view of the whole: what is
+// written through the cast is written to the record.
+type T = { id: { a?: string }; n: number };
+const raw: any = JSON.parse('{"id":{"a":"x"},"n":1}');
+const c = raw as T;
+c.n = 5;
+raw.id = {};
+console.log(raw.n);

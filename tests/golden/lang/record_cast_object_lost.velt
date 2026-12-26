@@ -1,8 +1,8 @@
 // check: no leaks
 // A record cast to an object type through `unknown` where no view of it works (#6114): a value
-// the record can't hold, a field whose object would be converted at each read, an object the
-// program spreads. The cast copies the entries, so a write the record would not see stops with a
-// `TypeError`, which a `catch` takes, before it changes the copy. (Node writes the one object.)
+// the record can't hold, a field that would be converted at each read. The cast copies the
+// entries, so a write the record would not see stops with a `TypeError`, which a `catch` takes,
+// before it changes the copy. (Node writes the one object.)
 type Flags = { p: number; s?: number };
 const r: Record<string, string | number> = { p: 1 };
 const o = r as unknown as Flags;
@@ -28,7 +28,7 @@ const set = () => {
 set();
 console.log(r.p, o.p, o.s);
 
-type Part = { a: { n: number }; k: number };
+type Part = { a: { n: number }; k: number; w?: i32 };
 const u: Record<string, unknown> = { a: { n: 1 }, k: 1 };
 const part = u as unknown as Part;
 try {
@@ -41,7 +41,7 @@ try {
 } catch (e) {
   console.log((e as Error).name);
 }
-type Loose = { a: { n: number }; k?: number };
+type Loose = { a: { n: number }; k?: number; w?: i32 };
 const loose = u as unknown as Loose;
 try {
   delete loose.k;
@@ -50,14 +50,11 @@ try {
 }
 console.log(part.k, u.k, part.a.n, loose.k);
 
+// One the program spreads is a view: the copy has the record's own keys.
 type Point = { x: number };
 const q: Record<string, number> = { x: 1, y: 2 };
 const point = q as unknown as Point;
-try {
-  point.x = 3;
-} catch (e) {
-  console.log((e as Error).name);
-}
+point.x = 3;
 console.log({ ...point }, q);
 
 // Only read: nothing stops.

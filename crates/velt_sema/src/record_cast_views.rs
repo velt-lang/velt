@@ -2,8 +2,9 @@
 //! #6114) is a view of the record, as an object cast to another layout is one of the object
 //! (`crate::view_refusal`): its fields are the record's entries, read and written there. A pair
 //! of a record and an object type is one a view works for where each value the type's fields may
-//! hold is one the record holds as it is: of a member of its value type, or a primitive for a
-//! record of `any` or `unknown`. Any other would be converted at each read.
+//! hold is one the record holds as it is: of a member of its value type, or for a record of `any` or
+//! `unknown` one read in place (`crate::view_refusal`, open_records.rs). Any other would be converted
+//! at each read.
 //!
 //! An optional field is an entry that may be missing. A cast whose result is only read once, by a
 //! destructuring or a member read (`(r as unknown as X).p`), can't be told from a copy and stays
@@ -546,16 +547,26 @@ impl Ctx<'_> {
     /// A cast of a record that is no view builds a copy from the entries, which takes what a program
     /// that reads members of an `any` has; without it lowering stops the program there. Is that to
     /// be had in the next round? Then each cast that makes a copy the program could tell stops
-    /// (`FnCx::stopped_record_cast`), as all of them do otherwise.
+    /// (`FnCx::stopped_record_cast`), as all of them do otherwise. So it is for a record held as an
+    /// `any` ([`Self::held_copies`]).
     pub(crate) fn build_records(&mut self, assumed: &mut crate::body::lazy_std::Assumed) -> bool {
         let views = &self.object_impls.views;
         // What only conversions of objects with more fields brought (`Views::fills`) is no such
         // program's.
         let built = views.built || !views.fills.is_empty() || !self.any.is_some_and(|a| a.members);
-        if !self.copies_checked || views.records.is_empty() || !built {
+        if !self.copies_checked {
             return false;
         }
-        let mut told = self.told_record_copies();
+        let direct = !views.records.is_empty() && built;
+        let held =
+            !assumed.records_built && !(assumed.views && !assumed.no_views) && self.held_copies();
+        if !direct && !held {
+            return false;
+        }
+        let mut told = match direct {
+            true => self.told_record_copies(),
+            false => vec![],
+        };
         told.retain(|at| !assumed.record_stopped.contains(at));
         if assumed.records_built && told.is_empty() {
             return false;

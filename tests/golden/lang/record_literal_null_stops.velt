@@ -1,0 +1,10 @@
+// A literal of the program within a record of `any`, with a number where the type has a
+// `number | null` and the program writes `null`, which the literal can't hold: it stops where the
+// literal is read through the cast, and no write is lost. (Node writes the literal.)
+type Row = { id: number; parent: number | null };
+const state: Record<string, any> = { row: { id: 1, parent: 7 }, n: 1 };
+const s = state as unknown as { row: Row; n: number };
+console.log(s.n);
+s.row.id = 2;
+s.row.parent = null;
+console.log("not reached");

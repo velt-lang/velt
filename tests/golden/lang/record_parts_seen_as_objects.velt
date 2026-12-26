@@ -1,0 +1,98 @@
+// check: no leaks
+// The objects, arrays and records within a record held as `any` are the ones of its object type: put
+// there through either, replaced, deleted, spread, and read by a second type.
+type Opts = { deep: boolean; list?: string[] };
+type Cfg = { name: string; opts?: Opts; when?: string | null; nested: { a: { b: number } } };
+const raw: any = JSON.parse('{"nested":{"a":{"b":1,"z":0}},"name":"n","x":[1,2]}');
+const cfg = raw as Cfg;
+cfg.opts = { deep: true };
+cfg.opts.list = ["p"];
+cfg.opts.list.push("q");
+raw.opts.deep = false;
+raw.nested.a.b = 5;
+cfg.nested.a.b++;
+raw.name += "2";
+console.log(cfg.opts.deep, cfg.nested.a.b, cfg.name, JSON.stringify(raw));
+cfg.nested = { a: { b: 100 } };
+console.log(raw.nested.a.b, cfg.nested.a === cfg.nested.a, raw.nested === cfg.nested);
+delete cfg.opts;
+console.log("opts" in raw, "x" in cfg, Object.keys(cfg), Object.entries(cfg).length);
+cfg.when = null;
+console.log(raw.when, cfg.when === null);
+
+const c = { ...cfg };
+c.name = "clone";
+console.log(cfg.name, c.name, JSON.stringify(c));
+console.log(cfg);
+for (const k in cfg) {
+  console.log(k);
+}
+type A = { id: number; pos: { x: number; y: number } };
+type B = { id: number; pos: { x: number }; tag?: string };
+
+interface Pt {
+  x: number;
+  y: number;
+  z?: number;
+}
+
+const pt: Pt = { x: 1, y: 2 };
+const lit = { x: 5, y: 6 };
+const rec: Record<string, any> = { id: 1, pos: pt };
+const a = (rec as unknown) as A;
+const b = (rec as any) as B;
+a.pos.x = 10;
+b.pos.x++;
+b.tag = "t";
+a.id = 3;
+console.log(pt.x, b.id, JSON.stringify(rec));
+rec.pos = lit;
+a.pos.y = 60;
+b.pos.x = 50;
+console.log(lit.x, lit.y);
+type Ev = { type: "add"; item: { n: number } } | { type: "del"; id: number };
+const evs: unknown = JSON.parse('[{"type":"add","item":{"n":1}},{"type":"del","id":4}]');
+for (const e of evs as Ev[]) {
+  if (e.type === "add") {
+    e.item.n += 5;
+  } else {
+    e.id = 0;
+  }
+}
+console.log(JSON.stringify(evs));
+const one = (evs as Ev[])[0];
+if (one.type === "add") {
+  one.item = { n: 99 };
+}
+console.log(JSON.stringify(evs));
+
+// A record of one type of values within another value.
+const typed: Record<string, number> = { p: 1 };
+const holder: any = { cfg: typed };
+(holder.cfg as { p: number }).p = 5;
+console.log(typed["p"], JSON.stringify(holder));
+
+// Types that hold themselves.
+type Tree = string | Tree[];
+type Json = string | number | null | Json[] | { [k: string]: Json };
+type Page = { name: string; tree?: Tree; extra: Json; by: Record<string, Tree> };
+const text: unknown = JSON.parse(
+  '{"name":"n","tree":["a",["b"]],"extra":{"x":[1,{"y":null}]},"by":{"k":["c"]}}',
+);
+const page = text as Page;
+page.name = "m";
+if (Array.isArray(page.tree)) {
+  page.tree.push("z");
+}
+page.by["k"] = "one";
+console.log(JSON.stringify(text), JSON.stringify(page.extra));
+
+// An object whose field is `null` where the type has a union with objects.
+type Node = { kind: "leaf"; v: number } | { kind: "list"; items?: number[]; next: Node | null };
+const last: unknown = { kind: "list", next: null };
+const node = last as Node;
+if (node.kind === "list") {
+  node.items = [7];
+  node.items.push(8);
+}
+console.log(JSON.stringify(last));

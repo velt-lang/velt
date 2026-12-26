@@ -1,0 +1,23 @@
+// check: no leaks
+// What the program writes through the `any` after a cast is read through it, from a closure and from a
+// function too.
+interface User {
+  name: string;
+  tags: string[];
+}
+
+const raw: any = JSON.parse('{"name":"a","tags":["x"]}');
+const u = raw as User;
+const set = (n: string) => {
+  raw.name = n;
+};
+set("c");
+console.log(u.name);
+
+function f(r: any): string {
+  const v = r as User;
+  r.name = "z";
+  return v.name;
+}
+
+console.log(f(raw), u.name);

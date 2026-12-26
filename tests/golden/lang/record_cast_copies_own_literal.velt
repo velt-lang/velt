@@ -1,0 +1,8 @@
+// check: no leaks
+// A cast of an object of the program's own copies it, though a value at the type is written to.
+interface User { name: string; tags: Record<string, string> }
+function rename(u: User): void { u.name = u.name.toUpperCase(); }
+const mock: any = { name: "a", tags: { x: "1" } };
+const real = JSON.parse('{"name":"b","tags":{}}') as any as User;
+rename(real);
+console.log(real.name, (mock as User).tags.x); // B 1
