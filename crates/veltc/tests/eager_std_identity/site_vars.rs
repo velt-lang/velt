@@ -315,6 +315,27 @@ const KNOWN: &[(&str, Kind)] = &[
         "golden/lang/rejected_closure_object_panics.velt",
         Kind::Vir("static# align= \" at std/lang/hooks/sched.velt::\""),
     ),
+    // `atOnce` throws a `RangeError` at the call, which no promise rejects with: with variables the
+    // promise of a `Job` doesn't hold it, without them it does (#2602; the output and the blocks
+    // are the same).
+    (
+        "golden/lang/can_throw_async_beside_sync.velt",
+        Kind::Vir("Error | SyntaxError | TypeError::Error"),
+    ),
+    // `run` is given a function that throws an `Error` at the call: with variables `all`'s array of
+    // `() => Promise<T>` holds it too, so the async closures given to `all` are wrapped; without
+    // them its type throws nothing (#2602; the output and the blocks are the same).
+    (
+        "golden/lang/can_throw_sync_promise.velt",
+        Kind::Vir("main::{closure#7} env"),
+    ),
+    // A generator's `finally` calls a function kept in a field: with variables that call may throw,
+    // so the loop over it closes it through its return function, which hands an error on; without
+    // them it is dropped (#7481; the output and the blocks are the same, also where it throws).
+    (
+        "golden/lang/iface_generator_calls_field.velt",
+        Kind::Vir("_V7_23main"),
+    ),
 ];
 
 /// Where the VIR starts in what [`vir`] returns for a program that builds.
