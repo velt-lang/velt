@@ -318,7 +318,7 @@ not a reason for another round.
   the sample on 12-15 to 12-17 (#5337). A pull request that selects every golden runs them in the queue's
   Linux shards instead of the one `golden` job (`pr-golden`, crates/xtask/src/pr_shards.rs:
   goldens, WebAssembly goldens and the whole comparison together ran past the job's 210 minutes,
-  #4672), the comparison of every golden in three shards of its own (`--part identity`). The queue's `--full` plan knows no changes, and until 2026-11-23 it ran
+  #4672), the comparison of every golden in five shards of its own (`--part identity`). The queue's `--full` plan knows no changes, and until 2026-11-23 it ran
   all of it whenever that code changed anywhere in the train, which a train of ten pull requests
   nearly always did; that took the Windows golden shards to their 55-minute limit. The nightly gate
   on Linux compares every golden (`VELT_VIR_IDENTITY=all`): what it checks, the order std loads in,
