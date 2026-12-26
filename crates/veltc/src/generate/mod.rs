@@ -8,8 +8,9 @@
 //!
 //! The first check is offered the modules the program's last build generated ([`cache`]): when
 //! the program still needs exactly what they hold for the same types, that check is the only one.
-//! An offer that does not cover the program (an instance missing or stale, an error in it) is
-//! dropped, and the program is checked again from scratch, so a stale offer is never reported.
+//! An offer that does not cover the program (an instance missing or stale, an error that may come
+//! from it) is dropped, and the program is checked again from scratch, so a stale offer is never
+//! reported.
 
 mod cache;
 pub(crate) mod editor;
@@ -76,12 +77,16 @@ pub(crate) fn check(
         let files = offer.generator_files.clone();
         let offered = check_offered(sess, modules, root, opts, offer, (more.0, more.1));
         hand_late_refusals(more.0, &kept);
-        if let Some(p) = offered {
-            sess.generator_inputs.extend(files);
-            if let Some(h) = &mut sess.pending_kept {
-                h.loads = Some(kept);
+        match offered {
+            Offered::Program(p) => {
+                sess.generator_inputs.extend(files);
+                if let Some(h) = &mut sess.pending_kept {
+                    h.loads = Some(kept);
+                }
+                return Some(*p);
             }
-            return Some(p);
+            Offered::Refused => return None,
+            Offered::Dropped => {}
         }
         sess.pending_kept = None;
         // Not covered: forget what checking with it reported, and start from scratch.
@@ -179,7 +184,7 @@ fn check_without_generators(
     let demand = match out {
         Some(Checked::Program(p)) => return Some(*p),
         Some(Checked::Demand(d)) => d,
-        Some(Checked::Again) | None => return None,
+        Some(Checked::Again | Checked::Refused) | None => return None,
     };
     for r in &demand.requests {
         let f = &demand.functions[r.function];
@@ -197,6 +202,17 @@ fn check_without_generators(
     None
 }
 
+/// What the check with an earlier build's generated code gave ([`check_offered`]).
+enum Offered {
+    Program(Box<hir::Program>),
+    /// The program has errors that no generated code changes ([`Checked::Refused`]): they are in
+    /// the session. A mistake in a program costs one check, as the program without it does.
+    Refused,
+    /// The code doesn't cover the program, or an error may come from it: the program is checked
+    /// from scratch.
+    Dropped,
+}
+
 /// One check of `modules` with the offered generated modules appended: the program when they
 /// cover it without errors.
 fn check_offered(
@@ -206,7 +222,7 @@ fn check_offered(
     opts: CheckOptions,
     offer: cache::Offer,
     (more, kept): MoreStd,
-) -> Option<hir::Program> {
+) -> Offered {
     let mut sources: Vec<SourceModule> = vec![];
     let mut input = GenInput::default();
     for f in offer.files {
@@ -216,10 +232,12 @@ fn check_offered(
         );
         let (ast, errors) = velt_syntax::parse_file(file, &f.text);
         if !errors.is_empty() || crate::native::first_unsafe_code(&ast).is_some() {
-            return None;
+            return Offered::Dropped;
         }
         let declaring = Declaring::of(modules, &[]);
-        let module = generated_module(declaring, &f.module, &f.path, file, ast)?;
+        let Some(module) = generated_module(declaring, &f.module, &f.path, file, ast) else {
+            return Offered::Dropped;
+        };
         want_globals(sess, declaring, &f.module, (&f.text, &module.ast));
         sources.push(module);
         input.files.push(file);
@@ -230,7 +248,7 @@ fn check_offered(
         });
     }
     if !sess.globals_wanted.is_empty() {
-        return None;
+        return Offered::Dropped;
     }
     input.instances = offer.instances;
     // Generated code a check would rewrite (`needs_rewrite`) is checked as a program module.
@@ -271,7 +289,7 @@ fn check_offered(
         known,
         same: Some(&same),
     });
-    let keep = shared.lock().ok()?.0.keep_check;
+    let keep = shared.lock().is_ok_and(|s| s.0.keep_check);
     crate::driver::check_starts();
     let ((out, diags), pending) = match keep {
         true => velt_sema::check_generating_kept(all, root, opts, &input, given, None, loads),
@@ -280,7 +298,9 @@ fn check_offered(
             None,
         ),
     };
-    let (sess, _) = shared.into_inner().ok()?;
+    let Ok((sess, _)) = shared.into_inner() else {
+        return Offered::Dropped;
+    };
     sess.record_time("sema", t.elapsed());
     match out {
         Some(Checked::Program(p)) if !diags.iter().any(Diagnostic::is_error) => {
@@ -297,9 +317,15 @@ fn check_offered(
                     loads: None,
                 }
             });
-            Some(*p)
+            Offered::Program(p)
         }
-        _ => None,
+        // Rewritten generated code is a module of the program: what its bodies' check finds, or
+        // doesn't, may be of code nothing asks for any more.
+        Some(Checked::Refused) if rewritten.is_none() => {
+            sess.diagnostics.extend(diags);
+            Offered::Refused
+        }
+        _ => Offered::Dropped,
     }
 }
 
@@ -395,7 +421,7 @@ fn rounds(
             }
             Some(Checked::Demand(d)) => Some(d),
             Some(Checked::Again) => None,
-            None => return None,
+            Some(Checked::Refused) | None => return None,
         };
         // What this round generated, after what it was given, for the next one.
         st.sources = sources;

@@ -4,6 +4,7 @@ use velt_common::{Diagnostic, Span};
 
 use crate::body;
 use crate::ctx::Ctx;
+use crate::generating::Checked;
 use crate::object_copies::left_out;
 use crate::ownership::{MUST_STAY, RUNS_ELSEWHERE};
 
@@ -24,8 +25,21 @@ pub(crate) fn plain_errors(diags: &[Diagnostic]) -> Vec<Error> {
     errors_in(diags.iter().filter(plain))
 }
 
+/// What a check that ends in `cx` with the errors among `diags` gives:
+/// [`Checked::Refused`] when each is one the program's own bodies had
+/// before generated code was read (`Settled::of_bodies`). Code offered from an earlier build may be of
+/// other types than the program has now, and a package's code in std's unit was checked before the
+/// program: an error of a later pass may come from either, these don't.
+pub(super) fn refused(cx: &Ctx, diags: &[Diagnostic]) -> Option<Checked> {
+    let own = |e: &Error| {
+        cx.settled_errors.of_bodies.contains(e) && e.0.is_some_and(|s| cx.of_program(s))
+    };
+    let errors = errors_of(diags);
+    (!errors.is_empty() && errors.iter().all(own)).then_some(Checked::Refused)
+}
+
 /// The errors among `diags`, by place and message.
-pub(super) fn errors_of(diags: &[Diagnostic]) -> Vec<Error> {
+pub(crate) fn errors_of(diags: &[Diagnostic]) -> Vec<Error> {
     errors_in(diags.iter())
 }
 
