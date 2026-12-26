@@ -14,6 +14,7 @@ use velt_common::std_hooks::{hook_index as ix, HOOKS};
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
+use crate::body::recheck::Mark;
 use crate::body::{FnCx, LocalKind, Want};
 use crate::hir::{self, DefId, ExprKind as H, TyId, TyKind};
 use crate::hook_calls::{self as hooks, ty, HookTy};
@@ -308,6 +309,15 @@ impl FnCx<'_, '_> {
         Some(synth(arrow, span))
     }
 
+    /// The type of the name `e`, which is checked for real afterwards. A function it names stays
+    /// checked: checked again, it would meet the result inferred for it the first time, in which an
+    /// object literal with accessors is a type of that check's own.
+    fn type_of_name(&mut self, e: &ast::Expr) -> Option<TyId> {
+        self.trial_undone_by(Mark::rollback_keeping_bodies, |cx| {
+            cx.expr(e, None, Want::Borrow).ty
+        })
+    }
+
     /// The type the handler `a` of a rejection writes for its parameter, or that of the function it
     /// names (which has nothing written here).
     fn handler_param(&mut self, a: &ast::Expr) -> Option<(Vec<ast::TypeExpr>, TyId)> {
@@ -321,7 +331,7 @@ impl FnCx<'_, '_> {
                 (vec![written.clone()], ty)
             }
             _ if super::callback::is_name(a) => {
-                let t = self.trial_type(a)?;
+                let t = self.type_of_name(a)?;
                 let TyKind::FnPtr { params, rest, .. } = self.cx.ty.kind(t) else {
                     return None;
                 };
@@ -537,7 +547,7 @@ impl FnCx<'_, '_> {
         }
         let e = super::object_builtins::strip_parens(e);
         match &e.kind {
-            ast::ExprKind::Ident(_) => self.trial_type(e).is_some_and(|t| self.may_be_caught(t)),
+            ast::ExprKind::Ident(_) => self.type_of_name(e).is_some_and(|t| self.may_be_caught(t)),
             ast::ExprKind::Array(xs) => xs.iter().any(|x| self.lists_caught(x)),
             ast::ExprKind::Object(props) => props.iter().any(|p| match p {
                 ast::ObjectProp::KeyValue(_, v) => self.lists_caught(v),
