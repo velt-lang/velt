@@ -25,45 +25,20 @@ console.log(await sum(rows));
 /// More of std, for a program that starts with [`LITTLE`].
 const MORE: &str = "console.log(JSON.stringify(rows), \"a-b\".replace(/-/g, \"+\"));\n";
 
-/// Proxies whose traps throw, for a program that starts with [`LITTLE`]: its check starts over
-/// again and again.
-const ROUNDS: &str = r#"const quiet = { n: 1 } as Row;
-const hooks: any = {
-  read: (t: any, k: any) => {
-    if (k === "n") throw new RangeError("read");
-    return t[k];
-  },
-};
-const loud = new Proxy(quiet, {
-  get(t: any, k: any): any {
-    return hooks.read(t, k);
-  },
-  set(t: any, k: any, v: any): boolean {
-    if (k === "x") throw new TypeError("set");
-    t[k] = v;
-    return true;
-  },
-}) as Row;
-let last = 0;
-const keep: ((r: Row) => void)[] = [];
-function note(r: Row): void {
-  last = r.n;
+/// Programs whose checks each start over for something else: as one program, the check of it takes
+/// more rounds than the unit pays for, by the unit and whole.
+const ROUNDS: [&str; 3] = [
+    "union_view_two_arguments",
+    "as_const_spread_map_caught",
+    "key_order_spread_field_tried",
+];
+
+/// The program of [`ROUNDS`].
+fn rounds() -> String {
+    let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/lang");
+    let text = |n: &str| std::fs::read_to_string(golden.join(format!("{n}.velt"))).unwrap();
+    ROUNDS.map(text).join("\n")
 }
-keep.push(note);
-function* each(rows: Row[]): Generator<number> {
-  try {
-    for (const r of rows) yield 1;
-  } finally {
-    note(quiet);
-  }
-}
-for (const x of each([quiet])) console.log(x, last);
-try {
-  console.log(loud.n);
-} catch (e) {
-  console.log(String(e));
-}
-"#;
 
 /// What a build that starts from std's unit says with `VELT_UNITS_SAY`.
 const LOADED: &str = "std's unit loaded from disk";
@@ -102,16 +77,14 @@ fn with_unit() -> test_dir::TestDir {
     tmp
 }
 
-/// A program is the same in each of these builds, and goes one way once it is known: its check takes
-/// more rounds by the unit than whole, so a whole one must not take the other's note away. And it is
+/// A program is the same in each of these builds, and goes one way once it is known: a whole
+/// check of one that takes many rounds must not take the note of the check by the unit away. And it is
 /// loaded once, whatever the text of its root file lets a build guess.
 #[test]
 fn a_program_that_does_not_change_goes_one_way() {
     let tmp = with_unit();
     let dir = tmp.path();
-    let golden = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/golden/lang/proxy_rest_throws.velt");
-    let rounds = std::fs::read_to_string(golden).unwrap();
+    let rounds = format!("{LITTLE}{}", rounds());
     // Little of std behind an import and a `catch`, and much of it behind another module.
     let little = "import { join } from \"velt/path\";\ntry {\n  await sleep(1);\n} catch (e) {\n  \
                   console.log(\"no\");\n}\nconsole.log(join(\"a\", \"b\"));\n";
@@ -155,7 +128,7 @@ fn a_build_goes_the_way_that_costs_less_as_the_program_changes() {
     let tmp = with_unit();
     let dir = tmp.path();
     let more = format!("{LITTLE}{MORE}");
-    let rounds = format!("{more}{ROUNDS}");
+    let rounds = format!("{more}{}", rounds());
     // 45 KB of comments: only what the check takes tells that the unit pays all the same.
     let large = format!("{more}{}", "// a line of a large program\n".repeat(1600));
     let edited = |text: &str| format!("{text}console.log(\"edited\");\n");

@@ -333,9 +333,14 @@ impl Cx<'_> {
     ) -> Result<Vec<usize>, String> {
         if let Some(before) = self.can_throw.take() {
             // Callers elsewhere are compiled for what throws.
-            if !before.same_answers(&self.can_throw(super::record::between())) {
-                return Err("the edit changes what can throw".into());
+            let between = super::record::between();
+            let now = self.can_throw(between);
+            if let Some(of) = before.other_answers(&now, self.hir.program(between)) {
+                return Err(format!("the edit changes what can throw ({of})"));
             }
+            // What was found of a closure's number is another closure's now. (One the edit removed
+            // keeps its answer, and so its signature.)
+            (self.instances_throw).retain(|(d, _), _| !now.knows_closure(*d));
         }
         let hir = self.hir;
         let edited = |d: DefId| match hir.def(d) {

@@ -1,0 +1,19 @@
+// Private fields and their updates in a class whose objects may be behind a proxy: read and written where they
+// are, while the trap answers for the others.
+class C {
+  #n = 1;
+  n = 1;
+  #tag: "x" = "x";
+  bump(): number { return this.#n++; }
+  pre(): number { return ++this.#n; }
+  add(k: number): number { return (this.#n += k); }
+  put(k: number): number { return (this.#n = k); }
+  tag(): string { this.#tag = "x"; return this.#tag; }
+  static of(c: C): number { const { n } = c; return n + c.#n; }
+}
+const real = new C();
+const some: any = new Proxy(new C(), { get(t: any, k: any): any { return k === "n" ? 40 : Reflect.get(t, k); } });
+const c = some as C;
+console.log(real.bump(), real.pre(), real.add(5), real.put(2), real.tag(), C.of(real), c.n);
+c.n = 7;
+console.log(c.n, c.n++, ++c.n, (c.n += 1), (c.n = 3));

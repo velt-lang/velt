@@ -1,0 +1,15 @@
+// A call through an `any` that is refused, in a program where no function an `any` can hold throws:
+// the `TypeError` leaves the function to the caller's `catch`.
+function member(a: any): void {
+  a.nope();
+}
+function value(a: any): void {
+  a(1);
+}
+for (const f of [member, value]) {
+  try {
+    f({});
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+}

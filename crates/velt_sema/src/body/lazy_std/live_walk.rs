@@ -144,8 +144,8 @@ pub(super) fn walk_code(cx: &Ctx, d: DefId, leaves: Leaves, w: &mut Walk) -> boo
 }
 
 /// The walk of a function's body: every expression, but the `then` block of an
-/// `if (stdUsed(name) …)` whose name live code hasn't noted yet ([`std_guard`]), which lowering
-/// leaves out too. Only the block's expressions are left out: the function's locals count, so
+/// `if (stdUsed(name) …)` whose name live code hasn't noted yet ([`std_guard`]) and the rest of its
+/// condition, which lowering leaves out too. Only the block's expressions are left out: the function's locals count, so
 /// std declares none in such a block.
 struct Guarded<'a> {
     ty: &'a crate::types::Types,
@@ -173,7 +173,15 @@ impl crate::visit_ref::Visit for Guarded<'_> {
         };
         self.w.std_guarded.push((name.to_string(), self.d));
         let skip = &mut self.skip;
-        crate::visit_ref::exprs(then, &mut |e| _ = skip.insert(e as *const hir::Expr));
+        let mut skip = |e: &hir::Expr| _ = skip.insert(e as *const hir::Expr);
+        crate::visit_ref::exprs(then, &mut skip);
+        // What the condition asks after `stdUsed(name) &&` is not lowered either
+        // (`e instanceof ThrownValue` would make that class live).
+        let mut asked = cond;
+        while let E::Logical { lhs, rhs, .. } = &asked.kind {
+            crate::visit_ref::exprs_in(rhs, &mut skip);
+            asked = lhs;
+        }
     }
 
     fn expr(&mut self, e: &hir::Expr) {

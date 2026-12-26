@@ -174,7 +174,7 @@ impl FnLower<'_, '_> {
         let rv = self.hold_receiver(rv, args);
         let on = self.spawned_on(&rv, cls, transfer);
         let obj = self.rvalue_temp(Ty::Ptr, Rvalue::Use(rv));
-        if self.cx.proxiable(cls) && !transfer {
+        if self.cx.proxiable(cls) && !transfer && !self.slots_call(method) {
             if let Some(name) = self.accessor_name(method, args.len()) {
                 let ret = self.sub(ty);
                 let at = (obj.clone(), cls, slot);

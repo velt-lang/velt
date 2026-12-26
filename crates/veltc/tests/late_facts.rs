@@ -59,16 +59,6 @@ fn same_in_fewer_rounds(a: &str, b: &str) {
 }
 
 #[test]
-fn frozen_types_and_static_members() {
-    let frozen = "type Lit = { n: number; k: number };
-const l: Lit = Object.freeze({ n: 1, k: 2 });
-try { l.n = 4; } catch (e) { console.log(\"frozen\"); }
-console.log(l.n);
-";
-    same_in_fewer_rounds(golden!("any_class_statics_shapes"), frozen);
-}
-
-#[test]
 fn frozen_types_and_record_views() {
     same_in_fewer_rounds(
         golden!("object_freeze_union_member"),

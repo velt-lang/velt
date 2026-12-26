@@ -175,7 +175,9 @@ impl FnLower<'_, '_> {
         // Out of line: a frozen write's error (frozen_mark.rs `frozen_fault`), and every error where
         // all have one type (it may arrive as an `any` too): one may come after almost every call,
         // and written out at each, the report was half of a large program.
-        let one = self.cx.hir.types().one_error.is_some();
+        // Not of a module-level value's initializer that a reload runs again: that one goes on after
+        // the report, in its own code ([`Self::exit_initializer`]).
+        let one = self.cx.hir.types().one_error.is_some() && !self.in_module_slot;
         if one || self.uncaught_glue != UncaughtVia::Inline {
             // (Nor does one get here that the program threw: can_throw/ says so of this function.)
             let std = self.uncaught_glue == UncaughtVia::StdErrorGlue

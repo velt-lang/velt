@@ -25,6 +25,8 @@ pub(super) enum Node {
     Body(DefId),
     /// The accessors and traps of the program an operation on an `any` can run.
     Getter,
+    /// The functions an `any` can hold, and the members of what one holds (held.rs).
+    Held,
     /// The methods that write an object's text.
     Text,
     Inits(DefId),
@@ -71,6 +73,8 @@ pub(super) struct Solver<'p, 't> {
     pub(super) trapped: bool,
     /// Does the program make a proxy whose handler std writes (`makes_handler`)?
     pub(super) any_handler: bool,
+    /// Has the program's own code a `catch`? Then a refused call through an `any` throws to it.
+    catches: bool,
     pub(super) makers: Makers,
     /// Who throws when the node does.
     then: FxHashMap<Node, Vec<Node>>,
@@ -113,6 +117,7 @@ impl<'p, 't> Solver<'p, 't> {
                 .any(|d| matches!(d, Def::Adt(a) if !a.absent && a.name == PRELUDE_PROXY)),
             trapped: false,
             any_handler: false,
+            catches: false,
             makers: Makers::of(p),
             then: FxHashMap::default(),
             values: FxHashSet::default(),
@@ -180,7 +185,6 @@ impl<'p, 't> Solver<'p, 't> {
                     }
                     #[cfg(debug_assertions)]
                     super::stored::check(p, self.types, f);
-                    let traps = traps && is_std(&f.name);
                     let ctor = super::standing::constructs(p, d, f);
                     // (A module of entries may be compiled into an object of its own.)
                     let shared = (p.types.one_error.is_some())
@@ -231,7 +235,7 @@ impl<'p, 't> Solver<'p, 't> {
                         let says = self.says_throws(f) || missed.contains(&d);
                         if !says && is_std(&f.name) {
                             for s in &mut found {
-                                if *s == Source::Always {
+                                if matches!(s, Source::Always | Source::Held) {
                                     *s = Source::Getter;
                                 }
                             }
@@ -333,6 +337,8 @@ impl<'p, 't> Solver<'p, 't> {
         });
         read(&mut w);
         let (made, closures, found) = (w.made, w.closures, w.found);
+        let own = |d: DefId| matches!(self.p.def(d), Def::Fn(f) if !is_std(&f.name));
+        self.catches |= w.catches && matches!(of, Node::Fn(d) if own(d));
         self.out.plain.extend(w.addresses);
         self.walked.extend(w.walked.map(|w| (of, w)));
         for (d, targs, t) in made {
@@ -463,6 +469,7 @@ impl<'p, 't> Solver<'p, 't> {
             | Source::Body(_)
             | Source::Promise(_)
             | Source::Getter
+            | Source::Held
             | Source::Text
             | Source::Slot(..) => return vec![],
         };
@@ -562,6 +569,7 @@ impl<'p, 't> Solver<'p, 't> {
 
     fn edges(&mut self) {
         self.run_by_std();
+        self.held();
         for (n, found) in std::mem::take(&mut self.sources) {
             if super::ask::explains() {
                 if let Node::Fn(d) | Node::Body(d) = n {
@@ -590,6 +598,8 @@ impl<'p, 't> Solver<'p, 't> {
                     Source::Body(d) => self.edge(Node::Body(*d), n),
                     Source::Promise(v) => self.awaits.push((*v, n)),
                     Source::Getter => self.edge(Node::Getter, n),
+                    Source::Held if self.catches => self.yes(n),
+                    Source::Held => self.edge(Node::Held, n),
                     Source::Text => self.edge(Node::Text, n),
                     Source::Slot(d, s) => self.edge(Node::Slot(*d, *s), n),
                     Source::Inits(d, _) => self.edge(Node::Inits(*d), n),
@@ -664,38 +674,6 @@ impl<'p, 't> Solver<'p, 't> {
         }
     }
 
-    /// [`CanThrow::held`], by the types an `any` can hold (`Program::any_held`). Of a proxy it can be
-    /// any trap. Asked once `out` has its other answers.
-    fn held(&mut self) -> bool {
-        let p = self.p;
-        let Some(held) = &p.any_held else {
-            return true;
-        };
-        if self.proxies {
-            return true;
-        }
-        // A method of an object literal is held in std's `ThisFn` (velt_vir this_fn.rs), which refuses
-        // a `this` or an argument its function can't take.
-        let this_fn = |f: &hir::FnDef| f.name.starts_with(THIS_FN);
-        if (p.defs.iter().enumerate()).any(|(i, d)| {
-            matches!(d, Def::Fn(f) if this_fn(f)) && self.yes.contains(&Node::Fn(DefId(i as u32)))
-        }) {
-            return true;
-        }
-        let found = held.iter().copied().find(|&t| match *self.types.kind(t) {
-            TyKind::Closure(d) => self.out.throws(d) || self.out.by.contains_key(&d),
-            TyKind::Adt(d, _) => (p.dyn_members.iter())
-                .flat_map(|m| m.get(&d).into_iter().flatten())
-                .any(|m| self.yes.contains(&Node::Fn(m.def)) || self.out.by.contains_key(&m.def)),
-            _ => self.out.value(p, self.types, t),
-        });
-        if super::ask::explains() {
-            let ty = found.map(|t| self.types.kind(t));
-            eprintln!("can_throw: an `any` can hold what throws: {ty:?}");
-        }
-        found.is_some()
-    }
-
     fn finish(mut self) -> CanThrow {
         self.out.views = (self.views.iter().flat_map(|(_, s)| s)).any(|s| match s {
             Source::Fn(d, _) => self.yes.contains(&Node::Fn(*d)),
@@ -743,14 +721,10 @@ impl<'p, 't> Solver<'p, 't> {
         }
         made.retain(|m| m.throws || !m.by.is_empty());
         self.out.made = made;
-        self.out.held = self.held();
+        self.out.held = self.yes.contains(&Node::Held);
         self.out
     }
 }
-
-/// The start of the names of std's `ThisFn`'s methods, what a method of an object literal held as
-/// `any` is.
-const THIS_FN: &str = concat!(velt_common::std_item!(lang_this_fn, "ThisFn"), ".");
 
 /// The functions of std that lowering calls at places of its own choosing (a function's start and
 /// its ways out, a loop's version), where no error can go anywhere; and the bytes C is given of a

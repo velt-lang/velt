@@ -205,7 +205,7 @@ async function main() {
     await c.drained();
     console.log(\"no error\");
   } catch (err) {
-    console.log(err.code);
+    console.log((err as any).code);
   }
 
   const [e, f] = streamPair();
@@ -369,20 +369,20 @@ async function main() {
     x.writeLater(\"a\");
     console.log(\"writeLater ok\");
   } catch (e) {
-    console.log(\"writeLater\", e.code);
+    console.log(\"writeLater\", (e as any).code);
   }
   console.log(\"tryWrite\", x.tryWrite([1, 2]));
   try {
     await x.write(\"bc\");
     console.log(\"write ok\");
   } catch (e) {
-    console.log(\"write\", e.code);
+    console.log(\"write\", (e as any).code);
   }
   try {
     await x.drained();
     console.log(\"drained ok\");
   } catch (e) {
-    console.log(\"drained\", e.code);
+    console.log(\"drained\", (e as any).code);
   }
   console.log(\"peer got\", await peer);
   y.close();
@@ -405,7 +405,7 @@ async function main() {
       const got = await x.read();
       return `read ${got.length}`;
     } catch (e) {
-      return `read ${e.code}`;
+      return `read ${(e as any).code}`;
     }
   })());
   await yieldNow();
@@ -447,7 +447,7 @@ async function main() {
       x.writeLater(\"late\");
       console.log(\"no throw\");
     } catch (e) {
-      console.log(e.code);
+      console.log((e as any).code);
     }
     await yieldNow();
   }
@@ -460,7 +460,7 @@ async function main() {
       a.writeLater(\"late\");
       console.log(\"no throw\");
     } catch (e) {
-      console.log(e.code);
+      console.log((e as any).code);
     }
     await yieldNow();
   }
@@ -512,13 +512,13 @@ async function main() {
     await x.drained();
     console.log(\"drained ok\");
   } catch (e) {
-    console.log(\"drained\", e.code, e.message);
+    console.log(\"drained\", (e as any).code, e.message);
   }
   try {
     x.writeLater(\"again\");
     console.log(\"writeLater ok\");
   } catch (e) {
-    console.log(\"writeLater\", e.code, e.message);
+    console.log(\"writeLater\", (e as any).code, e.message);
   }
   x.close();
 }

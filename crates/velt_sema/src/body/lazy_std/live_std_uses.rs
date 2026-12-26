@@ -98,16 +98,27 @@ fn is_thrown_value(cx: &Ctx, d: DefId) -> bool {
 
 /// The subclasses of live class `d` that are live with it.
 pub(super) fn subclasses(cx: &Ctx, d: DefId) -> Vec<DefId> {
-    let made = cx.lazy.live.std_noted.contains(THROWN_MADE);
     (cx.lazy.subclasses.get(&d).into_iter().flatten().copied())
-        .filter(|&s| made || !is_thrown_value(cx, s))
+        .filter(|&s| lives_with_its_base(cx, s))
         .collect()
+}
+
+/// Is class `s` live where its base is? Every subclass is, but [`THROWN_VALUE`] where none is made.
+pub(super) fn lives_with_its_base(cx: &Ctx, s: DefId) -> bool {
+    cx.lazy.live.std_noted.contains(THROWN_MADE) || !is_thrown_value(cx, s)
 }
 
 /// Is `d` a class that no code of the program makes a value of, whose methods weren't checked?
 pub(crate) fn never_made(cx: &Ctx, d: DefId) -> bool {
+    if !is_thrown_value(cx, d) {
+        return false;
+    }
+    // By units, what the walk over the program found is kept.
+    if let Some((_, _, live)) = &cx.lazy.units_live_memo {
+        return !live.contains(&d);
+    }
     let lazy = !cx.lazy.modules.is_empty() || cx.lazy.live.units;
-    lazy && !cx.lazy.live.adts.contains(&d) && is_thrown_value(cx, d)
+    lazy && !cx.lazy.live.adts.contains(&d)
 }
 
 /// std's prebuilt object, whose code no walk sees, may make one: it is live.

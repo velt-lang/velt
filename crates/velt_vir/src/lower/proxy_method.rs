@@ -200,7 +200,7 @@ impl FnLower<'_, '_> {
         };
         let m = self.cx.adt_def(d).vtable[slot as usize];
         let targs = self.cx.method_targs(m, cls);
-        if self.member_getter(m) {
+        if self.member_getter(m) || self.slots_call(m) {
             return;
         }
         if !self.method_readable(m, &targs) {

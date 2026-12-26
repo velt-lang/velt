@@ -881,13 +881,13 @@ async function main() {
     await lookup(\"doesnotexist.invalid\");
     console.log(\"found\");
   } catch (e) {
-    console.log(`lookup: ${e} ${e.code}`);
+    console.log(`lookup: ${e} ${(e as any).code}`);
   }
   try {
     await connect(\"doesnotexist.invalid:80\");
     console.log(\"connected\");
   } catch (e) {
-    console.log(`connect: ${e} ${e.code}`);
+    console.log(`connect: ${e} ${(e as any).code}`);
   }
 }
 ";

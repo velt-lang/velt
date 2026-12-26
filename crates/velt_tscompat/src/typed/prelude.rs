@@ -41,6 +41,7 @@ pub(crate) const TS_GLOBALS: &[&str] = &[
     "NaN",
     "Number",
     "Object",
+    "PromiseSettledResult",
     // What a proxy's `getOwnPropertyDescriptor` trap answers (data properties).
     "PropertyDescriptor",
     // `new Proxy(target, handler)` is an `any` in Velt for now (#823); the operations on it
@@ -155,11 +156,6 @@ pub(crate) const VELT_GLOBALS: &[VeltOnly] = &[
     (
         "StringBuilder",
         "collect the parts in a `string[]` and `join(\"\")` them, or append with `+=`",
-    ),
-    // TypeScript's has one type argument, which is no finding (`globals::ty`); Velt's may have two.
-    (
-        "PromiseSettledResult",
-        "write `PromiseSettledResult<T>`: TypeScript's has no type for the reason, an `any`",
     ),
     (
         "BufferEncoding",

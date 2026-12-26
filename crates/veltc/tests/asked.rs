@@ -396,7 +396,7 @@ const READS: [(&str, &str, &str, &str, Option<&str>); 14] = [
     (
         "the generators an `any` holds",
         "function* g(fail: boolean): Generator<number> { yield 1; if (fail) throw new Error(\"x\"); }\nconst a: any = g(true);\ntry { for (const v of a as Generator<number>) console.log(v); } catch (e) { console.log(\"caught\"); }\n",
-        "class Own extends Error {}\nfunction* h(fail: boolean): Generator<number> { yield 1; if (fail) throw new Own(\"y\"); }\nconst b: any = h(false);\nconsole.log(typeof b);\nfunction* g(fail: boolean): Generator<number> { yield 1; if (fail) throw new Error(\"x\"); }\nconst a: any = g(true);\ntry { for (const v of a as Generator<number>) console.log(v); } catch (e) { console.log(\"caught\"); }\n",
+        "function* h(): Generator<string> { yield \"s\"; }\nconst b: any = h();\nconsole.log(typeof b);\nfunction* g(fail: boolean): Generator<number> { yield 1; if (fail) throw new Error(\"x\"); }\nconst a: any = g(true);\ntry { for (const v of a as Generator<number>) console.log(v); } catch (e) { console.log(\"caught\"); }\n",
         "_V4main",
         Some("held_generators std/prelude/iter::Generator"),
     ),
@@ -444,9 +444,9 @@ const READS: [(&str, &str, &str, &str, Option<&str>); 14] = [
     ),
     (
         "the counted classes a task's copy of an interface value may hold",
-        "const one: unique symbol = Symbol(\"one\");\nclass O { [one] = 1; a = 1; }\nconst p: any = new Proxy({ n: 1 }, {});\nconst o: any = new O();\nconst c = { ...o };\nconsole.log(c[one], p.n);\n",
-        "const one: unique symbol = Symbol(\"one\");\nclass O { [one] = 1; a = 1; }\nconst p: any = new Proxy({ n: 1 }, {});\nconst o: any = new O();\nconst c = { ...o };\nconsole.log(c[one], p.n);\nclass Mine { n: number = 1; }\nconst mine: any = new Mine();\nconst both: any[] = [mine, mine];\nconsole.log(both.length);\n",
-        "P5trapsN8uncaught",
+        "interface Named { name(): string; }\nclass A implements Named { constructor(private n: string) {} name(): string { return this.n; } }\nfunction later(x: Named): void { setTimeout(() => console.log(x.name()), 1); }\nlater(new A(\"a\"));\n",
+        "interface Named { name(): string; }\nclass A implements Named { constructor(private n: string) {} name(): string { return this.n; } }\nfunction later(x: Named): void { setTimeout(() => console.log(x.name()), 1); }\nlater(new A(\"a\"));\nclass Mine implements Named { n: number = 1; name(): string { return \"m\" + this.n; } }\nlater(new Mine());\n",
+        "_Genv_transfer__V5later",
         Some("own_class_roots "),
     ),
     (

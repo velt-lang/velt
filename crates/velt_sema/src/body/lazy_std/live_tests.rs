@@ -368,6 +368,20 @@ const o: any = box(BigInt(3));",
     }
 }
 
+/// An error's `message`, read, is tested for a thrown value that is no `Error` only behind
+/// `stdUsed("thrownValue") && e instanceof ThrownValue`: the class is live, with what its methods
+/// call, in a program that may throw such a value.
+#[test]
+fn the_class_of_a_thrown_value_is_live_where_one_is_thrown_only() {
+    let read = "try { throw new Error(\"x\"); } catch (e) { console.log((e as Error).message); }\n";
+    let live = |src: &str| {
+        let (_, names) = checked(src);
+        names.iter().any(|n| n.ends_with("::ThrownValue.toString"))
+    };
+    assert!(!live(read));
+    assert!(live(&format!("{read}const v: any = 1;\nthrow v;\n")));
+}
+
 #[test]
 fn a_module_demanded_after_the_passes_is_an_internal_error() {
     let src = "function main() {\n  const n: i64 = 7;\n  console.log(`${n}`);\n}\n";
