@@ -106,9 +106,10 @@ Whether it pays is one rule for builds and checks (`driver/units_pay.rs`, measur
 the unit saves is the check of the std a program reaches: less than reading it takes where the
 program loads little of std. A build of a program without an `async` function outside std costs less
 with only the std it reaches checked, however large it is (#5249): it doesn't run on the executor.
-And one whose check starts over many times costs more by the unit, a check alone from the second
-round on, so a build or check leaves a note of its rounds in the build cache (`rounds/`) for the
-next. The program's own load tells the rest, and
+And one whose check starts over many times costs more by the unit, a check alone when it takes over
+twice the rounds of a whole one, so a build or check leaves a note of its rounds in the build cache (`rounds/`) for the
+next. A large program goes by the unit only once such a note says that its last whole check took
+few. The program's own load tells the rest, and
 the two ways load std differently: which it is to be is guessed by words in the root file's text, a
 program guessed wrong is loaded a second time, and the note tells the next one. A build by units
 links none of std's prebuilt hook objects, and one whose lowering meets what the unit left out is

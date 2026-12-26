@@ -43,11 +43,6 @@ impl Checks {
         })
     }
 
-    /// Is nothing known of a whole check?
-    pub(super) fn whole_unknown(&self) -> bool {
-        self.whole.is_none()
-    }
-
     /// Does this tell the next check something?
     pub(super) fn tells(&self) -> bool {
         *self != Checks::default()

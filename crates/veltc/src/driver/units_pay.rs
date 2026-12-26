@@ -12,8 +12,9 @@
 //!   build cache for the next one.
 //!   A `velt check` keeps to the unit while it takes up to twice the rounds of a whole one
 //!   ([`checks`]).
-//! - With no note, a large program ([`LARGE_PROGRAM`]) is built whole once, as it has the most to
-//!   lose.
+//! - A large program ([`LARGE_PROGRAM`]) has the most to lose: a build or check of it goes by the
+//!   unit only where the last whole one is known to have taken few rounds. One of many rounds never
+//!   meets the unit, and the first is whole.
 //!
 //! The two ways load std differently, so which it is to be is guessed before the load: by the note,
 //! else by the root file's text ([`names_much`]). A program guessed wrong is loaded twice, once: the
@@ -48,7 +49,8 @@ const MOST_ROUNDS: usize = 3;
 /// How many whole builds after one by the unit that took too many rounds the unit is tried again.
 const TRY_AGAIN: usize = 20;
 
-/// The bytes of a program's own source, without its packages', above which its first build is whole.
+/// The bytes of a program's source, with its packages' ([`own_size`]), above which it goes by the
+/// unit only after a whole build or check of at most [`MOST_ROUNDS`] rounds.
 const LARGE_PROGRAM: usize = 40_000;
 
 /// Does a build or check of `loaded` in `scope` cost less from std's unit than whole (module docs)?
@@ -63,8 +65,8 @@ pub(super) fn pays(sess: &Session, scope: &CheckScope, note: &Note, loaded: &Loa
         why
     } else if let Some(why) = note.many_rounds(scope.check_only) {
         why
-    } else if note.unknown(scope.check_only) && size > LARGE_PROGRAM {
-        format!("it has {size} bytes of source and no build before")
+    } else if let (true, Some(why)) = (size > LARGE_PROGRAM, note.not_for_large()) {
+        format!("it has {size} bytes of source and {why}")
     } else {
         velt_sema::units_say(format_args!(
             "std's unit costs less for a program with {std} modules of std"
@@ -123,9 +125,12 @@ fn names_much(opts: &BuildOptions, scope: &CheckScope) -> bool {
     has(&["async", "await"]) && much && !has(&["get message("])
 }
 
-/// The bytes of the program's own source files.
+/// The bytes of the program's source files and its packages', but for those the measurements above
+/// had: the server's and the databases' drivers, whose checks take few rounds.
 fn own_size(sess: &Session, loaded: &Loaded) -> usize {
-    let own = (loaded.modules.iter()).filter(|m| !m.is_std && m.package.is_none());
+    let measured = |p: &String| p == "http-server" || p.starts_with("velt/db/");
+    let own =
+        (loaded.modules.iter()).filter(|m| !m.is_std && !m.package.as_ref().is_some_and(measured));
     own.map(|m| sess.sm.get(m.file).text().len()).sum()
 }
 
@@ -134,8 +139,8 @@ const KIND: &str = "rounds";
 
 /// What the builds of a program leave for its next one, where that tells it something: a file for
 /// each root file, one for its builds and one for its checks, `<rounds by the unit> <rounds whole>
-/// <whole checks> <first load>` with `-` for what isn't known, and for checks the key of std's unit
-/// and what [`Checks`] has. Another edit reads an old one, and one cut short tells something wrong:
+/// <whole checks> <first load> <rounds of the last whole one>` with `-` for what isn't known, and for
+/// checks the key of std's unit and what [`Checks`] has. Another edit reads an old one, and one cut short tells something wrong:
 /// either costs one build the dearer way. A check of another compiler, or with another std, takes
 /// none of [`Checks`] ([`Note::of_std`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -148,9 +153,11 @@ pub(super) struct Note {
     since: usize,
     /// The load the program wants, for the unit or not, where its text doesn't tell.
     first: Option<bool>,
+    /// How many rounds the last whole check took, whatever went by the unit since.
+    last: Option<usize>,
     /// The key of the unit `checks` tells of.
     std: Option<u64>,
-    /// Of the program's checks, which use none of the three first.
+    /// Of the program's checks, which use none of the first three.
     checks: Checks,
 }
 
@@ -181,7 +188,7 @@ impl Note {
 
     fn parse(text: &str) -> Option<Note> {
         let words: Vec<&str> = text.split_whitespace().collect();
-        let (&[unit, whole, since, first], checks) = words.split_first_chunk()?;
+        let (&[unit, whole, since, first, last], checks) = words.split_first_chunk()?;
         let (std, checks) = match checks {
             [] => (None, Checks::default()),
             [std, checks @ ..] => (Some(std.parse().ok()?), Checks::parse(checks)?),
@@ -201,6 +208,7 @@ impl Note {
             whole: rounds(whole)?,
             since: since.parse().ok()?,
             first,
+            last: rounds(last)?,
             std,
             checks,
         })
@@ -209,7 +217,7 @@ impl Note {
     /// The note for checks from the unit of key `std`: what others left of their rounds isn't theirs.
     pub(super) fn of_std(mut self, std: Option<u64>) -> Note {
         if self.std != std {
-            (self.std, self.checks) = (std, Checks::default());
+            (self.std, self.checks, self.last) = (std, Checks::default(), None);
         }
         self
     }
@@ -221,12 +229,12 @@ impl Note {
             Some(true) => "unit",
             Some(false) => "whole",
         };
-        let (unit, whole) = (rounds(self.unit), rounds(self.whole));
+        let (unit, whole, last) = (rounds(self.unit), rounds(self.whole), rounds(self.last));
         let checks = match self.std {
             Some(std) if self.checks.tells() => format!(" {std} {}", self.checks.text()),
             _ => String::new(),
         };
-        format!("{unit} {whole} {} {first}{checks}\n", self.since)
+        format!("{unit} {whole} {} {first} {last}{checks}\n", self.since)
     }
 
     /// The rounds the unit would take: what it took, else what a whole check did.
@@ -245,11 +253,14 @@ impl Note {
         ))
     }
 
-    /// Is nothing known of the rounds?
-    fn unknown(&self, check_only: bool) -> bool {
-        match check_only {
-            true => self.checks.whole_unknown(),
-            false => self.rounds().is_none(),
+    /// Why a large program doesn't go by the unit for what is known of its whole checks, if so.
+    fn not_for_large(&self) -> Option<String> {
+        match self.last {
+            None => Some("no whole build or check before".to_string()),
+            Some(r) if r > MOST_ROUNDS => Some(format!(
+                "its last whole check took {r} rounds, more than {MOST_ROUNDS}"
+            )),
+            Some(_) => None,
         }
     }
 
@@ -343,10 +354,21 @@ impl Rounds {
         })
     }
 
+    /// The rounds of the last whole check after this one of `rounds`, which `ended` without errors or
+    /// not: errors may have cut its rounds short, so few of them tell nothing.
+    fn last_whole(&self, rounds: usize, ended: bool) -> Option<usize> {
+        match !self.by_unit && (ended || rounds > MOST_ROUNDS) {
+            true => Some(rounds),
+            false => self.note.last,
+        }
+    }
+
     /// Notes the rounds since, where the note tells the next build something: too many for the unit,
     /// those of a large program, or a load the root file's text doesn't tell. Another note goes. One
     /// that can't be written is no matter: the next build goes by its load alone.
-    pub(super) fn note(self, opts: &BuildOptions) {
+    ///
+    /// `ended`: the check found no errors.
+    pub(super) fn note(self, opts: &BuildOptions, ended: bool) {
         let rounds = own_rounds().saturating_sub(START.load(Ordering::Relaxed));
         velt_sema::units_say(format_args!("the check took {rounds} rounds"));
         let Some(cache) = crate::build_cache::cache() else {
@@ -358,19 +380,20 @@ impl Rounds {
         let mut note = match self.check_only {
             false => self.note.after(self.by_unit, rounds),
             // The unit isn't asked, so the check tells nothing of the two ways.
-            true if self.little => Note {
-                first: None,
-                ..self.note.clone()
-            },
+            true if self.little => self.note.clone(),
             true => Note {
                 std: self.note.std,
                 checks: self.note.checks.after(self.by_unit, rounds),
                 ..Note::default()
             },
         };
-        if (self.by_unit || self.little) && self.guessed != self.by_unit {
-            note.first = Some(self.by_unit);
-        }
+        note.last = self.last_whole(rounds, ended);
+        // The way the next one goes, where this one tells.
+        let next = match self.large && !self.by_unit && !self.little {
+            true => Some(note.not_for_large().is_none()),
+            false => (self.by_unit || self.little).then_some(self.by_unit),
+        };
+        note.first = next.filter(|&n| n != self.guessed);
         if note == self.note {
             return;
         }
@@ -409,106 +432,5 @@ pub(super) fn runs_tasks(loaded: &Loaded) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{Checks, Note, MOST_ROUNDS, TRY_AGAIN};
-
-    /// The rounds that keep the next build from the unit.
-    fn over(note: Note) -> Option<usize> {
-        let over = note.rounds().filter(|&r| r > MOST_ROUNDS);
-        assert_eq!(over.is_some(), note.many_rounds(false).is_some());
-        over
-    }
-
-    fn after(steps: &[(bool, usize)]) -> Note {
-        let start = Note::default();
-        (steps.iter()).fold(start, |n, &(by_unit, rounds)| n.after(by_unit, rounds))
-    }
-
-    #[test]
-    fn a_whole_check_takes_back_what_the_unit_s_said_only_of_another_program() {
-        // Four rounds by the unit, three whole: whole from then on.
-        assert_eq!(over(after(&[(true, 4)])), Some(4));
-        assert_eq!(over(after(&[(true, 4), (false, 3)])), Some(4));
-        assert_eq!(over(after(&[(true, 4), (false, 3), (false, 3)])), Some(4));
-        // An edit takes the rounds away.
-        assert_eq!(over(after(&[(true, 4), (false, 3), (false, 1)])), None);
-        // Known from whole checks alone.
-        assert_eq!(over(after(&[(false, 5)])), Some(5));
-        assert_eq!(over(after(&[(false, 5), (false, 2)])), None);
-        assert_eq!(over(after(&[(false, 5), (false, 2), (true, 6)])), Some(6));
-    }
-
-    #[test]
-    fn the_unit_is_tried_again_after_some_whole_checks() {
-        let steps = |whole: usize| [vec![(true, 4)], vec![(false, 1); whole]].concat();
-        assert_eq!(over(after(&steps(TRY_AGAIN - 1))), Some(4));
-        let again = after(&steps(TRY_AGAIN));
-        assert_eq!(again.rounds(), None);
-        // As many again when nothing changed.
-        assert_eq!(over(again.after(true, 4).after(false, 1)), Some(4));
-    }
-
-    /// Builds have a rule of their own: more than three rounds by the unit are too many whatever a
-    /// whole check takes, and the unit is tried again after 20 whole ones, each time.
-    #[test]
-    fn which_way_a_build_goes_is_not_of_the_checks_rule() {
-        let by_unit = |whole: usize, unit: usize| -> Vec<usize> {
-            let mut note = Note::default();
-            let goes = |k: &usize| {
-                let goes = note.many_rounds(false).is_none();
-                note = note.after(goes, if goes { unit } else { whole });
-                assert_eq!((note.std, &note.checks), (None, &Checks::default()), "{k}");
-                goes
-            };
-            (0..50).filter(goes).collect()
-        };
-        for few in [(1, 1), (1, 3), (3, 3)] {
-            assert_eq!(by_unit(few.0, few.1).len(), 50, "{few:?}");
-        }
-        for many in [(1, 4), (3, 4), (6, 6), (4, 13)] {
-            assert_eq!(by_unit(many.0, many.1), [0, 21, 42], "{many:?}");
-        }
-    }
-
-    /// What a check left of its rounds is of one compiler and one std.
-    #[test]
-    fn a_check_of_another_std_takes_no_rounds_from_the_note() {
-        let note = Note {
-            std: Some(8),
-            checks: Checks::default().after(true, 4),
-            ..Note::default()
-        };
-        let read = Note::parse(&note.text()).unwrap();
-        assert_eq!(read, note);
-        assert!(read.clone().of_std(Some(8)).many_rounds(true).is_some());
-        for other in [Some(9), None] {
-            assert!(read.clone().of_std(other).many_rounds(true).is_none());
-        }
-    }
-
-    #[test]
-    fn a_note_reads_back_and_a_damaged_one_is_none() {
-        for first in [None, Some(true), Some(false)] {
-            let note = Note {
-                unit: Some(12),
-                whole: None,
-                since: 3,
-                first,
-                ..Note::default()
-            };
-            assert_eq!(Note::parse(&note.text()), Some(note));
-        }
-        for text in [
-            "",
-            "4",
-            "4 3",
-            "4 x 0 -",
-            "4 3 0 later",
-            "4 3 - -",
-            "4 3 0 - -",
-            "4 3 0 - 7 1 2 3",
-        ] {
-            assert_eq!(Note::parse(text), None, "{text}");
-        }
-    }
-}
+#[path = "units_pay/tests.rs"]
+mod tests;
