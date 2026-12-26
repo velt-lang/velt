@@ -469,6 +469,13 @@ impl FnCx<'_, '_> {
                 let n = lw.cx.adt(c).map_or(0, |a| a.generics.len());
                 let params: Vec<TyId> = (0..n as u32).map(|i| lw.cx.ty.param(i)).collect();
                 let t = lw.cx.ty.intern(TyKind::Adt(c, params));
+                // A record the program may have written a tag to: std asks it (`stdUsed`), and in
+                // std's own unit, which knows no program, whether one does.
+                let std_unit = lw.cx.units_stage == crate::units::Stage::Std;
+                if lw.cx.prelude_adt("Record") == Some(c) && (std_unit || lw.cx.names_string_tag())
+                {
+                    return hooks::any_object_tag(ty::Any::of(read)).check(lw, span);
+                }
                 match lw.string_tag(t) {
                     Some(tag) => lw.str_lit(&format!("[object {tag}]"), span),
                     None if lw.own_string_tag(c) => lw.own_tag_text(read, span),
@@ -496,10 +503,10 @@ impl FnCx<'_, '_> {
         if self.spreads_dynamic(sty) && self.cx.ty.opt_payload(sty).is_none() {
             return self.dynamic_to_string(s, span);
         }
-        // A class declaring its own `[Symbol.toStringTag]`: read through `any`, as its subclasses'
-        // instances are.
-        if let (TyKind::Adt(d, _), Some(any)) = (self.cx.ty.kind(sty).clone(), self.any_ty()) {
-            if self.own_string_tag(d) {
+        // A class declaring its own `[Symbol.toStringTag]`, or a record or object that may have one:
+        // read through `any`, as its subclasses' instances are.
+        if let Some(any) = self.any_ty() {
+            if self.may_have_tag(sty) {
                 let s = self.share_if_place(s);
                 if let Ok(a) = self.try_coerce(s, any) {
                     return self.dynamic_to_string(a, span);
@@ -537,6 +544,17 @@ impl FnCx<'_, '_> {
             arms,
         };
         self.mk(kind, str_, span)
+    }
+
+    /// May a value of type `t` have a `[Symbol.toStringTag]` that its text is to have: one its class
+    /// declares, or one the program writes to a record or an object?
+    pub(crate) fn may_have_tag(&mut self, t: TyId) -> bool {
+        let TyKind::Adt(d, _) = *self.cx.ty.kind(t) else {
+            return false;
+        };
+        self.own_string_tag(d)
+            || ((self.cx.prelude_adt("Record") == Some(d) || self.cx.is_object_type(t))
+                && self.cx.names_string_tag())
     }
 
     /// Does class `c` or a base of it below the standard library's declare its own
