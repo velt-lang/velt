@@ -1,0 +1,263 @@
+// velt/lang/hooks (internal): the objects released while shared in the callback of a lock (`m.with(f)`;
+// cycles.velt; docs/internals/design/cycles.md "Which blocks a collection may touch"), which join no set
+// of a task's: another task has what the lock holds next.
+//
+// They join a set of the callback's own, on its thread. When the callback has returned and the lock is still
+// held, the set is searched for garbage and given up: its objects are in no set again. Until the
+// lock is let go this thread has to itself whatever it can reach, behind this lock and the outer
+// ones and of its own task, so it need not know where an object lives, and no other thread
+// ever sees the set. Garbage that refers to an object behind the lock lets go of it under the lock.
+//
+// A lock whose callbacks release such objects again and again keeps a set (`OWN` callbacks later), found by
+// a word beside its value: only read and written while the lock is held alone. The objects stay in it, and it
+// is searched when it has grown enough, as a task's. That is for callbacks that can reach no tracked
+// object but those behind the lock, which lowering tells (`cycleLocked`): what they release lives there, or
+// is garbage. Others go on with a set of their own, and so do the locks with little behind them past the
+// first `SMALL_SETS` with a set, which takes a chunk of slots: their callbacks' searches see all of it.
+//
+// The search of a callback's own set is bounded, or a short callback would search the whole graph behind the
+// lock: it follows at most `EACH` objects for each one that joined, and the thread's `ROOM`. What lies
+// further counts as referenced from outside, which is right for what is searched: an object is
+// freed only when each reference to it comes from an object that is freed too. `ROOM` is a budget: an
+// object looked at costs 1 and one freed earns `EARNS`, as making it cost more than looking at it
+// does; each callback adds a little.
+//
+// No code of the program runs here: an object whose release may run a dispose counts as referenced from
+// outside. Nor is there a search where a drop or a transfer is under way around the lock: the object
+// being dropped still lists what it let go of.
+
+import { noInline } from "velt/lang/intrinsics";
+import { C, collectBounded, dropState } from "./cycles_collect";
+import { DUE, inDrop, JOINED, lockWord, OPEN, STATE } from "./cycles_due";
+import * as ts from "./cycles_roots";
+import { dropSet, objectsOf, untrackAll } from "./cycles_walks";
+import { xferActive } from "./transfer";
+import { alloc, free, ld, st } from "./weak_mem";
+
+const EACH: usize = 2;
+const EARNS: usize = 16;
+const EACH_CALL: usize = 8;
+const LEAST: usize = 8;
+/** The least room of a search behind a lock that may keep a set: all that is behind a small one. */
+const SMALL: usize = 64;
+/** The locks that may have a set before one with fewer than `SMALL` objects gets none. */
+const SMALL_SETS: u64 = 2048;
+/** The locks with a set. */
+const SETS = new Atomic<u64>(0);
+const FIRST: usize = 1 << 16;
+const MOST: usize = 1 << 20;
+/** This thread's room, less `FIRST` (0 at its start). */
+const ROOM = new ThreadLocal<u64>(0);
+/** From so many joins on the search is not bounded. */
+const ALL: usize = 4096;
+
+/** A lock's callbacks with a set of their own before the lock has one: its word counts them. */
+const OWN: usize = 8;
+/** The least threshold of a lock's set at first, doubled up to `LOCK_MOST` each time that nothing is freed. */
+const LOCK_FIRST: usize = 64;
+const LOCK_MOST: usize = 512;
+
+/** The innermost callback's set with what is around it, or 0. */
+const CURRENT = new ThreadLocal<u64>(0);
+const L_SET: usize = 0;
+/** That of a callback around it, or 0. */
+const L_OUTER: usize = 8;
+/** What the search works with (`collectBounded`). */
+const L_STATE: usize = 16;
+/** 1: an object joined while the search freed others, as what one of them referred to. */
+const L_LATE: usize = 24;
+const L: usize = 32;
+/** Those of callbacks that ended, with empty sets, for the next ones (by `L_OUTER`), or 0. */
+const SPARE = new ThreadLocal<u64>(0);
+
+/** The set of the lock whose word is at `at`, or 0. A copy of the lock's bytes has none. */
+export function lockSet(at: usize): usize {
+  const set = ld(at);
+  // The set of another lock, or one given back: blocks of sets stay sets.
+  return set > OWN && ld(set + ts.TS_LOCK) === at ? set : 0;
+}
+
+/** `cycleAdopt` under a lock: `obj` (descriptor `desc`), in no set, joins the lock's or the callback's. */
+@noInline
+export function joinCallback(obj: usize, desc: usize): void {
+  if ((STATE.get() & JOINED) === 0) {
+    const made = level();
+    st(made + L_OUTER, CURRENT.get() as usize);
+    CURRENT.set(made as u64);
+    STATE.set(STATE.get() | JOINED);
+  }
+  const l = CURRENT.get() as usize;
+  const set = ld(l + L_SET);
+  if (ld(set + ts.TS_BUSY) !== 0) {
+    st(l + L_LATE, 1);
+  }
+  ts.add(set, obj, desc);
+}
+
+function level(): usize {
+  const spare = SPARE.get() as usize;
+  if (spare !== 0) {
+    SPARE.set(ld(spare + L_OUTER) as u64);
+    return spare;
+  }
+  const made = alloc(L);
+  st(made + L_SET, ts.newSet());
+  st(made + L_STATE, alloc(C));
+  return made;
+}
+
+/**
+ * Collects the set of the callback `l` within the bound, and pays for it. The objects it saw. What it
+ * frees may let go of others, which join and are looked at in their turn.
+ */
+function searchSet(l: usize, least: usize): usize {
+  const seen = searchOnce(l, least);
+  while (ld(l + L_LATE) !== 0) {
+    st(l + L_LATE, 0);
+    searchOnce(l, least);
+  }
+  return seen;
+}
+
+function searchOnce(l: usize, least: usize): usize {
+  const set = ld(l + L_SET);
+  const joined = ts.joins(set);
+  const budget = (ROOM.get() + (FIRST as u64)) as usize;
+  const room = budget > least ? budget : least;
+  const own = joined * EACH;
+  const freed = collectBounded(set, joined < ALL ? own + room : ts.NO_BOUND, ld(l + L_STATE));
+  const seen = ld(set + ts.TS_LEFT) + freed;
+  const cost = seen > own ? seen - own : 0;
+  let next = room + freed * EARNS + EACH_CALL;
+  next = next > cost + LEAST ? next - cost : LEAST;
+  if (next > MOST) {
+    next = MOST;
+  }
+  if (next !== budget) {
+    ROOM.set((next as u64) - (FIRST as u64));
+  }
+  return seen;
+}
+
+/** Makes `least` the least threshold of `set`. */
+function setLeast(set: usize, least: usize): void {
+  const joined = ts.joins(set);
+  const twice = ld(set + ts.TS_LEFT) * 2;
+  st(set + ts.TS_LEAST, least);
+  st(set + ts.TS_THRESHOLD, twice > least ? twice : least);
+  ts.setJoins(set, joined);
+}
+
+/** `set`, whose objects are in no set any more, as `newSet` made it but for its chunk: false with more than one. */
+function renewed(set: usize): bool {
+  const first = ld(set + ts.TS_FIRST);
+  if (ld(first + ts.CH_NEXT) !== 0 || ld(set + ts.TS_RUN) !== 0 || ld(set + ts.TS_HOLDS) !== 0) {
+    return false;
+  }
+  st(set + ts.TS_END, first + ts.CH_SLOTS);
+  ts.settle(set, 0, 0);
+  return true;
+}
+
+/** The callback of `l` has no set any more. */
+function leave(l: usize): void {
+  CURRENT.set(ld(l + L_OUTER) as u64);
+  STATE.set(STATE.get() & ~JOINED);
+}
+
+/** The callback that is ending has a set: it is searched for garbage if `search`, and given up. */
+function end(search: bool): void {
+  const l = CURRENT.get() as usize;
+  const set = ld(l + L_SET);
+  const quiet = search && !inDrop() && !xferActive();
+  if (quiet && (STATE.get() & OPEN) === 0) {
+    const at = lockWord();
+    // A copy's word may say another lock's set.
+    const n = ld(at) >= OWN ? 0 : ld(at) + 1;
+    const seen = searchSet(l, SMALL);
+    if (n === OWN && (seen >= SMALL || SETS.load("relaxed") < SMALL_SETS)) {
+      // The lock's from now on, with what it holds.
+      setLeast(set, LOCK_FIRST);
+      st(set + ts.TS_LOCK, at);
+      st(at, set);
+      SETS.add(1, "relaxed");
+      leave(l);
+      dropState(ld(l + L_STATE));
+      free(l);
+      return;
+    }
+    st(at, n === OWN ? OWN - 1 : n);
+  } else if (quiet) {
+    searchSet(l, LEAST);
+  }
+  leave(l);
+  untrackAll(set);
+  if (renewed(set)) {
+    st(l + L_OUTER, SPARE.get() as usize);
+    SPARE.set(l as u64);
+  } else {
+    dropSet(set);
+    dropState(ld(l + L_STATE));
+    free(l);
+  }
+}
+
+/** The lock's set, if it is due, is searched whole. */
+function searchLock(): void {
+  const set = lockSet(lockWord());
+  if (set === 0 || ts.joins(set) < ld(set + ts.TS_THRESHOLD) || inDrop() || xferActive()) {
+    return;
+  }
+  const live = ts.compact(set);
+  const left = ld(set + ts.TS_LEFT);
+  const grown = live > left ? live - left : 0;
+  const least = ld(set + ts.TS_LEAST);
+  let freed: usize = 0;
+  if (grown < ld(set + ts.TS_THRESHOLD)) {
+    // What joined is gone again.
+    ts.setJoins(set, grown);
+  } else {
+    const state = alloc(C);
+    freed = collectBounded(set, ts.NO_BOUND, state);
+    dropState(state);
+  }
+  if (freed === 0 && least < LOCK_MOST) {
+    setLeast(set, least * 2);
+  }
+}
+
+/** The callback of a lock returned, before the unlock, and it has a set or the lock's is due. */
+export function callbackEnds(): void {
+  while ((STATE.get() & JOINED) !== 0) {
+    end(true);
+  }
+  if ((STATE.get() & DUE) !== 0) {
+    searchLock();
+    // What the search ran of the program's (cycles_due.velt `cycleHold`) has a set of its own.
+    while ((STATE.get() & JOINED) !== 0) {
+      end(true);
+    }
+  }
+}
+
+/** A panic is leaving a callback with a set. */
+export function callbackLeft(): void {
+  end(false);
+}
+
+/**
+ * The lock with its word at `at` is freed: its set is given up. The objects that were in it, as pairs with
+ * their descriptors in a vector (0: none).
+ */
+export function lockGone(at: usize): usize {
+  const set = lockSet(at);
+  st(at, 0);
+  if (set === 0) {
+    return 0;
+  }
+  const objects = objectsOf(set);
+  untrackAll(set);
+  dropSet(set);
+  SETS.sub(1, "relaxed");
+  return objects;
+}
