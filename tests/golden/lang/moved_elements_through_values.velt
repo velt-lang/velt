@@ -1,0 +1,167 @@
+// check: no leaks
+// A tested element whose array is handed to a function called through a value, an interface, a
+// class with a type parameter or an `any`: the copy is the element that is there afterwards. Where
+// only functions that read are called so, it is the one tested.
+type Q = (string | null)[];
+
+interface Step {
+  run(q: Q): void;
+}
+
+class Shift implements Step {
+  run(q: Q): void {
+    q.shift();
+  }
+}
+
+class Count implements Step {
+  n = 0;
+  run(q: Q): void {
+    this.n += q.length;
+  }
+}
+
+class Holder<T> {
+  constructor(public items: T[]) {}
+  dropOne(): void {
+    this.items.shift();
+  }
+  size(): number {
+    return this.items.length;
+  }
+  give(q: T[], v: T): void {
+    q[0] = v;
+  }
+}
+
+class Lazy {
+  constructor(public q: Q) {}
+  get rest(): number {
+    this.q.shift();
+    return this.q.length;
+  }
+}
+
+const mk = (): Q => ["a string that is long enough", null, "c"];
+const dropFirst = (q: Q): void => {
+  q.shift();
+};
+const steps: ((q: Q) => void)[] = [dropFirst];
+const byKey: Record<string, (q: Q) => void> = { drop: dropFirst };
+
+function choose(n: number): (q: Q) => void {
+  return n > 0 ? dropFirst : (q) => {};
+}
+
+function readRest(z: Lazy): number {
+  return z.rest;
+}
+
+function each<T>(xs: T[], f: (xs: T[]) => void): void {
+  f(xs);
+}
+
+function throughInterface(s: Step): void {
+  const q = mk();
+  if (q[0] !== null) {
+    s.run(q);
+    const v = q[0];
+    console.log("interface", { v }, [v, "z"]);
+  }
+}
+
+function throughGeneric(): void {
+  const h = new Holder<string | null>(mk());
+  if (h.items[0] !== null) {
+    h.size();
+    const w = h.items[0];
+    console.log("size", { w }, w.length);
+    h.dropOne();
+    const v = h.items[0];
+    console.log("dropOne", { v });
+  }
+  const q = mk();
+  if (q[0] !== null) {
+    h.give(q, null);
+    const v = q[0];
+    console.log("give", { v });
+  }
+}
+
+function throughValue(): void {
+  const q = mk();
+  if (q[0] !== null) {
+    const f = steps[0];
+    f(q);
+    const v = q[0];
+    console.log("value", { v });
+  }
+}
+
+function throughIndex(): void {
+  const q = mk();
+  if (q[0] !== null) {
+    steps[0](q);
+    const v = q[0];
+    console.log("index", { v });
+  }
+}
+
+function throughRecord(k: string): void {
+  const q = mk();
+  if (q[0] !== null) {
+    byKey[k](q);
+    const v = q[0];
+    console.log("record", { v });
+  }
+}
+
+function throughResult(): void {
+  const q = mk();
+  if (q[0] !== null) {
+    choose(1)(q);
+    const v = q[0];
+    console.log("result", { v });
+  }
+}
+
+function throughAny(): void {
+  const q = mk();
+  const f: any = dropFirst;
+  if (q[0] !== null) {
+    f(q);
+    const v = q[0];
+    console.log("any", { v });
+  }
+}
+
+function throughGenericFn(): void {
+  const q = mk();
+  if (q[0] !== null) {
+    each(q, (xs) => {
+      xs.shift();
+    });
+    const v = q[0];
+    console.log("generic function", { v });
+  }
+}
+
+function throughGetter(): void {
+  const z = new Lazy(mk());
+  if (z.q[0] !== null) {
+    readRest(z);
+    const v = z.q[0];
+    console.log("getter", { v });
+  }
+}
+
+throughInterface(new Shift());
+throughInterface(new Count());
+throughGeneric();
+throughValue();
+throughIndex();
+throughRecord("drop");
+throughResult();
+throughAny();
+throughGenericFn();
+throughGetter();

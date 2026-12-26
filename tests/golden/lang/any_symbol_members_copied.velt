@@ -1,0 +1,86 @@
+// The members symbols name in the copy `{ ...p }` of a proxy held as `any`, and in the rest of a pattern
+// on an `any`, as in Node (#6450): in Node's order, through the traps, without those the pattern took.
+// check: no leaks
+const U: unique symbol = Symbol("u");
+const NOTE = Symbol("note");
+const G = Symbol.for("g");
+const W = Symbol("w");
+
+interface M {
+  id: number;
+  [U]?: string;
+}
+
+class Tagged {
+  kind = "t";
+  [NOTE] = ["n"];
+  get [G](): number {
+    return 4;
+  }
+}
+
+const m: M = { id: 1, [U]: "x" };
+const none: M = { id: 2 };
+const log: string[] = [];
+const logged: ProxyHandler<any> = {
+  get(t, k) {
+    log.push("get " + String(k));
+    return Reflect.get(t, k);
+  },
+  has(t, k) {
+    log.push("has " + String(k));
+    return Reflect.has(t, k);
+  },
+};
+const p: any = new Proxy(m as any, logged);
+const c: any = { ...p, more: 1 };
+console.log(c[U], c.id, c.more, log.join());
+const e: any = { ...(new Proxy(none as any, {}) as any) };
+console.log(e[U], U in e, e.id);
+const deep: any = { ...(new Proxy(new Proxy(new Tagged() as any, {}) as any, {}) as any) };
+console.log(deep[NOTE], G in deep, NOTE in deep, deep.kind);
+const some: any = new Proxy(m as any, { ownKeys: () => ["id"] });
+console.log(U in { ...some }, { ...some }.id);
+const keys: any = new Proxy(m as any, {
+  ownKeys: () => [U, "id"],
+  getOwnPropertyDescriptor: (t, k) => ({ value: 1, enumerable: k === U, configurable: true }),
+});
+const listed: any = { ...keys };
+console.log(listed[U], "id" in listed);
+const hidden: any = new Proxy(m as any, {
+  getOwnPropertyDescriptor: (t, k) => ({ value: 1, enumerable: k !== U, configurable: true }),
+});
+console.log(U in { ...hidden }, { ...hidden }.id);
+
+// Rest patterns.
+const { id, ...r1 } = m as any;
+console.log(id, r1[U], Object.keys(r1));
+const { [U]: u, ...r2 } = m as any;
+console.log(u, U in r2, r2);
+log.length = 0;
+const { id: i3, ...r3 } = p;
+console.log(i3, r3[U], log.join());
+const rec: Record<string, any> = { z: 1, y: 2 };
+(rec as any)[W] = 5;
+(rec as any)[NOTE] = 6;
+const { z, ...r4 } = rec as any;
+console.log(z, r4[W], r4[NOTE], r4.y);
+const { [NOTE]: note, ...r5 } = rec as any;
+console.log(note, NOTE in r5, r5[W], r5.z);
+const { [W]: w, ...r6 } = new Proxy(rec as any, {}) as any;
+console.log(w, W in r6, r6[NOTE], r6.y);
+const { kind, ...r7 } = new Tagged() as any;
+console.log(kind, r7[NOTE], G in r7);
+
+function param({ id, ...rest }: any): string {
+  return `${id} ${rest[U]}`;
+}
+
+console.log(param(m), param(p), param(none));
+const [{ id: i8, ...r8 }] = [m, none] as any;
+console.log(i8, r8[U]);
+let r9: any;
+({ id: r9, ...r9 } = m as any);
+console.log(r9[U]);
+const { a, ...plain } = { a: 1, b: { c: 2 } } as any;
+console.log(plain, a);

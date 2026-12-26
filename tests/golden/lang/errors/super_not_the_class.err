@@ -1,0 +1,3 @@
+super_not_the_class.velt:18:16: error: `super` is that of the function or object method it is written in, not the class's: use it in a method of a class or in an arrow function there
+super_not_the_class.velt:28:16: error: `super` is that of the function or object method it is written in, not the class's: use it in a method of a class or in an arrow function there
+super_not_the_class.velt:36:14: error: `super` is that of the function or object method it is written in, not the class's: use it in a method of a class or in an arrow function there

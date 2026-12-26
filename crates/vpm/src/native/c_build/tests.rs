@@ -23,6 +23,8 @@ fn the_key_covers_what_a_library_is_built_from() {
             out: Path::new("unused"),
             origin: NativeOrigin::BuiltFromSource,
             velt_h: None,
+            compiling: &|| {},
+            first_for_target: &|| {},
         })
         .unwrap()
     };
@@ -60,7 +62,7 @@ fn the_key_covers_what_a_library_is_built_from() {
 }
 
 /// The key as it was before `includes` and `platforms`, which a library without them keeps,
-/// so the bundles already built and published stay current.
+/// so the bundles already built and published stay current; all but Windows' have the link's flag since.
 fn key_without_platforms(root: &Path, manifest: &Manifest, target: &str) -> String {
     let mut h = Sha256::new();
     let mut add = |bytes: &[u8]| {
@@ -69,6 +71,9 @@ fn key_without_platforms(root: &Path, manifest: &Manifest, target: &str) -> Stri
     };
     add(zig::VERSION.as_bytes());
     add(CFLAGS.join(" ").as_bytes());
+    if !target.contains("windows") {
+        add(STRIP.as_bytes());
+    }
     add(target.as_bytes());
     add(manifest.package.name.as_bytes());
     add(manifest.package.version.as_bytes());
@@ -104,6 +109,8 @@ fn the_key_covers_the_target_s_platforms() {
             out: Path::new("unused"),
             origin: NativeOrigin::BuiltFromSource,
             velt_h: None,
+            compiling: &|| {},
+            first_for_target: &|| {},
         };
         key(&req).unwrap()
     };
@@ -355,6 +362,8 @@ fn a_compile_reads_velt_h_and_its_key_covers_it() {
             out: Path::new("unused"),
             origin: NativeOrigin::BuiltFromSource,
             velt_h,
+            compiling: &|| {},
+            first_for_target: &|| {},
         })
         .unwrap()
     };

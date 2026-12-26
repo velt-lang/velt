@@ -1,0 +1,33 @@
+let calls = 0;
+
+export const boom: any = {
+  f: (): void => {
+    throw new TypeError("t");
+  },
+};
+
+/** `v`, a function, inside a wrapper that throws an error of its own from its third call on. */
+export function kept<T>(v: T): T {
+  const f: any = v;
+  return ((...a: any[]) => {
+    if (++calls % 3 === 0) {
+      throw new RangeError("limit");
+    }
+    return f(...a);
+  }) as T;
+}
+
+export function def<T>(make: (() => T) | string): () => T {
+  if (typeof make === "string") {
+    throw new Error(make);
+  }
+  return () => kept(make());
+}
+
+export function plain<T>(make: () => T): () => T {
+  return () => kept(make());
+}
+
+export function late<T>(make: (() => T) | null, other: T): () => T {
+  return () => kept(make === null ? other : make());
+}

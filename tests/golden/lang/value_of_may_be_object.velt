@@ -1,0 +1,203 @@
+// check: no leaks
+// `+` with a string asks an object's `valueOf()` first, and takes what it gives when that is a
+// primitive (#1465). Where its type doesn't say so (`any`, `unknown`, a union, a type parameter),
+// that is known once it has run: an object goes on to `toString()`. A list asks `toString()` first.
+class Loose {
+  n = 0;
+  valueOf(): any {
+    this.n++;
+    return this.n;
+  }
+  toString(): string {
+    return "loose";
+  }
+}
+
+class Only {
+  valueOf(): any {
+    return 43;
+  }
+}
+
+class Gives {
+  what: unknown;
+  constructor(what: unknown) {
+    this.what = what;
+  }
+  valueOf(): unknown {
+    return this.what;
+  }
+  toString(): string {
+    return "text";
+  }
+}
+
+class InField {
+  valueOf: () => number = () => 12;
+  toString(): string {
+    return "field";
+  }
+}
+
+class Either {
+  valueOf(): string | number {
+    return 5;
+  }
+  toString(): string {
+    return "s";
+  }
+}
+
+class Held<T> {
+  value: T;
+  constructor(value: T) {
+    this.value = value;
+  }
+  valueOf(): T {
+    return this.value;
+  }
+  toString(): string {
+    return "held";
+  }
+}
+
+class Base {
+  toString(): string {
+    return "base";
+  }
+}
+
+class Derived extends Base {
+  valueOf(): any {
+    return "derived";
+  }
+}
+
+class Texts {
+  toString(): any {
+    return [1, 2];
+  }
+  valueOf(): any {
+    return "value";
+  }
+}
+
+class Throws {
+  valueOf(): any {
+    throw new Error("from valueOf");
+  }
+  toString(): string {
+    return "ok";
+  }
+}
+
+class Neither {
+  toString(): any {
+    return {};
+  }
+  valueOf(): any {
+    return {};
+  }
+}
+
+const loose = new Loose();
+let s = "s";
+s += loose;
+console.log("" + loose + loose, loose.n, s, `${loose}`, String(loose));
+console.log("" + new Only(), new Only() + "!");
+for (const what of [1, "a", true, null, undefined, { a: 1 }, [2]]) {
+  console.log("" + new Gives(what));
+}
+console.log("" + new Either(), "" + new Held(3), "" + new Held("x"), "" + new Held<any>(4));
+for (const b of [new Base(), new Derived()]) {
+  console.log("" + b, `${b}`);
+}
+const inField: any = new InField();
+console.log("" + new InField(), "" + inField, `${new InField()}`);
+const none: Only | null = s.length > 99 ? new Only() : null;
+const some: Only | undefined = s.length > 99 ? undefined : new Only();
+console.log("" + none, "" + some);
+console.log([new Texts(), new Texts()].join(";"), String([new Texts()]), "" + [new Texts()]);
+const nested: any[] = [new Base(), [1, 2]];
+const mixed: (number | any[])[] = [1, nested];
+console.log(mixed.join("-"), `${mixed}`);
+
+function attempt(run: () => string): void {
+  try {
+    console.log(run());
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+}
+attempt(() => "" + new Throws());
+attempt(() => `${new Throws()}`);
+try {
+  console.log("" + new Neither());
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}
+
+// An object literal's `valueOf()`, and one that gives nothing.
+class Quiet {
+  valueOf(): void {}
+  toString() {
+    return "quiet";
+  }
+}
+const five = { valueOf: () => 5 };
+const nullish = {
+  valueOf(): number | null {
+    return null;
+  },
+};
+const literal = {
+  valueOf(): any {
+    return {};
+  },
+  toString() {
+    return "text";
+  },
+};
+const named = {
+  name: "n",
+  valueOf() {
+    return this.name;
+  },
+};
+console.log("" + new Quiet(), "" + five, "" + nullish, "" + literal, "" + named, `${literal}`);
+
+// Of a subclass, where the value is held as its base class: its own text, and a `catch` takes
+// what it throws.
+class Below {
+  toString() {
+    return "below";
+  }
+}
+class BelowFive extends Below {
+  valueOf(): any {
+    return 5;
+  }
+}
+class BelowObject extends BelowFive {
+  override valueOf(): any {
+    return {};
+  }
+  override toString() {
+    return "object";
+  }
+}
+class BelowFails extends Below {
+  valueOf(): any {
+    throw new Error("no value");
+  }
+}
+function belowText(h: Below): string {
+  try {
+    return "" + h;
+  } catch (e) {
+    return "caught " + e.message;
+  }
+}
+for (const h of [new Below(), new BelowFive(), new BelowObject(), new BelowFails()]) {
+  console.log(belowText(h));
+}

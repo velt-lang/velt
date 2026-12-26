@@ -1,0 +1,60 @@
+// Methods of a whole vector that are one word of the graphics card's: `sin`, `smoothstep`, `refract`,
+// and `pow` where one does for all parts; and `m.transpose() * v` as `v * m`.
+import { gpu, gpuBlock, gpuCode, Mat3f, mat3f, vec2f, vec3f, vec4f } from "velt/gpu";
+import type { GpuCode, Vec3f, Vec4f } from "velt/gpu";
+import { show } from "./_gpu_shown";
+
+const GAMMA: f32 = 2.2;
+
+@gpu
+function each(v: Vec3f, low: Vec3f): Vec3f {
+  const waves = v.sin() + v.cos() * v.exp2();
+  const whole = v.ceil() + v.trunc() + v.roundEven();
+  const steps =
+    v.smoothstep(0, 1) + v.smoothstep(low, low + 1) + v.smoothstep(vec3f(0, 1, 2), vec3f(1, 0, 3));
+  return waves + whole + steps + (v.abs() + 1).inverseSqrt();
+}
+
+@gpu
+function bent(way: Vec3f, normal: Vec3f, turn: Mat3f, eta: f32): Vec3f {
+  return (turn.transpose() * way).refract(normal, eta) + turn * way;
+}
+
+@gpu
+function powers(color: Vec4f, by: Vec4f, k: f32): Vec4f {
+  const light = color.pow(GAMMA) + color.pow(2) + color.pow(1) + color.pow(0);
+  // Of any base: an even power has no sign, an odd one that of the base.
+  const whole = color.pow(4) + color.pow(3);
+  const known = color.max(0).pow(5) + color.abs().pow(by.max(0.5)) + color.max(0.1).pow(k);
+  // 1 where the exponent is 0.
+  return light + whole + known + color.max(0).pow(by);
+}
+
+function text<F>(code: GpuCode<F>): void {
+  show(code);
+  const { fields, ...block } = gpuBlock(code.params.filter((p) => p.kind == "value" && !p.index));
+  const values = fields.map((f) => f.value);
+  console.log(
+    JSON.stringify({ block: code.name, variable: "gpu_block", ...block, fields: values }),
+  );
+}
+
+const near = (v: Vec3f) => [v.x, v.y, v.z].map((x) => (x as number).toFixed(4)).join(" ");
+const v = vec3f(0.5, -1.5, 2.5);
+console.log(near(v.sin()), near(v.cos()), near(v.exp2()));
+console.log(v.ceil(), v.trunc(), v.roundEven());
+console.log(v.smoothstep(0, 1), vec3f(1, 2, 3).smoothstep(vec3f(0), 4), vec3f(4).inverseSqrt());
+const down = vec3f(0.6, -0.8, 0);
+const up = vec3f(0, 1, 0);
+// Bent towards the normal, straight on, and thrown back.
+console.log(near(down.refract(up, 0.75)), near(down.refract(up, 1)), down.refract(up, 2));
+console.log(
+  vec2f(0.6, -0.8).refract(vec2f(0, 1), 1),
+  vec4f(0, -1, 0, 0).refract(vec4f(0, 1, 0, 0), 0.5),
+);
+const turn = mat3f(vec3f(1, 2, 3), vec3f(0, 1, 4), vec3f(5, 6, 0));
+console.log(near(each(v, vec3f(0, -2, 2))), near(bent(down, up, turn, 0.75)));
+console.log(powers(vec4f(0, 0.5, 2, 1), vec4f(0, 1, 2, 3), 1.5));
+text(gpuCode(each));
+text(gpuCode(bent));
+text(gpuCode(powers));

@@ -46,6 +46,9 @@ function cleanInput(input: string): string {
   while (end > start && input.charCodeAt(end - 1) <= 32) {
     end--;
   }
+  if (start == 0 && end == (input.length as i64)) {
+    return removeTabNewline(input);
+  }
   return removeTabNewline(input.slice(start, end));
 }
 

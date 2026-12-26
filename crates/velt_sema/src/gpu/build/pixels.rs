@@ -203,7 +203,7 @@ impl Builder<'_, '_> {
                     local,
                     init: Some(init),
                 } if *local == f.local => found = Some(self.run_variable(*local, init, run)?),
-                S::Let { .. } | S::LetPat { .. } => self.stmt(l)?,
+                S::Let { .. } | S::LetPat { .. } => self.repeated(l)?,
                 _ => return Err(self.no_pixels(l.span)),
             }
         }

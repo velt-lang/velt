@@ -105,7 +105,7 @@ impl Cx<'_> {
         !std || a.name.ends_with("DisposableStack")
     }
 
-    fn in_std(&self, f: &hir::FnDef) -> bool {
+    pub(super) fn in_std(&self, f: &hir::FnDef) -> bool {
         (self.locs.as_ref()).is_some_and(|l| l.is_std(f.span))
     }
 

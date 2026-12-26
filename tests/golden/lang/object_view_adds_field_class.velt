@@ -1,0 +1,19 @@
+// A class instance keeps the fields its class declares: a write through a cast to a type with
+// another one makes no view of it, and one of an object that keeps the field does (#5791).
+class Box {
+  name = "box";
+}
+interface Open {
+  name: string;
+  extra?: number;
+}
+function main() {
+  const o = { name: "o" };
+  const v = o as unknown as Open;
+  v.extra = 4;
+  console.log(v.extra, (o as unknown as Open).extra, o.name);
+  const c = new Box() as unknown as Open;
+  c.extra = 3;
+  console.log(c.extra, c.name);
+}
+main();

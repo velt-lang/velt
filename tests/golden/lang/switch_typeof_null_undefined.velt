@@ -1,0 +1,154 @@
+// `switch (typeof x)` of a value that may be both `null` and `undefined`: `undefined` takes
+// `case "undefined"`, `null` takes `case "object"`, as in Node (#6747).
+// check: no leaks
+type Maybe<T> = T | null | undefined;
+
+class Point {
+  constructor(public x: number) {}
+}
+
+function num(v: Maybe<number>): string {
+  switch (typeof v) {
+    case "undefined":
+      return "undefined";
+    case "object":
+      return "null";
+    default:
+      return "number " + v.toFixed(1);
+  }
+}
+
+function union(v: number | string | null | undefined): string {
+  switch (typeof v) {
+    case "string":
+      return "string " + v.length;
+    case "object":
+      return "null " + (v === null);
+    case "number":
+      return "number " + (v + 1);
+    case "undefined":
+      return "undefined " + (v === undefined);
+  }
+}
+
+function point(v: Maybe<Point>): string {
+  switch (typeof v) {
+    case "object":
+      return v === null ? "null" : "point " + v.x;
+    default:
+      return "left " + v;
+  }
+}
+
+function falls(v: Maybe<string>): string {
+  let s = "";
+  switch (typeof v) {
+    case "object":
+      s += "o";
+    case "undefined":
+      s += "u";
+      break;
+    case "string":
+      s += v;
+  }
+  return s;
+}
+
+function held(v: Maybe<boolean>, tag: string): string {
+  switch (typeof v) {
+    case tag:
+      return "is " + tag;
+    default:
+      return "is no " + tag;
+  }
+}
+
+function generic<T extends (string | number)>(v: Maybe<T>): string {
+  switch (typeof v) {
+    case "undefined":
+      return "u";
+    case "object":
+      return "o";
+    default:
+      return "v";
+  }
+}
+
+function only(v: Maybe<number>): string {
+  switch (typeof v) {
+    case "undefined":
+      return "u";
+  }
+  return "other";
+}
+
+interface Row {
+  size?: number | null;
+}
+
+console.log(num(undefined), num(null), num(2));
+console.log(union(undefined), union(null), union("ab"), union(1));
+console.log(point(undefined), point(null), point(new Point(4)));
+console.log(falls(undefined), falls(null), falls("s"));
+console.log(held(undefined, "undefined"), held(null, "undefined"), held(null, "object"));
+console.log(held(undefined, "object"), held(true, "boolean"));
+console.log(generic<string>(undefined), generic<number>(null), generic("a"));
+console.log(only(undefined), only(null), only(1));
+const rows: Row[] = [{}, { size: null }, { size: 3 }, { size: undefined }];
+for (const r of rows) {
+  switch (typeof r.size) {
+    case "undefined":
+      console.log("no size");
+      break;
+    case "object":
+      console.log("null size");
+      break;
+    case "number":
+      console.log("size", r.size);
+      break;
+  }
+}
+
+// A type parameter has the tag of the type it is called with, also beside `null` and `undefined`.
+function plain<T>(v: T): string {
+  switch (typeof v) {
+    case "string":
+      return "string";
+    case "object":
+      return "object";
+    default:
+      return "default";
+  }
+}
+
+function either<T>(v: Maybe<T>, tag: string): string {
+  const same = typeof v === "object";
+  switch (typeof v) {
+    case tag:
+      return "is " + tag + " " + same;
+    case "undefined":
+      return "undefined " + same;
+  }
+  return "no " + tag + " " + same;
+}
+
+function kinds<T>(xs: T[]): string[] {
+  return xs.map((x) => {
+    switch (typeof x) {
+      case "object":
+        return x === null ? "null" : "object";
+      case "undefined":
+        return "undefined";
+      case "function":
+        return "function";
+      default:
+        return "primitive " + String(x);
+    }
+  });
+}
+
+console.log(plain("x"), plain(1), plain(new Point(1)), plain(() => 1), plain([1]));
+console.log(either("a", "string"), either(1, "string"), either<string>(null, "object"));
+console.log(either<string>(undefined, "x"), either(new Point(1), "object"));
+console.log(kinds(["a"]), kinds([1]), kinds([new Point(1)]), kinds<Point | null>([null]));
+console.log(kinds<string | undefined>([undefined, "s"]), kinds([[1]]), kinds([true]));

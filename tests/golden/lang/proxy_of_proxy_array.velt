@@ -1,3 +1,4 @@
+// check: no leaks
 // A proxy of a proxy of an array: the methods record their holes in the array behind both,
 // so the inner trap's `Reflect.deleteProperty(raw, k)` during `outer.pop()` runs as in Node.
 function h(name: string): any {
@@ -33,4 +34,3 @@ const outer2: any = new Proxy(inner2, {});
 console.log(outer2.pop(), outer2.shift(), JSON.stringify(raw2));
 const o2: any = new Proxy(new Proxy([1, 2, 3] as any, {}), {});
 console.log(o2.pop(), JSON.stringify(o2));
-// check: no leaks

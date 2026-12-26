@@ -1,0 +1,67 @@
+// `Math.pow` where the base is known not to be below 0: the text has no part for one that is, and no
+// part for an exponent of 0 where the base is above 0, or the exponent. And velt/gpu's own `pow`.
+import { clamp, gpu, gpuBlock, gpuCode, index, pow, smoothstep, vec3f } from "velt/gpu";
+import type { GpuCode, Vec3f } from "velt/gpu";
+import { show } from "./_gpu_shown";
+
+/** From 0 on: only an exponent of 0 is asked for. */
+@gpu
+function from0(out: f32[], x: f32, by: f32, v: Vec3f, n: u32, @index i: u32): void {
+  const base = Math.max(x, 0);
+  let sum = Math.pow(base, by) + Math.pow(Math.abs(x), by) + Math.pow(clamp(x, 0, 1), by);
+  sum +=
+    Math.pow(Math.min(Math.max(x, 0), 1), by) + Math.pow(x * x, by) + Math.pow(Math.sqrt(base), by);
+  sum += Math.pow(v.length(), by) + Math.pow(smoothstep(0, 1, x), by) + Math.pow(n as f32, by);
+  sum += Math.pow(base, 3) + Math.pow(base * 0.5, 4) + Math.pow(0.5 * (v.max(0).x + base), -5);
+  sum += v.max(0).pow(by).dot(vec3f(1)) + v.abs().pow(3).dot(vec3f(1));
+  out[i] = sum;
+}
+
+/** Above 0, or with an exponent above 0: the card's own. */
+@gpu
+function above0(out: f32[], x: f32, by: f32, @index i: u32): void {
+  const base = Math.max(x, 0.001);
+  const shine = Math.max(by, 1);
+  let sum = Math.pow(base, by) + Math.pow(Math.abs(x) + 1, by) + Math.pow(2, by);
+  sum += Math.pow(Math.max(x, 0), shine) + Math.pow(Math.abs(x), 0.5 + Math.abs(by));
+  sum += pow(base, by) + pow(Math.abs(x), 2.5) + pow(3, 2) + pow(0, 0);
+  out[i] = sum;
+}
+
+/** What isn't known keeps all of it. */
+@gpu
+function any(out: f32[], x: f32, by: f32, k: i32, @index i: u32): void {
+  let turned = Math.max(x, 0);
+  turned = x;
+  let sum = Math.pow(turned, by) + Math.pow(Math.min(x, 1), by) + Math.pow(-Math.abs(x), 3);
+  sum += Math.pow(k as f32, by) + Math.pow(Math.max(x, 0) - 1, by) + Math.pow(clamp(x, 0, by), 3);
+  out[i] = sum;
+}
+
+const out: f32[] = [];
+let k: u32 = 0;
+for (const x of [-1.5, 0, 0.75, 2] as f32[]) {
+  for (const by of [0, 1, 2.5, -1, 3] as f32[]) {
+    if (x > 0 || by > 0) {
+      out.push(0, 0, 0);
+      from0(out, x == 0 ? 0.5 : x, by, vec3f(x, 1, -2), 3, k);
+      above0(out, x, by, k + 1);
+      any(out, x == 0 ? -2 : x, Math.round(by), 2, k + 2);
+      k += 3;
+    }
+  }
+}
+console.log(out.map((x) => (Number.isFinite(x) ? x.toFixed(3) : `${x}`)).join(" "));
+
+function text<F>(code: GpuCode<F>): void {
+  show(code);
+  const { fields, ...block } = gpuBlock(code.params.filter((p) => p.kind == "value" && !p.index));
+  const values = fields.map((f) => f.value);
+  console.log(
+    JSON.stringify({ block: code.name, variable: "gpu_block", ...block, fields: values }),
+  );
+}
+
+text(gpuCode(from0));
+text(gpuCode(above0));
+text(gpuCode(any));
