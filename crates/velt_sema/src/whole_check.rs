@@ -354,7 +354,7 @@ fn check_renaming(
     };
     let rounds = timings::Rounds::default();
     // What the first round that asked found out about views (`view_refusal/early.rs`).
-    let found_views = std::cell::Cell::new(None);
+    let found_views = std::cell::RefCell::new(None);
     let new_cx = |round: &'static str,
                   held_borrows: bool,
                   seeds: &throws::FnTypeSeeds,
@@ -432,11 +432,11 @@ fn check_renaming(
             units::remap_module_facts(&mut cx, &|m| o.in_std(m));
         }
         let cx_root = cx.root;
-        cx.views_early = view_refusal::early::Early::after(found_views.get());
+        cx.views_early = view_refusal::early::Early::after(found_views.take());
         #[cfg(test)]
         units::codec::hook::assume_facts(&mut cx);
         let entry = timings::pass(round, || analyze(&mut cx, cx_root, root_mod, opts));
-        found_views.set(cx.views_early.found());
+        found_views.replace(cx.views_early.found());
         global_this::drop_site_errors(&mut cx);
         if let Some(o) = &overloaded {
             overloads::report_misfits(&mut cx.diags, &o.found.sig_spans, &o.found.generic_sigs);
