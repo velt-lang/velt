@@ -232,7 +232,6 @@ fn lower_passes<'h>(
         cx.traces.on = facts_only
             && !keep
             && !want_seed
-            && opts.asked.is_none()
             && std::env::var_os("VELT_TRACES_LATE").is_none_or(|v| v != "0");
         cx.late.on = facts_only;
         // The collector's lowering reads the cycle-capable set (`Cx::tracked_class`): a program
