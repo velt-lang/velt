@@ -1,0 +1,2 @@
+# llvm.sh side=tree: as all.sh, with LLVM (--release)
+cd ${W:-$HOME/w}/inl; n=${1%=*}; t=${1#*=}; for p in ${P:-solid loop loopn find2 b big}; do bash em.sh $n $t $p.velt $PWD/$p-$n-l.exe --release 2>&1 | grep -E '^error'; VELT_THREADS=1 valgrind --tool=cachegrind --cache-sim=yes --cachegrind-out-file=/dev/null ./$p-$n-l.exe 2>$p-$n-l.cg >$p-$n-l.txt; echo "$p $n $(grep -E 'I +refs|D +refs' $p-$n-l.cg | sed 's/==[0-9]*== //;s/refs: *//' | tr '\n' ' ') size $(stat -c%s $p-$n-l.exe)"; done

@@ -17,3 +17,5 @@ Linux x86-64 with valgrind, lld and clang. Run nothing else heavy beside a page'
 
 `all.sh` uses `bench/sigx_counts/keepsyms.sh` of a worktree `hot-head` as the linker and compares output with `<prog>-ref.txt` (Node's).
 `armfn.sh`'s function part is a piece of the mangled name (`5solid`).
+| frames of the page | after pgA: `python3 -I frames.py <name> <name>` (needs `W` exported) | sum of the frames, how many over 1 and 4 KB, the hot functions' |
+| small programs, LLVM | in `$W/inl`: `P=solid bash llvm.sh <name>=<worktree>` | as all.sh |
