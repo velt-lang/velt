@@ -52,13 +52,14 @@
 //! read and free by. A seed never takes a type out, but it adds what the next version newly
 //! counts, and a lowering done again without it may count fewer.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::std_hooks::HookSet;
-use velt_sema::hir::{DefId, Nothing, TyId, TyKind};
+use velt_sema::hir::{DefId, Nothing, TyId};
 
 mod made;
+mod names;
 mod text;
 mod traced;
 mod wanted;
@@ -69,6 +70,7 @@ use super::Boxing;
 use crate::lower::ask::Known;
 use crate::lower::record;
 use crate::lower::Cx;
+use names::Names;
 
 /// The counted types of a lowered program, in a form that outlives its type table.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -76,9 +78,10 @@ pub struct CountedSeed {
     /// [`Boxing`]'s sets of types, in the order of [`Cx::seed`]'s destructuring.
     types: Vec<BTreeSet<String>>,
     /// How to make the types in `types` that lowering made, instances of generic code (std's
-    /// `Held<T>` of a value it retires), which the next version's type table lacks: by the
-    /// spelling of each, what it is and the spellings of its parts.
-    made: BTreeMap<String, (Made, Vec<String>)>,
+    /// `Held<T>` of a value it retires), which the next version's type table lacks: the spelling of
+    /// each, what it is and the spellings of its parts. In the order lowering made them, which
+    /// the order of code follows where types are listed by their numbers (made.rs).
+    made: Vec<(String, Made, Vec<String>)>,
     /// [`Boxing`]'s sets of definitions, likewise.
     defs: Vec<BTreeSet<String>>,
     /// [`Boxing`]'s flags, likewise.
@@ -231,7 +234,7 @@ const FLAGS: [&str; FLAG_COUNT] = [
 impl CountedSeed {
     /// The names of definitions it has.
     fn def_names(&self) -> impl Iterator<Item = &String> {
-        let made = self.made.values().filter_map(|(what, _)| match what {
+        let made = self.made.iter().filter_map(|(_, what, _)| match what {
             Made::Class(n) | Made::Iface(n) => Some(n),
             _ => None,
         });
@@ -361,21 +364,18 @@ impl Cx<'_> {
             keeping: self.keeping_types(),
             known: self.known_names(),
             shapes: self.shapes(),
-            // Not numbered: an edit can make the second literal the first one, and the running
-            // program's objects are compared by these names.
-            ..self.names_in(b, &FxHashMap::default())
+            ..self.names_in(b, &Names::default())
         }
     }
 
     /// `b` as the start of the program's next build (`crate::lower_started`): the seed without
     /// what only tells two versions apart.
     pub(in crate::lower) fn start(&self, b: &Boxing) -> CountedSeed {
-        self.names_in(b, &self.literal_numbers())
+        self.names_in(b, &self.numbered_names())
     }
 
-    /// The names of what `b` holds. `numbers` tells apart the object literals of one interface, which
-    /// have one name.
-    fn names_in(&self, b: &Boxing, numbers: &FxHashMap<DefId, u32>) -> CountedSeed {
+    /// The names of what `b` holds.
+    fn names_in(&self, b: &Boxing, names: &Names) -> CountedSeed {
         // Every field, so that a new one cannot be forgotten here.
         let Boxing {
             roots,
@@ -462,11 +462,10 @@ impl Cx<'_> {
         } = b;
         let o = record::between();
         let types = |s: &mut dyn Iterator<Item = &TyId>| {
-            s.map(|t| self.numbered_type(*t, numbers)).collect()
+            s.map(|t| self.seed_type_name(*t, names)).collect()
         };
         let defs = |s: &mut dyn Iterator<Item = &DefId>| {
-            s.filter_map(|d| Some(numbered(self.seed_def_name(*d)?, numbers.get(d))))
-                .collect()
+            s.filter_map(|d| self.seed_def_name(*d, names)).collect()
         };
         // Views may be proxies in a program that makes none itself.
         let anywhere = proxies_anywhere.get();
@@ -484,14 +483,15 @@ impl Cx<'_> {
         ];
         let held = held.into_iter().flat_map(|s| s.all(o));
         let mut tables: Vec<(String, u32, String)> = (iface_traced.whole(o).iter())
-            .filter_map(|(d, of)| Some((self.seed_def_name(*d)?, of)))
+            .filter_map(|(d, of)| Some((self.seed_def_name(*d, names)?, of)))
             .flat_map(|(d, of)| of.iter().map(move |(i, t)| (d.clone(), *i, *t)))
-            .map(|(d, i, t)| (d, i, self.numbered_type(t, numbers)))
+            .map(|(d, i, t)| (d, i, self.seed_type_name(t, names)))
             .collect();
         tables.sort();
         let traced = built_classes.whole(o).iter();
         let traced = traced.chain(iface_traced.whole(o).values().flatten().map(|(_, t)| t));
-        let made = self.made_types(held.chain(proxy_traced.all(o)).chain(traced).copied());
+        let made = held.chain(proxy_traced.all(o)).chain(traced).copied();
+        let made = self.made_types(made, names);
         CountedSeed {
             made,
             types: vec![
@@ -532,7 +532,7 @@ impl Cx<'_> {
                 hooks: self.hir.hooks_demanded().set().clone(),
             }),
             no_await_steps: self.no_await_steps,
-            traced: weak_graph.get().then(|| self.traced_seed(b)),
+            traced: weak_graph.get().then(|| self.traced_seed(b, names)),
             unseeded_types: vec![types(&mut weak.all(o)), types(&mut proxy_types.all(o))],
             unseeded_defs: vec![
                 defs(&mut weak_roots.all(o)),
@@ -553,7 +553,7 @@ impl Cx<'_> {
             .map(|i| self.type_key(TyId(i as u32)))
             .collect();
         known.extend(
-            (0..self.hir.all_defs(o).len()).filter_map(|i| self.seed_def_name(DefId(i as u32))),
+            (0..self.hir.all_defs(o).len()).filter_map(|i| self.plain_def_name(DefId(i as u32))),
         );
         known
     }
@@ -564,11 +564,9 @@ impl Cx<'_> {
         if seed.is_empty() {
             return b;
         }
-        // Several may have one name: the object literals that implement one interface. A build
-        // numbers those.
-        let numbers = match seed.for_build {
-            true => self.literal_numbers(),
-            false => FxHashMap::default(),
+        let names = match seed.for_build {
+            true => self.numbered_names(),
+            false => Names::default(),
         };
         let mut defs: FxHashMap<String, Vec<DefId>> = FxHashMap::default();
         let mentioned = self.mentioned(seed.def_names());
@@ -576,12 +574,11 @@ impl Cx<'_> {
             if !mentioned.has(d) {
                 continue;
             }
-            if let Some(name) = self.seed_def_name(d) {
-                let name = numbered(name, numbers.get(&d));
+            if let Some(name) = self.seed_def_name(d, &names) {
                 defs.entry(name).or_default().push(d);
             }
         }
-        let tys = self.seed_types(seed, &defs, &numbers);
+        let tys = self.seed_types(seed, &defs, &names);
         let named = |names: Option<&BTreeSet<String>>, what: Holds| -> Vec<TyId> {
             (names.into_iter().flatten())
                 .filter_map(|n| tys.get(n))
@@ -717,47 +714,6 @@ impl Cx<'_> {
         self.excludes_by_facts(next)
             || (next.proxies_anywhere.get() && !self.makes_proxies_anywhere())
     }
-
-    /// The object literals that share their name with another one, by their place among those: the
-    /// same in the next build of an unchanged program. After an edit a number may be another
-    /// literal's, which is then counted without need.
-    fn literal_numbers(&self) -> FxHashMap<DefId, u32> {
-        let mut named: FxHashMap<&str, Vec<DefId>> = FxHashMap::default();
-        for (i, d) in self.hir.all_defs(record::between()).iter().enumerate() {
-            match d {
-                velt_sema::hir::Def::Adt(a) if a.name.ends_with(" literal") => {
-                    named.entry(&a.name).or_default().push(DefId(i as u32));
-                }
-                _ => {}
-            }
-        }
-        (named.into_values().filter(|all| all.len() > 1))
-            .flat_map(|all| all.into_iter().zip(0..))
-            .collect()
-    }
-
-    /// The name of type `t` in a seed.
-    fn numbered_type(&self, t: TyId, numbers: &FxHashMap<DefId, u32>) -> String {
-        let number = match self.raw_kind(t) {
-            TyKind::Adt(d, _) => numbers.get(d),
-            _ => None,
-        };
-        numbered(self.type_key(t), number)
-    }
-
-    /// A definition's name in a seed: its qualified name, when it has one that names it alone
-    /// (not an anonymous object type, which is structural and `recursive_objects` finds again).
-    fn seed_def_name(&self, d: DefId) -> Option<String> {
-        use velt_sema::hir::{AdtKind, Def};
-        match self.hir.all_defs(record::between()).get(d.0 as usize)? {
-            Def::Adt(a) if a.kind == AdtKind::Anon => None,
-            Def::Adt(a) => Some(format!("adt {}", a.name)),
-            Def::Enum(e) => Some(format!("enum {}", e.name)),
-            Def::Interface(i) => Some(format!("iface {}", i.name)),
-            Def::Fn(f) => Some(format!("fn {}", f.name)),
-            _ => None,
-        }
-    }
 }
 
 /// The program-wide choices of `b`, as [`FLAGS`] names them.
@@ -787,14 +743,6 @@ pub(super) fn flags(b: &Boxing) -> [bool; FLAG_COUNT] {
         b.any_never_calls.get(),
         b.callable_anys.get(),
     ]
-}
-
-/// `name`, with the number that tells it from others of that name.
-fn numbered(name: String, number: Option<&u32>) -> String {
-    match number {
-        Some(n) => format!("{name}#{n}"),
-        None => name,
-    }
 }
 
 /// A seed name as a restart reason shows it: `class Node` for `adt Node`.

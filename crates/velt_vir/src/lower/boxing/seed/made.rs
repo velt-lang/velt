@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{AdtKind, Def, DefId, TyId, TyKind};
 
+use super::names::Names;
 use super::{CountedSeed, Made};
 use crate::lower::{record, Cx};
 
@@ -21,10 +22,10 @@ impl Cx<'_> {
         &mut self,
         seed: &CountedSeed,
         defs: &FxHashMap<String, Vec<DefId>>,
-        numbers: &FxHashMap<DefId, u32>,
+        names: &Names,
     ) -> FxHashMap<String, Vec<TyId>> {
         let proxies = (seed.proxies.iter()).flat_map(|p| p.types.iter().chain(&p.traced));
-        let parts = seed.made.values().flat_map(|(_, parts)| parts);
+        let parts = seed.made.iter().flat_map(|(.., parts)| parts);
         let tables = seed.iface_tables.iter().map(|(.., t)| t);
         let wanted: FxHashSet<&String> = (seed
             .types
@@ -41,7 +42,7 @@ impl Cx<'_> {
             .map(|i| TyId(i as u32))
             .filter(|&t| self.types.get(self.raw_kind(t)) == Some(t))
             .filter(|&t| self.may_be_named(&mentioned, t, 0))
-            .map(|t| (self.numbered_type(t, numbers), t))
+            .map(|t| (self.seed_type_name(t, names), t))
             .filter(|(name, _)| wanted.contains(&name))
             .collect();
         let mut found: FxHashMap<String, Vec<TyId>> = FxHashMap::default();
@@ -53,8 +54,9 @@ impl Cx<'_> {
             }
         }
         let mut shapes: FxHashMap<String, Vec<DefId>> = FxHashMap::default();
-        let shaped = |(what, _): &(Made, _)| matches!(what, Made::Class(n) if n.starts_with(SHAPE));
-        let defs_now = match seed.made.values().any(shaped) {
+        let shaped =
+            |(_, what, _): &(_, Made, _)| matches!(what, Made::Class(n) if n.starts_with(SHAPE));
+        let defs_now = match seed.made.iter().any(shaped) {
             true => self.hir.all_defs(record::between()).len(),
             false => 0,
         };
@@ -64,10 +66,13 @@ impl Cx<'_> {
                 shapes.entry(name).or_default().push(d);
             }
         }
-        // A part may be one of them itself: until no more can be made.
+        // In the order lowering made them: a list sorted by the types' numbers (the implementations a
+        // trace asks for, the instances of a generic class) is then the one a build from nothing
+        // has, and so is the order of its code. A part comes before what it is part of, unless
+        // an edit changed that: until no more can be made.
         loop {
             let n = found.len();
-            for (name, (what, parts)) in &seed.made {
+            for (name, what, parts) in &seed.made {
                 if found.contains_key(name) {
                     continue;
                 }
@@ -82,7 +87,7 @@ impl Cx<'_> {
                     let t = self.intern(kind);
                     let t = self.canon(t);
                     // Several object types may be written alike.
-                    if self.type_key(t) == *name {
+                    if self.seed_type_name(t, names) == *name {
                         found.insert(name.clone(), vec![t]);
                         break;
                     }
@@ -160,12 +165,14 @@ impl Cx<'_> {
         vec![one]
     }
 
-    /// [`CountedSeed::made`] of `types`: those lowering made, and those among their parts.
+    /// [`CountedSeed::made`] of `types`: those lowering made, and those among their parts, in the
+    /// order it made them.
     pub(super) fn made_types(
         &self,
         types: impl Iterator<Item = TyId>,
-    ) -> BTreeMap<String, (Made, Vec<String>)> {
-        let mut out = BTreeMap::new();
+        names: &Names,
+    ) -> Vec<(String, Made, Vec<String>)> {
+        let mut out: BTreeMap<u32, (String, Made, Vec<String>)> = BTreeMap::new();
         let mut work: Vec<TyId> = types.collect();
         while let Some(t) = work.pop() {
             if (t.0 as usize) < self.hir.types().len() {
@@ -173,12 +180,15 @@ impl Cx<'_> {
             }
             let (what, parts) = match self.raw_kind(t) {
                 TyKind::Adt(d, args) if !args.is_empty() => {
-                    match self.shape_name(*d).or_else(|| self.seed_def_name(*d)) {
+                    match self
+                        .shape_name(*d)
+                        .or_else(|| self.seed_def_name(*d, names))
+                    {
                         Some(name) => (Made::Class(name), args.clone()),
                         None => continue,
                     }
                 }
-                TyKind::Dyn(d, args) => match self.seed_def_name(*d) {
+                TyKind::Dyn(d, args) => match self.seed_def_name(*d, names) {
                     Some(name) => (Made::Iface(name), args.clone()),
                     None => continue,
                 },
@@ -201,11 +211,16 @@ impl Cx<'_> {
                 }
                 _ => continue,
             };
-            if let std::collections::btree_map::Entry::Vacant(e) = out.entry(self.type_key(t)) {
-                e.insert((what, parts.iter().map(|&p| self.type_key(p)).collect()));
+            if let std::collections::btree_map::Entry::Vacant(e) = out.entry(t.0) {
+                let of = parts.iter().map(|&p| self.seed_type_name(p, names));
+                e.insert((self.seed_type_name(t, names), what, of.collect()));
                 work.extend(parts);
             }
         }
-        out
+        // Of several of one name the first, which stands for them.
+        let mut seen = FxHashSet::default();
+        (out.into_values())
+            .filter(|(name, ..)| seen.insert(name.clone()))
+            .collect()
     }
 }

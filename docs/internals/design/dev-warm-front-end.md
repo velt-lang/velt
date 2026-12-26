@@ -149,9 +149,11 @@ own, which keeps the collector, to 5% over sixty edits.) So both have an end:
   counted than the last build from nothing counted. That second rule only stops growth: what the
   last build from nothing counted itself stays until the 50th.
 
-A start numbers the object literals of one interface, which have one name (`Ctx literal#0`), so that
-the next build of an unchanged program counts each as this one did. After an edit a number may be
-another literal's: it is then counted without need, if it is of the set's kind. `velt dev` compares the
+A start numbers definitions that share a name, such as the object literals of one interface
+(`Ctx literal#0`) and the interfaces made for literals of one shape (`boxing/seed/names.rs`), and lists the
+types lowering made in the order it made them. So the next build of an unchanged program counts each as
+this one did, and its code is the same, byte for byte. After an edit a number may be
+another definition's: it is then counted without need, if it is of the set's kind. `velt dev` compares the
 running program's objects by these names, so its seed has no numbers. And a check by units puts all
 of std's types in the table, so only types whose definitions a start's names mention are spelled
 (`boxing/seed/wanted.rs`).

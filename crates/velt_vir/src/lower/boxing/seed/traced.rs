@@ -7,6 +7,7 @@
 use rustc_hash::FxHashMap;
 use velt_sema::hir::{Def, DefId, TyId};
 
+use super::names::Names;
 use super::Boxing;
 use crate::lower::boxing::CycleKey;
 use crate::lower::{record, Cx};
@@ -56,14 +57,14 @@ impl TracedSeed {
 }
 
 impl Cx<'_> {
-    pub(super) fn traced_seed(&self, b: &Boxing) -> TracedSeed {
-        let ty = |t: &TyId| self.type_key(*t);
+    pub(super) fn traced_seed(&self, b: &Boxing, names: &Names) -> TracedSeed {
+        let ty = |t: &TyId| self.seed_type_name(*t, names);
         let tys = |ts: &[TyId]| ts.iter().map(ty).collect::<Vec<_>>();
         let mut envs: Vec<_> = (b.env_traced.whole(record::between()).iter())
             .filter_map(|(key, closures)| {
                 let key = match key {
                     CycleKey::Fixed(ps, r, t, rest) => KeyName::Fixed(tys(ps), ty(r), ty(t), *rest),
-                    CycleKey::Generic(d) => KeyName::Generic(self.seed_def_name(*d)?),
+                    CycleKey::Generic(d) => KeyName::Generic(self.seed_def_name(*d, names)?),
                 };
                 let closures = closures.iter().map(|(d, ts)| (self.def_name(*d), tys(ts)));
                 Some((key, closures.collect::<Vec<_>>()))

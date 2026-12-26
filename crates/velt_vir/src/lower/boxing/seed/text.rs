@@ -71,7 +71,7 @@ impl CountedSeed {
             let words = hooks.words().iter().map(|w| format!(" {w:x}"));
             let _ = writeln!(out, "h{}{}", *anywhere as u8, words.collect::<String>());
         }
-        for (name, (what, parts)) in made {
+        for (name, what, parts) in made {
             let class = match what {
                 Made::Class(name) | Made::Iface(name) => name.as_str(),
                 _ => "",
@@ -128,7 +128,7 @@ impl CountedSeed {
     /// The seed [`CountedSeed::to_text`] wrote; `None` for any other text, or one cut off.
     pub fn from_text(text: &str) -> Option<CountedSeed> {
         let mut seed = CountedSeed::default();
-        // The set names go into, and the type made last.
+        // The set names go into, and the name of the type that follows.
         let mut set: Option<&mut BTreeSet<String>> = None;
         let mut made: Option<String> = None;
         for line in text.lines() {
@@ -184,9 +184,9 @@ impl CountedSeed {
                         "F" => Made::Fn(rest == "1"),
                         _ => Made::Tuple,
                     };
-                    seed.made.insert(made.clone()?, (what, vec![]));
+                    seed.made.push((made.take()?, what, vec![]));
                 }
-                "p" => (seed.made.get_mut(made.as_ref()?)?.1).push(rest.to_string()),
+                "p" => seed.made.last_mut()?.2.push(rest.to_string()),
                 "i" => (seed.iface_tables).push((String::new(), rest.parse().ok()?, String::new())),
                 "I" => seed.iface_tables.last_mut()?.0 = rest.to_string(),
                 "J" => seed.iface_tables.last_mut()?.2 = rest.to_string(),
