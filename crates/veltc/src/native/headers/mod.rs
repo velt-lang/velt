@@ -15,6 +15,7 @@
 mod compare;
 mod constants;
 mod ctype;
+mod digest;
 mod fn_pointer;
 mod probe;
 mod record;
@@ -36,10 +37,11 @@ use vpm::PackageGraph;
 
 use compare::Shape;
 use ctype::Headers;
+use digest::file_digest;
 use record::{compare_record, library_record};
 use shape::shape;
 
-pub use constants::{inputs_hold, read as read_constants, Constants};
+pub use constants::{inputs_hold, read as read_constants, stamp_entry_holds, Constants};
 pub use std_check::{check_std, never_met};
 
 /// One `declare c` function to check: its name in C, what it passes, where it is.
@@ -62,7 +64,7 @@ struct Decl {
 /// records of them: a package built here passed the check, one fetched matched its record.
 pub type Checked = BTreeMap<PathBuf, BTreeMap<String, LibraryRecord>>;
 
-/// Build-stamp `file` entries for the package headers the checks in `checked` read, with what
+/// Build-stamp entries for the package headers the checks in `checked` read, with what
 /// they include: a build with nothing changed isn't checked again, so a changed header has to
 /// change the stamp. A header the package doesn't have (a registry archive ships none) is no
 /// input: an entry for it would never hold, and every build would compile again.
@@ -70,14 +72,9 @@ pub fn stamp_inputs(checked: &Checked, inputs: &mut Vec<String>) {
     for (root, libraries) in checked {
         for header in libraries.values().flat_map(|l| l.headers.keys()) {
             let file = root.join(header);
-            let Ok(bytes) = std::fs::read(&file) else {
-                continue;
-            };
-            inputs.push(format!(
-                "file {}\t{}",
-                vpm::probe::content_hash(&bytes),
-                vpm::relpath::absolute(&file).display()
-            ));
+            if file.is_file() {
+                inputs.push(constants::stamp_entry(&file));
+            }
         }
     }
 }
@@ -401,29 +398,6 @@ fn still_holds(remembered: &Path) -> Option<Vec<(PathBuf, String)>> {
             (file_digest(&file).as_deref() == Some(digest)).then(|| (file, digest.to_string()))
         })
         .collect()
-}
-
-/// The SHA-256 of a file's text, hex, in `\n` line endings: a checkout may have changed them,
-/// so an author's record still matches on another machine.
-fn file_digest(file: &Path) -> Option<String> {
-    let bytes = std::fs::read(file).ok()?;
-    let mut h = Sha256::new();
-    match bytes.contains(&b'\r') {
-        // Every check of a program with a C library hashes its headers: a text in one piece.
-        false => h.update(&bytes),
-        true => {
-            for line in bytes.split_inclusive(|b| *b == b'\n') {
-                match line.strip_suffix(b"\r\n") {
-                    Some(text) => {
-                        h.update(text);
-                        h.update(b"\n");
-                    }
-                    None => h.update(line),
-                }
-            }
-        }
-    }
-    Some(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
 fn check_decl(d: &Decl, h: &Headers, headers: &[String], windows: bool, diags: &mut Diagnostics) {
