@@ -329,7 +329,12 @@ impl<'p> Scan<'p, '_> {
                 self.source(Source::Inits(*def, Some(type_args.clone())));
             }
             E::Call { callee, args } => self.call(callee, args, e.ty),
-            E::Match { arms, .. } => arms.iter().for_each(|a| self.pattern(&a.pat)),
+            E::Match { scrutinee, arms } => {
+                if self.asks_tag(scrutinee.ty) {
+                    self.source(Source::Getter);
+                }
+                arms.iter().for_each(|a| self.pattern(&a.pat));
+            }
             _ => {}
         }
         children(e, &mut |x| self.value(x));
@@ -349,6 +354,19 @@ impl<'p> Scan<'p, '_> {
         };
         let name = a.fields.get(*index as usize).map(|f| f.name.as_str());
         tested.iter().any(|(_, _, f)| Some(f.as_str()) == name)
+    }
+
+    /// Does a `match` on a value of type `t` read the tag of the object it is a view of
+    /// (live_tags.rs)? A field of another object, which may be an accessor.
+    fn asks_tag(&self, t: TyId) -> bool {
+        let types = &self.p.types;
+        let t = match types.kind(t) {
+            TyKind::Option(x, _) => *x,
+            _ => t,
+        };
+        !self.p.object_views.tested.is_empty()
+            && matches!(types.kind(t), TyKind::Adt(d, _)
+                if matches!(self.p.def(*d), Def::Enum(e) if e.is_union))
     }
 
     /// May a value of type `t` be an array that is a view of a proxy ([`Scan::arrays`])?
