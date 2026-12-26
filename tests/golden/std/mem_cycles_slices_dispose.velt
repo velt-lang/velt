@@ -1,0 +1,72 @@
+// check: no leaks
+// check: also with VELT_THREADS=1
+// Disposes of garbage that run in the middle of a search in steps, whose program goes on replacing the
+// arrays that live objects share (#3119): each dispose runs once, and the live objects stay whole.
+import { cycles } from "velt/mem";
+
+class Box {
+  back: Box | null = null;
+  kids: Box[] = [];
+  constructor(public n: number) {}
+}
+
+let disposed = 0;
+
+class Pair {
+  other: Pair | null = null;
+  constructor(public n: number) {}
+  [Symbol.dispose](): void {
+    disposed++;
+  }
+}
+
+function pair(n: number): void {
+  const a = new Pair(n);
+  const b = new Pair(n);
+  a.other = b;
+  b.other = a;
+}
+
+/** New kids for `box`; the old array is held by `seen` too, for a while. */
+function change(box: Box, seen: Box[][], n: number): void {
+  const old = box.kids;
+  seen[n % seen.length] = old;
+  const kid = new Box(n);
+  kid.back = box;
+  box.kids = [kid, new Box(-n)];
+}
+
+function main(): void {
+  const live: Box[] = [];
+  for (let i = 0; i < 3000; i++) {
+    const box = new Box(i);
+    box.kids.push(new Box(i + 1));
+    live.push(box);
+  }
+  const seen: Box[][] = [[], [], [], [], [], [], [], []];
+  let pairs = 0;
+  let next = 1;
+  for (let round = 0; round < 12_000; round++) {
+    for (let i = 0; i < 4; i++) {
+      pair(round);
+      pairs++;
+    }
+    cycles.collect({ maxMs: 0 });
+    for (let i = 0; i < 6; i++) {
+      next = (next * 48_271) % 2_147_483_647;
+      change(live[next % live.length], seen, round);
+    }
+  }
+  cycles.collect();
+  let whole = true;
+  for (let i = 0; i < live.length; i++) {
+    const box = live[i];
+    whole = whole && box.n === i && box.kids.length > 0;
+    if (box.kids.length === 2) {
+      whole = whole && box.kids[0].back === box;
+    }
+  }
+  console.log("disposed", disposed === 2 * pairs, "whole", whole);
+}
+
+main();

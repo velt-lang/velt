@@ -36,6 +36,7 @@ import { fnAddress, noInline } from "velt/lang/intrinsics";
 import { free, ld, st, vat, vlen } from "./weak_mem";
 import { collect, collectCompacted } from "./cycles_collect";
 import { beginHold, endHold, heldOff } from "./cycles_holds";
+import { paced, share } from "./cycles_pace";
 import { step } from "./cycles_steps";
 import { addPause, pauseEnds, pauseStarts, setClock, statOf } from "./cycles_stats";
 import { dropSet, isEmpty, untrackAll } from "./cycles_walks";
@@ -170,6 +171,10 @@ function adoptFirst(obj: usize, desc: usize): void {
  */
 function due(set: usize): void {
   if (ld(set + ts.TS_BUSY) !== 0) {
+    return;
+  }
+  if (paced(set)) {
+    share(set);
     return;
   }
   const live = ts.compact(set);
