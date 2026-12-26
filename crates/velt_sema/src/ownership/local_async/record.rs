@@ -65,9 +65,9 @@ pub(crate) fn record_changed_captures(cx: &mut Ctx) {
         .map(DefId)
         .filter(|d| matches!(&cx.defs[d.0 as usize], Some(Def::Fn(f)) if !f.captures.is_empty()))
         .collect();
-    let lits = std::rc::Rc::new(super::targets::Literals::scan(cx));
+    let lits = super::WholeProgram::literals(cx);
     let keyed = super::keyed::keyed_fields(cx, &lits, &closures);
-    let fed = std::rc::Rc::new(super::fed::fed_fields(cx, keyed.keys().copied().collect()));
+    let fed = std::rc::Rc::new(super::WholeProgram::fed(cx, keyed.keys().copied()));
     let fed_sites = std::rc::Rc::new(keyed);
     // One for all of them: only whether there is a change is asked, and they call into the same
     // functions.
