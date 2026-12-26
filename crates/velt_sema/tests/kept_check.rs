@@ -168,6 +168,7 @@ fn canonical(mut p: Box<velt_sema::hir::Program>) -> String {
         assigned_objects,
         unset_fields,
         changes_held,
+        closure_changes,
         runs_code,
         code_written,
         glue_bodies
@@ -383,7 +384,7 @@ fn a_reload_of_a_longer_edit_moving_later_definitions_is_refused() {
     let names = [("main".to_string(), "parse".to_string())];
     let why =
         (kept.reload(&l.modules, l.root, &names, CheckOptions::default())).expect_err("refused");
-    assert!(why.contains("moves definitions"), "{why}");
+    assert!(why.contains("moves other definitions"), "{why}");
 }
 
 #[test]

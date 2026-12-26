@@ -96,7 +96,7 @@ impl Ctx<'_> {
             return Some(FnTypeSeeds::without_any_loose(seeds));
         }
         let at: Vec<Span> = (self.diags.iter())
-            .filter(|d| d.is_error())
+            .filter(|d| d.is_error() && !self.is_settled(d))
             .filter_map(|d| d.labels.first())
             .map(|l| l.span)
             .collect();

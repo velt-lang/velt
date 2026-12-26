@@ -11,7 +11,7 @@ import { fails, put } from "../registry/_packages";
 import { packageOf, PLAIN, World } from "./_world";
 
 /** An app that needs `velt/db/kv`, itself and through `lib`, locked before std had it. */
-async function world(): Promise<World, Error> {
+async function world(): Promise<World> throws Error {
   const w = new World();
   await w.publish("velt/db/kv", "1.0.0");
   await w.publish("velt/db/sql", "1.0.0");

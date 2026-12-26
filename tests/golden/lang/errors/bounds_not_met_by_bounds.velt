@@ -1,0 +1,29 @@
+// A type parameter whose bounds lack a field a call asks for, or have it of another type
+// (TypeScript's TS2345).
+function idOf<T extends { id: number }>(t: T): number {
+  return t.id;
+}
+function lacks<T extends { name: string }>(t: T): number {
+  return idOf(t);
+}
+function other<T extends { id: string; name: string }>(t: T): number {
+  return idOf(t);
+}
+function maybe<T extends { id?: number }>(t: T): number {
+  return idOf(t);
+}
+class Row {
+  name = "row";
+}
+function row<T extends Row>(t: T): number {
+  return idOf(t);
+}
+function free<T>(t: T): number {
+  return idOf(t);
+}
+class Store<T extends { id: number }> {
+  all: T[] = [];
+}
+class Names<T extends { name: string }> {
+  store = new Store<T>();
+}

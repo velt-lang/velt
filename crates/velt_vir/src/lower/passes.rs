@@ -122,11 +122,11 @@ pub(super) fn lower_program_kept<'h>(
 ) -> Kept<'h> {
     let mut types = hir.types.clone();
     let mut counted = boxing::Boxing::initial(Whole::new(hir));
-    let mut no_await_steps = false;
+    let mut no_await_steps = opts.counted_seed.is_some_and(|s| s.no_await_steps);
     let mut entry_no_steps = false;
     // Whether `no_await_steps` was told by a pass that found more counted types, before the
     // program was complete (`Cx::steps_unobserved`): the last pass has to agree.
-    let mut steps_guessed = false;
+    let mut steps_guessed = no_await_steps;
     let mut may_guess_steps = true;
     let mut handed = Handed::default();
     let mut may_sketch = true;
@@ -154,6 +154,7 @@ pub(super) fn lower_program_kept<'h>(
         let pass_start = std::time::Instant::now();
         let mut cx = Cx::new(Whole::new(hir), types, counted.clone());
         cx.find_rejecting();
+        cx.proxy_loaded = cx.find_proxy_class().is_some();
         let locs = std::mem::take(&mut handed).give(&mut cx);
         cx.cell_checks = opts.cell_checks;
         cx.heap_hooks = opts.heap_hooks;
@@ -161,6 +162,7 @@ pub(super) fn lower_program_kept<'h>(
         cx.target = opts
             .target
             .map_or_else(crate::c_abi::host_triple, str::to_string);
+        cx.executor_object = opts.executor_object || super::c_call::wasm32(&cx.target);
         cx.cpu_checks.no_extensions = opts.no_cpu_extensions;
         cx.native_threads = opts.native_threads.to_vec();
         cx.jit = opts.jit;
@@ -223,7 +225,7 @@ pub(super) fn lower_program_kept<'h>(
             continue;
         }
         let next = cx.close_boxing();
-        if next == counted && seeded && next.locks_may_follow_seed() {
+        if next == counted && seeded && cx.seed_outlived(&next) {
             return lower_program_kept(hir, &boxing::without_seed(opts), want_seed, keep);
         }
         if opts.asked.is_some() && (next != counted || cx.sketches()) {

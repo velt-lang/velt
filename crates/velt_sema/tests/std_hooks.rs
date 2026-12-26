@@ -45,6 +45,7 @@ const LOADS_ALL: &str = "import \"velt/lang/this_fn\";\nimport \"velt/lang/this_
     import \"velt/net/tls/fd_server\";\nimport \"velt/net/tls/fd_client\";\n\
     import \"velt/lang/hooks/json_replace\";\n\
     import \"velt/lang/hooks/timer_callback\";\n\
+    import \"velt/lang/hooks/class_statics\";\n\
     import \"velt/lang/hooks/proxy_literal\";\n\
     import \"velt/lang/hooks/json_revive\";\n\
     function main() {\n  const p = new Proxy({}, {});\n  const s = new Set<number>();\n  \
@@ -348,7 +349,7 @@ fn differs(p: &Program, qualified: &str, sig: &Sig) -> Option<String> {
         }
         (Def::Fn(f), Sig::Fn(s)) => (f, s),
         // A process static: a module constant `new Atomic<u64>(literal)` (no module state slot);
-        // one only the executor's object on WebAssembly shares, which the runtime never reads,
+        // one only the executor's object shares, which the runtime never reads,
         // may be an `Atomic<u32>` (velt_common `prebuilt::shares_static`).
         (Def::Global(g), Sig::ProcessStatic) => {
             use velt_common::std_hooks::prebuilt;
@@ -715,6 +716,7 @@ fn check_renamed(src: &str, renamed: &[(&str, &str)]) -> String {
         kept: &kept,
         prebuilt: None,
         known: None,
+        same: None,
     };
     let opts = velt_sema::CheckOptions::default();
     let gen = Default::default();
