@@ -90,6 +90,21 @@ pub(crate) fn leave_out_code(cx: &mut Ctx) {
     cx.units_walk.code_left_out = true;
 }
 
+/// A pass has taken bodies of the program out of `cx.defs` to change them: until it puts them back
+/// ([`put_bodies_back`]), a walk from the roots lacks what only they reach. What asks meanwhile gets
+/// the answer kept from before, which has it.
+pub(crate) fn bodies_taken(cx: &mut Ctx) {
+    cx.units_walk.bodies_taken = true;
+}
+
+/// The bodies a pass took are the program's again ([`bodies_taken`]).
+pub(crate) fn put_bodies_back(cx: &mut Ctx, bodies: Vec<(DefId, crate::hir::FnDef)>) {
+    for (d, f) in bodies {
+        cx.defs[d.0 as usize] = Some(crate::hir::Def::Fn(f));
+    }
+    cx.units_walk.bodies_taken = false;
+}
+
 /// The program's build erased its types (`crate::readonly::erase`): makes live in the walk kept
 /// what the types it met are now, and those definitions of the program ([`units_live_set`]).
 /// std's `ErrorOptions` is the object type `{ cause?: unknown }` in every body read from then on,
@@ -622,6 +637,8 @@ pub(crate) struct UnitsWalk {
     building: bool,
     /// The program's code is gone ([`leave_out_code`]): a walk from the roots finds next to nothing.
     code_left_out: bool,
+    /// [`walk_check`]: some of the program's bodies are out for a pass ([`bodies_taken`]).
+    bodies_taken: bool,
     /// While `units::glue` checks bodies one after another: those checked, of which the walk is told
     /// at the end ([`walk_bodies_again`]).
     pub(crate) checked: Option<Vec<DefId>>,
@@ -655,7 +672,7 @@ fn walk_units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {
                 super::constructs::mark_hook(cx, hook);
             }
             let more = walk_units_more(cx, w.seen);
-            if walk_check() && !cx.units_walk.code_left_out {
+            if walk_check() && !cx.units_walk.code_left_out && !cx.units_walk.bodies_taken {
                 let after = cx.lazy.clone();
                 cx.lazy = saved.clone();
                 let fresh = walk_units_program(cx, None);

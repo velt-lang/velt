@@ -77,6 +77,21 @@ fn a_check_s_walk_that_goes_on_ends_where_one_from_the_roots_does() {
     }
 }
 
+/// The check of a lock's callback has its body out of the program while it asks (which classes
+/// extend one): the answer kept has what only the callback calls, `WeakMap.set` here.
+#[test]
+fn a_walk_asked_for_while_a_body_is_out_keeps_what_it_calls() {
+    let dir = test_dir::TestDir::new();
+    let src = "class K { n: number = 1; }\nclass Box { ks: K[] = []; }\n\
+               const m = shared(new Mutex<Box>(new Box()));\nconst wm = new WeakMap<K, K>();\n\
+               const keep = new K();\nm.with((v) => { for (const k of v.ks) wm.set(k, keep); });\n";
+    std::fs::write(dir.path().join("main.velt"), src).unwrap();
+    let ran = velt(dir.path(), "check").output().unwrap();
+    let err = String::from_utf8_lossy(&ran.stderr);
+    assert_eq!(ran.status.code(), Some(1), "{err}");
+    assert!(err.contains("cannot use the weak collection"), "{err}");
+}
+
 /// An implementation is made late, for a type and an interface the walk has already: in a program
 /// with an error, which is the only thing the check says.
 #[test]

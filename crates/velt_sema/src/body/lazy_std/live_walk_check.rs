@@ -63,7 +63,7 @@ pub(super) fn check_same(
 /// is the one a walk that goes on finds now. It isn't where a pass changed a fact the walk asks for
 /// that `Facts` doesn't have.
 pub(super) fn check_kept(cx: &mut Ctx, set: &FxHashSet<DefId>) {
-    if cx.units_walk.code_left_out {
+    if cx.units_walk.code_left_out || cx.units_walk.bodies_taken {
         return;
     }
     let (walk, lazy, entries) = (cx.units_walk.clone(), cx.lazy.clone(), cx.entries.clone());
