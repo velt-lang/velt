@@ -1,0 +1,135 @@
+// check: no leaks
+// Plain objects on cycles behind a `Mutex` are given back, as a class's are.
+import { cycles } from "velt/mem";
+
+type Node = { id: number; next: Node | null; kids: Node[] };
+type Db = { root: Node | null; all: Node[] };
+
+// Released while shared, so it is in the set of the task that made it.
+function ring(id: number): Node {
+  const a: Node = { id, next: null, kids: [] };
+  const b: Node = { id, next: a, kids: [] };
+  a.next = b;
+  a.kids.push(b, a);
+  const same = a;
+  if (same.id < 0) {
+    console.log(same.id);
+  }
+  return a;
+}
+
+function change(d: Db): void {
+  if (d.all.length > 12) {
+    const c = d.all.splice(0, 5);
+    c[0]!.next = c[1]!;
+  }
+  d.root = d.all.length > 0 ? d.all[0]! : null;
+  for (const n of d.all) {
+    n.next = d.root;
+  }
+}
+
+function seeded(): Db {
+  const d: Db = { root: null, all: [] };
+  for (let i = 0; i < 9; i++) {
+    d.all.push(ring(i));
+  }
+  cycles.collect();
+  return d;
+}
+
+type Work = (m: shared<Mutex<Db>>, i: number) => number;
+
+// Made in the callback.
+const made: Work = (m, i) => {
+  m.with((d) => {
+    d.all.push(ring(i));
+    change(d);
+  });
+  return 1;
+};
+// Made before it, and taken along.
+const taken: Work = (m, i) => {
+  const n = ring(i);
+  cycles.collect();
+  m.with((d) => {
+    d.all.push(n);
+    change(d);
+  });
+  return 1;
+};
+// What the callback returns is a copy, on a cycle of its own.
+const returned: Work = (m, i) => {
+  const r = m.with((d) => {
+    const n = ring(i);
+    d.all.push(n);
+    change(d);
+    return n;
+  });
+  const same = r;
+  r.next = same;
+  cycles.collect();
+  return same.id === i ? 1 : 0;
+};
+
+async function work(m: shared<Mutex<Db>>, f: Work): Promise<number> {
+  let done = 0;
+  for (let i = 0; i < 200; i++) {
+    done += f(m, i);
+    ring(i);
+    cycles.collect();
+    if (i % 9 === 0) {
+      await Promise.resolve();
+    }
+  }
+  return done;
+}
+
+// Two locks, one in the other: the outer one is still held when the inner one is let go.
+async function nested(a: shared<Mutex<Db>>, b: shared<Mutex<Db>>): Promise<number> {
+  let done = 0;
+  for (let i = 0; i < 200; i++) {
+    a.with((d) => {
+      b.with((e) => {
+        e.all.push(ring(i));
+        change(e);
+      });
+      d.all.push(ring(i));
+      change(d);
+    });
+    cycles.collect();
+    done++;
+    if (i % 9 === 0) {
+      await Promise.resolve();
+    }
+  }
+  return done;
+}
+
+async function sum(tasks: Promise<number>[]): Promise<number> {
+  let n = 0;
+  for (const t of tasks) {
+    n += await t;
+  }
+  return n;
+}
+
+async function main(): Promise<void> {
+  for (const f of [made, taken, returned]) {
+    const m = shared(new Mutex(seeded()));
+    const tasks: Promise<number>[] = [];
+    for (let k = 0; k < 6; k++) {
+      tasks.push(spawn(work(m, f)));
+    }
+    console.log(await sum(tasks));
+  }
+  const a = shared(new Mutex(seeded()));
+  const b = shared(new Mutex({ root: null, all: [] } as Db));
+  const tasks: Promise<number>[] = [];
+  for (let k = 0; k < 6; k++) {
+    tasks.push(spawn(nested(a, b)));
+  }
+  console.log(await sum(tasks));
+}
+
+await main();

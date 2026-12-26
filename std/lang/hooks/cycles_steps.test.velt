@@ -5,6 +5,7 @@
 // `velt test std/`.
 import { describe, expect, it } from "velt/test";
 import { Set } from "velt/collections";
+import { fnAddress, rawAlloc, rawFree } from "velt/lang/intrinsics";
 import {
   cycleCollectAll,
   cycleHoldBegins,
@@ -14,14 +15,31 @@ import {
   cycleUntrack,
   ownSet,
 } from "velt/lang/hooks/cycles";
+import {
+  blockGroup,
+  blockLess,
+  blockLive,
+  dropBlocks,
+  traceBlocks,
+} from "velt/lang/hooks/cycles_blocks";
 import { DUE, STATE } from "velt/lang/hooks/cycles_due";
 import { beginHold, endHold, heldOff } from "velt/lang/hooks/cycles_holds";
 import { setOwnerSet } from "velt/lang/hooks/cycles_owner_sched";
-import { FIRST_THRESHOLD, TS_HOLDS, TS_RUN, joins, newSet } from "velt/lang/hooks/cycles_roots";
+import {
+  FIRST_THRESHOLD,
+  TS_HOLDS,
+  TS_LEFT,
+  TS_RUN,
+  TS_YOUNG,
+  compact,
+  dropRun,
+  joins,
+  newSet,
+} from "velt/lang/hooks/cycles_roots";
 import { dropSet } from "velt/lang/hooks/cycles_walks";
-import { step } from "velt/lang/hooks/cycles_steps";
-import { R_CANDIDATES } from "velt/lang/hooks/cycles_notes";
-import { ld, st64, vlen } from "velt/lang/hooks/weak_mem";
+import { YOUNG, step } from "velt/lang/hooks/cycles_steps";
+import { R_CANDIDATES, R_PHASE, SLICE } from "velt/lang/hooks/cycles_notes";
+import { ld, st, st64, vlen } from "velt/lang/hooks/weak_mem";
 import {
   clearsInDispose,
   count,
@@ -38,6 +56,8 @@ import {
   retain,
   setField,
   setUp,
+  traced,
+  tracedFreed,
 } from "velt/lang/hooks/cycles_test_objects";
 
 /** A ring of `n` objects, of the type with a dispose if `d`; a reference to its first one. */
@@ -51,6 +71,15 @@ function ring(n: i32, d: bool): usize {
   }
   setField(last, 0, retain(first));
   return first;
+}
+
+/** The slots a step looks at, and the rounds of changes that let searches with such steps end. */
+function slices(): [u64, i32, u32][] {
+  return [
+    [64, 400, 60],
+    [5, 1500, 20],
+    [1, 6000, 8],
+  ];
 }
 
 /** Makes `n` dead objects, each of which refers to itself: all of them join the set. */
@@ -67,6 +96,17 @@ function runSteps(): i32 {
     n++;
   }
   return n;
+}
+
+/** The runs of two blocks' trace glue: of the first, plus 100 for each of the second. */
+const GLUES = new Atomic<u64>(0);
+
+function firstGlue(obj: usize, visit: usize, ctx: usize): void {
+  GLUES.add(1);
+}
+
+function secondGlue(obj: usize, visit: usize, ctx: usize): void {
+  GLUES.add(100);
 }
 
 /** Pseudo-random numbers, the same at every run. */
@@ -200,48 +240,88 @@ describe("a collection in steps", () => {
     const before = live();
     let wrong = 0;
     let finished = 0;
-    for (let seed: u32 = 1; seed <= 60; seed++) {
-      const dice = new Dice(seed);
-      const roots: usize[] = [];
-      for (let i = 0; i < 24; i++) {
-        roots.push(ring(dice.roll(6) as i32 + 1, i % 3 === 0));
-      }
-      const each = dice.roll(12) + 1;
-      for (let k = 0; k < 400; k++) {
-        for (let c: usize = 0; c < each; c++) {
-          change(dice, roots, false);
+    for (const [slots, rounds, seeds] of slices()) {
+      SLICE.store(slots);
+      for (let seed: u32 = 1; seed <= seeds; seed++) {
+        const dice = new Dice(seed);
+        const roots: usize[] = [];
+        for (let i = 0; i < 24; i++) {
+          roots.push(ring(dice.roll(6) as i32 + 1, i % 3 === 0));
         }
-        if (!step(ownSet(), true)) {
-          finished++;
-        }
-        if (k % 20 === 0 && live() - before < reached(roots)) {
-          wrong++;
-        }
-        if (dice.roll(150) === 0) {
-          cycleCollectAll();
-          if (live() - before !== reached(roots)) {
+        const each = dice.roll(12) + 1;
+        for (let k = 0; k < rounds; k++) {
+          for (let c: usize = 0; c < each; c++) {
+            change(dice, roots, false);
+          }
+          if (!step(ownSet(), true, seed % 2 === 0)) {
+            finished++;
+          }
+          if (k % 20 === 0 && live() - before < reached(roots)) {
             wrong++;
           }
+          if (dice.roll(150) === 0) {
+            cycleCollectAll();
+            if (live() - before !== reached(roots)) {
+              wrong++;
+            }
+          }
         }
-      }
-      // What a search left is found by the next one.
-      runSteps();
-      runSteps();
-      if (live() - before !== reached(roots)) {
-        wrong++;
-      }
-      for (const o of roots) {
-        if (o !== 0) {
-          release(o);
+        // What a search left is found by the next one.
+        runSteps();
+        runSteps();
+        if (live() - before !== reached(roots)) {
+          wrong++;
         }
-      }
-      runSteps();
-      if (live() - before !== 0) {
-        wrong++;
+        for (const o of roots) {
+          if (o !== 0) {
+            release(o);
+          }
+        }
+        runSteps();
+        if (live() - before !== 0) {
+          wrong++;
+        }
       }
     }
+    SLICE.store(64);
+    expect(tracedFreed()).toBe(0);
     expect(wrong).toBe(0);
     expect(finished > 100).toBe(true);
+  });
+
+  it("looks at the new objects first, and at the older ones in the other passes", () => {
+    setUp();
+    cycleCollectAll();
+    const before = live();
+    const kept: usize[] = [];
+    for (let i: i32 = 0; i < 300; i++) {
+      kept.push(ring(4, i % 5 === 0));
+      release(kept[i]);
+      kept[i] = retain(kept[i]);
+    }
+    runSteps();
+    const old = live() - before;
+    // Garbage among the objects a search found live, and new garbage around them.
+    release(kept.pop()!);
+    for (let round = 0; round < 8; round++) {
+      for (let i: i32 = 0; i < 200; i++) {
+        const o = i % 2 === 0 ? ring(3, i % 7 === 0) : blockRing(9);
+        setField(o, 1, retain(kept[i]));
+        release(o);
+      }
+      while (step(ownSet(), true, true)) {}
+      expect(tracedFreed()).toBe(0);
+      const left = live() - before;
+      expect(left === old || left === old - 4).toBe(true);
+    }
+    // The other passes look at the older ones too.
+    runSteps();
+    expect(live() - before).toBe(old - 4);
+    for (const o of kept) {
+      release(o);
+    }
+    runSteps();
+    expect(live() - before).toBe(0);
   });
 
   it("frees dead rings through blocks, and keeps live ones", () => {
@@ -306,49 +386,193 @@ describe("a collection in steps", () => {
     expect(live() - before).toBe(0);
   });
 
+  it("looks at no block after a dispose that the program freed since", () => {
+    setUp();
+    cycleCollectAll();
+    const before = live();
+    const runs = disposed();
+    // Live objects with a block each, that something else holds too, and disposing garbage.
+    const holders: usize[] = [];
+    const seconds: usize[] = [];
+    for (let i = 0; i < 40; i++) {
+      const block = newBlock(newObj(0, 0, 0), 0, 0);
+      seconds.push(retain(block));
+      const o = newObj(block, 0, 0);
+      release(retain(o));
+      holders.push(o);
+      release(ring(2, true));
+    }
+    SLICE.store(4);
+    const set = ownSet();
+    let changed = false;
+    while (step(set, true)) {
+      const r = ld(set + TS_RUN);
+      if (!changed && r !== 0 && ld(r + R_PHASE) === 2) {
+        // The blocks are known to the search; the program gives them back.
+        changed = true;
+        for (let i = 0; i < 40; i++) {
+          setField(holders[i], 0, 0);
+          release(seconds[i]);
+        }
+      }
+    }
+    SLICE.store(64);
+    expect(changed).toBe(true);
+    expect(tracedFreed()).toBe(0);
+    expect(disposed() - runs).toBe(80);
+    expect(live() - before).toBe(40);
+    for (const o of holders) {
+      release(o);
+    }
+    runSteps();
+    expect(live() - before).toBe(0);
+  });
+
+  it("traces a block with its own glue where one of another type was before", () => {
+    const word = rawAlloc(8);
+    st64(word, 0);
+    const block = newBlock(0, 0, 0);
+    blockLess(word, block, fnAddress(firstGlue));
+    traceBlocks(word, 0, 0);
+    blockLive(word, block, fnAddress(secondGlue));
+    traceBlocks(word, 0, 0);
+    dropBlocks(word);
+    blockLess(word, block, fnAddress(firstGlue));
+    traceBlocks(word, 0, 0);
+    expect(blockGroup(word, block, fnAddress(secondGlue), 7)).toBe(7);
+    traceBlocks(word, 0, 0);
+    dropBlocks(word);
+    expect(GLUES.load()).toBe(202);
+    release(block);
+    // SAFETY: the word made above.
+    unsafe {
+      rawFree(word, 8);
+    }
+  });
+
   it("frees nothing the program can reach through blocks, whatever it changes", () => {
     setUp();
     let wrong = 0;
     let freed = 0;
-    for (let seed: u32 = 100; seed < 160; seed++) {
-      cycleCollectAll();
-      listNew();
-      const before = live();
-      const dice = new Dice(seed);
-      const roots: usize[] = [];
-      for (let i = 0; i < 24; i++) {
-        roots.push(blockRing(dice.roll(6) as i32 + 1));
-      }
-      const each = dice.roll(12) + 1;
-      for (let k = 0; k < 400; k++) {
-        for (let c: usize = 0; c < each; c++) {
-          change(dice, roots, true);
+    for (const [slots, rounds, seeds] of slices()) {
+      SLICE.store(slots);
+      for (let seed: u32 = 100; seed < 100 + seeds; seed++) {
+        cycleCollectAll();
+        listNew();
+        const before = live();
+        const dice = new Dice(seed);
+        const roots: usize[] = [];
+        for (let i = 0; i < 24; i++) {
+          const size = dice.roll(6) as i32 + 1;
+          roots.push(i % 4 === 0 ? ring(size, true) : blockRing(size));
         }
-        const was = live();
-        step(ownSet(), true);
-        freed += (was - live()) as i32;
-        if (k % 20 === 0 && live() - before < reached(roots)) {
-          wrong++;
-        }
-        if (dice.roll(150) === 0) {
-          cycleCollectAll();
-          if (live() - before < reached(roots)) {
+        const each = dice.roll(12) + 1;
+        for (let k = 0; k < rounds; k++) {
+          for (let c: usize = 0; c < each; c++) {
+            change(dice, roots, true);
+          }
+          const was = live();
+          step(ownSet(), true, seed % 2 === 0);
+          freed += (was - live()) as i32;
+          if (k % 20 === 0 && live() - before < reached(roots)) {
             wrong++;
           }
+          if (dice.roll(150) === 0) {
+            cycleCollectAll();
+            if (live() - before < reached(roots)) {
+              wrong++;
+            }
+          }
         }
-      }
-      for (const o of roots) {
-        if (o !== 0) {
-          release(o);
+        for (const o of roots) {
+          if (o !== 0) {
+            release(o);
+          }
         }
+        runSteps();
+        // Cycles of blocks alone stay: no collection frees them.
+        freeListed();
+        expect(live()).toBe(before);
       }
-      runSteps();
-      // Cycles of blocks alone stay: no collection frees them.
-      freeListed();
-      expect(live()).toBe(before);
     }
+    SLICE.store(64);
+    // The objects that cycles of blocks hold make the set's threshold larger.
+    dropSet(ownSet());
+    setOwnerSet(0);
+    expect(tracedFreed()).toBe(0);
     expect(wrong).toBe(0);
     expect(freed > 1000).toBe(true);
+  });
+
+  it("goes on when the program's objects join, not when the search's own do", () => {
+    setUp();
+    cycleCollectAll();
+    const before = live();
+    // Of each ring one object joins, and the search adds the other.
+    for (let i = 0; i < 70_000; i++) {
+      release(ring(2, false));
+    }
+    expect(STATE.get() & DUE).toBe(DUE);
+    // As a set that the last collection left large.
+    st(ownSet() + TS_LEFT, 0x20000);
+    cycleSafepoint();
+    expect(ld(ownSet() + TS_RUN) !== 0).toBe(true);
+    expect(live() < before + 140_000).toBe(true);
+    expect(STATE.get() & DUE).toBe(0);
+    runSteps();
+    cycleCollectAll();
+    expect(live() - before).toBe(0);
+  });
+
+  it("looks at no older object in the first pass, whatever was left in its slot", () => {
+    setUp();
+    cycleCollectAll();
+    const before = live();
+    const old = ring(5000, false);
+    SLICE.store(4);
+    for (const left of ["live", "counted", "noted"]) {
+      // Each object of the ring joins, and is looked at by a search.
+      cycleCollectAll();
+      release(retain(old));
+      runSteps();
+      if (left !== "live") {
+        compact(ownSet());
+      }
+      if (left === "noted") {
+        // A search that is given up after its first pass, which wrote a note into every slot.
+        while (step(ownSet(), true) && ld(ld(ownSet() + TS_RUN) + R_PHASE) === 0) {}
+        dropRun(ownSet());
+      }
+      // New objects that the program holds, each with a reference to the ring.
+      const held: usize[] = [];
+      for (let i = 0; i < 40; i++) {
+        const o = newObj(0, 0, 0);
+        setField(o, 1, retain(old));
+        release(retain(o));
+        held.push(o);
+      }
+      st(ownSet() + TS_YOUNG, 0);
+      let most: u64 = 0;
+      let phase: usize = 0;
+      do {
+        const was = traced();
+        step(ownSet(), true, true);
+        most = traced() - was > most ? traced() - was : most;
+        const r = ld(ownSet() + TS_RUN);
+        phase = r === 0 ? 0 : ld(r + R_PHASE);
+      } while (phase === YOUNG);
+      expect(most > 0).toBe(true);
+      expect(most <= 64).toBe(true);
+      runSteps();
+      for (const o of held) {
+        release(o);
+      }
+      expect(live() - before).toBe(5000);
+    }
+    SLICE.store(64);
+    release(old);
+    runSteps();
+    expect(live() - before).toBe(0);
   });
 
   it("keeps a ring the program gets back between two steps, at whichever step", () => {

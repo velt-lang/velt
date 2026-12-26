@@ -127,6 +127,9 @@ impl FnLower<'_, '_> {
     /// Release the parts of the value at `place` (the structural step behind `Glue::Drop`).
     pub(super) fn drop_expand(&mut self, place: &Place, ty: TyId) {
         if self.cx.boxed(ty) {
+            if self.cx.tracked_class(ty) {
+                return self.drop_tracked_box(place, ty);
+            }
             return self.drop_boxed(place, ty, |lw, v| lw.drop_inline(v, ty));
         }
         match self.cx.kind(ty) {

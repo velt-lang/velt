@@ -1,6 +1,6 @@
 pair 10000
 itself 5000
-array 5000
+array 10000
 unknown 10000
 map 15000
 object 5000

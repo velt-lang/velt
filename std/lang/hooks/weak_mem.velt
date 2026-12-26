@@ -297,6 +297,27 @@ export function vpush(v: usize, x: usize): usize {
   return v;
 }
 
+/** An empty vector with room for `cap` items. */
+export function vroom(cap: usize): usize {
+  const n = alloc(V_ITEMS + cap * W);
+  st(n + V_CAP, cap);
+  return n;
+}
+
+/** The vector `v` with room for `more` items after its last: the vector, which may have moved. */
+export function vfits(v: usize, more: usize): usize {
+  const len = ld(v + V_LEN);
+  const cap = ld(v + V_CAP);
+  if (len + more <= cap) {
+    return v;
+  }
+  const n = vroom(len + more > cap * 2 ? len + more : cap * 2);
+  copy(n + V_ITEMS, v + V_ITEMS, len * W);
+  st(n + V_LEN, len);
+  free(v);
+  return n;
+}
+
 @noInline
 function vgrowPush(v: usize, x: usize): usize {
   const n = vmake(v === 0 ? 4 : ld(v + V_CAP) * 2);

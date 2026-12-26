@@ -57,7 +57,7 @@ export const CH_BIAS: usize = 16;
 export const CH_SLOTS: usize = 32;
 
 /** A chunk's slots, with the header's (4 KiB), a divisor of `SEGMENT`. */
-const CHUNK: usize = 256;
+export const CHUNK: usize = 256;
 /** From a chunk to the end of its slots. */
 export const CH_END: usize = CHUNK * SLOT;
 

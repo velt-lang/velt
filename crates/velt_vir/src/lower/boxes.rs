@@ -7,6 +7,7 @@
 use velt_sema::hir::TyId;
 
 use super::array_view::ViewSync;
+use super::glue::Glue;
 use super::operand::proj;
 use super::FnLower;
 use crate::vir::{Operand, Place, Proj, Rvalue, Ty};
@@ -70,10 +71,48 @@ impl FnLower<'_, '_> {
         let weak = self.cx.weak_capable(t);
         self.release_of(p, t, weak, |lw| {
             inner(lw, &value);
-            lw.counted_free(q, payload);
+            lw.box_free(q, payload, t);
         });
         self.goto(done);
         self.switch_to(done);
+    }
+
+    /// [`Self::drop_boxed`] of a type the cycle collector tracks: its last release is a call, so that the
+    /// others, a count and two tests, are inlined where a value is released (bench: a loop that reads
+    /// arrays of a shared object).
+    pub(super) fn drop_tracked_box(&mut self, place: &Place, t: TyId) {
+        self.release_box(place, t, |lw, p| lw.drop_box_apart(p, t));
+    }
+
+    /// Releases the box at `place` of type `t`: `last` has the last reference to it.
+    pub(super) fn release_box(
+        &mut self,
+        place: &Place,
+        t: TyId,
+        last: impl FnOnce(&mut Self, Operand),
+    ) {
+        let p = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place.clone())));
+        let done = self.new_block();
+        let nn = self.non_null(p.clone());
+        self.when(nn, done);
+        let (q, weak) = (p.clone(), self.cx.weak_capable(t));
+        self.release_of(p, t, weak, |lw| last(lw, q));
+        self.goto(done);
+        self.switch_to(done);
+    }
+
+    /// The value of the box `p` of the tracked type `t` dropped and the box freed.
+    pub(super) fn drop_box_apart(&mut self, p: Operand, t: TyId) {
+        self.call_glue(Glue::TrackedBoxDrop, t, vec![p]);
+    }
+
+    /// Frees the box `p` of type `t`, its value dropped: out of its owner's tracked set first, when it
+    /// joined one.
+    pub(super) fn box_free(&mut self, p: Operand, payload: Ty, t: TyId) {
+        if self.cx.tracked_class(t) {
+            self.untrack(p.clone());
+        }
+        self.counted_free(p, payload);
     }
 
     /// Deep copy of a boxed value at `src` into `dst`: a new box whose inline value is copied

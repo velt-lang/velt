@@ -53,6 +53,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::std_hooks::HookSet;
 use velt_sema::hir::{DefId, TyId};
 
+use super::cycles::Seeded;
 use super::seed_envs::{env_types, SeedEnv};
 use super::seed_made::Made;
 use super::set_kinds::{Holds, HoldsDefs};
@@ -126,7 +127,7 @@ struct ProxySeed {
 /// What each of [`CountedSeed::types`] decides about values of its types, for
 /// [`CountedSeed::representation_change`]; `None`: nothing live values carry (`interior` only
 /// changes which parameters are `noalias`, decided per version).
-const TYPE_SETS: [Option<&str>; 8] = [
+const TYPE_SETS: [Option<&str>; 9] = [
     Some("counted"),
     None,
     Some("held by identity as an interface"),
@@ -135,6 +136,7 @@ const TYPE_SETS: [Option<&str>; 8] = [
     Some("an `RwLock` value"),
     Some("counted under an `RwLock`"),
     Some("an overload set with its function"),
+    Some("cycle-capable (released through the cycle collector)"),
 ];
 
 /// Which of [`CountedSeed::defs`] are the cycle-capable class hierarchies.
@@ -432,7 +434,8 @@ impl Cx<'_> {
             .map(|(d, i, t)| (d, i, self.type_key(t)))
             .collect();
         tables.sort();
-        let traced = built_classes.whole(o).iter();
+        let tracked = cycles.0.iter().flat_map(|c| c.walked_boxes.iter());
+        let traced = built_classes.whole(o).iter().chain(tracked);
         let traced = traced.chain(iface_traced.whole(o).values().flatten().map(|(_, t)| t));
         let held = held.chain(proxy_traced.all(o)).chain(traced).copied();
         let made = self.made_types(held.chain(env_types(env_traced.whole(o))));
@@ -447,6 +450,7 @@ impl Cx<'_> {
                 types(&mut lock_values.all(o)),
                 types(&mut lock_boxes.all(o)),
                 types(&mut set_fns.all(o)),
+                types(&mut cycles.0.iter().flat_map(|c| c.walked_boxes.iter())),
                 types(&mut record_views.all(o)),
                 types(&mut frozen_arrays.all(o)),
                 types(&mut tuple_views.all(o)),
@@ -534,11 +538,11 @@ impl Cx<'_> {
         b.lock_values.extend(t(5, Holds::Any));
         b.lock_boxes.extend(t(6, Holds::Boxed));
         b.set_fns.extend(t(7, Holds::Object));
-        b.record_views.extend(t(8, Holds::Record));
-        b.frozen_arrays.extend(t(9, Holds::Array));
-        b.tuple_views.extend(t(10, Holds::Tuple));
-        b.record_shaped.extend(t(11, Holds::Record));
-        b.direct_fns.extend(t(12, Holds::Function));
+        b.record_views.extend(t(9, Holds::Record));
+        b.frozen_arrays.extend(t(10, Holds::Array));
+        b.tuple_views.extend(t(11, Holds::Tuple));
+        b.record_shaped.extend(t(12, Holds::Record));
+        b.direct_fns.extend(t(13, Holds::Function));
         let named_defs = |names: Option<&BTreeSet<String>>, what: HoldsDefs| -> Vec<DefId> {
             (names.into_iter().flatten())
                 .filter_map(|n| defs.get(n))
@@ -549,7 +553,7 @@ impl Cx<'_> {
         };
         // Found again whole by every pass that needs them (weak.rs `close_weak`).
         if self.collects_cycles() {
-            let mut built = t(13, Holds::Class);
+            let mut built = t(14, Holds::Class);
             built.sort_by_key(|t| t.0);
             b.built_classes.set(built);
             let mut tables: FxHashMap<DefId, Vec<(u32, TyId)>> = FxHashMap::default();
@@ -574,12 +578,18 @@ impl Cx<'_> {
         b.lock_roots.extend(d(3, HoldsDefs::Roots));
         b.any_held.extend(d(5, HoldsDefs::Roots));
         let cycle_roots = d(CYCLE_CAPABLE, HoldsDefs::Roots);
-        if !cycle_roots.is_empty() {
+        let cycle_boxes = t(8, Holds::Boxed);
+        if !cycle_roots.is_empty() || !cycle_boxes.is_empty() {
             let cycles = b.cycles.0.get_or_insert_with(Default::default);
             cycles.walked.extend(cycle_roots.iter().copied());
             cycles.any_walked |= seed.any_walked;
             // Every pass finds the set anew (`Cx::cycle_analysis`), and keeps these.
-            cycles.seeded = (cycle_roots.into_iter().collect(), seed.any_walked);
+            cycles.walked_boxes.extend(cycle_boxes.iter().copied());
+            cycles.seeded = Seeded {
+                roots: cycle_roots.into_iter().collect(),
+                boxes: cycle_boxes.into_iter().collect(),
+                any: seed.any_walked,
+            };
             cycles.runs_code |= seed.collections_run_code;
         }
         let flags: [&mut Known<bool>; FLAG_COUNT] = [

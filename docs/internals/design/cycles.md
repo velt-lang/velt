@@ -251,8 +251,8 @@ already (the compiler decides, `weak` opts a type out), and the 3% gate covers i
 
 **An incremental collector with bounded pauses.** It needs a write barrier on every pointer store
 of a cycle-capable type, a cost on the hot path of every such program instead of only at
-collections, and a far larger runtime. A program that cannot wait for a whole collection asks for
-one in steps instead ("A collection in steps" below), which needs no barrier: its search only
+collections, and a far larger runtime. The collections of a large set run in steps instead, and a
+program can ask for them ("A collection in steps" below), which needs no barrier: the search only
 guesses, and each group it finds is checked in one go.
 
 **Keeping resurrected objects** (CPython's PEP 442: run the disposes, look again, keep the
@@ -316,8 +316,18 @@ garbage: the first release that leaves an object shared adds it to the set, and 
 is alive. A tree of 1,000,000 objects with a link to the parent takes 3.5 times the instructions to
 build, twice the time and 23% more memory (#6963).
 
+**Object types and arrays.** The boxes of an object type or an array type are tracked as objects of a
+class are (`Cx::cycle_box`), for the cycles on which no tracked class lies: one that has a tracked class
+is found by its object, so a graph of class objects pays nothing for its arrays. A literal's fields are
+given values that exist already, so a cycle of object types alone needs a link written later: a type is
+tracked only where code assigns such a field, by its name or by a key known only at run time
+(`cycles_walked.rs` `links_later`). A tracked box's last release is a call (`FnLower::drop_box_apart`),
+so that the others stay short in line. A collection that is due starts at a literal of a tracked type
+too, but not in a program whose drops may run code of its own (`Cx::own_code_in_drops`): sema takes a
+literal as running none, so there it waits for the next `new` of a tracked class or the task's end.
+
 A tracked class also has to lie on a cycle the collector can walk, one of links its trace glue reports
-between classes it traces (`boxing/cycles_walked.rs`). The type graph has more: a class whose only way
+between types it traces (`boxing/cycles_walked.rs`). The type graph has more: a class whose only way
 back to itself is a closure would cost at every release and free nothing.
 A cycle also needs an object that got a reference after it was made: a proxy's target, and the values
 an array's method was bound to, are older than the object that holds them, so those alone close none
@@ -333,8 +343,8 @@ an iterator helper (`src.keys().map(f)`), whose class holds closures it was made
 until one is stored where its closure finds it (`this.walk = src.keys().map((k) => this.size(k))`).
 
 Sema decides whether a program has the collector at all, before lowering knows which classes are
-counted (`lazy_std/live_counted.rs`, `Construct::Cycles`): where a live class lies on a cycle of
-classes by the types of their fields, or leads to one. Its edges are the same links, so a program
+counted (`lazy_std/live_counted.rs`, `Construct::Cycles`): where a live class or object type lies on a cycle
+of such types by their fields, or leads to one. Its edges are the same links, so a program
 whose classes hold one another in one direction only, or hold callbacks, loads,
 checks and links nothing of the collector. A dynamic value leads to every class that live code puts
 into one (`Lazy::dyn_held`), so a program has the collector too when such a class, or one it leads to,
@@ -487,7 +497,8 @@ freed.* A wrong "external" only keeps garbage; it never frees a live block.
 
 **A collection** is due when the objects that joined a set since its last collection reach the
 set's threshold: twice what the last collection left, at least 4,096, so a long-lived graph is
-traversed a bounded number of times however long it lives.
+traversed a bounded number of times however long it lives. A large set is collected in slices ("A
+collection in steps").
 
 *A release never collects.* It may be one of a drop, whose object still lists the fields it freed,
 or of a container's change (`Map.clear`, a replaced record), whose live owner still reaches what it
@@ -576,8 +587,9 @@ task collects (#6206):
 
 The search (`cycles_steps.velt`) looks at 64 objects a step, with the passes of a whole collection:
 move the set's objects down and note their counts, subtract the references among them, mark what is
-left with references and all it reaches, list the rest, join those that refer to each other into
-groups. The notes are in the slots, where a whole collection keeps its counts. The program runs
+left with references and all it reaches, go over the rest, join those that refer to each other into
+groups. Most garbage is in small groups, up to 64 objects: such a group is gathered, counted and freed when
+that pass meets its first object, all in one step (`cycles_candidates.velt`). The notes are in the slots, where a whole collection keeps its counts. The program runs
 between two steps and may change any of this, so **the search decides nothing**: a reference it
 subtracted may be gone, an object it marked may be garbage by now, one it listed may be live. Each
 group is then counted again from the objects as they are (`cycles_group.velt`), less the references
@@ -586,6 +598,28 @@ before the program runs on, in the three passes above. This is sound whatever th
 an object is freed only if every reference to it is from objects freed with it. It is also complete:
 garbage is not reached by the program, so nothing changes it while the search looks, and what became
 garbage later is found by the next search. An object that joins meanwhile takes no part.
+
+**A large set** (where the last collection left 131,072 objects or more) is
+always collected in steps (`cycles_pace.velt`), so no `new` waits for all of it: whole, a set with
+1,000,000 live objects took 160 ms. Once it is due, the search does a share of its work each time 256
+more objects joined, 16 slots looked at for each: about 0.03 ms; the longest
+pause of a set with 1,000,000 live objects was 1.4 to 3.6 ms. So the program's own pace sets
+the collector's, without a clock, and the search is over before the set grew by half again. It starts at five
+quarters of the threshold: the later, the more garbage one search finds, for a little more memory.
+When the first pass over the whole set finds that most of what joined is freed already, the search ends there, as the whole
+collection isn't made then.
+
+Its first pass looks only at the objects that joined since the last search (`cycles_young.velt`): most
+garbage is among them. A step takes the next 64 slots, and the new objects those lead to, as one group:
+it counts the references to each from outside the group and frees those with none. Only members of the group are followed (their notes
+have a range of their own, `OWN`), so what a live member leads to makes no step longer. After the pass the
+set holds what is left; where it did not grow by its threshold, the collection ends there: what joined
+was freed, by the pass or by its count. The other passes follow where it grew, which garbage among the older objects makes
+it do. After a pass that freed less than half of what it looked at the next 7 searches begin without it.
+
+The next share comes when another 256 objects of the program's joined. Those that the search itself adds don't count,
+or one search would run within a few allocations. A smaller set is collected whole, which holds the
+program up for 12 to 45 ms where it has more than about 100,000 objects, and takes less time in all where the set really grew.
 
 A search ends early when a collection of the whole set starts, or the set is given up at its task's
 end. The bound is on the search, not on a group: a dead ring of 100,000 objects is counted and freed in one
@@ -634,21 +668,25 @@ Trace glue then visits what a dynamic value holds as a field of that type; elsew
 and the tables are as they were.
 
 **What stays allocated.** A collection frees a cycle whose every link is a field, an array, a map, a
-record, a tuple, a dynamic value or an object of an object type between objects of tracked classes, once one of those
-objects was released while shared. These cycles are not freed yet (#3119 step D):
+record, a tuple, a dynamic value or an object of an object type, with an object of a tracked class, object
+type or array type on it, once one of those was released while shared. These cycles are not freed yet (#3119 step D):
 
 | Cycle through | Why |
 |---|---|
-| shared arrays, records or objects of object types only (`const o: Obj = { next: null }; o.next = o`), also when an object of a tracked class hangs off the cycle or holds it | they are in no set, so no collection starts from them, and one that frees their holder leaves them |
-| objects of a tracked class, when only a block of the cycle was released while shared (`return a.kids` out of the function that made the cycle, and the array dropped later; `const a = new A(() => a.n)`, where the variable the closure captured holds the object and nothing else ever did) | as above: no member joined a set |
-| closures and the variables they capture alone (`let f = () => f()`), without an object of a tracked class | as for arrays: no collection starts from them |
+| a map or a record only (`m.set("self", m)` on a `Map<string, any>`), a tuple, or an object type with a dispose, where no object of a tracked type is on the cycle | they are in no set, so no collection starts from them |
+| an array of a cycle of class objects that came from another task, when it is what is released last (`const xs = await spawn(f()); // xs[0].kids is xs`) | the objects are in no set yet, and the array's type is tracked only for cycles without a tracked class |
+| object types and arrays alone, where the link that closes the cycle is written into a tuple a field holds (`a.pair[0] = a`) or into a collection of its own (`a.set.add(a)`), and no field of the type is given another value | `links_later` looks at fields only, so the type is not tracked |
+| arrays alone through dynamic elements (`const a: any[] = []; a.push(a)`) | the array of an `any` has no type of its own that lies on the cycle |
+| objects of a tracked type, when only a block of the cycle was released while shared (`return a.kids` out of the function that made the cycle, and the array dropped later; `const a = new A(() => a.n)`, where the variable the closure captured holds the object and nothing else ever did) | as above: no member joined a set |
+| closures and the variables they capture alone (`let f = () => f()`), without an object of a tracked type | no collection starts from them |
 | a class whose dispose is also called explicitly or may keep `this`, and every class of its hierarchy | not tracked: its objects change their table when the dispose has run (`dispose_keeps.rs`) |
 | a function in an `any` | its trace glue reports nothing here |
 | a field of an interface type nothing reads, holding an object of a class the program never shares (`im.back = b; b.q = im`) | the class is not counted, so its value is in a box of the interface value's own, which `trace_iface` leaves out; once the program reads the field the class is counted and the cycle is freed |
 | a promise | its frame is not traced |
 | a generator object (`a.g = gen(a)`) | not tracked |
-| objects a `Mutex` or an `RwLock` holds when their cycle is dropped | they are in no set, as another task may change them next |
-| a lock-set or freezable class, one whose objects are a weak map's keys or values, and every class such a one refers to, through others too | its count word carries other marks |
+| a large cycle behind a lock, dropped by a callback that may reach tracked objects outside the lock, or by one a panic leaves | the search of that callback's own set is bounded, and after a panic there is none |
+| a cycle behind a lock with an object whose drop may run code of the program | no such code runs in a search under a lock |
+| a lock-set or freezable class, one whose objects are a weak map's keys or values, and every class such a one refers to, through others too; an object type or an array type that the value of an `RwLock` holds | its count word carries other marks |
 
 **In std.** The collector is written in std next to the weak core it generalizes
 (`std/lang/hooks/weak*.velt`), not in `velt_rt`. Lowering reaches it through std hooks, as it
@@ -841,7 +879,8 @@ its own slots but may be given copies of its keys. Mapping `weak` fields as tran
 | Tracked, in a collection | its share of the traversal: trace, its slot's count, the frees |
 
 A collection's pause is proportional to the graph reachable from its roots, not to the heap, and
-only the collecting task waits; it is not bounded by a constant. A large long-lived structure of
+only the collecting task waits. A large set's is spread over many short ones, all but the freeing of
+one large group. A large long-lived structure of
 a cycle-capable type (a tree with parent pointers) is traversed whenever one of its objects is a
 root; a back reference made `weak` takes the type out of the set when no other field closes a
 cycle (a stream's connection; a tree's `children` still do), and the lint says where. Every

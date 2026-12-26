@@ -1,0 +1,92 @@
+// velt/lang/hooks (internal): the collections of a large tracked set (docs/internals/design/cycles.md
+// "A collection in steps"): one that is due by itself (cycles.velt `cycleCollectDue`) runs as a search
+// in steps, a share of it each time the program's objects filled another chunk of the set, so
+// that no single `new` waits for all of it. What the program makes sets the pace. The search begins with
+// the objects that are new, and is over with them where most of those were garbage (cycles_young.velt).
+
+import { ld } from "./weak_mem";
+import { CHUNK } from "./cycles_slots";
+import { DUE, STATE } from "./cycles_due";
+import { COMPACT, GROUPS, YOUNG, step } from "./cycles_steps";
+import { R_FREED, R_HELD, R_JOINS, R_PHASE } from "./cycles_notes";
+import * as ts from "./cycles_roots";
+
+/**
+ * The objects the last collection left in a set that make it large. A smaller one is collected whole, which
+ * takes less time in all where its garbage is among the older objects, however much of it there is.
+ */
+const LARGE: usize = 0x20000;
+
+/**
+ * The slots a share looks at for each object that joined. A search goes over the slots of a set in
+ * four passes and once over what is live, about five for each, and frees the garbage: it is over
+ * before the set grew by half again.
+ */
+const PACE: usize = 16;
+
+/**
+ * A large set's search starts at this many quarters of its threshold: its pauses don't grow with the
+ * garbage, and the later it starts, the more it finds.
+ */
+const LATER: usize = 5;
+
+/** What each object that is freed costs, in slots looked at. */
+const FREE: usize = 4;
+
+/** Is `set` collected in steps: large, or in the middle of a search? */
+export function paced(set: usize): bool {
+  return ld(set + ts.TS_RUN) !== 0 || ld(set + ts.TS_LEFT) >= LARGE;
+}
+
+/**
+ * A chunk of objects joined `set`, which is due: the search's next share, or its first. The objects that
+ * the search made join don't make it due again: the next share waits for the program's.
+ */
+export function share(set: usize): void {
+  search(set);
+  STATE.set(STATE.get() & ~DUE);
+}
+
+function search(set: usize): void {
+  if (ld(set + ts.TS_RUN) === 0 && ts.joins(set) * 4 < ld(set + ts.TS_THRESHOLD) * LATER) {
+    return;
+  }
+  let work = CHUNK * PACE;
+  while (true) {
+    const r = ld(set + ts.TS_RUN);
+    const phase = r === 0 ? YOUNG : ld(r + R_PHASE);
+    const freed = r === 0 ? 0 : ld(r + R_FREED);
+    if (!step(set, true, true)) {
+      return;
+    }
+    const now = ld(set + ts.TS_RUN);
+    if (phase === COMPACT && r !== 0 && ld(now + R_PHASE) === COMPACT + 1 && fewLeft(set, now)) {
+      return;
+    }
+    const looked: usize = phase === GROUPS ? 16 : 64;
+    const all = ld(now + R_FREED);
+    const cost = looked + FREE * (all > freed ? all - freed : 0);
+    if (cost >= work) {
+      return;
+    }
+    work -= cost;
+  }
+}
+
+/**
+ * The first pass is over, so what the set holds is known: when most of what joined is freed already, it
+ * did not grow by its threshold, the search ends here and the joins count from its growth
+ * (cycles.velt `due`).
+ */
+function fewLeft(set: usize, r: usize): bool {
+  const held = ld(r + R_HELD);
+  const left = ld(set + ts.TS_LEFT);
+  const grown = held > left ? held - left : 0;
+  if (grown >= ld(set + ts.TS_THRESHOLD)) {
+    return false;
+  }
+  const since = ts.joins(set) - ld(r + R_JOINS);
+  ts.dropRun(set);
+  ts.setJoins(set, grown + since);
+  return true;
+}
