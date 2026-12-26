@@ -1,0 +1,62 @@
+// An optional `any` or `unknown` field of a spread's source over an earlier value of the literal:
+// where the source lacks it, the earlier value stays (#7404).
+
+type T = { f?: any; u?: unknown; n?: number };
+
+let calls = 0;
+const pick = (t: T): T => {
+  calls++;
+  return t;
+};
+
+const after = (a: T, c: T): T => ({ f: undefined, u: 0, ...a, ...c });
+const run = (a: T, c: T): T => ({ f: undefined, u: calls, ...a, ...pick(c) });
+const set = (a: T, c: T): T => ({ ...c, f: a.f, ...pick(c) });
+const maybe = (a: T, c: T | undefined): T => ({ f: "first", ...a, ...c, n: 1 });
+const untyped = (a: T, c: T) => ({ f: "first", ...a, ...c });
+const last = (a: T, c: T): T => ({ ...a, ...pick(c), f: "last" });
+
+class Fields {
+  f?: any;
+  n = 7;
+}
+
+const instance = (c: Fields): T => ({ f: "over", ...c });
+
+const values: T[] = [
+  { f: [1, 2], u: "u" },
+  { f: undefined, u: undefined },
+  { f: null, u: null },
+  { n: 5 },
+];
+
+function show(name: string, r: T): void {
+  console.log(name, "f" in r, r.f, "u" in r, r.u, r.n);
+}
+
+for (const a of values) {
+  for (const c of values) {
+    show("after", after(a, c));
+    show("run", run(a, c));
+    show("set", set(a, c));
+    show("maybe", maybe(a, c));
+    show("untyped", untyped(a, c));
+    show("last", last(a, c));
+  }
+  show("missing", maybe(a, undefined));
+}
+show("instance", instance(new Fields()));
+
+const behind = new Proxy<T>(
+  { n: 1 },
+  {
+    get(o, k, r) {
+      if (k === "no") {
+        throw new RangeError("no");
+      }
+      return Reflect.get(o, k, r);
+    },
+  },
+);
+show("proxy", after(values[0]!, behind));
+show("proxy run", run(values[0]!, behind));
