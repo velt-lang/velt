@@ -127,6 +127,7 @@ export class BTreeMap<K extends Comparable<K>, V> implements Iterable<[K, V]> {
     }
     const win = windowOf(key);
     const leaf = this.p.findLeaf(key, win);
+    const path = this.p.paths;
     const s = leafFind(this.p, leaf, key, win);
     if (s == NO_SLOT) {
       return false;
@@ -136,7 +137,7 @@ export class BTreeMap<K extends Comparable<K>, V> implements Iterable<[K, V]> {
     if (live) {
       this.p.hold((leaf as usize) * F + s);
     }
-    removeAt(this.p, leaf, s);
+    removeAt(this.p, leaf, s, path);
     if (edge || this.p.size == 0) {
       afterRemove(this.p);
     }
@@ -328,7 +329,13 @@ export class BTreeMap<K extends Comparable<K>, V> implements Iterable<[K, V]> {
   /** The entries with `from <= key < to`, in key order. */
   range(from: K, to: K): [K, V][] {
     const out: [K, V][] = [];
-    if (this.p.size == 0 || from.compareTo(to) >= 0) {
+    if (this.p.size == 0) {
+      return out;
+    }
+    const edits = this.p.edits;
+    const none = from.compareTo(to) >= 0;
+    this.p.unchangedSince(edits);
+    if (none) {
       return out;
     }
     const win = windowOf(from);

@@ -29,6 +29,17 @@ extend<K extends Comparable<K>, V> Pool<K, V> {
     }
   }
 
+  /**
+   * After the compares of a `set` or `delete`: the recorded descent is still its own, number `path`.
+   * A `compareTo` that sets a key there is, or deletes one there isn't, leaves the keys as they were
+   * and records a descent of its own.
+   */
+  ownPath(path: u64) {
+    if (this.paths != path) {
+      panic("Error: a key's compareTo changed the BTreeMap that called it");
+    }
+  }
+
   /** The wide word (`inlineQuad`) of the key in slot `s` past prefix `pre`, read in place. */
   slotQuad(s: usize, pre: u32): u32 {
     return this.leafKeys[s >> SLOT_SHIFT][s & SLOT_MASK].inlineQuad(pre as usize);

@@ -151,6 +151,8 @@ export class Pool<K extends Comparable<K>, V> {
    */
   heldKeys: K[] = [];
   heldVals: V[] = [];
+  /** How many descents were recorded: the number of the one in `pathNodes` (`ownPath`). */
+  paths: u64 = 0;
 
   // ─────────────── searching ───────────────
 
@@ -232,14 +234,17 @@ export class Pool<K extends Comparable<K>, V> {
 
   /**
    * The leaf whose range holds `t` (`win` its window), recording the descent in `pathNodes` /
-   * `pathSlots`.
+   * `pathSlots`. After the compares that follow, and before the path is used, its number (`paths`)
+   * goes to `ownPath`.
    */
   findLeaf(t: K, win: Window): u32 {
+    const path = ++this.paths;
     this.pathNodes.truncate(0);
     this.pathSlots.truncate(0);
     let node = this.root;
     for (let h = this.height; h > 0; h--) {
       const slot = this.innerSlot(node, t, win);
+      this.ownPath(path);
       this.pathNodes.push(node);
       this.pathSlots.push(slot);
       node = this.innerKids[(node as usize) * F + slot];
