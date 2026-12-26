@@ -265,7 +265,8 @@ impl FnLower<'_, '_> {
         };
         let name = name.map_or_else(|| format!("init.{i}"), str::to_string);
         let vir = (t != Ty::Unit).then(|| self.new_local(t, Some(name)));
-        let droppable = vir.is_some() && !by_ref && self.cx.tracked(ty);
+        let lent = self.init_lent.remove(&local);
+        let droppable = vir.is_some() && !by_ref && !lent && self.cx.tracked(ty);
         let li = super::LInfo::new(vir, ty, indirect, droppable, super::LState::Uninit);
         if self.info.len() <= i {
             self.info.resize_with(i + 1, || {
@@ -421,6 +422,8 @@ impl FnLower<'_, '_> {
                 Some((_, n)) => FlagScan::flagged_in(lw.cx.hir, &g.init, n as usize),
                 None => vec![],
             };
+            // Each initializer numbers its locals from 0.
+            lw.init_lent.clear();
             let v = lw.consume(&g.init);
             // A `weak` module `let`'s slot takes its value's slot (weak_globals.rs); the block
             // starts zeroed, a null slot.
