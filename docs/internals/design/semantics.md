@@ -429,7 +429,8 @@ reaches it through one of the places above, never through a runtime hook of its 
   the transfer ends, a closure in it that changes a captured variable, itself or through a
   closure it captured, panics while the task that made it still holds the closure or the variable
   (`Program::closure_changes`, velt_vir `lower/glue/closure_left.rs`). Held is enough, also where
-  the task doesn't use it again. A change is also one a captured object's method makes (`m.set(k, v)`),
+  the task doesn't use it again. A variable the closure alone owns lies in its environment: then it is
+  the closure that is asked about. A change is also one a captured object's method makes (`m.set(k, v)`),
   unless the analysis saw the closure cross. A plain closure in what the program gives its own `spawn`
   isn't reported at a place whose type says that there is a function, nor is one in what it puts in
   `shared(...)`: these are copies by design. One reached through an `any` or `unknown` is, whatever

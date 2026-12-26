@@ -246,13 +246,13 @@ impl FnLower<'_, '_> {
     }
 
     /// In an `AnyCall` slot, after reading the member `f` (owned, of the dynamic type `fty`; `any`
-    /// parts `fd`, `fdesc`) for a call on the object `data` (of type `pty`): when `f` is a proxy,
-    /// its call with the object as `this`. Continues in the block for any other `f`.
+    /// parts `fd`, `fdesc`) for a call on an object: when `f` is a proxy, its call with the object,
+    /// which `receiver` gives, as `this`. Continues in the block for any other `f`.
     pub(super) fn proxy_method_call(
         &mut self,
         (f, fty, fd, fdesc): (&Place, TyId, &Operand, &Operand),
-        (data, argv, argc, out): (vir::Local, vir::Local, vir::Local, vir::Local),
-        pty: TyId,
+        (argv, argc, out): (vir::Local, vir::Local, vir::Local),
+        receiver: &dyn Fn(&mut Self) -> Place,
     ) {
         let Some(proxy) = self.cx.prelude_proxy_ty() else {
             return;
@@ -262,7 +262,7 @@ impl FnLower<'_, '_> {
         self.branch(is_p, yes, no);
         self.switch_to(yes);
         let fl = self.copy_to_temp(fd.clone(), Ty::Ptr);
-        let r = self.proxy_receiver(data, pty);
+        let r = receiver(self);
         let call = (argv, argc, out);
         self.proxy_apply_call((fl, proxy), ProxyThis::Owned(r), call, Some((f, fty)));
         self.switch_to(no);

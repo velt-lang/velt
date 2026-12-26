@@ -149,6 +149,17 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// Is `h` a literal or a `const` of a primitive type, maybe converted (to an `any`, an optional):
+    /// the same value wherever it is made, or no value where it isn't?
+    pub(super) fn constant_part(&mut self, h: &hir::Expr) -> bool {
+        match &h.kind {
+            H::WrapSome(x) | H::Cast(x) | H::ToDyn { expr: x, .. } => self.constant_part(x),
+            H::Lit(_) => true,
+            H::Local(..) => self.cx.is_copy(h.ty) && self.hir_effects(h) == Effects::Constant,
+            _ => false,
+        }
+    }
+
     /// The [`Effects`] of evaluating the checked `h`.
     pub(super) fn hir_effects(&mut self, h: &hir::Expr) -> Effects {
         use Effects::*;

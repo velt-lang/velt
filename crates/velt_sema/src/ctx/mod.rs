@@ -678,6 +678,8 @@ pub(crate) struct Ctx<'m> {
     pub delegate_closes: rustc_hash::FxHashMap<velt_common::Span, bool>,
     /// Functions hidden into types listing fewer parameters, and widenings (`crate::fn_hiding`).
     pub fn_hiding: Vec<crate::fn_hiding::Event>,
+    /// The functions listing the values of objects with keys their types lack (`body/expr/kept_lists.rs`).
+    pub(crate) kept_lists: Vec<crate::body::expr::kept_lists::KeptList>,
     /// Objects converted by copying their fields, and telling writes (`crate::object_copies`).
     pub object_copies: crate::object_copies::Copies,
     /// What bodies do that lets a program hold an array method under another name.
@@ -744,8 +746,7 @@ pub(crate) struct Ctx<'m> {
     pub cause_given: std::cell::OnceCell<bool>,
     /// What the program's `Promise.any` calls may be rejected with (`names_errors.rs`).
     pub any_reasons: std::cell::OnceCell<Option<Vec<TyId>>>,
-    /// The program's functions that may move elements (`body::element_movers`): found when first
-    /// asked.
+    /// The program's functions that may move elements (`body::element_movers`), found when asked.
     pub(crate) element_movers: std::cell::OnceCell<crate::body::element_movers::Movers>,
     /// Each module's scopes below module level, for its decorators (`decorators::scope`):
     /// found for a module when one of them first asks.

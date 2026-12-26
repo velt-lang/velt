@@ -95,7 +95,7 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
     let never = never_made(cx, &uses, &all);
     list.retain(|x| at(x).is_none_or(|s| !never.contains(&s)));
     values.retain(|x| !never.contains(&x.at));
-    if !never.is_empty() && values.is_empty() && !list.iter().any(|x| x.installed) {
+    if !never.is_empty() && values.is_empty() && !list.iter().any(|x| at(x).is_some()) {
         // No worker finds what was kept for one.
         list.retain(|x| x.held.is_none());
     }
