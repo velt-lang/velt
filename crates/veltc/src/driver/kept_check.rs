@@ -86,6 +86,7 @@ impl Lowered {
         let of: HashMap<&str, _> = (self.out.made.iter())
             .map(|m| (m.symbol.as_str(), m))
             .collect();
+        let of_symbol = |symbol: &str| of.get(symbol).copied();
         let pairs: Vec<_> = (made.into_iter())
             .filter_map(|(symbol, code)| {
                 let m = *of.get(symbol.as_str())?;
@@ -111,6 +112,18 @@ impl Lowered {
             let of = kept.outside(id).unwrap_or_default();
             if of.signature != m.head {
                 says("signature");
+            }
+            // It was compiled for what it calls as that was then; one that fits is compared itself.
+            for callee in of.calls.iter().filter(|_| stops()) {
+                let callee = String::from_utf8_lossy(callee);
+                let now = of_symbol(&callee).filter(|now| !fits.contains_key(&now.function));
+                let Some(now) = now else { continue };
+                let then: Vec<_> = (kept.versions(&now.function))
+                    .filter_map(|v| Some(kept.outside(v)?.signature))
+                    .collect();
+                if !then.is_empty() && !then.contains(&now.head.as_slice()) {
+                    says(&format!("calls `{callee}`, whose signature is another"));
+                }
             }
             let own = self.extra(m, &symbol, &code).unwrap_or_default();
             let (own, was) = (list(&own), of.frame.and_then(list));
