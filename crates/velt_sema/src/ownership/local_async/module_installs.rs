@@ -70,13 +70,20 @@ pub(super) fn named_installs(
         let Some(init) = initializer(cx, d) else {
             continue;
         };
-        let at = installs(cx, g, p, |v| walk::expr(init, v), None, &mut add);
+        let at = installs(cx, g, p, |v| walk::expr(init, v), (None, None), &mut add);
         calls.extend(at);
     }
     for d in cx.unit_fns() {
         if let (false, Some(Def::Fn(f))) = (library(d), &cx.defs[d.0 as usize]) {
             let b = &f.body.block;
-            let at = installs(cx, g, p, |v| walk::block(b, v), Some(b), &mut add);
+            let at = installs(
+                cx,
+                g,
+                p,
+                |v| walk::block(b, v),
+                (Some(b), Some(d)),
+                &mut add,
+            );
             calls.extend(at);
         }
     }
@@ -102,6 +109,8 @@ pub(super) fn named_installs(
                 types: captured(f).collect(),
                 object: true,
                 package: Some(*c),
+                given: vec![],
+                through: None,
             });
         }
     }
@@ -129,13 +138,13 @@ pub(super) fn labels_in_program(cx: &mut Ctx) {
 }
 
 /// Adds the functions given to the installing calls that `code` walks over, in function body `body`
-/// (none: in an initializer), with where they are installed; the calls.
+/// of `by` (none: in an initializer), with where they are installed; the calls.
 fn installs(
     cx: &Ctx,
     g: &Graph,
     p: &Propagation,
     code: impl FnOnce(&mut Calls),
-    body: Option<&Block>,
+    (body, by): (Option<&Block>, Option<DefId>),
     add: &mut impl FnMut(DefId, Span),
 ) -> Vec<ValueInstall> {
     let mut calls = Calls {
@@ -145,7 +154,7 @@ fn installs(
         at: vec![],
     };
     code(&mut calls);
-    let value = |(at, args): &(Span, Vec<Expr>)| {
+    let value = |(at, args, through): &(Span, Vec<Expr>, Through)| {
         let mut types = vec![];
         let lets = body.map(|b| Lets::of(cx, b)).unwrap_or_default();
         for a in args {
@@ -160,10 +169,12 @@ fn installs(
             types,
             object: true,
             package: None,
+            given: args.iter().map(|a| (by, a.clone())).collect(),
+            through: *through,
         }
     };
     let made = calls.at.iter().map(value).collect();
-    for (at, args) in calls.at {
+    for (at, args, _) in calls.at {
         let mut fns = Fns {
             cx,
             out: vec![],
@@ -183,12 +194,15 @@ pub(super) fn initializer<'a>(cx: &'a Ctx, d: DefId) -> Option<&'a Expr> {
     }
 }
 
+/// The program's function that installs what it is given as a parameter ([`ValueInstall`]).
+type Through = Option<(DefId, LocalId)>;
+
 /// The calls given an argument that is installed, with those arguments.
 struct Calls<'a, 'm> {
     cx: &'a Ctx<'m>,
     g: &'a Graph,
     p: &'a Propagation,
-    at: Vec<(Span, Vec<Expr>)>,
+    at: Vec<(Span, Vec<Expr>, Through)>,
 }
 
 impl Visit for Calls<'_, '_> {
@@ -210,7 +224,8 @@ impl Visit for Calls<'_, '_> {
             if let Some(w) = why.filter(|w| w.boundary == Boundary::Install) {
                 // Where a function of the program installs what it is given.
                 let at = if w.library { e.span } else { w.span };
-                self.at.push((at, vec![a.clone()]));
+                let through = (!super::holds::library_fn(self.cx, *f)).then_some((*f, q.local));
+                self.at.push((at, vec![a.clone()], through));
             }
         }
     }

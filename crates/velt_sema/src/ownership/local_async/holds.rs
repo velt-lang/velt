@@ -86,6 +86,8 @@ pub(super) struct Holds {
     args: Vec<TyId>,
     /// The functions seen never to get to a worker.
     confined: Confined,
+    /// The closures no code the program runs makes (`super::worker_line::unmade`).
+    unmade: FxHashSet<DefId>,
     /// The classes that extend each class ([`types::subclass_map`]).
     below: Rc<FxHashMap<DefId, Vec<DefId>>>,
     /// The implementations of each interface, by their places in `Ctx::impls`.
@@ -127,7 +129,7 @@ impl Holds {
         cx: &mut Ctx,
         lits: &Literals,
         (installs, traced): (&FxHashSet<Span>, &[Traced]),
-        confined: Confined,
+        (confined, unmade): (Confined, FxHashSet<DefId>),
     ) -> Holds {
         let Named {
             instances,
@@ -200,6 +202,7 @@ impl Holds {
             converted,
             args,
             confined,
+            unmade,
             below: cx.local_async.below(cx),
             impls: FxHashMap::default(),
         };
@@ -460,6 +463,21 @@ impl Holds {
         self.confined.gets(cx, g) == Gets::Anywhere || self.on_worker(cx, g)
     }
 
+    /// The function whose body makes each closure.
+    pub(super) fn parents(&self) -> &FxHashMap<DefId, DefId> {
+        &self.confined.parents
+    }
+
+    /// Where the functions of the program get.
+    pub(super) fn confined(&self) -> &Confined {
+        &self.confined
+    }
+
+    /// Is function `g` known to be installed, or captured by one that is?
+    pub(super) fn installed(&self, g: DefId) -> bool {
+        self.own.ids.contains(&g)
+    }
+
     /// May a worker find the program's function `g`?
     pub(super) fn on_worker(&self, cx: &mut Ctx, g: DefId) -> bool {
         self.own.ids.contains(&g) || self.found_by_type(cx, g)
@@ -467,7 +485,9 @@ impl Holds {
 
     /// [`Holds::on_worker`], also in another way than as one known to be installed?
     fn found_by_type(&self, cx: &mut Ctx, g: DefId) -> bool {
-        (Self::held(&self.made, &self.own, cx, g) || self.kept(cx, g, Set::Kept, Set::KeptStd))
+        !self.unmade.contains(&g)
+            && (Self::held(&self.made, &self.own, cx, g)
+                || self.kept(cx, g, Set::Kept, Set::KeptStd))
             && match self.confined.gets(cx, g) {
                 Gets::Anywhere => true,
                 Gets::Library => self.kept(cx, g, Set::KeptVars, Set::KeptStdVars),

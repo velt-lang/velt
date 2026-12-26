@@ -27,7 +27,7 @@ use super::held_types::held_types;
 use super::holds::library_fn;
 use super::module_installs::installers;
 use super::reach::{constructor, open};
-use super::shares::{call_mentions, locals_of, BodyVars, Else};
+use super::shares::{args_mentions, call_mentions, locals_of, BodyVars, Else};
 use super::targets::{self, Literals, Read};
 use super::types;
 
@@ -45,6 +45,17 @@ pub(super) enum Gets {
     Nowhere,
 }
 
+/// How a value gets out of the body it is made in.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Leaves {
+    /// Not at all: it gets to no install and to nothing that outlives the call.
+    Not,
+    /// Only as what the body returns.
+    Returned,
+    /// Some other way, or one this doesn't follow.
+    Otherwise,
+}
+
 /// What the program's confined functions are found with.
 pub(super) struct Confined {
     lits: Rc<Literals>,
@@ -53,7 +64,7 @@ pub(super) struct Confined {
     /// The types of the parameters of std's closures.
     std_closures: FxHashSet<Vec<TyId>>,
     /// The function whose body makes each closure.
-    parents: FxHashMap<DefId, DefId>,
+    pub(super) parents: FxHashMap<DefId, DefId>,
     /// The packages' functions that may install, and those of their packages that keep functions.
     installers: FxHashSet<DefId>,
     packages: FxHashSet<Option<String>>,
@@ -185,9 +196,34 @@ impl Confined {
         let Some(&maker) = self.parents.get(&g) else {
             return Gets::Anywhere;
         };
+        let flow = self.flow(cx, Followed::Function(g), maker);
+        match (flow.escapes || flow.out, flow.library) {
+            (true, _) => Gets::Anywhere,
+            (_, true) => Gets::Library,
+            _ => Gets::Nowhere,
+        }
+    }
+
+    /// How function `g` leaves the body that makes it.
+    pub(super) fn leaves(&self, cx: &mut Ctx, g: DefId) -> Leaves {
+        match self.parents.get(&g) {
+            Some(&maker) => self.flow(cx, Followed::Function(g), maker).leaves(),
+            None => Leaves::Otherwise,
+        }
+    }
+
+    /// How what the call at `at` in body `d` gives leaves that body.
+    pub(super) fn result_leaves(&self, cx: &mut Ctx, d: DefId, at: Span) -> Leaves {
+        self.flow(cx, Followed::Result(d, at), d).leaves()
+    }
+
+    /// Follows `what`, made in body `maker`.
+    fn flow(&self, cx: &mut Ctx, what: Followed, maker: DefId) -> Flow<'_> {
         let mut flow = Flow {
             of: self,
-            g,
+            what,
+            home: maker,
+            out: false,
             tracked: FxHashSet::default(),
             entered: FxHashSet::default(),
             unknown: FxHashSet::default(),
@@ -211,19 +247,27 @@ impl Confined {
             }
             flow.read(cx, d);
         }
-        self.facts.replace(flow.facts);
-        match (flow.escapes, flow.library) {
-            (true, _) => Gets::Anywhere,
-            (_, true) => Gets::Library,
-            _ => Gets::Nowhere,
-        }
+        self.facts.replace(std::mem::take(&mut flow.facts));
+        flow
     }
 }
 
-/// Where the values that may hold function `g` get.
+/// What a [`Flow`] follows, `g` in its comments.
+#[derive(Clone, Copy)]
+enum Followed {
+    Function(DefId),
+    /// What the call at the span in the body gives.
+    Result(DefId, Span),
+}
+
+/// Where the values that may hold `g` get.
 struct Flow<'a> {
     of: &'a Confined,
-    g: DefId,
+    what: Followed,
+    /// The body that makes it.
+    home: DefId,
+    /// That body returns it.
+    out: bool,
     /// The variables that may hold one, by body.
     tracked: FxHashSet<(DefId, LocalId)>,
     /// The program's functions given one: what they return is followed at the calls.
@@ -254,6 +298,18 @@ pub(super) fn settled(cx: &Ctx, t: TyId) -> TyId {
 }
 
 impl Flow<'_> {
+    fn leaves(&self) -> Leaves {
+        match (self.escapes || self.library, self.out) {
+            (true, _) => Leaves::Otherwise,
+            (_, true) => Leaves::Returned,
+            _ => Leaves::Not,
+        }
+    }
+
+    fn is(&self, k: DefId) -> bool {
+        matches!(self.what, Followed::Function(g) if g == k)
+    }
+
     /// Body `d` is to be read, again if it was.
     fn queue(&mut self, d: DefId) {
         if self.queued.insert(d) {
@@ -287,10 +343,13 @@ impl Flow<'_> {
     fn carries(&mut self, cx: &mut Ctx, d: DefId, e: &Expr) -> bool {
         match &e.kind {
             E::Lit(_) | E::ConstArray(_) | E::Global(_) => false,
-            E::FnRef(k, _) => *k == self.g,
-            E::Closure(k) => *k == self.g || self.captured(cx, *k),
+            E::FnRef(k, _) => self.is(*k),
+            E::Closure(k) => self.is(*k) || self.captured(cx, *k),
             E::Local(l, _) => self.tracked.contains(&(d, *l)),
             _ if !self.holds(cx, e.ty) => false,
+            E::Call { .. } if matches!(self.what, Followed::Result(b, at) if b == d && at == e.span) => {
+                true
+            }
             // What `next(value)` gives a generator.
             E::Call {
                 callee: Callee::Intrinsic(I::Yield),
@@ -299,9 +358,15 @@ impl Flow<'_> {
             E::Block(b) => b.value.as_deref().is_some_and(|v| self.carries(cx, d, v)),
             // Not given it: what it returns holds `g` when such a function returns it.
             E::Call {
-                callee: Callee::Indirect(_),
+                callee: Callee::Indirect(f),
                 args,
             } if !args.iter().any(|a| self.carries(cx, d, a)) => {
+                // `compress()(other)` returns none of what `compress()(g)` did.
+                if let Some(fns) = self.written(cx, d, f) {
+                    if !self.carries(cx, d, f) && !fns.iter().any(|&k| self.captured(cx, k)) {
+                        return false;
+                    }
+                }
                 let t = settled(cx, e.ty);
                 (self.returned.iter()).any(|&r| super::passed::related(cx, r, t, 0))
             }
@@ -471,7 +536,10 @@ impl Flow<'_> {
         }
         let last = b.f.body.block.value.as_deref();
         let out = (p.leaves.iter().chain(last)).any(|x| self.carries(cx, d, x));
-        self.escapes |= out && self.unknown.contains(&d);
+        match d == self.home {
+            true => self.out |= out,
+            false => self.escapes |= out && self.unknown.contains(&d),
+        }
         let ret = settled(cx, b.f.ret);
         if out && !self.returned.contains(&ret) {
             self.returned.push(ret);
@@ -513,7 +581,16 @@ impl Flow<'_> {
         if self.of.installs.contains(&c.span) {
             self.escapes = true;
         }
-        let m = call_mentions(c);
+        let written = match callee {
+            Some(Callee::Indirect(f)) => self.written(cx, d, f),
+            _ => None,
+        };
+        // What a function the code says keeps `g` in is among what it captured: `compress()`, in
+        // `compress()(g)`, was called without it.
+        let m = match written {
+            Some(_) => args_mentions(args),
+            None => call_mentions(c),
+        };
         if given || self.puts {
             self.put_all(cx, d, &m);
         }
@@ -545,10 +622,6 @@ impl Flow<'_> {
         if !followed {
             self.beside(cx, args, &at);
         }
-        let written = match callee {
-            Some(Callee::Indirect(f)) => self.written(cx, d, f),
-            _ => None,
-        };
         match callee {
             None => {
                 if let E::New { def, .. } = c.kind {
@@ -570,7 +643,7 @@ impl Flow<'_> {
                 }
             }
             Some(Callee::Indirect(f)) => match cx.ty.kind(f.ty).clone() {
-                TyKind::FnPtr { params, .. } => {
+                TyKind::FnPtr { params, ret, .. } => {
                     // One a library made.
                     self.library |= (self.of.std_closures.iter()).any(|ps| {
                         super::values::fits(cx, ps, &params, false, false)
@@ -580,7 +653,9 @@ impl Flow<'_> {
                     });
                     let lits = self.of.lits.clone();
                     for k in targets::program_values(cx, &lits, &params, Read::Typed) {
-                        self.runs(cx, k, false, Some(&at));
+                        if targets::returns(cx, k, ret) {
+                            self.runs(cx, k, false, Some(&at));
+                        }
                     }
                 }
                 _ => self.escapes = true,

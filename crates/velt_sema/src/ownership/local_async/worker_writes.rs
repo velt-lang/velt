@@ -39,13 +39,13 @@ use super::module_installs::initializer;
 use super::reach::constructor;
 use super::settled::Asking;
 use super::targets::{self, Literals, Read};
-use super::traced::traced_installs;
+use super::traced::{made_here, traced_installs};
 use super::worker_implicit::{
     any_member, any_targets, classes_in, hook_fields, hook_methods, initializers, with_bases,
     Member,
 };
-use super::worker_line::never_made;
-use super::worker_roots::{app_fn, app_slot, rooted, Returns};
+use super::worker_line::{never_made, unmade};
+use super::worker_roots::{app_fn, app_props, app_slot, rooted, Returns};
 use super::worker_uses::{made, Uses};
 use super::Crossing;
 
@@ -58,6 +58,29 @@ pub(super) struct Site {
     pub(super) text: String,
     /// It keeps a view over what the variable holds, which may be written through at any time.
     pub(super) view: bool,
+}
+
+impl Site {
+    /// What is said of an assignment to variable `name` itself.
+    pub(super) fn assigned(name: &str) -> String {
+        format!("`{name}` is assigned here")
+    }
+
+    /// A change of variable `name` that [`changes`] found: of the place written `place`, by the call
+    /// `via`.
+    pub(super) fn of(name: &str, span: Span, place: &str, via: Option<&str>) -> Site {
+        let text = match via {
+            // A place not written as such (a variable given as an `any`, `Reflect.set(stats, …)`)
+            // is named by the variable it is reached from.
+            Some(via) if place == "…" => {
+                format!("`{via}` changes `{name}`, or a value it holds, here")
+            }
+            Some(via) => format!("`{via}` changes `{place}` here"),
+            None => format!("`{place}` is written here"),
+        };
+        let view = via == Some(super::views::HELD_VIEW);
+        Site { span, text, view }
+    }
 }
 
 /// Report E1 for the values installed on the workers among `list` (module docs).
@@ -85,6 +108,7 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
     let installed: Vec<&Crossing> = known.iter().filter(|x| x.installed).collect();
     let objects = values.iter().filter(|x| x.object).map(|x| x.at);
     let spans: Vec<Span> = (installed.iter().map(|x| x.at)).chain(objects).collect();
+    let spans = made_here(cx, spans);
     let Some(&first) = spans.first() else {
         return;
     };
@@ -98,35 +122,59 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
     roots.extend(values.iter().filter_map(|x| x.package));
     // Every install of the program says which functions it installs, and with what captured.
     let given = || values.iter().filter(|x| x.package.is_none());
-    let traced = traced_installs(cx, given());
+    let traced = traced_installs(cx, (&lits, &uses), given());
     let at: FxHashSet<Span> = match &traced {
         Some(_) => given().map(|x| x.at).collect(),
         None => FxHashSet::default(),
     };
     let fns = traced.as_deref().unwrap_or_default();
     let confined = Confined::new(cx, lits.clone(), &spans);
-    let mut holds = Holds::new(cx, &lits, (&at, fns), confined);
-    for x in values {
+    let unmade = unmade(cx, &uses, &confined.parents);
+    let mut holds = Holds::new(cx, &lits, (&at, fns), (confined, unmade));
+    for x in &values {
         if traced.is_some() && x.package.is_none() {
             continue;
         }
-        for t in x.types {
+        for &t in &x.types {
             match x.package {
                 Some(_) => holds.add_global(cx, t, false),
                 None => holds.add_installed(cx, t),
             }
         }
     }
+    let traced_none = traced.is_none();
     for t in traced.into_iter().flatten() {
         holds.add_traced(cx, t);
     }
     // What the flow finds by a function's type alone may never get there.
     roots.retain(|f| !of_types.contains(f) || holds.may_get_there(cx, *f));
+    // A value whose functions aren't known one by one may be any of its type that gets there.
+    if traced_none {
+        for &t in values
+            .iter()
+            .filter(|x| x.package.is_none())
+            .flat_map(|x| &x.types)
+        {
+            let TyKind::FnPtr { params, ret, .. } = cx.ty.kind(t).clone() else {
+                continue;
+            };
+            for f in targets::program_values(cx, &lits, &params, Read::Typed) {
+                let may_be = targets::returns_as(cx, f, ret) && holds.on_worker(cx, f);
+                if may_be && !roots.contains(&f) && !library_fn(cx, f) {
+                    roots.push(f);
+                    // The flow didn't find it: what it assigns is checked with the closures kept.
+                    if app_props(cx, f) && !list.iter().any(|x| x.closure == f) {
+                        list.push(Crossing::kept(f, first));
+                    }
+                }
+            }
+        }
+    }
     roots.iter().for_each(|&f| holds.add_root(cx, f));
     let from = roots.iter().copied();
     let none = FxHashSet::default();
     let isolate = isolate_from(cx, &lits, &uses, from, &none, Some(&mut holds));
-    super::worker_held::check_held(cx, list, (&isolate, roots), &holds, (&lits, &uses));
+    let app = super::worker_held::check_held(cx, list, (&isolate, &roots), &holds, (&lits, &uses));
     let mut found: FxHashMap<DefId, Vec<Site>> = FxHashMap::default();
     let mut order: Vec<DefId> = vec![];
     let mut rets = Returns::default();
@@ -159,14 +207,27 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
         report(cx, slot, &found[&slot], first);
     }
     let e1: FxHashSet<DefId> = order.into_iter().collect();
-    super::worker_late::check_late_writes(
-        cx,
-        &isolate,
-        (&lits, uses, &mut ask),
-        &mut rets,
-        &e1,
-        &spans,
-    );
+    // One the workers' code makes itself is of a call there, unless it is known to be installed.
+    let ran: FxHashSet<DefId> = isolate.fns.iter().copied().collect();
+    let made_there = |d: &DefId| holds.parents().get(d).is_some_and(|p| ran.contains(p));
+    let copied: Vec<DefId> = (isolate.fns.iter().copied())
+        .filter(|d| !made_there(d) || roots.contains(d) || holds.installed(*d))
+        .collect();
+    let told: FxHashSet<DefId> = (roots.iter().copied())
+        .chain(list.iter().map(|x| x.closure))
+        .collect();
+    let installed = super::worker_late::Installed {
+        copied: &copied,
+        confined: holds.confined(),
+        isolate: &isolate,
+        app: app.as_ref(),
+        roots: &roots,
+        told: &told,
+        values: &values,
+        spans: &spans,
+    };
+    let walks = (&lits, Rc::new(uses), &mut ask);
+    super::worker_late::check_late_writes(cx, installed, walks, &mut rets, &e1);
 }
 
 /// The code the installed values may run.
@@ -181,16 +242,8 @@ pub(super) struct Isolate {
 /// function that `uses` shows to be only named (`Uses::only_named`). Beside the calls written, a `new` runs the
 /// initializers of the class's fields, and the hooks (`super::worker_implicit`) of each class
 /// whose values the code makes, gets from a call, gives to std or replaces may run.
-pub(super) fn isolate_code(
-    cx: &mut Ctx,
-    lits: &Literals,
-    uses: &Uses,
-    roots: impl Iterator<Item = DefId>,
-) -> Isolate {
-    isolate_from(cx, lits, uses, roots, &FxHashSet::default(), None)
-}
-
-/// [`isolate_code`], not going into the functions of `stop`. `holds`: for the workers' code, a call
+///
+/// Not going into the functions of `stop`. `holds`: for the workers' code, a call
 /// through a function value runs only those of the program's functions it says (`super::holds`).
 pub(super) fn isolate_from(
     cx: &mut Ctx,
@@ -287,13 +340,14 @@ pub(super) fn isolate_from(
             waiting.extend(values.into_iter().map(|g| (g, library)));
         }
         for (fv, args) in calls.values {
-            let (want, read) = match cx.ty.kind(fv) {
-                TyKind::FnPtr { params, .. } => (params.clone(), Read::Typed),
-                _ => (args, Read::Untyped),
+            let (want, read, ret) = match cx.ty.kind(fv) {
+                TyKind::FnPtr { params, ret, .. } => (params.clone(), Read::Typed, Some(*ret)),
+                _ => (args, Read::Untyped, None),
             };
             // Those the program makes, whatever one made outside it does.
             let t = targets::program_values(cx, lits, &want, read);
-            let t = t.into_iter().filter(|&g| !uses.only_named(g));
+            let gives = |cx: &Ctx, g| ret.is_none_or(|r| targets::returns(cx, g, r));
+            let t = (t.into_iter()).filter(|&g| !uses.only_named(g) && gives(cx, g));
             let (ours, theirs): (Vec<_>, Vec<_>) =
                 t.partition(|&g| holds.is_some() && !library_fn(cx, g));
             next.extend(theirs);
@@ -369,7 +423,7 @@ fn held_by(
     found.into_iter().for_each(|t| holds.add(cx, t));
 }
 
-/// The calls of a body, by kind (see [`isolate_code`]).
+/// The calls of a body, by kind (see [`isolate_from`]).
 #[derive(Default)]
 struct Calls {
     direct: Vec<DefId>,
@@ -520,7 +574,7 @@ pub(super) fn slot_changes(
     let mut out: Vec<(DefId, Site)> = vec![];
     for (d, span) in assigned.out {
         let name = slot_name(cx, d);
-        let text = format!("`{name}` is assigned here");
+        let text = Site::assigned(&name);
         let view = false;
         out.push((d, Site { span, text, view }));
     }
@@ -554,18 +608,8 @@ pub(super) fn slot_changes(
         let Some(&(d, _)) = r.slots.iter().find(|s| s.1 == local) else {
             continue;
         };
-        // A place not written as such (a variable given as an `any`, `Reflect.set(stats, …)`)
-        // is named by the variable it is reached from.
         let name = &r.copy.body.locals[local.0 as usize].name;
-        let view = via.as_deref() == Some(super::views::HELD_VIEW);
-        let text = match via {
-            Some(via) if place == "…" => {
-                format!("`{via}` changes `{name}`, or a value it holds, here")
-            }
-            Some(via) => format!("`{via}` changes `{place}` here"),
-            None => format!("`{place}` is written here"),
-        };
-        out.push((d, Site { span, text, view }));
+        out.push((d, Site::of(name, span, &place, via.as_deref())));
     }
     out
 }

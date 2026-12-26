@@ -76,6 +76,13 @@ pub(super) fn call_mentions(c: &Expr) -> Mentions {
     m
 }
 
+/// What the arguments `args` of a call name.
+pub(super) fn args_mentions(args: &[Expr]) -> Mentions {
+    let mut m = Mentions::default();
+    args.iter().for_each(|a| walk::expr(a, &mut m));
+    m
+}
+
 /// The program's function that module constant `g` is (`const get = (…) => …`).
 fn constant_fn(cx: &Ctx, g: DefId) -> Option<DefId> {
     if cx.global(g).is_none_or(|v| v.mutable) {

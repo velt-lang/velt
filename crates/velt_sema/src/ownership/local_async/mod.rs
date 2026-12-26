@@ -84,17 +84,20 @@ mod memo;
 mod module_installs;
 mod named;
 mod passed;
+mod put_out;
 mod reach;
 mod readers;
 mod record;
 mod reports;
 mod rest_branches;
+mod returns;
 mod settled;
 mod settles;
 mod share_advice;
 mod shares;
 mod spawned;
 pub(in crate::ownership) mod targets;
+mod thrown;
 mod traced;
 mod types;
 mod unknown_callees;
@@ -102,10 +105,13 @@ mod untyped_calls;
 mod values;
 mod views;
 mod why;
+mod worker_aliases;
 mod worker_awaits;
 mod worker_callbacks;
+mod worker_captured;
 mod worker_caught;
 mod worker_held;
+mod worker_holders;
 mod worker_implicit;
 mod worker_late;
 mod worker_line;
@@ -166,6 +172,10 @@ pub(crate) struct ValueInstall {
     pub object: bool,
     /// The closure of a package's own installed there; `types`: of what it captured.
     pub package: Option<crate::hir::DefId>,
+    /// The values it installs, each with the body that gives it (none: a module's initializer).
+    pub given: Vec<(Option<crate::hir::DefId>, crate::hir::Expr)>,
+    /// The program's function and its parameter that gets it there, when no library installs it here.
+    pub through: Option<(crate::hir::DefId, crate::hir::LocalId)>,
 }
 
 /// Decide which async closures are local, mark them (`FnDef::shares_captures`), and report the
@@ -240,7 +250,9 @@ fn infer_local_async_walked(cx: &mut Ctx) {
             // The crossing types the literal's own type matches. One of its instantiations can
             // match only these: a type parameter matches anything.
             let mut found: Vec<(TyId, Why)> = (fns.iter())
-                .filter(|(t, w)| heap_reaches(cx, w, c) && lit_matches(cx, wrapped, sync, lit, **t))
+                .filter(|(t, w)| {
+                    heap_reaches(cx, w, c) && types::lit_matches(cx, wrapped, sync, lit, **t)
+                })
                 .map(|(t, w)| (*t, *w))
                 .collect();
             // A literal of a generic function's type (std's `uncaughtGet`, a `() => V`) is what
@@ -260,7 +272,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
                     true => !w.std,
                     false => (lits.iter())
                         .filter(|l| !w.std || !types::mentions_param(cx, **l))
-                        .any(|l| lit_matches(cx, wrapped, sync, *l, *t)),
+                        .any(|l| types::lit_matches(cx, wrapped, sync, *l, *t)),
                 });
             }
             // Several crossing types may match: report one in user code, the earliest.
@@ -391,22 +403,6 @@ fn infer_local_async_walked(cx: &mut Ctx) {
     module_installs::labels_in_program(cx);
     let held = worker_held::held(cx, &g, &p.flags, &reported);
     cx.crossing_callbacks.extend(held);
-}
-
-/// May closure literal `l` (its type, or one of its instantiations) be a value of crossing function
-/// type `t`? A callback wrapper of an async closure (`body/expr/callback.rs`) is matched by the
-/// async closure's type `wrapped`, or by its own only where nothing generic stands for it; a sync
-/// closure the same strict way (`resolve`'s `(T) => void` stands for no sync callback the user
-/// stores).
-fn lit_matches(cx: &Ctx, wrapped: Option<TyId>, sync: bool, l: TyId, t: TyId) -> bool {
-    match wrapped {
-        Some(inner) => {
-            types::may_be(cx, inner, t)
-                || (!types::mentions_param(cx, t) && types::may_be(cx, l, t))
-        }
-        None if sync => !types::mentions_param(cx, t) && types::may_be(cx, l, t),
-        None => types::may_be(cx, l, t),
-    }
 }
 
 /// The function that closure `c` is written in, outside every closure (`c` itself if it is no

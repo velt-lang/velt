@@ -19,6 +19,54 @@ use super::fn_names::callee_name;
 use super::held_types::{can_hold, held_types, shares};
 use super::settled::{body, give_back};
 
+/// Does `e` call a generator of the program that may yield a part of what it is given
+/// (`for (const x of app.all())`)? The generator is new, what it yields isn't.
+fn yields_part(cx: &mut Ctx, e: &Expr, memo: &mut Memo) -> bool {
+    let E::Call { callee, args } = &e.kind else {
+        return false;
+    };
+    let fns = match callee {
+        Callee::Def(d, _) => vec![*d],
+        Callee::Virtual { .. } | Callee::Dyn { .. } | Callee::ParamMethod { .. } => {
+            super::unknown_callees::dispatch_targets(cx, callee, args)
+        }
+        _ => return false,
+    };
+    fns.into_iter().any(|d| {
+        let mut yielded = super::body_parts::Parts::default();
+        match &cx.defs[d.0 as usize] {
+            Some(Def::Fn(f)) if f.is_generator && !in_library(cx, d) => {
+                walk::block(&f.body.block, &mut yielded)
+            }
+            _ => return false,
+        }
+        (yielded.leaves.iter()).any(|x| !plain(cx, x.ty) && !fresh(cx, x, memo))
+    })
+}
+
+/// Is `t` a `WeakMap`? Its fields don't show what it holds. One the program keeps is a cache by
+/// objects of a call's own, and no closure for the workers can capture it: only one that the body
+/// made is followed ([`reaches`]).
+fn weak_map(cx: &Ctx, t: TyId) -> bool {
+    let t = cx.ty.opt_payload(t).unwrap_or(t);
+    matches!(cx.ty.kind(t), TyKind::Adt(d, _) if cx.std_class(*d, &["WeakMap"]))
+}
+
+/// Does `e` read what a `WeakRef` refers to?
+fn dereferences(cx: &Ctx, e: &Expr) -> bool {
+    match &e.kind {
+        E::Call {
+            callee: Callee::Def(d, _),
+            args,
+        } => {
+            let weak = |t: TyId| matches!(cx.ty.kind(t), TyKind::Adt(d, _) if cx.std_class(*d, &["WeakRef"]));
+            args.first().is_some_and(|a| weak(a.ty))
+                && callee_name(cx, *d).is_some_and(|(n, _)| n == "deref")
+        }
+        _ => false,
+    }
+}
+
 /// Calls that return a new value, not one reached from their arguments.
 const FRESH: &[&str] = &[
     "clone",
@@ -87,7 +135,9 @@ pub(super) fn reached_locals(cx: &mut Ctx, f: &FnDef, roots: &Roots, memo: &mut 
                 let direct = direct && (matches!(bind, Bind::Whole) || is_part(cx, t, r.ty, memo));
                 let known = taint.get(&x).map(|v| v.1);
                 // A local both bound to a new value and to a reached one is reached.
-                if known.is_none_or(|d| !d && direct) && !plain(cx, t) {
+                if known.is_none_or(|d| !d && direct)
+                    && (!plain(cx, t) || memo.held && (refers(cx, t).is_some() || weak_map(cx, t)))
+                {
                     taint.insert(x, (r, direct));
                     work.push(x);
                 }
@@ -126,7 +176,7 @@ fn returned_by(cx: &mut Ctx, k: DefId, taint: &Roots, memo: &mut Memo) -> Option
     }
     let ret = cx.fn_info(k).ret;
     let ret = cx.ty.promise_payload(ret).unwrap_or(ret);
-    if plain(cx, ret) || shares(cx, ret, memo) {
+    if no_part(cx, ret, memo) {
         return None;
     }
     let f = body(cx, k, memo)?;
@@ -137,7 +187,7 @@ fn returned_by(cx: &mut Ctx, k: DefId, taint: &Roots, memo: &mut Memo) -> Option
     if !roots.is_empty() {
         memo.closures += 1;
         let inner = reached_locals(cx, &f, &roots, memo);
-        let mut values = Values::of(&f);
+        let mut values = Values::given(&f);
         while let (None, Some(x)) = (found, values.0.pop()) {
             found = reaches(cx, &x, &inner, memo)
                 .filter(|r| r.1)
@@ -159,6 +209,17 @@ impl Values {
         v.0.extend(f.body.block.value.as_deref().cloned());
         v
     }
+
+    /// [`Values::of`], and what a generator yields.
+    pub(super) fn given(f: &FnDef) -> Values {
+        let mut v = Values::of(f);
+        if f.is_generator {
+            let mut parts = super::body_parts::Parts::default();
+            walk::block(&f.body.block, &mut parts);
+            v.0.extend(parts.leaves);
+        }
+        v
+    }
 }
 
 impl Visit for Values {
@@ -171,7 +232,7 @@ impl Visit for Values {
 
 /// How a local is bound from an expression.
 #[derive(Clone, Copy)]
-enum Bind {
+pub(super) enum Bind {
     /// To the value itself.
     Whole,
     /// To parts of the value (a loop over it, a destructuring pattern).
@@ -184,7 +245,10 @@ enum Bind {
 
 /// Locals bound from an expression: `let`, a pattern, a `for…of` binding (from what it walks),
 /// a `match` arm, an assignment to the whole local, and a container a value is stored in.
-struct Binds<'a, 'c>(&'a mut Vec<(Vec<LocalId>, Expr, Bind)>, &'a Ctx<'c>);
+pub(super) struct Binds<'a, 'c>(
+    pub(super) &'a mut Vec<(Vec<LocalId>, Expr, Bind)>,
+    pub(super) &'a Ctx<'c>,
+);
 
 /// Does a call of `callee` store its other arguments in its first: a library's method, an array's
 /// `push`?
@@ -216,6 +280,11 @@ impl Visit for Binds<'_, '_> {
             S::ForOf { binding, iter, .. } => {
                 self.0.push((bindings(binding), iter.clone(), Bind::Parts))
             }
+            S::Try {
+                body,
+                catch: Some((Some(l), _)),
+                ..
+            } => super::thrown::caught(self.1, body, *l, self.0),
             _ => {}
         }
     }
@@ -291,6 +360,9 @@ pub(super) fn reaches(
     memo: &mut Memo,
 ) -> Option<(Root, bool)> {
     let (r, direct) = reached(cx, e, taint, memo)?;
+    if direct && weak_map(cx, e.ty) {
+        return None;
+    }
     let holder = matches!(
         cx.ty.kind(e.ty),
         TyKind::Array(_) | TyKind::Tuple(_) | TyKind::Adt(..)
@@ -300,7 +372,7 @@ pub(super) fn reaches(
 
 /// [`reaches`], a function captured like any other value.
 fn reached(cx: &mut Ctx, e: &Expr, taint: &Roots, memo: &mut Memo) -> Option<(Root, bool)> {
-    if plain(cx, e.ty) || shares(cx, e.ty, memo) {
+    if no_part(cx, e.ty, memo) && !(memo.held && weak_map(cx, e.ty)) {
         return None;
     }
     if let Some(x) = viewed_buffer(cx, e).or_else(|| buffer_of(cx, e)) {
@@ -380,7 +452,8 @@ fn reached(cx: &mut Ctx, e: &Expr, taint: &Roots, memo: &mut Memo) -> Option<(Ro
             if memo.exact && !can_hold(cx, e.ty, r.ty, memo) && !is_part(cx, e.ty, r.ty, memo) {
                 return None;
             }
-            let new = fresh(cx, e, memo);
+            let part = memo.held && (yields_part(cx, e, memo) || dereferences(cx, e));
+            let new = fresh(cx, e, memo) && !part;
             // A copy of numbers or strings holds nothing of the array it was made of.
             let elem = match *cx.ty.kind(e.ty) {
                 TyKind::Array(x) => Some(x),
@@ -390,7 +463,9 @@ fn reached(cx: &mut Ctx, e: &Expr, taint: &Roots, memo: &mut Memo) -> Option<(Ro
             if memo.exact && new && flat {
                 return None;
             }
-            Some((r, !new && is_part(cx, e.ty, r.ty, memo)))
+            // A generator or a `WeakRef` made from it: its own state changes with each `next()`.
+            let made = memo.held && refers(cx, e.ty).is_some();
+            Some((r, !new && !made && is_part(cx, e.ty, r.ty, memo)))
         }
     }
 }
@@ -605,6 +680,26 @@ pub(super) fn plain(cx: &mut Ctx, t: TyId) -> bool {
         }
         _ => cx.is_copy(t),
     }
+}
+
+/// Is a value of `t` never the root nor something that leads to it: one that holds no reference
+/// ([`plain`]), or is shared ([`sharing`])? In a check that reports an error (`Memo::held`), what
+/// a generator yields and a `WeakRef` refers to counts.
+pub(super) fn no_part(cx: &mut Ctx, t: TyId, memo: &Memo) -> bool {
+    (plain(cx, t) || shares(cx, t, memo)) && !(memo.held && refers(cx, t).is_some())
+}
+
+/// What a value of `t` leads to that its fields don't show, being kept by the runtime: what a
+/// generator yields, or a `WeakRef` refers to. `None` for a value without a reference.
+pub(super) fn refers(cx: &mut Ctx, t: TyId) -> Option<TyId> {
+    let t = cx.ty.opt_payload(t).unwrap_or(t);
+    let to = match cx.ty.kind(t) {
+        TyKind::Adt(d, args) if cx.std_class(*d, &["Generator", "AsyncGenerator", "WeakRef"]) => {
+            *args.first()?
+        }
+        _ => return None,
+    };
+    (!plain(cx, to)).then_some(to)
 }
 
 /// Is a value of `t` changed in place for every thread (a `shared` value, an `Atomic`, a

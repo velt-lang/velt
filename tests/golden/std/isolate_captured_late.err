@@ -1,0 +1,21 @@
+isolate_captured_late.velt:30:5: error: `timed` changes after the handler that uses it is installed on the workers, but each worker copied it at the install
+isolate_captured_late.velt:27:9: `timed` is declared here
+isolate_captured_late.velt:30:5: `timed.v` is written here, after the install
+isolate_captured_late.velt:29:14: this function is used as a value, which may be called at any time
+isolate_captured_late.velt:34:3: a handler is installed on the workers here
+isolate_captured_late.velt:36:3: error: `alias` changes after the handler that uses it is installed on the workers, but each worker copied it at the install
+isolate_captured_late.velt:23:9: `alias` is declared here
+isolate_captured_late.velt:36:3: `same.v` is written here, after the install
+isolate_captured_late.velt:34:3: a handler is installed on the workers here
+isolate_captured_late.velt:37:3: error: `given` changes after the handler that uses it is installed on the workers, but each worker copied it at the install
+isolate_captured_late.velt:25:9: `given` is declared here
+isolate_captured_late.velt:37:3: `raise(…)` changes `given.v` here, after the install
+isolate_captured_late.velt:34:3: a handler is installed on the workers here
+isolate_captured_late.velt:38:29: error: `looped` changes after the handler that uses it is installed on the workers, but each worker copied it at the install
+isolate_captured_late.velt:26:9: `looped` is declared here
+isolate_captured_late.velt:38:29: `c.v` is written here, after the install
+isolate_captured_late.velt:34:3: a handler is installed on the workers here
+isolate_captured_late.velt:39:3: error: `app` changes after the handler that uses it is installed on the workers, but each worker copied it at the install
+isolate_captured_late.velt:32:9: `app` is declared here
+isolate_captured_late.velt:39:3: `app.use(…)` changes `app.cfgs` here, after the install
+isolate_captured_late.velt:34:3: a handler is installed on the workers here

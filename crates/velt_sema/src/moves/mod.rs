@@ -246,7 +246,7 @@ pub(crate) fn check_all(cx: &mut Ctx) -> Outcome {
             cx.reported_captures.push((name, span));
         }
     }
-    all.retain(|d| !follows_capture_error(cx, d));
+    all.retain(|d| !follows_capture_error(cx, d) && !changed_after_install(cx, d));
     let mut seen = FxHashSet::default();
     for d in all {
         let key = (d.labels[0].span.lo, d.labels[0].span.hi, d.message.clone());
@@ -701,5 +701,16 @@ fn follows_capture_error(cx: &Ctx, d: &Diagnostic) -> bool {
         cx.reported_captures.iter().any(|(n, span)| {
             n == name && l.span.file == span.file && span.lo <= l.span.lo && l.span.lo < span.hi
         })
+    })
+}
+
+/// Is `d` a change after a closure captured the variable that is reported as one made after the
+/// closure was installed on the workers (`ownership::local_async::worker_captured`)?
+fn changed_after_install(cx: &Ctx, d: &Diagnostic) -> bool {
+    let name = (d.message.strip_prefix("cannot assign to `"))
+        .and_then(|r| r.strip_suffix("` after a stored closure captured it"));
+    name.is_some_and(|name| {
+        let at = d.labels[0].span;
+        (cx.reported_mutations.iter()).any(|(n, span)| n == name && *span == at)
     })
 }

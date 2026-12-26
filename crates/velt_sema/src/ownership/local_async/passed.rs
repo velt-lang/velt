@@ -12,19 +12,23 @@
 //! the program makes as one captured is. A dynamic value (`any`) may be what the program converts
 //! to one, and a typed parameter gets it when the program converts one to such a type.
 
+use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ctx::Ctx;
+use crate::defs::FnKind;
 use crate::hir::{Def, DefId, TyId, TyKind};
 
 use super::changes::Memo;
 use super::held_types::held_types;
 use super::holds::captured;
 use super::reach::{is_part, plain};
+use super::targets::Literals;
 use super::types;
 use super::values;
+use super::worker_uses::{Code, Uses, Way};
 
 /// Is a callback's parameter of type `param` handed what a value of type `root` holds: `Some(true)`,
 /// it may be such a value itself, `Some(false)`, a new one that may hold one; `None`: neither.
@@ -32,6 +36,18 @@ pub(super) fn handed(cx: &mut Ctx, root: TyId, param: TyId, memo: &mut Memo) -> 
     if memo.exact {
         return Some(is_part(cx, param, root, memo));
     }
+    if let Some(&known) = memo.types.handed.borrow().get(&(root, param)) {
+        return known;
+    }
+    let unknown = memo.types.unknown.get();
+    let found = handed_of(cx, root, param, memo);
+    if memo.types.unknown.get() == unknown {
+        (memo.types.handed.borrow_mut()).insert((root, param), found);
+    }
+    found
+}
+
+fn handed_of(cx: &mut Ctx, root: TyId, param: TyId, memo: &mut Memo) -> Option<bool> {
     let Some(from) = data(cx, root, true, memo) else {
         return Some(true);
     };
@@ -45,6 +61,240 @@ pub(super) fn handed(cx: &mut Ctx, root: TyId, param: TyId, memo: &mut Memo) -> 
     let mut both = holds.iter();
     let typed = both.any(|&h| from.iter().any(|&t| related(cx, t, h, 0)));
     (typed || (has_dynamic(cx, root, memo) && has_dynamic(cx, param, memo))).then_some(false)
+}
+
+/// May a value of type `param` be or hold what one of type `root` is, or a value of a type of the
+/// program that one of `root` holds? Of std's types and arrays of plain values (`string[]`) both
+/// may hold one with nothing in common, so they say nothing.
+pub(super) fn shares_own(cx: &mut Ctx, root: TyId, param: TyId) -> bool {
+    shares(cx, root, param, true)
+}
+
+/// What [`shares`] found of the program's types, once for all of one pass.
+#[derive(Clone, Default)]
+pub(in crate::ownership) struct Shares {
+    known: RefCell<FxHashMap<(TyId, TyId, bool), bool>>,
+    parts: RefCell<FxHashMap<TyId, Rc<Vec<TyId>>>>,
+    /// The parts of all that the program converts to a dynamic value.
+    converted: OnceCell<Rc<Vec<TyId>>>,
+}
+
+/// [`shares_own`]; not `only_own`: of any type.
+fn shares(cx: &mut Ctx, root: TyId, param: TyId, only_own: bool) -> bool {
+    let (root, param) = (values::strip(cx, root), values::strip(cx, param));
+    if open(cx, root) || open(cx, param) {
+        return true;
+    }
+    let key = (root, param, only_own);
+    if let Some(&known) = cx.local_async.shares.known.borrow().get(&key) {
+        return known;
+    }
+    let found = shares_part(cx, key);
+    cx.local_async.shares.known.borrow_mut().insert(key, found);
+    found
+}
+
+fn shares_part(cx: &mut Ctx, (root, param, only_own): (TyId, TyId, bool)) -> bool {
+    let own: Vec<TyId> = (parts(cx, root).iter().copied())
+        .filter(|&t| {
+            !only_own
+                || t == root
+                || matches!(cx.ty.kind(t), TyKind::Adt(d, _) if cx.adt(*d).is_some_and(|a| !cx.modules[a.module].is_std))
+        })
+        .collect();
+    let typed = |cx: &Ctx, held: &[TyId]| {
+        let mut held = held.iter().filter(|&&t| cx.dynamic(t).is_none());
+        held.any(|&t| own.iter().any(|&o| related(cx, o, t, 0)))
+    };
+    let held = parts(cx, param);
+    if typed(cx, &held) {
+        return true;
+    }
+    // A dynamic value in it is one the program made of a value of its own.
+    if !held.iter().any(|&t| cx.dynamic(t).is_some()) {
+        return false;
+    }
+    let made = converted_parts(cx);
+    typed(cx, &made)
+}
+
+/// The types of the values that a dynamic value the program made is or holds.
+fn converted_parts(cx: &mut Ctx) -> Rc<Vec<TyId>> {
+    if let Some(known) = cx.local_async.shares.converted.get() {
+        return known.clone();
+    }
+    let made = cx.local_async.dynamic(cx).converted.clone();
+    let mut all: Vec<TyId> = vec![];
+    for t in made {
+        all.extend(parts(cx, t).iter());
+    }
+    all.sort_unstable_by_key(|t| t.0);
+    all.dedup();
+    let all = Rc::new(all);
+    let _ = cx.local_async.shares.converted.set(all.clone());
+    all
+}
+
+/// Is function `g` given nothing, and is what it and the functions it captured captured no part of a
+/// value of type `root`? What it makes and calls is given none of that value then, unless a module
+/// variable holds it.
+pub(super) fn apart(cx: &mut Ctx, lits: &Literals, g: DefId, root: TyId) -> bool {
+    match &cx.defs[g.0 as usize] {
+        Some(Def::Fn(f)) if f.params.len() == f.captures.len() => {}
+        _ => return false,
+    }
+    let mut seen: FxHashSet<DefId> = FxHashSet::default();
+    let mut work = vec![g];
+    while let Some(k) = work.pop() {
+        if !seen.insert(k) {
+            continue;
+        }
+        if !holds_none(cx, k, root) {
+            return false;
+        }
+        match captured_fns(cx, lits, k) {
+            Some(fns) => work.extend(fns),
+            None => return false,
+        }
+    }
+    true
+}
+
+/// Has `g`, a function that is only kept, no part of a value of type `root`: neither captured nor
+/// given by a call later on ([`shares_own`])? What a function it captured has is asked where that one
+/// is made.
+pub(super) fn has_none(cx: &mut Ctx, uses: &Uses, g: DefId, root: TyId) -> bool {
+    let own: Vec<TyId> = match &cx.defs[g.0 as usize] {
+        Some(Def::Fn(f)) => (f.params.iter().skip(f.captures.len()))
+            .map(|p| p.ty)
+            .collect(),
+        _ => return false,
+    };
+    (own.is_empty() || (uses.of(Code::Fn(g)).iter()).all(|u| u.way == Way::Value))
+        && !own.into_iter().any(|t| shares_own(cx, root, t))
+        && holds_none(cx, g, root)
+}
+
+/// Is nothing that `g` captured a part of a value of type `root`, but for functions? What a function
+/// in the value captured is a variable of its own.
+fn holds_none(cx: &mut Ctx, g: DefId, root: TyId) -> bool {
+    let held: Vec<TyId> = match &cx.defs[g.0 as usize] {
+        Some(Def::Fn(f)) => captured(f).collect(),
+        _ => return false,
+    };
+    (held.into_iter()).all(|t| types::fn_like(cx, t) || !shares(cx, root, t, false))
+}
+
+/// The functions that `g` captured, where the code says which they are.
+fn captured_fns(cx: &Ctx, lits: &Literals, g: DefId) -> Option<Vec<DefId>> {
+    let Some(Def::Fn(f)) = &cx.defs[g.0 as usize] else {
+        return None;
+    };
+    let mut out = vec![];
+    for c in &f.captures {
+        if !types::fn_like(cx, f.body.locals[c.inner.0 as usize].ty) {
+            continue;
+        }
+        // The body that declares it: one between captured it too.
+        let (mut of, mut l) = (g, c.outer);
+        let block = loop {
+            of = *lits.made_in.get(&of)?;
+            let Some(Def::Fn(p)) = &cx.defs[of.0 as usize] else {
+                return None;
+            };
+            match p.captures.iter().find(|x| x.inner == l) {
+                Some(x) => l = x.outer,
+                None => break &p.body.block,
+            }
+        };
+        out.extend(super::traced::fns_in(cx, l, block)?);
+    }
+    Some(out)
+}
+
+/// Does function `g` change something it is given or captured that may be, or hold, a part of a
+/// value of type `root`?
+pub(super) fn may_change(cx: &mut Ctx, g: DefId, root: TyId, uses: &Uses, memo: &mut Memo) -> bool {
+    let i = cx.fn_info(g);
+    let (params, captures) = (i.modified_params, i.modified_captures);
+    if params | captures == 0 {
+        return false;
+    }
+    let Some(Def::Fn(f)) = &cx.defs[g.0 as usize] else {
+        return true;
+    };
+    let own: Vec<TyId> = (f.params.iter().skip(f.captures.len()))
+        .map(|p| p.ty)
+        .collect();
+    let held: Vec<TyId> = captured(f).collect();
+    if own.len() > 64 || held.len() > 64 {
+        return true;
+    }
+    let of = |ts: &[TyId], bits: u64| -> Vec<TyId> {
+        (ts.iter().enumerate())
+            .filter(|(i, _)| bits & (1 << i) != 0)
+            .map(|(_, &t)| t)
+            .collect()
+    };
+    let has = |cx: &mut Ctx, t: TyId| !types::fn_like(cx, t) && shares(cx, root, t, false);
+    let changed = of(&held, captures);
+    if changed.iter().any(|&t| has(cx, t)) {
+        return true;
+    }
+    // One only kept is given something by a call later on: of what the variable holds itself, as
+    // what a function in it captured is a variable of its own.
+    let kept = (uses.of(Code::Fn(g)).iter()).all(|u| u.way == Way::Value);
+    let given = |cx: &mut Ctx, t: TyId, memo: &mut Memo| match kept {
+        true => shares_own(cx, root, t),
+        false => types::fn_like(cx, t) || handed(cx, root, t, memo).is_some(),
+    };
+    // A function it captured changes what that one captured, which is asked of it, and what this
+    // one gives it.
+    if changed.iter().any(|&t| types::fn_like(cx, t))
+        && (held.iter().any(|&t| has(cx, t)) || own.iter().any(|&t| given(cx, t, memo)))
+    {
+        return true;
+    }
+    of(&own, params).into_iter().any(|t| given(cx, t, memo))
+}
+
+/// The types of the values one of type `t` is or holds, those that hold no reference and those of a
+/// type parameter left out. What a function captured isn't followed.
+fn parts(cx: &mut Ctx, t: TyId) -> Rc<Vec<TyId>> {
+    if let Some(known) = cx.local_async.shares.parts.borrow().get(&t) {
+        return known.clone();
+    }
+    let mut seen: FxHashSet<TyId> = FxHashSet::default();
+    let mut work = vec![t];
+    let mut out = vec![];
+    while let Some(x) = work.pop() {
+        let x = values::strip(cx, x);
+        if plain(cx, x) || matches!(cx.ty.kind(x), TyKind::Param(_)) || !seen.insert(x) {
+            continue;
+        }
+        out.push(x);
+        match cx.ty.kind(x).clone() {
+            TyKind::Adt(d, args) => {
+                work.extend(types::adt_parts(cx, d, &args));
+                if cx.std_class(d, &["WeakRef", "Generator", "AsyncGenerator"]) {
+                    work.extend(args);
+                }
+            }
+            TyKind::Dyn(iface, _) => {
+                let of = cx.impls.iter().filter(|i| i.iface == iface);
+                work.extend(of.map(|i| i.ty));
+            }
+            TyKind::FnPtr { .. } | TyKind::Closure(_) => drop(out.pop()),
+            k => work.extend(crate::types::contents(&k)),
+        }
+    }
+    let out = Rc::new(out);
+    cx.local_async
+        .shares
+        .parts
+        .borrow_mut()
+        .insert(t, out.clone());
+    out
 }
 
 /// Does a value of type `t` hold a dynamic one?
@@ -67,6 +317,7 @@ fn dynamic_data(cx: &mut Ctx, out: bool, memo: &mut Memo) -> Vec<TyId> {
     if let Some(t) = known.taken.get() {
         return t.clone();
     }
+    let unknown = memo.types.unknown.get();
     let mut all: Vec<TyId> = vec![];
     for &t in &known.converted {
         match data(cx, t, false, memo) {
@@ -85,7 +336,9 @@ fn dynamic_data(cx: &mut Ctx, out: bool, memo: &mut Memo) -> Vec<TyId> {
     let mut all = out;
     all.sort_unstable_by_key(|t| t.0);
     all.dedup();
-    let _ = known.taken.set(all.clone());
+    if memo.types.unknown.get() == unknown {
+        let _ = known.taken.set(all.clone());
+    }
     all
 }
 
@@ -99,6 +352,7 @@ fn data(cx: &mut Ctx, t: TyId, out: bool, memo: &mut Memo) -> Option<Rc<Vec<TyId
     if let Some(d) = memo.types.data.borrow().get(&(t, out)) {
         return d.clone();
     }
+    let unknown = memo.types.unknown.get();
     let mut seen: FxHashSet<TyId> = FxHashSet::default();
     let mut work = vec![t];
     let mut any = false;
@@ -120,6 +374,10 @@ fn data(cx: &mut Ctx, t: TyId, out: bool, memo: &mut Memo) -> Option<Rc<Vec<TyId
             }
             TyKind::Adt(d, args) => {
                 work.extend(types::adt_parts(cx, d, &args));
+                // Its fields don't show what it refers to.
+                if cx.std_class(d, &["WeakRef"]) {
+                    work.extend(&args);
+                }
                 for s in types::subclasses(cx, d) {
                     // A generic one is known by its class (`related`); its fields are above.
                     let t = cx.ty.intern(TyKind::Adt(s, vec![]));
@@ -140,7 +398,7 @@ fn data(cx: &mut Ctx, t: TyId, out: bool, memo: &mut Memo) -> Option<Rc<Vec<TyId
                     }
                 }
             }
-            TyKind::FnPtr { params, .. } => work.extend(captures(cx, &params, memo)),
+            TyKind::FnPtr { params, ret, .. } => work.extend(captures(cx, (&params, ret), memo)),
             TyKind::Closure(_) => {}
             k => work.extend(crate::types::contents(&k)),
         }
@@ -149,26 +407,52 @@ fn data(cx: &mut Ctx, t: TyId, out: bool, memo: &mut Memo) -> Option<Rc<Vec<TyId
     types.retain(|&x| !plain(cx, x) && !open(cx, values::strip(cx, x)));
     types.sort_unstable_by_key(|x| x.0);
     let types = Some(Rc::new(types));
-    let kept = &memo.types.data;
-    kept.borrow_mut().insert((t, out), types.clone());
+    if memo.types.unknown.get() == unknown {
+        (memo.types.data.borrow_mut()).insert((t, out), types.clone());
+    }
     types
 }
 
+/// May a function that returns `made` be called as one that returns `want`? Told apart only where no
+/// conversion makes one of the other: a number or a string of an object or a promise, and an
+/// object of a promise. A `void` one's result isn't looked at.
+fn gives(cx: &mut Ctx, made: TyId, want: TyId) -> bool {
+    let kind = |cx: &Ctx, t: TyId| match cx.ty.kind(t) {
+        TyKind::Promise(..) => 1,
+        TyKind::Adt(d, _) if cx.adt(*d).is_some() => 2,
+        _ => 0,
+    };
+    if matches!(cx.ty.kind(want), TyKind::Unit) || open(cx, made) || open(cx, want) {
+        return true;
+    }
+    let (m, w) = (kind(cx, made), kind(cx, want));
+    let one_plain = m != 0 && plain(cx, want) && !plain(cx, made);
+    !(one_plain || m != 0 && w != 0 && m != w)
+}
+
 /// The types of what the closures the program makes captured that a function type with parameters
-/// `want` may hold.
-fn captures(cx: &Ctx, want: &[TyId], memo: &Memo) -> Vec<TyId> {
+/// `want` and the result `ret` may hold.
+fn captures(cx: &mut Ctx, (want, ret): (&[TyId], TyId), memo: &Memo) -> Vec<TyId> {
     let mut out = vec![];
     let mut seen: FxHashMap<DefId, ()> = FxHashMap::default();
     for &(g, made) in memo.lits.made() {
         let fits = match cx.ty.kind(made) {
-            TyKind::FnPtr { params, .. } => values::fits(cx, params, want, false, false),
+            TyKind::FnPtr { params, ret: r, .. } => {
+                let r = *r;
+                values::fits(cx, params, want, false, false) && gives(cx, r, ret)
+            }
             _ => true,
         };
         if !fits || seen.insert(g, ()).is_some() {
             continue;
         }
-        if let Some(Def::Fn(f)) = &cx.defs[g.0 as usize] {
-            out.extend(captured(f));
+        match &cx.defs[g.0 as usize] {
+            Some(Def::Fn(f)) => out.extend(captured(f)),
+            _ if cx.try_fn(g).is_some_and(|i| i.kind == FnKind::Closure) => {
+                let unknown = &memo.types.unknown;
+                unknown.set(unknown.get() + 1);
+            }
+            _ => {}
         }
     }
     out

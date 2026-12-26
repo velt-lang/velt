@@ -1,0 +1,41 @@
+// What an installed handler captured, changed after the install by another way than its own name
+// (#7376): each worker keeps the copy of the install, so each of these is refused.
+import { installOnWorkers } from "velt/task";
+
+type Cfg = { v: number };
+type Handler = (n: number) => Promise<string>;
+
+class App {
+  cfgs: Cfg[] = [];
+  use(c: Cfg): void {
+    this.cfgs.push(c);
+  }
+  handler(): Handler {
+    return async (n: number) => `${this.cfgs.length + n}`;
+  }
+}
+
+function raise(c: Cfg): void {
+  c.v++;
+}
+
+async function main() {
+  const alias: Cfg = { v: 1 };
+  const same = alias;
+  const given: Cfg = { v: 1 };
+  const looped: Cfg = { v: 1 };
+  const timed: Cfg = { v: 1 };
+  // timing: a timer is one of the ways a change is made later; the program is refused and never runs
+  setTimeout(() => {
+    timed.v = 2;
+  }, 0);
+  const app = new App();
+  app.use(alias);
+  installOnWorkers(app.handler());
+  installOnWorkers(async (n: number) => `${given.v + looped.v + timed.v + n}`);
+  same.v = 2;
+  raise(given);
+  for (const c of [looped]) c.v = 2;
+  app.use({ v: 3 });
+}
+main();

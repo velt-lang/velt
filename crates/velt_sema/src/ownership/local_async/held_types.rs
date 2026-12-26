@@ -3,7 +3,7 @@
 //! closure they are of (#7066). A program whose classes refer to each other gives nearly every
 //! type the same large set, which each closure's walk found again.
 
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -12,7 +12,7 @@ use crate::ctx::Ctx;
 use crate::hir::{DefId, TyId, TyKind};
 
 use super::changes::Memo;
-use super::reach::{open, plain, sharing};
+use super::reach::{open, plain, refers, sharing};
 use super::types;
 
 /// The types a value of a type may be or hold.
@@ -33,7 +33,8 @@ struct Part {
 
 type Data = FxHashMap<(TyId, bool), Option<Rc<Vec<TyId>>>>;
 
-/// What was found so far. Kept for one pass: nothing it reads changes within one.
+/// What was found so far, for walks that all are [`Memo::held`] or all not. Kept for one pass:
+/// nothing it reads changes within one.
 #[derive(Default)]
 pub(super) struct HeldTypes {
     held: RefCell<FxHashMap<TyId, Rc<Held>>>,
@@ -47,6 +48,11 @@ pub(super) struct HeldTypes {
     /// The types of the values one of a type holds that can change (`super::passed::data`, also by
     /// its `out`); `None`: any.
     pub(super) data: RefCell<Data>,
+    /// What [`super::passed::handed`] says of a captured value's type and a parameter's.
+    pub(super) handed: RefCell<FxHashMap<(TyId, TyId), Option<bool>>>,
+    /// How many times a closure's captures weren't known, its body being walked: what is found
+    /// then holds for that walk alone, and isn't kept in the two above.
+    pub(super) unknown: Cell<u32>,
     /// The types that implement each interface.
     impls: OnceCell<FxHashMap<DefId, Vec<TyId>>>,
 }
@@ -100,16 +106,19 @@ pub(super) fn held_types(cx: &mut Ctx, t: TyId, memo: &Memo) -> Rc<Held> {
     held.types.insert(t);
     // What a `shared` value holds is followed when it is asked for itself.
     let mut work = kept.parts(cx, t);
+    let leads = |cx: &mut Ctx, t: TyId| if memo.held { refers(cx, t) } else { None };
+    work.extend(leads(cx, t));
     while let Some(x) = work.pop() {
         if !held.types.insert(x) {
             continue;
         }
         let known = kept.parts.borrow().get(&x).cloned();
         let part = known.unwrap_or_else(|| {
-            let of = match shares(cx, x, memo) {
+            let mut of = match shares(cx, x, memo) {
                 true => vec![],
                 false => kept.parts(cx, x),
             };
+            of.extend(leads(cx, x));
             let part = Part {
                 of: of.into(),
                 open: open(cx, x),
