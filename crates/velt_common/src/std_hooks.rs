@@ -386,7 +386,7 @@ with_outside_hooks! {
     /// (sched_foreign.velt `post`): a `NativeCallback`'s queued calls.
     sched_post => lang_hooks_sched, "schedPost", sig((usize, usize) -> void), prebuilt;
     /// `velt_main`'s root task run to its end: `(poll, state, stay)`.
-    sched_block_on => lang_hooks_sched, "schedBlockOn", sig((usize, usize, u64) -> void), lowered, prebuilt;
+    sched_block_on => lang_hooks_sched, "schedBlockOn", sig((usize, usize) -> void), lowered, prebuilt;
     /// Natively, in a program that lends the first thread to a foreign loop (#2187 step 9,
     /// sched_foreign_loop.velt): `(failed, finish, state)`, the root of `main`'s `MainFailed` and
     /// `MainFinish` and its state, before `schedBlockOn` runs it.
@@ -400,7 +400,7 @@ with_outside_hooks! {
     sched_foreign_before_c => lang_hooks_sched_foreign_loop, "beforeC", sig(() -> void), lowered;
     /// `velt_main`'s root on a JS host (sched_host.velt): `(poll, state, size, finish, stay)`;
     /// the turns the host drives run it.
-    sched_host_main => lang_hooks_sched_host, "schedHostMain", sig((usize, usize, u64, usize, u64) -> void), lowered, prebuilt;
+    sched_host_main => lang_hooks_sched_host, "schedHostMain", sig((usize, usize, u64, usize) -> void), lowered, prebuilt;
     /// A host promise on a JS host: `(id)`, the leaf of the glue's promise `id`.
     sched_host_promise => lang_hooks_sched_host, "schedHostPromise", sig((u32) -> usize), lowered, prebuilt;
     /// A spawn from an initial state: `(poll, drop, state, size, align, result_size, result_drop,

@@ -44,6 +44,11 @@ export const E_LOCK_WAIT: usize = t.E_QLOCK + 4;
 /** The lock: 0 free, 1 held, 2 held with threads waiting. */
 const LOCK = new Atomic<u32>(0);
 
+/** The lock's word, for the view of the workers (sched_debug.velt). */
+export function lockWord(): u32 {
+  return LOCK.load("relaxed");
+}
+
 /**
  * How this thread holds the lock: not, for a `with` callback (`withStart`), for its task's poll,
  * outside a task. An access needs it held for the poll or outside a task: `HELD < IN_POLL` is the
@@ -306,6 +311,18 @@ export function enter(): void {
 /** A touched task's poll ends: the lock it took goes. */
 export function leave(): void {
   if (HELD.get() === IN_POLL) {
+    HELD.set(NOT_HELD);
+    unlock();
+  }
+}
+
+/**
+ * A task finished and what it held is dropped: the lock goes, held since its poll or taken by a
+ * drop (a `[Symbol.dispose]` that uses module state), which runs between polls: kept as outside a
+ * task then, no other worker's task would get it.
+ */
+export function ended(): void {
+  if (HELD.get() !== NOT_HELD) {
     HELD.set(NOT_HELD);
     unlock();
   }
