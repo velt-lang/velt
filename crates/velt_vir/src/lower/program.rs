@@ -105,6 +105,7 @@ impl<'h> Cx<'h> {
             sched_steps: false,
             module_hooks_declared: std::cell::OnceCell::new(),
             hook_externs: std::cell::OnceCell::new(),
+            unread: Default::default(),
             held: Some(vec![]),
             statics_table: None,
             cycle_descs: Default::default(),
