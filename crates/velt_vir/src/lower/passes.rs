@@ -206,11 +206,13 @@ fn lower_passes<'h>(
         lower_profile::start_pass();
         let pass_start = std::time::Instant::now();
         let mut cx = Cx::new(Whole::new(hir), types, counted.clone());
+        // Before the first question of the pass: both of these ask what can throw.
+        let locs = std::mem::take(&mut handed).give(&mut cx);
+        cx.check_can_throw();
         cx.find_rejecting();
         cx.lay.endless = Some(endless.clone());
         cx.find_answered_shapes(&endless);
         cx.proxy_loaded = cx.find_proxy_class().is_some();
-        let locs = std::mem::take(&mut handed).give(&mut cx);
         cx.cell_checks = opts.cell_checks;
         cx.heap_hooks = opts.heap_hooks;
         cx.heap_checks = opts.heap_hooks && opts.heap_checks;
@@ -445,7 +447,7 @@ fn lower_passes<'h>(
                 }
             };
             let types_now = cx.types.clone();
-            let missed = cx.counted_missed.clone();
+            let (missed, thrown) = (cx.counted_missed.clone(), cx.can_throw.clone());
             let sched = (cx.sched_steps, !cx.sched_observers.is_empty());
             // A pass that left the steps out for what an earlier one had found of the program,
             // and that finds something observing them: lowered again with them.
@@ -463,7 +465,7 @@ fn lower_passes<'h>(
                 again(pass, "something observes the await steps left out");
                 (no_await_steps, steps_guessed, may_guess_steps) = (false, false, false);
                 types = types_now;
-                handed.counted_missed = missed;
+                (handed.counted_missed, handed.can_throw) = (missed, thrown);
                 counted_passes += 1;
                 continue;
             }
@@ -472,7 +474,7 @@ fn lower_passes<'h>(
                 again(pass, "nothing observes its await steps");
                 no_await_steps = true;
                 types = types_now;
-                handed.counted_missed = missed;
+                (handed.counted_missed, handed.can_throw) = (missed, thrown);
                 counted_passes += 1;
                 continue;
             }
@@ -486,7 +488,7 @@ fn lower_passes<'h>(
                 again(pass, "nothing observes the entry's await steps");
                 entry_no_steps = true;
                 types = types_now;
-                handed.counted_missed = missed;
+                (handed.counted_missed, handed.can_throw) = (missed, thrown);
                 counted_passes += 1;
                 continue;
             }

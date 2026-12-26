@@ -96,6 +96,29 @@ pub(super) struct CanThrow {
 }
 
 impl CanThrow {
+    /// Are the two one answer? Not looked at: `values`, the questions asked so far.
+    pub(super) fn same(&self, other: &CanThrow) -> bool {
+        let CanThrow {
+            fns,
+            by,
+            slots,
+            bodies,
+            closures,
+            made: _,
+            values: _,
+        } = self;
+        let made = |m: &[Made]| m.iter().map(|m| format!("{m:?}")).collect::<BTreeSet<_>>();
+        (fns, by, slots, bodies, closures)
+            == (
+                &other.fns,
+                &other.by,
+                &other.slots,
+                &other.bodies,
+                &other.closures,
+            )
+            && made(&self.made) == made(&other.made)
+    }
+
     /// Of `p`, where the functions `missed` throw whatever is found in them.
     pub(super) fn of(p: &Program, types: &mut TyTable, missed: &BTreeSet<DefId>) -> CanThrow {
         solve::Solver::new(p, types).solve(missed)
