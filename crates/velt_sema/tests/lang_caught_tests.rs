@@ -73,3 +73,42 @@ fn a_test_an_error_may_pass_or_of_a_written_type_is_none() {
         assert!(asked(clause, body).is_empty(), "{clause}");
     }
 }
+
+/// A function's name in a literal that becomes an `any`, or as a rejection's handler, is looked at for
+/// a caught error before it is checked for real: an error of the function's body is reported once.
+#[test]
+fn an_error_of_a_function_named_beside_a_caught_one_is_reported_once() {
+    let wrong = "const n: number = \"text\"; return n;";
+    for (name, src) in [
+        (
+            "a member",
+            format!("function f() {{ {wrong} }}\nconst o: any = {{ use: f }};\nconsole.log(o);"),
+        ),
+        (
+            "members of two literals",
+            format!(
+                "function f() {{ {wrong} }}\nconst o: any = {{ use: f, in: {{ use: f }} }};\n\
+                 const p: any = [{{ f }}, {{ f }}];\nconsole.log(o, p);"
+            ),
+        ),
+        (
+            "a handler",
+            format!(
+                "function f(e: Error) {{ console.log(e.message); {wrong} }}\n\
+                 Promise.reject(new Error(\"r\")).catch(f).then((n) => console.log(n));"
+            ),
+        ),
+        (
+            "one that calls itself",
+            format!(
+                "function f(k: number): number {{ if (k > 0) {{ return f(k - 1); }} {wrong} }}\n\
+                 const o: any = {{ use: f }};\nconsole.log(o);"
+            ),
+        ),
+    ] {
+        let l = load_src(&src);
+        let (p, d) = l.check();
+        let errors = d.iter().filter(|d| d.is_error()).count();
+        assert!(p.is_none() && errors == 1, "{name}:\n{}", l.render(&d));
+    }
+}

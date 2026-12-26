@@ -231,17 +231,27 @@ impl FnCx<'_, '_> {
         hint: Option<TyId>,
     ) -> Vec<TyId> {
         if targs.len() > 1 {
-            let mut d = Diagnostic::error(
+            let d = Diagnostic::error(
                 format!(
                     "`{name}` takes 1 type argument(s) but {} were supplied",
                     targs.len()
                 ),
                 span,
             );
-            if let Some(note) = crate::error_arguments::note(name, targs) {
-                d = d.with_note(note);
+            match crate::error_arguments::note(name, targs) {
+                Some(note) => {
+                    let ty = self.resolve(&targs[1]);
+                    let refused = d.with_note(note.clone());
+                    self.cx
+                        .error_argument(crate::error_arguments::ErrorArgument {
+                            ty,
+                            span: targs[1].span,
+                            note,
+                            refused,
+                        });
+                }
+                None => self.cx.error(d),
             }
-            self.cx.error(d);
         }
         let mut type_args: Vec<TyId> = targs.iter().take(1).map(|t| self.resolve(t)).collect();
         if type_args.is_empty() {

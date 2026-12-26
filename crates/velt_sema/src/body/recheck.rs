@@ -15,7 +15,8 @@
 use super::notes::{Checked, Lens, Lists, Made, Node, Noted, Of};
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, RetSource};
-use crate::hir::{Def, DefId};
+use crate::hir::{Def, DefId, TyId, TyKind};
+use rustc_hash::FxHashSet;
 use velt_common::Diagnostic;
 
 #[path = "once_done.rs"]
@@ -210,10 +211,13 @@ fn uncheck(cx: &mut Ctx, n: &Node) {
     match &n.of {
         Of::Body(g, c) => {
             cx.defs[g.0 as usize] = None;
-            let error = cx.ty.has_error(cx.fn_info(*g).ret);
+            let ret = cx.fn_info(*g).ret;
+            // A result with an object literal of the body's in it, whose type is an interface of that
+            // check's own, is no type the next check's literal has.
+            let again = cx.ty.has_error(ret) || c.inferred && holds_own_literal(cx, ret);
             let f = cx.fn_info_mut(*g);
             f.state = BodyState::Unchecked;
-            if c.inferred && error {
+            if c.inferred && again {
                 f.ret_source = RetSource::Body;
             }
         }
@@ -225,6 +229,22 @@ fn uncheck(cx: &mut Ctx, n: &Node) {
         }
         Of::Once => {}
     }
+}
+
+/// Is `t`, or a part of it, the interface of its own that an object literal with accessors has?
+fn holds_own_literal(cx: &mut Ctx, t: TyId) -> bool {
+    let (mut todo, mut seen) = (vec![t], FxHashSet::default());
+    while let Some(t) = todo.pop() {
+        if !seen.insert(t) {
+            continue;
+        }
+        if matches!(cx.ty.kind(t), TyKind::Dyn(d, _) if cx.literal_ifaces.contains(d)) {
+            return true;
+        }
+        todo.extend(crate::types::contents(cx.ty.kind(t)));
+        todo.extend(cx.union_members(t).into_iter().flatten());
+    }
+    false
 }
 
 /// Drops what the check noted since `at`, and what `dropped`, checked meanwhile, did; `kept` was

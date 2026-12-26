@@ -1,0 +1,62 @@
+check 1 fine ok 1
+hand 1 fine ok 1
+twice 1 fine ok 1, ok 2
+held 1 fine ok 1, left 1
+again 1 fine ok 1
+replaced 1 0 fine ok 1
+replaced 1 1 Refused: refused 11 11 ok 1
+replaced 1 2 fine ok 1
+value 1 fine ok 1
+chosen 1 fine ok 1
+closure 1 fine under 1
+sink 0 1 fine plain 1
+sink 1 1 fine plain 1, ok 1
+sink 2 1 RangeError: never 
+forEach 1 fine ok 0, ok 1, ok 1
+sort 1 fine 1 1 3
+any 1 fine ok 1
+check 2 fine ok 2
+hand 2 fine ok 2
+twice 2 Refused: refused 3 3 ok 2
+held 2 fine ok 2, left 2
+again 2 fine ok 2
+replaced 2 0 fine ok 2
+replaced 2 1 Refused: refused 12 12 ok 2
+replaced 2 2 fine ok 2
+value 2 fine ok 2
+chosen 2 fine ok 2
+closure 2 Refused: refused 200 200 
+sink 0 2 fine plain 2
+sink 1 2 fine plain 2, ok 2
+sink 2 2 RangeError: never 
+forEach 2 fine ok 0, ok 2, ok 1
+sort 2 fine 1 2 3
+any 2 fine ok 2
+check 3 Refused: refused 3 3 
+hand 3 Refused: refused 3 3 
+twice 3 Refused: refused 3 3 
+held 3 Refused: refused 3 3 left 3
+again 3 Refused: refused 3 3 caught refused 3
+replaced 3 0 Refused: refused 3 3 
+replaced 3 1 Refused: refused 13 13 
+replaced 3 2 fine 
+value 3 Refused: refused 3 3 
+chosen 3 Refused: refused 3 3 
+closure 3 Refused: refused 300 300 
+sink 0 3 fine plain 3
+sink 1 3 Refused: refused 3 3 plain 3
+sink 2 3 RangeError: never 
+forEach 3 Refused: refused 3 3 ok 0
+sort 3 Refused: refused 3 3 
+any 3 Refused: refused 3 3 
+303
+run fine ok -4, ok -5, ok -3, ok -4, ok -2, ok -3, ok -1, ok -2
+run Refused: refused 25 25 ok -4, ok -5, ok -3, ok -4
+6
+view fine 
+view RangeError: trap 
+9
+list fine 
+later fine ok 1, ok 2, left 2
+later Refused: refused 3 ok 2, left 3
+later Refused: refused 3 

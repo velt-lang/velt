@@ -35,8 +35,9 @@ fn print(body: &str) -> (usize, [bool; 3]) {
 #[test]
 fn an_error_is_printed_in_one_round_and_only_where_one_may_be() {
     let e = "const e = new Coded(\"boom\");\n";
-    // Printed itself, in a value, and as what an `any` holds.
+    // Printed itself, in a value, and as what an `any` holds; as the reason of a rejected promise.
     for body in [
+        "const p: any = Promise.reject(e);\nconsole.log(p);",
         "console.log(e);",
         "console.log({ e, n: 1 });",
         "const held: any = [e];\nconsole.log(held);",

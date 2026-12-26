@@ -682,9 +682,8 @@ pub(crate) struct Ctx<'m> {
     pub hidden_throws: rustc_hash::FxHashSet<velt_common::Span>,
     /// Resolved type-parameter defaults (`crate::type_defaults`).
     pub type_defaults: crate::type_defaults::TypeDefaults,
-    /// Protocol types' second arguments written before base classes were known (`ts_protocol`).
-    pub deferred_ts_returns: Vec<crate::ts_protocol::TsReturnCheck>,
-    pub deferred_return_types: Vec<crate::ts_protocol::ReturnTypeCheck>,
+    /// Type arguments written before base classes were known.
+    pub deferred_arguments: crate::ts_protocol::DeferredArguments,
     pub diags: Diagnostics,
     /// The checks under way, innermost last (`body::recheck`).
     pub rechecks: Vec<crate::body::recheck::Frame>,

@@ -421,6 +421,7 @@ fn walk_set(cx: &mut Ctx) {
                 std_uses::live_type_error(cx, &mut w);
             }
             crate::body::recheck::once_done::no_orphans(cx, d, &w.refs[refs..]);
+            sets::leave_out_errors(cx, d, &mut w, targs);
             crate::std_known::leave_out(cx, d, &mut w.refs, refs);
             roots::forget_own_atomic(cx, d, &mut w.types, start.0);
             super::hook_stubs::demand_hook_calls(cx, d);

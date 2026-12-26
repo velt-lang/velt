@@ -151,6 +151,7 @@ mod decided_tests;
 mod divisions;
 mod dropped_zeros;
 mod enum_sroa;
+mod error_returns;
 mod fits_pair;
 mod frame_slots;
 mod fresh;
@@ -361,6 +362,7 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
                 }
                 false
             });
+            t.time("error_returns", || error_returns::run(program));
             let mut budget = inline::Budget::for_program(program);
             let mut specs = const_fields::Specializations::default();
             for round in 0..MAX_ROUNDS {

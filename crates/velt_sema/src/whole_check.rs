@@ -14,13 +14,14 @@ pub(crate) fn check_on_current_thread(
     stack_budget: usize,
 ) -> (Option<Checked>, Diagnostics) {
     timings::start();
-    let out = timings::pass("check", || {
+    let mut out = timings::pass("check", || {
         script_locals::check(modules, root, |m| {
             class_views::check(m, |m| {
                 check_timed(m, root, opts, recovered, gen, loads, stack_budget)
             })
         })
     });
+    error_arguments::merge(&mut out.1);
     timings::finish();
     if opts.units {
         ctx::def_table::report();

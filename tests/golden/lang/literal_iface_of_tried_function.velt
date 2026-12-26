@@ -1,0 +1,52 @@
+// A function without a written result whose check is made for a try and undone: an arrow is tried
+// with each member of a union of function types, and names a function declared further down, which is
+// checked on demand. The result inferred then holds that check's own literal with accessors, and the
+// check that counts refused its literal for it.
+interface Arms<T, R> {
+  ready?: (v: T) => R;
+  pending?: () => R;
+}
+
+type State = { state: string; value: unknown; match: (arms: Arms<unknown, unknown>) => unknown };
+
+const INERT: State = { state: "none", value: null, match: (arms) => arms.pending?.() };
+
+type Hook = ((n: number) => string) | ((n: number) => any);
+
+function on(o: { h: Hook }): any {
+  return (o.h as any)(1);
+}
+
+function made(): any {
+  return on({
+    h: (n) => {
+      const c = { el: null as any, use: provide, n };
+      return c;
+    },
+  });
+}
+
+function provide(key: string | null) {
+  if (key === null) {
+    return INERT;
+  }
+  const st = { state: "ready" };
+  return {
+    get state() {
+      return st.state;
+    },
+    get value() {
+      return key as unknown;
+    },
+    match(arms: Arms<unknown, unknown>) {
+      return arms.ready?.(key);
+    },
+  };
+}
+
+const c = made();
+console.log(c.n, c.use("k").state, c.use(null).state);
+console.log(
+  c.use("k").match({ ready: (v: unknown) => v }),
+  c.use(null).match({ pending: () => 0 }),
+);
