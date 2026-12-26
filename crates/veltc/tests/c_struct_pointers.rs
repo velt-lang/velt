@@ -13,10 +13,15 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 mod no_window;
+mod process_tree;
 #[allow(dead_code)]
 mod reload_support;
+mod step_output;
 mod test_dir;
+mod timed_output;
 mod zig_env;
+
+use step_output::step_output;
 
 const SOURCE: &str = r#"#include <stdint.h>
 #include <stdlib.h>
@@ -205,14 +210,14 @@ fn project(dir: &Path, main: &str) -> PathBuf {
 }
 
 fn velt(dir: &Path, home: &Path, args: &[&str]) -> Output {
-    no_window::command(env!("CARGO_BIN_EXE_velt"))
-        .args(args)
-        .current_dir(dir)
-        .env("NO_COLOR", "1")
-        .env("VELT_HOME", home)
-        .env("VELT_REGISTRY", home.join("registry"))
-        .output()
-        .unwrap()
+    step_output(
+        no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .args(args)
+            .current_dir(dir)
+            .env("NO_COLOR", "1")
+            .env("VELT_HOME", home)
+            .env("VELT_REGISTRY", home.join("registry")),
+    )
 }
 
 /// A home whose zig cache is shared across tests, as tests/c_sources.rs's.
