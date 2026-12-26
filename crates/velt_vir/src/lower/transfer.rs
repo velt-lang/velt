@@ -506,14 +506,22 @@ impl Cx<'_> {
         if !seen.insert(t) {
             return None;
         }
-        let parts = match self.kind(t) {
+        let parts = match *self.raw_kind(t) {
             TyKind::Promise(..) if promises => return Some(t),
-            TyKind::Promise(..) => return None,
-            TyKind::Shared(_) | TyKind::Dyn(..) | TyKind::Closure(_) | TyKind::FnPtr { .. } => {
-                return None
+            TyKind::Promise(..)
+            | TyKind::Shared(_)
+            | TyKind::Dyn(..)
+            | TyKind::Closure(_)
+            | TyKind::FnPtr { .. } => return None,
+            TyKind::Adt(d, _) => {
+                if honour_clones && self.own_clone(t).is_some() {
+                    return None;
+                }
+                if self.dispose_of(d).is_some() {
+                    return Some(t);
+                }
+                self.part_types(t)
             }
-            TyKind::Adt(..) if honour_clones && self.own_clone(t).is_some() => return None,
-            TyKind::Adt(d, _) if self.dispose_of(d).is_some() => return Some(t),
             TyKind::Array(e) => vec![e],
             _ => self.part_types(t),
         };

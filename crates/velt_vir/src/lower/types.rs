@@ -336,7 +336,7 @@ impl<'h> Cx<'h> {
         if let Some(ty) = scalar_ty(self.raw_kind(t)) {
             return ty;
         }
-        match self.kind(t) {
+        match *self.raw_kind(t) {
             // The address of a symbol record (rt_abi.md "Symbols"), never null.
             TyKind::Symbol => Ty::Ptr,
             // A C pointer (#3094), never `NULL`: `Ptr<T> | null` is the same word, 0 for `null`.
@@ -350,12 +350,21 @@ impl<'h> Cx<'h> {
                 hir::Def::Enum(_) => Ty::Agg(self.value_agg(t)),
                 _ => ice("type refers to a non-type definition"),
             },
-            TyKind::Option(inner, _) if self.has_null_niche(inner) => Ty::Ptr,
-            // No payload to store (`void`, `never`, a literal): the option is its present flag.
-            TyKind::Option(inner, _) if self.ty(inner) == Ty::Unit => Ty::Bool,
-            TyKind::Tuple(_) | TyKind::Option(..) | TyKind::Result(..) => {
-                Ty::Agg(self.value_agg(t))
+            TyKind::Option(..) => {
+                // Of `T | null | undefined` the `T | null`, as `kind` has it.
+                let inner =
+                    (self.types.payload(t)).unwrap_or_else(|| ice("an option without a payload"));
+                if self.has_null_niche(inner) {
+                    Ty::Ptr
+                } else if self.ty(inner) == Ty::Unit {
+                    // No payload to store (`void`, `never`, a literal): the option is its present
+                    // flag.
+                    Ty::Bool
+                } else {
+                    Ty::Agg(self.value_agg(t))
+                }
             }
+            TyKind::Tuple(_) | TyKind::Result(..) => Ty::Agg(self.value_agg(t)),
             TyKind::Array(_) => Ty::Agg(self.array_agg()),
             TyKind::Shared(_) | TyKind::Promise(..) => Ty::Ptr,
             TyKind::FnPtr { .. } | TyKind::Closure(_) => Ty::Agg(self.closure_agg()),
@@ -363,7 +372,7 @@ impl<'h> Cx<'h> {
             TyKind::Op(hir::TyOp::ErrSite(_), _) => {
                 ice("an error-set variable reached lowering: sema replaces every one by its set")
             }
-            k => ice(format_args!("type {k:?} cannot be lowered")),
+            ref k => ice(format_args!("type {k:?} cannot be lowered")),
         }
     }
 
@@ -442,7 +451,7 @@ impl<'h> Cx<'h> {
 
     /// Type of field `index` of an object type or tuple.
     pub(super) fn member_ty(&mut self, t: TyId, index: u32) -> TyId {
-        match self.kind(t) {
+        match self.raw_kind(t) {
             TyKind::Tuple(es) => es[index as usize],
             _ => self.fields_of(t)[index as usize],
         }
