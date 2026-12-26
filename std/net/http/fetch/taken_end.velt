@@ -1,0 +1,8 @@
+// velt/net/http (internal): `TakenEnd`, how a body a server took from its `Response` ended.
+
+/** Whether the chunks a server took from a response (`takenBody`) were read to their end or ended. */
+export class TakenEnd {
+  /** The first of them was asked for, or they were ended. */
+  begun: bool = false;
+  reached: bool = false;
+}
