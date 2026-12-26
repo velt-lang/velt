@@ -45,7 +45,7 @@ import { envTrace, setTable } from "./cycles_table";
 import { callbackEnds, callbackLeft, joinCallback, lockGone, lockSet } from "./cycles_callback";
 import { DUE, LOCK, lockWord, OPEN, STATE } from "./cycles_due";
 import { xferActive } from "./transfer";
-import { ownerSet, setTaskEnd, takeTaskSet, taskSet } from "#cycles-owner";
+import { ownerSet, setTaskEnd, takeTaskSet, taskSet } from "./cycles_owner_sched";
 
 export { cycleCollections, cycleFreed } from "./cycles_stats";
 export {
