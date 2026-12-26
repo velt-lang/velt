@@ -3,7 +3,7 @@
 //! build.
 
 use super::differential::{Differential, Reload};
-use super::golden;
+use super::{bodies::gallery, golden};
 
 /// `src` with each of `edits` made on top of the one before, reloaded; how many were taken as
 /// edits of literals alone, one entry for each.
@@ -132,6 +132,79 @@ function main() { console.log(draw(CARD, GAP), users(), wide(), CARD.pad); }
         ("\"#123456\"", "\"#fff\""),
     ];
     assert_eq!(taken(src, &edits), vec![true; edits.len()]);
+}
+
+/// A text between tags is one as a text in quotes is: with an entity, over several lines (which JSX
+/// joins), before and after values, and where it moves what comes after it in its element.
+#[test]
+fn a_text_between_tags_is_a_literal_edit() {
+    let app = "import { component, Card } from \"kit\";
+export const Buttons = component(({ signal }) => {
+  const count = signal(1);
+  const items = [\"one\", \"two\"];
+  return () => (
+    <div>
+      <h1>Buttons</h1>
+      <Card title=\"Primary\" />
+      <p>{count.value} clicks &amp; more</p>
+      <ul>{items.map((x) => <li>- {x?.trim()} -</li>)}</ul>
+      <p>a long text
+        over two lines</p>
+      {count.value > 0 ? <span>some</span> : <span>none</span>}
+    </div>
+  );
+});
+export const Links = component(({ signal, name }) => {
+  const seen = signal(5);
+  return () => <span class={name}>Links: {seen.value}</span>;
+});
+export function last(xs: number[]): number { return xs[2]; }
+";
+    let mut d = gallery(app);
+    let mut now = app.to_string();
+    for (from, to) in [
+        (">Buttons<", ">All of the buttons<"),
+        (" clicks &amp; more", " clicks &lt; none"),
+        ("clicks &lt; none", "times"),
+        (">- {x", ">* {x"),
+        (">* {x", ">item: {x"),
+        ("a long text\n", "a longer text\n"),
+        ("over two lines", "over\n        three lines"),
+        ("<span>some</span>", "<span>quite some</span>"),
+        (">Links: ", ">Where to go: "),
+        ("\"Primary\"", "\"The first\""),
+    ] {
+        assert!(now.contains(from), "{from}");
+        now = now.replacen(from, to, 1);
+        let before = d.literals;
+        let out = d.reload(&[("buttons.velt", &now)]);
+        assert!(matches!(out, Reload::Warm), "{to}: {out:?}");
+        assert_eq!(d.literals, before + 1, "{to}");
+    }
+}
+
+/// The names of hidden locals have the place in them that they are made for: one after an edited
+/// text is named by where that place is now.
+#[test]
+fn a_hidden_local_after_an_edited_text_moves_with_it() {
+    let src = "class Box { n = 1; next(): Box | null { return null; } }
+function tell(b: Box | null, xs: number[] | null): string {
+  const head = \"a\";
+  const n = b?.next()?.n ?? 2;
+  const { length } = xs?.map((x) => x + n) ?? [];
+  let sum = 0;
+  for (const [k, v] of new Map([[1, 2]])) sum += k + v;
+  return head + n + length + sum;
+}
+function main() { console.log(tell(new Box(), [1]), tell(null, null)); }
+";
+    let edits = [
+        ("\"a\"", "\"a longer one\""),
+        ("?? 2", "?? 20"),
+        ("x + n", "x + n + 1"),
+        ("\"a longer one\"", "\"\""),
+    ];
+    assert_eq!(taken(src, &edits), [true, true, false, true]);
 }
 
 /// A constant's value that the check, a pass or lowering reads where the constant is named: the
