@@ -16,7 +16,9 @@ mod check;
 mod facts;
 #[path = "live_loaded.rs"]
 mod loaded;
-use check::{check_erased, check_kept, check_same, check_surplus, replaced};
+use check::{
+    check_erased, check_kept, check_same, check_surplus, replaced, walk_from_roots, Settled,
+};
 pub(crate) use check::{note_replaced, walk_check};
 pub(crate) use loaded::{first_loaded, units_loaded_modules};
 use loaded::{import_closure, units_loaded_more};
@@ -88,6 +90,21 @@ fn walk_units_more(cx: &mut Ctx, from: usize) -> FxHashSet<DefId> {
 pub(crate) fn leave_out_code(cx: &mut Ctx) {
     cx.defs.leave_out_code();
     cx.units_walk.code_left_out = true;
+}
+
+/// A pass has taken bodies of the program out of `cx.defs` to change them: until it puts them back
+/// ([`put_bodies_back`]), a walk from the roots lacks what only they reach. What asks meanwhile gets
+/// the answer kept from before, which has it.
+pub(crate) fn bodies_taken(cx: &mut Ctx) {
+    cx.units_walk.bodies_taken = true;
+}
+
+/// The bodies a pass took are the program's again ([`bodies_taken`]).
+pub(crate) fn put_bodies_back(cx: &mut Ctx, bodies: Vec<(DefId, crate::hir::FnDef)>) {
+    for (d, f) in bodies {
+        cx.defs[d.0 as usize] = Some(crate::hir::Def::Fn(f));
+    }
+    cx.units_walk.bodies_taken = false;
 }
 
 /// The program's build erased its types (`crate::readonly::erase`): makes live in the walk kept
@@ -229,6 +246,9 @@ fn walk_units_on(cx: &mut Ctx, mut loaded: Vec<bool>) -> FxHashSet<DefId> {
         seed_units_named(cx, base, &new);
         mark_slots(cx, &new);
     }
+    if walk_check() && !cx.units_walk.as_thrown {
+        cx.units_walk.thrown = thrown;
+    }
     // The program's definitions are also the classes, structs and interfaces live code has
     // values of: the passes that build the program (readonly erasure writing the solved error
     // sets into field types, the layouts) read their definitions.
@@ -320,6 +340,7 @@ fn mark_thrown(cx: &mut Ctx, seen: &mut FxHashSet<crate::hir::TyId>) -> bool {
     let mut thrown: Vec<crate::hir::TyId> = (live.into_iter())
         .filter(|d| matches!(cx.info[d.0 as usize], DefInfo::Fn(_)))
         .filter_map(|d| cx.fn_throws(d))
+        .filter(|t| !cx.units_walk.as_thrown || cx.units_walk.thrown.contains(t))
         .filter(|&t| seen.insert(t))
         .collect();
     thrown.sort();
@@ -367,16 +388,13 @@ fn mark_generated(cx: &mut Ctx) -> bool {
 fn mark_slots(cx: &mut Ctx, of: &[bool]) {
     let in_of = |m: usize| of.get(m).copied().unwrap_or(true);
     let base = program_base(cx);
-    let own = cx.module_slots.iter().filter(|d| d.0 >= base);
-    // A slot made for a value of std's (`Objects::class_values`) is in a std module though the
-    // program's code made it: live with the code that reads it.
-    let value = |d: &DefId| cx.objects.class_values.iter().any(|(_, g)| g == d);
+    let own = (cx.module_slots.iter()).filter(|d| d.0 >= base && !class_value(cx, **d));
     // Lowering initializes a slot whether or not code reads it: a check nothing lowers has std's
     // where its code reads them (`roots::seed`), and in the set the walk gives (`add_slots`).
     let lowers = crate::body::lazy_std::lowers(cx);
     let slots = cx.unit_sums.slots.iter().filter(|_| lowers);
     let mut found: Vec<DefId> = slots
-        .chain(own.filter(|d| !value(d)))
+        .chain(own)
         .filter(|&&d| cx.global(d).is_some_and(|g| in_of(g.module)))
         .copied()
         .collect();
@@ -393,6 +411,26 @@ fn mark_slots(cx: &mut Ctx, of: &[bool]) {
     }
 }
 
+/// Is slot `d` one made for a value of std's (`Objects::class_values`)? It is in a std module though
+/// the program's code made it: live with the code that reads it.
+fn class_value(cx: &Ctx, d: DefId) -> bool {
+    cx.objects.class_values.iter().any(|&(_, g)| g == d)
+}
+
+/// Does `set`, the answer kept of the last walk, lack a slot [`mark_slots`] has? The program's slots
+/// are told after the first walks, and one no code reads, which is initialized all the same, is live
+/// from then on, with what its initializer reaches. Asked each time the answer is, so what is looked
+/// up in a list comes last: hardly ever is a slot left by then.
+fn slots_told(cx: &Ctx, set: &FxHashSet<DefId>) -> bool {
+    let base = program_base(cx);
+    let walked = cx.units_walk.state.as_ref();
+    let loaded =
+        |m: usize| walked.is_none_or(|w| w.lazy.live.units_loaded.get(m).copied().unwrap_or(true));
+    (cx.module_slots.iter())
+        .filter(|d| d.0 >= base && !set.contains(d))
+        .any(|&d| cx.global(d).is_some_and(|g| loaded(g.module)) && !class_value(cx, d))
+}
+
 /// What lazy std would have checked of std's unit for this program
 /// ([`walk_units_program`]), for the analyses whose answer depends on the std code a program
 /// has (lazy std's: the code it checked), leaving the check's state as it was.
@@ -406,7 +444,7 @@ pub(crate) fn units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {
     let sizes = (cx.defs.len(), cx.info.len());
     let now = facts::now(cx);
     if let Some((defs, info, set)) = &cx.lazy.units_live_memo {
-        if (*defs, *info) == sizes && cx.units_walk.facts == now {
+        if (*defs, *info) == sizes && cx.units_walk.facts == now && !slots_told(cx, set) {
             let set = set.clone();
             if walk_check() {
                 check_kept(cx, &set);
@@ -601,9 +639,17 @@ pub(crate) struct UnitsWalk {
     building: bool,
     /// The program's code is gone ([`leave_out_code`]): a walk from the roots finds next to nothing.
     code_left_out: bool,
+    /// [`walk_check`]: some of the program's bodies are out for a pass ([`bodies_taken`]).
+    bodies_taken: bool,
+    /// [`walk_check`]: what the self-check's walk is told ([`walk_from_roots`]).
+    pub(super) settled: Settled,
     /// While `units::glue` checks bodies one after another: those checked, of which the walk is told
     /// at the end ([`walk_bodies_again`]).
     pub(crate) checked: Option<Vec<DefId>>,
+    /// [`walk_check`]: what the last walk found functions to throw, and whether a walk goes by that
+    /// alone ([`check_kept`]).
+    thrown: FxHashSet<crate::hir::TyId>,
+    as_thrown: bool,
     /// [`walk_check`]: the bodies the walk had read before they were replaced ([`note_replaced`]).
     replaced: Vec<(usize, Option<crate::hir::Def>)>,
 }
@@ -630,10 +676,10 @@ fn walk_units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {
                 super::constructs::mark_hook(cx, hook);
             }
             let more = walk_units_more(cx, w.seen);
-            if walk_check() && !cx.units_walk.code_left_out {
+            if walk_check() && !cx.units_walk.code_left_out && !cx.units_walk.bodies_taken {
                 let after = cx.lazy.clone();
                 cx.lazy = saved.clone();
-                let fresh = walk_units_program(cx, None);
+                let fresh = walk_from_roots(cx, &after);
                 check_same(cx, &more, &fresh, &after);
                 if replaced(cx) {
                     cx.lazy = saved.clone();
