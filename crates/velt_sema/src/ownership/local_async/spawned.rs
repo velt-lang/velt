@@ -32,7 +32,8 @@ use crate::ownership::local_closures::walk;
 use super::change_messages::{text, written_call};
 use super::changes::{callee_changes, callee_name, changes, in_library, Memo, Root, Roots};
 use super::fed::Field;
-use super::reach::{plain, reaches, sharing};
+use super::held_types::shares;
+use super::reach::{plain, reaches};
 use super::targets::{self, Read, Target};
 
 mod body;
@@ -444,7 +445,7 @@ impl Search<'_, '_, '_> {
         };
         for (i, a) in args.iter().enumerate() {
             let (root, direct, ty) = match module_part(unshared(a)) {
-                Some(g) if !plain(self.cx, a.ty) && !sharing(self.cx, a.ty) => {
+                Some(g) if !plain(self.cx, a.ty) && !shares(self.cx, a.ty, self.memo) => {
                     (Whose::Global(g), true, a.ty)
                 }
                 _ => match reaches(self.cx, a, &self.taint, self.memo) {
@@ -582,7 +583,7 @@ impl Search<'_, '_, '_> {
                 && !known
                 && !l.name.starts_with('#')
                 && !plain(self.cx, l.ty)
-                && !sharing(self.cx, l.ty)
+                && !shares(self.cx, l.ty, self.memo)
             {
                 // One made of another value is judged as its holder.
                 let of = self.taint.get(&cap.outer).copied();
