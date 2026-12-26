@@ -158,6 +158,13 @@ fn std_dispatches_over_the_program_s_classes() {
     ]);
 }
 
+/// `Proxy`, declared before the program's classes and not after them, is no class a proxy's
+/// `constructor` or `Object.prototype.toString` finds before its target's.
+#[test]
+fn a_proxy_has_its_target_s_class() {
+    run_by_units(&["lang/any_proxy_target_class", "lang/any_class_without_proxy"]);
+}
+
 /// A std body with a `catch` that only the program's generated code reaches (`ownToJSON` of
 /// `JSON.stringify`) asks what the functions it calls throw for the program (`glue::before_throws`).
 #[test]
