@@ -512,7 +512,9 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   `generate-host/` (source generators' hosts, counted and collected by the time of their `lock`) and the
   marker (the root too when it is then empty); layout `v5/<kind>/` (keys are BLAKE3 hashes)
   with kinds `cl` (Cranelift compiled functions, Cranelift's incremental-cache key with the
-  Cranelift version), `stdfn` (the std cache below: objects of single std functions, file
+  Cranelift version), `fn` (compiled functions of debug builds by their lowered code,
+  docs/internals/design/build-architecture.md "Caches that exist"; `VELT_KEPT_FUNCTIONS=off`
+  builds without them), `stdfn` (the std cache below: objects of single std functions, file
   entries), `stdeh` (the exceptions' personality's object, for a release build that links std
   objects naming it while its own code has no pads), `stdhook` (prebuilt hook modules, below),
   `stdhooklib` (their library for `velt dev`, below), `llvm`
@@ -1055,9 +1057,12 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
     `VELT_LLVM_OPT` (clang `-O` level of release builds, default 3), `VELT_CODEGEN_UNITS` (codegen
     units of LLVM release builds; default from the program's size), `VELT_CPU` (above),
     `VELT_JOBS` (above).
-  - `VELT_BUILD_CACHE`, `VELT_BUILD_CACHE_SIZE`, `VELT_BUILD_STAMP`, `VELT_STD_OBJECT`,
+  - `VELT_BUILD_CACHE`, `VELT_BUILD_CACHE_SIZE`, `VELT_BUILD_STAMP`, `VELT_KEPT_FUNCTIONS`,
+    `VELT_STD_OBJECT`,
     `VELT_STD_OBJECT_FILL`, `VELT_STD_OBJECT_MIN_MISSES`, `VELT_STD_OBJECT_STATS`,
     `VELT_PREBUILT_HOOKS`, `VELT_CACHE_WARM` (above).
+  - `VELT_KEPT_COMPARE` (a directory: each debug build writes there what the keys of its functions
+    are made of, for `scripts/kept-compare.py`; it takes no function from the cache's `fn`).
   - `VELT_UNITS`: with nothing set `velt check` and debug builds start from std's checked unit where
     `velt cache warm` left one for this compiler and std and the program costs less so, and say and
     do the same as without. `off`: they never do, and `velt cache warm` makes none. `auto`: release

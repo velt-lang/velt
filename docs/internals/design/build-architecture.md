@@ -384,8 +384,35 @@ kinds and keys to it, never a second root. The stages it serves:
 | Generators | which instances, which code | `crates/veltc/src/generate/cache.rs` |
 | std functions | per function, by its lowered code | `stdfn` (`crates/veltc/src/driver/std_cache/`, [std-object.md](std-object.md)) |
 | LLVM codegen units (release) | per unit, by its IR text | `llvm` |
-| Cranelift (debug) | per function | `cl` |
+| Optimization to machine code (debug) | per function, by its lowered code | `fn` (`crates/veltc/src/driver/one_go/`) |
+| Cranelift (debug) | per function, by its IR | `cl` |
 | Link | the link stamp, when nothing changed | `crates/veltc/src/driver/stamp.rs` |
+
+A debug build looks for each function by its lowered code, before anything else is done with it
+(`one_go/before.rs`): one that is found runs no debug pass and no verification and is neither
+translated nor compiled. The key (`one_go/key.rs`) holds, apart from the code itself, all that the
+steps after lowering read of anything else:
+
+- the compiler, the target, the CPU and what the start-up check is told of it;
+- what is said of the function (linkage, start-up code, `stops_unwind`, attributes);
+- what each function, extern and static it names is: a function's symbol, signature, linkage (one
+  that a prebuilt object defines is imported) and whether its last parameter is an out-pointer, an
+  extern's declaration, a static's contents. No step reads more of a callee: whether it throws,
+  keeps an argument or never returns shows in the caller's lowered code (an unwind edge, a count,
+  `unreachable`), or isn't used by a debug build;
+- which of them are the same one, as two statics may be alike in all but their address;
+- what the debug passes ask of the program (`velt_opt::Asked`): the constants every call passes, and
+  whether the functions its calls turn into are there (the integers' formatters, the allocator's
+  hooks);
+- its variables, and the place of every statement.
+
+The code is stored without a name or a number of the program (`velt_codegen_cl`, `kept/stored.rs`):
+it refers to the *n*th of the things its lowered code names, and a function with the same key names
+as many, each where the other does. A pass, a translation or a debug description that begins to
+read something else of the program has to add it to the key. `VELT_KEPT_COMPARE=<directory>` finds
+what is missing: each build writes there the hash of every part of each function's key and of what
+was made of it, and `scripts/kept-compare.py` lists the keys with more than one result and, with
+`--leave-out`, says how many functions each part alone tells apart.
 
 `bench/compile/edit_loop.sh` measures the edit loop per stage (check, debug and release builds;
 cold, warm and after a body edit) in wall-clock time and instructions.
