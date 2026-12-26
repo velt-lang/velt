@@ -269,13 +269,24 @@ impl FnLower<'_, '_> {
     /// constructor shared (`this` stored elsewhere) only loses this reference.
     fn drop_half_built(&mut self, p: &Place, ty: TyId) {
         let obj = Operand::Copy(p.clone());
-        let free = |lw: &mut Self| lw.drop_fields_and_free(p, ty, 0);
+        let free = |lw: &mut Self| lw.drop_fields_and_free(p, ty);
         if self.cx.counted(ty) {
             let weak = self.cx.weak_capable(ty);
             self.release_of(obj, ty, weak, free);
         } else {
             free(self);
         }
+    }
+
+    /// Drop the fields of the class object at `p` and free it, without its `[Symbol.dispose]()`.
+    fn drop_fields_and_free(&mut self, p: &Place, ty: TyId) {
+        let tys = self.cx.part_types(ty);
+        for (i, &t) in tys.iter().enumerate() {
+            if self.cx.needs_drop(t) {
+                self.drop_part_or_free(p, ty, i as u32);
+            }
+        }
+        self.drop_part_or_free(p, ty, tys.len() as u32);
     }
 
     /// Drop field `i` of the class object at `p`, or free the object after its last field, without

@@ -30,7 +30,7 @@ fn drop_size(n: usize) -> usize {
         panic!("verify failed:\n{}\n\n{v}", errs.join("\n"));
     }
     let pads = |f: &vir::Function| {
-        let edge = |b: &vir::Block| matches!(&b.term, vir::Terminator::Call { unwind, .. } if unwind.is_some());
+        let edge = |b: &vir::BasicBlock| matches!(&b.term, vir::Terminator::Call { unwind, .. } if unwind.is_some());
         f.blocks.iter().filter(|b| edge(b)).count()
     };
     // The one function with a call that has a pad for each field.
