@@ -108,6 +108,7 @@
       "properties": {
         "velt.serverPath": {
           "type": "string",
+          "scope": "machine",
           "default": "velt",
           "markdownDescription": "Path to the `velt` executable used to run `velt lsp` (a bare name is looked up on `PATH`; `~` and `${workspaceFolder}` are expanded)."
         },
@@ -123,6 +124,7 @@
         },
         "velt.debug.engine": {
           "type": "string",
+          "scope": "machine",
           "enum": [
             "auto",
             "codelldb",
