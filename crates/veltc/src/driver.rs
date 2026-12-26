@@ -45,8 +45,8 @@ pub use warm::{compile_for_jit_warm, copy_files};
 pub(crate) mod stamp;
 pub(crate) mod std_cache;
 pub(crate) use std_cache::{
-    prebuilt_library_entries, prebuilt_library_files, prebuilt_link_library, prebuilt_say_link,
-    prebuilt_ship, prebuilt_warm, PREBUILT_SAY,
+    decline_library, library_runs, prebuilt_library_entries, prebuilt_library_files,
+    prebuilt_link_library, prebuilt_say_link, prebuilt_ship, prebuilt_warm, PREBUILT_SAY,
 };
 mod timings;
 
