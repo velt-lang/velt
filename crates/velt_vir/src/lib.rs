@@ -515,10 +515,11 @@ fn started(
 ) {
     if opts.counted_seed.is_some() {
         let seeded = || refusing::refusing(|| lower::passes::lower_program_started(program, opts));
-        if let Ok(Ok(done)) = velt_common::ice::caught(seeded) {
-            if done.1.is_empty() {
-                return done;
-            }
+        match velt_common::ice::caught(seeded) {
+            Ok(Ok(done)) if done.1.is_empty() => return done,
+            // A debug compiler's proof that the seed's types were enough: not to be passed over.
+            Ok(Err(refusal)) if lower::not_counted(&refusal) => refusing::ice(refusal.0),
+            _ => {}
         }
     }
     let cold = LowerOptions {

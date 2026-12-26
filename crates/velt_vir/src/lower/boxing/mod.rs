@@ -24,6 +24,7 @@ mod kinds;
 mod locks;
 mod module_reach;
 mod needed;
+pub(crate) use needed::not_counted;
 mod notes;
 mod reads_built;
 mod recursive;
