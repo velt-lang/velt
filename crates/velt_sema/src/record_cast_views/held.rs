@@ -1,13 +1,14 @@
 //! Records the program holds as `any` (`JSON.parse`'s among them) and casts to an object type
 //! (#7056, #6606): which type's record it is shows only at run time, so every record type held as
-//! `any` is a source of a view at each type the program writes to that such a value is cast to,
+//! `any` is a source of a view at each type the program writes to, or compares with it, that such a
+//! value is cast to,
 //! given as, or an element of an array is (`const y = a as { m: number }; y.m = 9`).
 //!
 //! What `JSON.parse` returns and nothing but the cast ever sees stays a copy
 //! (`JSON.parse(s) as Config`, `const v: unknown = JSON.parse(s); return v as Config`): no one can
 //! tell, and a copy is read faster.
 //!
-//! A type no view of a record works for (one with an array in a field, say) gets a copy too. A write
+//! A type no view of a record works for (one with an integer in a field, say) gets a copy too. A write
 //! to a field of it stops with a `TypeError` where the program shows that it is lost: the value
 //! cast is what a variable holds, or a part of it, and a use of the variable that may see the entry
 //! written ([`super::looks`]) comes after the write ([`Ctx::lost_held_writes`]).
@@ -22,7 +23,7 @@ use crate::defs::DefInfo;
 use crate::hir::{
     Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalId, Stmt, StmtKind as S, TyId, TyKind,
 };
-use crate::object_copies::holders::Holders;
+use crate::object_copies::{holders::Holders, holds_by};
 use crate::visit_ref::{self as visit, Visit};
 
 /// What parses JSON: `JSON.parse`, and what sema calls for it where it knows the type.
@@ -284,7 +285,8 @@ impl Visit for Sites<'_, '_> {
 
 impl Ctx<'_> {
     /// The pairs of a record type held as `any` and an object type such a value is converted to,
-    /// where the program writes to one of the latter (module docs).
+    /// where the program writes to one of the latter, or compares one with a dynamic value (module
+    /// docs).
     pub(super) fn held_record_casts(&mut self) -> Vec<(TyId, TyId)> {
         let views = &self.object_impls.views;
         let mut to: Vec<TyId> = views.targets.clone();
@@ -293,17 +295,53 @@ impl Ctx<'_> {
         if to.is_empty() && !views.generic {
             return vec![];
         }
-        let writes: Vec<_> = (views.writes.iter().filter(|w| !w.2))
-            .map(|(at, name, _)| (*at, name.clone()))
-            .chain(views.element_writes.iter().cloned())
-            .collect();
-        let records = match writes.is_empty() {
+        let writes = self.held_writes();
+        let compared = self.object_impls.views.compared.clone();
+        let records = match writes.is_empty() && compared.is_empty() {
             true => vec![],
             false => self.held_records(),
         };
         if records.is_empty() {
             return vec![];
         }
+        let (unseen, kept) = self.seen_casts();
+        let views = &mut self.object_impls.views;
+        views.casts.retain(|at| !unseen.contains(at));
+        let elements: FxHashSet<TyId> = views.elements.iter().copied().collect();
+        to.retain(|t| kept.contains(t) || elements.contains(t));
+        to.extend(self.instantiated_view_targets());
+        to.sort_unstable();
+        to.dedup();
+        let (mut out, mut told) = (vec![], Holders::default());
+        for t in to {
+            let told = compared.contains(&t) || self.holds_written(t, &writes, &mut told);
+            if self.declared_by_std(t) || !told {
+                continue;
+            }
+            out.extend(records.iter().map(|&r| (r, t)));
+            // Where one is given as `t` without a cast becomes a place of a view too.
+            let given = self.object_impls.views.given.clone();
+            let places = given.iter().filter(|g| g.0 == t).map(|g| g.1);
+            let casts = &mut self.object_impls.views.casts;
+            casts.extend(places.filter(|at| !unseen.contains(at)));
+        }
+        out
+    }
+
+    /// The writes that tell a copy of a record from it: to a field of an object type, to an element,
+    /// and through an `any` to a key the program names (`raw.name = "b"`). One to a key known only at
+    /// run time may be to anything, and would make a view of every such cast.
+    fn held_writes(&self) -> Vec<(Option<TyId>, String)> {
+        let views = &self.object_impls.views;
+        (views.writes.iter().filter(|w| !w.2 || !w.1.is_empty()))
+            .map(|(at, name, _)| (*at, name.clone()))
+            .chain(views.element_writes.iter().cloned())
+            .collect()
+    }
+
+    /// The casts of a value nothing but the cast ever sees (module docs), and the types of the other
+    /// casts.
+    fn seen_casts(&self) -> (FxHashSet<Span>, FxHashSet<TyId>) {
         let sites = self.dynamic_casts();
         let unseen: FxHashSet<Span> = (sites.casts.iter())
             .filter(|(at, _, of)| {
@@ -317,30 +355,11 @@ impl Ctx<'_> {
             })
             .map(|c| c.0)
             .collect();
-        let kept: FxHashSet<TyId> = (sites.casts.iter())
+        let kept = (sites.casts.iter())
             .filter(|c| !unseen.contains(&c.0))
             .map(|c| c.1)
             .collect();
-        let views = &mut self.object_impls.views;
-        views.casts.retain(|at| !unseen.contains(at));
-        let elements: FxHashSet<TyId> = views.elements.iter().copied().collect();
-        to.retain(|t| kept.contains(t) || elements.contains(t));
-        to.extend(self.instantiated_view_targets());
-        to.sort_unstable();
-        to.dedup();
-        let (mut out, mut told) = (vec![], Holders::default());
-        for t in to {
-            if self.declared_by_std(t) || !self.holds_written(t, &writes, &mut told) {
-                continue;
-            }
-            out.extend(records.iter().map(|&r| (r, t)));
-            // Where one is given as `t` without a cast becomes a place of a view too.
-            let given = self.object_impls.views.given.clone();
-            let places = given.iter().filter(|g| g.0 == t).map(|g| g.1);
-            let casts = &mut self.object_impls.views.casts;
-            casts.extend(places.filter(|at| !unseen.contains(at)));
-        }
-        out
+        (unseen, kept)
     }
 
     /// Notes in `lost` the writes to a field of a copy of a record held as `any` that the program
@@ -374,9 +393,8 @@ impl Ctx<'_> {
     }
 
     /// The record types whose values the program holds as `any`, that of a parsed object included.
-    fn held_records(&mut self) -> Vec<TyId> {
-        let mut out: Vec<TyId> = held_types(self);
-        out.retain(|&t| self.view_record(t).is_some());
+    pub(crate) fn held_records(&mut self) -> Vec<TyId> {
+        let mut out = self.own_held_records();
         // (Std's unit has `JSON` for a program that doesn't.)
         let parses = self.loads_adt("JSON");
         if let (true, Some(d), Some(any)) = (parses, self.prelude_adt("Record"), self.any_type()) {
@@ -386,6 +404,57 @@ impl Ctx<'_> {
         out.sort_unstable();
         out.dedup();
         out
+    }
+
+    /// The record types whose values the program itself makes an `any`, alone or within another
+    /// value.
+    fn own_held_records(&mut self) -> Vec<TyId> {
+        let (mut out, mut seen) = (vec![], FxHashSet::default());
+        let mut note = |cx: &mut Ctx, t: TyId| {
+            if cx.view_record(t).is_some() {
+                out.push(t);
+            }
+            false
+        };
+        for t in held_types(self) {
+            holds_by(self, t, &mut note, &mut seen);
+        }
+        out
+    }
+
+    /// Does the program cast dynamic values to object types while it holds a record as one: a
+    /// comparison may tell a copy from the record (`Views::compared`)?
+    pub(crate) fn casts_records(&mut self) -> bool {
+        self.object_impls.views.asked() && !self.held_records().is_empty()
+    }
+
+    /// Does the program cast what may be a record held as an `any` to an object type at which
+    /// neither a view of one is made nor, without the member slots, a copy? Not where the program
+    /// could tell a copy from the record: such a cast stops.
+    pub(super) fn held_copies(&mut self) -> bool {
+        if self.any.is_none_or(|a| a.members) {
+            return false;
+        }
+        let mut to = self.object_impls.views.targets.clone();
+        to.extend(self.instantiated_view_targets());
+        let viewed = |cx: &Self, t: TyId| {
+            let mut pairs = cx.object_impls.views.accepted.iter();
+            pairs.any(|p| p.1 == t && cx.view_record(p.0).is_some())
+        };
+        to.retain(|&t| !self.declared_by_std(t) && !viewed(self, t));
+        if to.is_empty() || !self.object_impls.views.parsed && self.own_held_records().is_empty() {
+            return false;
+        }
+        let compared = self.object_impls.views.compared.clone();
+        let writes = self.held_writes();
+        if writes.is_empty() && compared.is_empty() {
+            return true;
+        }
+        let (kept, mut told) = (self.seen_casts().1, Holders::default());
+        !(to.into_iter()).any(|t| {
+            kept.contains(&t)
+                && (compared.contains(&t) || self.holds_written(t, &writes, &mut told))
+        })
     }
 
     fn dynamic_casts(&self) -> Sites<'_, '_> {

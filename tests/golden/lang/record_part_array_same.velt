@@ -1,0 +1,12 @@
+// check: no leaks
+// The objects of the program in an array it puts into a parsed value are the ones read there.
+interface Name { text: string }
+interface Row { id: number; name: Name; extra?: string }
+interface Table { rows: Row[]; size: number }
+const raw: any = JSON.parse('{"rows":[],"size":1}');
+const table = raw as Table;
+const own: any = [{ name: { text: "own" }, id: 5 }];
+console.log((own as Row[])[0].name.text, table.rows.length);
+raw.rows = [{ name: { text: "a" }, id: 1 }, { id: 2, name: { text: "b" } }];
+console.log(table.rows.length);
+console.log((table.rows[0].name as unknown) === raw.rows[0].name);

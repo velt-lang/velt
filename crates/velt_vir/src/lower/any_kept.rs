@@ -29,11 +29,30 @@ use super::glue::Glue;
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
 use super::{unit, FnLower};
-use crate::vir::{self, Callee, Operand, Place, Proj, Rvalue, Terminator};
+use crate::vir::{self, BinOp, Callee, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 /// The field `kept` of std's `TupleView` and `RecordViewSource`.
 const TUPLE_KEPT: u32 = 1;
 const RECORD_KEPT: u32 = 3;
+
+impl super::Cx<'_> {
+    /// The object types whose objects are not copied to `ty` where it is read as a part
+    /// (`ObjectViews::unkept`).
+    pub(super) fn unkept_sources(&mut self, ty: TyId) -> Vec<TyId> {
+        super::record::answer("unkept_sources", ty, |o| {
+            let all = self.hir.object_views().unkept().all(o);
+            if all.is_empty() {
+                return vec![];
+            }
+            let ty = self.canon(ty);
+            (all.iter())
+                .map(|&(s, t)| (self.canon(s), self.canon(t)))
+                .filter(|&(s, t)| t == ty && s != t)
+                .map(|pair| pair.0)
+                .collect::<Vec<_>>()
+        })
+    }
+}
 
 impl FnLower<'_, '_> {
     /// `any_unbox` of the value a write or an argument passes for a `t` (the `any` at `p`, owned,
@@ -81,6 +100,11 @@ impl FnLower<'_, '_> {
         kept: impl FnOnce(&mut Self) -> Operand,
     ) -> Operand {
         let any = self.cx.any_ty();
+        self.part_unkept(p, t);
+        // Its elements are parts too: the view of the array notes it.
+        if self.items_unkept(t, &mut vec![]) {
+            return self.any_unbox_view_kept(p, t);
+        }
         if !self.holds_integers(t) {
             return self.any_unbox_view(p, any, t);
         }
@@ -99,6 +123,74 @@ impl FnLower<'_, '_> {
         self.goto(done);
         self.switch_to(done);
         Operand::Copy(out)
+    }
+
+    /// The `TypeError` where the part of an object, a record or an array at `p` (owned), read as its
+    /// field's or its elements' type `t`, is an object whose copy the program could tell from it
+    /// (`ObjectViews::unkept`). A cast the program writes makes the copy it always made: only a part
+    /// is read again. An array's elements are parts where the array is one: its view is noted as one
+    /// that keeps its numbers.
+    pub(super) fn part_unkept(&mut self, p: &Place, t: TyId) {
+        let mut sources = vec![];
+        for m in self.part_members(t) {
+            sources.extend(self.cx.unkept_sources(m));
+        }
+        if sources.is_empty() || self.cx.boxing.proxies_anywhere.get() {
+            return;
+        }
+        // (Another member of a union may take it.)
+        for m in self.part_members(t) {
+            let taken = self.view_sources(m);
+            sources.retain(|s| *s != m && !taken.contains(s));
+        }
+        sources.sort_unstable();
+        sources.dedup();
+        let Some(imp) = self.cx.hir.any_impl() else {
+            return;
+        };
+        for s in sources {
+            let desc = Operand::Copy(proj(p, Proj::Field(1)));
+            let own = self.vtable_addr(super::glue::VtableKey::Impl(imp, s));
+            let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, own));
+            let (stop, next) = (self.new_block(), self.new_block());
+            self.branch(is, stop, next);
+            self.switch_to(stop);
+            let any = self.cx.any_ty();
+            self.any_type_error_owning(p, any, t);
+            self.switch_to(next);
+        }
+    }
+
+    /// Is `t` an array, one or-null, or a union with such a member, of elements that
+    /// [`Self::part_unkept`] may stop? `seen`: the arrays on the way, one of which may hold itself
+    /// (`type Tree = string | Tree[]`).
+    fn items_unkept(&mut self, t: TyId, seen: &mut Vec<TyId>) -> bool {
+        self.part_members(t).into_iter().any(|m| {
+            let TyKind::Array(e) = self.cx.kind(m) else {
+                return false;
+            };
+            if seen.contains(&m) {
+                return false;
+            }
+            seen.push(m);
+            (self.part_members(e).into_iter())
+                .any(|m| !self.cx.unkept_sources(m).is_empty() || self.items_unkept(m, seen))
+        })
+    }
+
+    /// What a value of type `t` may be: `t` out of its options, or the members of that union.
+    fn part_members(&mut self, t: TyId) -> Vec<TyId> {
+        let mut core = t;
+        while let TyKind::Option(inner, _) = self.cx.kind(core) {
+            core = inner;
+        }
+        match self.cx.kind(core) {
+            TyKind::Adt(d, _) if self.cx.is_union(core) => {
+                let n = self.cx.enum_def(d).variants.len() as u32;
+                (0..n).flat_map(|v| self.cx.variant_tys(core, v)).collect()
+            }
+            _ => vec![core],
+        }
     }
 
     /// The `t` at `v`, converted from an `any` of type `from`, where it is an argument's
@@ -269,7 +361,10 @@ impl FnLower<'_, '_> {
     }
 
     fn integers_in(&mut self, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
-        self.integer_number(t) || (seen.insert(t) && self.container_in(t, true, seen))
+        // (An object no copy is made of stops where a number does: `part_unkept`.)
+        self.integer_number(t)
+            || !self.cx.unkept_sources(t).is_empty()
+            || (seen.insert(t) && self.container_in(t, true, seen))
     }
 
     /// `objects`: an object counts as a container too, whether or not a view may stand for it.

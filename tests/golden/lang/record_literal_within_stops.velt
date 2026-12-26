@@ -1,0 +1,11 @@
+// A literal of the program within a record of `any`, whose own type can't be seen at the type the
+// cast gives it (`roles`, an object, at a `Record`): a write to a copy of it would be lost, so the
+// program stops where it is read through the cast. What is written to the record itself arrives.
+// (Node writes the literal.)
+type User = { name: string; roles: Record<string, boolean> };
+const state: Record<string, any> = { user: { name: "a", roles: { admin: true } }, n: 1 };
+const s = state as unknown as { user: User; n: number };
+s.n = 2;
+console.log(JSON.stringify(state));
+s.user.name = "b";
+console.log("not reached");

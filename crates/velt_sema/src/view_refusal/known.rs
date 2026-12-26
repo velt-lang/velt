@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ctx::Ctx;
 use crate::hir::TyId;
@@ -22,6 +22,16 @@ pub(super) struct Known {
     /// The arrays and tuples the program holds as `any` ([`Ctx::held_lists`]), once such a field
     /// asked for them.
     pub(super) lists: Option<Vec<TyId>>,
+    /// The records the program holds as `any` ([`Ctx::held_records`]), once one asked.
+    pub(super) records: Option<Vec<TyId>>,
+    /// What [`Uses::placed`](super::Uses) has, and the types a record of `any` may hold of it, once
+    /// one asked.
+    pub(super) placed: Vec<TyId>,
+    pub(super) placed_in: Option<Vec<TyId>>,
+    /// The object types a record of `any` is a view at, and the pairs of what else it may hold and
+    /// those types ([`Ctx::within_records`]).
+    pub(super) parts: FxHashSet<TyId>,
+    pub(super) within: Vec<(TyId, TyId)>,
     pub(super) tested: super::tested::Tested,
     /// [`Ctx::view_fields`] of the types asked about: each is in as many pairs as the program casts
     /// to types.

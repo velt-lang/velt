@@ -127,6 +127,10 @@ pub(crate) struct Views {
     /// Those of them the program writes to, or to an object within
     /// (`hir::ObjectViews::uncopied`).
     pub uncopied: Vec<TyId>,
+    /// The pairs of an object's type and a type a record of `any` gives its parts, where the program
+    /// may have put such an object into one, could tell a copy, and no view works
+    /// (`hir::ObjectViews::unkept`).
+    pub unkept: Vec<(TyId, TyId)>,
     /// The object types among them that a write through a view adds a field to, which keep the
     /// keys their type lacks (`crate::extra_keys`, #5791).
     pub extended: Vec<TyId>,
@@ -151,6 +155,11 @@ pub(crate) struct Views {
     pub unboxed: bool,
     /// The types of `Object.assign`'s sources.
     pub assigned: Vec<TyId>,
+    /// The object types dynamic values are converted to whose values, or one within them, the
+    /// program compares by identity (`cfg === raw`, a key of a `Set`).
+    pub compared: Vec<TyId>,
+    /// `JSON.parse` gives a value as an `any`, whose objects are records of `any`.
+    pub parsed: bool,
     /// Those of `targets` a record is cast to (`crate::record_cast_views`).
     pub records: Vec<TyId>,
     /// The writes a round before found that go to a copy of a record, by the span of the field
@@ -192,13 +201,14 @@ impl Views {
         self.accepted.retain(|(s, t)| s != t);
         // The value of a call or a write through `any` (`Views::given`) is converted in glue.
         self.casts.retain(|&at| at != Span::DUMMY);
-        let uncopied = self.uncopied;
+        let (uncopied, unkept) = (self.uncopied, self.unkept);
         if self.accepted.is_empty() {
             (self.casts, self.getters) = Default::default();
         }
         if self.accepted.is_empty() && self.literal_casts.is_empty() {
             return hir::ObjectViews {
                 uncopied,
+                unkept,
                 extended,
                 strings,
                 ..hir::ObjectViews::default()
@@ -213,6 +223,7 @@ impl Views {
             casts: self.casts,
             getters: self.getters,
             uncopied,
+            unkept,
             extended,
             anywhere: self.literals_anywhere,
             strings,
@@ -232,7 +243,7 @@ impl Views {
 }
 
 crate::units::codec::structs! {
-    Views { targets, casts_from, members, given, fills, stopped, no_fills, deletes, deleted, absent, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, literals, literals_taken, literal_views, literal_casts, literal_pairs, literals_anywhere, pairs, fields, writes, write_backs, casts, getters, accepted, tested, tests, generator_holders, added_keys, uncopied, extended, extends, added_classes, classes, ifaces, frozen, spreads, unboxed, assigned, records, lost, late, built, record_stopped }
+    Views { targets, casts_from, members, given, fills, stopped, no_fills, deletes, deleted, absent, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, literals, literals_taken, literal_views, literal_casts, literal_pairs, literals_anywhere, pairs, fields, writes, write_backs, casts, getters, accepted, tested, tests, generator_holders, added_keys, uncopied, unkept, extended, extends, added_classes, classes, ifaces, frozen, spreads, unboxed, assigned, compared, parsed, records, lost, late, built, record_stopped }
 }
 
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that
@@ -533,7 +544,9 @@ impl Ctx<'_> {
     /// with its target by its instantiations instead (`Ctx::generic_cast_views`).
     pub(crate) fn instantiated_view_targets(&mut self) -> Vec<TyId> {
         if !self.object_impls.views.generic
-            || self.object_impls.sources.is_empty() && !self.holds_lists_as_any()
+            || self.object_impls.sources.is_empty()
+                && !self.holds_lists_as_any()
+                && self.held_records().is_empty()
         {
             return vec![];
         }
@@ -657,15 +670,13 @@ impl FnCx<'_, '_> {
             let from = self.cx.ty.opt_payload(from).unwrap_or(from);
             self.cx.view_record(from).is_some()
         });
-        if record {
-            // A copy is built from the entries, which lowering reads through the member slots
-            // (`Ctx::build_records`).
-            if self.cx.object_impls.views.built {
-                self.cx.note_dyn_members(self.body_def);
-            }
-            if !self.cx.object_impls.views.records.contains(&core) {
-                self.cx.object_impls.views.records.push(core);
-            }
+        // A copy of a record is built from the entries, which lowering reads through the member
+        // slots (`Ctx::build_records`).
+        if self.cx.object_impls.views.built {
+            self.cx.note_dyn_members(self.body_def);
+        }
+        if record && !self.cx.object_impls.views.records.contains(&core) {
+            self.cx.object_impls.views.records.push(core);
         }
         // `v as { n: number; tag?: string }` of a `v: T`: the objects it converts are those `T`
         // is where the function is instantiated (`Ctx::generic_cast_views`, #4984).

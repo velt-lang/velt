@@ -1,0 +1,17 @@
+false 6 n2 {"nested":{"a":{"b":6,"z":0}},"name":"n2","x":[1,2],"opts":{"deep":false,"list":["p","q"]}}
+100 true true
+false true [ 'nested', 'name', 'x' ] 3
+null true
+n2 clone {"nested":{"a":{"b":100}},"name":"clone","x":[1,2],"when":null}
+{ nested: { a: { b: 100 } }, name: 'n2', x: [ 1, 2 ], when: null }
+nested
+name
+x
+when
+11 3 {"id":3,"pos":{"x":11,"y":2},"tag":"t"}
+50 60
+[{"type":"add","item":{"n":6}},{"type":"del","id":0}]
+[{"type":"add","item":{"n":99}},{"type":"del","id":0}]
+5 {"cfg":{"p":5}}
+{"name":"m","tree":["a",["b"],"z"],"extra":{"x":[1,{"y":null}]},"by":{"k":"one"}} {"x":[1,{"y":null}]}
+{"kind":"list","next":null,"items":[7,8]}

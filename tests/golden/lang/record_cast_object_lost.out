@@ -5,8 +5,7 @@ TypeError
 TypeError
 TypeError: Cannot delete 'k': the record cast to this type would not see it (not supported yet)
 1 1 1 1
-TypeError
-{ x: 1, y: 2 } { x: 1, y: 2 }
+{ x: 3, y: 2 } { x: 3, y: 2 }
 4 { w: 4 }
 Cannot assign to 'z': the record cast to this type would not see it (not supported yet)
 Cannot assign to 'z': the record cast to this type would not see it (not supported yet)
