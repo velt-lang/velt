@@ -1,0 +1,14 @@
+true false true true
+[object Object] true 1 2
+A! [object Object] 1,2 s [object Map]
+true false true false true
+false true
+5 true s 5 true
+mine a own 7
+true 2 true 3
+Cannot read properties of null (reading 'hasOwnProperty') 3
+Cannot read properties of null (reading 'valueOf')
+{ a: 1, b: [ 2 ] }
+true false
+mine
+bare.toString is not a function

@@ -551,7 +551,13 @@ impl FnLower<'_, '_> {
         };
         // The members every object has (later): one shared exit for all of them.
         let unsupported = self.new_block();
+        let protos = self.record_protos();
         let own = self.new_block();
+        for name in &protos {
+            let next = self.on_key(key, name);
+            self.goto(own);
+            self.switch_to(next);
+        }
         let named = self.new_block();
         self.when_named(key, named, own);
         self.switch_to(named);
@@ -576,6 +582,8 @@ impl FnLower<'_, '_> {
             self.switch_to(read);
         }
         let (fd, fdesc) = self.any_parts(Operand::Copy(held.clone()), any);
+        let outp = self.any_out(out);
+        self.record_proto_call(&protos, &fdesc, (data, key, argv, argc), &outp, ty);
         self.this_fn_method_call((&held, any, &fd, &fdesc), (data, argv, argc, out), ty);
         let a = [argv, argc, out].map(|l| Operand::Copy(Place::local(l)));
         let a = vec![fd, a[0].clone(), a[1].clone(), a[2].clone()];
