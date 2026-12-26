@@ -224,6 +224,7 @@ mod generic_lock_store;
 mod glue;
 mod half;
 mod hand_result;
+mod header;
 mod held_order;
 mod held_types;
 mod hidden_writes;
