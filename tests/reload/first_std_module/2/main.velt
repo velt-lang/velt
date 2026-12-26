@@ -1,0 +1,17 @@
+// Edits whose code first needs a module of std that nothing in the program needed before: a text as
+// `console.log`'s format, then a comparison of a bigint with a number.
+const pair: [number, string] = [7, "a %d b"];
+const big = BigInt(5);
+const small = 4;
+
+function show(): void {
+  console.log(pair[1], 5);
+  console.log(big > BigInt(4), small, "n");
+}
+
+async function main() {
+  while (true) {
+    show();
+    await sleep(20);
+  }
+}

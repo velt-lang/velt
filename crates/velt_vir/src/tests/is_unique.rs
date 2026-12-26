@@ -47,7 +47,7 @@ fn a_counted_object_is_unique_only_while_one_reference_holds_it() {
                 Rvalue::Binary(
                     BinOp::Eq,
                     Operand::Copy(_),
-                    Operand::Const(vir::Const::Int(1), vir::Ty::U64)
+                    Operand::Const(vir::Const::ONE, vir::Ty::U64)
                 )
             )
         )

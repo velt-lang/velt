@@ -149,7 +149,7 @@ fn checked(dir: &Path, name: &str, src: &str, want: &str, code: i32) {
         let (out, bin) = build_and_run(dir, name, src, code, Some(way));
         assert_eq!(out, want, "{name} ({way:?})");
         assert_ne!(
-            way.has(&bin, "schedBlockOn"),
+            way.has(&bin, "std_sched_waker_wake"),
             Some(false),
             "{name} ({way:?}): no executor in Velt"
         );

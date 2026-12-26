@@ -96,6 +96,8 @@ impl FnLower<'_, '_> {
             return self.any_delete_record(data, key, ty);
         }
         if self.fn_props(ty) {
+            // A class's own static member can't go: the class itself reads it.
+            self.class_static_in(data, key, ty, DEL_UNSUPPORTED);
             return self.fn_prop_delete(data, key, ty, DEL_TRUE);
         }
         if let Some((d, _)) = self.plain_adt(ty) {

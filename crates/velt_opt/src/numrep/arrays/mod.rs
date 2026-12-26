@@ -272,7 +272,7 @@ pub(super) fn groups(env: &Env, func: &Function) -> Groups {
                 Stmt::Assign(d, rv) if d.proj.is_empty() && ptr(d.local) => {
                     let di = d.local.0 as usize;
                     match rv {
-                        Rvalue::Use(Operand::Const(Const::Int(0), _)) => {}
+                        Rvalue::Use(Operand::Const(Const::ZERO, _)) => {}
                         Rvalue::Use(op) if whole(op).is_some() => {
                             sets.union(di, whole(op).unwrap_or(di));
                         }
@@ -576,10 +576,10 @@ impl Retyper<'_> {
                         Operand::Copy(q)
                     }
                     Rvalue::Use(Operand::Const(Const::Float(x), _)) => {
-                        Operand::Const(Const::Int(x as i128), Ty::I64)
+                        Operand::Const(Const::int(x as i128), Ty::I64)
                     }
                     Rvalue::Use(Operand::Const(Const::Int(x), _)) => {
-                        Operand::Const(Const::Int(x), Ty::I64)
+                        Operand::Const(Const::int(x.get()), Ty::I64)
                     }
                     Rvalue::Use(mut op) => {
                         self.load(&mut op, out);

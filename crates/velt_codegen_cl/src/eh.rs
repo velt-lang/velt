@@ -18,7 +18,7 @@ use cranelift_codegen::ir::{
     self, types, AbiParam, BlockArg, BlockCall, ExceptionTableData, ExceptionTableItem,
     InstBuilder, UserFuncName,
 };
-use cranelift_codegen::isa::CallConv;
+use cranelift_codegen::isa::{CallConv, TargetIsa};
 use cranelift_codegen::FinalizedMachExceptionHandler;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module};
@@ -124,10 +124,10 @@ pub(crate) fn define<M: Module>(
     eh_symbols: &mut Option<EhSymbols>,
     unwind: &mut Vec<FunctionUnwind>,
 ) -> CodegenResult<()> {
-    if crate::eh_seh::applies(module) {
+    if crate::eh_seh::applies(module.isa()) {
         return crate::eh_seh::define(module, try_fn, unwind);
     }
-    let catching = catches(module);
+    let catching = catches(module.isa());
     let sig = crate::abi::make_signature(
         call_conv,
         &[velt_vir::vir::Ty::Ptr; 2],
@@ -179,7 +179,7 @@ pub(crate) fn define<M: Module>(
     module
         .define_function(try_fn, &mut ctx)
         .map_err(|e| format!("codegen: defining `{}`: {e:?}", eh::TRY))?;
-    unwind.extend(crate::module::unwind_info(
+    unwind.extend(crate::compile::unwind_info(
         module.isa(),
         try_fn,
         &ctx,
@@ -200,9 +200,9 @@ pub(crate) fn define<M: Module>(
 
 /// Whether `module`'s `velt_eh_try` catches (see [`define`]): an Itanium target and an object
 /// module (only object modules set a TLS model: the JIT registers no LSDA, crate::tls::native).
-pub(crate) fn catches<M: Module>(module: &M) -> bool {
-    let triple = module.isa().triple().to_string();
-    Catching::of_triple(&triple) == Catching::Itanium && crate::tls::native(module)
+pub(crate) fn catches(isa: &dyn TargetIsa) -> bool {
+    let triple = isa.triple().to_string();
+    Catching::of_triple(&triple) == Catching::Itanium && crate::tls::native(isa)
 }
 
 /// `velt_eh_catches` (declared as `id`): returns 1 where this module's `velt_eh_try` catches (with
@@ -222,7 +222,7 @@ pub(crate) fn define_catches<M: Module>(
     let mut b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
     let entry = b.create_block();
     b.switch_to_block(entry);
-    let catching = catches(module) || crate::eh_seh::applies(module);
+    let catching = catches(module.isa()) || crate::eh_seh::applies(module.isa());
     let v = b.ins().iconst(types::I8, i64::from(catching));
     b.ins().return_(&[v]);
     b.seal_all_blocks();
@@ -230,7 +230,7 @@ pub(crate) fn define_catches<M: Module>(
     module
         .define_function(id, &mut ctx)
         .map_err(|e| format!("codegen: defining `{}`: {e:?}", eh::CATCHES))?;
-    unwind.extend(crate::module::unwind_info(
+    unwind.extend(crate::compile::unwind_info(
         module.isa(),
         id,
         &ctx,
@@ -414,7 +414,7 @@ fn define_personality<M: Module>(
     module
         .define_function(id, &mut ctx)
         .map_err(|e| format!("codegen: defining `{}`: {e:?}", eh::PERSONALITY))?;
-    unwind.extend(crate::module::unwind_info(
+    unwind.extend(crate::compile::unwind_info(
         module.isa(),
         id,
         &ctx,

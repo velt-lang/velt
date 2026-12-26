@@ -15,7 +15,7 @@
 //! Nothing here is saved. A definition (`hir::Def`) holds no hash map, whose order would follow
 //! the numbers, and no AST.
 
-use velt_common::FileId;
+use velt_common::{FileId, Span};
 
 use super::{Codec, Reader, Writer};
 use crate::hir::{
@@ -35,6 +35,34 @@ pub enum Aside {
     /// A slot of the module state (`hir::ModuleState::slots`): what evaluates the initializer of
     /// the slot's global.
     Slot(u32),
+    /// A place in another file than the definition's ([`Contents::of_moved`]).
+    At(Span),
+}
+
+/// What a writer keeps out of its bytes.
+#[derive(Default)]
+pub(super) struct Asides {
+    all: Vec<Aside>,
+    /// Where the places written are counted from, when they are.
+    near: Option<Near>,
+}
+
+/// The part of a file a definition's places lie in ([`Contents::of_moved`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Near {
+    /// Where the definition starts: its places are counted from here.
+    pub start: Span,
+    /// The first and the last offset of a place; one can be before the definition (a field of its
+    /// base class).
+    pub first: u32,
+    pub last: u32,
+}
+
+impl Near {
+    /// Has the definition a place besides its own?
+    pub fn has_parts(&self) -> bool {
+        (self.first, self.last) != (self.start.lo, self.start.hi)
+    }
 }
 
 impl Writer {
@@ -42,12 +70,34 @@ impl Writer {
     #[inline]
     pub(super) fn puts_aside(&mut self, a: Aside) -> bool {
         match &mut self.aside {
-            Some(all) => {
-                all.push(a);
+            Some(aside) => {
+                aside.all.push(a);
                 true
             }
             None => false,
         }
+    }
+
+    /// Whether `at` is written by how far it is from where the definition starts
+    /// ([`Contents::of_moved`]); one in another file is put aside then.
+    #[inline]
+    pub(super) fn places_near(&mut self, at: Span) -> bool {
+        let Some(near) = self.aside.as_mut().and_then(|a| a.near.as_mut()) else {
+            return false;
+        };
+        if at.file != near.start.file {
+            self.puts_aside(Aside::At(at));
+            self.byte(2);
+            return true;
+        }
+        near.first = near.first.min(at.lo);
+        near.last = near.last.max(at.hi);
+        let from = i64::from(at.lo) - i64::from(near.start.lo);
+        self.byte(3);
+        // The sign in the last bit.
+        self.uint((from << 1 ^ from >> 63) as u64);
+        self.uint(u64::from(at.hi.wrapping_sub(at.lo)));
+        true
     }
 }
 
@@ -162,7 +212,7 @@ pub struct Contents(Writer);
 impl Default for Contents {
     fn default() -> Self {
         let mut w = Writer::new();
-        w.aside = Some(vec![]);
+        w.aside = Some(Asides::default());
         Contents(w)
     }
 }
@@ -170,7 +220,32 @@ impl Default for Contents {
 impl Contents {
     /// What `def` says: its bytes, and the numbers put aside.
     pub fn of(&mut self, def: &Def) -> (&[u8], &[Aside]) {
-        self.write(|w| def.enc(w))
+        self.write(None, |w| def.enc(w))
+    }
+
+    /// [`Self::of`], with the places counted from where the definition starts, so that one moved
+    /// within its file, or to another, says the same. The lines and columns of its places are
+    /// decided by where it starts and where the lines of the part of the file start that is
+    /// returned (`None`: `def` has no place of its own, and its places are written as they are).
+    pub fn of_moved(&mut self, def: &Def) -> (&[u8], &[Aside], Option<Near>) {
+        let start = match def {
+            Def::Fn(f) => f.span,
+            Def::Adt(a) => a.span,
+            Def::ExternFn(f) => f.span,
+            Def::Enum(e) => e.span,
+            Def::Global(g) => g.span,
+            Def::Interface(i) => i.span,
+            Def::Absent => Span::DUMMY,
+        };
+        let near = (start != Span::DUMMY).then_some(Near {
+            start,
+            first: start.lo,
+            last: start.hi,
+        });
+        self.write(near, |w| def.enc(w));
+        let w = &self.0;
+        let near = w.aside.as_ref().and_then(|a| a.near);
+        (&w.out, w.aside.as_ref().map_or(&[], |a| &a.all), near)
     }
 
     /// [`Self::of`] what other code goes by: a function without its name, place and statements,
@@ -181,20 +256,22 @@ impl Contents {
     /// in its definition: a reader that goes by them compares them too, as
     /// `interface::hashing::Hashing::function` does.
     pub fn of_signature(&mut self, def: &Def) -> (&[u8], &[Aside]) {
-        self.write(|w| match def {
+        self.write(None, |w| match def {
             Def::Fn(f) => signature(f, w),
             d => d.enc(w),
         })
     }
 
-    fn write(&mut self, f: impl FnOnce(&mut Writer)) -> (&[u8], &[Aside]) {
+    fn write(&mut self, near: Option<Near>, f: impl FnOnce(&mut Writer)) -> (&[u8], &[Aside]) {
         let w = &mut self.0;
         w.out.clear();
-        w.aside.get_or_insert_default().clear();
+        let aside = w.aside.get_or_insert_default();
+        aside.all.clear();
+        aside.near = near;
         f(w);
         // Without this a number put aside could be of an AST node, which is written once.
         debug_assert!(w.frags.is_empty(), "a definition holds AST");
-        (&w.out, w.aside.as_deref().unwrap_or_default())
+        (&w.out, w.aside.as_ref().map_or(&[], |a| &a.all))
     }
 }
 

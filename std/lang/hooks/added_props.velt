@@ -45,12 +45,40 @@ const MAP = new Atomic<u32>(0);
 /** `addedDefine`'s answer for a descriptor a property that is not configurable refuses. */
 const REFUSED: i64 = 3;
 
+/** Its answer for a new property of a frozen object. */
+const NOT_EXTENSIBLE: i64 = 4;
+
 /** `addedDefine`'s `given`: the descriptor has `enumerable`. */
 const GIVEN_ENUMERABLE: i64 = 1;
 /** `addedDefine`'s `given`: the descriptor has `writable`. */
 const GIVEN_WRITABLE: i64 = 2;
 /** `addedDefine`'s `given`: the descriptor has `configurable`. */
 const GIVEN_CONFIGURABLE: i64 = 4;
+
+/**
+ * `addedDefine` on the frozen object `x`, which has the property `key` or not (`own`): a descriptor
+ * that changes nothing is taken, another is refused.
+ */
+function frozenDefine(
+  x: any,
+  key: string,
+  value: any,
+  enumerable: bool,
+  writable: bool,
+  configurable: bool,
+  given: i64,
+  own: bool,
+): i64 {
+  if (!own) {
+    return NOT_EXTENSIBLE;
+  }
+  const same =
+    ((given & GIVEN_ENUMERABLE) === 0 || enumerable) &&
+    ((given & GIVEN_WRITABLE) === 0 || !writable) &&
+    ((given & GIVEN_CONFIGURABLE) === 0 || !configurable) &&
+    Object.is(x[key], value);
+  return same ? 0 : REFUSED;
+}
 
 /** The properties added to the object at address `obj`, or `undefined`. */
 function addedOf(obj: usize): Added | undefined {
@@ -96,9 +124,9 @@ function publish(map: u32, x: any, a: Added): void {
  * descriptor is written to the function through `any`, and its `AnySet` slot defines the
  * property with it, leaving on the descriptor whether the property refused it.
  *
- * Answers 0, or 3 when a property that is not configurable refuses the descriptor: sema's call
- * site throws Node's `TypeError: Cannot redefine property` there, where the program's `catch`
- * takes it (velt_sema `body/expr/added_props.rs`).
+ * Answers 0, or 3 when a property that is not configurable refuses the descriptor, or 4 when a
+ * frozen object lacks the property: sema's call site throws Node's `TypeError: Cannot redefine
+ * property` or `Cannot define property` there, where the program's `catch` takes it (velt_sema `body/expr/added_props.rs`).
  */
 export function addedDefine(
   x: any,
@@ -125,9 +153,14 @@ export function addedDefine(
   }
   const i = a === undefined ? -1 : a.find(key);
   if (i < 0) {
+    const own = Object.hasOwn(x, key);
+    // (Any other object answers `false`: velt_vir `any_has.rs`.)
+    if ("\uFFFFfrozen" in x) {
+      return frozenDefine(x, key, value, enumerable, writable, configurable, given, own);
+    }
     // A field the object's type declares: its value replaced, as an assignment through `any`
     // writes it (the field keeps its own attributes).
-    if (Object.hasOwn(x, key)) {
+    if (own) {
       x[key] = value;
       return 0;
     }

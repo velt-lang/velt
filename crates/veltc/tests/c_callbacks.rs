@@ -13,6 +13,8 @@ mod reload_support;
 mod test_dir;
 #[cfg(unix)]
 mod zig_env;
+#[cfg(unix)]
+mod zig_home;
 
 /// A package `cb` calling the platform's C library (unchecked: the header check needs zig,
 /// tests/c_headers.rs), with `lib` as its source, and a program allowing it, with `main`.
@@ -641,12 +643,7 @@ export function reenter(): i32 {
 
     /// `velt` in `dir/app` with `env`, sharing a zig cache across tests (tests/c_export.rs).
     pub(super) fn run(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
-        let home = dir.join("home");
-        let shared = std::env::temp_dir().join("velt-test-c-sources-zig-cache");
-        std::fs::create_dir_all(&shared).unwrap();
-        let cache = home.join("cache").join("zig");
-        std::fs::create_dir_all(&cache).unwrap();
-        let _ = std::os::unix::fs::symlink(&shared, cache.join("build-cache"));
+        let home = crate::zig_home::home(dir);
         let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
         cmd.args(args)
             .current_dir(dir.join("app"))

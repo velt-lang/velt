@@ -30,8 +30,9 @@ export type Index = {
   mapped: bool;
   listBytes: shared<u8[]>; // lists.bin, when mapped
   rows: shared<f32[]>; // the rows of vectors.f32, when mapped
-  listMap: MappedFile | null;
-  rowMap: MappedFile | null;
+  // The files' mappings, shared by the workers, which advise the system through them.
+  listMap: shared<MappedFile> | null;
+  rowMap: shared<MappedFile> | null;
 };
 
 export async function openIndex(dir: string, mapped: bool = true): Promise<Index> {
@@ -40,8 +41,8 @@ export async function openIndex(dir: string, mapped: bool = true): Promise<Index
   const cfd = fs.openSync(`${dir}/centroids.f32`, "r");
   readAt(cfd, centroids, m.nlist * m.dim * 4, 0);
   fs.closeSync(cfd);
-  const listMap = mapped ? MappedFile.open(`${dir}/lists.bin`) : null;
-  const rowMap = mapped ? MappedFile.open(`${dir}/vectors.f32`) : null;
+  const listMap = mapped ? shared(MappedFile.open(`${dir}/lists.bin`)) : null;
+  const rowMap = mapped ? shared(MappedFile.open(`${dir}/vectors.f32`)) : null;
   // Lists are read front to back, rows one at a time.
   listMap?.advise("random");
   rowMap?.advise("random");

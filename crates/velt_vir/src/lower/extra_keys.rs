@@ -63,7 +63,7 @@ impl Cx<'_> {
         // In a program with proxies an object converted to a proxiable type is a view of it
         // (any_view.rs), which has every key: only a record's fill (any_record.rs) builds one,
         // and a view adds keys to the object it is of (#5791).
-        let extended = self.hir.object_views().extended.binary_search(&d).is_ok();
+        let extended = self.hir.object_views().extended().sorted_has(&d);
         let proxies = self.boxing.proxies_anywhere.get() && self.proxiable(t);
         if proxies && !self.hir.record_fills() && !extended {
             return None;
@@ -75,11 +75,22 @@ impl Cx<'_> {
     /// `names`, tells by their table, and whether one can have a key `ty` lacks, now or later: a
     /// record, an object that keeps extra keys itself, or one whose type has another field.
     pub(super) fn extra_sources(&mut self, ty: TyId, names: &[String]) -> Vec<(TyId, bool)> {
+        super::record::answer("extra_sources", (ty, names), |o| {
+            self.find_extra_sources(ty, names, o)
+        })
+    }
+
+    fn find_extra_sources(
+        &mut self,
+        ty: TyId,
+        names: &[String],
+        o: super::record::Overview<'_>,
+    ) -> Vec<(TyId, bool)> {
         const MOST: usize = 8;
         let to = self.canon(ty);
         let hir = self.hir;
         let mut out: Vec<(TyId, bool)> = vec![];
-        for &s in hir.extra_sources().all() {
+        for &s in hir.extra_sources().all(o) {
             let s = self.canon(s);
             if s == to || out.iter().any(|(o, _)| *o == s) {
                 continue;
@@ -232,34 +243,6 @@ impl FnLower<'_, '_> {
             .op();
         self.pop_scope();
         e
-    }
-
-    /// The names of the fields of the object type `ty`, in the order its objects list them: a new
-    /// `string[]`, which the caller drops.
-    pub(super) fn own_names(&mut self, ty: TyId) -> Place {
-        let names: Vec<String> = match self.plain_adt(ty) {
-            Some((d, _)) => (self.cx.adt_def(d).fields.iter())
-                .map(|f| f.name.clone())
-                .collect(),
-            None => vec![],
-        };
-        let names = self.listed_names(ty, &names);
-        self.name_array(&names)
-    }
-
-    /// The array of `names`, which the innermost scope drops.
-    pub(super) fn name_array(&mut self, names: &[String]) -> Place {
-        let str_ = self.cx.str_ty();
-        let sa = self.cx.intern(TyKind::Array(str_));
-        let v = self.with_capacity(cint(names.len() as i128, Ty::U64), sa);
-        let vt = self.cx.ty(sa);
-        let out = Place::local(self.copy_to_temp(v, vt));
-        let arr = self.content(&out, sa);
-        for n in names {
-            let n = self.str_lit(n);
-            self.push_value(&arr, str_, n);
-        }
-        out
     }
 
     /// Look `key` up among the extra keys of the object at `data` of type `ty`: the current
@@ -505,20 +488,6 @@ impl FnLower<'_, '_> {
         self.switch_to(absent);
     }
 
-    /// In the `AnyGet` slot body of object type `ty`, after its members: [`Self::extras_get`],
-    /// then a property `defineProperty` added (any_added_props.rs `added_get`).
-    pub(super) fn extra_or_added_get(
-        &mut self,
-        (data, key): (crate::vir::Local, crate::vir::Local),
-        out: &Place,
-        ty: TyId,
-    ) {
-        self.extras_get((data, key), out, ty);
-        if self.added_props() {
-            self.added_get(data, key, out);
-        }
-    }
-
     /// In the `AnyHas` slot body of object type `ty`, after its members: `yes` when the object
     /// at `data` has the extra key `key`; on in a new block if not.
     pub(super) fn extras_has(
@@ -668,14 +637,7 @@ impl FnLower<'_, '_> {
         self.extras_value(at, key, &held);
         self.goto(call);
         self.switch_to(call);
-        let (fd, fdesc) = self.any_parts(Operand::Copy(held.clone()), any);
-        self.this_fn_method_call((&held, any, &fd, &fdesc), (data, argv, argc, out), ty);
-        let a = [argv, argc, out].map(|l| Operand::Copy(Place::local(l)));
-        let a = vec![fd, a[0].clone(), a[1].clone(), a[2].clone()];
-        let p = vec![Ty::Ptr, Ty::Ptr, Ty::U64, Ty::Ptr];
-        let st = self.any_slot(fdesc, super::any_member::SLOT_APPLY, a, p);
-        self.drop_glue(held, any);
-        self.terminate(crate::vir::Terminator::Return(st));
+        self.call_held((held, any), (data, argv, argc, out), ty);
         self.switch_to(absent);
     }
 
