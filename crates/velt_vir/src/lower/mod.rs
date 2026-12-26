@@ -292,6 +292,7 @@ mod proxy_close;
 mod proxy_getter;
 mod proxy_member_call;
 mod proxy_method;
+mod proxy_private;
 mod proxy_routed;
 mod proxy_throws;
 mod proxy_typed;

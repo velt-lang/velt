@@ -1,0 +1,28 @@
+// A proxy of a collection, held as `any`: without a trap that binds the method it is a `TypeError`.
+function tryIt(what: string, f: () => any): void {
+  try {
+    console.log(what, f());
+  } catch (e) {
+    console.log(what, (e as Error).name, (e as Error).message);
+  }
+}
+const key = { id: 1 };
+const map: any = new Proxy(new Map<string, number>([["a", 1]]), {});
+const set: any = new Proxy(new Set<string>(["x"]), {});
+tryIt("get", () => map.get("a"));
+tryIt("set", () => map.set("b", 2));
+tryIt("has", () => map.has("a"));
+tryIt("delete", () => map.delete("a"));
+tryIt("clear", () => map.clear());
+tryIt("size", () => map.size);
+tryIt("forEach", () => map.forEach(() => {}));
+tryIt("add", () => set.add("y"));
+tryIt("set has", () => set.has("x"));
+tryIt("set delete", () => set.delete("x"));
+tryIt("set size", () => set.size);
+tryIt("set forEach", () => set.forEach(() => {}));
+const weak: any = new Proxy(new WeakMap<object, number>([[key, 1]]), {});
+const weakSet: any = new Proxy(new WeakSet<object>([key]), {});
+tryIt("weak get", () => weak.get(key));
+tryIt("weak set", () => weak.set(key, 2));
+tryIt("weak has", () => weakSet.has(key));

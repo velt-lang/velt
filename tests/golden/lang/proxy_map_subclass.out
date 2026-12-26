@@ -1,0 +1,14 @@
+first first
+typed field: set label, get label
+first 1 1
+typed method: get describe, get uses, set uses, get label, get uses
+1 2 false 2 first
+bound methods: get set, get get, get get, get has, get size, get label
+true 1
+b 2
+b 2
+walks: get delete, get Symbol(Symbol.iterator), get forEach
+true 2 you [ 'x', 'y' ]
+set: get add, set owner, get has, get size, get owner, get Symbol(Symbol.iterator)
+[ 'z' ] 1
+none: 
