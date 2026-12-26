@@ -157,41 +157,6 @@ impl FnLower<'_, '_> {
         self.switch_to(done);
     }
 
-    /// `console.log` of the error at `vp` of type `ty` where it keeps keys its class lacks: all
-    /// its keys, each at depth `child`, and on at `done`; `written`: was an entry of it written?
-    /// Goes on in the current block for one that keeps none.
-    pub(super) fn error_extras(
-        &mut self,
-        buf: &Operand,
-        (vp, ty): (&Place, TyId),
-        child: &Operand,
-        written: vir::Local,
-        done: vir::BlockId,
-    ) {
-        let Some(has) = self.has_extras(vp, ty) else {
-            return;
-        };
-        let (all, own) = (self.new_block(), self.new_block());
-        self.branch(has, all, own);
-        self.switch_to(all);
-        let x = self.as_any(vp, ty);
-        let xa = self.addr(x.clone());
-        let any = self.cx.any_ty();
-        self.push_scope(ScopeKind::Block);
-        let some = Operand::Copy(Place::local(written));
-        let (b, d) = (ty::Str::arg(buf.clone()), ty::U32::arg(child.clone()));
-        if let Some(h) =
-            hooks::inspect_error_extras(self, b, ty::Any::arg(xa), d, ty::Bool::arg(some))
-        {
-            let some = h.emit(self).op();
-            self.assign(Place::local(written), Rvalue::Use(some));
-        }
-        self.pop_scope();
-        self.drop_glue(x, any);
-        self.goto(done);
-        self.switch_to(own);
-    }
-
     /// In the `AnyReflect` slot body of object type `ty`: `op` answered for an object at `data`
     /// that keeps keys its type lacks, by all its keys; on in a new block for one that doesn't.
     pub(super) fn reflect_extras(

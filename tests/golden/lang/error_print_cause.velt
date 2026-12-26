@@ -16,16 +16,16 @@ class Own extends Error {
   }
 }
 
-console.log(new Error("out", { cause: E{new TypeError("in") })}E);
+console.log(new Error("out", { cause: new TypeError("in") }));
 console.log(new Error("out", { cause: "s" }));
 console.log(new Error("out", { cause: { a: 1 } }));
 console.log(new Error("out", { cause: null }));
-console.log(new Error("out", { cause: E{new Coded("in") })}E);
-console.log(new Error("1", { cause: E{new Error("2", { cause: E{new Error("3", { cause: E{new Error("4", { cause: 5 }) })}E })}E })}E);
+console.log(new Error("out", { cause: new Coded("in") }));
+console.log(new Error("1", { cause: new Error("2", { cause: new Error("3", { cause: new Error("4", { cause: 5 }) }) }) }));
 console.log({ a: { b: { c: new Error("deep", { cause: 1 }) } } });
 console.log(new Own("own", "field"));
 
-console.log(new AggregateError([E{new Error("a"), new Coded("b")], "all")}E);
+console.log(new AggregateError([new Error("a"), new Coded("b")], "all"));
 console.log(new AggregateError([], "none"));
 console.log(new AggregateError([1, "two"], "both", { cause: "c" }));
 console.log({ x: { y: new AggregateError([{ z: 1 }], "nested") } });
@@ -34,7 +34,7 @@ const n = new Node("cyc");
 n.next = n;
 console.log(n);
 n.next = null;
-const o: any = { n: 1 };
+const o: { n: number; e: Error | null } = { n: 1, e: null };
 o.e = new Error("self", { cause: o });
 console.log(o);
 console.log([o.e]);

@@ -74,8 +74,7 @@ print({ a: { b: { c: first(new Coded("d")) } } });
 print({ a: { b: { c: { d: first(new Error("d")) } } } });
 print({ a: { b: first(new Two("t")) } });
 
-// Keys its class lacks, and a name or a stack assigned later.
-print(first(Object.assign(new Error("m"), { code: "E", n: null })));
+// A name assigned later.
 const late = new Error("late");
 late.name = "Late";
 print(first(late));

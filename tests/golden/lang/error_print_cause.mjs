@@ -55,7 +55,7 @@ const n = first(new Node("cyc"));
 n.next = n;
 print(n);
 n.next = null;
-const o = { n: 1 };
+const o = { n: 1, e: null };
 o.e = first(new Error("self", { cause: o }));
 print(o);
 print([o.e]);

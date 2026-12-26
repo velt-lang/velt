@@ -123,7 +123,6 @@ impl FnLower<'_, '_> {
             tests.push(self.hidden_depth(depth));
         }
         tests.extend(e.cause.clone());
-        tests.extend(self.has_extras(e.place, e.ty));
         for ((index, _, t), _) in &e.fields {
             let fp = self.field_place(e.place, e.ty, *index);
             tests.push(self.field_present(&fp, e.ty, *index, *t));
@@ -194,10 +193,8 @@ impl FnLower<'_, '_> {
         self.push_text(e.buf, " }");
     }
 
-    /// The error's own fields, or all its keys where it keeps some its class lacks.
+    /// The error's own fields.
     fn push_error_fields(&mut self, e: &Printed<'_>, child: &Operand, written: vir::Local) {
-        let done = self.new_block();
-        self.error_extras(e.buf, (e.place, e.ty), child, written, done);
         let items: Vec<_> = e.fields.iter().map(|f| (f.0 .0, f)).collect();
         self.each_key_in_order(e.place, e.ty, &items, |lw, ((index, n, t), optional)| {
             let skip = lw.new_block();
@@ -214,8 +211,6 @@ impl FnLower<'_, '_> {
             lw.goto(skip);
             lw.switch_to(skip);
         });
-        self.goto(done);
-        self.switch_to(done);
     }
 
     /// `[cause]: …` when it has one, and an `AggregateError`'s `[errors]: [ … ]`.

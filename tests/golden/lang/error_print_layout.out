@@ -1,0 +1,70 @@
+Wide [Error]: boom {
+  alpha: 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',
+  beta: 'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy'
+}
+{
+  e: Wide [Error]: boom {
+    alpha: 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',
+    beta: 'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy'
+  },
+  n: 1
+}
+[
+  Error: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,
+  Error: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+]
+Error: a
+b
+Coded [Error]: a
+b {
+  code: 7
+}
+{
+  e: Error: a
+  b
+}
+[
+  Error: a
+    b,
+  1
+]
+{
+  x: {
+    e: Coded [Error]: a
+    b {
+      code: 7
+    }
+  }
+}
+Error: o {
+  [cause]: Error: a
+  b
+}
+Error: o {
+  [cause]: Coded [Error]: a
+  b {
+    code: 7
+  }
+}
+Error: é
+日本 {
+  [cause]: 'ü'
+}
+[
+  Error: e1,
+  Error: e2,
+  Error: e3,
+  Error: e4,
+  Error: e5,
+  Error: e6,
+  Error: e7
+]
+[
+  Coded [Error]: e1 { code: 7 },
+  Coded [Error]: e2 { code: 7 },
+  Coded [Error]: e3 { code: 7 },
+  Coded [Error]: e4 { code: 7 },
+  Coded [Error]: e5 { code: 7 },
+  Coded [Error]: e6 { code: 7 },
+  Coded [Error]: e7 { code: 7 }
+]

@@ -52,10 +52,6 @@ macro_rules! with_inspect_hooks {
             /// `(buf, e)`: the hidden `[stack]` and `[message]` of an error at `%o`'s depth.
             inspect_error_hidden => lang_hooks_inspect_error, "inspectErrorHidden",
                 sig((&mut string, &Error) -> void), lowered, fallback, constructs(FormatHidden);
-            /// `(buf, x, depth, written)`: the keys of the error `x` that keeps keys its class
-            /// lacks, after what `written` says was; whether any was.
-            inspect_error_extras => lang_hooks_inspect_error, "inspectErrorExtras",
-                sig((&mut string, &any, u32, bool) -> bool), lowered, fallback, constructs(ExtraKeys);
 
             // inspect.velt: what `console.log` writes alike for every type (lowering's glue where unchecked).
             /// An object that cannot hold itself: the depth limit, before lowering writes its fields.

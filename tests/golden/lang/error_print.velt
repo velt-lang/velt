@@ -53,8 +53,7 @@ console.log({ a: { b: { c: new Coded("d") } } });
 console.log({ a: { b: { c: { d: new Error("d") } } } });
 console.log({ a: { b: new Two("t") } });
 
-// Keys its class lacks, and a name or a stack assigned later.
-console.log(Object.assign(new Error("m"), { code: "E", n: null }));
+// A name assigned later.
 const late = new Error("late");
 late.name = "Late";
 console.log(late);

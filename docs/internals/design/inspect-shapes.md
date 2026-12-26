@@ -69,7 +69,6 @@ lowering's `glue/format_error.rs` writes the class's fields.
 | `inspectErrorHead(e, cls)` | the first line, with the class where the name doesn't say it (Node's `improveStack`) |
 | `inspectErrorHasCause(e)`, `inspectErrorCause(buf, e, depth)` | `[cause]: …`, in a program that names a `cause` |
 | `inspectErrorHidden(buf, e)` | `[stack]` and `[message]` at `%o`'s depth |
-| `inspectErrorExtras(buf, x, depth, written)` | the keys of an error that keeps keys its class lacks |
 
 The first line is one piece for the line breaking, as a custom inspect's text is, with an empty
 piece after it (`inspectErrorAtom`): Node writes a stack without call places in brackets, and the

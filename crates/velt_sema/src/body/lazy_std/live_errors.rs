@@ -14,11 +14,10 @@ use crate::hir::{DefId, TyId, TyKind};
 /// The hooks that print an error, in std/lang/hooks/inspect_error.velt, and the line breaking's
 /// `inspectErrorAtom`. Lowering writes one as any
 /// other object where they are unchecked (they have a fallback).
-pub(super) const ERROR_HOOKS: [usize; 6] = [
+pub(super) const ERROR_HOOKS: [usize; 5] = [
     h::inspect_error_head,
     h::inspect_error_atom,
     h::inspect_error_hidden,
-    h::inspect_error_extras,
     h::inspect_error_has_cause,
     h::inspect_error_cause,
 ];

@@ -66,23 +66,3 @@ export function inspectErrorHidden(buf: string, e: Error): void {
     hookCall("inspect_str", buf, message);
   }
 }
-
-/**
- * The keys of the error `x`, one that keeps keys its class lacks (`Object.assign(e, { code: 1
- * })`), each value at depth `depth`: ` { ` or, when `written` (an entry is there already), `, `
- * before the first. Whether an entry is there now. What the first line says is left out.
- */
-export function inspectErrorExtras(buf: string, x: any, depth: u32, written: bool): bool {
-  let some = written;
-  for (const k of Object.keys(x)) {
-    if (k == "name" || k == "message" || k == "stack") {
-      continue;
-    }
-    hookCall("str_append", buf, some ? ", " : " { ");
-    some = true;
-    hookCall("inspect_key", buf, k);
-    hookCall("str_append", buf, ": ");
-    inspectNested(buf, x[k], depth);
-  }
-  return some;
-}

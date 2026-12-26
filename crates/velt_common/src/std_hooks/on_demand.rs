@@ -30,7 +30,6 @@ pub const INSPECT_SHAPES: &[&str] = &[
     "inspect_error_has_cause",
     "inspect_error_cause",
     "inspect_error_hidden",
-    "inspect_error_extras",
     "inspect_layout",
     "inspect_atom",
     "inspect_error_atom",
