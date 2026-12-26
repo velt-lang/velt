@@ -196,8 +196,8 @@ impl<'a> Printer<'a> {
     /// the source only), with the brackets of a string or number literal written in brackets
     /// (`["k"]: T`, `[7]: 1`), which the parser gives as the plain name.
     pub(super) fn prop_key(&self, key: &Ident) -> Doc {
-        let before = self.src[..key.span.lo as usize].trim_end();
-        let after = self.src[key.span.hi as usize..].trim_start();
+        let before = self.code[..key.span.lo as usize].trim_end();
+        let after = self.code[key.span.hi as usize..].trim_start();
         let template = slice(self.src, key.span).starts_with('`');
         if before.ends_with('[')
             && after.starts_with(']')
