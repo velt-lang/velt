@@ -250,3 +250,29 @@ fn a_check_of_more_than_a_round_is_whole_from_then_on() {
     let (ok, _, said) = velt(dir, "cache", &["build", "two.velt", "-o", "two"], None);
     assert!(ok && said.contains(LOADED), "{said}");
 }
+
+/// A program that an edit takes from one round to two goes whole, and is back by the unit after three
+/// whole checks when another edit takes the second round away. One that keeps it is tried after three
+/// and then after six.
+#[test]
+fn a_check_comes_back_to_the_unit_after_a_pause() {
+    let tmp = with_unit();
+    let dir = tmp.path();
+    let one = "async function f() {\n  await fetch(\"\");\n}\n".to_string();
+    let two = golden("lang/object_view_of_copy.velt") + &one;
+    let by_unit = |main: &str, text: &str, check: usize| {
+        let edited = format!("{text}console.log({check});\n");
+        std::fs::write(dir.join(main), edited).unwrap();
+        let (ok, _, said) = velt(dir, "cache", &["check", main], None);
+        assert!(ok, "{said}");
+        said.contains(LOADED)
+    };
+    let back: Vec<bool> = (0..7)
+        .map(|k| by_unit("back.velt", if k == 1 { &two } else { &one }, k))
+        .collect();
+    assert_eq!(back, [true, true, false, false, false, true, true]);
+    let stays: Vec<usize> = (0..12)
+        .filter(|&k| by_unit("stays.velt", &two, k))
+        .collect();
+    assert_eq!(stays, [0, 4, 11]);
+}
