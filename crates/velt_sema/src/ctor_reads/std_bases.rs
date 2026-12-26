@@ -3,14 +3,17 @@
 //! program ([`super::ThisCall::escapes`]), the fields are marked, but only of classes that run such
 //! a method of the program's: a class that extends `Map` and overrides nothing pays for no test.
 //!
-//! What std's constructor calls is read from its source, as its body isn't checked in every program.
+//! What std's constructor calls is read from its source, as its body isn't checked in every program. A
+//! unit of std keeps the names instead (`Summaries::ctor_calls`): one from disk has no such source.
 
+use rustc_hash::FxHashMap;
 use velt_syntax::ast;
 
 use super::{holds_no_value, std_def};
 use crate::ctx::Ctx;
 use crate::defs::AdtInfo;
 use crate::hir::DefId;
+use crate::units::Stage;
 
 /// The own fields of the program's classes that a method of theirs may read while the constructor of the
 /// class of std they extend runs.
@@ -21,9 +24,9 @@ pub(super) fn unset_fields(cx: &Ctx) -> Vec<(DefId, u32)> {
             continue;
         }
         let (own, std) = chain(cx, d);
-        let called: Vec<&str> = std.iter().flat_map(|&s| called_on_this(cx, s)).collect();
+        let called: Vec<String> = std.iter().flat_map(|&s| called_by(cx, s)).collect();
         let overrides = |a: &AdtInfo| {
-            let own = |name: &&str| a.methods.get(*name).is_some_and(|m| !m.is_static);
+            let own = |name: &String| a.methods.get(name).is_some_and(|m| !m.is_static);
             called.iter().any(own)
         };
         if !own.iter().any(|&c| cx.adt(c).is_some_and(overrides)) {
@@ -56,8 +59,24 @@ fn chain(cx: &Ctx, d: DefId) -> (Vec<DefId>, Vec<DefId>) {
     (own, std)
 }
 
-/// The methods the constructor of `d` calls on `this`.
-fn called_on_this<'a>(cx: &'a Ctx, d: DefId) -> Vec<&'a str> {
+/// The methods the constructor of std's class `d` calls on `this`.
+fn called_by(cx: &Ctx, d: DefId) -> Vec<String> {
+    match cx.units_stage {
+        Stage::App => cx.unit_sums.ctor_calls.get(&d).cloned().unwrap_or_default(),
+        _ => called_on_this(cx, d),
+    }
+}
+
+/// [`crate::units::Summaries::ctor_calls`] of std's finished stage.
+pub(crate) fn ctor_calls(cx: &Ctx) -> FxHashMap<DefId, Vec<String>> {
+    let classes = (0..cx.info.len() as u32).map(DefId);
+    let calls = classes.map(|d| (d, called_on_this(cx, d)));
+    calls.filter(|(_, names)| !names.is_empty()).collect()
+}
+
+/// The methods the constructor of `d` calls on `this`, as its source has them, but for `private` ones, which
+/// no subclass overrides.
+fn called_on_this(cx: &Ctx, d: DefId) -> Vec<String> {
     struct Calls<'a>(Vec<&'a str>);
     impl<'a> velt_syntax::visit::Visit<'a> for Calls<'a> {
         fn expr(&mut self, e: &'a ast::Expr) {
@@ -71,9 +90,16 @@ fn called_on_this<'a>(cx: &'a Ctx, d: DefId) -> Vec<&'a str> {
         }
     }
     let mut calls = Calls(vec![]);
-    let decl = cx.adt(d).and_then(|a| a.decl.get());
-    if let Some(ctor) = decl.and_then(|t| t.constructor.as_ref()) {
+    let Some(a) = cx.adt(d) else { return vec![] };
+    if let Some(ctor) = a.decl.get().and_then(|t| t.constructor.as_ref()) {
         velt_syntax::visit::walk_fn(ctor, &mut calls);
     }
-    calls.0
+    let overridable = |n: &str| {
+        let m = a.methods.get(n).filter(|m| !m.is_static);
+        m.is_some_and(|m| !cx.fn_info(m.def).is_private)
+    };
+    let mut names: Vec<String> = calls.0.into_iter().map(str::to_string).collect();
+    names.retain(|n| overridable(n));
+    names.dedup();
+    names
 }

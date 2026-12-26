@@ -22,6 +22,7 @@ mod flow;
 mod std_bases;
 
 pub(crate) use flow::{children, meet, ReadFlow};
+pub(crate) use std_bases::ctor_calls;
 
 use crate::ctx::Ctx;
 use crate::hir::{Callee, DefId, Expr, ExprKind as E, LocalId};
