@@ -96,6 +96,11 @@ fn warm_inner(
             sess.warm_refused = Some("a C header changed".into());
             return Ok(None);
         }
+        if let Some(file) = super::std_cache::library_file_changed(&kept.library_files) {
+            let file = file.display();
+            sess.warm_refused = Some(format!("{file}, in std's prebuilt hook library, changed"));
+            return Ok(None);
+        }
         if super::std_cache::library_waits() && is_small(kept, cold_files) {
             sess.warm_refused = Some("std's prebuilt hook library is there now".into());
             return Ok(None);

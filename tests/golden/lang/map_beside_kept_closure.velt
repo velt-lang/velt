@@ -1,0 +1,28 @@
+// check: no leaks
+// A map with deleted entries whose values may be null, in a program whose functions change what they
+// captured and that sends an object of functions to another task: std's map converts no key or value
+// for itself, so the function that stays is told from the one that is sent.
+import { channel } from "velt/sync";
+
+type Options = { shown?: () => void };
+
+async function main() {
+  const c = channel<Options>();
+  let n = 0;
+  const all: (() => void)[] = [];
+  all.push(() => {
+    n += 1;
+  });
+  const m = new Map<string, number | null>([
+    ["a", null],
+    ["b", 1],
+    ["", null],
+  ]);
+  m.delete("a");
+  await c.send({ shown: () => console.log("shown") });
+  (await c.receive())?.shown?.();
+  all[0]();
+  console.log(n, [...m.entries()]);
+}
+
+main();

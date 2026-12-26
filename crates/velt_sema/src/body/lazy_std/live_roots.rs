@@ -60,10 +60,39 @@ pub(super) fn seed(cx: &mut Ctx) {
     }
 }
 
+/// The constants of a dependency package that were kept in the module state after [`seed`] looked at
+/// them are live, and what they reach: a use in code nothing reaches took one over, or its
+/// initializer reads module state. (The program's own are live from the start.) Lowering runs their
+/// initializers too. Once no pass keeps a constant any more (`crate::kept_consts::keep_readers`): as
+/// in [`super::finish`], what wasn't checked for them is in the next round.
+pub(crate) fn finish_kept(cx: &mut Ctx) {
+    if cx.lazy.modules.is_empty() || !crate::body::lazy_std::lowers(cx) {
+        return;
+    }
+    let kept: Vec<DefId> = (0..cx.info.len())
+        .filter(|&i| match &cx.info[i] {
+            DefInfo::Global(g) => g.stored && cx.modules[g.module].is_dependency(),
+            _ => false,
+        })
+        .map(|i| DefId(i as u32))
+        .collect();
+    let mut any = false;
+    for d in kept {
+        any |= mark(cx, d);
+    }
+    if any {
+        crate::body::lazy_std::reach(cx);
+    }
+}
+
 /// The roots that wait for what live code has.
 pub(super) fn of_live_types(cx: &mut Ctx) {
     super::dynamic::bigint_root(cx);
     super::collections::collections_root(cx);
+    // Std's code that asks whether an array is frozen (`Reflect.set`).
+    if cx.freezes_arrays() {
+        super::note_std_uses(cx, vec!["frozenArrays".to_string()], vec![]);
+    }
     fn_views(cx);
 }
 

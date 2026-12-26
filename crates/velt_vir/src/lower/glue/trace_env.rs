@@ -12,6 +12,11 @@
 //! replaced) is left out: a leak at worst, never a free of something live, as the weak core
 //! requires of every trace glue (rt_abi.md "Weak references").
 //!
+//! A program that collects cycles looks the drop entry up in the collector's table instead
+//! (`Cx::table_envs`, std's `cycleEnvVisit`), a call where the glue comes to a function value:
+//! comparisons would be most of the time a collection of a page's handlers takes, and most of
+//! this glue's code.
+//!
 //! Two closures' drop entries can share an address when the linker folds identical functions
 //! (`/OPT:ICF` in Windows release links, velt_link). The dispatch stays sound: identical drop
 //! code releases the same fields with the same glue, so the environments have the same owned
@@ -26,6 +31,7 @@ use velt_sema::hir::{DefId, PassMode, TyId, TyKind};
 
 use crate::lower::boxing::{Boxing, CycleKey};
 use crate::lower::closure::closure_name;
+use crate::lower::hook_calls::{self as hooks, ty, Construct, HookTy};
 use crate::lower::operand::proj;
 use crate::lower::{cfunc, unit, Cx, FnLower, Work};
 use crate::vir::{self, BinOp, Function, Operand, Place, Proj, Rvalue, Terminator, Ty};
@@ -33,6 +39,27 @@ use crate::vir::{self, BinOp, Function, Operand, Place, Proj, Rvalue, Terminator
 use super::Glue;
 
 impl Cx<'_> {
+    /// The closures the collector's table has: each with its drop entry and its trace glue, where the
+    /// program has them.
+    pub(super) fn table_envs(&mut self) -> Vec<(vir::FuncId, vir::FuncId)> {
+        let mut all: Vec<(DefId, Vec<TyId>)> = vec![];
+        for (_, closures) in self.closures_by_key() {
+            all.extend(closures);
+        }
+        // By name, as the rest of the table: not by the compiler's numbering.
+        all.sort_by_cached_key(|(d, targs)| {
+            let name = self.instance_symbol(&closure_name(self.hir, *d), targs);
+            (name, d.0)
+        });
+        all.dedup();
+        (all.into_iter())
+            .filter_map(|(d, targs)| {
+                let drop = self.func_made(Work::EnvDrop(d, targs.clone()))?;
+                Some((drop, self.func_made(Work::EnvTrace(d, targs))?))
+            })
+            .collect()
+    }
+
     /// The closures whose environments a function value of type `t` may hold and the trace
     /// glue looks into (`b`: the counted types; `None`: this pass's).
     pub(in crate::lower) fn traced_closures(
@@ -138,6 +165,19 @@ impl<'c, 'h> FnLower<'c, 'h> {
             return;
         }
         let (env, _) = self.closure_env(place);
+        if self.cx.collects_cycles() && self.has_cycle_roots() {
+            // The table names them: each is made here, as the comparisons would.
+            for (def, targs) in closures.iter().cloned() {
+                self.cx.func(Work::EnvDrop(def, targs.clone()));
+                self.cx.func(Work::EnvTrace(def, targs));
+            }
+            let word = |lw: &mut Self, o| ty::USize::arg(lw.as_usize(o));
+            let env = word(self, env);
+            let visit = word(self, Operand::Copy(Place::local(tv.0)));
+            let ctx = word(self, Operand::Copy(Place::local(tv.1)));
+            hooks::cycle_env_visit(self, Construct::Cycles, env, visit, ctx).emit(self);
+            return;
+        }
         let done = self.new_block();
         let nn = self.non_null(env.clone());
         self.when(nn, done);

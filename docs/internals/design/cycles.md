@@ -202,7 +202,13 @@ three-word environments (std/lang/hooks/fn_props_env.velt); the glue dispatches 
 function per closure instance (`Work::EnvDrop`). It compares it with the drop entries of the
 closures made at the value's function type (`Boxing::env_traced`, by key) and visits the
 environment with the matching closure's trace; an environment that matches none (made by the
-runtime or std, or a drop entry a function property replaced) is left out, a leak at worst. Inside a
+runtime or std, or a drop entry a function property replaced) is left out, a leak at worst. In a
+program with the collector there is nothing to compare: each such closure is in the program's table
+(below) by its drop entry, and the glue is one call of std's `cycleEnvVisit`, which looks the entry up
+and visits. That call is the same for every function type, so it stands where a value is traced and
+no function type has trace glue of its own. What drops, copies and hands over a function value where
+it lies, or an optional one, is one function for all types too (`one_for_functions.rs`), so a class
+with a function type nobody else has costs its closure's glue and nothing for the type. Inside a
 shape-shared instance the drop entry comes from the dictionary, per concrete type, so it is the
 one the comparison names. Environments and cells on a path back to a weak key get `RC_WEAK`, so
 in a program with such glue their releases take the weak-capable sequence (`Boxing::weak_envs`,
@@ -287,7 +293,7 @@ is this algorithm over one small subgraph; the collector generalizes it to a roo
 its graph code.
 
 **Built:** the collector in std (`std/lang/hooks/cycles.velt`, `cycles_collect.velt`,
-`cycles_blocks.velt`, `cycles_roots.velt`, `cycles_slots.velt`, `cycles_table.velt`, `cycles_due.velt`, `#cycles-owner`), with its tests on hand-built objects (`cycles.test.velt`,
+`cycles_garbage.velt`, `cycles_callback.velt`, `cycles_blocks.velt`, `cycles_roots.velt`, `cycles_slots.velt`, `cycles_table.velt`, `cycles_due.velt`, `#cycles-owner`), with its tests on hand-built objects (`cycles.test.velt`,
 `cycles_test_objects.velt`); the task's set word (`T_CYCLES`) and its collection at the task's end
 in the executor (`sched_cycles.velt`): the executor's object is prebuilt for every program, so it
 reads no fact of the collector and never links it. It zeroes the word at a spawn, tests it when a
@@ -317,6 +323,14 @@ A cycle also needs an object that got a reference after it was made: a proxy's t
 an array's method was bound to, are older than the object that holds them, so those alone close none
 (`Cx::holds_older`). And a dynamic value leads to the types one is held at (`Facts::dyn_held`), not to
 those code only compares one with (`x as any[]`).
+
+And one of the cycle's links has to be written once others see the object it is in (`Link::later`,
+`boxing/refs.rs`): an array's element, a captured variable's cell, a field that some code writes
+after the constructor or that the constructor writes once it gave `this` away
+(`Cx::field_rewritten`). Any other link, a field only constructors set or a value a closure captured,
+leads to an object that was there before its holder was known, and a cycle can't have only those. So
+an iterator helper (`src.keys().map(f)`), whose class holds closures it was made with, costs nothing
+until one is stored where its closure finds it (`this.walk = src.keys().map((k) => this.size(k))`).
 
 Sema decides whether a program has the collector at all, before lowering knows which classes are
 counted (`lazy_std/live_counted.rs`, `Construct::Cycles`): where a live class lies on a cycle of
@@ -371,12 +385,14 @@ an object that finds none left stays in no set. Uniqueness tests and transfers c
 without the number.
 
 **Descriptors.** Each cycle-capable type gets a static descriptor
-`{ trace, dispose, drop_fields, free, hides, gone }`: the drop glue split where `obj_drop_body`
+`{ trace, dispose, drop_fields, block, hides, gone }`: the drop glue split where `obj_drop_body`
 (`crates/velt_vir/src/lower/glue/drop.rs`) separates the dispose call from the field drops, and
-`free` knowing the block's size. The weak core's trace function is the descriptor's first field,
+the bytes and header of the object's block, by which std gives it back (a function to free it would be
+one more per class). The weak core's trace function is the descriptor's first field,
 so weak maps work with either. A class without a dispose has 0 there.
-`hides` is 1 for a class that may hold references its trace glue does not report (a function, an
-`any`, an interface value, a promise): only the recount after a dispose reads it (below).
+`hides` has 1 for a class that may hold references its trace glue does not report (a function, an
+`any`, an interface value, a promise), which only the recount after a dispose reads (below), and 2 for
+one whose drop may run a dispose, which the search at the end of a lock's callback reads.
 
 **Which blocks a collection may touch.** A trial reads every count in its graph and frees what it
 finds dead, so it is sound only while no other thread reads or writes those counts. The rule: *a
@@ -391,16 +407,67 @@ freed.* A wrong "external" only keeps garbage; it never frees a live block.
   initialization): freezing marks a block in its header before another task can see it (an
   immortal count), and the trial reads the header with an atomic load and stops at a marked
   block.
-- **Written shared state behind a lock** (`Mutex.with`, `RwLock.write`, an exclusive `read`): while a task
-  holds such a lock no object joins a set and no collection starts (`cycleLocked`, cycles_due.velt; lowering calls it
-  in a program with tracked classes, where the lock's value has a counted part). What the
-  lock holds is then in no set. An object made in the callback joins none. One the callback takes along
-  is transferred before the lock is taken, which takes it out of its owner's set, and so is the value a
-  lock is made with when it goes into its `shared(...)`. An object behind the lock is only
-  released under it, so it joins none later either. What the callback returns is a copy, which joins
-  outside as any other object. No object in a set refers to one behind the lock, as sema and the
-  transfer let no reference out. So a cycle behind a lock stays allocated when it is dropped there. Not
-  built yet: a set of the lock's own, collected just before the lock is released.
+- **Written shared state behind a lock** (`Mutex.with`, `RwLock.write`, an exclusive `read`): what the
+  lock holds is changed by whichever task has it, so it is in no task's set. While a task holds such a
+  lock (between `cycleLocked` and `cycleUnlocked`, cycles_due.velt; lowering calls them in a program
+  with tracked classes, where the lock's value has a counted part), an object released while shared
+  joins a set of the lock's or of the callback's (cycles_callback.velt), and no collection of a task's
+  set starts. An object that the callback takes along is transferred before the lock is taken, which
+  takes it out of its owner's set, and so is the value a lock is made with when it goes into its
+  `shared(...)`. What the callback returns is a copy, or has left the set with its last reference in the lock.
+
+  *The lock's set.* A lock keeps a word beside its value (`suspects`) for a set of its own, which only the
+  thread that holds the lock alone reads or writes. The objects in it stay there between callbacks, so
+  nothing that may be garbage is forgotten: the set is searched before an unlock when it has grown by its
+  threshold, twice what the last search left, at least 64 (doubled up to 512 while nothing is freed). It is made at the lock's 8th callback
+  that lets go of a shared object; before that the callbacks' own sets do. Any task that holds the lock next
+  may look at what is in it, so an object may join only if nothing but this lock leads to it. That holds for
+  a **closed** callback, one that can't get at a tracked object outside its lock:
+
+  | Another way in | Why it is closed, or not |
+  |---|---|
+  | module state, a static field, also through a function it calls | sema refuses it (`module_state.rs`) |
+  | an object it takes along | transferred before the lock is taken: only the callback has it |
+  | an object it captures by reference | not closed, unless it only reads fields that lead to no tracked object (`this.limit`) and no proxy may stand for it (velt_vir `async_fn/lock_sets.rs`) |
+  | a captured function, interface value, `any`, promise, or a `WeakRef` or map of a tracked class | not closed |
+  | a callback that is no literal and no function's name | not closed |
+  | what another lock's callback returned, or a channel gave | a copy, or its only reference: it lives where it is put |
+  | `AsyncLocalStorage.getStore()` | says so when it runs (`cycleOpens`): from there on the callback isn't closed, nor is one around it, which may be given the object |
+  | code of the program that a drop runs (a dispose, a generator's `finally`) | the same: `cycleHold` says so |
+  | a shared `read` of an `RwLock` | not closed: other readers are at the value too |
+
+  When the lock is freed its set is given up, and the objects join the set that a release there joins:
+  only the lock's value and one another refer to them. A copy of a lock's bytes has no set: the set
+  names the word it belongs to. Nor has a lock that may move, one in a variable or an array before it goes
+  into `shared(...)`: its callbacks count as not closed.
+
+  A set takes a 4 KiB chunk of slots, so only the first 2,048 locks have one if fewer than 64 objects are behind them;
+  the callbacks of the others search all that is there.
+
+  *The callback's own set.* What another callback lets go of may live behind this lock, behind an outer one
+  or be the task's own. It joins a set of the callback, which is searched when the callback has
+  returned and the lock is still held, and given up: its objects are in no set again. Until the unlock this thread has
+  all of them to itself, and no other thread sees the set. Each callback of nested locks has its own
+  set; an object in an outer one stays there. A panic gives the set up without a search. So does a `with`
+  in a drop (`cycleHold`) or a transfer.
+
+  - The search adds a bounded number of objects in no set, from a budget of the thread's: an object
+    looked at costs 1, one freed earns 16, so garbage pays for looking at it and a large live graph soon
+    isn't looked through. An object with
+    more references left than the search could account for isn't traced. What lies further counts as
+    referenced from outside, so a large cycle that is dropped by such a callback long after it was built may
+    stay allocated.
+  - Freeing garbage may let go of others, which join the set, and it is searched again.
+
+  For both:
+
+  - No code of the program runs: an object whose drop may run a dispose or a generator's `finally`
+    (`D_RUNS` in the descriptor) counts as referenced from outside, and stays allocated. For a field that holds a function, an
+    interface value or an `any`, that is asked of what the program puts into such fields, when all of
+    it is lowered (velt_vir `glue/drop_code.rs`); a promise counts in a program that has such code at all.
+  - What the caller holds without a count is held as at any call, so a `with` is no new place where
+    a function's values may go.
+  - The longest hold is one search of what is behind the lock.
 - **Blocks moved to another task** (spawn arguments, channel messages, promise results): a
   transfer moves a block in place only when its count is 1, and then takes it out of the
   sender's set (its slot emptied, its number cleared); otherwise it deep-copies it, the
@@ -413,9 +480,10 @@ freed.* A wrong "external" only keeps garbage; it never frees a live block.
   reader makes of a tracked class, and links into a cycle, would be found after the read, when nobody
   knows that the reader didn't count the lock's objects it holds. In a program where a lock's readers
   may make one (of a class that can hold what the lock does: velt_vir `boxing/reads_built.rs`), a
-  `read` of that lock is between `cycleLocked` and `cycleUnlocked` too, beside the other readers. So
-  a cycle whose last reference goes in such a `read` stays allocated, one of the task's own objects too
-  if it was in no set yet. No other `read` is changed by the collector.
+  `read` of that lock is between `cycleLocked` and `cycleUnlocked` too, beside the other readers, with a set
+  of the callback's own. The search at its end runs in read mode: the glue that drops garbage lets go of
+  nothing of the lock's, which was not counted, and touches no count of it either, as a class that a
+  shared-read lock's value may hold is tracked by no collector. No other `read` is changed by the collector.
 
 **A collection** is due when the objects that joined a set since its last collection reach the
 set's threshold: twice what the last collection left, at least 4,096, so a long-lived graph is
@@ -544,7 +612,7 @@ reads its count: at 1 the reference that led there is the only one, and the elem
 the owner's (`Cx::traced_in_place`). An array with more references is visited itself (below). A program with weak references visits every
 counted array itself: the weak core walks the same glue and marks the blocks on the way to a key.
 
-**Blocks.** A shared array (one alias anywhere in the program, `const ks = n.kids`, makes every array
+**Blocks.** A closure's environment, a captured variable's cell, a shared array (one alias anywhere in the program, `const ks = n.kids`, makes every array
 of that element type counted), a shared record and a shared object of an object type are counted
 blocks of their own, of no class: no slot, in no set. A collection looks through them. Their trace
 glue has an entry in the program's table with the word 1 in place of a descriptor (`BLOCK`; lowering
@@ -552,7 +620,8 @@ lists the types trace glue reports that lead to a tracked class, but no lock-set
 the subtraction meets such a block it takes the block's count and traces what it holds; each reference
 to it found lowers that count, as an object's. A block with a count left is referenced from outside, so
 what it holds is live. The collection keeps these counts in a table by address
-(`cycles_blocks.velt`), made when it meets the first block and dropped before anything is freed: a
+(`cycles_blocks.velt`), made when it meets the first block and dropped before anything is freed (a block with one reference
+needs no count: it is traced as a part of what refers to it, each time that is traced): a
 collection that meets none, and a program that collects nothing, allocate nothing for it. A block is
 never freed by the collection itself: the garbage objects that hold it release it as their fields drop.
 
@@ -571,8 +640,8 @@ objects was released while shared. These cycles are not freed yet (#3119 step D)
 | Cycle through | Why |
 |---|---|
 | shared arrays, records or objects of object types only (`const o: Obj = { next: null }; o.next = o`), also when an object of a tracked class hangs off the cycle or holds it | they are in no set, so no collection starts from them, and one that frees their holder leaves them |
-| objects of a tracked class, when only a block of the cycle was released while shared (`return a.kids` out of the function that made the cycle, and the array dropped later) | as above: no member joined a set |
-| a closure's environment (`a.f = () => a.v`) or a captured variable's cell | it is a counted block whose trace glue is built only in a program with weak references |
+| objects of a tracked class, when only a block of the cycle was released while shared (`return a.kids` out of the function that made the cycle, and the array dropped later; `const a = new A(() => a.n)`, where the variable the closure captured holds the object and nothing else ever did) | as above: no member joined a set |
+| closures and the variables they capture alone (`let f = () => f()`), without an object of a tracked class | as for arrays: no collection starts from them |
 | a class whose dispose is also called explicitly or may keep `this`, and every class of its hierarchy | not tracked: its objects change their table when the dispose has run (`dispose_keeps.rs`) |
 | a function in an `any` | its trace glue reports nothing here |
 | a field of an interface type nothing reads, holding an object of a class the program never shares (`im.back = b; b.q = im`) | the class is not counted, so its value is in a box of the interface value's own, which `trace_iface` leaves out; once the program reads the field the class is counted and the cycle is freed |
@@ -584,7 +653,7 @@ objects was released while shared. These cycles are not freed yet (#3119 step D)
 **In std.** The collector is written in std next to the weak core it generalizes
 (`std/lang/hooks/weak*.velt`), not in `velt_rt`. Lowering reaches it through std hooks, as it
 reaches the weak core (`crates/velt_common/src/std_hooks/weak_hooks.rs`): `cycleAdopt(obj, desc)`
-at a release that leaves an object in no set shared, `cycleSafepoint()` at a `new` and at a call that copies its captures, `cycleHold()` and `cycleUnhold()` around code a drop runs, `cycleLocked()` and `cycleUnlocked()` around a `with`,
+at a release that leaves an object in no set shared, `cycleSafepoint()` at a `new` and at a call that copies its captures, `cycleHold()` and `cycleUnhold(before)` around code a drop runs, `cycleLocked(at, open)` and `cycleUnlocked(before)` around a `with`,
 `cyclesExit()` at exit, `cycleStep()`, `cycleCollectAll()`, `cycleHoldBegins(growth)`, `cycleHoldEnds(hold)`,
 `cycleClock(f)`, `cyclePaused(ns)` and `cycleStat(which)` for `velt/mem`, and
 `cycleTableSet(at, n, slots)` with the program's descriptors; the executor calls the task's end through

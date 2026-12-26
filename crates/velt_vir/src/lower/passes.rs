@@ -58,7 +58,7 @@ struct Handed {
     known_calls: Option<std::rc::Rc<super::known_calls::KnownCalls>>,
     assigned_fields: Option<super::index_order::AssignedFields>,
     captured_types: Option<rustc_hash::FxHashSet<hir::TyId>>,
-    reassigned_slots: Option<rustc_hash::FxHashSet<hir::DefId>>,
+    reassigned_slots: Option<super::module_state::Reassigned>,
     fn_writes: Option<super::write_effects::FnWrites>,
     can_throw: Option<std::rc::Rc<super::can_throw::CanThrow>>,
     counted_missed: std::collections::BTreeSet<hir::DefId>,

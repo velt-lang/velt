@@ -114,6 +114,11 @@ export function atomsShift(at: u64, by: u64): void {
   }
 }
 
+/** How many pieces are above the floor: the value's being printed. */
+export function atomsCount(): u64 {
+  return COUNT.get() - FLOOR.get();
+}
+
 /** A value that needs no layout: its pieces, above the floor, are dropped. */
 export function atomsDrop(): void {
   truncateTo(FLOOR.get());
