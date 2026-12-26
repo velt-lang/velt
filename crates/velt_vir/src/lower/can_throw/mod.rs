@@ -21,6 +21,8 @@
 //!   function type, its values the generators of the functions that give it.
 
 mod ask;
+#[cfg(test)]
+mod missing;
 mod scan;
 mod shapes;
 mod solve;
@@ -29,12 +31,16 @@ mod stored;
 mod types;
 
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{DefId, Program, TyId, TyKind, TyTable};
 
 use types::{alike, fill};
 
+pub(super) use ask::explains;
+#[cfg(test)]
+pub(crate) use missing::ignoring_errors_of;
 pub(super) use scan::finally_may_throw;
 pub(super) use shapes::AnsweredShapes;
 
@@ -88,7 +94,7 @@ pub(super) struct CanThrow {
     plain: FxHashSet<DefId>,
     /// May an accessor of an object the program has a view of throw?
     views: bool,
-    /// May a function of the program throw that an `any` can hold, or a member of what one holds?
+    /// May a function throw that an `any` can hold, or a member of what one holds?
     held: bool,
     /// May what writes an object's text throw?
     texts: bool,
@@ -109,8 +115,9 @@ pub(super) struct CanThrow {
 }
 
 impl CanThrow {
-    pub(super) fn of(p: &Program, types: &mut TyTable) -> CanThrow {
-        solve::Solver::new(p, types).solve()
+    /// Of `p`, where the functions `missed` throw whatever is found in them.
+    pub(super) fn of(p: &Program, types: &mut TyTable, missed: &BTreeSet<DefId>) -> CanThrow {
+        solve::Solver::new(p, types).solve(missed)
     }
 
     fn throws(&self, d: DefId) -> bool {

@@ -197,7 +197,8 @@ fn world(
             &names,
         )?);
         // Those its world's root notes for it are no program's.
-        let own = noted.iter().filter(|n| !facts.contains(&n.as_str()));
+        let own = super::prebuilt::entries::noted_in(&program, &noted);
+        let own = own.iter().filter(|n| !facts.contains(n));
         entries.extend(own.map(|n| format!("{}{n}", super::prebuilt::entries::FACT)));
     }
     // Every object calls the program's writer, whose buffers are the program's (#2196), and its

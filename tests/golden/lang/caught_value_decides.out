@@ -1,0 +1,21 @@
+yes,false,true,true,if busy text of 4 no list
+busy,busy,truthy
+1,text,busy,kept busy
+no,true,false,false,while other text of 0 no list
+,falsy,
+2,text,,falsy 
+no,true,false,false,while zero number 1 no list
+0,falsy,0
+2,no text,0,falsy 
+no,true,false,false,while null object no list
+none,falsy,null
+2,no text,none,falsy 
+no,true,false,false,while other nothing no list
+none,falsy,undefined
+2,no text,none,falsy 
+yes,false,true,true,if other object list of 2
+1,2,1,2,truthy
+1,no text,1,2,kept 1,2
+yes,false,true,true,if other e no list
+Error: e,Error: e,truthy
+1,no text,Error: e,kept e

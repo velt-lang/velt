@@ -4,6 +4,7 @@
 
 use super::{def_name, live_classes, OWN_TO_JSON};
 use crate::ctx::Ctx;
+use crate::defs::DefInfo;
 use crate::hir::DefId;
 
 /// Record the `noteStdUse` names a walk found, and the definitions whose `if (stdUsed(name) …)`
@@ -67,11 +68,26 @@ pub(crate) fn walk_again(cx: &mut Ctx, d: DefId) {
 /// A live class's subclasses are live with it, as its values' glue dispatches over them. This one
 /// reads what it holds through `any`, which makes most of std's code for `any` live; so where
 /// nothing makes one, as in most programs, it is no subclass: a program with a `throw` or a function
-/// value would check all of that otherwise (#7066). Only std's `thrownError` makes one, and it notes
-/// that it does.
+/// value would check all of that otherwise (#7066). Only std's `thrownError` makes one, in a program
+/// whose own code may throw such a value ([`note_thrown`]).
 const THROWN_VALUE: &str = velt_common::std_item!(lang_hooks_thrown, "ThrownValue");
-/// What `thrownError` notes (`noteStdUse`).
-const THROWN_MADE: &str = "thrownValue";
+/// What says so (`stdUsed`), to std's code and to lowering ([`super::program_notes`]).
+pub(super) const THROWN_MADE: &str = "thrownValue";
+
+/// Notes it where live definition `d`, the program's own, may throw a value that is no `Error` or
+/// give std one to throw (`crate::values_thrown`).
+pub(super) fn note_thrown(cx: &Ctx, d: DefId, noted: &mut Vec<String>) {
+    let there = cx.lazy.live.std_noted.contains(THROWN_MADE);
+    // (std's own tests are programs.)
+    let module = |m: usize| &cx.modules[m];
+    let own = match &cx.info[d.0 as usize] {
+        DefInfo::Fn(f) => !module(f.module).is_std || module(f.module).path.ends_with(".test"),
+        _ => !crate::any_iface_sites::std_def(cx, d),
+    };
+    if !there && own && crate::values_thrown::throws_value(cx, d) {
+        noted.push(THROWN_MADE.to_string());
+    }
+}
 
 fn is_thrown_value(cx: &Ctx, d: DefId) -> bool {
     def_name(cx, d).as_deref() == Some(THROWN_VALUE)

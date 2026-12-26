@@ -1,5 +1,7 @@
 //! The answers of a program, by what calls what.
 
+use std::collections::BTreeSet;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::std_hooks::{hook_index, HOOKS};
 use velt_sema::hir::{self, Def, DefId, Mentions, Program, TyId, TyKind, TyTable};
@@ -92,8 +94,8 @@ impl<'p, 't> Solver<'p, 't> {
         }
     }
 
-    pub(super) fn solve(mut self) -> CanThrow {
-        self.read();
+    pub(super) fn solve(mut self, missed: &BTreeSet<DefId>) -> CanThrow {
+        self.read(missed);
         self.find_by();
         self.find_made();
         self.edges();
@@ -102,7 +104,7 @@ impl<'p, 't> Solver<'p, 't> {
     }
 
     /// What each body has.
-    fn read(&mut self) {
+    fn read(&mut self, missed: &BTreeSet<DefId>) {
         let p = self.p;
         let traps = p.proxy_field_errors && p.types.one_error.is_some();
         for (i, def) in p.defs.iter().enumerate() {
@@ -125,7 +127,7 @@ impl<'p, 't> Solver<'p, 't> {
                         .flatten()
                         .is_some_and(velt_common::std_hooks::prebuilt::entry_module);
                     let mut raw = vec![];
-                    let found = self.body(|w| {
+                    let mut found = self.body(|w| {
                         w.traps = traps;
                         w.block(&f.body.block);
                         raw = std::mem::take(&mut w.raw);
@@ -134,6 +136,13 @@ impl<'p, 't> Solver<'p, 't> {
                         if !self.out.raw.contains(&t) {
                             self.out.raw.push(t);
                         }
+                    }
+                    #[cfg(test)]
+                    if super::missing::ignored(&f.name) {
+                        found.clear();
+                    }
+                    if missed.contains(&d) {
+                        found.push(Source::Always);
                     }
                     if f.is_async || f.is_generator {
                         // Its errors are its promise's or its generator's, whose types say so.
@@ -621,14 +630,28 @@ impl<'p, 't> Solver<'p, 't> {
         }
     }
 
-    /// [`CanThrow::held`]. What std holds as `any` itself throws where its callers look for it.
-    fn held(&self) -> bool {
-        let own = |d: DefId| {
-            matches!(self.p.def(d), Def::Fn(f) if !velt_common::std_modules::is_std(&f.name))
-                && self.yes.contains(&Node::Fn(d))
+    /// [`CanThrow::held`], by the types an `any` can hold (`Program::any_held`). Of a proxy it can be
+    /// any trap. Asked once `out` has its other answers.
+    fn held(&mut self) -> bool {
+        let p = self.p;
+        let Some(held) = &p.any_held else {
+            return true;
         };
-        let members = self.p.dyn_members.iter().flat_map(|m| m.values().flatten());
-        members.map(|m| m.def).any(own) || self.out.made.iter().any(|m| own(m.of))
+        if self.proxies {
+            return true;
+        }
+        let found = held.iter().copied().find(|&t| match *self.types.kind(t) {
+            TyKind::Closure(d) => self.out.throws(d) || self.out.by.contains_key(&d),
+            TyKind::Adt(d, _) => (p.dyn_members.iter())
+                .flat_map(|m| m.get(&d).into_iter().flatten())
+                .any(|m| self.yes.contains(&Node::Fn(m.def)) || self.out.by.contains_key(&m.def)),
+            _ => self.out.value(p, self.types, t),
+        });
+        if super::ask::explains() {
+            let ty = found.map(|t| self.types.kind(t));
+            eprintln!("can_throw: an `any` can hold what throws: {ty:?}");
+        }
+        found.is_some()
     }
 
     fn finish(mut self) -> CanThrow {
@@ -643,7 +666,6 @@ impl<'p, 't> Solver<'p, 't> {
                 self.out.views, self.views
             );
         }
-        self.out.held = self.held();
         self.out.texts = self.yes.contains(&Node::Text);
         for d in self.out.plain.clone() {
             self.yes.remove(&Node::Fn(d));
@@ -658,7 +680,7 @@ impl<'p, 't> Solver<'p, 't> {
                 _ => {}
             }
         }
-        for (n, by) in self.by {
+        for (n, by) in std::mem::take(&mut self.by) {
             if let Node::Fn(d) = n {
                 self.out.by.insert(d, by);
             }
@@ -678,17 +700,20 @@ impl<'p, 't> Solver<'p, 't> {
         }
         made.retain(|m| m.throws || !m.by.is_empty());
         self.out.made = made;
+        self.out.held = self.held();
         self.out
     }
 }
 
 /// The functions of std that lowering calls at places of its own choosing (a function's start and
-/// its ways out, a loop's version), where no error can go anywhere.
+/// its ways out, a loop's version), where no error can go anywhere; and the bytes C is given of a
+/// `CString`, which is asked to be no proxy first (c_call.rs).
 const BARE_CALLS: &[&str] = &[
     super::super::epoch_sections::PIN,
     super::super::epoch_sections::UNPIN,
     super::super::tuple_view::VIEWS_LIVE,
     velt_common::std_hook!(view_cold),
+    velt_common::std_hook!(ffi_c_string_bytes),
 ];
 
 /// Does a call of `d` throw nothing by itself: is it a generator, whose errors come out of its

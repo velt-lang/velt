@@ -6,6 +6,7 @@ use velt_sema::hir::{
     Mentions, Pat, PatKind, Program, StmtKind as S, TyId, TyKind,
 };
 
+use super::super::any_proxy::PRELUDE_PROXY;
 use super::super::frame_envs::children;
 use super::types::viewable;
 use super::Source;
@@ -78,12 +79,9 @@ pub(in crate::lower) fn finally_may_throw(p: &Program, b: &Block) -> bool {
 }
 
 /// The classes of std no proxy stands in for, whose methods lowering calls where an expression has
-/// no call: a bigint is a value (compared, tested, a key of a `Map`), and what C is given is asked
-/// to be no proxy (c_call.rs).
-const NO_PROXY: [&str; 2] = [
-    velt_common::std_item!(math_bigint, "BigInt"),
-    velt_common::std_item!(ffi_c_string, "CString"),
-];
+/// no call: a bigint is a value (compared, tested, a key of a `Map`), and a `Proxy` is one itself
+/// (proxy_close.rs `add_proxiable`), whose own fields tell what it is.
+const NO_PROXY: [&str; 2] = [velt_common::std_item!(math_bigint, "BigInt"), PRELUDE_PROXY];
 
 impl<'p> Scan<'p, '_> {
     pub(super) fn new(p: &'p Program) -> Self {

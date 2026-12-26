@@ -708,7 +708,7 @@ pub(crate) fn std_class(cx: &Ctx, d: hir::DefId) -> bool {
 }
 
 /// `t` with the type arguments `args` of its definition, when it has any.
-pub(super) fn subst(cx: &mut Ctx, t: TyId, args: &[TyId]) -> TyId {
+pub(crate) fn subst(cx: &mut Ctx, t: TyId, args: &[TyId]) -> TyId {
     match args.is_empty() {
         true => t,
         false => cx.subst(t, args),

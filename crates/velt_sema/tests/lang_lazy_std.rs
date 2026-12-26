@@ -689,6 +689,9 @@ class S<T> extends B {
   console.log(b);
 }
 ";
+    // A promise whose rejection has it as the cause.
+    let promise = "async function f(n: number): Promise<number> {\n  if (n > 0) throw new Error(\"x\");\n  return n;\n}\n\
+                   async function main() {\n  const p = f(1);\n  const o: any = { p };\n  try {\n    await p;\n  } catch (e) {\n    e.cause = o;\n  }\n  console.log(o);\n}\n";
     // (source, an array type is live (`None`: std's `any` code has some), a live type can hold
     // itself); a `Map`'s code has arrays.
     for (src, arrays, cycles) in [
@@ -708,6 +711,7 @@ class S<T> extends B {
         (gsub, Some(false), true),
         (gmade, Some(false), true),
         (gnum, Some(false), false),
+        (promise, None, true),
     ] {
         let p = ok_src_prebuilt(src);
         assert!(checked(&p, plain), "{plain} is unchecked: {src}");

@@ -70,6 +70,14 @@ fn holds(cx: &Ctx, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
         }
         TyKind::Map(k, v) | TyKind::Result(k, v) => holds(cx, k, seen) || holds(cx, v, seen),
         TyKind::Tuple(xs) => xs.iter().any(|&x| holds(cx, x, seen)),
+        // An error holds nothing of a dynamic type in a program that gives none a `cause`; std's own
+        // stage doesn't know the program.
+        TyKind::Adt(d, _)
+            if cx.units_stage != crate::units::Stage::Std
+                && crate::names_cause::holds_no_cause(cx, d) =>
+        {
+            false
+        }
         TyKind::Adt(d, args) => {
             if args.iter().any(|&a| holds(cx, a, seen)) {
                 return true;

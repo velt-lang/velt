@@ -11,25 +11,59 @@ use crate::lower::record::{self, Overview};
 use crate::lower::{ice, Cx, FnLower, ThunkKind, Work};
 use crate::vir::FuncId;
 
-/// `VELT_CAN_THROW=0`: what a type says may be thrown is (to compare both).
-fn off() -> bool {
-    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *OFF.get_or_init(|| std::env::var_os("VELT_CAN_THROW").is_some_and(|v| v == "0"))
-}
-
 /// `VELT_CAN_THROW=why`: each instance's answer, as it is asked.
-pub(super) fn explains() -> bool {
+pub(in crate::lower) fn explains() -> bool {
     static WHY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *WHY.get_or_init(|| std::env::var_os("VELT_CAN_THROW").is_some_and(|v| v == "why"))
 }
 
+/// `VELT_CAN_THROW=strict`: a function that throws where the answer was that it doesn't ends the
+/// compiler (the goldens run so), instead of a pass more.
+fn strict() -> bool {
+    static STRICT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *STRICT.get_or_init(|| std::env::var_os("VELT_CAN_THROW").is_some_and(|v| v == "strict"))
+}
+
 impl Cx<'_> {
+    /// An error leaves the function being lowered, which was found to throw nothing.
+    pub(in crate::lower) fn miss(&mut self) {
+        let Some(d) = self.cur_def else {
+            ice("an error leaves code of no function, which can_throw did not find")
+        };
+        let name = &self.fn_def(d).name;
+        if strict() || self.counted_missed.contains(&d) {
+            ice(format_args!(
+                "`{name}` throws, which can_throw did not find"
+            ));
+        }
+        if explains() {
+            eprintln!("can_throw: missed that {name} throws");
+        }
+        self.missed.insert(d);
+    }
+
+    /// Counts what the pass that ends missed, for the next one: were there any?
+    pub(in crate::lower) fn count_missed(&mut self) -> bool {
+        if self.missed.is_empty() {
+            return false;
+        }
+        self.counted_missed.append(&mut self.missed);
+        self.can_throw = None;
+        #[cfg(test)]
+        super::missing::missed();
+        true
+    }
+
     pub(in crate::lower) fn can_throw(&mut self, o: Overview<'_>) -> Rc<CanThrow> {
         if let Some(c) = &self.can_throw {
             return c.clone();
         }
         let start = std::time::Instant::now();
-        let c = Rc::new(CanThrow::of(self.hir.program(o), &mut self.types));
+        let c = Rc::new(CanThrow::of(
+            self.hir.program(o),
+            &mut self.types,
+            &self.counted_missed,
+        ));
         if std::env::var_os("VELT_LOWER_PROFILE").is_some() {
             eprintln!("velt-lower: what can throw: {:?}, {c}", start.elapsed());
         }
@@ -40,9 +74,6 @@ impl Cx<'_> {
     /// Does a value of the function type `t`, or a step of a generator of the type `t`, whose
     /// type says it may, throw?
     pub(in crate::lower) fn value_throws(&mut self, t: TyId) -> bool {
-        if off() {
-            return true;
-        }
         record::answer("value_throws", t, |o| {
             let c = self.can_throw(o);
             let known = c.values.borrow().get(&t).copied();
@@ -60,9 +91,6 @@ impl Cx<'_> {
 
     /// Does the instance `d<targs>`, whose type says it may, throw?
     pub(in crate::lower) fn instance_throws(&mut self, d: DefId, targs: &[TyId]) -> bool {
-        if off() {
-            return true;
-        }
         // Whoever asks says so (record.rs), also of what is found already.
         record::answer("instance_throws", (d, targs), |o| {
             if let Some(&yes) = self.instances_throw.get(&(d, targs.to_vec())) {
@@ -99,16 +127,22 @@ impl Cx<'_> {
     /// May the body of the async function `d` throw? Its promise's type says so of every one's in
     /// a program with one error type for all (promise_payloads.rs), and its layout goes by that.
     pub(in crate::lower) fn body_throws(&mut self, d: DefId) -> bool {
-        off() || record::answer("body_throws", d, |o| self.can_throw(o).bodies.contains(&d))
+        record::answer("body_throws", d, |o| self.can_throw(o).bodies.contains(&d))
     }
 
     /// Do the slots of an `any` carry the error of a function they call back to who asked
-    /// (`Program::any_calls_throw`)? With one error type for all also that of an accessor.
+    /// (`Program::any_calls_throw`)? With one error type for all also that of an accessor, and
+    /// velt_sema says yes of every program: whether an `any` of this one can hold such a function is
+    /// known here. A program without one has no report of an uncaught `any`, which prints whatever an
+    /// `any` holds.
     pub(in crate::lower) fn any_calls_throw(&mut self) -> bool {
-        self.hir.any_calls_throw() || self.hir.types().one_error.is_some() && self.held_throws()
+        match self.hir.types().one_error {
+            Some(_) => self.held_throws(),
+            None => self.hir.any_calls_throw(),
+        }
     }
 
-    /// May a function of the program throw that an `any` can hold, or a member of what one holds?
+    /// May a function throw that an `any` can hold, or a member of what one holds?
     pub(in crate::lower) fn held_throws(&mut self) -> bool {
         record::answer("held_throws", (), |o| self.can_throw(o).held)
     }
@@ -180,9 +214,6 @@ impl Cx<'_> {
     /// Does slot `slot` of the interface `iface`, whose type says it may, throw? Of a class: with
     /// one error type for all, does a method in the slot (of the class that has it first)?
     pub(in crate::lower) fn slot_can_throw(&mut self, iface: DefId, slot: u32) -> bool {
-        if off() {
-            return true;
-        }
         record::answer("slot_can_throw", (iface, slot), |o| {
             self.can_throw(o).slots.contains(&(iface, slot))
         })
