@@ -29,6 +29,7 @@ pub(crate) mod outside;
 mod pipeline;
 mod recover;
 mod sema_stage;
+mod shown_paths;
 pub(crate) mod std_known;
 mod std_load;
 mod std_summary;
@@ -419,6 +420,8 @@ fn lower_checked(
 
     let t = Instant::now();
     let std_root = loader::std_root();
+    let shown_paths = shown_paths::ShownPaths::new(opts.packages.as_ref(), &opts.input);
+    let shown = |path: &std::path::Path| shown_paths.of(path);
     let target = opts.target();
     let line_info = opts.has_line_info();
     // Lowering reads the source map and the counted types while the session lends its kept
@@ -431,6 +434,7 @@ fn lower_checked(
     let lower_opts = velt_vir::LowerOptions {
         source_map: Some(&sm),
         std_root: std_root.as_deref(),
+        shown: Some(&shown),
         // A debug compiler links the debug runtime, which checks that no two tasks use one
         // captured variable's cell (#916); release programs and release compilers skip it. So
         // does a source generator host under either executor: it runs no tasks, so the check would

@@ -4,8 +4,9 @@
 //!
 //! Texts compiled into the program name a standard-library file relative to the std root
 //! (`std/encoding/json/scan.velt:12:3`), so they are the same on every machine: code compiled once and
-//! shared, such as a cached std object (#1728), must not carry one machine's paths. Debug info
-//! keeps the path as loaded, where a debugger finds the file.
+//! shared, such as a cached std object (#1728), must not carry one machine's paths. Nor does any
+//! other file's (`LowerOptions::shown`, #7636). Debug info keeps the path as loaded, where a
+//! debugger finds the file.
 //!
 //! Functions defined in the standard library that panic on behalf of their caller (`unwrap`,
 //! `assert*`, …) *track the caller*, like Rust's `#[track_caller]`: a small one gets an instance
@@ -41,8 +42,8 @@ pub(super) const ARG_LOC: SrcLoc = SrcLoc {
 pub(super) struct LocMap {
     /// Display path per `FileId` (forward slashes), for debug info.
     pub files: Vec<String>,
-    /// Path per `FileId` in texts the program prints: as `files`, but `std/<path>` for a
-    /// standard-library file.
+    /// Path per `FileId` in texts the program prints: `std/<path>` for a standard-library file,
+    /// and for another what the build calls it, so that no text says where it was built.
     shown: Vec<String>,
     /// Byte offset of the start of each line, per file: of a file whose text is read on its first
     /// use (std's files a check by units has stubs of), made on the first location asked of it.
@@ -83,7 +84,12 @@ const GENERATED_STD: &str = "<generated>/std/";
 
 impl LocMap {
     /// Tables for every file of `sm`. `std_root` marks standard-library files.
-    pub(super) fn new(sm: &SourceMap, std_root: Option<&std::path::Path>) -> LocMap {
+    /// `named`: what texts call another file (`LowerOptions::shown`).
+    pub(super) fn new(
+        sm: &SourceMap,
+        std_root: Option<&std::path::Path>,
+        named: Option<&crate::NameFile>,
+    ) -> LocMap {
         let mut files = vec![];
         let mut line_starts = vec![];
         let mut unread = vec![];
@@ -116,7 +122,9 @@ impl LocMap {
             let generated_std = path.starts_with(GENERATED_STD);
             shown.push(match &in_std {
                 Some(rel) => format!("std/{}", rel.display().to_string().replace('\\', "/")),
-                None => path.clone(),
+                None => named
+                    .and_then(|n| n(&f.path))
+                    .unwrap_or_else(|| path.clone()),
             });
             files.push(path);
             let starts = std::sync::OnceLock::new();
@@ -176,6 +184,11 @@ impl LocMap {
     /// The path of `file` as texts of the program show it.
     pub(super) fn shown_path(&self, file: velt_common::FileId) -> Option<&str> {
         self.shown.get(file.0 as usize).map(String::as_str)
+    }
+
+    /// The path of `file` as it was loaded, as debug information has it.
+    pub(super) fn loaded_path(&self, file: velt_common::FileId) -> Option<&str> {
+        self.files.get(file.0 as usize).map(String::as_str)
     }
 
     /// Whether `loc` lies in a standard-library file.
@@ -267,7 +280,7 @@ impl FnLower<'_, '_> {
         }
         if let Some(l) = self.cx.locs.as_ref().and_then(|m| m.loc(span)) {
             // A debugger finds the file by it.
-            self.cx.path_shown(span.file);
+            self.cx.path_loaded(span.file);
             self.loc = Some(l);
         }
         prev
@@ -426,7 +439,7 @@ mod tests {
         let shown = |path: &str| {
             let mut sm = SourceMap::new();
             sm.add(path, "x");
-            let m = LocMap::new(&sm, None);
+            let m = LocMap::new(&sm, None, None);
             let at = m.loc(Span::new(FileId(0), 0, 0)).unwrap();
             (m.shown_path(FileId(0)).map(String::from), m.describe(at))
         };
@@ -440,7 +453,7 @@ mod tests {
     fn line_and_column() {
         let mut sm = SourceMap::new();
         sm.add("a.velt", "ab\ncd\n\nxyz");
-        let m = LocMap::new(&sm, None);
+        let m = LocMap::new(&sm, None, None);
         let at = |lo| m.loc(Span::new(FileId(0), lo, lo)).unwrap();
         assert_eq!((at(0).line, at(0).col), (1, 1));
         assert_eq!((at(1).line, at(1).col), (1, 2));
@@ -464,7 +477,7 @@ mod tests {
         let read = sm.add_deferred("b.velt", Box::new(|| Ok("x\nyz\n".to_string())));
         let never = sm.add_deferred("c.velt", Box::new(|| Ok("z".to_string())));
         let failed = sm.add_deferred("d.velt", Box::new(|| Err("gone".to_string())));
-        let m = LocMap::new(&sm, None);
+        let m = LocMap::new(&sm, None, None);
         assert!(sm.get(read).is_unread() && sm.get(never).is_unread());
         let at = |file, lo| m.loc(Span::new(file, lo, lo)).map(|l| (l.line, l.col));
         assert_eq!(at(read, 3), Some((2, 2)));
@@ -481,7 +494,7 @@ mod tests {
         let mut sm = SourceMap::new();
         sm.add("/home/me/app.velt", "x");
         sm.add(root.join("encoding/json").join("scan.velt"), "\n y");
-        let m = LocMap::new(&sm, Some(root));
+        let m = LocMap::new(&sm, Some(root), None);
         let loc = |file, line, col| SrcLoc { file, line, col };
         assert_eq!(m.describe(loc(0, 1, 1)), "/home/me/app.velt:1:1");
         assert_eq!(m.describe(loc(1, 2, 2)), "std/encoding/json/scan.velt:2:2");
@@ -508,7 +521,7 @@ mod tests {
             .join("a.velt");
         let mut sm = SourceMap::new();
         sm.add(spelled, "x");
-        let m = LocMap::new(&sm, Some(&root));
+        let m = LocMap::new(&sm, Some(&root), None);
         let _ = std::fs::remove_dir_all(&base);
         let loc = SrcLoc {
             file: 0,
