@@ -59,6 +59,11 @@ const SHARED: &[&str] = &[
     "std/prelude/array_edit::T[].truncate",
 ];
 
+/// May instances of the function named `name` share one body?
+pub(super) fn shares(name: &str) -> bool {
+    SHARED.contains(&name)
+}
+
 /// One placeholder: its type, the shape's representative and every concrete type of the
 /// shape at that position.
 struct Ph {
