@@ -1,0 +1,8 @@
+export interface Named {
+  name: string;
+}
+
+export function mark(o: Named): string {
+  (o as any).mark = true;
+  return JSON.stringify(o);
+}

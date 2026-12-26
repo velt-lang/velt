@@ -565,6 +565,22 @@ fn a_record_cast_to_a_package_s_type_is_what_it_is_whole() {
     check_programs("entries", &programs);
 }
 
+/// Keys an object has that its type lacks: given by the package, which is for the program to know, and
+/// given by the program to objects whose values the package lists.
+#[test]
+fn keys_a_type_lacks_are_there_for_a_package_and_from_one() {
+    let why = Some("one of them gives an object a key its type lacks");
+    check_programs("keys", &[("marked", why)]);
+    check_programs("values", &[("plain", None), ("more", None)]);
+}
+
+/// A package calls a static member through the `constructor` of an `any`.
+#[test]
+fn a_package_reaches_the_static_members_of_a_value_s_class() {
+    let why = Some("it reaches a class's static members through an `any`");
+    check_programs("statics", &[("reached", why)]);
+}
+
 /// Small programs with a package each, by what was wrong of it by units once.
 #[test]
 fn programs_that_differed_by_units_do_what_they_do_whole() {

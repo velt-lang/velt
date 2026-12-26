@@ -293,11 +293,6 @@ pub(crate) fn fill(cx: &mut Ctx) {
     let written = !found.is_empty();
     for i in found {
         let list = cx.kept_lists[i].clone();
-        // One of a package in std's unit, for a type whose objects this program gives other keys.
-        if cx.is_frozen(list.def) {
-            crate::units::at::check_again(format_args!("it gives a package's objects other keys"));
-            continue;
-        }
         cx.write_kept_list(&list, |g| g.listed_as_any(&list));
         cx.kept_lists[i].filled = true;
         crate::body::lazy_std::walk_again(cx, list.def);
@@ -342,7 +337,9 @@ fn to_fill(cx: &mut Ctx) -> Vec<usize> {
         .collect()
 }
 
-// The encoding of a finished unit (`units::codec`).
+// The encoding of a finished unit (`units::codec`). Those of a package in std's unit are all written:
+// the unit has `Proxy`, with which `to_fill` finds each. A program's own lists of the same type take
+// them.
 crate::units::codec::structs! {
     KeptList { def, object, out, entries, span, module, filled }
 }
