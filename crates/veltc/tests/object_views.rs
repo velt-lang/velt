@@ -92,9 +92,15 @@ fn vir_with(name: &str, src: &str, set: &[(&str, &str)]) -> String {
     let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
     cmd.args(["build", "main.velt", "--emit", "vir"])
         .current_dir(dir.path());
-    (cmd.env_remove("VELT_NO_OBJECT_VIEWS")).env_remove("VELT_VIEWS_ROUND");
+    for var in [
+        "VELT_NO_OBJECT_VIEWS",
+        "VELT_VIEWS_ROUND",
+        "VELT_FILLS_ROUND",
+    ] {
+        cmd.env_remove(var);
+    }
     // Unset, a program is built whole; any value builds it by units.
-    if set.iter().any(|v| v.0 == "VELT_VIEWS_ROUND") {
+    if (set.iter()).any(|v| matches!(v.0, "VELT_VIEWS_ROUND" | "VELT_FILLS_ROUND")) {
         cmd.env_remove("VELT_UNITS");
     }
     cmd.envs(set.iter().copied());
@@ -137,6 +143,26 @@ fn views_known_early_make_the_same_program() {
                 "{name}, {units:?}: another program with views known early"
             );
         }
+    }
+}
+
+/// Conversions known to stop before std is walked (velt_sema `view_refusal/early_fills.rs`) make the
+/// program that a round of its own for them makes, whole and by units: there the member slots std's
+/// own bodies ask for are not the program's.
+#[test]
+fn stopped_fills_known_early_make_the_same_program() {
+    let src = include_str!("../../../tests/golden/lang/any_fill_stops_alone.velt");
+    for units in [None, Some(("VELT_UNITS", "2"))] {
+        let vir = |round: &str| {
+            let set: Vec<_> = (units.into_iter())
+                .chain([("VELT_FILLS_ROUND", round)])
+                .collect();
+            vir_with("any_fill_stops_alone", src, &set)
+        };
+        assert!(
+            vir("0") == vir("1"),
+            "{units:?}: another program with stopped fills known early"
+        );
     }
 }
 
@@ -368,6 +394,73 @@ fn elements_are_views_only_where_a_write_may_reach_one() {
         "a write of an element needs a view"
     );
 }
+
+/// Reads of a record cast to an object type, kept in a variable.
+const RECORD_READS: &str = "type Flags = { p: number; s?: number };
+function scale(flags: Record<string, string | number>): number {
+  const f = flags as unknown as Flags;
+  return f.p * (f.s ?? 1);
+}
+console.log(scale({ p: 3, s: 2 }), scale({ p: 4 }));
+";
+
+/// A record cast to an object type is a view of the record only where the program could tell it
+/// from a copy (#6114): by a write, or by looking at the whole object.
+#[test]
+fn a_record_cast_is_a_view_only_where_a_copy_shows() {
+    let with = vir_of_source("record_reads", RECORD_READS, true);
+    let without = vir_of_source("record_reads", RECORD_READS, false);
+    assert!(with == without, "a program that only reads has a view");
+    // What was written to the record before the cast, a copy has too.
+    let filled = format!("{RECORD_READS}{FILLED}");
+    let with = vir_of_source("record_filled", &filled, true);
+    let without = vir_of_source("record_filled", &filled, false);
+    assert!(
+        with == without,
+        "a record filled before its cast has a view"
+    );
+    for told in [
+        "const o = r as unknown as Flags;\no.p = 2;\n",
+        "const o = r as unknown as Flags;\nr.p = 2;\nconsole.log(o.p);\n",
+        "const o = r as unknown as Flags;\nconsole.log(o);\n",
+        "const o = r as unknown as Flags;\nconsole.log(o === (r as unknown as Flags));\n",
+    ] {
+        let src =
+            format!("{RECORD_READS}const r: Record<string, string | number> = {{ p: 1 }};\n{told}");
+        let vir = vir_of_source("record_told", &src, true);
+        assert!(vir.contains("proxyView"), "no view: {told}");
+    }
+}
+
+/// Records filled before they are cast: in the program's own statements, in a function called more
+/// than once and in one that returns it, beside writes, through `any` and to another record, that
+/// reach none of them.
+const FILLED: &str = "const full: Record<string, number> = {};
+for (const k of [\"p\", \"s\"]) full[k] = k.length;
+const f = full as unknown as Flags;
+function make(n: number): number {
+  const r: Record<string, number> = {};
+  r[\"p\"] = n;
+  const o = r as unknown as Flags;
+  return o.p;
+}
+const other: any = { q: 1 };
+other.q = 2;
+function made(): Record<string, number> {
+  const r: Record<string, number> = {};
+  r[\"p\"] = 3;
+  return r;
+}
+const m = made() as unknown as Flags;
+const counts: Record<string, number> = {};
+function count(k: string): void {
+  counts[k] = 1;
+}
+const lit: Record<string, number> = { p: 4 };
+const l = lit as unknown as Flags;
+count(\"a\");
+console.log(f.p, make(1), make(2), other.q, m.p, l.p);
+";
 
 /// Uses of a view and of dynamic values beside it: its fields, its keys, `in`, `delete` and JSON.
 const ALONE: &str = "interface A { p: number; q?: string; r: number }

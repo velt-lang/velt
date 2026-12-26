@@ -172,10 +172,11 @@ fn world(
         false => Default::default(),
     };
     super::prebuilt::entries::facts_are_on(&noted, &read)?;
-    let (addressed, symbolic) = match with_entries {
+    let (addressed, symbolic, laid_out) = match with_entries {
         true => (
             velt_sema::entries::addressed(&hir),
             velt_sema::entries::symbolic(&hir),
+            velt_sema::entries::laid_out(&hir),
         ),
         false => Default::default(),
     };
@@ -192,7 +193,7 @@ fn world(
         entries.extend(super::prebuilt::entries::export(
             &mut program,
             roots,
-            (&addressed, &symbolic),
+            (&addressed, &symbolic, &laid_out),
             &names,
         )?);
         // Those its world's root notes for it are no program's.

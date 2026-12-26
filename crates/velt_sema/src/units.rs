@@ -310,6 +310,7 @@ pub(crate) fn check_definitions(cx: &mut Ctx) {
             // What a hint may name (`throws::hints`): the definitions collected, before the
             // bodies make closures.
             cx.collected_defs = cx.defs.len();
+            crate::body::iface_defaults(cx, 0);
             crate::decorators::check(cx, 0);
             crate::body::expr::virtual_defaults::build_fill_bodies(cx, 0);
             crate::body::check_bodies(cx);
@@ -351,6 +352,7 @@ pub(crate) fn check_definitions(cx: &mut Ctx) {
         crate::std_known::plan_unit(cx);
         cx.collected_defs = cx.defs.len();
         cx.move_hints(from.defs as usize);
+        crate::body::iface_defaults(cx, from.defs);
         crate::decorators::check(cx, from.defs);
         crate::global_this::declare(cx);
         // What a check that expects views demands, as a whole-program check does before its
@@ -366,6 +368,7 @@ pub(crate) fn check_definitions(cx: &mut Ctx) {
         if cx.objects.endless {
             return;
         }
+        crate::view_refusal::early_fills::decide(cx);
         glue::check(cx, from.defs);
         crate::body::finish_bodies(cx, from.defs);
         crate::field_inference::converted_partials(cx);
@@ -422,6 +425,7 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     if let Some(a) = &mut cx.any {
         a.members = false;
     }
+    cx.fills_early.members_noted = false;
     // The declared modes of what std's inference raised, for the app's bodies (`modes`).
     modes::keep_declared(cx);
     cx.unit_sums.trap_sites = cx.std_trap_sites();
@@ -487,6 +491,9 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     // std's own order: the app's is made anew, over the modules it links.
     cx.module_slots.clear();
     (cx.made, cx.checked) = Default::default();
+    // The unit has them in `Ctx::key_orders`.
+    debug_assert!(cx.rec.type_orders.is_empty());
+    cx.rec.type_orders_at.clear();
     cx.freeze_defs();
     let locked = crate::ownership::locked_of_unit(cx);
     cx.unit_sums.locked = codec::lazy_value::LazyValue::ready(locked);

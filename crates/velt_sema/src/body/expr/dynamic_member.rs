@@ -30,7 +30,7 @@ impl FnCx<'_, '_> {
             return;
         }
         let by_name = crate::body::lazy_std::called_by_name(&m.path) && !m.path.ends_with(".test");
-        self.cx.members_asked |= !m.is_std;
+        self.cx.fills_early.members_asked |= !m.is_std;
         if !m.is_std || !by_name {
             self.cx.note_dyn_members(self.body_def);
         }

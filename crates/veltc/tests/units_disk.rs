@@ -711,6 +711,41 @@ console.log(String(p.a), "a" in p);
     assert_eq!(times("::anyString"), 2 * 2 * rounds, "{again:?}");
 }
 
+/// A syntax error in a program whose check would go by std's unit: loaded again for a whole check,
+/// it is reported once. Before, the check chose the unit again each time and never ended.
+#[test]
+fn a_syntax_error_ends_a_check_by_the_unit() {
+    let dir = test_dir::TestDir::new();
+    let disk = dir.path().join("units");
+    let (ok, _, _) = glue_checked_again(&disk, "console.log(\"hi\");\n");
+    assert!(ok);
+    let src = "async function f() {\n  const m = await import(\"./x.velt\");\n}\nf();\n";
+    std::fs::write(dir.path().join("main.velt"), src).unwrap();
+    let mut check = no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["check", "main.velt"])
+        .current_dir(dir.path())
+        .env("VELT_UNITS", "always")
+        .env("VELT_UNITS_DISK", &disk)
+        .env("VELT_BUILD_CACHE", "off")
+        .stderr(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while check.try_wait().unwrap().is_none() {
+        if std::time::Instant::now() > until {
+            check.kill().unwrap();
+            check.wait().unwrap();
+            panic!("the check doesn't end");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let out = check.wait_with_output().unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert_eq!(said.matches("dynamic `import()`").count(), 1, "{said}");
+}
+
 /// A check says which it is: no unit is on disk for it, or the one there doesn't load.
 #[test]
 fn a_check_the_unit_does_not_serve_says_why() {

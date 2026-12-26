@@ -135,13 +135,16 @@ mod tests {
         let real = std::fs::canonicalize(tmp.path()).unwrap();
         std::fs::create_dir(real.join("d")).unwrap();
         std::fs::write(real.join("d/a.velt"), "a").unwrap();
-        let mut files = vec![real.join("d/a.velt"), real.join("d"), real.join("d/none")];
         #[cfg(unix)]
-        {
+        let links = {
             std::os::unix::fs::symlink(real.join("d"), real.join("link")).unwrap();
             std::os::unix::fs::symlink(real.join("d/a.velt"), real.join("b.velt")).unwrap();
-            files.extend([real.join("link/a.velt"), real.join("b.velt")]);
-        }
+            vec![real.join("link/a.velt"), real.join("b.velt")]
+        };
+        #[cfg(not(unix))]
+        let links = vec![];
+        let own = [real.join("d/a.velt"), real.join("d"), real.join("d/none")];
+        let files = [own.to_vec(), links].concat();
         while_files_stay(|| {
             for f in files.iter().chain(&files) {
                 let (have, want) = (canonicalize(f), std::fs::canonicalize(f));

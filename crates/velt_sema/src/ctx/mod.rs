@@ -71,9 +71,8 @@ pub(crate) struct Ctx<'m> {
     /// This round's analysis reached the object copies' check: a round it left early (its throws
     /// sets grew) decides nothing about views (`Ctx::views_changed`).
     pub copies_checked: bool,
-    /// Something other than a conversion that may stop gives this round's program the member slots
-    /// (`AnyDefs::members`): code of its own, or the views it expects (`Ctx::fills_stopped`).
-    pub members_asked: bool,
+    /// What this round knows of its conversions that may stop (`Ctx::fills_stopped`).
+    pub fills_early: crate::view_refusal::early_fills::EarlyFills,
     pub views_early: crate::view_refusal::early::Early,
     /// A function checked so far takes the arguments kept for its `never` parameters
     /// (`body/never_params.rs`): not whether that module of std is loaded, which it always is where
@@ -673,8 +672,7 @@ pub(crate) struct Ctx<'m> {
     pub(crate) method_facts: crate::body::expr::proxy_method_values::MethodFacts,
     /// Functions that write a type parameter's field (`struct_tuples::check_field_writes`).
     pub param_field_writes: Vec<(DefId, TyId)>,
-    /// The functions that make a `Proxy` of a type parameter, and that parameter
-    /// (`struct_tuples::check_proxy_targets`).
+    /// Functions that make a type parameter's `Proxy` (`struct_tuples::check_proxy_targets`).
     pub param_proxy_targets: Vec<(DefId, TyId)>,
     /// The spans of `hir::Program::throwing_ops`.
     pub throwing_ops: rustc_hash::FxHashSet<velt_common::Span>,
@@ -689,12 +687,13 @@ pub(crate) struct Ctx<'m> {
     pub rechecks: Vec<crate::body::recheck::Frame>,
     /// Which of what every body can find the body being checked made (`body::notes`).
     pub made: crate::body::Made,
+    /// The places the body being checked noted (`body::notes::Places`).
+    pub by_place: crate::body::Places,
     /// The bodies and constants checked, without their notes (`body::recheck::done`).
     pub checked: Vec<crate::body::Node>,
     /// What a reload from this check compares its own with (crate `kept`).
     pub for_reload: crate::kept_reload::ForReload,
-    /// Each body's check, recorded for a kept check to check it again (`recheck::record`); `None`
-    /// unless the check keeps itself (crate `kept`).
+    /// Each body's check, for a check that keeps itself (crate `kept`, `recheck::record`).
     pub body_records: Option<FxHashMap<DefId, crate::body::recheck::BodyRecord>>,
     /// A std module was demanded that the check could not load (it loads none: a kept check's
     /// clone, `kept`).

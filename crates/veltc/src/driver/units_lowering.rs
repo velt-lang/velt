@@ -131,8 +131,11 @@ fn load_where_it_pays(
     }
     let loaded = load(sess, opts, scope)?;
     // One with syntax errors ends at them: nothing of it is checked.
-    let checked = !sess.has_errors() && units_pay::pays(sess, scope, &note, &loaded);
-    if !checked || !served(sess, &by_units, &loaded) {
+    if sess.has_errors() || !units_pay::pays(sess, scope, &note, &loaded) {
+        return Ok(loaded);
+    }
+    if !served(sess, &by_units, &loaded) {
+        velt_sema::units_say(format_args!("no std unit on disk for these std sources"));
         return Ok(loaded);
     }
     again(sess);

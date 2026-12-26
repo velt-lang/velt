@@ -48,6 +48,7 @@ pub(crate) struct Described {
     /// Its code's size.
     pub size: u32,
     /// Which of the program's it is.
+    #[cfg_attr(not(unix), allow(dead_code))] // Only the JIT's debug information asks (`jit`).
     pub func: vir::FuncId,
     /// The line its definition starts at, which the lines in its own file are counted from.
     pub line: u32,

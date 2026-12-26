@@ -204,7 +204,7 @@ impl OwnTypes {
     }
 
     fn declares(&self, name: &str) -> bool {
-        self.names.iter().any(|n| *n == name)
+        self.names.contains(&name)
     }
 }
 
