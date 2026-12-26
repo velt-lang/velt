@@ -49,10 +49,12 @@ impl MadeAgain {
     pub(super) fn refuse(&mut self, why: String) {
         self.refused.get_or_insert(why);
     }
+}
 
-    /// Why they can't, if that was found.
-    pub(crate) fn refusal(&mut self) -> Option<String> {
-        self.refused.take()
+impl Ctx<'_> {
+    /// Why the bodies can't be checked again here, if their check found that.
+    pub(crate) fn recheck_refused(&mut self) -> Option<String> {
+        self.rec.again.refused.take()
     }
 }
 

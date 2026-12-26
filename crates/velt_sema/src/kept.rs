@@ -763,7 +763,7 @@ fn check_again(
         }
     }
     let reached = crate::body::lazy_std::reach_again(cx, defs);
-    if let Some(why) = cx.rec.again.refusal() {
+    if let Some(why) = cx.recheck_refused() {
         return Err(why);
     }
     if reached {
