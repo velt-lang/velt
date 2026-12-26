@@ -36,7 +36,7 @@ mod casts;
 mod held_params;
 pub(crate) mod key_sources;
 mod made_classes;
-mod scan;
+pub(crate) mod scan;
 pub(crate) mod taken;
 pub(crate) use casts::{held_outside_casts, instantiated_casts, instantiated_types};
 pub(crate) use held_params::instantiated_at;
@@ -365,7 +365,11 @@ fn collect(cx: &mut Ctx) -> Vec<(DefId, Unit)> {
     let walked = crate::body::lazy_std::walked(cx, cx.info.len().max(cx.defs.len()));
     for &i in walked.iter().filter(|&&i| i < cx.defs.len()) {
         // A body is read again only once it was written.
-        let Some(own) = cx.defs.kept(i, |d| scanner.def(&cx.ty, d.as_ref()?)) else {
+        let own = match scan::is_kept(cx, &scanner.key, i) {
+            true => cx.defs.kept_as(i, || scan::kept(cx, &scanner, i)),
+            false => cx.defs.kept(i, |d| scanner.def(&cx.ty, d.as_ref()?)),
+        };
+        let Some(own) = own else {
             continue;
         };
         seen.insert(i);
@@ -409,7 +413,7 @@ fn collect(cx: &mut Ctx) -> Vec<(DefId, Unit)> {
         dispatched.extend(names.filter(|(_, s)| **s == *slot).map(|(n, _)| n.clone()));
     }
     for (_, u) in out.iter_mut() {
-        for (iface, slot, iargs, margs, span) in &u.own.iface_calls {
+        for (iface, slot, (iargs, margs), span) in &u.own.iface_calls {
             let sites = iface_sites(cx, *iface, *slot, iargs, margs);
             u.more
                 .extend(sites.into_iter().map(|(m, targs)| (m, targs, *span)));

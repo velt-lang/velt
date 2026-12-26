@@ -48,6 +48,9 @@ pub(crate) struct Ctx<'m> {
     pub(crate) std_stubs: DefTable<Option<Def>>,
     /// What the live walk finds in std's definitions, kept (`body::lazy_std::live::kept`).
     pub(crate) std_walks: DefTable<Option<crate::body::lazy_std::Walk>>,
+    /// What the code of each of std's definitions converts and instantiates (`any_iface_sites`),
+    /// kept as [`Ctx::std_walks`] are.
+    pub(crate) std_scans: DefTable<Option<crate::any_iface_sites::scan::Scan>>,
     pub def_spans: DefTable<Span>,
     /// The check is by units (`CheckOptions::units`, `crate::units`).
     pub units: bool,

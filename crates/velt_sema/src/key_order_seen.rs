@@ -25,6 +25,9 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+#[path = "key_order_unit.rs"]
+pub(crate) mod of_unit;
+
 use crate::ctx::Ctx;
 use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, TyId, TyKind};
 use crate::types::collect_params;
@@ -36,7 +39,7 @@ const WRITERS: [&str; 2] = [
 ];
 
 /// The types the program may observe the key order of ([`observed`]).
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Observed {
     /// Every type: an observation the analysis can't attribute.
     All,
@@ -68,23 +71,29 @@ pub(crate) fn observed(cx: &mut Ctx, instances: &[(DefId, Vec<TyId>)]) -> Observ
             return o.clone();
         }
     }
-    let o = compute(cx, instances);
+    let o = of_unit::compute(cx, instances);
     cx.key_order_seen = Some((key, o.clone()));
     o
 }
 
 /// What one body does that matters here: the generic functions it calls or names (with their
 /// type arguments), the closures it makes, and the types of the values it observes.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Body {
     calls: Vec<(DefId, Vec<TyId>)>,
     closures: Vec<DefId>,
     looks: Vec<TyId>,
+    /// The object types whose keys it lists by their names (`Object.keys` of a struct).
+    direct: Vec<DefId>,
 }
 
-/// One expression of a body into `b` (and, for `Object.keys` of a struct, the struct into
-/// `direct`).
-fn visit(tys: &crate::types::Types, e: &Expr, b: &mut Body, direct: &mut Vec<DefId>) {
+/// The bodies by definition, and per body the indices of its type parameters whose values it
+/// observes.
+type Bodies = FxHashMap<DefId, Body>;
+type Params = FxHashMap<DefId, FxHashSet<u32>>;
+
+/// One expression of a body into `b`.
+fn visit(tys: &crate::types::Types, e: &Expr, b: &mut Body) {
     match &e.kind {
         E::Call {
             callee: Callee::Def(d, targs),
@@ -103,45 +112,78 @@ fn visit(tys: &crate::types::Types, e: &Expr, b: &mut Body, direct: &mut Vec<Def
         E::Call {
             callee: Callee::Intrinsic(i),
             args,
-        } => looked_at(i, args, b, direct),
+        } => looked_at(i, args, b),
         _ => {}
     }
 }
 
-fn compute(cx: &mut Ctx, instances: &[(DefId, Vec<TyId>)]) -> Observed {
-    // One walk of every body the program has: functions, module and field initializers.
-    crate::body::lazy_std::prepare_walk(cx);
-    let mut bodies: FxHashMap<DefId, Body> = FxHashMap::default();
-    let mut direct: Vec<DefId> = vec![];
-    for i in 0..cx.defs.len() {
-        let d = DefId(i as u32);
-        if !crate::body::lazy_std::walks(cx, d) {
-            continue;
-        }
-        if let Some(Def::Fn(f)) = &cx.defs[i] {
+/// What the bodies of the definitions `wanted` do: functions, module and field initializers.
+/// Asked before a definition is read, as reading one of a finished unit's decodes it.
+fn bodies_of(cx: &Ctx, wanted: &dyn Fn(DefId) -> bool) -> Bodies {
+    let mut bodies: Bodies = FxHashMap::default();
+    for d in (0..cx.defs.len() as u32).map(DefId).filter(|&d| wanted(d)) {
+        if let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] {
             let b = bodies.entry(d).or_default();
-            crate::visit_ref::exprs(&f.body.block, &mut |e: &Expr| {
-                visit(&cx.ty, e, b, &mut direct)
-            });
+            crate::visit_ref::exprs(&f.body.block, &mut |e: &Expr| visit(&cx.ty, e, b));
         }
     }
-    let walks = |d: DefId| crate::body::lazy_std::walks(cx, d);
-    crate::inst_sites::for_each_init_of(&cx.ty, &cx.info, true, &walks, &mut |tys, d, e| {
-        visit(tys, e, bodies.entry(d).or_default(), &mut direct)
+    crate::inst_sites::for_each_init_of(&cx.ty, &cx.info, true, wanted, &mut |tys, d, e| {
+        visit(tys, e, bodies.entry(d).or_default())
     });
-    let mut roots: Vec<TyId> = vec![];
-    // Per body: the indices of its type parameters whose values it observes.
-    let mut params: FxHashMap<DefId, FxHashSet<u32>> = FxHashMap::default();
-    for (d, b) in &bodies {
-        for &t in &b.looks {
-            let mut ps = vec![];
-            collect_params(&cx.ty, t, &mut ps);
-            if !ps.is_empty() {
-                params.entry(*d).or_default().extend(ps);
-            }
-            roots.push(t);
+    bodies
+}
+
+/// The bodies' observed parameters, through the generic functions they call and the closures they
+/// make, until nothing changes; and the closures made.
+fn params_of(cx: &Ctx, bodies: &Bodies) -> (Params, FxHashSet<DefId>) {
+    let mut params: Params = FxHashMap::default();
+    for (d, b) in bodies {
+        let mut ps = vec![];
+        b.looks
+            .iter()
+            .for_each(|&t| collect_params(&cx.ty, t, &mut ps));
+        if !ps.is_empty() {
+            params.entry(*d).or_default().extend(ps);
         }
     }
+    let mut made_in: FxHashSet<DefId> = FxHashSet::default();
+    loop {
+        let mut changed = false;
+        for (f, u) in bodies {
+            let mut add: Vec<u32> = vec![];
+            for (g, targs) in &u.calls {
+                for &i in params.get(g).into_iter().flatten() {
+                    if let Some(&t) = targs.get(i as usize) {
+                        collect_params(&cx.ty, t, &mut add);
+                    }
+                }
+            }
+            for c in &u.closures {
+                made_in.insert(*c);
+                add.extend(params.get(c).into_iter().flatten().copied());
+            }
+            if add.is_empty() {
+                continue;
+            }
+            let mine = params.entry(*f).or_default();
+            for p in add {
+                changed |= mine.insert(p);
+            }
+        }
+        if !changed {
+            return (params, made_in);
+        }
+    }
+}
+
+/// [`observed`] of a program with these `bodies`.
+fn compute(
+    cx: &mut Ctx,
+    instances: &[(DefId, Vec<TyId>)],
+    bodies: &Bodies,
+    (params, made_in): (&Params, &FxHashSet<DefId>),
+) -> Observed {
+    let mut roots: Vec<TyId> = bodies.values().flat_map(|b| b.looks.clone()).collect();
     for (d, args) in instances {
         if cx
             .generator_of(*d)
@@ -150,43 +192,14 @@ fn compute(cx: &mut Ctx, instances: &[(DefId, Vec<TyId>)]) -> Observed {
             roots.extend(args.iter().copied());
         }
     }
-    // The bodies' observed parameters, through the generic functions they call and the closures
-    // they make, until nothing changes.
     let generics = |cx: &Ctx, d: DefId| match cx.defs.get(d.0 as usize) {
         Some(Some(Def::Fn(f))) => f.generics,
         _ => 0,
     };
-    let mut made_in: FxHashSet<DefId> = FxHashSet::default();
-    loop {
-        let mut changed = false;
-        for (f, u) in &bodies {
-            let mut add: Vec<u32> = vec![];
-            for (g, targs) in &u.calls {
-                for &i in params.get(g).into_iter().flatten() {
-                    if let Some(&t) = targs.get(i as usize) {
-                        let mut ps = vec![];
-                        collect_params(&cx.ty, t, &mut ps);
-                        add.extend(ps);
-                    }
-                }
-            }
-            for c in &u.closures {
-                made_in.insert(*c);
-                add.extend(params.get(c).into_iter().flatten().copied());
-            }
-            let mine = params.entry(*f).or_default();
-            for p in add {
-                changed |= mine.insert(p);
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
     // An observed parameter no call can name: of a body that is no generic function's or
     // closure's (an interface's default method, whose `this` is a parameter), or past the type
     // arguments a call gives.
-    for (f, ps) in &params {
+    for (f, ps) in params {
         if !ps.is_empty() && generics(cx, *f) == 0 && !made_in.contains(f) {
             return Observed::All;
         }
@@ -203,7 +216,7 @@ fn compute(cx: &mut Ctx, instances: &[(DefId, Vec<TyId>)]) -> Observed {
     }
     let mut out: FxHashSet<DefId> = FxHashSet::default();
     reach(cx, roots, &mut out);
-    out.extend(direct);
+    out.extend(bodies.values().flat_map(|b| b.direct.iter().copied()));
     let shapes = crate::key_order_shapes::Shapes::new(cx);
     loop {
         with_twins(cx, &mut out);
@@ -239,8 +252,8 @@ pub(crate) fn forget_unseen(cx: &mut Ctx, instances: &[(DefId, Vec<TyId>)]) {
 }
 
 /// An intrinsic call of `i` that lists, prints or reflects its `args`: their types into `b` (and,
-/// for `Object.keys` of a struct, whose argument is the names, the struct into `defs`).
-fn looked_at(i: &Intrinsic, args: &[Expr], b: &mut Body, defs: &mut Vec<DefId>) {
+/// for `Object.keys` of a struct, whose argument is the names, the struct).
+fn looked_at(i: &Intrinsic, args: &[Expr], b: &mut Body) {
     if matches!((i, args), (Intrinsic::KeysInOrder(_), [_, names]) if one_name(names)) {
         return; // it has one order
     }
@@ -267,7 +280,7 @@ fn looked_at(i: &Intrinsic, args: &[Expr], b: &mut Body, defs: &mut Vec<DefId>) 
         b.looks.extend(args.iter().map(|a| a.ty));
     }
     if let Intrinsic::KeysInOrder(k) = i {
-        defs.push(*k);
+        b.direct.push(*k);
     }
 }
 

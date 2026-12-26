@@ -167,6 +167,13 @@ pub struct Summaries {
     /// Which of the unit's definitions may add to the demand of generated functions
     /// (`generated::demand::of_unit`).
     pub(crate) demand: crate::generated::demand::of_unit::Kept,
+    /// What the scans of the unit's definitions depend on (`Ctx::std_scans`).
+    pub(crate) scans_key: crate::any_iface_sites::scan::Key,
+    /// The unit's functions that have a spread literal (`crate::extra_keys`).
+    pub(crate) spreading: Vec<crate::hir::DefId>,
+    /// What the unit's bodies do that an object's key order can be seen by
+    /// (`crate::key_order_seen`).
+    pub(crate) key_looks: codec::lazy_value::LazyValue<crate::key_order_seen::of_unit::Kept>,
     /// The unit's host functions (declared with `@host`), for the app's check that each is
     /// declared with the same types everywhere (`collect::host_sig::same_imports`).
     pub(crate) host_fns: Vec<crate::hir::DefId>,
@@ -281,7 +288,7 @@ codec::structs! {
         json_needs, state_facts, locked, calls, assigned, module_edges, senders, installers, shared_readers, asked, impls, member_readers, typed_throws,
         declared_modes, declared_now, trap_sites, copies, body_spans, copies_lens, left_out_calls, left_out_general, raised, known,
         converted, reads_direct_writes, methods_by_owner, subclasses, primitive_classes, value_of_classes, gives_options, places, slots,
-        generated_fns, leading_calls, leading_field_calls, demand, host_fns, closures, private_fns, shares_lock, union_uses,
+        generated_fns, leading_calls, leading_field_calls, demand, scans_key, spreading, key_looks, host_fns, closures, private_fns, shares_lock, union_uses,
     }
     Users { fns, outside, }
 }
@@ -472,6 +479,7 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     cx.std_stubs = std_stubs(cx);
     // What the walk of a program's std code finds in each, so that it reads none of them.
     cx.std_walks = crate::body::lazy_std::std_walks(cx);
+    (cx.std_scans, cx.unit_sums.scans_key) = crate::any_iface_sites::scan::of_unit(cx);
     cx.unit_sums.host_fns = (0..cx.info.len())
         .filter(|&i| matches!(&cx.info[i], crate::defs::DefInfo::Fn(f) if f.host.is_some()))
         .map(|i| crate::hir::DefId(i as u32))
@@ -490,6 +498,9 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     cx.unit_sums.union_uses = crate::union_views::uses(cx);
     crate::generated::demand::kept_calls::keep(cx);
     crate::generated::demand::of_unit::keep(cx);
+    cx.unit_sums.spreading = crate::extra_keys::spreading(cx);
+    let key_looks = crate::key_order_seen::of_unit::keep(cx);
+    cx.unit_sums.key_looks = codec::lazy_value::LazyValue::ready(key_looks);
     // std's own order: the app's is made anew, over the modules it links.
     cx.module_slots.clear();
     (cx.made, cx.checked) = Default::default();

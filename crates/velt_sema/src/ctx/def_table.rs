@@ -221,7 +221,23 @@ impl<T> DefTable<T> {
         if let Some(Some(s)) = self.kept.borrow().scans.get(i) {
             return Some(s.clone());
         }
-        let s = Rc::new(scan(self.at(i))?);
+        self.keep(i, Rc::new(scan(self.at(i))?))
+    }
+
+    /// [`Self::kept`] with the scan that `made` gives in place of one read from the entry, which
+    /// stays as it is (one of a unit not decoded).
+    pub(crate) fn kept_as(
+        &self,
+        i: usize,
+        made: impl FnOnce() -> Option<Scan>,
+    ) -> Option<Rc<Scan>> {
+        if let Some(Some(s)) = self.kept.borrow().scans.get(i) {
+            return Some(s.clone());
+        }
+        self.keep(i, Rc::new(made()?))
+    }
+
+    fn keep(&self, i: usize, s: Rc<Scan>) -> Option<Rc<Scan>> {
         let scans = &mut self.kept.borrow_mut().scans;
         if scans.len() <= i {
             scans.resize(self.items.len(), None);

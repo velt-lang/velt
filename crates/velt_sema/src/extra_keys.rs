@@ -105,6 +105,9 @@ fn with_spreads(
     let mut spreads: Vec<(DefId, Vec<DefId>)> = vec![];
     // By units, those of the std code the program reaches: reading the others decodes them.
     for d in crate::body::lazy_std::walked(cx, cx.defs.len()) {
+        if !may_spread(cx, DefId(d as u32)) {
+            continue;
+        }
         let Some(Def::Fn(f)) = &cx.defs[d] else {
             continue;
         };
@@ -147,6 +150,36 @@ fn with_spreads(
         }
         return (keepers, spread);
     }
+}
+
+/// May the body of `d` have a spread literal? As std's unit tells of its own ([`spreading`]), without
+/// reading them.
+fn may_spread(cx: &Ctx, d: DefId) -> bool {
+    let i = d.0 as usize;
+    let of_unit =
+        cx.units_stage == crate::units::Stage::App && d.0 < cx.unit_base && cx.defs.is_frozen(i);
+    !of_unit || cx.unit_sums.spreading.binary_search(&d).is_ok()
+}
+
+/// The functions of a finished unit whose bodies have a spread literal, sorted
+/// (`units::Summaries`).
+pub(crate) fn spreading(cx: &Ctx) -> Vec<DefId> {
+    let has = |d: &DefId| {
+        let mut found = false;
+        if let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] {
+            visit_ref::exprs(&f.body.block, &mut |e: &Expr| {
+                found |= matches!(
+                    &e.kind,
+                    E::AdtLit {
+                        spread: Some(_),
+                        ..
+                    }
+                );
+            });
+        }
+        found
+    };
+    (0..cx.defs.len() as u32).map(DefId).filter(has).collect()
 }
 
 /// The object types of the program that can keep extra keys ([`keeps`]).

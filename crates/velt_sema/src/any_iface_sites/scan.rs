@@ -6,7 +6,7 @@ use velt_common::std_hooks::{hook_index as ix, HOOKS};
 use velt_common::Span;
 
 use super::KeySources;
-use crate::ctx::{Ctx, Item};
+use crate::ctx::{Ctx, DefTable, Item};
 use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, StmtKind as S, TyId, TyKind};
 use crate::types::Types;
 use crate::visit_ref as visit;
@@ -16,12 +16,12 @@ pub(super) type Site = (DefId, Vec<TyId>, Span);
 
 /// A generic interface method called through an interface value or a bound: the interface, the
 /// slot, the interface arguments, the method's own type arguments, where.
-type IfaceCall = (DefId, u32, Vec<TyId>, Vec<TyId>, Span);
+type IfaceCall = (DefId, u32, (Vec<TyId>, Vec<TyId>), Span);
 
 /// What the code of a unit holds: its conversions (target type, where), the definitions it
 /// instantiates, and its calls of generic interface methods through a bound (the receiver's
 /// type, the interface, the slot, where).
-#[derive(Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Scan {
     pub(super) convs: Vec<(TyId, Span)>,
     /// The conversions of a typed value through `any` (`v as X`, `a as A & B`): the value's
@@ -51,11 +51,11 @@ pub(crate) struct Scan {
 
 /// What of the program outside a body decides what its [`Scan`] holds: std's dynamic types and
 /// `addedDefine`, once they are loaded.
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Key {
     /// A conversion to an interface (`const s: Src = new S()`) is not one to `any`: what is
     /// held is only what reaches `any`, `unknown`, `object` or `Function`.
-    dynamic: Option<[DefId; 4]>,
+    dynamic: Option<((DefId, DefId), (DefId, DefId))>,
     /// std's `addedDefine`, which `Object.defineProperty` of a dynamic value calls on the value
     /// held in the block's first temporary (`body::expr::added_props`).
     added_define: Option<DefId>,
@@ -71,7 +71,7 @@ impl Scanner {
             Some(Item::Def(d)) => Some(d),
             _ => None,
         };
-        let dynamic = cx.any.map(|a| [a.any, a.unknown, a.object, a.function]);
+        let dynamic = cx.any.map(|a| ((a.any, a.unknown), (a.object, a.function)));
         Scanner {
             key: Key {
                 dynamic,
@@ -103,7 +103,7 @@ impl Scanner {
 
     fn to_dynamic(&self, t: &TyKind) -> bool {
         match (t, self.key.dynamic) {
-            (TyKind::Dyn(d, _), Some(ds)) => ds.contains(d),
+            (TyKind::Dyn(d, _), Some(((a, b), (c, e)))) => [a, b, c, e].contains(d),
             _ => false,
         }
     }
@@ -150,7 +150,8 @@ impl Scanner {
                 args,
             } => {
                 if let Some(TyKind::Dyn(i, iargs)) = args.first().map(|a| tys.kind(a.ty)) {
-                    let call = (*i, *slot, iargs.clone(), method_type_args.clone(), e.span);
+                    let targs = (iargs.clone(), method_type_args.clone());
+                    let call = (*i, *slot, targs, e.span);
                     u.iface_calls.push(call);
                 }
             }
@@ -167,8 +168,7 @@ impl Scanner {
                 let call = (
                     *iface,
                     *slot,
-                    iface_args.clone(),
-                    method_type_args.clone(),
+                    (iface_args.clone(), method_type_args.clone()),
                     e.span,
                 );
                 u.iface_calls.push(call);
@@ -228,6 +228,42 @@ impl Scanner {
             _ => {}
         }
     }
+}
+
+/// As std's stage ends: the scan of each of its definitions (`Ctx::std_scans`), and what they depend
+/// on (`units::Summaries::scans_key`).
+pub(crate) fn of_unit(cx: &Ctx) -> (DefTable<Option<Scan>>, Key) {
+    let scanner = Scanner::of(cx);
+    let scans = (0..cx.defs.len())
+        .map(|i| scanner.def(&cx.ty, cx.defs[i].as_ref()?))
+        .collect::<Vec<_>>();
+    (scans.into(), scanner.key)
+}
+
+/// Does the unit keep the scan of definition `i`? One whose code is the program's to check again is
+/// read.
+pub(super) fn is_kept(cx: &Ctx, key: &Key, i: usize) -> bool {
+    i < cx.std_scans.len() && cx.defs.is_frozen(i) && cx.unit_sums.scans_key == *key
+}
+
+/// The scan the unit keeps of definition `i`; compared with its code's with
+/// `VELT_UNITS_KEPT_CHECK=1`.
+pub(super) fn kept(cx: &Ctx, scanner: &Scanner, i: usize) -> Option<Scan> {
+    let kept = cx.std_scans[i].clone();
+    if crate::body::lazy_std::kept_check() {
+        let read = cx.defs[i].as_ref().and_then(|d| scanner.def(&cx.ty, d));
+        assert!(
+            read == kept,
+            "ICE: the scan kept of std's definition {i} is not its code's:\n{kept:?}\n{read:?}"
+        );
+    }
+    kept
+}
+
+// The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
+crate::units::codec::structs! {
+    Scan { convs, casts, held, sites, bounds, defines, written, iface_calls, virtuals, }
+    Key { dynamic, added_define, }
 }
 
 /// `e` out of its conversions to dynamic types.
