@@ -1,0 +1,37 @@
+// check: no leaks
+// `call`, `apply` and `bind` of a proxy of a function work also in a program whose classes may be
+// held through a proxy: a conversion from `any` and an `instanceof` make them so (#7006).
+class Item {
+  id = 2;
+}
+
+const handler: any = {
+  get(t: any, k: any, r: any): any {
+    return Reflect.get(t, k, r);
+  },
+};
+const named: any = new Proxy(
+  function (this: any, x: number) {
+    return this?.name + x;
+  },
+  handler,
+);
+const plain: any = new Proxy(
+  function (this: any, x: number) {
+    return this?.name + x;
+  },
+  {},
+);
+const o: any = { name: "a name long enough to be on the heap " };
+const item: any = new Proxy(new Item(), handler);
+console.log((item as Item).id, item instanceof Item ? item.id : 0);
+console.log(named.call(o, 1), named.apply(o, [2]), named.bind(o, 3)());
+console.log(plain.call(o, 4), plain.apply(o, [5]), plain.bind(o)(6));
+
+try {
+  throw new Error("a message long enough to be on the heap");
+} catch (e) {
+  if (e instanceof Error) {
+    console.log(e.message, named.apply(o, [7]));
+  }
+}

@@ -147,7 +147,7 @@ export class CallbackListener {
     this.#listener.close();
   }
 
-  async #accept(): Promise<void, Error> {
+  async #accept(): Promise<void> throws Error {
     while (true) {
       const conn = await this.#listener.accept();
       if (this.#open >= MAX_CONNECTIONS) {
@@ -163,7 +163,7 @@ export class CallbackListener {
   }
 
   /** Answers one request: the callback once the outcome is known. */
-  async #serve(conn: TcpStream): Promise<void, Error> {
+  async #serve(conn: TcpStream): Promise<void> throws Error {
     const head = await timeout(this.#readHead(conn), READ_MS);
     if (head == "") {
       return;
@@ -187,7 +187,7 @@ export class CallbackListener {
   }
 
   /** A request up to the end of its head, or "" when it doesn't send one. */
-  async #readHead(conn: TcpStream): Promise<string, Error> {
+  async #readHead(conn: TcpStream): Promise<string> throws Error {
     let head = "";
     while (!head.includes("\r\n\r\n")) {
       const piece = await conn.readString();

@@ -318,6 +318,9 @@ impl FnCx<'_, '_> {
     /// what it may throw (module docs). True when one changed.
     pub(crate) fn wrapper_errors(&mut self, c: &Callable, args: &mut [Option<TyId>]) -> bool {
         let mut changed = false;
+        if !(args.iter().flatten()).any(|&t| matches!(self.cx.ty.kind(t), TyKind::FnPtr { .. })) {
+            return false;
+        }
         let mut given = vec![];
         types::collect_params(&self.cx.ty, c.ret, &mut given);
         for p in &c.params {
@@ -360,6 +363,8 @@ impl FnCx<'_, '_> {
             return None;
         }
         let throws = self.cx.any_type()?;
+        // The promise of an async wrapper rejects with its errors.
+        let ret = self.open_promise_error(ret);
         Some(self.cx.ty.intern(TyKind::FnPtr {
             params,
             ret,

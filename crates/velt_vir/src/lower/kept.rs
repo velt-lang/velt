@@ -11,7 +11,7 @@
 //! closure of an edited file, types counted otherwise once the functions are lowered again, or a
 //! diagnostic. A refused splice leaves no context: the next version is lowered cold and kept.
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::FileId;
 use velt_sema::hir::{self, DefId};
 
@@ -32,6 +32,19 @@ pub struct KeptLowering {
     hir: Option<Box<hir::Program>>,
     /// The counted types the lowering ended with: a splice keeps them.
     seed: super::CountedSeed,
+    /// The files each function's code has places of, by its index.
+    places: FxHashMap<u32, Vec<u32>>,
+}
+
+/// The files the statements of `f` are from: its own, and that of a value evaluated where it is
+/// used (`export const on = { a: () => 1 }`, a default).
+fn files_of(f: &vir::Function) -> Vec<u32> {
+    let mut files: Vec<u32> = (f.locs.iter().flatten().flatten())
+        .map(|l| l.file)
+        .collect();
+    files.sort_unstable();
+    files.dedup();
+    files
 }
 
 impl Drop for KeptLowering {
@@ -107,9 +120,11 @@ impl KeptLowering {
         }
         // The kept context hands its bodies to the program (`Cx::take_bodies`).
         let mut cx = cx.map(Box::new);
+        let mut places = FxHashMap::default();
         if let Some(cx) = cx.as_mut() {
             let n = cx.funcs.len();
             for (i, f) in cx.take_bodies(0..n) {
+                places.insert(i, files_of(&f));
                 p.funcs[i as usize].locals = f.locals;
                 p.funcs[i as usize].blocks = f.blocks;
                 p.funcs[i as usize].locs = f.locs;
@@ -120,6 +135,7 @@ impl KeptLowering {
             cx,
             hir: Some(program),
             seed: seed.clone(),
+            places,
         };
         Ok((p, seed, kept))
     }
@@ -145,8 +161,9 @@ impl KeptLowering {
     }
 
     /// Lower `program`, a reload whose edits are in function bodies of `files` alone, into the
-    /// kept context: the functions defined in `files` again (a body edit moves the locations of
-    /// the functions after it), with what they newly reach. Refused, nothing is kept and the
+    /// kept context: the functions defined in `files` again, and those elsewhere whose code has
+    /// places of `files` (a body edit moves the lines and columns after it), with what they newly
+    /// reach. Refused, nothing is kept and the
     /// program comes back, to be lowered whole.
     pub fn splice(
         mut self,
@@ -171,9 +188,17 @@ impl KeptLowering {
         cx.hook_externs = std::cell::OnceCell::new();
         drop(self.hir.replace(program));
         cx.locs = (opts.source_map).map(|sm| super::srcloc::LocMap::new(sm, opts.std_root));
-        match cx.relower(files) {
+        let has = |at: &Vec<u32>| at.iter().any(|f| files.contains(&FileId(*f)));
+        let holds: FxHashSet<u32> = (self.places.iter())
+            .filter(|(_, at)| has(at))
+            .map(|(&i, _)| i)
+            .collect();
+        match cx.relower(files, &holds) {
             Ok(built) => {
                 let delta = cx.delta(built.into_iter());
+                for (i, f) in &delta.funcs {
+                    self.places.insert(*i, files_of(f));
+                }
                 Ok((delta, self))
             }
             Err(why) => {
@@ -201,6 +226,7 @@ fn refuse(old: &hir::Program, new: &hir::Program, files: &[FileId]) -> Option<St
     let own: FxHashSet<&str> = (new.defs.iter())
         .filter_map(|d| match d {
             hir::Def::Fn(f) if files.contains(&f.span.file) => Some(f.name.as_str()),
+            hir::Def::Global(g) if files.contains(&g.span.file) => Some(g.name.as_str()),
             _ => None,
         })
         .collect();
@@ -216,9 +242,10 @@ fn refuse(old: &hir::Program, new: &hir::Program, files: &[FileId]) -> Option<St
 }
 
 impl Cx<'_> {
-    /// Lower the functions defined in `files` again, then what they reach that is not lowered
-    /// yet, and the functions built from everything else (`velt_main`, the function tables).
-    fn relower(&mut self, files: &[FileId]) -> Result<Vec<usize>, String> {
+    /// Lower the functions defined in `files` again and those at `holds`, then what they reach that
+    /// is not lowered yet, and the functions built from everything else (`velt_main`, the function
+    /// tables).
+    fn relower(&mut self, files: &[FileId], holds: &FxHashSet<u32>) -> Result<Vec<usize>, String> {
         let hir = self.hir;
         let edited = |d: DefId| match hir.def(d) {
             hir::Def::Fn(f) => files.contains(&f.span.file),
@@ -232,13 +259,19 @@ impl Cx<'_> {
                 w,
                 Work::StaticsDrop
                     | Work::Glue(
-                        super::Glue::FnLength | super::Glue::FnName | super::Glue::ArrowCode(_),
+                        super::Glue::FnLength
+                            | super::Glue::FnName
+                            | super::Glue::FnTakesValue
+                            | super::Glue::ArrowCode(_),
                         _
                     )
             )
         };
         let mut redo: Vec<(vir::FuncId, Work)> = (self.work_map.iter())
-            .filter(|(w, _)| work_def(w).is_some_and(edited) || matches!(w, Work::ModuleInit(..)))
+            .filter(|(w, id)| {
+                work_def(w).is_some_and(|d| edited(d) || holds.contains(&id.0))
+                    || matches!(w, Work::ModuleInit(..))
+            })
             .map(|(w, &id)| (id, w.clone()))
             .collect();
         let mut after: Vec<(vir::FuncId, Work)> = (self.work_map.iter())
@@ -259,6 +292,7 @@ impl Cx<'_> {
         // reference (module_state.rs, static_atomic.rs): both decided once per program.
         let (sched, statics) = (self.module_sched(), self.statics_used());
         let counted = self.boxing.clone();
+        let sites = self.facts.take_sites();
         let facts = self.facts.clone();
         // What lowering memoized of an edited function's body, which callers in other files read
         // when they were lowered: answered again, and compared below.
@@ -288,9 +322,12 @@ impl Cx<'_> {
         // What lowering learns of the program as it goes (`boxing::Facts`) only grows: the same
         // facts after the edited functions are lowered again mean no other function would be
         // lowered otherwise (its counting, its parameter attributes, the glue it gets).
+        let new_sites = self.facts.take_sites();
         if self.facts != facts {
             return Err("the edit tells lowering something new of the program".into());
         }
+        self.facts.keep_sites(&sites, files);
+        self.facts.keep_sites(&new_sites, &[]);
         let next = self.close_boxing();
         if next != counted {
             return Err(format!(

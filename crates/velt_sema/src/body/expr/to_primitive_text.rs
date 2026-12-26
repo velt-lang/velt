@@ -605,7 +605,8 @@ impl FnCx<'_, '_> {
             return Err(h);
         };
         let inner = self.without_nothing(h.ty);
-        if !self.concat_value_of_class(inner) {
+        let loose = self.writes_dynamic_text() && self.loose_value_of(inner).is_some();
+        if !loose && !self.concat_value_of_class(inner) {
             return Err(h);
         }
         Ok(self.nothing_or_text(h, payload, |s, v| s.concat_operand(v)))
