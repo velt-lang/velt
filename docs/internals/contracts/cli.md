@@ -542,9 +542,11 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   Their time of use is the sidecar's: the file keeps its size and time while it is cached. Limit
   `$VELT_BUILD_CACHE_SIZE` (`parse_size`: `500M`, `2G`, bytes; default 2 GiB) on the disk space
   the files take (allocated blocks), enforced when a command that compiled or checked and stored
-  entries ends: each adds what it stored to the count in `size` (bytes, and what the last collection
-  left, under that file's lock), and one that finds it past the limit, or the last collection
-  (`gc-stamp`) more than an hour ago, collects, under `gc.lock`: entries used least recently, and the
+  entries ends: each adds what it stored to the count in `size` (bytes, what the last collection
+  left and when it was in minutes since 1970, under that file's lock), and one that finds it past the
+  limit, or the last collection more than a day ago, collects, under `gc.lock`; once an hour
+  (`gc-stamp`) only the packs' indexes are sorted and other layouts removed, so a filled cache costs a
+  build no more than an empty one. A collection looks at every entry: entries used least recently, and the
   files a kind keeps itself (`<kind>/own/`, std's snapshots) by their modification time, which reading
   them renews, go until 3/4 of it, packs with a quarter unreferenced are rewritten, and other layout
   directories are removed. A file entry whose path was handed out in the last hour stays, as a build
