@@ -1,5 +1,6 @@
 //! The functions that fill an implementation's table: an implementation made for an object type
-//! (`object_ifaces`), and the setters added to a table once its interface is written through
+//! (`object_ifaces`) or for a type that satisfies a bound (`collect::field_only`,
+//! `bound_fields`, `intersection_class_parts`), and the setters added to a table once its interface is written through
 //! (`iface_writes`, `iface_method_writes`). A table is not undone by a rolled-back check
 //! (`body::recheck`), so the functions it calls, made inside one, must stay too: a rollback would
 //! empty them as orphans while the table still calls them (#4593). They stay with the deferred
