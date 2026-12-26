@@ -188,6 +188,8 @@ pub(super) struct Cx<'h> {
     pub(super) hook_externs: std::cell::OnceCell<FxHashMap<&'h str, DefId>>,
     pub(super) unread: super::module_state::Unread, // slots nothing reads
     pub(super) held: Option<Vec<(FuncId, Work)>>, // module state's accesses, until main is built (drain)
+    /// The trace glue, built last of all (late_answers/traces.rs).
+    pub(super) traces: super::late_answers::traces::Traces,
     pub(super) statics_table: Option<StaticId>, // the process statics' table, its release to fill in
     /// The cycle collector's descriptor of each cycle-capable class a release site needed
     /// (glue/cycle_desc.rs), and the table `main` registers them in, filled in last.
