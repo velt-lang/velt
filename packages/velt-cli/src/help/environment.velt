@@ -42,6 +42,11 @@ export const ENVIRONMENT: HelpRow[] = [
       "from the check of std that comes with velt",
   ],
   [
+    "VELT_UNITS_PACKAGES",
+    "`off`: they check the packages of the program themselves, instead of starting from a check of " +
+      "velt's own packages with std that is made once in the background (about 8 seconds, 26 MB)",
+  ],
+  [
     "VELT_STD_OBJECT",
     "`0`: builds compile all of std; `1`: release builds link every std function compiled " +
       "once in the build cache, not only those marked `noInline` (experimental)",
