@@ -1,0 +1,29 @@
+// check: no leaks
+// A copy of a class instance has the keys the variable's type hides, a private field and what a
+// subclass adds, and a host element gets them from it (#6973, #6860). No `any` in the program.
+import { renderToStringSync } from "velt/jsx";
+
+class Base {
+  id = "b";
+  private title = "a long hidden text for the heap";
+}
+
+class Sub extends Base {
+  lang = "sv";
+}
+
+function show(e: JSX.Element): void {
+  console.log(renderToStringSync(e));
+}
+
+function copy(p: Base) {
+  return { ...p };
+}
+
+for (const p of [new Base(), new Sub()]) {
+  const c = copy(p);
+  show(<p {...c}>x</p>);
+  show(<p id="before" class="c" {...c} />);
+  const { id, ...rest } = p;
+  show(<b {...rest}>{id}</b>);
+}
