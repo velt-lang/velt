@@ -337,3 +337,50 @@ fn swaps_under_concurrent_calls() {
     });
     assert_eq!(i64::from(main()), GENERATIONS);
 }
+
+/// A value that is dragged is a swap of one function many times over: the program goes on.
+#[test]
+fn many_small_swaps_need_no_restart() {
+    let mut session = DevSession::new(&stub_symbols());
+    session.set_debug_info(false);
+    session.load(&program(&V1)).expect("load");
+    for value in 2..=251 {
+        let next = session.reload(&program(&Edit { value, ..V1 }));
+        assert_eq!(next, Ok(Reload::Swapped { functions: 1 }), "{value}");
+    }
+}
+
+/// A swap counts by the memory it keeps: that of a large function by its code.
+#[test]
+fn a_large_function_counts_as_more_than_a_small_one() {
+    let sized = |statements: usize, value: i64| {
+        let (mut pb, _) = ProgramBuilder::new();
+        let mut fb = FuncBuilder::internal("work", &[], I64);
+        let r = fb.local(I64);
+        let b = fb.block();
+        fb.assign(b, r, Rvalue::Use(int(value.into(), I64)));
+        for _ in 0..statements {
+            let sum = Rvalue::Binary(BinOp::Add, copy_local(r), int(3, I64));
+            fb.assign(b, r, sum);
+        }
+        fb.term(b, Terminator::Return(copy_local(r)));
+        let work = pb.add(fb.finish());
+        let mut fb = FuncBuilder::internal("main", &[], Unit);
+        let got = fb.local(I64);
+        let b = fb.block();
+        let next = fb.call(b, Callee::Func(work), vec![], Some(Place::local(got)));
+        fb.term(next, Terminator::Return(Operand::Const(Const::Unit, Unit)));
+        let main = pb.add(fb.finish());
+        pb.add(entry_fn(main));
+        pb.p
+    };
+    let kept = |statements: usize| {
+        let mut session = DevSession::new(&stub_symbols());
+        session.load(&sized(statements, 1)).expect("load");
+        assert_eq!(session.kept_by_swaps(), 0);
+        assert_eq!(session.reload(&sized(statements, 2)), Ok(swapped(1)));
+        session.kept_by_swaps()
+    };
+    let (small, large) = (kept(10), kept(20_000));
+    assert!(large > small + 20_000, "{small} and {large}");
+}

@@ -43,6 +43,8 @@ pub(crate) struct Built {
     pub eh: Option<crate::eh::EhSymbols>,
     /// Line tables per defined function, when the program has source locations.
     pub lines: Vec<FunctionLines>,
+    /// The machine code of the functions defined, in bytes.
+    pub code_bytes: usize,
     /// How many functions came from the cache.
     pub cache: CacheStats,
     /// The time of each step: declaring, translating and compiling (on every core), defining.
@@ -151,6 +153,7 @@ pub(crate) fn build_module_cached<M: Module>(
     let start = Instant::now();
     let mut defining = Duration::ZERO;
     let mut stats = CacheStats::default();
+    let mut code_bytes = 0;
     let mut unwind = std::mem::take(&mut decls.eh_unwind);
     let mut eh = decls.eh.clone();
     let seh = crate::eh_seh::applies(module);
@@ -205,6 +208,7 @@ pub(crate) fn build_module_cached<M: Module>(
             }
         }
         defining += start.elapsed();
+        code_bytes += compiled.code.code_info().total_size as usize;
         stats.add(CacheStats::of(&[compiled.hit]));
         match compiled.unwind {
             // A function C calls stops a Velt panic's search on Windows x64 (eh_seh.rs).
@@ -236,6 +240,7 @@ pub(crate) fn build_module_cached<M: Module>(
         references: decls.funcs,
         unwind,
         lines,
+        code_bytes,
         cache: stats,
         timings: vec![
             ("declare", declared),
