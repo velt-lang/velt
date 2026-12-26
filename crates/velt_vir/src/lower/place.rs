@@ -409,7 +409,7 @@ impl FnLower<'_, '_> {
             VariantAt::Index(i) => self.variant_part(p, ty, i, 0),
             // The union collapsed to this member: the value itself.
             VariantAt::Whole => (p.clone(), ty),
-            VariantAt::Nothing => (p.clone(), self.variant_ty(ty, at)),
+            VariantAt::Nothing | VariantAt::Never => (p.clone(), self.variant_ty(ty, at)),
             VariantAt::Present(i) => {
                 let (payload, inner) = self.present_part(p, ty);
                 self.variant_place(&payload, inner, VariantAt::in_payload(i))
@@ -423,6 +423,7 @@ impl FnLower<'_, '_> {
             (VariantAt::Index(i), _) => self.cx.variant_tys(ty, i)[0],
             (VariantAt::Whole, _) => ty,
             (VariantAt::Nothing, _) => self.cx.intern(TyKind::Unit),
+            (VariantAt::Never, _) => self.cx.intern(TyKind::Never),
             (VariantAt::Present(i), TyKind::Option(inner, _)) => {
                 self.variant_ty(inner, VariantAt::in_payload(i))
             }

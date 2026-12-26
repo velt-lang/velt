@@ -8,10 +8,11 @@ use velt_common::std_hooks::Construct;
 use velt_sema::hir::{self, TyId, TyKind};
 
 use super::any_reflect::{OP_COUNT, OP_NAME, OP_VALUE};
+use super::glue::Glue;
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
 use super::{cint, FnLower, ScopeKind};
-use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Terminator, Ty};
+use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Terminator, Ty, STR_AGG};
 
 impl FnLower<'_, '_> {
     /// Has the object at `vp` of type `ty` keys its type lacks (Bool operand)? `None` for a type
@@ -28,6 +29,11 @@ impl FnLower<'_, '_> {
         let no = Operand::Const(Const::Bool(false), Ty::Bool);
         if self.cx.extras_slot(t).is_none() {
             return no;
+        }
+        // An instance of a class that others extend has the field where its own class has it: the
+        // `any` it converts to tells.
+        if matches!(self.cx.kind(t), TyKind::Adt(d, _) if self.cx.has_subclasses(d)) {
+            return Operand::Const(Const::Bool(true), Ty::Bool);
         }
         let v = self.expr(x);
         if self.dead() {
@@ -106,6 +112,39 @@ impl FnLower<'_, '_> {
         self.goto(done);
         self.switch_to(done);
         Operand::Copy(out)
+    }
+
+    /// After `delete` of the optional field `index` of the object at `vp` of type `ty`: where it
+    /// keeps keys its type lacks, the place this one had among them goes (`extraDelete`).
+    pub(super) fn extras_forget(&mut self, vp: &Place, ty: TyId, index: u32) {
+        let TyKind::Adt(d, _) = self.cx.kind(ty) else {
+            return;
+        };
+        let Some(ep) = self.extras_place(vp, ty) else {
+            return;
+        };
+        let name = self.cx.adt_def(d).fields[index as usize].name.clone();
+        self.extras_boxed(&ep);
+        self.extras_own(&ep);
+        let e = Operand::Copy(Place::local(self.copy_to_temp(Operand::Copy(ep), Ty::Ptr)));
+        let some = Rvalue::Binary(BinOp::Ne, e.clone(), cint(0, Ty::Ptr));
+        let some = self.rvalue_temp(Ty::Bool, some);
+        let (has, done) = (self.new_block(), self.new_block());
+        self.branch(some, has, done);
+        self.switch_to(has);
+        self.push_scope(ScopeKind::Block);
+        let name = self.str_lit(&name);
+        let name = Place::local(self.copy_to_temp(name, Ty::Agg(STR_AGG)));
+        hooks::extra_delete(
+            self,
+            Construct::ExtraKeys,
+            ty::ExtraKeys::arg(e),
+            ty::Str::shared(name),
+        )
+        .emit(self);
+        self.pop_scope();
+        self.goto(done);
+        self.switch_to(done);
     }
 
     /// The object at `vp` of type `ty` as an `any` of its own, which the caller drops.
@@ -201,16 +240,16 @@ impl FnLower<'_, '_> {
         let Some(has) = self.has_extras(&vp, ty) else {
             return;
         };
-        let Some((d, _)) = self.plain_adt(ty) else {
-            return;
-        };
         let (all, own) = (self.new_block(), self.new_block());
         self.branch(has, all, own);
         self.switch_to(all);
         let str_ = self.cx.str_ty();
         let sa = self.cx.intern(TyKind::Array(str_));
-        let names = self.field_keys(Some(data), &vp, ty, d, 0);
-        self.extras_list(&vp, ty, &names);
+        // The names, as `Object.keys` lists them.
+        let svt = self.cx.ty(sa);
+        let names = Place::local(self.temp(svt));
+        let args = vec![Operand::Copy(Place::local(data)), self.addr(names.clone())];
+        self.call_glue(Glue::AnyKeys, ty, args);
         let arr = self.content(&names, sa);
         let len = Operand::Copy(proj(&arr, Proj::Field(1)));
         let len = self.rvalue_temp(Ty::U64, Rvalue::Use(len));

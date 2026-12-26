@@ -716,7 +716,9 @@ impl FnCx<'_, '_> {
     /// Is `h` a read of a `Record` key (`r[k]`, `r.name`: `Record[RECORD_GET]`)?
     fn is_record_read(&self, h: &hir::Expr) -> bool {
         matches!(&h.kind, H::Call { callee: hir::Callee::Def(d, _), .. }
-            if self.cx.try_fn(*d).is_some_and(|f| f.name.ends_with(concat!("Record.", velt_common::std_key!(record_get)))))
+        if self.cx.try_fn(*d).is_some_and(|f| {
+            crate::record_traps::record_method(&f.name) == Some(velt_common::std_key!(record_get))
+        }))
     }
 
     /// Call a zero-argument method on a checked receiver (desugarings such as `entries()`).

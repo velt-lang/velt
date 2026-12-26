@@ -427,7 +427,9 @@ fn collect(cx: &mut Ctx) -> Vec<(DefId, Unit)> {
                 }
             }
         }
-        E::ToDyn { expr, .. } if to_dynamic(tys.kind(e.ty)) => u.held.push(expr.ty),
+        E::ToDyn { expr, .. } if to_dynamic(tys.kind(e.ty)) && !held_params::installed(expr) => {
+            u.held.push(expr.ty);
+        }
         E::Call {
             callee:
                 Callee::Dyn {

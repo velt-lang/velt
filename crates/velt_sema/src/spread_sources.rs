@@ -14,6 +14,10 @@ use crate::visit_ref;
 /// The variable's name.
 pub const NAME: &str = "<source>";
 
+/// The variable of an object spread into a component's props for the keys their type lacks, seen as an
+/// `{}` through `any` (`body/expr/jsx/whole_spread.rs`): no cast of the program's own.
+pub(crate) const WHOLE: &str = "<whole spread>";
+
 /// The parts of the source a `let` of `init` declares.
 pub struct Source<'e> {
     /// Is `x` a proxy?

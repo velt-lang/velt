@@ -1,0 +1,2 @@
+jsx_spread_record_crossing.velt:18:5
+error: this async closure modifies captured `count`, so it must stay on the task that created it

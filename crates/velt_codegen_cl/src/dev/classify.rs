@@ -23,8 +23,9 @@
 //! that changes the layout restarts (`module_state_change`).
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use velt_vir::fingerprint::Fingerprint;
 
-use super::facts::Facts;
+use super::facts::{Facts, FunctionFacts};
 use super::roles;
 
 /// What to do with a new version.
@@ -194,7 +195,7 @@ pub(crate) fn removed(old: &Facts, gone: impl Fn(&str) -> bool) -> Option<String
     let key = (old.address_taken.iter().map(String::as_str))
         .filter(|k| !roles::is_pinned(k) && !old.unused.contains(*k) && gone(k))
         .min_by_key(|k| (k.starts_with("_G"), *k))?;
-    let name = roles::display(key);
+    let name = roles::display(roles::within(key));
     Some(format!(
         "{name} was removed, but live values may still call it"
     ))
@@ -202,8 +203,8 @@ pub(crate) fn removed(old: &Facts, gone: impl Fn(&str) -> bool) -> Option<String
 
 /// Closures are numbered in source order: a new closure before existing ones renumbers them,
 /// and a live closure would then run another closure's code. Detected as: a parent whose
-/// closure count changed while one of the closures both versions have changed. Two that change
-/// places are seen as an edit of each.
+/// closure count changed while one of the closures both versions have changed, or where one of
+/// them is now what another was ([`moved_closures`]).
 fn shifted_closures(old: &Facts, new: &Facts) -> Option<String> {
     let count = |facts: &Facts| {
         let mut parents: FxHashMap<String, Vec<String>> = FxHashMap::default();
@@ -230,7 +231,34 @@ fn shifted_closures(old: &Facts, new: &Facts) -> Option<String> {
             return Some(closures_shifted(parent));
         }
     }
-    None
+    let both = (new.funcs.iter()).filter_map(|(k, now)| {
+        let was = old.funcs.get(k)?;
+        (was.fingerprint != now.fingerprint).then_some((k.as_str(), was, now))
+    });
+    moved_closures(both).map(|parent| closures_shifted(&parent))
+}
+
+/// The parent, in order of names, of a closure whose code is now what another one of it that
+/// changed too had: two changed places, or one was removed before it and one added after. `changed`:
+/// the functions both versions have with other code, before and now. (One moved and edited in the
+/// same save can't be told from an edit.)
+pub(crate) fn moved_closures<'a>(
+    changed: impl Iterator<Item = (&'a str, &'a FunctionFacts, &'a FunctionFacts)>,
+) -> Option<String> {
+    let mut was: FxHashSet<(String, Fingerprint)> = FxHashSet::default();
+    let mut now = vec![];
+    for (key, before, after) in changed {
+        let (Some(b), Some(a)) = (before.unnumbered, after.unnumbered) else {
+            continue;
+        };
+        let closure = roles::closure_code(key).filter(|_| a != b);
+        if let Some((parent, _)) = closure.and_then(roles::closure_slot) {
+            was.insert((parent.clone(), b));
+            now.push((parent, a));
+        }
+    }
+    let moved = now.into_iter().filter(|closure| was.contains(closure));
+    moved.map(|(parent, _)| parent).min()
 }
 
 /// Whether `new` keeps the module state block of `old`, the running version: both have module
@@ -245,11 +273,14 @@ pub(crate) fn shares_module_state(old: &Facts, new: &Facts) -> bool {
     }
 }
 
-/// The functions both versions have, with other code.
+/// The functions both versions have, with code that may make other values: not those that only call
+/// std's hooks in the hook library now, or in the program again ([`FunctionFacts::makes`]).
+///
+/// [`FunctionFacts::makes`]: super::facts::FunctionFacts::makes
 pub(crate) fn changed_functions(old: &Facts, new: &Facts) -> Vec<String> {
-    (new.funcs.keys())
-        .filter(|k| old.funcs.contains_key(*k) && changed(old, new, k))
-        .cloned()
+    (new.funcs.iter())
+        .filter(|(k, f)| (old.funcs.get(*k)).is_some_and(|o| o.makes != f.makes))
+        .map(|(k, _)| k.clone())
         .collect()
 }
 

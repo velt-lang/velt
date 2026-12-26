@@ -96,7 +96,13 @@ macro_rules! with_any_hooks {
             extra_put => lang_hooks_extra_keys, "extraPut", sig((&mut ExtraKeys, move string, move any) -> void), lowered, constructs(ExtraKeys);
             /// `(key, value)`: the keys of an object that had none its type lacks.
             extra_new => lang_hooks_extra_keys, "extraNew", sig((move string, move any) -> ExtraKeys), lowered, constructs(ExtraKeys);
-            /// `()`: the keys an object a spread makes has that its type lacks, none yet.
+            /// `(e, have)`: may a spread of the object, which has `have` of its type's keys, keep `e`?
+            extra_spreads => lang_hooks_extra_keys, "extraSpreads", sig((&ExtraKeys, u64) -> bool), lowered, constructs(ExtraKeys);
+            /// Is it kept by more than one object, so that a write to one copies it first?
+            extra_shared => lang_hooks_extra_keys, "extraShared", sig((&ExtraKeys) -> bool), lowered, constructs(ExtraKeys);
+            /// That copy.
+            extra_copy => lang_hooks_extra_keys, "extraCopy", sig((&ExtraKeys) -> ExtraKeys), lowered, constructs(ExtraKeys);
+            /// The keys the object of a spread has, before its parts.
             extra_spread => lang_hooks_extra_keys, "extraSpread", sig(() -> ExtraKeys), lowered, constructs(ExtraKeys);
             /// `(list, from, own)`: the keys of the object made of a view's entries, keys and values
             /// from `list[from]` on, that its type, with the fields `own`, lacks.
@@ -106,15 +112,18 @@ macro_rules! with_any_hooks {
             /// `(e, keys, own, fields, from)`: the next part is an object with the keys `keys`, those
             /// that aren't of its type's fields `own` in `from`; the new object's type's are `fields`.
             extra_taken => lang_hooks_extra_keys, "extraTaken", sig((&mut ExtraKeys, &[string], &[string], &[string], &ExtraKeys) -> void), lowered, constructs(ExtraKeys);
+            /// `(r, e, own, have)`: the keys `extra_key_names` gives set in the record `r`, in their
+            /// order: those that aren't of the type to their values.
+            extra_into => lang_hooks_extra_into, "extraInto", sig((&mut Record(string, any), &ExtraKeys, &[string], &[string]) -> void), lowered, constructs(SpreadRecord);
             /// `(e, key)`: whether a key taken gives that field of the new type its value.
             extra_claims => lang_hooks_extra_keys, "extraClaims", sig((&ExtraKeys, &string) -> bool), lowered, constructs(ExtraKeys);
             /// `(e, key)`: that value, which is the field's now.
             extra_claim => lang_hooks_extra_keys, "extraClaim", sig((&mut ExtraKeys, move string) -> any), lowered, constructs(ExtraKeys);
-            /// `(e, key)`: that key deleted through `any`.
+            /// `(e, key)`: that key deleted, or an optional one of the type.
             extra_delete => lang_hooks_extra_keys, "extraDelete", sig((&mut ExtraKeys, move string) -> void), lowered, constructs(ExtraKeys);
             /// `(e, own, have)`: all the keys of the object, whose type's fields are named `own`
             /// and which has the fields `have`.
-            extra_key_names => lang_hooks_extra_keys, "extraKeyNames", sig((&ExtraKeys, &[string], &[string]) -> [string]), lowered, constructs(ExtraKeys);
+            extra_key_names => lang_hooks_extra_keys, "extraKeyNames", sig((&ExtraKeys, &[string], &[string], bool) -> [string]), lowered, constructs(ExtraKeys);
             /// `(buf, x, e, own, accessors, depth)`: the members of the object `x`, which keeps the
             /// keys `e` and whose type's fields are named `own`, as `console.log` shows them: each
             /// of `accessors` as the text after it.

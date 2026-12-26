@@ -11,7 +11,7 @@
 //! closure of an edited file, types counted otherwise once the functions are lowered again, or a
 //! diagnostic. A refused splice leaves no context: the next version is lowered cold and kept.
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 use velt_common::FileId;
 use velt_sema::hir::{self, DefId};
 
@@ -25,6 +25,10 @@ use crate::LowerOptions;
 mod answers;
 pub(super) use answers::About;
 
+#[path = "kept_places.rs"]
+mod places;
+use places::Places;
+
 /// The final pass's context of a cold lowering and the checked program it lowered, which it
 /// borrows.
 pub struct KeptLowering {
@@ -33,19 +37,8 @@ pub struct KeptLowering {
     hir: Option<Box<hir::Program>>,
     /// The counted types the lowering ended with: a splice keeps them.
     seed: super::CountedSeed,
-    /// The files each function's code has places of, by its index.
-    places: FxHashMap<u32, Vec<u32>>,
-}
-
-/// The files the statements of `f` are from: its own, and that of a value evaluated where it is
-/// used (`export const on = { a: () => 1 }`, a default).
-fn files_of(f: &vir::Function) -> Vec<u32> {
-    let mut files: Vec<u32> = (f.locs.iter().flatten().flatten())
-        .map(|l| l.file)
-        .collect();
-    files.sort_unstable();
-    files.dedup();
-    files
+    /// The files each function's code has places of.
+    places: Places,
 }
 
 impl Drop for KeptLowering {
@@ -121,11 +114,11 @@ impl KeptLowering {
         }
         // The kept context hands its bodies to the program (`Cx::take_bodies`).
         let mut cx = cx.map(Box::new);
-        let mut places = FxHashMap::default();
+        let mut places = Places::default();
         if let Some(cx) = cx.as_mut() {
             let n = cx.funcs.len();
             for (i, f) in cx.take_bodies(0..n) {
-                places.insert(i, files_of(&f));
+                places.insert(i, &f);
                 p.funcs[i as usize].locals = f.locals;
                 p.funcs[i as usize].blocks = f.blocks;
                 p.funcs[i as usize].locs = f.locs;
@@ -178,6 +171,25 @@ impl KeptLowering {
             .unwrap_or_else(|| super::ice("a kept lowering without its program"))
     }
 
+    /// Takes the checked program out to `edit` it in place, which changes nothing but the values
+    /// of literals and positions; [`Self::splice`] then takes it back without comparing it with
+    /// what it was. `Err`: `edit`'s, which left it alone.
+    pub fn edited(
+        &mut self,
+        edit: impl FnOnce(&mut hir::Program) -> Result<(), String>,
+    ) -> Result<Box<hir::Program>, String> {
+        // The context borrows the program: nothing reads it there until `splice` gives the
+        // context the program again.
+        let mut program = self.hir.take().ok_or("no program kept")?;
+        match edit(&mut program) {
+            Ok(()) => Ok(program),
+            Err(why) => {
+                self.hir = Some(program);
+                Err(why)
+            }
+        }
+    }
+
     /// Lower `program`, a reload whose edits are in function bodies of `files` alone, into the
     /// kept context: the functions defined in `files` again, and those elsewhere whose code has
     /// places of `files` (a body edit moves the lines and columns after it), with what they newly
@@ -189,10 +201,16 @@ impl KeptLowering {
         files: &[FileId],
         opts: &LowerOptions,
     ) -> Result<(Delta, KeptLowering), Refused> {
-        let files = &with_shaders(self.hir(), &program, files);
-        if let Some(why) = refuse(self.hir(), &program, files) {
-            return Err((why, program));
+        // Without one, `program` is the kept one with other literals ([`Self::edited`]).
+        let literals = self.hir.is_none();
+        let mut files = files.to_vec();
+        if let Some(old) = self.hir.as_deref() {
+            files = with_shaders(old, &program, &files);
+            if let Some(why) = refuse(old, &program, &files) {
+                return Err((why, program));
+            }
         }
+        let files = &files[..];
         let Some(cx) = self.cx.as_mut() else {
             return Err(("no lowering kept".into(), program));
         };
@@ -208,16 +226,12 @@ impl KeptLowering {
         cx.hook_externs = std::cell::OnceCell::new();
         drop(self.hir.replace(program));
         cx.locs = (opts.source_map).map(|sm| super::srcloc::LocMap::new(sm, opts.std_root));
-        let has = |at: &Vec<u32>| at.iter().any(|f| files.contains(&FileId(*f)));
-        let holds: FxHashSet<u32> = (self.places.iter())
-            .filter(|(_, at)| has(at))
-            .map(|(&i, _)| i)
-            .collect();
-        match cx.relower(files, &holds) {
+        let holds = self.places.of(files);
+        match cx.relower(files, &holds, literals) {
             Ok(built) => {
                 let delta = cx.delta(built.into_iter());
                 for (i, f) in &delta.funcs {
-                    self.places.insert(*i, files_of(f));
+                    self.places.insert(*i, f);
                 }
                 Ok((delta, self))
             }
@@ -309,8 +323,13 @@ fn refuse(old: &hir::Program, new: &hir::Program, files: &[FileId]) -> Option<St
 impl Cx<'_> {
     /// Lower the functions defined in `files` again and those at `holds`, then what they reach that
     /// is not lowered yet, and the functions built from everything else (`velt_main`, the function
-    /// tables).
-    fn relower(&mut self, files: &[FileId], holds: &FxHashSet<u32>) -> Result<Vec<usize>, String> {
+    /// tables). `literals`: only values of literals changed.
+    fn relower(
+        &mut self,
+        files: &[FileId],
+        holds: &FxHashSet<u32>,
+        literals: bool,
+    ) -> Result<Vec<usize>, String> {
         let hir = self.hir;
         let edited = |d: DefId| match hir.def(d) {
             hir::Def::Fn(f) => files.contains(&f.span.file),
@@ -338,9 +357,10 @@ impl Cx<'_> {
         };
         let mut redo: Vec<(vir::FuncId, Work)> = (self.work_map.iter())
             .filter(|(w, id)| {
-                work_def(w).is_some_and(|d| edited(d) || holds.contains(&id.0))
-                    || matches!(w, Work::ModuleInit(..) | Work::ModuleSlot(_))
-                    || matches!(w, Work::Constant(d) if edited_constant(*d))
+                self.built_of(w)
+                    .is_some_and(|d| edited(d) || edited_constant(d) || holds.contains(&id.0))
+                    // Without a function for each initializer, it is all of them.
+                    || matches!(w, Work::ModuleInit(..)) && !self.jit
             })
             .map(|(w, &id)| (id, w.clone()))
             .collect();
@@ -364,9 +384,12 @@ impl Cx<'_> {
         let counted = self.boxing.clone();
         let sites = self.facts.take_sites();
         let facts = self.facts.clone();
+        // A table may be another now, whose elements' code reads them where they stand; that code
+        // is in one of `files` too.
+        self.tables.retain(|d, _| !edited_constant(*d));
         // What lowering memoized of an edited function's body, which callers in other files read
         // when they were lowered: answered again, and compared below.
-        let asked = self.forget_answers(files);
+        let asked = self.forget_answers(files, literals);
         self.built_log = Some(vec![]);
         for (id, work) in &redo {
             self.build_now(*id, work);
@@ -429,6 +452,19 @@ impl Cx<'_> {
         Ok(built.into_iter().map(|f| f.0 as usize).collect())
     }
 
+    /// The definition `work` builds an instance or a part of: a function, or the module-level variable
+    /// whose initializer it is.
+    fn built_of(&self, work: &Work) -> Option<DefId> {
+        match work {
+            Work::ModuleSlot(i) => {
+                let state = self.hir.module_state()?;
+                state.slots.get(*i as usize).copied()
+            }
+            Work::Constant(d) => Some(*d),
+            w => work_def(w),
+        }
+    }
+
     /// Lowers the functions `readers`, whose bodies the edit left alone, again with the answers as they
     /// are now. Not one with a state of its own (async, a generator), which others have too.
     fn build_readers_again(&mut self, readers: Vec<vir::FuncId>) -> Result<(), String> {
@@ -442,7 +478,7 @@ impl Cx<'_> {
                 hir::Def::Fn(f) => !f.is_async && !f.is_generator,
                 _ => true,
             };
-            if !work_def(work).is_some_and(plain) {
+            if !self.built_of(work).is_some_and(plain) {
                 return Err("the edit changes what an async function's callee stores".into());
             }
             again.push((id, work.clone()));

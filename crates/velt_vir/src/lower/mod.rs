@@ -62,6 +62,7 @@ mod any_not_fn;
 mod any_nullish;
 mod any_number;
 mod any_object_fill;
+mod any_object_proto;
 mod any_own;
 mod any_promise_cast;
 mod any_proto_key;
@@ -75,6 +76,7 @@ mod any_rest;
 mod any_same_fn;
 mod any_set;
 mod any_set_site;
+mod any_set_tested;
 mod any_subclass;
 mod any_symbol_fields;
 mod any_threw;
@@ -131,6 +133,7 @@ mod c_struct_call;
 mod c_struct_wasm;
 mod c_thunk;
 mod call;
+mod changed_params;
 mod consts;
 use consts::{cfunc, cint, ice, unit};
 mod callee;
@@ -146,6 +149,7 @@ mod class_ids;
 mod class_order;
 mod class_test;
 mod cleanup;
+mod clone_ring;
 mod closure;
 mod closure_assigns;
 mod code_cache;
@@ -243,6 +247,7 @@ mod key_any;
 mod key_order;
 mod key_order_names;
 mod key_order_word;
+mod key_rows;
 mod keys;
 mod kinds;
 mod layout;
@@ -311,6 +316,7 @@ mod set_identity;
 mod shape;
 mod share;
 mod simd;
+mod slot_rest;
 mod spawn_args;
 mod spawn_reach;
 mod spread_object;
@@ -561,6 +567,8 @@ struct FnLower<'c, 'h> {
     scope_ends: FxHashMap<LocalId, SrcLoc>,
     /// Set while lowering the body of an async function (a poll function).
     asyncx: Option<async_fn::AsyncCx>,
+    /// Tests of a key against names, written when the function is finished (key_rows.rs).
+    key_chains: Vec<key_rows::Chain>,
     /// The next call lowered is awaited or spawned right away: its promise is not started
     /// (async_fn/start.rs).
     lazy_call: bool,
@@ -577,6 +585,9 @@ struct FnLower<'c, 'h> {
     in_any_error_glue: bool,
     /// The return values of this synchronous function left unstarted (async_fn/lazy_return.rs).
     lazy_returns: Vec<*const hir::Expr>,
+    /// The parameters and captures of a function that only returns a call's promise so: nothing
+    /// else is stored in them (async_fn/hand.rs).
+    own_params: Vec<LocalId>,
     /// The next call through `any` lowered is awaited at once, and, in its slot, whether the call
     /// is (any_awaited.rs).
     awaited_call: bool,

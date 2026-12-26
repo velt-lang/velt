@@ -11,7 +11,9 @@ use velt_vir::vir::{
 };
 
 use super::roles;
-use velt_vir::fingerprint::{is_state_layout, Canon, Fingerprint, Mode};
+use velt_vir::fingerprint::{
+    fingerprint, has_entry, hooks_as_entries, is_state_layout, Canon, Fingerprint, Mode,
+};
 
 /// Facts about one function of a version.
 #[derive(Clone, PartialEq)]
@@ -21,6 +23,13 @@ pub(crate) struct FunctionFacts {
     /// Parameter and return types (scalars only, VIR invariant 2).
     pub signature: (Vec<Ty>, Ty),
     pub fingerprint: Fingerprint,
+    /// The same with a call of a std hook spelled alike through its function and through its entry in
+    /// the hook library (`Canon::function_hooks_as_entries`): what tells whether it makes the
+    /// values it made before.
+    pub makes: Fingerprint,
+    /// Of a closure: the print of its code without its own number, which another closure of the
+    /// function has whose place it takes.
+    pub unnumbered: Option<Fingerprint>,
     /// Keys of the pinned functions it calls or takes the address of.
     pub pinned_refs: Vec<String>,
     /// Keys of the functions whose address it takes.
@@ -236,19 +245,67 @@ pub(crate) fn function_facts(
         true => main_keys(program, &refs),
         false => FxHashSet::default(),
     };
+    let text = canon.text(func);
+    let unnumbered = roles::closure_code(&func.symbol)
+        .map(|closure| unnumbered(program, canon, func, &text, closure));
+    let print = fingerprint(&text);
+    let calls_hook = refs
+        .iter()
+        .any(|&(f, _)| has_entry(&program.funcs[f as usize].symbol));
     let fn_facts = FunctionFacts {
         index,
         signature: (func.params.clone(), func.ret),
-        fingerprint: canon.function(func),
+        fingerprint: print,
+        makes: match calls_hook {
+            true => hooks_as_entries(&text),
+            false => print,
+        },
+        unnumbered,
         pinned_refs,
         address_refs,
     };
     (fn_facts, main)
 }
 
+/// [`FunctionFacts::unnumbered`] of `func`, the code of `closure`, whose canonical text is `text`: the
+/// closure's name, which has its number, is in its symbol and in the name of what it captures, or of
+/// its state.
+fn unnumbered(
+    program: &Program,
+    canon: &Canon,
+    func: &Function,
+    text: &str,
+    closure: &str,
+) -> Fingerprint {
+    let name = roles::display(closure);
+    let mut own = text.replace(closure, "itself").replace(&name, "itself");
+    // Its layouts are those of every instance, named without the type arguments.
+    let plain = roles::closure_name(closure);
+    let captured = deref_agg(func).filter(|a| {
+        let layout = program.aggs[a.0 as usize].name.strip_prefix(&plain);
+        matches!(layout, Some(" env" | " state"))
+    });
+    if let Some(a) = captured {
+        let printed = format!("#{:x}", fingerprint(canon.agg(a)));
+        own = own.replace(&printed, "captured");
+    }
+    fingerprint(&own)
+}
+
 /// The functions of `program` that no exported one reaches by calls and addresses, nor a static
-/// (velt_opt `dead_funcs`, whose rule this is).
+/// (velt_opt `dead_funcs`, whose rule this is). A static no code uses any more counts too, as an
+/// earlier version's data may point at it.
 pub(crate) fn unused(program: &Program) -> FxHashSet<String> {
+    let all = |i: usize| references(&program.funcs[i]).into_iter().map(|(to, _)| to);
+    unused_by(program, all)
+}
+
+/// [`unused`], where `refs` says what a function calls or takes the address of: whoever has that
+/// needn't read the code of a whole program for it.
+pub(super) fn unused_by<R: IntoIterator<Item = u32>>(
+    program: &Program,
+    refs: impl Fn(usize) -> R,
+) -> FxHashSet<String> {
     let funcs = &program.funcs;
     let mut live: Vec<bool> = (funcs.iter())
         .map(|f| f.linkage == velt_vir::vir::Linkage::Export)
@@ -260,7 +317,7 @@ pub(crate) fn unused(program: &Program) -> FxHashSet<String> {
     }
     let mut work: Vec<usize> = (0..funcs.len()).filter(|&i| live[i]).collect();
     while let Some(i) = work.pop() {
-        for (to, _) in references(&funcs[i]) {
+        for to in refs(i) {
             if !std::mem::replace(&mut live[to as usize], true) {
                 work.push(to as usize);
             }

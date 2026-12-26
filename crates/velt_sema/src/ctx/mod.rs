@@ -525,6 +525,8 @@ pub(crate) struct Ctx<'m> {
     pub literal_orders: Vec<(velt_common::Span, Vec<u32>)>,
     /// `hir::Program::arrow_defaults`, made after the bodies (`any_defaults::arrows`).
     pub arrow_defaults: Vec<(velt_common::Span, u32, DefId)>,
+    /// What calls through `any` convert arguments to, without options (`dynamic_write_views`).
+    pub(crate) any_arguments: FxHashSet<TyId>,
     /// For each item nested in a method (or constructor) of a class or struct: that type. Its
     /// body is inside the type's body, for `private` and `#x` (TypeScript).
     pub enclosing_class: FxHashMap<DefId, DefId>,
@@ -775,15 +777,13 @@ pub(crate) struct Ctx<'m> {
     /// trees, [`crate::check_recovered`]), with the words of their source: a name missing from
     /// one may be a declaration the parser dropped (`collect::exports::maybe_dropped`).
     pub recovered: FxHashMap<usize, FxHashSet<String>>,
-    /// Names bound by such an import that found nothing (file of the importing module, local
-    /// name): a use of one reports nothing more, as its import didn't (`Ctx::not_found`).
+    /// Names (file, local name) bound by an import that found nothing (`Ctx::not_found`).
     pub poisoned: FxHashSet<(velt_common::FileId, String)>,
     /// What each module exports, computed once (`crate::collect::exports`).
     pub export_memo: std::cell::RefCell<crate::collect::exports::Memo>,
     /// The last units walk in the app's stage of a check by units.
     pub units_walk: crate::body::lazy_std::UnitsWalk,
-    /// For each module, the module each of its import specifiers resolved to
-    /// (`exports::import_target`).
+    /// What each module's import specifiers resolved to (`exports::import_target`).
     pub import_targets: Vec<FxHashMap<&'m str, usize>>,
     /// Of std's unit loaded from disk, each of its modules' imports in source order (specifier,
     /// path, whether it evaluates the module): what [`Ctx::module_imports`] gives for a stub of a
@@ -793,8 +793,7 @@ pub(crate) struct Ctx<'m> {
     pub loads: Option<crate::std_load::Loads<'m>>,
     /// The batches of those this `Ctx` holds, in the order it added them.
     pub loads_added: Vec<usize>,
-    /// How many instances of generic recursive unions have a definition (`recursive_unions`).
-    pub recursive_union_instances: usize,
+    pub recursive_union_instances: usize, // with a definition (`recursive_unions`)
     /// The ranges of definitions added with them, which count as collected (`Ctx::collected`).
     pub added_defs: Vec<(u32, u32)>,
 }

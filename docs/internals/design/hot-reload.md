@@ -180,6 +180,9 @@ optimized from the running version's kept state; see [the warm front end](dev-wa
      of function values, most of a large program. An initializer that has not come to its end, and
      one that started a promise or a task, which may read more later, counts as having read
      everything, and so do all once the list is full (1.5 million notes).
+   - A function that differs only in how it reaches std's hooks, in the program or in the hook
+     library (veltc `prebuilt_jit.rs`), makes the values it made before and starts nothing again
+     (`FunctionFacts::makes`): the reload that takes the library compiles many of std's again.
    - What an initializer did outside its value, it does again (a second registration in another
      module's list, a second connection), when it runs again; the others do nothing. An imported
      module's top-level statements that would run again restart the program (`top-level statements
@@ -263,14 +266,14 @@ order, each with its message:
 | a signature changed | `the signature of greet changed` |
 | one of `main`'s keys changed | `main changed (it already ran)` |
 | a key whose address was taken disappeared, or is used no more (a warm version keeps it) | `f was removed, but live values may still call it` |
-| the number of closures in a function changed, and an existing one with it | `closures in f were added or reordered` |
+| the number of closures in a function changed, and an existing one with it; or one's code is now what another one's was (two changed places, or the first went and one came after the last) | `closures in f were added or reordered` |
 
 Otherwise the changed and new keys are compiled, plus every function that refers to a recompiled
 pinned function, plus the functions the module state's block is reached through when an
 initializer runs again (decision 2).
 
-Closures of a function that change places, as many as before, can't be told from an edit of each:
-they swap, and a value made before runs what has its closure's number now.
+A closure that moved and was edited in the same save can't be told from an edit, where a function has
+as many closures as before: it swaps, and a value made before runs what has its closure's number now.
 
 **Supervisor and host** ([rt_abi_async.md §13](../contracts/rt_abi_async.md)): after `go`, the
 host keeps its build-report connection; on a change the supervisor sends `reload` there, the host

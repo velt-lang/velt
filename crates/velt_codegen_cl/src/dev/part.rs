@@ -74,6 +74,7 @@ fn signature(f: &Function) -> Function {
     out.cold = f.cold;
     out.rare = f.rare;
     out.stops_unwind = f.stops_unwind;
+    out.called_by_name = f.called_by_name;
     out.c_abi = f.c_abi.clone();
     out
 }

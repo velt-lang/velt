@@ -1,6 +1,7 @@
-// check: no leaks
+// check: unfreed blocks at most 13
 // A key written through an `any` made of the object right there (`(o as any).mark = true`, #5159): the
 // object keeps it, as in Node, though its type has no such field.
+// The blocks are those of the functions made by `component`, which hold themselves (#3119).
 const S = Symbol("s");
 
 function show(name: string, o: { a: number }): void {

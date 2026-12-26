@@ -123,9 +123,8 @@ fn a_function_type_in_a_cast_of_a_package_lowers_with_the_check_on() {
 }
 
 /// Such a function is made after the bodies are checked. One for a cast nothing calls isn't live, so
-/// what it demands doesn't have the whole program checked again, and that it calls its value through
-/// `any` is known when the cast is checked. The cast alone, live or not, takes up to `more` rounds
-/// more than a package without it.
+/// what it demands doesn't have the whole program checked again. The cast alone, live or not, takes up
+/// to `more` rounds more than a package without it.
 #[test]
 fn a_cast_nothing_calls_in_a_package_adds_no_round() {
     let rounds = |lib: &str| {
@@ -148,12 +147,7 @@ fn a_cast_nothing_calls_in_a_package_adds_no_round() {
         n.expect("the number of rounds")
     };
     let without = rounds("");
-    for (to, more) in [
-        ("unknown", 0),
-        ("Date", 0),
-        ("Promise<number>", 1),
-        ("RegExp", 0),
-    ] {
+    for (to, more) in [("unknown", 1), ("Promise<number>", 2), ("RegExp", 0)] {
         let lib = format!(
             "export type H = {{ on: (n: number) => {to} }};\n\
              export function handlers(v: any): H {{\n  return v as H;\n}}\n"

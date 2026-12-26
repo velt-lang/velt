@@ -45,6 +45,21 @@ pub(super) enum Access {
     WithEnd,
 }
 
+impl Work {
+    /// Is it a module state access's function, in any of the lock modes (`Cx::func_in`)?
+    fn module_access(&self) -> bool {
+        match self {
+            Work::ModuleAccess(_) => true,
+            Work::Checked(w)
+            | Work::Read(w)
+            | Work::ReadOwn(w)
+            | Work::ByMode(w)
+            | Work::Deferred(w) => w.module_access(),
+            _ => false,
+        }
+    }
+}
+
 /// The item of hook `qualified` when it is one of the executor in Velt's task or timer hooks
 /// (std/lang/hooks/sched, its module-state hooks excepted): a program calling one runs on the
 /// executor.
@@ -62,7 +77,7 @@ impl Cx<'_> {
     pub(super) fn drain(&mut self, main: bool) {
         loop {
             while let Some((fid, work)) = self.queue.pop_front() {
-                if let (Work::ModuleAccess(_), Some(held)) = (&work, &mut self.held) {
+                if let (true, Some(held)) = (work.module_access(), &mut self.held) {
                     held.push((fid, work));
                     continue;
                 }

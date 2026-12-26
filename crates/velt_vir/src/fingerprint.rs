@@ -175,21 +175,7 @@ impl<'p> Canon<'p> {
     /// that asks whether two versions' code makes the same values (the module state's, which a
     /// reload keeps when the key holds); whether a function changed is [`Self::function`]'s.
     pub fn function_hooks_as_entries(&self, func: &Function) -> Fingerprint {
-        let text = self.text(func);
-        let entries = hook_entries();
-        // Words are separated by spaces and lines by newlines; a function's name is a word.
-        let lines: Vec<String> = (text.split('\n'))
-            .map(|line| {
-                let words: Vec<std::borrow::Cow<str>> = (line.split(' '))
-                    .map(|w| match w.strip_prefix('F').and_then(|n| entries.get(n)) {
-                        Some(entry) => format!("E{entry}").into(),
-                        None => w.into(),
-                    })
-                    .collect();
-                words.join(" ")
-            })
-            .collect();
-        fingerprint(&lines.join("\n"))
+        hooks_as_entries(&self.text(func))
     }
 
     /// The canonical text [`Self::function`] fingerprints, for a key of its own (the std cache
@@ -687,6 +673,29 @@ fn target_static(target: &Const) -> &StaticId {
         Const::Static(s) => s,
         _ => &NONE,
     }
+}
+
+/// [`Canon::function_hooks_as_entries`] of the function whose canonical text is `text`.
+pub fn hooks_as_entries(text: &str) -> Fingerprint {
+    let entries = hook_entries();
+    // Words are separated by spaces and lines by newlines; a function's name is a word.
+    let lines: Vec<String> = (text.split('\n'))
+        .map(|line| {
+            let words: Vec<std::borrow::Cow<str>> = (line.split(' '))
+                .map(|w| match w.strip_prefix('F').and_then(|n| entries.get(n)) {
+                    Some(entry) => format!("E{entry}").into(),
+                    None => w.into(),
+                })
+                .collect();
+            words.join(" ")
+        })
+        .collect();
+    fingerprint(&lines.join("\n"))
+}
+
+/// Is `symbol` a function that [`hooks_as_entries`] spells as its entry point?
+pub fn has_entry(symbol: &str) -> bool {
+    hook_entries().contains_key(symbol)
 }
 
 /// Each prebuilt hook's function (its mangled qualified name) to its entry point's symbol in its

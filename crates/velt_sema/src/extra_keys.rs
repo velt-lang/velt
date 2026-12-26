@@ -60,7 +60,7 @@ pub(crate) fn keepers(
     targets.any |= targets.types.iter().any(|&t| cx.has_type_params(t));
     let all = targets_of(cx, targets).into_iter();
     let all = all.filter(|&d| sources.may_exceed(cx, d)).collect();
-    with_spreads(cx, all)
+    with_spreads(cx, all).0
 }
 
 /// The twin `readonly::erase` gives `d`, also one holding read-only arrays.
@@ -91,10 +91,14 @@ fn with_never(cx: &Ctx, mut keepers: FxHashSet<DefId>) -> FxHashSet<DefId> {
 
 /// The types `keepers`, and those of the objects the program spreads one of them into (`{ ...t }`,
 /// `const { a, ...rest } = t`), which take its keys (`SpreadLit::kept`); with each, those that are
-/// one with it once lowered ([`alike`]).
-fn with_spreads(cx: &mut Ctx, mut keepers: FxHashSet<DefId>) -> FxHashSet<DefId> {
+/// one with it once lowered ([`alike`]). And those among them that are such a result or a source of
+/// one.
+fn with_spreads(
+    cx: &mut Ctx,
+    mut keepers: FxHashSet<DefId>,
+) -> (FxHashSet<DefId>, FxHashSet<DefId>) {
     if keepers.is_empty() {
-        return keepers;
+        return Default::default();
     }
     // Each spread's result, and its sources.
     let mut spreads: Vec<(DefId, Vec<DefId>)> = vec![];
@@ -128,9 +132,19 @@ fn with_spreads(cx: &mut Ctx, mut keepers: FxHashSet<DefId>) -> FxHashSet<DefId>
                 todo.push(*d);
             }
         }
-        if todo.is_empty() {
-            return keepers;
+        if !todo.is_empty() {
+            continue;
         }
+        let ends = (spreads.into_iter()).flat_map(|(d, from)| {
+            let twins: Vec<DefId> = from.iter().filter_map(|&s| twin_of(cx, s)).collect();
+            from.into_iter().chain(twins).chain([d])
+        });
+        let mut spread: FxHashSet<DefId> = ends.filter(|d| keepers.contains(d)).collect();
+        let mut alike = alike::Alike::new(cx);
+        for d in spread.iter().copied().collect::<Vec<_>>() {
+            spread.extend(alike.of(cx, d));
+        }
+        return (keepers, spread);
     }
 }
 
@@ -229,6 +243,47 @@ pub(crate) fn keeps(cx: &Ctx, d: DefId) -> bool {
         && !(a.fields.iter()).any(|f| f.name.starts_with('#'))
 }
 
+/// Is `d` a class of the program's (not an object literal's), whose instances can keep a key a view
+/// adds to them ([`extended`])? The field that holds them comes after all others, a base class of
+/// std's included.
+pub(crate) fn class_keeps(cx: &Ctx, d: DefId) -> bool {
+    !cx.literal_structs.contains(&d)
+        && !crate::any_iface_sites::std_def(cx, d)
+        && cx.adt(d).is_some_and(|a| a.kind == AdtKind::Class)
+}
+
+/// The names of the classes among `types`, which a view adds a field to, and of those that extend
+/// them (`Views::added_classes`).
+pub(crate) fn added_classes(cx: &Ctx, types: &[TyId]) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for &t in types {
+        let Some((d, _)) = cx.class_of(t).filter(|(d, _)| class_keeps(cx, *d)) else {
+            continue;
+        };
+        let all = std::iter::once(d).chain(crate::ownership::subclasses(cx, d));
+        out.extend(all.filter_map(|d| cx.adt(d).map(|a| a.qual_name.clone())));
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+impl Ctx<'_> {
+    /// May a view add a field to an instance of class `d` ([`added_classes`])?
+    pub(crate) fn may_gain_field(&self, d: DefId) -> bool {
+        let names = &self.object_impls.views.added_classes;
+        !names.is_empty()
+            && (self.adt(d)).is_some_and(|a| names.binary_search(&a.qual_name).is_ok())
+    }
+
+    /// May an object of type `d` have keys its type lacks that a spread of it copies? A class's
+    /// instance where no class extends it: the copy has the fields of the type written.
+    pub(crate) fn spreads_extra_keys(&self, d: DefId) -> bool {
+        may_get_keys(self, d)
+            || self.may_gain_field(d) && crate::ownership::subclasses(self, d).is_empty()
+    }
+}
+
 /// May an object of type `d` have keys the type lacks: one that [`keeps`] them, or one a write that
 /// names it gives one ([`named`]): also a function with properties, and an object literal with hidden
 /// fields of its methods (`#call go`)?
@@ -277,11 +332,12 @@ fn targets_of(cx: &mut Ctx, targets: Targets) -> Vec<DefId> {
 /// The object types whose objects keep the keys their type lacks (module docs), sorted, and the
 /// object types held as `any` they may be converted from. Nothing in a program whose own code
 /// converts no `any` to an object type, or holds no value as `any` that has a key such a type
-/// lacks.
+/// lacks. Into `extended`, those whose objects keep them in a program with proxies too, where an
+/// object a conversion gives is a view of the source.
 pub(crate) fn program_types(
     cx: &mut Ctx,
     demanded: &velt_common::hook_demand::HookSet,
-    extended: &[DefId],
+    extended: &mut Vec<DefId>,
 ) -> (Vec<DefId>, Vec<TyId>) {
     let from = velt_common::std_hooks::hook_index::extra_from;
     if !demanded.contains(from) || cx.any.is_none() {
@@ -291,13 +347,17 @@ pub(crate) fn program_types(
     let (targets, sources) = crate::any_iface_sites::conversions_and_keys(cx, &mut keep);
     let mut out = targets_of(cx, targets);
     out.retain(|&d| sources.may_exceed(cx, d));
-    out.extend(extended);
+    out.extend(&*extended);
     if out.is_empty() {
         return Default::default();
     }
-    out = with_spreads(cx, with_never(cx, out.into_iter().collect()))
-        .into_iter()
-        .collect();
+    let all = with_never(cx, out.into_iter().collect());
+    let (all, spread) = with_spreads(cx, all);
+    out = all.into_iter().collect();
+    // A spread reads a view's keys (velt_vir `spread_source.rs`) into an object of its own.
+    extended.extend(spread);
+    extended.sort_unstable();
+    extended.dedup();
     out.sort_unstable();
     out.dedup();
     (out, sources.objects)
@@ -309,8 +369,9 @@ fn field_names(cx: &Ctx, d: DefId) -> Vec<String> {
         .collect()
 }
 
-/// The definitions of the object types that a view adds a field to (`Views::extended`) or a write
-/// that names the object does ([`named`]), with every one that is the same type once lowered, sorted.
+/// The definitions of the object types and classes that a view adds a field to (`Views::extended`)
+/// or a write that names the object does ([`named`]), with every one that is the same type once
+/// lowered, and every subclass, sorted.
 pub(crate) fn extended(cx: &mut Ctx) -> Vec<DefId> {
     let mut types = std::mem::take(&mut cx.object_impls.views.extended);
     types.extend(named::objects(cx));
@@ -330,6 +391,11 @@ pub(crate) fn extended(cx: &mut Ctx) -> Vec<DefId> {
             continue;
         };
         out.push(own);
+        // An instance of a class may be one of a class that extends it.
+        if class_keeps(cx, own) {
+            out.extend(crate::ownership::subclasses(cx, own));
+            continue;
+        }
         for &d in alike.get(&field_names(cx, own)).into_iter().flatten() {
             // `D<number>` is lowered as the shape `{ a: T }` at `number`, or as `{ a: number }`.
             if d == own {

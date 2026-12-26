@@ -4,19 +4,21 @@
 //! bodies known too late (`body::lazy_std`), and doubted error-set variables (`FnSites`).
 //! Factored out so a check by units (`crate::units`) can run the rounds of one unit.
 
-use std::cell::RefCell;
+mod errors;
 
-use velt_common::{Diagnostic, Span};
+use std::cell::RefCell;
 
 use crate::body::lazy_std::Assumed;
 use crate::ctx::Ctx;
 use crate::hir::DefId;
 use crate::object_copies::left_out;
-use crate::ownership::{MUST_STAY, RUNS_ELSEWHERE};
 use crate::{
     body, error_count, generated, generating, retry_sharing, script_locals, throws, timings,
     union_views, Checked,
 };
+
+use errors::{errors_of, have, lasting_errors, of_threads};
+pub(crate) use errors::{plain_errors, Error};
 
 /// How many times at most a program is checked again for the error types of function types
 /// written without `throws`. The sets are propagated within one check's inference, so one more
@@ -596,17 +598,6 @@ impl AnyFirst {
     }
 }
 
-/// Are the errors among `diags`, one or more, all about what crosses to another thread?
-fn of_threads(diags: &[Diagnostic]) -> bool {
-    let about = |d: &Diagnostic| {
-        [MUST_STAY, RUNS_ELSEWHERE]
-            .iter()
-            .any(|a| d.message.contains(a))
-    };
-    let mut errors = diags.iter().filter(|d| d.is_error()).peekable();
-    errors.peek().is_some() && errors.all(about)
-}
-
 /// Whether a check was made with the literal types all errors asked for before anything was given up
 /// for them (`retries::asked_first`).
 #[derive(Default)]
@@ -692,64 +683,6 @@ fn first_views(all_off: bool) -> union_views::Families {
     }
 }
 
-/// An error by its place and message.
-pub(crate) type Error = (Option<Span>, String);
-
-/// Has `errors` one of `lasting`?
-fn have(errors: &[Error], lasting: &[Error]) -> bool {
-    lasting.iter().any(|e| errors.contains(e))
-}
-
-/// The errors among `diags` that turning things off is not for: those that say nothing about what
-/// is thrown, or an `any`. (Only a guess: a check with everything off decides.)
-pub(crate) fn plain_errors(diags: &[Diagnostic]) -> Vec<Error> {
-    let word = |c: char| !c.is_alphanumeric() && c != '_';
-    let about = |text: &String| text.contains("throw") || text.split(word).any(|w| w == "any");
-    let plain = |d: &&Diagnostic| !about(&d.message) && !d.notes.iter().any(about);
-    errors_in(diags.iter().filter(plain))
-}
-
-/// The errors among `diags`, by place and message.
-fn errors_of(diags: &[Diagnostic]) -> Vec<Error> {
-    errors_in(diags.iter())
-}
-
-fn errors_in<'a>(diags: impl Iterator<Item = &'a Diagnostic>) -> Vec<Error> {
-    (diags.filter(|d| d.is_error()))
-        .map(|d| (d.labels.first().map(|l| l.span), d.message.clone()))
-        .collect()
-}
-
-/// The errors of `early`, those of the first round, that `cx` reports too, whose error sets have
-/// settled, when a check with errors is started over with less of what throws or converts
-/// through `any` (`Ctx::without_proxy_fields`, `Ctx::without_any_calls`,
-/// `Ctx::without_views_from_any`).
-///
-/// The sets only grow, from none in the first round to all of them in `cx`, and each check that
-/// is started over has sets in between. So one of these errors that is also there with everything
-/// off is there in each of those checks, however many they are, and the check with everything off
-/// is the last one of them: its errors are the program's.
-fn lasting_errors(cx: &Ctx, early: Vec<Error>) -> Vec<Error> {
-    let starts_over = cx.fn_sites.proxy_fields_on()
-        || cx.any_calls_flagged()
-        || cx.without_views_from_any().is_some();
-    if !starts_over {
-        return vec![];
-    }
-    let now = &cx.body_errors;
-    // A retry (kept literals, `f32`s, left out fields) gives values other types.
-    let retried = body::kept_literals::retries::may_ask(cx) || left_out::may_retry(cx);
-    (early.into_iter())
-        .filter(|e| now.contains(e) && !(retried && of_value_types(&e.1)))
-        .collect()
-}
-
-/// May the error `message` come from the type of a value? Not one about a name that isn't there
-/// or something Velt doesn't have.
-fn of_value_types(message: &str) -> bool {
-    !message.starts_with("cannot find ") && !message.contains("not supported yet")
-}
-
 /// The rounds that take views of objects found too late (`Ctx::views_changed`), `taken` so far:
 /// two per check at most, one for the views and one for fields they add to their objects
 /// (`Assumed::view_extends`), since every round after them assumes both (`Ctx::assume_views`).
@@ -793,19 +726,7 @@ fn never_made_grown(cx: &mut Ctx, a: &mut Assumed) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use velt_common::{Diagnostic, Span};
-
-    use super::{late_views_round, of_threads};
-    use crate::ownership::{MUST_STAY, RUNS_ELSEWHERE};
-
-    #[test]
-    fn errors_about_threads_are_known_when_they_are_the_only_ones() {
-        let error = |text: &str| Diagnostic::error(format!("this {text}"), Span::default());
-        let (stay, runs) = (error(MUST_STAY), error(RUNS_ELSEWHERE));
-        let other = error("mismatched types");
-        assert!(of_threads(&[stay.clone(), runs]));
-        assert!(!of_threads(&[stay, other]) && !of_threads(&[]));
-    }
+    use super::late_views_round;
 
     #[test]
     fn the_first_two_late_views_rounds_are_taken() {

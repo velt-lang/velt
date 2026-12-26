@@ -1,0 +1,8 @@
+import type { Package } from "velt/package";
+
+// A dependency's closures, in a program that reads a file stream.
+export const pkg: Package = {
+  name: "fs-settles-package",
+  version: "0.1.0",
+  dependencies: { jobs: { path: "_jobs" } },
+};
