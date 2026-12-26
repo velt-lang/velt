@@ -31,7 +31,7 @@ import { ownedText } from "velt/lang/string/owned";
  * program that keeps such keys, and `includes`, `sort` or a string's `indexOf` would bring in
  * more code to check than all of it.
  */
-function indexIn(names: string[], key: string): i64 {
+export function indexIn(names: string[], key: string): i64 {
   for (let i = 0; i < names.length; i++) {
     if (names[i] === key) {
       return i as i64;
