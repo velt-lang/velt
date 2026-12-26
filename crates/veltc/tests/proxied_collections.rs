@@ -1,5 +1,5 @@
-//! A `Map` or a `Set` behind a typed proxy: what each keeps inside is no property a trap answers for
-//! (velt_vir lower/proxy_private.rs). Its methods end with Node's message, and std's code for maps
+//! A `Map` or a `Set`, or a weak one, behind a typed proxy: what each keeps inside is no property a trap
+//! answers for (velt_vir lower/proxy_typed/private.rs). Its methods end with Node's message, and std's code for maps
 //! asks no trap in a program whose proxies may stand for one.
 
 mod no_window;
@@ -9,6 +9,9 @@ mod test_dir;
 const OPS: &str = r#"const op = process.argv[2] ?? "";
 const m: Map<string, number> = new Proxy(new Map<string, number>([["a", 1]]), {});
 const s: Set<string> = new Proxy(new Set<string>(["x"]), {});
+const key = { id: 1 };
+const w: WeakMap<object, number> = new Proxy(new WeakMap<object, number>(), {});
+const ws: WeakSet<object> = new Proxy(new WeakSet<object>(), {});
 function run(op: string): void {
   switch (op) {
     case "map get": console.log(m.get("a")); break;
@@ -36,13 +39,20 @@ function run(op: string): void {
     case "set for": for (const v of s) console.log(v); break;
     case "set spread": console.log([...s]); break;
     case "set copy": console.log(new Set(s).size); break;
+    case "weakmap get": console.log(w.get(key)); break;
+    case "weakmap set": w.set(key, 1); break;
+    case "weakmap has": console.log(w.has(key)); break;
+    case "weakmap delete": console.log(w.delete(key)); break;
+    case "weakset add": ws.add(key); break;
+    case "weakset has": console.log(ws.has(key)); break;
+    case "weakset delete": console.log(ws.delete(key)); break;
   }
 }
 run(op);
 "#;
 
 /// The messages of Node 22 for them, each of a `TypeError`.
-const NODE: [(&str, &str); 25] = [
+const NODE: [(&str, &str); 32] = [
     (
         "map get",
         "Method Map.prototype.get called on incompatible receiver #<Map>",
@@ -143,6 +153,34 @@ const NODE: [(&str, &str); 25] = [
         "set copy",
         "Method Set.prototype.values called on incompatible receiver #<Set>",
     ),
+    (
+        "weakmap get",
+        "Method WeakMap.prototype.get called on incompatible receiver #<WeakMap>",
+    ),
+    (
+        "weakmap set",
+        "Method WeakMap.prototype.set called on incompatible receiver #<WeakMap>",
+    ),
+    (
+        "weakmap has",
+        "Method WeakMap.prototype.has called on incompatible receiver #<WeakMap>",
+    ),
+    (
+        "weakmap delete",
+        "Method WeakMap.prototype.delete called on incompatible receiver #<WeakMap>",
+    ),
+    (
+        "weakset add",
+        "Method WeakSet.prototype.add called on incompatible receiver #<WeakSet>",
+    ),
+    (
+        "weakset has",
+        "Method WeakSet.prototype.has called on incompatible receiver #<WeakSet>",
+    ),
+    (
+        "weakset delete",
+        "Method WeakSet.prototype.delete called on incompatible receiver #<WeakSet>",
+    ),
 ];
 
 const MAPS: &str = "const byId = new Map<number, string>([[1, \"a\"]]);
@@ -220,7 +258,7 @@ fn no_trap_is_asked_for_the_fields_of_a_map() {
     let (_dir, out) = velt(MAPS, &["build", "main.velt", "--emit", "vir"]);
     let vir = String::from_utf8_lossy(&out.stdout);
     let maps = |f: &&str| {
-        ["P3langP3mapP", "N3MapM", "N3SetM"]
+        ["P3langP3mapP", "N3MapM", "N3SetM", "N7WeakMapM"]
             .iter()
             .any(|m| f.contains(m))
     };

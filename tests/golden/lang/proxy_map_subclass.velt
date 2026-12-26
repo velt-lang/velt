@@ -17,7 +17,7 @@ const traps = {
   get(t: any, k: any, r: any): any {
     log.push("get " + String(k));
     const v = k === "size" ? Reflect.get(t, k) : Reflect.get(t, k, r);
-    return typeof v === "function" && k !== "describe" ? v.bind(t) : v;
+    return typeof v === "function" ? v.bind(t) : v;
   },
   set(t: any, k: any, v: any, r: any): boolean {
     log.push("set " + String(k));
@@ -30,11 +30,13 @@ function shown(what: string): void {
 }
 
 const inner = new Named([["a", 1]]);
-const named = new Proxy(inner, traps);
+const named: Named = new Proxy(inner, traps);
 named.label = "first";
 console.log(named.label, inner.label);
 shown("typed field:");
-console.log(named.describe(), inner.uses);
+// A method of the program's own, whose writes run the `set` trap of a proxy.
+const written: Named = new Proxy(inner, { set: traps.set });
+console.log(written.describe(), inner.uses, written.label);
 shown("typed method:");
 
 const dyn: any = named;
