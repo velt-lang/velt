@@ -774,7 +774,7 @@ pub(crate) use class_methods::by_owner as methods_by_owner;
 #[path = "live_methods.rs"]
 mod class_methods;
 #[path = "live_roots.rs"]
-mod roots;
+pub(super) mod roots;
 pub(super) use constructs::def_name;
 pub(crate) use constructs::{ask_hook, too_late, Assumed};
 use constructs::{demanded_for, evaluate, format_bit, hook_class};
