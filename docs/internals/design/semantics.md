@@ -421,7 +421,9 @@ reaches it through one of the places above, never through a runtime hook of its 
   and by the tasks in its isolates (`std/lang/hooks/sched_isolate_blocks.velt`): once its installs
   are released, each worker drops its copy with its last task, and the last of them the snapshot.
   A task std starts for itself (the timer of an `AbortSignal.timeout`) is in no isolate, so it
-  keeps no copy.
+  keeps no copy. A variable of the root file that is declared after the install has no value in the
+  snapshot: code on the workers that reads it is an error (`local_async/worker_unready.rs`), or
+  stops there when the check doesn't see the order.
 - **Which closures cross.** A closure passed to an unknown callee (a function value, an interface
   method, an overridden method) crosses when a value that crosses holds its function type
   (`ownership/local_async/types.rs`). A callback that spawns its argument is followed per call

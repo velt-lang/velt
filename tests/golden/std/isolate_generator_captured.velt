@@ -1,0 +1,25 @@
+// error: a generator function that installed code captures and calls itself changes its worker's
+// copy of what it captured (#5423), as one a list keeps does (`isolate_callbacks_implicit`).
+import { installOnWorkers } from "velt/task";
+
+async function main() {
+  let count = 0;
+  let steps = 0;
+  const g = function* (): Generator<number> {
+    count++;
+    yield 1;
+  };
+  function* h(): Generator<number> {
+    steps += 2;
+    yield 2;
+  }
+  const inst = installOnWorkers((n: number): number => {
+    for (const x of g()) {
+      n += x;
+    }
+    return n + [...h()].length;
+  });
+  console.log(await inst.spawnOn(0, async (f: (n: number) => number) => f(2)), count, steps);
+}
+
+main();
