@@ -1,0 +1,32 @@
+// check: no leaks
+// A function given to a task twice is one function there too: with properties of its own, compared
+// with `===`, in an object.
+async function same(f: any, g: any): Promise<boolean> {
+  return f === g;
+}
+
+async function same2(f: () => number, g: () => number): Promise<string> {
+  return `${f === g} ${f() + g()}`;
+}
+
+async function same3(o: { f: () => number; g: () => number }): Promise<string> {
+  return `${o.f === o.g} ${o.f()}`;
+}
+
+const o = { k: 1 };
+
+async function inner(): Promise<void> {
+  const f = (): number => o.k;
+  (f as any).tag = { a: 1 };
+  console.log(await spawn(same(f, f)));
+  const g = (): number => 7;
+  (g as any).tag = { a: 1 };
+  console.log(await spawn(same(g, g)));
+  const h = (): number => 7;
+  console.log(await spawn(same2(h, h)), await spawn(same3({ f: h, g: h })));
+  const m = { v: 2 };
+  const i = (): number => m.v;
+  console.log(await spawn(same2(i, i)), await spawn(same3({ f: i, g: i })));
+}
+
+await inner();

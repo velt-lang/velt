@@ -121,7 +121,9 @@ impl FnLower<'_, '_> {
                 self.route_error(Operand::Copy(Place::local(t)), any);
             }
             None => {
+                self.leaving.thrown_in = true;
                 self.emit_drops_from(0);
+                self.leaving.thrown_in = false;
                 if !self.dead() {
                     self.reject();
                 }

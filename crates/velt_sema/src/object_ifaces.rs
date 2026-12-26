@@ -1,8 +1,7 @@
-//! Object types as interfaces (#1886): a value of an object type (an object literal of plain
-//! values, `{ n: 1, update: () => … }`) where an interface is expected, or an `any` / `unknown`
-//! holding one converted to an interface (`init as unknown as Ctx`), is the same object, as in
-//! TypeScript and Node, through an implementation of the interface for the object type
-//! (`Program::impls`, one per object type and interface instance):
+//! Object types as interfaces (#1886): a value of an object type (an object literal of plain values, `{ n: 1,
+//! update: () => … }`) where an interface is expected, or an `any` / `unknown` holding one converted to an
+//! interface (`init as unknown as Ctx`), is the same object, as in TypeScript and Node, through an implementation
+//! of the interface for the object type (`Program::impls`, one per object type and interface instance):
 //!
 //! - an interface field reads the object's field of that name, of the same type; an optional
 //!   one (`f?: T`) also a field of type `T`, or none, which reads `undefined`;
@@ -16,11 +15,10 @@
 //! The values an `any` may hold are those the program converts to it: each object type converted
 //! ([`Ctx::note_dyn_object_source`]) and each interface a dynamic value is converted to
 //! ([`Ctx::note_dyn_object_target`]) are recorded while bodies are checked; once they all are,
-//! [`make_dynamic_object_impls`] makes the implementation of each pair that fits, which
-//! lowering's conversion finds (velt_vir `any_iface.rs`). A pair that does not fit stays a
-//! `TypeError` there. An object literal whose methods use `this` (or with accessors) is a value
-//! of its own interface (`body/expr/literal_iface.rs`): it converts as that interface does
-//! (`crate::synth_ifaces` upcasts), so its methods get the object as `this`.
+//! [`make_dynamic_object_impls`] makes the implementation of each pair that fits, which lowering's conversion
+//! finds (velt_vir `any_iface.rs`). A pair that does not fit stays a `TypeError` there. An object literal whose
+//! methods use `this` (or with accessors) is a value of its own interface (`body/expr/literal_iface.rs`): it
+//! converts as that interface does (`crate::synth_ifaces` upcasts), so its methods get the object as `this`.
 
 mod fits;
 pub(crate) mod literal_values;
@@ -70,10 +68,9 @@ pub(crate) struct ObjectImpls {
     /// (`Ctx::convert_setter`): a write into a part of the field is no refusal of the
     /// implementation's (a copy's is the copy checks', a view's reaches the object).
     pub assign_setters: FxHashSet<DefId>,
-    /// The functions made for the implementations (their methods, accessors, the closures in
-    /// them, and those of the implementations they convert through): an implementation made
-    /// inside a check that is rolled back (`Ctx::assigns` tries a conversion) stays, so its
-    /// functions stay too (`body::recheck`).
+    /// The functions made for the implementations (their methods, accessors, the closures in them, and
+    /// those of the implementations they convert through): an implementation made inside a check that is
+    /// rolled back (`Ctx::assigns` tries a conversion) stays, so its functions stay too (`body::recheck`).
     kept_fns: FxHashSet<DefId>,
     /// The checks deferred while making them (`Ctx::throw_checks`, `Ctx::fresh_checks`), set
     /// aside so that a rollback keeps them with the functions; run with the others.
@@ -337,7 +334,9 @@ impl Ctx<'_> {
         if (sources.iter()).any(|s| !matches!(self.ty.kind(*s), TyKind::Adt(..))) {
             return true;
         }
-        (0..self.info.len()).any(|i| {
+        // The interfaces of the modules the program has: by units, std's unit holds every module.
+        let ifaces = crate::body::lazy_std::defs_of(self, crate::units::kind::IFACE);
+        ifaces.into_iter().any(|i| {
             let iface = DefId(i as u32);
             self.iface(iface).is_some_and(|x| !x.methods.is_empty())
                 && (sources.iter()).any(|s| match self.ty.kind(*s) {
@@ -683,8 +682,8 @@ impl Ctx<'_> {
             .collect();
         self.note_setters(index, srcs);
         self.note_method_sources(index, msrcs);
-        // The dispatch groups gain the new methods (`throws/groups.rs`): built again on next use.
-        self.groups = None;
+        // The dispatch groups gain the new methods (`throws/groups.rs`).
+        self.groups_gain(index);
         index
     }
 }

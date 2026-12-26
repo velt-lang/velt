@@ -25,8 +25,13 @@ export function anyIsRegExp(p: any): bool {
 /** The `TypeError` of `method` for a regular expression without the `g` flag. */
 function needsGlobal(p: any, method: string) {
   if (anyIsRegExp(p) && !p.global) {
-    panic(`TypeError: String.prototype.${method} called with a non-global RegExp argument`);
+    panic(`TypeError: ${anyNeedsGlobalError(method)}`);
   }
+}
+
+/** Its message. */
+export function anyNeedsGlobalError(method: string): string {
+  return `String.prototype.${method} called with a non-global RegExp argument`;
 }
 
 /** `s.replace(p, w)` for a pattern object `p`, `null` when it is none. */

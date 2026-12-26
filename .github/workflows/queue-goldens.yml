@@ -18,13 +18,18 @@
 # `VELT_WASM_SHARD=<i>/<n>`, `WASM_SHARDS` in os.rs): on a 4-vCPU Windows runner they take about
 # 45 minutes in one job. `goldens: false` (the nightly) leaves the goldens out and runs only those.
 #
+# With `units_shards`, the `units-shard` jobs also run goldens from std's unit on disk, which each
+# job makes itself (`--part units`, `VELT_UNITS_SHARD`): `sample`, a train's one job per OS, the
+# goldens the unit changes most and a day's sixteenth of the others with async code; `<i>/<n>`,
+# the nightly's, every golden.
+#
 # A test binary has the build's absolute paths compiled in, so a shard unpacks it into a
 # checkout at the same path: the workspace (or on Windows the Dev Drive copy) of every runner of
 # an OS is at the same path, and xtask stops with an error if it is not.
 #
 # It fails closed: the build job fails unless `shards` is exactly ["1/n", …, "n/n"] with n >= 1
 # (an OS without an entry in GOLDEN_SHARDS gets `null`, which would otherwise skip every shard),
-# and `wasm_shards` is `[]` or such a list, and the `goldens` job fails unless the build and every
+# and `wasm_shards` is `[]` or such a list, `units_shards` `[]`, `["sample"]` or such a list, and the `goldens` job fails unless the build and every
 # shard it was given succeeded, so the caller's result is never a success with goldens skipped.
 name: queue-goldens
 
@@ -54,6 +59,12 @@ on:
           `pr-golden`). `[]`: the golden shards run it on their share.
         type: string
         default: "[]"
+      units_shards:
+        description: >-
+          The goldens from std's unit on disk, a JSON list of VELT_UNITS_SHARD values: `["sample"]`,
+          or every golden in shards; `[]` runs none.
+        type: string
+        default: "[]"
       fast:
         description: >-
           The goldens in debug mode only (`--fast`), as a pull request checks them; the queue and
@@ -61,7 +72,7 @@ on:
         type: boolean
         default: false
       goldens:
-        description: Run the goldens (false runs only the WebAssembly goldens).
+        description: Run the goldens (false runs only the `wasm_shards` and `units_shards`).
         type: boolean
         default: true
       zig:
@@ -157,6 +168,7 @@ jobs:
           SHARDS: ${{ inputs.goldens && inputs.shards || '' }}
           WASM_SHARDS: ${{ inputs.wasm_shards }}
           IDENTITY_SHARDS: ${{ inputs.identity_shards }}
+          UNITS_SHARDS: ${{ inputs.units_shards }}
         run: |
           covers='type == "array" and length > 0 and
               (length as $n | map(split("/") | map(tonumber)) == [range(1; $n + 1) | [., $n]])'
@@ -185,7 +197,14 @@ jobs:
             fi
             parts=${parts:+$parts,}wasm
           fi
-          [ -n "$parts" ] || { echo "::error::neither goldens nor WebAssembly goldens to run"; exit 1; }
+          if [ "$UNITS_SHARDS" != '[]' ]; then
+            if [ "$UNITS_SHARDS" != '["sample"]' ] && ! jq -e "$covers" <<< "$UNITS_SHARDS" > /dev/null 2>&1; then
+              echo "::error::the goldens from std's unit are neither a sample nor 1/n to n/n (got: $UNITS_SHARDS)"
+              exit 1
+            fi
+            parts=${parts:+$parts,}units
+          fi
+          [ -n "$parts" ] || { echo "::error::no goldens of any kind to run"; exit 1; }
           echo "parts=$parts" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
@@ -194,7 +213,7 @@ jobs:
       # `check` downloads the zig the goldens need where VELT_ZIG names none, which took 700 s of a
       # macOS build when ziglang.org was slow (2026-12-23).
       - uses: ./.github/actions/zig
-        if: inputs.zig && inputs.goldens
+        if: inputs.zig && (inputs.goldens || inputs.units_shards != '[]')
         with:
           working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
       - name: cargo xtask check --full --part ${{ steps.parts.outputs.parts }} --pack golden.tar
@@ -418,10 +437,76 @@ jobs:
         with:
           job: identity shard ${{ matrix.shard }} (${{ inputs.os }})
 
+  # Goldens built from std's unit on disk, as a user's debug builds are once `velt cache warm` has
+  # made it. The job makes the unit with the velt it tests, never takes one from a cache: another
+  # commit's could hide what this one breaks. The test counts the goldens that took the unit and
+  # fails for one that should have and did not (crates/veltc/tests/golden_units).
+  units-shard:
+    needs: build
+    if: inputs.units_shards != '[]'
+    name: units shard ${{ matrix.shard }}
+    strategy:
+      fail-fast: ${{ inputs.fail-fast && !startsWith(github.ref_name, 'train-') }}
+      matrix:
+        shard: ${{ fromJSON(inputs.units_shards) }}
+    runs-on: ${{ inputs.os }}
+    # The sample is a few minutes' work after the setup; a quarter of every golden takes longer.
+    timeout-minutes: ${{ matrix.shard == 'sample' && 30 || 120 }}
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      # Kept when the job fails, for the nightly's `golden-units-report`
+      # (scripts/golden-units-failures.py): it says so until the goldens run.
+      - name: a log until the goldens run
+        shell: bash
+        env:
+          SHARD: ${{ matrix.shard }}
+          OS: ${{ inputs.os }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/units"
+          log="$RUNNER_TEMP/units/units-$OS-${SHARD/\//of}.log"
+          echo "UNITS_LOG=$log" >> "$GITHUB_ENV"
+          echo "golden-units ($OS $SHARD) failed before its goldens ran: the run's log has the failed step." > "$log"
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: goldens-${{ inputs.os }}
+          path: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
+      - uses: ./.github/actions/zig
+        if: inputs.zig
+        with:
+          working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
+      - name: cargo xtask check --full --part units --archive golden.tar
+        shell: bash
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
+        env:
+          VELT_UNITS_SHARD: ${{ matrix.shard }}
+          VELT_GOLDEN_TIMEOUT: ${{ startsWith(inputs.os, 'macos') && '300' || '180' }}
+        run: |
+          set -o pipefail
+          export VELT_GOLDEN_REPORT="$GITHUB_STEP_SUMMARY"
+          cargo xtask check --full --part units --archive golden.tar ${{ inputs.fast && '--fast' || '' }} 2>&1 | tee "$UNITS_LOG"
+      - name: keep the log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: golden-units-${{ inputs.os }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/units
+          if-no-files-found: ignore
+          overwrite: true
+      - if: failure() && inputs.fail-fast
+        uses: ./.github/actions/fail-fast
+        with:
+          job: units shard ${{ matrix.shard }} (${{ inputs.os }})
+
   # The result the caller sees: success only when the build and every shard it was given
   # succeeded (a skipped shard matrix that should have run is a failure, not a pass).
   goldens:
-    needs: [build, shard, wasm-shard, identity-shard]
+    needs: [build, shard, wasm-shard, identity-shard, units-shard]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -433,7 +518,7 @@ jobs:
         env:
           RESULTS: >-
             ${{ needs.build.result }} ${{ needs.shard.result }} ${{ needs.wasm-shard.result }}
-            ${{ needs.identity-shard.result }}
+            ${{ needs.identity-shard.result }} ${{ needs.units-shard.result }}
         run: |
           case " $RESULTS " in *" cancelled "*) c=true ;; *) c=false ;; esac
           echo "cancelled=$c" >> "$GITHUB_OUTPUT"
@@ -443,12 +528,15 @@ jobs:
           SHARDS: ${{ needs.shard.result }}
           WASM_SHARDS: ${{ needs.wasm-shard.result }}
           IDENTITY_SHARDS: ${{ needs.identity-shard.result }}
+          UNITS_SHARDS: ${{ needs.units-shard.result }}
           GOLDENS: ${{ inputs.goldens }}
           WASM: ${{ inputs.wasm_shards != '[]' }}
           IDENTITY: ${{ inputs.identity_shards != '[]' }}
+          UNITS: ${{ inputs.units_shards != '[]' }}
         run: |
-          echo "build: $BUILD, shards: $SHARDS, wasm shards: $WASM_SHARDS, identity shards: $IDENTITY_SHARDS"
+          echo "build: $BUILD, shards: $SHARDS, wasm shards: $WASM_SHARDS, identity shards: $IDENTITY_SHARDS, units shards: $UNITS_SHARDS"
           [ "$BUILD" = success ] || exit 1
           [ "$GOLDENS" != true ] || [ "$SHARDS" = success ] || exit 1
           [ "$WASM" != true ] || [ "$WASM_SHARDS" = success ] || exit 1
           [ "$IDENTITY" != true ] || [ "$IDENTITY_SHARDS" = success ] || exit 1
+          [ "$UNITS" != true ] || [ "$UNITS_SHARDS" = success ] || exit 1

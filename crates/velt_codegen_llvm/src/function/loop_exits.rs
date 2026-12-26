@@ -376,8 +376,8 @@ fn term_operands(t: &Terminator, read: &mut impl FnMut(&Operand)) {
         | Terminator::Switch { value: a, .. }
         | Terminator::Return(a) => read(a),
         Terminator::Call { callee, args, .. } => {
-            if let Callee::Ptr { target, .. } = callee {
-                read(target);
+            if let Callee::Ptr(through) = callee {
+                read(&through.target);
             }
             args.iter().for_each(read);
         }

@@ -85,7 +85,7 @@ impl Cx<'_> {
                 [m] => m,
                 // Sema made this instance's type where the program has one, and its union with it.
                 _ => {
-                    let u = *self.hir.union_shapes().get(&rest)?;
+                    let u = self.concrete_union(&rest)?;
                     self.intern(TyKind::Adt(u, vec![]))
                 }
             };
@@ -93,8 +93,8 @@ impl Cx<'_> {
         }
         members.sort_by_key(|t| t.0);
         let t = self.intern(TyKind::Adt(d, args.to_vec()));
-        Some(match self.hir.union_shapes().get(&members) {
-            Some(&u) => self.intern(TyKind::Adt(u, vec![])),
+        Some(match self.concrete_union(&members) {
+            Some(u) => self.intern(TyKind::Adt(u, vec![])),
             None => *self.anon.union_reps.entry(members).or_insert(t),
         })
     }
@@ -112,7 +112,7 @@ impl Cx<'_> {
     fn union_twin(&self, d: DefId, mut payloads: Vec<TyId>) -> Option<DefId> {
         payloads.sort_by_key(|t| t.0);
         payloads.dedup();
-        let twin = *self.hir.union_shapes().get(&payloads)?;
+        let twin = self.concrete_union(&payloads)?;
         let variants = |d: DefId| match self.hir.def(d) {
             hir::Def::Enum(e) => e.variants.len(),
             _ => 0,

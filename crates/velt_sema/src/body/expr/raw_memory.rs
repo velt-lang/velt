@@ -180,6 +180,12 @@ impl FnCx<'_, '_> {
             ) => {
                 // A promise or a generator is no number: async functions and generators fail
                 // the result's check.
+                let throws = match crate::throws::common::common().types {
+                    // Its type says nothing: the function itself does (`Ctx::called_by_c`).
+                    true => self.cx.ty.never,
+                    false => throws,
+                };
+                self.cx.called_by_c(*d, f.span);
                 let info = self.cx.fn_info(*d);
                 let plain = targs.is_empty() && info.owner.is_none() && info.extern_sig.is_none();
                 plain

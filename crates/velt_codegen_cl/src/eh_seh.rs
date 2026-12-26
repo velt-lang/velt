@@ -222,9 +222,9 @@ pub(crate) fn stop_unwind<M: Module>(
 }
 
 /// Whether `module`'s `velt_eh_try` is this one: an object for Windows x64.
-pub(crate) fn applies<M: Module>(module: &M) -> bool {
-    let triple = module.isa().triple().to_string();
-    eh::Catching::of_triple(&triple) == eh::Catching::Seh && crate::tls::native(module)
+pub(crate) fn applies(isa: &dyn cranelift_codegen::isa::TargetIsa) -> bool {
+    let triple = isa.triple().to_string();
+    eh::Catching::of_triple(&triple) == eh::Catching::Seh && crate::tls::native(isa)
 }
 
 #[cfg(test)]
