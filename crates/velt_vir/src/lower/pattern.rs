@@ -81,11 +81,19 @@ impl FnLower<'_, '_> {
     /// `place.f` does (`proxy_read_at`; the value is borrowed from a slot of the scope).
     fn pat_field(&mut self, place: &Place, ty: TyId, index: u32) -> Place {
         self.cx.note_proxy_read(ty, index);
-        if !self.cx.proxiable(ty) || self.is_unit_field(ty, index) {
+        if !self.cx.proxiable(ty) {
             return self.field_place(place, ty, index);
         }
         let hop = self.retained_hop(place, ty);
         let ptr = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(hop)));
+        // One of no size, a literal type's (`{ kind: "a" }`) or a `void`: nothing to load.
+        if self.is_unit_field(ty, index) {
+            let (name, _) = self.proxy_field(ty, index);
+            if !name.starts_with('#') {
+                self.proxy_unit_read_at(&ptr, &name);
+            }
+            return self.unguarded_field_place(place, ty, index);
+        }
         self.proxy_read_at(&ptr, ty, index)
     }
 
@@ -246,7 +254,7 @@ impl FnLower<'_, '_> {
             TyKind::Adt(..) => Ty::U32,
             k => ice(format_args!("variant pattern on {k:?}")),
         };
-        let t = Operand::Copy(proj(place, Proj::Field(0)));
+        let t = self.union_tag(place);
         let ok = self.cmp(BinOp::Eq, t, cint(v as i128, tag));
         self.cond_jump(ok, fail);
         for (k, p) in args.iter().enumerate() {

@@ -164,6 +164,15 @@ impl Carried {
         }
     }
 
+    /// The version `sess` built is not taken in, as it takes std's hook library
+    /// (`driver::decline_library`): the next attempt checks cold, and `changed` is what this one
+    /// changed of the running version.
+    fn without_library(&mut self, running: velt_vir::CountedSeed, changed: Changed) {
+        self.seed = Some(running);
+        (self.kept, self.kept_lowering, self.dev_program) = (None, None, None);
+        self.ahead.stays(changed);
+    }
+
     /// The version `sess` built, `program`, is not taken in: the next save changes only some of
     /// its functions all the same, and `changed` is what it changed of the running one.
     fn keep_untaken(&mut self, sess: &mut Session, program: Program, changed: Changed) {
@@ -233,18 +242,29 @@ fn reload(
         if let Some(done) = attempt(session, opts, flags, carried, (changed, last), load) {
             return done;
         }
-        if flags.verbose {
-            crate::style::line(format_args!("velt dev: the files changed meanwhile: again"));
-        }
     }
     unreachable!("ICE: the last attempt is always taken")
 }
+
+/// No answer yet ([`attempt`]): the reload is built again, and `-v` (`verbose`) says `why`.
+fn again(verbose: bool, why: &str) -> Option<Reloaded> {
+    if verbose {
+        crate::style::line(format_args!("velt dev: {why}: again"));
+    }
+    None
+}
+
+/// Why a reload is built again: a file it read holds another text now.
+const CHANGED_MEANWHILE: &str = "the files changed meanwhile";
+/// Why a reload is built again: it takes the hook library, and would restart the program.
+const LIBRARY_RESTARTS: &str = "with std's prebuilt hook library the program would restart";
 
 /// How often a reload is built again because its sources changed meanwhile.
 const ATTEMPTS: usize = 10;
 
 /// [`reload`] once, with `load` taking in what the new version needs after it built (its C
-/// libraries). `None`: it read files that were still being written, and the running program was not
+/// libraries). `None`: it read files that were still being written, or took the hook library where
+/// that would restart the program (`driver::decline_library`), and the running program was not
 /// touched; never with `last` (the files seen to change, and whether to take them as they are).
 fn attempt(
     session: &mut DevSession,
@@ -337,6 +357,14 @@ fn attempt(
                 }
             }
             Ok(None) => {
+                // A cold build takes long: not for a file that is being written.
+                #[cfg(test)]
+                settled::refused();
+                if !last && settled::unsettled(&sess, began, &missing) {
+                    carried.seed = Some(running);
+                    carried.dev_program = unused;
+                    return None;
+                }
                 if verbose {
                     whole = sess.warm_refused.take().unwrap_or_default();
                     crate::style::line(format_args!("velt dev: the cold front end: {whole}"));
@@ -421,16 +449,16 @@ fn attempt(
         Err(err) => {
             carried.seed = Some(running);
             if !last && settled::unsettled(&sess, began, &missing) {
-                return None;
+                return again(verbose, CHANGED_MEANWHILE);
             }
             report(&sess, verbose);
             failure_code(&err);
             return Some(Reloaded::Failed {
-                files: files_read(&sess, opts),
+                files: files_read(&sess, opts, carried),
             });
         }
     };
-    let again = || {
+    let overtaken = || {
         settled::torn(&sess, began)
             || (changed.is_some() && settled::unsettled(&sess, began, &missing))
     };
@@ -438,19 +466,23 @@ fn attempt(
     // the files read tell the supervisor that there is more. So a value that is dragged, a save
     // every few milliseconds, is seen on its way.
     let whole_save = sess.literals_only && !ahead && changed.is_none();
-    if !last && !whole_save && again() {
+    if !last && !whole_save && overtaken() {
         carried.seed = Some(running);
         carried.keep_untaken(&mut sess, program, changes);
-        return None;
+        return again(verbose, CHANGED_MEANWHILE);
     }
     if verbose {
         let said = lowered(&program, sess.dev_changed.as_deref(), &whole);
         crate::style::line(format_args!("velt dev: {said}"));
     }
+    if changed.is_some() && !last && driver::decline_library() {
+        carried.without_library(running, changes);
+        return again(verbose, LIBRARY_RESTARTS);
+    }
     if let Some(reason) = changed {
         carried.seed = next;
         report(&sess, verbose);
-        let files = files_read(&sess, opts);
+        let files = files_read(&sess, opts, carried);
         return Some(Reloaded::Restart { reason, files });
     }
     step(Step::Swapping);
@@ -475,7 +507,15 @@ fn attempt(
     if restarts && !last && settled::unsettled(&sess, began, &missing) {
         carried.seed = Some(running);
         carried.keep_untaken(&mut sess, program, changes);
-        return None;
+        return again(verbose, CHANGED_MEANWHILE);
+    }
+    if restarts && !last && driver::decline_library() {
+        carried.without_library(running, changes);
+        return again(verbose, LIBRARY_RESTARTS);
+    }
+    // A warm one has std's modules where the check it builds on has them.
+    if !warm && matches!(outcome, Ok(Reload::Swapped { .. })) {
+        driver::library_runs();
     }
     carried.seed = next;
     if verbose && !session.made_again().is_empty() {
@@ -497,7 +537,7 @@ fn attempt(
     sess.record_details("jit", &steps);
     report(&sess, verbose);
     // Not before the swap: the new code doesn't wait for it.
-    let files = files_read(&sess, opts);
+    let files = files_read(&sess, opts, carried);
     Some(match outcome {
         Ok(Reload::Swapped { functions }) => Reloaded::Swapped { functions, files },
         Ok(Reload::Restart(reason)) => Reloaded::Restart { reason, files },
@@ -534,16 +574,19 @@ fn lowered(program: &velt_vir::vir::Program, changed: Option<&[usize]>, whole: &
     )
 }
 
-/// The files the build of `sess` read, for the supervisor to watch.
-fn files_read(sess: &Session, opts: &BuildOptions) -> Vec<ReadFile> {
+/// The files the build of `sess` read, for the supervisor to watch, and those of the hook library
+/// that the check the next reload starts from has: this build may have failed before it looked at
+/// them.
+fn files_read(sess: &Session, opts: &BuildOptions, carried: &Carried) -> Vec<ReadFile> {
     let mut files = super::read_files(sess);
     let named = source_files(opts.packages.as_ref()).into_iter();
     files.extend(named.map(Into::into));
-    files.extend(
-        crate::driver::prebuilt_library_files()
-            .into_iter()
-            .map(Into::into),
-    );
+    let mut library = crate::driver::prebuilt_library_entries();
+    library.extend(carried.kept.iter().flat_map(|k| k.library_files.clone()));
+    library.sort_unstable();
+    library.dedup();
+    let library = crate::driver::prebuilt_library_files(&library).into_iter();
+    files.extend(library.map(Into::into));
     files
 }
 

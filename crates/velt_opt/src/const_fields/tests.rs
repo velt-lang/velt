@@ -24,7 +24,7 @@ fn indirect_calls(f: &Function) -> usize {
             matches!(
                 b.term,
                 Terminator::Call {
-                    callee: Callee::Ptr { .. },
+                    callee: Callee::Ptr(_),
                     ..
                 }
             )
@@ -84,11 +84,7 @@ fn closure_program(mutate: bool) -> Program {
     }
     fb.assign(b2, code, Rvalue::Use(copy_place(through(f, clo, 0))));
     fb.assign(b2, env, Rvalue::Use(copy_place(through(f, clo, 1))));
-    let callee = Callee::Ptr {
-        target: copy_local(code),
-        params: vec![Ty::Ptr, Ty::I64],
-        ret: Ty::I64,
-    };
+    let callee = Callee::ptr(copy_local(code), vec![Ty::Ptr, Ty::I64], Ty::I64);
     let b3 = fb.call(b2, callee, vec![copy_local(env), copy_local(x)], Some(y));
     fb.assign(b3, xm, bin(BinOp::Sub, copy_local(x), int(1, Ty::I64)));
     let b4 = fb.call(
@@ -310,11 +306,7 @@ fn call_closure(
     let (code, env, r) = (fb.local(Ty::Ptr), fb.local(Ty::Ptr), fb.local(Ty::I64));
     fb.assign(b, code, Rvalue::Use(copy_place(through(f, clo, 0))));
     fb.assign(b, env, Rvalue::Use(copy_place(through(f, clo, 1))));
-    let callee = Callee::Ptr {
-        target: copy_local(code),
-        params: vec![Ty::Ptr, Ty::I64],
-        ret: Ty::I64,
-    };
+    let callee = Callee::ptr(copy_local(code), vec![Ty::Ptr, Ty::I64], Ty::I64);
     (fb.call(b, callee, vec![copy_local(env), x], Some(r)), r)
 }
 
@@ -434,11 +426,7 @@ fn optional_closure_program(other: bool) -> Program {
     };
     fb.assign(b3, code, Rvalue::Use(copy_place(path(0))));
     fb.assign(b3, env, Rvalue::Use(copy_place(path(1))));
-    let callee = Callee::Ptr {
-        target: copy_local(code),
-        params: vec![Ty::Ptr, Ty::I64],
-        ret: Ty::I64,
-    };
+    let callee = Callee::ptr(copy_local(code), vec![Ty::Ptr, Ty::I64], Ty::I64);
     let b4 = fb.call(b3, callee, vec![copy_local(env), copy_local(n)], Some(d));
     fb.assign(b4, s, bin(BinOp::Add, copy_local(r), copy_local(d)));
     fb.ret(b4, copy_local(s));
@@ -547,7 +535,7 @@ fn every_closure_argument_is_specialized_down_the_recursion() {
 
 /// Comparisons of a closure's env with null (`fnCapturesNothing` lowered).
 fn env_null_tests(p: &Program) -> usize {
-    let null = Operand::Const(Const::Int(0), Ty::Ptr);
+    let null = Operand::Const(Const::int(0), Ty::Ptr);
     p.funcs
         .iter()
         .flat_map(|f| f.blocks.iter().flat_map(|b| &b.stmts))
@@ -567,7 +555,7 @@ fn probe_func(pb: &mut ProgramBuilder, clo: AggId, export: bool) -> FuncId {
     let b0 = fb.block();
     let (b1, y) = call_closure(&mut fb, b0, f, clo, copy_local(x));
     fb.assign(b1, env, Rvalue::Use(copy_place(through(f, clo, 1))));
-    let null = Operand::Const(Const::Int(0), Ty::Ptr);
+    let null = Operand::Const(Const::int(0), Ty::Ptr);
     fb.assign(b1, c, bin(BinOp::Eq, copy_local(env), null));
     let (yes, no) = (fb.block(), fb.block());
     fb.branch(b1, c, yes, no);
@@ -601,7 +589,7 @@ fn probe_program(captures: bool) -> Program {
     } else {
         let f = fb.local(Ty::Agg(clo));
         let code = Operand::Const(Const::Func(inc), Ty::Ptr);
-        let null = Operand::Const(Const::Int(0), Ty::Ptr);
+        let null = Operand::Const(Const::int(0), Ty::Ptr);
         fb.assign(b, f, Rvalue::Aggregate(clo, vec![code, null]));
         f
     };

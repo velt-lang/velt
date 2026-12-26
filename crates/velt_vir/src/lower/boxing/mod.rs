@@ -24,9 +24,12 @@ mod locks;
 mod module_reach;
 mod notes;
 mod reads_built;
+mod recursive;
 pub(in crate::lower) mod refs;
 mod replay;
 mod seed;
+mod seed_envs;
+mod seed_made;
 mod set_kinds;
 mod shapes;
 mod told;
@@ -35,6 +38,7 @@ mod tuples;
 mod weak;
 
 use crate::lower::fresh_fns::FnKey;
+use crate::lower::record;
 use crate::vir::FuncId;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -44,6 +48,7 @@ use super::ask::{Known, Set, Sorted};
 use super::tell::{Note, Notes, Table};
 use super::whole::Whole;
 use super::Cx;
+use recursive::recursive_objects;
 
 pub(super) use cycles_keys::CycleKey;
 pub(super) use kinds::ShareKind;
@@ -64,7 +69,7 @@ pub(super) struct Boxing {
     pub(super) boxes: Set<TyId>,
     /// Types of values borrowed in place inside a counted object: a pointer to one may have
     /// other owners, so params of these types are never `noalias`.
-    interior: Set<TyId>,
+    pub(super) interior: Set<TyId>,
     /// Interface types whose values are compared by identity: an object type converted to one
     /// is counted, so the interface value points at the object itself (`make_dyn`).
     identity_dyns: Set<TyId>,
@@ -197,7 +202,7 @@ pub(super) struct Boxing {
     /// The function types values held as `any` have, of those a closure calling one of them looks
     /// for (any_same_fn.rs). Empty in a program where none is held.
     pub(super) direct_fns: Set<TyId>,
-    /// In a program with weak references: the closures of the program by the key of the
+    /// In a program with weak references or the cycle collector: the closures of the program by the key of the
     /// function type they were made at, whose environments the trace glue looks into
     /// (glue/trace_env.rs). Empty in every other program.
     pub(super) env_traced: Known<EnvTraced>,
@@ -302,13 +307,33 @@ impl Boxing {
         a == *next
     }
 
+    /// Does `next` differ in no more than the types borrowed inside a counted object?
+    pub(in crate::lower) fn same_but_interior(&self, next: &Boxing) -> bool {
+        let mut a = self.clone();
+        a.interior.clone_from(&next.interior);
+        a == *next
+    }
+
+    /// No type is known to be borrowed inside a counted object (`VELT_LOWER_LATE_INTERIOR`).
+    pub(in crate::lower) fn forget_interior(&mut self) {
+        self.interior = Set::default();
+    }
+
+    /// The types `next` has among those and this set lacks.
+    pub(in crate::lower) fn new_interior(&self, next: &Boxing) -> Vec<TyId> {
+        let new = |t: &&TyId| !self.interior.contains(*t);
+        let all = next.interior.all(record::between());
+        all.filter(new).copied().collect()
+    }
+
     pub(super) fn initial(hir: Whole<'_>) -> Boxing {
-        let mut recursive = recursive_objects(hir);
+        let o = record::between();
+        let mut recursive = recursive_objects(hir, o);
         // A class whose dispose hook may keep `this` is counted: its drop gives the hook a
         // reference of its own (glue/dispose_keeps.rs).
-        let mut roots = super::type_kinds::keeping_roots(hir);
+        let mut roots = super::type_kinds::keeping_roots(hir, o);
         let mut boxes = FxHashSet::default();
-        for &t in hir.counted_objects().all() {
+        for &t in hir.counted_objects().all(o) {
             match hir.types().kind(t) {
                 // One an assignment holds while its array moves it (sema's `replaced_holders`).
                 TyKind::Adt(d, _) if matches!(hir.def(*d), hir::Def::Adt(a) if a.kind == AdtKind::Class) =>
@@ -327,7 +352,7 @@ impl Boxing {
             boxes.insert(t);
         }
         Boxing {
-            any_call_keys: hir.any_call_names().all().iter().cloned().collect(),
+            any_call_keys: hir.any_call_names().all(o).iter().cloned().collect(),
             recursive: recursive.into(),
             boxes: boxes.into_iter().collect(),
             roots: roots.into(),
@@ -345,56 +370,6 @@ pub(super) fn hir_class_root(hir: Whole<'_>, mut d: DefId) -> DefId {
         }
     }
     d
-}
-
-/// Object types (anonymous ones, which field-only interfaces are by now) that reach themselves
-/// through fields stored inline: nested object types, nullable values, tuples and union
-/// payloads, not arrays, classes or other pointers.
-fn recursive_objects(hir: Whole<'_>) -> FxHashSet<DefId> {
-    let objects: Vec<DefId> = (0..hir.all_defs().len() as u32)
-        .map(DefId)
-        .filter(|d| matches!(hir.def(*d), hir::Def::Adt(a) if a.kind == AdtKind::Anon))
-        .collect();
-    objects
-        .into_iter()
-        .filter(|&d| {
-            let mut seen = FxHashSet::default();
-            fields_of(hir, d)
-                .into_iter()
-                .any(|t| reaches(hir, t, d, &mut seen))
-        })
-        .collect()
-}
-
-fn fields_of(hir: Whole<'_>, d: DefId) -> Vec<TyId> {
-    match hir.def(d) {
-        hir::Def::Adt(a) if a.kind != AdtKind::Class => a.fields.iter().map(|f| f.ty).collect(),
-        hir::Def::Enum(e) => e.variants.iter().flat_map(|v| v.payload.clone()).collect(),
-        _ => vec![],
-    }
-}
-
-/// Does a value of type `t` hold a `target` inline?
-fn reaches(hir: Whole<'_>, t: TyId, target: DefId, seen: &mut FxHashSet<TyId>) -> bool {
-    if !seen.insert(t) {
-        return false;
-    }
-    match hir.types().kind(t) {
-        TyKind::Adt(d, args) => {
-            // A class's type arguments are behind its pointer (`Map<string, G>`): not walked,
-            // so `seen` holds only types reached inline.
-            *d == target
-                || matches!(hir.def(*d), hir::Def::Adt(a) if a.kind != AdtKind::Class)
-                    && args.iter().any(|a| reaches(hir, *a, target, seen))
-                || fields_of(hir, *d)
-                    .into_iter()
-                    .any(|f| reaches(hir, f, target, seen))
-        }
-        TyKind::Option(x, _) => reaches(hir, *x, target, seen),
-        TyKind::Tuple(ts) => ts.iter().any(|x| reaches(hir, *x, target, seen)),
-        TyKind::Result(a, b) => reaches(hir, *a, target, seen) || reaches(hir, *b, target, seen),
-        _ => false,
-    }
 }
 
 /// What a lowering pass observed (see the module docs).
@@ -502,7 +477,7 @@ pub(super) struct Facts {
     /// Concrete types an `any` table was built for: the types dynamic values hold.
     pub(super) dyn_types: Notes<TyId>,
     /// Those of them a value is held at, not only compared with (`Cx::vtable_compared`).
-    pub(super) dyn_held: Notes<TyId>,
+    pub(in crate::lower) dyn_held: Notes<TyId>,
     /// The function types looked for in values held as `any` (`Boxing::direct_fns`).
     fns_asked: Notes<TyId>,
     /// Concrete types converted to `object` straight from a typed value.
@@ -552,11 +527,11 @@ pub(super) struct Facts {
     pub(super) gens_ask: Notes<DefId>,
     /// Closure environments built, `(key, closure, type arguments)`: the key is the function
     /// type the closure was made at (cycles_keys.rs; `None`: a generic closure's own type).
-    pub(super) closure_envs: Notes<(Option<CycleKey>, DefId, Vec<TyId>)>,
+    pub(in crate::lower) closure_envs: Notes<(Option<CycleKey>, DefId, Vec<TyId>)>,
     /// `(interface, implementation index, concrete type)` of the implementation tables built:
     /// read by the cycle analysis (cycles.rs) and, in a program with weak references, by the
     /// trace glue of interface values (glue/trace.rs).
-    pub(super) iface_impls: Notes<(DefId, u32, TyId)>,
+    pub(in crate::lower) iface_impls: Notes<(DefId, u32, TyId)>,
     /// Where values of each type are made (`new`, literals, closures), recorded only for
     /// `VELT_DEBUG_COUNTED` (cycles_sites.rs).
     pub(super) alloc_sites: Notes<(TyId, velt_common::Span)>,
@@ -660,7 +635,7 @@ impl Cx<'_> {
         // The array type of a field a constructor may leave unset is counted: only a boxed
         // array's slot holds the `undefined` box, which the program's tests of it find
         // (undefined_array.rs), whether or not the program shares such an array.
-        work.extend(self.undefined_array_types());
+        work.extend(self.undefined_array_types(record::between()));
         // A weak key of type `object` (issue #926) is any dynamic value's object: each type
         // dynamic values hold is counted, so its data pointer is the object itself.
         next.weak_object |= self.facts.weak_object.get();
@@ -672,7 +647,7 @@ impl Cx<'_> {
                 false => &self.facts.object_types,
             };
             next.dyn_types.extend(reach.iter().copied());
-            work.extend(next.dyn_types.all().copied());
+            work.extend(next.dyn_types.all(record::between()).copied());
         }
         let mut seen = FxHashSet::default();
         loop {
