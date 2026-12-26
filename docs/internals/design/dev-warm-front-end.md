@@ -222,7 +222,8 @@ positions (`LiteralEdit::apply`) and is lowered again for the edited files, with
 making anew what lowering knows of the whole program.
 
 A literal counts only where its value goes to the running program and nowhere else: an operand, a
-value assigned, returned, stored or printed, an argument of one of the program's own functions.
+value assigned, returned, stored or printed, an argument of one of the program's own functions or
+classes, a member of a union. A text between tags is one like a text in quotes.
 Not a key, an index, a pattern, a format, or an argument of std's functions; and one whose type
 changes with it (a literal type) makes another body. The bodies are compared by their whole text,
 without the free literals and positions, so whatever else differs takes the way above. So does

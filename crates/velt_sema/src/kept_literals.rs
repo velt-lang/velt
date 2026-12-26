@@ -22,7 +22,8 @@
 //! function's.
 //!
 //! **Positions.** A literal of another length moves what follows it in the body: every position
-//! in the old body is paired with the new body's, which the finished body then gets.
+//! in the old body is paired with the new body's, which the finished body then gets. A position is
+//! also in the names of hidden locals (`<chain@1204>`).
 
 use rustc_hash::FxHashMap;
 
@@ -144,6 +145,17 @@ pub struct LiteralEdit {
     spans: FxHashMap<Span, Span>,
     /// By where it was and the value it had.
     lits: Vec<(Span, Lit, Lit)>,
+    /// Where the edited functions were.
+    at: FxHashMap<DefId, Span>,
+}
+
+/// The parts of a hidden local's name around the place in the source it is made for
+/// (`<chain@1204>`, `<assign@88:0>`).
+fn hidden_place(name: &str) -> Option<(&str, u32, &str)> {
+    let at = name.starts_with('<').then(|| name.find('@')).flatten()? + 1;
+    let digits = name[at..].find(|c: char| !c.is_ascii_digit())?;
+    let place = name[at..at + digits].parse().ok()?;
+    Some((&name[..at], place, &name[at + digits..]))
 }
 
 /// The bodies of `defs` in `cx`, with those of their closures; `None` when one has none.
@@ -246,6 +258,7 @@ fn between(
         fns: vec![],
         spans: FxHashMap::default(),
         lits: vec![],
+        at: old.iter().map(|(d, f)| (*d, f.span())).collect(),
     };
     // The functions of which a value or a position is another.
     let mut changed: Vec<(DefId, Span)> = vec![];
@@ -308,6 +321,30 @@ pub enum Reloaded {
 }
 
 impl LiteralEdit {
+    /// The name `name` of a local of a function that was at `was`, which has the place it is made for
+    /// in it ([`hidden_place`]), as the new body has it. `None`: the edit moved that place, and it
+    /// is not known where.
+    fn renamed(&self, name: &str, was: Span) -> Option<String> {
+        let Some((head, lo, tail)) = hidden_place(name) else {
+            return Some(name.to_string());
+        };
+        let place = Span { lo, hi: lo, ..was };
+        let now = match self.spans.get(&place) {
+            Some(now) => now.lo,
+            // One a pass made, not the check.
+            None => {
+                let starts = |(s, _): &(&Span, &Span)| s.file == was.file && s.lo == lo;
+                let mut found = self.spans.iter().filter(starts).map(|(_, n)| n.lo);
+                match found.next() {
+                    Some(now) => found.all(|n| n == now).then_some(now)?,
+                    None if was.lo <= lo && lo < was.hi => return None,
+                    None => lo,
+                }
+            }
+        };
+        Some(format!("{head}{now}{tail}"))
+    }
+
     /// Gives the finished program `p` the new values and positions. `Err`, and `p` as it was: it
     /// does not have the literals where the bodies had them (a pass copied or folded one).
     pub fn apply(&self, p: &mut Program) -> Result<(), String> {
@@ -326,9 +363,11 @@ impl LiteralEdit {
         };
         for (_, f) in &mut done {
             if let Body::Fn(f) = f {
+                let was = f.span;
                 put.span(&mut f.span);
                 for l in &mut f.body.locals {
                     put.span(&mut l.span);
+                    l.name = (self.renamed(&l.name, was)).ok_or("a hidden name was left")?;
                 }
             }
             f.visit(&mut put);
@@ -361,6 +400,15 @@ impl LiteralEdit {
         }
         let orders = p.literal_orders.iter_mut().map(|(s, _)| s);
         let arrows = p.arrow_defaults.iter_mut().map(|(s, ..)| s);
+        for (d, (_, all)) in &mut p.closure_changes {
+            if let (true, Some(was)) = (self.fns.contains(d), self.at.get(d)) {
+                for (name, _) in all {
+                    if let Some(now) = self.renamed(name, *was) {
+                        *name = now;
+                    }
+                }
+            }
+        }
         // Where a closure changes what it captured, which an error at run time says.
         let changes = p.closure_changes.values_mut().flat_map(|(_, all)| all);
         let changes = changes.map(|(_, s)| s);
@@ -456,7 +504,22 @@ impl Shape {
             }
         }
         let (lits, read_freely) = (free.lits, free.read);
-        let (text, spans) = cut_spans(&format!("{f:?}"))?;
+        // The names of hidden locals have a position in them.
+        let mut named = vec![];
+        if let Body::Fn(f) = &mut f {
+            for l in &mut f.body.locals {
+                if let Some((head, lo, tail)) = hidden_place(&l.name) {
+                    named.push(Span {
+                        lo,
+                        hi: lo,
+                        ..f.span
+                    });
+                    l.name = format!("{head}{tail}");
+                }
+            }
+        }
+        let (text, mut spans) = cut_spans(&format!("{f:?}"))?;
+        spans.extend(named);
         let known = |n: &str| {
             let end = n.find(')')?;
             Some(n[..end].parse::<usize>().ok()? < types)
@@ -515,6 +578,8 @@ impl Free<'_, '_> {
                 self.lits.push((e.span, std::mem::replace(l, blank)));
             }
             E::Global(d) => self.read.push(*d),
+            // As a member of a union (a text among an element's children).
+            E::Variant { args, .. } => args.iter_mut().for_each(|x| self.take(x)),
             E::WrapSome(x)
             | E::Upcast(x)
             | E::ToDyn { expr: x, .. }
@@ -524,6 +589,8 @@ impl Free<'_, '_> {
                 self.take(then);
                 self.take(els);
             }
+            // `??` among them.
+            E::Match { arms, .. } => arms.iter_mut().for_each(|a| self.take(&mut a.body)),
             E::Block(Block { value: Some(x), .. }) => self.take(x),
             _ => {}
         }
@@ -573,8 +640,15 @@ impl VisitMut for Free<'_, '_> {
                     args.iter_mut().for_each(|a| self.take(a));
                 }
             }
-            E::AdtLit { fields: xs, .. } | E::ArrayLit(xs) | E::Tuple(xs) => {
-                xs.iter_mut().for_each(|x| self.take(x));
+            E::AdtLit { fields: xs, .. }
+            | E::ArrayLit(xs)
+            | E::Tuple(xs)
+            | E::Variant { args: xs, .. } => xs.iter_mut().for_each(|x| self.take(x)),
+            E::New { def, args, .. } => {
+                let ctor = self.cx.adt(*def).and_then(|a| a.ctor);
+                if ctor.is_some_and(|c| self.own(c)) {
+                    args.iter_mut().for_each(|a| self.take(a));
+                }
             }
             _ => {}
         }
