@@ -4,6 +4,7 @@
 
 mod no_window;
 mod test_dir;
+mod unit_turn;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -74,7 +75,7 @@ fn starts(dir: &Path, output: &str) {
     assert!(said.contains(STARTED), "{output}: {said}");
 }
 
-/// Where a test's units go, and its turn ([`turn`]).
+/// Where a test's units go, and its turn ([`unit_turn::turn`]).
 struct Units(PathBuf, #[allow(dead_code)] std::fs::File);
 
 impl std::ops::Deref for Units {
@@ -84,30 +85,10 @@ impl std::ops::Deref for Units {
     }
 }
 
-/// How many of these tests work at once on the machine, whatever processes they are in: a maker takes
-/// about 900 MB beside the builds, and CI runs eight copies of this file together.
-const AT_ONCE: usize = 2;
-
-/// Waits for one of the turns; it ends with the file.
-fn turn() -> std::fs::File {
-    let of = |i: usize| {
-        let path = std::env::temp_dir().join(format!("velt-units-background-{i}.lock"));
-        std::fs::File::create(path).unwrap()
-    };
-    loop {
-        for file in (0..AT_ONCE).map(of) {
-            if file.try_lock().is_ok() {
-                return file;
-            }
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-}
-
 /// The test's directory with the program, and where its units go; `None` on a machine without the
 /// memory for a maker, which starts none.
 fn program(dir: &Path) -> Option<Units> {
-    let turn = turn();
+    let turn = unit_turn::turn();
     std::fs::write(dir.join("main.velt"), PROGRAM).unwrap();
     let units = velt_build_cache::Cache::new(&dir.join("cache"), u64::MAX).own_dir("std-unit");
     std::fs::create_dir_all(&units).unwrap();
