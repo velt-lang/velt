@@ -28,7 +28,7 @@ use super::Cx;
 
 /// The fields some code writes outside constructors.
 #[derive(Default, PartialEq, Eq)]
-struct Written {
+pub(super) struct Written {
     classes: FxHashSet<(DefId, String)>,
     /// Fields of object types and, through a write on such a view, of any class.
     plain: FxHashSet<String>,
@@ -44,14 +44,23 @@ struct Written {
 }
 
 /// The fields the program writes outside constructors (module docs).
-#[derive(Default, PartialEq, Eq)]
+#[derive(Default)]
 pub(super) struct FieldWrites {
     /// Any code.
-    all: Written,
+    pub(super) all: Written,
     /// Code that may run in a call of a function that isn't known (loose.rs).
-    loose: Written,
+    pub(super) loose: Written,
     /// Fields constructors write once others may see the object (ctor_writes.rs).
     pub(super) late: LateWrites,
+    /// What each definition does, by its number (field_scans.rs), which the rest is made of.
+    pub(super) scans: Vec<Scan>,
+}
+
+/// The same answers, whatever definitions they come from.
+impl PartialEq for FieldWrites {
+    fn eq(&self, other: &FieldWrites) -> bool {
+        self.all == other.all && self.loose == other.loose && self.late == other.late
+    }
 }
 
 /// A direct callee with the type arguments of a call (`Cx::callee_id`).
@@ -66,6 +75,7 @@ impl CalleeId {
 }
 
 /// A call of a function whose body is known.
+#[derive(PartialEq, Eq)]
 pub(super) struct Called {
     pub(super) def: DefId,
     pub(super) targs: Vec<TyId>,
@@ -74,7 +84,7 @@ pub(super) struct Called {
 }
 
 /// What one body does.
-#[derive(Default)]
+#[derive(Default, PartialEq, Eq)]
 pub(super) struct Scan {
     classes: Vec<(DefId, String)>,
     plain: Vec<String>,
@@ -107,13 +117,15 @@ pub(super) struct Scan {
     /// assigns, or changes the length of, something that holds one.
     pub(super) atomics: Option<bool>,
     /// `this` in a constructor: a write of a field of it is the field's first value.
-    ctor_this: Option<hir::LocalId>,
+    pub(super) ctor_this: Option<hir::LocalId>,
+    /// Of a definition: it may be a function that is only called by name (loose.rs).
+    pub(super) named: bool,
     /// How many more expressions are looked at, when that is limited (scope_stores.rs).
     pub(super) budget: Option<u32>,
 }
 
 impl Written {
-    fn add(&mut self, s: &Scan) {
+    pub(super) fn add(&mut self, s: &Scan) {
         self.classes.extend(s.classes.iter().cloned());
         self.plain.extend(s.plain.iter().cloned());
         self.names.extend(s.names.iter().cloned());
@@ -305,44 +317,6 @@ impl<'h> Cx<'h> {
             .map(|f| (root, f.name.as_str()))
     }
 
-    /// The writes to fields of the whole program: of every body, also what no code of it needs.
-    pub(super) fn scan_field_writes(&mut self) -> FieldWrites {
-        self.asking(|cx| cx.scan_all_field_writes())
-    }
-
-    fn scan_all_field_writes(&mut self) -> FieldWrites {
-        let mut out = FieldWrites::default();
-        let hir = self.hir;
-        let mut scans = Vec::new();
-        for (i, def) in hir.all_defs().iter().enumerate() {
-            let mut s = Scan::default();
-            match def {
-                hir::Def::Adt(a) => {
-                    self.scan_late_inits(DefId(i as u32), a, &mut out.late);
-                    for f in &a.fields {
-                        f.default.iter().for_each(|e| self.scan_expr(e, &mut s));
-                    }
-                }
-                hir::Def::Global(g) => self.scan_expr(&g.init, &mut s),
-                hir::Def::Fn(f) => {
-                    s.ctor_this = ctor_this(f);
-                    self.scan_block(&f.body.block, &mut s);
-                    self.scan_late_writes(f, &mut out.late);
-                }
-                _ => {}
-            }
-            scans.push(s);
-        }
-        let loose = super::loose::of_program(hir, &scans);
-        for (s, loose) in scans.into_iter().zip(loose) {
-            if loose {
-                out.loose.add(&s);
-            }
-            out.all.add(&s);
-        }
-        out
-    }
-
     /// Can dropping a value of type `t` run a `dispose`? A class counts with its subclasses, as a
     /// value of it may be one. An interface or `any` value, a function value's environment, a
     /// promise's task and a type parameter may hold anything; inside a generic type, the type
@@ -353,19 +327,39 @@ impl<'h> Cx<'h> {
 
     /// [`Self::held_fn`] of the expression at `at` (keep/again.rs).
     pub(super) fn held_fn_at(&mut self, at: velt_common::Span) -> Option<Held> {
-        self.known_calls().at(at)
+        let hir = self.hir;
+        self.known_calls().at(hir, at)
     }
 
     /// What the callee or argument `e` of a call is known to be, when it is a function.
     fn held_fn(&mut self, e: &hir::Expr) -> Option<Held> {
-        super::record::answer("held_fn", e.span, || self.known_calls().get(e))
+        super::record::answer("held_fn", e.span, || {
+            let hir = self.hir;
+            // A default argument is of its declaration's file, and in the function that leaves it out.
+            if let Some(hir::Def::Fn(f)) = self.cur_def.map(|d| hir.def(d)) {
+                self.look_for_calls(f.span.file);
+            }
+            self.known_calls().get(hir, e)
+        })
     }
 
     fn known_calls(&mut self) -> &KnownCalls {
         let hir = self.hir;
-        let known = (self.known_calls).get_or_insert_with(|| Rc::new(KnownCalls::of(hir)));
+        if self.known_calls.is_none() {
+            let known = KnownCalls::of(hir, self.reassigned());
+            self.known_calls = Some(Rc::new(known));
+        }
+        let Some(known) = &self.known_calls else {
+            super::ice("no known calls")
+        };
         debug_assert!(known.is_of(hir), "ICE: the known calls of another program");
         known
+    }
+
+    /// The calls in the functions of `file` are asked for next.
+    pub(super) fn look_for_calls(&mut self, file: velt_common::FileId) {
+        let hir = self.hir;
+        self.known_calls().look(hir, file);
     }
 
     /// Argument `x` of a call. A known function is only lent; a literal's environment is dropped
@@ -770,3 +764,7 @@ pub(super) fn ctor_this(f: &hir::FnDef) -> Option<hir::LocalId> {
     let ctor = f.self_ty.is_some() && f.name.ends_with(".constructor");
     ctor.then(|| f.params.first().map(|p| p.local)).flatten()
 }
+
+#[cfg(test)]
+#[path = "replaceable_tests.rs"]
+mod tests;

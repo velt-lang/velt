@@ -58,6 +58,10 @@
 //! functions name: `lay.value_wraps` (an async function's promise wrapper, from its state),
 //! `lay.gen_tables` (a generator's table, of its functions).
 //!
+//! **Read again for the edited code alone** (reread.rs), and compared: `reassigned_slots`,
+//! `assigned_fields`, `field_writes` and `value_params` keep what each definition says, and
+//! `callee_nodes` what each callee does by itself, of which `callee_stores` are made.
+//!
 //! **Depends only on declarations, the types, std or the options**, which a body edit leaves
 //! alone (warm sema refuses an edit of a declaration, and compares the interfaces and
 //! implementations):
@@ -111,10 +115,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{DefId, TyId};
 
 use super::super::boxing::refs::RefsMemo;
-use super::super::{
-    async_fn, clone_ring, index_order, key_order, module_state, quiet, replaceable, write_effects,
-    Cx,
-};
+use super::super::{async_fn, clone_ring, key_order, quiet, replaceable, write_effects, Cx};
 use crate::vir;
 
 /// What [`Cx::forget_answers`] took out.
@@ -143,13 +144,9 @@ fn edited(hir: &velt_sema::hir::Program, files: &[velt_common::FileId], d: DefId
 /// The whole-program answers, as they were.
 #[derive(Default)]
 struct Whole {
-    reassigned_slots: Option<FxHashSet<DefId>>,
-    assigned_fields: Option<index_order::AssignedFields>,
     captured_types: Option<FxHashSet<TyId>>,
     key_orders: Option<key_order::KeyOrders>,
     fn_writes: Option<write_effects::FnWrites>,
-    field_writes: Option<std::rc::Rc<replaceable::FieldWrites>>,
-    value_params: Option<std::rc::Rc<velt_sema::value_params::ValueParams>>,
     callee_stores: FxHashMap<u32, Option<std::rc::Rc<super::super::callee_stores::Stores>>>,
     refs: RefsMemo,
 }
@@ -215,11 +212,13 @@ impl Cx<'_> {
     }
 
     /// Take out the answers lowering keeps about the functions `edited` decides, and about the
-    /// whole program (module docs), so that lowering the edited files again answers anew.
+    /// whole program (module docs), so that lowering the edited files again answers anew. What
+    /// callees store stays when each does the same by itself (`same_callees`).
     pub(super) fn forget_answers(
         &mut self,
         files: &[velt_common::FileId],
         literals: bool,
+        same_callees: bool,
     ) -> Asked {
         let hir = self.hir;
         let edited = |d: DefId| edited(hir.program(), files, d);
@@ -259,14 +258,13 @@ impl Cx<'_> {
         // Of the whole program's code but for the values of literals, which none reads: kept as
         // they are where only such values changed.
         let whole = (!literals).then(|| Whole {
-            reassigned_slots: self.reassigned_slots.take(),
-            assigned_fields: self.assigned_fields.take(),
             captured_types: self.captured_types.take(),
             key_orders: self.key_orders.take(),
             fn_writes: self.fn_writes.take(),
-            field_writes: self.field_writes.take(),
-            value_params: self.value_params.take(),
-            callee_stores: std::mem::take(&mut self.callee_stores),
+            callee_stores: match same_callees {
+                true => FxHashMap::default(),
+                false => std::mem::take(&mut self.callee_stores),
+            },
             refs: std::mem::take(&mut self.refs),
         });
         Asked {
@@ -380,22 +378,6 @@ impl Cx<'_> {
         if was.refs.differs(&self.refs) {
             return differs("whether a value refers to counted objects");
         }
-        if let Some(was) = was.reassigned_slots {
-            let now = (self.reassigned_slots.take())
-                .unwrap_or_else(|| module_state::reassigned_slots(hir));
-            if now != was {
-                return differs("which module slots code assigns as a whole");
-            }
-            self.reassigned_slots = Some(now);
-        }
-        if let Some(was) = was.assigned_fields {
-            let now =
-                (self.assigned_fields.take()).unwrap_or_else(|| index_order::assigned_fields(hir));
-            if now != was {
-                return differs("which fields code assigns");
-            }
-            self.assigned_fields = Some(now);
-        }
         if let Some(was) = was.captured_types {
             let now =
                 (self.captured_types.take()).unwrap_or_else(|| clone_ring::captured_types(hir));
@@ -419,26 +401,6 @@ impl Cx<'_> {
             };
             changed.extend(others.into_iter().map(|(d, v)| About::Writes(d, v)));
             self.fn_writes = Some(now);
-        }
-        if let Some(was) = was.field_writes {
-            let now = match self.field_writes.take() {
-                Some(now) => now,
-                None => std::rc::Rc::new(self.scan_field_writes()),
-            };
-            if *now != *was {
-                return differs("which fields are written after their object is made");
-            }
-            self.field_writes = Some(now);
-        }
-        if let Some(was) = was.value_params {
-            let now = match self.value_params.take() {
-                Some(now) => now,
-                None => std::rc::Rc::new(velt_sema::value_params::of_program(hir.program())),
-            };
-            if *now != *was {
-                return differs("which params may reach a function value");
-            }
-            self.value_params = Some(now);
         }
         for (callee, was) in was.callee_stores {
             let now = self.find_summary_of(replaceable::CalleeId::of(callee));
