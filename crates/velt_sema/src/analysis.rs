@@ -12,6 +12,7 @@ pub(crate) fn analyze(
     opts: CheckOptions,
 ) -> Option<hir::DefId> {
     check_definitions(cx);
+    units::at::say_lists(cx);
     if crate::field_inference::starts_over(cx) || cx.load_refused() {
         return None;
     }

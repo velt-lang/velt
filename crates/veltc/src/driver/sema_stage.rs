@@ -2,9 +2,12 @@
 //! demanded that could not be served in the middle of it loaded up front, and the native
 //! declarations checked against their libraries.
 
+use std::collections::BTreeSet;
+
 use velt_loader as loader;
 use velt_sema::hir;
 
+use super::packages_left_out::LeftOut;
 use super::units_background::Lacks;
 use super::units_lowering::lacks;
 use super::units_net::Doubted;
@@ -32,7 +35,10 @@ pub(super) fn sema_stage(
     let before_load = (loaded.modules.iter()).map(|m| m.file.0).min().unwrap_or(0);
     // The errors of a check by units that a whole one has to have too.
     let mut doubted: Option<Doubted> = None;
+    let noted = LeftOut::of(sess, opts, &scope);
+    let mut left_out = noted.left_out();
     loop {
+        let mut again = false;
         let mut diags_before = sess.diagnostics.len();
         // A check by units that std's unit can't serve, from its load (no unit on disk for these
         // std sources) or from the check (`velt_sema::take_stubs_refused`: a program that shapes
@@ -45,10 +51,25 @@ pub(super) fn sema_stage(
                 (None, vec![], true)
             }
             None => {
+                let stored = opts.packages.as_ref().map(vpm::PackageGraph::stored);
+                say_kept_out(opts, stored.as_ref(), left_out);
+                let packages = velt_sema::UnitPackages::of_check(stored, left_out);
                 let (hir, refused) = sema_once(sess, opts, &scope, loaded);
+                let next = packages.left_out_next();
+                again = next != velt_sema::UnitPackagesAgain::No && scope.units;
+                noted.after(next, left_out);
                 (hir, refused, scope.units && velt_sema::take_stubs_refused())
             }
         };
+        // The packages' unit is not this program's (velt_sema `units::at`): the same load, checked
+        // once more over std's unit alone, as every check of the program from here on.
+        if again && !unserved {
+            left_out = true;
+            sess.diagnostics.truncate(diags_before);
+            sess.pending_kept = None;
+            sess.globals_wanted.clear();
+            continue;
+        }
         let globals = std::mem::take(&mut sess.globals_wanted);
         let fresh: Vec<String> = (refused.into_iter().chain(globals))
             .filter(|p| !scope.preload.contains(p))
@@ -86,6 +107,20 @@ pub(super) fn sema_stage(
         sess.sm.truncate(before_load as usize);
         *loaded = load_modules(sess, opts, &scope)?;
         super::all_std::settled(sess)?;
+    }
+}
+
+/// Tells of each package that has the name of a tested one why it is checked with the program, where
+/// packages may be in std's unit (`VELT_UNITS_SAY`).
+fn say_kept_out(opts: &BuildOptions, stored: Option<&BTreeSet<String>>, left_out: bool) {
+    let (Some(graph), Some(stored)) = (&opts.packages, stored) else {
+        return;
+    };
+    if left_out || !velt_sema::units_packages_asked() {
+        return;
+    }
+    for (name, why) in graph.kept_out(stored) {
+        velt_sema::units_say(format_args!("`{name}` is checked with the program: {why}"));
     }
 }
 
