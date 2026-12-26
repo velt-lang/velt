@@ -117,6 +117,15 @@ pub trait Before: Sync {
     fn put(&self, key: &[u8; 32], stored: &[u8]);
 }
 
+/// What [`compile_functions`] compiles each function of `program` by, besides the function and what it
+/// refers to: a [`Before::key`] has to hold it.
+pub fn compiled_by(program: &vir::Program, opts: &CodegenOptions) -> CodegenResult<String> {
+    let isa = crate::isa::make_isa(&opts.target, opts.cpu.as_deref(), opts.optimize, false)?;
+    let settings = crate::isa::settings_of(&*isa)?;
+    let seh_pads = Target::of(&*isa, program, &Naming::Program).seh_pads;
+    Ok(format!("{settings}{seh_pads}"))
+}
+
 /// The most functions that go through one step together before the next. Each step's code is much
 /// larger than a processor's nearer caches: with a step per function the steps pushed each other
 /// out of them, a quarter more instruction misses and 10% more time for the same instructions

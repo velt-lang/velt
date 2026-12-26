@@ -76,10 +76,11 @@ fn run_with(
     });
     sess.record("optimize", t);
     let t = Instant::now();
+    let compiled_by = velt_codegen_cl::compiled_by(program, &cg).map_err(BuildError::Failed)?;
     let build = || {
         let compiler = crate::build_cache::compiler_identity();
         let cpu = (&target, &opts.cpu, required, cg.optimize);
-        format!("{compiler:?} {cpu:?}")
+        format!("{compiler:?} {cpu:?} {compiled_by}")
     };
     let compare = comparing(program, &build);
     // A comparison is of what is compiled, so it takes nothing.

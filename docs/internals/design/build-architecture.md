@@ -356,7 +356,8 @@ A debug build looks for each function by its lowered code, before anything else 
 translated nor compiled. The key (`one_go/key.rs`) holds, apart from the code itself, all that the
 steps after lowering read of anything else:
 
-- the compiler, the target, the CPU and what the start-up check is told of it;
+- the compiler, the target, the CPU and what the start-up check is told of it, and Cranelift's
+  settings: what it found of a `native` CPU is in them;
 - what is said of the function (linkage, start-up code, `stops_unwind`, attributes);
 - what each function, extern and static it names is: a function's symbol, signature, linkage (one
   that a prebuilt object defines is imported) and whether its last parameter is an out-pointer, an
