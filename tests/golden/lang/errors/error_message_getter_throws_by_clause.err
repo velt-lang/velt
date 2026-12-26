@@ -1,0 +1,1 @@
+error_message_getter_throws_by_clause.velt:11:16: error: `get message()` of an error class cannot throw (it throws `RangeError`)
