@@ -697,7 +697,7 @@ fn a_cycle_entered_at_two_places_keeps_no_other_loops_reads() {
     let (k, more) = (Local(at), Local(at + 1));
     let copy = |l: Local| Operand::Copy(Place::local(l));
     let set = |l: Local, rv: Rvalue| Stmt::Assign(Place::local(l), rv);
-    let int = |i: i128| Operand::Const(Const::Int(velt_vir::vir::Int::new(i)), Ty::I64);
+    let int = |i: i128| Operand::Const(Const::Int(i), Ty::I64);
     let step = |by: i128| set(k, Rvalue::Binary(BinOp::Add, copy(k), int(by)));
     let less = |than: i128| set(more, Rvalue::Binary(BinOp::Lt, copy(k), int(than)));
     let (one, other, first) = (BlockId(n), BlockId(n + 1), BlockId(n + 2));

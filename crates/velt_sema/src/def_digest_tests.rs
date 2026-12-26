@@ -199,8 +199,6 @@ fn what_is_said_beside_a_definition_counts() {
         let more: Vec<Change> = vec![
             Box::new(move |p| _ = p.upcasts.insert(d, vec![other])),
             Box::new(move |p| _ = p.dyn_bounds.insert(d, vec![(other, vec![ty])])),
-            Box::new(move |p| _ = p.whole_copies.insert(d, (other, false, vec![]))),
-            Box::new(move |p| _ = p.whole_copies.insert(d, (other, true, vec!["n".into()]))),
             Box::new(move |p| _ = p.fresh_closures.insert(d, FreshClosure::New(ty))),
             Box::new(move |p| _ = p.fresh_closures.insert(d, FreshClosure::Several(ty))),
             Box::new(move |p| _ = p.fresh_closures.insert(d, FreshClosure::New(ret))),

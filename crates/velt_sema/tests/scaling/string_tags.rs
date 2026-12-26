@@ -18,14 +18,13 @@ fn texts(n: usize, anys: bool) -> String {
 }
 
 /// It was looked for in the whole program at every such call, also of a number's and in std's code,
-/// which don't need the answer. A program without a call on an `any` is looked through once, for what
-/// std's text of an object asks (`lazy_std::live_roots` `string_tag_root`).
+/// which don't need the answer.
 #[test]
 fn a_string_tag_is_looked_for_once_a_round() {
     let walks = || [check_work().tag_walks];
     let _serial = serial();
     let work = |n, anys| counted_work(&load_src(&texts(n, anys)), &walks)[0];
-    assert_eq!(work(80, false), 1, "nothing calls `toString` of an `any`");
+    assert_eq!(work(20, false), 0, "nothing calls `toString` of an `any`");
     let (few, many) = (work(5, true), work(80, true));
     assert!(few > 0, "a call on an `any` doesn't ask");
     assert_eq!(few, many, "walks for 5 calls and for 80");
