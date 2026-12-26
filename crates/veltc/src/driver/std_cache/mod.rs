@@ -38,12 +38,13 @@ pub(super) mod stage;
 mod statics;
 mod turn;
 
-pub(super) use prebuilt::{found as prebuilt_found, link as prebuilt_link};
 pub(crate) use prebuilt::{
-    library_entries as prebuilt_library_entries, library_file_changed,
-    library_files as prebuilt_library_files, library_waits, link_library as prebuilt_link_library,
-    say_link as prebuilt_say_link, warm as prebuilt_warm, Finder, Found, SAY as PREBUILT_SAY,
+    decline_library, library_entries as prebuilt_library_entries, library_file_changed,
+    library_files as prebuilt_library_files, library_runs, library_waits,
+    link_library as prebuilt_link_library, say_link as prebuilt_say_link, warm as prebuilt_warm,
+    Finder, Found, SAY as PREBUILT_SAY,
 };
+pub(super) use prebuilt::{found as prebuilt_found, link as prebuilt_link};
 pub(super) use prebuilt_object::export_calls_out as prebuilt_export_calls_out;
 pub(crate) use shipped::ship as prebuilt_ship;
 

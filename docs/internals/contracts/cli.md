@@ -834,7 +834,9 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
     to it first. It builds the new version beside the running program and swaps the changed
     functions in, so in-memory state, open connections and running tasks survive: new calls and
     requests run the new code, work already in flight finishes on the old code. Printed:
-    `velt dev: hot-swapped <n> function(s) in <ms> ms`. Edits that live state could not survive
+    `velt dev: hot-swapped <n> function(s) in <ms> ms`, and where a save changed no code (a
+    comment) `velt dev: hot-swapped 0 functions (the code is the same) in
+    <ms> ms`. Edits that live state could not survive
     (a struct/class layout or a closure's captures changed, a function's signature changed,
     `main` changed, a function live values may still call was removed, closures were reordered)
     start a new host instead: `velt dev: restarted (<reason>) in <ms> ms`, e.g.
