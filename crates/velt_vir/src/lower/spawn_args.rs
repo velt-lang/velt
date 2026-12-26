@@ -50,7 +50,12 @@ impl FnLower<'_, '_> {
 
     /// Transfers `vals`, the values the state of a spawned call or async closure takes, as one;
     /// `owned` has the type of each the state owns (`None`: borrowed or a plain copy).
-    pub(super) fn transfer_given(&mut self, vals: &mut [Option<Operand>], owned: &[Option<TyId>]) {
+    pub(super) fn transfer_given(
+        &mut self,
+        vals: &mut [Option<Operand>],
+        owned: &[Option<TyId>],
+        captured: bool,
+    ) {
         if self.dead() {
             return;
         }
@@ -66,7 +71,10 @@ impl FnLower<'_, '_> {
         }
         if let [(i, v, ty)] = given.as_slice() {
             let (i, v, ty) = (*i, v.clone(), *ty);
-            vals[i] = Some(self.transfer_spawned(v, ty));
+            vals[i] = Some(match captured {
+                true => self.transfer_captured(v, ty),
+                false => self.transfer_spawned(v, ty),
+            });
             return;
         }
         // Owned by these temporaries while the transfers run, as in `transfer_value`.
@@ -82,7 +90,10 @@ impl FnLower<'_, '_> {
         }
         self.xfer_begin();
         for (_, t, ty) in &temps {
-            self.xfer_given(*ty, |lw| lw.transfer_root_in_place(t.clone(), *ty));
+            match captured {
+                true => self.xfer_captured(*ty, |lw| lw.transfer_root_in_place(t.clone(), *ty)),
+                false => self.xfer_given(*ty, |lw| lw.transfer_root_in_place(t.clone(), *ty)),
+            }
         }
         self.xfer_end();
         for (i, t, _) in temps {
@@ -96,6 +107,24 @@ impl FnLower<'_, '_> {
     /// the array is needed, and a closure still held when the transfer asks is reported (#7373).
     pub(super) fn start_given(&mut self) {
         self.push_scope(ScopeKind::Temps);
+    }
+
+    /// What a call runs on, the receiver or function value that `on` works out: of a spawned one
+    /// (`transfer`) without the temporaries made for it, as its arguments ([`Self::start_given`]):
+    /// `make(counter())(1)` is done with the counter `make` was given.
+    pub(super) fn given_on(
+        &mut self,
+        (transfer, ty): (bool, TyId),
+        on: impl FnOnce(&mut Self) -> Operand,
+    ) -> Operand {
+        if !transfer {
+            return on(self);
+        }
+        self.start_given();
+        let v = on(self);
+        let tied = !self.owned_temp(&v);
+        self.end_given(&[(v.clone(), ty)], &[], tied);
+        v
     }
 
     /// How many temporaries the innermost scope owns.
@@ -191,7 +220,7 @@ impl FnLower<'_, '_> {
             TyKind::Closure(_) | TyKind::FnPtr { .. } => {
                 let at = self.place_of(on.value.clone(), on.ty);
                 let ty = on.ty;
-                self.xfer_given(ty, |lw| lw.transfer_root_in_place(at, ty));
+                self.xfer_captured(ty, |lw| lw.transfer_root_in_place(at, ty));
             }
             _ => on.value = self.transfer_arg(on.value.clone(), on.ty),
         }

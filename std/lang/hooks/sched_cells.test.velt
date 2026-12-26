@@ -12,7 +12,10 @@ import {
   schedCellCopy,
   schedCellFree,
   schedCellGive,
+  schedCellHanding,
+  schedCellUse,
 } from "velt/lang/hooks/sched_cells";
+import { xferEndAll } from "velt/lang/hooks/transfer";
 
 /** A fresh cell address for each test (never a real cell; above the table's markers 0 and 1). */
 const NEXT = new Atomic<u64>(0x1000);
@@ -82,6 +85,39 @@ describe("cell owners", () => {
     cellNew(c, "last", 0);
     cellLetGo(c, 8);
     expect(cellUse(c, 7, false)).toBe(0);
+  });
+
+  it("leaves a copy unowned while the call it is for is made", async () => {
+    const from = cell();
+    const c = cell();
+    cellNew(from, "total", 0);
+    schedCellCopy(c, from);
+    // In a task: outside one nothing is claimed.
+    const owners = await spawn(
+      (async () => {
+        schedCellHanding(1);
+        schedCellUse(c);
+        const during = cellOwner(c);
+        schedCellHanding(0);
+        schedCellUse(c);
+        return [during === 0, cellOwner(c) === 0];
+      })(),
+    );
+    expect(owners.join()).toBe("true,false");
+  });
+
+  it("claims a copy again after a panic that ended the call was caught", async () => {
+    const c = cell();
+    cellNew(c, "total", 0);
+    const claimed = await spawn(
+      (async () => {
+        schedCellHanding(1);
+        xferEndAll();
+        schedCellUse(c);
+        return cellOwner(c) !== 0;
+      })(),
+    );
+    expect(claimed).toBe(true);
   });
 
   it("forgets a freed cell", () => {

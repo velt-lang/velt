@@ -26,8 +26,9 @@
 // (read_mode.velt `lkLeave`). A thread keeps its transfer's block for the next one; the blocks
 // are the C library's, outside the leak counters (`#xfer-mem`).
 
-import { inline, noInline, stateDrop } from "velt/lang/intrinsics";
+import { inline, noInline, stateDrop, stdUsed } from "velt/lang/intrinsics";
 import { release, zeroed } from "#xfer-mem";
+import { HANDING } from "./cell_handing";
 import { CAP, clearMap, HEAD, KEEP, ld, lookup, note, st, TABLE, W } from "./transfer_table";
 
 /** What `xferFind` returns outside a transfer (never an object address: objects are aligned). */
@@ -57,12 +58,21 @@ export const ASK: usize = HEAD + 48;
 export const GIVEN: usize = HEAD + 64;
 /** `PARKED` when this block's transfer was set aside for another's begin (`setAside`), or 0. */
 const ASIDE: usize = HEAD + 72;
-const BLOCK: usize = HEAD + 80;
+/**
+ * The first object `hold` (transfer_watch.velt) keeps, marked, or 0, and its variable's entry. There is
+ * seldom more than one; the others are among the deferred references.
+ */
+export const ONE: usize = HEAD + 80;
+/** The object at `ONE`, unmarked, if it is a variable's cell, or 0. */
+export const ONE_CELL: usize = HEAD + 96;
+const BLOCK: usize = HEAD + 104;
 
 /** The program gave it its own `spawn`. */
 export const SPAWNED: usize = 1;
 /** Handed to a task by its type, or in an `any` of what a `spawn` was given. */
 export const HANDED: usize = 3;
+/** What a spawned call captured. */
+export const CAPTURED: usize = 4;
 
 /** Started by `xferKeepBegin`. */
 const KEEPS_CALLERS: usize = 1;
@@ -114,7 +124,7 @@ export function current(): usize {
  */
 function releaseDeferred(t: usize): void {
   const n = ld(t + DEF_LEN);
-  if (n == 0) {
+  if (n == 0 && ld(t + WATCHES) == 0) {
     return;
   }
   // The drop glue runs with the list taken out of the block: it may transfer a value itself.
@@ -219,10 +229,11 @@ export function xferShareBegin(): void {
 
 /**
  * What is transferred next, for the report of the closures in it that change a variable
- * (transfer_watch.velt `xferWatch`). What the program gives its own `spawn` (`SPAWNED`), or puts in
- * `shared(...)` (2), is a copy by design, as documented. What is handed to a task by its type, sent or
- * returned, and not thrown (`HANDED`, unless something was said of it; until `xferEndHanded`), is
- * told apart for an arrow that changes only its own object. No more: 0. A panic that ends the
+ * (transfer_watch.velt `xferWatch`). An argument the program gives its own `spawn` (`SPAWNED`), or what
+ * it puts in `shared(...)` (2), is a copy by design, as documented. Of what a spawned call captured
+ * (`CAPTURED`) every closure is asked about, but an arrow that changes only its own object. What is
+ * handed to a task by its type, sent or returned, and not thrown (`HANDED`, unless something was said
+ * of it; until `xferEndHanded`), is told apart for such an arrow. No more: 0. A panic that ends the
  * transfer clears it with the rest (`finish`).
  */
 @noInline
@@ -336,9 +347,10 @@ export function xferEndHanded(): void {
 
 /**
  * Ends every transfer open on this thread, after a panic that left them (std/task/unwind.velt): as
- * an `xferEnd` for each begin.
+ * an `xferEnd` for each begin. So is a call for another task that it left (cell_handing.velt).
  */
 export function xferEndAll(): void {
+  HANDING.set(0);
   const parked = PARKED.get();
   PARKED.set(0);
   if (DEPTH.get() === 0 && parked === 0) {
@@ -377,7 +389,8 @@ export function xferRecord(object: usize, copy: usize): void {
 
 /**
  * Releases the transfer's reference to `object` (with its drop glue at `drop`) when the transfer
- * ends: 1, or 0 outside a transfer (the caller releases it now).
+ * ends: 1, or 0 where the caller releases it now: outside a transfer, or a variable's cell the transfer
+ * watches.
  */
 @noInline
 export function xferDefer(object: usize, drop: usize): u8 {
@@ -385,25 +398,39 @@ export function xferDefer(object: usize, drop: usize): u8 {
     return 0;
   }
   const t = current();
+  // The transfer holds the cell it watches until it ends as well, so its count and address stay.
+  if (stdUsed("watchedClosures") && ld(t + ONE_CELL) == object) {
+    return 0;
+  }
+  deferIn(t, object, drop);
+  return 1;
+}
+
+/** `xferDefer` in the transfer under way, that of block `t`. */
+@inline("always")
+export function deferIn(t: usize, object: usize, drop: usize): void {
   const n = ld(t + DEF_LEN);
-  let cap = ld(t + DEF_CAP);
-  if (n == cap) {
-    const bigger = cap == 0 ? 16 : cap * 2;
-    const list = zeroed(bigger * 2 * W);
-    const old = ld(t + DEF);
-    for (let i: usize = 0; i < n * 2; i++) {
-      st(list + i * W, ld(old + i * W));
-    }
-    release(old, cap * 2 * W);
-    st(t + DEF, list);
-    st(t + DEF_CAP, bigger);
-    cap = bigger;
+  if (n == ld(t + DEF_CAP)) {
+    moreDeferred(t, n);
   }
   const at = ld(t + DEF) + n * 2 * W;
   st(at, object);
   st(at + W, drop);
   st(t + DEF_LEN, n + 1);
-  return 1;
+}
+
+/** Makes room for more than the `n` pairs block `t` deferred, all it has room for. */
+@noInline
+function moreDeferred(t: usize, n: usize): void {
+  const bigger = n == 0 ? 16 : n * 2;
+  const list = zeroed(bigger * 2 * W);
+  const old = ld(t + DEF);
+  for (let i: usize = 0; i < n * 2; i++) {
+    st(list + i * W, ld(old + i * W));
+  }
+  release(old, n * 2 * W);
+  st(t + DEF, list);
+  st(t + DEF_CAP, bigger);
 }
 
 /**

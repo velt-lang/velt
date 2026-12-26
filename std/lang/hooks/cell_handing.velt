@@ -1,0 +1,7 @@
+// velt/lang/hooks (internal): the mark of a call whose promise goes to another task, for the debug
+// check of captured variables (sched_cells.velt `schedCellHanding`). Apart from it, as a caught panic
+// that ended such a call clears the mark (transfer.velt `xferEndAll`), in programs without that check
+// too.
+
+/** Not 0 while this thread makes such a call. */
+export const HANDING = new ThreadLocal<u8>(0);

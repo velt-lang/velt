@@ -153,9 +153,14 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }
             _ => None,
         };
+        // What the environment holds was asked about when it was handed over, and it holds that
+        // still: nothing is reported of the copies made from it.
         if let (Some(given), Some(env)) = (&given, env) {
             let env = Operand::Copy(Place::local(env));
-            lw.when_given(given, |lw| lw.park_transfer(env, false));
+            lw.when_given(given, |lw| {
+                lw.park_transfer(env, false);
+                lw.xfer_quiet(true);
+            });
         }
         // Two captures that reach one object get one copy of it (#6555).
         let as_one = lw.copied_captures(def) > 1;
@@ -184,7 +189,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         if let (Some(given), Some(env)) = (&given, env) {
             let env = Operand::Copy(Place::local(env));
-            lw.when_given(given, |lw| lw.park_transfer(env, true));
+            lw.when_given(given, |lw| {
+                lw.xfer_quiet(false);
+                lw.park_transfer(env, true);
+            });
         }
         let s = lw.temp(Ty::Agg(info.state));
         lw.init_state(&info, &Place::local(s), vals, false);
@@ -387,7 +395,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let owned: Vec<Option<TyId>> = (args.iter().zip(&modes))
             .map(|(a, m)| self.state_owns(a, *m).then_some(a.ty))
             .collect();
-        self.transfer_given(&mut vals, &owned);
+        self.transfer_given(&mut vals, &owned, false);
         let s = self.temp(Ty::Agg(info.state));
         self.init_state(&info, &Place::local(s), vals, true);
         Some((info, s))
@@ -462,7 +470,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }));
         }
         // The task may run on another thread: its captures are transferred.
-        self.transfer_given(&mut vals, &owned);
+        self.transfer_given(&mut vals, &owned, true);
         let s = self.temp(Ty::Agg(info.state));
         self.init_state(&info, &Place::local(s), vals, true);
         Some((info, s))

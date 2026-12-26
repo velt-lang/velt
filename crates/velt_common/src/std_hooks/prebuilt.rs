@@ -248,6 +248,7 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/sched_blocking",
             "std/lang/hooks/sched_budget",
             "std/lang/hooks/sched_cells",
+            "std/lang/hooks/sched_cells_names",
             "std/lang/hooks/sched_debug",
             "std/lang/hooks/sched_end",
             "std/lang/hooks/sched_exit",
@@ -431,10 +432,12 @@ const THREAD_SHARED: &[(&str, &[&str])] = &[
     // already ending the process (panic.velt `EXITING`), as the program's own panics read it; and
     // where the thread's last error was thrown (thrown_at.velt), which an uncaught error's report
     // reads, as the program's own throws write it; and which worker the thread is
-    // (worker_here.velt), which the cycle collector asks on a native target.
+    // (worker_here.velt), which the cycle collector asks on a native target; the mark of a call for
+    // another task (cell_handing.velt), which the end of a caught panic's transfers clears.
     (
         EXECUTOR,
         &[
+            "std/lang/hooks/cell_handing",
             "std/lang/hooks/clock_darwin",
             "std/lang/hooks/clock_linux",
             "std/lang/hooks/clock_wasi",

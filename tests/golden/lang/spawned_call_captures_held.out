@@ -1,0 +1,15 @@
+no argument | reported: a closure that changes captured `count` went to another task, and the variable is still held by the task that made it
+a number | reported: a closure that changes captured `count` went to another task, and the variable is still held by the task that made it
+an object with functions | reported: a closure that changes captured `count` went to another task, and the variable is still held by the task that made it
+what it captured | reported: a closure that changes captured `count` went to another task, and the variable is still held by the task that made it
+any | reported: a closure that changes captured `count` went to another task, and the variable is still held by the task that made it
+a function of its own | reported: a closure that changes captured `n` went to another task, and the closure is still held by the task that made it
+a literal | reported: a closure that changes captured `count` went to another task, and the variable is still held by the task that made it
+a literal's call | reported: a closure that changes captured `count` went to another task, and the variable is still held by the task that made it
+called twice | reported: a closure that changes captured `count` went to another task, and the variable is still held by the task that made it
+a function value | reported: a closure that changes captured `count` went to another task, and the variable is still held by the task that made it
+the one of three at 0 | reported: a closure that changes captured `count` went to another task, and the variable is still held by the task that made it
+the one of three at 1 | reported: a closure that changes captured `count` went to another task, and the variable is still held by the task that made it
+the one of three at 2 | reported: a closure that changes captured `count` went to another task, and the variable is still held by the task that made it
+given to another task, then used | reported: a closure that changes captured `count` went to another task, and the variable is still held by the task that made it
+1 1
