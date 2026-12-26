@@ -96,13 +96,16 @@ impl Snapshot {
     ) -> Snapshot {
         let dir = own_dir(root);
         let std: HashSet<FileId> = sess.std_files.iter().copied().collect();
+        let std_root = velt_loader::std_root().and_then(|r| std::fs::canonicalize(r).ok());
         // Nor a file whose text is read on its first use: a std stub's (`all_std::add_stubs`),
         // whose text a snapshot would read for nothing.
         let (own, others): (Vec<_>, Vec<_>) = (sess.sm.files())
             .filter(|(id, f)| !std.contains(id) && !f.is_deferred())
             .partition(|(_, f)| {
                 let path = std::fs::canonicalize(&f.path).unwrap_or_else(|_| f.path.clone());
-                path.starts_with(&dir) || velt_loader::is_edited_here(&path)
+                // (Std's list of conditional imports is a file of std's that is no module.)
+                let of_std = std_root.as_ref().is_some_and(|std| path.starts_with(std));
+                !of_std && (path.starts_with(&dir) || velt_loader::is_edited_here(&path))
             });
         let own: Vec<_> = (own.iter())
             .map(|(_, f)| (f.path.as_path(), f.written()))
