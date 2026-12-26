@@ -31,8 +31,10 @@ impl Walk<'_, '_> {
             velt_common::std_key!(record_set_sym),
         ];
         let cx = self.cx;
+        // A constant's own locals (`Self::local`) are none of `self.f`'s: those its literals are built in.
         let fresh = matches!(&record.kind, E::Local(l, _)
-            if self.f.body.locals[l.0 as usize].name == crate::body::expr::FRESH_RECORD);
+            if !self.g.consts.is_empty()
+                || self.f.body.locals[l.0 as usize].name == crate::body::expr::FRESH_RECORD);
         !fresh
             && crate::body::lazy_std::record_args(cx, record.ty).is_some()
             && rest.iter().any(|a| super::super::types::hands_fn(cx, a.ty))
