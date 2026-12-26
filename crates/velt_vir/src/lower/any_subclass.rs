@@ -42,14 +42,33 @@ impl Cx<'_> {
     }
 
     /// The instantiations of generic class `d` the program makes objects of that are a `base`.
-    fn instances_as(&mut self, d: DefId, base: TyId) -> Vec<TyId> {
+    pub(super) fn instances_as(&mut self, d: DefId, base: TyId) -> Vec<TyId> {
         self.note_instances_asked(d);
-        let mut found: Vec<TyId> = self.boxing.class_instances.all().copied().collect();
-        found.retain(|&t| {
-            matches!(self.kind(t), TyKind::Adt(c, _) if c == d)
-                && self.self_and_bases(t).contains(&base)
-        });
-        found
+        super::record::answer("instances_as", (d, base), |o| {
+            let mut found: Vec<TyId> = self.boxing.class_instances.all(o).copied().collect();
+            found.retain(|&t| {
+                matches!(self.kind(t), TyKind::Adt(c, _) if c == d)
+                    && self.self_and_bases(t).contains(&base)
+            });
+            found
+        })
+    }
+
+    /// The classes extending class `d` an object held as `any` may be of: each with its class id
+    /// and how many type parameters it has.
+    pub(super) fn any_subclasses(&mut self, d: DefId) -> Vec<(u64, DefId, u32)> {
+        super::record::answer("any_subclasses", d, |_| {
+            let mut out = vec![];
+            for s in self.subclasses(d) {
+                // A `declare c type` has no class id and no subclasses (#4125).
+                let of = match self.hir.def(s) {
+                    hir::Def::Adt(a) if a.kind == hir::AdtKind::Class && !a.c_type => a.generics,
+                    _ => continue,
+                };
+                out.push((self.class_id(s), s, of));
+            }
+            out
+        })
     }
 }
 
@@ -83,17 +102,7 @@ impl FnLower<'_, '_> {
         if !self.cx.has_subclasses(d) {
             return;
         }
-        let mut subs = vec![];
-        for i in 0..self.cx.hir.all_defs().len() {
-            let s = DefId(i as u32);
-            if let hir::Def::Adt(a) = self.cx.hir.def(s) {
-                // A `declare c type` has no class id and no subclasses (#4125).
-                if a.kind == hir::AdtKind::Class && !a.c_type && self.cx.extends(s, d) {
-                    let generics = a.generics;
-                    subs.push((self.cx.class_id(s), s, generics));
-                }
-            }
-        }
+        let subs = self.cx.any_subclasses(d);
         let vt = self.obj_vtable(Operand::Copy(Place::local(params[0])), ty);
         let id = self.vtable_class_id(vt.clone());
         let own = self.new_block();

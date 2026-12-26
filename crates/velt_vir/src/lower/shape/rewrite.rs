@@ -113,11 +113,7 @@ impl Cx<'_> {
             let target = self.load_entry(inst, dict, f, func, pre);
             let params = args.iter().map(|a| self.operand_ty(func, a)).collect();
             let ret = dest.as_ref().map_or(Ty::Unit, |d| self.place_ty(func, d));
-            *callee = Callee::Ptr {
-                target,
-                params,
-                ret,
-            };
+            *callee = Callee::ptr(target, params, ret);
         } else if self.shapes.insts.contains_key(&f) {
             let i = self.entry_index(inst, Entry::Dict(f));
             let d = load(func, dict, i, pre);
@@ -177,7 +173,7 @@ fn load(func: &mut Function, dict: crate::vir::Local, i: u32, pre: &mut Vec<Stmt
     let val = crate::vir::Local(func.locals.len() as u32);
     func.locals.push(LocalDecl::new(Ty::Ptr, None));
     let off = Operand::Const(
-        Const::Int(i128::from(super::dict::HEADER) + 8 * i128::from(i)),
+        Const::int(i128::from(super::dict::HEADER) + 8 * i128::from(i)),
         Ty::I64,
     );
     let base = Operand::Copy(Place::local(dict));

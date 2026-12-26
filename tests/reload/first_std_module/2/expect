@@ -1,0 +1,3 @@
+action: swap
+stdout: a 5 b
+stdout: true 4 n

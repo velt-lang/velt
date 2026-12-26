@@ -22,11 +22,14 @@ impl FnCx<'_, '_> {
         };
         let (lw, rw) = (self.cx.widened(l.ty), self.cx.widened(r.ty));
         if lw == s && is_any(self, r.ty) {
+            // A text literal's type has no bytes of its own: the text it stands for.
+            let l = self.widen_value(l);
             let r = self.implicit_any_text(r, "a string concatenation", Hint::Default);
             return self.concat(l, r, span);
         }
         if rw == s && is_any(self, l.ty) {
             let l = self.implicit_any_text(l, "a string concatenation", Hint::Default);
+            let r = self.widen_value(r);
             return self.concat(l, r, span);
         }
         self.dynamic_add(l, r, span)

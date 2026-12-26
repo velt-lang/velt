@@ -14,6 +14,8 @@
 //! (`Plan::vir_identity_queue` and `Plan::vir_identity_pr` in crates/xtask/src/plan.rs).
 //! `VELT_GOLDEN_SHARD=<i>/<n>` compares every n-th of them only, as the goldens' shards do.
 
+#[path = "eager_std_identity/body_order.rs"]
+mod body_order;
 mod no_window;
 #[path = "eager_std_identity/site_vars.rs"]
 mod site_vars;
@@ -48,10 +50,15 @@ const SAMPLE_ONE_IN: u64 = 8;
 /// Whether the golden `name` (its path under `tests/golden`, with `/`) is in the sample: chosen by
 /// a hash of its name, so a new golden moves no other in or out, and the same on every machine.
 fn in_sample(name: &str) -> bool {
+    in_sample_of(name, SAMPLE_ONE_IN)
+}
+
+/// [`in_sample`] of a sample of one golden in `one_in`.
+fn in_sample_of(name: &str, one_in: u64) -> bool {
     let hash = name.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
         (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
     });
-    hash % SAMPLE_ONE_IN == 0
+    hash % one_in == 0
 }
 
 /// `VELT_VIR_IDENTITY=all`: every golden, not the sample (the nightly gate on Linux, and a change

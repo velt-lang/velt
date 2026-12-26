@@ -16,6 +16,18 @@ pub(super) struct Carried {
     pub place: Place,
     pub ty: TyId,
     pub tag: Option<(Place, i128)>,
+    /// It is an error.
+    pub error: bool,
+}
+
+/// Whether an error is what leaves the scopes around the code being lowered.
+#[derive(Default)]
+pub(super) struct Leaving {
+    /// The `finally` block being lowered runs on the way of an error.
+    pub(super) by_error: bool,
+    /// The scopes are left for an error that `throw()` gave a generator, which its caller throws
+    /// (async_fn/gen_send.rs `thrown_here`): no exit carries it.
+    pub(super) thrown_in: bool,
 }
 
 impl FnLower<'_, '_> {
@@ -46,7 +58,9 @@ impl FnLower<'_, '_> {
         }
         self.pads.popped.truncate(base);
         if let ScopeKind::Finally(Some(b)) = s.kind {
+            let outer = std::mem::replace(&mut self.leaving.by_error, false);
             self.finally_body(&b);
+            self.leaving.by_error = outer;
         }
     }
 
@@ -145,10 +159,15 @@ impl FnLower<'_, '_> {
         // The edge has left the scopes from `i` on (their drops are emitted): an error thrown in
         // the block goes past them, to a `catch` outside the `try` (`left_by_edge`).
         self.finally_left.push((i, self.scopes.len()));
+        let thrown_in = std::mem::replace(&mut self.leaving.thrown_in, false);
+        let error = thrown_in || carried.is_some_and(|c| c.error);
+        let outer = std::mem::replace(&mut self.leaving.by_error, error);
         match carried.filter(|_| !self.dead()) {
             Some(c) => self.finally_carrying(&b, c),
             None => self.finally_body(&b),
         }
+        self.leaving.by_error = outer;
+        self.leaving.thrown_in = thrown_in;
         self.finally_left.pop();
         self.scopes[i].kind = ScopeKind::Finally(Some(b));
     }
@@ -205,7 +224,7 @@ impl FnLower<'_, '_> {
         self.str_datas = known;
     }
 
-    fn innermost(&mut self) -> &mut Scope {
+    pub(super) fn innermost(&mut self) -> &mut Scope {
         self.scopes.last_mut().unwrap_or_else(|| ice("no scope"))
     }
 
@@ -262,7 +281,7 @@ impl FnLower<'_, '_> {
     /// constructor shared (`this` stored elsewhere) only loses this reference.
     fn drop_half_built(&mut self, p: &Place, ty: TyId) {
         let obj = Operand::Copy(p.clone());
-        let free = |lw: &mut Self| lw.drop_fields_and_free(p, ty, 0);
+        let free = |lw: &mut Self| lw.drop_fields_and_free(p, ty);
         if self.cx.counted(ty) {
             let weak = self.cx.weak_capable(ty);
             self.release_of(obj, ty, weak, free);
@@ -272,14 +291,26 @@ impl FnLower<'_, '_> {
     }
 
     /// Drop the fields of the class object at `p` and free it, without its `[Symbol.dispose]()`.
-    fn drop_fields_and_free(&mut self, p: &Place, ty: TyId, from: u32) {
-        for (i, t) in self.cx.part_types(ty).into_iter().enumerate() {
-            if i as u32 >= from && self.cx.needs_drop(t) {
-                let fp = self.field_place(p, ty, i as u32);
-                self.drop_glue(fp, t);
+    fn drop_fields_and_free(&mut self, p: &Place, ty: TyId) {
+        let tys = self.cx.part_types(ty);
+        for (i, &t) in tys.iter().enumerate() {
+            if self.cx.needs_drop(t) {
+                self.drop_part_or_free(p, ty, i as u32);
             }
         }
-        self.object_free(Operand::Copy(p.clone()), ty);
+        self.drop_part_or_free(p, ty, tys.len() as u32);
+    }
+
+    /// Drop field `i` of the class object at `p`, or free the object after its last field, without
+    /// its `[Symbol.dispose]()`: one link of its pads (cleanup.rs `object_links`).
+    fn drop_part_or_free(&mut self, p: &Place, ty: TyId, i: u32) {
+        match self.cx.part_types(ty).get(i as usize) {
+            Some(&t) => {
+                let fp = self.field_place(p, ty, i);
+                self.drop_glue(fp, t);
+            }
+            None => self.object_free(Operand::Copy(p.clone()), ty),
+        }
     }
 
     /// Register "drop what the pattern did not move out of `place`" in the innermost scope.
@@ -386,7 +417,8 @@ impl FnLower<'_, '_> {
                 self.switch_to(join);
             }
             DropEntry::HalfBuilt(p, ty) => self.drop_half_built(p, *ty),
-            DropEntry::Disposing(p, ty, from) => self.drop_fields_and_free(p, *ty, *from),
+            DropEntry::Framed(p, ty) => self.drop_framed(p, *ty),
+            DropEntry::Disposing(p, ty, from) => self.drop_part_or_free(p, *ty, *from),
             DropEntry::Local(id) => self.drop_local(*id),
             DropEntry::Rest(p, ty, pat) => self.drop_rest(p.clone(), *ty, pat),
             DropEntry::ConsumedArray { arr, next, elem } => self.drop_consumed(arr, *next, *elem),
@@ -582,8 +614,12 @@ impl FnLower<'_, '_> {
         }
         let oa = Ty::Agg(self.cx.obj_agg(ty));
         if self.cx.tracked_class(ty) {
-            // Out of its owner's set, when it joined one: its slot emptied.
-            self.untrack(ptr.clone(), false);
+            // Out of its owner's set, when it joined one: its slot emptied, in a debug build by a
+            // call, as every class has this code.
+            match self.cx.shapes.wanted {
+                true => self.untrack_sent(ptr.clone()),
+                false => self.untrack(ptr.clone()),
+            }
         }
         if self.cx.counted(ty) {
             self.counted_free(ptr, oa);

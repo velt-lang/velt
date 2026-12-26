@@ -176,7 +176,7 @@ pub(crate) fn check_unwraps(cx: &mut Ctx) {
     let unwraps = std::mem::take(&mut cx.unwraps);
     for (iface, args, full, span) in unwraps {
         let sources = upcast_sources(cx, iface);
-        let tys: Vec<TyId> = (cx.impls.iter())
+        let tys: Vec<TyId> = (cx.impls.iter().filter(|i| cx.loads_impl(i)))
             .filter(|i| {
                 (i.iface == iface && i.iface_args == args)
                     || (i.iface != iface && sources.contains(&i.iface))

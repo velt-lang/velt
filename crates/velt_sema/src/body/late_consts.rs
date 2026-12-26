@@ -1,4 +1,4 @@
-//! `const`s that closures in their own initializer use (#750, https://veltlang.com/docs/reference/functions/
+//! `const`s and `let`s that closures in their own initializer use (#750, #7461, https://veltlang.com/docs/reference/functions/
 //! "A closure using the constant it initializes"): `const app: App = { use(p) { p(app); return
 //! app; } }`, `const effectFn: Subscriber = () => { … effectFn.flags … }`.
 //!
@@ -17,6 +17,8 @@
 //! closures throw nothing for it. Closures created inside such a
 //! closure capture the cells by value too (`FnCx::capture_modes`, `crate::moves`), so they all
 //! share them. Closures created once the constant is assigned capture its value as usual.
+//! A `let` works the same way, with a `let`'s type (a literal's is widened, a function's throws
+//! what is assigned later); its cell is also what makes a later assignment seen by the closure.
 //!
 //! An object that holds a closure capturing the object is a reference cycle, which counting
 //! does not free: one object per such constant created stays allocated (documented in
@@ -86,9 +88,9 @@ pub(super) fn closure_uses(e: &ast::Expr, name: &str) -> bool {
 }
 
 impl FnCx<'_, '_> {
-    /// `const name[: ann] = init;` whose initializer has a closure using `name`: declared
-    /// before the initializer and assigned after it (module docs). False when it is no such
-    /// constant.
+    /// `const name[: ann] = init;` or a `let` whose initializer has a closure using `name`:
+    /// declared before the initializer and assigned after it (module docs). False when it is no
+    /// such variable.
     pub(super) fn late_const_decl(
         &mut self,
         v: &ast::VarDecl,
@@ -103,18 +105,37 @@ impl FnCx<'_, '_> {
         let Some(e) = v.init.as_ref() else {
             return false;
         };
-        if v.kind != ast::VarKind::Const || !self.arrow_scans.late_const(e, &name.name) {
+        let kind = match v.kind {
+            ast::VarKind::Const => LocalKind::Const,
+            ast::VarKind::Let => LocalKind::Let,
+            ast::VarKind::Using | ast::VarKind::AwaitUsing => return false,
+        };
+        if !self.arrow_scans.late_const(e, &name.name) {
             return false;
         }
         let ty = match ann.or_else(|| self.late_cast_ty(e)) {
             Some(t) => t,
-            None => self.late_trial_ty(name, e),
+            None => self.late_trial_ty(v, name, e),
         };
+        // `let f = () => … f …`: assigning a function that throws makes `f` throw, as for any
+        // other `let` (`throws::fn_types`).
+        let site = match (kind, &v.ty) {
+            (LocalKind::Let, None) => {
+                let t = self.cx.untyped_let_site(ty, name.span, self.module);
+                Some((t, self.cx.site_in(name.span, t)))
+            }
+            (LocalKind::Let, Some(w)) => Some((ty, self.cx.site_in(w.span, ty).or(Some(w.span)))),
+            _ => None,
+        };
+        let ty = site.map_or(ty, |(t, _)| t);
         // An initializer that only creates values (`() => … self …`, an object literal) runs no
         // closure before the assignment: no flag, and no check at the reads.
         let flagged = !super::forward_consts::inert(e);
-        let (local, flag) = self.declare_late(name, ty, (span, LocalKind::Const), flagged, out);
-        let h = self.expr_coerce(e, ty, Want::Move);
+        let (local, flag) = self.declare_late(name, ty, (span, kind), flagged, out);
+        let h = match site {
+            Some((_, at)) => self.stored_into(at, |s| s.expr_coerce(e, ty, Want::Move)),
+            None => self.expr_coerce(e, ty, Want::Move),
+        };
         self.f.late.pending.remove(&local);
         self.assign_late(local, flag, ty, h, name.span, span, out);
         true
@@ -153,7 +174,7 @@ impl FnCx<'_, '_> {
             flag
         });
         let local = self.declare_local(name, ty, kind);
-        self.cx.late_consts.insert(name.span);
+        self.cx.note_place(|p| p.late_consts.push(name.span));
         self.f.late.pending.insert(local, flag);
         self.f.unset_lets.insert(local);
         Self::push(out, S::Let { local, init: None }, span);
@@ -212,13 +233,17 @@ impl FnCx<'_, '_> {
 
     /// The type of late `const` `name`'s initializer `e`, checked as a trial (rolled back)
     /// with `name` of the error type; reported when it depends on `name` itself.
-    fn late_trial_ty(&mut self, name: &ast::Ident, e: &ast::Expr) -> TyId {
+    fn late_trial_ty(&mut self, v: &ast::VarDecl, name: &ast::Ident, e: &ast::Expr) -> TyId {
         let mark = super::recheck::Mark::here(self.cx);
         let frames = self.trial_frames();
         let err = self.cx.ty.error;
         self.push_scope();
         self.declare_local(name, err, LocalKind::Const);
-        let h = self.expr(e, None, Want::Move);
+        let h = match v.kind {
+            // Wider than a constant's: `let s = pick(() => s, "a")` is a `string`.
+            ast::VarKind::Let => self.untyped_init(v, e, name),
+            _ => self.expr(e, None, Want::Move),
+        };
         // Before the rollback: the methods of an object literal are the trial's definitions.
         let incomplete = self.incomplete_ty(h.ty, 0);
         mark.rollback(self.cx);
@@ -232,7 +257,11 @@ impl FnCx<'_, '_> {
                     ),
                     name.span,
                 )
-                .with_note(format!("write its type, e.g. `const {}: T = …`", name.name)),
+                .with_note(format!(
+                    "write its type, e.g. `{} {}: T = …`",
+                    v.kind.keyword(),
+                    name.name
+                )),
             );
         }
         h.ty
@@ -319,7 +348,7 @@ impl FnCx<'_, '_> {
         }
         spans.push(self.f.locals[inner.0 as usize].span);
         spans.extend(flag.map(|f| self.f.locals[f.0 as usize].span));
-        self.cx.late_consts.extend(spans);
+        self.cx.note_place(|p| p.late_consts.extend(spans));
         self.f.late.caps.insert(inner, flag);
         if let Some(flag) = flag {
             self.late_check(flag, name, span);

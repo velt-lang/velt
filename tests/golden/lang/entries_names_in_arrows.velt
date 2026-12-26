@@ -1,0 +1,94 @@
+// check: no leaks
+// Names of ordinary pairs that arrows hold, in a program that also lists an object converted from an
+// `any`: used again after the arrow is made, twice in a call, in a loop, a generator, a nested arrow
+// and after an `await`.
+type D = { y: number; w: number };
+
+const a: any = { y: 1, w: 2 };
+const d: D = a;
+
+function two(p: number, q: number): number {
+  return p * 10 + q;
+}
+
+const fs: (() => number)[] = [];
+for (const [k, v] of Object.entries(d)) {
+  console.log(two(v, v), k);
+  const x = v;
+  const y = v;
+  fs.push(() => x + y);
+  for (let i = 0; i < 2; i++) {
+    fs.push(() => v + i);
+  }
+  console.log(v, x, y);
+}
+
+function* gen(): Generator<number> {
+  for (const [k, v] of Object.entries(d)) {
+    yield v;
+    const f = () => v + 1;
+    yield f();
+    yield v;
+  }
+}
+
+console.log([...gen()].join());
+
+async function run(): Promise<void> {
+  for (const [k, v] of Object.entries(d)) {
+    const f = async () => {
+      await Promise.resolve();
+      return v;
+    };
+    const g = () => () => v;
+    console.log(await f(), await f(), v, g()(), v);
+    await Promise.resolve();
+    console.log(v);
+  }
+}
+
+await run();
+Object.entries(d).forEach(([k, v]) => {
+  const h = () => v;
+  console.log(h(), v, h());
+  setTimeout(() => console.log("t", v), 0);
+  setTimeout(() => console.log("u", v), 0);
+});
+console.log(fs.map((f) => f()).join());
+const os = Object.entries(d).map(([k, v]) => ({ k, get: () => v, v, twice: () => v * 2 }));
+console.log(os.map((o) => o.get() + o.twice() + o.v).join());
+type S = { a: string; b: string };
+const sa: any = { a: "x", b: "yy" };
+const s: S = sa;
+const ss: (() => string)[] = [];
+for (const [k, v] of Object.entries(s)) {
+  ss.push(() => v);
+  ss.push(() => v + k);
+  console.log(v, v.length, `${v}${v}`);
+}
+console.log(ss.map((f) => f()).join());
+type P = { p: number; q: number };
+const p: P = { p: 3, q: 4 };
+const nested: number[] = [];
+for (const [k, v] of Object.entries(p)) {
+  fs.push(() => v + 1, () => v * 2);
+  const g = () => () => v;
+  nested.push(g()(), v);
+  console.log(k, v);
+}
+console.log(nested.join(), fs.length, fs.map((f) => f()).join());
+type O = { a: { n: number }; s: string };
+
+function held(n: number): (() => O["a"] | string)[] {
+  const o: O = { a: { n }, s: `a text of its own, number ${n}` };
+  const out: (() => O["a"] | string)[] = [];
+  for (const [k, v] of Object.entries(o)) {
+    out.push(() => v);
+    const w = v;
+    out.push(() => (k === "a" ? w : v));
+    console.log(k, v, w);
+  }
+  return out;
+}
+
+console.log(held(1).map((f) => f()), held(2).map((f) => f()).length);
