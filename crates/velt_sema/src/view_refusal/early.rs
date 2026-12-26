@@ -9,7 +9,9 @@
 //!
 //! **What the bodies saw.** They were checked with the answer "no views". That is the answer of the
 //! next round too, but where one of them asked something that the views change: [`expected`] notes
-//! it ([`Early::doubt`]), and the round is made again as before. In a program that constructs no
+//! it ([`Early::doubt`]), and the round is made again as before. So is the class of each instance someone
+//! asked about whether it may gain a field ([`told_no_field`]): the classes that get one are known here
+//! too. In a program that constructs no
 //! `Proxy` of its own nearly every use of an `any` asks. One that does is checked for proxies
 //! anyway, and hardly anything in it asks.
 //!
@@ -28,16 +30,21 @@
 //!
 //! `VELT_VIEWS_ROUND=1` turns this off (for the tests, which compare the two).
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
+use rustc_hash::FxHashSet;
+
+use super::assumed::{grow, more_than};
 use crate::body::lazy_std::Assumed;
 use crate::ctx::Ctx;
+use crate::hir::DefId;
 
-/// The answer: are there views, and does one of them add a field to its object (`Views::extends`)?
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// The answer: are there views, does one of them add a field to its object (`Views::extends`), and to
+/// which classes' instances (`Views::added_classes`)?
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) enum Found {
     None,
-    Views { extends: bool },
+    Views { extends: bool, classes: Vec<String> },
 }
 
 /// What this round found out about views before its end.
@@ -53,6 +60,8 @@ pub(crate) struct Early {
     doubt: Cell<Option<&'static str>>,
     /// Who asked whether an object may gain keys through one, and was told no.
     doubt_extends: Cell<Option<&'static str>>,
+    /// The classes someone asked about whether an instance may gain a field, and was told no.
+    doubt_classes: RefCell<FxHashSet<DefId>>,
 }
 
 impl Early {
@@ -65,7 +74,7 @@ impl Early {
     }
 
     pub(crate) fn found(&self) -> Option<Found> {
-        self.found
+        self.found.clone()
     }
 
     /// The question is asked now, before throws are inferred, or no longer.
@@ -96,6 +105,18 @@ pub(crate) fn extends(cx: &Ctx, who: &'static str) -> bool {
     yes
 }
 
+/// Someone asked whether an instance of class `d` may gain a field (`Ctx::may_gain_field`), and is told
+/// no: as [`expected`].
+pub(crate) fn told_no_field(cx: &Ctx, d: DefId) {
+    cx.views_early.doubt_classes.borrow_mut().insert(d);
+}
+
+/// Did the check of a body ask about one of `classes` ([`told_no_field`])?
+fn asked_of(cx: &Ctx, classes: &[String]) -> bool {
+    let asked = cx.views_early.doubt_classes.borrow();
+    (asked.iter()).any(|&d| cx.adt(d).is_some_and(|a| classes.contains(&a.qual_name)))
+}
+
 /// Once the bodies are checked (module docs).
 ///
 /// To see a wrong answer taken back, let it go on where [`ask`] finds [`Found::None`], as if there
@@ -117,25 +138,30 @@ pub(crate) fn decide(cx: &mut Ctx) {
     if let Some(who) = cx.views_early.doubt.get().filter(|_| new) {
         return crate::timings::mark(who);
     }
-    let found = match cx.views_early.found {
+    let found = match cx.views_early.found.take() {
         Some(found) => found,
         None => ask(cx),
     };
-    cx.views_early.found = Some(found);
-    let Found::Views { extends } = found else {
+    cx.views_early.found = Some(found.clone());
+    let Found::Views { extends, classes } = found else {
         return;
     };
     let more = extends && !cx.object_impls.views.extends;
     if let Some(who) = cx.views_early.doubt_extends.get().filter(|_| more) {
         return crate::timings::mark(who);
     }
-    if !new && !more {
+    let classes = more_than(&cx.object_impls.views.added_classes, classes);
+    if asked_of(cx, &classes) {
+        return crate::timings::mark("mark: views asked: a class's fields");
+    }
+    if !new && !more && classes.is_empty() {
         return;
     }
     crate::timings::mark("mark: views without a round");
     cx.views_early.taken = true;
     cx.object_impls.views.expected = true;
     cx.object_impls.views.extends |= extends;
+    grow(&mut cx.object_impls.views.added_classes, classes);
     crate::object_view_demand::demand_proxy(cx);
     // The hooks of keys that views add are live from here on, with what they reach.
     crate::body::lazy_std::reach(cx);
@@ -151,6 +177,7 @@ fn ask(cx: &mut Ctx) -> Found {
         true => Found::None,
         false => Found::Views {
             extends: !extended.is_empty(),
+            classes: crate::extra_keys::added_classes(cx, &extended),
         },
     }
 }
@@ -166,6 +193,9 @@ impl Ctx<'_> {
         if self.views_early.taken && self.copies_checked {
             assumed.views = true;
             assumed.view_extends |= self.object_impls.views.extends;
+            let classes = self.object_impls.views.added_classes.clone();
+            let classes = more_than(&assumed.added_classes, classes);
+            grow(&mut assumed.added_classes, classes);
         }
     }
 }

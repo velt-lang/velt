@@ -298,8 +298,12 @@ impl Ctx<'_> {
     /// May a view add a field to an instance of class `d` ([`added_classes`])?
     pub(crate) fn may_gain_field(&self, d: DefId) -> bool {
         let names = &self.object_impls.views.added_classes;
-        !names.is_empty()
-            && (self.adt(d)).is_some_and(|a| names.binary_search(&a.qual_name).is_ok())
+        let may = !names.is_empty()
+            && (self.adt(d)).is_some_and(|a| names.binary_search(&a.qual_name).is_ok());
+        if !may {
+            crate::view_refusal::early::told_no_field(self, d);
+        }
+        may
     }
 
     /// May an object of type `d` have keys its type lacks that a spread of it copies? A class's
