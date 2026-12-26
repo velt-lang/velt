@@ -370,6 +370,8 @@ the crate. The same inputs give the same modules, diagnostics and order for ever
   which marks where each local starts and ends): a local whose address a call receives is live up to the
   call, or up to the last use of a `Ptr` the call returns. Of a C function a program declares, or
   a host's, they take nothing on trust: a local whose address one receives shares no slot.
+  Std code that notes an address for the time of the call (a wait queue, the scheduler's root
+  frame, the inspect layout) uses it no more once it returns, which is what counts.
 - A function's out-pointer (its last param, which lowering names `ret.out`) points to memory
   the caller has not initialized: the callee writes its whole result there before it reads it,
   so a call that passes `&x` there writes all of `x` (lowering passes a local of the result's type).

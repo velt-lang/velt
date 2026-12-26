@@ -169,7 +169,8 @@ not a reason for another round.
   and the goldens of overrides and classes with `VELT_UNITS=1` in a ninth leg; the goldens listed
   `units` in `golden_known_failing.txt`, or `units=<mode>` for that mode, report how they fail and
   fail the leg once they pass; a pull request checks the goldens it adds or edits by units in its
-  golden jobs, `crates/xtask/src/check/goldens.rs`), and the `tsc` oracle for
+  golden jobs, `crates/xtask/src/check/goldens.rs`), every golden's release build with dead stack slots
+  filled with a pattern (`golden-slots`: `VELT_SLOT_MARKS=poison`, #7474), and the `tsc` oracle for
   `velt check --ts-compat` (`crates/velt_tscompat/tests/oracle.rs` against the `typescript`
   pinned in `tests/tscompat-oracle`), a Worker under workerd with its start-up and CPU budgets
   (`crates/veltc/tests/workerd.rs` with `VELT_WORKERD_TIMINGS=1`, the Miniflare pinned in
