@@ -589,6 +589,9 @@ pub(crate) struct UnitsWalk {
     building: bool,
     /// The program's code is gone ([`leave_out_code`]): a walk from the roots finds next to nothing.
     code_left_out: bool,
+    /// While `units::glue` checks bodies one after another: those checked, of which the walk is told
+    /// at the end ([`walk_bodies_again`]).
+    pub(crate) checked: Option<Vec<DefId>>,
     /// [`walk_check`]: the bodies the walk had read before they were replaced ([`note_replaced`]).
     replaced: Vec<(usize, Option<crate::hir::Def>)>,
 }

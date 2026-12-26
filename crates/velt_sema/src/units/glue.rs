@@ -52,6 +52,12 @@ fn check_from(cx: &mut Ctx, app: u32, again: bool) -> bool {
     // over the classes of those.
     let mut loaded = vec![];
     let mut any = false;
+    // Nor what a check of one made before there was a walk ([`before_throws`]): with no walk to
+    // tell which classes the program has, its dispatch is over every class of std, and reading it
+    // would bring the program all of them.
+    if again {
+        cx.unit_glue.clear();
+    }
     // The walk doesn't read what std's stage made of these bodies, which the program doesn't
     // have: it reads each once it is checked for the program, and goes on from there.
     let held: FxHashSet<DefId> = (glue.iter().copied())
@@ -78,9 +84,14 @@ fn check_from(cx: &mut Ctx, app: u32, again: bool) -> bool {
             return any;
         }
         any = true;
+        // The walk is told of them once all are checked, and not after each: what it found so far
+        // tells the next one which classes the program has.
+        cx.units_walk.checked = Some(vec![]);
         for d in reached {
             check_again(cx, d);
         }
+        let checked = cx.units_walk.checked.take().unwrap_or_default();
+        crate::body::lazy_std::walk_bodies_again(cx, checked);
     }
 }
 
@@ -145,7 +156,10 @@ fn check_again(cx: &mut Ctx, d: DefId) {
     // ([`before_throws`]). One checked a second time has at least what it had: a dispatch is over
     // the classes of more modules.
     let checked = [vec![d], closures_of(cx, d)].concat();
-    crate::body::lazy_std::walk_bodies_again(cx, checked);
+    match &mut cx.units_walk.checked {
+        Some(all) => all.extend(checked),
+        None => crate::body::lazy_std::walk_bodies_again(cx, checked),
+    }
 }
 
 /// [`closures_of`], for the self-check of the walk alone, which reads no body otherwise.
