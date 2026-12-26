@@ -25,7 +25,8 @@ use super::frame_envs::children;
 use super::known_calls::{Held, KnownCalls};
 use super::scan_intrinsics::{changes_array, runs_nothing};
 use super::Cx;
-use crate::lower::record::Overview;
+
+mod program;
 
 /// The fields some code writes outside constructors.
 #[derive(Default, PartialEq, Eq)]
@@ -113,17 +114,6 @@ pub(super) struct Scan {
     ctor_this: Option<hir::LocalId>,
     /// How many more expressions are looked at, when that is limited (scope_stores.rs).
     pub(super) budget: Option<u32>,
-}
-
-impl Written {
-    fn add(&mut self, s: &Scan) {
-        self.classes.extend(s.classes.iter().cloned());
-        self.plain.extend(s.plain.iter().cloned());
-        self.names.extend(s.names.iter().cloned());
-        self.moved.extend(s.moved.iter().cloned());
-        self.tuples |= s.tuples;
-        self.keyed |= s.keyed;
-    }
 }
 
 impl Scan {
@@ -306,47 +296,6 @@ impl<'h> Cx<'h> {
         a.fields
             .get(index as usize)
             .map(|f| (root, f.name.as_str()))
-    }
-
-    /// The writes to fields of the whole program: of every body, also what no code of it needs.
-    pub(super) fn scan_field_writes(&mut self, o: Overview<'_>) -> FieldWrites {
-        self.asking(|cx| cx.scan_all_field_writes(o))
-    }
-
-    fn scan_all_field_writes(&mut self, o: Overview<'_>) -> FieldWrites {
-        let mut out = FieldWrites::default();
-        let hir = self.hir;
-        let mut scans = Vec::new();
-        for (i, def) in hir.all_defs(o).iter().enumerate() {
-            let mut s = Scan::default();
-            match def {
-                hir::Def::Adt(a) => {
-                    if let Some(TyKind::Adt(b, _)) = a.base.map(|t| self.raw_kind(t)) {
-                        let sub = DefId(i as u32);
-                        out.subclasses.entry(*b).or_default().push(sub);
-                    }
-                    for f in &a.fields {
-                        f.default.iter().for_each(|e| self.scan_expr(e, &mut s));
-                    }
-                }
-                hir::Def::Global(g) => self.scan_expr(&g.init, &mut s),
-                hir::Def::Fn(f) => {
-                    s.ctor_this = ctor_this(f);
-                    self.scan_block(&f.body.block, &mut s);
-                    self.scan_late_writes(f, &mut out.late);
-                }
-                _ => {}
-            }
-            scans.push(s);
-        }
-        let loose = super::loose::of_program(hir, &scans, o);
-        for (s, loose) in scans.into_iter().zip(loose) {
-            if loose {
-                out.loose.add(&s);
-            }
-            out.all.add(&s);
-        }
-        out
     }
 
     /// Can dropping a value of type `t` run a `dispose`? A class counts with its subclasses, as a

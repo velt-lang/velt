@@ -9,23 +9,30 @@
 //! generators, exported and decorated functions, all of std, and the first values of fields and
 //! module variables. So is what any of these calls by name.
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{self, DecoratorTarget, Def, DefId};
 
 use super::replaceable::Scan;
 use super::whole::Whole;
 use crate::lower::record::Overview;
 
-/// Per definition, whether it is loose; `scans` says what each calls by name and uses as a value.
-pub(super) fn of_program(hir: Whole<'_>, scans: &[Scan], o: Overview<'_>) -> Vec<bool> {
+/// Per definition, whether it is loose; `scans` says what each with code calls by name and uses as a
+/// value.
+pub(super) fn of_program(hir: Whole<'_>, scans: &[(DefId, Scan)], o: Overview<'_>) -> Vec<bool> {
     let defs = hir.all_defs(o);
     let entry = hir.entry();
     // Without an entry (a library) anyone may call anything.
     if entry.is_none() {
         return vec![true; defs.len()];
     }
-    let called: FxHashSet<DefId> = (scans.iter().flat_map(|s| &s.calls).map(|c| c.def)).collect();
-    let mut used: FxHashSet<DefId> = scans.iter().flat_map(|s| &s.taken).copied().collect();
+    let called: FxHashSet<DefId> = (scans.iter())
+        .flat_map(|(_, s)| &s.calls)
+        .map(|c| c.def)
+        .collect();
+    let mut used: FxHashSet<DefId> = (scans.iter())
+        .flat_map(|(_, s)| &s.taken)
+        .copied()
+        .collect();
     used.extend(hir.c_exports().all(o).iter().map(|e| e.def));
     used.extend(hir.decorators().all(o).filter_map(|(t, _)| match t {
         DecoratorTarget::Def(d) | DecoratorTarget::Param(d, _) => Some(*d),
@@ -50,8 +57,9 @@ pub(super) fn of_program(hir: Whole<'_>, scans: &[Scan], o: Overview<'_>) -> Vec
             work.push(i);
         }
     }
+    let of: FxHashMap<usize, &Scan> = (scans.iter()).map(|(d, s)| (d.0 as usize, s)).collect();
     while let Some(i) = work.pop() {
-        for c in &scans[i].calls {
+        for c in of.get(&i).into_iter().flat_map(|s| &s.calls) {
             let to = c.def.0 as usize;
             if !std::mem::replace(&mut loose[to], true) {
                 work.push(to);
