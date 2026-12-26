@@ -129,7 +129,7 @@ unit_fields! {
         missing_hooks,
         // The syntax of defaults, which a unit's functions don't keep.
         generic_defaults, defaults_open, adding,
-        write_refusals, refusals_caught,
+        write_refusals, refusals_caught, refusal_and_catch,
         // Made after the bodies of every check of a program (`any_defaults::arrows`).
         arrow_defaults, any_arguments,
         // What the source rewrites found, installed again by every check.

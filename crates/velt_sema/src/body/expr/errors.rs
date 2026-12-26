@@ -77,6 +77,7 @@ impl FnCx<'_, '_> {
         self.f.tries.push(vec![]);
         let catches = u32::from(catch.is_some());
         self.f.catch_depth += catches;
+        self.cx.refusal_and_catch.1 |= catches > 0 && !self.cx.scopes[self.module].is_std;
         let (any_calls, faults) = (self.f.any_calls, self.f.frozen_faults);
         let (casts, reads) = (self.f.cast_faults, self.f.any_reads);
         let ranges = self.f.range_faults;

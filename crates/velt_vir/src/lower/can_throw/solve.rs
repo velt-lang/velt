@@ -109,8 +109,8 @@ impl<'p, 't> Solver<'p, 't> {
     /// What each body has.
     fn read(&mut self, missed: &BTreeSet<DefId>) {
         let p = self.p;
-        let traps = p.proxy_field_errors && p.types.one_error.is_some();
-        if self.proxies && p.types.one_error.is_some() {
+        let traps = (p.proxy_field_errors || self.proxies) && p.types.one_error.is_some();
+        if traps {
             // (As array_view.rs `note_array_view`: std's own conversions make none.)
             let mut w = scan::Scan::new(p);
             for def in &p.defs {
@@ -694,6 +694,7 @@ impl<'p, 't> Solver<'p, 't> {
                 self.out.views, self.views
             );
         }
+        self.out.traps = self.proxies && self.yes.contains(&Node::Getter);
         self.out.texts = self.yes.contains(&Node::Text);
         for d in self.out.plain.clone() {
             self.yes.remove(&Node::Fn(d));

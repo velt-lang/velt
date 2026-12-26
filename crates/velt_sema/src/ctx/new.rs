@@ -344,6 +344,7 @@ impl<'m> Ctx<'m> {
             missing_hooks: vec![],
             write_refusals: false,
             refusals_caught: false,
+            refusal_and_catch: (false, false),
             added_props: false,
             added_hidden: vec![],
             closure_defs: vec![],

@@ -75,3 +75,13 @@ impl<'a> velt_syntax::visit::Visit<'a> for Find {
         }));
     }
 }
+
+impl crate::ctx::Ctx<'_> {
+    /// After the program's bodies: with one error type for all, a refusal leaves the function it is
+    /// in, to a `catch` of any other.
+    pub(crate) fn settle_refusals(&mut self) {
+        let passes = self.ty.table.one_error.is_some() && self.refusal_and_catch == (true, true);
+        self.write_refusals |= passes;
+        self.refusals_caught |= passes;
+    }
+}

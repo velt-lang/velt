@@ -533,6 +533,7 @@ fn add_walk(cx: &mut Ctx, w: Walk) {
     // `any` slots of object types read std's table of them.
     let bit = |on: bool, c: Construct| if on { c.bit() } else { 0 };
     cx.lazy.live.present |= bit(cx.added_props, Construct::AddedProps);
+    cx.settle_refusals();
     cx.lazy.live.present |= bit(cx.write_refusals, Construct::Refusals);
     if w.async_host {
         let settled = hook_class(cx, hook_index::host_settled);
