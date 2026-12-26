@@ -1,0 +1,189 @@
+// A variable that is both read and assigned by a call that throws half way (`x = f(x)` in a try) keeps
+// its old value, also when a function that only hands the call on stands between.
+class Bad extends Error {
+  constructor(public at: number) {
+    super("bad at " + at);
+  }
+}
+
+interface Box {
+  n: number;
+  name: string;
+  list: number[];
+}
+
+function half(b: Box, stop: number): Box {
+  const list: number[] = [];
+  for (let i = 0; i < 4; i++) {
+    if (i === stop) {
+      throw new Bad(i);
+    }
+    list.push(b.n + i);
+  }
+  return { n: b.n + 1, name: b.name + "!", list };
+}
+
+function on(b: Box, stop: number): Box {
+  return half(b, stop);
+}
+
+function on2(b: Box, stop: number): Box {
+  return on(b, stop);
+}
+
+function text(s: string, stop: number): string {
+  let r = "";
+  for (let i = 0; i < 4; i++) {
+    if (i === stop) {
+      throw new Bad(i);
+    }
+    r += s + i;
+  }
+  return r;
+}
+
+function textOn(s: string, stop: number): string {
+  return text(s, stop);
+}
+
+function rows(a: number[], stop: number): number[] {
+  const r: number[] = [];
+  for (const v of a) {
+    if (r.length === stop) {
+      throw new Bad(v);
+    }
+    r.push(v * 2);
+  }
+  return r;
+}
+
+function rowsOn(a: number[], stop: number): number[] {
+  return rows(a, stop);
+}
+
+function num(n: number, stop: number): number {
+  if (n > stop) {
+    throw new Bad(n);
+  }
+  return n * 3;
+}
+
+function numOn(n: number, stop: number): number {
+  return num(n, stop);
+}
+
+function wrapped(b: Box, stop: number): Box {
+  let x = b;
+  try {
+    x = on2(x, stop);
+    return x;
+  } finally {
+    console.log("finally", x.n, x.name, x.list.length);
+  }
+}
+
+async function later(b: Box, stop: number): Promise<Box> {
+  await Promise.resolve();
+  return on(b, stop);
+}
+
+function direct(): void {
+  let x: Box = { n: 1, name: "x", list: [9] };
+  for (const stop of [9, 2, 0, 9, 3]) {
+    try {
+      x = half(x, stop);
+      console.log("ok", x.n, x.name, x.list.join());
+    } catch (e) {
+      console.log("kept", x.n, x.name, x.list.join(), e instanceof Bad ? e.at : -1);
+    }
+  }
+}
+
+function forwarded(): void {
+  let x: Box = { n: 1, name: "y", list: [9] };
+  for (const stop of [9, 2, 0, 9, 3]) {
+    try {
+      x = on2(x, stop);
+      console.log("ok", x.n, x.name, x.list.join());
+    } catch (e) {
+      console.log("kept", x.n, x.name, x.list.join(), (e as Error).message);
+    }
+    try {
+      x = wrapped(x, stop);
+    } catch (e) {
+      console.log("kept", x.n, x.name, x.list.join());
+    }
+  }
+}
+
+function plain(): void {
+  let s = "a";
+  let a = [1, 2, 3];
+  let n = 2;
+  for (const stop of [9, 1, 0, 30]) {
+    try {
+      s = text(s.slice(0, 2), stop);
+    } catch (e) {
+      console.log("kept", s);
+    }
+    try {
+      s = textOn(s.slice(0, 2), stop);
+    } catch (e) {
+      console.log("kept", s);
+    }
+    try {
+      a = rows(a, stop);
+    } catch (e) {
+      console.log("kept", a.join());
+    }
+    try {
+      a = rowsOn(a, stop);
+    } catch (e) {
+      console.log("kept", a.join());
+    }
+    try {
+      n = num(n, stop);
+    } catch (e) {
+      console.log("kept", n);
+    }
+    try {
+      n = numOn(n, stop);
+    } catch (e) {
+      console.log("kept", n);
+    }
+    console.log(s, a.join(), n);
+  }
+}
+
+class Holder {
+  box: Box = { n: 5, name: "h", list: [] };
+  step(stop: number): void {
+    try {
+      this.box = on(this.box, stop);
+    } catch (e) {
+      console.log("field kept", this.box.n, this.box.name, this.box.list.length);
+    }
+  }
+}
+
+async function main(): Promise<void> {
+  direct();
+  forwarded();
+  plain();
+  const h = new Holder();
+  for (const s of [9, 1, 9]) {
+    h.step(s);
+    console.log(h.box.n, h.box.name);
+  }
+  let x: Box = { n: 1, name: "z", list: [7] };
+  for (const s of [9, 2, 9]) {
+    try {
+      x = await later(x, s);
+    } catch (e) {
+      console.log("kept", x.n, x.name, x.list.join());
+    }
+  }
+  console.log(x.n, x.name);
+}
+
+main();
