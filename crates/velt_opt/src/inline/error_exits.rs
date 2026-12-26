@@ -6,8 +6,8 @@
 //! that is inlined, and a program that computes with it ran 15% more instructions.
 
 use velt_vir::vir::{
-    AggLayout, BasicBlock, BlockId, Callee, Const, Function, Operand, Place, Program, Proj, Rvalue,
-    Stmt, Terminator, Ty,
+    AggId, AggLayout, BasicBlock, BlockId, Callee, Const, Function, Operand, Place, Program, Proj,
+    Rvalue, Stmt, Terminator, Ty,
 };
 
 use crate::error_returns::{FAILED, RETURNED, TAKEN};
@@ -163,5 +163,10 @@ fn is_result_tag(program: &Program, func: &Function, place: &Place) -> bool {
         },
         _ => return false,
     };
-    (program.aggs.get(agg.0 as usize)).is_some_and(|a: &AggLayout| a.name.starts_with(RESULT))
+    is_result(&program.aggs, agg)
+}
+
+/// Is `agg` what a throwing function gives: a tag, 0 or 1, and the value or the error?
+pub(crate) fn is_result(aggs: &[AggLayout], agg: AggId) -> bool {
+    (aggs.get(agg.0 as usize)).is_some_and(|a| a.name.starts_with(RESULT))
 }

@@ -115,6 +115,7 @@ mod statics;
 pub(crate) use budget::Budget;
 use calls::{calls, library, loop_blocks};
 use consts::{any_constant, call_args, keeps_nested, Consts};
+pub(crate) use error_exits::is_result;
 use error_exits::{cost_without_errors, only_throws};
 use helpers::GENERATED_STD;
 pub(crate) use helpers::{run_helpers, run_helpers_into, run_helpers_where, std_forwarders};
