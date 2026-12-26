@@ -1,0 +1,41 @@
+// Object types that the programs beside this file have too, with more properties in their objects.
+export function box(v: any): { value: any } {
+  return { value: v };
+}
+
+export function pair(a: string, b: number): { name: string; size: number } {
+  return { name: a, size: b };
+}
+
+export type Held<T> = { item: T };
+
+export function hold<T>(item: T): Held<T> {
+  return { item };
+}
+
+export function text(o: { value: any }): string {
+  return JSON.stringify(o) + " " + Object.keys(o).join();
+}
+
+export function sizes(os: { name: string; size: number }[]): string {
+  return os.map((o) => Object.keys(o).length + ":" + JSON.stringify(o)).join(" ");
+}
+
+export function copy(o: { name: string; size: number }): { name: string; size: number } {
+  return { ...o };
+}
+
+export function numbers(): Held<number> {
+  return hold(1);
+}
+
+export interface Node {
+  type: string;
+  dom: string | null;
+}
+export function node(type: string): Node {
+  return { type, dom: null };
+}
+export function same(a: Node): Node {
+  return a;
+}
