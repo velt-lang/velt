@@ -445,10 +445,15 @@ fn background_command(exe: &Path, all: bool, jobs: Option<&std::ffi::OsStr>) -> 
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    half_the_cores(&mut cmd, jobs);
+    cmd
+}
+
+/// `cmd` works in the background on half of the cores, unless `VELT_JOBS`, `jobs` here, says how many.
+pub(crate) fn half_the_cores(cmd: &mut Command, jobs: Option<&std::ffi::OsStr>) {
     if jobs.is_none() {
         cmd.env("VELT_JOBS", background_jobs(cores()).to_string());
     }
-    cmd
 }
 
 fn cores() -> usize {

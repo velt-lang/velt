@@ -287,7 +287,10 @@ pub use units::at::{
     units_packages_asked, units_with_packages, Again as UnitPackagesAgain, UnitPackages,
 };
 pub use units::codec::content::{Aside, Contents, Near};
-pub use units::made::{have_unit, take_missed as take_missed_unit, MissedUnit};
+pub use units::made::{
+    have_packages_unit, have_unit, make_only_with_packages, makes_only_packages, refused_packages,
+    take_missed as take_missed_unit, take_missed_packages, MissedUnit, ProgramsMiss,
+};
 pub use units::{
     left_out_read, set_program_load, take_stubs_refused, units_kept_any, units_std_modules,
 };
