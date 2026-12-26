@@ -124,6 +124,11 @@ impl<'m> GenericFnTypes<'m> {
         t
     }
 
+    /// May `name` be an alias of a generic function type, in any module?
+    pub(crate) fn may_name(&self, name: &str) -> bool {
+        self.names.contains(name)
+    }
+
     /// May `v` be a constant of a generic function type? (A quick test before
     /// [`typed_function`].)
     pub(crate) fn may_declare(&self, v: &ast::VarDecl) -> bool {
@@ -132,7 +137,7 @@ impl<'m> GenericFnTypes<'m> {
         }
         let named = |t: &ast::TypeExpr| match &t.kind {
             K::GenericFunction { .. } => true,
-            K::Named { path, .. } => path.len() == 1 && self.names.contains(path[0].name.as_str()),
+            K::Named { path, .. } => path.len() == 1 && self.may_name(&path[0].name),
             _ => false,
         };
         match (&v.ty, v.init.as_ref().map(|e| &e.kind)) {
@@ -286,6 +291,17 @@ impl<'m> GenericFnTypes<'m> {
             return None;
         }
         self.alias(m, exported, depth + 1)
+    }
+}
+
+/// The name the type of the constant `v` is written as: all [`GenericFnTypes::may_declare`] asks
+/// of other modules.
+pub(super) fn named_by(v: &ast::VarDecl) -> Option<&str> {
+    match (v.kind, v.ty.as_ref().map(|t| &t.kind)) {
+        (ast::VarKind::Const, Some(K::Named { path, .. })) if path.len() == 1 => {
+            Some(&path[0].name)
+        }
+        _ => None,
     }
 }
 

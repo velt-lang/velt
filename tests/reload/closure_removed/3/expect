@@ -1,0 +1,3 @@
+action: swap
+jit stdout: B 7, D 1
+exe stdout: B 7, D 1, E 1
