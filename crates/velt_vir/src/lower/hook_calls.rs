@@ -351,6 +351,13 @@ impl Target {
     }
 }
 
+/// Does std infer that the hook changes a param the table has as borrowed, because the program does:
+/// `e.name` in `uncaughtHeader` is a getter of a class of the program that changes its object? An
+/// object is passed as its address either way, and what holds it here sees the change.
+fn changed_by_program(cx: &mut Cx<'_>, mode: Mode, p: &hir::Param) -> bool {
+    mode == Mode::Borrow && p.mode == PassMode::BorrowMut && cx.is_class(p.ty)
+}
+
 impl<R> Call<R> {
     /// The call of hook `name` (a fallback hook): `None` when the program doesn't load its module
     /// or sema left it unchecked; its module loaded without it is an ICE (std_defs.rs). A
@@ -488,7 +495,7 @@ impl<R> Call<R> {
                         | (Mode::Borrow, PassMode::Borrow)
                         | (Mode::BorrowMut, PassMode::BorrowMut)
                         | (Mode::Owned, PassMode::Owned)
-                ),
+                ) || changed_by_program(lw.cx, mode, p),
                 "ICE: a hook's passing mode differs from its table entry (`{}`: {mode:?}, std \
                  infers {:?})",
                 lw.cx.fn_def(def).name,

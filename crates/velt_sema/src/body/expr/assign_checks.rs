@@ -217,7 +217,10 @@ impl FnCx<'_, '_> {
                 }
                 None
             }
-            _ if self.cx.is_object_type(ty) => Some(ty),
+            _ if self.cx.is_object_type(ty) => {
+                self.tested_write_src(ty, prop);
+                Some(ty)
+            }
             _ => return,
         };
         self.cx

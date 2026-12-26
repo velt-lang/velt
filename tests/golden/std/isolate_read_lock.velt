@@ -1,0 +1,22 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// A program that reads an `RwLock` in a `read` callback, whose functions are compiled for that too,
+// installs a value on the workers (#5224): its module state is copied for each worker as in any
+// other program.
+import { installOnWorkers } from "velt/task";
+
+const label = "module";
+
+async function call(f: () => string): Promise<string> {
+  return f();
+}
+
+async function main() {
+  const lock = shared(new RwLock<string>("lock"));
+  const inst = installOnWorkers((): string => `${label} ${lock.read((v) => v.length)}`);
+  console.log(await inst.spawnOn(0, call));
+  console.log(lock.read((v) => v));
+  await inst.release();
+}
+
+await main();

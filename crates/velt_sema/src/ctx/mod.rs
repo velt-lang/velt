@@ -71,6 +71,7 @@ pub(crate) struct Ctx<'m> {
     /// Something other than a conversion that may stop gives this round's program the member slots
     /// (`AnyDefs::members`): code of its own, or the views it expects (`Ctx::fills_stopped`).
     pub members_asked: bool,
+    pub(crate) added_keys: crate::extra_keys::named::AddedKeys, // by casts and writes
     /// A function checked so far takes the arguments kept for its `never` parameters
     /// (`body/never_params.rs`): not whether that module of std is loaded, which it always is where
     /// all of std is.
@@ -454,6 +455,9 @@ pub(crate) struct Ctx<'m> {
     /// By module: the array literals whose elements the program may write through `any`
     /// (`body::expr::written_literals`), found on first use.
     pub(crate) written_literals: FxHashMap<usize, crate::body::expr::written_literals::Written>,
+    /// The texts of types in the names of definitions (`Ctx::display_short`), with how many
+    /// aliases had names then.
+    pub short_texts: std::cell::RefCell<(usize, FxHashMap<TyId, std::rc::Rc<str>>)>,
     /// How many types the message being written shows so far (`display.rs`).
     pub types_shown: std::cell::Cell<u32>,
     /// The adapters converting generic interface values to `unknown` type arguments
@@ -623,8 +627,8 @@ pub(crate) struct Ctx<'m> {
     pub(crate) symbol_members: Option<std::rc::Rc<Vec<(String, DefId)>>>,
     /// The types known to hold one an array has the fields of, or not (`view_refusal/lists.rs`).
     pub(crate) list_view_holders: crate::object_copies::holders::Holders,
-    /// Set while [`Ctx::match_context`] runs (`crate::infer`).
-    pub matching_context: bool,
+    /// What of a match [`Ctx::match_context`] runs (`crate::infer`).
+    pub matching_context: crate::infer::Matching,
     /// The [`Ctx::match_ty`] being run (`crate::infer`).
     pub(crate) match_walk: crate::infer::MatchWalk,
     /// Bodies being checked, outermost first (inferring one on it is recursion: `body::returns`).
@@ -693,8 +697,7 @@ pub(crate) struct Ctx<'m> {
     pub rechecks: Vec<crate::body::recheck::Frame>,
     /// What a reload from this check compares its own with (crate `kept`).
     pub for_reload: crate::kept_reload::ForReload,
-    /// Each body's check, recorded for a kept check to check it again (`recheck::record`); `None`
-    /// unless the check keeps itself (crate `kept`).
+    /// Each body's check, for a kept one to do it again (`recheck::record`), in a check that is kept.
     pub body_records: Option<FxHashMap<DefId, crate::body::recheck::BodyRecord>>,
     /// A std module was demanded that the check could not load (it loads none: a kept check's
     /// clone, `kept`).
