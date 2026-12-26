@@ -1,0 +1,17 @@
+// check: no leaks
+// An object held as `any` with more fields than the type it is given to, only read: nothing else in
+// the program reads a member of an `any`. Before, this stopped with "the value is not a Row (it is an
+// object)" (#5908).
+interface Row {
+  m: number;
+}
+
+const o: any = { m: 1, n: 2 };
+const row: Row = o;
+
+function read(r: Row, more?: Row): number {
+  return r.m + (more ? more.m : 0);
+}
+
+const either: Row | string = o;
+console.log(row.m, read(o), read(o, o), typeof either === "string" ? either : either.m);

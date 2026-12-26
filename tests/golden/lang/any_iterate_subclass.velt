@@ -1,0 +1,31 @@
+// check: no leaks
+// A `for...of` over a class that extends `Set` or `Map`, held as `any`, where nothing else in the
+// program reads a member of an `any`: the loop finds the methods the class inherits.
+class Numbers extends Set<number> {}
+class Counts extends Map<string, number> {}
+class Named<T> extends Set<T> {
+  label = "n";
+}
+class Words extends Named<string> {}
+
+function walk(u: unknown): void {
+  if (u instanceof Set) {
+    for (const v of u) {
+      console.log(v);
+    }
+  }
+}
+
+const numbers: any = new Numbers([1, 2]);
+for (const v of numbers) {
+  console.log(v);
+}
+const counts: any = new Counts([
+  ["a", 1],
+  ["b", 2],
+]);
+for (const [k, v] of counts) {
+  console.log(k, v);
+}
+walk(new Words(["x", "y"]));
+walk(new Named<number>([4]));

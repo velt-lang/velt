@@ -1,0 +1,19 @@
+// `res.json<T>()` and `req.json<T>()` of a type JSON can't be read into are refused by `velt check`
+// as by `velt build`: std's methods hand their `T` on to `JSON.parse<T>`.
+type Held = { m: Promise<number> };
+
+class Secret {
+  private a = 1;
+  b = 2;
+}
+
+async function sum(q: Request): Promise<number> {
+  const s = await q.json<Secret>();
+  return s.b;
+}
+
+async function main() {
+  const r = await fetch("http://127.0.0.1:1/");
+  const v = (await r.json()) as Held;
+  console.log(typeof v, typeof sum);
+}

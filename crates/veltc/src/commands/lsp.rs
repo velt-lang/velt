@@ -16,7 +16,8 @@ use velt_loader as loader;
 
 #[path = "lsp_packages.rs"]
 mod packages;
-use packages::{list_dependencies, load_options, variant_target};
+pub(crate) use packages::load_options;
+use packages::{list_dependencies, variant_target};
 
 /// Serve until the client exits.
 pub fn lsp_command() -> Result<(), String> {

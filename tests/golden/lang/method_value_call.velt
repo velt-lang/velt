@@ -1,0 +1,38 @@
+// A method that keeps its array and object arguments, read through `any` and called through it without
+// its object, in a program with a class behind a `Proxy`: the program stops with that reason, whether
+// the arguments are there or not, and a `catch` takes no part in it, as the reason is a limit of ours.
+interface Ev {
+  n: number;
+}
+
+class Keeper {
+  lists: number[][] = [];
+  last: Ev = { n: 0 };
+  keep(xs: number[], e: Ev): number[][] {
+    this.lists.push(xs);
+    this.last = e;
+    return this.lists;
+  }
+}
+
+function forward<T extends object>(t: T): T {
+  return new Proxy(t, {
+    get(o, k, r) {
+      return Reflect.get(o, k, r);
+    },
+  });
+}
+
+const seen = forward(new Keeper());
+console.log(seen.keep([1, 2], { n: 3 }).length, seen.last.n);
+
+const held: any = new Keeper();
+const list: any = [1, 2];
+const keep: any = held.keep;
+console.log(typeof keep, keep === held.keep, held.keep(list, { n: 4 }).length);
+try {
+  keep(list, { n: 5 });
+} catch (e) {
+  console.log("not reached");
+}
+console.log("not reached");

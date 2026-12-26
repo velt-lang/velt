@@ -1,0 +1,6 @@
+11 1 RangeError: count 2
+ab a TypeError: lines 2
+step ok  Error: step 2 none
+1 0 true
+1 count 3
+t1 count 4 

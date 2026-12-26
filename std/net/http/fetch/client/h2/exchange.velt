@@ -122,7 +122,7 @@ export async function h2Exchange(
   ca: string,
   redirected: bool,
   once: bool,
-): Promise<H2Outcome, IoError | AbortError> {
+): Promise<H2Outcome> throws IoError | AbortError {
   if (!t.https) {
     return { fetched: null, stream: null, reused: false };
   }
@@ -211,7 +211,7 @@ async function connect(
   key: string,
   id: i64,
   calls: Channel<H2Call>,
-): Promise<TcpStream | null, IoError | AbortError> {
+): Promise<TcpStream | null> throws IoError | AbortError {
   let stream: TcpStream;
   let p: string | null = null;
   try {

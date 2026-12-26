@@ -1,0 +1,5 @@
+// The handler types of async_callback_imported_alias.velt.
+export type Handler = (n: number) => string | Promise<string>;
+export type Load = (n: number) => Promise<number>;
+export type Convert<T> = (x: T) => T | Promise<T>;
+export type Table = Record<string, Handler>;

@@ -13,6 +13,16 @@
 // here is called in a program without views.
 
 import {
+  GREW,
+  ZEROS,
+  originalItem,
+  originalLength,
+  writeBack,
+  writeLength,
+  writeOther,
+  writeZero,
+} from "velt/lang/hooks/array_view_original";
+import {
   anyToKept,
   anyZeroSign,
   arrayTruncate,
@@ -99,20 +109,6 @@ export function arrayViewCheck<T>(v: ArrayView<T>): any {
     }
   }
   return undefined;
-}
-
-/**
- * The length and an element of a view's original: read through `any`, with the errors that may
- * stop it, once for the program and not for each element type (`arrayViewCheck`).
- */
-@noInline
-function originalLength(target: any): number {
-  return target.length as number;
-}
-
-@noInline
-function originalItem(target: any, i: number): any {
-  return target[i];
 }
 
 /**
@@ -238,34 +234,20 @@ export function arrayViewFlushFrom<T>(v: ArrayView<T>, from: usize) {
   for (let i: usize = from; i < n; i++) {
     const now: any = seen[i];
     const k = i as number;
-    if (k >= (t.length as number)) {
+    const wrote = writeBack(t, k, now);
+    if (wrote == GREW) {
       grows = true;
-      t[k] = now;
-      continue;
-    }
-    // Written back when it differs (`!==`), or when both are zeros of signs `Object.is` tells
-    // apart (#3248): for a plain `T` (a number), `now` against the original's zero as the mirror
-    // holds it (converted to `T`), so `-0` over `+0` and `+0` over `-0` go back from an `f64` or
-    // `f32` view and an original `-0` a `u8` view left alone (its mirror holds `0`) stays `-0`;
-    // for a `T` that owns something (a `number | string`), against the original's.
-    let back = t[k] !== now;
-    if (!back && typeof now === "number" && (now as number) === 0) {
-      if (needsDrop(seen[i])) {
-        back = !Object.is(t[k], now);
-      } else {
-        const held: any = t[k] as T;
-        back = !Object.is(now, held);
-      }
-    }
-    if (back) {
-      t[k] = now;
+    } else if (wrote == ZEROS) {
+      // For a plain `T` (a number), `now` against the original's zero as the mirror holds it
+      // (converted to `T`), so `-0` over `+0` and `+0` over `-0` go back from an `f64` or `f32` view
+      // and an original `-0` a `u8` view left alone (its mirror holds `0`) stays `-0`; for a `T` that
+      // owns something (a `number | string`), against the original's.
+      const was = originalItem(t, k);
+      const held: any = needsDrop(seen[i]) ? was : (was as T);
+      writeZero(t, k, now, held);
     }
   }
-  // A `push` sets `length` too, which a proxy's `set` trap sees (`Array.isArray` in std is true of an
-  // array alone).
-  if (grows ? !Array.isArray(t) : (t.length as number) > (n as number)) {
-    t.length = n as number;
-  }
+  writeLength(t, n as number, grows);
 }
 
 /**
@@ -410,7 +392,7 @@ function keptUnread<T>(v: ArrayView<T>, cur: any): bool {
  * the original's current one.
  */
 export function arrayViewSyncLen<T>(v: ArrayView<T>, last: bool) {
-  const n = v.target.length as number;
+  const n = originalLength(v.target);
   if (n <= 0) {
     mirrorCut(v.seen, 0);
   } else if (last) {
@@ -420,8 +402,12 @@ export function arrayViewSyncLen<T>(v: ArrayView<T>, last: bool) {
   }
 }
 
-/** After a write of element `i` of a view: that element written back to the original. */
-export function arrayViewFlushAt<T>(v: ArrayView<T>, i: usize) {
+/**
+ * After a write of element `i` of a view: that element written back to the original. One given a
+ * value (`stored`, or a string, a number, `null`, which can't be written into) goes back also when
+ * the original has the same, since a proxy's `set` trap sees that too (#6772).
+ */
+export function arrayViewFlushAt<T>(v: ArrayView<T>, i: usize, stored: bool) {
   const t = v.target;
   const seen = v.seen;
   if (i >= seen.length) {
@@ -429,28 +415,23 @@ export function arrayViewFlushAt<T>(v: ArrayView<T>, i: usize) {
   }
   const k = i as number;
   const now: any = seen[i];
-  // The element was just written, and goes back unless it is the original's own (as
-  // `Object.is` tells it, so the other zero goes back, #3248). A plain one (a number) is
-  // compared only when it is a zero, with the original's zero as the mirror holds it: an
-  // integer view's `0` over an original `-0` is that `-0` read and written back (`v[0] = v[0]`,
-  // a swap). One that owns something is compared with `===` first (`v[i].x = 1` writes into the
-  // element, not over it).
-  if (k < (t.length as number)) {
-    if (needsDrop(seen[i])) {
-      const was: any = t[k];
-      if (was === now && (typeof now !== "number" || Object.is(was, now))) {
+  if (needsDrop(seen[i])) {
+    return writeOther(t, k, now, stored);
+  }
+  if (typeof now === "number" && (now as number) === 0 && k < (t.length as number)) {
+    // An integer view's `0` over an original `-0` is that `-0` read and written back (`v[0] =
+    // v[0]`, a swap): the original's zero goes back when the mirror holds it as `now` (#3248).
+    const was: any = t[k];
+    if (was === 0) {
+      const held: any = was as T;
+      if (Object.is(now, held)) {
+        t[k] = was;
         return;
-      }
-    } else if (typeof now === "number" && (now as number) === 0) {
-      const was: any = t[k];
-      if (was === 0) {
-        const held: any = was as T;
-        if (Object.is(now, held)) {
-          return;
-        }
       }
     }
   }
+  // Here and not a call: a write by index of an element that owns nothing is a hot path (7 to 10 %
+  // of its time).
   t[k] = now;
 }
 
