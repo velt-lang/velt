@@ -1,0 +1,46 @@
+// A field's initializer that converts a `Wide` to a `Name` copies its fields, wherever the class
+// writes it, and so does the default of a method's parameter, which a call through `any` takes.
+// The program lists the keys of an `any` that holds the copy: Node shows `extra` too.
+interface Name {
+  name: string;
+}
+interface Wide {
+  name: string;
+  extra: number;
+}
+const wide: Wide = { name: "w", extra: 1 };
+
+class Plain {
+  of: Name = wide;
+}
+class Nested {
+  of: { at: Name }[] = [{ at: wide }];
+}
+class Hidden {
+  #of: Name = wide;
+  keys(): string {
+    return keys(this.#of);
+  }
+}
+class Held<T> {
+  of: Name = wide;
+  value: T | null = null;
+}
+class Again extends Plain {
+  of: Name = wide;
+}
+class Later {
+  of: () => Name = () => wide;
+}
+class Default {
+  keys(of: Name = wide): string {
+    return keys(of);
+  }
+}
+
+function keys(x: any): string {
+  return Object.keys(x).join();
+}
+const d: any = new Default();
+console.log(keys(new Plain().of), keys(new Nested().of[0].at), new Hidden().keys());
+console.log(keys(new Held<number>().of), keys(new Again().of), keys(new Later().of()), d.keys());

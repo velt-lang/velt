@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "packages": [
+    {
+      "name": "hosted",
+      "version": "0.1.0",
+      "source": "path+_hosted"
+    },
+    {
+      "name": "shades",
+      "version": "0.1.0",
+      "source": "path+_shades"
+    }
+  ]
+}

@@ -107,14 +107,14 @@ function quoted(p: string): string {
 
 /** A program that has a file open: its exit code when it is done. */
 class Reader {
-  readonly code: Promise<i64, Error>;
+  readonly code: Promise<i64>;
 
-  private constructor(code: Promise<i64, Error>) {
+  private constructor(code: Promise<i64>) {
     this.code = code;
   }
 
   /** Opens `path`, sharing `share`, until `until` (a statement) is done; returns once it is open. */
-  static async start(path: string, share: string, until: string): Promise<Reader, Error> {
+  static async start(path: string, share: string, until: string): Promise<Reader> {
     const open = `${path}.open`;
     const command = `$f = [IO.File]::Open(${quoted(path)}, 'Open', 'Read', '${share}'); Set-Content ${quoted(open)} x; ${until}; $f.Close()`;
     const reader = new Reader(ended(command));
@@ -127,7 +127,7 @@ class Reader {
 }
 
 /** Runs `command` in PowerShell; its exit code. */
-async function ended(command: string): Promise<i64, Error> {
+async function ended(command: string): Promise<i64> {
   const ran = await exec("powershell", ["-NoProfile", "-Command", command]);
   return ran.code as i64;
 }

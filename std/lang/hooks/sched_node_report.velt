@@ -124,7 +124,7 @@ export function dropResult(n: usize): void {
     return;
   }
   // One that is fulfilled (the tag byte of its `Result` is 0) has nothing to report. Kept as well, a
-  // loop that never lets its task drain would hold each until it ends (#7066).
+  // loop that never lets its task drain would hold each until it ends.
   const rejected =
     (fl & nd.REJECTING) !== 0 &&
     ((fl & nd.PANICKED) !== 0 || (m.ld32(n + nd.N_HEAD + 16) & 0xff) !== 0);

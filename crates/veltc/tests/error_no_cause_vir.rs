@@ -75,7 +75,8 @@ fn a_program_without_a_cause_pays_nothing_for_it() {
         let error = "_Gobjdrop_33std_2fprelude_2ferrors_3a_3aError(";
         assert_eq!(has(&v, error, "velt_tls_get_"), pays, "drop{cause}");
         // `clone()`: a map of the objects copied, for a value that may hold itself.
-        assert_eq!(has(&v, "_V6copied(", "xferBegin"), pays, "clone{cause}");
+        let map = "_V3stdP4langP5hooksP8transferN";
+        assert_eq!(has(&v, "_V6copied(", map), pays, "clone{cause}");
         // `shared<T>`: its value is searched for closures only where it may hold one.
         let v = vir(&SHARED.replace("/* cause */", cause));
         let checked = (v.lines())

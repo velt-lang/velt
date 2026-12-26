@@ -23,9 +23,12 @@ mod kinds;
 mod locks;
 mod module_reach;
 mod notes;
+mod reads_built;
+mod recursive;
 pub(in crate::lower) mod refs;
 mod replay;
 mod seed;
+mod set_kinds;
 mod shapes;
 mod told;
 mod transfers;
@@ -34,7 +37,6 @@ mod weak;
 
 use crate::lower::fresh_fns::FnKey;
 use crate::lower::record;
-use crate::lower::record::Overview;
 use crate::vir::FuncId;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -44,6 +46,7 @@ use super::ask::{Known, Set, Sorted};
 use super::tell::{Note, Notes, Table};
 use super::whole::Whole;
 use super::Cx;
+use recursive::recursive_objects;
 
 pub(super) use cycles_keys::CycleKey;
 pub(super) use kinds::ShareKind;
@@ -260,6 +263,11 @@ pub(super) struct Boxing {
     pub(super) lock_roots: Set<DefId>,
     pub(super) lock_boxes: Set<TyId>,
     pub(super) lock_exclusive: Set<TyId>,
+    /// Those of `lock_values` whose readers build tracked objects around what the lock holds
+    /// (reads_built.rs).
+    pub(super) lock_builds: Set<TyId>,
+    /// The generators a `read` may run (reads_built.rs `note_generator`).
+    pub(super) gens_ask: Set<DefId>,
     /// Code that runs in a `read` callback calls a function value (or another function through
     /// a pointer): every type a shared read reaches is counted (locks.rs `count_reached`).
     pub(super) read_indirect: Known<bool>,
@@ -267,7 +275,7 @@ pub(super) struct Boxing {
 
 impl Boxing {
     /// The sets of types (not of class hierarchies) the counted types are made of (shape/).
-    pub(super) fn ty_sets(&self) -> [&Set<TyId>; 15] {
+    pub(super) fn ty_sets(&self) -> [&Set<TyId>; 16] {
         [
             &self.boxes,
             &self.interior,
@@ -284,6 +292,7 @@ impl Boxing {
             &self.lock_values,
             &self.lock_boxes,
             &self.lock_exclusive,
+            &self.lock_builds,
         ]
     }
 
@@ -359,56 +368,6 @@ pub(super) fn hir_class_root(hir: Whole<'_>, mut d: DefId) -> DefId {
         }
     }
     d
-}
-
-/// Object types (anonymous ones, which field-only interfaces are by now) that reach themselves
-/// through fields stored inline: nested object types, nullable values, tuples and union
-/// payloads, not arrays, classes or other pointers.
-fn recursive_objects(hir: Whole<'_>, o: Overview<'_>) -> FxHashSet<DefId> {
-    let objects: Vec<DefId> = (0..hir.all_defs(o).len() as u32)
-        .map(DefId)
-        .filter(|d| matches!(hir.def(*d), hir::Def::Adt(a) if a.kind == AdtKind::Anon))
-        .collect();
-    objects
-        .into_iter()
-        .filter(|&d| {
-            let mut seen = FxHashSet::default();
-            fields_of(hir, d)
-                .into_iter()
-                .any(|t| reaches(hir, t, d, &mut seen))
-        })
-        .collect()
-}
-
-fn fields_of(hir: Whole<'_>, d: DefId) -> Vec<TyId> {
-    match hir.def(d) {
-        hir::Def::Adt(a) if a.kind != AdtKind::Class => a.fields.iter().map(|f| f.ty).collect(),
-        hir::Def::Enum(e) => e.variants.iter().flat_map(|v| v.payload.clone()).collect(),
-        _ => vec![],
-    }
-}
-
-/// Does a value of type `t` hold a `target` inline?
-fn reaches(hir: Whole<'_>, t: TyId, target: DefId, seen: &mut FxHashSet<TyId>) -> bool {
-    if !seen.insert(t) {
-        return false;
-    }
-    match hir.types().kind(t) {
-        TyKind::Adt(d, args) => {
-            // A class's type arguments are behind its pointer (`Map<string, G>`): not walked,
-            // so `seen` holds only types reached inline.
-            *d == target
-                || matches!(hir.def(*d), hir::Def::Adt(a) if a.kind != AdtKind::Class)
-                    && args.iter().any(|a| reaches(hir, *a, target, seen))
-                || fields_of(hir, *d)
-                    .into_iter()
-                    .any(|f| reaches(hir, f, target, seen))
-        }
-        TyKind::Option(x, _) => reaches(hir, *x, target, seen),
-        TyKind::Tuple(ts) => ts.iter().any(|x| reaches(hir, *x, target, seen)),
-        TyKind::Result(a, b) => reaches(hir, *a, target, seen) || reaches(hir, *b, target, seen),
-        _ => false,
-    }
 }
 
 /// What a lowering pass observed (see the module docs).
@@ -556,6 +515,14 @@ pub(super) struct Facts {
     pub(super) lock_values: Notes<TyId>,
     /// Code in read mode called a function through a pointer (`Boxing::read_indirect`).
     pub(super) read_indirect: Note,
+    /// The classes code in read mode makes objects of, and those code that asks its mode does
+    /// (reads_built.rs).
+    pub(super) made_in_read: Notes<TyId>,
+    pub(super) made_asked: Notes<TyId>,
+    /// Code in read mode called a function that asks its mode, or one through a pointer.
+    pub(super) read_asks: Note,
+    /// The generators of `Boxing::gens_ask`.
+    pub(super) gens_ask: Notes<DefId>,
     /// Closure environments built, `(key, closure, type arguments)`: the key is the function
     /// type the closure was made at (cycles_keys.rs; `None`: a generic closure's own type).
     pub(super) closure_envs: Notes<(Option<CycleKey>, DefId, Vec<TyId>)>,
@@ -661,6 +628,7 @@ impl Cx<'_> {
         next.frozen_arrays
             .extend(self.facts.frozen_arrays.iter().copied());
         work.extend(self.facts.frozen_arrays.iter().copied());
+        next.gens_ask.extend(self.facts.gens_ask.iter().copied());
         next.never_fns.extend(self.facts.never_fns.iter().copied());
         // The array type of a field a constructor may leave unset is counted: only a boxed
         // array's slot holds the `undefined` box, which the program's tests of it find
@@ -717,11 +685,13 @@ impl Cx<'_> {
                     // that reads it (`Cx::tracked_class`) costs no pass of its own.
                     let started = std::mem::replace(&mut self.boxing, next);
                     let (cycles, _, disposed) = self.cycle_analysis(false);
+                    let builds = self.reads_built(&cycles);
                     next = std::mem::replace(&mut self.boxing, started);
                     work.extend(disposed.into_iter().filter(|t| !seen.contains(t)));
                     if !work.is_empty() {
                         continue;
                     }
+                    next.lock_builds.extend(builds);
                     next.cycles = cycles::ClosedCycles(Some(cycles));
                     return next;
                 }

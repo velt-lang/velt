@@ -132,13 +132,7 @@ pub(in crate::driver) fn serve(
         .collect();
     let mut served = Served::default();
     for ((i, object), (_, set)) in placed.into_iter().zip(&linked) {
-        let mut calls: Vec<String> = (set.iter())
-            .flat_map(|&j| select::referenced(&program.funcs[j]))
-            .filter(|c| *c != i && taken.contains(c))
-            .map(|c| program.funcs[c].symbol.clone())
-            .collect();
-        calls.sort();
-        calls.dedup();
+        let calls = super::served_callees(program, i, set, &taken);
         let symbol = program.funcs[i].symbol.clone();
         served.entries.push((symbol, calls, object));
     }

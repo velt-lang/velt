@@ -1,6 +1,6 @@
 // An arrow in a class field that changes its own object, rejected with while the object is still used
 // here: the task would change a copy.
-async function use(p: Promise<number, any>): Promise<void> {
+async function use(p: Promise<number>): Promise<void> {
   try {
     await p;
   } catch (e) {
