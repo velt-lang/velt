@@ -129,9 +129,10 @@ pub(crate) struct Live {
     pub(super) int_text: FxHashMap<TyId, bool>,
     /// Live code prints a float: `console.log`'s float writer is needed (`number_text.rs`).
     pub(super) prints_float: bool,
-    /// Live code prints a value that may hold containers at the top level: `console.log`'s line
-    /// breaking is needed ([`super::live_constructs::demand_gated`]).
+    /// Live code prints a value that may hold containers at the top level (`demand_gated`).
     pub(super) prints_containers: bool,
+    /// What live code prints, and whether that may hold an error (live_errors.rs).
+    pub(super) error_prints: constructs::ErrorPrints,
     /// Live code runs on the executor ([`Walk::tasks`]): its hooks are needed (#2649 P3(a)).
     pub(super) tasks: bool,
     /// The program has module state (a live stored global): on a native target lowering calls
@@ -460,8 +461,7 @@ fn walk_set(cx: &mut Ctx) {
                     || super::share_off::holds_promise(cx, &w.types[start.0..], &mut no_promise);
                 constructs::note_program_code(cx, &mut w, start, targs);
                 super::demand_record_module(cx);
-                let thrown = w.thrown[thrown..].to_vec();
-                constructs::note_prints(cx, thrown.into_iter().map(|t| (t, false)));
+                constructs::note_thrown(cx, &w.thrown[thrown..]);
             }
         }
         evaluate(cx, &w);
@@ -774,7 +774,7 @@ pub(crate) use class_methods::by_owner as methods_by_owner;
 #[path = "live_methods.rs"]
 mod class_methods;
 #[path = "live_roots.rs"]
-mod roots;
+pub(super) mod roots;
 pub(super) use constructs::def_name;
 pub(crate) use constructs::{ask_hook, too_late, Assumed};
 use constructs::{demanded_for, evaluate, format_bit, hook_class};
