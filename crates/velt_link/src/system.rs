@@ -50,8 +50,10 @@ const WINDOWS: Platform = Platform {
         crate::WINDOWS_STACK,
     ],
     // A debug build drops what nothing calls too: std's prebuilt objects define far more functions
-    // than a program calls (velt_common `std_hooks/prebuilt.rs`).
-    debug_args: &["/DEBUG", "/OPT:REF"],
+    // than a program calls (velt_common `std_hooks/prebuilt.rs`). It folds no identical functions,
+    // which `/OPT:REF` brings along: the cycle collector tells types apart by the addresses of
+    // their trace glue (velt_vir `glue/cycle_desc.rs`).
+    debug_args: &["/DEBUG", "/OPT:REF", "/OPT:NOICF"],
     release_args: &["/OPT:REF", "/OPT:ICF"],
 };
 
@@ -374,7 +376,7 @@ mod tests {
             .map(|s| s.to_string_lossy().into_owned())
             .collect();
         assert!(a.contains(&"/OUT:out.exe".to_string()));
-        assert!(a.contains(&"/DEBUG".to_string()));
+        assert!(a.contains(&"/DEBUG".to_string()) && a.contains(&"/OPT:NOICF".to_string()));
         assert!(a.contains(&"msvcrt.lib".to_string()));
         let pos = |s: &str| a.iter().position(|x| x == s).unwrap();
         assert!(
