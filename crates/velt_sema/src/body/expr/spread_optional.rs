@@ -41,6 +41,7 @@ impl FnCx<'_, '_> {
             }
             _ => None,
         };
+        self.spread_read.base = Some((base.clone(), Some(there.clone())));
         let (fields, kind) = match self.cx.adt(d) {
             Some(a) => (a.fields.clone(), a.kind),
             None => return Ok(vec![]),
