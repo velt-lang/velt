@@ -1,0 +1,1 @@
+generated_growing_type.velt:4:13: error: `Grown<T>` refers to itself at a growing type argument (`Grown<{ k: T }>`), so `JSON.stringify` cannot write it

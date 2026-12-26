@@ -52,7 +52,7 @@ export class SignInRegistry {
     this.#listener.close();
   }
 
-  async #run(): Promise<void, Error> {
+  async #run(): Promise<void> throws Error {
     while (true) {
       const conn = await this.#listener.accept();
       this.#serve(conn).catch((e) => {}).finally(() => {
@@ -61,7 +61,7 @@ export class SignInRegistry {
     }
   }
 
-  async #serve(conn: TcpStream): Promise<void, Error> {
+  async #serve(conn: TcpStream): Promise<void> throws Error {
     let text = "";
     while (!text.includes("\r\n\r\n")) {
       const piece = await conn.readString();
@@ -97,7 +97,7 @@ export class SignInRegistry {
     asked: string,
     query: string,
     fields: Fields,
-  ): Promise<[number, string, string], Error> {
+  ): Promise<[number, string, string]> throws Error {
     const error = (word: string): [number, string, string] => [400, `{"error": "${word}"}`, ""];
     switch (asked) {
       case "GET /api/v1/login":
@@ -178,7 +178,7 @@ export class User implements SignInUi {
     this.waited.push(seconds);
   }
 
-  async #visit(url: string): Promise<HttpResponse, Error> {
+  async #visit(url: string): Promise<HttpResponse> throws Error {
     const back = (await request("GET", url)).header("location") ?? "";
     const listener = back.slice(0, back.indexOf("/callback"));
     for (const stray of [
@@ -194,7 +194,7 @@ export class User implements SignInUi {
   }
 
   /** The text of the page the callback's tab ended with. */
-  async page(): Promise<string, Error> {
+  async page(): Promise<string> throws Error {
     const tab = this.tab;
     return tab == null ? "" : (await tab).text();
   }

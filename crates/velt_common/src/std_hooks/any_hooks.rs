@@ -106,6 +106,9 @@ macro_rules! with_any_hooks {
             /// `(e, keys, own, fields, from)`: the next part is an object with the keys `keys`, those
             /// that aren't of its type's fields `own` in `from`; the new object's type's are `fields`.
             extra_taken => lang_hooks_extra_keys, "extraTaken", sig((&mut ExtraKeys, &[string], &[string], &[string], &ExtraKeys) -> void), lowered, constructs(ExtraKeys);
+            /// `(r, e, own, have)`: the keys `extra_key_names` gives set in the record `r`, in their
+            /// order: those that aren't of the type to their values.
+            extra_into => lang_hooks_extra_keys, "extraInto", sig((&mut Record(string, any), &ExtraKeys, &[string], &[string]) -> void), lowered, constructs(ExtraKeys);
             /// `(e, key)`: whether a key taken gives that field of the new type its value.
             extra_claims => lang_hooks_extra_keys, "extraClaims", sig((&ExtraKeys, &string) -> bool), lowered, constructs(ExtraKeys);
             /// `(e, key)`: that value, which is the field's now.
@@ -130,6 +133,7 @@ macro_rules! with_any_hooks {
             /// define properties on records (`velt_vir` `any_record.rs`, `any_set.rs`, `any_delete.rs`).
             record_defines => lang_record_defined_any, "recordDefines", sig(<A>(&Record(string, A)) -> bool), lowered;
             record_defined_get => lang_record_defined_any, "recordDefinedGet", sig(<A>(&Record(string, A), &string) -> any), lowered;
+            record_defined_own => lang_record_defined_any, "recordDefinedOwn", sig(<A>(&Record(string, A), &string) -> bool), lowered;
             record_defined_set => lang_record_defined_any, "recordDefinedSet", sig(<A>(&mut Record(string, A), &string, &any) -> void), lowered;
             record_defined_delete => lang_record_defined_any, "recordDefinedDelete", sig(<A>(&mut Record(string, A), &string) -> bool), lowered;
             /// Whether a key a record held as an `any` lacks is a member it inherits (`velt_vir` `any_record.rs`).

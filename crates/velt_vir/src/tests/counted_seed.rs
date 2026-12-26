@@ -661,3 +661,41 @@ fn a_cycle_through_an_any_changes_the_tables_and_is_seeded() {
     assert_eq!((passes, &again), (1, &seed));
     assert!(warm == cold, "the same program with and without the seed");
 }
+
+/// A `Holder` whose `any` may hold a `Holder`: cycle-capable, as `Tree` is by its fields.
+const HOLDER_V1: &str = "class Tree { parent: Tree | null = null; kids: Tree[] = []; }
+class Holder { held: any = null; n: number = 1; }
+function hold(h: Holder): number { h.held = h; return h.n; }
+function main() {
+  const t = new Tree();
+  const kid = new Tree();
+  kid.parent = t;
+  t.kids.push(kid);
+  const h = new Holder();
+  const g = h;
+  console.log(t.kids.length, hold(h), g.n);
+}
+";
+
+/// A class stays cycle-capable where the edit takes its last cycle away, so the version swaps: the
+/// collector may have the running program's objects on its lists, and the new code releases them
+/// as the old did.
+#[test]
+fn a_class_that_was_cycle_capable_stays_so() {
+    let edited = HOLDER_V1.replace("h.held = h;", "h.held = 1;");
+    let holder = |src: &str| {
+        let (_, seed, _) = lower(src, None);
+        seed.names("adt Holder") && seed.cycle_capable("adt Holder")
+    };
+    assert!(
+        holder(HOLDER_V1) && !holder(&edited),
+        "the edit takes the cycle away"
+    );
+    assert_eq!(change(HOLDER_V1, &edited), None);
+    // Not the other way: the running program's objects aren't known to the collector.
+    let now = change(&edited, HOLDER_V1).unwrap_or_default();
+    assert!(
+        now.starts_with("class Holder is now cycle-capable"),
+        "{now}"
+    );
+}

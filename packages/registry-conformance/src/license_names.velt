@@ -1,0 +1,53 @@
+// registry-conformance: names of license files and what only begins like one. The same table as
+// packages/registry-core/tests/_license_names.velt, which crates/vpm's test checks.
+
+/** Names at a package's root that are published with it, in byte order. */
+export const LICENSE_FILES: string[] = [
+  "COPYING",
+  "COPYING.LESSER",
+  "COPYING.LIB",
+  "COPYING_GPL-3.0",
+  "LICENCE",
+  "LICENCE.txt",
+  "LICENSE",
+  "LICENSE-3rd_party.txt",
+  "LICENSE-APACHE",
+  "LICENSE-APACHE-2.0",
+  "LICENSE-Apache-2.0.txt",
+  "LICENSE-GPL-2.0+",
+  "LICENSE-MIT",
+  "LICENSE.MIT",
+  "LICENSE.apache.md",
+  "LICENSE.html",
+  "LICENSE_BSD",
+  "NOTICE",
+  "NOTICE.rst",
+  "license.md",
+  "notice-fonts",
+];
+
+/** Names that are refused, in byte order. */
+export const NO_LICENSE_FILES: string[] = [
+  "COPYING.RUNTIME",
+  "COPYING3",
+  "Copying~",
+  "LICENSE-",
+  "LICENSE-.txt",
+  "LICENSE-MIT.",
+  "LICENSE-MIT.txt.bak",
+  "LICENSE-MIT.velt",
+  "LICENSE-signing.p12",
+  "LICENSE.MIT.key",
+  "LICENSE.json",
+  "LICENSES",
+  "LICENSE_KEY.txt",
+  "NOTICE.pem",
+  "NOTICEBOARD.md",
+  "UNLICENSE",
+  "license-key",
+  "license-users.csv",
+  "license.key",
+  "license.txt.gpg",
+  "license.velt",
+  "licensed-users.csv",
+];

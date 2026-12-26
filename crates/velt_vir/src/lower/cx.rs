@@ -44,6 +44,8 @@ pub(super) struct Cx<'h> {
     /// The build may link the executor's prebuilt object (`LowerOptions::executor_object`, and
     /// every WebAssembly build).
     pub(super) executor_object: bool,
+    /// Lower the entries of std's prebuilt object (`LowerOptions::entries`).
+    pub(super) entries: bool,
     /// Lower std's allocator hooks with the first allocator call of each kind (`heap_hooks`).
     pub(super) heap_hooks: bool,
     /// End `velt_main` and every exit with the checking allocator's report (`heap_checks`).
@@ -227,6 +229,8 @@ pub(super) struct Cx<'h> {
     pub(super) callee_stores: FxHashMap<u32, Option<std::rc::Rc<super::callee_stores::Stores>>>,
     /// Whether each tuple a function returns is one it just made, once asked (plain_tuples.rs).
     pub(super) plain_returns: FxHashMap<DefId, bool>,
+    /// Whether a function returns nothing but tuple literals, once asked (apart_returns.rs).
+    pub(super) literal_returns: FxHashMap<DefId, bool>,
     /// Direct callees asked about, by `replaceable::CalleeId`.
     pub(super) callees: Vec<(DefId, Vec<TyId>)>,
     /// Their ids, by definition and type arguments.

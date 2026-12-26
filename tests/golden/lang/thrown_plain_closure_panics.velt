@@ -1,0 +1,27 @@
+// A plain closure that changes an object, rejected with and handed to a library's spawn: the
+// worker would change a copy of `box`.
+import { installOnWorkers } from "velt/task";
+
+const workers = installOnWorkers({ n: 1 });
+
+class Box {
+  n = 0;
+}
+
+async function main(): Promise<void> {
+  const box = new Box();
+  const add: any = (by: number): number => {
+    box.n += by;
+    return box.n;
+  };
+  let caught: any = null;
+  await Promise.reject<number>(add).catch((e: any) => {
+    caught = e;
+    return 0;
+  });
+  const held = caught;
+  console.log(add(1));
+  await workers.spawnOn(0, async (x) => held(5));
+  console.log(box.n);
+}
+await main();

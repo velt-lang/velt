@@ -254,6 +254,12 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
             w.targs.extend(targs);
         }
         E::Global(d) | E::Closure(d) => w.refs.push(*d),
+        E::Call {
+            callee: Callee::Intrinsic(I::AnyCall),
+            args,
+        } if w.program && super::own_json::calls_fn_method(args) => {
+            w.std_noted.push(super::own_json::FN_METHODS.to_string());
+        }
         // It may be a key an object is given ([`super::own_json`]).
         E::Lit(hir::Lit::Str(s)) if w.program && s == crate::hooks::TO_JSON => {
             w.std_noted.push(super::OWN_TO_JSON.to_string());

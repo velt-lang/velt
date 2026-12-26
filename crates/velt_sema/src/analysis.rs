@@ -25,7 +25,7 @@ pub(crate) fn analyze(
         before_generated(cx);
         generated_phase(cx);
         // What the phase demanded last; nothing when it had no generated code to check.
-        cx.kept_demand = cx.gen.binding.last_found.clone();
+        cx.for_reload.kept_demand = cx.gen.binding.last_found.clone();
         kept::stash(cx);
         analyze_after_phase(cx);
     } else {
@@ -129,8 +129,8 @@ fn before_generated(cx: &mut ctx::Ctx) {
 
 /// Would [`before_generated`] make something else of the bodies as they are now?
 pub(crate) fn before_generated_differs(cx: &mut ctx::Ctx) -> bool {
-    crate::any_defaults::method_calls::called(cx) != cx.any_called_methods
-        || key_order_writes::dynamic_orders(cx) != cx.dynamic_orders
+    crate::any_defaults::method_calls::called(cx) != cx.for_reload.any_called_methods
+        || key_order_writes::dynamic_orders(cx) != cx.for_reload.dynamic_orders
 }
 
 /// The generated code collected, checked and bound ([`generated::phase`]).
@@ -156,6 +156,10 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     // from std's unit may carry its stage's.
     cx.copies_checked = false;
     timings::pass("global_this::check_sites", || global_this::check_sites(cx));
+    // Before the passes that read conversions, and after every body is made.
+    timings::pass("fits_made::strip_unmade", || {
+        crate::fits_made::strip_unmade(cx)
+    });
     timings::pass("module_scripts::declare", || module_scripts::declare(cx));
     timings::pass("any_defaults::arrows", || {
         crate::any_defaults::arrows::default_fns(cx)

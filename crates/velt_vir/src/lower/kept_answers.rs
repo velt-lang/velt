@@ -61,6 +61,7 @@
 //! - `fn_replaceable_memo`: from types and `hir::Program::code_written`, which the interface check
 //!   compares with the declarations.
 //! - `generated_canon`: `hir::Program::generated`, which warm sema keeps equal.
+//! - `literal_returns`: never asked in a dev build (apart_returns.rs).
 //! - `glue_slots`: a dev build keeps every table entry (`GlueSlots::keep_all`).
 //! - `lay` but the three above: layouts per type and class hierarchy (`value`, `views`,
 //!   `objs`, `boxes`, `headers`, `extended`, `class_ids`, `class_displays`, `empty_display`,
@@ -84,8 +85,9 @@
 //! pass ends: `funcs`, `work_map`, `queue`, `held` (module state's accesses until `velt_main`
 //! is built; empty in a kept lowering), `statics_table` (taken once the release is filled in), `iface_glues`, `fn_tables`, `building`,
 //! `built_log`, `unique_params`, `declared_unique`, `deferred`, `deferred_new`, `versioned`,
-//! `cur_*`, `user_site`, `fn_sites`, `inst` (its sites), `closure_parents` (an edited file's
-//! closures' entries are taken out, and written again when they are lowered again), `debug`, `map_fields`, `unwinding`. And what feeds
+//! `cur_*`, `user_site`, `fn_sites`, `inst` (its sites), `closure_parents` (each closure's entry
+//! is forgotten, and written again when it is made again), `debug`, `map_fields`, `unwinding`.
+//! And what feeds
 //! diagnostics (any one refuses the splice): `unavailable`, `unreduced`, `c_clashes`,
 //! `c_clashes_reported`, `std_calls`, `nothing_clashes`, `too_large`, `atomic_copies`, `share_sites`,
 //! `shared_locks`, `share_from`, `inst`'s filled and written object types.
@@ -202,12 +204,13 @@ impl Cx<'_> {
             .cloned()
             .collect();
         self.by_ref_params.retain(|(d, _)| !edited(*d));
+        // Asked of a closure before it is made (keep_pretest.rs): not known yet, as in a cold build.
+        self.closure_parents.retain(|d, _| !edited(*d));
         let cpu_checks = std::mem::take(&mut self.cpu_checks.known);
         let plain_returns = std::mem::take(&mut self.plain_returns);
         let observers = self.observers();
         self.lay.value_wraps.retain(|(d, _), _| !edited(*d));
         self.lay.gen_tables.retain(|(d, _), _| !edited(*d));
-        self.closure_parents.retain(|d, _| !edited(*d));
         let whole = Whole {
             reassigned_slots: self.reassigned_slots.take(),
             assigned_fields: self.assigned_fields.take(),
