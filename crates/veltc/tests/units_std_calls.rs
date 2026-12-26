@@ -143,3 +143,119 @@ fn an_object_std_converts_to_any_is_none_the_program_converts() {
     assert_eq!(whole.1, "corners tinted 2\nplain\n", "{}", whole.2);
     assert_eq!(run(OPTIONS, "2"), whole);
 }
+
+/// The code of the program `src` (`velt build --emit vir`), by units or whole.
+fn code(src: &str, units: &str) -> String {
+    let dir = test_dir::TestDir::new();
+    std::fs::write(dir.path().join("main.velt"), src).unwrap();
+    let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["build", "main.velt", "--emit", "vir"])
+        .current_dir(dir.path())
+        .env("VELT_UNITS", units)
+        .env_remove("VELT_UNITS_DISK")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{units}: {said}");
+    String::from_utf8_lossy(&out.stdout).replace('\r', "")
+}
+
+/// The lines of the function of `code` whose symbol is `symbol`.
+fn function<'a>(code: &'a str, symbol: &str) -> Vec<&'a str> {
+    let named = format!(" {symbol}(");
+    let of = |l: &&str| !(l.starts_with("fn#") && l.contains(&named) && l.ends_with('{'));
+    let lines: Vec<&str> = (code.lines().skip_while(of))
+        .take_while(|l| *l != "}")
+        .collect();
+    assert!(lines.len() > 3, "no function `{symbol}`");
+    lines
+}
+
+/// Casts of an `any` to an object type and to a promise. std's own types made the first a view, whose
+/// code writes through `any`.
+const CASTS: &str = r#"interface Item {
+  n: number;
+}
+const api: any = {
+  find: (k: string) => ({ n: k.length }),
+  load: async (x: number) => x * 10,
+};
+function found(cache: Map<string, Item>, k: string): number {
+  let it = cache.get(k);
+  if (!it) {
+    it = api.find(k) as Item;
+    cache.set(k, it);
+  }
+  it.n++;
+  return cache.get(k)!.n;
+}
+async function main(): Promise<void> {
+  console.log(found(new Map<string, Item>(), "four"), await (api.load(2) as Promise<number>));
+  $WRITE
+}
+await main();
+"#;
+
+/// Must the program's tasks stay on the worker that made them (`schedBlockOn`'s last argument)?
+fn stays(code: &str) -> bool {
+    let main = function(code, "velt_main").join("\n");
+    let (_, call) = main
+        .split_once("schedBlockOn(")
+        .expect("a program of tasks");
+    let args = call.split_once(')').unwrap().0;
+    match args.rsplit(", ").next().unwrap() {
+        "0_u64" => false,
+        "1_u64" => true,
+        other => panic!("stay is `{other}`"),
+    }
+}
+
+/// Tasks stay on their worker only where the program may give one of its functions a property: a
+/// write of std's own that the program doesn't have took it the other cores.
+#[test]
+fn a_write_of_std_leaves_the_program_its_workers() {
+    let src = CASTS.replace("$WRITE", "");
+    for units in ["off", "2"] {
+        assert!(!stays(&code(&src, units)), "{units}");
+    }
+    let src = CASTS.replace("$WRITE", "api.find.used = true;");
+    for units in ["off", "2"] {
+        assert!(stays(&code(&src, units)), "{units}");
+    }
+}
+
+/// A list of functions, each called with the object that holds the list.
+const LISTENERS: &str = r#"class Emitter {
+  ls: ((e: Emitter) => number)[] = [];
+  fire(): number {
+    let sum = 0;
+    for (let i = 0; i < this.ls.length; i++) {
+      sum += this.ls[i](this);
+    }
+    return sum;
+  }
+}
+const e = new Emitter();
+for (let i = 0; i < 3; i++) {
+  e.ls.push((x) => $BODY);
+}
+console.log(e.fire(), e.ls.length);
+"#;
+
+/// A function is held while it runs only where some function of the program writes such a list: one
+/// of std's that the program doesn't have made every such call count.
+#[test]
+fn a_list_std_writes_is_none_the_program_s_listeners_write() {
+    let lines = |src: &str, units| function(&code(src, units), "_V7EmitterM4fire").len();
+    let kept = LISTENERS.replace("$BODY", "x.ls.length + i");
+    let whole = lines(&kept, "off");
+    assert_eq!(lines(&kept, "2"), whole);
+    // One that replaces itself in the list runs to its end, both ways.
+    let body = "{ x.ls[i] = () => 7; return x.ls.length + i; }";
+    let writes = LISTENERS.replace("$BODY", body);
+    assert!(lines(&writes, "off") > whole);
+    assert!(lines(&writes, "2") > whole);
+    let ran = run(&writes, "off");
+    assert_eq!(ran.1, "12 3\n", "{}", ran.2);
+    assert_eq!(run(&writes, "2"), ran);
+}
