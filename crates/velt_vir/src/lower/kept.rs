@@ -316,6 +316,10 @@ impl Cx<'_> {
             hir::Def::Fn(f) => files.contains(&f.span.file),
             _ => false,
         };
+        let edited_constant = |d: DefId| match hir.def(d) {
+            hir::Def::Global(g) => files.contains(&g.span.file),
+            _ => false,
+        };
         // Built from everything else: the function tables and the function releasing the
         // static atomics. (`velt_main` is not built again: what it depends on, whether a task
         // is pinned, is checked to stay as it was.)
@@ -335,7 +339,8 @@ impl Cx<'_> {
         let mut redo: Vec<(vir::FuncId, Work)> = (self.work_map.iter())
             .filter(|(w, id)| {
                 work_def(w).is_some_and(|d| edited(d) || holds.contains(&id.0))
-                    || matches!(w, Work::ModuleInit(..))
+                    || matches!(w, Work::ModuleInit(..) | Work::ModuleSlot(_))
+                    || matches!(w, Work::Constant(d) if edited_constant(*d))
             })
             .map(|(w, &id)| (id, w.clone()))
             .collect();
