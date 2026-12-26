@@ -172,6 +172,22 @@ pub(crate) fn keep_readers(cx: &mut Ctx) {
             crate::body::promise_in_state(cx, n, ty, span);
         }
     }
+    unkeep_unread(cx);
+}
+
+/// A constant kept that no live code reads is one again. Lowering evaluates what is in the module
+/// state whether or not code reads it, but only code that is live was checked for what it needs of
+/// std, and a dependency's is live once the program reaches it (`lazy_std::live_roots`). Nothing
+/// sees that it isn't evaluated.
+fn unkeep_unread(cx: &mut Ctx) {
+    use crate::body::lazy_std::{is_live, lowers};
+    // By units each slot is live (`live_units`), once this check is over.
+    if cx.units || !lowers(cx) {
+        return;
+    }
+    let mut unread = cx.kept_consts.clone();
+    unread.retain(|&d| !is_live(cx, d));
+    unkeep(cx, unread);
 }
 
 /// What evaluating an expression or a function body may reach: the globals it reads, the

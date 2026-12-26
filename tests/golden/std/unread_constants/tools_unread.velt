@@ -1,0 +1,5 @@
+// The same for constants that read others, one with a function in it that needs more of std than
+// the rest of the program.
+import { one } from "tools";
+
+console.log(one());
