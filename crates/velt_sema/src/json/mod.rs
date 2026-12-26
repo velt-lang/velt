@@ -227,7 +227,8 @@ pub(crate) fn check_json_types(cx: &mut Ctx) {
                     cx.object_copies.observe(t, span, how);
                 }
             } else if parse == Need::NoLock {
-                if checked.insert((t, span, parse)) && cx.holds_lock(t) {
+                // As a conversion to `any` written with the type itself (`body::expr::dynamic`).
+                if checked.insert((t, span, parse)) && cx.holds_visible_lock(t) {
                     let tn = cx.display(t);
                     cx.error(
                         Diagnostic::error(
