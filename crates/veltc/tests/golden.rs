@@ -950,6 +950,10 @@ fn killing_a_run_kills_the_program_it_started() {
     let mut line = String::new();
     out.read_line(&mut line).unwrap();
     assert_eq!(line.trim(), "started");
+    // What a run that hangs is reported with: `velt run` and the program it started.
+    let running = tree.running();
+    assert!(running.len() >= 2, "{running:#?}");
+    assert!(running.iter().any(|p| p.contains("velt")), "{running:#?}");
     tree.kill();
     tree.child().wait().unwrap();
     // Hang guard: the program would hold the pipe for ten minutes if it survived.

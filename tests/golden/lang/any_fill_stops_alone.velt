@@ -1,5 +1,6 @@
-// A conversion that would copy an object the program writes to later stops instead: nothing else
-// here gives the program the member slots of `any`s, so the check goes round once more without them.
+// An object given as `any` whose field can't hold what the program writes to it later: the write
+// stops, not lost in a copy. Nothing else here gives the program the member slots of `any`s, and the
+// check goes round once more with the object as a view.
 type Small = { a: { n: number } };
 class In { n = 1; k = 2; }
 class Out { a = new In(); z = 1; }

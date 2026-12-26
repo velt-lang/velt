@@ -649,8 +649,8 @@ fn goldens_with_real_parser() {
             worker_class: Default::default(),
             extra: false,
             file: FileId(0),
-            ast,
-            imports: vec![],
+            ast: ast.into(),
+            imports: Default::default(),
             jsx_runtime: None,
             lazy_bodies: Default::default(),
         };

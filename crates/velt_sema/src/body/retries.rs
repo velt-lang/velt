@@ -99,6 +99,23 @@ pub(crate) fn may_ask(cx: &Ctx) -> bool {
     tags || cx.objects.kept_literals.may_ask() || number_reads::noted(cx)
 }
 
+/// The check to make before anything is given up for the errors of the one that ended in `cx`: with
+/// the literal types they ask for, when each is a mismatch that asks for some. Those are lost where
+/// the value was made, whatever is thrown, so no check with less of what is thrown is without them.
+pub(crate) fn asked_first(cx: &mut Ctx) -> Option<(&'static str, Kept)> {
+    let k = &cx.objects.kept_literals;
+    let at = errors(cx);
+    if at.is_empty() || !k.groups.is_empty() || !at.iter().all(|s| k.asked_at(*s)) {
+        return None;
+    }
+    let mut retries = Retries {
+        step: Step::Asked,
+        ..Retries::default()
+    };
+    let next = retries.next(cx);
+    next.filter(|_| !retries.asked.literals.is_empty() && matches!(retries.step, Step::OneMember))
+}
+
 /// How many checks look for the array literals `as const` that are tuples along variables: an error
 /// may hide another behind it.
 const TUPLE_CHECKS: u32 = 4;

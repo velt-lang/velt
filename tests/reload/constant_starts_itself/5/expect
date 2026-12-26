@@ -1,0 +1,5 @@
+action: swap
+get /: gap 3 6 m1 7 ab
+jit get /log: theme doubled label card limit theme doubled label limit
+exe get /log: theme doubled label card limit
+jit get /hits: kept

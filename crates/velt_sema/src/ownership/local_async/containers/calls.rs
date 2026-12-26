@@ -7,6 +7,7 @@ use crate::ownership::local_async::graph::{Graph, Node};
 use crate::ownership::local_async::types;
 
 use super::flow::Flow;
+use super::intrinsics::{on_container, OnContainer};
 use super::{followed, Place};
 
 /// What a function of std does with the container it is called on.
@@ -128,25 +129,17 @@ impl Flow<'_, '_> {
                 args.iter().for_each(|a| self.escapes(a));
                 return self.c.fresh();
             }
-            (
-                I::ArrayLen
-                | I::SpreadLen
-                | I::ArrayPop
-                | I::ArrayRemove
-                | I::ArrayTake
-                | I::ArrayTruncate
-                | I::ArrayClearPair
-                | I::ArraySwap
-                | I::ArrayReserve
-                | I::Print
-                | I::PrintErr
-                | I::IsNull
-                | I::IsNullish
-                | I::Truthy
-                | I::LooseEq
-                | I::Same,
-                _,
-            ) => {
+            // The keys of object `x` that its type lacks go into the record (`{...x}` in JSX), with any
+            // value.
+            (I::SpreadExtra, [r, x]) if followed(self.cx, r.ty) => {
+                self.escapes(x);
+                let k = self.group(r);
+                if self.c.keeps_keys(self.cx, x.ty) && !self.plain_object(x) {
+                    self.c.escape(k);
+                }
+                return k;
+            }
+            _ if on_container(i) == OnContainer::Reads => {
                 let mut first = None;
                 for a in args {
                     if followed(self.cx, a.ty) {
@@ -169,6 +162,48 @@ impl Flow<'_, '_> {
         }
         args.iter().for_each(|a| self.escapes(a));
         self.unknown()
+    }
+
+    /// Has object `x` its type's keys alone: a variable that the graph follows to literals without a
+    /// spread, of a type no object of which is made dynamic (and may be written to so)?
+    fn plain_object(&self, x: &Expr) -> bool {
+        let (Some((d, _)), ExprKind::Local(l, _)) = (self.of, &x.kind) else {
+            return false;
+        };
+        let known =
+            matches!(self.cx.ty.kind(x.ty), TyKind::Adt(t, _) if !self.c.dynamic.contains(t));
+        let node = self.g.ids.get(&Node::Local(d, *l)).filter(|_| known);
+        node.is_some_and(|&n| self.made_plain(n))
+    }
+
+    /// Is `l` a parameter of function `d`, which a call the graph doesn't see may give anything?
+    fn is_param(&self, d: DefId, l: LocalId) -> bool {
+        let Some(Def::Fn(f)) = &self.cx.defs[d.0 as usize] else {
+            return true;
+        };
+        let captured = f.captures.iter().any(|c| c.inner == l);
+        !captured && f.params.iter().any(|p| p.local == l)
+    }
+
+    fn made_plain(&self, n: usize) -> bool {
+        let g = self.g;
+        let (mut seen, mut work) = (rustc_hash::FxHashSet::default(), vec![n]);
+        while let Some(n) = work.pop() {
+            if !seen.insert(n) {
+                continue;
+            }
+            let own = match g.nodes[n] {
+                Node::Local(d, l) => !is_std(self.cx, d) && !self.is_param(d, l),
+                Node::Ret(d) => !is_std(self.cx, d),
+                Node::ConstLocal(..) => true,
+                _ => false,
+            };
+            if !own || g.not_literal.contains(&n) {
+                return false;
+            }
+            work.extend(g.srcs[n].iter().map(|&(m, _)| m));
+        }
+        true
     }
 
     /// The group whose container the call of `f`, one of std's functions, gives an element of.
@@ -393,7 +428,7 @@ fn std_does(cx: &Ctx, f: DefId) -> Option<Does> {
         | (
             "Record",
             "recordDelete" | "recordHas" | "recordInAny" | "recordSize" | "recordKeyNames"
-            | "recordValues" | "recordEntries",
+            | "recordLoopKeys" | "recordValues" | "recordEntries",
         )
         | ("Channel", "receive" | "tryReceive" | "close")
         | ("Object", "keys" | "values" | "entries") => Some(Does::Reads),

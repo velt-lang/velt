@@ -1,0 +1,4 @@
+iface_default_half_accessor.velt:24:7: error: `A` does not implement `Pair`: its `value` has a getter and no setter
+iface_default_half_accessor.velt:26:7: error: `B` does not implement `Pair`: its `value` has a getter and no setter
+iface_default_half_accessor.velt:36:7: error: `C` does not implement `Read`: its `value` has a setter and no getter
+iface_default_half_accessor.velt:40:7: error: `D` does not implement `Pair`: its `value` has a getter and no setter

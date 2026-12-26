@@ -107,6 +107,8 @@ impl Facts {
             &one,
         );
         take(&mut self.lock_values, &mut out.lock_values, &one);
+        take(&mut self.made_in_read, &mut out.made_in_read, &one);
+        take(&mut self.made_asked, &mut out.made_asked, &one);
         take(&mut self.closure_envs, &mut out.closure_envs, &|e| {
             let key_ph = e.0.as_ref().is_some_and(|k| k.tys().into_iter().any(ph));
             key_ph || e.2.iter().any(|&t| ph(t))
@@ -161,6 +163,8 @@ impl Facts {
             &other.tuple_view_targets,
             &other.tuple_view_sources,
             &other.lock_values,
+            &other.made_in_read,
+            &other.made_asked,
         ] {
             v.extend(s.iter().copied());
         }
@@ -198,7 +202,7 @@ impl Facts {
     pub(in crate::lower) fn add_mapped(&mut self, other: &Facts, map: &FxHashMap<TyId, TyId>) {
         let m = |t: &TyId| *map.get(t).unwrap_or(t);
         let mut mf = |t: TyId| m(&t);
-        let sets: [(&mut Notes<TyId>, &Notes<TyId>); 21] = [
+        let sets: [(&mut Notes<TyId>, &Notes<TyId>); 23] = [
             (&mut self.shares, &other.shares),
             (&mut self.identity, &other.identity),
             (&mut self.identity_borrows, &other.identity_borrows),
@@ -223,6 +227,8 @@ impl Facts {
             (&mut self.tuple_view_targets, &other.tuple_view_targets),
             (&mut self.tuple_view_sources, &other.tuple_view_sources),
             (&mut self.lock_values, &other.lock_values),
+            (&mut self.made_in_read, &other.made_in_read),
+            (&mut self.made_asked, &other.made_asked),
         ];
         for (to, from) in sets {
             to.extend(from.iter().map(m));

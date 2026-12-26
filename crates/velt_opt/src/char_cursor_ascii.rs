@@ -178,7 +178,7 @@ fn site(
     holder: Holder,
 ) -> Option<Site> {
     match holder {
-        Holder::Local(_) => {}
+        Holder::Local(_) | Holder::Field(_) => {}
         Holder::Memory(root) if (root.0 as usize) < func.params.len() => {}
         _ => return None,
     }
@@ -427,7 +427,8 @@ impl<'f> Slicer<'f> {
 }
 
 /// `p` as a read of a word of the string `holder` holds, from in front of the loop: the
-/// string's local's field, or the field behind the parameter's pointer.
+/// string's local's field, or the field behind the parameter's pointer. Of a string in a part of a
+/// local (a `string | null`'s), any field in the local: the loop assigns no part of it.
 fn word(func: &Function, holder: Holder, p: &Place) -> Option<Place> {
     match (holder, p.proj.as_slice()) {
         (Holder::Local(l), [Proj::Field(_)]) if p.local == l => Some(p.clone()),
@@ -438,6 +439,15 @@ fn word(func: &Function, holder: Holder, p: &Place) -> Option<Place> {
                     proj: vec![Proj::Field(*k)],
                 }
             })
+        }
+        (Holder::Field(l), [Proj::Deref(_), Proj::Field(k)]) => {
+            let mut at = super::address_of(func, p.local, 4).filter(|q| q.local == l)?;
+            at.proj.push(Proj::Field(*k));
+            Some(at)
+        }
+        (Holder::Field(l), proj) => {
+            let fields = proj.iter().all(|q| matches!(q, Proj::Field(_)));
+            (p.local == l && fields).then(|| p.clone())
         }
         (Holder::Memory(root), [Proj::Deref(_), Proj::Field(_)]) => {
             let same = p.local == root

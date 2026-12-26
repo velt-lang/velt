@@ -287,7 +287,8 @@ pub struct LowerOptions<'a> {
     /// `None`: the host's.
     pub target: Option<&'a str>,
     /// Share generic instances by shape (docs/internals/design/shape-sharing.md): debug builds.
-    /// `VELT_SHAPES=off` / `all` overrides it.
+    /// `VELT_SHAPES=off` / `all` overrides it. The members of a value held as `any` are found in a
+    /// table of names then too, whatever that says (lower/key_rows.rs).
     pub shapes: bool,
     /// The code generator has no CPU extension's instructions (Cranelift): every
     /// `velt_simd_has_<ext>` is false in this build, so what only such a check reaches is not
@@ -426,6 +427,7 @@ pub fn lower_with_cycle_sites(
 pub use lower::entries::PREFIX as ENTRY_PREFIX;
 pub use lower::{
     other_types, AskedProgram, CountedSeed, Delta, FnAsked, KeptLowering, Refused, RECORDS_ASKED,
+    REFRESH, SLOT_INIT,
 };
 
 /// CONTRACT: lower a checked program. Infallible for any `Program` sema accepted

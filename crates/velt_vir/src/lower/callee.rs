@@ -257,11 +257,16 @@ impl FnLower<'_, '_> {
         let receiver_mut = modes.is_some_and(|m| m.first() == Some(&PassMode::BorrowMut));
         let arg_modes = modes.map(|m| m.get(1..).unwrap_or_default());
         let (mut argv, mut params) = self.borrow_args(args, arg_modes, receiver_mut, on.as_mut());
+        let open = on.as_mut().and_then(Self::open_of);
         let first = match on {
-            Some(on) => self.spawned_first(on),
+            Some(on) => {
+                // Until the spawn released the rest of what it was given (async_fn/spawn.rs).
+                self.cell_check_handing(true);
+                self.spawned_first(on)
+            }
             None => first,
         };
-        argv.insert(0, first);
+        argv.insert(0, first.clone());
         params.insert(0, Ty::Ptr);
         let abi = self.cx.ret_abi(ret, throws);
         if abi.out.is_some() {
@@ -272,7 +277,9 @@ impl FnLower<'_, '_> {
             params,
             ret: abi.ret,
         };
-        self.finish_call(callee, argv, ret, throws)
+        self.park_call(open, first, throws.is_some(), |lw| {
+            lw.finish_call(callee, argv, ret, throws)
+        })
     }
 
     /// A call through function value `f`, whose code takes no frozen arguments as they are
