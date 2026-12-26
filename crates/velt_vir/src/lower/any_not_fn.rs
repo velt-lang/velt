@@ -12,6 +12,7 @@ use velt_common::Span;
 use velt_sema::hir::{self, TyId, TyKind};
 
 use super::any_member::ST_CLASS_CALL;
+use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
 use super::{cint, FnLower, ScopeKind};
 use crate::lower::record::Overview;
@@ -22,8 +23,7 @@ impl FnLower<'_, '_> {
     pub(super) fn not_fn_error(&mut self, text: &str) {
         let msg = format!("{text} is not a function");
         if !self.throw_type_error(&msg) {
-            self.panic_msg(&format!("TypeError: {msg}"));
-            self.terminate(Terminator::Unreachable);
+            self.uncaught_type_error(&msg);
         }
     }
 
@@ -280,10 +280,28 @@ impl FnLower<'_, '_> {
         self.cast_routes = routes;
     }
 
-    /// Node's `Uncaught TypeError: …` report, and the end of the process and the block.
-    fn uncaught_type_error(&mut self, msg: &str) {
+    /// Node's `Uncaught TypeError: …` report, and the end of the process and the block: also where
+    /// there is no error to throw, as in a conversion's own code or a write's slot, which many places
+    /// share (the report has no location then).
+    pub(super) fn uncaught_type_error(&mut self, msg: &str) {
+        let text = self.panic_lit(&format!("TypeError: {msg}"));
+        let at = self.operand_addr(text, Ty::Agg(STR_AGG));
+        self.uncaught_type_error_at(at);
+    }
+
+    /// [`Self::uncaught_type_error`] of the string at address `text` (`TypeError: …`), by std's
+    /// `uncaughtFault`. In code that isn't the program's own a `catchUnwind` takes it as it does a
+    /// failed check: one test that writes a wrong value doesn't end the others.
+    pub(super) fn uncaught_type_error_at(&mut self, text: Operand) {
+        if self.dead() {
+            return;
+        }
+        let raise = velt_common::std_hooks::hook_index::panic_raise;
+        if !self.user_body && self.cx.hir.hooks_demanded().contains(raise) {
+            return self.panic_call(text);
+        }
         self.record_throw_loc();
-        self.report_uncaught_text(&format!("TypeError: {msg}"));
+        hooks::uncaught_fault(self, ty::Str::arg(text)).emit(self);
         self.exit_uncaught();
         if !self.dead() {
             self.terminate(Terminator::Unreachable);

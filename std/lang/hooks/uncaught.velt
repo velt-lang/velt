@@ -9,6 +9,7 @@
 import { Ptr } from "velt/ffi/ptr";
 import { setSlot, slot } from "./thrown_at";
 import { waitForever } from "#uncaught-wait";
+import { throwLoc } from "velt/lang/intrinsics";
 import { cold, inline, noInline } from "velt/lang/intrinsics/decorators";
 import { flushBounded, STDERR_NOW, writeStrCold } from "./stdout";
 
@@ -107,4 +108,16 @@ export function uncaughtReport(): void {
 export function uncaughtWrite(text: string): void {
   flushBounded();
   writeStrCold(STDERR_NOW, text);
+}
+
+/**
+ * The report of a `TypeError` that one of the compiler's checks found and no `catch` takes, by its
+ * `text` (`TypeError: …`), without an error object. The caller made its place this thread's location
+ * (none for code many places share, such as a write through `any`), and ends the process.
+ */
+@cold
+@noInline
+export function uncaughtFault(text: string): void {
+  uncaughtReport();
+  uncaughtWrite("Uncaught " + text + throwLoc() + "\n");
 }

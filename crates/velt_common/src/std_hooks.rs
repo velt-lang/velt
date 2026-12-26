@@ -324,10 +324,8 @@ with_outside_hooks! {
     /// without its U+FFFF (`velt_vir` `lower/any_member.rs` `panic_with_key`).
     panic_key_text => lang_hooks_panic, "panicKeyText", sig((&string) -> string), lowered;
     // uncaught.velt: where the last error was thrown on this thread and the report of an uncaught
-    // error (#2196); process.velt imports the module, so every program loads it. The first two
-    // name no extern they replace: std's slot (thrown_at.velt) was always its own natively.
-    /// `(loc)`: at a `throw`, its location (a static string's address, or null) becomes the
-    /// thread's (`velt_vir` `lower/errors.rs`).
+    // error (#2196); process.velt imports the module, so every program loads it.
+    /// `(loc)`: at a `throw`, its location (a static string's address, or null) is the thread's.
     set_thrown_at => lang_hooks_uncaught, "setThrownAt", sig((or_null(Ptr(u8))) -> void), lowered;
     /// `(loc)`: after a call that threw (out of std), its location, where the thread has none.
     fill_thrown_at => lang_hooks_uncaught, "fillThrownAt", sig((or_null(Ptr(u8))) -> void), lowered;
@@ -338,6 +336,8 @@ with_outside_hooks! {
     uncaught_report => lang_hooks_uncaught, "uncaughtReport", sig(() -> void), lowered;
     /// An `Uncaught …` report's text to stderr, after what stdout holds and past the writer's lock.
     uncaught_write => lang_hooks_uncaught, "uncaughtWrite", sig((&string) -> void), lowered;
+    /// The report of an error found where nothing can catch it, by its text (`TypeError: …`).
+    uncaught_fault => lang_hooks_uncaught, "uncaughtFault", sig((&string) -> void), lowered;
     // heap.velt: a release build's allocator, mimalloc through `declare c` (#2196). velt_opt's
     // last step (`heap_calls`) turns the runtime allocator calls lowering emits into these.
     /// `velt_heap_alloc`'s job: `(size, align)`, the block's address.
