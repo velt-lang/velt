@@ -36,9 +36,6 @@ struct Way {
     unwind: Option<BlockId>,
 }
 
-/// A block that goes a [`Way`], and what it brings: the place, then the values left open.
-type Leaving = (usize, Vec<Operand>);
-
 #[derive(PartialEq)]
 enum Open {
     Same(Stmt),
@@ -46,9 +43,12 @@ enum Open {
     From(Place, Ty),
 }
 
+/// The blocks that go one way, each with the values its own way leaves open.
+type Leads = Vec<(usize, Vec<Operand>)>;
+
 /// Merge `func`'s calls of `fill` that go on the same way; returns whether any was.
 pub(crate) fn run(aggs: &[AggLayout], fill: FuncId, func: &mut Function) -> bool {
-    let mut ways: Vec<(Way, Vec<Leaving>)> = vec![];
+    let mut ways: Vec<(Way, Leads)> = vec![];
     for (bi, b) in func.blocks.iter().enumerate() {
         let Terminator::Call {
             callee: Callee::Func(f),
@@ -147,7 +147,7 @@ fn assigned(func: &Function, l: Local) -> bool {
 }
 
 /// One copy of `way` for the blocks `from`, each with its place and the values left open.
-fn share(func: &mut Function, fill: FuncId, way: Way, from: Vec<Leaving>) {
+fn share(func: &mut Function, fill: FuncId, way: Way, from: Vec<(usize, Vec<Operand>)>) {
     let mut local = |ty: Ty| {
         func.locals.push(LocalDecl::new(ty, None));
         Local(func.locals.len() as u32 - 1)

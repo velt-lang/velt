@@ -11,7 +11,7 @@ use super::super::any_proxy::PRELUDE_PROXY;
 use super::super::frame_envs::children;
 use super::super::proxy_typed::own_slots;
 use super::promises::Walked;
-use super::types::viewable;
+use super::types::{alike, viewable};
 use super::Source;
 
 /// The types views have (`Program::object_views`), each with the accessors of the objects they are
@@ -276,8 +276,8 @@ impl<'p> Scan<'p, '_> {
         if self.p.throwing_ops.contains(&e.span) {
             self.source(Source::Always);
         }
-        if self.viewed_array(e.ty) {
-            self.source(Source::Getter);
+        if let Some(s) = self.viewed_array(e.ty) {
+            self.source(s);
         }
         if let Some(w) = &mut self.walked {
             walk(self.p, w, e);
@@ -352,23 +352,45 @@ impl<'p> Scan<'p, '_> {
                 if matches!(self.p.def(*d), Def::Enum(e) if e.is_union))
     }
 
-    /// May a value of type `t` be an array that is a view of a proxy ([`Scan::arrays`])?
-    fn viewed_array(&self, t: TyId) -> bool {
-        let Some(views) = self.arrays.filter(|v| !v.is_empty()) else {
-            return false;
-        };
-        matches!(self.p.types.kind(t), TyKind::Array(_))
-            && (views.contains(&t) || self.p.types.may_mention(t, Mentions::PARAM))
+    /// What an operation on a value of type `t` may run, if that may be an array that is a view of
+    /// a proxy ([`Scan::arrays`]). Of an array of a type parameter's elements each instance says.
+    fn viewed_array(&self, t: TyId) -> Option<Source> {
+        let views = self.arrays.filter(|v| !v.is_empty())?;
+        let types = &self.p.types;
+        if !matches!(types.kind(t), TyKind::Array(_)) {
+            return None;
+        }
+        if types.may_mention(t, Mentions::PARAM) {
+            return Some(Source::Viewed(t));
+        }
+        let generic = |v: &TyId| types.may_mention(*v, Mentions::PARAM);
+        let may = |v: &TyId| generic(v) && alike(self.p, types, *v, t, &mut vec![]);
+        (views.contains(&t) || views.iter().any(may)).then_some(Source::Getter)
     }
 
-    /// Notes the array types in `t`, what an `any` is converted to.
+    /// Notes the array types in `t`, what an `any` is converted to: also those a union's members
+    /// have (in the union's own type parameters, which may be anything).
     fn converted(&mut self, t: TyId) {
-        let mut t = t;
-        while let TyKind::Array(e) | TyKind::Option(e, _) = self.p.types.kind(t) {
-            if matches!(self.p.types.kind(t), TyKind::Array(_)) && !self.from_any.contains(&t) {
-                self.from_any.push(t);
+        let (mut open, mut seen) = (vec![t], vec![]);
+        while let Some(t) = open.pop() {
+            match self.p.types.kind(t) {
+                TyKind::Array(e) => {
+                    if !self.from_any.contains(&t) {
+                        self.from_any.push(t);
+                        open.push(*e);
+                    }
+                }
+                TyKind::Option(e, _) => open.push(*e),
+                TyKind::Adt(d, _) if !seen.contains(d) => {
+                    if let Def::Enum(e) = self.p.def(*d) {
+                        if e.is_union {
+                            seen.push(*d);
+                            open.extend(e.variants.iter().flat_map(|v| &v.payload));
+                        }
+                    }
+                }
+                _ => {}
             }
-            t = *e;
         }
     }
 
@@ -434,6 +456,14 @@ impl<'p> Scan<'p, '_> {
                     // A generic function may give what it read of a field of its type parameter.
                     if matches!(self.p.types.kind(f.ret), TyKind::Param(_)) {
                         self.converted(ret);
+                    }
+                    // Lowered here where an element may have no text (template/symbol_join.rs).
+                    let refuses = args.first().is_some_and(|a| self.refuses_text(a.ty, 0));
+                    if refuses
+                        && f.name.starts_with("std/prelude/array_")
+                        && f.name.ends_with(".join")
+                    {
+                        self.source(Source::Always);
                     }
                 }
                 if matches!(self.p.def(*d), Def::Fn(_)) && !self.promises(*d) {

@@ -86,7 +86,7 @@ impl FnCx<'_, '_> {
         let spans = self.explicit_type_spans.take();
         self.explicit_type_args(&mut slots, n, type_args, (&c.defaults, &c.params), e.span);
         self.explicit_type_spans = spans;
-        let clean = self.cx.diags.len() == diags;
+        let clean = !self.cx.diags[diags..].iter().any(|d| d.is_error());
         self.cx.diags.truncate(diags);
         let slots: Vec<TyId> = slots.into_iter().collect::<Option<_>>().filter(|_| clean)?;
         let ret = self.cx.subst(c.ret, &slots);
@@ -100,9 +100,7 @@ impl FnCx<'_, '_> {
             return false;
         }
         let t = self.resolve(t);
-        t == self.cx.ty.never
-            || crate::error_message::error_class(self.cx, t).is_some()
-            || self.is_error_union(t)
+        self.cx.names_only_errors(t)
     }
 
     /// Explicit `<T, U>` type args fill the trailing `own` slots. Slots they leave out take
@@ -132,7 +130,7 @@ impl FnCx<'_, '_> {
                 true => format!("{own}"),
                 false => format!("{required} to {own}"),
             };
-            let mut d = velt_common::Diagnostic::error(
+            let d = velt_common::Diagnostic::error(
                 format!(
                     "expected {expected} type argument(s), found {}",
                     type_args.len()
@@ -141,15 +139,13 @@ impl FnCx<'_, '_> {
             );
             let errors = type_args.len() == own + 1
                 && type_args.last().is_some_and(|t| self.names_errors(t));
-            if errors {
-                d = d.with_note(
-                    "no type argument names what is thrown: leave the last one out, and test the error where it is caught (`if (e instanceof MyError)`)",
-                );
-            }
-            self.cx.error(d);
             if !errors {
-                return;
+                return self.cx.error(d);
             }
+            let note = "leave the last type argument out, and test the error where it is caught (`if (e instanceof MyError)`)";
+            let last = type_args[own].span;
+            self.cx
+                .error(crate::error_arguments::warned(last, note.into()));
             // The others are what the call is checked with.
             type_args = &type_args[..own];
         }

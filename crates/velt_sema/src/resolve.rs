@@ -521,7 +521,9 @@ impl Ctx<'_> {
         let written = args;
         let args: Vec<TyId> = args.iter().map(|a| self.resolve_type(a, env)).collect();
         if args.len() != arity {
-            self.arity_error(name, arity, args.len(), t);
+            if !self.errors_left_out(name, arity, &args, t) {
+                self.arity_error(name, arity, args.len(), t);
+            }
             // `Promise<T, E>` is `Promise<T>` from here on: what uses it is right.
             return Some(match name == "Promise" && args.len() == 2 {
                 true => self.promise_site(args[0], t.span, env.module),
@@ -565,17 +567,10 @@ impl Ctx<'_> {
     }
 
     pub(crate) fn arity_error(&mut self, name: &str, want: usize, got: usize, t: &ast::TypeExpr) {
-        let mut d = velt_common::Diagnostic::error(
+        let d = velt_common::Diagnostic::error(
             format!("type `{name}` takes {want} type argument(s) but {got} were supplied"),
             t.span,
         );
-        let args = match &t.kind {
-            ast::TypeExprKind::Named { args, .. } if args.len() == want + 1 => &args[..],
-            _ => &[],
-        };
-        if let Some(note) = crate::error_arguments::note(name, args) {
-            d = d.with_note(note);
-        }
         // An alias's type is resolved at each use, also in a body, whose reports are apart from those
         // before it.
         let told = |x: &velt_common::Diagnostic| {
@@ -622,16 +617,19 @@ impl Ctx<'_> {
                 return self.ty.error;
             }
         };
-        let args = match decl {
+        let mut args = match decl {
             Some((module, gs)) => self.with_defaults(DefaultsOf::Def(d), module, gs, args),
             None => args,
         };
+        let std = decl.is_some_and(|(m, _)| self.scopes[m].is_std);
+        if std && self.errors_left_out(name, arity, &args, t) {
+            args.truncate(arity);
+        }
         if args.len() != arity {
             self.arity_error(name, arity, args.len(), t);
             return self.ty.error;
         }
         // `Record<K, V>`: a concrete `K` must be a key here, a type parameter per instantiation.
-        let mut args = args;
         if Some(d) == self.prelude_adt("Record") {
             args[0] = self.number_key_as_string(args[0]);
             if !self.check_record_key(args[0], t.span, None) {

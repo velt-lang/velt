@@ -235,6 +235,7 @@ impl FnCx<'_, '_> {
         }
         // `e instanceof Failed` of a caught error and a generic class.
         if self.cx.dynamic(target) == Some(crate::any::Dynamic::Any) && self.is_plain_error(e.ty) {
+            self.f.generic_tested.insert(e.span);
             let share = self.share_if_place(e);
             return self.caught_as_any(share);
         }

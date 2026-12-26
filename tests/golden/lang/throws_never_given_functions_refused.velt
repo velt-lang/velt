@@ -119,3 +119,19 @@ function c2(s: string): any throws never {
 function c3(xs: number[]): number throws never {
   return xs.reduce((a, b) => a + parse(""), 0);
 }
+
+function d1(xs: string[]): number[] throws never {
+  const read = (x: string): number => parse(x);
+  return xs.map(read);
+}
+
+function d2(xs: number[]): void throws never {
+  let cmp = (a: number, b: number): number => a - b;
+  const other = () => {
+    cmp = (a, b) => {
+      throw new Error("other");
+    };
+  };
+  other();
+  xs.sort(cmp);
+}

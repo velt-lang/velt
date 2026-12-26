@@ -1,22 +1,38 @@
-// std's types and functions that took the type of the errors as their last type argument: no type
-// names it any more, and the message says what to write.
+// std's types and functions that took the type of the errors as their last type argument take none any
+// more. An error there is left out with a warning (lang/error_argument_warned); what is no error, or a
+// type parameter that something else says too, is refused, with what to write.
 import { TaskScope, taskScope } from "velt/task";
 
 class Failed extends Error {}
 
-async function outcomes(rs: Promise<PromiseSettledResult<number, Failed>[]>): Promise<number> {
+async function outcomes(rs: Promise<PromiseSettledResult<number, string>[]>): Promise<number> {
   return (await rs).length;
 }
 
-async function read(n: number): Promise<number, Failed> {
+async function read(n: number): Promise<number, Failed | string> {
   return n;
 }
 
+class Store<T, E> {
+  constructor(public held: T) {}
+  async load(): Promise<T, E> {
+    return this.held;
+  }
+}
+
+function both<T, E>(p: Promise<T, E>, last: E): Promise<T> {
+  return p;
+}
+
+function* some(): Generator<number, Failed | string> {
+  yield 1;
+}
+
 async function main() {
-  const made = new Promise<number, Failed>((resolve) => resolve(1));
-  const ready: PromiseWithResolvers<void, never> = Promise.withResolvers<void, never>();
+  const made = new Promise<number, Missing>((resolve) => resolve(1));
+  const ready: PromiseWithResolvers<void, number> = Promise.withResolvers<void, number>();
   ready.resolve();
-  await taskScope<number, Failed>(async (scope: TaskScope<Failed>): Promise<number> => 1);
+  await taskScope<number, string>(async (scope: TaskScope<string>): Promise<number> => 1);
 }
 
 main();

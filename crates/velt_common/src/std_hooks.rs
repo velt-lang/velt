@@ -329,7 +329,7 @@ with_outside_hooks! {
     /// `(loc)`: at a `throw`, its location (a static string's address, or null) becomes the
     /// thread's (`velt_vir` `lower/errors.rs`).
     set_thrown_at => lang_hooks_uncaught, "setThrownAt", sig((or_null(Ptr(u8))) -> void), lowered;
-    /// `(loc)`: after a call that threw, its location where the thread has none (an error of std's).
+    /// `(loc)`: after a call that threw (out of std), its location, where the thread has none.
     fill_thrown_at => lang_hooks_uncaught, "fillThrownAt", sig((or_null(Ptr(u8))) -> void), lowered;
     /// The thread's location (null: none), which an `Uncaught …` report appends.
     thrown_at => lang_hooks_uncaught, "thrownAt", sig(() -> or_null(Ptr(u8))), lowered;

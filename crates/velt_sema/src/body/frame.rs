@@ -284,6 +284,8 @@ pub(crate) struct Frame {
     /// Where the variables are declared that hold a thrown value as an `any` or `unknown` and are never
     /// assigned: a `catch`'s, a rejection handler's parameter.
     pub value_catch: Vec<Span>,
+    /// Where a plain `catch` variable is read that a test for a generic class made an `any`.
+    pub generic_tested: rustc_hash::FxHashSet<Span>,
     /// Where the errors that come with the values of `const` locals declared without a type come
     /// from (`throws::value_origins`).
     pub origins: Vec<(LocalId, crate::throws::Origins)>,
@@ -581,6 +583,7 @@ impl Frame {
             fault_catch: vec![],
             plain_catch: vec![],
             value_catch: vec![],
+            generic_tested: Default::default(),
             chain_texts: vec![],
             json_chains: vec![],
             any_calls: 0,

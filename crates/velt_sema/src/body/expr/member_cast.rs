@@ -347,6 +347,9 @@ impl FnCx<'_, '_> {
                 .or_else(|h| self.bounded_param_cast(h, target, span))
                 .unwrap_or_else(|h| self.cast_error(h, target, span)),
         };
+        if self.cx.dynamic(target).is_some() {
+            self.f.generic_tested.remove(&h.span);
+        }
         self.note_view_cast(&h);
         if let Some(site) = site {
             self.cx.note_cast_site(h.span, site);

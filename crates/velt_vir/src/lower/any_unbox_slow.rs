@@ -171,14 +171,13 @@ impl FnLower<'_, '_> {
         done: BlockId,
     ) {
         let taken = self.cast_error_taken();
-        // Of a type that builds no integer there is one glue, whether or not a write keeps its
-        // members' numbers: each made for both was 420 pairs of 1.6 kB in a page of components.
-        let keeps = self.keeps_members && self.builds_integers(ty);
-        let glue = match (keeps, self.cast_fail.written || !taken) {
-            (true, true) => Glue::AnyUnboxTryWritten,
-            (true, false) => Glue::AnyUnboxTryKept,
-            (false, true) => Glue::AnyUnboxTryLazy,
-            (false, false) => Glue::AnyUnboxTry,
+        let glue = match self.keeps_members && self.builds_integers(ty) {
+            false if self.cast_fail.written && !self.keeps_members => Glue::AnyUnboxTryLazy,
+            _ if self.cast_fail.written => Glue::AnyUnboxTryWritten,
+            true if taken => Glue::AnyUnboxTryKept,
+            false if taken => Glue::AnyUnboxTry,
+            true => Glue::AnyUnboxTryWritten,
+            false => Glue::AnyUnboxTryLazy,
         };
         let f = self.cx.func_direct(Work::Glue(glue, ty), self.mode);
         let vt = self.cx.ty(ty);

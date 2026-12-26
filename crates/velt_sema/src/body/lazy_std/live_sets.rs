@@ -55,6 +55,19 @@ pub(super) fn note_held(
     cx.lazy.live.sets_held = direct || boxes && given;
 }
 
+/// The type arguments that std's definition `d` gives, `w`'s from `from` on, without the one error type
+/// for all: it stands where a protocol says what its steps throw (`Iterator<T, TReturn, Error>`), which
+/// is no value of a type parameter. (The program's `Box<Error>` is.)
+pub(super) fn leave_out_errors(cx: &Ctx, d: DefId, w: &mut Walk, from: usize) {
+    let Some(error) = cx.ty.table.one_error else {
+        return;
+    };
+    if !super::program_code(cx, d) {
+        let given = w.targs.split_off(from);
+        w.targs.extend(given.into_iter().filter(|&t| t != error));
+    }
+}
+
 /// The types `w` puts into an `any`, or prints, `from` its first of each on. One it makes an
 /// interface value of is in an `any` once that value is, whose type then says what it holds.
 pub(super) fn boxed(cx: &Ctx, w: &Walk, from: (usize, usize)) -> Vec<TyId> {

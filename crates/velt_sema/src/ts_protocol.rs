@@ -11,8 +11,8 @@
 //! and is reported at the user's annotation. Classes' base classes are known once
 //! `collect::shapes` ran, so earlier checks wait until then ([`Ctx::check_deferred_ts_returns`]).
 //! With one error type (`throws::common`) the second argument is TypeScript's `TReturn` alone: what
-//! says "returns nothing", or `never`, is dropped, an error there is refused, and so is any other
-//! type, as no type keeps what a generator returns ([`Ctx::check_return_type`]).
+//! says "returns nothing", or `never`, is dropped, so is an error there, with a warning, and any other
+//! type is refused, as no type keeps what a generator returns ([`Ctx::check_return_type`]).
 //! `IteratorResult<T, TReturn>` has no error slot: a "returns nothing" `TReturn` is dropped and
 //! any other one is an error ([`Ctx::iterator_result_args`]).
 
@@ -69,6 +69,16 @@ pub(crate) type TsReturnCheck = (&'static str, TyId, TyId, Span);
 /// `TReturn`: (what to write, the argument, its span).
 pub(crate) type ReturnTypeCheck = (String, TyId, Span);
 
+/// The checks of type arguments that wait until base classes are known.
+#[derive(Clone, Default)]
+pub(crate) struct DeferredArguments {
+    /// Protocol types' second arguments.
+    pub ts_returns: Vec<TsReturnCheck>,
+    pub return_types: Vec<ReturnTypeCheck>,
+    /// Those that named a std type's errors (`error_arguments`).
+    pub errors: Vec<crate::error_arguments::ErrorArgument>,
+}
+
 /// Is `t` a type TypeScript writes for "returns nothing" (`void`, `undefined`, `unknown`,
 /// `any`)? The last three are no Velt types, so only this position accepts them.
 fn no_return_spelling(t: &ast::TypeExpr) -> bool {
@@ -85,6 +95,11 @@ fn no_return_spelling(t: &ast::TypeExpr) -> bool {
 /// second one), so that no error type is written?
 pub(crate) fn ts_spelling(args: &[ast::TypeExpr]) -> bool {
     args.len() >= 2 && no_return_spelling(&args[1])
+}
+
+/// Is `name` one of the protocol types'?
+pub(crate) fn is_protocol(name: &str) -> bool {
+    PROTOCOL_TYPES.contains(&name)
 }
 
 impl Ctx<'_> {
@@ -143,7 +158,7 @@ impl Ctx<'_> {
                 let check = (write, second, args[1].span);
                 match self.shapes_done {
                     true => self.check_return_type(check),
-                    false => self.deferred_return_types.push(check),
+                    false => self.deferred_arguments.return_types.push(check),
                 }
             }
             return Some(with_next(self, vec![t]));
@@ -151,7 +166,8 @@ impl Ctx<'_> {
         if args.len() == 3 {
             // An error type second (Velt's `E`); anything else can only be TS's `TReturn`.
             if !self.shapes_done {
-                self.deferred_ts_returns
+                self.deferred_arguments
+                    .ts_returns
                     .push((name, t, second, args[1].span));
             } else if !self.error_like(second, 0) {
                 self.report_ts_return(name, t, second, args[1].span, true);
@@ -163,7 +179,7 @@ impl Ctx<'_> {
         if self.shapes_done {
             self.check_ts_return(check);
         } else {
-            self.deferred_ts_returns.push(check);
+            self.deferred_arguments.ts_returns.push(check);
         }
         Some(vec![t, second])
     }
@@ -221,10 +237,10 @@ impl Ctx<'_> {
 
     /// The second-argument checks made before base classes were known.
     pub(crate) fn check_deferred_ts_returns(&mut self) {
-        for c in std::mem::take(&mut self.deferred_ts_returns) {
+        for c in std::mem::take(&mut self.deferred_arguments.ts_returns) {
             self.check_ts_return(c);
         }
-        for c in std::mem::take(&mut self.deferred_return_types) {
+        for c in std::mem::take(&mut self.deferred_arguments.return_types) {
             self.check_return_type(c);
         }
     }
@@ -234,6 +250,10 @@ impl Ctx<'_> {
     fn check_return_type(&mut self, (write, second, span): ReturnTypeCheck) {
         let of = self.union_members(second).unwrap_or_else(|| vec![second]);
         let error = (of.iter()).any(|&m| crate::error_message::error_class(self, m).is_some());
+        if self.names_only_errors(second) {
+            let note = format!("write `{write}`: every error is an `Error`, and a `catch` tests its class (`if (e instanceof MyError)`)");
+            return self.error(crate::error_arguments::warned(span, note));
+        }
         let (msg, note) = match error {
             true => (
                 "an error isn't named in a generator's or an iterator's type",
