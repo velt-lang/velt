@@ -13,16 +13,19 @@
 //! lowering tests the slot at every read of it, whatever the syntax (a member, a destructuring, an
 //! alias, another constructor, a generic function), and stops with the `TypeError` where it holds
 //! nothing. A base constructor that lets `this` escape marks every subclass's own fields too, which
-//! are unassigned while it runs as their `super(...)`. No call graph is followed. A field of a type
+//! are unassigned while it runs as their `super(...)`; one of std's marks those of the classes that override
+//! what it calls (`std_bases`). No call graph is followed. A field of a type
 //! parameter is marked, and lowering tests it only where it is instantiated with one of those
 //! types.
 
 mod flow;
+mod std_bases;
 
 pub(crate) use flow::{children, meet, ReadFlow};
 
 use crate::ctx::Ctx;
 use crate::hir::{Callee, DefId, Expr, ExprKind as E, LocalId};
+use crate::shared_shapes::std_def;
 
 /// What a call on `this` runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,7 +78,7 @@ fn is_this(e: &Expr, this: LocalId) -> bool {
 /// and each of its subclasses, which read them at the same index.
 pub(crate) fn check(cx: &mut Ctx) {
     let calls = std::mem::take(&mut cx.ctor_this_calls);
-    let mut marked: Vec<(DefId, u32)> = vec![];
+    let mut marked = std_bases::unset_fields(cx);
     for call in calls {
         let Target::Ctor(_) = call.target else {
             continue;
