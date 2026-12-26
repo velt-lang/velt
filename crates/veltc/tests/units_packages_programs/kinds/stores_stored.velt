@@ -1,0 +1,9 @@
+import { later } from "lib";
+const f = async (): Promise<number> => {
+  throw new URIError("late");
+};
+try {
+  await later(f);
+} catch (e) {
+  console.log(e.name, e.message);
+}

@@ -1,0 +1,9 @@
+import { Plugin, use } from "lib";
+
+class A extends Plugin {
+  run(x: number): number {
+    return x + 1;
+  }
+}
+
+console.log(use(new A()));

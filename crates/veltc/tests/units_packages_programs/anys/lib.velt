@@ -1,0 +1,55 @@
+export interface Ctx {
+  props: any;
+  emit(name: string): void;
+}
+export interface Box<T> {
+  value: T;
+  get(): T;
+}
+type Fn = (c: Ctx) => string;
+
+const run: Fn = (c) => {
+  c.emit("run");
+  return `<${c.props.t}>`;
+};
+
+export function held(f: Fn): any {
+  return f as any;
+}
+export function list(): any {
+  const all: Fn[] = [run];
+  return all as any;
+}
+export function table(): any {
+  const all = new Map<string, Fn>();
+  all.set("run", run);
+  return all as any;
+}
+export function record(): any {
+  return { run } as any;
+}
+export async function later(): Promise<any> {
+  return run as any;
+}
+export function cast(x: any): string {
+  const c = x as Ctx;
+  c.emit("cast");
+  return `${c.props.t}`;
+}
+export function casts(x: any): string {
+  const cs = x as Ctx[];
+  cs[0].emit("casts");
+  return `${cs[0].props.t}`;
+}
+export function maybe(x: any): string {
+  const c = x as Ctx | undefined;
+  c?.emit("maybe");
+  return `${c?.props.t}`;
+}
+export function box(x: any): number {
+  const b = x as Box<number>;
+  return b.get() + b.value;
+}
+export function boxOf<T>(x: any): T {
+  return (x as Box<T>).get();
+}

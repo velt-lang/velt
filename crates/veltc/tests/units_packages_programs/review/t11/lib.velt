@@ -1,0 +1,11 @@
+export interface I {
+  go(): number;
+}
+
+export function use(i: I): string {
+  try {
+    return "" + i.go();
+  } catch (e) {
+    return "err " + String(e);
+  }
+}

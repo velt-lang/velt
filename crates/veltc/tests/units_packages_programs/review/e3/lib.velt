@@ -1,0 +1,72 @@
+let count = 0;
+
+export function bump(): number {
+  return ++count;
+}
+
+export class Base {
+  static made = 0;
+  constructor() {
+    Base.made++;
+  }
+  step(): number {
+    return 1;
+  }
+  safe(): string {
+    try {
+      return "ok" + this.step();
+    } catch (e) {
+      return "caught " + String(e);
+    }
+  }
+}
+
+export interface Sink {
+  write(s: string): void;
+}
+
+let sink: Sink | null = null;
+
+export function setSink(s: Sink): void {
+  sink = s;
+}
+
+export function emit(s: string): string {
+  try {
+    sink?.write(s);
+    return "sent";
+  } catch (e) {
+    return "sink " + String(e);
+  }
+}
+
+export function log(x: unknown): string {
+  return `[${x}]`;
+}
+
+export function hold(f: () => void): () => void {
+  return () => {
+    bump();
+    f();
+  };
+}
+
+export function each(xs: any[], f: (x: any) => void): string {
+  try {
+    xs.forEach(f);
+    return "done";
+  } catch (e) {
+    return "each " + (e instanceof RangeError) + String(e);
+  }
+}
+
+export type Kind = { kind: "a"; n: number } | { kind: "b"; s: string };
+
+export function kind(k: Kind): string {
+  switch (k.kind) {
+    case "a":
+      return "a" + k.n;
+    case "b":
+      return k.s;
+  }
+}

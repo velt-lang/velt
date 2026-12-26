@@ -1,5 +1,8 @@
 //! The constructs of `hook_demand::Construct` in what walking live code found ([`super`]).
 
+#[path = "live_changes.rs"]
+mod changes;
+
 use velt_common::std_hooks::{Construct, ConstructSet};
 
 use super::Walk;

@@ -1,0 +1,13 @@
+import { runStep, Step } from "lib";
+
+class Bad implements Step {
+  go(): number {
+    throw new RangeError("iface");
+  }
+}
+
+try {
+  runStep(new Bad());
+} catch (e) {
+  console.log(e.name, e.message);
+}

@@ -1,0 +1,3 @@
+export async function later(f: () => Promise<number>): Promise<number> {
+  return f();
+}

@@ -1,0 +1,11 @@
+import { gpu, gpuCode } from "velt/gpu";
+import { text } from "lib";
+
+@gpu
+function mine(y: f32[], dt: f32): void {
+  for (let i = 0; i < y.length; i++) {
+    y[i] = y[i] * dt * dt;
+  }
+}
+
+console.log(text().includes("rise"), text().includes("mine"), gpuCode(mine).text.includes("mine"));

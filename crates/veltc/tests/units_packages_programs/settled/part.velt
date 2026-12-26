@@ -1,0 +1,17 @@
+import { part, Q } from "lib";
+
+class C implements Q {
+  v: { k: number } = { k: 1 };
+  get inner(): { k: number } {
+    return this.v;
+  }
+  set inner(x: { k: number }) {
+    this.v = x;
+  }
+  m(): number {
+    return 0;
+  }
+}
+const c = new C();
+part(c);
+console.log(c.v.k);

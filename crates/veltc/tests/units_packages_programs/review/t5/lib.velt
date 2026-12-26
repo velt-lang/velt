@@ -1,0 +1,7 @@
+export abstract class Plugin {
+  abstract run(x: number): number;
+  async slow(x: number): Promise<number> {
+    await sleep(1);
+    return this.run(x);
+  }
+}

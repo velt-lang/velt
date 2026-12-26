@@ -365,7 +365,7 @@ impl Ctx<'_> {
     /// The types that aren't std's: the program's, those of packages in a unit before it, and the
     /// object types of that unit that the program has too. Told without reading one of the unit's
     /// definitions. In a check that is not by units, every definition from the unit's base on.
-    fn own_types(&self) -> Vec<DefId> {
+    pub(crate) fn own_types(&self) -> Vec<DefId> {
         let base = self.unit_base;
         let mut of_unit: Vec<DefId> = (self.shared_shapes.iter().copied())
             .filter(|d| d.0 < base)

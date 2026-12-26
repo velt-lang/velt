@@ -1,0 +1,10 @@
+import { cast, casts, maybe } from "lib";
+
+const said: string[] = [];
+const o = {
+  props: { t: "V" },
+  emit: (name: string) => {
+    said.push(name);
+  },
+};
+console.log(cast(o), casts([o]), maybe(o), maybe(undefined), said);

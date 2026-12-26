@@ -278,6 +278,8 @@ pub(crate) fn configure(package: &mut GraphPackage, manifest: &Manifest) {
     package.native_threads = manifest.native_threads.clone();
     package.c_libraries = manifest.c_libraries.clone().unwrap_or_default();
     package.has_native_code = manifest.has_native_code();
+    let own = &manifest.package;
+    package.tested_with_std = crate::with_std::tested(&own.name, &own.version);
 }
 
 #[cfg(test)]

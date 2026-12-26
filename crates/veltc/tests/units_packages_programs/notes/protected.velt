@@ -1,0 +1,10 @@
+import { Guarded } from "lib";
+
+class Mine extends Guarded {
+  more(): number {
+    return this.secret + this.inside();
+  }
+}
+
+console.log(new Mine().more(), new Guarded().open());
+console.log(new Guarded().secret, new Mine().inside());

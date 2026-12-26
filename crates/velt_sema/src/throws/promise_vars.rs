@@ -118,6 +118,7 @@ impl Ctx<'_> {
             let Some(p) = self.port_thrown(m) else {
                 continue;
             };
+            self.note_package_site(site);
             let set = self.fn_sites.quiet.entry(site).or_default();
             if !set.contains(&p) {
                 set.push(p);
