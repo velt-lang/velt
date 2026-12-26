@@ -52,6 +52,7 @@ impl FnCx<'_, '_> {
             crate::body::lazy_std::ask_hook(self.cx, variant);
             // Those that throw a `TypeError` are of a call through `any`, counted as such.
             let typed = [
+                velt_common::std_hook!(any_arg_or_throw),
                 velt_common::std_hook!(any_empty_or_throw),
                 velt_common::std_hook!(any_member_or_throw),
             ];

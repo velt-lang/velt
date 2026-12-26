@@ -236,34 +236,48 @@ impl FnLower<'_, '_> {
     }
 
     /// Call `target(first, args…)` with the borrow ABI; `modes` are the callee's param modes
-    /// (`this` first) when known; `on`: the call starts a spawned task (it and the arguments are
-    /// copied for it, spawn_args.rs, and `first` is what the copy gives).
+    /// (`this` first) when known; `on`: the call starts a spawned task (async_fn/ask.rs).
     pub(super) fn call_ptr(
         &mut self,
         target: Operand,
         first: Operand,
         args: &[hir::Expr],
         modes: Option<&[PassMode]>,
-        (ret, throws, mut on): (TyId, Option<TyId>, Option<SpawnedOn>),
+        (ret, throws, on): (TyId, Option<TyId>, Option<SpawnedOn>),
     ) -> Operand {
         let receiver_mut = modes.is_some_and(|m| m.first() == Some(&PassMode::BorrowMut));
         let arg_modes = modes.map(|m| m.get(1..).unwrap_or_default());
-        let (mut argv, mut params) = self.borrow_args(args, arg_modes, receiver_mut, on.as_mut());
-        let open = on.as_mut().and_then(Self::open_of);
-        let first = match on {
-            Some(on) => self.spawned_first(on),
-            None => first,
-        };
-        argv.insert(0, first.clone());
+        let mut given = on.is_some().then(Vec::new);
+        // The call that a function made to call another one passes a `spawn`'s question on to.
+        let asks = std::mem::take(&mut self.ask.next);
+        let spread = self.spread_last;
+        let (argv, params) = self.borrow_args(args, arg_modes, receiver_mut, given.as_mut());
+        if asks && !self.dead() {
+            self.pass_to(target.clone());
+        }
+        let call = (target, params, ret, throws);
+        match on.zip(given) {
+            Some((on, given)) => self.ask_call(call, first, argv, (args, spread), (on, given)),
+            None => self.call_entry_at(call, first, argv),
+        }
+    }
+
+    /// The call of a dynamic callee's code: (`target`, the types of its parameters after the
+    /// first, what it returns, what it throws).
+    pub(super) fn call_entry_at(
+        &mut self,
+        (target, mut params, ret, throws): (Operand, Vec<Ty>, TyId, Option<TyId>),
+        first: Operand,
+        mut argv: Vec<Operand>,
+    ) -> Operand {
+        argv.insert(0, first);
         params.insert(0, Ty::Ptr);
         let abi = self.cx.ret_abi(ret, throws);
         if abi.out.is_some() {
             params.push(Ty::Ptr);
         }
         let callee = vir::Callee::ptr(target, params, abi.ret);
-        self.park_call(open, first, throws.is_some(), |lw| {
-            lw.finish_call(callee, argv, ret, throws)
-        })
+        self.finish_call(callee, argv, ret, throws)
     }
 
     /// A call through function value `f`, whose code takes no frozen arguments as they are

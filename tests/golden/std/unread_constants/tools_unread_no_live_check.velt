@@ -1,0 +1,6 @@
+// check: only with VELT_LIVE_CHECK=0
+// As tools_unread.velt with a release compiler, which doesn't compare what is built with what was
+// checked: it stopped on a part of std that was built and not asked for.
+import { one } from "tools";
+
+console.log(one());

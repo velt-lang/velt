@@ -52,6 +52,7 @@ pub(super) fn any_writer(name: &str) -> Option<&'static str> {
 /// docs).
 pub(crate) fn record_changed_captures(cx: &mut Ctx) {
     crate::body::lazy_std::prepare_walk(cx);
+    cx.local_async = Default::default();
     add_object_changes(cx);
     // In a check by units (`crate::units`) a unit's closures get the flag whatever the program
     // shares (D2: a finished unit's facts can't depend on a later unit), and only the unit's
@@ -65,9 +66,9 @@ pub(crate) fn record_changed_captures(cx: &mut Ctx) {
         .map(DefId)
         .filter(|d| matches!(&cx.defs[d.0 as usize], Some(Def::Fn(f)) if !f.captures.is_empty()))
         .collect();
-    let lits = std::rc::Rc::new(super::targets::Literals::scan(cx));
+    let lits = super::WholeProgram::literals(cx);
     let keyed = super::keyed::keyed_fields(cx, &lits, &closures);
-    let fed = std::rc::Rc::new(super::fed::fed_fields(cx, keyed.keys().copied().collect()));
+    let fed = std::rc::Rc::new(super::WholeProgram::fed(cx, keyed.keys().copied()));
     let fed_sites = std::rc::Rc::new(keyed);
     // One for all of them: only whether there is a change is asked, and they call into the same
     // functions.
