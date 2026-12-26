@@ -46,6 +46,7 @@ use super::module_installs::initializer;
 use super::reach::constructor;
 use super::settled::Asking;
 use super::targets::{held_adts, Literals};
+use super::worker_aliases::aliases;
 use super::worker_awaits::{call_at, held_calls, Call, Held, HeldCalls, Mode};
 use super::worker_callbacks::{named_fn, only_stores};
 use super::worker_captured::{app_holders, check_captured};
@@ -99,7 +100,9 @@ pub(super) fn check_late_writes(
         (installed.copied, installed.confined),
         (installed.values, spans),
     );
-    read.extend(&holders.slots);
+    // Variables that only hold what was installed: a new value given to one changes none of it.
+    let only_held: FxHashSet<DefId> = holders.slots.difference(&read).copied().collect();
+    read.extend(&only_held);
     read.retain(|s| !e1.contains(s));
     let entry_reads = entry_reads(cx, isolate);
     let bodies = app_holders(cx, &holders);
@@ -151,13 +154,19 @@ pub(super) fn check_late_writes(
     );
     let slots = cx.unit_defs().into_iter().map(|i| DefId(i as u32));
     codes.extend(slots.filter(|&d| app_slot(cx, d)).map(Code::Slot));
+    let aliases = aliases(cx, &codes, &read, lits, rets);
     let mut found: FxHashMap<DefId, Vec<(Site, Option<Why>)>> = FxHashMap::default();
     let mut order: Vec<DefId> = vec![];
     for code in codes {
         let Some(f) = body(cx, code) else { continue };
         let mut sites = slot_changes(cx, &f, rets, (lits, ask), true);
-        sites.retain(|s| read.contains(&s.0));
+        sites.retain(|s| read.contains(&s.0) || aliases.contains_key(&s.0));
         for (slot, site) in sites {
+            let alias = aliases.get(&slot).copied();
+            let assigned = site.text == Site::assigned(&slot_name(cx, slot));
+            if assigned && (alias.is_some() || only_held.contains(&slot)) {
+                continue;
+            }
             let within = innermost(cx, code, &f, site.span);
             let ty = cx.global(slot).map_or(cx.ty.unit, |g| g.ty);
             let late = match before.late(cx, within, (site.span, ty)) {
@@ -165,6 +174,7 @@ pub(super) fn check_late_writes(
                 None => continue,
                 Some(why) => why,
             };
+            let slot = alias.unwrap_or(slot);
             let list = found.entry(slot).or_default();
             if list.is_empty() {
                 order.push(slot);

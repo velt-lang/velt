@@ -62,6 +62,11 @@ pub(super) struct Site {
 }
 
 impl Site {
+    /// What is said of an assignment to variable `name` itself.
+    pub(super) fn assigned(name: &str) -> String {
+        format!("`{name}` is assigned here")
+    }
+
     /// A change of variable `name` that [`changes`] found: of the place written `place`, by the call
     /// `via`.
     pub(super) fn of(name: &str, span: Span, place: &str, via: Option<&str>) -> Site {
@@ -612,7 +617,7 @@ pub(super) fn slot_changes(
     let mut out: Vec<(DefId, Site)> = vec![];
     for (d, span) in assigned.out {
         let name = slot_name(cx, d);
-        let text = format!("`{name}` is assigned here");
+        let text = Site::assigned(&name);
         let view = false;
         out.push((d, Site { span, text, view }));
     }

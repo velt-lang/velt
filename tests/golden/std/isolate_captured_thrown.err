@@ -1,0 +1,14 @@
+isolate_captured_thrown.velt:43:30: error: `thrown` changes after the handler that uses it is installed on the workers, but each worker copied it at the install
+isolate_captured_thrown.velt:19:9: `thrown` is declared here
+isolate_captured_thrown.velt:43:30: `e.cfg.v` is written here, after the install
+isolate_captured_thrown.velt:24:3: a handler is installed on the workers here
+isolate_captured_thrown.velt:48:30: error: `given` changes after the handler that uses it is installed on the workers, but each worker copied it at the install
+isolate_captured_thrown.velt:20:9: `given` is declared here
+isolate_captured_thrown.velt:48:30: `e.cfg.v` is written here, after the install
+isolate_captured_thrown.velt:24:3: a handler is installed on the workers here
+isolate_captured_thrown.velt:28:32: error: this async closure changes `v` of a value reached from captured `caught`, but each worker runs its own copy of it
+isolate_captured_thrown.velt:24:3: but it is installed on the workers here, and each worker runs its own copy
+isolate_captured_thrown.velt:33:29: error: this async closure changes `v` of a value reached from captured `yielded`, but each worker runs its own copy of it
+isolate_captured_thrown.velt:24:3: but it is installed on the workers here, and each worker runs its own copy
+isolate_captured_thrown.velt:37:5: error: this async closure changes `v` of a value reached from captured `kept`, but each worker runs its own copy of it
+isolate_captured_thrown.velt:24:3: but it is installed on the workers here, and each worker runs its own copy

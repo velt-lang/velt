@@ -187,12 +187,7 @@ fn returned_by(cx: &mut Ctx, k: DefId, taint: &Roots, memo: &mut Memo) -> Option
     if !roots.is_empty() {
         memo.closures += 1;
         let inner = reached_locals(cx, &f, &roots, memo);
-        let mut values = Values::of(&f);
-        if f.is_generator {
-            let mut parts = super::body_parts::Parts::default();
-            walk::block(&f.body.block, &mut parts);
-            values.0.extend(parts.leaves);
-        }
+        let mut values = Values::given(&f);
         while let (None, Some(x)) = (found, values.0.pop()) {
             found = reaches(cx, &x, &inner, memo)
                 .filter(|r| r.1)
@@ -212,6 +207,17 @@ impl Values {
         let mut v = Values(vec![]);
         walk::block(&f.body.block, &mut v);
         v.0.extend(f.body.block.value.as_deref().cloned());
+        v
+    }
+
+    /// [`Values::of`], and what a generator yields.
+    pub(super) fn given(f: &FnDef) -> Values {
+        let mut v = Values::of(f);
+        if f.is_generator {
+            let mut parts = super::body_parts::Parts::default();
+            walk::block(&f.body.block, &mut parts);
+            v.0.extend(parts.leaves);
+        }
         v
     }
 }

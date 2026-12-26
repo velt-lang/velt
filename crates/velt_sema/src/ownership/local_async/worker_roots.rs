@@ -169,7 +169,7 @@ fn returned(cx: &mut Ctx, g: DefId, lits: &Rc<Literals>, rets: &mut Returns) -> 
             ..Memo::default()
         };
         let taint = reached_locals(cx, &r.copy, &r.roots, &mut memo);
-        for x in &Values::of(&r.copy).0 {
+        for x in &Values::given(&r.copy).0 {
             let Some((root, direct)) = reaches(cx, x, &taint, &mut memo) else {
                 continue;
             };
@@ -177,8 +177,9 @@ fn returned(cx: &mut Ctx, g: DefId, lits: &Rc<Literals>, rets: &mut Returns) -> 
                 continue;
             };
             match out.iter_mut().find(|s: &&mut Slot| s.0 == d) {
-                Some(s) => s.1 |= direct,
-                None => out.push((d, direct)),
+                Some(s) => s.1 |= direct && !r.copy.is_generator,
+                // A generator is new, what it yields isn't.
+                None => out.push((d, direct && !r.copy.is_generator)),
             }
         }
         // The variable itself first: a caller's change through it is the one reported.
