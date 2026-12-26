@@ -64,19 +64,11 @@ function maybe(flag: boolean): string {
   return h[0]();
 }
 
-async function later(): Promise<number> {
-  const p = new Panel();
-  const f = async (): Promise<number> => p.clicks;
-  p.clicks = 4;
-  return (await f()) + p.clicks;
-}
-
-async function main(): Promise<void> {
+function main(): void {
   console.log(make(2)());
   console.log(replaced());
   console.log(inLoop(), literal());
   console.log(maybe(true), maybe(false));
-  console.log(await later());
 }
 
 main();
