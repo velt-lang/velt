@@ -103,3 +103,43 @@ fn of_the_names_std_calls_the_same_are_refused() {
     assert!(refused < names.len() / 2, "{}", whole.2);
     assert_eq!(run(&src, "2"), whole);
 }
+
+/// Options given on through an `any`, in a program whose types have optional fields only: any object
+/// std converts to an `any` would do for one, so the casts seemed to make views, and the program
+/// was refused for a spread that only then reads a possible proxy.
+const OPTIONS: &str = r#"interface Options {
+  vertex?: string;
+  name?: string;
+  format?: number;
+}
+type Given = Omit<Options, "vertex">;
+
+class Pixels<F> {
+  #options: Options;
+
+  constructor(code: F, options: Given) {
+    const given: any = options;
+    const o = given as Given;
+    this.#options = { ...o, vertex: "corners" };
+  }
+
+  shown(): string {
+    return `${this.#options.vertex} ${this.#options.name} ${this.#options.format}`;
+  }
+}
+
+function plain(options: Options = {}): Options {
+  return { vertex: "plain", format: 1, ...options };
+}
+
+const how = { format: 2, name: "tinted" };
+console.log(new Pixels(1, how).shown());
+console.log(plain({ name: "own" }).vertex);
+"#;
+
+#[test]
+fn an_object_std_converts_to_any_is_none_the_program_converts() {
+    let whole = run(OPTIONS, "off");
+    assert_eq!(whole.1, "corners tinted 2\nplain\n", "{}", whole.2);
+    assert_eq!(run(OPTIONS, "2"), whole);
+}
