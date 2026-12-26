@@ -121,6 +121,31 @@ pub(crate) fn lower_program_seeded(
     (p, d, s)
 }
 
+/// [`lower_program`] from the counted types of the last build ([`crate::lower_started`]), also
+/// returning this program's.
+pub(crate) fn lower_program_started(
+    hir: &hir::Program,
+    opts: &LowerOptions,
+) -> (
+    vir::Program,
+    Vec<velt_common::Diagnostic>,
+    Option<super::CountedSeed>,
+) {
+    let (program, diags, seed, _) = lower_passes(hir, opts, Want::Start, false);
+    (program, diags, seed)
+}
+
+/// What a lowering gives beside the program.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Want {
+    Program,
+    /// The counted types, for the next version of a running program (`velt dev`), which stay
+    /// counted in it.
+    Seed,
+    /// The counted types, for the next build to start from.
+    Start,
+}
+
 /// [`lower_program_seeded`], also returning the final pass's context when `keep` (kept.rs: a
 /// `velt dev` reload lowers edited functions into it).
 pub(super) fn lower_program_kept<'h>(
@@ -129,6 +154,20 @@ pub(super) fn lower_program_kept<'h>(
     want_seed: bool,
     keep: bool,
 ) -> Kept<'h> {
+    let want = match want_seed {
+        true => Want::Seed,
+        false => Want::Program,
+    };
+    lower_passes(hir, opts, want, keep)
+}
+
+fn lower_passes<'h>(
+    hir: &'h hir::Program,
+    opts: &LowerOptions,
+    want: Want,
+    keep: bool,
+) -> Kept<'h> {
+    let want_seed = want == Want::Seed;
     let mut types = hir.types.for_lowering();
     let endless = velt_sema::expansive_types::unused_endless(hir);
     let mut counted = boxing::Boxing::initial(Whole::new(hir));
@@ -273,7 +312,11 @@ pub(super) fn lower_program_kept<'h>(
             }
         }
         if next == counted && seeded && cx.seed_outlived(&next) {
-            return lower_program_kept(hir, &boxing::without_seed(opts), want_seed, keep);
+            again(
+                pass,
+                "without the seed: a lock or the proxies may follow it",
+            );
+            return lower_passes(hir, &boxing::without_seed(opts), want, keep);
         }
         if opts.asked.is_some() && (next != counted || cx.sketches()) {
             let asked = record::stop();
@@ -350,6 +393,7 @@ pub(super) fn lower_program_kept<'h>(
                     ice("the cycle-capable types changed after their pass closed");
                 }
                 eprintln!("velt: counted types: {}", cx.counted_names().join(", "));
+                eprintln!("velt: needed types: {}", cx.needed_names().join(", "));
                 eprintln!("velt: weak-capable types: {}", cx.weak_names().join(", "));
                 let (cycles, sites, witnesses) = cx.cycle_report();
                 eprintln!("velt: cycle-capable types: {}", cycles.join(", "));
@@ -368,6 +412,7 @@ pub(super) fn lower_program_kept<'h>(
                 keep::report(&mut cx, &all);
                 *asked.borrow_mut() = cx.said(all, std::mem::take(&mut asked_before));
             }
+            cx.check_needed(&next);
             let mut diags = cx.nothing_clash_diagnostics();
             diags.extend(cx.too_large_diagnostics());
             diags.extend(cx.fresh_fn_diagnostics());
@@ -378,7 +423,27 @@ pub(super) fn lower_program_kept<'h>(
             diags.extend(cx.unreduced_diagnostics());
             diags.extend(cx.instance_diagnostics());
             cx.unfreeze_module_reach();
-            let seed = want_seed.then(|| cx.seed(&next));
+            let seed = match want {
+                Want::Program => None,
+                Want::Seed => Some(cx.seed(&next)),
+                // None where the next build would have to go without.
+                Want::Start if cx.excludes_by_facts(&next) => None,
+                Want::Start => {
+                    let asks = cx.asks();
+                    let last = opts.counted_seed.filter(|_| seeded);
+                    if last.is_some_and(|s| boxing::outgrown(&s.asks, &asks)) {
+                        if profile {
+                            eprintln!("velt-lower: the next build starts from nothing");
+                        }
+                        None
+                    } else {
+                        let mut start = cx.start(&next);
+                        (start.started, start.for_build) = (seeded, true);
+                        start.asks = asks;
+                        Some(start)
+                    }
+                }
+            };
             let types_now = cx.types.clone();
             let missed = cx.counted_missed.clone();
             let sched = (cx.sched_steps, !cx.sched_observers.is_empty());

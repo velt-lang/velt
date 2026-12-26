@@ -19,17 +19,17 @@ mod cycles_sites;
 mod cycles_walked;
 mod dyn_to_any;
 mod fields;
+mod flags;
 mod kinds;
 mod locks;
 mod module_reach;
+mod needed;
 mod notes;
 mod reads_built;
 mod recursive;
 pub(in crate::lower) mod refs;
 mod replay;
 mod seed;
-mod seed_envs;
-mod seed_made;
 mod set_kinds;
 mod shapes;
 mod told;
@@ -51,6 +51,7 @@ use super::Cx;
 use recursive::recursive_objects;
 
 pub(super) use cycles_keys::CycleKey;
+pub(super) use flags::outgrown;
 pub(super) use kinds::ShareKind;
 pub(super) use seed::without_seed;
 pub use seed::CountedSeed;
@@ -476,6 +477,8 @@ pub(super) struct Facts {
     pub(super) weak_object: Note,
     /// Concrete types an `any` table was built for: the types dynamic values hold.
     pub(super) dyn_types: Notes<TyId>,
+    /// One of them is a function.
+    pub(super) fn_held: Note,
     /// Those of them a value is held at, not only compared with (`Cx::vtable_compared`).
     pub(in crate::lower) dyn_held: Notes<TyId>,
     /// The function types looked for in values held as `any` (`Boxing::direct_fns`).
@@ -547,46 +550,18 @@ pub(super) struct Facts {
 impl Cx<'_> {
     /// The counted types implied by this pass's facts (a superset of the current ones).
     pub(super) fn close_boxing(&mut self) -> Boxing {
-        let mut next = self.boxing.clone();
+        self.closed_from(self.boxing.clone())
+    }
+
+    /// `next` with the counted types this pass's facts ask for.
+    fn closed_from(&mut self, mut next: Boxing) -> Boxing {
         self.share_from.clear();
         self.shared_locks.clear();
-        // A function that may get properties through `any` needs an identity to carry them
-        // (any_fn_props.rs): in a program that writes through `any` and holds functions there.
-        let fn_props = self.facts.any_set.get()
-            && (self.facts.dyn_types.iter())
-                .any(|t| matches!(self.kind(*t), TyKind::FnPtr { .. } | TyKind::Closure(_)));
-        let callables = self.holds_callables();
-        next.callable_anys |= callables;
-        next.fn_identity |= self.facts.fn_compared.get() || fn_props;
-        // Wrappers of an `any` lead back to it without an identity of every other function.
-        next.fn_wrappers |= (next.fn_identity.get() || callables) && self.facts.fn_wrapper.get();
-        next.rest_wrappers |= self.facts.rest_wrapper.get() && self.facts.rest_unwrap.get();
-        next.fn_props |= fn_props;
-        next.generic_any |= self.facts.generic_any.get();
-        next.any_identity |= self.facts.any_identity.get();
-        next.any_writes |= self.facts.any_set.get();
-        next.any_try_writes |= self.facts.any_try_set.get();
+        self.close_flags(&mut next);
         self.close_any_held(&mut next);
-        next.any_members |= self.facts.any_member_call.get();
-        next.any_has |= self.facts.any_has.get();
-        next.shared_fns |= self.facts.shared_fns.get();
-        next.cycle_walks |= self.facts.cycle_walks.get();
-        next.any_delete |= self.facts.any_delete.get();
-        next.array_owners |= self.facts.array_owners.get();
-        next.any_keys |= self.facts.any_keys.get();
-        next.any_reflect |= self.facts.any_reflect.get();
-        next.any_named_reads |= self.facts.any_named_reads.get();
-        next.any_number |= self.facts.any_number.get();
         next.contexts
             .set((next.contexts.get()).or_else(|| self.facts.contexts.iter().min().copied()));
-        next.any_applies |= self.facts.any_applies.get();
         next.set_fns.extend(self.facts.set_fns.iter().copied());
-        next.any_promise_types |= (self.facts.dyn_types.iter())
-            .filter(|t| matches!(self.kind(**t), TyKind::Promise(..)))
-            .nth(1)
-            .is_some();
-        let held: Vec<TyId> = self.facts.dyn_types.iter().copied().collect();
-        next.any_never_calls |= held.into_iter().any(|t| self.never_call(t));
         self.note_any_bigint();
         next.any_call_keys
             .extend(self.facts.any_call_keys.iter().cloned());

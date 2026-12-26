@@ -279,6 +279,16 @@ const WORDS: usize = crate::std_hooks::HOOKS.len().div_ceil(64);
 pub struct HookSet([u64; WORDS]);
 
 impl HookSet {
+    /// Its bits, for a file only the same compiler reads ([`HookSet::from_words`]).
+    pub fn words(&self) -> &[u64] {
+        &self.0
+    }
+
+    /// The set with these [`HookSet::words`]; `None` for another number of them.
+    pub fn from_words(words: Vec<u64>) -> Option<HookSet> {
+        words.try_into().ok().map(HookSet)
+    }
+
     /// Is every hook of this set in `other`?
     pub fn within(&self, other: &HookSet) -> bool {
         self.0.iter().zip(&other.0).all(|(a, b)| a & !b == 0)

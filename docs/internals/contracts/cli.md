@@ -521,8 +521,15 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   `std-ast` (std files' parses, `velt_syntax::encode_module`, keyed by the compiler identity,
   `AST_FORMAT`, plain TypeScript or not and the source's length, CRC-32 and 64-bit hash; only
   parses without diagnostics of files read from disk, never an editor's unsaved buffer; every
-  command that loads a program uses them, `check` and the language server included), and
-  `clang-probe` (`clang --version`'s output, keyed by the candidate's resolved path, size and
+  command that loads a program uses them, `check` and the language server included), `counted`
+  (the counted types of a program's last debug build, which the next one starts lowering from,
+  `velt_vir::lower_started`: keyed by the compiler identity, the target, std's directory and the
+  entry file's absolute path. A debug build after an edit may count more than a first build of the
+  same source, so its executable may be larger, never do anything else; it starts from nothing after
+  a build whose program no longer does something with `any` that the one before did, or has lost its last
+  `RwLock`, after
+  50 builds, when it counts 10% more than the last one that did, and after `velt clean --cache`.
+  Release builds never start from another), and `clang-probe` (`clang --version`'s output, keyed by the candidate's resolved path, size and
   modification time, so a release build doesn't start clang to learn its version: only for a
   native program whose real file is named `clang…`; a script, or a link to something else, is a
   wrapper and is asked each build; and whether it compiles for the host, keyed also by its
