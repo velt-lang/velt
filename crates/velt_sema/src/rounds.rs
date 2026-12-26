@@ -243,6 +243,12 @@ fn run_from<'m>(
                 // Copies of records, known once views and writes are.
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx("round: copies of records", held, &seeds, last, &views);
+            } else if error_count(&cx) == 0
+                && cx.open_fields_grown(&mut assumed.borrow_mut().open_fields)
+            {
+                // Fields of literals held as an `any` that get values of other types.
+                let last = rounds == FN_SITE_ROUNDS;
+                (cx, entry) = new_cx("round: open fields", held, &seeds, last, &views);
             } else if object_views {
                 late_views = late_views_round(late_views);
                 let last = rounds == FN_SITE_ROUNDS;
@@ -711,6 +717,7 @@ fn late_views_round(taken: u32) -> u32 {
 /// from std's unit.
 pub(crate) fn assume(cx: &mut Ctx, a: &Assumed) {
     cx.assume_views(a);
+    cx.assume_open_fields(&a.open_fields);
     crate::freezable::assume(cx, &a.frozen);
     crate::object_copies::record_views::assume(cx, &a.record_views);
     left_out::assume(cx, &a.left_out);

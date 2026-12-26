@@ -53,8 +53,11 @@ impl FnCx<'_, '_> {
             E::NumArray(_) => self.written_span(e.span),
             E::Object(props) => props.iter().any(|p| match p {
                 ast::ObjectProp::KeyValue(k, v) => {
-                    self.deletes_member(&k.name) || self.holds_written_literal(v)
+                    self.opened_field(k.span)
+                        || self.deletes_member(&k.name)
+                        || self.holds_written_literal(v)
                 }
+                ast::ObjectProp::Shorthand(k) => self.opened_field(k.span),
                 _ => false,
             }),
             _ => false,

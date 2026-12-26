@@ -1,0 +1,1 @@
+Uncaught TypeError: Cannot write 'v': the object declares it as `number`, `{ v: string | f64 }` as `string | f64`. Declare it alike, or write a value both take
