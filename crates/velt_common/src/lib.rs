@@ -57,7 +57,8 @@ pub use room::Room;
 /// [`SourceMap::add_deferred`] is read on its first use ([`Self::text`]); its `src` is empty.
 pub struct SourceFile {
     pub path: PathBuf,
-    pub src: String,
+    /// Shared by copies of the file ([`SourceFile::copy`]): a reload copies those of every file.
+    pub src: Arc<String>,
     deferred: Option<Arc<deferred::Deferred>>,
     /// The spare blanks in `src` ([`SourceMap::add_with_room`]).
     room: Room,
@@ -67,7 +68,7 @@ impl SourceFile {
     pub fn new(path: impl Into<PathBuf>, src: impl Into<String>) -> SourceFile {
         SourceFile {
             path: path.into(),
-            src: src.into(),
+            src: Arc::new(src.into()),
             deferred: None,
             room: Room::default(),
         }
@@ -157,7 +158,7 @@ impl SourceMap {
     pub fn add_deferred(&mut self, path: impl Into<PathBuf>, read: DeferredRead) -> FileId {
         self.files.push(SourceFile {
             path: path.into(),
-            src: String::new(),
+            src: Arc::default(),
             deferred: Some(Arc::new(deferred::Deferred::new(read))),
             room: Room::default(),
         });
