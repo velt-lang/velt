@@ -1,0 +1,98 @@
+// velt/math (tests): the ways long magnitudes are divided and read, against the short
+// ones' or against each other, run by `velt test std/`.
+import { natAdd, natCmp, natTrim } from "velt/math/nat_add";
+import { natDivRem } from "velt/math/nat_div";
+import { natMul } from "velt/math/nat_mul";
+import { natParse, natToString } from "velt/math/nat_radix";
+import { describe, expect, it } from "velt/test";
+
+/** A small deterministic generator (xorshift), so that a failure reproduces. */
+class Rng {
+  private state: u64 = 88172645463325252;
+
+  next(): u64 {
+    this.state ^= this.state << 13;
+    this.state ^= this.state >> 7;
+    this.state ^= this.state << 17;
+    return this.state;
+  }
+
+  /** A magnitude of 1 to `most` limbs: random ones, or runs of zeros or of ones, where carries go far. */
+  nat(most: u64): u64[] {
+    const n = 1 + this.next() % most;
+    const kind = this.next() % 3;
+    const out: u64[] = [];
+    for (let i: u64 = 0; i < n; i++) {
+      const special = kind != 0 && this.next() % 8 != 0;
+      out.push(!special ? this.next() : kind == 1 ? 0 : 0xffffffffffffffff);
+    }
+    out[n as usize - 1] |= 1;
+    return out;
+  }
+}
+
+describe("long magnitudes", () => {
+  it("are divided by halves with the quotient and remainder that make them", () => {
+    const rng = new Rng();
+    for (let i = 0; i < 300; i++) {
+      const a = rng.nat(2600);
+      const b = rng.nat(1300);
+      const r: u64[] = [];
+      const q = natDivRem(a, b, r, true);
+      expect(natCmp(r, b)).toBe(-1);
+      const back = natAdd(natMul(q, b), r);
+      natTrim(back);
+      expect(natCmp(back, a)).toBe(0);
+      const only: u64[] = [];
+      natDivRem(a, b, only, false);
+      expect(natCmp(only, r)).toBe(0);
+    }
+  });
+
+  it("are divided where the top limbs hold the divisor once", () => {
+    for (const n of [481, 512, 700] as usize[]) {
+      const b = new Array<u64>(n).fill(0xffffffffffffffff);
+      // b * B^n, and B^(2n) - 1 = b * (B^n + 1).
+      for (const low of [0, 0xffffffffffffffff] as u64[]) {
+        const r: u64[] = [];
+        const q = natDivRem(new Array<u64>(n).fill(low).concat(b), b, r, true);
+        const want = new Array<u64>(n).fill(0).concat([1]);
+        want[0] = low == 0 ? 0 : 1;
+        expect(natCmp(q, want)).toBe(0);
+        expect(r.length).toBe(0);
+      }
+    }
+  });
+
+  it("are divided where the quotient's estimate by halves doesn't fit a half", () => {
+    for (const n of [481, 512, 700] as usize[]) {
+      // b * B^n - 1, whose top half is that of b: the quotient is B^n - 1, the remainder b - 1.
+      const b = new Array<u64>(n).fill(0x5555555555555555);
+      const less = new Array<u64>(n).fill(0x5555555555555555);
+      less[0] -= 1;
+      const ones = new Array<u64>(n).fill(0xffffffffffffffff);
+      const r: u64[] = [];
+      const q = natDivRem(ones.concat(less), b, r, true);
+      expect(natCmp(q, ones)).toBe(0);
+      expect(natCmp(r, less)).toBe(0);
+    }
+  });
+
+  it("are read from the digits they are written as, and not from others", () => {
+    const rng = new Rng();
+    for (let i = 0; i < 60; i++) {
+      const a = rng.nat(1200);
+      const radix = [3, 7, 10, 36][i % 4] as u64;
+      const text = natToString(a, radix);
+      const back = natParse(text, 0, text.length, radix);
+      expect(back != null && natCmp(back, a) == 0).toBe(true);
+      // Leading zeros, and one wrong digit anywhere.
+      const zeros = natParse("0".repeat(5000) + text, 0, 5000 + text.length, radix);
+      expect(zeros != null && natCmp(zeros, a) == 0).toBe(true);
+      const at = (rng.next() % (text.length as u64)) as i64;
+      expect(natParse(text.slice(0, at) + "~" + text.slice(at + 1), 0, text.length, radix)).toBe(
+        null,
+      );
+    }
+  });
+});

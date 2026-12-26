@@ -101,7 +101,7 @@ impl FnCx<'_, '_> {
         let given = h.clone();
         let name = format!("#overloaded{}", span.lo);
         let obj = self.calling_set(&name, h, exp, shapes);
-        if self.cx.diags[diags..].iter().any(|d| d.is_error()) {
+        if mark.own_errors(self.cx) {
             mark.rollback(self.cx);
             self.cx.diags.truncate(diags);
             self.call_temps.truncate(temps);

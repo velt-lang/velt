@@ -100,6 +100,11 @@ pub(super) fn check_all(cx: &mut Ctx, fns: &[DefId], groups: &Groups) {
     }
     cx.flush_structural();
     cx.seed_loose_promises();
+    // What these gave the sites goes on to the ones their values are stored into, in a program
+    // that is checked again: the next check would find it only at its end.
+    if !vars && cx.fn_sites.again() {
+        cx.bring_value_stores();
+    }
     // The program is checked again with the solved sets also when this check grew a set
     // the variables don't hold (a closure's error a site's type can't keep): the next check
     // has no variables, and starts from what they found.
@@ -140,7 +145,10 @@ fn write_solved(cx: &mut Ctx, fns: &[DefId]) {
 /// interface fixed its iterator's `E` as `never` (the result as written), so the body must not
 /// throw.
 fn iface_generator(cx: &mut Ctx, d: DefId, what: &str) {
+    // A call through a function type that is a site throws its error-set variable, which holds
+    // nothing where nothing that throws is stored there.
     let own = own_final(cx, d);
+    let own = solved(cx, own);
     let Some(m) = cx.error_outside(None, own) else {
         return;
     };
@@ -313,9 +321,18 @@ fn clause_violation(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>, clau
         // A closure calling a value held as `any` as this function type throws what that
         // call does: no caller of the type would catch it otherwise.
         let dynamic = cx.dynamic_fn_closures.contains(&d);
-        if !matched && !dynamic && cx.any_call_report(span, m, allowed) {
+        // An error of its own beside them is still reported: the type's callers don't look for one.
+        let named = match matched || dynamic {
+            true => None,
+            false => cx.named_beside_any(d, m, allowed),
+        };
+        if !matched && !dynamic && named.is_none() && cx.any_call_report(span, m, allowed) {
             return;
         }
+        let (at, mn) = match named {
+            Some((t, at)) => (at, cx.display(t)),
+            None => (at, mn),
+        };
         let inferred = cx.ty.inferred_fns.contains(&used_as);
         // As written: error-set variables (`vars`) allow nothing.
         let never = cx.ty.never;

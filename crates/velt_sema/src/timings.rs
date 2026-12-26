@@ -60,6 +60,19 @@ pub(crate) fn mark(name: &'static str) {
     record(name, Duration::ZERO);
 }
 
+/// Print the first error of `diags`, what a check starts over for, when timing is on.
+pub(crate) fn started_over_for(diags: &[velt_common::Diagnostic]) {
+    if PASSES.with(|p| p.borrow().is_none()) {
+        return;
+    }
+    if let Some(d) = diags.iter().find(|d| d.is_error()) {
+        eprintln!("velt-sema: started over for: {}", d.message);
+        for l in d.labels.iter().skip(1) {
+            eprintln!("velt-sema:   {}", l.message);
+        }
+    }
+}
+
 /// Print the passes timed since [`start`]: those that took at least a millisecond, in order,
 /// then the total of each pass over all rounds, slowest first.
 pub(crate) fn finish() {

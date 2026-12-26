@@ -197,6 +197,7 @@ impl Builder<'_, '_> {
         let v = self.var(&local.name, ty, mutable, known);
         if let Some(e) = init.as_ref().filter(|_| !mutable) {
             self.is_line(v, &e.e);
+            self.learn_sign(v, &e.e);
         }
         self.emit(StmtKind::Let(v, init.map(|v| v.e)));
         self.f.slots.insert(l, Slot::Var(v));
@@ -276,6 +277,9 @@ impl Builder<'_, '_> {
                 PatKind::Binding(l, _) => {
                     let local = self.f.locals[l.0 as usize].clone();
                     let var = self.var(&local.name, v.ty, local.mutable, v.known);
+                    if !local.mutable {
+                        self.learn_sign(var, &v.e);
+                    }
                     self.emit(StmtKind::Let(var, Some(v.e)));
                     self.f.slots.insert(l, Slot::Var(var));
                 }

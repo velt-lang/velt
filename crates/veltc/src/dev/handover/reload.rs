@@ -1,7 +1,8 @@
 //! The reload channel (hot swap, docs/internals/design/hot-reload.md phase 3): after `go`, a JIT host keeps
 //! its build-report connection open, and the supervisor asks it to take each later version
 //! there:
-//! - supervisor → host: `reload\n`;
+//! - supervisor → host: `reload\n`, one line per file seen to change (none: unknown), and an empty
+//!   line;
 //! - host → supervisor: `swapped <n>\n` (n functions swapped in), `restart <reason>\n` (the
 //!   program must restart to run the new version), or `failed\n` (the new version did not
 //!   build); then one line per source file the build read, and an empty line.
@@ -9,7 +10,7 @@
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 
-use super::{expect_line, Stream, MAX_REPORT};
+use super::{expect_line, read_line_unbuffered, ReadFile, Stream, MAX_REPORT};
 
 /// What a host did with a new version.
 #[derive(Debug, PartialEq, Eq)]
@@ -19,25 +20,34 @@ pub enum Reloaded {
         /// How many functions were swapped in.
         functions: usize,
         /// Every source file the build read.
-        files: Vec<PathBuf>,
+        files: Vec<ReadFile>,
     },
     /// The program must restart to run the new version; the old one keeps running until then.
     Restart {
         /// Why, for the user.
         reason: String,
         /// Every source file the build read.
-        files: Vec<PathBuf>,
+        files: Vec<ReadFile>,
     },
     /// The new version did not build (the host printed the diagnostics).
     Failed {
         /// Every source file the build read.
-        files: Vec<PathBuf>,
+        files: Vec<ReadFile>,
     },
 }
 
-/// Host side: block until the supervisor asks for a reload (an error once it has gone away).
-pub fn wait_reload(stream: &Stream) -> io::Result<()> {
-    expect_line(stream, "reload")
+/// Host side: block until the supervisor asks for a reload (an error once it has gone away): the
+/// files it saw change.
+pub fn wait_reload(stream: &Stream) -> io::Result<Vec<PathBuf>> {
+    expect_line(stream, "reload")?;
+    let mut changed = vec![];
+    loop {
+        let line = read_line_unbuffered(stream)?;
+        if line.is_empty() {
+            return Ok(changed);
+        }
+        changed.push(PathBuf::from(line));
+    }
 }
 
 /// Host side: answer a reload request.
@@ -54,9 +64,22 @@ pub fn reply_reload(stream: &Stream, reply: &Reloaded) -> io::Result<()> {
     (&*stream).write_all(text.as_bytes())
 }
 
-/// Supervisor side: ask the host on `stream` to take the current sources; blocks until it has.
-pub fn request_reload(stream: &Stream) -> io::Result<Reloaded> {
-    (&*stream).write_all(b"reload\n")?;
+/// Supervisor side: ask the host on `stream` to take the current sources, of which `changed` were
+/// seen to change; blocks until it has.
+pub fn request_reload(stream: &Stream, changed: &[PathBuf]) -> io::Result<Reloaded> {
+    let mut request = String::from("reload\n");
+    for path in changed {
+        let path = path.to_string_lossy();
+        // One that can't be sent, and a host that would read a list without it: none is.
+        if path.contains('\n') || path.len() >= super::MAX_LINE {
+            request.truncate("reload\n".len());
+            break;
+        }
+        request.push_str(&path);
+        request.push('\n');
+    }
+    request.push('\n');
+    (&*stream).write_all(request.as_bytes())?;
     let mut reader = BufReader::new(stream.take(MAX_REPORT));
     let mut line = String::new();
     if reader.read_line(&mut line)? == 0 {
@@ -85,11 +108,21 @@ mod tests {
     use super::super::{report_build, Server};
     use super::*;
 
+    fn changed() -> Vec<PathBuf> {
+        vec!["/a/b c.velt".into(), "/a/main.velt".into()]
+    }
+
     #[test]
     fn reload_round_trip() {
         let mut server = Server::bind().unwrap();
         let name = server.name().to_os_string();
-        let files = vec![PathBuf::from("/a/main.velt")];
+        let files = vec![
+            ReadFile {
+                path: PathBuf::from("/a/main.velt"),
+                contents: Some(0xfeed_beef),
+            },
+            PathBuf::from("/a/b c.velt").into(),
+        ];
         let sent = files.clone();
         let host = std::thread::spawn(move || {
             let stream = report_build(&name, true, &sent).unwrap().unwrap();
@@ -105,7 +138,7 @@ mod tests {
                 Reloaded::Failed { files: sent },
             ];
             for reply in &replies {
-                wait_reload(&stream).unwrap();
+                assert_eq!(wait_reload(&stream).unwrap(), changed());
                 reply_reload(&stream, reply).unwrap();
             }
             // The supervisor hangs up: the host's wait ends with an error.
@@ -118,13 +151,16 @@ mod tests {
             functions: 3,
             files: files.clone(),
         };
-        assert_eq!(request_reload(&s).unwrap(), swapped);
+        assert_eq!(request_reload(&s, &changed()).unwrap(), swapped);
         let restart = Reloaded::Restart {
             reason: "Point gained a field".into(),
             files: vec![],
         };
-        assert_eq!(request_reload(&s).unwrap(), restart);
-        assert_eq!(request_reload(&s).unwrap(), Reloaded::Failed { files });
+        assert_eq!(request_reload(&s, &changed()).unwrap(), restart);
+        assert_eq!(
+            request_reload(&s, &changed()).unwrap(),
+            Reloaded::Failed { files }
+        );
         drop(s);
         host.join().unwrap();
     }

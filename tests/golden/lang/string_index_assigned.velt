@@ -1,0 +1,123 @@
+// A variable that is given an `s[i]` after its declaration holds `undefined` where that is past
+// the end, up to the next assignment (#6457).
+const s = "ab";
+
+// Scanners: these did not end.
+function scan(text: string): string {
+  let out = "";
+  let e = "start";
+  for (let i = 0;; i++) {
+    e = text[i];
+    if (e === undefined) {
+      break;
+    }
+    out += e + ",";
+  }
+  return out + e;
+}
+
+function next(text: string): string {
+  let pos = 0;
+  let ch: string;
+  let out = "";
+  do {
+    ch = text[pos++];
+    out += `[${ch}]`;
+  } while (ch !== undefined);
+  return out;
+}
+
+function whole(text: string): number {
+  let c = "";
+  let i = 0;
+  while ((c = text[i++]) !== undefined) {
+    if (c === "b") {
+      c = "";
+    }
+  }
+  return i;
+}
+
+console.log(scan("xy"), next("xy"), whole("abc"));
+
+// Up to the end of the block, the next value, and in the branches of a test.
+let a = "";
+a = s[9];
+console.log(a, a === undefined, a === "", a ?? "none", typeof a);
+a = "";
+console.log(a === undefined, a === "", a ?? "none");
+let b = "one";
+if (a === "") {
+  b = s[9];
+  console.log(b);
+}
+b = "two";
+console.log(b);
+let c = "";
+s.length > 5 && (c = s[9]);
+console.log(c === "", c === undefined);
+s.length > 1 && (c = s[9]) === undefined && console.log("missing", c);
+c = s[1];
+c = s[2];
+console.log(c, c === undefined);
+c += "|";
+console.log(c);
+
+// Loops: a value from the round before.
+function rounds(text: string): string {
+  let last = "-";
+  let out = "";
+  for (let i = 0; i < 4; i++) {
+    out += last;
+    last = text[i];
+    out += last;
+    last = "";
+  }
+  return out + last + ".";
+}
+
+function kept(text: string): string {
+  let out = "";
+  for (let i = 0; i < text.length; i++) {
+    let c = text[i];
+    c = text[i + 1];
+    c += "|";
+    out += c;
+  }
+  return out;
+}
+
+console.log(rounds("ab"), kept("ab"));
+
+// A parameter, a `switch`, a `try` and a closure that assigns.
+function given(x: string, i: number): string {
+  x = s[i];
+  switch (x) {
+    case undefined:
+      return "end";
+    case "a":
+      return "first";
+  }
+  return x;
+}
+
+console.log(given("q", 0), given("q", 1), given("q", 2));
+let d = "";
+try {
+  d = s[5];
+  console.log(d);
+} finally {
+  d = "after";
+}
+console.log(d);
+let f = "";
+const set = () => {
+  f = "closure";
+};
+f = s[7];
+set();
+console.log(f);
+
+// Where std has a default for it.
+const parts = ["a", "b"];
+console.log(parts.join(s[9]), parts.join(s[0]), "a b".split(s[9]).length, "a b".split(s[1]));

@@ -1,0 +1,32 @@
+// vpm (internal): trying a rename again while Windows refuses it because someone has the file open.
+
+import { IoError } from "velt/io";
+
+/** The longest wait before a new try, in milliseconds: a file that is read all the time is free for moments. */
+const LONGEST: i64 = 16;
+
+/** How long is waited in all, in milliseconds. */
+const LIMIT: i64 = 1500;
+
+/** What Windows answers while a file is open: also for one that may never be replaced. */
+const BUSY: string[] = ["EPERM", "EACCES", "EBUSY"];
+
+/** Runs `act`, and again after `wait` (given the milliseconds) while it fails as for an open file. */
+export function retryBusy(act: () => void, wait: (ms: i64) => void): void {
+  let waited: i64 = 0;
+  let next: i64 = 1;
+  while (waited < LIMIT) {
+    try {
+      act();
+      return;
+    } catch (e) {
+      if (!(e instanceof IoError && BUSY.includes(e.code))) {
+        throw e;
+      }
+    }
+    wait(next);
+    waited += next;
+    next = next * 2 < LONGEST ? next * 2 : LONGEST;
+  }
+  act();
+}
