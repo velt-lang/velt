@@ -1,0 +1,35 @@
+// check: no leaks
+// `typeof r` in a type, where `r` holds what an `await` of a place that may have been cleared since its
+// test gave: the awaited type, as in TypeScript (#6601).
+class Session {
+  name: Promise<string> | null = null;
+  box: Promise<{ n: number }> | null = null;
+  calls = 0;
+
+  touch(): void {
+    this.calls++;
+  }
+
+  async run(): Promise<void> {
+    this.name = Promise.resolve("ann");
+    this.box = Promise.resolve({ n: 4 });
+    this.touch();
+    const r = await this.name;
+    let w: typeof r = "bobby";
+    console.log(w.length);
+    w = r;
+    const all: typeof r[] = [r, w];
+    const len = (x: typeof r): number => x.length;
+    console.log(w.length, all[1].length, len(r));
+    this.touch();
+    const b = await this.box;
+    const key: keyof typeof b = "n";
+    const next = (): number => {
+      const c: typeof b = { n: 1 };
+      return c.n + b[key];
+    };
+    console.log(next(), this.calls);
+  }
+}
+
+await new Session().run();

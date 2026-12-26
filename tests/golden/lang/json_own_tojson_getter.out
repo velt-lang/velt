@@ -1,0 +1,15 @@
+{"k":"","reads":1} 1
+{"x":{"k":"x","reads":2}} 2
+[
+ {
+  "k": "0",
+  "reads": 3
+ }
+] 3
+{"x":{"k":"x","reads":4}} 4
+{"x":{"k":"x"}} 5
+{"k":"","reads":6} 5
+{"v":2,"toJSON":5} 8
+[{"v":2,"toJSON":5}] 10
+"lit" {"typed":"lit"} 12
+RangeError: read 13

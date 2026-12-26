@@ -103,27 +103,25 @@ fn module_lets_in_loops_ask_for_the_module_state_once_per_call() {
     }
 }
 
-#[test]
-fn a_returned_tuple_that_is_taken_apart_is_no_object() {
-    let vir = release_vir(
-        "import { noInline } from \"velt/compiler\";
+/// `other`: what else the program does with the type of the tuple.
+fn returned_tuple_is_no_object(other: &str) {
+    let vir = release_vir(&format!(
+        "import {{ noInline }} from \"velt/compiler\";
          @noInline
-         function both(x: number): [number, number] { return [x, x + 1]; }
-         function sum(n: number): number {
+         function both(x: number): [number, number] {{ return [x, x + 1]; }}
+         function sum(n: number): number {{
            let s = 0;
-           for (let i = 0; i < n; i++) {
+           for (let i = 0; i < n; i++) {{
              const [a, b] = both(i);
              s += b - a;
-           }
+           }}
            return s;
-         }
-         function main() {
-           const other: [number, number] = [1, 2];
-           const same = other;
-           other[0] = 5;
+         }}
+         function main() {{
+           {other}
            console.log(sum(same[0] * 200), same[0]);
-         }",
-    );
+         }}"
+    ));
     let calls: Vec<&str> = vir.lines().filter(|l| l.contains("V4both")).collect();
     assert!(
         calls
@@ -138,4 +136,24 @@ fn a_returned_tuple_that_is_taken_apart_is_no_object() {
         }
     }
     assert!(calls.iter().all(|l| l.contains("$parts")), "{vir}");
+}
+
+#[test]
+fn a_returned_tuple_that_is_taken_apart_is_no_object() {
+    returned_tuple_is_no_object(
+        "const other: [number, number] = [1, 2];
+         const same = other;
+         other[0] = 5;",
+    );
+}
+
+/// Where the program casts an `any` to a type with such a tuple in it, one may be a view: not the
+/// one a function has just made (velt_vir `plain_tuples.rs`), so the loop isn't compiled twice
+/// either.
+#[test]
+fn a_returned_tuple_is_no_object_beside_a_cast_that_may_view_one() {
+    returned_tuple_is_no_object(
+        "const held: any = { at: [5, 2] };
+         const same = (held as { at: [number, number]; name?: string }).at;",
+    );
 }

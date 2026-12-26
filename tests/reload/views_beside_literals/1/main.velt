@@ -1,0 +1,47 @@
+// Views of arrays beside array literals: the literal's type is made twice while the program is
+// checked, and each reload starts from the counted types of the version before, by name. The
+// helpers of the views, shared by shape, are lowered with the element types those names find.
+import { serve } from "http-server";
+
+const LABEL = "one";
+
+interface Pair<T> {
+  a: T;
+  b: T[];
+}
+
+function firsts<T>(x: any): T[] {
+  const rows = x as T[][];
+  const out: T[] = [];
+  for (const row of rows) {
+    out.push(row[0]);
+    rows[0] = row;
+  }
+  return out;
+}
+
+function pairs<T>(x: any, v: T): T[] {
+  const rows = x as Pair<T>[];
+  const row = rows[0];
+  row.b.push(v);
+  rows[1] = row;
+  return [rows[1].a, ...rows[1].b];
+}
+
+function texts(): string {
+  const names: any = [["a", "b"], ["c"]];
+  const numbers: any = [[1, 2], [3]];
+  const both: any = [
+    { a: "x", b: ["y"] },
+    { a: "z", b: [] },
+  ];
+  return [firsts<string>(names), firsts<number>(numbers), pairs<string>(both, "v")].join(" ");
+}
+
+async function main() {
+  const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    return new Response(`${LABEL} ${texts()}`);
+  });
+  console.log(`listening on ${server.port}`);
+  await sleep(1000000000);
+}

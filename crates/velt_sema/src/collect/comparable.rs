@@ -38,7 +38,7 @@ pub(super) fn extension_impls(cx: &mut Ctx, from: usize) {
             f.ret_source = RetSource::Known;
         }
         // Called through `Callee::ParamMethod`: the interface's borrow ABI.
-        cx.fn_info_mut(m.def).fixed_modes = true;
+        cx.fix_modes(m.def);
         cx.impls.push(ImplDef {
             ty: target,
             generics: n as u32,

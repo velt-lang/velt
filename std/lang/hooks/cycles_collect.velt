@@ -33,6 +33,7 @@ import {
 } from "./weak_mem";
 import { D_DISPOSE, D_DROP, D_FREE, D_HIDES, D_TRACE, descOf } from "./cycles_table";
 import { noteCollection } from "./cycles_stats";
+import { clearWeak, pin } from "./cycles_walks";
 import * as ts from "./cycles_roots";
 
 // A collection's state, passed to trace glue as its context: the set, the mode, the stack of
@@ -235,10 +236,7 @@ function disposeGarbage(c: usize, set: usize, found: usize): usize {
   let from: usize = 0;
   while (true) {
     const n = vlen(dead) / 2;
-    for (let j = from; j < n; j++) {
-      const o = vat(dead, j * 2);
-      st64(o - 8, ld64(o - 8) + 1);
-    }
+    pin(dead, from);
     let ran = false;
     for (let j = from; j < n; j++) {
       const dispose = ld(vat(dead, j * 2 + 1) + D_DISPOSE);
@@ -370,6 +368,8 @@ export function freeGarbage(dead: usize): void {
     }
   }
   for (let j: usize = 0; j < n; j++) {
+    // Weak references a dispose made, to another object of the garbage.
+    clearWeak(vat(dead, j * 2), vat(dead, j * 2 + 1));
     // SAFETY: the object's free glue, which empties its slot and gives its block back without
     // touching its fields.
     unsafe {

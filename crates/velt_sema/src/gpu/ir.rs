@@ -14,10 +14,9 @@ pub(crate) enum Ty {
     I32,
     U32,
     Bool,
-    /// Two, three or four `F32`. Where it lies in memory, as an element of a buffer or a field of a
-    /// struct, it is its numbers ([`Item::Memory`]) unless the graphics card's own type lies there
-    /// just so ([`Program::aligned`]): that is aligned to 8 or 16. [`Expr::Load`] and
-    /// [`Expr::Store`] make one of the other.
+    /// Two, three or four `F32`. As a value, also in a struct, it is the graphics card's own. In a
+    /// buffer it is its numbers ([`Item::Memory`]) unless that type, which is aligned to 8 or 16, lies
+    /// there just so ([`Form`]). [`Expr::Load`] and [`Expr::Store`] make one of the other.
     Vec(u8),
     /// [`Ty::Vec`] of `I32`; two are the place of a pixel.
     Ints(u8),
@@ -206,6 +205,24 @@ pub(crate) enum Builtin {
     Tan,
     Tanh,
     Trunc,
+    /// `[x, low, high]`, where `low` isn't known to be above `high`.
+    Clamp,
+    Mix,
+    /// `[low, high, x]`.
+    Smoothstep,
+    Fract,
+    /// `[edge, x]`.
+    Step,
+    Exp2,
+    /// Of an `x` above 0.
+    InverseSqrt,
+    /// A half to the even number.
+    RoundEven,
+    /// Of a `U32`.
+    ReverseBits,
+    /// Of a vector, a `U32`, and the other way.
+    Pack(Packed),
+    Unpack(Packed),
     // On vectors only.
     Cross,
     Distance,
@@ -215,14 +232,25 @@ pub(crate) enum Builtin {
     /// Is a part of a mask, or each, true? A `Bool`.
     Any,
     All,
-    Fract,
     Length,
-    Mix,
     Normalize,
     Reflect,
-    Step,
+    /// `[v, normal, eta]`, the last a number.
+    Refract,
     /// Of a matrix.
     Transpose,
+}
+
+/// Numbers of a vector in one `U32`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Packed {
+    /// Four from 0 to 1, or from -1 to 1.
+    Unorm8,
+    Snorm8,
+    /// Two of these, or of 16 bits as they are.
+    Unorm16,
+    Snorm16,
+    Float16,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -262,18 +290,19 @@ pub(crate) enum Expr {
     Mat(u8, Vec<Expr>),
     /// A column of a matrix, by its place.
     Column(Box<Expr>, u8),
-    /// The value of the type whose numbers lie in memory.
-    Load(Ty, Box<Expr>),
-    /// The numbers of a value of the type, for memory.
-    Store(Ty, Box<Expr>),
-    /// The numbers of a value of the type, written out: [`Expr::Store`] where nothing may be called.
-    Held(Ty, Vec<Expr>),
+    /// The value of the type that lies in memory in this form.
+    Load(Ty, Form, Box<Expr>),
+    /// A value of the type in this form, for memory.
+    Store(Ty, Form, Box<Expr>),
     /// A struct with these values of its fields, in their order.
     Make(StructId, Vec<Expr>),
     /// A field of a value of the struct, by its place.
     Field(Box<Expr>, StructId, u32),
     /// A call of a function that writes nothing.
     Call(FuncId, Vec<Expr>),
+    /// `[index, by]`: adds to an element that others add to at once, and is the number before. Only
+    /// the value of a [`StmtKind::Let`].
+    AtomicAdd(Buffer, Box<[Expr; 2]>),
 }
 
 impl Expr {
@@ -288,17 +317,16 @@ impl Expr {
             | Expr::Bits(_, x)
             | Expr::Part(x, ..)
             | Expr::Column(x, _)
-            | Expr::Load(_, x)
-            | Expr::Store(_, x)
+            | Expr::Load(.., x)
+            | Expr::Store(.., x)
             | Expr::Field(x, ..) => x.has_call(),
             Expr::Binary(_, a, b) => a.has_call() || b.has_call(),
             Expr::Select(xs) => xs.iter().any(Expr::has_call),
-            Expr::Nth(xs) => xs.iter().any(Expr::has_call),
+            Expr::Nth(xs) | Expr::AtomicAdd(_, xs) => xs.iter().any(Expr::has_call),
             Expr::Builtin(_, xs)
             | Expr::Make(_, xs)
             | Expr::Vec(_, xs)
             | Expr::List(_, xs)
-            | Expr::Held(_, xs)
             | Expr::Ints(_, xs)
             | Expr::Bools(_, xs)
             | Expr::Texture(.., xs)
@@ -326,14 +354,15 @@ impl Expr {
         match self {
             Expr::Lit(_) | Expr::Const(_) => true,
             Expr::Var(_) | Expr::Len(_) | Expr::Call(..) | Expr::Texture(..) => false,
+            Expr::AtomicAdd(..) => false,
             Expr::Elem(a, x) => matches!(a, Array::Const(_)) && x.is_constant(),
             Expr::Unary(_, x)
             | Expr::Convert(_, x)
             | Expr::Bits(_, x)
             | Expr::Part(x, ..)
             | Expr::Column(x, _)
-            | Expr::Load(_, x)
-            | Expr::Store(_, x)
+            | Expr::Load(.., x)
+            | Expr::Store(.., x)
             | Expr::Field(x, ..) => x.is_constant(),
             Expr::Binary(_, a, b) => a.is_constant() && b.is_constant(),
             Expr::Select(xs) => xs.iter().all(Expr::is_constant),
@@ -342,7 +371,6 @@ impl Expr {
             | Expr::Make(_, xs)
             | Expr::Vec(_, xs)
             | Expr::List(_, xs)
-            | Expr::Held(_, xs)
             | Expr::Ints(_, xs)
             | Expr::Bools(_, xs)
             | Expr::Mat(_, xs) => xs.iter().all(Expr::is_constant),
@@ -433,6 +461,8 @@ pub(crate) struct Var {
     pub mutable: bool,
     /// So many elements of `ty`: a small array, known only by its variable ([`Array::Local`]).
     pub len: Option<u32>,
+    /// It holds an element of a buffer as it lies there (kept.rs).
+    pub form: Option<Form>,
 }
 
 /// A `struct` of the program with its type arguments put in.
@@ -441,9 +471,27 @@ pub(crate) struct Struct {
     pub name: String,
     /// Their names in Velt and their types; never none.
     pub fields: Vec<(String, Ty)>,
-    /// For each: does it lie there as its numbers ([`Program::in_struct`])?
-    pub numbers: Vec<bool>,
+    /// For each: what it is where the struct lies in memory ([`Program::in_struct`]).
+    pub forms: Vec<Option<Form>>,
     pub span: Span,
+}
+
+impl Struct {
+    /// Would the graphics card lay a field of the value somewhere else than Velt, or the next struct
+    /// in an array? In memory it is another type then.
+    fn is_apart(&self) -> bool {
+        self.forms.iter().any(Option::is_some)
+    }
+}
+
+/// What a vector, a matrix or a struct with such is in memory, where the value has other bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) enum Form {
+    /// A struct whose vectors are the graphics card's own where these lie as Velt's do, and their
+    /// numbers elsewhere. It has to lie at a multiple of what those need.
+    Placed,
+    /// All its numbers, one behind the other: anywhere.
+    Numbers,
 }
 
 /// A constant of the module.
@@ -513,8 +561,9 @@ impl Program {
     }
 
     /// What the place of `t` in memory has to be a multiple of for the graphics card's own form of it,
-    /// whose bytes are Velt's then: 8 or 16 for a vector, 16 for a matrix of four columns, and for a
-    /// struct what one it holds so needs. `None` where that form has other bytes everywhere.
+    /// whose bytes are Velt's then, or for a struct for [`Form::Placed`]: 8 or 16 for a vector, 16 for
+    /// a matrix of four columns, and for a struct what one it holds so needs. `None` where that form
+    /// has other bytes everywhere.
     fn align(&self, t: Ty) -> Option<u32> {
         match t {
             Ty::Vec(2) | Ty::Ints(2) => Some(8),
@@ -523,55 +572,79 @@ impl Program {
             Ty::Mat(_) => None,
             Ty::Struct(s) => {
                 let s = &self.structs[s.0];
-                let own = s.fields.iter().zip(&s.numbers).filter(|(_, n)| !**n);
-                own.map(|((_, t), _)| self.align(*t).unwrap_or(4)).max()
+                let own = s.fields.iter().zip(&s.forms);
+                let own = own.filter(|(_, f)| **f != Some(Form::Numbers));
+                own.map(|((_, t), _)| self.align(*t).unwrap_or(4))
+                    .max()
+                    .or(Some(4))
             }
             _ => Some(4),
         }
     }
 
-    /// Has `t` a form of its own for its numbers?
-    pub(crate) fn has_numbers(&self, t: Ty) -> bool {
+    /// What `t` is at `at` in what has `size` bytes, of which an array holds one behind the other:
+    /// `None` for the value itself.
+    fn form(&self, t: Ty, at: u32, size: u32) -> Option<Form> {
+        let align = self.align(t);
+        if !align.is_some_and(|a| at.is_multiple_of(a) && size.is_multiple_of(a)) {
+            return Some(Form::Numbers);
+        }
         match t {
-            Ty::Vec(_) | Ty::Ints(_) | Ty::Mat(_) => true,
-            Ty::Struct(_) => self.align(t).is_some_and(|a| a > 4),
-            _ => false,
+            Ty::Struct(s) if self.structs[s.0].is_apart() => match align {
+                Some(4) => Some(Form::Numbers),
+                _ => Some(Form::Placed),
+            },
+            _ => None,
         }
     }
 
-    /// Is `t` its numbers at `at` in what has `size` bytes, of which an array holds one behind the
-    /// other?
-    fn is_numbers(&self, t: Ty, at: u32, size: u32) -> bool {
-        let fits = |a: u32| at.is_multiple_of(a) && size.is_multiple_of(a);
-        self.has_numbers(t) && !self.align(t).is_some_and(fits)
+    /// What an element of type `t` in a buffer is. They lie one behind the other from 0.
+    pub(crate) fn in_buffer(&self, t: Ty) -> Option<Form> {
+        self.form(t, 0, self.size(t))
     }
 
-    /// Is an element of type `t` in a buffer its numbers? They lie one behind the other from 0.
-    pub(crate) fn in_buffer(&self, t: Ty) -> bool {
-        self.is_numbers(t, 0, self.size(t))
-    }
-
-    /// For each of `fields` of a struct: is it its numbers there?
-    pub(crate) fn in_struct(&self, fields: &[(String, Ty)]) -> Vec<bool> {
+    /// For each of `fields` of a struct: what it is there, in an array of them.
+    pub(crate) fn in_struct(&self, fields: &[(String, Ty)]) -> Vec<Option<Form>> {
         let size: u32 = fields.iter().map(|(_, t)| self.size(*t)).sum();
         let mut at = 0;
         let mut out = vec![];
         for (_, t) in fields {
-            out.push(self.is_numbers(*t, at, size));
+            out.push(self.form(*t, at, size));
             at += self.size(*t);
         }
         out
+    }
+
+    /// The forms the struct `t` may have in memory beside its value's.
+    pub(crate) fn forms_of(&self, t: Ty) -> &'static [Form] {
+        let Ty::Struct(s) = t else { return &[] };
+        match (self.structs[s.0].is_apart(), self.align(t) != Some(4)) {
+            (true, true) => &[Form::Placed, Form::Numbers],
+            (false, false) => &[],
+            _ => &[Form::Numbers],
+        }
+    }
+
+    /// What field `k`, a `t`, is in the `form` of a struct, or a matrix or a vector.
+    pub(crate) fn field_form(&self, of: Ty, k: usize, t: Ty, form: Form) -> Option<Form> {
+        match (of, form) {
+            (Ty::Struct(s), Form::Placed) => self.structs[s.0].forms[k],
+            _ => match t {
+                Ty::Vec(_) | Ty::Ints(_) | Ty::Mat(_) => Some(Form::Numbers),
+                _ => self.forms_of(t).last().copied(),
+            },
+        }
     }
 }
 
 /// Something printed: a struct, a constant or a function.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum Item {
-    /// The numbers of a vector, a matrix or a struct that holds such, as they lie in memory.
-    Memory(Ty),
-    /// The function that makes the value of them, and the one that makes them of the value.
-    Load(Ty),
-    Store(Ty),
+    /// A vector, a matrix or a struct that holds such, as it lies in memory.
+    Memory(Ty, Form),
+    /// The function that makes the value of it, and the one that makes it of the value.
+    Load(Ty, Form),
+    Store(Ty, Form),
     Struct(StructId),
     Const(ConstId),
     Func(FuncId),
@@ -593,20 +666,19 @@ pub(crate) fn visit_expr(e: &Expr, v: &mut dyn Visit) {
         | Expr::Bits(_, x)
         | Expr::Part(x, ..)
         | Expr::Column(x, _)
-        | Expr::Load(_, x)
-        | Expr::Store(_, x)
+        | Expr::Load(.., x)
+        | Expr::Store(.., x)
         | Expr::Field(x, ..) => visit_expr(x, v),
         Expr::Binary(_, a, b) => {
             visit_expr(a, v);
             visit_expr(b, v);
         }
         Expr::Select(xs) => xs.iter().for_each(|x| visit_expr(x, v)),
-        Expr::Nth(xs) => xs.iter().for_each(|x| visit_expr(x, v)),
+        Expr::Nth(xs) | Expr::AtomicAdd(_, xs) => xs.iter().for_each(|x| visit_expr(x, v)),
         Expr::Builtin(_, xs)
         | Expr::Make(_, xs)
         | Expr::Vec(_, xs)
         | Expr::List(_, xs)
-        | Expr::Held(_, xs)
         | Expr::Ints(_, xs)
         | Expr::Bools(_, xs)
         | Expr::Texture(.., xs)

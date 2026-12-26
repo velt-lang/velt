@@ -1,0 +1,102 @@
+// check: no leaks
+// An array pattern on an `any` iterates the value it holds, as JavaScript does: a string by its
+// characters, a `Set`, a `Map`, an iterator or an iterable by its values; what is not iterable
+// throws a `TypeError`.
+class Name {
+  constructor(public text: string) {}
+}
+
+class Counter {
+  n = 0;
+  closed = 0;
+  [Symbol.iterator]() {
+    const me = this;
+    return {
+      next() {
+        return { done: me.n > 5, value: me.n++ };
+      },
+      return() {
+        me.closed++;
+        return { done: true, value: undefined };
+      },
+    };
+  }
+}
+
+const set: any = new Set([5, 6]);
+const [a, b, none] = set;
+console.log(a, b, none);
+const text: any = "h😀y";
+const [c, d, e, f = "default"] = text;
+console.log(c, d, e, f);
+
+function joined([x, y]: any): string {
+  return `${x}|${y}`;
+}
+
+console.log(joined("😀z"), joined(new Set([1, 2])), joined([3, 4]), joined(new Map([[1, 2]])));
+const concat = ([x, y]: any) => x + y;
+console.log(concat("xy"));
+
+const map: any = new Map([
+  ["k", 1],
+  ["l", 2],
+]);
+const [[k, v], [k2]] = map;
+console.log(k, v, k2);
+const keys: any = map.keys();
+const [k3] = keys;
+const [k4, k5 = "none"] = keys;
+console.log(k3, k4, k5);
+const doubled: any = new Map([
+  [1, 2],
+  [3, 4],
+  [5, 6],
+])
+  .keys()
+  .map((x) => x * 2);
+const [m1, m2] = doubled;
+console.log(m1, m2, doubled.next().done);
+const names: any = new Map<string, Name>([["a", new Name("n")]]);
+const [[, name]] = names;
+console.log(name.text);
+
+const nested: any = { p: "x", z: new Set([1, 2]), q: [new Map([[1, 2]])] };
+const { p: [p0, p1 = 9], z: [, z1], q: [[[q0, q1]]] } = nested;
+console.log(p0, p1, z1, q0, q1);
+let x: any;
+let y: any;
+[x, y] = set;
+[x, y] = [y, x];
+console.log(x, y);
+
+const counter = new Counter();
+const iterable: any = counter;
+const [i0, , i2] = iterable;
+console.log(i0, i2, counter.n, counter.closed);
+const bytes: any = new Uint8Array([7, 8]);
+const [b0, b1] = bytes;
+console.log(b0, b1);
+
+for (const bad of [
+  null,
+  undefined,
+  5,
+  true,
+  {},
+  { length: 2, 0: "x" },
+  new Name("n"),
+  () => 1,
+] as any[]) {
+  try {
+    const [first] = bad;
+    console.log("not thrown", first);
+  } catch (e) {
+    console.log(e instanceof TypeError);
+  }
+}
+try {
+  [x] = null as any;
+} catch (e) {
+  console.log(e instanceof TypeError, x);
+}

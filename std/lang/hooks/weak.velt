@@ -40,6 +40,7 @@ import { examine } from "./weak_examine";
 import { slotDrop, slotFor } from "./weak_slots";
 import { trial } from "./weak_trial";
 import {
+  RC_WEAK,
   count,
   free,
   ld,
@@ -231,6 +232,23 @@ export function weakRelease(obj: usize): bool {
   trial(h, obj);
   leaveReleasing(h);
   return false;
+}
+
+/**
+ * The object `obj` of a class the cycle collector tracks is about to be freed, by its last release
+ * or by a collection: the `WeakRef`s and `weak` references to it read nothing from now on, and its
+ * count word loses `RC_WEAK`. Such an object is no weak map's key and in no entry's graph, so no
+ * value is released and no trial runs; its count word has its slot's number where others have none.
+ */
+@noInline
+export function weakGone(obj: usize): void {
+  const h = enter();
+  const r = rec.find(h, obj);
+  if (r !== 0) {
+    wm.forget(h, r, obj);
+  }
+  st64(rcWord(obj), ld64(rcWord(obj)) & ~RC_WEAK);
+  leave(h);
 }
 
 /**

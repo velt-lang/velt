@@ -1,0 +1,5 @@
+18:3: error: a field in the place of `f`, which gives `a` a default, is not supported yet
+22:3: error: a field in the place of `f`, which gives `a` a default, is not supported yet
+26:3: error: field `g` with another type than the base class's method it takes the place of is not supported yet
+30:3: error: field `p` does not have the type of the base class's method it takes the place of (TypeScript's TS2416)
+34:3: error: field `g` does not have the type of the base class's method it takes the place of (TypeScript's TS2416)

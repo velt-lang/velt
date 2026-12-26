@@ -1,0 +1,118 @@
+// A struct that is only a value has the graphics card's own vectors, whatever its size. The one an
+// array holds has the bytes of Velt's memory, and is changed over once, where it is read or written.
+import { gpu, gpuBlock, gpuCode, index, Vec2f, vec2f, Vec3f, vec3f, Vec4f, vec4f } from "velt/gpu";
+import type { GpuCode } from "velt/gpu";
+import { show } from "./_gpu_shown";
+
+/** Every vector lies where the graphics card wants it, but 36 bytes are no multiple of 16. */
+struct Sea {
+  readonly deep: Vec4f;
+  readonly way: Vec3f;
+  readonly height: f32;
+  readonly more: f32;
+}
+
+/** `speed` lies at 12, in a struct of 28 bytes. */
+struct Drop {
+  at: Vec3f;
+  speed: Vec3f;
+  id: u32;
+}
+
+/** One in another, at 8. */
+struct Shore {
+  edge: Vec2f;
+  sea: Sea;
+}
+
+/** Never in an array. */
+@gpu
+function passed(my: Sea, by: f32): Vec4f {
+  return my.deep * (by + my.more) + vec4f(my.way * my.height, 0.0);
+}
+
+/** Read once, as a whole. */
+@gpu
+function read(all: readonly Sea[], i: u32, by: f32): Vec4f {
+  const my = all[i];
+  return my.deep * (by + my.more) + vec4f(my.way * my.height, 0.0);
+}
+
+/** Of one field only that is read. */
+@gpu
+function field(all: readonly Shore[], i: u32): Vec3f {
+  return all[i].sea.way * all[i].edge.y;
+}
+
+function fall(d: Drop, dt: f32): Drop {
+  const speed = d.speed + vec3f(0, -10, 0) * dt;
+  return { at: d.at + speed * dt, speed, id: d.id + 1 };
+}
+
+/** A result, a parameter and a `const`, and written once. */
+@gpu
+function rain(drops: Drop[], shores: Shore[], dt: f32): void {
+  for (let i = 0; i < drops.length; i++) {
+    const next = fall(fall(drops[i], dt), dt);
+    drops[i] = next;
+    const shore = shores[i];
+    shores[i] = { ...shore, sea: { ...shore.sea, way: next.at } };
+  }
+}
+
+/** The code, and what the caller gives: there `Sea` is made of the members of the uniform block. */
+function shown<F>(code: GpuCode<F>): void {
+  show(code);
+  const { fields, ...block } = gpuBlock(code.params.filter((p) => p.kind == "value" && !p.index));
+  const values = fields.map((f) => f.value);
+  console.log(
+    JSON.stringify({ block: code.name, variable: "gpu_block", ...block, fields: values }),
+  );
+}
+
+/** `Sea` with the 12 bytes it lacks: an array holds it as it is, so nothing is changed over. */
+struct Full {
+  deep: Vec4f;
+  way: Vec3f;
+  height: f32;
+  more: f32;
+  a: f32;
+  b: f32;
+  c: f32;
+}
+
+@gpu
+function sizes(
+  seas: Sea[],
+  drops: Drop[],
+  shores: Shore[],
+  full: Full[],
+  k: Vec3f,
+  @index i: u32,
+): void {
+  seas[i] = { ...seas[i], more: drops[i].at.x + shores[i].edge.x + full[i].a + k.x };
+}
+
+const sea: Sea = { deep: vec4f(1, 2, 3, 4), way: vec3f(5, 6, 7), height: 2, more: 0.5 };
+const other: Sea = { ...sea, height: 3 };
+console.log(passed(sea, 1), read([sea, other], 1, 1));
+const shores: Shore[] = [
+  { edge: vec2f(1, 2), sea },
+  { edge: vec2f(3, 4), sea: other },
+];
+console.log(field(shores, 1));
+const drops: Drop[] = [
+  { at: vec3f(1, 2, 3), speed: vec3f(4, 0, 2), id: 7 },
+  { at: vec3f(0, 1, 0), speed: vec3f(0, 0, 0), id: 9 },
+];
+rain(drops, shores, 0.5);
+console.log(drops[0], drops[1]);
+console.log(shores[0].sea.way, shores[1].sea.way, shores[1].sea.deep, shores[1].edge);
+shown(gpuCode(passed));
+shown(gpuCode(read));
+shown(gpuCode(field));
+shown(gpuCode(rain));
+for (const { name, type } of gpuCode(sizes).params) {
+  // Is it changed over? What would it take that it isn't?
+  console.log(name, type.size, type.stored != type.name, type.missingBytes);
+}

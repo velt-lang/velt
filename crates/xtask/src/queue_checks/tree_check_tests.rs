@@ -32,10 +32,18 @@ impl Repo {
     }
 
     fn git(&self, args: &[&str]) {
+        self.git_at("", args);
+    }
+
+    /// `git` with the committer's date `date` ("" for now).
+    fn git_at(&self, date: &str, args: &[&str]) {
         let who = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
         let sign = ["-c", "commit.gpgsign=false"];
         let mut git = Command::new("git");
         let git = git.current_dir(&self.0).args(who).args(sign).args(args);
+        if !date.is_empty() {
+            git.env("GIT_COMMITTER_DATE", date);
+        }
         assert!(git.status().unwrap().success(), "git {args:?}");
     }
 
@@ -124,6 +132,33 @@ fn a_pull_request_on_top_of_another_shares_its_format() {
     repo.commit("crates/a/src/b.rs", "//\n");
     repo.train(&["a", "b"]);
     assert_eq!(repo.check(&["main"]), passes());
+}
+
+/// The pull request on top was brought up to date with `main`, so that it and the train have two
+/// merge bases: `main` and the other pull request's head. `git merge-base` names the newer one.
+#[test]
+fn a_pull_request_on_top_of_another_that_merged_main_shares_its_format() {
+    let repo = Repo::new("two-bases");
+    repo.pull("a", Some(2));
+    repo.git(&["switch", "-q", "main"]);
+    repo.write("crates/a/src/moved.rs", "//\n");
+    repo.git(&["add", "."]);
+    repo.git_at("2099-01-01T00:00:00Z", &["commit", "-q", "-m", "moved"]);
+    repo.git(&["switch", "-q", "-c", "b", "a"]);
+    repo.git(&["merge", "-q", "--no-ff", "-m", "main", "main"]);
+    repo.commit("crates/a/src/b.rs", "//\n");
+    repo.train(&["a", "b"]);
+    assert_eq!(repo.check(&["main"]), passes());
+    // What it raises itself is told.
+    repo.git(&["switch", "-q", "-c", "c", "a"]);
+    repo.commit(CODEC, &codec(3, "rest"));
+    repo.git(&["switch", "-q", "b"]);
+    repo.commit(CODEC, &codec(3, "rest"));
+    repo.train(&["a", "c", "b"]);
+    let told = format!(
+        "{CODEC}: \"train: b\" raises FORMAT to 3, which it was already: raise it once more\n"
+    );
+    assert_eq!(repo.check(&["main"]), (false, told));
 }
 
 #[test]

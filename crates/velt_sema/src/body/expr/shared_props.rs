@@ -79,7 +79,7 @@ impl FnCx<'_, '_> {
         if let ast::ExprKind::Ident(_) = &object.kind {
             let l = self
                 .named_local(object)
-                .filter(|l| self.is_checked_copy(*l))?;
+                .filter(|l| self.is_unsure_copy(*l))?;
             let (union, left) = (self.local_ty(l), self.allowed_members(l)?);
             let some = left.len() < self.cx.union_members(union)?.len();
             return some.then(|| HeldUnion {

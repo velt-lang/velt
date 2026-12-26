@@ -1,0 +1,83 @@
+// check: no leaks
+// `WeakRef`s to dead cycles, read between the steps of a collection: what `deref()` gives back, and all
+// it leads to, stays as long as the program holds it, however far the collection was with it. The
+// rest is freed, and its references give `undefined`.
+import { cycles } from "velt/mem";
+
+let gone = 0;
+
+class Part {
+  peer: Part | null = null;
+  constructor(public id: number) {}
+  [Symbol.dispose](): void {
+    gone++;
+  }
+}
+
+const COUNT = 6_000;
+
+/** `COUNT` rings of three, held by nothing but the weak references to their first objects. */
+function make(): WeakRef<Part>[] {
+  const refs: WeakRef<Part>[] = [];
+  for (let i = 0; i < COUNT; i++) {
+    const a = new Part(i);
+    const b = new Part(i);
+    const c = new Part(i);
+    a.peer = b;
+    b.peer = c;
+    c.peer = a;
+    refs.push(new WeakRef(a));
+  }
+  return refs;
+}
+
+/** Whether the ring of `p` is whole. */
+function whole(p: Part): boolean {
+  const b = p.peer;
+  const c = b?.peer;
+  return b?.id === p.id && c?.id === p.id && c?.peer === p;
+}
+
+function alive(refs: WeakRef<Part>[]): number {
+  let n = 0;
+  for (const r of refs) {
+    if (r.deref() !== undefined) {
+      n++;
+    }
+  }
+  return n;
+}
+
+function main(): void {
+  cycles.collect();
+  gone = 0;
+  using _ = cycles.hold();
+  const refs = make();
+  console.log("before:", gone, alive(refs) === COUNT);
+
+  // After every step one more is read and held, and one is only read.
+  let held: Part[] = [];
+  let at = 0;
+  let steps = 0;
+  while (!cycles.collect({ maxMs: 0 })) {
+    const p = refs[at % COUNT].deref();
+    if (p !== undefined && !held.includes(p)) {
+      held.push(p);
+    }
+    refs[(at + 1) % COUNT].deref();
+    at += 7;
+    steps++;
+  }
+  console.log("steps:", steps > 20, held.length > 20, gone > 0);
+  console.log("held are whole:", held.every(whole));
+
+  cycles.collect();
+  console.log("the rest:", gone === 3 * (COUNT - held.length), alive(refs) === held.length);
+  console.log("held are whole:", held.every(whole), held.every((p) => refs[p.id].deref() === p));
+
+  held = [];
+  cycles.collect();
+  console.log("let go:", gone === 3 * COUNT, alive(refs));
+}
+
+main();

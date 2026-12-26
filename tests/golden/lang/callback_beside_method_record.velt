@@ -1,0 +1,23 @@
+// A callback kept in an object literal beside a class's method of its type, in a program that reads
+// a record by a key made as it runs: a class's methods are no properties of its objects.
+class Stack {
+  items: number[] = [];
+
+  push(n: number): void {
+    this.items.push(n);
+  }
+}
+
+function button(id: number, onClick: (id: number) => void) {
+  return { id, onClick };
+}
+
+const row: Record<string, any> = { id: 4, name: "n" };
+for (const key of Object.keys(row)) {
+  console.log(key, row[key]);
+}
+
+const stack = new Stack();
+stack.push(1);
+const b = button(3, (id) => console.log("click", id, stack.items.length));
+b.onClick(b.id);

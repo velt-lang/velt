@@ -1,0 +1,28 @@
+export type Props = Record<string, any>;
+export type Comp = (props: Props) => Node;
+
+export interface Node {
+  tone: string;
+  draw: Comp;
+  props: Props;
+}
+
+declare global {
+  namespace JSX {
+    type Element = Node;
+    interface IntrinsicElements {
+      [tag: string]: any;
+    }
+  }
+}
+
+export function text(tone: string): Node {
+  return { tone, draw: (p) => text(tone), props: {} };
+}
+
+export function jsx(type: Comp, props: Props, key?: string): Node {
+  return { tone: "kept", draw: type, props };
+}
+
+export const jsxs = jsx;
+export const Fragment = Symbol.for("f");
