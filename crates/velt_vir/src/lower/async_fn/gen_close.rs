@@ -161,16 +161,6 @@ impl FnLower<'_, '_> {
         self.switch_to(ok_bb);
     }
 
-    /// Drops the error in the result slot of `def`'s state at `state`, this function's instance.
-    fn drop_thrown(&mut self, def: DefId, state: vir::Local) {
-        let targs = self.targs.clone();
-        let (t, e) = self.cx.gen_args(self.cx.fn_def(def), &targs);
-        if let Some(e) = self.cx.error_ty(Some(e)) {
-            let at = self.gen_error_slot(Operand::Copy(Place::local(state)), (t, e));
-            self.drop_glue(at, e);
-        }
-    }
-
     /// Is `fin` the `finally` block of a loop over an iterator, which calls its `return()` (sema
     /// for_iter.rs: `if (<open>) { <iterator>.return(); }`)?
     pub(in crate::lower) fn closes_iterator(&self, fin: &hir::Block) -> bool {
@@ -291,21 +281,7 @@ impl FnLower<'_, '_> {
         let (err, closed) = (lw.new_block(), lw.new_block());
         lw.branch(threw, err, closed);
         lw.switch_to(err);
-        // Its drop has nobody to give the error to.
-        let dropped = lw.rvalue_temp(
-            Ty::Bool,
-            Rvalue::Binary(
-                BinOp::Eq,
-                Operand::Copy(Place::local(how)),
-                cint(0, Ty::Ptr),
-            ),
-        );
-        let (lost, given) = (lw.new_block(), lw.new_block());
-        lw.branch(dropped, lost, given);
-        lw.switch_to(lost);
-        lw.drop_thrown(def, st);
-        lw.goto(closed);
-        lw.switch_to(given);
+        // (Its drop reports it where it asks, generator.rs.)
         lw.terminate(Terminator::Return(cint(RETURN_THREW, Ty::U32)));
         lw.switch_to(closed);
         lw.terminate(Terminator::Return(cint(RETURN_CLOSED, Ty::U32)));
