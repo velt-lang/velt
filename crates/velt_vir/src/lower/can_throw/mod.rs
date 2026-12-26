@@ -211,20 +211,41 @@ impl CanThrow {
         out
     }
 
-    /// Do both give every function the first knows the same answers?
-    pub(super) fn same_answers(&self, new: &CanThrow) -> bool {
-        new.fns.get(..self.fns.len()) == Some(&self.fns[..])
-            && self.by == new.by
-            && self.slots == new.slots
-            && self.plain == new.plain
-            && self.views == new.views
-            && self.held == new.held
-            && self.texts == new.texts
-            && self.bodies == new.bodies
-            && self.closures == new.closures
-            && self.made == new.made
-            && self.raw == new.raw
-            && self.promises == new.promises
+    /// Is `d` a closure the program makes?
+    pub(super) fn knows_closure(&self, d: DefId) -> bool {
+        self.closures.contains_key(&d)
+    }
+
+    /// What `new` answers otherwise than this of a function this knows, by name, if anything.
+    /// `p` is the program of `new`. A closure is known to the function that makes it alone, which is
+    /// lowered again where it makes others now.
+    pub(super) fn other_answers(&self, new: &CanThrow, p: &Program) -> Option<&'static str> {
+        let own = |d: &DefId| {
+            let made = |f: &velt_sema::hir::FnDef| f.name.contains("::{closure#");
+            matches!(p.def(*d), velt_sema::hir::Def::Fn(f) if made(f))
+        };
+        let same_closures = (self.closures.iter())
+            .all(|(d, t)| new.closures.get(d).map_or(own(d), |now| now == t))
+            && (new.closures.keys())
+                .all(|d| self.closures.contains_key(d) || d.0 as usize >= self.fns.len() || own(d));
+        let same = [
+            (
+                "functions",
+                new.fns.get(..self.fns.len()) == Some(&self.fns[..]),
+            ),
+            ("calls of what is given", self.by == new.by),
+            ("slots", self.slots == new.slots),
+            ("plain functions", self.plain == new.plain),
+            ("accessors", self.views == new.views),
+            ("members of an `any`", self.held == new.held),
+            ("texts", self.texts == new.texts),
+            ("async functions", self.bodies == new.bodies),
+            ("closures", same_closures),
+            ("function values", self.made == new.made),
+            ("values of the hooks", self.raw == new.raw),
+            ("promises", self.promises == new.promises),
+        ];
+        same.into_iter().find(|(_, same)| !same).map(|(of, _)| of)
     }
 }
 
