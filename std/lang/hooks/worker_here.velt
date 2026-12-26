@@ -31,6 +31,16 @@ export const T_CYCLES_END: usize = 232;
  */
 export const FREES_GARBAGE = new ThreadLocal<u64>(0);
 
+/**
+ * The garbage of a collection is freed from now on (`on`: 1, or 2 under a lock), or was: `on` is what
+ * this gave at its start, as a dispose may end a callback of another lock, which collects too.
+ */
+export function freesGarbage(on: u64): u64 {
+  const before = FREES_GARBAGE.get();
+  FREES_GARBAGE.set(on);
+  return before;
+}
+
 /** This thread's worker block, 0 off the workers. */
 @inline("always")
 export function here(): usize {
