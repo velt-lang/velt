@@ -28,7 +28,7 @@ mod kept_fns;
 mod leases;
 mod local_async;
 pub(crate) mod local_closures;
-mod locked;
+pub(crate) mod locked;
 mod many;
 mod mutation;
 mod patch;
