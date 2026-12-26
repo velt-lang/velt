@@ -337,6 +337,9 @@ pub(crate) struct Node {
     pub(super) at: Lens,
     /// How many definitions there were when its check started, and when it ended.
     pub(super) defs: (usize, usize),
+    /// How many function types were waiting for their conversion function when its check started
+    /// (`expr/dynamic_fn_views.rs`).
+    pub(super) views: usize,
     /// It read something whose type was not known yet (`recheck::read_open`).
     pub(super) open: bool,
     pub(super) noted: Noted,
@@ -378,6 +381,7 @@ impl Node {
             id: self.id,
             at: self.at,
             defs: self.defs,
+            views: self.views,
             open: self.open,
             noted: Noted::default(),
             children: self.children.iter().map(Node::bare).collect(),
