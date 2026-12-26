@@ -36,8 +36,6 @@ pub(crate) struct AnyDefs {
     pub imp: Option<u32>,
     /// A member of an `any` is read or called somewhere (`Program::dyn_members`).
     pub members: bool,
-    /// Checked code does so, not only a hook the program may need (`Ctx::note_hook_members`).
-    pub used: bool,
     /// User code puts a class instance with a text method in an `any`, and calls `concat` on a
     /// string or an `any`: std writes the values that takes as `String(x)` does, calling the
     /// instance's `toString()` through `any`. Both make `members` (`Ctx::note_text_use`).
@@ -92,7 +90,6 @@ pub(crate) fn add_impl(cx: &mut Ctx) {
         function,
         imp: None,
         members: false,
-        used: false,
         held_text: false,
         concat: false,
     });
@@ -622,7 +619,6 @@ impl Ctx<'_> {
     pub(crate) fn note_dyn_members(&mut self, by: Option<DefId>) {
         if let Some(a) = &mut self.any {
             a.members = true;
-            a.used = true;
         }
         // std's bodies in one context too, before std's end is marked (`Ctx::both_std_end`).
         let std_bodies = match self.units_stage {
@@ -632,16 +628,6 @@ impl Ctx<'_> {
         };
         if std_bodies {
             self.unit_sums.member_readers.note(by);
-        }
-    }
-
-    /// As [`Self::note_dyn_members`], for the hooks of records an `any` converts to, which a
-    /// program may need that uses no member itself.
-    pub(crate) fn note_hook_members(&mut self) {
-        let used = self.any.is_some_and(|a| a.used);
-        self.note_dyn_members(None);
-        if let Some(a) = &mut self.any {
-            a.used = used;
         }
     }
 
@@ -661,6 +647,6 @@ impl Ctx<'_> {
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     AnyDefs {
-        any, unknown, object, function, imp, members, used, held_text, concat,
+        any, unknown, object, function, imp, members, held_text, concat,
     }
 }

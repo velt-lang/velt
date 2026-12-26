@@ -135,3 +135,18 @@ fn a_re_export_added_in_an_unreached_std_file_is_checked_again() {
         "import { inflateAgain } from \"velt/compress\";\nconsole.log(typeof inflateAgain);\n",
     );
 }
+
+/// std's import map (`std/imports.velt`), which no module of std is: it says which file each
+/// `#name` is, so std is another with another map.
+#[test]
+fn an_edit_of_std_s_import_map_is_checked_again() {
+    edited_std_is_checked_again(
+        &|std| {
+            let map = std.join("imports.velt");
+            let mut src = std::fs::read_to_string(&map).unwrap();
+            src.push_str("// edited\n");
+            std::fs::write(&map, src).unwrap();
+        },
+        HELLO,
+    );
+}
