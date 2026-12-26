@@ -353,6 +353,7 @@ impl Moves<'_> {
     /// shared values: a variable used again is shared with the closure instead).
     fn closure(&mut self, d: DefId, span: Span, holder: Option<LocalId>, st: &mut Flow) {
         let Some(caps) = self.captures.get(&d) else {
+            self.unlisted = Some(d);
             return;
         };
         let escaping = self.escaping.contains(&d);
