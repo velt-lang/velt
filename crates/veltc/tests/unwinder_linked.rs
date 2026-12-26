@@ -90,3 +90,33 @@ fn only_a_program_that_catches_contains_the_unwinder() {
     let off = [("VELT_STD_OBJECT", "0")];
     assert!(!has(PLAIN, &off, &[]), "debug, all of std compiled");
 }
+
+/// The same with std's functions kept in the build cache (#7417), whichever program they were
+/// compiled for: some have cleanup pads of the optimizer's, which only a program that catches
+/// links.
+#[test]
+fn std_s_kept_functions_bring_the_unwinder_to_a_program_that_catches_only() {
+    if !velt_codegen_llvm::available() {
+        eprintln!("note: needs clang; skipping");
+        return;
+    }
+    let fill = ("VELT_STD_OBJECT_FILL", "1");
+    let hooks = ("VELT_PREBUILT_HOOKS", "0");
+    // Filling compiles every function std keeps for the program: each kind of program first once.
+    for (first, second, options) in [
+        (CATCHING, PLAIN, &[][..]),
+        (PLAIN, CATCHING, &["--release"]),
+    ] {
+        let dir = test_dir::TestDir::new();
+        let cache = dir.path().join("cache");
+        let cache = ("VELT_BUILD_CACHE", cache.to_str().unwrap());
+        let has = |src: &str, env: &[(&str, &str)]| {
+            let want = if src == PLAIN { "20 10\n" } else { "1\n" };
+            has_unwinder(dir.path(), src, env, options, want)
+        };
+        has(first, &[hooks, cache, fill]);
+        has(second, &[hooks, cache, fill]);
+        assert!(!has(PLAIN, &[hooks, cache]), "{options:?}");
+        assert!(has(CATCHING, &[hooks, cache]), "{options:?}");
+    }
+}

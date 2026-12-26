@@ -1,0 +1,1 @@
+TypeError: Method Map.prototype.get called on incompatible receiver #<Map>
