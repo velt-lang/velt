@@ -81,6 +81,9 @@ pub struct CountedSeed {
     /// (await_order.rs): the next version starts so, and is lowered again with them where
     /// something of it does (`lower_program_kept`).
     pub(crate) no_await_steps: bool,
+    /// The implementation tables of each interface (its name) that the trace glue dispatches on:
+    /// their implementation's index and type. Not compared: no live value carries them.
+    iface_tables: Vec<(String, u32, String)>,
     /// The sets never seeded but compared ([`CountedSeed::representation_change`]): live values
     /// carry them too (a weak-capable object's flag, a tagged proxy pointer). Weak-capable
     /// types and class hierarchies, then the types and hierarchies that may hold a proxy.
@@ -337,8 +340,8 @@ impl Cx<'_> {
             // Not seeded: found again from each lowering's closures, like the weak sets.
             env_traced: _,
             weak_envs: _,
-            built_classes: _,
-            iface_traced: _,
+            built_classes,
+            iface_traced,
             class_instances: _,
             gen_types: _,
             dyn_types: _,
@@ -404,7 +407,15 @@ impl Cx<'_> {
             proxy_types,
         ];
         let held = held.into_iter().flat_map(|s| s.all());
-        let made = self.made_types(held.chain(proxy_traced.all()).copied());
+        let mut tables: Vec<(String, u32, String)> = (iface_traced.whole().iter())
+            .filter_map(|(d, of)| Some((self.seed_def_name(*d)?, of)))
+            .flat_map(|(d, of)| of.iter().map(move |(i, t)| (d.clone(), *i, *t)))
+            .map(|(d, i, t)| (d, i, self.type_key(t)))
+            .collect();
+        tables.sort();
+        let traced = built_classes.whole().iter();
+        let traced = traced.chain(iface_traced.whole().values().flatten().map(|(_, t)| t));
+        let made = self.made_types(held.chain(proxy_traced.all()).chain(traced).copied());
         CountedSeed {
             made,
             types: vec![
@@ -421,7 +432,9 @@ impl Cx<'_> {
                 types(&mut tuple_views.all()),
                 types(&mut record_shaped.all()),
                 types(&mut direct_fns.all()),
+                types(&mut built_classes.whole().iter()),
             ],
+            iface_tables: tables,
             defs: vec![
                 defs(&mut roots.all()),
                 defs(&mut recursive.all()),
@@ -495,6 +508,22 @@ impl Cx<'_> {
         b.tuple_views.extend(t(10));
         b.record_shaped.extend(t(11));
         b.direct_fns.extend(t(12));
+        // Found again whole by every pass that needs them (weak.rs `close_weak`).
+        if self.collects_cycles() {
+            let mut built: Vec<TyId> = t(13).collect();
+            built.sort_by_key(|t| t.0);
+            b.built_classes.set(built);
+            let mut tables: FxHashMap<DefId, Vec<(u32, TyId)>> = FxHashMap::default();
+            for (d, i, t) in &seed.iface_tables {
+                if let (Some(&d), Some(&t)) = (defs.get(d), tys.get(t)) {
+                    tables.entry(d).or_default().push((*i, t));
+                }
+            }
+            for of in tables.values_mut() {
+                of.sort_by_key(|&(i, t)| (i, t.0));
+            }
+            b.iface_traced.set(tables);
+        }
         let d = |i: usize| {
             (seed.defs.get(i).into_iter().flatten()).filter_map(|n| defs.get(n).copied())
         };
@@ -564,8 +593,15 @@ impl Cx<'_> {
     ) -> FxHashMap<String, TyId> {
         let proxies = (seed.proxies.iter()).flat_map(|p| p.types.iter().chain(&p.traced));
         let parts = seed.made.values().flat_map(|(_, parts)| parts);
-        let wanted: FxHashSet<&String> =
-            (seed.types.iter().flatten().chain(proxies).chain(parts)).collect();
+        let tables = seed.iface_tables.iter().map(|(.., t)| t);
+        let wanted: FxHashSet<&String> = (seed
+            .types
+            .iter()
+            .flatten()
+            .chain(proxies)
+            .chain(parts)
+            .chain(tables))
+        .collect();
         let named: Vec<(String, TyId)> = (0..self.types.len())
             .map(|i| TyId(i as u32))
             .filter(|&t| self.types.get(self.raw_kind(t)) == Some(t))

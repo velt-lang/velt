@@ -249,6 +249,9 @@ struct Walk {
     std_guarded: Vec<(String, DefId)>,
     /// The type arguments it gives ([`sets`]).
     targs: Vec<TyId>,
+    /// The program's: each with the function, class or object type it is given to, `None` for a
+    /// method called through an interface or a type parameter's bound.
+    given: Vec<(Option<DefId>, TyId)>,
     /// Types a type parameter was given that hold no record ([`super::record_conversions`]).
     asked_records: FxHashSet<TyId>,
     /// Its definitions making an overload set, whose function it left out ([`sets`]).
@@ -778,7 +781,7 @@ mod units_walk;
 mod walk;
 pub(crate) use units_walk::{
     first_loaded, forget_walk, prepare_walk, program_walk, std_then_program, units_live_set,
-    walk_base, walk_throws, walks, UnitsWalked,
+    walk_base, walk_throws, walks, UnitsWalk,
 };
 use walk::{defaults, walk_def};
 #[path = "live_counted.rs"]
