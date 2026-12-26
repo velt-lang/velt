@@ -291,7 +291,8 @@ The call of an async host function (`declare host("m") async function f(…): Pr
 https://veltlang.com/docs/reference/host-functions/) is the import `m.f`, which calls the JS
 function and returns a `u32` id under which the glue keeps its JS promise, then a promise leaf over
 that id (`schedHostPromise`, below), and the promise of a std hook awaiting the leaf (velt_vir
-`lower/host.rs`). The leaf's result is std's `HostSettled<W>` (std/host/promise.velt) in its foreign
+`lower/host.rs`). The leaf's result is a promise's: a `Result`, its tag (0, a value)
+at +0 and at +8 std's `HostSettled<W>` (std/host/promise.velt) in its foreign
 layout, `{ VeltStr code; VeltStr message; W value; }` (offsets 0, 24, 48): `W` is `T`, `u32` (a
 `HostRef` slot, 0 for `null`) for `HostRef` and `HostRef | null`, and `bool` (unused) for `void`.
 The hook throws `IoError(code, message)` when `code` is not empty, else makes the `T` of `value`;
