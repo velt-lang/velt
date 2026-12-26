@@ -1,0 +1,15 @@
+// A method called through a type parameter's bound on an interface value reads what the values
+// converted to the interface hold: an error where one holding a lock is converted.
+class Topic { n = 0; }
+interface Shows { show(): string }
+class Box<T> implements Shows {
+  private v: T;
+  constructor(v: T) { this.v = v; }
+  show(): string { return `${this.v}`; }
+}
+function ask<S extends Shows>(s: S): string { return s.show(); }
+function boxed<T>(v: T): Shows { return new Box<T>(v); }
+console.log(ask(boxed(1)));
+const held: Shows = new Box<Mutex<Topic>>(new Mutex(new Topic()));
+console.log(ask(held));
+console.log(ask(boxed(new Mutex(new Topic()))));
