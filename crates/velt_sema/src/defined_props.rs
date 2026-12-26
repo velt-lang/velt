@@ -14,8 +14,6 @@
 //! writable one when JavaScript would throw, is an error at the `defineProperty` call
 //! (`object_builtins.rs`). Programs without such a call are not rewritten.
 
-use std::sync::Arc;
-
 use velt_syntax::ast::{self, ExprKind as E};
 use velt_syntax::visit::{self, Visit};
 
@@ -75,12 +73,12 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> (Brands, Option<Vec<SourceMod
     let mut adds: Vec<(String, ast::Ident, ast::TypeExpr)> = vec![];
     // (module, key) of each symbol member an asserted literal adds.
     let mut cast_keys: Vec<(usize, String)> = vec![];
-    // Each module scanned on its own (`crate::par`), its findings appended in module order.
+    // Each module scanned on its own (`crate::kept_scans`), its findings appended in module order.
     let own: Vec<(usize, &SourceModule)> = (modules.iter().enumerate())
         .filter(|(_, m)| !m.is_std)
         .collect();
-    let weight = crate::par::module_weight(own.iter().map(|&(_, m)| m));
-    let scanned = crate::par::map(&own, weight, |&(i, m)| {
+    let work: Vec<_> = own.iter().map(|&(i, m)| (i, m, ())).collect();
+    let scanned = crate::kept_scans::map("defined_props", &work, |&(i, m, ())| {
         let (mut brands, mut adds) = (Brands::default(), vec![]);
         let mut scan = Scan {
             module: i,
@@ -94,12 +92,13 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> (Brands, Option<Vec<SourceMod
         let (strings, asserted) = (scan.strings, scan.asserted);
         (brands, adds, strings, asserted, module_consts(&m.ast))
     });
-    for ((i, _), (found, added, strings, asserted, consts)) in own.iter().zip(scanned) {
+    for ((i, _), scan) in own.iter().zip(scanned) {
         let i = *i;
-        brands.sites.extend(found.sites);
-        brands.direct.extend(found.direct);
-        brands.added.extend(found.added);
-        adds.extend(added);
+        let (found, added, strings, asserted, consts) = &*scan;
+        brands.sites.extend_from_slice(&found.sites);
+        brands.direct.extend_from_slice(&found.direct);
+        brands.added.extend_from_slice(&found.added);
+        adds.extend_from_slice(added);
         // A string constant's key names a string field, which the type declares or not; a key
         // that is not a module constant is reported where the literal is.
         for a in asserted {
@@ -116,7 +115,7 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> (Brands, Option<Vec<SourceMod
                 }
                 continue;
             }
-            adds.push(a);
+            adds.push(a.clone());
         }
     }
     if adds.is_empty() {
@@ -125,22 +124,27 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> (Brands, Option<Vec<SourceMod
     let adds = expand_unions(&own, adds);
     let mut out = modules.to_vec();
     let takes = |m: &SourceModule| !m.is_std && m.ast.items.iter().any(|i| is_added_to(i, &adds));
-    for m in out.iter_mut().filter(|m| takes(m)) {
-        for item in &mut Arc::make_mut(&mut m.ast).items {
-            add_members(item, &adds);
-        }
-    }
-    for (i, m) in out.iter_mut().enumerate() {
-        let keys: Vec<&str> = (brands.sites.iter())
+    let told = (out.iter().enumerate())
+        .filter(|(_, m)| takes(m))
+        .map(|(i, _)| (i, adds.clone()))
+        .collect();
+    crate::kept_scans::change("defined_props: members", &mut out, told, |ast, adds| {
+        ast.items.iter_mut().for_each(|i| add_members(i, adds));
+    });
+    let keys = (0..out.len()).map(|i| {
+        let keys: Vec<String> = (brands.sites.iter())
             .filter(|b| b.module == i)
-            .map(|b| b.key.name.as_str())
+            .map(|b| b.key.name.clone())
             .filter(|k| adds.iter().any(|a| a.1.name == format!("[{k}]")))
-            .chain(cast_keys.iter().filter(|c| c.0 == i).map(|c| c.1.as_str()))
+            .chain(cast_keys.iter().filter(|c| c.0 == i).map(|c| c.1.clone()))
             .collect();
-        if !keys.is_empty() {
-            hoist_keys(Arc::make_mut(&mut m.ast), &keys);
-        }
-    }
+        (i, keys)
+    });
+    let told = keys.filter(|(_, keys)| !keys.is_empty()).collect();
+    crate::kept_scans::change("defined_props: keys", &mut out, told, |ast, keys| {
+        let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+        hoist_keys(ast, &keys);
+    });
     (brands, Some(out))
 }
 

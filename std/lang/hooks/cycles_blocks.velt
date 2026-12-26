@@ -32,7 +32,7 @@ import {
   vlen,
   vpush,
 } from "./weak_mem";
-import { BLOCK, D_HIDES, D_TRACE, descOf } from "./cycles_table";
+import { BLOCK, D_HIDES, D_TRACE, D_UNSEEN, descOf } from "./cycles_table";
 import { numberOf, setOfSlot, slotAt } from "./cycles_slots";
 
 // An entry:
@@ -50,7 +50,7 @@ const B_CAP: usize = 8;
 const B_N: usize = 16;
 const B_CHUNK: usize = 24;
 const B_USED: usize = 32;
-/** and the entries to trace. */
+/** and what to trace: entries, and blocks with no entry (their trace glue, then block + `ALONE`). */
 const B_STACK: usize = 40;
 const B: usize = 48;
 
@@ -58,10 +58,29 @@ const B: usize = 48;
 const PER_CHUNK: usize = 127;
 const CHUNK: usize = 8 + 127 * 32;
 const FIRST_CAP: usize = 64;
+const ALONE: usize = 1;
 
 /** An entry found live, and the most references one counts. */
 const LIVE: usize = 0xffff_ffff;
 const MOST: usize = 0xffff_fff0;
+
+/**
+ * Is the reference just met the only one to block `o`? Then it is as good as a part of what refers
+ * to it: it has no entry, and is traced each time it is met. Only where the program doesn't run
+ * between two meetings (cycles_collect.velt).
+ */
+export function blockAlone(word: usize, o: usize, t: usize): bool {
+  if (ld64(o - 8) !== 1) {
+    return false;
+  }
+  if (ld(word) === 0) {
+    st(word, newTable());
+  }
+  const b = ld(word);
+  toTrace(b, t);
+  toTrace(b, o | ALONE);
+  return true;
+}
 
 /** One reference to block `o`, with trace glue `t`, is accounted for; met first, it is traced. */
 export function blockLess(word: usize, o: usize, t: usize): void {
@@ -151,9 +170,12 @@ export function traceBlocks(word: usize, visit: usize, ctx: usize): void {
   }
   while (vlen(ld(b + B_STACK)) !== 0) {
     const e = vecPop(b + B_STACK);
+    const alone = (e & ALONE) !== 0;
+    const o = alone ? e - ALONE : ld(e + E_OBJ);
+    const t = alone ? vecPop(b + B_STACK) : ld(e + E_TRACE);
     // SAFETY: the block's own trace glue; an object that is alive referred to it just now.
     unsafe {
-      addressCall3(ld(e + E_TRACE), ld(e + E_OBJ), visit, ctx);
+      addressCall3(t, o, visit, ctx);
     }
   }
 }
@@ -260,7 +282,7 @@ export function inBlock(set: usize, dead: usize, n: usize): bool {
   st(q + Q_SET, set);
   for (let j: usize = 0; j < n; j++) {
     const d = vat(dead, j * 2 + 1);
-    if (ld(d + D_HIDES) !== 0) {
+    if ((ld(d + D_HIDES) & D_UNSEEN) !== 0) {
       st(q + Q_FOUND, 1);
       break;
     }

@@ -9,6 +9,12 @@
 // - `give` (the transfer glue moving the only reference to another task) and `copy` (the
 //   transfer's fresh copy) leave the cell unowned, for the receiving task to claim;
 // - `free` forgets it;
+// - a collection of the cycle collector may free what another task made (`FREES_GARBAGE`: what lay
+//   behind a lock), and lets go of the cells the garbage's closures captured. Where only garbage
+//   refers to such a cell it is freed with it, and that release is no second user. The cell notes
+//   it, though: one that something else has too, and uses later, is reported then. Not where the
+//   collection held the lock: another closure behind the lock may have the cell too, and nothing
+//   says here whether a later use is under the lock (one that isn't goes unseen);
 // - module state (#2830): a use from another task while the user holds the module lock
 //   (sched_module.velt) makes the cell *guarded*; from then on every use must hold the lock, and
 //   one that doesn't stops the program.
@@ -16,15 +22,18 @@
 // The table lives outside the program's memory (the C library's, so the leak counters don't see
 // it): open addressing, behind one lock word. An entry: the cell's address (0: empty, 1: removed),
 // its owner (0: none, `GUARDED`), its variable's name (a copy: its byte length, then its bytes;
-// 0: none) and where it was claimed, for the message ([`worker`]).
+// 0: none), where it was claimed, for the message ([`worker`]), and the task whose collection let go
+// of it (0: none).
 
-import { addressLoad, noInline, strByteLen, strDataAddress } from "velt/lang/intrinsics";
+import { noInline } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
 import * as mod from "./sched_module";
 import { STD_ID, taskId } from "./sched_id";
+import { nameCopy, nameFree, nameText } from "./sched_cells_names";
 import * as isolatePin from "./sched_isolate_pin";
 import * as r from "#reactor";
 import * as t from "./sched_task";
+import { FREES_GARBAGE } from "./worker_here";
 
 // The C library's `abort` (the runtime's exit with its code on a JS host): the report is the last
 // thing the program does.
@@ -48,7 +57,8 @@ const E_CELL: usize = 0;
 const E_OWNER: usize = 8;
 const E_NAME: usize = 16;
 const E_WORKER: usize = 24;
-const ENTRY: usize = 32;
+const E_LET_GO: usize = 32;
+const ENTRY: usize = 40;
 
 const EMPTY: usize = 0;
 const REMOVED: usize = 1;
@@ -141,6 +151,7 @@ function find(h: usize, cell: usize, add: bool): usize {
       m.st(at + E_OWNER, 0);
       m.st(at + E_NAME, 0);
       m.st(at + E_WORKER, 0);
+      m.st(at + E_LET_GO, 0);
       return at;
     }
     if (k === REMOVED && free === 0) {
@@ -185,64 +196,6 @@ function grow(h: usize): void {
   m.st(h + H_CAP, n);
   m.st(h + H_USED, used);
   m.lastingRelease(old);
-}
-
-/** A copy of `name`'s bytes (its byte length, then the bytes), outside the program's memory. */
-function nameCopy(name: string): usize {
-  const len = strByteLen(name);
-  const p = m.lastingZeroed(8 + len);
-  m.st(p, len);
-  m.copy(p + 8, strDataAddress(name), len);
-  return p;
-}
-
-function nameFree(p: usize): void {
-  if (p !== 0) {
-    m.lastingRelease(p);
-  }
-}
-
-/** The name copy at `p` as a string (`?` for none). */
-function nameText(p: usize): string {
-  if (p === 0) {
-    return "?";
-  }
-  // The name is a variable's, valid UTF-8 from the source: decoded here by hand, since the
-  // encoding module (its `Error` classes) can't be loaded under the hooks.
-  const len = m.ld(p);
-  let text = "";
-  let i: usize = 0;
-  while (i < len) {
-    // SAFETY: `p` holds `len` bytes after its length word.
-    const b = unsafe { addressLoad<u8>(p + 8 + i) } as u32;
-    let n: usize = 1;
-    let cp = b;
-    if (b >= 0xf0) {
-      n = 4;
-      cp = b & 0x07;
-    } else if (b >= 0xe0) {
-      n = 3;
-      cp = b & 0x0f;
-    } else if (b >= 0xc0) {
-      n = 2;
-      cp = b & 0x1f;
-    }
-    if (i + n > len) {
-      break;
-    }
-    for (let k: usize = 1; k < n; k++) {
-      // SAFETY: as above; `i + k < len`.
-      cp = (cp << 6) | ((unsafe { addressLoad<u8>(p + 8 + i + k) } as u32) & 0x3f);
-    }
-    if (cp >= 0x10000) {
-      text += String.fromCharCode((0xd800 + ((cp - 0x10000) >> 10)) as number);
-      text += String.fromCharCode((0xdc00 + ((cp - 0x10000) & 0x3ff)) as number);
-    } else {
-      text += String.fromCharCode(cp as number);
-    }
-    i += n;
-  }
-  return text;
 }
 
 /** Where this thread's code runs, for the message: 0 off the workers, else the worker's index + 1. */
@@ -297,6 +250,13 @@ function ownerId(): usize {
 /** This task uses `cell` (changes its count, or calls a closure assigning it). */
 export function schedCellUse(cell: usize): void {
   const me = ownerId();
+  const frees = FREES_GARBAGE.get();
+  if (frees !== 0) {
+    if (frees === 1) {
+      cellLetGo(cell, me);
+    }
+    return;
+  }
   const owner = cellUse(cell, me, mod.held());
   if (owner === 0) {
     return;
@@ -323,6 +283,19 @@ export function cellNew(cell: usize, name: string, owner: usize): void {
   m.st(e + E_OWNER, owner);
   m.st(e + E_NAME, copy);
   m.st(e + E_WORKER, worker());
+  m.st(e + E_LET_GO, 0);
+  unlock(h);
+}
+
+/** A collection that task `me` runs lets go of `cell`, as it frees a closure that captured it. */
+export function cellLetGo(cell: usize, me: usize): void {
+  const h = table();
+  lock(h);
+  const e = find(h, cell, false);
+  const owner = e === 0 ? 0 : m.ld(e + E_OWNER);
+  if (owner !== 0 && owner !== me) {
+    m.st(e + E_LET_GO, me);
+  }
   unlock(h);
 }
 
@@ -339,6 +312,12 @@ export function cellUse(cell: usize, me: usize, held: bool): usize {
   lock(h);
   const e = find(h, cell, true);
   const owner = m.ld(e + E_OWNER);
+  const other = m.ld(e + E_LET_GO);
+  if (other !== 0 && other !== me && !held) {
+    // It outlived what a collection of `other`'s took for its only users.
+    unlock(h);
+    return other;
+  }
   if (owner === 0) {
     m.st(e + E_OWNER, me);
     m.st(e + E_WORKER, worker());
@@ -401,6 +380,7 @@ export function schedCellCopy(cell: usize, from: usize): void {
   m.st(e + E_OWNER, 0);
   m.st(e + E_NAME, copy);
   m.st(e + E_WORKER, 0);
+  m.st(e + E_LET_GO, 0);
   unlock(h);
 }
 

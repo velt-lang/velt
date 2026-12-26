@@ -17,9 +17,8 @@
 //!   modifies (`v.addTo(out)`) cannot copy it, and is an error.
 //!
 //! The callbacks are found by [`callbacks`]; one whose body is not found ([`opaque`]) is
-//! accepted when no function it may be crosses the lock ([`candidates`]). The standard
-//! library's own callbacks keep identity through stores: they move values out of the lock
-//! deliberately.
+//! accepted when no function it may be crosses the lock ([`candidates`]). The standard library's
+//! own callbacks keep identity through stores: they move values out of the lock deliberately.
 
 mod asked;
 mod callbacks;
@@ -28,6 +27,7 @@ mod dispatch;
 mod facts;
 mod gives;
 mod handles;
+pub(crate) mod hidden;
 mod kept;
 mod later;
 mod links;
@@ -728,6 +728,10 @@ fn promise_error(cx: &mut Ctx, m: promises::Made) {
             cx.error(Diagnostic::error(msg, span).with_note(note));
             return;
         }
+        promises::Made::ByCall(span, name) if name.is_empty() => (
+            "this starts a promise with the locked value, which would run after `with` releases the lock".to_string(),
+            span,
+        ),
         promises::Made::ByCall(span, name) => (
             format!("`{name}` starts a promise with the locked value, which would run after `with` releases the lock"),
             span,

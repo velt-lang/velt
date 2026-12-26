@@ -141,7 +141,7 @@ pub(super) struct Cx<'h> {
     /// The module state's descriptor, once a slot is used (module_state.rs).
     pub(super) module_desc: Option<StaticId>,
     /// The module state slots some code assigns as a whole, once asked (module_state.rs).
-    pub(super) reassigned_slots: Option<FxHashSet<hir::DefId>>,
+    pub(super) reassigned_slots: Option<module_state::Reassigned>,
     /// The fields of object types some code assigns, once asked (index_order.rs).
     pub(super) assigned_fields: Option<index_order::AssignedFields>,
     /// The types of what the program's own closures captured, once asked (clone_ring.rs).
@@ -232,6 +232,8 @@ pub(super) struct Cx<'h> {
     pub(super) untracked: cyclic::Cyclic<DefId>,
     /// HIR nodes of the standard-library functions `tracks_caller` scanned (track_caller.rs).
     pub(super) tracked_size: FxHashMap<DefId, usize>,
+    /// Memoized `keeps_param` answers (kept_params.rs).
+    pub(super) kept_params: FxHashMap<(DefId, u32), bool>,
     /// Memoized `quiet` answers, per level (quiet.rs).
     pub(super) quiet: cyclic::Cyclic<(DefId, quiet::Quiet)>,
     /// The functions that return no promise unstarted (`returns_lazy`, async_fn/lazy_return.rs).
@@ -247,6 +249,8 @@ pub(super) struct Cx<'h> {
     pub(super) dispose_types: FxHashMap<TyId, bool>,
     /// The function values whose body is known (known_calls.rs), once asked for.
     pub(super) known_calls: Option<std::rc::Rc<super::known_calls::KnownCalls>>,
+    /// What each direct callee does by itself, which `callee_stores` is made of.
+    pub(super) callee_nodes: FxHashMap<u32, Option<super::callee_stores::Node>>,
     /// What direct callees write, once asked (callee_stores.rs).
     pub(super) callee_stores: FxHashMap<u32, Option<std::rc::Rc<super::callee_stores::Stores>>>,
     /// The functions built with each answer about what a function writes; `None` stands for a

@@ -1,0 +1,90 @@
+// check: no leaks
+// A field set only in the constructor and a captured value refer to objects that were there
+// before, so they close a cycle only with a reference written later: a field, an array's element,
+// or a field the constructor writes once `this` is known.
+// Expected output: Node's.
+class Source {
+  readonly items = new Map<number, string>();
+  walk: Iterator<number> | null = null;
+
+  size(n: number): number {
+    return n + this.items.size;
+  }
+
+  // Later link: the helper holds a closure that holds `this`.
+  start(): number {
+    for (let i = 0; i < 3; i++) {
+      this.items.set(i, `item ${i}, a string on the heap`);
+    }
+    const walk = this.items.keys().map((k) => this.size(k));
+    this.walk = walk;
+    const r = walk.next();
+    return r.done === true ? 0 : r.value;
+  }
+}
+
+// The constructor writes the field once the closure knows `this`.
+class Lazy {
+  readonly get: () => number;
+  constructor(readonly n: number) {
+    this.get = () => this.n + 1;
+  }
+}
+
+// `parent` is only set by the constructor; the parent's list closes the cycle.
+class Leaf {
+  constructor(
+    readonly parent: Tree,
+    readonly name: string,
+  ) {
+    parent.leaves.push(this);
+  }
+}
+
+class Tree {
+  readonly leaves: Leaf[] = [];
+}
+
+// The constructor gives `this` away before its last field is set.
+const known: Late[] = [];
+class Late {
+  readonly other: Late | null;
+  constructor(readonly label: string) {
+    known.push(this);
+    this.other = known[0];
+  }
+}
+
+// Only older links: no cycle.
+class Chain {
+  constructor(
+    readonly before: Chain | null,
+    readonly get: () => number,
+  ) {}
+}
+
+function chain(n: number): number {
+  let c: Chain | null = null;
+  for (let i = 0; i < n; i++) {
+    const last: Chain | null = c;
+    c = new Chain(last, () => i + (last === null ? 0 : last.get()));
+  }
+  return c === null ? 0 : c.get();
+}
+
+function main(): void {
+  let t = 0;
+  for (let i = 0; i < 5000; i++) {
+    t += new Source().start() + new Lazy(i).get() + chain(4);
+    const tree = new Tree();
+    new Leaf(tree, `leaf ${i}, a string on the heap`);
+    const leaf = new Leaf(tree, "second");
+    t += leaf.parent.leaves.length;
+    const late = new Late(`late ${i}, a string on the heap`);
+    t += late.other === null ? 0 : late.other.label.length;
+    known.length = 0;
+  }
+  console.log(t);
+}
+
+main();

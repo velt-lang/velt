@@ -263,6 +263,7 @@ impl<'h> Cx<'h> {
             variable_hook_writes: |()| () => cx.hook_writes(true);
             held_fn: |at| velt_common::Span => cx.held_fn_at(at);
             narrow_identity: |()| () => cx.narrow_identity();
+            keeps_param: |d, i| DefId, u32 => cx.keeps_param(d, i);
             quiet: |d, level| DefId, u32 => cx.quiet_as(d, level_of(level)?);
             stores: |of| Option<(DefId, Vec<TyId>)> => {
                 let (d, ts) = of?;
@@ -315,6 +316,9 @@ impl<'h> Cx<'h> {
             lazy_hands: |d| DefId => cx.lazy_hands(d);
             clone_rings: |t| TyId => cx.clone_rings(t);
             tested_for: |t, n| TyId, String => cx.tested_for(t, &n);
+            viewed_as_both: |a, b| TyId, TyId => cx.lw().viewed_as_both(a, b);
+            written_tags: |ts| Vec<TyId> => cx.lw().written_tags(ts);
+            keeps_param: |d, i| DefId, u32 => cx.keeps_param(d, i);
             cast_adds: |n| String => cx.cast_adds(&n);
             settle: |t| TyId => cx.settle_agg(t);
             shared_box: |t| TyId => cx.shared_box(t);

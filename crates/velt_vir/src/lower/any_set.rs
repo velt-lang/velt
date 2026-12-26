@@ -272,7 +272,9 @@ impl FnLower<'_, '_> {
             } else {
                 self.refuse_kept_nothing(v, fty, false);
                 self.refuse_tested(v, ty, (name, fty));
+                let outer = std::mem::replace(&mut self.field_write, true);
                 let val = self.any_set_value(v, fty);
+                self.field_write = outer;
                 let fp = self.field_place(&vp, ty, i as u32);
                 let order = self.order_before_write(&fp, ty, i as u32);
                 // An optional field that keeps "absent" apart (`a?: T`) is present once written.
@@ -525,6 +527,7 @@ impl FnLower<'_, '_> {
     /// holds (`MAX_ARRAY_LEN`, with the limit's message, as the typed `length` setter); a longer
     /// one within it (holes) is not supported yet.
     fn any_set_array_length(&mut self, data: vir::Local, v: vir::Local, ty: TyId, elem: TyId) {
+        self.refuse_frozen_store(data, ty, None, v);
         let f64_ = self.cx.intern(TyKind::Float(velt_sema::hir::FloatTy::F64));
         let n = self.any_set_value(v, f64_);
         let n = self.rvalue_temp(Ty::F64, Rvalue::Use(n));
@@ -598,6 +601,7 @@ impl FnLower<'_, '_> {
             };
             return self.any_set_refuse(v, st);
         };
+        self.refuse_frozen_store(data, ty, Some(Operand::Copy(Place::local(i))), v);
         if !self.cx.any_unboxable(elem) {
             return self.any_set_refuse(v, ST_UNSUPPORTED);
         }

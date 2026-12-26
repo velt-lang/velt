@@ -224,7 +224,7 @@ impl FnLower<'_, '_> {
         self.str_datas = known;
     }
 
-    fn innermost(&mut self) -> &mut Scope {
+    pub(super) fn innermost(&mut self) -> &mut Scope {
         self.scopes.last_mut().unwrap_or_else(|| ice("no scope"))
     }
 
@@ -417,6 +417,7 @@ impl FnLower<'_, '_> {
                 self.switch_to(join);
             }
             DropEntry::HalfBuilt(p, ty) => self.drop_half_built(p, *ty),
+            DropEntry::Framed(p, ty) => self.drop_framed(p, *ty),
             DropEntry::Disposing(p, ty, from) => self.drop_part_or_free(p, *ty, *from),
             DropEntry::Local(id) => self.drop_local(*id),
             DropEntry::Rest(p, ty, pat) => self.drop_rest(p.clone(), *ty, pat),
@@ -613,8 +614,12 @@ impl FnLower<'_, '_> {
         }
         let oa = Ty::Agg(self.cx.obj_agg(ty));
         if self.cx.tracked_class(ty) {
-            // Out of its owner's set, when it joined one: its slot emptied.
-            self.untrack(ptr.clone(), false);
+            // Out of its owner's set, when it joined one: its slot emptied, in a debug build by a
+            // call, as every class has this code.
+            match self.cx.shapes.wanted {
+                true => self.untrack_sent(ptr.clone()),
+                false => self.untrack(ptr.clone()),
+            }
         }
         if self.cx.counted(ty) {
             self.counted_free(ptr, oa);

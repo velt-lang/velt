@@ -114,6 +114,16 @@ impl FnLower<'_, '_> {
         self.terminate(Terminator::Return(unit()));
     }
 
+    /// What the drop of the struct or tuple `ty` at `place` does before its parts': its
+    /// `[Symbol.dispose]()`, and a lock gives up its set.
+    pub(super) fn before_parts_drop(&mut self, place: &Place, ty: TyId) {
+        let this = self.addr(place.clone());
+        self.call_dispose(this, ty);
+        if self.cx.is_lock(ty) {
+            self.lock_set_gone(place, ty);
+        }
+    }
+
     /// Release the parts of the value at `place` (the structural step behind `Glue::Drop`).
     pub(super) fn drop_expand(&mut self, place: &Place, ty: TyId) {
         if self.cx.boxed(ty) {
@@ -150,8 +160,7 @@ impl FnLower<'_, '_> {
                 });
             }
             TyKind::Adt(..) | TyKind::Tuple(_) => {
-                let this = self.addr(place.clone());
-                self.call_dispose(this, ty);
+                self.before_parts_drop(place, ty);
                 let tys = self.cx.part_types(ty);
                 for (i, t) in tys.into_iter().enumerate() {
                     if self.cx.needs_drop(t) {

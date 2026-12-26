@@ -5,8 +5,10 @@
 //! | intrinsic | mirror synced | written back |
 //! |---|---|---|
 //! | `length` | nothing (the original's length) | nothing |
-//! | `push`, `reserve` | to the original's length (`push`: after its argument) | the pushed elements |
-//! | `pop`, `truncate` | to the original's length (and the last element) | the length |
+//! | `push` | its length, after the argument; nothing converted | the pushed element |
+//! | `reserve` | to the original's length | nothing |
+//! | `pop` | to the original's length, and the last element | the length |
+//! | `truncate` | nothing (cut where it is longer) | the length, set on the original first |
 //! | `swap` | the two elements | the two elements |
 //! | others (`remove`, `set_len`) | every element | every element |
 
@@ -16,7 +18,7 @@ use super::array_view::{ViewFlush, ViewSync};
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
 use super::{cint, ice, unit, FnLower};
-use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Ty};
+use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
 
 /// The stable sort every `sort(cmp)` runs (std/lang/sort/stable.velt).
 const STABLE_SORT: &str = velt_common::std_item!(lang_sort_stable, "stableSort");
@@ -70,12 +72,9 @@ impl FnLower<'_, '_> {
                 }
                 r
             }
-            (I::ArrayPop | I::ArrayTruncate, _) => {
-                let sync = match i {
-                    I::ArrayPop => ViewSync::Last,
-                    _ => ViewSync::Len,
-                };
-                let arr = self.content_with(bxp, aty, sync);
+            (I::ArrayTruncate, [n]) => self.view_truncate(bxp, aty, n),
+            (I::ArrayPop, _) => {
+                let arr = self.content_with(bxp, aty, ViewSync::Last);
                 let r = self.array_op(i, rest, &arr, aty, ty);
                 let now = self.rvalue_temp(Ty::U64, len(&arr));
                 self.view_flush(bx, aty, ViewFlush::From(now));
@@ -143,6 +142,29 @@ impl FnLower<'_, '_> {
         Operand::Copy(out)
     }
 
+    /// The first `n` elements of the array of the view type `t` whose box pointer `bxp` holds are
+    /// kept: a view's original is cut (`arrayViewTruncate`), and no element is converted.
+    fn view_truncate(&mut self, bxp: &Place, t: TyId, n: &hir::Expr) -> Operand {
+        let e = self.elem_ty(t);
+        let (nv, nt) = (self.expr(n), self.vty(n.ty));
+        let nv = self.cast_to(nv, nt, Ty::U64);
+        let payload = self.cx.payload_ty(t);
+        let base = self.retained_hop(bxp, t);
+        let hdr = proj(&base, Proj::Deref(payload));
+        let (is, v) = self.array_view_of_hdr(&hdr);
+        let (yes, no, join) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(is, yes, no);
+        self.switch_to(yes);
+        let (v, to) = (ty::ArrayView::arg(v), ty::USize::arg(nv.clone()));
+        _ = hooks::array_view_truncate(self, [e], v, to).emit(self);
+        self.goto(join);
+        self.switch_to(no);
+        self.truncate(&hdr, e, nv, false);
+        self.goto(join);
+        self.switch_to(join);
+        unit()
+    }
+
     /// Before the direct call of `def` with `targs` and the lowered arguments `argv`: when it
     /// is the stable sort of an array of a view type, a view is sorted by `arrayViewSort`
     /// instead (a sorted copy of its mirror becomes the mirror), since the stable sort moves
@@ -188,7 +210,7 @@ impl FnLower<'_, '_> {
     /// `push(x)` onto the array of the view type `t` whose box pointer `bxp` holds (after `x`
     /// is evaluated). A view's own header is full (length and capacity 0), so a push onto a
     /// plain array with room tests nothing more than any push; a full one tests the view bit:
-    /// a view syncs its mirror's length, pushes onto the mirror and writes the new element back.
+    /// a view pushes onto its mirror and its original (`arrayViewPush`), and converts no element.
     pub(super) fn view_push(&mut self, bxp: &Place, t: TyId, x: &hir::Expr) -> Operand {
         let e = self.elem_ty(t);
         let v = self.consume(x);
@@ -207,28 +229,17 @@ impl FnLower<'_, '_> {
             lw.branch(is, yes, no);
             lw.switch_to(yes);
             let (_, view) = lw.array_view_of_hdr(&hdr);
-            let last = Operand::Const(Const::Bool(false), Ty::Bool);
-            let (vw, last) = (ty::ArrayView::arg(view.clone()), ty::Bool::arg(last));
-            match lw.user_body && lw.cast_error_caught() {
-                // Where an element is not of the view's type, the value isn't pushed.
-                true => {
-                    let ok = hooks::array_view_check_len(lw, [e], vw, last).emit(lw).op();
-                    let v = v.clone();
-                    lw.view_checked(view.clone(), e, ok, |lw| {
-                        let p = lw.place_of(v, e);
-                        lw.drop_glue(p, e);
-                    });
+            // One use of the value, moved: with another here LLVM would keep it in memory, or split
+            // the count of its reference, where a plain array's push has it in registers.
+            let x = match vt {
+                Ty::Agg(_) => {
+                    let moved = lw.copy_to_temp(v, vt);
+                    lw.addr(Place::local(moved))
                 }
-                false => _ = hooks::array_view_sync_len(lw, [e], vw, last).emit(lw),
-            }
-            let seen = lw.view_field(&view, e, "seen");
-            let at = Place::local(lw.copy_to_temp(Operand::Copy(seen), Ty::Ptr));
-            let mirror = proj(&at, Proj::Deref(payload));
-            let len = Operand::Copy(proj(&mirror, Proj::Field(1)));
-            let old = lw.rvalue_temp(Ty::U64, Rvalue::Use(len));
-            lw.push_value(&mirror, e, v);
-            let (vw, old) = (ty::ArrayView::arg(view), ty::USize::arg(old));
-            _ = hooks::array_view_flush_from(lw, [e], vw, old).emit(lw);
+                _ => v,
+            };
+            let (view, x) = (ty::ArrayView::arg(view), ty::Gen::moved(x));
+            _ = hooks::array_view_push(lw, [e], view, x).emit(lw);
             lw.goto(done);
             lw.switch_to(no);
         });
