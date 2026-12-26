@@ -214,7 +214,10 @@ function jsxAsyncComponent<P, E>(component: (props: P) => Promise<Element, E>, p
   Spread `{...obj}` expands `obj`'s fields at compile time (its type must be an object type),
   checked the same way; a later attribute overrides a spread field in place.
 - **Component props:** attributes form an object literal checked against `P` (missing required
-  fields and unknown fields are errors); spreads merge like object spread. A function without
+  fields and unknown fields are errors); spreads merge like object spread.
+  A name a spread's type has and the props' type lacks, and the keys of a `Record`, are no fields: the
+  props have them as extra keys where the program shows those (`body/expr/jsx/whole_spread.rs`). A
+  function without
   parameters is a component with props `{}`; a generic component's type arguments are written
   on the opening tag (`<List<number> items={xs} />`, `ast::JsxElement::type_args`, empty only
   when none are written: `<List<>>` is a syntax error; the closing tag takes none) or inferred from

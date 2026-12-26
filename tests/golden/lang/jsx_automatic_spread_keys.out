@@ -1,0 +1,13 @@
+<box title="t" list=[1,2] label="label 1, a long text"></box>
+F{title="t" list=[1,2] label="label 1, a long text"}(<text>{"title":"t","list":[1,2],"label":"label 1, a long text"}</text>)
+F{tone="spread" more=1 label="label 2, a long text"}(<text>{"tone":"spread","more":1,"label":"label 2, a long text"}</text>)
+F{tone="after" label="label 3, a long text"}(<text>{"tone":"after","label":"label 3, a long text"}</text>)
+F{a=3 label="label 5, a long text" b=2}(<text>{"a":3,"label":"label 5, a long text","b":2}</text>)
+F{title="once" label="label 6, a long text"}(<text>{"title":"once","label":"label 6, a long text","children":"child"}</text>)
+F{title="t" list=[1,2] label="label 1, a long text"}(F{label="wrapped label 1, a long text" title="t" list=[1,2]}(<text>{"label":"wrapped label 1, a long text","title":"t","list":[1,2]}</text>))
+F{label="label 7, a long text" #k}(<text>{"label":"label 7, a long text"}</text>)
+F{count=1 label="of a view" more=2}(<text>{"count":1,"label":"of a view","more":2}</text>)
+F{label="before" title="there"}(<text>{"label":"before","title":"there"}</text>)
+F{label="before"}(<text>{"label":"before"}</text>)
+F{label="plain"}(<text>{"label":"plain"}</text>) <box label="plain" border="single"></box>
+7
