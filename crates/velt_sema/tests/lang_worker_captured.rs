@@ -297,3 +297,68 @@ fn a_change_before_the_install_or_a_read_after_it_is_accepted() {
     ];
     check(false, bodies.into_iter().map(|b| (b, program(b))));
 }
+
+/// Module state that a handler `h` reads, and what keeps parts of it.
+const STATE: &str = r#"
+import { installOnWorkers } from "velt/task";
+type H = (n: number) => Promise<string>;
+class Kid { v = 1; }
+class Box { v = 1; kids: Kid[] = [new Kid()]; each(f: (k: Kid) => void): void { for (const k of this.kids) f(k); } }
+const st = new Box();
+const h: H = async (n) => `${st.v} ${st.kids[0].v}`;
+let kp: Kid | null = null;
+function keep(k: Kid): void { kp = k; }
+function copy(k: Kid): void { const c = new Kid(); c.v = k.v; kp = c; }
+let picked: Kid | null = null;
+function pick(): void { picked = st.kids[0]; }
+const first = st.kids[0];
+let second: Kid | null = null;
+const cache = new Map<string, Kid>();
+function use(): void { console.log(first.v, second?.v, cache.size); }
+function store(k: Kid): void { cache.set("a", k); }
+function* all(): Generator<Box> { yield st; }
+function* counts(): Generator<number> { for (const k of st.kids) yield k.v; }
+function* fresh(): Generator<Box> { for (const k of st.kids) yield new Box(); }
+let got: H | null = null;
+const reg = (x: H): void => { got = x; };
+"#;
+
+fn at_module_level(body: &str) -> String {
+    format!("{STATE}{body}\nexport {{}};\n")
+}
+
+#[test]
+fn a_change_of_module_state_through_what_keeps_or_yields_it_is_refused() {
+    let bodies = [
+        "installOnWorkers(h); st.each((k) => { kp = k; }); kp!.v = 5;",
+        "installOnWorkers(h); st.kids.forEach((k) => { kp = k; }); kp!.v = 5;",
+        "installOnWorkers(h); st.kids.forEach(keep); kp!.v = 5;",
+        "installOnWorkers(h); keep(st.kids[0]); kp!.v = 5;",
+        "installOnWorkers(h); st.each((k) => keep(k)); kp!.v = 5;",
+        "installOnWorkers(h); pick(); picked!.v = 5;",
+        "installOnWorkers(h); first.v = 5; use();",
+        "installOnWorkers(h); pick(); second = picked; use(); second!.v = 5;",
+        "installOnWorkers(h); for (const b of all()) b.v = 5;",
+        "const w: H = async (n) => { for (const b of all()) b.v = 5; return `${st.v}`; }; const i = installOnWorkers(w); await i.spawnOn(0, async (f: H): Promise<string> => await f(1));",
+        "const w: H = async (n) => { function* own() { yield st; } for (const b of own()) b.v = 5; return `${st.v}`; }; const i = installOnWorkers(w); await i.spawnOn(0, async (f: H): Promise<string> => await f(1));",
+    ];
+    check(true, bodies.iter().map(|&b| (b, at_module_level(b))));
+}
+
+#[test]
+fn a_change_of_what_only_looks_like_module_state_is_accepted() {
+    let bodies = [
+        "installOnWorkers(h); keep(new Kid()); kp!.v = 5;",
+        "installOnWorkers(h); st.kids.forEach(copy); kp!.v = 5;",
+        "installOnWorkers(h); keep(st.kids[0]); console.log(kp!.v);",
+        "installOnWorkers(h); [new Kid()].forEach((k) => { kp = k; }); kp!.v = 5;",
+        "store(st.kids[0]); installOnWorkers(h); store(new Kid()); cache.clear(); use();",
+        "pick(); installOnWorkers(h); picked = new Kid(); picked = null; use();",
+        "installOnWorkers(h); let t = 0; for (const n of counts()) t += n; t++;",
+        "installOnWorkers(h); for (const b of fresh()) b.v = 5;",
+        // A variable that only held what is installed: another value in it changes nothing there.
+        "[h].forEach(reg); installOnWorkers(got!);",
+        "let g: H = h; installOnWorkers(g); g = async (n) => \"other\";",
+    ];
+    check(false, bodies.iter().map(|&b| (b, at_module_level(b))));
+}
