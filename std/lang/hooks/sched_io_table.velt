@@ -288,7 +288,7 @@ function follow(s: usize): void {
  * its home, so the source's events wake it there rather than across threads (a pool's
  * connection: the reply to its query, and the waiter it hands the connection to, which the
  * waker's worker runs next). Not for a listener (tasks on every worker accept on it), a task
- * that may not move (pinned, anchored).
+ * that may not move (pinned, anchored) or while tasks stay on their worker.
  */
 function join(k: usize, s: usize): void {
   if ((m.ld32(s + io.S_FLAGS) & io.F_LISTENER) !== 0 || !t.movable(k)) {
@@ -297,7 +297,7 @@ function join(k: usize, s: usize): void {
   const h = m.ld(m.ld(s + io.S_IOB) + io.IO_TICK_AT) - t.E_TICK;
   // No wake queues a running task, so its home may change now (sched_spread.velt `anchor`).
   const home = m.ld(k + t.T_HOME);
-  if (h !== home) {
+  if (h !== home && m.ld(t.main() + t.E_STAY) === 0) {
     if ((m.load32(h + t.E_RETIRED) & t.R_AWAY) !== 0) {
       // A spare retiring or retired runs no task (sched_relax.velt): the source comes here.
       moveTo(s, m.ld(s + io.S_IOB), m.ld(home + t.E_IO));

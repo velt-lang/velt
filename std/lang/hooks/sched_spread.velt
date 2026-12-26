@@ -20,6 +20,7 @@
 
 import { inline, noInline } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
+import * as mon from "./sched_monitor";
 import * as q from "./sched_queue";
 import * as sl from "./sched_sleep";
 import * as sc from "./sched_sleep_carry";
@@ -419,5 +420,18 @@ function anchorTo(e: usize, k: usize): void {
   t.flags(k, t.ANCHORED, 0);
   if (m.ld(k + t.T_HOME) !== e) {
     m.st(k + t.T_HOME, e);
+  }
+}
+
+/**
+ * From now on no task moves or runs off its home (worker 0's `g` block, before `main` runs):
+ * no offers, borrows or tasks run next on the waker's worker, and the monitor rescues nothing.
+ */
+export function stay(g: usize): void {
+  m.st(g + t.E_STAY, 1);
+  const n = m.ld(g + t.E_COUNT) + (m.ld(g + t.E_RESCUE) !== 0 ? mon.SPARES : 0);
+  for (let i: usize = 0; i < n; i++) {
+    const w = t.worker(i);
+    m.st32(w + t.E_MODE, m.ld32(w + t.E_MODE) & ~t.M_SPREAD);
   }
 }

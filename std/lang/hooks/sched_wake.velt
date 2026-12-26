@@ -282,6 +282,7 @@ export function schedule(t: usize): void {
     m.ld(w + tk.E_CURRENT) !== 0 &&
     m.ld32(w + tk.E_DISPATCH) === 0 &&
     tk.movable(t) &&
+    m.ld(g + tk.E_STAY) === 0 &&
     // Not onto a spare the rescue started (its index past the workers asked for): spares retire
     // once idle (sched_relax.velt), and a task run there makes its sleeps there, which keep it
     // from retiring (#3060).

@@ -526,8 +526,6 @@ fn check_locked_access_of(cx: &mut Ctx) {
     if props {
         let bodies = (facts.values_mut()).map(|f| (&f.tys, &mut f.props));
         proxies.reach(cx, bodies);
-        let bodies = (facts.values_mut()).map(|f| (&f.tys, &f.given, &mut f.props));
-        proxies.reach_views(cx, bodies);
         let graph = (facts.iter())
             .map(|(&d, f)| (d, (f.props, &f.edges[..], &f.slots[..])))
             .collect();

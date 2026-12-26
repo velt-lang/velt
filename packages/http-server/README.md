@@ -13,10 +13,12 @@ stays there, as in thread-per-core servers, so a handler that computes for a lon
 back the other connections on its worker. A program with module state (a module-level `let`, or
 a module constant computed at startup) spreads its connections too, but its handlers that touch
 module state take the process-wide lock that guards it for each poll, so they wait for each
-other on it; pass such state to the handler as a captured value to use every core. The
-properties a program gives a function through `any` are module state too. A listening server keeps
-the process alive after `main` returns, like Node, until `server.close()`; dropping the
-`HttpServer` value does not stop it. A `main` that fails (an uncaught error, or a nonzero exit code) ends the process at once, servers
+other on it; pass such state to the handler as a captured value to use every core. A program
+that gives a declared function properties through `any` keeps its connections on one worker
+(`spreadsConnections()` is false there). A listening server keeps the process alive after
+`main` returns, like Node, until `server.close()`; dropping the `HttpServer` value does not stop
+it. A
+`main` that fails (an uncaught error, or a nonzero exit code) ends the process at once, servers
 or not. For a walkthrough, see [Building an HTTP server](https://veltlang.com/docs/book/http-server/).
 
 It is a package, not part of the standard library, and it uses only public APIs: what std offers

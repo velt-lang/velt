@@ -13,20 +13,24 @@ import * as mk from "./sched_make";
 import * as wn from "./sched_node_woken";
 import * as order from "./sched_order";
 import * as mv from "./sched_sleep_move";
+import * as sp from "./sched_spread";
 import * as st from "./sched_stats";
 import * as t from "./sched_task";
 import * as tw from "./sched_turn_work";
 import * as wk from "./sched_wake";
 
 /**
- * Makes `poll` with its state at `state` the root task of `main` on executor `e` and queues
- * it. The root's task.
+ * Makes `poll` with its state at `state` the root task of `main` on executor `e` and queues it;
+ * `stay` as `schedBlockOn`'s. The root's task.
  */
 @inline("always")
-export function rootBegin(e: usize, poll: usize, state: usize): usize {
+export function rootBegin(e: usize, poll: usize, state: usize, stay: u64): usize {
   // The modules' initializers ran as the start of the root task's poll if they used the executor
   // (sched_foreign.velt `initTask`): their microtasks share its queue.
   let k = fg.mainBegins(e);
+  if (stay !== 0) {
+    sp.stay(e);
+  }
   if (k === 0) {
     // The executor's reference and this one: the root is read after it is done.
     k = mk.task(e, poll, 0, 0, 0, 0, 2);

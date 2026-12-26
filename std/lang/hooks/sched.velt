@@ -100,10 +100,13 @@ export function schedPost(job: usize, ctx: usize): void {
 }
 
 /**
- * `velt_main`'s root: runs it, and every task it wakes, until it is done.
+ * `velt_main`'s root: runs it, and every task it wakes, until it is done. `stay` is 1 when tasks
+ * must stay on their worker (sched_spread.velt `stay`): the program may give a declared function
+ * properties through `any`, placed as when the runtime's module lock, which worker 0 held, guarded
+ * them (the lock is sched_module.velt's now).
  */
-export function schedBlockOn(poll: usize, state: usize): void {
-  rl.blockOn(exec(), poll, state);
+export function schedBlockOn(poll: usize, state: usize, stay: u64): void {
+  rl.blockOn(exec(), poll, state, stay);
 }
 
 /**
@@ -142,6 +145,15 @@ export function schedPinned(worker: i64): void {
  */
 export function schedWorkerCount(): u64 {
   return m.ld(m.ld(exec() + t.E_MAIN) + t.E_COUNT) as u64;
+}
+
+/**
+ * Do this program's tasks stay on their worker (sched_spread.velt `stay`, set before `main`
+ * runs): it may give a declared function properties through `any`, placed as when the runtime's
+ * module lock, which only worker 0 held, guarded them (the lock is sched_module.velt's now).
+ */
+export function schedStays(): bool {
+  return m.ld(m.ld(exec() + t.E_MAIN) + t.E_STAY) !== 0;
 }
 
 /**

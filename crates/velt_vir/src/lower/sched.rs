@@ -171,11 +171,19 @@ impl FnLower<'_, '_> {
         self.rvalue_temp(Ty::U64, Rvalue::Cast(op, Ty::U64))
     }
 
-    /// `velt_main`'s root task `poll` with its state at `state`, run to completion.
+    /// `velt_main`'s root task `poll` with its state at `state`, run to completion. The third
+    /// argument is 1 when tasks must stay on their worker: a program that may give a declared
+    /// function properties through `any`, placed as when the runtime's module lock guarded them
+    /// and worker 0 kept it (the lock is std's now, sched_module.velt; #2196 9c).
     pub(super) fn sched_block_on(&mut self, poll: Operand, state: Operand) {
         let (poll, state) = (self.as_usize(poll), self.as_usize(state));
-        let (poll, state) = (ty::USize::arg(poll), ty::USize::arg(state));
-        hooks::sched_block_on(self, poll, state).emit(self);
+        let stay = cint(i128::from(self.cx.boxing.fn_props.get()), Ty::U64);
+        let (poll, state, stay) = (
+            ty::USize::arg(poll),
+            ty::USize::arg(state),
+            ty::U64::arg(stay),
+        );
+        hooks::sched_block_on(self, poll, state, stay).emit(self);
     }
 
     /// `spawn(f(...))` from an initial state: seven arguments, then the result's transfer glue
@@ -510,12 +518,14 @@ impl FnLower<'_, '_> {
                 (Job::HostMain, [poll, state, size, _align, finish]) => {
                     let [poll, state, finish] =
                         [poll, state, finish].map(|o| self.as_usize(o.clone()));
+                    let stay = cint(i128::from(self.cx.boxing.fn_props.get()), Ty::U64);
                     hooks::sched_host_main(
                         self,
                         ty::USize::arg(poll),
                         ty::USize::arg(state),
                         ty::U64::arg(size.clone()),
                         ty::USize::arg(finish),
+                        ty::U64::arg(stay),
                     )
                     .emit(self);
                     None
