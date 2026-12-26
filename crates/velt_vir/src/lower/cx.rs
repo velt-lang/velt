@@ -218,6 +218,8 @@ pub(super) struct Cx<'h> {
     pub(super) tracked: FxHashMap<DefId, bool>,
     /// HIR nodes of the standard-library functions `tracks_caller` scanned (track_caller.rs).
     pub(super) tracked_size: FxHashMap<DefId, usize>,
+    /// Memoized `keeps_param` answers (kept_params.rs).
+    pub(super) kept_params: FxHashMap<(DefId, u32), bool>,
     /// Memoized `quiet` answers, per level (quiet.rs).
     pub(super) quiet: FxHashMap<(DefId, quiet::Quiet), bool>,
     /// Memoized `returns_lazy` answers (async_fn/lazy_return.rs).

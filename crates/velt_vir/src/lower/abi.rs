@@ -82,6 +82,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             own_deep: false,
             args_to_caller: false,
             kept_args: 0,
+            framed: false,
             changed_args: 0,
             kept_handed: vec![],
             kept_drops: vec![],

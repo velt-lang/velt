@@ -131,6 +131,7 @@ impl<'h> Cx<'h> {
             debug: None,
             tracked: FxHashMap::default(),
             tracked_size: FxHashMap::default(),
+            kept_params: FxHashMap::default(),
             quiet: FxHashMap::default(),
             lazy_returns: FxHashMap::default(),
             lazy_hands: FxHashMap::default(),

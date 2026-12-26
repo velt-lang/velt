@@ -1,0 +1,82 @@
+// check: no leaks
+// check: heap blocks at most 100
+// An object literal given to a function that doesn't keep it makes no block, also where its type is a
+// counted one, which code far from the call decides (#7470).
+interface Look {
+  intensity?: number;
+  color?: string;
+  at?: number;
+}
+
+class Light {
+  look: Look = { intensity: 1 };
+  sets = 0;
+  set(p: Partial<Look>): void {
+    if (p.intensity !== undefined) {
+      this.look.intensity = p.intensity;
+      this.sets++;
+    }
+    if (p.color) {
+      this.look.color = p.color;
+    }
+  }
+}
+
+class Size {
+  area: number;
+  constructor(p: Look) {
+    this.area = (p.intensity ?? 1) * (p.at ?? 1);
+  }
+}
+
+// `Look` is a counted type: a view of another object is given as one, and one is held as `any`.
+const seen: any = { intensity: 2, more: 1 };
+const view: Look = seen;
+view.intensity = 3;
+const held: any = { at: 1 } as Look;
+
+function left(p?: Look): number {
+  return p ? p.at ?? 0 : -1;
+}
+
+function taken({ intensity, at }: Look): number {
+  return (intensity ?? 0) + (at ?? 0);
+}
+
+function through(p: Look, n: number): number {
+  return n > 0 ? through(p, n - 1) : taken(p) + left(p);
+}
+
+function changed(p: Look): number {
+  p.at = (p.at ?? 0) + 1;
+  return p.at;
+}
+
+async function waits(n: number): Promise<number> {
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    sum += taken({ intensity: i, at: 1 });
+  }
+  await sleep(0);
+  return sum;
+}
+
+async function main() {
+  const l = new Light();
+  let sum = 0;
+  let last: Size | null = null;
+  const maybe: Light | null = process.argv.length > 0 ? l : null;
+  const each = (i: number) => maybe?.set({ intensity: i, color: "red" });
+  for (let i = 0; i < 1000; i++) {
+    l.set({ intensity: i });
+    each(i);
+    sum += left({ at: i }) + taken({ at: i }) + through({ intensity: i }, 3) + changed({ at: i });
+    if (i % 100 === 0) {
+      last = new Size({ intensity: i, at: 2 });
+    }
+  }
+  console.log(l.sets, l.look.intensity, l.look.color, sum, last?.area);
+  console.log(await waits(1000), seen.intensity, held.at);
+}
+
+main();

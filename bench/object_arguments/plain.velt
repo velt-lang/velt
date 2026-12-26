@@ -1,0 +1,25 @@
+// Row for #7470: an options object given to a method that reads it, 10,000,000 times. Count
+// instructions (cachegrind), base and head compiler with their std.
+interface Look {
+  intensity?: number;
+  size?: number;
+}
+
+class Light {
+  intensity = 0;
+  size = 0;
+  set(p: Look): void {
+    if (p.intensity !== undefined) {
+      this.intensity = p.intensity;
+    }
+    if (p.size !== undefined) {
+      this.size += p.size;
+    }
+  }
+}
+
+const l = new Light();
+for (let i = 0; i < 10000000; i++) {
+  l.set({ intensity: i });
+}
+console.log(l.intensity, l.size);
