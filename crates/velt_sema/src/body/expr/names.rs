@@ -48,7 +48,7 @@ impl FnCx<'_, '_> {
         }
         // An awaited value that may be a nothing is narrowed further like any other variable, its
         // reads checked (`await_cleared`).
-        let checked = payload.is_some() && self.is_awaited_local(l);
+        let checked = payload.is_some() && (self.is_awaited_local(l) || self.is_written_copy(l));
         if payload.is_some() && reassigned && (!checked || self.raw_read == Some(span)) {
             if self.raw_read == Some(span) {
                 let mode = self.use_mode(ty, want);
@@ -195,7 +195,8 @@ impl FnCx<'_, '_> {
         let mut e = self.mk(H::Local(l, mode), ty, span);
         if let Some(p) = payload {
             let base = self.mk(H::Local(l, UseMode::Borrow), ty, span);
-            let base = self.checked_base(base, self.is_awaited_local(l));
+            let checked = self.is_awaited_local(l) || self.is_written_copy(l);
+            let base = self.checked_base(base, checked);
             let inner = self.use_mode(p, want);
             e = self.unwrap_present(base, inner, span);
         }
