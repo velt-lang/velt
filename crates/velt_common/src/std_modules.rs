@@ -150,6 +150,7 @@ table! {
     lang_hooks_console_format_value => "lang/hooks/console_format_value",
     lang_hooks_inspect => "lang/hooks/inspect",
     lang_hooks_inspect_cycles => "lang/hooks/inspect_cycles",
+    lang_hooks_inspect_error => "lang/hooks/inspect_error",
     lang_hooks_inspect_layout => "lang/hooks/inspect_layout",
     lang_hooks_inspect_layout_text => "lang/hooks/inspect_layout_text",
     lang_hooks_inspect_quote => "lang/hooks/inspect_quote",
@@ -234,6 +235,7 @@ table! {
     lang_intrinsics => "lang/intrinsics",
     /// The compile-time decorators the compiler acts on (`@inline`, `@intrinsic`; #2203).
     lang_intrinsics_decorators => "lang/intrinsics/decorators",
+    lang_promise_aggregate_error => "lang/promise/aggregate_error",
     lang_proxy => "lang/proxy",
     lang_proxy_array => "lang/proxy/array",
     lang_proxy_array_apply => "lang/proxy/array_apply",

@@ -36,6 +36,23 @@ macro_rules! with_inspect_hooks {
             open_object => lang_hooks_inspect_cycles, "openObject", sig((&mut string, &string, u64, u32) -> bool),
                 lowered, fallback, constructs(Format, Dynamic);
 
+            // inspect_error.velt: an error as Node prints it, checked only where live code prints a
+            // value that may hold one (velt_sema `live_errors.rs`); lowering writes one as any other
+            // object where they are unchecked.
+            /// `(e, cls)`: the first line of the stack of the error `e` of class `cls`, as Node's
+            /// `util.inspect` improves it (`Coded [Error]: boom`).
+            inspect_error_head => lang_hooks_inspect_error, "inspectErrorHead", sig((&Error, &string) -> string),
+                lowered, fallback, constructs(Format, Dynamic);
+            /// Has the error a `cause` to show? (In a program that names one.)
+            inspect_error_has_cause => lang_hooks_inspect_error, "inspectErrorHasCause", sig((&Error) -> bool),
+                lowered, fallback, constructs(Format, Dynamic);
+            /// `(buf, e, depth)`: the error's `[cause]: ...`, its value at depth `depth`.
+            inspect_error_cause => lang_hooks_inspect_error, "inspectErrorCause",
+                sig((&mut string, &Error, u32) -> void), lowered, fallback, constructs(Format, Dynamic);
+            /// `(buf, e)`: the hidden `[stack]` and `[message]` of an error at `%o`'s depth.
+            inspect_error_hidden => lang_hooks_inspect_error, "inspectErrorHidden",
+                sig((&mut string, &Error) -> void), lowered, fallback, constructs(FormatHidden);
+
             // inspect.velt: what `console.log` writes alike for every type (lowering's glue where unchecked).
             /// An object that cannot hold itself: the depth limit, before lowering writes its fields.
             open_plain => lang_hooks_inspect, "openPlain", sig((&mut string, &string, u32) -> bool),

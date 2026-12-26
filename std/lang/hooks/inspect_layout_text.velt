@@ -13,6 +13,7 @@
 
 import {
   atomPush,
+  atomsCount,
   atomsDrop,
   atomsRestore,
   atomsSave,
@@ -141,7 +142,7 @@ export function layoutText(text: string, start: u64, atoms: u64[]): string {
  * reported for it (`inspectAtom`) are used and dropped.
  */
 export function inspectLayoutText(buf: string, start: u64): string {
-  if (fitsAsIs(buf, start)) {
+  if (fitsAsIs(buf, start) && errorsFit(buf, start)) {
     atomsDrop();
     return "";
   }
@@ -150,11 +151,32 @@ export function inspectLayoutText(buf: string, start: u64): string {
 
 /** `inspectLayoutText` for a value at `%o`'s depth (`fitsAsIsHidden`). */
 export function inspectLayoutTextHidden(buf: string, start: u64): string {
-  if (fitsAsIsHidden(buf, start)) {
+  if (fitsAsIsHidden(buf, start) && errorsFit(buf, start)) {
     atomsDrop();
     return "";
   }
   return layoutLong(buf, start, atomsTake());
+}
+
+/**
+ * Does the value `fitsAsIs` found short enough stay so with the two columns more that each error
+ * in it counts (`inspectErrorAtom`)? By its pieces, of which an error has two: no value with
+ * errors that needs its layout is missed, and one with custom inspect text may get it for nothing.
+ */
+function errorsFit(buf: string, start: u64): bool {
+  const n = atomsCount();
+  return n == 0 || (strByteLen(buf) as u64) - start + n * 2 <= FITS;
+}
+
+/**
+ * The first line of an error is at bytes `start..` of the builder `buf`: one piece, and an empty
+ * one after it, which says what it is. Node puts brackets around the stack of an error that has no
+ * call places; Velt leaves them off, and breaks lines where Node does with them.
+ */
+export function inspectErrorAtom(buf: string, start: u64): void {
+  const end = strByteLen(buf) as u64;
+  atomPush(start, end);
+  atomPush(end, end);
 }
 
 /** Text a custom inspect returned is at bytes `start..` of the builder `buf`: one piece. */

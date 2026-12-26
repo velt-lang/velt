@@ -160,7 +160,8 @@ fn every_std_definition_lowering_names_is_a_root() {
     // Names lowering compares the callee of a call with (it compiles such a call its own way),
     // or a value's type with (`RegExpMatch`: its `AnyIndex` reads `at`, a member live with the
     // type's `any` table; `BigInt`: `===` and `typeof` of one, bigint_eq.rs; `RegExpInspect`: what
-    // a live regex's `[INSPECT]()` returns, format_inspect.rs; a foreign loop's `runReady` and
+    // a live regex's `[INSPECT]()` returns, format_inspect.rs; `AggregateError`: the errors one that
+    // is printed shows, format_error.rs; a foreign loop's `runReady` and
     // `letGo`: velt_opt's module_state.rs finds the functions that may hand the module lock over
     // by their calls of them; `sliceWide` and `cutWide`: velt_opt's char_cursor.rs lets a loop
     // keep its cursor across calls of them; `ClientGoneError` and `BodyTooLarge`: the classes of an
@@ -174,6 +175,7 @@ fn every_std_definition_lowering_names_is_a_root() {
         ("std/text/regex/regexp_match", "RegExpMatch"),
         ("std/text/regex/regexp_inspect", "RegExpInspect"),
         ("std/math/bigint", "BigInt"),
+        ("std/lang/promise/aggregate_error", "AggregateError"),
         ("std/lang/hooks/sched_foreign_loop_turn", "runReady"),
         ("std/lang/hooks/sched_foreign_loop", "letGo"),
         ("std/lang/hooks/transfer_watch", "reportHeld"),

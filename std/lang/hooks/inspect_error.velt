@@ -1,0 +1,77 @@
+// velt/lang/hooks (internal): an error as `console.log` and `util.inspect` print it, Node's form
+// without the call places Velt doesn't keep (#4598): the first line of its stack, then its own
+// fields, `[cause]` and an `AggregateError`'s `[errors]` in braces (`Coded [Error]: boom { code:
+// 7 }`). Lowering's glue (`velt_vir` `glue/format_error.rs`) writes the fields and calls these
+// for the rest, where live code prints a value that may hold an error; elsewhere this module is
+// not loaded.
+
+import { containsBytes, endsWithError, ERROR_CAUSE_KIND } from "velt/lang/hooks/error";
+import { hookCall, inspectNested, strByteAt, strByteLen } from "velt/lang/intrinsics";
+import { byteSlice, UNCOUNTED } from "velt/lang/string/byte_slice";
+
+/**
+ * What the text of the error `e` of class `cls` starts with: its stack, which is `name: message`
+ * until one is assigned, with the class where the stack's own name doesn't say it (Node's
+ * `improveStack`): `MyError: m` for a `name` of `Error` or `Coded [Error]: m` where the class's
+ * name doesn't contain it.
+ */
+export function inspectErrorHead(e: Error, cls: string): string {
+  const own = e.stack;
+  // Node writes an error whose stack is gone or empty as `String(e)` does.
+  const stack = own === undefined || own == "" ? e.toString() : own;
+  const name = e.name;
+  if (name == cls || !endsWithError(name) || !startsWithName(stack, name)) {
+    return stack;
+  }
+  const rest = byteSlice(stack, strByteLen(name) as u64, strByteLen(stack) as u64, UNCOUNTED);
+  return containsBytes(cls, name) ? `${cls}${rest}` : `${cls} [${name}]${rest}`;
+}
+
+/** Does `stack` start with `name` as a whole: before its end, a `:` or a line break? */
+function startsWithName(stack: string, name: string): bool {
+  const n = strByteLen(name) as u64;
+  const len = strByteLen(stack) as u64;
+  if (n > len) {
+    return false;
+  }
+  for (let i: u64 = 0; i < n; i++) {
+    if (strByteAt(stack, i) != strByteAt(name, i)) {
+      return false;
+    }
+  }
+  return n == len || strByteAt(stack, n) == 0x3a || strByteAt(stack, n) == 0x0a;
+}
+
+/**
+ * Has the error `e` a `cause` to show: one of its own, not a class's `get cause()`? One given as
+ * `undefined` is as none (JavaScript has the property then): options without a cause look the same.
+ */
+export function inspectErrorHasCause(e: Error): bool {
+  const kind = e[ERROR_CAUSE_KIND];
+  return kind == 2 || (kind == 1 && e.cause !== undefined);
+}
+
+/** The error's `[cause]: ...` (`cause: ...` when assigned), its value at depth `depth`. */
+export function inspectErrorCause(buf: string, e: Error, depth: u32): void {
+  // Each its own append: an argument that is worked out makes a copy of the builder.
+  if (e[ERROR_CAUSE_KIND] == 2) {
+    hookCall("str_append", buf, "cause: ");
+  } else {
+    hookCall("str_append", buf, "[cause]: ");
+  }
+  const cause = e.cause;
+  inspectNested(buf, cause, depth);
+}
+
+/**
+ * The hidden properties every error has, as `%o` shows them; an error made without a message has
+ * no `message` of its own.
+ */
+export function inspectErrorHidden(buf: string, e: Error): void {
+  hookCall("str_append", buf, "[stack]: [Getter/Setter]");
+  const message = e.message;
+  if (message != "") {
+    hookCall("str_append", buf, ", [message]: ");
+    hookCall("inspect_str", buf, message);
+  }
+}

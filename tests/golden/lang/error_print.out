@@ -1,0 +1,24 @@
+Error: boom
+TypeError: x RangeError: r 3
+MyError: x
+Coded [Error]: boom { code: 7 }
+Named!: n
+AppError: a
+Two [TypeError]: t { a: 1, b: 's', o: { k: [ 1, 2 ] } }
+Hidden [Error]: h
+Error Error MyError Coded [Error] { code: 7 }
+Error: it's "q", { a: [1], b }
+{ e: Error: boom, n: 1 }
+{ e: Coded [Error]: it's { a: 1, b } { code: 7 }, n: 1 }
+[ Error: a, MyError: b ]
+Map(1) { 'k' => Error: m }
+Set(1) { Coded [Error]: m { code: 7 } }
+{ a: { b: { c: Error: d } } }
+{ a: { b: { c: [Coded] } } }
+{ a: { b: { c: [Object] } } }
+{ a: { b: Two [TypeError]: t { a: 1, b: 's', o: [Object] } } }
+Late: late
+Coded [TypeError]: x { code: 7 }
+Coded [Error]: held { code: 7 }
+MyError: caught
+{ e: MyError: caught }

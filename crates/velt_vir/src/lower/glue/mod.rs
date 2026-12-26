@@ -69,6 +69,7 @@ mod eq_objects;
 mod eq_strings;
 mod format;
 mod format_array;
+mod format_error;
 mod format_inspect;
 mod format_iterator;
 mod format_map;

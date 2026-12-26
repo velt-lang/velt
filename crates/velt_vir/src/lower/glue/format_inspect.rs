@@ -36,41 +36,7 @@ impl FnLower<'_, '_> {
         m: DefId,
         depth: &Operand,
     ) {
-        // The method is user code: what it prints is numbered on its own (std's `inspectSave`),
-        // with custom inspect pieces of its own (`inspectAtomsSave`).
-        let saved = hooks::inspect_save(self).map(|save| save.emit(self).op());
-        let atoms = hooks::inspect_atoms_save(self).map(|save| save.emit(self).op());
-        // A panic of the method that the program catches restores both on its way out (#3558):
-        // the floor of the pieces' stack would stay raised, and the stack's block never go.
-        let key = self.temp(Ty::Bool);
-        let (s, a) = (saved.clone(), atoms.clone());
-        let restore: crate::lower::cleanup::Awaited = std::rc::Rc::new(move |lw| {
-            if let Some(r) = a
-                .clone()
-                .and_then(|s| hooks::inspect_atoms_restore(lw, ty::U64::arg(s)))
-            {
-                _ = r.emit(lw);
-            }
-            if let Some(r) = s
-                .clone()
-                .and_then(|s| hooks::inspect_restore(lw, ty::U64::arg(s)))
-            {
-                _ = r.emit(lw);
-            }
-        });
-        self.push_scope(crate::lower::ScopeKind::Temps);
-        self.own_run(key, restore.clone(), restore);
-        let (res, rty) = self.call_hook(m, obj, ty, None);
-        self.take_run(key);
-        self.pop_scope();
-        if let Some(restore) =
-            atoms.and_then(|s| hooks::inspect_atoms_restore(self, ty::U64::arg(s)))
-        {
-            _ = restore.emit(self);
-        }
-        if let Some(restore) = saved.and_then(|s| hooks::inspect_restore(self, ty::U64::arg(s))) {
-            _ = restore.emit(self);
-        }
+        let (res, rty) = self.inspect_user_code(|lw| lw.call_hook(m, obj, ty, None));
         let (name, base) = self.inspect_name(ty, m);
         if let Some(kind) = self.std_iterator_inspect(m) {
             self.format_std_iterator(buf, &res, rty, kind, depth);
@@ -213,6 +179,46 @@ impl FnLower<'_, '_> {
             self.format_nested(buf, &res, rty, depth);
         }
         self.drop_glue(res, rty);
+    }
+
+    /// `call`, which runs code of the program during a print: a custom inspect, an error's getter.
+    pub(super) fn inspect_user_code<R>(&mut self, call: impl FnOnce(&mut Self) -> R) -> R {
+        // What it prints is numbered on its own (std's `inspectSave`),
+        // with custom inspect pieces of its own (`inspectAtomsSave`).
+        let saved = hooks::inspect_save(self).map(|save| save.emit(self).op());
+        let atoms = hooks::inspect_atoms_save(self).map(|save| save.emit(self).op());
+        // A panic of the code that the program catches restores both on its way out (#3558):
+        // the floor of the pieces' stack would stay raised, and the stack's block never go.
+        let key = self.temp(Ty::Bool);
+        let (s, a) = (saved.clone(), atoms.clone());
+        let restore: crate::lower::cleanup::Awaited = std::rc::Rc::new(move |lw| {
+            if let Some(r) = a
+                .clone()
+                .and_then(|s| hooks::inspect_atoms_restore(lw, ty::U64::arg(s)))
+            {
+                _ = r.emit(lw);
+            }
+            if let Some(r) = s
+                .clone()
+                .and_then(|s| hooks::inspect_restore(lw, ty::U64::arg(s)))
+            {
+                _ = r.emit(lw);
+            }
+        });
+        self.push_scope(crate::lower::ScopeKind::Temps);
+        self.own_run(key, restore.clone(), restore);
+        let res = call(self);
+        self.take_run(key);
+        self.pop_scope();
+        if let Some(restore) =
+            atoms.and_then(|s| hooks::inspect_atoms_restore(self, ty::U64::arg(s)))
+        {
+            _ = restore.emit(self);
+        }
+        if let Some(restore) = saved.and_then(|s| hooks::inspect_restore(self, ty::U64::arg(s))) {
+            _ = restore.emit(self);
+        }
+        res
     }
 
     /// The tag after an array-like custom inspect's name and length, and its text past the depth
