@@ -227,6 +227,14 @@ Hashing an object type or an array as a `Map` key counts it, so its pointer is t
 wherever the map moves it. Granularity is per type: one share of `T[]` anywhere counts every
 `T[]` of the program.
 
+An object literal given straight to a function that doesn't keep it is the exception to the heap: its
+box, count and all, is made in the caller's frame (`frame_literals.rs`, #7470), so that an options
+object costs no block because of code far from the call. Whether a function keeps a parameter is asked
+of the checked program (`kept_params.rs`): it may only read and write the object's fields, test it for
+`null`, and give it to functions that don't keep it either. The count starts at 2, so no release in
+the call is the last one; the caller drops the fields at the end of the statement. Not in `velt dev`,
+where an edit may give the caller a version of the function that keeps the object.
+
 **Why the count lives at `-8`:** a pointer to a boxed value is exactly the pointer the borrow
 ABI passes for an inline value (`&T`). Borrowed parameters, `this`, glue functions and externs
 taking `T*` work unchanged; only owning storage (locals, fields, elements, captures, results)
@@ -427,7 +435,8 @@ reaches it through one of the places above, never through a runtime hook of its 
   the transfer ends, a closure in it that changes a captured variable, itself or through a
   closure it captured, panics while the task that made it still holds the closure or the variable
   (`Program::closure_changes`, velt_vir `lower/glue/closure_left.rs`). Held is enough, also where
-  the task doesn't use it again. A change is also one a captured object's method makes (`m.set(k, v)`),
+  the task doesn't use it again. A variable the closure alone owns lies in its environment: then it is
+  the closure that is asked about. A change is also one a captured object's method makes (`m.set(k, v)`),
   unless the analysis saw the closure cross. A plain closure in what the program gives its own `spawn`
   isn't reported at a place whose type says that there is a function, nor is one in what it puts in
   `shared(...)`: these are copies by design. One reached through an `any` or `unknown` is, whatever

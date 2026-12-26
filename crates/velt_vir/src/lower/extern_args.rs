@@ -188,13 +188,16 @@ impl super::Cx<'_> {
             return vec![];
         }
         // Where the types whose instances are one value are written.
-        let span = (self.hir.arg_free_generic_fns().all())
-            .filter_map(|d| match self.hir.def(*d) {
-                hir::Def::Interface(i) => Some(i.span),
-                _ => None,
-            })
-            .min_by_key(|s| (s.file, s.lo))
-            .unwrap_or(velt_common::Span::DUMMY);
+        let span = (self
+            .hir
+            .arg_free_generic_fns()
+            .all(super::record::between()))
+        .filter_map(|d| match self.hir.def(*d) {
+            hir::Def::Interface(i) => Some(i.span),
+            _ => None,
+        })
+        .min_by_key(|s| (s.file, s.lo))
+        .unwrap_or(velt_common::Span::DUMMY);
         vec![velt_common::Diagnostic::error(
             "a function of this generic function type names a type-level form its call's type arguments don't evaluate: a value of the type at other type arguments is not supported yet (#943)",
             span,

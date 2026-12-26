@@ -395,8 +395,7 @@ impl FnCx<'_, '_> {
                 // it, with Node's `TypeError`, a runtime fault a `catch` here takes, also one
                 // typed by what its `try` throws (`expr::catch_any`). So may a key with only a
                 // getter.
-                let objects = &self.cx.objects;
-                let added = !objects.brands.added.is_empty();
+                let added = self.cx.adds_props();
                 if self.may_refuse_writes() || added {
                     self.note_frozen_fault();
                 }

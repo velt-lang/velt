@@ -28,6 +28,7 @@ const stay: Node2[] = [];
 
 function grow(): void {
   const p = new Node2();
+  p.next = stay.at(0) ?? null;
   stay.push(p);
   stay.push(p);
   stay.pop();

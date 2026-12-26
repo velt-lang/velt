@@ -25,6 +25,13 @@ pub(super) enum FnKey {
 }
 
 impl Cx<'_> {
+    /// Does the closure type `ty` implement an interface: is it a generic function value's?
+    pub(super) fn implements(&self, ty: TyId) -> bool {
+        super::record::answer("implements", ty, |o| {
+            self.hir.all_impls(o).iter().any(|i| i.ty == ty)
+        })
+    }
+
     /// The key of a function type, or of a generic function value's interface type (`None` for
     /// a generic closure's own type: its values are those of its interface type).
     pub(super) fn fn_key(&self, ty: TyId) -> Option<FnKey> {
@@ -32,7 +39,7 @@ impl Cx<'_> {
             TyKind::FnPtr {
                 params, ret, rest, ..
             } => Some(FnKey::Fixed(params, ret, rest)),
-            TyKind::Closure(_) if self.hir.all_impls().iter().any(|i| i.ty == ty) => None,
+            TyKind::Closure(_) if self.implements(ty) => None,
             TyKind::Closure(d) => {
                 let f = self.fn_def(d);
                 let params = f.params.iter().map(|p| p.ty).collect();
