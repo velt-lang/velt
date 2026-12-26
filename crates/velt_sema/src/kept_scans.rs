@@ -153,6 +153,48 @@ pub(crate) fn each<R: Send + Sync + 'static>(
     map(what, &work, |&(i, m, ())| f(i, m))
 }
 
+/// What a scan is told, known by its `Debug` text: for types that compare no other way.
+#[derive(Clone)]
+pub(crate) struct Told<T> {
+    pub told: T,
+    text: String,
+}
+
+impl<T: std::fmt::Debug> Told<T> {
+    pub(crate) fn new(told: T) -> Told<T> {
+        let text = format!("{told:?}");
+        Told { told, text }
+    }
+}
+
+impl<T> PartialEq for Told<T> {
+    fn eq(&self, other: &Told<T>) -> bool {
+        self.text == other.text
+    }
+}
+
+/// `change` made to the trees of `modules` at the indices of `told`, in place, each with what it is
+/// told: a reload hands on the tree it made of the same one, told the same, the last time.
+pub(crate) fn change<T: std::fmt::Debug + Clone + Send + Sync + 'static>(
+    what: &'static str,
+    modules: &mut [SourceModule],
+    told: Vec<(usize, T)>,
+    change: impl Fn(&mut ast::Module, &T) + Sync,
+) {
+    let work: Vec<_> = (told.into_iter())
+        .map(|(i, t)| (i, &modules[i], Told::new(t)))
+        .collect();
+    let made = map(what, &work, |(_, m, t)| {
+        let mut ast = (*m.ast).clone();
+        change(&mut ast, &t.told);
+        m.with_ast(ast)
+    });
+    let at: Vec<usize> = work.iter().map(|w| w.0).collect();
+    for (i, m) in at.into_iter().zip(made) {
+        modules[i] = (*m).clone();
+    }
+}
+
 /// `modules` with those a rewrite made another in their place, or `None` when it changed none.
 pub(crate) fn rewritten<'a>(
     modules: &[SourceModule],
