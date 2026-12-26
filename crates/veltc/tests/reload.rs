@@ -236,8 +236,7 @@ fn run_case_with(
     Ok(dev.map(|d| d.transcript()).unwrap_or_default())
 }
 
-/// Std's prebuilt hook library is linked beside the program, and the first save after it is there is
-/// built cold to take it (veltc `prebuilt_jit.rs`). Without it, for a test of which saves are.
+/// Without std's prebuilt hook library: the first save after its link is built cold to take it.
 const NO_LIBRARY: (&str, &str) = ("VELT_PREBUILT_HOOKS", "0");
 
 /// A server's body edit is checked from the kept check and swapped in.
