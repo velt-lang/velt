@@ -54,13 +54,18 @@ struct Late {
 /// of the program, with the code that makes each.
 pub(super) fn check_captured(
     cx: &mut Ctx,
-    holders: &Holders,
+    holders: &mut Holders,
     (lits, uses, fed): (&Rc<Literals>, &Rc<Uses>, Rc<Option<FxHashSet<Field>>>),
     entry: Option<DefId>,
-    installs: &[(Code, Span)],
+    (installs, first): (&[(Code, Span)], Span),
 ) {
     let leads: Vec<_> = (installs.iter()).map(|&i| holders.leads(uses, i)).collect();
-    for (d, list) in holders.by_body() {
+    let mut bodies = holders.by_body();
+    bodies.reverse();
+    let mut seen: FxHashSet<(DefId, LocalId)> = (bodies.iter())
+        .flat_map(|(d, l)| l.iter().map(|h| (*d, h.local)))
+        .collect();
+    while let Some((d, list)) = bodies.pop() {
         if !app_fn(cx, d) {
             continue;
         }
@@ -137,8 +142,19 @@ pub(super) fn check_captured(
             };
             let mut late: Vec<Late> = vec![];
             for (local, site) in sites {
+                // The call that leads to the install: what it changes, before or after, is said by
+                // the body it runs. A function it is given changes what it captured on the workers.
+                if spans.contains(&site.span) {
+                    for (k, h) in holders.given_on(cx, &f, site.span, local) {
+                        if seen.insert((k, h.local)) {
+                            bodies.push((k, vec![h]));
+                        }
+                    }
+                    continue;
+                }
                 let within = innermost(cx, Code::Fn(d), &f, site.span);
-                let why = match before.late(cx, within, site.span) {
+                let ty = f.body.locals[local.0 as usize].ty;
+                let why = match before.late(cx, within, (site.span, ty)) {
                     None if site.view => None,
                     None => continue,
                     Some(why) => why,
@@ -151,7 +167,7 @@ pub(super) fn check_captured(
                     }),
                 }
             }
-            let at = through.first().map_or(installs[0].1, |&i| installs[i].1);
+            let at = through.first().map_or(first, |&i| installs[i].1);
             for x in late {
                 report(cx, &f, x, at);
             }

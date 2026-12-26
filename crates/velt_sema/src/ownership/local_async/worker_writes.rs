@@ -197,11 +197,11 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
     }
     let e1: FxHashSet<DefId> = order.into_iter().collect();
     let app = app.unwrap_or_else(|| run_by_program(cx, &isolate, &roots, (&lits, &uses)));
-    // One the workers' code makes itself is of a call there, unless one of `main`'s gets there too.
+    // One the workers' code makes itself is of a call there, unless it is known to be installed.
     let ran: FxHashSet<DefId> = isolate.fns.iter().copied().collect();
     let made_there = |d: &DefId| holds.parents().get(d).is_some_and(|p| ran.contains(p));
     let copied: Vec<DefId> = (isolate.fns.iter().copied())
-        .filter(|d| !made_there(d) || holds.on_worker(cx, *d))
+        .filter(|d| !made_there(d) || roots.contains(d) || holds.installed(*d))
         .collect();
     let installed = super::worker_late::Installed {
         copied: &copied,

@@ -454,6 +454,11 @@ impl Holds {
         &self.confined.parents
     }
 
+    /// Is function `g` known to be installed, or captured by one that is?
+    pub(super) fn installed(&self, g: DefId) -> bool {
+        self.own.ids.contains(&g)
+    }
+
     /// May a worker find the program's function `g`?
     pub(super) fn on_worker(&self, cx: &mut Ctx, g: DefId) -> bool {
         self.own.ids.contains(&g) || self.found_by_type(cx, g)

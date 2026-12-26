@@ -46,6 +46,7 @@ use super::module_installs::initializer;
 use super::reach::constructor;
 use super::settled::asking;
 use super::targets::{held_adts, Literals};
+use super::types;
 use super::worker_awaits::{call_at, held_calls, Call, Held, HeldCalls, Mode};
 use super::worker_callbacks::{named_fn, only_stores};
 use super::worker_captured::check_captured;
@@ -92,7 +93,7 @@ pub(super) fn check_late_writes(
     let workers: FxHashSet<DefId> = (isolate.fns.iter().copied())
         .filter(|d| !installed.app.contains(d))
         .collect();
-    let holders = Holders::find(
+    let mut holders = Holders::find(
         cx,
         (lits, &uses),
         (installed.copied, &workers),
@@ -117,7 +118,7 @@ pub(super) fn check_late_writes(
     if !bodies.is_empty() {
         let installs = installs(cx, spans);
         let walks = (lits, &uses, fed.clone());
-        check_captured(cx, &holders, walks, entry, &installs);
+        check_captured(cx, &mut holders, walks, entry, (&installs, spans[0]));
     }
     if read.is_empty() && entry_reads.is_empty() {
         return;
@@ -161,7 +162,8 @@ pub(super) fn check_late_writes(
         sites.retain(|s| read.contains(&s.0));
         for (slot, site) in sites {
             let within = innermost(cx, code, &f, site.span);
-            let late = match before.late(cx, within, site.span) {
+            let ty = cx.global(slot).map_or(cx.ty.void, |g| g.ty);
+            let late = match before.late(cx, within, (site.span, ty)) {
                 None if site.view => None,
                 None => continue,
                 Some(why) => why,
@@ -286,6 +288,7 @@ pub(super) struct Before {
     shown: FxHashSet<(Code, Option<Mode>)>,
     /// What each function given a variable's value runs.
     reached: FxHashMap<Vec<DefId>, Rc<Vec<DefId>>>,
+    memo: Memo,
 }
 
 impl Before {
@@ -307,6 +310,7 @@ impl Before {
             caught: FxHashMap::default(),
             shown: FxHashSet::default(),
             reached: FxHashMap::default(),
+            memo: asking(lits),
         }
     }
 
@@ -321,9 +325,14 @@ impl Before {
         spans.iter().map(at).min().unwrap_or(0)
     }
 
-    /// May the change at `at` in `code` be made after the install? The place that is why, if
-    /// it is not the change itself.
-    pub(super) fn late(&mut self, cx: &mut Ctx, code: Code, at: Span) -> Option<Option<Why>> {
+    /// May the change at `at` in `code`, of a value of type `ty`, be made after the install? The place
+    /// that is why, if it is not the change itself.
+    pub(super) fn late(
+        &mut self,
+        cx: &mut Ctx,
+        code: Code,
+        (at, ty): (Span, TyId),
+    ) -> Option<Option<Why>> {
         let f = body(cx, code)?;
         let (runs, from) = place(&f, at);
         let here = || from.map(|s| why(s, "this runs it, after the install"));
@@ -331,7 +340,7 @@ impl Before {
             if self.slot_runs_late(cx, g, runs) {
                 return Some(here());
             }
-            return self.handed(cx, (code, &f), at, runs).map(Some);
+            return self.handed(cx, (code, &f), (at, ty), runs).map(Some);
         }
         match self.cuts.get(&code) {
             Some(&cut) if runs >= cut => return Some(here()),
@@ -345,7 +354,7 @@ impl Before {
                 }
             }
         }
-        self.handed(cx, (code, &f), at, runs).map(Some)
+        self.handed(cx, (code, &f), (at, ty), runs).map(Some)
     }
 
     /// May the initializer of module variable `g` run its part at `at` after the install? Those of
@@ -503,7 +512,7 @@ impl Before {
         &mut self,
         cx: &mut Ctx,
         (code, f): (Code, &FnDef),
-        at: Span,
+        (at, root): (Span, TyId),
         runs: u32,
     ) -> Option<Why> {
         let mut calls = CallsAt(at, vec![]);
@@ -558,7 +567,7 @@ impl Before {
             };
             for &g in fns.iter() {
                 let Some(i) = cx.try_fn(g) else { continue };
-                if cx.modules[i.module].is_std || i.modified_params | i.modified_captures == 0 {
+                if cx.modules[i.module].is_std || !self.may_change(cx, g, root) {
                     continue;
                 }
                 if let Some(w) = self.up(cx, Code::Fn(g), None, Some(&handed)) {
@@ -567,6 +576,37 @@ impl Before {
             }
         }
         None
+    }
+
+    /// Does function `g` change something it is given or captured that may be, or hold, a part of a
+    /// value of type `root`?
+    fn may_change(&mut self, cx: &mut Ctx, g: DefId, root: TyId) -> bool {
+        let i = cx.fn_info(g);
+        let (params, captures) = (i.modified_params, i.modified_captures);
+        if params | captures == 0 {
+            return false;
+        }
+        let Some(Def::Fn(f)) = &cx.defs[g.0 as usize] else {
+            return true;
+        };
+        let own: Vec<TyId> = (f.params.iter().skip(f.captures.len()))
+            .map(|p| p.ty)
+            .collect();
+        let held: Vec<TyId> = (f.captures.iter())
+            .map(|c| f.body.locals[c.inner.0 as usize].ty)
+            .collect();
+        if own.len() > 64 || held.len() > 64 {
+            return true;
+        }
+        let of = |ts: Vec<TyId>, bits: u64| {
+            (ts.into_iter().enumerate())
+                .filter(move |(i, _)| bits & (1 << i) != 0)
+                .map(|(_, t)| t)
+        };
+        let changed: Vec<TyId> = of(own, params).chain(of(held, captures)).collect();
+        (changed.into_iter()).any(|t| {
+            types::fn_like(cx, t) || super::passed::handed(cx, root, t, &mut self.memo).is_some()
+        })
     }
 
     /// Which calls of `code` are awaited (`super::worker_awaits`); `None` where nothing can be.

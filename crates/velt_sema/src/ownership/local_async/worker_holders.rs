@@ -341,12 +341,15 @@ impl<'a> Holders<'a> {
                 }
             }
         }
-        let kept = self.kept(cx, d, x.local);
-        for &l in &kept.locals {
-            self.add(cx, d, l, false);
-        }
-        for &g in &kept.slots {
-            self.add_slot(cx, g);
+        // What a function is put in says nothing of what it captured.
+        if !types::fn_like(cx, ty) {
+            let kept = self.kept(cx, d, x.local);
+            for &l in &kept.locals {
+                self.add(cx, d, l, false);
+            }
+            for &g in &kept.slots {
+                self.add_slot(cx, g);
+            }
         }
         if let Some(c) = f.captures.iter().find(|c| c.inner == x.local) {
             if let Some(&p) = self.parents.get(&d) {
@@ -412,6 +415,46 @@ impl<'a> Holders<'a> {
         for (c, e) in self.by_value.get(&d).into_iter().flatten() {
             if let E::Call { args, .. } = &e.kind {
                 out.extend(args.get(i).map(|a| (Some(*c), a.clone())));
+            }
+        }
+        out
+    }
+
+    /// The parameters that the call at `at` in body `f` gives what variable `l` holds: of the
+    /// functions it runs, but for what a function value captured.
+    pub(super) fn given_on(
+        &mut self,
+        cx: &mut Ctx,
+        f: &FnDef,
+        at: Span,
+        l: LocalId,
+    ) -> Vec<(DefId, Holder)> {
+        let mut calls = CallsAt(at, vec![]);
+        walk::block(&f.body.block, &mut calls);
+        let has = FxHashSet::from_iter([l]);
+        let mut out = vec![];
+        for c in calls.1 {
+            let (E::Call { args, .. } | E::New { args, .. }) = &c.kind else {
+                continue;
+            };
+            let Some((fns, before)) = self.callees(cx, &c) else {
+                continue;
+            };
+            for (i, a) in args.iter().enumerate() {
+                if types::fn_like(cx, a.ty) || !self.names(cx, a, &has) {
+                    continue;
+                }
+                for &k in &fns {
+                    if let Some(local) = self.param(cx, k, i + before) {
+                        out.push((
+                            k,
+                            Holder {
+                                local,
+                                itself: true,
+                            },
+                        ));
+                    }
+                }
             }
         }
         out
