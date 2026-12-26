@@ -29,7 +29,12 @@ impl FnLower<'_, '_> {
                 ScopeKind::Uncaught => Some(None),
                 _ => None,
             });
-        if let Some(None) = handler {
+        let to = match handler {
+            Some(None) => return self.uncaught_error(err, from),
+            Some(Some((_, _, _, ty))) => Some(ty),
+            None => self.throws,
+        };
+        if self.of_own_collection(from, to) {
             return self.uncaught_error(err, from);
         }
         if let Some(Some((depth, handler, slot, ty))) = handler {
@@ -103,6 +108,20 @@ impl FnLower<'_, '_> {
         self.emit_exit(0, Some(carried));
         self.restore_throw_loc(saved);
         self.error_return();
+    }
+
+    /// Is `from` an error only a program's override of a method of `Map` or `Set` throws, in a std
+    /// function that calls the method on a collection of its own? By the method's type the call may
+    /// throw it, but no override runs, and `to`, where errors go here, leaves it out (velt_common
+    /// `calls_own_collection`).
+    fn of_own_collection(&mut self, from: TyId, to: Option<TyId>) -> bool {
+        let std = matches!(self.cx.cur_def.map(|d| self.cx.hir.def(d)), Some(hir::Def::Fn(f))
+            if f.name.starts_with("std/"));
+        std && !to.is_some_and(|t| self.takes_error(t, from))
+            && self.cx.hir.all_defs().iter().any(|d| {
+                matches!(d, hir::Def::Fn(f) if f.throws == Some(from)
+                    && velt_common::std_modules::is_collection_method(&f.name))
+            })
     }
 
     /// An error that leaves a module state initializer (`ScopeKind::Uncaught`): print

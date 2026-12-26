@@ -446,6 +446,35 @@ pub const PROXY_MODULES: [&str; 6] = [
     "std/lang/hooks/any_walker",
 ];
 
+/// The files that implement `Record`, whose `Map`s are all of std's own making: a record's entries,
+/// symbol keys and accessors.
+const RECORD_FILES: [&str; 3] = [
+    "std/prelude/record",
+    "std/lang/record/",
+    "std/lang/hooks/record",
+];
+
+/// The std files a program gives a `Map` or `Set` of types they name themselves (`spawn`'s `env`).
+const TAKES_COLLECTIONS: [&str; 1] = ["std/process/child/"];
+
+/// Is `name`, a function's qualified name, a method of `Map` or `Set`?
+pub fn is_collection_method(name: &str) -> bool {
+    ["std/prelude/map::Map.", "std/collections/set::Set."]
+        .iter()
+        .any(|c| name.starts_with(c))
+}
+
+/// Does the std module `at` call `callee` on a collection std made itself, never on one of a subclass
+/// of the program, whose override's errors `callee` counts too (velt_sema `throw_src`; #7501)?
+/// `concrete`: the collection's types are named there, not type parameters. A program's collection
+/// comes to std as a `Map<K, V>` of any types, but in [`TAKES_COLLECTIONS`]; a record's entries are
+/// std's own whatever their types.
+pub fn calls_own_collection(at: &str, callee: &str, concrete: bool) -> bool {
+    let holds = |files: &[&str]| files.iter().any(|f| at.starts_with(f));
+    is_collection_method(callee)
+        && (holds(&RECORD_FILES) || (concrete && !holds(&TAKES_COLLECTIONS)))
+}
+
 /// The array methods a proxy of an array runs generically (std/lang/proxy/array_names.velt's
 /// `arrayMethodName`): a call `o.m(args)` through `any` with one of these names throws what
 /// `[PROXY_GET]` and `[PROXY_ARRAY_CALL]` throw (sema `proxy.rs`, lowering's

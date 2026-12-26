@@ -104,9 +104,29 @@ impl<'a, 'm> FnCx<'a, 'm> {
             self.note_any_off();
             return;
         }
+        if self.of_own_collection(&s) {
+            return;
+        }
         match self.f.tries.last_mut() {
             Some(t) => t.push(s),
             None => self.f.uncaught.push(s),
         }
+    }
+
+    /// A call by std of a method of a `Map` or `Set` it made itself: none of the overrides a program's
+    /// subclass gives the method runs there, so what they throw isn't thrown.
+    fn of_own_collection(&self, s: &ThrowSrc) -> bool {
+        let ThrowSrc::Call(d, targs, _) = s else {
+            return false;
+        };
+        if !self.cx.scopes[self.module].is_std {
+            return false;
+        }
+        let concrete = !targs.iter().any(|&t| self.cx.ty.mentions_param(t));
+        velt_common::std_modules::calls_own_collection(
+            self.cx.modules[self.module].path.as_str(),
+            &self.cx.fn_info(*d).name,
+            concrete,
+        )
     }
 }
