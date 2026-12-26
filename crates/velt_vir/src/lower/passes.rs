@@ -60,6 +60,7 @@ struct Handed {
     reassigned_slots: Option<rustc_hash::FxHashSet<hir::DefId>>,
     fn_writes: Option<super::write_effects::FnWrites>,
     can_throw: Option<std::rc::Rc<super::can_throw::CanThrow>>,
+    counted_missed: std::collections::BTreeSet<hir::DefId>,
 }
 
 impl Handed {
@@ -74,6 +75,7 @@ impl Handed {
             reassigned_slots: cx.reassigned_slots.take(),
             fn_writes: cx.fn_writes.take(),
             can_throw: cx.can_throw.take(),
+            counted_missed: std::mem::take(&mut cx.counted_missed),
         }
     }
 
@@ -87,6 +89,7 @@ impl Handed {
         cx.reassigned_slots = self.reassigned_slots;
         cx.fn_writes = self.fn_writes;
         cx.can_throw = self.can_throw;
+        cx.counted_missed = self.counted_missed;
         self.locs
     }
 }
@@ -265,6 +268,17 @@ pub(super) fn lower_program_kept<'h>(
             // those left unversioned are versioned.
             cx.version_deferred();
         }
+        if cx.count_missed() {
+            // Of a finite set, the program's functions: each such pass counts one more of them.
+            again(pass, "a function throws that was found not to");
+            if next == counted {
+                record::stop();
+            }
+            handed = Handed::take(&mut cx);
+            types = cx.types;
+            counted = next;
+            continue;
+        }
         if profile {
             let kind = if facts_only { "facts only" } else { "whole" };
             let (n, t) = (cx.versioned, view_unswitch::plain::take_terms());
@@ -340,6 +354,7 @@ pub(super) fn lower_program_kept<'h>(
             cx.unfreeze_module_reach();
             let seed = want_seed.then(|| cx.seed(&next));
             let types_now = cx.types.clone();
+            let missed = cx.counted_missed.clone();
             let sched = (cx.sched_steps, !cx.sched_observers.is_empty());
             // A pass that left the steps out for what an earlier one had found of the program,
             // and that finds something observing them: lowered again with them.
@@ -357,6 +372,7 @@ pub(super) fn lower_program_kept<'h>(
                 again(pass, "something observes the await steps left out");
                 (no_await_steps, steps_guessed, may_guess_steps) = (false, false, false);
                 types = types_now;
+                handed.counted_missed = missed;
                 counted_passes += 1;
                 continue;
             }
@@ -365,6 +381,7 @@ pub(super) fn lower_program_kept<'h>(
                 again(pass, "nothing observes its await steps");
                 no_await_steps = true;
                 types = types_now;
+                handed.counted_missed = missed;
                 counted_passes += 1;
                 continue;
             }
@@ -378,6 +395,7 @@ pub(super) fn lower_program_kept<'h>(
                 again(pass, "nothing observes the entry's await steps");
                 entry_no_steps = true;
                 types = types_now;
+                handed.counted_missed = missed;
                 counted_passes += 1;
                 continue;
             }

@@ -1,0 +1,28 @@
+// A caught `Error` where one of its classes is expected: the message names the ways out.
+class A extends Error {
+  code: number = 1;
+}
+class B extends Error {
+  at: string = "b";
+}
+
+function which(e: A | B): string {
+  return e instanceof A ? `A ${e.code}` : `B ${e.at}`;
+}
+
+function one(e: A): number {
+  return e.code;
+}
+
+function fail(n: number): void {
+  if (n > 0) throw new A("a");
+  throw new B("b");
+}
+
+try {
+  fail(1);
+} catch (e) {
+  console.log(which(e));
+  const both: A | B = e;
+  console.log(one(e), both);
+}

@@ -138,6 +138,8 @@ mod caller_aliases;
 mod caller_stores;
 mod callers_own;
 mod can_throw;
+#[cfg(test)]
+pub(crate) use can_throw::ignoring_errors_of;
 mod cell_fields;
 mod cells;
 mod cfg;
@@ -444,6 +446,9 @@ struct FnLower<'c, 'h> {
     /// What the function's type says it throws where it doesn't (can_throw/): thrown after all, it
     /// would be lost.
     never_throws: Option<TyId>,
+    /// `Cx::user_site` where this function's code starts: the code that asked for it first, no
+    /// place of its own.
+    asked_from: velt_common::Span,
     /// Shared `panic("division by zero")` blocks per panic location, built in `finish` if
     /// anything jumps to them.
     div_zero_bbs: Vec<(Option<SrcLoc>, BlockId)>,

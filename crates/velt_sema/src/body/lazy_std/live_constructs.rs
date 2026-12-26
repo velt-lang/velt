@@ -617,6 +617,9 @@ fn held(cx: &mut Ctx, t: TyId, insts: &Insts) -> Option<Vec<TyId>> {
         TyKind::Dyn(..) => cx.lazy.dyn_held.iter().copied().collect(),
         TyKind::Array(e) | TyKind::Option(e, _) | TyKind::Shared(e) => vec![e],
         TyKind::Tuple(es) => es,
+        // Of generic code, whose instances are live types of their own: the `Error` it may be
+        // rejected with is theirs too, as its value is.
+        TyKind::Promise(a, _) if cx.ty.mentions_param(a) => vec![a],
         TyKind::Map(a, b) | TyKind::Result(a, b) | TyKind::Promise(a, b) => vec![a, b],
         TyKind::Adt(d, args) => {
             if let Some(members) = cx.union_members(t) {

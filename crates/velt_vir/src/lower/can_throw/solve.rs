@@ -1,5 +1,7 @@
 //! The answers of a program, by what calls what.
 
+use std::collections::BTreeSet;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::std_hooks::{hook_index, HOOKS};
 use velt_sema::hir::{self, Def, DefId, Mentions, Program, TyId, TyKind, TyTable};
@@ -104,8 +106,8 @@ impl<'p, 't> Solver<'p, 't> {
         }
     }
 
-    pub(super) fn solve(mut self) -> CanThrow {
-        self.read();
+    pub(super) fn solve(mut self, missed: &BTreeSet<DefId>) -> CanThrow {
+        self.read(missed);
         self.find_by();
         self.find_made();
         self.edges();
@@ -133,7 +135,7 @@ impl<'p, 't> Solver<'p, 't> {
     }
 
     /// What each body has.
-    fn read(&mut self) {
+    fn read(&mut self, missed: &BTreeSet<DefId>) {
         let p = self.p;
         let traps = p.proxy_field_errors && p.types.one_error.is_some();
         for (i, def) in p.defs.iter().enumerate() {
@@ -156,7 +158,7 @@ impl<'p, 't> Solver<'p, 't> {
                         .flatten()
                         .is_some_and(velt_common::std_hooks::prebuilt::entry_module);
                     let mut raw = vec![];
-                    let found = self.body(Node::Fn(d), |w| {
+                    let mut found = self.body(Node::Fn(d), |w| {
                         w.traps = traps;
                         w.block(&f.body.block);
                         raw = std::mem::take(&mut w.raw);
@@ -165,6 +167,13 @@ impl<'p, 't> Solver<'p, 't> {
                         if !self.out.raw.contains(&t) {
                             self.out.raw.push(t);
                         }
+                    }
+                    #[cfg(test)]
+                    if super::missing::ignored(&f.name) {
+                        found.clear();
+                    }
+                    if missed.contains(&d) {
+                        found.push(Source::Always);
                     }
                     if f.is_async || f.is_generator {
                         // Its errors are its promise's or its generator's, whose types say so.
@@ -725,12 +734,14 @@ impl<'p, 't> Solver<'p, 't> {
 }
 
 /// The functions of std that lowering calls at places of its own choosing (a function's start and
-/// its ways out, a loop's version), where no error can go anywhere.
+/// its ways out, a loop's version), where no error can go anywhere; and the bytes C is given of a
+/// `CString`, which is asked to be no proxy first (c_call.rs).
 const BARE_CALLS: &[&str] = &[
     super::super::epoch_sections::PIN,
     super::super::epoch_sections::UNPIN,
     super::super::tuple_view::VIEWS_LIVE,
     velt_common::std_hook!(view_cold),
+    velt_common::std_hook!(ffi_c_string_bytes),
 ];
 
 /// Does a call of `d` throw nothing by itself: is it a generator, whose errors come out of its

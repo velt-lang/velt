@@ -6,6 +6,7 @@ use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use super::in_keys::InKey;
+use super::thrown_values::as_any;
 use crate::body::{FnCx, Want};
 use crate::ctx::Item;
 use crate::hir::{self, DefId, ExprKind as H, PatKind as P, TyId, TyKind};
@@ -231,6 +232,9 @@ impl FnCx<'_, '_> {
             }
         }
         let s = self.type_test_operand(rhs);
+        if self.part_caught(&s) {
+            return self.key_in(lhs, &as_any(rhs), span);
+        }
         if self.cx.ty.is_bottom(s.ty) {
             // The key is a constant: nothing of it to evaluate first.
             return self.bottom_operand(vec![], s, span);

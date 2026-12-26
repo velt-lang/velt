@@ -8,7 +8,7 @@ function main() {
     const b = e || "x";
     const c = e && 1;
     const d = e ? 1 : 2;
-    switch (typeof e) { case "string": console.log("s"); break; default: console.log("d"); }
+    const s = e; switch (typeof s) { case "string": console.log("s"); break; default: console.log("d"); }
     switch (e) { default: console.log("d"); }
     const x = e; if (x) { console.log(1); }
     let y = e; if (typeof y === "string") { console.log(1); }

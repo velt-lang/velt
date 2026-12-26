@@ -330,17 +330,17 @@ impl FnLower<'_, '_> {
     /// The error type of this function, for a question about the operation lowered now. One that
     /// velt_sema didn't count as throwing (no trap of the program that it runs throws: `"a" in x`
     /// with a handler that has a `get` alone) asks in a function that throws nothing too; of one
-    /// it did count, can_throw/ knows ([`own_error`](Self::own_error)).
+    /// it did count, can_throw/ knows ([`own_error`](Self::own_error)). Std's code has no such
+    /// place of its own: there it is the one that asked for the function first (`asked_from`).
     fn counted_leaves(&mut self, err: TyId) -> Option<TyId> {
-        match self
-            .cx
-            .hir
-            .program()
-            .throwing_ops
-            .contains(&self.cx.user_site)
-        {
+        let site = self.cx.user_site;
+        let counted = site != self.asked_from && self.cx.hir.program().throwing_ops.contains(&site);
+        match counted {
             true => self.own_error(Some(err)),
-            false => self.throws,
+            false => {
+                self.say_lost("what a proxy's trap throws");
+                self.throws
+            }
         }
     }
 }
