@@ -190,6 +190,9 @@ pub(crate) fn translate_function(
     for (memory, fields) in in_memory.iter_mut().zip(&split.fields) {
         *memory &= fields.is_none();
     }
+    if let Some(out) = slots::out_beside_loops(function) {
+        in_memory[out.0 as usize] = true;
+    }
     let mut single = single_assignments(function, &in_memory);
     single.extend(&split.once);
     let (signature, name) = (func.signature.clone(), func.name.clone());
