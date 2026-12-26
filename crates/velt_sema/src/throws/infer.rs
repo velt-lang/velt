@@ -67,7 +67,6 @@ fn infer_fns(cx: &mut Ctx, fns: &[DefId]) {
         }
     }
     cx.note_any_generators();
-    cx.note_record_views();
     cx.note_held_promises();
     cx.note_held_params();
     // The next check starts from clean seeds when this one counted the calls through `any` too

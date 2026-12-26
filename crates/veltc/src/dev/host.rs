@@ -10,6 +10,7 @@
 //! does not describe its code to debuggers.
 
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use velt_codegen_cl::{DevSession, JitProgram};
@@ -25,6 +26,24 @@ pub const QUIET_ENV: &str = "VELT_DEV_QUIET";
 /// `0` turns off the line tables the host registers for debuggers (GDB JIT interface), which
 /// saves building an in-memory debug image for every version.
 pub const DEBUG_INFO_ENV: &str = "VELT_DEV_DEBUG_INFO";
+
+/// The program has ended, and with it this process does.
+static ENDING: AtomicBool = AtomicBool::new(false);
+
+pub(super) extern "C" fn ending() {
+    ENDING.store(true, Ordering::Release);
+}
+
+extern "C" {
+    /// C's: runs `f` when the process ends by `exit`, as a program that calls `process.exit` does.
+    fn atexit(f: extern "C" fn()) -> std::ffi::c_int;
+}
+
+/// Has the program ended? A reload that is done only now is not reported as one: nothing runs its
+/// code, and the supervisor hears of the end as the process goes.
+pub(super) fn is_ending() -> bool {
+    ENDING.load(Ordering::Acquire)
+}
 
 /// Run the program; exits the process with the program's exit code.
 pub fn host_command(args: &DevArgs) -> ExitCode {
@@ -49,7 +68,7 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
     sess.counted_seed = Some(velt_vir::CountedSeed::default());
     sess.keep_check = args.build.verbose || super::swap::warm_enabled();
     sess.keep_lowering = super::swap::warm_enabled();
-    sess.interfaces = args.build.verbose.then(Default::default);
+    sess.interfaces = (args.build.verbose || super::swap::warm_enabled()).then(Default::default);
     session.set_debug_info(std::env::var_os(DEBUG_INFO_ENV).is_none_or(|v| v != "0"));
     let loaded = compile_and_load(&mut sess, &opts, &mut session);
     // A host started ahead of need stays quiet: the running version reports the same build.
@@ -106,7 +125,10 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
     let Ok(loaded) = loaded else {
         return ExitCode::from(1);
     };
+    // SAFETY: C's `atexit`, given a function that only writes a word of this process's.
+    unsafe { atexit(ending) };
     let code = loaded.main()();
+    ending();
     std::process::exit(code)
 }
 

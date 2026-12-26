@@ -271,7 +271,7 @@ impl Supervisor {
             None => return self.rebuild_jit(spare),
         };
         match reply {
-            Ok(Reloaded::Swapped { functions, files }) => {
+            Ok(Reloaded::Swapped { functions, files }) if !self.has_ended() => {
                 self.discard(spare);
                 Outcome::Swapped(functions, files)
             }
@@ -283,8 +283,9 @@ impl Supervisor {
                 Outcome::Replaced(files) => Outcome::Restarted(reason, files),
                 other => other,
             },
-            // The host went away (crashed or exited meanwhile): say so and start a new one.
-            Err(_) => {
+            // The host went away (crashed or exited meanwhile, perhaps with the new code already
+            // taken in, which nothing runs): say so and start a new one.
+            Ok(Reloaded::Swapped { .. }) | Err(_) => {
                 let what = self.lost_host();
                 match self.rebuild_jit(spare) {
                     Outcome::Replaced(files) => Outcome::Recovered(what, files),
@@ -295,6 +296,11 @@ impl Supervisor {
                 }
             }
         }
+    }
+
+    /// Has the running host exited?
+    fn has_ended(&mut self) -> bool {
+        (self.running.as_mut()).is_some_and(|r| r.exited().is_some())
     }
 
     /// What became of the running host after its reload channel failed.
