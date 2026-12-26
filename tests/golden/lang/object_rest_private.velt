@@ -1,8 +1,6 @@
-// `...rest` of a class instance with TypeScript `private` fields (#1200): JavaScript copies
-// them into the rest (they are own properties), while TypeScript leaves them out of the rest's
-// type, which Velt cannot express yet, so it is an error rather than a rest without them. A
-// pattern that takes the private field by name (inside the class) and `#private` fields, which
-// JS leaves out, are fine.
+// check: no leaks
+// `...rest` of a class instance has its TypeScript `private` fields, own properties that JavaScript
+// copies (#1200, #6860); `#private` fields, which are none, are left out.
 class Acct {
   id: number;
   private secret: string;

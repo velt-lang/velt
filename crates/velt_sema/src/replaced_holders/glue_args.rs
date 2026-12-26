@@ -226,6 +226,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::PerfNow
         | I::IsTypedProxy
         | I::KeepsKeys
+        | I::WholeSource
         | I::KeptKey
         | I::DateNow
         | I::SharedAdd
