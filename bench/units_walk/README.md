@@ -19,3 +19,10 @@ Stops of the check, output right without it (all in tests/golden/lang):
 Refused by design (`get message()` on a class extending Error): any_call_glue_reach,
 any_call_kept_message, error_message_getter, error_message_getter_inspect,
 error_message_getter_uncaught, proxy_text_closure_caught, uncaught_getter_changes_error.
+
+The answer kept lacks code (`check_kept`), so a fact the walk asks for is still not among
+`live_facts::Facts`: std/workers_hooks/hook_not_called, std/workers_hooks/hook_not_reached. They lack
+`hooks::emitter`, std's views (std/lang/hooks/views) and maps, and one construct (0x100000). Output
+right without the check.
+
+Known on every head: std/fetch_abort_custom_reason (#3005). Refused by design too: std/uncaught_one_report.
