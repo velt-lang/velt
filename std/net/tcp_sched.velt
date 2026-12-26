@@ -26,7 +26,6 @@ import { hookCall, noteStdUse, promiseAt, stdUsed } from "velt/lang/intrinsics";
 import {
   schedKeepAliveAcquire,
   schedKeepAliveRelease,
-  schedStays,
   schedWorkerCount,
 } from "velt/lang/hooks/sched";
 import { processEnv } from "velt/lang/hooks/process";
@@ -121,22 +120,17 @@ export function tcpListenerClose(l: u64) {
 /**
  * The executor's workers (`workerCount()`), as the runtime's: a task pinned to one runs there, and
  * a socket of ours follows the task that uses it to its worker's reactor
- * (std/lang/hooks/sched_io_table.velt `follow`). A program with module state spreads too
- * (#2726 (c)): its tasks that touch it take the module lock for each poll. Only one whose tasks
- * stay on their worker (`connectionsSpread`) gets one.
+ * (std/lang/hooks/sched_io_table.velt `follow`). A program with module state, or with
+ * properties on functions held as `any`, spreads too (#2726 (c)): its tasks that touch them take
+ * the module lock for each poll.
  */
 export function listenerWorkers(l: u64): u64 {
-  return connectionsSpread() ? schedWorkerCount() : 1;
+  return schedWorkerCount();
 }
 
-/**
- * May a server spread its connections over the workers (velt/net `spreadsConnections`)? Not in a
- * program whose tasks stay on their worker (std/lang/hooks/sched.velt `schedStays`): one that may
- * give a declared function properties through `any`, placed as when the runtime's module lock,
- * which only worker 0 held, guarded them.
- */
+/** May a server spread its connections over the workers (velt/net `spreadsConnections`)? Yes. */
 export function connectionsSpread(): bool {
-  return !schedStays();
+  return true;
 }
 
 export async function tcpAccept(l: u64): Promise<IoResult<u64>> {
