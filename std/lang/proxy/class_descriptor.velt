@@ -1,0 +1,50 @@
+// velt/lang/proxy (internal): `Reflect.getOwnPropertyDescriptor` of the members of a class held as
+// `any` that are not enumerable (#7414).
+
+import { classMember, classMembers } from "velt/lang/hooks/class_own";
+import { share } from "velt/lang/intrinsics";
+import { PropertyDescriptor } from "velt/lang/proxy/descriptor";
+
+/**
+ * The property `k` of the class `f`, one that is not enumerable; `undefined` for any other, and for
+ * a function that isn't a class with static members.
+ */
+export function classDescriptor(f: any, k: string): PropertyDescriptor | undefined {
+  const of = classMembers(f);
+  if (of.length < 2 || Object.keys(f).includes(k)) {
+    return undefined;
+  }
+  const kind = classMember(of, k);
+  if (kind === "m") {
+    return { value: f[k], writable: true, enumerable: false, configurable: true };
+  }
+  if (kind !== "") {
+    const held = share(f);
+    return {
+      get: kind === "s" ? undefined : () => held[k],
+      set:
+        kind === "g"
+          ? undefined
+          : (v: any) => {
+            held[k] = v;
+          },
+      enumerable: false,
+      configurable: true,
+    };
+  }
+  if (k === "length") {
+    const count = Number(of[0]);
+    return { value: count, writable: false, enumerable: false, configurable: true };
+  }
+  if (k === "name") {
+    return { value: f.name, writable: false, enumerable: false, configurable: true };
+  }
+  if (k === "prototype") {
+    // An object that compares, and stops the program where it is shown.
+    // (A static member may have the name `name`.)
+    const name = typeof f.name === "string" ? f.name as string : "class";
+    const value = new ObjectPrototype(`class:${name}`, "", "", false, null);
+    return { value: value, writable: false, enumerable: false, configurable: false };
+  }
+  return undefined;
+}

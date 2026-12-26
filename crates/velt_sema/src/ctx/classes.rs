@@ -10,6 +10,8 @@ use crate::hir::{AdtKind, DefId, TyId, TyKind};
 pub(crate) struct AdtDefs {
     scanned: usize,
     adts: Vec<DefId>,
+    /// How many of them were asked whether they inherit a static field, and whether one does.
+    static_heirs: (usize, bool),
 }
 
 /// The classes below a class, deepest first, each with the method its vtable calls at a slot
@@ -22,7 +24,7 @@ impl Ctx<'_> {
     /// gives the same list: no def can be made while the context is borrowed to read it.
     pub(crate) fn adt_defs(&self) -> std::cell::Ref<'_, Vec<DefId>> {
         if let Ok(mut memo) = self.adt_defs.try_borrow_mut() {
-            let AdtDefs { scanned, adts } = &mut *memo;
+            let AdtDefs { scanned, adts, .. } = &mut *memo;
             // By units, std's as its unit's summary lists them: reading a definition decodes it.
             let places = match self.units_stage {
                 crate::units::Stage::App => &self.unit_sums.places[..],
@@ -40,6 +42,20 @@ impl Ctx<'_> {
             *scanned = self.info.len();
         }
         std::cell::Ref::map(self.adt_defs.borrow(), |m| &m.adts)
+    }
+
+    /// The object types not asked yet whether they inherit a static field of a class of the
+    /// program, or `None` when one asked before does (`Ctx::note_static_heirs`).
+    pub(crate) fn static_heirs_to_ask(&self) -> Option<Vec<DefId>> {
+        let adts = self.adt_defs().clone();
+        let (asked, found) = self.adt_defs.borrow().static_heirs;
+        (!found).then(|| adts[asked..].to_vec())
+    }
+
+    /// Of the object types there are, all asked now, whether one inherits a static field.
+    pub(crate) fn note_static_heirs(&self, found: bool) {
+        let mut memo = self.adt_defs.borrow_mut();
+        memo.static_heirs = (memo.adts.len(), found);
     }
 
     /// Is `t` a class instance type? Returns (class def, type args).

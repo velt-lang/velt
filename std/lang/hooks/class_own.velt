@@ -1,0 +1,46 @@
+// velt/lang/hooks (internal): the members of a class held as `any` that `Object.keys` doesn't list
+// (#7414): its own that are not enumerable (`length`, `name` and `prototype`, its static methods
+// and accessors), and the static fields of its base classes, which `for…in` visits. The class's
+// object lists them (velt_sema `class_statics.rs`, `CLASS_MEMBERS`); a class without static
+// members, any other function and a value of std list none.
+
+import { CLASS_MEMBERS } from "./keys";
+
+/**
+ * What the function `f` lists: how many arguments its constructor takes, then a kind and a name for
+ * each of its static methods (`m`), its accessors (`g`, `s`, `b` for both) and the static fields it
+ * inherits (`i`), an empty text at the end; nothing but that for a function that lists none. Asked
+ * with `in` first: a function stops the program when a member it doesn't have is read.
+ */
+export function classMembers(f: any): string[] {
+  return (CLASS_MEMBERS in f ? f[CLASS_MEMBERS] as string : "").split("\0");
+}
+
+/** What the static method or accessor `k` is in the list `of`: `m`, `g`, `s` or `b`; "" for none. */
+export function classMember(of: string[], k: string): string {
+  for (let i = 1; i + 1 < of.length; i += 2) {
+    if (of[i + 1] === k && of[i] !== "i") {
+      return of[i];
+    }
+  }
+  return "";
+}
+
+/** Adds the own keys of the function `f` that are not enumerable to `out`, in Node's order. */
+export function classKeys(f: any, out: (string | symbol)[]): void {
+  const of = classMembers(f);
+  if (of.length < 2) {
+    return;
+  }
+  out.push("length", "name", "prototype");
+  for (let i = 1; i + 1 < of.length; i += 2) {
+    if (of[i] !== "i" && !everyFunctionHas(of[i + 1])) {
+      out.push(of[i + 1]);
+    }
+  }
+}
+
+/** Is `k` a key that `classKeys` gives first, though the class may have a static member of the name? */
+export function everyFunctionHas(k: string): boolean {
+  return k === "length" || k === "name";
+}

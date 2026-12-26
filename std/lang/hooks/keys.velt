@@ -77,12 +77,12 @@ export const ANY_NEXT = Symbol("anyNext");
 export const ANY_VALUE = Symbol("anyValue");
 
 /**
- * What the object of a class with static members answers a read of these keys through `any` with
- * (velt_sema `class_statics.rs`): the names of its own static methods and accessors, and of the
- * static fields of its base classes, a NUL after each.
+ * What the object of a class with static members answers a read of this key through `any` with
+ * (class_statics.velt `classStaticListed`): what it lists beside its own static fields.
  */
-export const CLASS_METHODS = "\0methods";
-export const CLASS_INHERITED = "\0inherited";
+export const CLASS_MEMBERS = "\0members";
+/** Before a name, a key that object has when the name is one of its own methods or accessors. */
+export const CLASS_OWN = "\0own";
 /** `Generator`, `AsyncGenerator`: `return(value)` called through `any`, closing with `value`. */
 export const GENERATOR_RETURN_VALUE = Symbol("generatorReturnValue");
 /** `Map`: `set(key, value)`, and whether it added the key. */
