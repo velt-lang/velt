@@ -765,8 +765,8 @@ mod class_methods;
 #[path = "live_roots.rs"]
 mod roots;
 pub(super) use constructs::def_name;
+pub(crate) use constructs::{ask_hook, too_late, Assumed};
 use constructs::{demanded_for, evaluate, format_bit, hook_class};
-pub(crate) use constructs::{mark_hook, too_late, Assumed};
 pub(crate) use extra_keys::{has_keyed_types, live_keepers};
 use impls::live_impls;
 use roots::{kind_bit, seed, DYNAMIC};
@@ -778,7 +778,7 @@ mod units_walk;
 mod walk;
 pub(crate) use units_walk::{
     first_loaded, forget_walk, prepare_walk, program_walk, std_then_program, units_live_set,
-    walk_base, walk_throws, walks, UnitsWalked,
+    walk_base, walk_throws, walks, UnitsWalk,
 };
 use walk::{defaults, walk_def};
 #[path = "live_counted.rs"]
