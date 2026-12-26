@@ -220,6 +220,13 @@ fn std_s_functions_held_as_any_refuse_no_conversion() {
     ]);
 }
 
+/// A function of std that hides a parameter, which the program doesn't reach, hides none in it: the
+/// program's closure passed where a type lists more parameters is no dynamic value.
+#[test]
+fn std_s_hidden_parameters_are_not_the_program_s() {
+    run_by_units(&["std/closure_beside_rest_branch"]);
+}
+
 /// Calls through `any` that std makes for the program throw what the program's do.
 #[test]
 fn std_s_calls_through_any_throw_the_program_s_errors() {

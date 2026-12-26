@@ -1,0 +1,43 @@
+import { Box, called, caught, k, later, list, through } from "lib";
+
+class C {
+  toJSON(): string {
+    throw new Error("tj");
+  }
+}
+
+function tell(name: string, e: unknown) {
+  console.log(name, String(e));
+}
+
+try {
+  console.log(k(new C()));
+} catch (e) {
+  tell("k", e);
+}
+try {
+  console.log(through(new C()));
+} catch (e) {
+  tell("through", e);
+}
+try {
+  console.log(await later(new C()));
+} catch (e) {
+  tell("later", e);
+}
+try {
+  console.log(new Box(new C()).text());
+} catch (e) {
+  tell("box", e);
+}
+try {
+  console.log(called(new C(), (s) => s));
+} catch (e) {
+  tell("called", e);
+}
+try {
+  console.log(list([new C()]));
+} catch (e) {
+  tell("list", e);
+}
+console.log(caught(new C()), k(4), through({ n: 1 }));

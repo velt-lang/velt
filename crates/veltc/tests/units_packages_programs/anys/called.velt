@@ -1,0 +1,16 @@
+import { held, later, list, record, table } from "lib";
+
+const said: string[] = [];
+const o = {
+  props: { t: "V" },
+  emit: (name: string) => {
+    said.push(name);
+  },
+};
+const f = held((c) => {
+  c.emit("held");
+  return c.props.t;
+});
+console.log(f(o), list()[0](o), table().get("run")(o), record().run(o));
+const g = await later();
+console.log(g(o), said);

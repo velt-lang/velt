@@ -34,6 +34,8 @@ use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, Lit, TyId, 
 pub(crate) fn check(cx: &mut Ctx) {
     let tests = std::mem::take(&mut cx.object_copies.in_optional);
     let literals = std::mem::take(&mut cx.object_copies.null_literals);
+    cx.object_copies.in_optional = cx.keep_of_package_spans(&tests, |t| t.2);
+    cx.object_copies.null_literals = cx.keep_of_package_spans(&literals, |l| l.1);
     if tests.is_empty() {
         return;
     }

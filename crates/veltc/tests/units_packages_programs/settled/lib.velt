@@ -1,0 +1,28 @@
+export interface P {
+  n: number;
+  m(): number;
+}
+export function set(p: P): void {
+  p.n = 2;
+}
+export interface Q {
+  inner: { k: number };
+  m(): number;
+}
+export function part(q: Q): void {
+  q.inner.k = 2;
+}
+export interface Tree<T> {
+  value: T;
+  kids: Tree<T>[];
+  label(): string;
+}
+export function add(x: Tree<any>): void {
+  x.kids.push(x);
+}
+export interface A {
+  a: string;
+}
+export function keys(u: A | Record<string, string>): string {
+  return Object.keys(u as Record<string, string>).join();
+}

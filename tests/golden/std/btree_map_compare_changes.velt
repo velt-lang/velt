@@ -1,0 +1,31 @@
+// check: no leaks
+// A `compareTo` of the program's that deletes the key it was given from the map being searched: the
+// key stays what it was while the method runs, wherever in the tree the search is.
+import { BTreeMap } from "velt/collections";
+
+let left = 0;
+const map = new BTreeMap<Key, string>();
+
+class Key implements Comparable<Key> {
+  text: string;
+  constructor(public n: number) {
+    this.text = `key ${n} ${"x".repeat(30)}`;
+  }
+  compareTo(other: Key): i64 {
+    if (left > 0 && --left == 0) {
+      const before = other.text;
+      map.delete(new Key(other.n));
+      console.log(before == other.text, other.text.startsWith(`key ${other.n} `));
+    }
+    return (this.n - other.n) as i64;
+  }
+}
+
+for (const at of [1, 2, 4, 6]) {
+  map.clear();
+  for (let i = 0; i < 300; i++) {
+    map.set(new Key(i * 2), "v" + i);
+  }
+  left = at;
+  console.log(at, map.get(new Key(300)), map.size);
+}

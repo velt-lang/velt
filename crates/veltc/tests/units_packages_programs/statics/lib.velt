@@ -1,0 +1,13 @@
+export class Shape {
+  static made = 0;
+  static count(): number {
+    return Shape.made;
+  }
+  constructor(public name: string) {
+    Shape.made += 1;
+  }
+}
+
+export function madeOf(o: any): string {
+  return `${o.constructor.name} ${o.constructor.count()}`;
+}

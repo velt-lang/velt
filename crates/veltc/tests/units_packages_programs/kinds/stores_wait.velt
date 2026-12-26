@@ -1,0 +1,10 @@
+import { wait } from "lib";
+
+try {
+  await wait(() => {
+    throw new URIError("late");
+  });
+} catch (e) {
+  console.log(String(e));
+}
+console.log(await wait(() => 1));

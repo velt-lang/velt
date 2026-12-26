@@ -1,0 +1,10 @@
+import { part } from "lib";
+
+let calls = 0;
+class Counted {
+  toString(): string {
+    calls += 1;
+    return `a${calls}`;
+  }
+}
+console.log(part(new Mutex<{ n: number }>({ n: 1 }), new Counted()));

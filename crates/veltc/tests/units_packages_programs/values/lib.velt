@@ -1,0 +1,12 @@
+export type Size = {
+  w: number;
+  h: number;
+};
+
+export function numbers(s: Size): string {
+  return Object.values(s).join();
+}
+
+export function pairs(s: Size): string {
+  return Object.entries(s).map((e) => e.join("=")).join();
+}

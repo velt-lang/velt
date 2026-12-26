@@ -63,6 +63,11 @@ pub(crate) struct Gpu {
 }
 
 impl Gpu {
+    /// Has the unit being checked a function marked `@gpu`, or a call of `gpuCode`?
+    pub(crate) fn used(&self) -> bool {
+        !self.marked.is_empty() || !self.calls.is_empty()
+    }
+
     /// Is the type `d` one of velt/gpu's vectors?
     pub(crate) fn is_vector(&self, d: DefId) -> bool {
         self.vectors.iter().chain(&self.ints).any(|v| v.0 == d)

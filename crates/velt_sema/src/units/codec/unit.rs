@@ -14,6 +14,7 @@
 use velt_common::{Diagnostic, FileId, Fix, Label, Severity};
 
 use super::{Arena, Codec, Frags, Reader, Writer};
+use crate::ctor_reads::{Target, ThisCall};
 use crate::ctx::Ctx;
 use crate::hir::{TyId, TyTable};
 use crate::types::Types;
@@ -22,7 +23,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\xc0";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\xc6";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -69,6 +70,24 @@ macro_rules! unit_fields {
             $(special::dec(stringify!($sp), &mut cx.$sp, r);)*
         }
 
+        /// The fields of `cx` a unit does not save for being the caller's, std's own or one pass's
+        /// (`skip`, `empty`), each with its shape ([`Fresh`]; none for a type that has none).
+        pub(crate) fn left_out(cx: &Ctx) -> Vec<(&'static str, Option<String>)> {
+            use shapes::{Known as _, Shape, Unknown as _};
+            vec![
+                $((stringify!($s), (&Shape(&cx.$s)).shape_of()),)*
+                $((stringify!($e), (&Shape(&cx.$e)).shape_of()),)*
+            ]
+        }
+
+        /// How many entries each list in the fields a unit saves holds, by its place; a flag, whose
+        /// place ends in `?`, one when it is set.
+        pub(crate) fn saved_lists(cx: &Ctx) -> Vec<(String, usize)> {
+            let mut out = vec![];
+            $(Codec::lists(&cx.$p, stringify!($p), &mut out);)*
+            out
+        }
+
         /// The `empty` fields of a finished unit `cx` that are not as in `fresh` (a context
         /// `Ctx::over` made): name, then each one's shape ([`Fresh`]).
         #[cfg(test)]
@@ -109,6 +128,10 @@ unit_fields! {
         held_borrows_used, object_copies, method_facts, super_calls, throwing_ops, type_defaults, diags,
         widening_values, recursive_union_instances, js_api_modules, glue_bodies, method_writes,
         var_union_matches,
+        // What the bodies of the unit's packages noted that a check matches with the program's own
+        // (`Ctx::keep_of_packages`), and what their declarations have that std's have not.
+        ctor_this_calls, param_field_writes, any_generator_casts, protected_names, method_filled,
+        union_written, write_refusals, refusals_caught, kept_lists,
     ],
     // Saved in part (`special`).
     special: [sigq, type_level, gen],
@@ -121,15 +144,12 @@ unit_fields! {
         unit_objects,
         // Of the program's classes: a std field without a stated type has it written.
         field_inference,
-        loads_added, unit_base, app_modules, both_std_end, program_walk, copies_checked, fills_early, views_early, added_keys, takes_never, unit_glue, units_stage,
+        loads_added, unit_base, app_modules, package_var_sets, both_std_end, program_walk, copies_checked, fills_early, views_early, added_keys, takes_never, unit_glue, units_stage,
         stack_base, stack_budget, held_borrows, settled_errors, ide, for_reload, body_records, std_missed,
-        // std has none.
-        protected_names,
         never_call_memo, open_unions,
         missing_hooks,
         // The syntax of defaults, which a unit's functions don't keep.
         generic_defaults, defaults_open, adding,
-        write_refusals, refusals_caught,
         // Made after the bodies of every check of a program (`any_defaults::arrows`).
         arrow_defaults, any_arguments,
         // What the source rewrites found, installed again by every check.
@@ -142,8 +162,6 @@ unit_fields! {
         // bodies, never by a later unit's (whose passes look at their unit's functions,
         // `Ctx::unit_fns`). A unit is saved once std is a check of its own, after those passes.
         thread_local_uses, throw_checks, loop_roots, closure_defs, rec, made, by_place, checked,
-        // No class of std fills an interface's field with a method.
-        method_filled,
         // The marks and calls of the unit being checked: std has none.
         gpu,
         // Read only by the check of the constructor that made the closure, in the same unit.
@@ -170,34 +188,56 @@ unit_fields! {
         // State within one pass or one body's check, empty when a unit is finished.
         bad_key_sites, closure_constraints, adapter_uses, in_blanket, impl_scope,
         narrowed_fields, narrowed_methods, query_locals, checking_unused_aliases, shaping,
-        assigned_objects, unset_fields, ctor_this_calls, replaced_unions, module_slots, global_cycles,
-        fn_value_depth, any_generator_casts, types_shown, cast_range,
+        assigned_objects, unset_fields, replaced_unions, module_slots, global_cycles,
+        fn_value_depth, types_shown, cast_range,
         typing_globals, display_params, dropped_closures, frozen_elems,
         literal_hosts, method_getters, literal_display,
         iface_generators, copy_diags, copy_uses, unwraps, reported_captures, reported_mutations,
         unless_converts, converted_results, converted_params,
         in_shared, texts_written, crossing_callbacks, value_installs, matching_context, match_walk,
         checking, ret_checks, overridden,
-        moved_consts, borrow_pass_errors, body_errors, throws_errors, fresh_checks, fn_hiding, param_field_writes,
+        moved_consts, borrow_pass_errors, body_errors, throws_errors, fresh_checks, fn_hiding,
         any_calls_off_at, own_catches, catch_spans, any_off_catches, any_off_fns, any_kept_fns,
         any_endings, held_errors,
         param_proxy_targets, deferred_ts_returns, rechecks, literal_types,
         literal_found, number_joins, any_uses, any_uses_found, late_returns, key_bodies, late_consts, group_defs, readonly_widening,
         recursive,
         // The app's alone: empty in std's unit.
-        jsx, once_diags, poisoned, added_defs, union_written, decl_spelling,
-        shared_shapes, never_seen, kept_lists,
+        jsx, once_diags, poisoned, added_defs, decl_spelling,
+        shared_shapes, never_seen,
     ],
 }
 
 /// A field's shape, to tell it from a fresh context's ([`empty_fields_differing`]): how many
 /// entries a collection holds, a flag's or a counter's value.
-#[cfg(test)]
 pub(crate) trait Fresh {
     fn shape(&self) -> String;
 }
 
-#[cfg(test)]
+/// The [`Fresh::shape`] of a field whose type may have none ([`left_out`]).
+mod shapes {
+    pub(super) struct Shape<'a, T>(pub(super) &'a T);
+
+    pub(super) trait Known {
+        fn shape_of(&self) -> Option<String>;
+    }
+
+    impl<T: super::Fresh> Known for Shape<'_, T> {
+        fn shape_of(&self) -> Option<String> {
+            Some(self.0.shape())
+        }
+    }
+
+    /// Found by one more reference, so only where [`Known`] isn't.
+    pub(super) trait Unknown {
+        fn shape_of(&self) -> Option<String> {
+            None
+        }
+    }
+
+    impl<T> Unknown for &Shape<'_, T> {}
+}
+
 mod fresh {
     use std::collections::{BTreeMap, BTreeSet};
 
@@ -733,4 +773,16 @@ pub(crate) fn unit_module_paths(bytes: &[u8]) -> Option<Vec<String>> {
     let paths = (0..n).map(|_| String::dec(&mut head)).collect();
     // (each module's imports follow)
     (!head.failed).then_some(paths)
+}
+
+super::structs! {
+    ThisCall { class, target, unassigned, escapes }
+}
+
+super::enums! {
+    @fielded Target {
+        0 => Method(method),
+        1 => Slot(slot),
+        2 => Ctor(ctor),
+    }
 }

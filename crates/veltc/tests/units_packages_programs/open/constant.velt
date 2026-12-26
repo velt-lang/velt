@@ -1,0 +1,5 @@
+import { length, list, shown } from "lib";
+
+list.push(3);
+list.push(4);
+console.log(length, list.length, shown());

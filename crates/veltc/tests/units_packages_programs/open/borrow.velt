@@ -1,0 +1,11 @@
+import { Act, first, Shelf } from "lib";
+
+class Replace implements Act {
+  act(on: Shelf): void {
+    on.items = [{ n: 9 }];
+    for (let i = 0; i < 100; i++) {
+      on.items.push({ n: i });
+    }
+  }
+}
+console.log(first(new Shelf(), new Replace()));

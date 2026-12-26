@@ -239,6 +239,7 @@ impl Ctx<'_> {
 /// functions those two noted.
 pub(crate) fn make_dynamic_impls(cx: &mut Ctx) {
     super::dynamic_write_views::note(cx);
+    refuse_in_unit(cx);
     make_fn_views(cx);
     super::iface_adapt_dynamic::make_dynamic_iface_adapters(cx);
     crate::object_ifaces::make_dynamic_object_impls(cx);
@@ -247,6 +248,20 @@ pub(crate) fn make_dynamic_impls(cx: &mut Ctx) {
     // Before the passes that see every body (`lazy_std::finish_live`).
     if std::mem::take(&mut cx.fn_views.generators) {
         crate::body::lazy_std::reach(cx);
+    }
+}
+
+/// A conversion function asks for each function type the program holds as `any` and for those it
+/// widens, and a generic target is converted to at the program's types: packages that convert so
+/// are not checked in std's unit, before there is a program (`units::at`).
+fn refuse_in_unit(cx: &Ctx) {
+    if cx.units_stage != crate::units::Stage::Std {
+        return;
+    }
+    let package = |m: usize| !cx.modules[m].is_std;
+    let views = &cx.fn_views;
+    if views.generic.is_some_and(package) || views.pending.iter().any(|(_, m, _)| package(*m)) {
+        crate::units::at::refuse_packages(format_args!("one of them makes functions of an `any`"));
     }
 }
 

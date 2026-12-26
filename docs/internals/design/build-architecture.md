@@ -317,6 +317,43 @@ Steps, each measured on its own:
    parsed whole. A check that can't take std from its unit loads std again, whole. Smaller than
    the index and the `Import` fragments above, which it replaces.
 
+#### Packages in std's unit
+
+With `VELT_UNITS_PACKAGES` a program's listed packages (`crates/vpm/src/with_std.rs`,
+`PackageGraph::stored`) are checked with std, in one unit, before the program (velt_sema
+`units::at`). A program that changes what a package's code was checked with is checked over std's
+unit alone, its packages with it (`units::fit`): the driver notes that for its next checks
+(`driver/packages_left_out.rs`). A package nobody listed, a path dependency and a checkout with an
+edited file are checked with the program always.
+
+**The key** is std's, and the package's files as the check reads them (`units::disk::packages_key`):
+the files this program loads. Those follow from the entries it imports, so programs with the same
+imports share a unit: of the example servers all but the chat take one, and it the second, as it
+imports `http-server/websocket` too. A package has as many units as sets of its entries are imported.
+
+**What a unit leaves open.** A pass that decides over the whole program sees only the unit when the
+unit is made. For std that is enough where std's code has nothing the program answers; a package's
+often has: which of the program's objects an `any` it converts holds, whether the program's class has
+a setter for a field it writes. Such a pass either doesn't run for a unit (`fits_made`) or keeps what
+packages noted for the program's check (`Ctx::keep_of_packages`). With `VELT_UNITS_LISTS` a check
+that makes a unit names each list a pass used up, and `crates/veltc/tests/units_packages_lists.rs`
+fails for one with a package's entries that isn't explained there.
+
+**One known difference**, of std's unit alone too: a dependency's function that nobody calls, and that
+sorts a `(T | undefined)[]` through a generic function, is refused whole (#930, not supported yet) and
+accepted by units, where `undefined_args` reads only std's code the program has. Once it is called both
+refuse it, and so does a check of the package itself.
+
+**Why not one unit for the whole package.** It would hold files a program doesn't import, and to that
+program those must be as if they were not there. A whole-program check counts every function of the
+files it loads, called or not: a write to a field in one refuses a copy that would miss it
+(`object_copies::units_reached`), its classes are among those an `any` may hold, its top-level
+statements run. With the websocket files in the unit of a program that never names them, that
+program would be refused for a write it doesn't have. std's files a program doesn't load are kept out
+by stubs and by what asks `lazy_std::exists`; a package's would need the same in each of those
+places. It would save a unit of 26 MB (1.3 MB of it the package's) and no time that could be
+measured: http_hello is checked as fast over the unit with the websocket files as over its own.
+
 ### The std identity oracle
 
 `VELT_STD_SUMMARY=<file>` makes a check append a line per checked std definition: its name, the

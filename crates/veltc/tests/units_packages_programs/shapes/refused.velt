@@ -1,0 +1,9 @@
+import { copy, pair, sizes } from "lib";
+
+const wide = { name: "w", size: 2, extra: true };
+const one: { name: string; size: number } = wide;
+const two: { name: string; size: number } = { ...wide };
+console.log(sizes([one, two, pair("p", 1), copy(one)]));
+const { name, ...rest } = wide;
+const part: { size: number } = rest;
+console.log(name, JSON.stringify(part), Object.keys(part).join());

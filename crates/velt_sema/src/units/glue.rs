@@ -6,27 +6,44 @@
 //! checks the ones its code reaches again, over every class, as a whole-program check has them
 //! (#2943). So are std's functions whose check asked something of the whole program that this
 //! program answers otherwise ([`super::asked`]). The unit keeps their source for it ([`sources`]),
-//! which it keeps of no other body.
+//! which it keeps of no other body of std's.
 
 use rustc_hash::FxHashSet;
 
 use crate::ctx::Ctx;
-use crate::defs::{BodyState, FnSource};
+use crate::defs::{BodyState, DefInfo, FnSource};
 use crate::hir::DefId;
 
 /// The declarations, by address, whose bodies std's unit keeps: those of its functions that are
 /// the program's glue or ask something of the program, and of those whose types name what their calls throw (a
 /// `catch` variable's, a `Promise<T, E>`'s), which are the program's when it makes them throw
-/// more (`Ctx::std_types_grown`).
+/// more (`Ctx::std_types_grown`). With packages in the unit, those of all their functions, classes
+/// and interfaces: the passes over the program's own code read them as they read the program's
+/// (`collect::static_this::uses_this`).
 pub(super) fn sources(cx: &Ctx) -> FxHashSet<usize> {
+    let package = |m: usize| !cx.modules[m].is_std;
+    let of_packages = cx.info.iter().filter_map(|d| match d {
+        DefInfo::Fn(f) if package(f.module) => f.source.get().map(address),
+        DefInfo::Adt(a) if package(a.module) => a.decl.get().map(|d| std::ptr::from_ref(d).addr()),
+        DefInfo::Iface(i) if package(i.module) => {
+            i.decl.get().map(|d| std::ptr::from_ref(d).addr())
+        }
+        _ => None,
+    });
     (cx.glue_bodies.iter())
         .chain(cx.unit_sums.typed_throws.keys())
         .chain(cx.unit_sums.asked.keys())
-        .filter_map(|&d| match cx.try_fn(d)?.source.get()? {
-            FnSource::Decl(decl) => Some(decl as *const _ as usize),
-            FnSource::Default(_, body) => Some(body as *const _ as usize),
-        })
+        .filter_map(|&d| cx.try_fn(d)?.source.get().map(address))
+        .chain(of_packages)
         .collect()
+}
+
+/// Where the declaration is whose body `source` has.
+fn address(source: FnSource) -> usize {
+    match source {
+        FnSource::Decl(decl) => std::ptr::from_ref(decl).addr(),
+        FnSource::Default(_, body) => std::ptr::from_ref(body).addr(),
+    }
 }
 
 /// Check std's bodies that are the program's glue and that its code reaches, once the bodies of

@@ -23,6 +23,9 @@ impl Codec for bool {
             }
         }
     }
+    fn lists(&self, at: &str, out: &mut Vec<(String, usize)>) {
+        out.push((format!("{at}?"), usize::from(*self)));
+    }
 }
 
 impl Codec for u8 {
@@ -288,6 +291,11 @@ impl<T: Codec> Codec for Option<T> {
             }
         }
     }
+    fn lists(&self, at: &str, out: &mut Vec<(String, usize)>) {
+        if let Some(v) = self {
+            v.lists(at, out);
+        }
+    }
 }
 
 impl<const N: usize> Codec for [bool; N] {
@@ -324,6 +332,9 @@ impl<T: Codec> Codec for Box<T> {
         r.leave();
         v
     }
+    fn lists(&self, at: &str, out: &mut Vec<(String, usize)>) {
+        (**self).lists(at, out);
+    }
 }
 
 /// A cell's contents (the caches of `ownership::local_async::targets::Literals`): no identity
@@ -334,6 +345,9 @@ impl<T: Codec> Codec for std::cell::RefCell<T> {
     }
     fn dec(r: &mut Reader) -> Self {
         std::cell::RefCell::new(T::dec(r))
+    }
+    fn lists(&self, at: &str, out: &mut Vec<(String, usize)>) {
+        self.borrow().lists(at, out);
     }
 }
 
@@ -357,6 +371,9 @@ impl<T: Codec> Codec for Vec<T> {
         }
         r.leave();
         out
+    }
+    fn lists(&self, at: &str, out: &mut Vec<(String, usize)>) {
+        out.push((at.to_string(), self.len()));
     }
 }
 
@@ -435,6 +452,9 @@ impl<K: Codec + std::hash::Hash + Eq, V: Codec> Codec for FxHashMap<K, V> {
         r.leave();
         out
     }
+    fn lists(&self, at: &str, out: &mut Vec<(String, usize)>) {
+        out.push((at.to_string(), self.len()));
+    }
 }
 
 impl<K: Codec + std::hash::Hash + Eq> Codec for FxHashSet<K> {
@@ -458,6 +478,9 @@ impl<K: Codec + std::hash::Hash + Eq> Codec for FxHashSet<K> {
         }
         r.leave();
         out
+    }
+    fn lists(&self, at: &str, out: &mut Vec<(String, usize)>) {
+        out.push((at.to_string(), self.len()));
     }
 }
 
@@ -483,6 +506,9 @@ impl<K: Codec + Ord, V: Codec> Codec for std::collections::BTreeMap<K, V> {
         r.leave();
         out
     }
+    fn lists(&self, at: &str, out: &mut Vec<(String, usize)>) {
+        out.push((at.to_string(), self.len()));
+    }
 }
 
 impl<K: Codec + Ord> Codec for std::collections::BTreeSet<K> {
@@ -504,6 +530,9 @@ impl<K: Codec + Ord> Codec for std::collections::BTreeSet<K> {
         }
         r.leave();
         out
+    }
+    fn lists(&self, at: &str, out: &mut Vec<(String, usize)>) {
+        out.push((at.to_string(), self.len()));
     }
 }
 

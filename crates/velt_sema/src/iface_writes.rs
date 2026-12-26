@@ -264,6 +264,7 @@ impl Ctx<'_> {
     /// with the first such write as the label (as the first check of a write reported them).
     fn report_part_refusals(&mut self) {
         let sites = std::mem::take(&mut self.iface_writes.part_sites);
+        self.iface_writes.part_sites = self.keep_of_package_spans(&sites, |s| s.2);
         let mut seen: FxHashSet<(DefId, usize)> = FxHashSet::default();
         for (iface, field, write) in sites {
             if !seen.insert((iface, field)) {
@@ -424,8 +425,28 @@ impl Ctx<'_> {
     /// ([`IfaceWrites::setterless`]) whose interface a write left by the program's final checks
     /// goes through ([`IfaceWrites::write_sites`]), once.
     fn report_setterless(&mut self) {
-        let list = std::mem::take(&mut self.iface_writes.setterless);
+        let mut list = std::mem::take(&mut self.iface_writes.setterless);
         let sites = std::mem::take(&mut self.iface_writes.write_sites);
+        self.iface_writes.write_sites = self.keep_of_package_spans(&sites, |s| s.1);
+        self.iface_writes.setterless = self.keep_of_packages(&list, |cx, (index, _)| {
+            Some(cx.iface(cx.impls[*index as usize].iface)?.module)
+        });
+        // A write in a package of std's unit was checked before the program's classes were there,
+        // which `mark_iface_written` finds in any other check.
+        if self.units_stage == crate::units::Stage::App {
+            let unit = &self.modules[..self.app_modules];
+            let of_package = |at: Span| unit.iter().any(|m| m.file == at.file && !m.is_std);
+            let written: FxHashSet<DefId> = (sites.iter())
+                .filter(|(_, at)| of_package(*at))
+                .map(|(iface, _)| *iface)
+                .collect();
+            let without = |&i: &u32| {
+                written.contains(&self.impls[i as usize].iface)
+                    && !self.iface_writes.sources.contains_key(&i)
+            };
+            let made = (0..self.impls.len() as u32).filter(without);
+            list.extend(made.map(|i| (i, None)));
+        }
         let mut seen: FxHashSet<u32> = FxHashSet::default();
         for (index, missing) in list {
             let iface = self.impls[index as usize].iface;
@@ -475,6 +496,7 @@ impl Ctx<'_> {
         self.report_part_refusals();
         self.report_setterless();
         let list = std::mem::take(&mut self.iface_writes.unwritable);
+        self.iface_writes.unwritable = self.keep_of_packages(&list, |_, (p, _)| Some(p.module));
         let mut reported = FxHashSet::default();
         for (parts, field) in list {
             let key = (parts.iface, field);

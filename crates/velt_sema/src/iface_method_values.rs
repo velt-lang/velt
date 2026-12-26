@@ -378,12 +378,13 @@ fn this_methods(cx: &Ctx) -> (MethodNames, Vec<(String, Span, Sig)>) {
     }
     // Std's own types don't count (module docs).
     let std = |module: usize| cx.scopes[module].is_std;
-    // By units, std's unit's are all std's (reading one decodes it).
-    let from = match cx.units_stage {
-        crate::units::Stage::App => cx.unit_base as usize,
-        _ => 0,
+    // By units, those of packages in std's unit too, and not std's (reading one decodes it).
+    let own = match cx.units_stage {
+        crate::units::Stage::App => cx.own_types(),
+        _ => (0..cx.info.len() as u32).map(DefId).collect(),
     };
-    for k in from..cx.info.len() {
+    for d in own {
+        let k = d.0 as usize;
         match &cx.info[k] {
             DefInfo::Iface(i) if !std(i.module) => {
                 for m in &i.methods {

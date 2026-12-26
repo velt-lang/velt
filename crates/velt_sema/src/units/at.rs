@@ -23,31 +23,181 @@ pub(crate) fn stage2() -> bool {
     AUTO.get().is_some() || std::env::var_os("VELT_UNITS").is_some_and(|v| v == "2")
 }
 
-/// `VELT_UNITS_PACKAGES=1`: the packages the program depends on are checked with std, in its unit,
-/// before the program (#7066 part B). That unit is kept under a key of the packages' code too
-/// (`disk::packages_key`), so another program with the same packages takes it.
-pub(crate) fn packages() -> bool {
-    stage2() && std::env::var_os("VELT_UNITS_PACKAGES").is_some_and(|v| v == "1")
+/// `VELT_UNITS_PACKAGES=1`: the packages of the package store that the program depends on
+/// ([`UnitPackages`]) are checked with std, in its unit, before the program (#7066 part B).
+/// That unit is kept under a key of the packages' code too (`disk::packages_key`), so another
+/// program with the same packages takes it. `all`: also those whose files can be edited, for
+/// measuring and tests: an edit of one makes the unit again.
+fn packages() -> Option<Packages> {
+    let of = std::env::var_os("VELT_UNITS_PACKAGES").filter(|_| stage2())?;
+    match of.to_str() {
+        Some("1") => Some(Packages::Stored),
+        Some("all") => Some(Packages::All),
+        _ => None,
+    }
+}
+
+/// May this check have packages in its unit?
+pub(crate) fn may_have_packages() -> bool {
+    packages().is_some() && !which().left_out
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Packages {
+    Stored,
+    All,
+}
+
+/// What a check by units does with the packages of the program.
+struct Which {
+    /// Those of the package store ([`UnitPackages::of_check`]).
+    stored: std::collections::BTreeSet<String>,
+    /// The unit of this check is std's alone.
+    left_out: bool,
+    /// The unit of this check has packages in it.
+    used: bool,
+    /// Is this check to be made again, over std's unit alone?
+    again: Again,
+}
+
+/// Is a check whose unit had packages in it to be made again, with them left out ([`check_again`])?
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Again {
+    No,
+    /// For what it says: the program has errors, which an edit takes away.
+    ForErrors,
+    /// For what the program, or a package, is: its next check will find the same.
+    ForTheProgram,
+}
+
+static WHICH: std::sync::Mutex<Which> = std::sync::Mutex::new(Which {
+    stored: std::collections::BTreeSet::new(),
+    left_out: false,
+    used: false,
+    again: Again::No,
+});
+
+fn which() -> std::sync::MutexGuard<'static, Which> {
+    WHICH.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The packages the check made while this lives may have in std's unit. A check made in the middle
+/// of another (a generator's program) has its own, and the outer one's stand again after it.
+pub struct UnitPackages {
+    outer: Option<Which>,
+}
+
+impl UnitPackages {
+    /// Those of the package store whose files nobody edits, by name (vpm
+    /// `PackageGraph::stored`); with `left_out` none, std's unit alone.
+    pub fn of_check(stored: Option<std::collections::BTreeSet<String>>, left_out: bool) -> Self {
+        let which = &mut *which();
+        let check = Which {
+            stored: stored.unwrap_or_default(),
+            left_out,
+            used: false,
+            again: Again::No,
+        };
+        UnitPackages {
+            outer: Some(std::mem::replace(which, check)),
+        }
+    }
+
+    /// The check is over: is it to be made again, with the packages left out ([`check_again`])?
+    pub fn left_out_next(self) -> Again {
+        let again = which().again;
+        drop(self);
+        again
+    }
+}
+
+impl Drop for UnitPackages {
+    fn drop(&mut self) {
+        if let Some(outer) = self.outer.take() {
+            *which() = outer;
+        }
+    }
+}
+
+/// The check that starts has packages in its unit, or not.
+pub(crate) fn note_packages(used: bool) {
+    which().used = used;
+}
+
+/// This check's unit is std's alone: there is none on disk with the packages in it, and no check
+/// waits for one to be made.
+pub(crate) fn leave_out_packages() {
+    which().left_out = true;
+}
+
+/// The check that ended is to be made again over std's unit alone, whose answer stands, when its
+/// unit had packages in it: it found errors, or the program makes a function type of a package
+/// throw more (`Ctx::note_package_site`). The unit has the errors such a type throws as its own
+/// check inferred them, so the program could be refused, or accepted with a `catch` that knows
+/// too little. Goes with the errors change (#7066), after which no type has inferred errors.
+pub(crate) fn check_again(why: std::fmt::Arguments) {
+    ask_again(Again::ForTheProgram, why);
+}
+
+/// [`check_again`] for the errors the check found.
+pub(crate) fn check_again_for_errors() {
+    ask_again(Again::ForErrors, format_args!("it has errors"));
+}
+
+fn ask_again(again: Again, why: std::fmt::Arguments) {
+    let mut w = which();
+    if w.used && w.again == Again::No {
+        w.again = again;
+        drop(w);
+        units_say(format_args!(
+            "the packages are checked with the program: {why}"
+        ));
+    }
+}
+
+/// A package in the unit being made has what only a check with the program can settle: the check is
+/// made again with the packages out of the unit ([`check_again`]), and no unit with them is kept.
+/// Says why.
+pub(crate) fn refuse_packages(why: std::fmt::Arguments) {
+    check_again(why);
+}
+
+/// Is this check to be made again with the packages out of the unit?
+pub(crate) fn again() -> bool {
+    which().again != Again::No
+}
+
+/// May this process's checks have packages in std's unit (`VELT_UNITS_PACKAGES`)?
+pub fn units_packages_asked() -> bool {
+    packages().is_some()
+}
+
+/// Does this check make a unit that is not on disk (`VELT_UNITS_MAKE`)? No other one waits for a
+/// unit to be made.
+pub(crate) fn making() -> bool {
+    std::env::var_os("VELT_UNITS_MAKE").is_some_and(|v| v != "0")
 }
 
 /// Which of `modules` are of the unit checked before the program's: std's, and with [`packages`]
-/// those of the packages. A package that imports a file of the program has none (the tests in a
+/// those of the packages it is for. A package that imports a file of the program has none (the tests in a
 /// package's own directory, which name its files by their paths): then std's alone.
 pub(crate) fn first_unit(modules: &[crate::SourceModule]) -> Vec<bool> {
     let std = || modules.iter().map(|m| m.is_std).collect();
-    if !packages() {
+    let which = which();
+    let Some(of) = packages().filter(|_| !which.left_out) else {
         return std();
-    }
+    };
+    let is = |name: &String| of == Packages::All || which.stored.contains(name);
     let first: Vec<bool> = (modules.iter())
-        .map(|m| m.is_std || m.is_dependency())
+        .map(|m| m.is_std || m.package.as_ref().is_some_and(is))
         .collect();
     let program: rustc_hash::FxHashSet<&str> = (modules.iter().zip(&first))
         .filter(|(_, first)| !**first)
         .map(|(m, _)| m.path.as_str())
         .collect();
-    let apart = (modules.iter())
-        .filter(|m| m.is_dependency())
-        .all(|m| (m.imports.iter()).all(|(_, to)| !program.contains(to.as_str())));
+    let apart = (modules.iter().zip(&first))
+        .filter(|(m, first)| **first && !m.is_std)
+        .all(|(m, _)| (m.imports.iter()).all(|(_, to)| !program.contains(to.as_str())));
     match apart {
         true => first,
         false => std(),
@@ -70,6 +220,59 @@ pub fn units_on_disk() -> bool {
 /// Where file `name` is kept; `None` when std's unit is not kept on disk.
 pub(crate) fn path(name: &str) -> Option<PathBuf> {
     Some(dir()?.join(name))
+}
+
+/// With `VELT_UNITS_LISTS`, say which fields of the context a unit does not save hold something
+/// (`codec::unit::left_out`): once the bodies of the unit being made are checked, before a pass
+/// takes what they noted. What a package's code notes there is lost to the program's check, unless
+/// it is known not to matter (veltc `tests/units_packages_lists.rs`).
+pub(crate) fn say_lists(cx: &crate::ctx::Ctx) {
+    if cx.units_stage != super::Stage::Std || std::env::var_os("VELT_UNITS_LISTS").is_none() {
+        return;
+    }
+    for (field, shape) in super::codec::unit::left_out(cx) {
+        let shape = shape.unwrap_or_else(|| "unknown".into());
+        units_say(format_args!("list {field}: {shape}"));
+    }
+    NOTED.set(super::codec::unit::saved_lists(cx));
+}
+
+thread_local! {
+    /// How many entries each list a unit saves had at [`say_lists`].
+    static NOTED: std::cell::RefCell<Vec<(String, usize)>> = const { std::cell::RefCell::new(vec![]) };
+}
+
+/// With `VELT_UNITS_LISTS`, say which lists of the finished unit `cx` hold less than they did once
+/// its bodies were checked: a pass used them up. One that decides over the whole program has only
+/// the unit there, and the program's check doesn't get what it took. And which flags are set in it:
+/// what some code of the unit does, which a program needn't have.
+pub(super) fn say_taken(cx: &crate::ctx::Ctx) {
+    let before = NOTED.take();
+    if before.is_empty() {
+        return;
+    }
+    let now: rustc_hash::FxHashMap<String, usize> =
+        super::codec::unit::saved_lists(cx).into_iter().collect();
+    let mut set: Vec<&str> = (now.iter())
+        .filter(|(at, n)| at.ends_with('?') && **n == 1)
+        .map(|(at, _)| at.trim_end_matches('?'))
+        .collect();
+    set.sort_unstable();
+    units_say(format_args!("set {}", set.join(" ")));
+    let mut held: Vec<(&str, usize)> = (now.iter())
+        .filter(|(at, n)| !at.ends_with('?') && **n > 0)
+        .map(|(at, n)| (at.as_str(), *n))
+        .collect();
+    held.sort_unstable();
+    for (at, n) in held {
+        units_say(format_args!("holds {at}: {n}"));
+    }
+    for (list, had) in before {
+        let has = now.get(&list).copied().unwrap_or(0);
+        if has < had {
+            units_say(format_args!("taken {list}: {has} of {had}"));
+        }
+    }
 }
 
 /// Does a check by units say nothing about them?

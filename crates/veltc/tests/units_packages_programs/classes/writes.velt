@@ -1,0 +1,35 @@
+import { Base, describe, Mid, visits } from "lib";
+
+class Adds extends Base {
+  seen: number[][] = [];
+  override visit(xs: number[]): number {
+    xs.push(9);
+    this.seen.push(xs);
+    return this.seen.length;
+  }
+  override init(): void {
+    super.init();
+    this.log.push("adds");
+  }
+}
+
+class Wide extends Mid {
+  count = 0;
+  override get width(): number {
+    return super.width * 10;
+  }
+  override set width(n: number) {
+    this.count++;
+    super.width = n;
+  }
+  override text(): string {
+    this.count++;
+    return "wide " + this.count + " " + super.text();
+  }
+}
+
+const a = new Adds();
+console.log(visits(a), visits(a), visits(new Base()), a.seen);
+const w = new Wide();
+console.log(w.widen(), w.widen(), w.count, new Mid().widen());
+console.log(describe([a, w, new Mid(), w]));

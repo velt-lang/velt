@@ -1,0 +1,3 @@
+import { Counter, bump, onTask } from "lib";
+const c = new Counter();
+console.log(bump(c), await onTask(c), bump(c), c.n);

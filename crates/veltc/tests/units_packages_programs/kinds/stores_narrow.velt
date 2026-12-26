@@ -1,0 +1,13 @@
+import { now } from "lib";
+
+class Mine extends Error {
+  code = 7;
+}
+
+try {
+  now(() => {
+    throw new Mine("m");
+  });
+} catch (e) {
+  console.log(e.nothing);
+}

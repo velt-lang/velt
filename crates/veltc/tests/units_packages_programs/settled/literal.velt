@@ -1,0 +1,12 @@
+import { P, set } from "lib";
+
+const o: P = {
+  get n() {
+    return 1;
+  },
+  m() {
+    return 0;
+  },
+};
+set(o);
+console.log(o.n);
