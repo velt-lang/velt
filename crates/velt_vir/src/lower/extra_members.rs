@@ -12,7 +12,7 @@
 //! converted objects that keep extra keys and either calls through `any` or a type of its own
 //! with a member that matters here (`Program::source_members`).
 
-use velt_sema::hir::{DynMemberKind, ThisUse, TyId};
+use velt_sema::hir::{DefId, DynMemberKind, ThisUse, TyId};
 
 use super::any_glue::OBJECT_PROTO;
 use super::glue::Glue;
@@ -45,7 +45,18 @@ impl Cx<'_> {
     /// Does the program call a member through `any`?
     pub(super) fn calls_members(&self) -> bool {
         // The names under U+0001 are std's notes, no calls (`Cx::std_used`).
-        (self.boxing.any_call_keys.all()).any(|k| !k.starts_with('\u{1}'))
+        super::record::answer("calls_members", (), |o| {
+            (self.boxing.any_call_keys.all(o)).any(|k| !k.starts_with('\u{1}'))
+        })
+    }
+
+    /// How a member of the program uses `this` (`Program::source_members`).
+    pub(super) fn this_use(&self, member: DefId) -> ThisUse {
+        super::record::answer("this_use", member, |o| {
+            (self.hir.source_members().all(o).iter())
+                .find(|(f, _)| *f == member)
+                .map_or(ThisUse::No, |(_, u)| *u)
+        })
     }
 
     /// Do the `any` tables have the slot (module docs)?
@@ -89,9 +100,7 @@ impl FnLower<'_, '_> {
         }
         let mut names: Vec<(String, i128)> = vec![];
         for m in members {
-            let uses = (self.cx.hir.source_members().all().iter())
-                .find(|(f, _)| *f == m.def)
-                .map_or(ThisUse::No, |(_, u)| *u);
+            let uses = self.cx.this_use(m.def);
             let reads = match uses {
                 ThisUse::KeptKeys => KEPT_KEYS,
                 _ => 0,

@@ -26,6 +26,8 @@ use super::known_calls::{Held, KnownCalls};
 use super::scan_intrinsics::{changes_array, runs_nothing};
 use super::Cx;
 
+mod program;
+
 /// The fields some code writes outside constructors.
 #[derive(Default, PartialEq, Eq)]
 struct Written {
@@ -112,17 +114,6 @@ pub(super) struct Scan {
     pub(super) budget: Option<u32>,
 }
 
-impl Written {
-    fn add(&mut self, s: &Scan) {
-        self.classes.extend(s.classes.iter().cloned());
-        self.plain.extend(s.plain.iter().cloned());
-        self.names.extend(s.names.iter().cloned());
-        self.moved.extend(s.moved.iter().cloned());
-        self.tuples |= s.tuples;
-        self.keyed |= s.keyed;
-    }
-}
-
 impl Scan {
     /// To ask what a callee does.
     pub(super) fn of_callee(targs: Vec<TyId>) -> Scan {
@@ -152,7 +143,7 @@ impl<'h> Cx<'h> {
     }
 
     pub(super) fn field_written_as(&mut self, base: TyId, index: u32, moves: bool) -> bool {
-        super::record::answer("field_written", (base, index, moves), || {
+        super::record::answer("field_written", (base, index, moves), |_| {
             self.find_field_written(base, index, moves)
         })
     }
@@ -164,7 +155,7 @@ impl<'h> Cx<'h> {
     /// May a call of a function value, or of a method chosen at run time, that isn't known give
     /// field `index` of a value of type `base` another value (loose.rs)?
     pub(in crate::lower) fn loose_may_write(&mut self, base: TyId, index: u32) -> bool {
-        super::record::answer("loose_may_write", (base, index), || {
+        super::record::answer("loose_may_write", (base, index), |_| {
             self.written_in(base, index, true, |w| &w.loose) || self.written_late(base, index)
         })
     }
@@ -181,7 +172,7 @@ impl<'h> Cx<'h> {
             return true;
         }
         if self.field_writes.is_none() {
-            self.field_writes = Some(Rc::new(self.scan_field_writes()));
+            self.field_writes = Some(Rc::new(super::record::table(|o| self.scan_field_writes(o))));
         }
         let Some(writes) = self.field_writes.clone() else {
             return true;
@@ -264,9 +255,9 @@ impl<'h> Cx<'h> {
 
     /// [`Self::value_param_bits`] of a call of `def`.
     pub(super) fn value_param_bits_of(&mut self, def: DefId, args: usize) -> u64 {
-        super::record::answer("value_params", (def, args), || {
+        super::record::answer("value_params", (def, args), |o| {
             let hir = self.hir;
-            let of = || Rc::new(velt_sema::value_params::of_program(hir.program()));
+            let of = || Rc::new(velt_sema::value_params::of_program(hir.program(o)));
             let params = self.value_params.get_or_insert_with(of);
             params.of_args(def, args)
         })
@@ -305,49 +296,12 @@ impl<'h> Cx<'h> {
             .map(|f| (root, f.name.as_str()))
     }
 
-    /// The writes to fields of the whole program: of every body, also what no code of it needs.
-    pub(super) fn scan_field_writes(&mut self) -> FieldWrites {
-        self.asking(|cx| cx.scan_all_field_writes())
-    }
-
-    fn scan_all_field_writes(&mut self) -> FieldWrites {
-        let mut out = FieldWrites::default();
-        let hir = self.hir;
-        let mut scans = Vec::new();
-        for def in hir.all_defs().iter() {
-            let mut s = Scan::default();
-            match def {
-                hir::Def::Adt(a) => {
-                    for f in &a.fields {
-                        f.default.iter().for_each(|e| self.scan_expr(e, &mut s));
-                    }
-                }
-                hir::Def::Global(g) => self.scan_expr(&g.init, &mut s),
-                hir::Def::Fn(f) => {
-                    s.ctor_this = ctor_this(f);
-                    self.scan_block(&f.body.block, &mut s);
-                    self.scan_late_writes(f, &mut out.late);
-                }
-                _ => {}
-            }
-            scans.push(s);
-        }
-        let loose = super::loose::of_program(hir, &scans);
-        for (s, loose) in scans.into_iter().zip(loose) {
-            if loose {
-                out.loose.add(&s);
-            }
-            out.all.add(&s);
-        }
-        out
-    }
-
     /// Can dropping a value of type `t` run a `dispose`? A class counts with its subclasses, as a
     /// value of it may be one. An interface or `any` value, a function value's environment, a
     /// promise's task and a type parameter may hold anything; inside a generic type, the type
     /// arguments stand for its parameters.
     pub(in crate::lower) fn drops_dispose(&mut self, t: TyId) -> bool {
-        super::record::answer("drops_dispose", t, || self.find_drops_dispose(t))
+        super::record::answer("drops_dispose", t, |_| self.find_drops_dispose(t))
     }
 
     /// [`Self::held_fn`] of the expression at `at` (keep/again.rs).
@@ -357,12 +311,13 @@ impl<'h> Cx<'h> {
 
     /// What the callee or argument `e` of a call is known to be, when it is a function.
     fn held_fn(&mut self, e: &hir::Expr) -> Option<Held> {
-        super::record::answer("held_fn", e.span, || self.known_calls().get(e))
+        super::record::answer("held_fn", e.span, |_| self.known_calls().get(e))
     }
 
     fn known_calls(&mut self) -> &KnownCalls {
         let hir = self.hir;
-        let known = (self.known_calls).get_or_insert_with(|| Rc::new(KnownCalls::of(hir)));
+        let known = (self.known_calls)
+            .get_or_insert_with(|| super::record::table(|o| Rc::new(KnownCalls::of(hir, o))));
         debug_assert!(known.is_of(hir), "ICE: the known calls of another program");
         known
     }

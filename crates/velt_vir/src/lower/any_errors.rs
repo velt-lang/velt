@@ -271,7 +271,9 @@ impl FnLower<'_, '_> {
         let imp = self
             .cx
             .hir
-            .all_impls()
+            .all_impls(crate::lower::record::never_kept(
+                "the literal an interface was made for",
+            ))
             .iter()
             .find(|m| m.iface == d && m.generics == 0);
         let defs = imp.map(|m| m.methods.clone()).unwrap_or_default();
@@ -734,6 +736,7 @@ impl FnLower<'_, '_> {
             place: slot.clone(),
             ty: self.cx.any_ty(),
             tag: None,
+            error: true,
         };
         self.emit_exit(depth + 1, Some(carried));
         let known = (self.cast_fail.throws.iter()).find(|t| t.0 == depth && t.1 == handler);

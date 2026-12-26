@@ -183,6 +183,8 @@ pub(crate) struct Assumed {
     pub(crate) literal_views: bool,
     /// Conversions of objects with more fields that would lose a write (`Ctx::fills_stopped`).
     pub(crate) no_fills: bool,
+    /// That was found before a round's end and not at it (`view_refusal/early_fills.rs`).
+    pub(crate) fills_late: bool,
     /// The names of the properties that may be deleted (`crate::deleted_props`), sorted.
     pub(crate) deleted: Vec<String>,
     /// A record may be a view of an object, found only once the bodies were checked
@@ -782,6 +784,6 @@ crate::units::codec::structs! {
         frozen, record_views, record_lost, records_built, record_stopped, left_out, made_ifaces, made_rounds, made_off, static_tables, kept_literals, literal_unions, field_types,
         strict_catches, no_fn_keeps,
         constructs, defs, record_conversion, tasks, hooks, own, module_state, promises, host_text, views, view_extends, added_classes, view_tests, no_views,
-        no_fills, literal_views, deleted, record_refusals,
+        no_fills, fills_late, literal_views, deleted, record_refusals,
     }
 }

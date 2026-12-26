@@ -2793,10 +2793,10 @@ The full contract of the `Intrinsic` variants whose doc in `hir/intrinsic.rs` is
   threw. For a generator that passes on another's values, which may be held elsewhere: `return()`
   closes that one too, a drop doesn't. Also the condition of an `if` that is the body's first
   statement, which an explicit close then runs for a generator that has not started.
-  Compiler-internal with an operand, `GeneratorClosing(true)`: also true where the generator is
-  dropped at a `yield`. The `finally` of a `using` is `[If { cond: GeneratorClosing(true), then: [],
-  els: dispose }]`: it may throw where the body goes on; where the generator stops, the value's
-  drop disposes of it.
+  Compiler-internal with an operand, `GeneratorClosing(true)`: true where the generator is dropped
+  at a `yield`, and nowhere else. The `finally` of a `using` is `[If { cond: GeneratorClosing(true),
+  then: [], els: dispose }]`: it may throw where the body goes on or the generator is closed; where
+  that is dropped, the value's drop disposes of it.
 - `AsyncGeneratorReturn`: std only: `asyncGeneratorReturn<T, E>(g: AsyncGenerator<T, E> (modified)):
   Promise<bool>` (`Promise<void>` where sema builds it, `for await`), only as the operand of `await`
   — close it: a body at a `yield` runs its `finally` blocks and disposals (which may `await`) as if

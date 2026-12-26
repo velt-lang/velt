@@ -170,6 +170,8 @@ pub(crate) struct AnyNow {
 /// The sites of one check: the sets it applies and what it found.
 #[derive(Clone, Default)]
 pub(crate) struct FnSites {
+    /// Where the type of the parameter being resolved is written (the experiment in `throws::common`).
+    pub common_param: Option<Span>,
     /// The sets this check resolves its sites with.
     pub seeds: FnTypeSeeds,
     /// Every site resolved, with its type (in its own generic context).
@@ -430,6 +432,7 @@ impl Ctx<'_> {
         let ret_span = ret.span;
         let throws_clause = throws;
         let err = throws.map(|t| self.resolve_error(t, env));
+        self.no_never_type(err, throws.map(|t| t.span));
         // `Promise<T>` with a written `throws E`: the promise rejects with `E` and nothing else
         // (https://veltlang.com/docs/reference/async/ "Errors"), so `E` is what an argument's promise rejects with,
         // not one member of a union with the inferred rejections of a `Promise<T>` site.
@@ -451,6 +454,11 @@ impl Ctx<'_> {
             }
             false => self.fn_sites.user_vars,
         };
+        let c = crate::throws::common::common();
+        let by_rule = c.fns
+            && self.common_module(env.module)
+            && !(c.nonparam && self.fn_sites.common_param == Some(span));
+        let gets_var = gets_var && !by_rule;
         // A `Promise<T>` result written without an error type has a variable of its own
         // (`promise_sites`): the function type's errors are what its promise rejects with, so
         // the function type's site shares it.
@@ -466,6 +474,7 @@ impl Ctx<'_> {
                 self.fn_sites.var_of.insert(span, v);
                 Some(v)
             }
+            (None, None) if by_rule => self.common_error(),
             (None, None) if gets_var => self.site_var(span, env.module),
             (None, None) => self.site_error(span, env.module),
         };

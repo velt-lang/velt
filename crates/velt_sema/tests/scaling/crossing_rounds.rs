@@ -1,0 +1,54 @@
+//! What closures that cross to other threads change is asked once the program's error types are
+//! settled, not in a round that is checked again for them (#7066): it only reports.
+
+use super::common::programs::{err_src, ok_src};
+use super::{check_work, serial};
+
+/// A program checked in three rounds: what its functions throw is settled by the last.
+fn golden() -> String {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/golden/lang/any_call_under_lock.velt"
+    );
+    std::fs::read_to_string(path).unwrap()
+}
+
+/// The rounds `check` took, and in how many of them was asked.
+fn asked(check: impl FnOnce()) -> (usize, u64) {
+    let (rounds, asked) = (velt_sema::check_rounds(), check_work().crossing_checks);
+    check();
+    let asked = check_work().crossing_checks - asked;
+    (velt_sema::check_rounds() - rounds, asked)
+}
+
+#[test]
+fn a_round_checked_again_for_error_types_does_not_ask() {
+    let _serial = serial();
+    let src = golden();
+    assert_eq!(asked(|| drop(ok_src(&src))), (3, 1));
+}
+
+/// The round that stands reports it, once. (A program with such an error is then checked once more
+/// with its closures sharing, which asks again.)
+#[test]
+fn a_change_is_reported_in_the_round_that_stands() {
+    let _serial = serial();
+    let src = golden()
+        + "
+function late() {
+  const a = new Uint8Array(2);
+  const work = shared(() => { a.fill(1); f(1); });
+  work();
+}
+late();
+";
+    let mut said = String::new();
+    let (rounds, asked) = asked(|| said = err_src(&src));
+    assert!(
+        asked < rounds as u64,
+        "asked in {asked} of {rounds} rounds: {said}"
+    );
+    let errors: Vec<&str> = said.lines().filter(|l| l.contains("error:")).collect();
+    assert_eq!(errors.len(), 1, "{said}");
+    assert!(errors[0].contains("changes captured `a`"), "{said}");
+}

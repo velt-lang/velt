@@ -373,7 +373,7 @@ mod tests {
         fb.assign(b0, x, Rvalue::Use(int(1, Ty::I64)));
         fb.ret(b0, int(0, Ty::I64));
         let mut f = fb.finish();
-        f.locals[x.0 as usize].debug = Some(velt_vir::vir::LocalDebug {
+        f.locals[x.0 as usize].debug = Some(Box::new(velt_vir::vir::LocalDebug {
             decl: velt_vir::vir::SrcLoc {
                 file: 0,
                 line: 1,
@@ -383,7 +383,7 @@ mod tests {
             ty: velt_vir::vir::DebugTyId(0),
             by_ref: false,
             param: false,
-        });
+        }));
         assert!(!run(&[], &mut f));
         assert_eq!(f.locals.len(), 1);
         assert_eq!(f.blocks[0].stmts.len(), 1);

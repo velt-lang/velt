@@ -81,8 +81,8 @@ pub(crate) fn term_operands(t: &Terminator, f: &mut impl FnMut(&Operand)) {
         Terminator::Switch { value, .. } => f(value),
         Terminator::Return(op) => f(op),
         Terminator::Call { callee, args, .. } => {
-            if let Callee::Ptr { target, .. } = callee {
-                f(target);
+            if let Callee::Ptr(through) = callee {
+                f(&through.target);
             }
             args.iter().for_each(f);
         }
@@ -97,8 +97,8 @@ pub(crate) fn term_operands_mut(t: &mut Terminator, f: &mut impl FnMut(&mut Oper
         Terminator::Switch { value, .. } => f(value),
         Terminator::Return(op) => f(op),
         Terminator::Call { callee, args, .. } => {
-            if let Callee::Ptr { target, .. } = callee {
-                f(target);
+            if let Callee::Ptr(through) = callee {
+                f(&mut through.target);
             }
             args.iter_mut().for_each(f);
         }

@@ -15,7 +15,8 @@
 //! each hook, and [`mark_prebuilt_baseline`] marks what the entry points of the work reach there:
 //! not what the world's own `cpuStart` reaches, which every other module's world has too.
 
-use crate::vir::{Callee, Const, Operand, Program, Rvalue, Stmt, Terminator};
+use crate::notes::Noted;
+use crate::vir::{FuncId, Program};
 use velt_common::std_hooks::prebuilt;
 
 /// The start-up check's entry, by its demangled name (`crate::mangle::demangle`).
@@ -27,20 +28,32 @@ const WORK: [&str; 3] = ["cpu_found", "cpu_word_of", "cpu_refuse"];
 /// Mark every function the start-up check reaches as `baseline`. Idempotent; a program without
 /// the check (a test's, or one lowered without the hook) is left as it is.
 pub fn mark_baseline(program: &mut Program) {
-    mark_from(program, &|symbol| crate::mangle::demangle(symbol) == ENTRY);
+    mark_baseline_with(program, &mut |_, _| ());
+}
+
+/// [`mark_baseline`], with `reached` called for each function the check reaches before it is asked
+/// what it reaches itself: a caller that hasn't optimized the program yet does it there.
+pub fn mark_baseline_with(program: &mut Program, reached: &mut dyn FnMut(&mut Program, FuncId)) {
+    let entry = |symbol: &str| crate::mangle::demangle(symbol) == ENTRY;
+    mark_from(program, &entry, reached);
 }
 
 /// In the world of a prebuilt hook module's object, mark every function the entry points of the
 /// start-up check's work reach (`prebuilt::symbol`, after the world's `entry_points`) as
 /// `baseline`: the object of std/lang/hooks/cpu_found.velt. Every other world is left as it is.
 pub fn mark_prebuilt_baseline(program: &mut Program) {
-    mark_from(program, &|symbol| {
+    let work = |symbol: &str| {
         (symbol.strip_prefix(prebuilt::PREFIX)).is_some_and(|name| WORK.contains(&name))
-    });
+    };
+    mark_from(program, &work, &mut |_, _| ());
 }
 
 /// Mark every function reached from those whose symbol `root` accepts as `baseline`.
-fn mark_from(program: &mut Program, root: &dyn Fn(&str) -> bool) {
+fn mark_from(
+    program: &mut Program,
+    root: &dyn Fn(&str) -> bool,
+    visit: &mut dyn FnMut(&mut Program, FuncId),
+) {
     let mut todo: Vec<usize> = (0..program.funcs.len())
         .filter(|&i| root(&program.funcs[i].symbol))
         .collect();
@@ -49,74 +62,19 @@ fn mark_from(program: &mut Program, root: &dyn Fn(&str) -> bool) {
         if std::mem::replace(&mut seen[i], true) {
             continue;
         }
+        visit(program, FuncId(i as u32));
         program.funcs[i].baseline = true;
-        each_callee(program, i, &mut |j| {
-            if !seen[j] {
-                todo.push(j);
-            }
-        });
-    }
-}
-
-/// Each function `program.funcs[i]` calls directly or takes the address of.
-pub fn each_callee(program: &Program, i: usize, each: &mut dyn FnMut(usize)) {
-    let operand = |op: &Operand, each: &mut dyn FnMut(usize)| {
-        if let Operand::Const(Const::Func(f), _) = op {
-            each(f.0 as usize);
-        }
-    };
-    for b in &program.funcs[i].blocks {
-        for s in &b.stmts {
-            match s {
-                Stmt::Assign(_, rv) => match rv {
-                    Rvalue::Use(a) | Rvalue::Unary(_, a) | Rvalue::Cast(a, _) => operand(a, each),
-                    Rvalue::Binary(_, a, c) => {
-                        operand(a, each);
-                        operand(c, each);
-                    }
-                    Rvalue::Aggregate(_, ops) | Rvalue::Intrinsic(_, ops) => {
-                        ops.iter().for_each(|o| operand(o, each))
-                    }
-                    Rvalue::AddrOf(_) => {}
-                },
-                Stmt::MemCopy { dst, src, .. } => {
-                    operand(dst, each);
-                    operand(src, each);
-                }
-                Stmt::MemCopyDyn { dst, src, len, .. } => {
-                    for o in [dst, src, len] {
-                        operand(o, each);
-                    }
-                }
-                Stmt::MemSet { dst, byte, len } => {
-                    for o in [dst, byte, len] {
-                        operand(o, each);
-                    }
-                }
-                Stmt::Nop => {}
-            }
-        }
-        match &b.term {
-            Terminator::Branch { cond: o, .. }
-            | Terminator::Switch { value: o, .. }
-            | Terminator::Return(o) => operand(o, each),
-            Terminator::Call { callee, args, .. } => {
-                match callee {
-                    Callee::Func(f) => each(f.0 as usize),
-                    Callee::Ptr { target, .. } => operand(target, each),
-                    Callee::Extern(_) => {}
-                }
-                args.iter().for_each(|o| operand(o, each));
-            }
-            Terminator::Goto(_) | Terminator::Unreachable => {}
-        }
+        let notes = program.funcs[..].notes(FuncId(i as u32));
+        let reached = notes.functions().map(|f| f.0 as usize);
+        todo.extend(reached.filter(|&j| !seen[j]));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vir::{BasicBlock, BlockId, FuncId, Function, Linkage, Ty};
+    use crate::vir::{BasicBlock, BlockId, Callee, Const, Function, Linkage};
+    use crate::vir::{Operand, Terminator, Ty};
 
     fn func(name: &str, calls: &[u32], address_of: Option<u32>) -> Function {
         let mut f = Function::new(
