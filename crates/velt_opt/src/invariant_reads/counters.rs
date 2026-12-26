@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use velt_vir::vir::{
-    AggLayout, BinOp, Function, Operand, Place, Rvalue, Stmt, Terminator, Ty, UnOp,
+    AggId, AggLayout, BinOp, Function, Operand, Place, Proj, Rvalue, Stmt, Terminator, Ty, UnOp,
 };
 
 use super::Loop;
@@ -22,7 +22,16 @@ use crate::visit::{rvalue_operands, term_operands};
 /// the loop, on a local whose value the loop computes from itself (`i = i + 1`). A type test
 /// (`instanceof`, a union's tag, the result of one kept in a local) compares a value the loop
 /// does not compute from itself with a constant, or joins tests (a `bool`), so it is not one.
-pub(super) fn counted(aggs: &[AggLayout], func: &Function, usage: &Usage, lp: &Loop) -> bool {
+///
+/// `header`: tests of an array header's own words count too ([`of_header`]), for the reads of
+/// headers alone (the module doc's "a test of a header").
+pub(super) fn counted(
+    aggs: &[AggLayout],
+    func: &Function,
+    usage: &Usage,
+    lp: &Loop,
+    header: Option<AggId>,
+) -> bool {
     let kept = kept(func, usage, lp);
     let changing = changing(func, lp);
     let changes = |op: &Operand| match op {
@@ -41,6 +50,11 @@ pub(super) fn counted(aggs: &[AggLayout], func: &Function, usage: &Usage, lp: &L
             return true;
         }
         match &block.term {
+            Terminator::Branch { cond, .. }
+                if header.is_some_and(|h| of_header(func, usage, lp, h, cond, 0)) =>
+            {
+                true
+            }
             Terminator::Branch { cond, .. } => {
                 // Follow the condition back through its block: copies and negations of a
                 // constant or of a comparison made there.
@@ -104,6 +118,46 @@ pub(super) fn counted(aggs: &[AggLayout], func: &Function, usage: &Usage, lp: &L
             | Terminator::Unreachable => true,
         }
     })
+}
+
+/// Is `op` computed from constants and the words of array headers alone, in the loop: a length
+/// compared with 0, the bit of the data pointer that a view has? Through locals assigned once in
+/// the function, as [`kept`]'s are.
+fn of_header(
+    func: &Function,
+    usage: &Usage,
+    lp: &Loop,
+    header: AggId,
+    op: &Operand,
+    depth: u32,
+) -> bool {
+    let p = match op {
+        Operand::Const(..) => return true,
+        Operand::Copy(p) => p,
+    };
+    if matches!(p.proj[..], [Proj::Deref(Ty::Agg(id)), Proj::Field(_)] if id == header) {
+        return true;
+    }
+    let u = usage.get(p.local);
+    if !p.proj.is_empty() || depth > 12 || u.defs != 1 || u.partial_defs != 0 || u.address_taken {
+        return false;
+    }
+    let made = (func.blocks.iter().zip(&lp.body).filter(|(_, b)| **b))
+        .flat_map(|(b, _)| &b.stmts)
+        .find_map(|s| match s {
+            Stmt::Assign(d, rv) if d.local == p.local => Some(rv),
+            _ => None,
+        });
+    match made {
+        Some(rv @ (Rvalue::Use(_) | Rvalue::Unary(..) | Rvalue::Binary(..) | Rvalue::Cast(..))) => {
+            let mut all = true;
+            rvalue_operands(rv, &mut |o| {
+                all = all && of_header(func, usage, lp, header, o, depth + 1);
+            });
+            all
+        }
+        _ => false,
+    }
 }
 
 /// The `bool`s assigned once in the function, by a statement of the loop, and that statement: a
