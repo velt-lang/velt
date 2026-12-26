@@ -301,7 +301,7 @@ impl<'m> Ctx<'m> {
             symbol_keys: Default::default(),
             symbol_members: None,
             list_view_holders: Default::default(),
-            matching_context: false,
+            matching_context: Default::default(),
             match_walk: Default::default(),
             checking: vec![],
             ret_checks: vec![],
