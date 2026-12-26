@@ -537,7 +537,7 @@ fn bytes_of_another_format_are_refused() {
         let mut a = unsafe { Reader::with_arena(bytes, &files, &arena) };
         let with_arena = u32::dec(&mut a) == 7 && a.done();
         let (shared, shared_files) = (
-            std::rc::Rc::new(bytes.to_vec()),
+            std::rc::Rc::new(bytes.to_vec().into()),
             std::rc::Rc::new(files.clone()),
         );
         // SAFETY: as above.
@@ -657,7 +657,7 @@ fn a_node_of_one_type_is_not_another_s_and_a_bad_range_fails() {
     let mut w = Writer::new();
     (f, f).enc(&mut w);
     let (bytes, files) = w.finish();
-    let (bytes, files) = (std::rc::Rc::new(bytes), std::rc::Rc::new(files));
+    let (bytes, files) = (std::rc::Rc::new(bytes.into()), std::rc::Rc::new(files));
     let arena = Arena::default();
     // SAFETY: what is decoded is dropped in this function, before `arena`.
     let mut r = unsafe { Reader::over_unit(&bytes, 0, &files, &arena) };
