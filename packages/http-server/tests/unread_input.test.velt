@@ -136,6 +136,30 @@ describe("a connection the server ends with input unread", () => {
   });
 });
 
+/**
+ * A connection that sent `request` and read the answer, to its end. The server counts a connection
+ * a moment longer than its client sees it (the end is sent, then its task ends), so with a few of
+ * them it can refuse the next client: that one asks again. Refused for a second: null, well before a
+ * connection that waits for its client is given up (2 seconds).
+ */
+async function answered(port: number, request: string, status: string): Promise<TcpStream | null> {
+  const until = performance.now() + 1000;
+  while (performance.now() < until) {
+    const c = await connect(`127.0.0.1:${port}`);
+    try {
+      await c.write(request);
+      if (text(await readAll(c)).startsWith(status)) {
+        return c;
+      }
+    } catch (e) {
+      // Closed by the server with the request unread.
+    }
+    c.close();
+    await yieldNow();
+  }
+  return null;
+}
+
 /** The open descriptors of this process, where the system lists them (Linux), else 0. */
 function descriptors(): number {
   return platform() === "linux" ? readDirSync("/proc/self/fd").length as number : 0;
@@ -143,6 +167,7 @@ function descriptors(): number {
 
 describe("connections that wait for their clients to close", () => {
   const MAX = 4;
+  const REQUEST = "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n";
   it("count against maxConnections, and keep no other client out", async () => {
     const server = await serveHttp({ port: 0, maxConnections: MAX }, async (
       req: HttpRequest,
@@ -159,15 +184,13 @@ describe("connections that wait for their clients to close", () => {
     try {
       for (let i = 0; i < 60; i++) {
         // It reads the close frame, and neither closes nor stops sending.
-        const c = await connect(`127.0.0.1:${server.port}`);
-        await c.write(HANDSHAKE);
-        expect(text(await readAll(c)).startsWith("HTTP/1.1 101 ")).toBe(true);
-        strangers.push(c);
-        await takes(c, "x");
-        const other = await connect(`127.0.0.1:${server.port}`);
-        await other.write("GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
-        expect(text(await readAll(other)).startsWith("HTTP/1.1 426 ")).toBe(true);
-        other.close();
+        const c = await answered(server.port, HANDSHAKE, "HTTP/1.1 101 ");
+        expect(c != null).toBe(true);
+        strangers.push(c!);
+        await takes(c!, "x");
+        const other = await answered(server.port, REQUEST, "HTTP/1.1 426 ");
+        expect(other != null).toBe(true);
+        other!.close();
         most = Math.max(most, descriptors() - before - strangers.length);
       }
       // The server's ends, and the few the process opens for itself meanwhile.
