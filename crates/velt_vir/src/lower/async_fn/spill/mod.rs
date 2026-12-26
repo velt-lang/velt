@@ -21,7 +21,7 @@ mod tests;
 
 use rustc_hash::FxHashMap;
 
-use flow::{Bits, Susp, Universe};
+use flow::{Accesses, Bits, Susp, Universe};
 use overlap::Interference;
 use pts::Set;
 
@@ -86,12 +86,13 @@ fn analyse(f: &Function, inputs: &[Local], starts: &[Local]) -> (Bits, Interfere
     for l in starts {
         started.set(l.0 as usize);
     }
-    let mut needed = suspended_locals(f, &susp, &started);
+    let accs = Accesses::of(f);
+    let mut needed = suspended_locals(f, &accs, &susp, &started);
     let fresh = fresh_each_poll(f);
     needed.minus(&fresh);
-    let pts = pts::points_to(f);
+    let pts = pts::points_to(f, &accs);
     let spilled = close_over_pointers(needed, &pts);
-    let mut interf = overlap::interference(f, &pts, &spilled, &susp, &started);
+    let mut interf = overlap::interference(f, &accs, &pts, &spilled, &susp, &started);
     // One a spilled pointer may still reach keeps its field, which the dispatch block writes at
     // every resume, while any other spilled local may hold its value: it shares bytes with none.
     for l in fresh.iter().filter(|&l| spilled.get(l)) {
@@ -147,7 +148,7 @@ fn suspension(f: &Function, inputs: &[Local]) -> Susp {
 /// Locals whose value must survive some suspension (step 1 of the module docs). Liveness is
 /// asked only at the resume/cancel and start blocks, and maybe-written only for the locals
 /// live there.
-fn suspended_locals(f: &Function, s: &Susp, starts: &Bits) -> Bits {
+fn suspended_locals(f: &Function, accs: &Accesses, s: &Susp, starts: &Bits) -> Bits {
     let n = f.locals.len();
     let query: Vec<usize> = s
         .extra
@@ -155,13 +156,13 @@ fn suspended_locals(f: &Function, s: &Susp, starts: &Bits) -> Bits {
         .map(|e| e.1)
         .chain(s.starts.iter().copied())
         .collect();
-    let live = flow::live_in_at(f, &query, starts);
+    let live = flow::live_in_at(f, accs, &query, starts);
     let mut cands = Bits::new(n);
     for &b in &query {
         live[b].iter().for_each(|&l| cands.set(l));
     }
     let u = Universe::of_set(n, &cands);
-    let written = flow::maybe_written(f, s, &u);
+    let written = flow::maybe_written(f, accs, s, &u);
     let mut ins = Bits::new(n);
     s.inputs.iter().for_each(|&l| ins.set(l));
     let mut out = Bits::new(n);
