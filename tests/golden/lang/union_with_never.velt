@@ -122,6 +122,10 @@ function first<T, U>(ts: T[], u: U): T | U {
   return ts.length > 0 ? ts[0] : u;
 }
 
+function orNull<T, U>(ts: T[], u: U): T | U | null {
+  return ts.length > 0 ? ts[0] : u;
+}
+
 class Slot<T, U> {
   constructor(public held: T | U) {}
   text(): string {
@@ -135,3 +139,8 @@ const slot = new Slot<never, string[]>(["p", "q"]);
 console.log(slot.held.length, slot.text());
 const nothing: string | null = null as string | null;
 console.log(first(none, nothing) ?? "nothing");
+console.log(
+  orNull(none, "c" as (string | undefined)),
+  orNull(none, undefined as (string | undefined)),
+);
+console.log(orNull(none, null as (string | null | undefined)), orNull(none, "d" as string | null));
