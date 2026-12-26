@@ -28,7 +28,10 @@ use crate::LowerOptions;
 mod answers;
 #[path = "reread.rs"]
 mod reread;
+#[path = "kept_types.rs"]
+mod types;
 pub(super) use answers::About;
+pub use types::other_types;
 
 #[path = "kept_places.rs"]
 mod places;
@@ -46,6 +49,11 @@ pub struct KeptLowering {
     places: Places,
     /// The interfaces of `hir`, when known ([`Self::with_interfaces`]).
     interfaces: Option<Arc<Summary>>,
+    /// How many types the program of the cold build had. They keep their numbers in the context's
+    /// table, where lowering's own follow.
+    cold: usize,
+    /// The names of the definitions a version since had and `hir` lacks, by number.
+    gone: FxHashMap<u32, String>,
     /// The program lowered before `hir`, which nothing reads any more ([`Self::settle`]).
     replaced: Option<Box<hir::Program>>,
 }
@@ -136,6 +144,8 @@ impl KeptLowering {
         let seed = seed.unwrap_or_default();
         let kept = KeptLowering {
             cx,
+            cold: program.types.len(),
+            gone: FxHashMap::default(),
             hir: Some(program),
             seed: seed.clone(),
             places,
@@ -220,7 +230,7 @@ impl KeptLowering {
     /// program comes back, to be lowered whole.
     pub fn splice(
         mut self,
-        program: Box<hir::Program>,
+        mut program: Box<hir::Program>,
         interfaces: Option<Arc<Summary>>,
         files: &[FileId],
         opts: &LowerOptions,
@@ -239,15 +249,40 @@ impl KeptLowering {
             };
             let was = of(self.interfaces.take(), old);
             let is = of(interfaces, &program);
-            if let Some(why) = refuse((old, &was), (&program, &is), &files) {
+            if let Some(why) = refuse(&was, (&program, &is), &files) {
                 return Err((why, program));
             }
             self.interfaces = Some(is);
+            for (i, d) in old.defs.iter().enumerate().skip(program.defs.len()) {
+                if !matches!(d, hir::Def::Absent) {
+                    self.gone.insert(i as u32, types::name(d).to_string());
+                }
+            }
+            // What only the version before had stays lowered, and nothing calls it.
+            if program.defs.len() < old.defs.len() {
+                program
+                    .defs
+                    .resize_with(old.defs.len(), || hir::Def::Absent);
+            }
         }
         let files = &files[..];
+        let again =
+            (self.hir.as_deref()).map_or(vec![], |old| reread::others(old, &program, files));
+        if let Some(old) = self.hir.as_deref() {
+            if let Err(why) = types::same_names(old, &program, &again, &self.gone) {
+                return Err((why, program));
+            }
+        }
         let Some(cx) = self.cx.as_mut() else {
             return Err(("no lowering kept".into(), program));
         };
+        if !literals {
+            if let Err(why) =
+                types::numbered_as_kept(&mut program, &mut cx.types, self.cold, &again)
+            {
+                return Err((why, program));
+            }
+        }
         // SAFETY: as in `lower`; the old program is dropped only once the context no longer
         // borrows it (`std_fns`, `prelude_defs` and `hook_externs`, whose keys are its definitions'
         // names, are the only other borrows, cleared here).
@@ -257,8 +292,6 @@ impl KeptLowering {
         // Keyed by this program's types and definitions.
         cx.fn_views = None;
         cx.hook_externs = std::cell::OnceCell::new();
-        let again =
-            (self.hir.as_deref()).map_or(vec![], |old| reread::others(old, &program, files));
         self.replaced = self.hir.replace(program);
         cx.locs = opts.source_map.map(|sm| match cx.locs.take() {
             Some(locs) => locs.again(sm, opts.std_root),
@@ -293,55 +326,8 @@ fn with_shaders(old: &hir::Program, new: &hir::Program, files: &[FileId]) -> Vec
     all
 }
 
-/// The first type whose number stands for another type in `new` than in `old`, or that only one of
-/// them has, if there is one.
-pub fn other_types(old: &hir::Program, new: &hir::Program) -> Option<String> {
-    let (a, b) = (&old.types, &new.types);
-    let kind = |p: &hir::Program, i: usize| {
-        if i >= p.types.len() {
-            return "none".to_string();
-        }
-        let kind = p.types.kind(hir::TyId(i as u32));
-        let def = match kind {
-            hir::TyKind::Adt(d, _) | hir::TyKind::Dyn(d, _) => p.defs.get(d.0 as usize),
-            _ => None,
-        };
-        let name = match def {
-            Some(hir::Def::Adt(a)) => format!("`{}` ", a.name),
-            Some(hir::Def::Enum(e)) => format!("`{}` ", e.name),
-            Some(hir::Def::Interface(n)) => format!("`{}` ", n.name),
-            _ => String::new(),
-        };
-        name + &format!("{kind:?}").chars().take(200).collect::<String>()
-    };
-    let differs = |&i: &usize| {
-        i >= a.len() || i >= b.len() || {
-            let i = hir::TyId(i as u32);
-            a.kind(i) != b.kind(i)
-        }
-    };
-    let i = (0..a.len().max(b.len())).find(differs)?;
-    Some(format!(
-        "type {i} of {} was {} and is {} (of {})",
-        a.len(),
-        kind(old, i),
-        kind(new, i),
-        b.len()
-    ))
-}
-
-/// Why `new` cannot be spliced into the lowering of `old`, if it cannot.
-fn refuse(
-    (old, was): (&hir::Program, &Summary),
-    (new, is): (&hir::Program, &Summary),
-    files: &[FileId],
-) -> Option<String> {
-    if let Some(which) = other_types(old, new) {
-        return Some(format!("the edit makes other types: {which}"));
-    }
-    if new.defs.len() < old.defs.len() {
-        return Some("the edit has fewer definitions".into());
-    }
+/// Why `new` cannot be spliced into the lowering of the program whose interfaces are `was`, if it cannot.
+fn refuse(was: &Summary, (new, is): (&hir::Program, &Summary), files: &[FileId]) -> Option<String> {
     // A closure of a function in an edited file is lowered again with it, whatever its
     // interface; any other interface is everyone's.
     let own: FxHashSet<&str> = (new.defs.iter())

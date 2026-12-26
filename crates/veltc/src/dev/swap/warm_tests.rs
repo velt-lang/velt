@@ -21,6 +21,7 @@ mod found;
 mod generators;
 mod lazy_return;
 mod literals;
+mod new_types;
 mod plain_tuples;
 mod readers;
 mod same_types;
