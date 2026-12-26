@@ -164,6 +164,18 @@ fn the_lines() {
     });
 }
 
+/// The same lines of a file with another path are the same function.
+#[test]
+fn where_the_file_lies() {
+    let opts = opts(SOURCE);
+    let here = program(&opts);
+    let mut there = here.clone();
+    let i = at(&there, "sum");
+    let file = there.funcs[i].first_loc().expect("it has lines").file;
+    there.files[file as usize] = "/elsewhere/main.velt".into();
+    assert_eq!(row(here, &opts, "sum"), row(there, &opts, "sum"));
+}
+
 /// Every call passes one small number, or a large one: which way a branch goes is known.
 #[test]
 fn what_every_call_passes() {

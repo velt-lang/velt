@@ -63,11 +63,15 @@ const EDITS: [(&str, usize, &str, &str); 7] = [
 /// Builds `program` in `dir` to an object: its bytes, and how many of its functions came from the
 /// build cache, and of how many.
 fn build(dir: &Path, program: &str, kept: &str) -> (Vec<u8>, usize, usize) {
+    build_with(dir, program, kept, &dir.join("cache"))
+}
+
+/// [`build`] with the build cache `cache`.
+fn build_with(dir: &Path, program: &str, kept: &str, cache: &Path) -> (Vec<u8>, usize, usize) {
     std::fs::write(dir.join("main.velt"), program).unwrap();
     // What Cranelift made of the same IR is a cache of its own: without it, a function that comes
     // from the cache was found by its lowered code.
-    let cache = dir.join("cache");
-    for version in std::fs::read_dir(&cache).into_iter().flatten().flatten() {
+    for version in std::fs::read_dir(cache).into_iter().flatten().flatten() {
         let _ = std::fs::remove_dir_all(version.path().join("cl"));
     }
     let object = dir.join(format!("{kept}.o"));
@@ -76,7 +80,7 @@ fn build(dir: &Path, program: &str, kept: &str) -> (Vec<u8>, usize, usize) {
         .args(["build", "--timings", "--emit", "obj", "main.velt", "-o"])
         .arg(&object)
         .current_dir(dir)
-        .env("VELT_BUILD_CACHE", &cache)
+        .env("VELT_BUILD_CACHE", cache)
         .env("VELT_KEPT_FUNCTIONS", kept)
         .output()
         .unwrap();
@@ -113,4 +117,50 @@ fn an_object_with_kept_functions_is_the_one_compiled_whole() {
         assert!(compiled <= most, "{what}: {compiled} functions compiled");
         assert!(kept == whole, "{what}: another object");
     }
+}
+
+/// A package that lies elsewhere for another project is taken with the lines and the file it has
+/// there.
+#[test]
+fn a_package_s_functions_are_taken_wherever_it_lies() {
+    let tmp = test_dir::TestDir::new();
+    let cache = tmp.path().join("cache");
+    let program = "import { largest } from \"lib\";\nfunction main() {\n  \
+                   console.log(largest([1, 5, process.argv.length]));\n}\n";
+    let project = |name: &str, kept: &str| {
+        let (app, lib) = (tmp.path().join(name).join("app"), tmp.path().join(name));
+        let lib = lib.join(format!("{name}-lib"));
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::create_dir_all(lib.join("src")).unwrap();
+        let package = |dir: &Path, name: &str, more: &str| {
+            let text = format!(
+                "import type {{ Package }} from \"velt/package\";\n\
+                 export const pkg: Package = {{ name: {name:?}, version: \"0.1.0\"{more} }};\n"
+            );
+            std::fs::write(dir.join("package.velt"), text).unwrap();
+        };
+        package(&lib, "lib", "");
+        let path = format!(", dependencies: {{ lib: {{ path: \"../{name}-lib\" }} }}");
+        package(&app, "app", &path);
+        std::fs::write(
+            lib.join("src/lib.velt"),
+            "export function largest(of: number[]): number {\n  let max = of[0]!;\n  \
+             for (const n of of) {\n    if (n > max) max = n;\n  }\n  return max;\n}\n",
+        )
+        .unwrap();
+        build_with(&app, program, kept, &cache)
+    };
+    project("here", "on");
+    let (kept, found, of) = project("there", "on");
+    assert_eq!(found, of, "a function was compiled again");
+    let (whole, ..) = project("there", "off");
+    assert!(kept == whole, "another object");
+    assert!(
+        String::from_utf8_lossy(&kept).contains("there-lib"),
+        "its lines name the file"
+    );
+    assert!(
+        !String::from_utf8_lossy(&kept).contains("/here-lib"),
+        "or the first project's"
+    );
 }
