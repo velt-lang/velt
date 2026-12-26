@@ -92,6 +92,7 @@ mod fn_types;
 pub mod for_head;
 mod freezable;
 mod fresh_returns;
+mod frozen_generics;
 mod frozen_reach;
 pub mod generated;
 mod generating;

@@ -226,7 +226,8 @@ impl FnLower<'_, '_> {
         // At an instance of a generic body (#5092), a value sema refuses outside generics (an
         // optional, a union, an `any`) is refused here too, unless it can only be primitives
         // (`null`, `undefined` and primitives are frozen).
-        if t != a.ty {
+        // Before a write only one that may hold a marked object is: an `any`'s own write tests it.
+        if t != a.ty && !(write && !self.may_hold_frozen(t)) {
             match self.instance_frozen(t) {
                 Some(true) => {
                     let _ = self.expr(a);
@@ -245,7 +246,7 @@ impl FnLower<'_, '_> {
         }
         // A primitive, at an instance of a generic body (#5092): `true`, as in Node and as sema
         // answers outside generics.
-        if primitive(self.cx.kind(t)) {
+        if primitive(self.cx.kind(t)) && !write {
             let _ = self.expr(a);
             return Operand::Const(crate::vir::Const::Bool(true), Ty::Bool);
         }
@@ -317,6 +318,20 @@ impl FnLower<'_, '_> {
                     .all(|m| self.only_primitives(m, depth + 1))
             }
             k => primitive(k),
+        }
+    }
+
+    /// Is `t` an optional or a union one of whose members keeps a frozen mark?
+    fn may_hold_frozen(&mut self, t: TyId) -> bool {
+        let t = self.sub(t);
+        match self.cx.kind(t) {
+            TyKind::Option(p, _) => {
+                let p = self.sub(p);
+                self.cx.freezable(p) || self.may_hold_frozen(p)
+            }
+            _ if self.cx.is_union(t) => (self.union_members(t).into_iter())
+                .any(|m| self.cx.freezable(m) || self.may_hold_frozen(m)),
+            _ => false,
         }
     }
 

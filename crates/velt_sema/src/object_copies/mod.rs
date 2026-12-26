@@ -664,14 +664,54 @@ fn assigned<'w>(
     found
 }
 
-/// Are `a` and `b` one object type, as conversions see it?
+/// Are `a` and `b` one object type, as conversions see it? Also where they are only once laid out:
+/// an interface with a `readonly number[]` field is two steps from the type its objects have, its
+/// anonymous object type and that one's twin with a `number[]` (`Ctx::array_twins`).
 pub(crate) fn related(cx: &mut Ctx, a: TyId, b: TyId) -> bool {
     crate::check_work::add_related();
-    a == b
-        || !alike::other_names(cx, a, b)
-            && (cx.canon(a) == cx.canon(b)
-                || cx.same_layout(a, b)
-                || alike::one_but_throws(cx, a, b))
+    if a == b || one_type(cx, a, b) {
+        return true;
+    }
+    let (x, y) = (laid_out(cx, a), laid_out(cx, b));
+    x == y || (x, y) != (a, b) && one_type(cx, x, y)
+}
+
+/// [`related`] of `a` and `b`, which are laid out as `x` and `y` ([`laid_out`]): for a caller that
+/// asks many pairs.
+pub(crate) fn related_as(cx: &mut Ctx, (a, x): (TyId, TyId), (b, y): (TyId, TyId)) -> bool {
+    crate::check_work::add_related();
+    a == b || x == y || one_type(cx, a, b) || (x, y) != (a, b) && one_type(cx, x, y)
+}
+
+fn one_type(cx: &mut Ctx, a: TyId, b: TyId) -> bool {
+    !alike::other_names(cx, a, b)
+        && (cx.canon(a) == cx.canon(b) || cx.same_layout(a, b) || alike::one_but_throws(cx, a, b))
+}
+
+/// The type lowering sees for object type `t` (`crate::readonly`): an interface's is its anonymous
+/// object type, and read-only arrays are mutable ones.
+pub(crate) fn laid_out(cx: &mut Ctx, t: TyId) -> TyId {
+    // Without one, `one_type` already sees every pair.
+    if cx.array_twins.is_empty() {
+        return t;
+    }
+    let TyKind::Adt(d, args) = cx.ty.kind(t) else {
+        return t;
+    };
+    let (d, args) = (*d, args.clone());
+    let (plain, template) = match cx.readonly_twins.get(&d) {
+        Some((twin, template)) => (*twin, template.clone()),
+        None => (d, None),
+    };
+    let last = cx.array_twins.get(&plain).copied().unwrap_or(plain);
+    if last == d {
+        return t;
+    }
+    let args = match template {
+        Some(of) => of.into_iter().map(|x| cx.subst(x, &args)).collect(),
+        None => args,
+    };
+    cx.ty.intern(TyKind::Adt(last, args))
 }
 
 /// The object types a `===` operand of type `t` may be: `t` itself, the payload of `T | null`
