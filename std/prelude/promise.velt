@@ -11,8 +11,11 @@ import {
   settlers,
 } from "velt/lang/promise/settle";
 
-/** How `Promise.allSettled` reports one promise (`E`: what the promise rejects with). */
-export type PromiseSettledResult<T, E> = Settled<T, E>;
+/**
+ * How `Promise.allSettled` reports one promise (`E`: what the promise rejects with; TypeScript's
+ * type has no `E`, and its `reason` is an `any`).
+ */
+export type PromiseSettledResult<T, E = any> = Settled<T, E>;
 
 /**
  * `Promise.allSettled(ps)`: waits for every promise and reports each outcome, in order. The
@@ -157,7 +160,7 @@ function trapUncaught<E>(e: E): never {
 }
 
 // Rejects with `e`.
-async function rethrow<E>(e: E): Promise<void, E> {
+async function rethrow<E>(e: E): Promise<void> throws E {
   throw e;
 }
 

@@ -1,0 +1,46 @@
+// check: no leaks
+// A class nothing constructs, whose array a collection would look through: its trace glue is asked for
+// by the table of the cycle collector alone, once every other function is built.
+class Node2 {
+  up: Node2 | null = null;
+  readonly kids: Node2[] = [];
+  constructor(readonly id: number) {}
+  size(): number {
+    return this.kids.length;
+  }
+}
+
+class Sub extends Node2 {
+  extra: Sub[] = [];
+  override size(): number {
+    return this.extra.length;
+  }
+}
+
+function look(s: Sub | null): number {
+  if (s === null) {
+    return 0;
+  }
+  const a = s.extra;
+  const b = a;
+  const f = () => b.length;
+  a.push(s);
+  return f() + a.length;
+}
+
+function make(i: number): Node2 {
+  const n = new Node2(i);
+  const k = new Node2(-i);
+  k.up = n;
+  n.kids.push(k);
+  return n;
+}
+
+let ids = 0;
+for (let i = 0; i < 100; i++) {
+  ids += make(i).size();
+}
+console.log(ids);
+console.log(look(null));
+const q: any = make(3);
+console.log(q.id);
