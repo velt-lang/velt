@@ -91,8 +91,6 @@ impl Handed {
         cx.captured_types = self.captured_types;
         cx.reassigned_slots = self.reassigned_slots;
         cx.fn_writes = self.fn_writes;
-        cx.can_throw = self.can_throw;
-        cx.counted_missed = self.counted_missed;
         self.locs
     }
 }
@@ -167,8 +165,11 @@ pub(super) fn lower_program_kept<'h>(
         let pass_start = std::time::Instant::now();
         let mut cx = Cx::new(Whole::new(hir), types, counted.clone());
         // Types are asked for from here on, which depend on what throws.
-        cx.can_throw = handed.can_throw.clone();
-        cx.counted_missed = handed.counted_missed.clone();
+        cx.counted_missed = std::mem::take(&mut handed.counted_missed);
+        if let (0, Some(seed)) = (pass, opts.counted_seed) {
+            cx.seed_proxy_roots(seed);
+        }
+        cx.take_can_throw(handed.can_throw.take());
         cx.find_rejecting();
         cx.find_answered_shapes();
         cx.proxy_loaded = cx.find_proxy_class().is_some();

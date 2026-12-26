@@ -47,6 +47,8 @@
 //! read and free by. A seed never takes a type out, but it adds what the next version newly
 //! counts, and a lowering done again without it may count fewer.
 
+mod proxies;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -620,12 +622,9 @@ impl Cx<'_> {
         }
         b.any_call_keys.extend(seed.any_call_keys.iter().cloned());
         b.any_write_keys.extend(seed.any_write_keys.iter().cloned());
-        let hooks = self.hir.hooks_demanded().set();
-        let class = self.find_proxy_class();
-        let proxies = (seed.proxies.as_ref()).filter(|p| class.is_some() && p.hooks.within(hooks));
-        if let Some(p) = proxies {
+        if let Some((p, class)) = self.seeded_proxies(seed) {
             b.proxies_anywhere.set(true);
-            b.proxy_class.set(class);
+            b.proxy_class.set(Some(class));
             (b.proxy_roots).extend(named_defs(Some(&p.roots), HoldsDefs::Roots));
             (b.proxy_types).extend(named(Some(&p.types), Holds::Proxiable));
             (b.proxy_traced).extend(named(Some(&p.traced), Holds::Any));

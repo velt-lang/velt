@@ -28,6 +28,7 @@ mod scan;
 mod settlers;
 mod shapes;
 mod solve;
+mod standing;
 #[cfg(debug_assertions)]
 mod stored;
 mod types;
@@ -117,14 +118,24 @@ pub(super) struct CanThrow {
     /// The value types of the promises that may reject, some in type parameters (promises.rs);
     /// `None`: any.
     promises: Option<Vec<TyId>>,
+    /// The roots of the class hierarchies a proxy may stand in for, by which this was found.
+    roots: BTreeSet<DefId>,
     /// The function types asked about so far.
     values: RefCell<FxHashMap<TyId, bool>>,
 }
 
 impl CanThrow {
-    /// Of `p`, where the functions `missed` throw whatever is found in them.
-    pub(super) fn of(p: &Program, types: &mut TyTable, missed: &BTreeSet<DefId>) -> CanThrow {
-        solve::Solver::new(p, types).solve(missed)
+    /// Of `p`, where the functions `missed` throw whatever is found in them, and a proxy may be of
+    /// a class of the hierarchies `roots`.
+    pub(super) fn of(
+        p: &Program,
+        types: &mut TyTable,
+        missed: &BTreeSet<DefId>,
+        roots: BTreeSet<DefId>,
+    ) -> CanThrow {
+        let mut c = solve::Solver::new(p, types, &roots).solve(missed);
+        c.roots = roots;
+        c
     }
 
     fn throws(&self, d: DefId) -> bool {

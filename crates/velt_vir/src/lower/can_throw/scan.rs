@@ -1,6 +1,7 @@
 //! What may throw in a body, outside a `try` whose `catch` takes it, and the functions the body
 //! makes values.
 
+use rustc_hash::FxHashSet;
 use velt_sema::hir::{
     AdtKind, Block, Callee, Def, DefId, DynMemberKind, Expr, ExprKind as E, Intrinsic as I,
     Mentions, Pat, PatKind, Program, StmtKind as S, TyId, TyKind,
@@ -52,6 +53,8 @@ pub(super) fn views(p: &Program) -> Views {
 pub(super) struct Scan<'p, 'v> {
     p: &'p Program,
     pub views: Option<&'v Views>,
+    /// The classes no proxy and no view stands in for (standing.rs).
+    pub never_proxies: Option<&'v FxHashSet<DefId>>,
     /// May a field read here run a proxy's trap that throws, with nothing of velt_sema's at the
     /// place to say so (std's code)?
     pub traps: bool,
@@ -91,6 +94,7 @@ impl<'p> Scan<'p, '_> {
         Scan {
             p,
             views: None,
+            never_proxies: None,
             traps: false,
             loose_eq: None,
             found: vec![],
@@ -316,6 +320,11 @@ impl<'p> Scan<'p, '_> {
 
     /// A read or a write of a field of a value of type `t` (`None`: any), which may be a view.
     fn viewed(&mut self, t: Option<TyId>) {
+        if let Some(TyKind::Adt(d, _)) = t.map(|t| self.p.types.kind(t)) {
+            if self.never_proxies.is_some_and(|n| n.contains(d)) {
+                return;
+            }
+        }
         // (A `struct` is a value of its own, never a proxy.)
         let object = |t| match self.p.types.kind(t) {
             TyKind::Adt(d, _) => !matches!(self.p.def(*d), Def::Adt(a) if a.kind == AdtKind::Struct
