@@ -106,7 +106,7 @@ fn split(f: &Function) -> Option<Split> {
     // `count = *at; one = eq count, 1`, each local given its value once in the block.
     let (op, count) = match value(entry, whole(c)?)? {
         Rvalue::Binary(op @ (BinOp::Eq | BinOp::Ne), Operand::Copy(n), one)
-            if *one == Operand::Const(Const::Int(1), Ty::U64) =>
+            if *one == Operand::Const(Const::int(1), Ty::U64) =>
         {
             (*op, whole(n)?)
         }
@@ -160,7 +160,7 @@ fn counts_down(f: &Function, b: BlockId, at: &Place, count: Local) -> bool {
     };
     let mut stmts = block.stmts.iter().filter(|s| !matches!(s, Stmt::Nop));
     let less = |rv: &Rvalue| {
-        matches!(rv, Rvalue::Binary(BinOp::Sub, Operand::Copy(n), Operand::Const(Const::Int(1), Ty::U64))
+        matches!(rv, Rvalue::Binary(BinOp::Sub, Operand::Copy(n), Operand::Const(Const::ONE, Ty::U64))
             if whole(n) == Some(count))
     };
     let stored = match (stmts.next(), stmts.next(), stmts.next()) {

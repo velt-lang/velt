@@ -1,6 +1,7 @@
 // A function called for a task (`spawn(start(box, job))`) gives a closure to a `spawn` of its own
 // while the transfer of what it was called with is open: at a typed place the closure is a copy by
 // design there too, and one in an `unknown` is reported (#7121, #7291).
+// requires: unwinding
 import { catchPanic } from "velt/task";
 
 class Box {

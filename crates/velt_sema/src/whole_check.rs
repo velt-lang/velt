@@ -70,6 +70,10 @@ fn check_renaming(
     // Outlives every `Ctx` below, with the modules the driver generates during the check.
     let generator = gen.and_then(|g| g.generate).map(generated::Generator::new);
     let input = modules;
+    if opts.std_stubs && error_message::may_have_getters(input) {
+        error_message::refuse_unit();
+        return ((None, vec![]), Default::default());
+    }
     // With std's unreached modules as stubs, what the rewrites read of std comes from the facts
     // kept with std's unit; without them the check is refused (`CheckOptions::std_stubs`).
     let std_facts = match opts.std_stubs {
@@ -202,7 +206,7 @@ fn check_renaming(
     let found = [null_proto, record_accessors, ctor_reads, gen_throw, voids];
     // Where std's unit is kept on disk (`units::disk`), unless the program shapes std's stage.
     let disk = (order.as_ref())
-        .and_then(|_| units::disk::path(opts, found))
+        .and_then(|_| units::disk::path(opts, voids, modules))
         .filter(|_| {
             !units::disk::shaped_by_program(input, &brands, &global_ns, std_facts.as_ref())
         });
@@ -213,7 +217,21 @@ fn check_renaming(
     let std_snap: std::cell::RefCell<Option<ctx::Ctx>> = Default::default();
     // The bytes of std's unit when it is on disk (loaded or kept): the app's first round takes
     // `std_snap` itself, and a later one decodes these again instead of copying it.
-    let std_bytes: std::cell::RefCell<Option<units::disk::Bytes>> = Default::default();
+    let std_bytes: std::cell::RefCell<Option<units::disk::OnDisk>> = Default::default();
+    // What the program calls and reads that a body of a unit before it asks (`units::asked`): in the
+    // unit's own check nothing.
+    let ask_of_program = |cx: &mut ctx::Ctx| {
+        #[cfg(test)]
+        let all = opts.units && units::codec::hook::program_facts();
+        #[cfg(not(test))]
+        let all = false;
+        let of = |found: bool| all || found && cx.units_stage != units::Stage::Std;
+        cx.gen_throw = of(gen_throw);
+        cx.void_members_kept = of(voids);
+        cx.objects.null_proto_records = of(null_proto);
+        cx.objects.record_accessors = of(record_accessors);
+        cx.objects.ctor_reads = of(ctor_reads);
+    };
     // What every context of this check holds of the program, which a unit does not save
     // (`units::codec::unit`'s `skip`): the rewrites' facts, the generator, the loads. Installed in
     // a fresh context and in std's unit loaded from disk.
@@ -233,8 +251,8 @@ fn check_renaming(
         cx.for_reload.source_facts = facts.clone();
         cx.ns_private = ns_private.clone();
         cx.global_namespaces = global_ns.clone();
-        cx.gen_throw = gen_throw;
-        (cx.void_members_kept, cx.in_keys) = (voids, in_keys.clone());
+        ask_of_program(cx);
+        cx.in_keys = in_keys.clone();
         cx.alias_blocked = alias_blocked.clone();
         if let Some(l) = &lifted {
             cx.generic_arrow_fns = l.local_fns.clone();
@@ -242,9 +260,6 @@ fn check_renaming(
             cx.unsafe_arrow_fns = l.unsafe_fns.clone();
         }
         overloads::note(cx, overloaded.as_ref(), std_facts.as_ref());
-        cx.objects.null_proto_records = null_proto;
-        cx.objects.record_accessors = record_accessors;
-        cx.objects.ctor_reads = ctor_reads;
         cx.objects.brands = brands.clone();
         cx.global_props = global_props.clone();
         cx.recovered = (recovered.iter())
@@ -274,6 +289,11 @@ fn check_renaming(
             // SAFETY: `arena` is the box made above, alive for the load and, when the unit
             // loads, for the rest of the process.
             let loaded = unsafe { units::disk::load(path, &*arena, &o.std_modules(modules)) };
+            let why = match (&loaded, path.exists()) {
+                (Some(_), _) => "std's check read keys the program writes".into(),
+                (None, true) => "std's unit on disk does not load".into(),
+                (None, false) => units::disk::missing(found),
+            };
             // A unit whose check read the program's direct writes is not this program's.
             let loaded = loaded.filter(|(cx, ..)| !units::disk::direct_writes_differ(cx, &brands));
             match loaded {
@@ -294,7 +314,7 @@ fn check_renaming(
                     // is taken back and dropped, with whatever nodes it decoded.
                     drop(unsafe { Box::from_raw(arena) });
                     if opts.std_stubs {
-                        units::refuse_stubs("std's unit is not on disk or does not load");
+                        units::refuse_stubs(&why);
                         return ((None, vec![]), Default::default());
                     }
                     order = Some(o);
@@ -308,6 +328,8 @@ fn check_renaming(
         }
     };
     let rounds = timings::Rounds::default();
+    // What the first round that asked found out about views (`view_refusal/early.rs`).
+    let found_views = std::cell::Cell::new(None);
     let new_cx = |round: &'static str,
                   held_borrows: bool,
                   seeds: &throws::FnTypeSeeds,
@@ -316,11 +338,11 @@ fn check_renaming(
         rounds.start(round);
         let from_std = match stage.get() {
             units::Stage::App => timings::pass("units: copy std", || {
-                match (std_bytes.borrow().as_ref(), &order) {
+                match (std_bytes.borrow_mut().as_mut(), &order) {
                     (Some(bytes), Some(o)) => Some(match std_snap.borrow_mut().take() {
                         Some(cx) => cx,
                         None => {
-                            let mut cx = units::disk::decode(bytes, o.std_modules(modules));
+                            let mut cx = bytes.decode(o.std_modules(modules));
                             cx.units_stage = units::Stage::Std;
                             install(&mut cx);
                             units::remap_module_facts(&mut cx, &|m| o.in_std(m));
@@ -350,6 +372,7 @@ fn check_renaming(
             if let Some(o) = &order {
                 o.add_app(&mut cx, modules);
                 let base = o.app_base(&cx);
+                ask_of_program(&mut cx);
                 cx.global_props = global_props.clone();
                 cx.objects.brands = brands.clone();
                 cx.ns_private = ns_private.clone();
@@ -381,7 +404,11 @@ fn check_renaming(
             units::remap_module_facts(&mut cx, &|m| o.in_std(m));
         }
         let cx_root = cx.root;
+        cx.views_early = view_refusal::early::Early::after(found_views.get());
+        #[cfg(test)]
+        units::codec::hook::assume_facts(&mut cx);
         let entry = timings::pass(round, || analyze(&mut cx, cx_root, root_mod, opts));
+        found_views.set(cx.views_early.found());
         global_this::drop_site_errors(&mut cx);
         if let Some(o) = &overloaded {
             overloads::report_misfits(&mut cx.diags, &o.sig_spans, &o.generic_sigs);

@@ -25,15 +25,7 @@ impl FnCx<'_, '_> {
     /// the program's own code on an `any`, which counts there (`proxy.rs`, `any_text.rs`).
     /// Nor does `lazy_std::OWN_JSON_MODULE`, which counts once an own `toJSON` is found.
     pub(crate) fn note_dyn_members(&mut self) {
-        let m = &self.cx.modules[self.module];
-        if m.path == crate::body::lazy_std::OWN_JSON_MODULE {
-            return;
-        }
-        let by_name = crate::body::lazy_std::called_by_name(&m.path) && !m.path.ends_with(".test");
-        self.cx.members_asked |= !m.is_std;
-        if !m.is_std || !by_name {
-            self.cx.note_dyn_members(self.body_def);
-        }
+        self.cx.note_dyn_members_in(self.module, self.body_def);
     }
 
     /// The receiver `obj` of a dynamic member access (`member`: the member read or called,

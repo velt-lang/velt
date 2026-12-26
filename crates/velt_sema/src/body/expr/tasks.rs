@@ -544,6 +544,8 @@ impl FnCx<'_, '_> {
     /// task needs `g`'s captures of its own. `g` is taken (a soft move): moved to the task when
     /// this is its last use, so a capture nothing else uses moves with it, and shared, then
     /// copied for the task, when `g` is used again (velt_vir callee.rs `call_indirect`).
+    /// So are the objects that it, or a method found when the program runs, is given: one still
+    /// held by the task that made it would be copied, and a closure in it reported (#7373).
     fn hand_on_spawned_callee(&mut self, p: &mut hir::Expr) {
         match &mut p.kind {
             H::If { then, els, .. } => {
@@ -555,12 +557,23 @@ impl FnCx<'_, '_> {
                     self.hand_on_spawned_callee(v);
                 }
             }
-            H::Call {
-                callee: Callee::Indirect(f),
-                ..
-            } if is_place(f) => {
-                crate::body::places::set_place_mode(f, hir::UseMode::Move);
-                self.f.soft_moves.push(f.span);
+            H::Call { callee, args, .. } => {
+                match callee {
+                    Callee::Indirect(f) if is_place(f) => {
+                        crate::body::places::set_place_mode(f, hir::UseMode::Move);
+                        self.f.soft_moves.push(f.span);
+                    }
+                    Callee::Indirect(_) | Callee::Virtual { .. } | Callee::Dyn { .. } => {}
+                    _ => return,
+                }
+                // So is an object it is given, as a compiled call's argument is.
+                for a in args {
+                    let object = is_place(a) && self.cx.is_shared_value(a.ty);
+                    if object && !self.cx.owns_resource(a.ty) {
+                        crate::body::places::set_place_mode(a, hir::UseMode::Move);
+                        self.soft_move(a, true);
+                    }
+                }
             }
             _ => {}
         }

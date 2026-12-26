@@ -19,7 +19,8 @@ pub(crate) fn strip_unless_needed(cx: &mut Ctx) {
         return;
     }
     for i in 0..cx.defs.len() {
-        if cx.is_frozen(DefId(i as u32)) {
+        // Read first: most bodies have no test, and what was kept of a body written is read anew.
+        if cx.is_frozen(DefId(i as u32)) || !has_test(&cx.defs[i]) {
             continue;
         }
         match cx.defs.get_mut(i) {
@@ -54,6 +55,17 @@ fn is_test(e: &Expr) -> bool {
             ..
         }
     )
+}
+
+fn has_test(d: &Option<Def>) -> bool {
+    let mut found = false;
+    let mut look = |e: &Expr| found |= is_test(e);
+    match d {
+        Some(Def::Fn(f)) => crate::visit_ref::exprs(&f.body.block, &mut look),
+        Some(Def::Global(g)) => crate::visit_ref::exprs_in(&g.init, &mut look),
+        _ => {}
+    }
+    found
 }
 
 struct Strip;

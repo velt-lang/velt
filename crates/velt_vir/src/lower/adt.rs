@@ -148,10 +148,10 @@ impl FnLower<'_, '_> {
     fn sparse_agg(&mut self, p: &Place, a: crate::vir::AggId, ops: Vec<Operand>) {
         self.zero_slot(p, Ty::Agg(a));
         for (i, op) in ops.into_iter().enumerate() {
-            let zero = matches!(
-                op,
-                Operand::Const(Const::Unit | Const::Bool(false) | Const::Int(0), _)
-            );
+            let zero = match &op {
+                Operand::Const(Const::Int(n), _) => *n == 0,
+                op => matches!(op, Operand::Const(Const::Unit | Const::Bool(false), _)),
+            };
             if !zero {
                 self.assign(proj(p, Proj::Field(i as u32)), Rvalue::Use(op));
             }
