@@ -1,0 +1,82 @@
+// velt/lang/hooks (tests): the weak core's graph of objects (weak_graph.velt), whose arrays every
+// examination and trial uses again: past `SMALL` objects they are found through an index.
+import { describe, expect, it } from "velt/test";
+import { add, graph, indexOf, len, LIMIT, NONE } from "velt/lang/hooks/weak_graph";
+import { weakMapLen } from "velt/lang/hooks/weak";
+import { lock, unlock } from "velt/lang/hooks/weak_mem";
+import { H_LOCK, state } from "velt/lang/hooks/weak_records";
+import {
+  finish,
+  live,
+  newObj,
+  objMap,
+  release,
+  retain,
+  set,
+} from "velt/lang/hooks/weak_test_objects";
+
+/** The address of the `i`th object of a graph of made-up ones, which nothing reads. */
+function made(graphNo: usize, i: usize): usize {
+  return 0x10000 + graphNo * 0x4000 + i * 32;
+}
+
+/**
+ * Graphs of `sizes` objects one after the other: how many objects of the graph before one finds,
+ * or of its own doesn't find in their places. Nothing is traced: the objects have no glue.
+ */
+function mistaken(sizes: usize[]): usize {
+  const h = state();
+  let wrong: usize = 0;
+  lock(h + H_LOCK);
+  for (let k: usize = 0; k < sizes.length; k++) {
+    const g = graph(h, 0);
+    for (let i: usize = 0; i < sizes[k]; i++) {
+      add(g, made(k, i), 0);
+    }
+    for (let i: usize = 0; i < sizes[k]; i++) {
+      wrong += indexOf(g, made(k, i)) === i ? 0 : 1;
+    }
+    for (let i: usize = 0; k > 0 && i < sizes[k - 1]; i++) {
+      wrong += indexOf(g, made(k - 1, i)) === NONE ? 0 : 1;
+    }
+    wrong += len(g) === sizes[k] ? 0 : 1;
+  }
+  graph(h, 0);
+  unlock(h + H_LOCK);
+  return wrong;
+}
+
+describe("the weak core's graph", () => {
+  it("finds the objects of this graph and none of the one before", () => {
+    expect(mistaken([20, 17, 40, 3, 18, LIMIT, 17, 16, 17])).toBe(0);
+  });
+
+  it("stays right over many graphs", () => {
+    const sizes: usize[] = [];
+    for (let i: usize = 0; i < 400; i++) {
+      sizes.push(15 + (i % 7) * 9);
+    }
+    expect(mistaken(sizes)).toBe(0);
+  });
+
+  it("frees rings longer than are found by a scan, one after another", () => {
+    const before = live();
+    const m = objMap();
+    for (let n: usize = 0; n < 1500; n++) {
+      // key <- o1 <- o2 ... <- o24, the entry's value; only the value is held outside.
+      const key = newObj(0, 0, 0);
+      let last = newObj(key, 0, 0);
+      for (let i: usize = 0; i < 23; i++) {
+        last = newObj(last, 0, 0);
+      }
+      set(m, key, retain(last));
+      // A second look while it is held: the ring stays.
+      release(retain(last));
+      release(retain(key));
+      release(last);
+    }
+    expect(weakMapLen(m)).toBe(0);
+    expect(live()).toBe(before);
+    expect(finish([m])).toBe(true);
+  });
+});
