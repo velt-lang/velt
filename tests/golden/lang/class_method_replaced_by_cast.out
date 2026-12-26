@@ -1,0 +1,3 @@
+[ 'b', 't' ]
+function
+Cannot assign to 'hello': a method can't be replaced on an instance of Base (not supported yet)
