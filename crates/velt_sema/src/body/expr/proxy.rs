@@ -40,6 +40,9 @@ impl FnCx<'_, '_> {
     /// then can a value be a proxy. In std's stage of a check by units, [`proxy_in_std_stage`].
     pub(crate) fn uses_proxy(&self) -> bool {
         self.cx.ask(crate::units::asked::Question::Proxy);
+        if !self.cx.loads_adt("Proxy") {
+            crate::view_refusal::early::note(self.cx, "uses_proxy");
+        }
         match self.cx.units_stage {
             #[cfg(test)]
             _ if crate::units::codec::hook::proxies(self.cx) => true,

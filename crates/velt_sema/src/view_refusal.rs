@@ -160,6 +160,10 @@ impl Ctx<'_> {
             return true;
         }
         if any && all && (late || new || !self.object_impls.views.expected) {
+            crate::view_refusal::early::report(self);
+            if std::env::var_os("VELT_VIEWS_WHO").is_some() {
+                eprintln!("VIEWS-WHY expected {} late {late} new {new} tested {} accepted {}", self.object_impls.views.expected, tested.len(), self.object_impls.views.accepted.len());
+            }
             assumed.views = true;
             assumed.view_extends |= late;
             if late {

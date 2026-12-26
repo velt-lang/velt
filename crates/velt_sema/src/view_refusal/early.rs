@@ -47,10 +47,14 @@ pub(crate) struct Early {
     taken: bool,
     /// What the question found, in this round or one before it (module docs).
     found: Option<Found>,
+    /// The object types that get a field through a view, as found.
+    extended: Vec<crate::hir::TyId>,
     /// The question is asked now, before throws are inferred.
     asking: bool,
     /// Who asked whether views are expected, and was told no.
     doubt: Cell<Option<&'static str>>,
+    /// The bodies that asked, each with how often (`VELT_SEMA_TIMINGS`).
+    pub(crate) asked: std::cell::RefCell<rustc_hash::FxHashMap<crate::hir::DefId, Vec<&'static str>>>,
     /// Who asked whether an object may gain keys through one, and was told no.
     doubt_extends: Cell<Option<&'static str>>,
 }
@@ -78,9 +82,37 @@ impl Early {
     }
 }
 
+pub(crate) fn note(cx: &Ctx, who: &'static str) {
+    if cx.object_impls.views.expected {
+        return;
+    }
+    let d = cx.checking.last().copied().unwrap_or(crate::hir::DefId(u32::MAX));
+    let mut asked = cx.views_early.asked.borrow_mut();
+    let v = asked.entry(d).or_default();
+    if !v.contains(&who) {
+        v.push(who);
+    }
+}
+
+pub(crate) fn report(cx: &Ctx) {
+    if std::env::var_os("VELT_VIEWS_WHO").is_none() {
+        return;
+    }
+    let asked = cx.views_early.asked.borrow();
+    let std = |d: &crate::hir::DefId| cx.try_fn(*d).is_some_and(|f| cx.scopes[f.module].is_std);
+    let own = asked.keys().filter(|d| !std(d)).count();
+    let bodies = |s: bool| (0..cx.info.len() as u32).map(crate::hir::DefId)
+        .filter(|d| cx.try_fn(*d).is_some_and(|f| f.state == crate::defs::BodyState::Done && f.kind != crate::defs::FnKind::Closure))
+        .filter(|d| std(d) == s).count();
+    let mut whos: std::collections::BTreeMap<(&str, bool), usize> = Default::default();
+    for (d, v) in asked.iter() { for w in v { *whos.entry((w, std(d))).or_default() += 1; } }
+    eprintln!("VIEWS-WHO own asked {own} of {} std asked {} of {} by {:?}", bodies(false), asked.len() - own, bodies(true), whos);
+}
+
 /// Does the check of a body expect views (`Views::expected`)? `who` asks, for `VELT_SEMA_TIMINGS`.
 pub(crate) fn expected(cx: &Ctx, who: &'static str) -> bool {
     let yes = cx.object_impls.views.expected;
+    note(cx, who);
     if !yes && cx.views_early.doubt.get().is_none() {
         cx.views_early.doubt.set(Some(who));
     }
@@ -110,11 +142,14 @@ pub(crate) fn decide(cx: &mut Ctx) {
     }
     // Without a `Proxy` of the program's own, nearly every use of an `any` asks. The slots are those
     // a check that expects views gives the program (`demand_proxy`).
-    if !cx.any.as_ref().is_some_and(|a| a.members) || !cx.program_constructs_proxies() {
+    let checks = !crate::body::lazy_std::lowers(cx) && std::env::var_os("VELT_VIEWS_CHECK").is_none_or(|v| v != "0");
+    if !checks
+        && (!cx.any.as_ref().is_some_and(|a| a.members) || !cx.program_constructs_proxies())
+    {
         return;
     }
     let new = !cx.object_impls.views.expected;
-    if let Some(who) = cx.views_early.doubt.get().filter(|_| new) {
+    if let Some(who) = cx.views_early.doubt.get().filter(|_| new && !checks) {
         return crate::timings::mark(who);
     }
     let found = match cx.views_early.found {
@@ -126,7 +161,7 @@ pub(crate) fn decide(cx: &mut Ctx) {
         return;
     };
     let more = extends && !cx.object_impls.views.extends;
-    if let Some(who) = cx.views_early.doubt_extends.get().filter(|_| more) {
+    if let Some(who) = cx.views_early.doubt_extends.get().filter(|_| more && !checks) {
         return crate::timings::mark(who);
     }
     if !new && !more {
@@ -136,6 +171,20 @@ pub(crate) fn decide(cx: &mut Ctx) {
     cx.views_early.taken = true;
     cx.object_impls.views.expected = true;
     cx.object_impls.views.extends |= extends;
+    if checks {
+        let extended = std::mem::take(&mut cx.views_early.extended);
+        let classes = crate::extra_keys::added_classes(cx, &extended);
+        for c in classes {
+            if !cx.object_impls.views.added_classes.contains(&c) {
+                cx.object_impls.views.added_classes.push(c);
+            }
+        }
+        for t in cx.tested_writes() {
+            if !cx.object_impls.views.tests.contains(&t) {
+                cx.object_impls.views.tests.push(t);
+            }
+        }
+    }
     crate::object_view_demand::demand_proxy(cx);
     // The hooks of keys that views add are live from here on, with what they reach.
     crate::body::lazy_std::reach(cx);
@@ -147,6 +196,7 @@ fn ask(cx: &mut Ctx) -> Found {
     cx.views_early.asking = true;
     let (accepted, all, extended) = cx.accepted_views();
     cx.views_early.asking = false;
+    cx.views_early.extended.clone_from(&extended);
     match accepted.is_empty() || !all {
         true => Found::None,
         false => Found::Views {
@@ -166,6 +216,13 @@ impl Ctx<'_> {
         if self.views_early.taken && self.copies_checked {
             assumed.views = true;
             assumed.view_extends |= self.object_impls.views.extends;
+            let views = &self.object_impls.views;
+            assumed.view_tests.extend(views.tests.iter().cloned());
+            for c in &views.added_classes {
+                if !assumed.added_classes.contains(c) {
+                    assumed.added_classes.push(c.clone());
+                }
+            }
         }
     }
 }
