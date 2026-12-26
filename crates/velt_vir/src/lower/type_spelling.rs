@@ -60,6 +60,15 @@ enum Form {
     Cyclic(DefId),
 }
 
+impl Form {
+    fn cyclic(&self) -> Option<DefId> {
+        match self {
+            Form::Cyclic(d) => Some(*d),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct Node {
     form: Form,
@@ -362,7 +371,9 @@ impl Graph<'_, '_> {
         out
     }
 
-    /// Reads the members of every definition that reaches itself and that `root` reaches.
+    /// Reads the members of every definition that reaches itself and that `root` reaches. One whose
+    /// types never end (`Layouts::endless`) is its name at its arguments: each member would be one
+    /// more to read, and no code has a value of it.
     fn read_bodies(&mut self, root: Id) {
         let mut seen = FxHashSet::default();
         let mut todo = vec![root];
@@ -371,7 +382,9 @@ impl Graph<'_, '_> {
                 continue;
             }
             let Node { form, parts } = self.nodes[id].clone();
-            if let Form::Cyclic(d) = form {
+            let endless = &self.cx.lay.endless;
+            let ends = |d: &DefId| endless.as_ref().is_none_or(|e| !e.contains(d));
+            if let Some(d) = form.cyclic().filter(ends) {
                 let body = self.body(d, &parts);
                 self.bodies.insert(id, body);
                 todo.push(body);
