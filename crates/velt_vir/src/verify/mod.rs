@@ -261,27 +261,54 @@ fn verify_program_on(p: &Program, jobs: usize) -> Result<(), Vec<String>> {
     }
 }
 
+/// Some of the checks of a program, which add what they find.
+type Part<'a> = dyn Fn(&mut Vec<String>) + Sync + 'a;
+
 /// [`verify_program`] of a program whose functions other than `changed` passed it before:
 /// the program-wide checks, and those of the functions `changed`.
 pub(crate) fn verify_changed(p: &Program, changed: &[usize]) -> Result<(), Vec<String>> {
-    let mut errs = vec![];
-    check_aggs(p, &mut errs);
-    for (i, e) in p.externs.iter().enumerate() {
-        check_extern_signature(p, i, e, &mut errs);
-        check_simd_extern(i, e, &mut errs);
-        check_atomic_extern(i, e, &mut errs);
-        check_field_extern(i, e, &mut errs);
-        check_math_extern(i, e, &mut errs);
-        check_wasm_extern(i, e, &mut errs);
-    }
-    check_symbols(p, &mut errs);
-    check_statics(p, &mut errs);
-    debug::check_debug(p, &mut errs);
-    for &i in changed {
-        if let Some(f) = p.funcs.get(i) {
-            check_function(p, i, f, &mut errs);
+    // The program-wide checks read the program and nothing of each other: side by side, as somebody
+    // waits for this one. Their errors in the order `verify_program` gives them.
+    let externs = |errs: &mut Vec<String>| {
+        check_aggs(p, errs);
+        for (i, e) in p.externs.iter().enumerate() {
+            check_extern_signature(p, i, e, errs);
+            check_simd_extern(i, e, errs);
+            check_atomic_extern(i, e, errs);
+            check_field_extern(i, e, errs);
+            check_math_extern(i, e, errs);
+            check_wasm_extern(i, e, errs);
         }
-    }
+    };
+    let functions = |errs: &mut Vec<String>| {
+        debug::check_debug(p, errs);
+        for &i in changed {
+            if let Some(f) = p.funcs.get(i) {
+                check_function(p, i, f, errs);
+            }
+        }
+    };
+    let parts: [&Part; 4] = [
+        &externs,
+        &|errs| check_symbols(p, errs),
+        &|errs| check_statics(p, errs),
+        &functions,
+    ];
+    let found = |part: &Part| {
+        let mut errs = vec![];
+        part(&mut errs);
+        errs
+    };
+    let errs: Vec<String> = match p.funcs.len() < PARALLEL_MIN_FUNCTIONS {
+        true => parts.iter().flat_map(|part| found(part)).collect(),
+        false => std::thread::scope(|s| {
+            let running = parts.map(|part| s.spawn(move || found(part)));
+            running
+                .into_iter()
+                .flat_map(|t| t.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+                .collect()
+        }),
+    };
     match errs.is_empty() {
         true => Ok(()),
         false => Err(errs),
@@ -444,7 +471,7 @@ fn check_symbols(p: &Program, errs: &mut Vec<String>) {
 /// Alignment and relocation rules of `StaticData` (see its docs in vir.rs).
 fn check_statics(p: &Program, errs: &mut Vec<String>) {
     // A static's symbol shares the link's namespace with the functions and externs.
-    let mut symbols: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    let mut symbols: FxHashSet<&str> = FxHashSet::default();
     if p.statics.iter().any(|s| s.symbol.is_some()) {
         symbols.extend(p.funcs.iter().map(|f| f.symbol.as_str()));
         symbols.extend(p.externs.iter().map(|e| e.symbol.as_str()));
@@ -483,7 +510,7 @@ fn check_static_symbol<'p>(
     p: &'p Program,
     i: usize,
     s: &'p crate::vir::StaticData,
-    symbols: &mut std::collections::HashSet<&'p str>,
+    symbols: &mut FxHashSet<&'p str>,
     errs: &mut Vec<String>,
 ) {
     match (&s.symbol, s.linkage) {

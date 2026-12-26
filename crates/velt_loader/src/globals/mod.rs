@@ -255,7 +255,9 @@ pub(super) fn bound_names(module: &ast::Module) -> HashSet<&str> {
 /// regular expression literal (`performance` only for more than `performance.now`:
 /// [`perf_now`]), and for `Proxy` by a literal nothing put where its type may have
 /// none (`null!`, `null as any`), which a view of the nothing holds (velt_vir
-/// `lower/any_view.rs`), or by an object literal that is one ([`run_time_accessors`]).
+/// `lower/any_view.rs`), by an object literal that is one ([`run_time_accessors`]), or by
+/// `Array.prototype` as a value, whose methods are std's `ArrayMethod`s
+/// (std/lang/proxy/array_apply.velt).
 pub(super) fn names_global(
     words: &Words,
     module: &ast::Module,
@@ -267,6 +269,9 @@ pub(super) fn names_global(
         || (name == "Proxy"
             && (words.has("null") || words.has("undefined"))
             && has_nothing_slot(module))
+        || (name == "Proxy"
+            && words.has("prototype")
+            && !velt_syntax::array_prototype_reads(module).is_empty())
         || (name == "Proxy" && makes_proxy(words, module))
         || (name == THIS_FN && words.has("this") && has_this_fn(module))
         || (name == ASYNC_HOST && words.has("host") && has_async_host(module))
@@ -639,6 +644,9 @@ mod tests {
         assert!(names("class A {}\nconst a: A = null!;\n"));
         assert!(names("const a: { x: number } = null as any;\n"));
         assert!(names("const a = (undefined) as unknown as number[];\n"));
+        // An array method read from `Array.prototype` by its name.
+        assert!(names("const f = (Array.prototype as any)[\"push\"];\n"));
+        assert!(!names("Array.prototype.push.call([1], 2);\n"));
         assert!(!names("const a = null as string | null;\n"));
         assert!(!names("let a: string | null = null;\nconsole.log(a!);\n"));
     }

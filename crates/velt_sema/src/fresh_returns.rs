@@ -155,6 +155,7 @@ fn record_fill(cx: &Ctx, d: DefId) -> bool {
                 | "recordDeleteFresh"
                 | "recordDeleteKeyed"
                 | "recordDeleteSym"
+                | "recordTakeFresh"
         )
     )
 }

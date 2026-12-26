@@ -653,7 +653,7 @@ fn keeps_closure(cx: &Ctx, callee: &Callee) -> bool {
     }
     let name = crate::hir::declared_fn_name(&info.name);
     crate::closure_sites::STORING.contains(&name)
-        || info.name.rsplit_once("Record.").is_some_and(|(_, m)| {
+        || crate::record_traps::record_method(&info.name).is_some_and(|m| {
             m == velt_common::std_key!(record_set) || m == velt_common::std_key!(record_set_keyed)
         })
 }

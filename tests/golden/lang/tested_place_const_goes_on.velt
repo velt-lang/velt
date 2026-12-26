@@ -1,0 +1,95 @@
+// A `const` of a place that a test left some types of, where a method that may change the place runs
+// between: whatever the value goes on to has the types the test left, itself, through a copy of the
+// `const`, and through `?.`.
+class K {
+  constructor(public name: string) {}
+}
+
+type Three = string | number | boolean;
+
+class P {
+  three: Three = "abc";
+  text: string | number | null = "abc";
+  list: string | number[] | null = [1, 2];
+  kind: K | number | null = new K("k");
+  plain: string | number = "abc";
+
+  touch(change: boolean): void {
+    if (change) {
+      this.three = true;
+      this.text = 6;
+      this.list = "no list";
+      this.kind = 5;
+      this.plain = 7;
+    }
+  }
+
+  copies(): string {
+    if (typeof this.three === "boolean") return "none";
+    this.touch(false);
+    const w = this.three;
+    const x = w;
+    const y = x ?? "o";
+    const z: string | number = y;
+    const list: (string | number)[] = [x];
+    const o: { p: string | number } = { p: x };
+    const f = (): string | number => x;
+    const g = (a: string | number = x): string => `${a}`;
+    let s = "";
+    switch (typeof x) {
+      case "string":
+        s = x;
+        break;
+      default:
+        s = "other";
+    }
+    const m = new Map<number, string | number>([[1, x]]);
+    let d: string | number = 1;
+    d = x;
+    const v = x;
+    const either: string | number = v || v;
+    return `${z} ${list[0]} ${o.p} ${f()} ${g()} ${s} ${m.get(1)} ${d} ${either}`;
+  }
+
+  optional(): string {
+    if (typeof this.text !== "string" || !Array.isArray(this.list) || !(this.kind instanceof K)) return "none";
+    this.touch(false);
+    const t = this.text;
+    const l = this.list;
+    const k = this.kind;
+    return `${t?.length} ${t?.trim()} ${t?.charCodeAt(0)} ${l?.length} ${l?.map((n) => n + 1)} ${k?.name}`;
+  }
+
+  method(): string {
+    if (typeof this.plain !== "string") return "none";
+    this.touch(false);
+    const w = this.plain;
+    const x = w;
+    return `${w?.toUpperCase()} ${x?.length}`;
+  }
+
+  // What is there now, where nothing needs the tested type.
+  shown(): string {
+    if (typeof this.three === "boolean") return "none";
+    this.touch(true);
+    const w = this.three;
+    const x = w;
+    return `${w} ${typeof x}`;
+  }
+
+  // The place has a number: `?.` stops as `.` does.
+  changed(): string {
+    if (typeof this.text !== "string") return "none";
+    this.touch(true);
+    const w = this.text;
+    return `${w?.charCodeAt(0)}`;
+  }
+}
+
+const p = new P();
+console.log(p.copies());
+console.log(p.optional());
+console.log(p.method());
+console.log(p.shown());
+p.text = "abc";
+console.log(p.changed());

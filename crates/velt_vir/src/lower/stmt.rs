@@ -299,6 +299,7 @@ impl FnLower<'_, '_> {
                 let v = self.returned_value(e);
                 // Not taken in dead code (`expr`): it must not reach a later call.
                 self.lazy_call = false;
+                self.mark_returned(e, &v);
                 v
             })
             .filter(|v| !matches!(v, Operand::Const(Const::Unit, _)));

@@ -44,6 +44,7 @@ use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::cycles_keys::CycleKey;
 use super::cycles_scc::{cycle_through, cyclic_components};
+use crate::lower::closure::fn_wrappers::Wrapper;
 use crate::lower::{ice, Cx};
 
 /// A node of the ownership graph.
@@ -445,9 +446,15 @@ impl Cx<'_> {
 
     /// What the environments of each key capture: the types of their captured variables (a
     /// cell holds a value of the variable's type), substituted; a `weak` variable is no edge.
+    /// Nor is the function a wrapper captures (`Cx::fn_wrapper`) where both have one key, which is
+    /// the usual one once nothing thrown tells them apart (can_throw/): it was there before the
+    /// wrapper and is never replaced in it, so the edge alone closes no cycle, and what the function
+    /// captures itself is this key's too. A closure without a key may be behind it, though: in a
+    /// program that makes one the edge stays.
     fn env_captures(&mut self) -> FxHashMap<Option<CycleKey>, Vec<TyId>> {
         let mut envs: Vec<_> = self.facts.closure_envs.iter().cloned().collect();
         envs.sort_by_cached_key(|e| format!("{e:?}"));
+        let keyless = envs.iter().any(|(key, ..)| key.is_none());
         let mut out: FxHashMap<Option<CycleKey>, Vec<TyId>> = FxHashMap::default();
         for (key, def, targs) in envs {
             let f = self.fn_def(def);
@@ -456,7 +463,10 @@ impl Cx<'_> {
                 .filter(|l| !l.weak)
                 .map(|l| l.ty)
                 .collect();
-            let caps: Vec<TyId> = caps.into_iter().map(|t| self.subst(t, &targs)).collect();
+            let mut caps: Vec<TyId> = caps.into_iter().map(|t| self.subst(t, &targs)).collect();
+            if !keyless && matches!(self.fn_wrapper(def), Some(Wrapper::Captured)) {
+                caps.retain(|&t| self.cycle_key(t) != key);
+            }
             let to = out.entry(key).or_default();
             for t in caps {
                 push_new(to, t);

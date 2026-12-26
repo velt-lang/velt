@@ -113,6 +113,7 @@ impl FnCx<'_, '_> {
             },
             _ => return (self.error_expr(span), false),
         };
+        self.note_named_write(&obj, target, &key);
         // Used as a value, the receiver and key are bound first: JavaScript evaluates them
         // before the right-hand side, which may replace the object the receiver names.
         let mut stmts = vec![];
@@ -532,6 +533,23 @@ impl FnCx<'_, '_> {
             .with_note("use a `string` or `number` key"),
         );
         Err(None)
+    }
+
+    /// Notes the write `target` of a `key` the program names to the object `obj`
+    /// (`extra_keys::named`).
+    pub(super) fn note_named_write(&mut self, obj: &hir::Expr, target: &ast::Expr, key: &WriteKey) {
+        let (WriteKey::Str(k) | WriteKey::Sym(k, _)) = key else {
+            return;
+        };
+        let name = name_of(k);
+        if name.is_empty() || self.cx.scopes[self.module].is_std {
+            return;
+        }
+        if let ast::ExprKind::Member { object, .. } | ast::ExprKind::Index { object, .. } =
+            &strip(target).kind
+        {
+            self.cx.note_named_write(obj, object, &name, self.body_def);
+        }
     }
 
     /// A write through `any` to field `name` (empty: a key known only at run time, which may

@@ -136,6 +136,12 @@ Without keys, sema's wrappers (a closure that does not throw, converted to a fun
 may) would make every program with a wrapper cycle-capable, since "any closure" would capture
 "any closure".
 
+A wrapper and the function it wraps have one key where nothing thrown tells their types apart: a
+function type whose values never throw is one type, whatever its `throws` clause says. The capture
+of the wrapped function is then no edge. It was made before the wrapper and is never replaced in it,
+so no cycle consists of such captures alone, and any other edge of the wrapped function's is the
+key's own. Only in a program with closures without a key it stays an edge, as one may be wrapped.
+
 **Interfaces by interface.** An interface value leads to the types its own tables were built for
 and to the interfaces converted to it (`Upcast`), not to every implementation of every
 interface.
@@ -403,8 +409,13 @@ freed.* A wrong "external" only keeps garbage; it never frees a live block.
   the worker's current task (`E_CURRENT`, std/lang/hooks/worker_here.velt) at each cold call and each
   collection, never cached in a thread-local across polls, so it moves with the task. Code
   outside any task uses its worker block's set. On WebAssembly there is one set for the process.
-- **`RwLock` read mode** shares objects between readers with the lock-set bits; a cycle-capable
-  type makes its lock exclusive, so read mode never sees one.
+- **`RwLock` read mode** shares objects between readers with the lock-set bits. An object that a
+  reader makes of a tracked class, and links into a cycle, would be found after the read, when nobody
+  knows that the reader didn't count the lock's objects it holds. In a program where a lock's readers
+  may make one (of a class that can hold what the lock does: velt_vir `boxing/reads_built.rs`), a
+  `read` of that lock is between `cycleLocked` and `cycleUnlocked` too, beside the other readers. So
+  a cycle whose last reference goes in such a `read` stays allocated, one of the task's own objects too
+  if it was in no set yet. No other `read` is changed by the collector.
 
 **A collection** is due when the objects that joined a set since its last collection reach the
 set's threshold: twice what the last collection left, at least 4,096, so a long-lived graph is

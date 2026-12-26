@@ -452,8 +452,9 @@ impl FnLower<'_, '_> {
                 None
             }
         };
-        // Objects behind an `RwLock` that its readers share are tracked by no collector.
-        let no_joins = !shared_read && self.lock_keeps_tracked(vty);
+        // Objects behind an `RwLock` that its readers share are tracked by no collector; what a
+        // reader builds around them is not to be found after the read (boxing/reads_built.rs).
+        let no_joins = (!shared_read || self.cx.read_builds(vty)) && self.lock_keeps_tracked(vty);
         if no_joins {
             hooks::cycle_locked(self, Construct::Cycles).emit(self);
         }

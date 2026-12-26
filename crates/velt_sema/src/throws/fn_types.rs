@@ -111,6 +111,10 @@ pub(crate) struct FnTypeSeeds {
     /// A check that found the flag while bodies were checked, and the program converting no
     /// throwing function after all: this one finds it after inference only (`Ctx::any_calls_now`).
     pub(super) no_early: bool,
+    /// `no_early` stays so in a check that starts over ([`Self::given_up`] and the others): what
+    /// made the early find useless is still there then. Not when that was only a method glue calls
+    /// (`toString`) found throwing, as a start-over turns off what it throws.
+    pub(super) early_lasts: bool,
     /// Sites took `any`'s errors by their type alone (`Ctx::seed_loose_promises`).
     pub(super) any_loose: bool,
     /// No site does: a check in which some did has errors (`Ctx::without_any_calls`).
@@ -159,6 +163,8 @@ pub(crate) struct AnyNow {
     /// With the flag `live`, the check without it reported an `any`, or found a method glue
     /// calls throwing one: base's own, or the types committed with it (`any_calls::note`).
     pub(crate) unclear: bool,
+    /// `unclear` for a report, not only for a method glue calls.
+    pub(crate) unclear_report: bool,
 }
 
 /// The sites of one check: the sets it applies and what it found.

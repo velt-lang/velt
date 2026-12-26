@@ -77,6 +77,7 @@ pub(super) fn check_fn(t: &Tables, input: &FnInput) -> FnChecked {
         nested: vec![],
         shared: locals.shared.clone(),
         promise: locals.promise.clone(),
+        copy: locals.copy.clone(),
         writers: t.writers,
         kept: t.kept,
         generators: t.generators,

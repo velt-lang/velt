@@ -443,13 +443,13 @@ pub fn run_with(items: Vec<Item>, opts: CheckOptions) -> (Option<hir::Program>, 
         worker_class: Default::default(),
         extra: false,
         file: FileId(0),
-        ast: Module {
+        ast: std::sync::Arc::new(Module {
             items,
             span: D,
             jsx_import_source: None,
             fn_names: vec![],
-        },
-        imports: vec![],
+        }),
+        imports: Default::default(),
         jsx_runtime: None,
         lazy_bodies: Default::default(),
     };

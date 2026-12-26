@@ -83,10 +83,11 @@ impl Cx<'_> {
     }
 
     /// Record an `AnyTo` to the type `t` (not counted in the standard library): a record type
-    /// with string keys may become a view type.
+    /// with string keys may become a view type, and so may the records its values hold, which
+    /// the view converts in std (`r["a"]["b"] = 5` through a cast reaches the object).
     pub(super) fn note_record_view(&mut self, t: TyId) {
-        if !self.lowering_std() && self.view_record_value(t).is_some() {
-            self.facts.record_view_targets.insert(t);
+        if self.view_record_value(t).is_some() {
+            self.note_inner_records(t);
         }
     }
 

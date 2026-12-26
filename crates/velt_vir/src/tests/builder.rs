@@ -548,6 +548,7 @@ impl PB {
             glue_bodies: Default::default(),
             null_proto_records: false,
             void_members_kept: false,
+            own_object_changes: false,
             fn_shapes: Default::default(),
             record_fills: false,
             module_state: None,

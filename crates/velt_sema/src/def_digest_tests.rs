@@ -343,7 +343,7 @@ fn spare_blanks_in_a_definition_count() {
     };
     let mut sm = SourceMap::new();
     let mut own = |at: u32| {
-        let (text, room) = Room::open(&" ".repeat(200), &[at], 4).expect("room");
+        let (text, room) = Room::open(&" ".repeat(200), &[at], |_| 4).expect("room");
         let id = sm.add_with_room("a.velt", text, room);
         let files = Lines {
             of: f.span.file,

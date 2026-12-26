@@ -584,7 +584,10 @@ impl FnLower<'_, '_> {
         let transfer = spawned.is_some();
         let mut out = (vec![], vec![]);
         // A spawned call's arguments: handed over once all are evaluated (spawn_args.rs).
-        let mut given = vec![];
+        let (mut given, mut tied) = (vec![], false);
+        if transfer {
+            self.start_given();
+        }
         let spread = std::mem::take(&mut self.spread_last);
         let any_mut = receiver_mut || modes.is_some_and(|m| m.contains(&PassMode::BorrowMut));
         let later = self.later_each(args);
@@ -595,6 +598,7 @@ impl FnLower<'_, '_> {
                 continue;
             }
             let t = self.vty(a.ty);
+            let owned = self.temps_owned();
             let mode = modes.and_then(|m| m.get(i).copied());
             // A table (a module constant of number literals, #1334) to a param that only reads it:
             // its read-only data, not a new array (sema rejects every use that could write or
@@ -633,16 +637,21 @@ impl FnLower<'_, '_> {
             };
             self.view_widen = false;
             if transfer {
-                given.push(((v, a.ty), i));
+                let apart = self.given_apart(&v, a.ty, owned);
+                tied |= apart.is_none();
+                given.push(((apart.unwrap_or(v), a.ty), i));
                 continue;
             }
             // A closure the callee runs may also give the place another value.
             let copies = (mode != Some(PassMode::BorrowMut)).then_some(any_mut);
             self.push_borrow((args, i), v, spread, copies, &mut out);
         }
+        let owned = self.temps_owned();
         self.finish_borrows(outer);
         if let Some(on) = spawned {
+            tied |= self.temps_owned() > owned;
             let (mut vals, at): (Vec<_>, Vec<usize>) = given.into_iter().unzip();
+            self.end_given(&vals, &never, tied);
             self.transfer_copies(on, &mut vals);
             for ((v, _), i) in vals.into_iter().zip(at) {
                 self.push_borrow((args, i), v, spread, None, &mut out);

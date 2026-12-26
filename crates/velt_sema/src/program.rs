@@ -107,6 +107,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         glue_bodies,
         null_proto_records,
         void_members_kept,
+        own_object_changes,
         record_fills,
         fn_shapes,
         module_state,
@@ -186,6 +187,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("glue_bodies", set(glue_bodies)),
         ("null_proto_records", one(null_proto_records)),
         ("void_members_kept", one(void_members_kept)),
+        ("own_object_changes", one(own_object_changes)),
         ("record_fills", one(record_fills)),
         ("fn_shapes", set(fn_shapes)),
         ("module_state", one(module_state)),
@@ -256,6 +258,7 @@ fn build(
     let mut unchecked = finalize::build_defs(&mut cx);
     unchecked.extend(body::lazy_std::units_unreached_hooks(&mut cx));
     unchecked.retain(|d| !cx.entries.contains_key(d));
+    unchecked.extend(body::lazy_std::unasked_tag_text(&mut cx));
     let built = cx.info.len();
     let hooks_demanded = body::lazy_std::hooks_demanded(&mut cx);
     finalize::build_late_adts(&mut cx, built);
@@ -310,9 +313,9 @@ fn build(
     let c_callbacks = c_callbacks(&cx);
     let string_sites = cx.string_sites();
     let code_written = crate::ownership::code_written(&cx);
-    let extended = crate::extra_keys::extended(&mut cx);
+    let mut extended = crate::extra_keys::extended(&mut cx);
     let (extra_keys, extra_sources) =
-        crate::extra_keys::program_types(&mut cx, &hooks_demanded, &extended);
+        crate::extra_keys::program_types(&mut cx, &hooks_demanded, &mut extended);
     let source_members = match (&dyn_members, extra_keys.is_empty()) {
         (Some(m), false) => crate::extra_keys::source_members(&cx, m, &extra_keys),
         _ => vec![],
@@ -330,6 +333,10 @@ fn build(
     };
     let gpu_printed = std::mem::take(&mut cx.gpu.printed);
     let kept_closures = crate::ownership::kept_closures(&cx);
+    // By units std's unit has recorded the closures of all of std: those the program doesn't have
+    // would make it report where it has nothing to report.
+    let mut closure_changes = std::mem::take(&mut cx.closure_changes);
+    closure_changes.retain(|&d, _| crate::body::lazy_std::walks(&cx, d));
     let ctx::Ctx {
         ty,
         info,
@@ -343,7 +350,6 @@ fn build(
         disposed_explicitly,
         unset_fields,
         changes_held,
-        closure_changes,
         reaches_writes,
         weak_crossed,
         glue_bodies,
@@ -367,7 +373,11 @@ fn build(
     }
     let any_fn_views = fn_views.into_program();
     let object_views = (object_impls.views).into_program(extended, string_sites);
+    let own_object_changes = (closure_changes.values()).any(|(alone, changes)| {
+        *alone && !changes.is_empty() && changes.iter().all(|(name, _)| name == "this")
+    });
     let mut program = hir::Program {
+        own_object_changes,
         types: ty.table,
         defs: (defs.into_vec().into_iter())
             .map(|d| d.expect("ICE: definition left unfilled without an error"))

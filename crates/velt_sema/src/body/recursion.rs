@@ -42,6 +42,11 @@ pub(crate) struct RecState {
     pub(super) frames: u32,
     /// How many tries are being checked whose bodies are kept (`Mark::rollback_keeping_bodies`).
     pub keeping_tries: u32,
+    /// The defaults whose check was undone (`once_done.rs`).
+    pub(super) once_left: Vec<super::recheck::once_done::OnceDone>,
+    /// The functions of undone checks, left without a body (`recheck::drop_orphan`): no live code
+    /// may name one.
+    pub(crate) orphans: rustc_hash::FxHashSet<DefId>,
     /// The definitions literals of bodies checked again are made in (`made_again.rs`).
     pub(super) again: super::made_again::MadeAgain,
     /// Where their additions stood (`recheck_places.rs`).

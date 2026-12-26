@@ -1,0 +1,137 @@
+// A class field without an initializer whose type takes `undefined` holds it until it is assigned, in a
+// class without a constructor, an `any` one that the constructor leaves out, and a static one (#6834).
+type M = string | undefined;
+
+interface HasM {
+  m: M;
+}
+
+class Node2<T> {
+  value: T | undefined;
+  next: Node2<T> | undefined;
+  prev?: Node2<T>;
+  tag: M;
+}
+
+class Poller implements HasM {
+  private timer: number | undefined;
+  m: M;
+  n = 1;
+  cb: (() => void) | undefined;
+  readonly k: number | null | undefined;
+  start(f: () => void): void {
+    this.cb = f;
+    this.timer ??= 1;
+    setTimeout(
+      () => {
+        this.timer = undefined;
+        this.cb?.();
+      },
+      1,
+    );
+  }
+  get on(): boolean {
+    return this.timer !== undefined;
+  }
+}
+
+const p = new Poller();
+console.log(p.on, p.m, p.k, Object.keys(p));
+p.start(() => {
+  console.log("fired", p.on);
+});
+console.log(p.on, p.cb !== undefined);
+const n = new Node2<number>();
+console.log(n, "value" in n, JSON.stringify(n));
+n.value = 3;
+n.next = new Node2();
+n.next.value = 4;
+console.log(n.value, n.next?.value, n.next?.next);
+
+class Any1 {
+  data: any;
+  more: unknown;
+}
+
+const a = new Any1();
+console.log(a, a.data === undefined, typeof a.more);
+a.data = { x: 1 };
+a.more = "s";
+console.log(a, a.data.x);
+
+class Any2 {
+  data: any;
+  q: unknown;
+  z = 1;
+  constructor(b: boolean) {
+    this.z = b ? 2 : 3;
+  }
+}
+
+console.log(new Any2(true));
+
+class Any3 extends Any2 {
+  extra: any;
+  own: number | undefined;
+}
+
+const c = new Any3(false);
+console.log(c, c.extra ?? "none");
+c.extra = [1];
+console.log(c.extra.length);
+
+class St {
+  static cur: St | undefined;
+  static an: any;
+  static get(): St {
+    return (St.cur ??= new St());
+  }
+  id: number | undefined;
+}
+
+console.log(St.cur, St.an, St.get() === St.get(), St.cur?.id);
+St.an = 5;
+console.log(St.an + 1);
+
+class E2 extends Error {
+  code: number | undefined;
+  info: any;
+}
+
+const e = new E2("m");
+console.log(e.code, e.info, e.message, Object.keys(e));
+e.code = 4;
+console.log(e.code);
+
+class Anon {
+  w: string | undefined;
+}
+
+console.log(new Anon().w);
+
+abstract class Ab {
+  abstract r: number | undefined;
+  s: string | undefined;
+}
+
+class Co extends Ab {
+  r: number | undefined;
+}
+
+console.log(new Co());
+const xs = [new Node2<string>(), new Node2<string>()];
+xs[0].next = xs[1];
+xs[1].value = "v";
+for (const x of xs) {
+  console.log(x.value, x.next?.value);
+}
+
+class B {
+  q: number | undefined = 5;
+}
+
+class D extends B {
+  w: number | undefined;
+}
+
+console.log(new D());

@@ -3,7 +3,7 @@
 
 use rustc_hash::FxHashSet;
 
-use super::{program_base, walk_units_on, walk_units_program, UnitsWalked};
+use super::{program_base, walk_units_live_set, walk_units_on, walk_units_program, UnitsWalked};
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::DefId;
@@ -55,6 +55,42 @@ pub(super) fn check_same(
         f.present,
         f.units_loaded == a.units_loaded,
         f.waiting == a.waiting,
+    );
+}
+
+/// [`walk_check`]: `set`, the answer kept of the last walk, which nothing noted has changed since,
+/// is the one a walk that goes on finds now. It isn't where a pass changed a fact the walk asks for
+/// that `Facts` doesn't have.
+pub(super) fn check_kept(cx: &mut Ctx, set: &FxHashSet<DefId>) {
+    if cx.units_walk.code_left_out {
+        return;
+    }
+    let (walk, lazy, entries) = (cx.units_walk.clone(), cx.lazy.clone(), cx.entries.clone());
+    let present = |cx: &Ctx| cx.units_walk.state.as_ref().map(|w| w.lazy.live.present);
+    let before = present(cx);
+    let found = walk_units_live_set(cx);
+    let after = present(cx);
+    // What inference found functions to throw since is for the program's build, which walks again
+    // ([`super::walk_throws`]).
+    let building = cx.units_walk.building;
+    let thrown: FxHashSet<DefId> = (found.iter())
+        .filter(|d| !building && matches!(cx.info[d.0 as usize], DefInfo::Fn(_)))
+        .filter_map(|&d| cx.fn_throws(d))
+        .filter_map(|t| match cx.ty.kind(t) {
+            crate::hir::TyKind::Adt(a, _) => Some(*a),
+            _ => None,
+        })
+        .collect();
+    let missing: Vec<String> = (found.difference(set))
+        .filter(|d| !own_type(cx, d) && !thrown.contains(d))
+        .map(|d| shown(cx, d))
+        .take(20)
+        .collect();
+    (cx.units_walk, cx.lazy, cx.entries) = (walk, lazy, entries);
+    assert!(
+        missing.is_empty() && before == after,
+        "ICE: the units walk's answer kept is not the program's any more: lacks {missing:?}, \
+         constructs {before:x?}/{after:x?}"
     );
 }
 

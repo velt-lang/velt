@@ -894,8 +894,12 @@ function onRow(n: i32, row: Ptr<u8> | null): i32 { … }
   argument must name an `@export` function.
 - **Linking**: a package's C `sources` call an export by name. Release builds link the static
   archive; debug builds link the shared library, which finds the symbol in the executable when
-  it loads (macOS links the library with `-undefined dynamic_lookup`). Release links strip an
-  export nothing references.
+  it loads (macOS links the library with `-undefined dynamic_lookup`). On macOS a release
+  program keeps every export of its packages, called or not (`@llvm.used`: Apple's linker, which
+  strips what nothing calls, doesn't look at what a shared library calls), so a `system` library
+  and one the program loads with `dlopen` find it (tests/c_export_loaded.rs). On Linux a release
+  link keeps an export that a shared library of the link calls and strips any other; a library
+  loaded later doesn't find the executable's functions there.
 - **WebAssembly**: using the decorator is an error there.
 
 ### Buffers C keeps: `PinnedBuffer<T>` and leases

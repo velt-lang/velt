@@ -15,8 +15,8 @@ use crate::ownership::local_closures::walk::{self, Visit};
 
 use super::changes::{in_library, Memo, Root, Roots};
 use super::fed::field_of;
+use super::fn_names::callee_name;
 use super::held_types::{can_hold, held_types};
-use super::labels::callee_name;
 use super::settled::{body, give_back};
 
 /// Calls that return a new value, not one reached from their arguments.

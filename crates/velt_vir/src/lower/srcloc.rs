@@ -331,6 +331,17 @@ impl FnLower<'_, '_> {
         self.panic_loc().filter(|&l| l != UNKNOWN_LOC)
     }
 
+    /// Is this the function of std whose panic names a place of the program itself, the report of a
+    /// closure two tasks hold (glue/closure_left.rs)?
+    pub(super) fn names_place(&self) -> bool {
+        self.cx.cur_def.is_some_and(|d| match self.cx.hir.def(d) {
+            velt_sema::hir::Def::Fn(f) => {
+                f.name == velt_common::std_item!(lang_hooks_transfer_watch, "reportHeld")
+            }
+            _ => false,
+        })
+    }
+
     /// Where a panic raised here is, as a pointer to the `Str` ` at <path>:<line>:<col>`: the
     /// parameter of an instance that takes its caller's location, else a static one (empty
     /// without location info).
@@ -376,13 +387,13 @@ impl FnLower<'_, '_> {
     /// literal argument); a key known only at run time goes through std's `panicKeyText`
     /// (`panic_with_key`).
     pub(super) fn panic_lit(&mut self, msg: &str) -> Operand {
-        let key = format!("{SYMBOL_KEY_PREFIX}Symbol(");
-        if msg.contains(&key) {
-            self.str_lit(&msg.replace(&key, "Symbol("))
-        } else {
-            self.str_lit(msg)
-        }
+        self.str_lit(&panic_words(msg))
     }
+}
+
+/// What the message `msg` of a panic shows ([`FnLower::panic_lit`]).
+pub(super) fn panic_words(msg: &str) -> String {
+    msg.replace(&format!("{SYMBOL_KEY_PREFIX}Symbol("), "Symbol(")
 }
 
 #[cfg(test)]

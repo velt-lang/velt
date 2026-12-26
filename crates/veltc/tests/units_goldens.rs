@@ -6,7 +6,9 @@
 mod no_window;
 mod test_dir;
 
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 
 /// How long one `velt` run here may take, and (on Linux) how much memory it may hold: a check
@@ -92,9 +94,26 @@ fn rss_mb(pid: u32) -> Option<u64> {
 }
 
 /// The repository.
-fn root() -> std::path::PathBuf {
-    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent();
+fn root() -> PathBuf {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent();
     crates.and_then(|c| c.parent()).unwrap().to_path_buf()
+}
+
+/// `velt run` of `file` with `VELT_UNITS=<mode>`, std's units kept in `disk` between the runs.
+fn velt_run(file: &Path, mode: &str, disk: &Path) -> Output {
+    no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .arg("run")
+        .arg(file)
+        .current_dir(root())
+        .stdin(Stdio::null())
+        .env("VELT_UNITS", mode)
+        .env("VELT_UNITS_DISK", disk)
+        .env("VELT_UNITS_MAKE", "1")
+        .env("VELT_BUILD_CACHE", "off")
+        .env("VELT_DEBUG_ALLOC", "1")
+        .env_remove("VELT_UNITS_FREEZE")
+        .env_remove("VELT_STD_SUMMARY_EAGER")
+        .bounded(&file.display().to_string())
 }
 
 /// Runs each of `goldens` (paths below tests/golden, without `.velt`) by units, std's unit kept
@@ -111,19 +130,7 @@ fn run_by_units_in(mode: &str, goldens: &[&str]) {
     for g in goldens {
         let path = root().join("tests/golden").join(g);
         let read = |ext: &str| std::fs::read_to_string(path.with_extension(ext)).ok();
-        let ran = no_window::command(env!("CARGO_BIN_EXE_velt"))
-            .arg("run")
-            .arg(path.with_extension("velt"))
-            .current_dir(root())
-            .stdin(std::process::Stdio::null())
-            .env("VELT_UNITS", mode)
-            .env("VELT_UNITS_DISK", dir.path())
-            .env("VELT_UNITS_MAKE", "1")
-            .env("VELT_BUILD_CACHE", "off")
-            .env("VELT_DEBUG_ALLOC", "1")
-            .env_remove("VELT_UNITS_FREEZE")
-            .env_remove("VELT_STD_SUMMARY_EAGER")
-            .bounded(g);
+        let ran = velt_run(&path.with_extension("velt"), mode, dir.path());
         let code = read("code").map_or(0, |c| c.trim().parse::<i32>().unwrap());
         let out = String::from_utf8_lossy(&ran.stdout).replace('\r', "");
         let want = read("out").unwrap_or_default().replace('\r', "");
@@ -599,8 +606,127 @@ fn an_object_type_that_std_has_too_is_the_program_s() {
     run_by_units(&["lang/generic_spread_extra_keys", "lang/shared_shape_of_std"]);
 }
 
+/// What std says of a use of an `any` it has no code for.
+const UNSUPPORTED: &str = "not supported yet";
+
+/// The goldens below `dir` that run (they have a `.out`) and name [`UNSUPPORTED`] in their source
+/// or in what they are to print, without their extension.
+fn goldens_that_name_unsupported(dir: &Path, found: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            goldens_that_name_unsupported(&path, found);
+        } else if path.extension().is_some_and(|e| e == "out") {
+            let names = |ext: &&str| {
+                std::fs::read_to_string(path.with_extension(ext))
+                    .is_ok_and(|s| s.contains(UNSUPPORTED))
+            };
+            if ["velt", "out", "stderr"].iter().any(names) {
+                found.push(path.with_extension(""));
+            }
+        }
+    }
+}
+
+/// std refuses by units what it refuses in a whole-program run, and nothing else: which classes a
+/// body of std's knows, and in what order, is the program's, and an arm taken too early said
+/// "not supported yet" of a `Proxy` whose target answers.
+#[test]
+fn std_supports_by_units_what_it_does_whole() {
+    let mut goldens = vec![];
+    goldens_that_name_unsupported(&root().join("tests/golden"), &mut goldens);
+    goldens.sort();
+    assert!(goldens.len() > 20, "found only {goldens:?}");
+    let disk = test_dir::TestDir::new();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let said = std::sync::atomic::AtomicUsize::new(0);
+    let failed = std::sync::Mutex::new(String::new());
+    let work = || {
+        while let Some(g) = goldens.get(next.fetch_add(1, Relaxed)) {
+            let [units, whole] = ["2", "off"].map(|mode| {
+                let ran = velt_run(&g.with_extension("velt"), mode, disk.path());
+                let text = |b: &[u8]| String::from_utf8_lossy(b).replace('\r', "");
+                let refusals: Vec<String> = (text(&ran.stderr).lines())
+                    .filter(|l| l.contains(UNSUPPORTED))
+                    .map(str::to_owned)
+                    .collect();
+                (ran.status.code(), text(&ran.stdout), refusals)
+            });
+            said.fetch_add(usize::from(!whole.2.is_empty()), Relaxed);
+            if units != whole {
+                *failed.lock().unwrap() +=
+                    &format!("{}:\nby units: {units:?}\nwhole: {whole:?}\n", g.display());
+            }
+        }
+    };
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(work);
+        }
+    });
+    let failed = failed.into_inner().unwrap();
+    assert!(failed.is_empty(), "{failed}");
+    assert!(said.into_inner() > 0, "no golden was refused anything");
+}
+
+/// What a program gets with `VELT_UNITS=auto`: std's unit from the disk `velt cache warm` left it on,
+/// where that costs less than a whole check. With nothing set none goes by units. A small program is checked whole whatever it does, so
+/// these load much of std (a `Response`) beside a `Proxy`, whose target has the class `constructor`
+/// gives, and whose `has` trap is asked for each field of a descriptor.
+#[test]
+fn a_program_that_asks_for_it_has_the_unit_and_node_s_answers_of_a_proxy() {
+    let dir = test_dir::TestDir::new();
+    let (file, disk) = (dir.path().join("main.velt"), dir.path().join("units"));
+    let velt = |args: &[&str], mode: Option<&str>| {
+        let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
+        cmd.args(args)
+            .current_dir(dir.path())
+            .stdin(Stdio::null())
+            .env("VELT_STD", root().join("std"))
+            .env("VELT_UNITS_DISK", &disk)
+            .env("VELT_UNITS_SAY", "1")
+            .env("VELT_BUILD_CACHE", "off");
+        for v in ["VELT_UNITS", "VELT_UNITS_MAKE", "VELT_STD_SUMMARY_EAGER"] {
+            cmd.env_remove(v);
+        }
+        let ran = (cmd.envs(mode.map(|m| ("VELT_UNITS", m)))).bounded(&args.join(" "));
+        let text = |b: &[u8]| String::from_utf8_lossy(b).replace('\r', "");
+        let (out, err) = (text(&ran.stdout), text(&ran.stderr));
+        assert!(ran.status.success(), "{args:?} {mode:?}: {out}{err}");
+        (out, err)
+    };
+    velt(&["cache", "warm"], None);
+    let class = "class Z { a: number = 1; }\n\
+                 const p: any = new Proxy(new Z(), {});\n\
+                 const c: any = p.constructor;\n\
+                 console.log(c === Z, typeof c);\n";
+    let descriptor = "const d = new Proxy<PropertyDescriptor>(\n  \
+                      { value: 7, enumerable: true, configurable: true },\n  \
+                      { has(t: any, k: string | symbol): boolean { return !\"value get set\".includes(String(k)); } },\n\
+                      );\n\
+                      const o = new Proxy<Record<string, number>>({ a: 1 }, {\n  \
+                      getOwnPropertyDescriptor(t: any, k: string | symbol): PropertyDescriptor | undefined { return d; },\n\
+                      });\n\
+                      const r = Reflect.getOwnPropertyDescriptor(o, \"a\");\n\
+                      console.log(r?.value, r?.enumerable);\n";
+    for (program, prints) in [(class, "true function\n"), (descriptor, "undefined true\n")] {
+        let src = format!("{program}console.log(await new Response(\"read\").text());\n");
+        std::fs::write(&file, &src).unwrap();
+        let want = format!("{prints}read\n");
+        let (out, said) = velt(&["run", "main.velt"], Some("auto"));
+        assert!(
+            said.contains("std's unit loaded from disk"),
+            "{src}\n{said}"
+        );
+        assert_eq!(out, want, "{src}");
+        let (out, said) = velt(&["run", "main.velt"], None);
+        assert!(!said.contains("loaded from disk"), "{src}\n{said}");
+        assert_eq!(out, want, "{src}");
+    }
+}
+
 /// `velt build` by units of `file`, whose types grow without end: how often it says so.
-fn refused_as_endless(file: &std::path::Path) -> usize {
+fn refused_as_endless(file: &Path) -> usize {
     let ran = no_window::command(env!("CARGO_BIN_EXE_velt"))
         .args(["build", "--emit", "vir"])
         .arg(file)
@@ -649,4 +775,12 @@ fn properties_the_program_defines_are_known_to_std() {
         "lang/module_augment_type_only",
         "lang/proxy_define_property_fixed",
     ]);
+}
+
+/// `o.hasOwnProperty(k)` of an `any` is answered by std's functions, which only lowering calls: the
+/// walk for the code the program has of std's unit left them out, and a program with nothing else
+/// that names them stopped ("calling 'hasOwnProperty' through `any` is not supported", #6581).
+#[test]
+fn an_any_answers_the_methods_of_object_prototype() {
+    run_by_units(&["lang/any_object_proto_tag_written"]);
 }

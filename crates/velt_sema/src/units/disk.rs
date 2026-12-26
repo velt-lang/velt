@@ -74,7 +74,7 @@ fn packages_key(modules: &[SourceModule]) -> Option<u128> {
     for m in packages {
         let code = velt_syntax::encode_module(&m.ast, m.file);
         for h in &mut halves {
-            (&m.path, &m.package, &m.imports, &m.jsx_runtime).hash(h);
+            (&m.path, &m.package, &*m.imports, &m.jsx_runtime).hash(h);
             (m.worker_class as u8, code.as_slice()).hash(h);
         }
     }

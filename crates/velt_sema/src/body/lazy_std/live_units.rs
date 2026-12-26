@@ -12,9 +12,11 @@ use crate::hir::DefId;
 
 #[path = "live_walk_check.rs"]
 mod check;
+#[path = "live_facts.rs"]
+mod facts;
 #[path = "live_loaded.rs"]
 mod loaded;
-use check::{check_erased, check_same, check_surplus, replaced};
+use check::{check_erased, check_kept, check_same, check_surplus, replaced};
 pub(crate) use check::{note_replaced, walk_check};
 pub(crate) use loaded::{first_loaded, units_loaded_modules};
 use loaded::{import_closure, units_loaded_more};
@@ -400,13 +402,19 @@ fn mark_slots(cx: &mut Ctx, of: &[bool]) {
 pub(crate) fn units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {
     // The passes that ask (generated code's demand, local async, `any`'s members) ask after the
     // bodies are checked: the walk's answer changes only with definitions added since
-    // (`Lazy::units_live_memo`).
+    // (`Lazy::units_live_memo`) and with what a pass found of the whole program ([`facts`]).
     let sizes = (cx.defs.len(), cx.info.len());
+    let now = facts::now(cx);
     if let Some((defs, info, set)) = &cx.lazy.units_live_memo {
-        if (*defs, *info) == sizes {
-            return set.clone();
+        if (*defs, *info) == sizes && cx.units_walk.facts == now {
+            let set = set.clone();
+            if walk_check() {
+                check_kept(cx, &set);
+            }
+            return set;
         }
     }
+    cx.units_walk.facts = now;
     let set = match cx.objects.endless {
         true => FxHashSet::default(),
         false => walk_units_live_set(cx),
@@ -568,6 +576,8 @@ pub(crate) struct UnitsWalk {
     /// Its state: the next walk goes on from it over the definitions added since, instead of
     /// walking again from the roots.
     pub(in crate::body::lazy_std) state: Option<UnitsWalked>,
+    /// The facts its answer (`Lazy::units_live_memo`) was found with.
+    facts: facts::Facts,
     /// Bodies the walk doesn't read yet ([`hold_bodies`]).
     pub(super) held: FxHashSet<DefId>,
     /// The check of a body asked which modules of std the program loads
@@ -620,6 +630,11 @@ fn walk_units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {
     let mut set = match cx.units_walk.state.take() {
         Some(w) => {
             cx.lazy = *w.lazy;
+            // The hooks asked for since.
+            cx.lazy.asked_hooks.clone_from(&saved.asked_hooks);
+            for hook in saved.asked_hooks.clone() {
+                super::constructs::mark_hook(cx, hook);
+            }
             let more = walk_units_more(cx, w.seen);
             if walk_check() && !cx.units_walk.code_left_out {
                 let after = cx.lazy.clone();

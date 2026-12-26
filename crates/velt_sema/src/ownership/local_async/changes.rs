@@ -46,7 +46,7 @@ use crate::ownership::local_closures::walk::{self, Visit};
 
 use super::change_messages::{report, text, written_call};
 use super::events::{Event, Events};
-use super::labels::callee_name;
+use super::fn_names::callee_name;
 use super::reach::{constructor, plain, reached_locals, reaches, sharing};
 use super::readers::reader;
 use super::record::writer;

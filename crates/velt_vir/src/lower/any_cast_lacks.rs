@@ -179,6 +179,11 @@ impl FnLower<'_, '_> {
         lack
     }
 
+    /// Fields of an object of type `ty` are assigned.
+    pub(super) fn note_fields_written(&mut self, ty: TyId) {
+        self.cx.inst.written.insert(ty);
+    }
+
     /// An assignment to `place`: a field of an object type is written, which a cast that copies
     /// into that type can't allow (module docs).
     pub(super) fn note_object_write(&mut self, place: &hir::Expr) {

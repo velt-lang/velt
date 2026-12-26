@@ -51,6 +51,33 @@ const KNOWN: &[(&str, Kind)] = &[
         "golden/lang/any_method_named_record.velt",
         Kind::Vir("Result<void, dyn std/prelude/dynamic::any>::Ok"),
     ),
+    // The one layout of an object with an `Undo` is named by what the alias stands for, or by
+    // the alias: only that name differs.
+    (
+        "golden/lang/crossing_closure_reported.velt",
+        Kind::Vir("{ data: { undo: () => f64 } }"),
+    ),
+    // A layout is named by the function type of one of the equal types: only the names of three
+    // layouts differ.
+    (
+        "golden/lang/narrow_function_or_partial.velt",
+        Kind::Vir("(T) => { n?: f64; w?: string } | { n?: f64; w?: string }::(T) => { n?: f64; w?: string }"),
+    ),
+    // With variables a method giving a `Promise<never>` may reject, so it gets a wrapper that
+    // gives the interface's promise; without them it can't, and stays as it is. The output is the
+    // same.
+    (
+        "golden/lang/never_promise_in_interface.velt",
+        Kind::Vir("VeltFut"),
+    ),
+    // Without variables the sets take two rounds more, and std's line breaking for an uncaught
+    // object comes along; with them it doesn't. The output is the same.
+    (
+        "golden/lang/rejected_closure_arrow_panics.velt",
+        Kind::Vir("option"),
+    ),
+    // The same VIR, found a round later.
+    ("golden/std/catch_panic_then.velt", Kind::Rounds),
     (
         "golden/lang/ctor_value_identity.velt",
         Kind::Vir("{ c: new (f64) => A }"),
@@ -310,10 +337,26 @@ const KNOWN: &[(&str, Kind)] = &[
     ("golden/lang/nested_fn_before_local.velt", Kind::Rounds),
     ("golden/lang/object_type_generic_alias_rejects.velt", Kind::Rounds),
     ("golden/lang/object_type_two_places_rejects.velt", Kind::Rounds),
-    // The promise of a rejected `any` is started by another function of std's (#7271).
+    // `atOnce` throws a `RangeError` at the call, which no promise rejects with: with variables the
+    // promise of a `Job` doesn't hold it, without them it does (#2602; the output and the blocks
+    // are the same).
     (
-        "golden/lang/rejected_closure_object_panics.velt",
-        Kind::Vir("static# align= \" at std/lang/hooks/sched.velt::\""),
+        "golden/lang/can_throw_async_beside_sync.velt",
+        Kind::Vir("Error | SyntaxError | TypeError::Error"),
+    ),
+    // `run` is given a function that throws an `Error` at the call: with variables `all`'s array of
+    // `() => Promise<T>` holds it too, so the async closures given to `all` are wrapped; without
+    // them its type throws nothing (#2602; the output and the blocks are the same).
+    (
+        "golden/lang/can_throw_sync_promise.velt",
+        Kind::Vir("main::{closure#7} env"),
+    ),
+    // A generator's `finally` calls a function kept in a field: with variables that call may throw,
+    // so the loop over it closes it through its return function, which hands an error on; without
+    // them it is dropped (#7481; the output and the blocks are the same, also where it throws).
+    (
+        "golden/lang/iface_generator_calls_field.velt",
+        Kind::Vir("_V7_23main"),
     ),
 ];
 

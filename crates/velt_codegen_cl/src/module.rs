@@ -37,6 +37,7 @@ use crate::cache::{CacheStats, CodeCache};
 use crate::compile::{baseline_isa, compile_function, define_code, Compiling, Outcome};
 use crate::debug_info::unit::{Described, Unit};
 use crate::debug_info::Types;
+use crate::dev::notes::NoteCode;
 use crate::eh_pads;
 use crate::externs::Kind;
 use crate::function::Target;
@@ -106,8 +107,13 @@ pub(crate) enum Naming<'a> {
     Program,
     /// A `velt dev` version: one entry per VIR function, and the statics the version imports
     /// under a symbol instead of defining them, by index (the module state's descriptor and the
-    /// tables of an earlier version, dev/mod.rs).
-    Dev(&'a [DevFunction], &'a FxHashMap<usize, String>),
+    /// tables of an earlier version, dev/mod.rs), and how its code notes what an initializer
+    /// reads (dev/notes.rs).
+    Dev(
+        &'a [DevFunction],
+        &'a FxHashMap<usize, String>,
+        &'a NoteCode,
+    ),
 }
 
 /// How a `velt dev` version declares one function.
@@ -390,7 +396,7 @@ pub(crate) fn declare_all<M: Module>(
                 .collect();
             (funcs, defs)
         }
-        Naming::Dev(names, _) => declare_dev_functions(module, program, call_conv, names)?,
+        Naming::Dev(names, ..) => declare_dev_functions(module, program, call_conv, names)?,
     };
     let mut externs = Vec::with_capacity(program.externs.len());
     let (mut tls, mut tls_keys) = (FxHashMap::default(), FxHashMap::default());
@@ -541,7 +547,7 @@ fn static_declaration<'a>(
 ) -> (Option<Cow<'a, str>>, Linkage, bool) {
     match (s.mutable, naming, &s.symbol) {
         // An earlier version's copy, which this one uses instead of its own.
-        (_, Naming::Dev(_, shared), _) if shared.contains_key(&i) => {
+        (_, Naming::Dev(_, shared, _), _) if shared.contains_key(&i) => {
             (Some(Cow::from(&shared[&i])), Linkage::Import, false)
         }
         // A static atomic's word, in a `velt dev` version: the session's (dev/mod.rs), so
@@ -579,7 +585,7 @@ impl Naming<'_> {
         match self {
             // An imported function's code is in another object (vir.rs invariant 11).
             Naming::Program => f.linkage != vir::Linkage::Import,
-            Naming::Dev(names, _) => (names.get(i))
+            Naming::Dev(names, ..) => (names.get(i))
                 .is_some_and(|n| n.trampoline.is_some() || n.code.as_ref() == Some(&n.reference)),
         }
     }

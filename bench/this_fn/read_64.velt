@@ -1,0 +1,273 @@
+// Row for #379: an object with 64 functions that have a `this` parameter as fields, made over and
+// over (sigx's component context has two). Count instructions (cachegrind), base and head.
+function useNumber0(this: any, n: number): number {
+  return this.id + n + 0;
+}
+function useNumber1(this: any, n: number): number {
+  return this.id + n + 1;
+}
+function useNumber2(this: any, n: number): number {
+  return this.id + n + 2;
+}
+function useNumber3(this: any, n: number): number {
+  return this.id + n + 3;
+}
+function useNumber4(this: any, n: number): number {
+  return this.id + n + 4;
+}
+function useNumber5(this: any, n: number): number {
+  return this.id + n + 5;
+}
+function useNumber6(this: any, n: number): number {
+  return this.id + n + 6;
+}
+function useNumber7(this: any, n: number): number {
+  return this.id + n + 7;
+}
+function useNumber8(this: any, n: number): number {
+  return this.id + n + 8;
+}
+function useNumber9(this: any, n: number): number {
+  return this.id + n + 9;
+}
+function useNumber10(this: any, n: number): number {
+  return this.id + n + 10;
+}
+function useNumber11(this: any, n: number): number {
+  return this.id + n + 11;
+}
+function useNumber12(this: any, n: number): number {
+  return this.id + n + 12;
+}
+function useNumber13(this: any, n: number): number {
+  return this.id + n + 13;
+}
+function useNumber14(this: any, n: number): number {
+  return this.id + n + 14;
+}
+function useNumber15(this: any, n: number): number {
+  return this.id + n + 15;
+}
+function useNumber16(this: any, n: number): number {
+  return this.id + n + 16;
+}
+function useNumber17(this: any, n: number): number {
+  return this.id + n + 17;
+}
+function useNumber18(this: any, n: number): number {
+  return this.id + n + 18;
+}
+function useNumber19(this: any, n: number): number {
+  return this.id + n + 19;
+}
+function useNumber20(this: any, n: number): number {
+  return this.id + n + 20;
+}
+function useNumber21(this: any, n: number): number {
+  return this.id + n + 21;
+}
+function useNumber22(this: any, n: number): number {
+  return this.id + n + 22;
+}
+function useNumber23(this: any, n: number): number {
+  return this.id + n + 23;
+}
+function useNumber24(this: any, n: number): number {
+  return this.id + n + 24;
+}
+function useNumber25(this: any, n: number): number {
+  return this.id + n + 25;
+}
+function useNumber26(this: any, n: number): number {
+  return this.id + n + 26;
+}
+function useNumber27(this: any, n: number): number {
+  return this.id + n + 27;
+}
+function useNumber28(this: any, n: number): number {
+  return this.id + n + 28;
+}
+function useNumber29(this: any, n: number): number {
+  return this.id + n + 29;
+}
+function useNumber30(this: any, n: number): number {
+  return this.id + n + 30;
+}
+function useNumber31(this: any, n: number): number {
+  return this.id + n + 31;
+}
+function useNumber32(this: any, n: number): number {
+  return this.id + n + 32;
+}
+function useNumber33(this: any, n: number): number {
+  return this.id + n + 33;
+}
+function useNumber34(this: any, n: number): number {
+  return this.id + n + 34;
+}
+function useNumber35(this: any, n: number): number {
+  return this.id + n + 35;
+}
+function useNumber36(this: any, n: number): number {
+  return this.id + n + 36;
+}
+function useNumber37(this: any, n: number): number {
+  return this.id + n + 37;
+}
+function useNumber38(this: any, n: number): number {
+  return this.id + n + 38;
+}
+function useNumber39(this: any, n: number): number {
+  return this.id + n + 39;
+}
+function useNumber40(this: any, n: number): number {
+  return this.id + n + 40;
+}
+function useNumber41(this: any, n: number): number {
+  return this.id + n + 41;
+}
+function useNumber42(this: any, n: number): number {
+  return this.id + n + 42;
+}
+function useNumber43(this: any, n: number): number {
+  return this.id + n + 43;
+}
+function useNumber44(this: any, n: number): number {
+  return this.id + n + 44;
+}
+function useNumber45(this: any, n: number): number {
+  return this.id + n + 45;
+}
+function useNumber46(this: any, n: number): number {
+  return this.id + n + 46;
+}
+function useNumber47(this: any, n: number): number {
+  return this.id + n + 47;
+}
+function useNumber48(this: any, n: number): number {
+  return this.id + n + 48;
+}
+function useNumber49(this: any, n: number): number {
+  return this.id + n + 49;
+}
+function useNumber50(this: any, n: number): number {
+  return this.id + n + 50;
+}
+function useNumber51(this: any, n: number): number {
+  return this.id + n + 51;
+}
+function useNumber52(this: any, n: number): number {
+  return this.id + n + 52;
+}
+function useNumber53(this: any, n: number): number {
+  return this.id + n + 53;
+}
+function useNumber54(this: any, n: number): number {
+  return this.id + n + 54;
+}
+function useNumber55(this: any, n: number): number {
+  return this.id + n + 55;
+}
+function useNumber56(this: any, n: number): number {
+  return this.id + n + 56;
+}
+function useNumber57(this: any, n: number): number {
+  return this.id + n + 57;
+}
+function useNumber58(this: any, n: number): number {
+  return this.id + n + 58;
+}
+function useNumber59(this: any, n: number): number {
+  return this.id + n + 59;
+}
+function useNumber60(this: any, n: number): number {
+  return this.id + n + 60;
+}
+function useNumber61(this: any, n: number): number {
+  return this.id + n + 61;
+}
+function useNumber62(this: any, n: number): number {
+  return this.id + n + 62;
+}
+function useNumber63(this: any, n: number): number {
+  return this.id + n + 63;
+}
+
+function make(id: number): any {
+  return {
+    id,
+    f0: useNumber0 as any,
+    f1: useNumber1 as any,
+    f2: useNumber2 as any,
+    f3: useNumber3 as any,
+    f4: useNumber4 as any,
+    f5: useNumber5 as any,
+    f6: useNumber6 as any,
+    f7: useNumber7 as any,
+    f8: useNumber8 as any,
+    f9: useNumber9 as any,
+    f10: useNumber10 as any,
+    f11: useNumber11 as any,
+    f12: useNumber12 as any,
+    f13: useNumber13 as any,
+    f14: useNumber14 as any,
+    f15: useNumber15 as any,
+    f16: useNumber16 as any,
+    f17: useNumber17 as any,
+    f18: useNumber18 as any,
+    f19: useNumber19 as any,
+    f20: useNumber20 as any,
+    f21: useNumber21 as any,
+    f22: useNumber22 as any,
+    f23: useNumber23 as any,
+    f24: useNumber24 as any,
+    f25: useNumber25 as any,
+    f26: useNumber26 as any,
+    f27: useNumber27 as any,
+    f28: useNumber28 as any,
+    f29: useNumber29 as any,
+    f30: useNumber30 as any,
+    f31: useNumber31 as any,
+    f32: useNumber32 as any,
+    f33: useNumber33 as any,
+    f34: useNumber34 as any,
+    f35: useNumber35 as any,
+    f36: useNumber36 as any,
+    f37: useNumber37 as any,
+    f38: useNumber38 as any,
+    f39: useNumber39 as any,
+    f40: useNumber40 as any,
+    f41: useNumber41 as any,
+    f42: useNumber42 as any,
+    f43: useNumber43 as any,
+    f44: useNumber44 as any,
+    f45: useNumber45 as any,
+    f46: useNumber46 as any,
+    f47: useNumber47 as any,
+    f48: useNumber48 as any,
+    f49: useNumber49 as any,
+    f50: useNumber50 as any,
+    f51: useNumber51 as any,
+    f52: useNumber52 as any,
+    f53: useNumber53 as any,
+    f54: useNumber54 as any,
+    f55: useNumber55 as any,
+    f56: useNumber56 as any,
+    f57: useNumber57 as any,
+    f58: useNumber58 as any,
+    f59: useNumber59 as any,
+    f60: useNumber60 as any,
+    f61: useNumber61 as any,
+    f62: useNumber62 as any,
+    f63: useNumber63 as any,
+  };
+}
+
+let same = 0;
+let last: any = null;
+for (let i = 0; i < 6250; i++) {
+  const o = make(i);
+  if (last !== null && last.f0 === o.f0 && o.f0 !== o.f1) same++;
+  last = o;
+}
+console.log(same, last.f1(1));

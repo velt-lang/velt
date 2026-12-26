@@ -480,7 +480,9 @@ impl<'a> Parser<'a> {
         }
         let name = self.parse_member_name()?;
         self.reject_private_name(&name);
-        if !is_generator && !name.name.starts_with("[Symbol.") {
+        // A dispose method is a member like a named one; an iterator's stays a method.
+        let hook = [SYMBOL_DISPOSE, SYMBOL_ASYNC_DISPOSE].contains(&name.name.as_str());
+        if !is_generator && (hook || !name.name.starts_with("[Symbol.")) {
             return self.finish_method_prop(lo, name, is_async).map(Some);
         }
         if !name.name.starts_with('[') {

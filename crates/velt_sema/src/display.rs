@@ -8,8 +8,9 @@ use crate::hir::{AdtKind, TyId, TyKind};
 use crate::recursive_aliases::member_of;
 use crate::types::{display_key, int_name};
 
-/// The most types [`Ctx::display_short`] writes out.
-const LONG: u32 = 400;
+/// The most types [`Ctx::display_short`] writes out. Object types made for conversions and
+/// instantiations get a name each, so a large one costs its text many times over (#7066).
+const LONG: u32 = 40;
 
 /// The arguments of an object type being written out, and those they are written with.
 struct Bound<'a> {
@@ -23,9 +24,11 @@ impl Ctx<'_> {
         self.display_in(t, &self.display_params)
     }
 
-    /// [`Self::display`], or `…` for a type whose text has more parts than anyone reads
-    /// ([`LONG`]): object types that each mention the one before twice double it at every step
-    /// (#5969). For the names of definitions, which no diagnostic needs in full.
+    /// [`Self::display`], or `…` and a digest of what is left out ([`Self::canon_digest`]) for a type
+    /// whose text has more parts than anyone reads ([`LONG`]): object types that each mention the one
+    /// before twice double it at every step (#5969). For the names of definitions, which no diagnostic
+    /// needs in full, but by which types are told apart: an interface's hash and lowering's symbols
+    /// have only the name of an object type (#7285).
     ///
     /// Remembered for a type that says all itself: the same one is in many definitions, and
     /// substitution makes thousands of them.
@@ -34,7 +37,7 @@ impl Ctx<'_> {
             let mut left = LONG;
             self.count_shown(t, None, &mut left);
             match left {
-                0 => "…".into(),
+                0 => format!("…{:016x}", self.canon_digest(t)).into(),
                 _ => self.display(t).into(),
             }
         };

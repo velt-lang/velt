@@ -44,6 +44,9 @@ pub(super) struct Leaves<'a> {
 pub(super) fn walk_code(cx: &Ctx, d: DefId, leaves: Leaves, w: &mut Walk) -> bool {
     let i = d.0 as usize;
     let ty = &cx.ty;
+    let any = cx
+        .any
+        .and_then(|a| ty.table.get(&TyKind::Dyn(a.any, vec![])));
     w.program = super::program_code(cx, d);
     if let DefInfo::Fn(f) = &cx.info[i] {
         w.async_host |= f.host.is_some() && f.is_async;
@@ -73,6 +76,10 @@ pub(super) fn walk_code(cx: &Ctx, d: DefId, leaves: Leaves, w: &mut Walk) -> boo
                 w.formats.extend(thrown);
             }
             w.refs.extend(super::roots::rest_entry(cx, d));
+            if f.name == crate::KEPT_LIST && crate::lists_kept(f) {
+                // A pair of its list shows what it was made from (velt_vir lower/lazy_parts.rs).
+                w.formats.extend(any);
+            }
             for t in f.body.locals.iter().map(|l| l.ty).chain([f.ret]) {
                 note_ty(ty, t, w);
             }
@@ -411,6 +418,11 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
             callee: Callee::Intrinsic(I::StrCharCodeAt),
             ..
         } => w.constructs |= Construct::CharCode.bit(),
+        // An object spread into JSX props held as a record (velt_vir `extra_spread.rs`).
+        E::Call {
+            callee: Callee::Intrinsic(I::SpreadExtra),
+            ..
+        } => w.constructs |= Construct::SpreadRecord.bit(),
         // A `Mutex`'s `with`: std's inline lock (velt_vir `async_fn/sync.rs`). An `RwLock`'s
         // `write` lowers through the same intrinsic and marks it too, unused. Its callback's
         // result leaves the lock transferred (`leave_lock`).
@@ -546,6 +558,7 @@ pub(super) fn defaults(cx: &mut Ctx, d: DefId) {
             crate::visit_ref::exprs_in(e, &mut |e| walk_expr(ty, e, &mut w));
         }
     }
+    crate::body::recheck::once_done::no_orphans(cx, d, &w.refs);
     cx.lazy.live.texts.extend(&w.texts);
     let boxed = sets::boxed(cx, &w, (0, 0));
     sets::note_held(cx, (&w.formats, &boxed), &w.targs, true);

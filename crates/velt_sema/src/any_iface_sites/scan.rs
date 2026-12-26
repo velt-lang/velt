@@ -136,7 +136,11 @@ impl Scanner {
                     }
                 }
             }
-            E::ToDyn { expr, .. } if self.to_dynamic(tys.kind(e.ty)) => u.held.push(expr.ty),
+            E::ToDyn { expr, .. }
+                if self.to_dynamic(tys.kind(e.ty)) && !super::held_params::installed(expr) =>
+            {
+                u.held.push(expr.ty)
+            }
             E::Call {
                 callee:
                     Callee::Dyn {

@@ -56,6 +56,7 @@ use target_lexicon::{Architecture, BinaryFormat};
 use velt_vir::vir::{self, BlockId, Place, Proj, Rvalue, SrcLoc, Stmt, Terminator, Ty};
 
 use crate::abi::{scalar_type, size_align};
+use crate::dev::notes::{NoteIn, Started};
 use crate::ids::{Data, Func};
 use crate::CodegenResult;
 
@@ -156,6 +157,8 @@ struct Translator<'a, 'b> {
     landings: FxHashMap<u32, ir::Block>,
     /// References with the SystemV convention to functions a `try_call` calls (terminator.rs).
     try_refs: FxHashMap<Func, ir::FuncRef>,
+    /// In a `velt dev` version's initializer of a module-level value: what its end puts back.
+    noting: Option<Started>,
 }
 
 /// The shadow stack slots that debug info reads described scalar locals from, and the fields of
@@ -279,6 +282,7 @@ fn translate_once(
         exn: None,
         landings: FxHashMap::default(),
         try_refs: FxHashMap::default(),
+        noting: None,
     };
     translator.run()?;
     translator.builder.seal_all_blocks();
@@ -512,7 +516,7 @@ fn allocate_locals(
     Ok((storage, fields, shadows))
 }
 
-impl Translator<'_, '_> {
+impl<'p> Translator<'p, '_> {
     fn run(&mut self) -> CodegenResult<()> {
         // A separate entry block: VIR block 0 may be a loop header, and Cranelift's entry
         // block cannot have predecessors.
@@ -530,6 +534,10 @@ impl Translator<'_, '_> {
             let loc = self.place(&Place::local(vir::Local(i as u32)))?;
             self.write(loc, Val::Scalar(value))?;
         }
+        if let Some(notes) = self.notes() {
+            let params = self.builder.block_params(entry).to_vec();
+            self.noting = notes.start(&mut self.builder, &self.function.symbol, &params);
+        }
         let first = self.blocks[0];
         self.builder.ins().jump(first, &[]);
 
@@ -546,6 +554,14 @@ impl Translator<'_, '_> {
                 .map_err(|e| format!("bb{bi} terminator ({:?}): {e}", block.term))?;
         }
         Ok(())
+    }
+
+    /// How a `velt dev` version's code notes what an initializer reads.
+    fn notes(&self) -> Option<NoteIn<'p>> {
+        Some(NoteIn {
+            code: self.module.notes()?,
+            call_conv: self.module.call_conv,
+        })
     }
 
     /// Tag the instructions that follow with `at` (debug info; a no-op without locations).

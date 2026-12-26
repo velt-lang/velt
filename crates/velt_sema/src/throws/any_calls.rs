@@ -38,6 +38,7 @@ use crate::ctx::Ctx;
 use crate::defs::ThrowSrc;
 use crate::hir::{self, TyId, TyKind};
 
+use super::held_generators::generator_throws;
 pub(crate) use super::type_sizes::{larger_than, type_size, MAX_TYPE_SIZE};
 
 /// The class of an iterator helper.
@@ -306,6 +307,7 @@ impl Ctx<'_> {
             // already: a report of it may be base's or theirs ([`note`]).
             if self.fn_sites.any_now.live && Some(m) == self.any_type() {
                 self.fn_sites.any_now.unclear = true;
+                self.fn_sites.any_now.unclear_report = true;
             }
             self.fn_sites.found.base_reported.insert(key);
             return false;
@@ -376,6 +378,7 @@ pub(super) fn note(cx: &mut Ctx, dead: bool, saved: bool) -> bool {
         if cx.fn_sites.any_now.live {
             // What this check found rests on the types committed with the `any`.
             cx.fn_sites.found = super::FnTypeSeeds::without_early(&cx.fn_sites.seeds);
+            cx.fn_sites.found.early_lasts = true;
             cx.fn_sites.grew = true;
             crate::timings::mark("mark: any_calls found early, wrongly");
         }
@@ -406,6 +409,7 @@ pub(super) fn note(cx: &mut Ctx, dead: bool, saved: bool) -> bool {
     // finding it after inference only, as before.
     if cx.fn_sites.any_now.unclear && !cx.fn_sites.is_last() {
         cx.fn_sites.found = super::FnTypeSeeds::without_early(&cx.fn_sites.seeds);
+        cx.fn_sites.found.early_lasts = cx.fn_sites.any_now.unclear_report;
         cx.fn_sites.grew = true;
         crate::timings::mark("mark: any_calls checked again (an unclear report)");
         return false;
@@ -662,10 +666,12 @@ fn class_throws(
 ) -> bool {
     let Some(a) = cx.adt(d) else { return false };
     let fields: Vec<TyId> = a.fields.iter().map(|f| f.ty).collect();
-    let methods: Vec<_> = (a.methods.values())
+    let mut methods: Vec<_> = (a.methods.values())
         .filter(|m| !m.is_static)
         .map(|m| m.def)
         .collect();
+    methods
+        .extend((crate::any_defaults::iface_methods::inherited(cx, d).into_iter()).map(|m| m.def));
     for m in methods {
         let asked = what == Holds::Throwing || cx.fn_info(m).is_async;
         if asked && (throwing_fn(cx, m, now) || defaults_throw(cx, m, now)) {
@@ -766,35 +772,4 @@ fn throws_some(cx: &mut Ctx, t: Option<TyId>) -> bool {
         false => cx.solved_type(t),
     });
     cx.canon_error(t).is_some()
-}
-
-/// Does a generator of type arguments `args`, held as `any`, make calls through `any` throw? Its
-/// `next()` and `return()` run its body, which throws its `E` (`args[1]`), and its `throw(e)`
-/// throws `e` back unless the body catches it. So: when the program calls `next`, `return` or
-/// `throw` through `any` by name, with a computed key, or spreads or destructures an `any` (std's
-/// hooks call `next()` on its behalf, `ANY_CALL_MODULES`), and either `E` may hold an error or the
-/// program calls `throw` or `return` (a body that calls its own `return` through `any` gets
-/// JavaScript's `TypeError: Generator is already running`, std/prelude/iter.velt). A program
-/// that only holds a generator as `any` (prints it, passes it on) keeps its calls through `any`
-/// as they were (#4466). A generator that takes values (an `N`) and a program that calls `next`
-/// through `any`: a value its `yield` can't take is a `TypeError`.
-fn generator_throws(cx: &Ctx, args: &[TyId]) -> bool {
-    let names = &cx.method_facts.call_names;
-    let calls_throw = names.contains("throw");
-    let calls_return = names.contains("return");
-    let reached = calls_throw
-        || names.contains("next")
-        || names.contains("return")
-        || cx.method_facts.computed_calls()
-        || cx.method_facts.any_iterated;
-    let body_throws = args
-        .get(1)
-        .is_none_or(|&e| !matches!(cx.ty.kind(e), TyKind::Never));
-    // A generator that takes values (an `N`): `next(v)` with a `v` its `yield` can't take throws a
-    // `TypeError` (std/prelude/iter.velt `nextRejected`).
-    let takes_values = (names.contains("next") || cx.method_facts.computed_calls())
-        && args
-            .get(2)
-            .is_some_and(|&n| !matches!(cx.ty.kind(n), TyKind::Never));
-    reached && (body_throws || calls_throw || calls_return || takes_values)
 }

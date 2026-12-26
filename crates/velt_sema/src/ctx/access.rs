@@ -36,6 +36,7 @@ impl<'m> Ctx<'m> {
     pub(crate) fn redefine_closure(&mut self, id: DefId, span: Span, info: DefInfo<'m>) {
         self.fn_defs.push(id);
         self.made.fns.push(id);
+        self.rec.orphans.remove(&id);
         self.defs[id.0 as usize] = None;
         self.info[id.0 as usize] = info;
         self.def_spans[id.0 as usize] = span;
@@ -47,6 +48,7 @@ impl<'m> Ctx<'m> {
                 self.fn_defs.push(id);
                 self.made.fns.push(id);
             }
+            self.rec.orphans.remove(&id);
             self.defs[id.0 as usize] = None;
             self.info[id.0 as usize] = info;
             self.def_spans[id.0 as usize] = span;
@@ -152,7 +154,7 @@ impl<'m> Ctx<'m> {
         if self.names_unqualified(module) {
             name.to_string()
         } else {
-            format!("{}::{}", self.modules[module].path, name)
+            [&self.modules[module].path, "::", name].concat()
         }
     }
 }

@@ -1,15 +1,13 @@
-//! `m.with(f)` callbacks (https://veltlang.com/docs/reference/async/ "Thread safety"). The lock protects the value
-//! only while `f` runs, and the value's counts are not atomic, so nothing `f` does may leave a
-//! reference to a part of the value outside the lock, or one to an outside object inside it
-//! (#398). `with`'s result is transferred as it leaves the lock (velt_vir async_fn/sync.rs
-//! `leave_lock`); this pass covers the rest:
+//! `m.with(f)` callbacks (https://veltlang.com/docs/reference/async/ "Thread safety"). The lock protects the
+//! value only while `f` runs, and the value's counts are not atomic, so nothing `f` does may leave a reference to
+//! a part of the value outside the lock, or one to an outside object inside it (#398). `with`'s result is
+//! transferred as it leaves the lock (velt_vir async_fn/sync.rs `leave_lock`); this pass covers the rest:
 //!
-//! - **Promises** ([`promises`]). `f` runs synchronously, so a promise it makes runs after the
-//!   lock is released — returned, stored or dropped — without the lock. One made from the
-//!   locked value is an error (also by a function the callback calls, `super::summary`), and
-//!   so is a callback whose result holds a promise where the callback's body is not visible
-//!   (`callbacks`). Awaiting under the lock instead would need an asynchronous lock and a way
-//!   to cancel a started promise together with its holder.
+//! - **Promises** ([`promises`]). `f` runs synchronously, so a promise it makes runs after the lock is released
+//!   — returned, stored or dropped — without the lock. One made from the locked value is an error (also by a
+//!   function the callback calls, `super::summary`), and so is a callback whose result holds a promise where the
+//!   callback's body is not visible (`callbacks`). Awaiting under the lock instead would need an asynchronous
+//!   lock and a way to cancel a started promise together with its holder.
 //! - **Stores** ([`stores`]). A value stored into the callback's captured state
 //!   (`out.push(v.inner)`, `last = v.inner`), or an outside object stored into the value
 //!   (`v.items.push(item)`), is transferred like a `spawn` argument: moved when it is the only

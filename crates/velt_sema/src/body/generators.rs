@@ -61,6 +61,8 @@ impl FnCx<'_, '_> {
             (true, None) => self.error_expr(span),
             (false, arg) => self.yield_one(arg, t, used, span),
         };
+        // The caller runs before this goes on.
+        self.note_effect();
         if !used || next.is_some() {
             return h;
         }

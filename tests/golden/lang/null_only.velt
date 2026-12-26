@@ -53,5 +53,5 @@ function main() {
   console.log(c.port, c.host, JSON.stringify(c));
 
   const v = JSON.parseValue("{\"a\":null}");
-  console.log(v.has("a"), v.get("a")?.isNull(), v.has("b"), v.get("b")?.isNull());
+  console.log(v.has("a"), v.get("a")!.isNull(), v.has("b"), v.get("b")?.isString());
 }

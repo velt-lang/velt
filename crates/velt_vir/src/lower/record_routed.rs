@@ -7,7 +7,7 @@
 //! operation where no trap throws or no `catch` takes the error.
 
 use velt_sema::hir::{self, DefId, PassMode, TyId, TyKind};
-use velt_sema::record_traps::record_trap_method;
+use velt_sema::record_traps::{record_method, record_trap_method};
 
 use super::any_proxy::ProxyKey;
 use super::operand::proj;
@@ -30,7 +30,7 @@ impl FnLower<'_, '_> {
             return None;
         }
         let name = match self.cx.hir.def(def) {
-            hir::Def::Fn(f) => f.name.rsplit_once("Record.")?.1.to_string(),
+            hir::Def::Fn(f) => record_method(&f.name)?.to_string(),
             _ => return None,
         };
         let trap = record_trap_method(&name)?;
@@ -157,7 +157,7 @@ impl FnLower<'_, '_> {
             return None;
         };
         let set = velt_common::std_key!(record_set);
-        if f.name.rsplit_once("Record.").is_none_or(|(_, m)| m != set) {
+        if record_method(&f.name) != Some(set) {
             return None;
         }
         let [rec, key, value] = args else {
@@ -195,7 +195,7 @@ impl FnLower<'_, '_> {
         let hir::Def::Fn(f) = self.cx.hir.def(def) else {
             return None;
         };
-        let hook = match f.name.rsplit_once("Record.")?.1 {
+        let hook = match record_method(&f.name)? {
             velt_common::std_key!(record_delete) => velt_common::std_hook!(record_delete_caught),
             velt_common::std_key!(record_extend) => velt_common::std_hook!(record_extend_caught),
             _ => return None,

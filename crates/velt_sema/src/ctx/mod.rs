@@ -74,6 +74,7 @@ pub(crate) struct Ctx<'m> {
     /// What this round knows of its conversions that may stop (`Ctx::fills_stopped`).
     pub fills_early: crate::view_refusal::early_fills::EarlyFills,
     pub views_early: crate::view_refusal::early::Early,
+    pub(crate) added_keys: crate::extra_keys::named::AddedKeys, // by casts and writes
     /// A function checked so far takes the arguments kept for its `never` parameters
     /// (`body/never_params.rs`): not whether that module of std is loaded, which it always is where
     /// all of std is.
@@ -518,6 +519,8 @@ pub(crate) struct Ctx<'m> {
     pub literal_orders: Vec<(velt_common::Span, Vec<u32>)>,
     /// `hir::Program::arrow_defaults`, made after the bodies (`any_defaults::arrows`).
     pub arrow_defaults: Vec<(velt_common::Span, u32, DefId)>,
+    /// What calls through `any` convert arguments to, without options (`dynamic_write_views`).
+    pub(crate) any_arguments: FxHashSet<TyId>,
     /// For each item nested in a method (or constructor) of a class or struct: that type. Its
     /// body is inside the type's body, for `private` and `#x` (TypeScript).
     pub enclosing_class: FxHashMap<DefId, DefId>,
@@ -618,8 +621,8 @@ pub(crate) struct Ctx<'m> {
     pub(crate) symbol_members: Option<std::rc::Rc<Vec<(String, DefId)>>>,
     /// The types known to hold one an array has the fields of, or not (`view_refusal/lists.rs`).
     pub(crate) list_view_holders: crate::object_copies::holders::Holders,
-    /// Set while [`Ctx::match_context`] runs (`crate::infer`).
-    pub matching_context: bool,
+    /// What of a match [`Ctx::match_context`] runs (`crate::infer`).
+    pub matching_context: crate::infer::Matching,
     /// The [`Ctx::match_ty`] being run (`crate::infer`).
     pub(crate) match_walk: crate::infer::MatchWalk,
     /// Bodies being checked, outermost first (inferring one on it is recursion: `body::returns`).
@@ -666,6 +669,8 @@ pub(crate) struct Ctx<'m> {
     pub delegate_closes: rustc_hash::FxHashMap<velt_common::Span, bool>,
     /// Functions hidden into types listing fewer parameters, and widenings (`crate::fn_hiding`).
     pub fn_hiding: Vec<crate::fn_hiding::Event>,
+    /// The functions listing the values of objects with keys their types lack (`body/expr/kept_lists.rs`).
+    pub(crate) kept_lists: Vec<crate::body::expr::kept_lists::KeptList>,
     /// Objects converted by copying their fields, and telling writes (`crate::object_copies`).
     pub object_copies: crate::object_copies::Copies,
     /// What bodies do that lets a program hold an array method under another name.
@@ -693,7 +698,7 @@ pub(crate) struct Ctx<'m> {
     pub checked: Vec<crate::body::Node>,
     /// What a reload from this check compares its own with (crate `kept`).
     pub for_reload: crate::kept_reload::ForReload,
-    /// Each body's check, for a check that keeps itself (crate `kept`, `recheck::record`).
+    /// Each body's check, for a kept one to do it again (`recheck::record`), in a check that is kept.
     pub body_records: Option<FxHashMap<DefId, crate::body::recheck::BodyRecord>>,
     /// A std module was demanded that the check could not load (it loads none: a kept check's
     /// clone, `kept`).
@@ -731,14 +736,13 @@ pub(crate) struct Ctx<'m> {
     pub js_api_modules: std::cell::OnceCell<FxHashMap<usize, Option<FxHashSet<String>>>>,
     /// Where the native libraries' modules are (`json::handles`): computed when first asked.
     pub native_libraries: std::cell::OnceCell<crate::json::handles::NativeLibraries>,
-    /// Does the program's text give a `cause` (`names_cause.rs` `writes_cause`)?
-    pub cause_written: std::cell::OnceCell<bool>,
+    pub tag_written: std::cell::Cell<(usize, bool)>, // `writes_string_tag`: modules seen, found
+    pub cause_written: std::cell::OnceCell<bool>,    // `names_cause.rs` `writes_cause`
     /// May the program give an error a `cause` (`names_cause.rs` `gives_cause`)?
     pub cause_given: std::cell::OnceCell<bool>,
     /// What the program's `Promise.any` calls may be rejected with (`names_errors.rs`).
     pub any_reasons: std::cell::OnceCell<Option<Vec<TyId>>>,
-    /// The program's functions that may move elements (`body::element_movers`): found when first
-    /// asked.
+    /// The program's functions that may move elements (`body::element_movers`), found when asked.
     pub(crate) element_movers: std::cell::OnceCell<crate::body::element_movers::Movers>,
     /// Each module's scopes below module level, for its decorators (`decorators::scope`):
     /// found for a module when one of them first asks.
@@ -771,16 +775,14 @@ pub(crate) struct Ctx<'m> {
     /// trees, [`crate::check_recovered`]), with the words of their source: a name missing from
     /// one may be a declaration the parser dropped (`collect::exports::maybe_dropped`).
     pub recovered: FxHashMap<usize, FxHashSet<String>>,
-    /// Names bound by such an import that found nothing (file of the importing module, local
-    /// name): a use of one reports nothing more, as its import didn't (`Ctx::not_found`).
+    /// Names (file, local name) bound by an import that found nothing (`Ctx::not_found`).
     pub poisoned: FxHashSet<(velt_common::FileId, String)>,
     /// What each module exports, computed once (`crate::collect::exports`).
     pub export_memo: std::cell::RefCell<crate::collect::exports::Memo>,
     /// The last units walk in the app's stage of a check by units.
     pub units_walk: crate::body::lazy_std::UnitsWalk,
     pub(crate) asking: crate::units::asked::Asking,
-    /// For each module, the module each of its import specifiers resolved to
-    /// (`exports::import_target`).
+    /// What each module's import specifiers resolved to (`exports::import_target`).
     pub import_targets: Vec<FxHashMap<&'m str, usize>>,
     /// Of std's unit loaded from disk, each of its modules' imports in source order (specifier,
     /// path, whether it evaluates the module): what [`Ctx::module_imports`] gives for a stub of a
@@ -792,8 +794,7 @@ pub(crate) struct Ctx<'m> {
     pub(crate) unit_objects: Option<crate::std_load::Loads<'m>>,
     /// The batches of those this `Ctx` holds, in the order it added them.
     pub loads_added: Vec<usize>,
-    /// How many instances of generic recursive unions have a definition (`recursive_unions`).
-    pub recursive_union_instances: usize,
+    pub recursive_union_instances: usize, // with a definition (`recursive_unions`)
     /// The ranges of definitions added with them, which count as collected (`Ctx::collected`).
     pub added_defs: Vec<(u32, u32)>,
 }

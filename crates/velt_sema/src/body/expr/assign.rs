@@ -41,6 +41,7 @@ impl FnCx<'_, '_> {
         {
             return None;
         }
+        self.cx.added_keys.expect(target);
         let place = match &target.kind {
             ast::ExprKind::Paren(inner) => return self.assign_target(inner, span),
             ast::ExprKind::Ident(id) => self.assign_local(id, span),
@@ -65,7 +66,8 @@ impl FnCx<'_, '_> {
                 if self.record_args(obj.ty).is_some() {
                     return Some(AssignTarget::Record(obj));
                 }
-                self.note_field_write(obj.ty, prop);
+                self.note_field_write(obj.ty, prop, target.span);
+                self.replaced_method_check(&obj, prop, target.span);
                 self.frozen_write_check(object, obj.ty, prop, target.span);
                 if prop.name == "length" && self.cx.ty.array_elem(obj.ty).is_some() {
                     self.frozen_array_write_check(object, obj.ty, None, target.span);
@@ -134,7 +136,7 @@ impl FnCx<'_, '_> {
                         span: index.span,
                     };
                     // A field write for the copies of `crate::object_copies`, as for `o.k = v`.
-                    self.note_field_write(obj.ty, &prop);
+                    self.note_field_write(obj.ty, &prop, target.span);
                     self.frozen_write_check(object, obj.ty, &prop, target.span);
                     if let Some(ok) = self.iface_write_target(obj.ty, &prop) {
                         return ok.then_some(AssignTarget::Setter(obj));

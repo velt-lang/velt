@@ -32,7 +32,7 @@ use crate::ownership::local_closures::walk;
 use super::change_messages::{text, written_call};
 use super::changes::{callee_changes, changes, in_library, Memo, Root, Roots};
 use super::fed::Field;
-use super::labels::callee_name;
+use super::fn_names::callee_name;
 use super::reach::{plain, reaches, sharing};
 use super::targets::{self, Read, Target};
 

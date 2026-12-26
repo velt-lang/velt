@@ -7,9 +7,8 @@ mod test_dir;
 
 use std::collections::BTreeSet;
 
-/// Conversions to one type: a cast of the object, of an array and of a record with it, and an
-/// assignment (#5908), which make views, and of an argument of a function called through `any`,
-/// which copies it (#6632).
+/// Conversions to one type, which all make views: a cast of the object, of an array and of a record
+/// with it, an assignment (#5908), and an argument of a function called through `any` (#7010).
 const CONVERSIONS: &str = "interface Helper { isServer: boolean; ctx?: { url: string } }
 interface P { h: Helper }
 const make = () => ({ h: { isServer: true, ctx: { url: \"/\" } }, z: 1 });
@@ -58,11 +57,11 @@ fn output_of(src: &str, views: bool) -> String {
 }
 
 #[test]
-fn conversions_make_views_but_for_a_call_through_any() {
+fn conversions_make_views() {
     let (with, without) = (output_of(CONVERSIONS, true), output_of(CONVERSIONS, false));
     let printed = |copied: bool| {
         format!(
-            "cast {copied}\nelement {copied}\nvalue {copied}\nparameter true\nassigned {copied}\n"
+            "cast {copied}\nelement {copied}\nvalue {copied}\nparameter {copied}\nassigned {copied}\n"
         )
     };
     assert_eq!(with, printed(false));

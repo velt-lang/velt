@@ -1,0 +1,5 @@
+box label=a
+box label=a,tone=x
+box tone=y,label=t,title=b
+1
+0

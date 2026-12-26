@@ -2,7 +2,8 @@
 //! (`h: (() => void) | (() => Promise<void>)`, then `h()`), as TS allows, or where each
 //! member's parameters begin the longest member's (`((a: number) => string) | (() => string)`
 //! called as `f(1)`): the call takes the longest member's arguments, and a shorter member
-//! ignores the extra ones. The call is a `match`
+//! ignores the extra ones. Members that differ in a parameter one may be called without
+//! (`(a, b?) => R` and `(a, b) => R`) are called as the one that takes it. The call is a `match`
 //! on the callee with one arm per member, each calling it with the checked arguments: only one
 //! arm runs, so the arguments are evaluated once, after the callee, as in JS. The result is the
 //! union of the members' results; `void` cannot be a union member, so a `void` member makes the
@@ -15,13 +16,69 @@ use velt_syntax::ast;
 use super::super::LocalKind;
 use super::args::Callable;
 use crate::body::places::{is_path, is_place, set_place_mode};
-use crate::body::FnCx;
+use crate::body::{FnCx, Want};
 use crate::defs::ParamSig;
 use crate::hir::{
     self, Callee, ExprKind as H, Intrinsic, PassMode, PatKind as P, TyId, TyKind, UseMode,
 };
 
 impl FnCx<'_, '_> {
+    /// The one function type each of the function types `members` may be called as, where they
+    /// differ in a parameter that some may be called without: such a call passes it, as in
+    /// TypeScript.
+    fn one_fn_of(&mut self, members: &[TyId]) -> Option<TyId> {
+        let mut params = members.iter().map(|&m| match self.cx.ty.kind(m) {
+            TyKind::FnPtr { params, .. } => Some(params),
+            _ => None,
+        });
+        let first = params.next()??;
+        // Without one, what the members give may differ too (`call_fn_union`).
+        if !params
+            .clone()
+            .all(|p| p.is_some_and(|p| p.len() == first.len()))
+            || params.all(|p| p == Some(first))
+        {
+            return None;
+        }
+        let (&first, others) = members.split_first()?;
+        others
+            .iter()
+            .try_fold(first, |one, &m| self.join_promises(one, m))
+    }
+
+    /// `recv.prop(args)` on a union value whose members all have a field `prop` holding a function,
+    /// of the same parameters or where [`Self::one_fn_of`] those is one: a call of the field as it
+    /// is read. `Err(recv)` for any other.
+    pub(super) fn union_field_call(
+        &mut self,
+        recv: hir::Expr,
+        prop: &ast::Ident,
+        args: &[ast::Expr],
+        span: Span,
+    ) -> Result<hir::Expr, hir::Expr> {
+        let members = match self.cx.union_def(recv.ty) {
+            Some(_) => self.cx.union_members(recv.ty).unwrap_or_default(),
+            None => return Err(recv),
+        };
+        let fields = (members.iter())
+            .map(|&m| self.field_of(m, &prop.name).map(|(_, t)| t))
+            .collect::<Option<Vec<TyId>>>();
+        let one = fields.is_some_and(|f| {
+            let params = |&t: &TyId| match self.cx.ty.kind(t) {
+                TyKind::FnPtr { params, .. } => Some(params),
+                _ => None,
+            };
+            let first = f.first().and_then(params);
+            let same = first.is_some() && f.iter().all(|t| params(t) == first);
+            same || self.one_fn_of(&f).is_some()
+        });
+        if !one {
+            return Err(recv);
+        }
+        let f = self.union_field(recv, prop, Want::Borrow, span)?;
+        Ok(self.call_value(f, args, span))
+    }
+
     /// `f(args)` when `f` is a union of function types whose parameter lists are prefixes of
     /// the longest one; `Err(f)` for any other callee.
     pub(super) fn call_fn_union(
@@ -36,6 +93,10 @@ impl FnCx<'_, '_> {
         let Some(members) = self.cx.union_members(f.ty) else {
             return Err(f);
         };
+        if let Some(one) = self.one_fn_of(&members) {
+            let f = self.coerce(f, one);
+            return Ok(self.call_value(f, args, span));
+        }
         let mut sigs = vec![];
         for m in &members {
             // A function with properties (`crate::callables`) is called through its function.
