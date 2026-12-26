@@ -90,7 +90,9 @@ frozen.
 
 A debug build (`velt build`, `run` and `test` for this machine) and `velt check` go by units where
 a unit of std kept on disk serves the program and that pays (below), and otherwise as a whole
-program, with the same answer and without a word about it (`VELT_UNITS_SAY=1` says which).
+program, with the same answer and without a word about it. `VELT_WHY=1` prints one line: `units:
+used` with how many functions the unit gave and how many were checked beside it, or `units: not used:
+<why>`; `VELT_UNITS_SAY=1` says each step.
 `VELT_UNITS=auto` asks the same of release builds and `--emit`; `VELT_UNITS=always` is `auto` also
 where it costs more, which tests of this way ask for; `VELT_UNITS=off` turns it off. A program
 built from the unit does the same as one built without it but is not byte for byte the same, so
@@ -107,9 +109,9 @@ Whether it pays is one rule for builds and checks (`driver/units_pay.rs`, measur
 the unit saves is the check of the std a program reaches: less than reading it takes where the
 program loads little of std. A build of a program without an `async` function outside std costs less
 with only the std it reaches checked, however large it is (#5249): it doesn't run on the executor.
-And one whose check starts over many times costs more by the unit, a check alone from the second
-round on, so a build or check leaves a note of its rounds in the build cache (`rounds/`) for the
-next. The program's own load tells the rest, and
+And one whose check starts over many times costs more by the unit: a build from the fourth round on,
+a check alone when it takes over twice the rounds of a whole one (`units_pay/checks.rs`), so a build
+or check leaves a note of its rounds in the build cache (`rounds/`) for the next. The program's own load tells the rest, and
 the two ways load std differently: which it is to be is guessed by words in the root file's text, a
 program guessed wrong is loaded a second time, and the note tells the next one. A build by units
 links none of std's prebuilt hook objects, and one whose lowering meets what the unit left out is

@@ -40,7 +40,7 @@ pub(super) fn whole_again(
     before: (usize, usize),
     why: &str,
 ) -> Result<velt_vir::vir::Program, BuildError> {
-    velt_sema::units_say(format_args!("built whole-program: {why}"));
+    velt_sema::units_not_used(format_args!("built whole-program: {why}"));
     sess.sm.truncate(before.0);
     sess.diagnostics.truncate(before.1);
     sess.stubbed = false;
@@ -144,7 +144,9 @@ fn load_where_it_pays(
         return Ok(loaded);
     }
     if !served(sess, &by_units, &loaded) {
-        velt_sema::units_say(format_args!("no std unit on disk for these std sources"));
+        velt_sema::units_not_used(format_args!(
+            "no std unit on disk for these std sources: run `velt cache warm`"
+        ));
         return Ok(loaded);
     }
     again(sess);

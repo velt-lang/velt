@@ -62,7 +62,7 @@ fn a_field_s_type_is_found_again_once() {
     let disk = test_dir::TestDir::new();
     check("2", disk.path());
     // From the unit the first made.
-    for units in ["2", "auto"] {
+    for units in ["2", "always"] {
         let said = check(units, disk.path());
         assert!(said.contains("std's unit loaded from disk"), "{said}");
         // Each round's line, not the summary's (which ends in `x<count>`).

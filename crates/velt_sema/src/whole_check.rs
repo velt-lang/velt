@@ -460,9 +460,10 @@ fn check_renaming(
             }
         };
         *std_snap.borrow_mut() = Some(std_cx);
+        units::why::note_start();
         stage.set(units::Stage::App);
     }
-    let (cx, entry, generated) = match rounds::run(
+    let (mut cx, entry, generated) = match rounds::run(
         &new_cx,
         &doubt,
         &assumed,
@@ -472,6 +473,7 @@ fn check_renaming(
         Ok(done) => done,
         Err(stopped) => return *stopped,
     };
+    units::why::note_used(&mut cx);
     // Not with std as a unit of its own: a kept check reloads over the load's module order.
     let kept = (kept::wanted(input) && order.is_none()).then(|| kept::detach(cx.clone()));
     let checked = (modules.as_ptr(), modules.len());

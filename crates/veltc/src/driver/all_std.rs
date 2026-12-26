@@ -80,6 +80,18 @@ pub(crate) fn check_by_default(opts: &BuildOptions, scope: &CheckScope) -> bool 
     scope.check_only && !scope.eager_std && unasked(opts)
 }
 
+/// Why a check in `scope`, or a build (`None`), is not asked to go by units, for `VELT_WHY`.
+pub(crate) fn why_not(opts: &BuildOptions, check: Option<&CheckScope>) -> String {
+    let why = match (Asked::now(), check) {
+        (Asked::Off, _) => "VELT_UNITS=off",
+        _ if opts.target.is_some() => "std's unit is for this machine, and a target was given",
+        (_, Some(scope)) if scope.eager_std => "it checks all of std",
+        (_, None) if opts.release => "a release build is made whole",
+        _ => "nothing was checked",
+    };
+    why.to_string()
+}
+
 /// Is nothing about units asked for, and is it for this machine, as the unit `velt cache warm`
 /// makes is?
 fn unasked(opts: &BuildOptions) -> bool {
@@ -108,8 +120,14 @@ pub(crate) fn units_dir() -> Option<PathBuf> {
 /// target or compiler, a damaged file, a program that shapes std). It never makes one: `velt
 /// cache warm` does. Whichever check runs, it says the same.
 pub(crate) fn auto_units(scope: CheckScope) -> CheckScope {
-    velt_sema::units_auto(units_dir());
+    let dir = units_dir();
+    let why = match dir {
+        Some(_) => "no std unit on disk: run `velt cache warm`",
+        None => "the build cache, which keeps std's unit, is off",
+    };
+    velt_sema::units_auto(dir);
     if !velt_sema::units_kept_any() {
+        velt_sema::units_not_used(format_args!("{why}"));
         return scope;
     }
     CheckScope {
@@ -235,8 +253,8 @@ pub(crate) fn load(
     let unserved = scope.std_stubs && !sess.stubbed && scope.whole.is_some() && !making();
     sess.units_unserved = unserved.then_some(before.0);
     if unserved {
-        velt_sema::units_say(format_args!(
-            "no std unit on disk for these std sources: checked whole-program"
+        velt_sema::units_not_used(format_args!(
+            "no std unit on disk for these std sources, so checked whole-program: run `velt cache warm`"
         ));
     }
     if sess.stubbed || !scope.std_stubs || unserved {

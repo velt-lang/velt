@@ -29,6 +29,7 @@ pub(crate) mod modes;
 pub(crate) mod raised;
 pub(crate) mod std_calls;
 pub(crate) mod std_facts;
+pub(crate) mod why;
 
 pub(crate) use at::stage2;
 
@@ -560,7 +561,7 @@ pub(crate) fn program_load() -> Option<std::sync::Arc<ProgramLoad>> {
 
 /// Refuse this check by units, for `why`.
 pub(crate) fn refuse_stubs(why: &str) {
-    at::units_say(format_args!("std's unit can't serve this check: {why}"));
+    why::units_not_used(format_args!("std's unit can't serve this check: {why}"));
     STUBS_REFUSED.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
@@ -579,7 +580,7 @@ pub fn take_stubs_refused() -> bool {
 pub fn left_out_read() -> bool {
     let read = velt_syntax::ast::take_left_out_read();
     if let Some(what) = &read {
-        at::units_say(format_args!("std's unit can't serve this check: {what}"));
+        why::units_not_used(format_args!("std's unit can't serve this check: {what}"));
     }
     read.is_some()
 }

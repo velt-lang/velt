@@ -72,7 +72,7 @@ pub(super) fn pays(sess: &Session, scope: &CheckScope, note: &Note, loaded: &Loa
         ));
         return true;
     };
-    velt_sema::units_say(format_args!("checked whole, which costs less: {why}"));
+    velt_sema::units_not_used(format_args!("checked whole, which costs less: {why}"));
     false
 }
 

@@ -443,6 +443,7 @@ fn drop_repeated_diags(cx: &mut Ctx, def: DefId) {
 }
 
 fn check_body(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
+    crate::units::why::note_checked(cx, def);
     let m = &cx.modules[cx.fn_info(def).module];
     let origin = if m.is_std {
         "bodies: std"

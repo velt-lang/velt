@@ -68,23 +68,33 @@ try {
 /// What a build that starts from std's unit says with `VELT_UNITS_SAY`.
 const LOADED: &str = "std's unit loaded from disk";
 
-/// `velt` in `dir` over the build cache `cache`: whether it succeeded, what it printed, and what it
-/// said.
-fn velt(dir: &Path, cache: &str, args: &[&str], units: Option<&str>) -> (bool, String, String) {
+/// `velt` in `dir` over the build cache `cache`, `VELT_UNITS` as given.
+fn command(dir: &Path, cache: &str, args: &[&str], units: Option<&str>) -> std::process::Command {
     let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
     cmd.args(args)
         .current_dir(dir)
         .env("VELT_HOME", dir.join("home"))
         .env("VELT_BUILD_CACHE", dir.join(cache))
-        .env("VELT_BUILD_STAMP", "off")
-        .env("VELT_UNITS_SAY", "1");
+        .env("VELT_BUILD_STAMP", "off");
     // One small program to warm with, and no clang: the rest of a warm-up takes minutes.
     cmd.env("VELT_SHARE", dir.join("share"))
         .env("VELT_CLANG", dir.join("no-clang"));
-    for v in ["VELT_UNITS", "VELT_UNITS_DISK", "VELT_UNITS_MAKE", "CI"] {
+    for v in [
+        "VELT_UNITS",
+        "VELT_UNITS_DISK",
+        "VELT_UNITS_MAKE",
+        "VELT_UNITS_SAY",
+        "CI",
+    ] {
         cmd.env_remove(v);
     }
-    let out = (cmd.envs(units.map(|u| ("VELT_UNITS", u))))
+    cmd.envs(units.map(|u| ("VELT_UNITS", u)));
+    cmd
+}
+
+/// [`command`] run: whether it succeeded, what it printed, and what it said.
+fn velt(dir: &Path, cache: &str, args: &[&str], units: Option<&str>) -> (bool, String, String) {
+    let out = (command(dir, cache, args, units).env("VELT_UNITS_SAY", "1"))
         .output()
         .unwrap();
     let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
@@ -276,4 +286,133 @@ fn a_check_with_errors_leaves_its_rounds() {
     let wrong = golden("lang/any_held_growing_generic.velt") + "const n: number = \"no\";\n";
     let ways = checks_by_unit(tmp.path(), "wrong.velt", &[wrong.as_str(); 3]);
     assert!(ways[0], "{ways:?}");
+}
+
+/// The line of `VELT_WHY=1` among what `velt args` says in `dir` over the build cache `cache`.
+fn why(dir: &Path, cache: &str, args: &[&str], units: Option<&str>) -> String {
+    let out = (command(dir, cache, args, units).env("VELT_WHY", "1"))
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    let lines: Vec<&str> = said.lines().filter(|l| l.starts_with("units: ")).collect();
+    assert_eq!(lines.len(), 1, "{args:?}: {said}");
+    lines[0].to_string()
+}
+
+/// `VELT_WHY=1` tells in one line whether a check or build went by the unit, and why not.
+#[test]
+fn a_check_and_a_build_say_why_they_do_not_use_the_unit() {
+    let tmp = with_unit();
+    let dir = tmp.path();
+    let own = "import { half } from \"./half.velt\";\nconsole.log(half(4));\n";
+    std::fs::write(
+        dir.join("half.velt"),
+        "export function half(n: number): number {\n  return n / 2;\n}\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("much.velt"), format!("{own}{FETCHES}")).unwrap();
+    std::fs::write(dir.join("little.velt"), own).unwrap();
+    let check = ["check", "much.velt"];
+    let used = why(dir, "cache", &check, None);
+    // `half`, `f` and the module's own code; the unit gives the std `fetch` reaches.
+    assert!(used.starts_with("units: used: "), "{used}");
+    let n: Vec<usize> = (used.split(|c: char| !c.is_ascii_digit()))
+        .filter_map(|w| w.parse().ok())
+        .collect();
+    assert!(n[0] > 500 && n[1] < 50, "{used}");
+    assert_eq!(n[2..], [0, 3], "{used}");
+    for (cache, args, units, says) in [
+        (
+            "cache",
+            &["check", "little.velt"][..],
+            None,
+            "modules of std, fewer than",
+        ),
+        (
+            "cache",
+            &["build", "little.velt", "-o", "a"],
+            None,
+            "it has no async code",
+        ),
+        (
+            "cache",
+            &["build", "little.velt", "--release", "-o", "a"],
+            None,
+            "a release build",
+        ),
+        ("cache", &check, Some("off"), "VELT_UNITS=off"),
+        // Nothing warmed this one.
+        (
+            "cold",
+            &check,
+            None,
+            "no std unit on disk: run `velt cache warm`",
+        ),
+        (
+            "cold",
+            &["build", "much.velt", "-o", "a"],
+            None,
+            "run `velt cache warm`",
+        ),
+    ] {
+        let line = why(dir, cache, args, units);
+        assert!(line.starts_with("units: not used: "), "{args:?}: {line}");
+        assert!(line.contains(says), "{args:?}: {line}");
+    }
+}
+
+/// `velt check` of a package, with a module and tests nothing imports, goes by the unit too, and says
+/// what a whole check says of all of them.
+#[test]
+fn the_check_of_a_package_goes_by_the_unit() {
+    let tmp = with_unit();
+    let dir = tmp.path();
+    for d in ["src", "tests"] {
+        std::fs::create_dir_all(dir.join(d)).unwrap();
+    }
+    let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+    write(
+        "package.velt",
+        "import type { Package } from \"velt/package\";\n\n\
+         export const pkg: Package = { name: \"shop\", version: \"0.1.0\" };\n",
+    );
+    write(
+        "src/main.velt",
+        "import { total } from \"./total.velt\";\nconsole.log(total([1, 2]));\n",
+    );
+    let total = "export function total(xs: number[]): number {\n  return xs.reduce((a, b) => a + b, 0);\n}\n";
+    write("src/total.velt", total);
+    // Imported by nothing.
+    let alone = "export async function load(url: string): Promise<number> {\n  \
+                 return (await fetch(url)).status;\n}\n";
+    write("src/alone.velt", alone);
+    let test = "import { test, expect } from \"velt/test\";\nimport { total } from \"../src/total.velt\";\n\n\
+                test(\"total\", () => {\n  expect(total([1, 2])).toBe(3);\n});\n";
+    write("tests/total.test.velt", test);
+    let check = |units| {
+        let (ok, _, said) = velt(dir, "cache", &["check"], units);
+        let of_unit = |l: &&str| l.starts_with("velt-units:");
+        let of_program: Vec<&str> = said.lines().filter(|l| !of_unit(l)).collect();
+        (ok, of_program.join("\n"), said.contains(LOADED))
+    };
+    let (ok, said, by_unit) = check(None);
+    assert!(ok && by_unit, "{said}");
+    assert_eq!((ok, said), (check(Some("off")).0, check(Some("off")).1));
+    assert!(why(dir, "cache", &["check"], None).starts_with("units: used: "));
+    // An error in each of the two nothing imports.
+    write(
+        "src/alone.velt",
+        &format!("{alone}const n: number = \"a\";\n"),
+    );
+    write(
+        "tests/total.test.velt",
+        &format!("{test}const s: string = 1;\n"),
+    );
+    let (ok, said, by_unit) = check(None);
+    assert!(!ok && by_unit, "{said}");
+    for file in ["src/alone.velt:4:", "tests/total.test.velt:7:"] {
+        assert!(said.contains(file), "{file} in {said}");
+    }
+    let whole = check(Some("off"));
+    assert_eq!((ok, said), (whole.0, whole.1));
 }

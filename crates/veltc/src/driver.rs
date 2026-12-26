@@ -43,7 +43,7 @@ use sema_stage::{check_loaded, sema_stage};
 use std_load::load_options;
 pub(crate) use std_load::{Served, StdLoad};
 mod warm;
-pub(crate) use units_pay::{apart as rounds_apart, check_starts};
+pub(crate) use units_pay::check_starts;
 pub use warm::{compile_for_jit_warm, copy_files};
 pub(crate) mod stamp;
 pub(crate) mod std_cache;
@@ -376,6 +376,23 @@ fn compile_to_vir_linking(
     opts: &BuildOptions,
     dest: VirFor,
 ) -> Result<vir::Program, BuildError> {
+    let made = vir_linking(sess, opts, dest);
+    print_units_why(sess, || all_std::why_not(opts, None));
+    made
+}
+
+/// [`build`] of a source generator's host, inside the check of its program: neither its rounds nor
+/// its line of `VELT_WHY` are the program's.
+pub(crate) fn build_apart(sess: &mut Session, opts: &BuildOptions) -> Result<Artifact, BuildError> {
+    velt_sema::units_why_apart(|| units_pay::apart(|| build(sess, opts)))
+}
+
+/// [`compile_to_vir_linking`], but for the line of `VELT_WHY`.
+fn vir_linking(
+    sess: &mut Session,
+    opts: &BuildOptions,
+    dest: VirFor,
+) -> Result<vir::Program, BuildError> {
     let mut scope = CheckScope {
         require_main: true,
         prebuilt: dest == VirFor::Link && opts.emit == Emit::Exe || dest == VirFor::Jit,
@@ -397,6 +414,16 @@ fn compile_to_vir_linking(
     match refused {
         Some(why) => units_lowering::whole_again(sess, opts, dest, &whole, before, &why),
         None => lowered,
+    }
+}
+
+/// With `VELT_WHY=1`, the line that says whether the check or build that ends went by std's unit,
+/// `why_not` telling the reason where nothing asked. Not for a source generator's host.
+fn print_units_why(sess: &Session, why_not: impl FnOnce() -> String) {
+    if !sess.generator_build {
+        if let Some(line) = velt_sema::take_units_why(why_not) {
+            eprintln!("{line}");
+        }
     }
 }
 
