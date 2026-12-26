@@ -11,7 +11,7 @@
 # the goldens of overrides and classes with `VELT_UNITS=1` and every
 # golden twice as an installed velt builds it, on a warm build cache; one issue per
 # golden that fails, `golden-units-report`), what the functions of every third golden asked while
-# they were lowered against the code they got (`asked-goldens`, #5249), std's bodies in every third
+# they were lowered against the code they got (`asked-goldens`, #5249), std's bodies in every
 # golden by the unit against a whole check (`units-bodies`, #7066), every golden checked with and
 # without the table of what std's functions throw (`std-known`, #2501), and the
 # deletion of superseded build caches
@@ -657,9 +657,14 @@ jobs:
   # Is every body of std in std's unit what a check of the whole program makes of it
   # (bench/compile/units_bodies.py, docs/internals/design/build-architecture.md "Std by the unit and
   # whole")? A body that differs in a way not looked at yet fails the job: it may answer a question
-  # for the program that the unit doesn't note. A night has every third golden, the next one the next.
+  # for the program that the unit doesn't note. Every golden, in shards, every night.
   units-bodies:
     if: github.event.schedule != '7 5 * * *' && ((inputs.only || 'all') == 'all' || inputs.only == 'units')
+    name: units-bodies (${{ matrix.shard }})
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1/4", "2/4", "3/4", "4/4"]
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -671,13 +676,13 @@ jobs:
       - uses: ./.github/actions/zig
         with:
           working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
-      - name: every third golden's std, by the unit and whole
+      - name: std's bodies in the shard's goldens, by the unit and whole
+        env:
+          SHARD: ${{ matrix.shard }}
         run: |
           set -o pipefail
           cargo build --workspace
-          shard="$(( $(date -u +%s) / 86400 % 3 + 1 ))/3"
-          echo "goldens $shard"
-          python3 -I bench/compile/units_bodies.py target/debug/velt "$RUNNER_TEMP/bodies" --shard "$shard" \
+          python3 -I bench/compile/units_bodies.py target/debug/velt "$RUNNER_TEMP/bodies" --shard "$SHARD" \
             | tee -a "$GITHUB_STEP_SUMMARY"
 
   # One issue per golden that failed by units on main (scripts/golden-units-failures.py reads the

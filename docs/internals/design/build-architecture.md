@@ -361,8 +361,9 @@ What the checks note beside a body (whether it runs code of the program, whether
 lock) is found again for every program, so it isn't compared. Nor is `stdUsed(name)`, which the walk of
 the program's code and lowering answer.
 
-The comparison sees only bodies its programs reach both ways, tells a body by its first difference
-alone, and has no packages. The nightly run takes a third of the end-to-end tests each night.
+It compares what std's generators wrote for the program too, such as the writer of a type's JSON. It
+sees only bodies its programs reach both ways, tells a body by its first difference alone, and has no
+packages. The nightly run takes every end-to-end test.
 
 ### Caches that exist
 
