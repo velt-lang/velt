@@ -87,6 +87,19 @@ fn keepers_now(cx: &mut Ctx) -> FxHashSet<DefId> {
     out
 }
 
+/// Those of [`live_keepers`] whose objects the program's own code gives such keys: the ones it
+/// converts an `any` to and the ones it writes a key to (`crate::extra_keys::named`), with what they
+/// are spread into. Without what std's generic code may convert, which would be every object type.
+pub(crate) fn own_keepers(cx: &mut Ctx) -> FxHashSet<DefId> {
+    super::units_walk::as_walked(cx, |cx| {
+        let live = &cx.lazy.live;
+        let (types, written) = (live.extra_targets.clone(), live.any_written.clone());
+        let held: Vec<TyId> = cx.lazy.dyn_held.iter().copied().collect();
+        let (targets, keyed) = (Targets { types, any: false }, has_keyed_types(cx));
+        crate::extra_keys::own_keepers(cx, targets, held, &written, keyed)
+    })
+}
+
 /// Does the program's own code make an object of what an `any` holds: does it convert one to an object
 /// type, write through one, or hold a function as one, whose arguments are converted? [`live_keepers`]
 /// counts std's generic conversions as such too, and what its regexes write (`lastIndex`), which
