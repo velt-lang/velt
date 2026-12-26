@@ -90,8 +90,8 @@ struct Moves<'a> {
     walked: FxHashMap<usize, Vec<again::Walked>>,
     /// The open `try` bodies and handlers (innermost last), see [`tries`].
     tries: Vec<tries::TryFrame>,
-    /// The operands taken so far of the calls and literals being evaluated in a `try`, each with
-    /// how many were open: moved in `st` only once all operands are evaluated ([`expr`]).
+    /// The operands taken so far of the calls and literals being evaluated, each with how many
+    /// `try`s were open: moved in `st` only once all operands are evaluated ([`expr`]).
     taken: Vec<(usize, LocalId, state::Path, Span)>,
     /// Per local: a `const` that closures in its initializer capture before it is assigned
     /// (`body::late_consts`; they check that it is assigned when they read it).
@@ -192,7 +192,10 @@ pub(crate) fn check_all(cx: &mut Ctx) -> Outcome {
                         kinds.iter().map(|k| *k == LocalKind::Using).collect()
                     })
                     .unwrap_or_default(),
-                held: crate::ownership::held_closures_by(&f.body.block, held),
+                held: match crate::ownership::creates_no_closure(cx, def) {
+                    true => Default::default(),
+                    false => crate::ownership::held_closures_by(&f.body.block, held),
+                },
                 late: (f.body.locals.iter())
                     .map(|l| cx.late_consts.contains(&l.span))
                     .collect(),
@@ -355,6 +358,9 @@ pub(crate) fn async_captured(cx: &mut Ctx) -> FxHashSet<(DefId, LocalId)> {
         let Some(Def::Fn(f)) = &cx.defs[i] else {
             continue;
         };
+        if crate::ownership::creates_no_closure(cx, DefId(i as u32)) {
+            continue;
+        }
         let mut closures = vec![];
         crate::visit::exprs(&f.body.block, &mut |e: &crate::hir::Expr| {
             if let crate::hir::ExprKind::Closure(c) = e.kind {

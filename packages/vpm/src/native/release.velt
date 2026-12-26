@@ -1,0 +1,57 @@
+// vpm: a package's prebuilt libraries in its author's release (`native.prebuilt`, #2473;
+// docs/internals/contracts/native_abi.md "In the author's release"): their addresses, and what
+// `velt publish` reads from them.
+
+import { ArchiveEntry, Manifest, prebuiltUrl, ReleasedLibrary, Version } from "registry-core";
+import { checksumOf } from "../cache/contents";
+import { archiveHash, downloadLibrary } from "../cache/fetch";
+import { Locations } from "../registry/locations";
+import { isPlainHttp } from "../url/download";
+import { VpmError } from "../vpm_error";
+import { BundleId, checkHasLibraries, metaOf, openBundleArchive } from "./bundle";
+
+/**
+ * The address of `id`'s library, from the manifest's `template`. Plain `http` is for a registry on this
+ * machine: a package from another one can't make velt ask a local service.
+ */
+export function releaseUrl(loc: Locations, id: BundleId, template: string): string throws VpmError {
+  const url = prebuiltUrl(template, id.version, id.target);
+  const registry = loc.forName(id.name).remote;
+  if (isPlainHttp(url) && registry != null && !isPlainHttp(registry)) {
+    throw new VpmError(
+      `\`${id.name}\` ${id.version} has its native library at ${url}: refusing plain http:// for a package from ${registry}`,
+    );
+  }
+  return url;
+}
+
+/**
+ * The checksums of the libraries `manifest`'s release has, by target, each file downloaded and checked:
+ * what the package is published with. Throws when one is missing or is another version's.
+ */
+export async function releaseLibraries(
+  loc: Locations,
+  manifest: Manifest,
+  version: Version,
+  template: string,
+): Promise<Map<string, ReleasedLibrary>> throws VpmError {
+  const libraries = new Map<string, ReleasedLibrary>();
+  const { name } = manifest;
+  for (const target of manifest.native?.targets ?? []) {
+    const id = { name, version: version.toString(), target };
+    const url = releaseUrl(loc, id, template);
+    let entries: ArchiveEntry[];
+    let archive: u8[];
+    try {
+      archive = await downloadLibrary(url);
+      entries = openBundleArchive(archive, null, id, url);
+      checkHasLibraries(manifest, metaOf(entries, url), url);
+    } catch (e) {
+      throw new VpmError(
+        `cannot publish \`${name}\`: ${e.message}\nthe release must have the library for ${target} first: make it with \`velt native build --target ${target} --archive <dir>\`, and upload it there`,
+      );
+    }
+    libraries.set(target, { checksum: checksumOf(entries), archive: archiveHash(archive) });
+  }
+  return libraries;
+}

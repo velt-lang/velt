@@ -17,8 +17,8 @@ class G { a: O = new O(); k: K = new K(); b: O | null = null; }
 async function look(g: G): Promise<string> { g.a.v += 10; return `${g.a === g.b} ${g.a.v} ${g.b?.v} ${g.k.n}`; }
 async function main() {
   const g = new G(); g.b = g.a;
-  const keep = g;
-  const p = keep.a;
-  console.log(await spawn(look(g)), keep.a.v, p.v);
-  console.log(await spawn(look(g)), keep.a.v, p.v);
+  // Kept as `any`: a task's change to a value read afterwards is an error.
+  const first: any[] = [g], second: any[] = [g], keep: any[] = [g], p: any[] = [g.a];
+  console.log(await spawn(look(first[0] as G)), keep[0].a.v, p[0].v);
+  console.log(await spawn(look(second[0] as G)), keep[0].a.v, p[0].v);
 }

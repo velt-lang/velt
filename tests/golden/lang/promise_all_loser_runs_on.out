@@ -1,0 +1,20 @@
+work 0: cleaned a, caught b
+work 0 last: cleaned a, caught a
+through 0: caught b
+outer 0: cleaned a, caught b
+field 0: cleaned job 0, caught b
+work 1: cleaned a, caught b
+work 1 last: cleaned a, caught b
+through 1: caught b
+outer 1: cleaned a, caught b
+field 1: cleaned job 1, caught b
+work 3: caught b, cleaned a
+work 3 last: cleaned a, caught b
+through 3: caught b
+outer 3: cleaned a, caught b
+field 3: caught b, cleaned job 3
+two: step 0, step 1, cleaned a, step 2, caught b, step 3, cleaned c
+nested: caught c, cleaned a
+never: caught b
+a timer: caught b
+timer, after the timer, timer, after the timer

@@ -82,6 +82,20 @@ export function addHelp(): CommandHelp {
   };
 }
 
+/** `velt remove --help`. */
+export function removeHelp(): CommandHelp {
+  return {
+    name: "remove",
+    summary: "Take a dependency out of package.velt and install",
+    usage: ["remove <pkg>"],
+    about:
+      "Everything else in package.velt stays as it is, comments too. The package leaves " +
+      "velt.lock.json, with what only it needed; imports of it are yours to change.",
+    options: [],
+    examples: [["velt remove json", "the package no longer depends on json"]],
+  };
+}
+
 /** `velt install --help`. */
 export function installHelp(): CommandHelp {
   return {
@@ -118,7 +132,9 @@ export function publishHelp(): CommandHelp {
       "https://registry.veltpm.com. A package with `native` in package.velt also publishes a " +
       "prebuilt native library for every target it lists: from <dir>/<triple>/, else " +
       "target/velt-native/<triple>/ (the host's is built if missing; every target's, for a " +
-      "package of C `sources`).",
+      "package of C `sources`). With `native.prebuilt` the package's release has the libraries: " +
+      "they are downloaded and checked, with --native-artifacts also against those built, and " +
+      "their checksums published.",
     options: [
       [
         "--native-artifacts <dir>",
@@ -156,15 +172,23 @@ export function nativeHelp(): CommandHelp {
   return {
     name: "native",
     summary: "Build the package's native library, or check its C headers",
-    usage: ["native build [--target <triple>]", "native headers [--std]"],
+    usage: ["native build [--target <triple>] [--archive <dir>]", "native headers [--std]"],
     about:
       "build: the `native` crate (needs Rust), or the C `sources` of `native.c` (with the " +
       "pinned zig, for any target), into the bundle `velt publish` uploads. headers: " +
       "`declare c` against C headers on every target, into c-headers.json.",
     options: [
       ["--target <triple>", "the target to build for (default: this machine)"],
+      [
+        "--archive <dir>",
+        "build: also write the files for the package's release (`native.prebuilt`), of every " +
+          "target without --target",
+      ],
       ["--std", "headers: check std's own `declare c` ($VELT_STD), recording nothing"],
     ],
-    examples: [["velt native build --target aarch64-apple-darwin", "for macOS arm64"]],
+    examples: [
+      ["velt native build --target aarch64-apple-darwin", "for macOS arm64"],
+      ["velt native build --archive dist", "the files to upload to the release"],
+    ],
   };
 }

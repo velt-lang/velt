@@ -6,6 +6,7 @@
 //! warm: the output of a run is cached by its input, and the code a check used is offered to
 //! the next one.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -51,8 +52,19 @@ impl Program {
     /// generated modules).
     pub(crate) fn generator_diagnostics(self) -> Diagnostics {
         let mut sess = Session::new();
+        // The program again, for the globals only its generated code uses.
+        let own = self.modules.iter().filter(|m| !m.is_std);
+        let overlay: HashMap<PathBuf, String> = own
+            .filter_map(|m| self.files.get(m.file.0 as usize).cloned())
+            .collect();
+        let file = self.files[self.modules[self.root].file.0 as usize]
+            .0
+            .clone();
         for (path, src) in self.files {
             sess.sm.add(path, src);
+        }
+        if let Some(std) = velt_loader::std_root() {
+            sess.later_globals = velt_loader::LaterGlobals::of_loaded(&std, &self.modules);
         }
         // As `velt check <file>` checks it: a library module needs no `main`.
         let opts = CheckOptions {
@@ -61,6 +73,32 @@ impl Program {
         };
         let packages = self.packages.as_deref();
         let _ = super::check(&mut sess, &self.modules, self.root, opts, packages, None);
-        sess.generator_reports
+        let mut preload = vec![];
+        loop {
+            // The load again numbers the program's files as the first one did.
+            let wanted = std::mem::take(&mut sess.globals_wanted);
+            let fresh: Vec<String> = (wanted.into_iter())
+                .filter(|p| !preload.contains(p))
+                .collect();
+            if fresh.is_empty() {
+                return sess.generator_reports;
+            }
+            preload.extend(fresh);
+            sess = Session::new();
+            let load = crate::commands::lsp::load_options(&file, &overlay, packages, &preload);
+            let (sm, diags) = (&mut sess.sm, &mut Diagnostics::default());
+            let Ok(loaded) = velt_loader::load_program(sm, &file, load, diags) else {
+                return Diagnostics::default();
+            };
+            sess.later_globals = loaded.later;
+            let _ = super::check(
+                &mut sess,
+                &loaded.modules,
+                loaded.root,
+                opts,
+                packages,
+                None,
+            );
+        }
     }
 }

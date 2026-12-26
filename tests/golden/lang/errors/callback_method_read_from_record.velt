@@ -1,0 +1,22 @@
+// The same where an object literal's method is read from a record by a key made as the program
+// runs.
+interface T {
+  x: number;
+  go(a: number): string;
+}
+
+const t: T = {
+  x: 1,
+  go(a) {
+    return "T" + this.x + a;
+  },
+};
+
+function keep(f: (a: number) => string) {
+  return { x: 9, run: f };
+}
+
+const r = t as any as Record<string, any>;
+const k: string = ["g", "o"].join("");
+const f: (a: number) => string = r[k];
+console.log(keep(f).run(1));

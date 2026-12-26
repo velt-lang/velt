@@ -199,9 +199,9 @@ fn sampled_cuts(path: &str, src: &str) -> Vec<(usize, usize, usize)> {
 /// The full sweep's work grows with the sum of the squared sizes of the goldens (each of a file's
 /// cuts parses the whole file): 1.5e10 bytes² on 2026-11-06, when a shard of four took about 205 s
 /// on the nightly's runner, and 2.9e10 on 2026-12-19, when four shards timed out at 1200 s in a
-/// job shared with other long tests. [`the_full_sweep_fits_its_shards`] keeps each shard under
-/// [`SHARD_BUDGET`].
-const PREFIX_SHARDS: usize = 8;
+/// job shared with other long tests; 4.0e10 on 2026-12-25, over what eight may parse.
+/// [`the_full_sweep_fits_its_shards`] keeps each shard under [`SHARD_BUDGET`].
+const PREFIX_SHARDS: usize = 10;
 
 /// The bytes one shard of the full sweep may parse: about 270 s on the nightly's runner alone at
 /// 2026-11's rate (3.8e9 bytes in 205 s), a margin for a job that runs other long tests beside it
@@ -257,7 +257,9 @@ prefix_shards!(
     prefixes_never_panic_4 = 4,
     prefixes_never_panic_5 = 5,
     prefixes_never_panic_6 = 6,
-    prefixes_never_panic_7 = 7
+    prefixes_never_panic_7 = 7,
+    prefixes_never_panic_8 = 8,
+    prefixes_never_panic_9 = 9
 );
 
 #[test]

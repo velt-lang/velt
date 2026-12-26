@@ -3,7 +3,7 @@
 import { Dependency, readManifest } from "registry-core";
 import { describe, expect, it } from "velt/test";
 import { NO_FIELDS } from "../../src/manifest/dependencies";
-import { withDependency } from "../../src/manifest/edit";
+import { withDependency, withoutDependency } from "../../src/manifest/edit";
 import { thrown } from "../registry/_packages";
 
 const BASE: string = `import type { Package } from "velt/package";
@@ -23,6 +23,66 @@ function version(requirement: string): Dependency {
 function flat(text: string): string {
   return text.split("\n").map((l: string): string => l.trim()).join(" ");
 }
+
+describe("removing a dependency", () => {
+  const having = (dependencies: string): string => BASE.replace(
+    `"0.1.0",`,
+    `"0.1.0",\n  dependencies: ${dependencies},`,
+  );
+
+  it("takes its entry and comma, and nothing else", () => {
+    const text = having(
+      `{\n    a: "1", // first\n    // the second\n    "x/b": { version: "2", path: "../b" } ,\n    c: "3"\n  }`,
+    );
+    const names = (out: string): string[] => [...readManifest(out).dependencies.keys()];
+    const b = withoutDependency(text, "x/b");
+    expect(names(b)).toEqual(["a", "c"]);
+    expect(b).toContain("// first\n    // the second\n    \n    c: \"3\"");
+    expect(b).toContain("// my app");
+    const c = withoutDependency(text, "c");
+    expect(names(c)).toEqual(["a", "x/b"]);
+    expect(names(withoutDependency(withoutDependency(c, "a"), "x/b"))).toEqual([]);
+    expect(
+      names(
+        withDependency(
+          withoutDependency(having(`{ é: "1" }`.replace("é", "a")), "a"),
+          "z",
+          version("1"),
+        ),
+      ),
+    ).toEqual(["z"]);
+  });
+
+  it("takes the comma after a comment, and leaves the comment", () => {
+    const without = (dependencies: string, name: string): string => {
+      const out = withoutDependency(having(dependencies), name);
+      const names = [...readManifest(out).dependencies.keys()].join(" ");
+      return `${names}: ${flat(out.slice(out.indexOf("dependencies: ") + 14, out.lastIndexOf("},")))}`;
+    };
+    expect(without(`{ a: { path: "../a" } /* é, why */, b: "2" }`, "a")).toBe(
+      `b: {  /* é, why */ b: "2"`,
+    );
+    expect(without(`{ a: "1", b: "2" /* why **/ , c: "3" }`, "b")).toBe(
+      `a c: { a: "1",  /* why **/  c: "3"`,
+    );
+    expect(without(`{\n a: "1" // why, so\n , b: "2" }`, "a")).toBe(`b: { // why, so b: "2"`);
+    expect(without(`{ a: "1", b: "2" /* why, so */ }`, "b")).toBe(`a: { a: "1",  /* why, so */`);
+  });
+
+  it("says which there are when it isn't one", () => {
+    const refusal = (text: string): string => {
+      try {
+        return withoutDependency(text, "json");
+      } catch (e) {
+        return (e as Error).message;
+      }
+    };
+    expect(refusal(having(`{ a: "1", "x/b": "2" }`))).toBe(
+      "`json` is not in the `dependencies` of package.velt, which has `a`, `x/b`",
+    );
+    expect(refusal(BASE)).toContain("which has none");
+  });
+});
 
 describe("adding a dependency", () => {
   it("makes the object, adds to it, and replaces an entry", () => {

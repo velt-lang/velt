@@ -1,0 +1,3 @@
+handler_writes_subarray.velt:10:5: error: this async closure changes a value reached from captured `bytes` (through `part.setIndex](…)`), so it must stay on the task that created it
+handler_writes_subarray.velt:8:24: but it is passed here to a function that runs it on other threads
+  = note: each call runs on another thread with its own copy of `bytes`, so the change would be lost: share the object, `const bytes = shared(new Mutex(new Uint8Array(…)))` changed with `bytes.with(…)`, or keep what changes in a `shared(...)` or an `Atomic`

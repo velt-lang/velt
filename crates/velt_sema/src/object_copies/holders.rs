@@ -8,7 +8,7 @@ use crate::ctx::Ctx;
 use crate::hir::TyId;
 
 /// Which types can hold one that a test accepts (`is`, the same test for one `Holders`).
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct Holders(FxHashMap<TyId, bool>);
 
 impl Holders {

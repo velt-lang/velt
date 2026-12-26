@@ -25,7 +25,7 @@ use super::setters::synth;
 use crate::body::places::set_place_mode;
 use crate::body::{FnCx, Want};
 use crate::defs::{BodyState, RetSource};
-use crate::hir::{self, Callee, DefId, ExprKind as H, Intrinsic, TyId, TyKind, UseMode};
+use crate::hir::{self, AdtKind, Callee, DefId, ExprKind as H, Intrinsic, TyId, TyKind, UseMode};
 use crate::hook_calls::{self as hooks, ty, Arg, Call, Form, HookTy};
 
 /// `at`: a text helper's own parameter, the user's call site its stops report.
@@ -144,7 +144,7 @@ pub(crate) const TEXT_FNS: [&str; 6] = [
 ];
 
 /// How a class instance is written.
-enum TextMethod {
+pub(super) enum TextMethod {
     /// A `Proxy`: `ToPrimitive` with the hint through its traps (std/lang/proxy/traps.velt
     /// `proxyText`).
     Proxy(Hint),
@@ -339,7 +339,7 @@ impl FnCx<'_, '_> {
                 |v| hint.fallback((ty::Any::of(v), ty::Str::of(site_param(span)))),
                 |lw, c| lw.text_method(c, hint).is_some(),
                 |lw, c, read| match lw.text_method(c, hint) {
-                    Some(m) => lw.text_method_call(&m, read, span),
+                    Some(m) => lw.text_method_call(&m, read, &site_param(span)),
                     None => lw.error_expr(span),
                 },
                 span,
@@ -348,11 +348,17 @@ impl FnCx<'_, '_> {
     }
 
     /// The text of the class instance `read` (inside a text helper, whose `at` its stops
-    /// report) as `m` says: `read[Symbol.toPrimitive](hint)`, or its `OrdinaryToPrimitive`
-    /// methods in turn (`anyPrimTry(read.valueOf(), at) ?? anyPrimText(read.toString(), at)`),
+    /// report; elsewhere a variable holding the call site) as `m` says:
+    /// `read[Symbol.toPrimitive](hint)`, or its `OrdinaryToPrimitive` methods in turn (`anyPrimTry(read.valueOf(), at) ?? anyPrimText(read.toString(), at)`),
     /// the result written with `ToString`.
-    fn text_method_call(&mut self, m: &TextMethod, read: ast::Expr, span: Span) -> hir::Expr {
-        let at = || ty::Str::of(site_param(span));
+    pub(super) fn text_method_call(
+        &mut self,
+        m: &TextMethod,
+        read: ast::Expr,
+        at: &ast::Expr,
+    ) -> hir::Expr {
+        let span = at.span;
+        let at = || ty::Str::of(at.clone());
         let text = match m {
             &TextMethod::Proxy(hint) => {
                 let lit = synth(ast::ExprKind::Lit(ast::Lit::Str(hint.name().into())), span);
@@ -402,7 +408,7 @@ impl FnCx<'_, '_> {
 
     /// The method an instance of class `c` (its own or a base class's) is written by with
     /// `hint`, if any.
-    fn text_method(&mut self, c: DefId, hint: Hint) -> Option<TextMethod> {
+    pub(super) fn text_method(&mut self, c: DefId, hint: Hint) -> Option<TextMethod> {
         if self.cx.prelude_adt("Proxy") == Some(c) {
             // Only where the program has `Proxy` (`uses_proxy`: by units, a std body that asked
             // is checked again for a program whose answer differs, as std's unit has `Proxy`).
@@ -420,7 +426,8 @@ impl FnCx<'_, '_> {
             return Some(TextMethod::ToPrimitive((arity == 1).then(|| hint.name())));
         }
         let method = |lw: &mut Self, name: &'static str| {
-            let (ret, arity) = lw.callable_method(c, &params, name)?;
+            let found = lw.callable_method(c, &params, name);
+            let (ret, arity) = found.or_else(|| Some((lw.text_field(c, name)?, 0)))?;
             (arity == 0).then(|| (name, lw.primitive_ty(ret)))
         };
         let to_string = method(self, "toString");
@@ -554,19 +561,42 @@ impl FnCx<'_, '_> {
     /// Is `t` a class (no `Date`) whose `valueOf()`, callable without arguments, returns a
     /// primitive, and that has no `[Symbol.toPrimitive]` ([`Self::concat_value_of`])?
     pub(crate) fn concat_value_of_class(&mut self, t: TyId) -> bool {
-        let Some((c, _)) = self.adt_of(t) else {
-            return false;
-        };
+        (self.value_of_result(t)).is_some_and(|(_, ret)| self.primitive_ty(ret))
+    }
+
+    /// The class (no `Date`) or object literal's type `t` is and what its `valueOf()`, callable without arguments,
+    /// returns for the type arguments of `t`; `None` without one, or with a
+    /// `[Symbol.toPrimitive]`, which `+` asks instead.
+    pub(super) fn value_of_result(&mut self, t: TyId) -> Option<(DefId, TyId)> {
+        let (c, args) = self.adt_of(t)?;
         let date = self.cx.prelude_adt("Date");
-        if self.cx.class_of(t).is_none() || date.is_some_and(|d| self.cx.class_extends(c, d)) {
-            return false;
+        let object = matches!(self.cx.adt(c)?.kind, AdtKind::Class | AdtKind::Anon);
+        if !object || date.is_some_and(|d| self.cx.class_extends(c, d)) {
+            return None;
         }
         let n = self.cx.adt(c).map_or(0, |a| a.generics.len());
         let params: Vec<_> = (0..n as u32).map(|i| self.cx.ty.param(i)).collect();
         let to_primitive = self.callable_method(c, &params, "[Symbol.toPrimitive]");
-        match self.callable_method(c, &params, "valueOf") {
-            Some((ret, 0)) => to_primitive.is_none() && self.primitive_ty(ret),
-            _ => false,
+        let value_of = self.callable_method(c, &params, "valueOf");
+        let value_of = value_of.or_else(|| Some((self.text_field(c, "valueOf")?, 0)));
+        match value_of {
+            Some((ret, 0)) if to_primitive.is_none() => Some((c, self.cx.subst(ret, &args))),
+            _ => None,
+        }
+    }
+
+    /// What the function without parameters in a field `name` (`valueOf`, `toString`) of `c`
+    /// returns, in the class's own terms: `valueOf = () => 12`, and an object literal's
+    /// `valueOf() { … }`. A class's `toString` field is written by its own rules.
+    pub(super) fn text_field(&self, c: DefId, name: &str) -> Option<TyId> {
+        let adt = self.cx.adt(c)?;
+        if name == "toString" && adt.kind != AdtKind::Anon {
+            return None;
+        }
+        let field = adt.fields.iter().find(|f| f.name == name)?;
+        match self.cx.ty.kind(field.ty) {
+            TyKind::FnPtr { params, ret, .. } if params.is_empty() => Some(*ret),
+            _ => None,
         }
     }
 
@@ -614,9 +644,34 @@ impl FnCx<'_, '_> {
     /// Does `t` hold `any`, `unknown` or `object` values in its arrays or tuples (`any[]`,
     /// `object[][]`, `[any, number]`, also `any[] | null`)? Such a list is written as
     /// JavaScript's `join` writes it (`anyJoin`), each element as `String(x)` writes it, not
-    /// as `console.log` prints it.
+    /// as `console.log` prints it. So is one of a union with such a list in it (`(number |
+    /// any[])[]`), and of a class whose `toString()` may give an object (`toString(): any`,
+    /// #1465).
     pub(crate) fn holds_dynamic_elems(&mut self, t: TyId) -> bool {
         self.holds_dynamic_depth(t, 0)
+    }
+
+    /// Is `t` a class whose `toString()`, called without arguments, gives a value that may be an
+    /// object, and can an instance of it be held in an `any` (none with a lock can)?
+    fn loose_to_string(&mut self, t: TyId) -> bool {
+        let Some((c, _)) = self.cx.class_of(t) else {
+            return false;
+        };
+        let n = self.cx.adt(c).map_or(0, |a| a.generics.len());
+        let params: Vec<_> = (0..n as u32).map(|i| self.cx.ty.param(i)).collect();
+        let Some((ret, 0)) = self.callable_method(c, &params, "toString") else {
+            return false;
+        };
+        self.may_be_object(ret) && !self.may_hold_lock(t, &mut vec![])
+    }
+
+    /// May a value of type `t`, what a `valueOf()` or `toString()` gives, be an object or a
+    /// primitive? Not told of nothing (`void`), which is no value to look at, nor of a type
+    /// parameter's, which an instance's is.
+    pub(super) fn may_be_object(&mut self, t: TyId) -> bool {
+        let ty = &self.cx.ty;
+        let known = t == ty.unit || t == ty.never || t == ty.error;
+        !known && !self.primitive_ty(t) && !self.cx.has_type_params(t)
     }
 
     fn holds_dynamic_depth(&mut self, t: TyId, depth: u32) -> bool {
@@ -635,8 +690,13 @@ impl FnCx<'_, '_> {
             let core = s.cx.ty.opt_payload(e).unwrap_or(e);
             s.cx.dynamic(core).is_some()
         };
-        elems
-            .into_iter()
-            .any(|e| dynamic(self, e) || self.holds_dynamic_depth(e, depth + 1))
+        elems.into_iter().any(|e| {
+            let core = self.without_nothing(e);
+            let members = self.cx.union_members(core).unwrap_or_default();
+            dynamic(self, e)
+                || self.loose_to_string(core)
+                || self.holds_dynamic_depth(e, depth + 1)
+                || (members.into_iter()).any(|m| self.holds_dynamic_depth(m, depth + 1))
+        })
     }
 }

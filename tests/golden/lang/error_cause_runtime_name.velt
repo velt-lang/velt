@@ -1,0 +1,44 @@
+// A program that names no `cause` anywhere gives no error one, also where it writes fields by names
+// known only at run time: such a write of an error's `cause` is a TypeError (Node sets it).
+const key = ["ca", "use"].join("");
+
+class Panel {
+  title = "";
+}
+
+class Noted extends Error {
+  note = "";
+}
+
+function put(thing: any, name: string, value: any): void {
+  thing[name] = value;
+}
+
+function tried(what: string, f: () => void): void {
+  try {
+    f();
+    console.log(what, "written");
+  } catch (e) {
+    console.log(what, e instanceof TypeError);
+  }
+}
+
+const check: any = (n: number): number => {
+  if (n < 0) {
+    throw new RangeError("below");
+  }
+  return n;
+};
+console.log(check(1));
+
+const panel = new Panel();
+put(panel, "title", "t");
+const error = new Noted("m");
+put(error, "note", "n");
+put(error, "message", "changed");
+console.log(panel.title, error.note, error.message);
+const view = error as any as Record<string, unknown>;
+tried("view", () => {
+  view[key] = 1;
+});
+console.log((error as any)[key]);

@@ -153,9 +153,12 @@ not a reason for another round.
   does not judge whether the text still describes the head: that stays part of the review.
 - Queue a stack bottom-up. When the bottom pull request merges, the next one is retargeted to
   `main` and runs its checks again.
-- A nightly workflow runs the whole gate with PostgreSQL and Redis (and the parser's robustness
+- A nightly workflow runs the whole gate (and the parser's robustness
   test cutting every golden at every character, `VELT_ROBUSTNESS=full`, and the WebAssembly
-  goldens, which pull requests and the queue run only for WebAssembly changes, on Linux), the differential
+  goldens, which pull requests and the queue run only for WebAssembly changes, on Linux), the
+  checks of the database packages ([velt-lang/db](https://github.com/velt-lang/db) at its main, with PostgreSQL and Redis:
+  `db-packages`, which opens, or comments on, the issue "nightly: the database packages fail"; the
+  benchmarks here that use them are checked at the commit they pin), the differential
   tests against Node (`tests/difftest`, `tests/httpdiff`), `declare c` checked against C headers (`c-headers`,
   through the pinned zig), std/crypto's constant time under valgrind (`ct-counts`,
   `crates/veltc/tests/ct_counts.rs`; pull requests and the queue run it for a change to
@@ -206,7 +209,7 @@ not a reason for another round.
   suite stay nightly-only (a randomized soak of 20 minutes per OS).
   An intended slowdown is accepted with `gh workflow run nightly -f only=bench -f
   bench_baseline=accept`. Run one part alone with `gh workflow run nightly -f only=stress` (or
-  `gate`, `oracle`, `workerd`, `bench`, `yardstick`, `wasm`, `flake`, `cache`, `headers`, `units`).
+  `gate`, `oracle`, `workerd`, `bench`, `yardstick`, `wasm`, `flake`, `cache`, `headers`, `units`, `db`).
 - macOS has its own rule (`macos_reason`, `MACOS_PATHS` in `crates/xtask/src/os.rs`), for the queue
   and for the pull request's `lint (macos-latest)`: the runtime, linking and the toolchain, code
   generation, the parts of the standard library that talk to the OS, and the few other files with

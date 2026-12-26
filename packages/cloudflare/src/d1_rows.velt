@@ -1,19 +1,17 @@
-// cloudflare (internal): a D1 result frame (src/frame_writer.velt) as velt/db's `RowSource`, whose
-// rows src/d1_decode.velt reads into typed values as velt/db reads every driver's. The frame
-// is its meta (JSON text, empty for `first()`), its column names, then its rows' cells. It is
-// checked whole when parsed, so the source's getters never fail.
+// cloudflare (internal): the rows of a D1 result frame (src/frame_writer.velt), which
+// src/d1_decode.velt reads into typed values. The frame is its meta (JSON text, empty for
+// `first()`), its column names, then its rows' cells. It is checked whole when parsed, so the
+// getters never fail; the reader asks a cell's `kind` before taking it with the getter of that kind.
 //
 // D1 gives numbers as JavaScript numbers: they cross as floats, which integer fields take when
 // they are integers exactly (all of them up to 2^53). D1 has no booleans: read 0/1 into an
 // integer field. A BLOB is a `u8[]`.
 
-import { CellKind, RowSource } from "velt/db";
 import { IoError } from "velt/io";
 import { FrameReader } from "./frame_reader";
-import { BLOB, BOOL, FLOAT, INT, JSON_TEXT, TEXT } from "./frame_writer";
 
 /** The rows of one D1 result. */
-export class D1Rows implements RowSource {
+export class D1Rows {
   /** The meta's JSON text ("" for none). */
   meta: string;
   #frame: FrameReader;
@@ -88,27 +86,9 @@ export class D1Rows implements RowSource {
     return f;
   }
 
-  kind(i: i64): CellKind {
-    const tag = this.#frame.bytes[this.cell(i)];
-    if (tag == INT) {
-      return CellKind.Int;
-    }
-    if (tag == FLOAT) {
-      return CellKind.Float;
-    }
-    if (tag == TEXT) {
-      return CellKind.Text;
-    }
-    if (tag == BLOB) {
-      return CellKind.Blob;
-    }
-    if (tag == BOOL) {
-      return CellKind.Bool;
-    }
-    if (tag == JSON_TEXT) {
-      return CellKind.Json;
-    }
-    return CellKind.Null;
+  /** What column `i` of the current row holds: a tag of src/frame_writer.velt. */
+  kind(i: i64): u8 {
+    return this.#frame.bytes[this.cell(i)];
   }
 
   bool(i: i64): bool {

@@ -10,9 +10,9 @@ import {
   isDynamic,
   keyOrder,
   member,
-  needsKey,
   toJsonMethod,
 } from "velt/encoding/json/generate/facts";
+import { needsKey } from "velt/encoding/json/generate/own_hook";
 import {
   held,
   maybeUnwritten,

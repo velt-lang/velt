@@ -1,0 +1,53 @@
+// velt/lang/hooks (internal): `x.toExponential(d)`, `x.toPrecision(p)` and `x.toString(radix)`
+// where a `catch` of the calling function takes a `RangeError` (velt_common
+// `std_hooks/range_faults.rs`, #4186): each throws Node's error where the method stops the
+// program. The compiler calls them.
+
+import { f64ToString, i64ToString, u64ToString } from "velt/lang/hooks/number";
+
+/** `x.toExponential(digits)`, throwing for digits outside 0 to 100. */
+export function toExponentialOrThrow(x: f64, digits: f64 | undefined): string {
+  if (digits !== undefined && isFinite(x)) {
+    const d = digits as i64;
+    if (d < 0 || d > 100) {
+      throw new RangeError("toExponential() argument must be between 0 and 100");
+    }
+  }
+  return x.toExponential(digits);
+}
+
+/** `x.toPrecision(precision)`, throwing for a precision outside 1 to 100. */
+export function toPrecisionOrThrow(x: f64, precision: f64 | undefined): string {
+  if (precision !== undefined && isFinite(x)) {
+    const p = precision as i64;
+    if (p < 1 || p > 100) {
+      throw new RangeError("toPrecision() argument must be between 1 and 100");
+    }
+  }
+  return x.toPrecision(precision);
+}
+
+function checkRadix(radix: f64): void {
+  const r = radix as i64;
+  if (r < 2 || r > 36) {
+    throw new RangeError("toString() radix argument must be between 2 and 36");
+  }
+}
+
+/** `x.toString(radix)` of a float, throwing for a radix outside 2 to 36. */
+export function f64ToStringOrThrow(x: f64, radix: f64): string {
+  checkRadix(radix);
+  return f64ToString(x, radix);
+}
+
+/** `x.toString(radix)` of a signed integer, throwing for a radix outside 2 to 36. */
+export function i64ToStringOrThrow(x: i64, radix: f64): string {
+  checkRadix(radix);
+  return i64ToString(x, radix);
+}
+
+/** `x.toString(radix)` of an unsigned integer, throwing for a radix outside 2 to 36. */
+export function u64ToStringOrThrow(x: u64, radix: f64): string {
+  checkRadix(radix);
+  return u64ToString(x, radix);
+}

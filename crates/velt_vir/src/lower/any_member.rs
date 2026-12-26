@@ -79,6 +79,28 @@ impl Cx<'_> {
         keys.contains(name) || keys.contains("")
     }
 
+    /// Can the program or std call the member `m` through `any` ([`Self::any_called`])? One only std
+    /// can name by that name alone.
+    pub(super) fn any_calls(&self, m: &hir::DynMember) -> bool {
+        let keys = &self.boxing.any_call_keys;
+        keys.contains(&m.name) || !self.std_only(m) && self.any_called(&m.name)
+    }
+
+    /// Is the member `m` one only std can name: a method of its own keyed by a symbol no program
+    /// has (`[MAP_ADVANCE](c)`)? No key a program computes reaches it, and it is called, never read
+    /// as a value; its glue would convert its parameters and result, and `Map`'s take the cursor
+    /// whose type every loop over a map in the program shares.
+    pub(super) fn std_only(&self, m: &hir::DynMember) -> bool {
+        m.kind == hir::DynMemberKind::Method && self.std_only_method(&m.name, m.def)
+    }
+
+    /// [`Self::std_only`] of the method `def`, which a program or std calls `name`.
+    pub(super) fn std_only_method(&self, name: &str, def: hir::DefId) -> bool {
+        name.starts_with("\u{FFFF}Symbol(")
+            && (self.fn_def(def).name).starts_with(velt_common::std_modules::CANONICAL_PREFIX)
+            && !velt_common::std_hooks::is_registered(name)
+    }
+
     /// `Intrinsic::AnyMethodCalled`: can the array method `name` run on a proxy? Called by name,
     /// or held as a value (velt/lang/proxy/array's `ArrayMethod`), which only a read can make, so
     /// a `call`, `apply` or `bind` of one comes with `array_methods_open`.
@@ -311,6 +333,8 @@ impl FnLower<'_, '_> {
                 // A union (`Cx::any_boxable`): the member it holds.
                 let vt = self.cx.ty(t);
                 let p = Place::local(self.copy_to_temp(v, vt));
+                let after =
+                    self.when_undefined(&p, t, |lw| lw.any_nothing_into(Nothing::Undefined, out));
                 self.for_each_variant_total(&p, t, |lw, v, parts| match parts.as_slice() {
                     // A program running no async code holds no promise, and can't build the
                     // table of one (its glue is the executor's): that member never comes.
@@ -339,6 +363,7 @@ impl FnLower<'_, '_> {
                     },
                     _ => ice(format_args!("a union member without one payload boxed")),
                 });
+                self.unset_join(after);
             }
             // The object an interface value holds, as `ToDyn` of one.
             TyKind::Dyn(..) => {
@@ -349,6 +374,7 @@ impl FnLower<'_, '_> {
             }
             // An enum of numbers or strings: the member's (param_any.rs).
             _ if self.any_unboxes_enum(t).is_some() => self.any_enum_into(v, t, out),
+            _ if self.cx.is_json_value(t) => self.any_json_value_into(v, t, out),
             _ => self.any_box_raw(v, t, out),
         }
     }
@@ -378,7 +404,7 @@ impl FnLower<'_, '_> {
         self.assign(out.clone(), Rvalue::Aggregate(a, vec![data, desc]));
     }
 
-    fn any_box_raw(&mut self, v: Operand, t: TyId, out: &Place) {
+    pub(super) fn any_box_raw(&mut self, v: Operand, t: TyId, out: &Place) {
         // A program running no async code holds no promise, and can't build the table of one
         // (its glue is the executor's): an option's promise payload never comes.
         if matches!(self.cx.kind(t), TyKind::Promise(..)) && !self.cx.executor_loaded() {
@@ -565,8 +591,12 @@ impl FnLower<'_, '_> {
             data,
             desc,
             |lw, obj, pty, r| {
-                let k = lw.copy_to_temp(key.clone(), Ty::Ptr);
-                lw.proxy_get_direct((obj, pty, r), ProxyKey::Str(k), out.clone());
+                let any = lw.cx.any_ty();
+                let args = [Operand::Copy(Place::local(obj)), key.clone(), out.clone()];
+                if !r.throws.is_some_and(|e| lw.proxy_get_try(e, args, any)) {
+                    let k = lw.copy_to_temp(key.clone(), Ty::Ptr);
+                    lw.proxy_get_direct((obj, pty, r), ProxyKey::Str(k), out.clone());
+                }
             },
         );
         let args = vec![data.clone(), key.clone(), out.clone()];
