@@ -1,0 +1,21 @@
+// check: no leaks
+// A tuple with a `T | null` in it, a part of a record held as `any`, is copied, cloned and written.
+type P = { c: string; n?: number };
+type D = { list?: [P | null, number]; tag: string };
+
+const raw: any = JSON.parse('{"list":[{"c":"x","z":1},7],"tag":""}');
+const d = raw as D;
+d.tag = "t";
+raw.list[0].c = "y";
+d.list![1] = 8;
+
+function show(x: D): string {
+  return JSON.stringify(x.list ?? 0) + (x === raw);
+}
+
+console.log(show(d), JSON.stringify({ ...d }));
+raw.list[0] = null;
+console.log(d.list![0] === null, JSON.stringify(raw));
+d.list = [{ c: "new" }, 1];
+d.list[0]!.n = 2;
+console.log(JSON.stringify(raw), d.list[0]?.n);

@@ -378,8 +378,17 @@ impl FnLower<'_, '_> {
         let (yes, join) = (self.new_block(), self.new_block());
         self.branch(is, yes, join);
         self.switch_to(yes);
+        // An element converted (a `T | null`) is held in a temporary on the way, for which the glue
+        // that copies or transfers a tuple has no scope.
+        let glue = self.scopes.is_empty();
+        if glue {
+            self.push_scope(super::ScopeKind::Temps);
+        }
         for i in slots {
             self.tuple_view_sync_at(&hdr, t, &v, i);
+        }
+        if glue {
+            self.pop_scope();
         }
         self.goto(join);
         self.switch_to(join);

@@ -1,0 +1,15 @@
+// check: no leaks
+// An object of the program's own beside a parsed record: seen at a type that only a record is cast
+// to, it still gets new properties through the `any`.
+interface N {
+  a: number;
+}
+
+const src = { a: 1, b: "x" };
+const v: any = src;
+const n: N = v;
+const rec: any = JSON.parse('{"a":1}');
+n.a = 7;
+const back: any = n;
+back.c = 3;
+console.log(n.a, back.c, JSON.stringify(back), JSON.stringify(rec));

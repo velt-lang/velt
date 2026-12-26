@@ -1,0 +1,10 @@
+{"name":"d!","items":[{"id":10,"next":{"id":2,"label":"deep"}},{"id":3,"x":1},{"id":5}],"meta":{"by":"me","n":4},"more":true} true
+{"name":"d!","items":[{"id":11,"next":{"id":2,"label":"deep"}},{"id":4,"x":1},{"id":6}],"meta":{"by":"me"},"more":true} name,items,meta,more true
+11,4,6 true
+me {"by":"other","z":1}
+again
+{"a":8,"z":3} 8
+[{"kind":"circle","center":{"x":11},"r":3},{"kind":"poly","points":[{"x":-1},{"x":0},{"x":5}]}]
+{"id":7,"q":0,"label":"l"}
+{"by":{"a":{"id":10}},"pair":[1,{"id":20}],"u":{"id":40}}
+{"n":5} true

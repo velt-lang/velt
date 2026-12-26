@@ -166,6 +166,28 @@ impl FnLower<'_, '_> {
         Some(members)
     }
 
+    /// [`Self::any_unbox_view`] at the union `core` (`ty`, or its payload): the view as the member
+    /// it is one of.
+    pub(in crate::lower) fn any_unbox_union_view(
+        &mut self,
+        p: &Place,
+        from: TyId,
+        ty: TyId,
+        core: TyId,
+    ) -> Operand {
+        let (vt, ct) = (self.cx.ty(ty), self.cx.ty(core));
+        let (out, val) = (Place::local(self.temp(vt)), Place::local(self.temp(ct)));
+        let (made, done) = (self.new_block(), self.new_block());
+        self.union_member_views(p, core, &val, made);
+        let v = self.any_unbox(p, from, ty);
+        if !self.dead() {
+            self.assign(out.clone(), Rvalue::Use(v));
+            self.goto(done);
+        }
+        self.switch_to(made);
+        self.view_goes(val, (core, ty), out, done)
+    }
+
     /// In a conversion that makes views (any_view.rs `any_unbox_view`) of the `any` at `p`
     /// (owned) to the union `ty`: an object of a type that has a view at a member, and that
     /// member's literals, as the view of it, into `out` and on to `done`. Anything else goes on

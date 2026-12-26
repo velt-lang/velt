@@ -1,0 +1,6 @@
+// check: no leaks
+// A record held as `any` is the one object at a type with a record in an optional field of a part.
+type T = { p?: { r?: Record<string, boolean> }; n: number };
+const raw: any = JSON.parse('{"p":{},"n":1}');
+const c = raw as T;
+console.log(c === raw, new Map<unknown, number>([[c, 1]]).get(raw));
