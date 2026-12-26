@@ -434,7 +434,7 @@ fn code_that_names_a_type_of_an_instance_gone_is_asked_for_again() {
             path: path.clone(),
             is_std: false,
             file,
-            ast,
+            ast: ast.into(),
             imports: l.modules[l.root].imports.clone(),
             jsx_runtime: None,
             lazy_bodies: Default::default(),

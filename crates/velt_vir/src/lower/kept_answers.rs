@@ -19,6 +19,9 @@
 //!   `key_orders`: what functions store, what code assigns and the order literals write keys
 //!   in (write_effects.rs, replaceable.rs, index_order.rs, module_state.rs, key_order.rs), from
 //!   every body.
+//!   A function that stores something else is the one difference that doesn't lower the program
+//!   whole: the functions that read its answer, or were built with one made of it, are lowered
+//!   again (`readers`).
 //! - `captured_types`: the types closures capture (clone_ring.rs), from every closure.
 //! - `value_params`: the params that may reach a function value (`velt_sema::value_params`), from
 //!   every body.
@@ -57,8 +60,8 @@
 //! - `tables`, `static_atomics`, `module_desc`: from the module globals and the slots sema gave
 //!   them (a changed slot is a changed declaration).
 //! - `dyn_modes_memo`: an interface slot's pass modes, which the interface check compares.
-//! - `iface_impls`, `lay.adapters`: from `hir::Program::impls`, which the interface check
-//!   compares.
+//! - `iface_impls`, `impl_indexes`, `lay.adapters`: from `hir::Program::impls`, which the
+//!   interface check compares.
 //! - `new_tags`, `ext_memo`, `exists_memo`, `own_clones`, `honoured_clones`, `dispose_types`, `value_ids`,
 //!   `anon`, `rejecting`, `shapes`, `reaches_fn_memo`, `reenters_memo`: from types, `extend` blocks and class
 //!   methods.
@@ -84,6 +87,8 @@
 //! - `cell_checks`, `heap_hooks`, `heap_checks`, `target`, `jit`, `facts_only`: the options and the pass.
 //! - `locs`: source locations, from the source map and std's root; handed from pass to pass
 //!   (passes.rs `Handed`).
+//!
+//! **Brought up to date at each use**: `held_types`, from `facts.dyn_types` (held_types.rs).
 //!
 //! **Lowering's own state** of the functions it builds, rebuilt with them or emptied once a
 //! pass ends: `funcs`, `work_map`, `queue`, `held` (module state's accesses until `velt_main`
@@ -153,7 +158,28 @@ struct Shape {
     result: Option<vir::Ty>,
 }
 
+/// An answer about what one function writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(in crate::lower) enum About {
+    /// `Cx::summary_of` the callee with this id.
+    Stores(u32),
+    /// `Cx::fn_writes_of` this function.
+    Writes(DefId, bool),
+    /// None of the kept ones: the body itself (atomic_held.rs `may_free_atomics`).
+    Body(DefId),
+}
+
 impl Cx<'_> {
+    /// The function being built reads the answer `about`: a reload in which it is another lowers
+    /// the function again ([`Self::same_answers`]).
+    pub(in crate::lower) fn note_reader(&mut self, about: About) {
+        // Only a program that is kept has reloads.
+        if self.glue_slots.keep_all {
+            let reader = self.glue_slots.being_built();
+            self.readers.entry(about).or_default().insert(reader);
+        }
+    }
+
     fn shape(&self, agg: vir::AggId) -> Shape {
         let layout = &self.aggs[agg.0 as usize];
         let ty = |t: &vir::Ty| match t {
@@ -243,7 +269,8 @@ impl Cx<'_> {
     }
 
     /// The answers taken by [`Cx::forget_answers`] are what lowering answers now; why not.
-    pub(super) fn same_answers(&mut self, asked: Asked) -> Result<(), String> {
+    /// Gives the functions of other files to lower again for an answer they were built with alone.
+    pub(super) fn same_answers(&mut self, asked: Asked) -> Result<Vec<vir::FuncId>, String> {
         let name = |cx: &Self, d: DefId| cx.fn_def(d).name.clone();
         for ((d, level), was) in asked.quiet {
             if self.quiet_as(d, level) != was {
@@ -301,7 +328,7 @@ impl Cx<'_> {
         if self.no_await_steps && self.observers() > asked.observers {
             return Err("the edit makes `await` steps observable".into());
         }
-        self.same_whole(asked.whole)
+        self.same_whole(asked.whole, &asked.files)
     }
 
     /// How many of the jobs that observe `await` steps (async_fn/await_order.rs) the program does:
@@ -314,7 +341,13 @@ impl Cx<'_> {
     }
 
     /// The whole-program answers, computed again from the new program, are the old ones.
-    fn same_whole(&mut self, was: Whole) -> Result<(), String> {
+    /// Where what a function stores is another, who reads it is known: those functions, to build
+    /// again (`Cx::readers`).
+    fn same_whole(
+        &mut self,
+        was: Whole,
+        files: &[velt_common::FileId],
+    ) -> Result<Vec<vir::FuncId>, String> {
         let hir = self.hir;
         let differs = |what: &str| Err(format!("the edit changes {what}, which callers read"));
         if was.refs.differs(&self.refs) {
@@ -351,11 +384,13 @@ impl Cx<'_> {
             }
             self.key_orders = Some(now);
         }
+        let mut changed = vec![];
         if let Some(was) = was.fn_writes {
             let now = (self.fn_writes.take()).unwrap_or_else(|| write_effects::fn_writes(hir));
-            if !now.same(&was, hir) {
-                return differs("what a function stores");
-            }
+            let Some(others) = now.changed(&was, hir) else {
+                return differs("what the program stores");
+            };
+            changed.extend(others.into_iter().map(|(d, v)| About::Writes(d, v)));
             self.fn_writes = Some(now);
         }
         if let Some(was) = was.field_writes {
@@ -379,13 +414,34 @@ impl Cx<'_> {
             self.value_params = Some(now);
         }
         for (callee, was) in was.callee_stores {
-            let now = self.summary_of(replaceable::CalleeId::of(callee));
+            let now = self.find_summary_of(replaceable::CalleeId::of(callee));
             if now.as_deref() != was.as_deref() {
-                let def = self.callees[callee as usize].0;
-                let name = self.fn_def(def).name.clone();
-                return differs(&format!("what `{name}` stores"));
+                changed.push(About::Stores(callee));
             }
         }
-        Ok(())
+        let bodies = self.readers.keys().filter(|about| match about {
+            About::Body(d) => edited(hir.program(), files, *d),
+            _ => false,
+        });
+        changed.extend(bodies);
+        let mut readers = FxHashSet::default();
+        for about in changed {
+            for reader in self.readers.get(&about).into_iter().flatten() {
+                let Some(f) = reader else {
+                    let d = match about {
+                        About::Stores(callee) => self.callees[callee as usize].0,
+                        About::Writes(d, _) | About::Body(d) => d,
+                    };
+                    let name = self.fn_def(d).name.clone();
+                    return differs(&format!("what `{name}` stores"));
+                };
+                readers.insert(*f);
+            }
+        }
+        // Those built since read the new answers.
+        let built: FxHashSet<_> = self.built_log.iter().flatten().copied().collect();
+        let mut again: Vec<_> = readers.difference(&built).copied().collect();
+        again.sort_unstable();
+        Ok(again)
     }
 }

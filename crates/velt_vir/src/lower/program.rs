@@ -137,6 +137,7 @@ impl<'h> Cx<'h> {
             dispose_types: FxHashMap::default(),
             known_calls: None,
             callee_stores: FxHashMap::default(),
+            readers: FxHashMap::default(),
             plain_returns: FxHashMap::default(),
             literal_returns: FxHashMap::default(),
             callees: vec![],
@@ -150,6 +151,8 @@ impl<'h> Cx<'h> {
             dyn_call_lookup: false,
             shapes: Default::default(),
             iface_impls: None,
+            impl_indexes: Default::default(),
+            held_types: Default::default(),
             ext_memo: Default::default(),
             exists_memo: Default::default(),
             own_clones: None,
@@ -317,6 +320,8 @@ impl<'h> Cx<'h> {
                 | Work::Deferred(_)
                 | Work::Main
                 | Work::ModuleInit(..)
+                | Work::ModuleSlot(_)
+                | Work::Constant(_)
                 | Work::ModuleDrop
                 | Work::ModuleCopy
                 | Work::StaticsDrop
