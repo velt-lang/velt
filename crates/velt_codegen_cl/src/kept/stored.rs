@@ -55,11 +55,13 @@ pub(super) struct StoredSite {
     pub catch: bool,
 }
 
-/// A place in the source, by the path of its file.
+/// A place in the source.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Place {
-    pub file: String,
-    pub line: u32,
+    /// The path of its file; `None`: the one the function starts in ([`Refs::start`]).
+    pub file: Option<String>,
+    /// In that file, how far below its start.
+    pub line: i32,
     pub col: u32,
 }
 
@@ -154,7 +156,17 @@ impl Stored {
         let unwind = unwind
             .as_ref()
             .map(|(_, size, u)| super::out::encode_unwind(u).map(|u| (*size, u)));
-        let file = program.files.get(start.file as usize);
+        let begins = refs.start().filter(|at| at.file == start.file);
+        let start = match (program.files.get(start.file as usize), begins) {
+            (_, Some(at)) => Some((None, at.line)),
+            (Some(file), None) => Some((Some(file.clone()), 0)),
+            (None, None) => None,
+        }
+        .map(|(file, from)| Place {
+            file,
+            line: start.line.wrapping_sub(from) as i32,
+            col: start.col,
+        });
         Ok(Stored {
             bytes: code.bytes.clone(),
             align: code.align,
@@ -169,11 +181,7 @@ impl Stored {
             seh_rets: seh_rets.clone(),
             unwind: unwind.transpose()?,
             lines: lines.clone(),
-            start: file.map(|file| Place {
-                file: file.clone(),
-                line: start.line,
-                col: start.col,
-            }),
+            start,
             contained: *contained,
             uses: uses(notes, &number)?,
         })
@@ -237,11 +245,17 @@ impl Stored {
             }
         };
         let start = match &self.start {
-            Some(p) => vir::SrcLoc {
-                file: file(&p.file)?,
-                line: p.line,
-                col: p.col,
-            },
+            Some(p) => {
+                let (file, from) = match &p.file {
+                    Some(path) => (file(path)?, 0),
+                    None => refs.start().map(|at| (at.file, at.line))?,
+                };
+                vir::SrcLoc {
+                    file,
+                    line: from.wrapping_add(p.line as u32),
+                    col: p.col,
+                }
+            }
             None => crate::compile::NOWHERE,
         };
         let notes = self.uses.notes(refs)?;

@@ -4,7 +4,7 @@
 
 use rustc_hash::FxHashMap;
 use velt_vir::fingerprint::operands;
-use velt_vir::vir::{Callee, Const, FuncId, Function, Operand, Terminator};
+use velt_vir::vir::{Callee, Const, FuncId, Function, Operand, SrcLoc, Terminator};
 
 /// The functions, externs and statics a function's code can name.
 #[derive(Clone, Debug, Default)]
@@ -14,6 +14,8 @@ pub struct Refs {
     list: Vec<Const>,
     /// The number in `list` of everything its lowered code names, in order.
     pattern: Vec<u32>,
+    /// The first place its lowered code is at: others in that file are counted from it.
+    start: Option<SrcLoc>,
 }
 
 /// One of the program's things as a map's key.
@@ -39,7 +41,10 @@ impl Refs {
     /// Those of `func`, function `id`, as the passes get it. `makes`: the functions they may turn
     /// its calls into calls of, in an order that is the same in every program.
     pub fn of(id: FuncId, func: &Function, makes: &[FuncId]) -> Refs {
-        let mut refs = Refs::default();
+        let mut refs = Refs {
+            start: func.first_loc(),
+            ..Refs::default()
+        };
         let mut known = FxHashMap::default();
         let mut add = |c: Const, named: bool| {
             let Some(key) = Named::of(&c) else {
@@ -81,6 +86,11 @@ impl Refs {
     /// that names one twice is no code for a function that names two (their addresses differ).
     pub fn pattern(&self) -> &[u32] {
         &self.pattern
+    }
+
+    /// The place the function's lines are counted from, so that they hold wherever it is in its file.
+    pub fn start(&self) -> Option<SrcLoc> {
+        self.start
     }
 
     /// Everything, by number.

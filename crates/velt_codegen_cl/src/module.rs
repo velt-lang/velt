@@ -230,6 +230,7 @@ pub(crate) fn build_module_cached<M: Module>(
     let with = Compiling {
         program,
         cache,
+        twins: None,
         types: &types,
     };
     let compile = |builder_ctx: &mut FunctionBuilderContext, i: usize| {

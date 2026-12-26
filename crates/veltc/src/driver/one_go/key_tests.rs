@@ -51,7 +51,7 @@ fn row(mut program: Program, opts: &BuildOptions, name: &str) -> (Vec<String>, V
     let fields: Vec<String> = found[0].split(' ').skip(1).map(String::from).collect();
     (
         fields[..PARTS.len()].to_vec(),
-        fields[PARTS.len() + 1..].to_vec(),
+        fields[PARTS.len()..].to_vec(),
     )
 }
 
