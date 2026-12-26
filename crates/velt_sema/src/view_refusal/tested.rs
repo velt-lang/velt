@@ -9,14 +9,14 @@
 //! error of the conversion.
 //!
 //! **Tags.** A field of literals in the view's type (`kind: "a"`) whose object has another type there
-//! (`string`) takes any value of that type through another name of the object: `o.kind = v` of an `o:
-//! any`, or of an `o: { kind: string }` (#7010). Such a write goes on as in Node. The field is noted
+//! (`string`, `"a" | "b"`) takes any value of that type through another name of the object: `o.kind = v`
+//! of an `o: any`, or of an `o: { kind: string }` (#7010). Such a write goes on as in Node. The field is noted
 //! with the tested ones all the same: where a union's member is told by it, the value asks the
 //! object which member it is each time (velt_vir `live_tags.rs`).
 
 use super::{Fit, Write};
 use crate::ctx::Ctx;
-use crate::hir::{TyId, TyKind};
+use crate::hir::{LitValue, TyId, TyKind};
 
 /// The pairs with such a write, and the field's name.
 #[derive(Default)]
@@ -95,6 +95,30 @@ impl Ctx<'_> {
         }
         let nothing = v == value || self.ty.nothing_of(have) == self.ty.nothing_of(value);
         nothing && self.holds_literals_of(h, v)
+    }
+
+    /// Is `t` a literal type, or a union of them, whose values all are of the type `of`: a primitive
+    /// one, or a union of literals with each of them (`"a"` of an `"a" | "b"`)?
+    pub(crate) fn holds_literals_of(&mut self, of: TyId, t: TyId) -> bool {
+        if let Some(members) = self.union_members(t) {
+            return members.into_iter().all(|m| self.holds_literals_of(of, m));
+        }
+        let literal = matches!(self.ty.kind(t), TyKind::Literal(_));
+        if let Some(own) = self.union_members(of).filter(|_| literal) {
+            let literals = own
+                .iter()
+                .all(|&m| matches!(self.ty.kind(m), TyKind::Literal(_)));
+            return literals && own.into_iter().any(|m| self.one_type(m, t));
+        }
+        matches!(
+            (self.ty.kind(of), self.ty.kind(t)),
+            (TyKind::Str, TyKind::Literal(LitValue::Str(_)))
+                | (TyKind::Bool, TyKind::Literal(LitValue::Bool(_)))
+                | (
+                    TyKind::Float(_) | TyKind::Int(_),
+                    TyKind::Literal(LitValue::Int(..) | LitValue::Float(..))
+                )
+        )
     }
 
     /// May a field of type `t` hold a symbol: the value std asks with why a write is refused

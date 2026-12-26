@@ -59,7 +59,8 @@ impl FnLower<'_, '_> {
     }
 
     /// May one object be a value of both `a` and `b` (`object_member`s): one class inherits from
-    /// the other, or one is an interface the other may implement?
+    /// the other, one is an interface the other may implement, or an object may be a view at both,
+    /// whose tag the program writes (live_tags.rs)?
     fn may_be_one_object(&mut self, a: TyId, b: TyId) -> bool {
         let iface = |lw: &Self, t: TyId| match lw.cx.kind(t) {
             TyKind::Dyn(i, _) => Some(i),
@@ -70,7 +71,9 @@ impl FnLower<'_, '_> {
             (Some(i), None) => self.may_implement(b, i),
             (None, Some(i)) => self.may_implement(a, i),
             (None, None) => {
-                self.cx.self_and_bases(a).contains(&b) || self.cx.self_and_bases(b).contains(&a)
+                self.cx.self_and_bases(a).contains(&b)
+                    || self.cx.self_and_bases(b).contains(&a)
+                    || self.viewed_as_both(a, b)
             }
         }
     }

@@ -2,15 +2,17 @@
 //!
 //! A union of object types told apart by literal fields (`{ st: "on"; n: number } | { st: "off"; n:
 //! number }`) is an enum: which member a value is was decided when it was made. A view is made of an
-//! object whose own field is no literal (`st: string`), and the program may write another tag to it
+//! object whose own field may hold another (`st: string`, `st: "on" | "off"`), and the program may write another tag to it
 //! through another name (`s.st = "off"` of an `s: any`), as a reducer does. In Node the value read
 //! again is that object, so it is the other member then (#7010).
 //!
 //! So a `match` on such a union asks the object: where the value is a view, the member whose literals
-//! its fields have now, among those an object can be viewed at. One with none of them (`st = "x"`, or
-//! `kind = "a"` of an object that lacks what that member needs) is a `TypeError` there, as the read of
-//! any other field of a view that isn't what its type says; a program that doesn't look goes on. A
-//! `match` only chooses by it: the payload is the same view for each of those members.
+//! its fields have now, among those an object can be viewed at. An object with none of them (`st =
+//! "x"`, or `kind = "a"` of one that lacks what that member needs) is no member: `u.st === "on"` is
+//! false, a `switch` takes its `default`, and what needs a member (`u.st` as a value) is a
+//! `TypeError`, as the read of any other field of a view that isn't what its type says. A program that
+//! doesn't look goes on. A `match` only chooses by it: the payload is the same view for each of those
+//! members.
 //!
 //! Only a union with a member the program may write such a tag of asks (`ObjectViews::tested`,
 //! velt_sema view_refusal/tested.rs); any other is matched by its own tag.
@@ -19,21 +21,33 @@ use velt_sema::hir::{TyId, TyKind};
 
 use super::operand::proj;
 use super::{cint, FnLower};
-use crate::vir::{BinOp, Const, Local, Operand, Place, Proj, Rvalue, Ty, STR_AGG};
+use crate::vir::{
+    BinOp, BlockId, Const, Local, Operand, Place, Proj, Rvalue, Terminator, Ty, STR_AGG,
+};
+
+/// Which member a viewed object is, in the `match` being lowered.
+pub(super) struct LiveTag {
+    /// The union's place: its own tag is not the one to test.
+    place: Place,
+    /// The member, or one that no pattern is for.
+    tag: Local,
+    /// The error where none of them is.
+    none: String,
+}
 
 impl FnLower<'_, '_> {
     /// The tag of the union value at `place` that a pattern tests: the object's, in a `match` that
     /// asked it, else the value's own.
     pub(super) fn union_tag(&self, place: &Place) -> Operand {
         match &self.live_tag {
-            Some((p, tag)) if p == place => Operand::Copy(Place::local(*tag)),
+            Some(live) if live.place == *place => Operand::Copy(Place::local(live.tag)),
             _ => Operand::Copy(proj(place, Proj::Field(0))),
         }
     }
 
     /// For the `match` on the value at `place`, a union or a `T | null` of one: the union's place and
-    /// a variable with the member it is now. `None` for a type whose values keep theirs.
-    pub(super) fn live_tag_of(&mut self, place: &Place, ty: TyId) -> Option<(Place, Local)> {
+    /// the member it is now. `None` for a type whose values keep theirs.
+    pub(super) fn live_tag_of(&mut self, place: &Place, ty: TyId) -> Option<LiveTag> {
         if self.dead() || self.cx.hir.object_views().tested.is_empty() || !self.views_on() {
             return None;
         }
@@ -111,18 +125,52 @@ impl FnLower<'_, '_> {
                 lw.goto(done);
                 lw.switch_to(next);
             }
-            let text = lw.any_target_name(union);
-            lw.panic_msg(&format!(
-                "TypeError: the object is no `{text}` any more: its `{name}` was written"
-            ));
-            lw.terminate(crate::vir::Terminator::Unreachable);
+            lw.assign(
+                out.clone(),
+                Rvalue::Use(cint(i128::from(u32::MAX), Ty::U32)),
+            );
         };
         self.proxy_split(&ptr, ask, |_| {});
         if !self.dead() {
             self.goto(done);
         }
         self.switch_to(done);
-        Some((at, tag))
+        let text = self.any_target_name(union);
+        Some(LiveTag {
+            place: at,
+            tag,
+            none: format!(
+                "TypeError: the object is no `{text}` any more: its `{name}` was written"
+            ),
+        })
+    }
+
+    /// Ends the block that a `match` for `live` reaches when no arm takes the value. An object without
+    /// a member's tag is none of them: a `switch` without a `default` does nothing (`skip`: on to that
+    /// block), and where a value is needed there is none.
+    pub(super) fn no_live_member(&mut self, live: &LiveTag, skip: Option<BlockId>) {
+        match skip {
+            Some(join) => self.goto(join),
+            None => {
+                self.panic_msg(&live.none);
+                self.terminate(Terminator::Unreachable);
+            }
+        }
+    }
+
+    /// May one object be a view at `a` and at `b`, made of it while its tag was another? The values
+    /// are that object then, whatever member each was made as.
+    pub(super) fn viewed_as_both(&mut self, a: TyId, b: TyId) -> bool {
+        let hir = self.cx.hir;
+        let tested = &hir.object_views().tested;
+        let mut sources = |t: TyId| -> Vec<TyId> {
+            (tested.iter())
+                .filter(|(_, on, _)| self.cx.canon(*on) == t)
+                .map(|(s, ..)| *s)
+                .collect()
+        };
+        let (of_a, of_b) = (sources(a), sources(b));
+        a != b && of_a.iter().any(|s| of_b.contains(s))
     }
 
     /// The names of the literal fields of one of `types` that the program writes to an object viewed
