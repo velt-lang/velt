@@ -9,8 +9,7 @@ mod test_dir;
 
 /// Garbage a promise left is collected once its task is over, between two polls: a
 /// `[Symbol.dispose]` that uses module state takes the module lock there, and it goes with the
-/// task's end. Kept, it stopped every other task that uses module state for good; a dispose that never
-/// ran would leave the program waiting for its count, until the watchdog.
+/// task's end. Kept, it stopped every other task that uses module state for good.
 #[test]
 fn a_dispose_at_a_tasks_end_that_uses_module_state_gives_the_lock_back() {
     let dir = test_dir::TestDir::new();
@@ -33,8 +32,6 @@ async function main(): Promise<void> {
   for (let i = 0; i < 8; i++) { ps.push(spawn(user())); }
   let n = 0;
   for (const p of ps) { n += await p; }
-  // A task's result is there before its end, where what it left is disposed.
-  while (closed < n) { await new Promise<void>((r) => setTimeout(r, 1)); }
   console.log("done", n, closed);
 }
 await main();

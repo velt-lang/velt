@@ -148,7 +148,6 @@ lists! {
     thread_local_uses: (Option<DefId>, velt_common::Span) = thread_local_uses;
     fresh_checks: crate::fresh_returns::FreshCheck = fresh_checks;
     fn_hiding: crate::fn_hiding::Event = fn_hiding;
-    whole_into: crate::object_copies::whole_copies::Into = whole.into;
     copies: crate::object_copies::Copy = object_copies.copies;
     writes: crate::object_copies::Write = object_copies.writes;
     seen: (TyId, velt_common::Span, crate::object_copies::Seen) = object_copies.seen;

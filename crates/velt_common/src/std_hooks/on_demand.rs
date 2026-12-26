@@ -164,8 +164,8 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     // The `RangeError`s of std's methods as errors thrown (#4186), demanded by sema for a call in
     // a `try` whose `catch` may take one. Those of `take` and `drop` (`range_iter`) are not here,
     // as the methods' own module isn't: they load `IteratorHelper`, which a program without the
-    // methods doesn't have. Nor are the `TypeError`s of a method's first argument (`any_args`),
-    // which load `Set`: with std up front every program would have the class.
+    // methods doesn't have.
+    "std/lang/hooks/any_args",
     "std/lang/hooks/any_range",
     "std/lang/hooks/range_array",
     "std/lang/hooks/range_date",
