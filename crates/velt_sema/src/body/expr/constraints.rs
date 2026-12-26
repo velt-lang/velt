@@ -292,6 +292,18 @@ impl FnCx<'_, '_> {
         false
     }
 
+    /// Is `t` a type parameter whose bound is a class (`T extends A`) that meets `b`? Its
+    /// subclasses do as it does.
+    fn class_bound_meets(&mut self, t: TyId, b: &Bound) -> bool {
+        let TyKind::Param(n) = *self.cx.ty.kind(t) else {
+            return false;
+        };
+        let class = self.constraints.get(n as usize).copied().flatten();
+        class.is_some_and(|c| {
+            self.cx.class_of(c).is_some() && self.cx.satisfies(c, b, &self.bounds.clone())
+        })
+    }
+
     /// Is type argument `k` the type of functions given in the call alone, each of which satisfies
     /// `bound` where a call leaves its parameters with a default out (`with_defaults_open`)?
     fn holds_with_defaults(&mut self, k: usize, bound: TyId, sites: &[ArgSite]) -> bool {
@@ -393,7 +405,7 @@ impl FnCx<'_, '_> {
                         .collect(),
                 };
                 let in_scope = self.bounds.clone();
-                if !self.cx.satisfies(t, &b, &in_scope) {
+                if !self.cx.satisfies(t, &b, &in_scope) && !self.class_bound_meets(t, &b) {
                     ok = false;
                     // At the first argument (or explicit type argument) of the slot that
                     // breaks the bound, as `tsc` reports `getA(5, "x")` at `5`.

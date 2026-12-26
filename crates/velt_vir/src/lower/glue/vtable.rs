@@ -41,7 +41,8 @@ pub(in crate::lower) const SLOT_VALUE_HASH: i128 = -7;
 
 /// A class's own trace glue (`Glue::ObjTrace`), in its class table only, which never holds
 /// `SLOT_VALUE_EQ` (glue/trace_dyn.rs): in a program with weak references, for a class that
-/// refers to something the trace glue visits; 0 otherwise.
+/// refers to something the trace glue visits; 0 otherwise. For a class the cycle collector tracks,
+/// its descriptor (glue/cycle_desc.rs), whose first word is that glue.
 pub(in crate::lower) const SLOT_TRACE: i128 = -8;
 
 /// A class's `Glue::ObjDropDisposed`, in its class table only, which never holds
@@ -110,7 +111,7 @@ impl Cx<'_> {
         };
         // A later `velt dev` version may hold one.
         if !own || self.glue_slots.keep_all {
-            return self.vtable(key);
+            return self.vtable_compared(key);
         }
         record::named("table mark", || ty.say());
         // Its objects are counted where the ones held as `any` are, as the table's glue has them.
@@ -132,6 +133,17 @@ impl Cx<'_> {
 
     /// The table for `key` (built once).
     pub(in crate::lower) fn vtable(&mut self, key: VtableKey) -> StaticId {
+        if let VtableKey::Impl(index, ty) = key {
+            if self.is_any_impl(index) {
+                self.note_dyn_held(ty);
+            }
+        }
+        self.vtable_compared(key)
+    }
+
+    /// [`Self::vtable`] for code that only compares a value's descriptor with it (`x as any[]`),
+    /// which makes no dynamic value hold one.
+    pub(in crate::lower) fn vtable_compared(&mut self, key: VtableKey) -> StaticId {
         record::named("table", || key.say());
         if let Some(&s) = self.lay.vtables.get(&key) {
             return s;
@@ -256,9 +268,12 @@ impl Cx<'_> {
             true => n.max(super::super::any_receiver::SLOT_LENGTHS + HIDDEN + 1),
             false => n,
         };
-        // The weak slot of every `any` table when `object` is a weak key (weak_object.rs).
+        // The weak slot of every `any` table when `object` is a weak key, or when a cycle collection
+        // looks into dynamic values (weak_object.rs).
         let weak = match key {
-            VtableKey::Impl(index, ty) if self.is_any_impl(index) && self.weak_object() => {
+            VtableKey::Impl(index, ty)
+                if self.is_any_impl(index) && (self.weak_object() || self.traces_any()) =>
+            {
                 Some(self.weak_slot(ty))
             }
             _ => None,
@@ -283,13 +298,14 @@ impl Cx<'_> {
             let word = tag | self.any_tag_extra(ty);
             bytes[at..at + 8].copy_from_slice(&word.to_le_bytes());
         }
-        if let (Some(_), VtableKey::Impl(_, ty), true) = (tag, key, self.asks_accessors()) {
-            let at = (8 * (super::super::any_receiver::SLOT_LENGTHS + HIDDEN)) as usize;
-            bytes[at..at + 8].copy_from_slice(&self.accessor_lengths(ty).to_le_bytes());
-        }
-        if let Some(WeakSlot::Opaque) = weak {
+        let word = match weak {
+            Some(WeakSlot::Opaque) => 1u64,
+            Some(WeakSlot::Table) => 2,
+            _ => 0,
+        };
+        if word != 0 {
             let at = (8 * (slot_weak + HIDDEN)) as usize;
-            bytes[at..at + 8].copy_from_slice(&1u64.to_le_bytes());
+            bytes[at..at + 8].copy_from_slice(&word.to_le_bytes());
         }
         let table = StaticData {
             bytes,
@@ -389,7 +405,8 @@ impl Cx<'_> {
             let f = self.func(Work::Glue(Glue::ObjToString, cls));
             entries.push((SLOT_TO_STRING, f));
         }
-        if self.weak_graph() && self.exact_refers(cls) {
+        let tracked = self.tracked_class(cls);
+        if !tracked && (self.weak_graph() || self.collects_cycles()) && self.exact_refers(cls) {
             entries.push((SLOT_TRACE, self.func(Work::Glue(Glue::ObjTrace, cls))));
         }
         let name = self.type_name(cls);
@@ -398,6 +415,9 @@ impl Cx<'_> {
             .map(|(slot, f)| (slot, Const::Func(f)))
             .collect();
         entries.push((SLOT_NAME, Const::Static(self.static_str_object(&name))));
+        if tracked {
+            entries.push((SLOT_TRACE, Const::Static(self.cycle_desc(cls))));
+        }
         entries
     }
 
