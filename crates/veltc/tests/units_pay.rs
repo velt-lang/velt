@@ -5,6 +5,7 @@
 
 mod no_window;
 mod test_dir;
+mod unit_turn;
 
 use std::path::Path;
 
@@ -107,15 +108,25 @@ fn golden(name: &str) -> String {
     std::fs::read_to_string(goldens.join(name)).unwrap()
 }
 
+/// [`with_unit`]'s directory, and the test's turn.
+struct WithUnit(test_dir::TestDir, #[allow(dead_code)] std::fs::File);
+
+impl WithUnit {
+    fn path(&self) -> &Path {
+        self.0.path()
+    }
+}
+
 /// A directory with a build cache that has std's unit, in `cache`.
-fn with_unit() -> test_dir::TestDir {
+fn with_unit() -> WithUnit {
+    let turn = unit_turn::turn();
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
     std::fs::create_dir_all(dir.join("share/warm")).unwrap();
     std::fs::write(dir.join("share/warm/hi.velt"), "console.log(1);\n").unwrap();
     let warm = velt(dir, "cache", &["cache", "warm"], None);
     assert!(warm.0, "{warm:?}");
-    tmp
+    WithUnit(tmp, turn)
 }
 
 /// A program is the same in each of these builds, and goes one way once it is known: its check takes
