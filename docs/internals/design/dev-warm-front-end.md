@@ -151,9 +151,12 @@ own, which keeps the collector, to 5% over sixty edits.) So both have an end:
 
 A start numbers definitions that share a name, such as the object literals of one interface
 (`Ctx literal#0`) and the interfaces made for literals of one shape (`boxing/seed/names.rs`), and lists the
-types lowering made in the order it made them. So the next build of an unchanged program counts each as
-this one did, and its code is the same, byte for byte. After an edit a number may be
-another definition's: it is then counted without need, if it is of the set's kind. `velt dev` compares the
+types lowering made in the order it made them. So a debug build that follows a first build of the same
+program counts each as that one did, and its code is the same, byte for byte. After an edit that takes
+one build more: the first build after it can still hold what only the version before needed, and
+the next one can be smaller; from then on they are the same. A definition of a shared name that the edit
+adds, removes or moves shifts the numbers, so another one is counted without need, if it is of the set's
+kind. `velt dev` compares the
 running program's objects by these names, so its seed has no numbers. And a check by units puts all
 of std's types in the table, so only types whose definitions a start's names mention are spelled
 (`boxing/seed/wanted.rs`).
