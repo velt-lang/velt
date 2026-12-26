@@ -1,0 +1,18 @@
+n true Cannot set property 'n' to a string: it holds a number
+null Cannot set property 'n' to null: it holds a number
+in Cannot set property 'in' to an object: its type doesn't take that value
+meth Cannot set property 'meth' to a number: it is not a field
+other Cannot add property other, object is not extensible
+delete Cannot delete property 's' of #<P>
+assign Cannot set property 'n' to a string: it holds a number
+1 1 b b 1 m n,s,in
+element Cannot set property '0' to a string: it holds a number
+end Cannot add property 5, object is not extensible
+1 7 2
+inside Cannot set property 'v' to an array: its type doesn't take that value
+{"v":["c",["d"]]}
+frozen Cannot assign to read only property 'f' of object '#<Object>'
+1
+fits written
+5
+{"a":"one","c":3}

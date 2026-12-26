@@ -1,7 +1,10 @@
 // velt/gpu (internal): `gpuCode` and what it gives. The compiler checks and prints a `@gpu`
 // function (velt_sema `gpu/`) and makes `gpuCode(f)` a call of `gpuCodeOf` with the result.
 
+import { faultIn } from "velt/gpu/fault";
+import type { GpuFault } from "velt/gpu/fault";
 import { gpuText } from "velt/gpu/item";
+import type { GpuCodeOptions } from "velt/gpu/code_options";
 import type { GpuItem } from "velt/gpu/item";
 import type { GpuParam } from "velt/gpu/param";
 import type { GpuLoop } from "velt/gpu/loop";
@@ -41,6 +44,13 @@ export struct GpuCode<F> {
   /** The structs, constants and helpers it uses, and last the function itself. */
   items: GpuItem[];
 
+  /**
+   * Its indices are checked: the library declares
+   * `var<storage, read_write> velt_faults: array<atomic<u32>, 5>;`, all zeros before the run, once for
+   * all codes of one module.
+   */
+  checked: bool;
+
   /** The function, to be called on the processor. */
   call: F;
 
@@ -48,15 +58,28 @@ export struct GpuCode<F> {
   get text(): string {
     return gpuText([this.items]);
   }
+
+  /**
+   * What `numbers`, those of `velt_faults` read back after the run, say: the first index outside its
+   * array, or `null` for none, and for one in the code of another function of the module.
+   */
+  faultOf(numbers: readonly u32[]): GpuFault | null {
+    return faultIn(this.items, this.params, numbers);
+  }
 }
 
 /**
  * The code of `f`, the name of a function marked `@gpu`, in the language `target`, and a
  * description of its parameters. It is made from a constant of the program: call it once and keep
  * the result. A loop whose turns add to the same elements (`counts[k] += 1`) uses atomic numbers,
- * which cost more there than an element for each turn.
+ * which cost more there than an element for each turn. `target` and `options` are written out, as the
+ * code is made while compiling: `gpuCode(move, "wgsl", { checked: true })`.
  */
-export function gpuCode<F>(f: F, target: GpuTarget = "wgsl"): GpuCode<F> {
+export function gpuCode<F>(
+  f: F,
+  target: GpuTarget = "wgsl",
+  options: GpuCodeOptions = {},
+): GpuCode<F> {
   panic("`gpuCode` is called by its name, with the name of a `@gpu` function");
 }
 
@@ -67,7 +90,8 @@ const PART = "\u0001";
  * What a call of `gpuCode` compiles to (`std_hooks` `gpu_code_of`). `parts` holds the target, the
  * function's name and symbol, its result's type (empty for `void`), the number of parameters, five
  * parts for its loop (name, symbol, count, the row's and the layer's symbol), `p` if it is for pixels
- * only and `pd` if it returns `null`, too, five for each parameter (name, symbol, kind, mode, type),
+ * only and `pd` if it returns `null`, too, with `c` behind it if indices are checked, five for each
+ * parameter (name, symbol, kind, mode, type),
  * and for each item its name, symbol and text. The mode of a value is `i` for the index and `u` for one
  * that has to be uniform; else it is `w` if written or `r` if only read, for a buffer with `l` behind
  * it if its length is asked for, and with the elements of each run.
@@ -124,8 +148,9 @@ export function gpuCodeOf<F>(parts: string, places: string[], call: F): GpuCode<
     symbol: all[2],
     params,
     loop,
-    pixelOnly: all[10] != "",
-    discards: all[10] == "pd",
+    pixelOnly: all[10].startsWith("p"),
+    discards: all[10].startsWith("pd"),
+    checked: all[10].endsWith("c"),
     result,
     items,
     call,

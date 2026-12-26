@@ -140,6 +140,56 @@ fn fields_of_every_type_cross_a_call_in_one_vector() {
     });
 }
 
+/// `name(from, to) -> u64`: the 16 bytes at `from` in a slot, stored at `to` as its `V128`, with a
+/// pointer to the slot as a struct of its first bytes only: beside its address as `other`, or, with
+/// none, as the first field of a larger struct.
+fn seen_in_part(pb: &mut ProgramBuilder, name: &str, other: Option<AggLayout>) {
+    let slot = slot_agg(pb);
+    let small = pb.agg(layout("small", 4, 4, &[(Ty::F32, 0)]));
+    let mut fb = FuncBuilder::internal(name, &[Ty::Ptr, Ty::Ptr], Ty::U64);
+    let (from, to) = (fb.param(0), fb.param(1));
+    let b = fb.block();
+    let s = fb.local(Ty::Agg(slot));
+    let (p, q) = (fb.local(Ty::Ptr), fb.local(Ty::Ptr));
+    let whole = || place(s, vec![Proj::Field(0)]);
+    let bytes = read(deref(from, Ty::V128, None));
+    fb.push(b, Stmt::Assign(whole(), bytes));
+    let start = match other {
+        Some(other) => {
+            let other = pb.agg(other);
+            fb.assign(b, q, Rvalue::AddrOf(place(s, vec![Proj::Cast(other)])));
+            vec![]
+        }
+        None => {
+            let outer = pb.agg(layout("outer", 16, 4, &[(Ty::Agg(small), 0)]));
+            vec![Proj::Cast(outer), Proj::Field(0)]
+        }
+    };
+    fb.assign(b, p, Rvalue::AddrOf(place(s, start)));
+    let first = fb.local(Ty::F32);
+    fb.assign(b, first, read(deref(p, Ty::Agg(small), Some(0))));
+    fb.push(b, Stmt::Assign(deref(to, Ty::V128, None), read(whole())));
+    fb.term(b, Terminator::Return(int(0, Ty::U64)));
+    pb.add(fb.finish());
+}
+
+#[test]
+fn a_slot_seen_as_more_than_one_struct_keeps_every_byte() {
+    let (mut pb, _) = ProgramBuilder::new();
+    let two = layout("two floats", 8, 4, &[(Ty::F32, 0), (Ty::F32, 4)]);
+    let bytes: Vec<_> = (0..5).map(|i| (Ty::U8, i)).collect();
+    seen_in_part(&mut pb, "as_two", Some(two));
+    seen_in_part(&mut pb, "as_five", Some(layout("five", 5, 1, &bytes)));
+    seen_in_part(&mut pb, "first_field", None);
+    compiled(&pb.p, |name, code| {
+        let f: extern "C" fn(*const u8, *mut u8) -> u64 = unsafe { std::mem::transmute(code) };
+        let from: [u8; 16] = std::array::from_fn(|i| 0x11 + i as u8);
+        let mut to = [0u8; 16];
+        f(from.as_ptr(), to.as_mut_ptr());
+        assert_eq!(to, from, "{name}");
+    });
+}
+
 /// How `loops` writes a field of its struct.
 #[derive(Clone, Copy, PartialEq)]
 enum Through {

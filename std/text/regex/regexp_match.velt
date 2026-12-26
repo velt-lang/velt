@@ -107,6 +107,16 @@ export class RegExpMatch {
     return this.group(n) ?? "";
   }
 
+  /** `m[n]` in a text (`${m[1]}`, `String(m[1])`): `undefined` for a group that took no part. */
+  indexText(n: usize): string {
+    return this.group(n) ?? "undefined";
+  }
+
+  /** `m[n]` where `undefined` is told from a text (`console.log(m[1])`). */
+  indexOrUndefined(n: usize): string | undefined {
+    return this.group(n) ?? undefined;
+  }
+
   /**
    * `m.at(n)`: group `n` (0 = the whole match, a negative `n` counted from the end), `undefined`
    * if it did not take part or does not exist, as JS's `Array.prototype.at`. A read `m[n]`
@@ -121,6 +131,30 @@ export class RegExpMatch {
       return undefined;
     }
     return this.group(k as usize) ?? undefined;
+  }
+
+  /**
+   * The arguments JS gives a replacer function for this match of `s`, from argument `from` on:
+   * the match, each group (`undefined` for one that did not take part), the offset, `s`, and the
+   * named groups when the pattern names any. What `(m, ...args) => …` holds in `args`.
+   */
+  replacerArgs(from: usize, s: string): any[] {
+    const all: any[] = [this.value];
+    for (const c of this.captures) {
+      all.push(c ?? undefined);
+    }
+    all.push(this.index as number);
+    all.push(s);
+    if (this.names.some((n) => n != "")) {
+      const groups: Record<string, any> = {};
+      for (let i: usize = 0; i < this.names.length; i++) {
+        if (this.names[i] != "") {
+          groups[this.names[i].clone()] = this.captures[i] ?? undefined;
+        }
+      }
+      all.push(groups);
+    }
+    return all.slice(from as i64);
   }
 
   /** Group `n` (0 = the whole match); null if it did not take part or does not exist. */

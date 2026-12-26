@@ -15,11 +15,12 @@
 
 use std::rc::Rc;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use crate::anon::ShapeField;
+use crate::body::asked_defaults::Candidate;
 use crate::ctx::{Ctx, Item};
 use crate::defs::DefInfo;
 use crate::hir::{AdtKind, DefId, Nothing, TyId, TyKind};
@@ -67,6 +68,24 @@ enum Kept {
 #[derive(Clone, Default)]
 pub(crate) struct Found {
     types: Rc<FxHashMap<Span, Kept>>,
+    /// The functions with defaults in their initializers (`crate::body::asked_defaults`).
+    functions: Rc<Vec<Candidate>>,
+    /// The interfaces (by their span) whose values the program converts to their `Partial`,
+    /// which is an interface then (`crate::synth_ifaces::partial`).
+    partials: Rc<FxHashSet<Span>>,
+}
+
+impl Found {
+    /// The next check has callers leave out parameters of the functions `taken`: where one is in a
+    /// field's initializer, it finds the types of the fields again.
+    pub(crate) fn left_out(&mut self, taken: &[Span]) {
+        if self.functions.iter().any(|f| taken.contains(&f.at)) {
+            *self = Found {
+                partials: self.partials.clone(),
+                ..Found::default()
+            };
+        }
+    }
 }
 
 // std's unit is saved without: its classes have no such field.
@@ -107,6 +126,8 @@ pub(crate) struct FieldInference<'m> {
     next: Option<Found>,
     /// What the initializers no type was found for reported ([`report_errors`]).
     errors: Vec<Diagnostic>,
+    /// The conversions to a `Partial` this check refused: the interface's span, the value's.
+    partials: Vec<(Span, Span)>,
 }
 
 /// Is `f` written without a type its initializer states? The parser gives such a field an empty
@@ -148,6 +169,8 @@ pub(crate) fn lacks_args(cx: &Ctx, module: usize, ty: &ast::TypeExpr, init: &ast
 /// The next check of the program knows the types in `found`.
 pub(crate) fn assume(cx: &mut Ctx, found: &Found) {
     cx.field_inference.found = found.clone();
+    let left_out = &mut cx.objects.kept_literals.left_out;
+    left_out.candidates.extend(found.functions.iter().cloned());
 }
 
 /// What the next check starts with, when this one stopped for it.
@@ -160,6 +183,52 @@ pub(crate) fn starts_over(cx: &Ctx) -> bool {
     cx.field_inference.next.is_some()
 }
 
+/// Does the program convert values of the interface at `iface` to its `Partial`, as a check before
+/// found?
+pub(crate) fn partial_converted(cx: &Ctx, iface: Span) -> bool {
+    cx.field_inference.found.partials.contains(&iface)
+}
+
+/// Does the program convert values of any interface to its `Partial`? A `Partial` shows which of its
+/// object's keys are there, so in such a program an object literal of an interface keeps an
+/// optional member left out or deleted apart from one that holds `undefined`, and `in` and
+/// `delete` through an interface ask the object.
+pub(crate) fn any_partial_converted(cx: &Ctx) -> bool {
+    !cx.field_inference.found.partials.is_empty()
+}
+
+/// A value of the interface at `iface` is converted to its `Partial` at `at`, an error unless the
+/// check starts over ([`converted_partials`]).
+pub(crate) fn note_partial(cx: &mut Ctx, iface: Span, at: Span) {
+    cx.field_inference.partials.push((iface, at));
+}
+
+/// Once the bodies are checked: the check starts over with the interfaces whose conversions to
+/// their `Partial` were refused, the errors of checks that were rolled back left out.
+pub(crate) fn converted_partials(cx: &mut Ctx) {
+    let noted = std::mem::take(&mut cx.field_inference.partials);
+    if noted.is_empty() || starts_over(cx) {
+        return;
+    }
+    let mut partials = (*cx.field_inference.found.partials).clone();
+    let had = partials.len();
+    let errors: FxHashSet<Span> = (cx.diags.iter().filter(|d| d.is_error()))
+        .flat_map(|d| d.labels.iter().map(|l| l.span))
+        .collect();
+    partials.extend(
+        (noted.iter())
+            .filter(|(_, at)| errors.contains(at))
+            .map(|(i, _)| *i),
+    );
+    if partials.len() > had {
+        cx.field_inference.next = Some(Found {
+            types: cx.field_inference.found.types.clone(),
+            functions: cx.field_inference.found.functions.clone(),
+            partials: Rc::new(partials),
+        });
+    }
+}
+
 /// The type of field `f` of `class`, declared in `module`, from its initializer ([`unstated`],
 /// [`lacks_args`]): what the checks before found, else the error type until [`infer`].
 pub(crate) fn field_type<'m>(
@@ -168,6 +237,9 @@ pub(crate) fn field_type<'m>(
     module: usize,
     f: &'m ast::Field,
 ) -> TyId {
+    if let Some(t) = crate::field_literals::as_const_type(cx, f) {
+        return t;
+    }
     let known = cx.field_inference.found.types.clone();
     if let Some(t) = known
         .get(&f.name.span)
@@ -205,6 +277,8 @@ pub(crate) fn infer(cx: &mut Ctx) {
     if types.len() > had {
         cx.field_inference.next = Some(Found {
             types: Rc::new(types),
+            functions: Rc::new(cx.objects.kept_literals.left_out.candidates.clone()),
+            partials: cx.field_inference.found.partials.clone(),
         });
         return;
     }

@@ -1,0 +1,30 @@
+// `readonly` before an array of a literal type, and of a `typeof`.
+type Ways = readonly "ltr"[];
+
+interface Opts {
+  readonly ways: readonly "a"[];
+  readonly "quoted": readonly 1[];
+}
+
+function count(
+  a: readonly "a"[],
+  b: readonly -1[],
+  c: readonly true[],
+  d: readonly false[],
+): number {
+  return a.length + b.length + c.length + d.length;
+}
+
+function rest(...xs: readonly "a"[]): number {
+  return xs.length;
+}
+
+const f = (x: readonly 1.5[]): number => x.length;
+const w: Ways = ["ltr"];
+const o: Opts = { ways: ["a", "a"], quoted: [1] };
+const one = 5;
+const t: readonly typeof one[] = [one];
+const m = ["a"] as readonly "a"[];
+
+console.log(w[0], count(["a"], [-1, -1], [true], []), rest("a", "a"), f([1.5]), o.ways.length);
+console.log(o.quoted[0], t.join(), m.concat(["a"]).join("-"));

@@ -10,12 +10,14 @@
 //! let p1 = <match>[1]; let offset = <match>.index as number; body }`. Which parameter is the
 //! offset depends on the number of groups, known for a regex literal (or `new RegExp` of
 //! literals) and for a `const` local or `readonly` field initialized with one;
-//! for another regex a replacer taking more than the match is an error.
+//! for another regex a replacer taking more than the match is an error. A rest parameter
+//! (`(m, ...args) => …`) holds the arguments from its place on, whatever their number.
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast::{self, ExprKind as E};
 
 use super::method_value::{is_path, strip_parens};
+use super::replacer_rest::replacer_rest_list;
 use crate::body::FnCx;
 use crate::hir::{self, TyId, TyKind};
 
@@ -30,9 +32,9 @@ const METHODS: &[&str] = &[
 ];
 
 /// The name of the replacer's match parameter in the adapter.
-const MATCH: &str = "<match>";
+pub(super) const MATCH: &str = "<match>";
 /// The name of the replacer's subject parameter in the adapter.
-const SUBJECT: &str = "<subject>";
+pub(super) const SUBJECT: &str = "<subject>";
 
 impl FnCx<'_, '_> {
     /// `s.<prop>(re, …)` with a `RegExp` first argument: the hook to call instead (with `s`
@@ -167,7 +169,7 @@ impl FnCx<'_, '_> {
     /// once, as the hook's argument or the method's): an arrow; a variable or a path of fields
     /// holding a function; a call of such a variable or path whose result is a function
     /// (`mk()`); or a conditional of two of these (`c ? f : g`).
-    fn is_function_valued(&mut self, e: &ast::Expr) -> bool {
+    pub(super) fn is_function_valued(&mut self, e: &ast::Expr) -> bool {
         match &strip_parens(e).kind {
             E::Arrow { .. } => true,
             E::Cond { then, els, .. } => {
@@ -191,7 +193,7 @@ impl FnCx<'_, '_> {
     }
 
     /// Is `t` the type of a function value?
-    fn is_function_type(&self, t: TyId) -> bool {
+    pub(super) fn is_function_type(&self, t: TyId) -> bool {
         matches!(
             self.cx.ty.kind(t),
             TyKind::FnPtr { .. } | TyKind::Closure(_)
@@ -200,7 +202,7 @@ impl FnCx<'_, '_> {
 
     /// Is `e` a `RegExp` (`regexp_arg_ty`)? Other expressions take the string method (and its
     /// type errors).
-    fn is_regexp_arg(&mut self, e: &ast::Expr) -> bool {
+    pub(super) fn is_regexp_arg(&mut self, e: &ast::Expr) -> bool {
         let ty = self.regexp_arg_ty(e);
         // A class that extends `RegExp` is one too: the hooks take it as a `RegExp`, and its
         // own `exec` is called as JavaScript calls it (std/text/regex/exec_calls.velt).
@@ -392,7 +394,7 @@ impl FnCx<'_, '_> {
             } if type_params.is_empty() => (params.clone(), ret.clone(), throws.clone(), body),
             _ => return self.replacer_value_adapter(f, groups, re),
         };
-        if params.len() > 1 && groups.is_none() {
+        if params.iter().filter(|p| !p.rest).count() > 1 && groups.is_none() {
             // Reported; the parameters are then all groups, as a function written for this
             // regex most likely takes them (no further errors).
             self.unknown_groups(re, span);
@@ -403,9 +405,12 @@ impl FnCx<'_, '_> {
             // gets it when the group did not take part, as in JavaScript.
             let nothing = p.ty.as_ref().and_then(admitted_nothing);
             let optional = p.optional || nothing.is_some();
-            let mut value = self.replacer_arg(i, optional, p.default.as_ref(), groups, span);
+            let mut value = match p.rest {
+                true => self.replacer_rest(i, p.ty.as_ref(), re, span),
+                false => self.replacer_arg(i, optional, p.default.as_ref(), groups, span),
+            };
             // The group reads as `string | null`: `undefined` for a `string | undefined`.
-            let is_group = groups.is_some_and(|n| (1..=n).contains(&i));
+            let is_group = !p.rest && groups.is_some_and(|n| (1..=n).contains(&i));
             if is_group && !p.optional && nothing == Some(ast::Lit::Undefined) {
                 let undefined = expr(E::Lit(ast::Lit::Undefined), span);
                 value = expr(
@@ -454,11 +459,15 @@ impl FnCx<'_, '_> {
             return None;
         }
         let ty = self.peek_ty(f)?;
-        let arity = match self.cx.ty.kind(ty) {
-            TyKind::FnPtr { params, .. } => params.len(),
-            TyKind::Closure(d) => self.cx.fn_info(*d).params.len(),
+        // `(m, ...a) => …`: `a` takes every argument from its place on.
+        let (params, rest) = match self.cx.ty.kind(ty) {
+            TyKind::FnPtr { params, rest, .. } => {
+                (params.len(), params.last().copied().filter(|_| *rest))
+            }
+            TyKind::Closure(d) => (self.cx.fn_info(*d).params.len(), None),
             _ => return None,
         };
+        let arity = params - usize::from(rest.is_some());
         let span = f.span;
         let groups = match groups {
             None if arity > 1 => {
@@ -469,9 +478,14 @@ impl FnCx<'_, '_> {
             }
             g => g,
         };
-        let args = (0..arity)
+        let mut args: Vec<ast::Expr> = (0..arity)
             .map(|i| self.replacer_arg(i, false, None, groups, span))
             .collect();
+        if let Some(t) = rest {
+            self.check_replacer_rest(t, arity, re, span);
+            let tail = Box::new(replacer_rest_list(arity, span));
+            args.push(expr(E::Spread(tail), span));
+        }
         let call = expr(
             E::Call {
                 callee: Box::new(f.clone()),
@@ -648,7 +662,7 @@ fn literal_shape(e: &ast::Expr) -> Option<(usize, String)> {
 }
 
 /// The pattern and flags of `new RegExp("…", "…")` with literal arguments (a regex literal).
-fn regex_literal(e: &ast::Expr) -> Option<(&str, &str)> {
+pub(super) fn regex_literal(e: &ast::Expr) -> Option<(&str, &str)> {
     let E::New { args, .. } = &strip_parens(e).kind else {
         return None;
     };
@@ -690,7 +704,7 @@ pub(super) fn capture_groups(source: &str) -> usize {
     n
 }
 
-fn expr(kind: E, span: Span) -> ast::Expr {
+pub(super) fn expr(kind: E, span: Span) -> ast::Expr {
     ast::Expr {
         id: ast::NodeId(u32::MAX),
         kind,
@@ -702,7 +716,7 @@ fn stmt(kind: ast::StmtKind, span: Span) -> ast::Stmt {
     ast::Stmt { kind, span }
 }
 
-fn ident_expr(name: &str, span: Span) -> ast::Expr {
+pub(super) fn ident_expr(name: &str, span: Span) -> ast::Expr {
     expr(
         E::Ident(ast::Ident {
             name: name.into(),
@@ -726,7 +740,12 @@ fn member(object: ast::Expr, prop: &str, span: Span) -> ast::Expr {
     )
 }
 
-fn call_method(object: ast::Expr, method: &str, args: Vec<ast::Expr>, span: Span) -> ast::Expr {
+pub(super) fn call_method(
+    object: ast::Expr,
+    method: &str,
+    args: Vec<ast::Expr>,
+    span: Span,
+) -> ast::Expr {
     expr(
         E::Call {
             callee: Box::new(member(object, method, span)),
@@ -738,7 +757,7 @@ fn call_method(object: ast::Expr, method: &str, args: Vec<ast::Expr>, span: Span
     )
 }
 
-fn named_type(name: &str, span: Span) -> ast::TypeExpr {
+pub(super) fn named_type(name: &str, span: Span) -> ast::TypeExpr {
     ast::TypeExpr {
         kind: ast::TypeExprKind::Named {
             path: vec![ast::Ident {

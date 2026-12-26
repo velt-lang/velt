@@ -34,7 +34,7 @@ function hinders(param: GpuParam): string | null {
     return "the function writes it, and uniform memory is only read";
   }
   if (param.measured) {
-    return "the function asks for its length, which only a storage buffer knows: pass the length as a parameter, or write it as a constant";
+    return "its length is asked for, which only a storage buffer knows: pass the length as a parameter, or write it as a constant. A code with checked indices asks for all";
   }
   const { stride } = param.type;
   if (stride % 16 != 0) {

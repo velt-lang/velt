@@ -32,7 +32,7 @@ export struct GpuParam {
   perRun: u32;
   /**
    * The function asks for the `length` of the buffer (`arrayLength` in the text), which only a storage
-   * buffer gives: `gpuUniformArray` refuses it.
+   * buffer gives: `gpuUniformArray` refuses it. With checked indices, that of every buffer.
    */
   measured: bool = false;
   /**

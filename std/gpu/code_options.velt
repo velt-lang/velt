@@ -1,0 +1,12 @@
+// velt/gpu (internal): what `gpuCode` is told.
+
+/** What `gpuCode` is told beside the function. */
+export struct GpuCodeOptions {
+  /**
+   * The indices of arrays are checked on the graphics card, too: the text notes the first one outside
+   * in `velt_faults`, which `GpuCode.faultOf` reads, and goes on with the last element. For a debug
+   * run: it takes a storage buffer more, and time for each index. Not for vertices, which can't write
+   * a buffer, nor with an array in uniform memory, whose length the text can't ask for.
+   */
+  checked: bool = false;
+}

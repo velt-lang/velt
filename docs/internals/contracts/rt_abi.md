@@ -267,7 +267,7 @@ reach the object through a field before its constructor has written the others).
 count of 1 is the last reference; any other is decremented, and an object with no slot then joins the running owner's set through `cycleAdopt(obj, desc)` (cold; it notes
 that a collection is due and never collects). A due collection starts in `cycleSafepoint()`,
 called before the allocation of each `new` of a tracked class in the program's own code (never
-std's). Code of the program that a drop runs (a dispose hook, the close of an embedded generator)
+std's), and before a call copies what its closure captured (cycles.md). Code of the program that a drop runs (a dispose hook, the close of an embedded generator)
 is called between `cycleHold()` and `cycleUnhold()`, also when a panic leaves it: no collection
 starts in between. Its free, and a transfer that moves it in place to another task, empties its slot
 inline: the slot's first word (its object) is set to 0, and a moved object's slot number too. A
@@ -1315,10 +1315,12 @@ types among a union's members, and their object fields' types, to the depth a fi
 value the program holds as `any` may have a key the type lacks (an object type with another field, a
 record or a map) or the program writes another key through `any` (`any_iface_sites/key_sources.rs`;
 where a value's types grow without end, past the bounds of the calls through `any`, any key counts
-as possible and every such type as a target); never a class, a function with properties or a type
-std declares. In a program with proxies a proxiable type is one only when records fill objects: its
+as possible and every such type as a target). So are the types of the objects a write through a view
+adds a field to (#5791, velt_sema `view_refusal.rs` `extended_by`), an object literal whose methods use
+`this` among them, though its hidden type is a class. Never a program's class, a function with
+properties or a type std declares. In a program with proxies a proxiable type is one only when records fill objects: its
 conversions make views. Each object of such a type has one more field after its presence flags and
-its order word, a pointer whose low three bits say what it points to (velt_vir
+its order word (after the fields of a literal that is a class), a pointer whose low three bits say what it points to (velt_vir
 `lower/extra_tags.rs`): 0 is a nullable reference to std's counted class `ExtraKeys`
 (std/lang/hooks/extra_keys.velt), null while the object has no source; `n` is the data of an `any`
 holding the source, an object or record of the `n`th type of `Program::extra_sources` with a key
@@ -1382,6 +1384,8 @@ made part by part, in the order the literal adds the keys: `extraSpread()`, then
 source that has kept keys. A kept key that the new type declares and no later part gives a value
 (`extraClaims(e, key)`, asked once the object is made) gives the field its value, `extraClaim(e,
 key)`, converted as `v as X` converts an `any`: a catchable `TypeError` where it doesn't fit.
+A view that is spread has no such field: the object made of its entries (`Glue::SpreadCopy`) gets
+one, `extraEntries(list, from, own)`, where they have keys its type lacks.
 Where no value of the literal runs code of the program (`SpreadLit::quiet`), the object is made as one
 without kept keys, and the sources' hidden fields are looked at last, or-ed in one test: an object
 that gets none costs that test. In a literal whose optional fields are set after it

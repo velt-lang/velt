@@ -4,10 +4,10 @@
 use rustc_hash::FxHashMap;
 
 use super::build::Root;
-use super::ir::{Buffer, Handle, Item, Program, Ty, VarId};
+use super::ir::{Buffer, Form, Handle, Item, Program, Ty, VarId};
 use super::names::{self, ProgramNames};
 use super::target::Names;
-use super::wgsl::Wgsl;
+use super::wgsl::{Wgsl, CHECK};
 use super::Printed;
 use crate::ctx::Ctx;
 use crate::hir::{self, Callee, Def, DefId, ExprKind as H, Intrinsic, TyKind};
@@ -21,7 +21,7 @@ pub(super) fn print_calls(
     cx: &Ctx,
     program: &Program,
     roots: &[Root],
-    calls: &[DefId],
+    calls: &[(DefId, bool)],
 ) -> Vec<Printed> {
     if calls.is_empty() {
         return vec![];
@@ -32,25 +32,39 @@ pub(super) fn print_calls(
             (r.def, r.func, params.collect())
         })
         .collect();
-    let names = names::name_all(program, &Wgsl, &named);
-    let mut done: FxHashMap<DefId, Printed> = FxHashMap::default();
-    for d in calls {
-        if let Some(r) = roots.iter().find(|r| r.def == *d) {
-            done.entry(*d)
-                .or_insert_with(|| print_root(cx, program, r, &names));
+    let mut done: FxHashMap<(DefId, bool), Printed> = FxHashMap::default();
+    for checked in [false, true] {
+        let wgsl = Wgsl { checked };
+        let of: Vec<_> = calls.iter().filter(|c| c.1 == checked).collect();
+        if of.is_empty() {
+            continue;
+        }
+        // A checked text is another one, with names of its own.
+        let names = names::name_all(program, &wgsl, &named);
+        for call in of {
+            if let Some(r) = roots.iter().find(|r| r.def == call.0) {
+                done.entry(*call)
+                    .or_insert_with(|| print_root(cx, program, r, &names, &wgsl));
+            }
         }
     }
     (calls.iter())
-        .map(|d| done.get(d).cloned().unwrap_or_default())
+        .map(|c| done.get(c).cloned().unwrap_or_default())
         .collect()
 }
 
-fn print_root(cx: &Ctx, program: &Program, root: &Root, names: &ProgramNames) -> Printed {
+fn print_root(
+    cx: &Ctx,
+    program: &Program,
+    root: &Root,
+    names: &ProgramNames,
+    wgsl: &Wgsl,
+) -> Printed {
     let item = Item::Func(root.func);
     let f = &program.funcs[root.func.0];
     let written = names::written(program, item);
     let measured = names::measured(program, item);
-    let vars = names::var_names(f, &Wgsl);
+    let vars = names::var_names(f, wgsl);
     let mut values = f.vars.iter().zip(&vars).take(f.params);
     let params = &cx.fn_info(root.def).params;
     let mut parts: Vec<String> = vec![
@@ -79,7 +93,8 @@ fn print_root(cx: &Ctx, program: &Program, root: &Root, names: &ProgramNames) ->
         (Some(_), false) => "p",
         (None, false) => "",
     };
-    parts.push(pixels.into());
+    let checked = if wgsl.checked { "c" } else { "" };
+    parts.push(format!("{pixels}{checked}"));
     let mut number = 0..;
     let mut buffers = vec![];
     for (param, p) in (0u32..).zip(params) {
@@ -108,7 +123,10 @@ fn print_root(cx: &Ctx, program: &Program, root: &Root, names: &ProgramNames) ->
         } else if matches!(cx.ty.kind(p.ty), TyKind::Array(_)) {
             // Written or read, and the elements for each run.
             let mode = if written.contains(&b) { "w" } else { "r" };
-            let length = if measured.contains(&b) { "l" } else { "" };
+            let length = match wgsl.checked || measured.contains(&b) {
+                true => "l",
+                false => "",
+            };
             let mode = format!("{mode}{length}{}", root.per_run.get(&param).unwrap_or(&0));
             parts.extend([names.buffer(b), "buffer".into(), mode]);
             let ty = program.buffers.get(&b).copied().unwrap_or(Ty::U32);
@@ -136,14 +154,18 @@ fn print_root(cx: &Ctx, program: &Program, root: &Root, names: &ProgramNames) ->
         }
     }
     let mut places = vec![];
+    if wgsl.checked {
+        parts.extend(["velt_at", "velt_at", CHECK].map(String::from));
+        places.extend(CHECK.lines().map(|_| f.span));
+    }
     for i in names::used_by_root(program, item, &buffers) {
-        let text = names::print(program, &Wgsl, i, names);
+        let text = names::print(program, wgsl, i, names);
         let name = match i {
             // The name in the text is the only one there is.
-            Item::Memory(Ty::Struct(s))
-            | Item::Load(Ty::Struct(s))
-            | Item::Store(Ty::Struct(s)) => &program.structs[s.0].name,
-            Item::Memory(_) | Item::Load(_) | Item::Store(_) => &names.item(i),
+            Item::Memory(Ty::Struct(s), _)
+            | Item::Load(Ty::Struct(s), _)
+            | Item::Store(Ty::Struct(s), _) => &program.structs[s.0].name,
+            Item::Memory(..) | Item::Load(..) | Item::Store(..) => &names.item(i),
             Item::Struct(s) => &program.structs[s.0].name,
             Item::Const(c) => &program.consts[c.0].name,
             Item::Func(f) => &program.funcs[f.0].name,
@@ -188,48 +210,45 @@ fn ty_text(t: Ty, program: &Program, names: &ProgramNames) -> String {
     out
 }
 
-/// Adds the words of `t`, which lies in memory as its `numbers` or as it is.
-fn describe(t: Ty, numbers: bool, program: &Program, names: &ProgramNames, out: &mut String) {
+/// Adds the words of `t`, which lies in memory in `form` or as it is.
+fn describe(t: Ty, form: Option<Form>, program: &Program, names: &ProgramNames, out: &mut String) {
     let own = match t {
         Ty::Struct(s) => names.item(Item::Struct(s)),
         _ => ty_name(t).into(),
     };
     out.push_str(&own);
-    // Each field's name, its name in the text, its type, and whether it is its numbers.
-    let part = |f: &str, t, numbers| (f.to_string(), f.to_string(), t, numbers);
-    let fields: Vec<(String, String, Ty, bool)> = match t {
+    // Each field's name, its name in the text and its type.
+    let part = |f: &str, t| (f.to_string(), f.to_string(), t);
+    let fields: Vec<(String, String, Ty)> = match t {
         Ty::Struct(id) => {
             let s = &program.structs[id.0];
-            let fields = s.fields.iter().zip(&s.numbers).zip(0..);
-            // The numbers of a struct are its fields' numbers.
-            let held = |t: Ty, held: bool| held || numbers && program.has_numbers(t);
-            let field = |(((name, t), h), k): ((&(String, Ty), &bool), u32)| {
-                (name.clone(), names.field(id, k), *t, held(*t, *h))
-            };
-            fields.map(field).collect()
+            let field =
+                |((name, t), k): (&(String, Ty), u32)| (name.clone(), names.field(id, k), *t);
+            s.fields.iter().zip(0..).map(field).collect()
         }
         Ty::Mat(n) => {
             let columns = ["c0", "c1", "c2", "c3"].into_iter().take(n.into());
-            columns.map(|f| part(f, Ty::Vec(n), numbers)).collect()
+            columns.map(|f| part(f, Ty::Vec(n))).collect()
         }
         Ty::Vec(n) => {
             let parts = ["x", "y", "z", "w"].into_iter().take(n.into());
-            parts.map(|f| part(f, Ty::F32, false)).collect()
+            parts.map(|f| part(f, Ty::F32)).collect()
         }
         Ty::Ints(n) => {
             let parts = ["x", "y", "z", "w"].into_iter().take(n.into());
-            parts.map(|f| part(f, Ty::I32, false)).collect()
+            parts.map(|f| part(f, Ty::I32)).collect()
         }
         Ty::F32 | Ty::I32 | Ty::U32 | Ty::Bool | Ty::Bools(_) => return,
     };
-    let lies = match numbers {
-        true => names.item(Item::Memory(t)),
-        false => own,
+    let lies = match form {
+        Some(form) => names.item(Item::Memory(t, form)),
+        None => own,
     };
     out.push_str(&format!("{WORD}{lies}{WORD}{}", fields.len()));
-    for (name, symbol, t, numbers) in fields {
+    for (k, (name, symbol, field)) in fields.into_iter().enumerate() {
         out.push_str(&format!("{WORD}{name}{WORD}{symbol}{WORD}"));
-        describe(t, numbers, program, names, out);
+        let within = form.and_then(|form| program.field_form(t, k, field, form));
+        describe(field, within, program, names, out);
     }
 }
 

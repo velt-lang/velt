@@ -222,7 +222,7 @@ pub fn typed_by_defaults(params: &[ArrowParam]) -> Option<Vec<ArrowParam>> {
             None => known.type_of(d),
         };
         if let Some(t) = found {
-            p.ty = Some(TypeExpr { span: d.span, ..t });
+            p.ty = Some(placed(t, d));
             typed.push(i);
         }
     }
@@ -258,6 +258,15 @@ impl<'p> Known<'p> {
             Some(q) => super::param_patterns::pattern_names(q, &mut self.bound),
             None => self.bound.push(&name.name),
         }
+    }
+}
+
+/// The type `t` of the parameter with default `e`, placed there. That of a constant stays at its
+/// name, which tells it from a written `typeof` (`(LIMIT)` in parentheses too).
+pub(super) fn placed(t: TypeExpr, e: &Expr) -> TypeExpr {
+    match &t.kind {
+        TypeExprKind::Query(_) => t,
+        _ => TypeExpr { span: e.span, ..t },
     }
 }
 

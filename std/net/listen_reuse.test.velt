@@ -2,6 +2,7 @@
 // has `SO_REUSEPORT` (Linux and macOS; Linux spreads the port's connections over them,
 // `reusePortSpreads()`); one that doesn't set it still can't take the port, nor, on Windows, a
 // second one that does.
+import { IoError } from "velt/io";
 import { describe, expect, it } from "velt/test";
 import { listen, reusePortSpreads } from "velt/net";
 import { platform } from "velt/os";
@@ -13,7 +14,7 @@ async function bindCode(addr: string, reusePort: bool, exclusive: bool = false):
     l.close();
     return "";
   } catch (e) {
-    return e.code;
+    return e instanceof IoError ? e.code : `${e}`;
   }
 }
 

@@ -106,12 +106,29 @@ impl FnCx<'_, '_> {
             true => exp,
             false => self.hint(exp).map(|t| self.cx.ty.promise(t)),
         };
+        let dropped = self.discard_at == Some(span);
+        if let Some(x) = self.cleared_operand(inner, dropped) {
+            let h = self.top_level_operand(span, |fx| fx.as_is_expr(x, hint, Want::Move));
+            let v = self.await_cleared(h, x, exp, span);
+            self.note_effect();
+            return v;
+        }
         // A guarded call awaited where it is made is awaited directly, as lowering embeds a
         // direct call's state: its defaults' errors are thrown at the `await`, as the rejection
         // would be (`guarded_call`), and its held arguments come first.
-        let at = strip(inner).span;
+        let at_expr = strip(inner);
+        let at = at_expr.span;
         let outer = self.awaited_call.replace(at);
+        // The promise of a variable just set (`p ??= open(); await p`), not its `undefined`.
+        let payloads = self.payload_spans.len();
+        self.mark_value(inner, false);
+        let mark = self.as_is_spans.len();
+        if dropped {
+            self.mark_combined(at_expr);
+        }
         let h = self.top_level_operand(span, |fx| fx.expr(inner, hint, Want::Move));
+        self.as_is_spans.truncate(mark);
+        self.payload_spans.truncate(payloads);
         self.awaited_call = outer;
         let (pre, h) = match h.kind {
             H::Block(b) if self.split_await == Some(at) && b.value.is_some() => {
@@ -122,6 +139,7 @@ impl FnCx<'_, '_> {
             kind => (vec![], hir::Expr { kind, ..h }),
         };
         let v = self.await_checked(h, span);
+        self.note_effect();
         self.with_pre(pre, v)
     }
 

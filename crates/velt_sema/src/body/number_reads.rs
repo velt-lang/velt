@@ -57,6 +57,14 @@ impl crate::units::codec::unit::Fresh for NumberJoins {
     }
 }
 
+/// Has this check read an `f32` where the next could read a number, or the other way?
+pub(crate) fn noted(cx: &Ctx) -> bool {
+    let j = &cx.number_joins;
+    [&j.found, &j.joined, &j.arrays, &j.math]
+        .iter()
+        .any(|v| !v.is_empty())
+}
+
 /// The expressions to read as numbers in the next check, taken.
 pub(crate) fn found(cx: &mut Ctx) -> Vec<Span> {
     std::mem::take(&mut cx.number_joins.found)

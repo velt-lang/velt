@@ -11,6 +11,7 @@
 import { sha256 } from "velt/crypto";
 import { hexEncode, utf8Decode, utf8Encode } from "velt/encoding";
 import { ArchiveError } from "./archive_error";
+import { shownPath } from "./shown_path";
 
 /** The first bytes of every archive. */
 const MAGIC = "VELTPKG1\n";
@@ -23,6 +24,8 @@ export const LEGACY_MANIFEST_FILE = "velt.toml";
 export const OLD_MANIFEST_FILE = "package.vlt"; // velt-ext: keep
 /** The record of a package's C declarations checked against their headers. */
 export const C_HEADERS_FILE = "c-headers.json";
+/** What a package says of its prebuilt libraries (./native/native_libraries.velt). */
+export const NATIVE_LIBRARIES_FILE = "native-libraries.json";
 /** The directory of a package's sources. */
 export const SRC_DIR = "src";
 
@@ -45,6 +48,9 @@ export function isSafePath(path: string): bool {
   return true;
 }
 
+/** `u64`'s largest number, the largest a length line may have. */
+const MAX_LENGTH = "18446744073709551615";
+
 /**
  * A length line as Rust's `usize` parse reads it: an optional `+`, then decimal digits (leading
  * zeros allowed), at most `u64`'s largest. -1 when it isn't one; a length past `i64`'s largest
@@ -60,12 +66,15 @@ function parseLength(text: string): i64 {
     if (c < "0" || c > "9") {
       return -1;
     }
-    if (significant.length > 0 || c != "0") {
+    // One more digit than the longest length says it is too long.
+    if ((significant.length > 0 || c != "0") && significant.length <= MAX_LENGTH.length) {
       significant += c;
     }
   }
-  const max = "18446744073709551615";
-  if (significant.length > max.length || (significant.length == max.length && significant > max)) {
+  if (
+    significant.length > MAX_LENGTH.length ||
+    (significant.length == MAX_LENGTH.length && significant > MAX_LENGTH)
+  ) {
     return -1;
   }
   if (
@@ -133,7 +142,7 @@ export function readArchive(
       throw new ArchiveError("corrupt archive: truncated file");
     }
     if (!isSafePath(path) || !allowed(path)) {
-      throw new ArchiveError(`archive contains a disallowed path \`${path}\``);
+      throw new ArchiveError(`archive contains a disallowed path \`${shownPath(path)}\``);
     }
     entries.push({ path, bytes: archive.slice(start, start + length) });
     at = start + length;
@@ -153,7 +162,7 @@ function text(bytes: u8[], message: string): string {
 /**
  * Checks that a package archive's entries are what a package may hold: `package.velt`, files
  * under `src/`, and files under the directory of its C sources (`nativeDir`, `native`, when it
- * has them). Throws `ArchiveError` otherwise, or for a `velt.toml`.
+ * has them), with the record of its prebuilt libraries. Throws `ArchiveError` otherwise, or for a `velt.toml`.
  */
 export function checkPackagePaths(entries: ArchiveEntry[], nativeDir: string | null): void {
   for (const e of entries) {
@@ -171,9 +180,11 @@ export function checkPackagePaths(entries: ArchiveEntry[], nativeDir: string | n
       e.path == MANIFEST_FILE ||
       e.path == C_HEADERS_FILE ||
       e.path.startsWith(`${SRC_DIR}/`) ||
-      (nativeDir != null && e.path.startsWith(`${nativeDir}/`));
+      (
+        nativeDir != null && (e.path == NATIVE_LIBRARIES_FILE || e.path.startsWith(`${nativeDir}/`))
+      );
     if (!allowed) {
-      throw new ArchiveError(`archive contains a disallowed path \`${e.path}\``);
+      throw new ArchiveError(`archive contains a disallowed path \`${shownPath(e.path)}\``);
     }
   }
 }
@@ -189,7 +200,7 @@ export function packArchive(entries: ArchiveEntry[]): u8[] {
   let total = magic.length;
   for (const e of entries) {
     if (!isSafePath(e.path) || e.path.includes("\n")) {
-      throw new ArchiveError(`archive contains a disallowed path \`${e.path}\``);
+      throw new ArchiveError(`archive contains a disallowed path \`${shownPath(e.path)}\``);
     }
     const head = utf8Encode(`${e.path}\n${e.bytes.length}\n`);
     heads.push(head);

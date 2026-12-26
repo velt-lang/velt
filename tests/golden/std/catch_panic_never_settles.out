@@ -1,0 +1,6 @@
+chain 1
+all 2
+chain panics caught after 2 ms
+all panics caught after 2 ms
+settled panics caught after 3 ms
+done

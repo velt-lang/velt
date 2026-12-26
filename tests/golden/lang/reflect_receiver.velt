@@ -1,0 +1,106 @@
+// check: no leaks
+// `Reflect.get(o, k, receiver)` and `Reflect.set(o, k, v, receiver)` run an accessor with `this` the
+// receiver, as Node does: a plain object, a record, an instance of a class, a subclass's. A property
+// with no accessor is the target's, and a write of one goes to the receiver. The results are Node's.
+const outer: any = {
+  request: "outer",
+  plain: 4,
+  get who() {
+    return this.request;
+  },
+  set who(v: any) {
+    this.request = v;
+  },
+  get fixed() {
+    return 1;
+  },
+  get later() {
+    return (async () => {
+      await null;
+      return this.request + "!";
+    })();
+  },
+  get reader() {
+    return () => this.request;
+  },
+  get bad() {
+    if (this.request !== "outer") {
+      throw new Error("not for " + this.request);
+    }
+    return "fine";
+  },
+};
+
+class Plain {
+  request = "class";
+}
+
+class Own {
+  request = "own";
+  get who(): string {
+    return this.request;
+  }
+  set who(v: string) {
+    this.request = v;
+  }
+}
+
+class Sub extends Own {
+  request = "sub";
+}
+
+async function main(): Promise<void> {
+  const nested: any = { request: "nested" };
+  console.log(outer.who, Reflect.get(outer, "who", nested), Reflect.get(outer, "who"));
+  console.log(
+    Reflect.get(outer, "plain", nested),
+    Reflect.get(outer, "none", nested),
+    Reflect.get(outer, "fixed", nested),
+  );
+  console.log(Reflect.set(outer, "who", "written", nested), nested.request, outer.request);
+  console.log(
+    Reflect.get(outer, "reader", nested)(),
+    await Reflect.get(outer, "later", nested),
+    await outer.later,
+  );
+
+  const c = new Plain();
+  console.log(Reflect.get(outer, "who", c), Reflect.set(outer, "who", "k", c), c.request);
+  const r: Record<string, any> = { request: "record" };
+  console.log(Reflect.get(outer, "who", r), Reflect.set(outer, "who", "z", r), r.request);
+
+  const own = new Own();
+  const sub = new Sub();
+  console.log(
+    Reflect.get(own, "who", sub),
+    Reflect.set(own, "who", "w", sub),
+    sub.request,
+    own.request,
+  );
+
+  try {
+    console.log(Reflect.get(outer, "bad", nested));
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  console.log(Reflect.get(outer, "bad"));
+
+  // A setter that doesn't use `this` gets the value alone.
+  let last = 0;
+  const free: any = {
+    get x() {
+      return last;
+    },
+    set x(v: number) {
+      last = v;
+    },
+  };
+  console.log(Reflect.set(free, "x", 5, nested), last, Reflect.get(free, "x", nested));
+
+  const target: any = { v: 1 };
+  const other: any = { v: 2 };
+  console.log(Reflect.set(target, "v", 9, other), target.v, other.v);
+  console.log(Reflect.set(outer, "fixed", 3, other), Reflect.set(outer, "fixed", 3));
+}
+
+main();

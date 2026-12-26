@@ -46,7 +46,7 @@ impl FnCx<'_, '_> {
 
     /// Is function `d` part of the JavaScript API the standard library provides (the prelude's
     /// globals: `Array`, `String`, `Map`, `Date`, `Math`, `fetch`, `URL`, …), called from user
-    /// code? Its integers are numbers there. Velt's own modules (`velt/db`, `velt/hash`, …),
+    /// code? Its integers are numbers there. Velt's own modules (`velt/collections`, `velt/hash`, …),
     /// the prelude modules JS has no counterpart of (`js_api::VELT_PRELUDE`: the ordering
     /// protocol, bit counts) and the SIMD types keep their declared integer types.
     pub(crate) fn is_js_api(&self, d: DefId) -> bool {
@@ -89,6 +89,8 @@ impl FnCx<'_, '_> {
             }
             // A call after the temporaries it needs (`t.indexOf(x)` of a tuple).
             H::Block(hir::Block { value: Some(v), .. }) => self.is_std_api_value(v),
+            // `"abc".indexOf(s[i])`, `-1` where `s[i]` is missing (str_index_uses.rs).
+            H::If { .. } => self.index_reads.found.contains(&h.span),
             _ => false,
         }
     }
@@ -118,56 +120,6 @@ impl FnCx<'_, '_> {
         let value_bits = |signed: bool, bits: u32| if signed { bits - 1 } else { bits };
         let src_bits = value_bits(s.is_signed(), s.bits()).min(53);
         (t.is_signed() || !s.is_signed()) && value_bits(t.is_signed(), t.bits()) >= src_bits
-    }
-
-    /// `h`, a number computed from standard library integers, as integer arithmetic of type `t`
-    /// when every value it can have fits: a standard library integer made a number
-    /// (`std_number`) that fits `t` (`std_int_fits`), or `+`, `-` or `*` of such integers and
-    /// whole literals, with at least one such integer (`xs.length - 1`). The same operations on
-    /// the integers themselves, with no round trip through `f64`; `Err` gives `h` back.
-    pub(crate) fn std_int_as(&mut self, h: hir::Expr, t: TyId) -> Result<hir::Expr, hir::Expr> {
-        match self.std_int_tree(&h, t) {
-            Some(true) => Ok(self.std_int_rebuilt(h, t)),
-            _ => Err(h),
-        }
-    }
-
-    // Whether `h` is such a tree (`None`: it is not), and whether it holds a standard library
-    // integer (a tree of literals alone is a number as written).
-    fn std_int_tree(&self, h: &hir::Expr, t: TyId) -> Option<bool> {
-        match &h.kind {
-            H::Cast(x) if self.is_std_api_value(x) && self.std_int_fits(x.ty, t) => Some(true),
-            H::Lit(hir::Lit::Float(v)) if v.fract() == 0.0 && *v >= 0.0 && *v < 9.0e15 => {
-                Some(false)
-            }
-            H::Lit(hir::Lit::Int(n)) if *n < 9_000_000_000_000_000 => Some(false),
-            H::Binary {
-                op: hir::BinOp::Add | hir::BinOp::Sub | hir::BinOp::Mul,
-                lhs,
-                rhs,
-            } if h.ty == self.cx.ty.f64 => {
-                let l = self.std_int_tree(lhs, t)?;
-                let r = self.std_int_tree(rhs, t)?;
-                Some(l || r)
-            }
-            _ => None,
-        }
-    }
-
-    // `h`, a tree `std_int_tree` accepted, rebuilt in integer type `t`.
-    fn std_int_rebuilt(&mut self, h: hir::Expr, t: TyId) -> hir::Expr {
-        let span = h.span;
-        match h.kind {
-            H::Cast(x) => self.int_as(*x, t),
-            H::Lit(hir::Lit::Float(v)) => self.mk(H::Lit(hir::Lit::Int(v as u128)), t, span),
-            H::Lit(lit) => self.mk(H::Lit(lit), t, span),
-            H::Binary { op, lhs, rhs } => {
-                let lhs = Box::new(self.std_int_rebuilt(*lhs, t));
-                let rhs = Box::new(self.std_int_rebuilt(*rhs, t));
-                self.mk(H::Binary { op, lhs, rhs }, t, span)
-            }
-            kind => hir::Expr { kind, ..h },
-        }
     }
 
     /// Operands of a binary operator, a standard library integer next to an integer type that

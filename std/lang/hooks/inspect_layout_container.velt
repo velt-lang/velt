@@ -77,8 +77,6 @@ export class Layout {
   atoms: u64[];
   /** Where the scanner is. */
   i: u64;
-  /** Measuring bytes, a byte was met that needs exact measuring. */
-  unplain: bool = false;
   /** The entries of the open containers, `PEND_WORDS` each. */
   pend: u64[] = [];
   /** The last entry read: its bytes and its length laid out, whether it spans lines. */
@@ -98,6 +96,11 @@ export class Layout {
    */
   level: u64 = 0;
   lastLevel: u64 = 0;
+  /**
+   * The indentation widths are measured from: 0, but inside the object a custom inspect gives after
+   * a name (`Headers { … }`), which Node formats by itself, that object's.
+   */
+  origin: u64 = 0;
   /** The writer's next container and next split string, and how many containers there are. */
   wNode: u64 = 0;
   wNodes: u64 = 0;
@@ -145,9 +148,9 @@ export class Layout {
     // last entry (`eStart` and the rest) where each entry ends, `nodeBreaks` where each container
     // closes, the writer's places where `renderLayout` starts. These two are only ever set.
     this.changed = false;
-    this.unplain = false;
     this.level = 0;
     this.lastLevel = 0;
+    this.origin = 0;
     // `ent` is empty and its buffer holds at least `entRoom` words: the constructor's room is
     // asked for only beyond that.
     const n = (end - start < 2048 ? end - start : 2048) as usize;
@@ -178,10 +181,10 @@ export class Layout {
 
 /**
  * Decides the layout of container `index` of `l`, closed at `closeEnd`: its prefix and brace at
- * `open..openEnd` (`openLen` as Node counts it, `openUnits` / `openWidth` its length), its one-line
- * length `lineUnits` / `lineWidth`, in an entry at indentation `indent`; its entries are on
- * `l.pend` from `base` (`PEND_WORDS` each). `nested`: how many levels below it the last container
- * opened inside it is (0 if none), which keeps it off one line from Node's `compact` (3) on.
+ * `open..openEnd` (`openLen` as Node counts it, `openUnits` / `openWidth` its length), in an entry
+ * at indentation `indent`; its entries are on `l.pend` from `base` (`PEND_WORDS` each). `nested`:
+ * how many levels below it the last container opened inside it is (0 if none), which keeps it off
+ * one line from Node's `compact` (3) on.
  */
 export function closeContainer(
   l: Layout,
@@ -194,8 +197,6 @@ export function closeContainer(
   openLen: u64,
   openUnits: u64,
   openWidth: u64,
-  lineUnits: u64,
-  lineWidth: u64,
   isArray: bool,
   nested: u64,
 ): void {
@@ -251,7 +252,7 @@ export function closeContainer(
     // The entries' display widths are word 2 of their records; the columns' widths follow the
     // entries in `ent`, padded to a whole record so that entries stay at whole records.
     const at = l.ent.length as u64;
-    const c = planColumnsIn(l.pend, base + 2, PEND_WORDS, shown, count, indent, l.ent);
+    const c = planColumnsIn(l.pend, base + 2, PEND_WORDS, shown, count, indent - l.origin, l.ent);
     if (c > 0) {
       while ((l.ent.length as u64) % ENT_WORDS != 0) {
         l.ent.push(0);
@@ -265,13 +266,14 @@ export function closeContainer(
     }
   }
   // Node's `isBelowBreakLength`: the entries, their count and where the container starts.
-  const start = count + indent + openLen + 10;
+  const start = count + (indent - l.origin) + openLen + 10;
   const fits = 2 * count + start <= BREAK_LENGTH && count + start + sumUnits <= BREAK_LENGTH;
   if (!anyLines && nested < COMPACT && fits) {
-    // On one line it is its text as printed.
+    // On one line it is its text as printed: `open entry, entry close`.
+    const between = 1 + 2 * (count - 1) + 2;
     node[r + N_MODE] = ONE_LINE;
-    node[r + N_UNITS] = lineUnits;
-    node[r + N_WIDTH] = lineWidth;
+    node[r + N_UNITS] = openUnits + sumUnits + between;
+    node[r + N_WIDTH] = openWidth + sumWidth + between;
     return;
   }
   node[r + N_MODE] = BROKEN;

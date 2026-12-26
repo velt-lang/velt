@@ -272,6 +272,22 @@ function firstScan(prog: Program, s: string, from: usize, len: usize): i64 {
   return -1;
 }
 
+/** The first byte at or after `from` that the grams of `prog` are found from, or -1. */
+@inline("always")
+function gramStart(prog: Program, m: Search | null, s: string, from: usize, len: usize): i64 {
+  // One byte to look for: std's own search for one, which is short when the byte is near
+  // (not a letter of either case: the wide scan folds it).
+  if (prog.grams.length == 1 && prog.gramFold[0] == 0) {
+    const offset = prog.gramAt[0];
+    if (from + offset >= len) {
+      return -1;
+    }
+    const found = findByte(s, prog.grams[0], from + offset, len);
+    return found < 0 ? -1 : found - (offset as i64);
+  }
+  return gramScan(prog, m, s, from, len, ANY);
+}
+
 /** The first byte at or after `from` where a match of `prog` in the `len` bytes of `s` may
  * start, or -1 when none can (`m`: the search's, or none for a look before one is made). `from` is a position (decode.velt), and so is the result. */
 export function candidate(
@@ -282,12 +298,13 @@ export function candidate(
   len: usize,
 ): i64 {
   if (prog.scan == SCAN_GRAMS) {
-    // One byte to look for: std's own search for one, which is short when the byte is near
-    // (not a letter of either case: the wide scan folds it).
-    if (prog.grams.length == 1 && prog.gramFold[0] == 0) {
-      return findByte(s, prog.grams[0], from, len);
+    let at = gramStart(prog, m, s, from, len);
+    // Grams that leave out a match's first byte (`[a-c][ab]` by its second character alone) may
+    // be found from inside a character (`éab` from the second byte of `é`), where no match starts.
+    while (at > 0 && prog.gramAt[0] > 0 && (strByteAt(s, at as u64) & 0xc0) == 0x80) {
+      at = gramStart(prog, m, s, (at as usize) + 1, len);
     }
-    return gramScan(prog, m, s, from, len, ANY);
+    return at;
   }
   if (prog.scan == SCAN_FIRST) {
     return firstScan(prog, s, from, len);

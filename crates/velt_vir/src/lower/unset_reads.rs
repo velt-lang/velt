@@ -9,9 +9,12 @@
 //! constructor assigns it`. A store to the field (`unset_exempt`) isn't a read. A field of a type
 //! parameter is tested only where it is instantiated with one of the slot types
 //! ([`FnLower::unset_slot_ty`]: a class, a `Map`, a function, an interface, `object`, `Function`).
+//! A union with a member of such a type (`Box | string`) starts with the tag of `undefined`, and
+//! its reads pass that on: its uses test it (undefined_union.rs, #4191).
 
 use velt_sema::hir::{self, TyId, TyKind, UseMode};
 
+use super::operand::proj;
 use super::{cint, FnLower};
 use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Ty};
 
@@ -77,7 +80,8 @@ impl FnLower<'_, '_> {
             let fty = self.cx.member_ty(bty, index);
             // A field holding the `undefined` box isn't: every use of an array that may be the
             // box tests it (undefined_array.rs).
-            if self.cx.may_be_undefined_array(fty) {
+            // Nor is a union, whose uses test it (undefined_union.rs).
+            if self.cx.may_be_undefined_array(fty) || self.undefined_tag(fty).is_some() {
                 return false;
             }
             self.unset_stops(fty) || self.unset_used(base, index) || self.unset_derefed(base, index)
@@ -139,7 +143,7 @@ impl FnLower<'_, '_> {
             return false;
         }
         let fty = self.cx.member_ty(bty, index);
-        self.unset_slot_ty(fty)
+        self.unset_slot_ty(fty) || self.undefined_tag(fty).is_some()
     }
 
     /// Is `t` a type whose set value never has 0 in its first word, so a zero there is a slot a
@@ -406,6 +410,7 @@ impl FnLower<'_, '_> {
             // An array's own operations std code calls on it.
             I::ArraySwap
             | I::ArrayRemove
+            | I::ArrayTake
             | I::ArrayTruncate
             | I::ArrayClearPair
             | I::ArrayMove
@@ -561,11 +566,20 @@ impl FnLower<'_, '_> {
     /// Whether the slot at `p`, of slot type `t` (`unset_slot_ty`), holds nothing: its first
     /// word is zero; for an inline tuple or object type, that of its first part of a slot type
     /// (`slot_part`), wherever its layout puts it.
-    pub(super) fn slot_empty(&mut self, mut p: Place, mut t: TyId) -> Operand {
+    pub(super) fn slot_empty(&mut self, p: Place, t: TyId) -> Operand {
         // An unset array field holds the `undefined` box (undefined_array.rs, #4320).
         if self.cx.may_be_undefined_array(t) {
             return self.is_undefined_array(Operand::Copy(p));
         }
+        if let Some(tag) = self.undefined_tag(t) {
+            let held = Operand::Copy(proj(&p, Proj::Field(0)));
+            return self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, held, tag));
+        }
+        self.first_word_empty(p, t)
+    }
+
+    /// [`Self::slot_empty`] of a type that is no union, nor an array holding the `undefined` box.
+    fn first_word_empty(&mut self, mut p: Place, mut t: TyId) -> Operand {
         while let Some((i, e)) = self.slot_part(t) {
             p = self.field_place(&p, t, i);
             t = e;
@@ -574,7 +588,7 @@ impl FnLower<'_, '_> {
         let Operand::Copy(at) = at else {
             super::ice("a temporary is a copy")
         };
-        let word = Operand::Copy(crate::lower::operand::proj(&at, Proj::Deref(Ty::U64)));
+        let word = Operand::Copy(proj(&at, Proj::Deref(Ty::U64)));
         self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, word, cint(0, Ty::U64)))
     }
 
@@ -590,10 +604,11 @@ impl FnLower<'_, '_> {
         let bty = self.sub(base.ty);
         let fty = self.cx.member_ty(bty, *index);
         // An array that may be the `undefined` box is printed and converted as one wherever it
-        // comes from (undefined_array.rs).
+        // comes from (undefined_array.rs), and so is a union (undefined_union.rs).
         self.unset_tested(bty, *index)
             && !self.unset_stops(fty)
             && !self.cx.may_be_undefined_array(fty)
+            && self.undefined_tag(fty).is_none()
     }
 
     /// Goes on where the slot at `p`, of type `t`, holds a value, after running `unset` where it
@@ -703,7 +718,7 @@ impl FnLower<'_, '_> {
     /// a compare, no call.
     pub(super) fn drop_unless_undefined(&mut self, p: Place, ty: TyId) {
         let s = Operand::Const(crate::vir::Const::Static(self.cx.undefined_box()), Ty::Ptr);
-        let data = Operand::Copy(crate::lower::operand::proj(&p, Proj::Field(0)));
+        let data = Operand::Copy(proj(&p, Proj::Field(0)));
         let other = self.rvalue_temp(Ty::Bool, Rvalue::Binary(crate::vir::BinOp::Ne, data, s));
         let (drop, done) = (self.new_block(), self.new_block());
         self.branch(other, drop, done);

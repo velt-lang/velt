@@ -106,7 +106,7 @@ impl FnLower<'_, '_> {
     /// The fields of the object at `o`, of exactly the class `ty` (its trace glue, or its
     /// table's `Glue::ObjTrace`).
     pub(super) fn trace_class_fields(&mut self, o: &Place, ty: TyId, tv: (vir::Local, vir::Local)) {
-        let tys = self.cx.adt_field_tys(ty);
+        let tys = self.cx.part_types(ty);
         for (i, t) in tys.into_iter().enumerate() {
             // A weak field is no edge (weak_fields.rs).
             if self.refers(t) && self.cx.weak_field(ty, i as u32).is_none() {
@@ -205,7 +205,7 @@ impl FnLower<'_, '_> {
         self.when(nn, done);
         let o = Place::local(obj);
         if self.cx.traceable(ty) {
-            let tys = self.cx.adt_field_tys(ty);
+            let tys = self.cx.part_types(ty);
             for (i, t) in tys.into_iter().enumerate() {
                 if self.refers(t) {
                     let fp = self.field_place(&o, ty, i as u32);

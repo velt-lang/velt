@@ -16,6 +16,7 @@ import {
   initHelp,
   addHelp,
   installHelp,
+  removeHelp,
   updateHelp,
   publishHelp,
   manifestHelp,
@@ -46,6 +47,7 @@ export const COMMAND_NAMES: string[] = [
   "clean",
   "cache",
   "add",
+  "remove",
   "install",
   "update",
   "publish",
@@ -92,6 +94,8 @@ export function helpOf(name: string): CommandHelp | null {
       return cacheHelp();
     case "add":
       return addHelp();
+    case "remove":
+      return removeHelp();
     case "install":
       return installHelp();
     case "update":

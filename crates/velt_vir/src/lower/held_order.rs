@@ -63,7 +63,7 @@ impl FnLower<'_, '_> {
                 false => Place::local(var),
             };
             if by_ptr && !self.dead() {
-                self.note_kept_now(local, &at, (object, t));
+                self.note_kept_now(local, &at, (object, t), source);
             }
             if held {
                 return true;
@@ -104,14 +104,34 @@ impl FnLower<'_, '_> {
 
     /// The keys the object at `at`, of type `t`, keeps now that its type lacks, for the plan's source
     /// `local`: a copy of it where it has some, as a later part of the literal may change them.
-    /// `held`: the type of the source, an option of `t` where it may be missing.
-    fn note_kept_now(&mut self, local: hir::LocalId, at: &Place, (t, held): (TyId, TyId)) {
+    /// `held`: the type of the source, an option of `t` where it may be missing. A `source` made of
+    /// a proxy's fields (spread_source.rs) is held itself: nothing else has it to change it, and it
+    /// has only the fields the literal reads, so a copy of it would read empty ones.
+    fn note_kept_now(
+        &mut self,
+        local: hir::LocalId,
+        at: &Place,
+        (t, held): (TyId, TyId),
+        source: &hir::Expr,
+    ) {
         let copy = Place::local(self.temp(Ty::Ptr));
         self.assign(copy.clone(), Rvalue::Use(cint(0, Ty::Ptr)));
         let done = self.new_block();
         if held != t {
             let there = self.non_null(Operand::Copy(at.clone()));
             self.when(there, done);
+        }
+        if let Some(made) = self.is_made(source) {
+            let (own, other) = (self.new_block(), self.new_block());
+            self.branch(made, own, other);
+            self.switch_to(own);
+            if let Some(some) = self.has_extras(at, t) {
+                self.when(some, done);
+                let now = self.share_value(Operand::Copy(at.clone()), t);
+                self.assign(copy.clone(), Rvalue::Use(now));
+            }
+            self.goto(done);
+            self.switch_to(other);
         }
         if let Some(tagged) = self.stands_for(at, t) {
             let plain = self.new_block();

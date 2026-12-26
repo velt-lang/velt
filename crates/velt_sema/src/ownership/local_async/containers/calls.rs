@@ -3,7 +3,7 @@
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{Callee, Def, DefId, Expr, ExprKind, Intrinsic, LocalId, TyId, TyKind};
-use crate::ownership::local_async::graph::Node;
+use crate::ownership::local_async::graph::{Graph, Node};
 use crate::ownership::local_async::types;
 
 use super::flow::Flow;
@@ -133,6 +133,7 @@ impl Flow<'_, '_> {
                 | I::SpreadLen
                 | I::ArrayPop
                 | I::ArrayRemove
+                | I::ArrayTake
                 | I::ArrayTruncate
                 | I::ArrayClearPair
                 | I::ArraySwap
@@ -188,13 +189,24 @@ impl Flow<'_, '_> {
         }
         let k = self.group(xs);
         // A callback gets the elements, which are containers of their own in a container of
-        // containers, and may get the container.
+        // containers, and may get the container. One that is a part of this one is in its group.
         for a in rest {
             if matches!(self.cx.ty.kind(a.ty), TyKind::FnPtr { .. }) {
                 let params = closure_params(self.cx, a);
-                if params.is_none_or(|p| p.iter().any(|p| followed(self.cx, p.1))) {
+                let part = |c: DefId, l| is_part(self.g, c, l);
+                if params.is_none_or(|p| {
+                    p.iter().any(|&(l, t)| {
+                        followed(self.cx, t) && !closure(a).is_some_and(|c| part(c, l))
+                    })
+                }) {
                     self.c.escape(k);
                 }
+            }
+        }
+        for (c, l, _) in given_parts(self.cx, f, args) {
+            if is_part(self.g, c, l) {
+                let p = self.c.place(Place::Local(c, l));
+                self.c.join(k, p);
             }
         }
         for (c, l, _) in given_elements(self.cx, f, args) {
@@ -236,6 +248,18 @@ impl Flow<'_, '_> {
     }
 }
 
+/// Is parameter `l` of closure `c` a part of the container its call is on (`Graph::parts`)?
+pub(super) fn is_part(g: &Graph, c: DefId, l: LocalId) -> bool {
+    (g.ids.get(&Node::Local(c, l))).is_some_and(|n| g.parts.contains(n))
+}
+
+fn closure(e: &Expr) -> Option<DefId> {
+    match e.kind {
+        ExprKind::Closure(c) => Some(c),
+        _ => None,
+    }
+}
+
 /// The declared parameters of the closure literal `e`.
 fn closure_params(cx: &Ctx, e: &Expr) -> Option<Vec<(LocalId, TyId)>> {
     let ExprKind::Closure(c) = &e.kind else {
@@ -255,6 +279,23 @@ pub(in crate::ownership::local_async) fn given_elements(
     f: DefId,
     args: &[Expr],
 ) -> Vec<(DefId, LocalId, TyId)> {
+    let mut out = element_params(cx, f, args);
+    out.retain(|&(_, _, ty)| super::is_element(cx, ty));
+    out
+}
+
+/// [`given_elements`] that are no dynamic values but hold some.
+pub(in crate::ownership::local_async) fn given_parts(
+    cx: &Ctx,
+    f: DefId,
+    args: &[Expr],
+) -> Vec<(DefId, LocalId, TyId)> {
+    let mut out = element_params(cx, f, args);
+    out.retain(|&(_, _, ty)| !super::is_element(cx, ty) && types::dynamic_root(cx, ty));
+    out
+}
+
+fn element_params(cx: &Ctx, f: DefId, args: &[Expr]) -> Vec<(DefId, LocalId, TyId)> {
     let [xs, rest @ ..] = args else {
         return vec![];
     };
@@ -281,7 +322,6 @@ pub(in crate::ownership::local_async) fn given_elements(
         return vec![];
     };
     (params.into_iter().take(count))
-        .filter(|&(_, ty)| super::is_element(cx, ty))
         .map(|(l, ty)| (*c, l, ty))
         .collect()
 }
@@ -289,6 +329,11 @@ pub(in crate::ownership::local_async) fn given_elements(
 /// Does the call of `f` give an element of the container it is called on?
 pub(super) fn gives_element(cx: &Ctx, f: DefId, args: &[Expr]) -> bool {
     args.first().is_some_and(|xs| followed(cx, xs.ty)) && std_does(cx, f) == Some(Does::Element)
+}
+
+/// Has what the call of `f` gives the elements of the container it is called on?
+pub(in crate::ownership::local_async) fn keeps_elements(cx: &Ctx, f: DefId, args: &[Expr]) -> bool {
+    args.first().is_some_and(|xs| followed(cx, xs.ty)) && std_does(cx, f) == Some(Does::Reads)
 }
 
 fn is_std(cx: &Ctx, f: DefId) -> bool {

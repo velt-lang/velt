@@ -1,0 +1,76 @@
+// check: no leaks
+// A type guard that several members of a union satisfy narrows to all of them where it is true, and
+// to none of them where it is false, as in TypeScript.
+type F = { size: number };
+type D = { size: number; n: number };
+type L = { to: string };
+type E = F | D | L;
+
+function sized(e: E): e is F {
+  return "size" in e;
+}
+
+function present(e: E | null): e is F {
+  return e !== null && "size" in e;
+}
+
+function must(e: E): asserts e is F {
+  if (!("size" in e)) {
+    throw new Error("no size");
+  }
+}
+
+const list: E[] = [{ size: 5, n: 1 }, { to: "x" }, { size: 7 }];
+for (const q of list) {
+  if (sized(q)) {
+    console.log(q.size);
+  } else {
+    console.log(q.to);
+  }
+  console.log(sized(q) && "n" in q ? q.n : "-");
+  try {
+    must(q);
+    console.log(q.size);
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+}
+const some: (E | null)[] = [...list, null];
+console.log(some.map((q) => (present(q) ? q.size : q === null ? "null" : q.to)).join());
+const held: { e: E } = { e: { size: 2, n: 3 } };
+console.log(sized(held.e) ? held.e.size : held.e.to);
+
+// A use that only one member allows: the guard is checked to have answered for that one.
+function alone(x: E): string {
+  if (!sized(x)) {
+    return x.to;
+  }
+  const { size } = { ...x };
+  return size + " " + [x].map((f) => f.size).join();
+}
+
+function mapped(x: E): number[] {
+  return sized(x) ? [x].map((f) => f.size) : [];
+}
+
+console.log(alone(list[2]), alone(list[1]), mapped(list[2]), mapped(list[1]));
+
+// A guard that a constant holds.
+const isSized = (e: E): e is F => "size" in e;
+
+function which(o: { e: E }): string {
+  return isSized(o.e) ? "size " + o.e.size : o.e.to;
+}
+
+function double(e: E): number {
+  if (isSized(e)) {
+    const f: F = e;
+    return f.size * 2;
+  }
+  return 0;
+}
+
+for (const q of list) {
+  console.log(isSized(q) ? q.size : q.to, which({ e: q }));
+}
+console.log(double(list[2]), double(list[1]));

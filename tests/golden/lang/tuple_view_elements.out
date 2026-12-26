@@ -1,0 +1,23 @@
+["a",[1,2],{"id":7,"tags":["x"],"deep":{"on":true}},{"q":1}]
+["b",[1,2,3],{"id":8,"tags":["x","y"],"deep":{"on":true}},{"q":1,"z":2}] [
+  'b',
+  [ 1, 2, 3 ],
+  { id: 8, tags: [ 'x', 'y' ], deep: { on: true } },
+  { q: 1, z: 2 }
+]
+3 3 2
+true true true
+string "b"
+object [1,2,3]
+object {"id":8,"tags":["x","y"],"deep":{"on":true}}
+object {"q":1,"z":2}
+["b",[9],{"id":8,"tags":["x","y"],"deep":{"on":true}},{"q":1,"z":2}] [[9],{"id":8,"tags":["x","y"],"deep":{"on":true}},{"q":1,"z":2}] 4
+1 ["m",{"id":1}] ["m",{"id":2}] 2
+[[1],{"id":3}]
+false,on true
+[[1,5],[2,3]] [{"id":1},{"id":6}] [["a",{"id":1}],["b",{"id":7}]]
+9 id true false
+[[1,5],"x"]
+["s",[1,2]] ["s",[1,2]]
+2 ["a",{"id":1}]
+2 ["b",{"id":7}]

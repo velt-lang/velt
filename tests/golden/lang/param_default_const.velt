@@ -1,0 +1,42 @@
+// A parameter with only a constant for its default has the constant's type, as in TypeScript
+// (#6247): a `const` of a text or a number is a `string` or a `number` there, so another may be
+// passed; one with `as const` or a type written keeps it. It had to be written.
+import { BASE, EXACT, LIMIT, MODE, NAMES } from "./_param_default_const/lib";
+
+const LOCAL = "local";
+const FLAG = true;
+
+function starts(path: string, base = BASE): boolean {
+  return path.startsWith(base);
+}
+
+function more(n = LIMIT, flag = FLAG, name = (LOCAL)): string {
+  return `${n + 1} ${!flag} ${name.toUpperCase()}`;
+}
+
+function kept(a = EXACT, m = MODE): "x" | "on" | "off" {
+  return m === "off" ? a : m;
+}
+
+function count(names = NAMES, all = [BASE]): number {
+  return names.length + all.length;
+}
+
+class Server {
+  base: string;
+  constructor(base = BASE) {
+    this.base = base;
+  }
+  at(path: string, base = BASE): string {
+    return this.base + base + path;
+  }
+}
+
+const arrow = (base = BASE, n = LIMIT) => base.length + n;
+
+console.log(starts("/fn/x"), starts("/other/x"), starts("/other/x", "/other"));
+console.log(more(), more(7, false, "z"));
+console.log(kept(), kept("x", "on"));
+console.log(count(), count(["q"], ["r", "s", "t"]));
+console.log(new Server().at("/p"), new Server("/s").at("/p", "/q"));
+console.log(arrow(), arrow("/", 1));

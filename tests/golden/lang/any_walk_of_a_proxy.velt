@@ -1,0 +1,88 @@
+// check: no leaks
+// A `for...of` over a proxy held as `any`, and a spread of one (#6898): a proxy of a `Map`, a `Set`
+// or an iterator of one, without a `get` trap, is a `TypeError` that a `catch` takes, as the
+// methods of these don't take a proxy; a trap is asked for `Symbol.iterator`, and what its method
+// gives is walked. A proxy of an array is walked through its traps.
+const m = new Map<string, number>([
+  ["a", 1],
+  ["b", 2],
+]);
+const s = new Set<string>(["x", "y"]);
+
+function walk(what: string, p: any): void {
+  const got: unknown[] = [];
+  try {
+    for (const x of p) {
+      got.push(x);
+    }
+    console.log(what, got);
+  } catch (e) {
+    console.log(what, e instanceof TypeError, (e as Error).message, got);
+  }
+  try {
+    console.log(what, "spread", [...p]);
+  } catch (e) {
+    console.log(what, "spread", e instanceof TypeError, (e as Error).message);
+  }
+}
+
+walk("map", new Proxy(m, {}));
+walk("set", new Proxy(s, {}));
+walk("keys", new Proxy(m.keys(), {}));
+walk("values", new Proxy(s.values(), {}));
+walk("a proxy of a proxy", new Proxy(new Proxy(m, {}), {}));
+walk("another trap", new Proxy(s, { has: () => true }));
+walk("array", new Proxy([1, 2], {}));
+walk("no proxy", m);
+
+const asked: string[] = [];
+const own: any = new Proxy(m, {
+  get(target: any, key: any) {
+    asked.push(String(key));
+    return key === Symbol.iterator ? () => m.keys() : undefined;
+  },
+});
+walk("own iterator", own);
+walk("own iterator, behind a proxy", new Proxy(own, {}));
+console.log(asked);
+
+const called: any = new Proxy(m, {
+  get() {
+    return function (this: any) {
+      console.log("on the proxy", this !== undefined);
+      return m.values();
+    };
+  },
+});
+walk("a method with a this", called);
+
+const none: any = new Proxy(m, { get: () => 5 });
+try {
+  console.log([...none]);
+} catch (e) {
+  console.log("no method", e instanceof TypeError);
+}
+
+const failing: any = new Proxy(m, {
+  get() {
+    throw new RangeError("trap");
+  },
+});
+try {
+  for (const x of failing) {
+    console.log(x);
+  }
+} catch (e) {
+  console.log(String(e));
+}
+
+// A callback that may throw nothing: the loop in it adds no error to its type.
+const sorted = [3, 1, 2].sort((a, b) => {
+  const pair: any = [a, b];
+  let d = 0;
+  for (const n of pair) {
+    d = n - d;
+  }
+  return -d;
+});
+console.log(sorted);

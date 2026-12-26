@@ -32,10 +32,12 @@ mod added_defines;
 pub(crate) use added_defines::added_define_values;
 pub(crate) use made_classes::made_instances;
 mod casts;
+mod held_params;
 pub(crate) mod key_sources;
 mod made_classes;
 pub(crate) mod taken;
 pub(crate) use casts::{held_outside_casts, instantiated_casts};
+pub(crate) use held_params::instantiated_at;
 pub(crate) use key_sources::{conversions_and_keys, KeySources};
 
 /// A generic interface method called through an interface value or a bound, in unit `.0`: the
@@ -408,7 +410,12 @@ fn collect(cx: &mut Ctx) -> Vec<(DefId, Unit)> {
             callee: Callee::Intrinsic(Intrinsic::AnyTo),
             args,
         } => {
-            u.convs.push((e.ty, e.span));
+            // A `null` alone (`x!` of a `T | null`, for a `T` that holds one) is converted to no
+            // interface and no function (#6916).
+            let null = |a: &Expr| matches!(unwrap_to_dyn(a).kind, E::Lit(crate::hir::Lit::Null));
+            if !args.first().is_some_and(null) {
+                u.convs.push((e.ty, e.span));
+            }
             // Its value is in `held` too (the arm below).
             if let [a @ Expr {
                 kind: E::ToDyn { expr, .. },

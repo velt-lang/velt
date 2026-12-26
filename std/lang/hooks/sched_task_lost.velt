@@ -38,8 +38,8 @@
 // a finished one, on the task's own thread, and the task's park then sees the count as it is.
 //
 // Not covered, each left as it was:
-// - A root waiting in a combinator (`Promise.all`, a race with children), which keeps the
-//   awaiter's waker, or holding a promise that finished: the counts say a reference is left.
+// - A root holding a promise that finished: the counts say a reference is left. (One waiting in a
+//   combinator is found: sched_join_dead.velt.)
 // - A waker dropped without a wake after the task parked (a cleared timer): no poll follows.
 // - Two tasks that each wait for the other's join handle. (A chain does end: a task awaiting the
 //   handle of one parked that way keeps no waker there, `joinPollAs`, and is found in turn.)
@@ -270,7 +270,7 @@ function droppable(k: usize): bool {
 @noInline
 function checkListDead(k: usize, l: usize): void {
   const quiet = nd.STARTED | LISTED;
-  const busy = nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.CATCHES | nd.PANICKED | nd.ADOPTED;
+  const busy = nd.FINISHED | nd.RUNNING | nd.QUEUED | nc.LENDS | nd.PANICKED | nd.ADOPTED;
   let seen: usize = 0;
   let n = m.ld(k + t.T_LOST);
   while (n !== 0) {

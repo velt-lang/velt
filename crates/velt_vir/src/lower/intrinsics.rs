@@ -186,7 +186,9 @@ impl FnLower<'_, '_> {
                 }
                 match self.presence_place(f, &p) {
                     Some(fp) => Operand::Copy(fp),
-                    None => ice("`FieldPresent` of a field without a presence flag"),
+                    // Asked of a spread's source of a type no proxy or view is of, which sema
+                    // can't tell (`source_gives`): a field its type requires is there.
+                    None => Self::ctrue(),
                 }
             }
             (I::PrintErr, _) => self.print(2, args),
@@ -209,6 +211,7 @@ impl FnLower<'_, '_> {
                 self.push_throw_loc(&buf);
                 self.finish_text(buf, ty)
             }
+            (I::Uncaught, [e]) => self.uncaught_value(e),
             (I::TemplateToString, [a]) => self.stringify(a, ty, Fmt::Template),
             (I::StrConcat, [a, b]) => self.str_concat(a, b, ty),
             (I::StrLen, [a]) => {
@@ -400,6 +403,7 @@ impl FnLower<'_, '_> {
                 | I::ArrayPop
                 | I::ArraySwap
                 | I::ArrayRemove
+                | I::ArrayTake
                 | I::ArrayTruncate
                 | I::ArrayClearPair
                 | I::ArrayMove
@@ -506,7 +510,7 @@ impl FnLower<'_, '_> {
             (I::Truthy, [a]) => self.truthy_intrinsic(a),
             (I::IsNull, [a]) => self.null_intrinsic(a, false),
             (I::IsNullish, [a]) => self.null_intrinsic(a, true),
-            (I::LooseEq, [a, b]) => self.loose_eq_intrinsic(a, b),
+            (I::LooseEq, [a, b]) => self.compared(true, (a, b), |lw| lw.loose_eq_intrinsic(a, b)),
             (I::MayHoldPrimitive, [a]) => {
                 let t = self.sub(a.ty);
                 Operand::Const(crate::vir::Const::Bool(!self.cx.object_only(t)), Ty::Bool)
@@ -519,6 +523,9 @@ impl FnLower<'_, '_> {
             (I::AnySymbolField, [a, name]) => self.any_symbol_field(a, name),
             (I::AnyRecordSymbols, [a, like]) => self.any_record_symbols(a, like),
             (I::AnyProxyTarget, [a]) => self.any_proxy_target(a),
+            (I::AnyAccessor | I::AnyHasAccessor, [x, key, setter]) => {
+                self.any_accessor((x, key, setter), ty)
+            }
             (I::AnyZeroSign, [a]) => self.any_zero_sign(a),
             (I::NativeThreads, [library]) => self.native_threads(library, ty),
             (I::NoteStdUse, [name]) => {
@@ -567,7 +574,10 @@ impl FnLower<'_, '_> {
             (I::AnySetIndex, [o, i, v]) => self.any_set(o, i, v, true, ty),
             (I::AnyHas, [o, k]) => self.any_has(o, k, None),
             (I::AnyHas, [o, k, kind]) => self.any_has(o, k, Some(kind)),
-            (I::AnyDelete, [o, k]) => self.any_delete(o, k),
+            (I::AnyDelete, [o, k, refuses]) => {
+                let refuses = matches!(refuses.kind, hir::ExprKind::Lit(hir::Lit::Bool(true)));
+                self.any_delete(o, k, refuses)
+            }
             (I::AnyPromise, [x]) => self.any_promise(x, ty),
             (I::AnyIsPromise, [_, ..]) => self.any_is_promise(args),
             (I::Identity, [x]) => self.identity_of(x),
@@ -631,8 +641,10 @@ impl FnLower<'_, '_> {
             (I::Same, [a, b]) => {
                 self.check_set_identity(a.ty, a.span.to(b.span));
                 let t = self.sub(a.ty);
-                let (pa, pb) = self.two_places(a, b);
-                self.same_values(&pa, &pb, t)
+                self.compared(true, (a, b), |lw| {
+                    let (pa, pb) = lw.two_places(a, b);
+                    lw.same_values(&pa, &pb, t)
+                })
             }
             (I::IncludesEq, [a, b]) => {
                 self.check_set_identity(a.ty, a.span.to(b.span));
@@ -649,8 +661,10 @@ impl FnLower<'_, '_> {
             (I::SameValue, [a, b]) => {
                 self.check_set_identity(a.ty, a.span.to(b.span));
                 let t = self.sub(a.ty);
-                let (pa, pb) = self.two_places(a, b);
-                self.same_value_values(&pa, &pb, t)
+                self.compared(true, (a, b), |lw| {
+                    let (pa, pb) = lw.two_places(a, b);
+                    lw.same_value_values(&pa, &pb, t)
+                })
             }
             (I::Hash, [a]) => {
                 let t = self.sub(a.ty);
@@ -671,6 +685,7 @@ impl FnLower<'_, '_> {
                 I::Spawn
                 | I::SpawnHandled
                 | I::PromiseLazy
+                | I::PromisesHandled
                 | I::Sleep
                 | I::YieldNow
                 | I::PromiseAll

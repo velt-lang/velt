@@ -1,5 +1,5 @@
 //! The errors of the rewrite ([`super`]): the capturing nested functions it keeps as declarations
-//! (recursion it doesn't cover, a use before a captured local), and the decorated ones it refuses.
+//! (recursion it doesn't cover), and the decorated ones it refuses.
 
 use velt_common::{Diagnostic, Span};
 
@@ -48,19 +48,6 @@ impl Rw {
             )
             .with_note("a function declared inside another that uses its locals is compiled as a closure, which a decorator would not reach")
             .with_note("declare it at the top level of its module, passing what it uses as parameters, or leave the decorator out"),
-        );
-    }
-
-    pub(super) fn report_early_use(&mut self, c: &Cand, var: &str) {
-        self.diags.push(
-            Diagnostic::error(
-                format!(
-                    "`{}` is used before `{var}`, a local it uses, is declared: not supported yet",
-                    c.name.name
-                ),
-                c.name.span,
-            )
-            .with_note("JS allows this when the function runs after `{var}` is set; declare `{var}` before the first use of the function".replace("{var}", var)),
         );
     }
 }

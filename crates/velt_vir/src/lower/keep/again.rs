@@ -1,0 +1,289 @@
+//! Asking again (#5249): the question a function asked in an earlier build, in this program. A
+//! version of a function kept from that build stands for it where every answer is the same.
+//!
+//! A question is what record.rs noted: what was asked, by name, and about what. The table here
+//! has them all; one it doesn't have, or about something this program hasn't, has no answer, and
+//! the function is lowered. The program's answers are not noted for anyone here.
+
+use velt_common::std_hooks::{Hook, HOOKS};
+use velt_sema::hir::{DefId, TyId};
+
+use super::unsay::Unsay;
+use crate::lower::program::Numbered;
+use crate::lower::quiet::Quiet;
+use crate::lower::record::{stored_def, Said, Say};
+use crate::lower::scope_stores::say_scopes;
+use crate::lower::{Cx, FnLower};
+
+/// The table: `name: |arguments| answer`, where `cx` is the program and `lw` a function of it that
+/// has no code.
+macro_rules! questions {
+    ($cx:ident, $what:ident, $of:ident;
+     $($name:ident: |$($arg:pat_param),*| $($ty:ty),* => $answer:expr;)*) => {
+        match $what {
+            $(stringify!($name) => {
+                #[allow(unused_parens)]
+                let ($($arg),*) = <($($ty),*) as Unsay>::unsay($of)?;
+                Some($answer.say())
+            })*
+            _ => None,
+        }
+    };
+}
+
+/// Questions whose answer the pass may still change: asked again each time.
+pub(super) const CHANGING: [&str; 4] =
+    ["by_ref_param", "closure_parent", "rest_closure", "sketches"];
+
+/// How the questions of one pass did when asked again, for the test of the table
+/// (`VELT_ASKED_AGAIN`).
+#[derive(Default)]
+pub(in crate::lower) struct Again {
+    /// Per question kind: asked, without an answer, with another one.
+    kinds: rustc_hash::FxHashMap<&'static str, [usize; 3]>,
+    /// Some of those with another answer.
+    pub wrong: Vec<String>,
+}
+
+impl std::fmt::Display for Again {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut kinds: Vec<_> = self.kinds.iter().collect();
+        kinds.sort();
+        for (what, [all, none, wrong]) in kinds {
+            writeln!(f, "again {what} {all} {none} {wrong}")?;
+        }
+        self.wrong
+            .iter()
+            .try_for_each(|w| writeln!(f, "again-wrong {w}"))
+    }
+}
+
+impl<'h> Cx<'h> {
+    /// Asks every question of `asked` again.
+    pub(in crate::lower) fn check_again(
+        &mut self,
+        asked: &rustc_hash::FxHashMap<crate::lower::FuncId, crate::lower::record::Asked>,
+    ) -> Again {
+        let mut out = Again::default();
+        let mut seen = rustc_hash::FxHashSet::default();
+        let all = asked.values().filter(|a| a.own.is_none());
+        for (what, of, is) in all.flat_map(|a| &a.questions) {
+            if !seen.insert((*what, of, is)) {
+                continue;
+            }
+            let now = self.ask_again(what, of);
+            let n = out.kinds.entry(what).or_default();
+            n[0] += 1;
+            match now {
+                Some(now) if now == *is || CHANGING.contains(what) => {}
+                Some(now) => {
+                    n[2] += 1;
+                    if n[2] <= 5 {
+                        let mut text = format!("{what} ");
+                        self.spell_said(of, &mut text);
+                        text.push_str(": ");
+                        self.spell_said(is, &mut text);
+                        text.push_str(" now ");
+                        self.spell_said(&now, &mut text);
+                        out.wrong.push(text);
+                    }
+                }
+                None => n[1] += 1,
+            }
+        }
+        out
+    }
+
+    /// The answer to `what` about `of` in this program.
+    pub(in crate::lower) fn ask_again(&mut self, what: &str, of: &Said) -> Option<Said> {
+        match (what, of) {
+            ("def", Said::Def(d)) => return Some(Said::Content(*d, false)),
+            ("body", Said::Def(d)) => return Some(Said::Content(*d, true)),
+            // That it is here is the answer.
+            ("imp", _) => return Some(().say()),
+            ("dyn_members_known", _) => return Some(self.hir.dyn_members().is_some().say()),
+            ("module_state", _) => return Some(self.hir.module_state().is_some().say()),
+            ("hooks_demanded", _) => {
+                return Some(self.hir.hooks_demanded().contains(usize::unsay(of)?).say())
+            }
+            ("impls_of", Said::Def(d)) => {
+                let all = self.impls_of(*d);
+                return Some(Said::List(all.iter().map(|&i| Said::Imp(i)).collect()));
+            }
+            ("scope_stores", _) => {
+                let (def, targs) = <(DefId, Vec<TyId>)>::unsay(of)?;
+                return Some(say_scopes(&self.scopes_of(def, &targs)));
+            }
+            ("hook", _) => return Some(self.hook_declared(hook_named(of)?).say()),
+            ("ffi_hook", _) => {
+                return Some(self.prelude_def(&String::unsay(of)?)?.say());
+            }
+            ("static_atomic", Said::Def(d)) => {
+                let stored = self.lw().is_static_atomic(*d);
+                return Some(stored_def(*d, stored));
+            }
+            ("table_data", Said::Def(d)) => {
+                let stored = self.lw().has_table_data(*d);
+                return Some(stored_def(*d, stored));
+            }
+            ("number", _) => {
+                let (kind, id) = match of {
+                    Said::Ty(t) => (Numbered::Type, t.0),
+                    Said::Def(d) => (Numbered::Def, d.0),
+                    _ => return None,
+                };
+                return Some(self.number_of(kind, id).say());
+            }
+            ("entry", Said::Def(d)) => return Some(self.hir.is_entry(*d).say()),
+            _ => {}
+        }
+        if let Some(a) = self.boxing.ask_field(what, of) {
+            return Some(a);
+        }
+        if let Some(a) = self.hir.ask_table(what, of) {
+            return Some(a);
+        }
+        self.ask_method(what, of)
+    }
+
+    fn ask_method(&mut self, what: &str, of: &Said) -> Option<Said> {
+        let cx = self;
+        questions! { cx, what, of;
+            adopt: |p| TyId => cx.adopt_agg(p);
+            align: |d| DefId => cx.align_of(d);
+            all_state: |t| TyId => cx.all_state_agg(t);
+            bound_holds: |i, ts, t| DefId, Vec<TyId>, TyId => cx.bound_holds(i, ts, t);
+            by_ref_param: |d, ts| DefId, Vec<TyId> => cx.by_ref_param(d, &ts);
+            canon: |t| TyId => cx.canon(t);
+            closure_parent: |d| DefId => cx.closure_parent(d);
+            cycle_class: |d| DefId => cx.cycle_root(d);
+            cycle_facts: |()| () => cx.cycle_facts;
+            cycle_roots: |()| () => cx.lw().cycle_roots();
+            has_cycle_roots: |()| () => cx.lw().has_cycle_roots();
+            traces_any: |()| () => cx.traces_any();
+            never_taken: |()| () => cx.lw().never_taken();
+            cpu_check: |d| DefId => cx.cpu_check(d);
+            debug_info: |()| () => cx.debug.is_some();
+            entry_no_steps: |()| () => cx.entry_takes_no_steps();
+            has_primitives: |()| () => cx.has_primitives();
+            no_await_steps: |()| () => cx.takes_no_steps();
+            primitive_below: |d| DefId => cx.primitive_below(d);
+            rest_closure: |d| DefId => cx.rest_closure(d);
+            sketches: |()| () => cx.sketches();
+            spelling: |t| TyId => cx.spell_type(t);
+            c_agg: |t| TyId => cx.lw().agg_of(t);
+            class_id_word: |t, i| TyId, bool => cx.class_id_word(t, i);
+            class_key: |d| DefId => cx.class_key(d);
+            class_record: |d| DefId => cx.class_record(d);
+            cold: |d| DefId => cx.is_rare(d);
+            disposed_link_slot: |d| DefId => cx.disposed_link_slot(d);
+            drop_may_dispose: |t| TyId => cx.drop_may_dispose(t);
+            drops_dispose: |t| TyId => cx.drops_dispose(t);
+            dyn_members_of: |d| DefId => cx.lw().dyn_members_of(d);
+            dyn_modes: |d, slot| DefId, u32 => cx.dyn_modes(d, slot);
+            env: |d, ts| DefId, Vec<TyId> => cx.env_agg(d, &ts);
+            field_assigned: |d, i| DefId, u32 => cx.place_names_field(d, i);
+            hook_writes: |()| () => cx.hook_writes(false);
+            variable_hook_writes: |()| () => cx.hook_writes(true);
+            held_fn: |at| velt_common::Span => cx.held_fn_at(at);
+            narrow_identity: |()| () => cx.narrow_identity();
+            quiet: |d, level| DefId, u32 => cx.quiet_as(d, level_of(level)?);
+            stores: |of| Option<(DefId, Vec<TyId>)> => {
+                let (d, ts) = of?;
+                let callee = cx.callee_id(d, &ts);
+                cx.summary_of(callee)
+            };
+            value_params: |d, args| DefId, usize => cx.value_param_bits_of(d, args);
+            writes: |d| DefId => cx.fn_writes_of(d, false);
+            variable_writes: |d| DefId => cx.fn_writes_of(d, true);
+            ext_impl: |d, ts, t| DefId, Option<Vec<TyId>>, TyId => cx.ext_impl_for(d, ts.as_deref(), t);
+            extern_rejects: |t| TyId => cx.extern_rejects(t);
+            field_rewritten: |t, i| TyId, u32 => cx.field_rewritten(t, i);
+            field_written: |t, i, moves| TyId, u32, bool => cx.field_written_as(t, i, moves);
+            loose_may_write: |t, i| TyId, u32 => cx.loose_may_write(t, i);
+            fn_replaceable: |t| TyId => cx.fn_replaceable_in(t);
+            fn_view: |t| TyId => cx.fn_view(t);
+            foreign: |t| TyId => cx.foreign_ty(t);
+            frame: |d, ts| DefId, Vec<TyId> => cx.async_info(d, &ts);
+            generic_union_boxed: |d| DefId => cx.generic_union_boxed(d);
+            global: |n| String => cx.global_def(&n);
+            generated_body: |d, ts| DefId, Vec<TyId> => cx.generated_body(d, &ts);
+            has_adapters: |()| () => cx.has_adapters();
+            has_header: |d| DefId => cx.has_header(d);
+            has_lock_set: |()| () => cx.has_lock_set();
+            has_subclasses: |d| DefId => cx.has_subclasses(d);
+            held_fns: |()| () => cx.held_fns();
+            hidden_wrapper_env: |()| () => cx.hidden_wrapper_env_agg();
+            holds_mutex: |t, depth, atomic| TyId, u32, bool => cx.holds_mutex(t, depth, atomic);
+            inherits_clone: |t| TyId => cx.inherits_clone(t);
+            inline: |d| DefId => cx.inline_of(d);
+            json_error: |()| () => cx.json_error_def();
+            keeps_this: |d| DefId => cx.keeps_this(d);
+            key_order: |d| DefId => cx.key_order(d);
+            layout: |t| TyId => cx.value_agg(t);
+            literal_order: |at| velt_common::Span => cx.literal_entry(at);
+            module_hook: |n| String => cx.lw().module_hook_live(&n);
+            needs_drop: |t| TyId => cx.needs_drop(t);
+            tracked: |t| TyId => cx.tracked(t);
+            object: |t| TyId => cx.obj_agg(t);
+            own_clone: |t| TyId => cx.own_clone(t);
+            own_to_primitive: |t| TyId => cx.lw().own_to_primitive(t);
+            per_object: |d| DefId => cx.per_object(d);
+            prelude_error: |()| () => cx.prelude_error();
+            prelude_proxy_ty: |()| () => cx.prelude_proxy_ty();
+            reaches_fn: |t| TyId => cx.reaches_fn(t);
+            referring_closures: |t| TyId => cx.referring_closures(t);
+            refers: |t| TyId => cx.refers(t);
+            returns_lazy: |d| DefId => cx.returns_lazy(d);
+            settle: |t| TyId => cx.settle_agg(t);
+            shared_box: |t| TyId => cx.shared_box(t);
+            slot: |d| DefId => cx.lw().slot_of(d);
+            slot_reassigned: |d| DefId => cx.lw().slot_reassigned(d);
+            slot_target: |t| TyId => cx.slot_target(t);
+            std_def: |n| String => cx.prelude_def(&n);
+            std_module: |n| String => cx.std_module_loaded(&n);
+            subclass_text: |t, hint| TyId, bool => cx.lw().subclass_text(t, hint);
+            subclasses: |d| DefId => cx.subclasses(d);
+            tla_mark: |()| () => cx.tla_mark();
+            tracks_by_arg: |d| DefId => cx.tracks_by_arg(d);
+            tracks_caller: |d| DefId => cx.tracks_caller(d);
+            transparent: |d| DefId => cx.transparent(d);
+            type_error_def: |()| () => cx.lw().type_error_def();
+            unwind_pads: |()| () => cx.unwind_pads();
+            value_of_method: |d| DefId => cx.value_of_method(d);
+            view: |t, v| TyId, u32 => cx.view(t, v);
+            view_fn: |()| () => cx.view_fn();
+            walk_reenters: |t| TyId => cx.walk_reenters(t);
+            widen: |t| TyId => cx.widen_agg(t);
+            wrapper_env: |()| () => cx.wrapper_env_agg();
+            written_as_any: |t| TyId => cx.written_as_any(t);
+        }
+    }
+
+    /// A function without code, for what only a function asks.
+    fn lw(&mut self) -> FnLower<'_, 'h> {
+        FnLower::bare(self, vec![])
+    }
+}
+
+fn level_of(level: u32) -> Option<Quiet> {
+    [Quiet::Strict, Quiet::Borrows]
+        .into_iter()
+        .find(|q| *q as u32 == level)
+}
+
+/// The std hook `of` names.
+fn hook_named(of: &Said) -> Option<&'static Hook> {
+    let name = String::unsay(of)?;
+    HOOKS.iter().find(|h| h.name == name)
+}
+
+/// Prints how the questions of the pass do when asked again, where `VELT_ASKED_AGAIN` asks for it.
+pub(in crate::lower) fn report(
+    cx: &mut Cx,
+    asked: &rustc_hash::FxHashMap<crate::lower::FuncId, crate::lower::record::Asked>,
+) {
+    if std::env::var_os("VELT_ASKED_AGAIN").is_some() {
+        eprint!("{}", cx.check_again(asked));
+    }
+}
