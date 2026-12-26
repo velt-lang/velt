@@ -91,7 +91,10 @@ impl Ctx<'_> {
             };
             let known = made.made.contains(&(imp.ty, iface, args.to_vec()));
             // (A literal whose methods use `this` is an object of a class of its own.)
-            if known {
+            // One made by a check that was undone (an argument tried for each overload) has no value,
+            // and its members have no code any more: the check that counts made another.
+            let gone = |m: &DefId| self.rec.orphans.contains(m);
+            if known || imp.methods.iter().any(gone) {
                 continue;
             }
             if let Some(slots) = self.literal_slots(d, &imp, iface, args) {
