@@ -1,0 +1,28 @@
+Error: out { [cause]: TypeError: in }
+Error: out { [cause]: 's' }
+Error: out { [cause]: { a: 1 } }
+Error: out { [cause]: null }
+Error: out { [cause]: Coded [Error]: in { code: 7 } }
+Error: 1 {
+  [cause]: Error: 2 { [cause]: Error: 3 { [cause]: [Error] } }
+}
+{ a: { b: { c: [Error] } } }
+Own [Error]: own { cause: 'field' }
+AggregateError: all {
+  [errors]: [ Error: a, Coded [Error]: b { code: 7 } ]
+}
+AggregateError: none { [errors]: [] }
+AggregateError: both { [cause]: 'c', [errors]: [ 1, 'two' ] }
+{ x: { y: AggregateError: nested { [errors]: [Array] } } }
+<ref *1> Node [Error]: cyc { next: [Circular *1] }
+<ref *1> { n: 1, e: Error: self { [cause]: [Circular *1] } }
+[ <ref *1> Error: self { [cause]: { n: 1, e: [Circular *1] } } ]
+Error: none Wrapped [Error]: w { step: 1, [cause]: Error: in }
+TypeError: t TypeError: t
+Wrapped [Error]: second {
+  step: 1,
+  [cause]: Coded [Error]: first { code: 7 }
+}
+Getter [Error]: g read
+Coded [Error]: later { code: 7, cause: Error: why }
+Error: again { [cause]: 2 }

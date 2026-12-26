@@ -22,7 +22,9 @@ pub(crate) fn stub_unreached(cx: &mut Ctx) -> FxHashSet<DefId> {
     };
     for i in 0..cx.info.len() {
         let d = DefId(i as u32);
-        if i < unit && cx.unit_sums.places[i].0 != crate::units::kind::GLOBAL {
+        if i < unit
+            && (cx.unit_sums.places.get(i)).is_some_and(|p| p.0 != crate::units::kind::GLOBAL)
+        {
             continue;
         }
         if cx.defs.holds(i) || !deferred(cx, d) {

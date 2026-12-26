@@ -6,6 +6,7 @@ use rustc_hash::FxHashSet;
 use velt_sema::hir::{self, TyId, TyKind};
 
 use super::Cx;
+use crate::lower::record::Overview;
 
 impl Cx<'_> {
     /// Does a drop of a value of `t` run no code of the program's: no class (a `[Symbol.dispose]`
@@ -21,17 +22,17 @@ impl Cx<'_> {
     /// a generator of the program's? Such code may read or change the container the value is
     /// dropped from.
     pub(super) fn drop_may_dispose(&mut self, t: TyId) -> bool {
-        super::record::answer("drop_may_dispose", t, || self.find_drop_may_dispose(t))
+        super::record::answer("drop_may_dispose", t, |o| self.find_drop_may_dispose(t, o))
     }
 
-    fn find_drop_may_dispose(&mut self, t: TyId) -> bool {
+    fn find_drop_may_dispose(&mut self, t: TyId, o: Overview<'_>) -> bool {
         if !self.needs_drop(t) {
             return false;
         }
         let any = match self.program_disposes {
             Some(any) => any,
             None => {
-                let any = self.program_has_dispose();
+                let any = self.program_has_dispose(o);
                 self.program_disposes = Some(any);
                 any
             }
@@ -110,8 +111,8 @@ impl Cx<'_> {
     }
 
     /// Has the program a class or struct whose drop runs such code, or a generator?
-    fn program_has_dispose(&self) -> bool {
-        (self.hir.all_defs().iter().enumerate()).any(|(i, d)| match d {
+    fn program_has_dispose(&self, o: Overview<'_>) -> bool {
+        (self.hir.all_defs(o).iter().enumerate()).any(|(i, d)| match d {
             hir::Def::Adt(_) => self.disposes(hir::DefId(i as u32)),
             hir::Def::Fn(f) => f.is_generator && !self.in_std(f),
             _ => false,

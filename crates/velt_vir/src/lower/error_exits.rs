@@ -310,7 +310,8 @@ impl FnLower<'_, '_> {
 
     /// What the link dropping `d` depends on.
     fn link_key(&self, d: &DropEntry) -> String {
-        let mut key = self.entry_key(d);
+        let mut key = String::new();
+        self.entry_key(d, &mut key);
         if let DropEntry::Temp(p, _) = d {
             // A function value's temporary may be held by its environment alone (callee.rs).
             if let Some(env) = self.held_fns.get(&p.local) {

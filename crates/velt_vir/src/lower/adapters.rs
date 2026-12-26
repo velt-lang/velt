@@ -14,6 +14,7 @@ use velt_sema::iteration_wrappers::ITERATION_WRAPPERS;
 
 use super::operand::proj;
 use super::{cint, Cx, FnLower};
+use crate::lower::record::Overview;
 use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Ty};
 
 /// The class id word of an adapter's table: the value it wraps says what the object is.
@@ -48,10 +49,10 @@ impl Cx<'_> {
 
     /// Does the program convert an interface value to another instance of its interface?
     pub(super) fn has_adapters(&mut self) -> bool {
-        crate::lower::record::answer("has_adapters", (), || self.find_has_adapters())
+        crate::lower::record::answer("has_adapters", (), |o| self.find_has_adapters(o))
     }
 
-    fn find_has_adapters(&mut self) -> bool {
+    fn find_has_adapters(&mut self, o: Overview<'_>) -> bool {
         if let Some(b) = self.lay.adapters {
             return b;
         }
@@ -60,8 +61,8 @@ impl Cx<'_> {
             TyKind::Adt(d, _) => self.adt_def(d).kind == AdtKind::Class,
             _ => false,
         };
-        let b = (self.hir.all_impls().iter()).any(|i| self.is_adapter(i.ty) && !class(i.ty))
-            || (self.hir.counted_objects().all().iter()).any(|&t| class(t) && self.is_adapter(t));
+        let b = (self.hir.all_impls(o).iter()).any(|i| self.is_adapter(i.ty) && !class(i.ty))
+            || (self.hir.counted_objects().all(o).iter()).any(|&t| class(t) && self.is_adapter(t));
         self.lay.adapters = Some(b);
         b
     }
@@ -71,7 +72,9 @@ impl Cx<'_> {
     fn note_wrapped_identity(&mut self) {
         let wrapped: Vec<TyId> = self
             .hir
-            .all_impls()
+            .all_impls(crate::lower::record::never_kept(
+                "the interfaces adapters wrap",
+            ))
             .iter()
             .filter(|i| self.is_adapter(i.ty))
             .filter_map(|i| match self.kind(i.ty) {

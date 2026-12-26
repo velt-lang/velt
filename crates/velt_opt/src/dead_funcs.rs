@@ -3,18 +3,29 @@
 //! conservatively even if the static is unused) are deleted, and `FuncId`s renumbered.
 //! Inlining leaves many of these behind (called-once helpers, fully inlined getters).
 
-use velt_vir::vir::{
-    Callee, Const, ExternId, FuncId, Function, Linkage, Operand, Program, Terminator,
-};
+use velt_vir::notes::{FnNotes, Noted};
+use velt_vir::vir::{Callee, Const, FuncId, Linkage, Operand, Program, Terminator};
 
-use crate::callgraph::{address_refs, direct_calls, static_refs};
+use crate::callgraph::static_refs;
 use crate::visit::{stmt_operands_mut, term_operands_mut};
 
 /// Remove unreachable internal functions; returns whether any were removed.
 pub(crate) fn run(program: &mut Program) -> bool {
     let live = live_functions(program);
+    remove(program, live).is_some()
+}
+
+/// [`run`] of a program whose functions' code is gone, by their `notes`. The new number of each
+/// function (`None`: removed), if any was removed.
+pub(crate) fn run_noted(program: &mut Program, notes: &[FnNotes]) -> Option<Vec<Option<FuncId>>> {
+    let live = live_by(program, notes);
+    remove(program, live)
+}
+
+/// Remove the functions that aren't `live`; the new numbers if there are any.
+fn remove(program: &mut Program, live: Vec<bool>) -> Option<Vec<Option<FuncId>>> {
     if live.iter().all(|&l| l) {
-        return false;
+        return None;
     }
     let mut remap = vec![None; live.len()];
     let mut next = 0u32;
@@ -58,7 +69,7 @@ pub(crate) fn run(program: &mut Program) -> bool {
             }
         }
     }
-    true
+    Some(remap)
 }
 
 fn renumber_operand(op: &mut Operand, new_id: &impl Fn(FuncId) -> FuncId) {
@@ -71,6 +82,10 @@ fn renumber_operand(op: &mut Operand, new_id: &impl Fn(FuncId) -> FuncId) {
 /// reaches std's hook for it too, which takes the call's place at the end (`heap_calls`), and one
 /// calling std's `endProcess` reaches `heapExit` where the program has it.
 pub(crate) fn live_functions(program: &Program) -> Vec<bool> {
+    live_by(program, &program.funcs[..])
+}
+
+fn live_by(program: &Program, notes: &(impl Noted + ?Sized)) -> Vec<bool> {
     let heap = crate::heap_calls::pairs(program);
     let exit = crate::heap_calls::exit_pair(program);
     let n = program.funcs.len();
@@ -89,19 +104,15 @@ pub(crate) fn live_functions(program: &Program) -> Vec<bool> {
         live[i] = true;
     }
     while let Some(i) = work.pop() {
-        let f = &program.funcs[i];
+        let notes = notes.notes(FuncId(i as u32));
         let hooks = heap
             .iter()
-            .filter(|(e, _)| calls_extern(f, *e))
+            .filter(|(e, _)| notes.extern_calls.contains(e))
             .map(|&(_, h)| h);
         let check = exit
-            .filter(|&(x, _)| direct_calls(f).any(|c| c == x))
+            .filter(|(x, _)| notes.calls.contains(x))
             .map(|(_, c)| c);
-        for id in direct_calls(f)
-            .chain(address_refs(f))
-            .chain(hooks)
-            .chain(check)
-        {
+        for id in notes.functions().chain(hooks).chain(check) {
             let j = id.0 as usize;
             if j < n && !live[j] {
                 live[j] = true;
@@ -110,13 +121,6 @@ pub(crate) fn live_functions(program: &Program) -> Vec<bool> {
         }
     }
     live
-}
-
-/// Whether `f` calls the extern `e`.
-fn calls_extern(f: &Function, e: ExternId) -> bool {
-    f.blocks
-        .iter()
-        .any(|b| matches!(b.term, Terminator::Call { callee: Callee::Extern(x), .. } if x == e))
 }
 
 #[cfg(test)]

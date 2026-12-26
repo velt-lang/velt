@@ -97,7 +97,7 @@ fn main_stub() -> Function {
         locals: vec![LocalDecl::new(Ty::I32, None)],
         blocks: vec![BasicBlock {
             stmts: vec![],
-            term: Terminator::Return(Operand::Const(Const::Int(0), Ty::I32)),
+            term: Terminator::Return(Operand::Const(Const::int(0), Ty::I32)),
         }],
         ..Function::new("velt_main".into(), vec![], Ty::I32, Linkage::Export)
     }

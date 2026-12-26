@@ -56,7 +56,7 @@ impl Ctx<'_> {
             return vec![];
         }
         let mut out: Vec<TyId> = vec![];
-        for m in &self.impls {
+        for m in self.impls.iter().filter(|m| self.loads_impl(m)) {
             let object = |t: TyId| self.literal_struct(t) || self.is_object_type(t);
             let known = m.generics == 0 && !out.contains(&m.ty) && object(m.ty);
             if known && (ifaces.iter()).any(|&i| self.extends_or_is_iface(m.iface, i, 0)) {
@@ -101,7 +101,7 @@ impl Ctx<'_> {
             };
             let types = made.entry(f).or_insert_with(|| {
                 let mut types: FxHashSet<TyId> = (self.impls.iter())
-                    .filter(|m| self.extends_or_is_iface(m.iface, i, 0))
+                    .filter(|m| self.extends_or_is_iface(m.iface, i, 0) && self.loads_impl(m))
                     .map(|m| m.ty)
                     .collect();
                 types.extend(self.literal_object(f));
@@ -284,31 +284,44 @@ impl Ctx<'_> {
     /// Is `name` a getter without a setter of class `t`, or of the literal with accessors that
     /// makes objects of type `t`? A write to it is a `TypeError`.
     pub(crate) fn getter_alone(&mut self, t: TyId, name: &str) -> bool {
+        self.accessors_of(t, name) == (true, false)
+    }
+
+    /// Is `name` a getter of class `t`, or of the literal with accessors whose hidden struct is `t`?
+    pub(crate) fn has_getter(&mut self, t: TyId, name: &str) -> bool {
+        self.accessors_of(t, name).0
+    }
+
+    /// Has it a getter `name`, and a setter?
+    fn accessors_of(&mut self, t: TyId, name: &str) -> (bool, bool) {
         let TyKind::Adt(d, _) = self.ty.kind(t) else {
-            return false;
+            return (false, false);
         };
         let d = *d;
         if self.view_class(t) {
             let field = |a: &crate::defs::AdtInfo| a.fields.iter().any(|f| f.name == name);
-            return !self.adt(d).is_some_and(field)
-                && (self.class_members(t).iter())
-                    .any(|m| m.0 == name && m.1.is_some() && m.2.is_none());
+            if self.adt(d).is_some_and(field) {
+                return (false, false);
+            }
+            let members = self.class_members(t);
+            let own = members.iter().find(|m| m.0 == name);
+            return own.map_or((false, false), |m| (m.1.is_some(), m.2.is_some()));
         }
         let d = &d;
         if !self.literal_structs.contains(d) {
-            return false;
+            return (false, false);
         }
         let iface = (self.adt(*d))
             .and_then(|a| a.implements.first())
             .and_then(|b| self.iface(b.iface));
-        iface.is_some_and(|i| {
+        iface.map_or((false, false), |i| {
             let has = |setter: bool| {
                 (i.methods.iter()).any(|m| match m.name.strip_prefix("set ") {
                     Some(n) => setter && n == name,
                     None => !setter && m.is_getter && m.name == name,
                 })
             };
-            has(false) && !has(true)
+            (has(false), has(true))
         })
     }
 
@@ -330,7 +343,7 @@ impl Ctx<'_> {
             let held: Vec<TyId> = held.into_iter().map(|f| self.subst(f, &args)).collect();
             return held.into_iter().any(|f| match *self.ty.kind(f) {
                 TyKind::FnPtr { throws, .. } => self.may_throw(throws),
-                TyKind::Closure(c) => self.fn_throws(c).is_some_and(|e| self.may_throw(e)),
+                TyKind::Closure(c) => self.accessor_fn_throws(c),
                 _ => false,
             });
         }
@@ -352,7 +365,7 @@ impl Ctx<'_> {
                 .collect();
             let field = a.fields.iter().any(|f| f.name == name);
             for &f in &defs {
-                if self.fn_throws(f).is_some_and(|e| self.may_throw(e)) {
+                if self.accessor_fn_throws(f) {
                     return true;
                 }
             }
@@ -361,6 +374,16 @@ impl Ctx<'_> {
             }
         }
         false
+    }
+
+    /// May `f`, an accessor, throw? Before the throws of the program's functions are inferred
+    /// (`view_refusal/early.rs`), by what its body and those it calls throw as they were checked.
+    fn accessor_fn_throws(&mut self, f: DefId) -> bool {
+        let throws = match self.views_early.asking() {
+            true => crate::throws::throws_now(self, f, &[]),
+            false => self.fn_throws(f),
+        };
+        throws.is_some_and(|e| self.may_throw(e))
     }
 
     /// Is `e`, an error type, one that may hold an error? Not `never`, nor the error set of a

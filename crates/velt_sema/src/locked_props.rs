@@ -87,7 +87,7 @@ fn holds(cx: &Ctx, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
                 return true;
             }
             let imps: Vec<TyId> = (cx.impls.iter())
-                .filter(|x| x.iface == i)
+                .filter(|x| x.iface == i && cx.loads_impl(x))
                 .map(|x| x.ty)
                 .collect();
             imps.is_empty() || imps.into_iter().any(|x| holds(cx, x, seen))
@@ -191,7 +191,7 @@ impl Dispatch {
             }
         }
         let mut impls: FxHashMap<DefId, Vec<usize>> = FxHashMap::default();
-        for (i, imp) in cx.impls.iter().enumerate() {
+        for (i, imp) in (cx.impls.iter().enumerate()).filter(|(_, x)| cx.loads_impl(x)) {
             impls.entry(imp.iface).or_default().push(i);
         }
         Dispatch { virtuals, impls }
@@ -384,7 +384,7 @@ fn slots(cx: &Ctx, t: TyId, p: &mut Proxiable, seen: &mut FxHashSet<TyId>) {
         }
         TyKind::Dyn(i, _) if cx.dynamic(t).is_none() => {
             let imps: Vec<TyId> = (cx.impls.iter())
-                .filter(|x| x.iface == i)
+                .filter(|x| x.iface == i && cx.loads_impl(x))
                 .map(|x| x.ty)
                 .collect();
             for x in imps {

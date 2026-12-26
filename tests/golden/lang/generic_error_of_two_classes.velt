@@ -1,0 +1,115 @@
+// A type parameter `E extends Error` that stands for two error classes (`A | B`, a callback that
+// throws either): the caught error is read, called, passed on and rethrown as an `Error` (#6956).
+
+class A extends Error {
+  code = 1;
+}
+
+class B extends Error {
+  hint = "try later";
+  override toString(): string {
+    return `B says ${this.message}`;
+  }
+}
+
+function text(e: Error): string {
+  return `${e.name}/${e.message}`;
+}
+
+function read<E extends Error>(f: () => void throws E): string {
+  try {
+    f();
+  } catch (e) {
+    return `${e.message} ${e.name} ${e.toString()}`;
+  }
+  return "none";
+}
+
+function assigned<E extends Error>(f: () => void throws E): string {
+  try {
+    f();
+  } catch (e) {
+    const x: Error = e;
+    const kept: Error[] = [x, e];
+    return `${x.message} ${text(e)} ${kept.length} ${kept[0] === kept[1]}`;
+  }
+  return "none";
+}
+
+function kinds<E extends Error>(f: () => void throws E): string {
+  try {
+    f();
+  } catch (e) {
+    const x: Error = e;
+    if (x instanceof A) {
+      return `A ${x.code}`;
+    }
+    if (x instanceof B) {
+      return `B ${x.hint}`;
+    }
+  }
+  return "other";
+}
+
+function held<E extends Error>(f: () => void throws E): Error | null {
+  let last: Error | null = null;
+  for (let i = 0; i < 3; i++) {
+    try {
+      f();
+    } catch (e) {
+      last = e;
+    }
+  }
+  return last;
+}
+
+function again<E extends Error>(f: () => void throws E): void throws E {
+  try {
+    f();
+  } catch (e) {
+    e.message += "!";
+    throw e;
+  }
+}
+
+async function later<T, E extends Error>(f: () => Promise<T, E>): Promise<string> {
+  try {
+    await f();
+  } catch (e) {
+    return text(e);
+  }
+  return "none";
+}
+
+let n = 0;
+const either = (): void => {
+  n += 1;
+  if (n % 2 === 0) {
+    throw new A(`a${n}`);
+  }
+  throw new B(`b${n}`);
+};
+
+console.log(read(either), "|", read(either));
+console.log(assigned(either), "|", assigned(either));
+console.log(kinds(either), "|", kinds(either));
+console.log(held(either)?.message);
+for (let i = 0; i < 2; i++) {
+  try {
+    again(either);
+  } catch (e) {
+    console.log(text(e as Error), e instanceof A, e instanceof B);
+  }
+}
+const work = async (): Promise<number> => {
+  await null;
+  either();
+  return 1;
+};
+console.log(await later(work), await later(work));
+console.log(
+  read(() => {}),
+  read(() => {
+    throw new A("only");
+  }),
+);
