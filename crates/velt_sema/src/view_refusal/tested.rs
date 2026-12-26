@@ -36,7 +36,7 @@ pub(super) struct Tested {
     /// Those of the pair looked at.
     here: Vec<(TyId, TyId, String)>,
     /// Those of the accepted ones.
-    pub found: Vec<(TyId, TyId, String)>,
+    found: Vec<(TyId, TyId, String)>,
     /// What was asked of the casts (`Ctx::casts_unseen`), and the casts that stay copies.
     casts: UnseenCasts,
     copies: Vec<(Span, TyId)>,
@@ -74,9 +74,16 @@ impl Tested {
         let here = std::mem::take(&mut self.here);
         if accepted {
             self.found.extend(here);
-            self.found.sort_unstable();
-            self.found.dedup();
         }
+    }
+}
+
+impl Tested {
+    /// The writes of the accepted pairs, once all are looked at.
+    pub(super) fn all(mut self) -> Vec<(TyId, TyId, String)> {
+        self.found.sort_unstable();
+        self.found.dedup();
+        self.found
     }
 }
 
