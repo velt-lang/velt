@@ -411,6 +411,8 @@ with_outside_hooks! {
     sched_finish => lang_hooks_sched, "schedFinish", sig((i32) -> void), lowered, prebuilt;
     /// A boxed promise of an initial state: `(poll, drop, state, size, align)`, lazy.
     sched_box => lang_hooks_sched, "schedBox", sig((usize, usize, usize, u64, u64) -> usize), lowered, prebuilt;
+    /// Does a lazy promise await what the task that made it runs (`schedBox`'s mark)?
+    sched_stays => lang_hooks_sched, "schedPromiseStays", sig((usize) -> bool), lowered, prebuilt;
     /// A promise started now (`(f, result_drop, rejecting)`), and one its owner gives up
     /// without cancelling it (`(f, quiet_drop)`).
     sched_start => lang_hooks_sched, "schedStart", sig((usize, usize, bool) -> void), lowered, prebuilt;
@@ -677,8 +679,6 @@ with_outside_hooks! {
     /// `JSON.stringify` of a proxy held as `any`, from std/encoding/json/any.velt's `writeJsonAny`.
     json_write_proxy => lang_hooks_proxy_json, "jsonWriteProxy", sig((&mut StringBuilder, move any) -> bool);
     deep_eq_proxy => lang_hooks_proxy_equal, "deepEqProxy", sig((&any, &any, bool) -> bool);
-    /// The target of a proxy, or the value itself (`Object.getPrototypeOf`, `object_prototypes.rs`).
-    proxy_target_of => lang_hooks_proxy_equal, "proxyTargetOf", sig((move any) -> any);
     /// `delete o.k` / `delete o[k]` of an `any`: a proxy's `deleteProperty` trap (`proxy.rs`).
     any_delete_proxy => lang_hooks_proxy_delete, "anyDeleteProxy", sig((&any, &any) -> bool);
     /// `delete o.k` / `delete o[k]` of an `any` that may be a proxy, strict code: `""`, or the
@@ -709,6 +709,9 @@ with_outside_hooks! {
     proxy_iterable => lang_hooks_proxy_walk, "proxyIterable", sig((move any) -> any throws TypeError);
     /// The same where an error has nowhere to go: it ends the process as uncaught.
     proxy_iterable_uncaught => lang_hooks_proxy_walk, "proxyIterableUncaught", sig((move any) -> any);
+    /// The target of a proxy, or the value itself (`Object.getPrototypeOf`, `object_prototypes.rs`):
+    /// also in a program that makes no proxy, whose casts make views.
+    proxy_target_of => lang_hooks_proxy_walk, "proxyTargetOf", sig((move any) -> any);
     /// `Array.isArray(o)` of an `any` where proxies exist (`object_builtins.rs`, `dynamic*.rs`).
     any_is_array_proxy => lang_hooks_proxy, "anyIsArrayProxy", sig((&any) -> bool);
     /// `o[k] = v` of an `any` with a key that may be a symbol (`velt_sema` `dynamic_write.rs`).

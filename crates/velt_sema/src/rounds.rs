@@ -160,6 +160,7 @@ fn run_from<'m>(
                 (seeds, views, settled_sets) = (first_seeds(off), first_views(off), None);
                 (view_rounds, rounds, held) = (0, 0, true);
                 (first, kept_first) = (None, false);
+                (missed, at_limit) = (None, None);
                 (cx, entry) = new_cx("round: no views", held, &seeds, false, &views);
                 continue;
             }
@@ -194,6 +195,15 @@ fn run_from<'m>(
                 }
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx("round: grown throws sets", held, &seeds, last, &views);
+            } else if starts_over(&cx, &assumed.borrow())
+                && !(object_views && !lasting_errors(&cx, early.clone()).is_empty())
+            {
+                // What the steps below would each check the program again for is only noted: the
+                // check that starts over begins with it. (Not with an error of the first round that
+                // may last, which the next round decides above, once it has the views.)
+                timings::mark("mark: started over with the ladder's later steps left out");
+                note_late(&mut cx, &mut assumed.borrow_mut());
+                break;
             } else if held && retry_sharing(&cx) {
                 held = false;
                 let last = rounds == FN_SITE_ROUNDS;
@@ -219,10 +229,20 @@ fn run_from<'m>(
                 // Object literals that lost a field of a spread, which the program could see.
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx("round: left out fields", held, &seeds, last, &views);
+            } else if error_count(&cx) == 0 && cx.build_records(&mut assumed.borrow_mut()) {
+                // Copies of records, known once views and writes are.
+                let last = rounds == FN_SITE_ROUNDS;
+                (cx, entry) = new_cx("round: copies of records", held, &seeds, last, &views);
             } else if object_views {
                 late_views = late_views_round(late_views);
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx("round: views known too late", held, &seeds, last, &views);
+            } else if error_count(&cx) == 0
+                && cx.lost_record_writes(&mut assumed.borrow_mut().record_lost)
+            {
+                // Writes to a copy of a record, which stop from the next round on.
+                let last = rounds == FN_SITE_ROUNDS;
+                (cx, entry) = new_cx("round: writes a record loses", held, &seeds, last, &views);
             } else if deleted || named {
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx(
@@ -279,8 +299,13 @@ fn run_from<'m>(
             continue 'check;
         }
         // With the `catch`es that took a check's error as written given it by the strict rule
-        // alone: first, as each step below gives up errors that a `catch` could take.
-        if body::expr::catch_as_written::retry(&cx, &mut assumed.borrow_mut().strict_catches) {
+        // alone: first, as each step below gives up errors that a `catch` could take. After them
+        // when none of those `catch`es has to do with an error.
+        let mends = body::expr::catch_as_written::may_mend(&cx);
+        if mends
+            && body::expr::catch_as_written::retry(&cx, &mut assumed.borrow_mut().strict_catches)
+        {
+            // What the checks before gave up stays so: their errors would only be found again.
             (seeds, views) = given_up.clone();
             (view_rounds, rounds, held) = (0, 0, true);
             (first, kept_first) = (None, false);
@@ -332,6 +357,19 @@ fn run_from<'m>(
             (view_rounds, rounds, held) = (0, 0, true);
             (first, kept_first) = (None, false);
             (cx, entry) = new_cx("round: left out fields", held, &seeds, false, &views);
+            continue 'check;
+        }
+        // Errors are left with all of that given up: as if it had come first.
+        if body::expr::catch_as_written::retry(&cx, &mut assumed.borrow_mut().strict_catches) {
+            (seeds, views, settled_sets) = (
+                first_seeds(all_off.is_some()),
+                first_views(all_off.is_some()),
+                None,
+            );
+            (missed, at_limit) = (None, None);
+            (view_rounds, rounds, held) = (0, 0, true);
+            (first, kept_first) = (None, false);
+            (cx, entry) = new_cx("round: strict catches", held, &seeds, false, &views);
             continue 'check;
         }
         if let Some((f, e)) = first.take().filter(|(f, _)| throws::adds_errors(f, &cx)) {
@@ -528,6 +566,26 @@ fn of_threads(diags: &[Diagnostic]) -> bool {
     };
     let mut errors = diags.iter().filter(|d| d.is_error()).peekable();
     errors.peek().is_some() && errors.all(about)
+}
+
+/// Is a check whose error sets stand still sure to be started over: does it have an error of what
+/// is thrown (`throws::infer_all`), for which a step after the ladder gives something up? What
+/// that step reads, the ladder's other steps don't change: they tell more values apart, and
+/// no less is thrown for it.
+fn starts_over(cx: &Ctx, a: &Assumed) -> bool {
+    let mut strict = a.strict_catches;
+    cx.throws_errors > 0
+        && (body::expr::catch_as_written::retry(cx, &mut strict)
+            || cx.without_proxy_fields().is_some()
+            || cx.without_any_calls().is_some())
+}
+
+/// Notes in `a` what this round found that the next is to begin with, of every step of the ladder
+/// that asks nothing of the rounds before it.
+fn note_late(cx: &mut Ctx, a: &mut Assumed) {
+    crate::freezable::grown(cx, &mut a.frozen);
+    crate::object_copies::record_views::grown(cx, &mut a.record_views);
+    body::literal_unions::grown(cx, &mut a.literal_unions);
 }
 
 /// The seeds to start over with when this check followed errors that are never a compile error (a

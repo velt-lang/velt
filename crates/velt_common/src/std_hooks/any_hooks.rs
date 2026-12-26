@@ -106,9 +106,6 @@ macro_rules! with_any_hooks {
             /// `(e, keys, own, fields, from)`: the next part is an object with the keys `keys`, those
             /// that aren't of its type's fields `own` in `from`; the new object's type's are `fields`.
             extra_taken => lang_hooks_extra_keys, "extraTaken", sig((&mut ExtraKeys, &[string], &[string], &[string], &ExtraKeys) -> void), lowered, constructs(ExtraKeys);
-            /// `(r, e, own, have)`: the keys `extra_key_names` gives set in the record `r`, in their
-            /// order: those that aren't of the type to their values.
-            extra_into => lang_hooks_extra_keys, "extraInto", sig((&mut Record(string, any), &ExtraKeys, &[string], &[string]) -> void), lowered, constructs(ExtraKeys);
             /// `(e, key)`: whether a key taken gives that field of the new type its value.
             extra_claims => lang_hooks_extra_keys, "extraClaims", sig((&ExtraKeys, &string) -> bool), lowered, constructs(ExtraKeys);
             /// `(e, key)`: that value, which is the field's now.
@@ -218,23 +215,7 @@ macro_rules! with_any_hooks {
             /// A class used as a value (`velt_sema` `ctor_objects.rs`; printed by `glue/format.rs`).
             class_object => lang_hooks_class_object, "classObject", sig((&string, &string, &string) -> FnRest(([ClassMarker(string)]) -> any)), lowered;
             /// `class_object` of a class with static fields or accessors.
-            class_object_statics => lang_hooks_class_object, "classObjectStatics", sig((&string, &string, &string, move any) -> FnRest(([ClassMarker(bool)]) -> any)), lowered;
-            // class_statics.velt: loaded with the first class with static members used as a value.
-            /// `class_object` of a class whose static members are methods, or its base class's.
-            class_object_methods => lang_hooks_class_statics, "classObjectMethods", sig((&string, &string, &string, move any) -> FnRest(([ClassMarker([string])]) -> any)), lowered;
-            /// A static member of a class held as `any` (`velt_vir` `class_statics.rs`).
-            class_static => lang_hooks_class_statics, "classStatic", sig((&any, move string) -> any), lowered;
-            /// Whether a class held as `any` has a static member.
-            class_static_has => lang_hooks_class_statics, "classStaticHas", sig((&any, move string) -> bool), lowered;
-            /// A write of a static field through `any`: whether it is one.
-            class_static_set => lang_hooks_class_statics, "classStaticSet", sig((&any, move string, move any) -> bool), lowered;
-            /// The names of the static fields of a class held as `any`.
-            class_static_names => lang_hooks_class_statics, "classStaticNames", sig((&any) -> [string]), lowered;
-            /// A static member was written (`velt_sema` `class_statics.rs`).
-            class_static_written => lang_hooks_class_statics, "classStaticWritten", sig((&any) -> any);
-            /// A static member `any` can't give yet (`velt_sema` `class_statics.rs`).
-            class_static_refused => lang_hooks_class_statics, "classStaticRefused", sig((&string) -> any);
-            // class_object.velt again.
+            class_object_statics => lang_hooks_class_object, "classObjectStatics", sig((&string, &string, &string) -> FnRest(([ClassMarker(bool)]) -> any)), lowered;
             /// A call of a class object through `any`: Node's `TypeError` (`velt_vir` `any_not_fn.rs`).
             class_call_error => lang_hooks_class_object, "classCallError", sig((&any) -> void throws TypeError), lowered;
             /// Node's `TypeError` naming a key known at run time, thrown (`velt_vir` `any_not_fn.rs`).

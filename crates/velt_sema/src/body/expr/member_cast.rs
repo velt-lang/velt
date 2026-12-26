@@ -115,7 +115,7 @@ impl FnCx<'_, '_> {
             }
             let h = self.cast_dynamic(inner, target);
             self.note_view_cast(&h);
-            return h;
+            return self.stopped_record_cast(h);
         }
         // `id as string`: a brand's value as its primitive.
         let inner = match self.cx.brand_base(inner.ty) == Some(target) {
@@ -351,6 +351,7 @@ impl FnCx<'_, '_> {
         if let Some(site) = site {
             self.cx.note_cast_site(h.span, site);
         }
+        let h = self.stopped_record_cast(h);
         // The cast's own span, which names the site a `push` argument is stored into
         // (`throws::promise_sites`): its rejections go there.
         match open {

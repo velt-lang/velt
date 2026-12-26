@@ -39,6 +39,8 @@
 //! as { length: number }`): beside it only optional fields, which no write names ([`lists`]). So
 //! is one in a field of the object viewed.
 //!
+//! The fields of a view of a record are its entries (`crate::record_cast_views`).
+//!
 //! **The writes.** A write to a field of the same type works as in a program without views. A
 //! write to one of the others must store a value of the object's own field's type
 //! ([`Ctx::takes_write`]): `c.x = v`, or an interface's or a bound's setter. A write through a
@@ -117,7 +119,7 @@ struct Known {
 }
 
 /// How a field of a view's type fits the object's field of that name (module docs).
-enum Fit {
+pub(crate) enum Fit {
     /// One type: every write works as without views.
     Same,
     /// A type whose writes are checked (the two types, where both are object types).
@@ -179,11 +181,16 @@ impl Ctx<'_> {
     }
 
     /// Once the views are known ([`Self::views_changed`]): must the program be checked again without
-    /// the member slots only [`Views::fills`] gave it?
+    /// the member slots only [`Views::fills`] gave it? Not where anything else gives them
+    /// ([`Ctx::members_asked`]): the next round would be this one again. What std's code asks for
+    /// doesn't count, as the slots themselves make more of it live.
+    /// Skipping it assumes nothing (`no_fills` stays off), so every later round asks again: one that
+    /// something else starts, in which nothing else gives the slots any more, is followed by the
+    /// round without them.
     ///
     /// [`Views::fills`]: crate::object_view_demand::Views::fills
     pub(crate) fn fills_stopped(&self, assumed: &mut crate::body::lazy_std::Assumed) -> bool {
-        let stopped = self.object_impls.views.stopped && !assumed.no_fills;
+        let stopped = self.object_impls.views.stopped && !assumed.no_fills && !self.members_asked;
         assumed.no_fills |= stopped;
         stopped
     }
@@ -241,10 +248,12 @@ impl Ctx<'_> {
             pairs.extend(self.element_pairs(&sources));
         }
         pairs.extend(self.list_pairs(&casts, &sites));
-        let generic = self.generic_cast_views();
-        generic.iter().for_each(|p| _ = unmade.remove(p));
-        pairs.extend(generic);
-        pairs.retain(|&(s, _)| !self.declared_by_std(s));
+        // The casts the program writes, whatever the object lacks.
+        let mut cast = self.record_casts();
+        cast.extend(self.generic_cast_views());
+        cast.iter().for_each(|p| _ = unmade.remove(p));
+        pairs.extend(cast);
+        pairs.retain(|&(s, _)| self.view_record(s).is_some() || !self.declared_by_std(s));
         if pairs.is_empty() && !given {
             return (vec![], true, vec![]);
         }
@@ -273,15 +282,20 @@ impl Ctx<'_> {
             }
             let mut seen = FxHashSet::default();
             let array = self.is_list(s);
-            let may =
-                (self.view_object(s) || self.literal_struct(s) || self.view_class(s) || array)
-                    && self.view_object(t)
-                    && !unmade.contains(&(s, t))
-                    && !self.may_hold_frozen(s, &mut known)
-                    && !self.may_hold_frozen(t, &mut known);
+            let record = self.view_record(s).is_some();
+            let from = record
+                || array
+                || self.view_object(s)
+                || self.literal_struct(s)
+                || self.view_class(s);
+            let may = from
+                && self.view_object(t)
+                && !unmade.contains(&(s, t))
+                && !self.may_hold_frozen(s, &mut known)
+                && !self.may_hold_frozen(t, &mut known);
             let mut fits = may && self.views_as(s, t, (&uses, &mut known, false), &mut seen);
             // With fields of wider types where a copy could be told from the object.
-            if may && !fits && !getter && self.cast_told(s, t, &mut known) {
+            if may && !fits && !getter && !record && self.cast_told(s, t, &mut known) {
                 seen.clear();
                 fits = self.views_as(s, t, (&uses, &mut known, true), &mut seen);
             }
@@ -326,9 +340,12 @@ impl Ctx<'_> {
         }
         // `Object.assign` lists the type's fields, where Node lists the object's own keys; and
         // neither it nor a spread lists an array's indices.
+        let record = self.view_record(from);
         let array = self.is_list(from);
+        // Of a record they would list the type's fields.
+        let listed = array || record.is_some();
         let more = held.iter().any(|f| !names.contains(&f.0.as_str()));
-        if (array || more) && self.assigned_at(to) || array && self.spread_at(to) {
+        if (listed || more) && self.assigned_at(to) || listed && self.spread_at(to) {
             return false;
         }
         let (mut parts, mut dynamic) = (vec![], None);
@@ -364,23 +381,35 @@ impl Ctx<'_> {
                 let here = match w.at {
                     None => true,
                     Some(t) if t == to => true,
-                    Some(t) => (self.view_fields(t))
-                        .is_some_and(|fs| fs.iter().all(|f| names.contains(&f.0.as_str()))),
+                    Some(t) => (self.view_fields(t)).is_some_and(|fs| {
+                        fs.iter().all(|f| names.contains(&f.0.as_str()))
+                            && (record.is_none() || self.seen_as(to, &fs, name))
+                    }),
                 };
                 // The object may have the field always, which can't be deleted then.
                 let never = matches!(fit, Fit::Unwritten(_) | Fit::Read)
                     || w.delete && optional != Some(true) && matches!(fit, Fit::Wide(_));
-                if w.delete && (optional.is_none() || optional == Some(true) && !never) {
+                let absent = optional.is_none() || optional == Some(true) && !never;
+                if w.delete && record.is_none() && absent {
                     continue;
                 }
-                if here && (never || !w.value.is_some_and(|v| self.takes_write(*have, v))) {
+                let takes = match (record, w.value) {
+                    // Of a type unknown here (`x[k] = v` in a generic body): one of the view's
+                    // fields', each of which the record holds as it is.
+                    (Some(_), None) => true,
+                    (Some(of), Some(v)) => self.record_holds(of, v, w.delete),
+                    (None, v) => v.is_some_and(|v| self.takes_write(*have, v)),
+                };
+                if here && (never || !takes) {
                     return false;
                 }
             }
             // A field that holds anything takes what is written through `any`.
             let takes_all = matches!(fit, Fit::Present)
                 || matches!(fit, Fit::Wide(_)) && self.dynamic(self.view_core(*have)).is_some();
-            if !takes_all
+            // A record takes it by its own check.
+            if record.is_none()
+                && !takes_all
                 && uses.dynamic.iter().any(|n| hit(n))
                 && *dynamic.get_or_insert_with(|| known.dynamic.has(self, to))
             {
@@ -391,24 +420,6 @@ impl Ctx<'_> {
         (parts.into_iter()).all(|(h, w)| self.views_as(h, w, (uses, known, wide), seen))
     }
 
-    /// Does the program spread a value of type `t` (`{ ...x }`)?
-    fn spread_at(&mut self, t: TyId) -> bool {
-        let spread = self.object_impls.views.spreads.clone();
-        spread.into_iter().any(|s| {
-            let s = self.view_core(s);
-            s == t || self.one_type(s, t)
-        })
-    }
-
-    /// Does the program copy a value of type `t` with `Object.assign`?
-    fn assigned_at(&mut self, t: TyId) -> bool {
-        let assigned = self.object_impls.views.assigned.clone();
-        assigned.into_iter().any(|s| {
-            let s = self.view_core(s);
-            s == t || self.one_type(s, t)
-        })
-    }
-
     /// The fields of `to` with the object's types of them and how each fits; `None` where one
     /// doesn't. `wide`: with fields of wider types.
     fn view_fits(
@@ -417,6 +428,9 @@ impl Ctx<'_> {
         to: TyId,
         (known, wide): (&mut Known, bool),
     ) -> Option<Vec<(String, TyId, Fit)>> {
+        if let Some(v) = self.view_record(from) {
+            return self.record_fits(v, to);
+        }
         let (have, want) = (self.view_fields(from)?, self.view_fields(to)?);
         let (mut out, mut shared) = (vec![], false);
         for (name, w, optional) in want {
@@ -583,7 +597,7 @@ impl Ctx<'_> {
 
     /// Is `t` a literal type, or a union of them, whose values all are of the primitive type
     /// `of`?
-    fn holds_literals_of(&mut self, of: TyId, t: TyId) -> bool {
+    pub(crate) fn holds_literals_of(&mut self, of: TyId, t: TyId) -> bool {
         match self.union_members(t) {
             Some(members) => members.into_iter().all(|m| self.holds_literals_of(of, m)),
             None => matches!(
@@ -599,7 +613,7 @@ impl Ctx<'_> {
     }
 
     /// The fields of object type `t`, its type arguments put in, and which are optional.
-    fn view_fields(&mut self, t: TyId) -> Option<Vec<(String, TyId, bool)>> {
+    pub(crate) fn view_fields(&mut self, t: TyId) -> Option<Vec<(String, TyId, bool)>> {
         if self.is_list(t) {
             return Some(vec![(lists::LENGTH.to_string(), self.ty.f64, false)]);
         }

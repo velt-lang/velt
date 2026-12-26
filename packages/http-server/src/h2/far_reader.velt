@@ -14,7 +14,7 @@ export async function askBody(
   door: FarDoor,
   id: i64,
   whole: bool,
-): Promise<u8[] | null, IoError | BodyTooLarge | RangeError> {
+): Promise<u8[] | null> throws IoError | BodyTooLarge | RangeError {
   const ask = new BodyAsk(id, whole);
   const reply = ask.reply;
   const rung = door.rung;
