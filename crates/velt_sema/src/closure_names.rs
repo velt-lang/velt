@@ -40,6 +40,17 @@ struct Closure {
     text: u64,
     /// A hash of what it captures: names and ways.
     captures: u64,
+    /// A hash of the name of the variable it is declared as (`const f = () => …`).
+    name: Option<u64>,
+}
+
+/// The variable a closure whose code comes after `before` is declared as.
+fn declared(before: &str) -> Option<&str> {
+    let line = before.rsplit(['\n', ';', '{', '}']).next()?.trim();
+    let rest = (["const ", "let ", "var "].iter()).find_map(|k| line.strip_prefix(k))?;
+    let name = rest.strip_suffix('=')?.split(':').next()?.trim();
+    let ident = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    (!name.is_empty() && name.chars().all(ident)).then_some(name)
 }
 
 /// The function closure `name` is in directly, and its number there.
@@ -80,6 +91,9 @@ fn closures(
             at: f.span.lo,
             text: hash(text.get(f.span.lo as usize..f.span.hi as usize)),
             captures: hash(&captures),
+            name: (text.get(..f.span.lo as usize))
+                .and_then(declared)
+                .map(hash),
         };
         let family = found.entry(parent.to_string()).or_default();
         family.push((i, closure));
@@ -174,10 +188,35 @@ fn shared(old: &[Closure], new: &[Closure], next: &mut u32) -> Vec<u32> {
     numbers
 }
 
+/// A place in a row of closures, and the gap between those of the longest row that it is in.
+type Place = (usize, usize);
+
+/// The closures of neither row that are left, and the numbers given so far.
+struct Pairs<'a> {
+    old: &'a [Closure],
+    left: Vec<Place>,
+    added: Vec<Place>,
+    out: Vec<Option<u32>>,
+}
+
+impl Pairs<'_> {
+    /// Gives each of `added` that is one of `left`, as it is asked, that one's number.
+    fn take(&mut self, is_it: impl Fn(Place, Place) -> bool) {
+        let (old, left, out) = (self.old, &mut self.left, &mut self.out);
+        self.added.retain(|&a| {
+            let at = left.iter().position(|&l| is_it(l, a));
+            if let Some(at) = at {
+                out[a.0] = Some(old[left.remove(at).0].number);
+            }
+            at.is_none()
+        });
+    }
+}
+
 /// The number of each of the closures `new`, where the version before had `old`: that of the same
 /// text, first in the longest row of them both have, then of those left, which moved; then that of the
-/// next one left between the same two of that row, which is taken for the one edited, first where it
-/// captures the same. `next`: the first unused number, for the others.
+/// one edited: declared by the same name, or left between the same two of that row, where that says
+/// which one it is. `next`: the first unused number, for the others.
 fn numbers(old: &[Closure], new: &[Closure], next: &mut u32) -> Vec<u32> {
     let alike = |a: &Closure, b: &Closure| a.text == b.text && a.captures == b.captures;
     // Those before the first edit and after the last one are in the row, whatever is between.
@@ -220,26 +259,51 @@ fn numbers(old: &[Closure], new: &[Closure], next: &mut u32) -> Vec<u32> {
             j += 1;
         }
     }
-    let mut take = |is_it: &dyn Fn((usize, usize), (usize, usize)) -> bool| {
-        added.retain(|&a| {
-            let at = left.iter().position(|&l| is_it(l, a));
-            if let Some(at) = at {
-                out[a.0] = Some(old[left.remove(at).0].number);
-            }
-            at.is_none()
-        });
+    let mut pairs = Pairs {
+        old,
+        left,
+        added,
+        out,
     };
-    take(&|(i, _), (j, _)| same(i, j));
-    take(&|(i, p), (j, q)| p == q && old[i].captures == new[j].captures);
+    pairs.take(|(i, _), (j, _)| same(i, j));
+    // Edited, by the name of its variable, where one alone has it.
+    let one = |of: &[Closure], name| of.iter().filter(|c| c.name == name).count() == 1;
+    pairs.take(|(i, _), (j, _)| {
+        let (a, b) = (old[i], new[j]);
+        a.name.is_some()
+            && a.name == b.name
+            && a.captures == b.captures
+            && one(old, a.name)
+            && one(new, a.name)
+    });
+    // By their order, where as many are left as were added: with one more or fewer, which of them
+    // was edited can't be told, and a value made before must not run the code of another. Nor is one
+    // the edited other that is declared under another name.
+    let count = |of: &[(usize, usize)], all: &[Closure]| {
+        let mut n: FxHashMap<(usize, u64), usize> = FxHashMap::default();
+        for &(i, gap) in of {
+            *n.entry((gap, all[i].captures)).or_default() += 1;
+        }
+        n
+    };
+    let (were, are) = (count(&pairs.left, old), count(&pairs.added, new));
+    pairs.take(|(i, p), (j, q)| {
+        let captures = old[i].captures;
+        let other = old[i].name.zip(new[j].name).is_some_and(|(a, b)| a != b);
+        p == q
+            && !other
+            && captures == new[j].captures
+            && were.get(&(p, captures)) == are.get(&(q, captures))
+    });
     // Edited to capture something else: the program restarts either way, and says why by this name.
-    take(&|(_, p), (_, q)| p == q);
+    pairs.take(|(i, p), (j, q)| p == q && old[i].captures != new[j].captures);
     let fresh = |number: Option<u32>| {
         number.unwrap_or_else(|| {
             *next += 1;
             *next - 1
         })
     };
-    let between = out.into_iter().map(fresh);
+    let between = pairs.out.into_iter().map(fresh);
     let kept = |of: &[Closure]| of.iter().map(|c| c.number).collect::<Vec<_>>();
     (kept(before).into_iter())
         .chain(between)
@@ -260,6 +324,7 @@ mod tests {
                 at: i as u32,
                 text: c[0] as u64,
                 captures: c[1] as u64,
+                name: None,
             })
             .collect()
     }
@@ -289,8 +354,33 @@ mod tests {
     fn an_edited_closure_is_the_one_it_was() {
         assert_eq!(numbered("a1 b2", "a1 n7 e2"), [0, 2, 1]);
         assert_eq!(numbered("a1", "e2"), [0]);
+        // Which of two that capture the same it was can't be told: the old number is no one's.
+        assert_eq!(numbered("a1", "n1 e1"), [1, 2]);
+        assert_eq!(numbered("a1 b1", "e1"), [2]);
+        assert_eq!(numbered("a1 b1", "e1 f1"), [0, 1]);
         // One taken out here and one added there are two.
         assert_eq!(numbered("a1 b1", "b1 e1"), [1, 2]);
+    }
+
+    /// `const f = () => 1` is the one edited to `const f = () => 2`, whatever is added before it.
+    #[test]
+    fn an_edited_closure_is_known_by_its_variable() {
+        let named = |text: &str, names: &[u64]| -> Vec<Closure> {
+            (row(text, 0).into_iter().zip(names))
+                .map(|(c, &n)| Closure { name: Some(n), ..c })
+                .collect()
+        };
+        let mut next = 1;
+        let new = named("n1 e1", &[8, 7]);
+        assert_eq!(numbers(&named("a1", &[7]), &new, &mut next), [1, 0]);
+        assert_eq!(
+            numbers(&named("a1", &[7]), &named("e1", &[8]), &mut next),
+            [1]
+        );
+        assert_eq!(declared("f();\n  const tick: () => void = "), Some("tick"));
+        assert_eq!(declared("f();\n  const tick: Tick = "), Some("tick"));
+        assert_eq!(declared("f(); let tick = "), Some("tick"));
+        assert_eq!(declared("const all = f("), None);
     }
 
     /// Two closures of one number get unused ones where one is edited, and share them still.

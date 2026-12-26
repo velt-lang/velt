@@ -274,8 +274,10 @@ initializer runs again (decision 2).
 
 **Closures keep their numbers.** A new version's closures are numbered in the order of the source by
 the check, and renamed before it is lowered (velt_sema `closure_names.rs`): one with the text and the
-captures of one the version before had takes that one's number, wherever it is now; one left between
-the same two neighbours is taken for the one that was edited there; any other gets a number no version
+captures of one the version before had takes that one's number, wherever it is now. One declared under
+the same name (`const f = () => …`) is the one edited to it. Those left between the same two neighbours
+are taken for the ones edited there, in their order, where there are as many as before with the same
+captures; with one more or fewer, which was edited can't be told. Any other gets a number no version
 has used in that function. So a closure written before others leaves them alone, and a value made
 before runs its own code. One taken out restarts the program, as a live value may still call it. The
 warm and the cold check of a save are given the same numbers.
