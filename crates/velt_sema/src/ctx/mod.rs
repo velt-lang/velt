@@ -68,6 +68,9 @@ pub(crate) struct Ctx<'m> {
     /// (`analysis::analyze_after_phase`), so the program's writes are known: a round it left early
     /// (its throws sets grew) decides nothing about views (`Ctx::views_changed`).
     pub copies_checked: bool,
+    /// Something other than a conversion that may stop gives this round's program the member slots
+    /// (`AnyDefs::members`): code of its own, or the views it expects (`Ctx::fills_stopped`).
+    pub members_asked: bool,
     /// A function checked so far takes the arguments kept for its `never` parameters
     /// (`body/never_params.rs`): not whether that module of std is loaded, which it always is where
     /// all of std is.
@@ -727,6 +730,8 @@ pub(crate) struct Ctx<'m> {
     pub js_api_modules: std::cell::OnceCell<FxHashMap<usize, Option<FxHashSet<String>>>>,
     /// Where the native libraries' modules are (`json::handles`): computed when first asked.
     pub native_libraries: std::cell::OnceCell<crate::json::handles::NativeLibraries>,
+    /// Does the program's text give a `cause` (`names_cause.rs` `writes_cause`)?
+    pub cause_written: std::cell::OnceCell<bool>,
     /// May the program give an error a `cause` (`names_cause.rs` `gives_cause`)?
     pub cause_given: std::cell::OnceCell<bool>,
     /// What the program's `Promise.any` calls may be rejected with (`names_errors.rs`).

@@ -29,7 +29,7 @@ import { addressCall3 } from "velt/lang/intrinsics/future";
 import { processIdsField, propsField } from "./fn_props_core";
 import * as fi from "./fn_props_isolate";
 import * as ib from "./sched_isolate_blocks";
-import { copying, isolated } from "./sched_isolate_pin";
+import { copying, isCopying, isolated } from "./sched_isolate_pin";
 import * as m from "./sched_mem";
 import * as mod from "./sched_module";
 import * as isoF from "./sched_isolate_fields";
@@ -64,6 +64,9 @@ export function stateIso(desc: usize, copy: usize, slot: u64): usize {
 export function blockIso(desc: usize, copy: usize): usize {
   const e = isolated();
   if (e !== 0) {
+    if (isCopying()) {
+      return ib.SNAP_BLOCK.load("relaxed") as usize;
+    }
     ensure(e, desc);
     return m.ld(e + isoF.E_ISO_BLOCK);
   }
@@ -74,9 +77,20 @@ export function blockIso(desc: usize, copy: usize): usize {
   return p;
 }
 
-/** A slot not ready in this worker's copy, or its copy not made yet: the block. */
+/**
+ * A slot not ready in this worker's copy, or its copy not made yet: the block. While this thread
+ * makes the copy, a class's own `clone()` that reads a module variable is given the snapshot's,
+ * under the lock of the copies, which this thread holds: what it takes from there into its result
+ * is copied with the rest.
+ */
 @noInline
 function isoSlow(e: usize, desc: usize, slot: u64): usize {
+  if (isCopying()) {
+    if (slot >= ib.SNAP_READY.load("relaxed")) {
+      notCopied(slot);
+    }
+    return ib.SNAP_BLOCK.load("relaxed") as usize;
+  }
   ensure(e, desc);
   if (slot >= (m.ld(e + isoF.E_ISO_READY) as u64)) {
     notCopied(slot);
