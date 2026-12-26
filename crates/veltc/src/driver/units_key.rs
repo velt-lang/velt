@@ -140,7 +140,7 @@ pub(super) fn units_std_key(
     memo.save();
     let (mut key, shipped) = h.finish();
     if let Some(dir) = shipped_dir().filter(|_| velt_sema::units_std_modules(key).is_none()) {
-        velt_sema::units_shipped(shipped, &dir);
+        velt_sema::units_shipped(shipped, key, &dir);
         if velt_sema::units_std_modules(shipped).is_some() {
             key = shipped;
         }

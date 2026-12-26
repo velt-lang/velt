@@ -18,13 +18,17 @@ use crate::{CheckOptions, SourceModule};
 /// (`Ctx::void_members_kept`), which a type of a package in the unit may have, and none of std's.
 /// `modules` are the check's, after the source rewrites.
 pub(crate) fn path(opts: CheckOptions, voids: bool, modules: &[SourceModule]) -> Option<PathBuf> {
-    let std_key = opts.std_key?;
+    let packages = packages_key(modules);
+    let std_key = match packages {
+        Some(_) => super::at::own_key(opts.std_key?),
+        None => opts.std_key?,
+    };
     let voids = voids && super::at::may_have_packages();
     let mut h = rustc_hash::FxHasher::default();
     std::hash::Hash::hash(&(std_key, opts.eager_std, opts.jit, voids), &mut h);
     std::hash::Hash::hash(codec::FORMAT.as_slice(), &mut h);
     let key = std::hash::Hasher::finish(&h);
-    let packages = packages_key(modules).map_or(String::new(), |k| format!("-{k:032x}"));
+    let packages = packages.map_or(String::new(), |k| format!("-{k:032x}"));
     super::at::path(std_key, &format!("{key:016x}{packages}.unit"))
 }
 
@@ -197,7 +201,7 @@ pub(crate) unsafe fn load<'m>(
         opened: Some(opened),
     };
     let at = at?;
-    super::made::have(true);
+    super::made::have_at(path);
     note_used(path);
     Some((cx, at, on_disk))
 }
@@ -260,7 +264,10 @@ pub(crate) fn save(path: &Path, cx: &Ctx) -> OnDisk {
         .is_some_and(|d| std::fs::create_dir_all(d).is_ok())
         && std::fs::write(&tmp, bytes.as_slice()).is_ok()
         && std::fs::rename(&tmp, path).is_ok();
-    super::made::have(written);
+    match written {
+        true => super::made::have_at(path),
+        false => super::made::have(false),
+    }
     match written {
         true => super::at::units_say(format_args!("std's unit written to disk")),
         false => _ = std::fs::remove_file(&tmp),

@@ -594,6 +594,97 @@ fn tree(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
     found
 }
 
+/// An installed toolchain, whose own unit is of std alone, has the one with a program's packages made
+/// in the cache, once: its checks find it there, and programs without packages go on with the
+/// toolchain's.
+#[test]
+fn an_installed_toolchain_makes_the_unit_with_packages_once() {
+    let tmp = test_dir::TestDir::new();
+    let Some(prefix) = install(tmp.path()) else {
+        return;
+    };
+    let work = tmp.path().join("work");
+    let put = |path: &str, text: &str| {
+        let path = work.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    let manifest = |name: &str, rest: &str| {
+        format!("import type {{ Package }} from \"velt/package\";\n\nexport const pkg: Package = {{ name: \"{name}\", version: \"0.1.0\"{rest} }};\n")
+    };
+    put("lib/package.velt", &manifest("lib", ""));
+    put(
+        "lib/src/lib.velt",
+        "export function twice(n: number): number {\n  return n * 2;\n}\n",
+    );
+    let uses = ", dependencies: { lib: { path: \"../lib\" } }";
+    put("app/package.velt", &manifest("app", uses));
+    put(
+        "app/main.velt",
+        "import { twice } from \"lib\";\nconsole.log(twice(2));\n",
+    );
+    put("plain/main.velt", "console.log(1);\n");
+    let home = tmp.path().join("home");
+    let out = prefix.join("lib").join("std-unit");
+    let args = ["cache", "std-unit", "--out", &*out.to_string_lossy()];
+    let off = [("VELT_BUILD_CACHE", "off")];
+    assert!(velt_with(&prefix, &work, &home, &args, &off)
+        .status
+        .success());
+    let cache = home.join("cache");
+    let units = velt_build_cache::Cache::new(&cache, u64::MAX).own_dir("std-unit");
+    let check = |program: &str| {
+        let env = [
+            ("VELT_BUILD_CACHE", &*cache.to_string_lossy()),
+            ("VELT_UNITS", "always"),
+            ("VELT_UNITS_PACKAGES", "all"),
+            ("VELT_UNITS_SAY", "1"),
+            ("VELT_CACHE_WARM", "on"),
+            ("CI", ""),
+        ];
+        let o = velt_with(
+            &prefix,
+            &work.join(program),
+            &home,
+            &["check", "main.velt"],
+            &env,
+        );
+        let err = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert!(o.status.success(), "{err}");
+        err
+    };
+    const STARTED: &str = "making the unit in the background";
+    let first = check("app");
+    if first.contains("not made in the background") && first.contains("of memory") {
+        eprintln!("skipped: {first}");
+        return;
+    }
+    assert!(first.contains(STARTED), "{first}");
+    assert!(first.contains("std's unit loaded from disk"), "{first}");
+    let of = |x: &str| {
+        let all = std::fs::read_dir(&units).into_iter().flatten().flatten();
+        all.filter(|e| e.path().extension().is_some_and(|e| e == x))
+            .count()
+    };
+    let start = std::time::Instant::now();
+    while of("unit") == 0 || of("mark") > 0 {
+        assert!(start.elapsed().as_secs() < 240, "no unit was made");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let next = check("app");
+    assert!(!next.contains(STARTED), "{next}");
+    assert!(
+        !next.contains("no unit on disk with the program's packages"),
+        "{next}"
+    );
+    let plain = check("plain");
+    assert!(
+        plain.contains("std's unit loaded from disk") && !plain.contains(STARTED),
+        "{plain}"
+    );
+    assert_eq!((of("unit"), of("facts")), (1, 0));
+}
+
 /// A toolchain carries std checked as a unit of its own (`lib/std-unit`, written by
 /// `velt cache std-unit`): the first check and build of an install, whatever its place and its files'
 /// times, take it where they look for a unit, and write nothing there. One that isn't of this std or

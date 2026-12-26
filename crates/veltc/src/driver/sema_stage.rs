@@ -69,6 +69,11 @@ pub(super) fn sema_stage(
             .filter(|p| !scope.preload.contains(p))
             .collect();
         if fresh.is_empty() && !unserved {
+            if let Some(missed) = velt_sema::take_missed_packages() {
+                if opts.target.is_none() && !scope.jit {
+                    super::units_background::want_packages(&opts.input, missed);
+                }
+            }
             return finish_sema(sess, opts, hir);
         }
         // What the thrown-away check reported, or kept, is not the program's; what its load

@@ -222,6 +222,7 @@ fn check_renaming(
         units::at::units_say(format_args!(
             "no unit on disk with the program's packages: checked over std's unit"
         ));
+        disk.iter().for_each(|p| units::made::miss_packages(p));
         units::at::leave_out_packages();
         order = order.map(|_| units::Order::of(modules, root));
         disk = order.as_ref().and_then(|_| path());
@@ -488,8 +489,14 @@ fn check_renaming(
                         *std_bytes.borrow_mut() = Some(units::disk::save(path, &std_cx));
                         // What a check with stubs of std's modules reads before the unit loads:
                         // this program changes nothing of std's rewrites (`shaped_by_program`).
-                        // Not without the unit (a full disk), which checks would look for then.
-                        if path.is_file() {
+                        // Not without the unit (a full disk), which checks would look for then: nor
+                        // for one with packages where std's own isn't there, as a toolchain has it.
+                        let std_alone = || units::disk::path(opts, voids, &[]);
+                        let own = match packages(&order) {
+                            true => std_alone().is_some_and(|p| p.is_file()),
+                            false => true,
+                        };
+                        if path.is_file() && own {
                             let methods = overloaded.as_ref().and_then(|o| o.std_methods.as_ref());
                             units::std_facts::keep(opts, call_sigs_input, input, methods);
                         }
