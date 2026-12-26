@@ -54,7 +54,7 @@ import {
   recordUnshape,
 } from "velt/lang/hooks/record_shaped";
 import { mapEntries, mapKeyNames, mapValues } from "velt/lang/map/live";
-import { mapCopyFrom, mapDeleteFresh, mapReserveFresh } from "velt/lang/map/table";
+import { mapCopyFrom, mapReserveFresh } from "velt/lang/map/table";
 import { recordCopyFromView } from "velt/lang/record/view_copy";
 import { cold } from "velt/lang/intrinsics/decorators";
 import {
@@ -62,7 +62,6 @@ import {
   RECORD_DECODED,
   RECORD_DEFINE_ACCESSOR,
   RECORD_DELETE,
-  RECORD_DELETE_FRESH,
   RECORD_ENTRIES,
   RECORD_ENTRIES_OF,
   RECORD_EXTEND,
@@ -258,21 +257,6 @@ export class Record<K, V> {
       this.entries.delete(key);
     }
     return true;
-  }
-
-  /**
-   * `delete r[k]` of the copy a rest pattern makes (`const { children, ...rest } = props`), which
-   * no one else holds and no walk has started on: as `[RECORD_DELETE]`, with no bookkeeping for
-   * a walk.
-   */
-  [RECORD_DELETE_FRESH](key: K) {
-    if (recordShapedIs(this)) {
-      recordShapedDelete(this, key);
-      return;
-    }
-    if (this.entries != null) {
-      mapDeleteFresh(this.entries, key);
-    }
   }
 
   /**

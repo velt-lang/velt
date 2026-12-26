@@ -20,6 +20,7 @@ use velt_vir::vir;
 use crate::abi::{make_signature, validate_aggregates};
 use crate::cache::{compile_one, CacheStats, CodeCache};
 use crate::debug_info::FunctionLines;
+use crate::dev::notes::NoteCode;
 use crate::eh_pads;
 use crate::function::{translate_function, LibFunction, Target, Translation};
 use crate::parallel;
@@ -72,6 +73,8 @@ pub(crate) struct Declarations {
     pub unwind_resume: Option<FuncId>,
     /// Calls with an unwind edge are plain calls and a check (Windows x64, eh_pads.rs).
     pub seh_pads: Option<crate::eh_pads::SehPads>,
+    /// In a `velt dev` version, how code notes what an initializer reads (dev/notes.rs).
+    pub notes: Option<NoteCode>,
 }
 
 /// How `build_module` names and links the program's functions.
@@ -80,8 +83,13 @@ pub(crate) enum Naming<'a> {
     Program,
     /// A `velt dev` version: one entry per VIR function, and the statics the version imports
     /// under a symbol instead of defining them, by index (the module state's descriptor and the
-    /// tables of an earlier version, dev/mod.rs).
-    Dev(&'a [DevFunction], &'a FxHashMap<usize, String>),
+    /// tables of an earlier version, dev/mod.rs), and how its code notes what an initializer
+    /// reads (dev/notes.rs).
+    Dev(
+        &'a [DevFunction],
+        &'a FxHashMap<usize, String>,
+        &'a NoteCode,
+    ),
 }
 
 /// How a `velt dev` version declares one function.
@@ -341,7 +349,7 @@ pub(crate) fn declare_all<M: Module>(
                 .collect();
             (funcs, defs)
         }
-        Naming::Dev(names, _) => declare_dev_functions(module, program, call_conv, names)?,
+        Naming::Dev(names, ..) => declare_dev_functions(module, program, call_conv, names)?,
     };
     let mut externs = Vec::with_capacity(program.externs.len());
     let (mut tls, mut tls_keys) = (FxHashMap::default(), FxHashMap::default());
@@ -494,7 +502,7 @@ pub(crate) fn declare_all<M: Module>(
         // every version changes the same one.
         let declared = match (s.mutable, naming, &s.symbol) {
             // An earlier version's copy, which this one uses instead of its own.
-            (_, Naming::Dev(_, shared), _) if shared.contains_key(&i) => {
+            (_, Naming::Dev(_, shared, _), _) if shared.contains_key(&i) => {
                 module.declare_data(&shared[&i], Linkage::Import, false, false)
             }
             (Some(id), Naming::Dev(..), _) => {
@@ -530,7 +538,7 @@ pub(crate) fn declare_all<M: Module>(
     // Defined after all declarations: relocations may point at any function, extern or static.
     for (i, s) in program.statics.iter().enumerate() {
         let dev_word = s.mutable.is_some() && matches!(naming, Naming::Dev(..));
-        let shared = matches!(naming, Naming::Dev(_, shared) if shared.contains_key(&i));
+        let shared = matches!(naming, Naming::Dev(_, shared, _) if shared.contains_key(&i));
         if !dev_word && !shared && s.linkage != vir::Linkage::Import {
             define_static(module, &targets, i, s, roomy.remove(&i))?;
         }
@@ -546,6 +554,10 @@ pub(crate) fn declare_all<M: Module>(
         unwinds: crate::eh::catches(module),
         unwind_resume,
         seh_pads,
+        notes: match naming {
+            Naming::Dev(_, _, notes) => Some((*notes).clone()),
+            Naming::Program => None,
+        },
     };
     Ok((decls, defs))
 }

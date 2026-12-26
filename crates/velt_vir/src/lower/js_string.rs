@@ -271,7 +271,7 @@ impl FnLower<'_, '_> {
 
     /// JS's `Object.prototype.toString` of the object at `place` (of type `ty`):
     /// `[object Object]`, `[object Map]`, ...
-    fn push_object_tag(&mut self, buf: &Operand, place: &Place, ty: TyId) {
+    pub(super) fn push_object_tag(&mut self, buf: &Operand, place: &Place, ty: TyId) {
         let std = match self.cx.kind(ty) {
             TyKind::Adt(d, _) => self
                 .cx

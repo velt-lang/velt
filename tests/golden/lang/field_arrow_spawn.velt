@@ -1,0 +1,82 @@
+// check: unfreed blocks at most 78
+// An arrow in a class field holds the object whose field it is, which holds the arrow. Taken to
+// another task from an object nothing else holds, the two are copied once, as the pair they are.
+// (Such a pair is a cycle, which nothing frees, on one task as well: `new C().d` alone leaves it.)
+
+async function show(x: any): Promise<void> {
+  console.log("got", x);
+}
+
+class Sender {
+  constructor(public s: any) {}
+  send: (x: any) => Promise<void> = async (x) => {
+    await this.s(x);
+  };
+}
+
+class Tag {
+  constructor(public s: string) {}
+  join: (x: number) => string = (x) => this.s + x;
+  later: (x: number) => Promise<string> = async (x) => {
+    await Promise.resolve();
+    return this.join(x) + "!";
+  };
+}
+
+class Bag {
+  constructor(public items: string[]) {}
+  add: (x: string) => number = (x) => {
+    this.items.push(x);
+    return this.items.length;
+  };
+}
+
+class Ring {
+  next: Ring | null = null;
+  name: string;
+  own: () => string = () => this.name;
+  both: () => string = () => this.own() + (this.next ? this.next.own() : "");
+  constructor(name: string) {
+    this.name = name;
+  }
+}
+
+function ring(): () => string {
+  const a = new Ring("a");
+  const b = new Ring("b");
+  a.next = b;
+  b.next = a;
+  const both = a.both;
+  return () => both() + b.both();
+}
+
+const send = new Sender(show).send;
+await spawn(async () => {
+  await send(5);
+});
+await send(6);
+
+const join = new Tag("t").join;
+console.log(await spawn(async () => join(1)), join(2));
+const { later } = new Tag("u");
+console.log(await spawn(async () => await later(3)), await later(4));
+
+const kept = { cb: new Tag("k").join };
+console.log(await spawn(async () => kept.cb(5)), kept.cb(6));
+const list = [new Tag("l").join, new Tag("m").join];
+console.log(await spawn(async () => list.map((f) => f(7)).join()));
+const back = await spawn(async () => new Tag("r").join);
+console.log(back(8));
+
+const add = new Bag(["x"]).add;
+const one = spawn(async () => add("b") * 10 + add("c"));
+const two = spawn(async () => add("d") * 10 + add("e"));
+console.log(await one, await two);
+
+const walk = ring();
+console.log(await spawn(async () => walk()));
+for (let i = 0; i < 3; i++) {
+  const f = new Tag("n" + i).join;
+  const g = f;
+  console.log(await spawn(async () => f(i) + g(i)), g(i));
+}

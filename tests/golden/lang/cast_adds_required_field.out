@@ -1,0 +1,7 @@
+{ x: 1, name: 'first', tags: [ 'first!', 't' ] } true x,name,tags {"x":1,"name":"first","tags":["first!","t"]}
+first 2 t
+{"x":2} false
+1 5 a b
+true false at 3
+big remade labelled 2 0
+true false 2 props

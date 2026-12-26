@@ -14,6 +14,8 @@
 //! writable one when JavaScript would throw, is an error at the `defineProperty` call
 //! (`object_builtins.rs`). Programs without such a call are not rewritten.
 
+use std::sync::Arc;
+
 use velt_syntax::ast::{self, ExprKind as E};
 use velt_syntax::visit::{self, Visit};
 
@@ -117,23 +119,10 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> (Brands, Option<Vec<SourceMod
         return (brands, None);
     }
     let adds = expand_unions(&own, adds);
-    let mut out: Vec<SourceModule> = modules
-        .iter()
-        .map(|m| SourceModule {
-            path: m.path.clone(),
-            is_std: m.is_std,
-            package: m.package.clone(),
-            worker_class: m.worker_class,
-            extra: m.extra,
-            file: m.file,
-            ast: m.ast.clone(),
-            imports: m.imports.clone(),
-            jsx_runtime: m.jsx_runtime.clone(),
-            lazy_bodies: m.lazy_bodies.clone(),
-        })
-        .collect();
-    for m in out.iter_mut().filter(|m| !m.is_std) {
-        for item in &mut m.ast.items {
+    let mut out = modules.to_vec();
+    let takes = |m: &SourceModule| !m.is_std && m.ast.items.iter().any(|i| is_added_to(i, &adds));
+    for m in out.iter_mut().filter(|m| takes(m)) {
+        for item in &mut Arc::make_mut(&mut m.ast).items {
             add_members(item, &adds);
         }
     }
@@ -144,7 +133,9 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> (Brands, Option<Vec<SourceMod
             .filter(|k| adds.iter().any(|a| a.1.name == format!("[{k}]")))
             .chain(cast_keys.iter().filter(|c| c.0 == i).map(|c| c.1.as_str()))
             .collect();
-        hoist_keys(&mut m.ast, &keys);
+        if !keys.is_empty() {
+            hoist_keys(Arc::make_mut(&mut m.ast), &keys);
+        }
     }
     (brands, Some(out))
 }
@@ -553,6 +544,24 @@ fn module_consts(module: &ast::Module) -> FxHashSet<String> {
     }
     names.extend(imported.into_iter().map(|n| n.name.clone()));
     names
+}
+
+/// Is `item` a type [`add_members`] adds one of `adds` to, or a function that declares one?
+fn is_added_to(item: &ast::Item, adds: &[(String, ast::Ident, ast::TypeExpr)]) -> bool {
+    fn within(stmts: &[ast::Stmt], adds: &[(String, ast::Ident, ast::TypeExpr)]) -> bool {
+        stmts.iter().any(|s| match &s.kind {
+            ast::StmtKind::Item(item) => is_added_to(item, adds),
+            ast::StmtKind::Block(b) | ast::StmtKind::Unsafe(b) => within(&b.stmts, adds),
+            _ => false,
+        })
+    }
+    let named = |n: &ast::Ident| adds.iter().any(|a| a.0 == n.name);
+    match &item.kind {
+        ast::ItemKind::Function(f) => within(&f.body.stmts, adds),
+        ast::ItemKind::Interface(i) => named(&i.name),
+        ast::ItemKind::TypeAlias(a) => named(&a.name),
+        _ => false,
+    }
 }
 
 /// [`add_members`] for the declarations among `stmts` (and in their blocks).

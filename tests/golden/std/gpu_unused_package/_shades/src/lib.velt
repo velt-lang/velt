@@ -1,0 +1,26 @@
+import { gpu, index, vec4f, Vec2f, Vec4f } from "velt/gpu";
+import { glow, sign } from "./glow";
+
+@gpu
+export function pixel(at: Vec2f): Vec4f {
+  return vec4f(Math.min(at.x, 4.0), Math.max(at.y, 0.5), glow(at.x), sign(at.y));
+}
+
+/** Each function of `Math` that std has for an `f32`. */
+@gpu
+export function waves(y: f32[], x: readonly f32[], @index i: u32): void {
+  const a = x[i];
+  y[i] = Math.sin(a) + Math.cos(a) + Math.tan(a) + Math.sinh(a) + Math.cosh(a) + Math.tanh(a);
+  y[i] += Math.exp(a) + Math.log(a) + Math.log2(a) + Math.sign(a) + Math.min(a, 2.0, 1.0);
+}
+
+/** An operator of 32 bits gives a `number`, which is stored as an integer. */
+@gpu
+export function bits(n: u32[], s: i32[], @index i: u32): void {
+  n[i] <<= 1;
+  s[i] = s[i] << 2;
+}
+
+export function name(): string {
+  return "shades";
+}
