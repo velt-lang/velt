@@ -1,3 +1,4 @@
+// check: only with VELT_THREADS=2
 // A spawned task that runs on without a pause and created its timer first holds back no timer
 // of `main` created later: the spawned task creates its timer, says it has started its spin, and
 // spins; `main` creates its timer only once it has seen that (the spawned task then runs on
