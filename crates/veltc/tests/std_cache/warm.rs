@@ -242,13 +242,13 @@ fn a_server_s_first_build_finds_what_the_warm_up_s_servers_kept() {
     let app = dir.join("app");
     std::fs::create_dir_all(&app).unwrap();
     let package = package.canonicalize().unwrap();
-    let text = format!(
+    let uses = format!(
         "import type {{ Package }} from \"velt/package\";\nexport const pkg: Package = {{\n  \
          name: \"app\",\n  version: \"0.1.0\",\n  \
          dependencies: {{ \"http-server\": {{ path: {:?} }} }},\n}};\n",
         package.to_string_lossy()
     );
-    std::fs::write(app.join("package.velt"), text).unwrap();
+    std::fs::write(app.join("package.velt"), uses).unwrap();
     std::fs::copy(repo.join("examples/http_hello.velt"), app.join("main.velt")).unwrap();
     let velt = |args: &[&str]| {
         let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))

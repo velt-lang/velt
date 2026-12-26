@@ -898,12 +898,13 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   other `*.velt` files of the directory by name, but those its `all.txt` lists; the directory is
   `$VELT_SHARE/warm`, else `share/velt/warm` beside the std root's directory:
   `<prefix>/share/velt/warm`, or the checkout's) with a child `velt build <file> -o
-  <tmp>/warm[.exe]` (`VELT_BUILD_STAMP=off`, `VELT_STD_OBJECT_FILL=1`, no `VELT_CPU`), each for
-  `--cpu native` and then without `--cpu`. After them, for each CPU, come the servers: the `*.velt` files
-  of `server/src` there, a package that uses the one at `../../../../packages/http-server`
+  <tmp>/<n>[.exe]` (`VELT_BUILD_STAMP=off`, `VELT_STD_OBJECT_FILL=1`, no `VELT_CPU`): their objects
+  serve builds for every CPU. Half as many are built at once as `VELT_JOBS` or the machine has cores, 1
+  to 4. After them, for `--cpu native` and then without `--cpu`, come the servers: the `*.velt` files of
+  `server/src` there, a package that uses the one at `../../../../packages/http-server`
   (`<prefix>/packages/http-server`, which packaging copies for this alone; without it they are left
   out). They are built without `VELT_STD_OBJECT_FILL`, so they store what a user's debug build does:
-  most of the functions of another server. A build with `VELT_STD_OBJECT_FILL` stores no LLVM codegen units, only `stdfn`
+  most of the functions of another server. A build with it stores no LLVM codegen units, only `stdfn`
   entries, and the `stdhook` objects of the prebuilt hook modules it calls and misses. Before them,
   with clang found, it compiles, itself, the object of every module with a `prebuilt` hook that
   neither the cache nor the toolchain has (`stdhook`, with its manifest; above), whether a warm-up

@@ -1,5 +1,6 @@
-// A server as most are: routes, JSON both ways, a file of settings, state behind a lock.
+// A server as most are: routes, JSON both ways, state behind a lock and in a file.
 import { serve } from "http-server";
+import { exists, readFile, rename, writeFile } from "velt/fs";
 
 type Item = { id: number; name: string; done: boolean; tags: string[] };
 
@@ -15,15 +16,31 @@ class Items {
   }
 }
 
+async function load(path: string): Promise<Items> {
+  const items = new Items();
+  if (await exists(path)) {
+    items.list = JSON.parse<Item[]>(await readFile(path));
+  }
+  return items;
+}
+
+async function save(path: string, list: Item[]) {
+  await writeFile(`${path}.new`, JSON.stringify(list));
+  await rename(`${path}.new`, path);
+}
+
 async function main() {
-  const items = shared(new Mutex<Items>(new Items()));
+  const path = process.env.ITEMS ?? "items.json";
+  const items = shared(new Mutex<Items>(await load(path)));
   const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
     const url = new URL(req.url);
     const parts = url.pathname.split("/").filter((p) => p != "");
     try {
       if (req.method == "POST") {
         const body = await req.json<{ name: string }>();
-        return Response.json(items.with((s) => s.add(body.name.trim())), { status: 201 });
+        const made = items.with((s) => s.add(body.name.trim()));
+        await save(path, items.with((s) => s.list.clone()));
+        return Response.json(made, { status: 201 });
       }
       if (parts.length > 0 && parts[0] == "items") {
         return Response.json(items.with((s) => s.list.clone()));

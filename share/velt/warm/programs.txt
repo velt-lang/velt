@@ -9,6 +9,10 @@
 # std_hooks.rs; its test `hook_benches.rs` checks): debug builds run std at the speed of what this
 # list reaches. A port's release objects are keyed by the parameter attributes of the program they
 # were compiled in, so a port may have a second row in another program's shape (html_escape_jsx).
+#
+# Several are built side by side, so the longest comes first: regular expressions, which no port's
+# benchmark reaches.
+regex.velt
 ../../../bench/stdport/int_to_string.velt
 ../../../bench/stdport/float_to_string.velt
 ../../../bench/stdport/prng.velt
@@ -42,5 +46,3 @@
 ../../../bench/stdport/deep_equal.velt
 # The transfer map in Velt (#3584): a graph copied for each of 2,000 tasks.
 ../../../bench/stdport/transfer_graph.velt
-# Regular expressions, which no port's benchmark above reaches.
-regex.velt

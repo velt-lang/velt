@@ -9,7 +9,7 @@
 //! The objects are placed before anything is taken out, so one that has gone from the cache
 //! since it was found is one more miss, and no build has to start over.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -61,7 +61,7 @@ pub(in crate::driver) fn serve(
     }
     // A fill looks for all, and compiles those that are missing.
     let made = (!fill).then(|| made::symbols(cache, &cg.target));
-    if made.as_ref().is_some_and(BTreeSet::is_empty) {
+    if made.as_ref().is_some_and(HashSet::is_empty) {
         return vec![];
     }
     let helpers = velt_opt::debug_inlined(&program.funcs);

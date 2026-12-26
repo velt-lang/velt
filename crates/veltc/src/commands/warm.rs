@@ -6,14 +6,14 @@
 //! lists; in a checkout, the files that list names) are the benchmarks of std's hot code: seconds of
 //! work, which every install does in the background, at the lowest priority and on half of the cores.
 //! Each is built in debug, as an executable (what `velt build`, `velt run` and `velt test` build: an
-//! object alone compiles some code differently), for this machine's CPU (what `velt run` and `velt
-//! test` build for) and for the target's default CPU (what `velt build` builds for), with
-//! `VELT_STD_OBJECT_FILL`.
+//! object alone compiles some code differently), with `VELT_STD_OBJECT_FILL`: one object serves every
+//! CPU.
 //!
 //! The rest of a debug program's functions is compiled by Cranelift, each kept in the cache under its
 //! lowered code (`driver::one_go`). So after those come two servers ([`servers`]), built as any
-//! program is: nine of ten functions of another server's first build are theirs too. They use the
-//! `http-server` package, whose source a toolchain carries for them alone.
+//! program is, for this machine's CPU (what `velt run` and `velt test` build for) and for the target's
+//! default CPU (what `velt build` builds for): nine of ten functions of another server's first build
+//! are theirs too. They use the `http-server` package, whose source a toolchain carries for them alone.
 //!
 //! Before all of them comes the object of every prebuilt hook module a debug build
 //! links (`std_cache::prebuilt`), which an installed velt has already.
@@ -40,7 +40,7 @@ use std::process::{Command, Stdio};
 
 use velt_build_cache::Warmed;
 
-/// The CPUs to warm for: this machine's, then the target's default.
+/// The CPUs the servers are built for: this machine's, then the target's default.
 const CPUS: [Option<&str>; 2] = [Some("native"), None];
 
 /// `velt cache warm [--all] [--background]`.
@@ -107,13 +107,21 @@ pub fn warm_command(background: bool, all: bool) -> Result<(), String> {
         hooks_failed.extend(prebuilt_hooks(HooksOf::Debug));
     }
     // Debug builds only: a release build links none of the functions one would store.
-    for cpu in CPUS {
-        let hot = programs.iter().map(|p| (p, Builds::Objects));
-        // After them: they link those objects, as a user's program does.
-        let kept = servers.iter().map(|p| (p, Builds::AsUsers));
-        for (program, how) in hot.chain(kept) {
+    // The objects are the default CPU's for every build. The servers come after them: they link those
+    // objects, as a user's program does, and code that calls one is other code than code whose
+    // callee is in the program.
+    let hot = programs.iter().map(|p| (p, None)).collect();
+    let kept = (CPUS.iter())
+        .flat_map(|&cpu| servers.iter().map(move |p| (p, cpu)))
+        .collect();
+    for (builds, how) in [(hot, Builds::Objects), (kept, Builds::AsUsers)] {
+        let builds: Vec<(&PathBuf, Option<&str>)> = builds;
+        let done = side_by_side(builds.len(), at_once(), |n| {
+            let (program, cpu) = builds[n];
+            compile(program, cpu, how, &out.join(n.to_string()))
+        });
+        for ((program, _), done) in builds.iter().zip(done) {
             let name = program.display().to_string();
-            let done = compile(program, cpu, how, &out);
             lost |= done == Done::NotStored;
             if done == Done::Failed && !failed.contains(&name) {
                 failed.push(name);
@@ -306,6 +314,35 @@ enum Done {
     NotStored,
 }
 
+/// How many programs are built side by side: a build is on one core for half of its time.
+fn at_once() -> usize {
+    (velt_vir::parallel::jobs() / 2).clamp(1, 4)
+}
+
+/// `work` of each number below `count`, `at_once` of them at a time: what each gave, in order.
+fn side_by_side<R: Send>(count: usize, at_once: usize, work: impl Fn(usize) -> R + Sync) -> Vec<R> {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let one = || {
+        let mut done = vec![];
+        loop {
+            let n = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if n >= count {
+                return done;
+            }
+            done.push((n, work(n)));
+        }
+    };
+    let mut all: Vec<(usize, R)> = std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..at_once.min(count)).map(|_| scope.spawn(one)).collect();
+        let done = threads
+            .into_iter()
+            .map(|t| t.join().expect("ICE: a warm-up's build panicked"));
+        done.flatten().collect()
+    });
+    all.sort_by_key(|(n, _)| *n);
+    all.into_iter().map(|(_, r)| r).collect()
+}
+
 /// What a warm-up program is built for.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Builds {
@@ -315,7 +352,7 @@ enum Builds {
     AsUsers,
 }
 
-/// Build `program` as a debug executable in `out` for `cpu` by a child `velt build`, so one program that fails stops nothing else. The build stamp is off: an unchanged
+/// Build `program` as a debug executable `out` (its own, as builds of one wait for each other) for `cpu` by a child `velt build`, so one program that fails stops nothing else. The build stamp is off: an unchanged
 /// stamp would skip codegen.
 fn compile(program: &Path, cpu: Option<&str>, how: Builds, out: &Path) -> Done {
     let Ok(exe) = std::env::current_exe() else {
@@ -325,7 +362,7 @@ fn compile(program: &Path, cpu: Option<&str>, how: Builds, out: &Path) -> Done {
     cmd.arg("build")
         .arg(program)
         .arg("-o")
-        .arg(out.join(if cfg!(windows) { "warm.exe" } else { "warm" }))
+        .arg(out.with_extension(std::env::consts::EXE_EXTENSION))
         .env("VELT_BUILD_STAMP", "off")
         .env_remove(super::cpu::CPU_VAR)
         .stdin(Stdio::null())
