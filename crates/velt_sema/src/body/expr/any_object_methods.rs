@@ -18,6 +18,13 @@ impl FnCx<'_, '_> {
     /// converted to a string.
     pub(super) fn note_object_method(&mut self, recv: &hir::Expr, name: &str, args: &[ast::Expr]) {
         use velt_common::std_hooks::hook_index;
+        // First what is told at once: `toString` is called on every kind of value, in std's code too.
+        if !matches!(name, "hasOwnProperty" | "propertyIsEnumerable" | "toString")
+            || self.cx.dynamic(recv.ty) != Some(Dynamic::Any)
+            || self.cx.scopes[self.module].is_std
+        {
+            return;
+        }
         let text = matches!(
             args.first().map(|a| &a.kind),
             Some(E::Lit(ast::Lit::Str(_)))
@@ -29,26 +36,30 @@ impl FnCx<'_, '_> {
             "toString" if self.cx.writes_string_tag() => hook_index::any_tag_text,
             _ => return,
         };
-        let any = self.cx.dynamic(recv.ty) == Some(Dynamic::Any);
-        if any && !self.cx.scopes[self.module].is_std {
-            self.note_dyn_members();
-            self.cx
-                .demand_std(velt_common::std_module!(lang_hooks_any_own));
-            // Lowering's to call: a build by units has it live only when told.
-            crate::body::lazy_std::ask_hook(self.cx, hook);
-        }
+        self.note_dyn_members();
+        self.cx
+            .demand_std(velt_common::std_module!(lang_hooks_any_own));
+        // Lowering's to call: a build by units has it live only when told.
+        crate::body::lazy_std::ask_hook(self.cx, hook);
     }
 }
 
 impl Ctx<'_> {
     /// Has a class, or an object literal, of the program a `[Symbol.toStringTag]`, or may its code
     /// write one to an object (it names the symbol: `o[Symbol.toStringTag] = "Tag"`,
-    /// `Object.defineProperty(o, Symbol.toStringTag, …)`)?
+    /// `Object.defineProperty(o, Symbol.toStringTag, …)`)? Each module is looked
+    /// through once a round, also one that generated code adds after the first question.
     pub(crate) fn writes_string_tag(&self) -> bool {
+        let (looked, tagged) = self.tag_written.get();
+        if tagged || looked == self.modules.len() {
+            return tagged;
+        }
         let mut found = Tagged(false);
-        for m in self.modules.iter().filter(|m| !m.is_std) {
+        for m in self.modules[looked..].iter().filter(|m| !m.is_std) {
+            crate::check_work::add_tag_walk();
             visit::walk_module(&m.ast, &mut found);
         }
+        self.tag_written.set((self.modules.len(), found.0));
         found.0
     }
 

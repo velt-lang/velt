@@ -1,0 +1,2 @@
+frozen_type_param_call_written.velt:8:
+a write to field `n` of a type parameter's value reached through a call, in a program that freezes an object with a `n`, is not supported yet

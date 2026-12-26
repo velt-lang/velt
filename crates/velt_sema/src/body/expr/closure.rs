@@ -381,6 +381,7 @@ impl FnCx<'_, '_> {
         let parent = self.outer.pop().expect("ICE: closure frame");
         self.finish_using_shares();
         let frame = std::mem::replace(&mut self.f, parent);
+        self.note_closure(def, &frame);
         if frame.widening_result > 0 {
             (self.cx.widening_values).insert(span, frame.widening_result.saturating_add(1));
         }

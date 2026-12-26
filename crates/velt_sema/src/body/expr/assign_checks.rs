@@ -204,21 +204,24 @@ impl FnCx<'_, '_> {
         Some(None)
     }
 
-    /// Remember an assignment to field `prop` of an object type (or of a type parameter, which
-    /// may be one) for the copies of `crate::object_copies`, and of a type parameter, which may
-    /// be a struct, for `struct_tuples::check_field_writes`.
-    pub(super) fn note_field_write(&mut self, ty: TyId, prop: &ast::Ident) {
+    /// Remember an assignment to `place`, field `prop` of an object type (or of a type parameter,
+    /// which may be one) for the copies of `crate::object_copies`, and of a type parameter, which
+    /// may be a struct, for `struct_tuples::check_field_writes`.
+    pub(super) fn note_field_write(&mut self, ty: TyId, prop: &ast::Ident, place: Span) {
         // A record's value read by a key it may lack (`r.a.n = 1`) is one that is there.
         let ty = self.cx.ty.opt_payload(ty).unwrap_or(ty);
+        let mut checkable = true;
         let ty = match self.cx.ty.kind(ty) {
             TyKind::Param(_) => {
+                // `frozen_write_check` says which ones are tested.
+                checkable = false;
                 if let Some(f) = self.body_def {
                     self.cx.param_field_writes.push((f, ty));
                 }
                 None
             }
             _ if self.cx.is_object_type(ty) => {
-                self.tested_write_src(ty, prop);
+                self.tested_write_src(ty, prop, place);
                 Some(ty)
             }
             _ => return,
@@ -231,7 +234,7 @@ impl FnCx<'_, '_> {
                 name: prop.name.clone(),
                 span: prop.span,
                 dynamic: false,
-                checkable: true,
+                checkable,
                 view: false,
                 iface: None,
                 holder: None,

@@ -34,10 +34,12 @@ impl Cx<'_> {
     }
 
     /// May a value of the proxiable type `t` be a view of an array?
-    fn views_arrays(&mut self, t: TyId) -> bool {
+    pub(super) fn views_arrays(&mut self, t: TyId) -> bool {
         self.boxing.proxies_anywhere.get()
-            || (self.object_view_pairs().iter())
-                .any(|&(s, to)| to == t && matches!(self.kind(s), TyKind::Array(_)))
+            || super::record::answer("views_arrays", t, |o| {
+                (self.object_view_pairs(o).iter())
+                    .any(|&(s, to)| to == t && matches!(self.kind(s), TyKind::Array(_)))
+            })
     }
 }
 

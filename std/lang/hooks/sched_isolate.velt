@@ -204,6 +204,9 @@ export function claim(gen: u64, id: u64): bool {
  * panic would leave for a later spawn (one in a `read` callback is a compile error).
  */
 export function next(gen: u64, id: u64, worker: i64): bool {
+  if (gen === 0) {
+    panic("ICE: an install on the workers took no snapshot of module state");
+  }
   const _at = startUpTo(t.main(), worker);
   if (!claim(gen, id)) {
     return false;
@@ -235,8 +238,12 @@ export function given(gen: u64): void {
  * An install starts, and takes its snapshot with `ask`: does it share the last install's, which no
  * worker copied yet, so that one's values belong in it too? The lock of the copies is held from
  * here to the snapshot. (The caller reached module state before: always the module lock first.)
+ * The caller started the executor too, which the snapshot and its tasks' pins count the workers of.
  */
 export function starts(): bool {
+  if (t.main() === 0) {
+    panic("installOnWorkers: called on a C library's thread before the program started");
+  }
   ib.lock();
   return isolated() === 0 && replaceable() !== 0;
 }
@@ -261,19 +268,26 @@ export function ask(): void {
 
 /**
  * The snapshot the last install on this thread took (`ask`, then its access of module state): its
- * tasks reach the workers' copies of it (sched_isolate_pin.velt `next`).
+ * tasks reach the workers' copies of it (sched_isolate_pin.velt `next`). 0 in a program without
+ * async code alone (`takenId`); `next` stops one that starts a task without a snapshot.
  */
 export function taken(): u64 {
-  const s = TAKEN.get();
-  if (s === 0) {
-    panic("ICE: an install on the workers took no snapshot of module state");
-  }
-  return s;
+  return TAKEN.get();
 }
 
-/** Its number, which no other snapshot has. */
+/**
+ * Its number, which no other snapshot has; 0 where none was taken. That is a program without async
+ * code, whose module state isn't reached through the executor: no task can start in it. The
+ * install ends here then, as it does with its snapshot elsewhere.
+ */
 export function takenId(): u64 {
-  return m.ld((taken() as usize) + ib.S_ID) as u64;
+  const s = taken() as usize;
+  if (s === 0) {
+    asks(0);
+    ib.unlock();
+    return 0;
+  }
+  return m.ld(s + ib.S_ID) as u64;
 }
 
 /**

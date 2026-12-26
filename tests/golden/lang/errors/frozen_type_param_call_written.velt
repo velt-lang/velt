@@ -1,0 +1,13 @@
+// A write generic code makes to what a call returns can't be tested against the frozen mark (the call
+// would run twice): refused in a program that freezes an object with that field.
+function pick<T extends { n: number }>(x: T): T {
+  return x;
+}
+
+function f<T extends { n: number }>(x: T): void {
+  pick(x).n = 2;
+}
+
+const a = Object.freeze({ n: 1 });
+f({ n: 3 });
+console.log(a.n);
