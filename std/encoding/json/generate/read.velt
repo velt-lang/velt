@@ -158,7 +158,7 @@ export function parseJsonTop(req: InstanceRequest, out: Output): void {
   out.line(`if (!readerFinish(r)) { throw jsonFailed("end of input"); }`);
   out.line(`return v;`);
   out.line(`} catch (e) {`);
-  out.line(`throw new JsonError(readerMessage(r, e.expected, "$" + e.path));`);
+  out.line(`throw jsonError(r, e);`);
   out.line(`}`);
 }
 

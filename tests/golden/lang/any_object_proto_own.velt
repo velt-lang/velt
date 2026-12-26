@@ -1,0 +1,73 @@
+// check: no leaks
+// `hasOwnProperty`, `propertyIsEnumerable` and `toString` called on an `any` (#6581): a member of the
+// object's own, or its class's, comes first, however it got there, and `toString` has a
+// `[Symbol.toStringTag]`.
+const name: string = ["property", "Is", "Enumerable"].join("");
+const written: Record<string, any> = {};
+written[name] = (k: string): string => "own " + k;
+const held: any = written;
+console.log(held.propertyIsEnumerable("b"), held.hasOwnProperty("b"));
+
+const entries = new Map<string, any>([["hasOwnProperty", (k: string): string => "own " + k]]);
+const made: any = Object.fromEntries(entries);
+console.log(made.hasOwnProperty("b"));
+const parsed: any = JSON.parse('{"hasOwnProperty":1}');
+try {
+  console.log(parsed.hasOwnProperty("x"));
+} catch (e) {
+  console.log(e instanceof TypeError);
+}
+
+class Own {
+  hasOwnProperty(k: string): string {
+    return "class " + k;
+  }
+}
+const own: any = new Own();
+console.log(own.hasOwnProperty("q"));
+
+const o: any = { a: 1 };
+console.log(o.hasOwnProperty("a"), o.hasOwnProperty(), o.hasOwnProperty("a", 2));
+
+class Tagged {
+  get [Symbol.toStringTag](): string {
+    return "Tag";
+  }
+}
+class More extends Tagged {
+  x = 1;
+}
+const tagged: any = new Tagged();
+const more: any = new More();
+console.log(String(tagged), tagged.toString(), more.toString(), o.toString());
+
+// A proxy: its target's own, the `getOwnPropertyDescriptor` trap, or the target's keys.
+const target: any = { a: 1, hasOwnProperty: (k: string): string => "target " + k };
+const read: any = new Proxy(target, {
+  get(t, k, r) {
+    console.log("get", String(k));
+    return Reflect.get(t, k, r);
+  },
+});
+console.log(read.hasOwnProperty("a"));
+const asked: any = new Proxy({ a: 1 } as any, {
+  getOwnPropertyDescriptor(t, k) {
+    console.log("descriptor", String(k));
+    return Reflect.getOwnPropertyDescriptor(t, k);
+  },
+});
+console.log(asked.hasOwnProperty("a"), asked.hasOwnProperty("b"));
+const plain: any = new Proxy({ a: 1 } as any, {});
+console.log(plain.hasOwnProperty("a"), plain.propertyIsEnumerable("a"), plain.toString());
+
+// A key that is an object, as the string it converts to.
+class Name {
+  constructor(public name: string) {}
+  toString(): string {
+    return this.name;
+  }
+}
+const listed: any = { b: 1, "1,2": 2, "[object Object]": 3 };
+console.log(listed.hasOwnProperty(new Name("b")), listed.hasOwnProperty(new Name("c")));
+console.log(listed.hasOwnProperty([1, 2]), listed.hasOwnProperty({}));
+console.log(listed.propertyIsEnumerable(new Name("b")), listed.propertyIsEnumerable(["c"]));

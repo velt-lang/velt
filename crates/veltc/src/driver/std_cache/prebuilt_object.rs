@@ -65,28 +65,26 @@ pub(super) fn build(
     cpu: Option<&str>,
     heap: ObjectHeap,
 ) -> Result<Built, String> {
-    let (program, mut built) = world(module_entry, std_root, target, cpu, heap)?;
+    let (program, plain, mut built) = world(module_entry, std_root, target, cpu, heap)?;
     let cg = velt_codegen_cl::CodegenOptions {
         target: target.to_string(),
         optimize: true,
         cpu: cpu.map(str::to_string),
     };
-    let mut steps = vec![];
-    let (objects, _) =
-        velt_codegen_llvm::emit_objects_cached(&program, &cg, Some(1), &mut steps, None)?;
-    built.object = objects.into_iter().next().ok_or("no object")?;
+    built.object = super::prebuilt_pair::compile(plain.as_ref(), &program, &cg)?;
     Ok(built)
 }
 
-/// [`build`]'s world up to code generation: its program, optimized and checked, and what
-/// [`Built`] says of it but the object (left empty).
+/// [`build`]'s world up to code generation: its program, optimized and checked, for the executor's
+/// native object the same without cleanup pads, and what [`Built`] says of it but the object
+/// (left empty).
 fn world(
     module_entry: &str,
     std_root: &Path,
     target: &str,
     cpu: Option<&str>,
     heap: ObjectHeap,
-) -> Result<(vir::Program, Built), String> {
+) -> Result<(vir::Program, Option<vir::Program>, Built), String> {
     let wasm = velt_codegen_llvm::is_wasm(target);
     let host = js_host(target);
     let hooks: Vec<usize> = prebuilt::of_object(module_entry, wasm, host)
@@ -95,9 +93,19 @@ fn world(
     if hooks.is_empty() {
         return Err("no prebuilt hook".into());
     }
+    // Natively the executor's object also defines std's plain functions (`entries`).
+    let with_entries = module_entry == prebuilt::EXECUTOR && !wasm;
+    let facts = match with_entries {
+        true => super::prebuilt::entries::FACTS,
+        false => prebuilt::facts_on(module_entry),
+    };
+    let mut root = root_source(&hooks, facts)?;
+    if with_entries {
+        root.push_str(&super::prebuilt::entries::imports());
+    }
     let opts = BuildOptions {
         input: std_root.join(format!("__prebuilt_{module_entry}.velt")),
-        root_source: Some(root_source(&hooks, prebuilt::facts_on(module_entry))?),
+        root_source: Some(root),
         release: true,
         target: Some(target.to_string()),
         cpu: cpu.map(str::to_string),
@@ -106,6 +114,9 @@ fn world(
     // Std code, checked as a generator host's root is; it links nothing.
     let mut sess = Session::new();
     sess.generator_build = true;
+    if with_entries {
+        sess.entry_world = true;
+    }
     let scope = CheckScope {
         require_main: true,
         ..CheckScope::default()
@@ -129,8 +140,10 @@ fn world(
         std_root: Some(std_root),
         cell_checks: false,
         debug_info: false,
+        debug_std: false,
         target: Some(target),
         shapes: false,
+        pads: false,
         no_cpu_extensions: false,
         native_threads: &[],
         counted_seed: None,
@@ -143,21 +156,50 @@ fn world(
         cycle_sites: false,
         debug_report: false,
         executor_object: module_entry == prebuilt::EXECUTOR,
+        entries: with_entries,
         asked: None,
     };
     let mut program = velt_vir::lower_checked(&hir, &lower).map_err(|d| {
         let shown: Vec<String> = d.iter().map(|d| d.render(&sess.sm)).collect();
         format!("its world does not lower:\n{}", shown.join("\n"))
     })?;
+    let roots = match with_entries {
+        true => super::prebuilt::entries::roots(&program, &hir),
+        false => vec![],
+    };
+    let (noted, read) = match with_entries {
+        true => velt_sema::entries::facts(&hir),
+        false => Default::default(),
+    };
+    super::prebuilt::entries::facts_are_on(&noted, &read)?;
+    let (addressed, symbolic, laid_out) = match with_entries {
+        true => (
+            velt_sema::entries::addressed(&hir),
+            velt_sema::entries::symbolic(&hir),
+            velt_sema::entries::laid_out(&hir),
+        ),
+        false => Default::default(),
+    };
     drop(hir);
     program.files.clear();
     program.funcs.iter_mut().for_each(|f| f.locs.clear());
-    let entries = entry_points(
+    let mut entries = entry_points(
         &mut program,
         &hooks,
         prebuilt::kept_exports(module_entry, host),
     )?;
     import_process_statics(&mut program);
+    if with_entries {
+        entries.extend(super::prebuilt::entries::export(
+            &mut program,
+            roots,
+            (&addressed, &symbolic, &laid_out),
+            &names,
+        )?);
+        // Those its world's root notes for it are no program's.
+        let own = noted.iter().filter(|n| !facts.contains(&n.as_str()));
+        entries.extend(own.map(|n| format!("{}{n}", super::prebuilt::entries::FACT)));
+    }
     // Every object calls the program's writer, whose buffers are the program's (#2196), and its
     // end of a panic: their copies would be state of their own.
     let mut calls = declare_calls_out(&mut program)?;
@@ -167,23 +209,39 @@ fn world(
         let hooks = prebuilt::of_module(other).map(|(_, h)| (h, prebuilt::symbol(h)));
         calls.extend(declare(&mut program, hooks)?);
     }
-    velt_opt::optimize(&mut program, velt_opt::OptLevel::Speed);
-    // The start-up check's work is compiled for the baseline CPU, here as in a program
-    // (`velt_vir::start_up`).
-    velt_vir::start_up::mark_prebuilt_baseline(&mut program);
-    // The entry stays declared (`dead_funcs` drops a declaration nothing calls).
-    if !program.funcs.iter().any(|f| f.symbol == "velt_main") {
-        let main = vir::Function::new("velt_main".into(), vec![], Ty::I32, Linkage::Import);
-        program.funcs.push(main);
+    // What the two say of themselves is one: they differ in the pads alone.
+    let mut plain = with_entries.then(|| super::prebuilt_pair::without_pads(&program));
+    let mut finish = |program: &mut vir::Program| -> Result<_, String> {
+        velt_opt::optimize(program, velt_opt::OptLevel::Speed);
+        // The start-up check's work is compiled for the baseline CPU, here as in a program
+        // (`velt_vir::start_up`).
+        velt_vir::start_up::mark_prebuilt_baseline(program);
+        // The entry stays declared (`dead_funcs` drops a declaration nothing calls).
+        if !program.funcs.iter().any(|f| f.symbol == "velt_main") {
+            let main = vir::Function::new("velt_main".into(), vec![], Ty::I32, Linkage::Import);
+            program.funcs.push(main);
+        }
+        let held = held(program);
+        if with_entries {
+            super::prebuilt::entries::import_words(program, &names);
+            own_tls.extend(names.keys());
+        }
+        shares_nothing(program, &own, &own_tls, &names)?;
+        calls_nothing_else(program, &calls)?;
+        calls_out_are_externs(program, &calls)?;
+        holds_no_module_state(program, prebuilt::private(module_entry), lock)?;
+        let tls = thread_locals(program);
+        let mut statics = process_statics(program);
+        if with_entries {
+            statics.extend(super::prebuilt::entries::words(program));
+        }
+        velt_vir::verify(program).map_err(|errs| errs.join("; "))?;
+        Ok((held, tls, statics))
+    };
+    if let Some(plain) = &mut plain {
+        finish(plain)?;
     }
-    let held = held(&program);
-    shares_nothing(&program, &own, &own_tls, &names)?;
-    calls_nothing_else(&program, &calls)?;
-    calls_out_are_externs(&program, &calls)?;
-    holds_no_module_state(&program, prebuilt::private(module_entry), lock)?;
-    let tls = thread_locals(&program);
-    let statics = process_statics(&program);
-    velt_vir::verify(&program).map_err(|errs| errs.join("; "))?;
+    let (held, tls, statics) = finish(&mut program)?;
     let built = Built {
         object: vec![],
         entries,
@@ -192,7 +250,7 @@ fn world(
         statics,
         held,
     };
-    Ok((program, built))
+    Ok((program, plain, built))
 }
 
 /// What of the object `program` a running program holds, so that a reload that moved the
@@ -348,8 +406,12 @@ fn root_source(hooks: &[usize], facts: &[&str]) -> Result<String, String> {
     for fact in facts {
         notes.push_str(&format!("  noteStdUse({fact:?});\n"));
     }
+    let also = match facts.contains(&"isolates") {
+        true => "  spawn(catches());\n",
+        false => "",
+    };
     src.push_str(&format!(
-        "\nfunction main() {{\n{notes}  const calls: (() => void)[] = [{}];\n  for (const c of calls) {{\n    c();\n  }}\n}}\n",
+        "\nfunction main() {{\n{notes}{also}  const calls: (() => void)[] = [{}];\n  for (const c of calls) {{\n    c();\n  }}\n}}\n",
         calls.join(", ")
     ));
     Ok(src)
@@ -617,7 +679,7 @@ fn shares_nothing(
     for s in statics.iter().map(|&s| &program.statics[s]) {
         let shared =
             s.linkage != Linkage::Internal || s.mutable.is_some_and(|id| !own.contains(&id));
-        if !shared || imported_process_static(s) {
+        if !shared || imported_process_static(s) || super::prebuilt::entries::is_word(s) {
             continue;
         }
         let name = s.mutable.and_then(|id| names.get(&id));

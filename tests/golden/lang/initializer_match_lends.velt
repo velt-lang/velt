@@ -1,0 +1,137 @@
+// check: no leaks
+// What a pattern binds in the initializer of a module's constant or of a field out of a variable
+// that doesn't own its value (the element a `filter` with a type guard looks at): the list made and
+// the one read each hold the object.
+type Size = { kind: "size"; size: number };
+type Count = { kind: "count"; count: number };
+const numbers: (Size | Count)[] = [
+  { kind: "size", size: 3 },
+  { kind: "count", count: 1 },
+];
+const counts = numbers.filter((e) => e.kind === "count");
+console.log(counts.map((c) => c.count).join());
+
+// What an `Atomic`'s `load` gives, kept by a constant and a field after the `Atomic` let it go.
+class Name {
+  constructor(readonly text: string) {}
+}
+
+const at = new Atomic<shared<Name> | null>(shared(new Name("a name with a text on the heap")));
+const other = shared(new Name("another name with a text on the heap"));
+const loaded = at.load() ?? other;
+const sure = at.load()!;
+const text = at.load()?.text;
+
+class Loads {
+  loaded = at.load() ?? other;
+  sure: shared<Name> = at.load()!;
+  text = at.load()?.text;
+}
+
+const loads = new Loads();
+at.store(null);
+console.log(loaded.text, sure.text, text);
+console.log(loads.loaded.text, loads.sure.text, loads.text);
+
+class Doc {
+  kind: "doc" = "doc";
+  constructor(public title: string) {}
+}
+
+class Dir {
+  kind: "dir" = "dir";
+  constructor(public name: string) {}
+}
+
+type Entry = Doc | Dir;
+
+const entries: (Entry | null)[] = [
+  new Doc("a document with a title on the heap"),
+  null,
+  new Dir("a directory with a name on the heap"),
+  new Doc("another document with a title on the heap"),
+];
+const there = entries.filter((e) => e !== null);
+const docs = there.filter((e) => e.kind === "doc");
+const dirs = there.filter((e): e is Dir => e.kind === "dir");
+const found = there.find((e) => e.kind === "dir");
+const titles = docs.map((d) => d.title);
+const last = there.findLast((e) => e.kind === "doc")?.title ?? "none";
+
+const kept: Entry[] = [];
+
+class Link {
+  constructor(public to: Entry, public next: Link | null) {}
+  keep(): Link {
+    kept.push(this.to);
+    return this;
+  }
+}
+
+const chain: (Link | null)[] = [new Link(there[0]!, new Link(there[1]!, null)), null];
+const head = chain[0];
+const again = head?.keep();
+const second = head?.next?.keep() ?? head;
+const none = chain[1]?.keep();
+const part = again?.to.kind === "doc" ? again.to.title : "no document";
+const each = chain.filter((l) => l !== null).map((l) => l.next?.keep().to ?? l.to);
+
+type Note = { kind: "note"; text: string; tags: string[] };
+type Pointer = { kind: "link"; to: Note };
+type Item = Note | Pointer;
+
+const note = (text: string): Note => ({ kind: "note", text, tags: [`a tag of ${text}`] });
+const items: Item[] = [
+  note("a note with a text on the heap"),
+  { kind: "link", to: note("a linked note with a text on the heap") },
+  note("another note with a text on the heap"),
+];
+const notes = items.filter((e) => e.kind === "note");
+const links = items.filter((e): e is Pointer => e.kind === "link");
+const box = { links: items.filter((e) => e.kind === "link"), n: 1 };
+const linked = items.find((e) => e.kind === "link")?.to ?? null;
+
+class Pad {
+  notes: Note[] = items.filter((e) => e.kind === "note");
+  linked: Note | null = items.find((e) => e.kind === "link")?.to ?? null;
+}
+
+const pad = new Pad();
+
+function read(): void {
+  const of = (ns: Note[]): string => ns.map((n) => `${n.text} (${n.tags.join()})`).join();
+  console.log(of(notes), of(pad.notes), linked?.text, pad.linked?.tags.join());
+  console.log(of(links.map((l) => l.to)), of(box.links.map((l) => l.to)), box.n);
+}
+
+read();
+items.length = 0;
+read();
+notes.length = 0;
+links.length = 0;
+read();
+
+class Shelf {
+  docs: Doc[] = there.filter((e) => e.kind === "doc");
+  first: Doc | undefined = there.find((e) => e.kind === "doc");
+  names: string[] = there.filter((e) => e.kind === "dir").map((d) => d.name);
+}
+
+function show(): void {
+  console.log(titles.join(), dirs.map((d) => d.name).join(), found?.name, last);
+}
+
+show();
+entries.length = 0;
+there.length = 0;
+chain.length = 0;
+show();
+console.log(kept.length, second?.to.kind, none, part, each.map((e) => e.kind).join());
+console.log(kept.map((e) => (e.kind === "doc" ? e.title : e.name)).join());
+const shelf = new Shelf();
+console.log(shelf.docs.length, shelf.first === undefined, shelf.names.length);
+there.push(...docs, ...dirs);
+const full = new Shelf();
+there.length = 0;
+docs.length = 0;
+console.log(full.docs.map((d) => d.title).join(), full.first?.title, full.names.join());

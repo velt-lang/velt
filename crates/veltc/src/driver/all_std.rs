@@ -12,15 +12,59 @@ pub(crate) fn wanted() -> bool {
     std::env::var_os("VELT_STD_SUMMARY_EAGER").is_some() || by_units()
 }
 
-/// Is every check and build asked to go by units (`VELT_UNITS` set, but to `auto`)?
-pub(crate) fn by_units() -> bool {
-    std::env::var_os("VELT_UNITS").is_some_and(|v| v != "auto")
+/// What `VELT_UNITS` asks for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Asked {
+    /// Unset or empty: nothing goes by units.
+    Nothing,
+    /// `off`: nothing goes by units, and `velt cache warm` makes no unit.
+    Off,
+    /// `auto`: checks and builds of every kind go by units where a unit of std on disk serves.
+    Auto,
+    /// `always`: as `auto`, also a program that costs more so (`units_pay` isn't asked), for tests
+    /// of the way such builds take. Unlike with `2`, they call what std's prebuilt objects define.
+    Always,
+    /// Any other value: every check and build goes by units.
+    All,
 }
 
-/// Is `velt check` asked to go by units where a unit of std on disk serves it
-/// (`VELT_UNITS=auto`, [`auto_units`])?
+impl Asked {
+    fn now() -> Asked {
+        Asked::of(std::env::var_os("VELT_UNITS").as_deref())
+    }
+
+    fn of(value: Option<&std::ffi::OsStr>) -> Asked {
+        match value {
+            None => Asked::Nothing,
+            Some(v) if v.is_empty() => Asked::Nothing,
+            Some(v) if v == "off" => Asked::Off,
+            Some(v) if v == "auto" => Asked::Auto,
+            Some(v) if v == "always" => Asked::Always,
+            Some(_) => Asked::All,
+        }
+    }
+}
+
+/// Is every check and build asked to go by units (`VELT_UNITS` set, but to `auto`, `always`
+/// or `off`)?
+pub(crate) fn by_units() -> bool {
+    Asked::now() == Asked::All
+}
+
+/// Are checks and builds to go by units where a unit of std on disk serves them and that pays
+/// (`VELT_UNITS=auto`, `units_lowering::load`)?
 pub(crate) fn auto() -> bool {
-    std::env::var_os("VELT_UNITS").is_some_and(|v| v == "auto")
+    matches!(Asked::now(), Asked::Auto | Asked::Always)
+}
+
+/// Does a program go by units whatever that costs (`VELT_UNITS=always`)?
+pub(crate) fn always() -> bool {
+    Asked::now() == Asked::Always
+}
+
+/// Does nothing go by units, so that no unit of std is to be made?
+pub(crate) fn off() -> bool {
+    Asked::now() == Asked::Off
 }
 
 /// The directory that keeps std's unit: `VELT_UNITS_DISK`, or the build cache's (none with the
@@ -33,7 +77,7 @@ pub(crate) fn units_dir() -> Option<PathBuf> {
     Some(velt_build_cache::Cache::new(&root, u64::MAX).own_dir("std-unit"))
 }
 
-/// The scope of a `velt check` with [`auto`]: by units when a unit of std is on disk, which
+/// The scope of a `velt check` or a build with [`auto`]: by units when a unit of std is on disk, which
 /// [`load`] or the check may still refuse for the whole-program check `scope` is (another std,
 /// target or compiler, a damaged file, a program that shapes std). It never makes one: `velt
 /// cache warm` does. Whichever check runs, it says the same.
@@ -52,7 +96,7 @@ pub(crate) fn auto_units(scope: CheckScope) -> CheckScope {
 }
 
 /// `scope` with every std file, each std definition checked whether or not the program reaches
-/// it, as a cache of checked std holds std; by units when `VELT_UNITS` is set. A source
+/// it, as a cache of checked std holds std; by units when `VELT_UNITS` asks for it. A source
 /// generator's host is built apart and doesn't see it.
 pub(crate) fn with_all_std(
     mut scope: CheckScope,
@@ -61,7 +105,7 @@ pub(crate) fn with_all_std(
     let (_, files) = target_std_files(opts)?;
     scope.extra_roots.extend(files);
     scope.eager_std = true;
-    scope.units = std::env::var_os("VELT_UNITS").is_some();
+    scope.units = by_units() || auto();
     scope.std_stubs = false;
     Ok(scope)
 }
@@ -75,7 +119,7 @@ pub(crate) fn for_units(
     mut scope: CheckScope,
     opts: &BuildOptions,
 ) -> Result<CheckScope, BuildError> {
-    if std::env::var_os("VELT_UNITS").is_some() {
+    if by_units() || auto() {
         scope.whole = Some(Box::new(scope.clone()));
     }
     let disk = std::env::var_os("VELT_UNITS").is_some_and(|v| v == "2")
@@ -103,7 +147,7 @@ pub(crate) fn for_units(
 /// whole with the program and keeping the unit for the next check? Without it such a check is a
 /// whole-program check ([`CheckScope::whole`]): std's unit is made by `velt cache warm`.
 pub(crate) fn making() -> bool {
-    !auto() && std::env::var_os("VELT_UNITS_MAKE").is_some_and(|v| v != "0")
+    by_units() && std::env::var_os("VELT_UNITS_MAKE").is_some_and(|v| v != "0")
 }
 
 /// The scope a check by units is checked with instead when std's unit can't serve it: with all of
@@ -153,7 +197,10 @@ pub(crate) fn load(
     scope: &CheckScope,
 ) -> Result<velt_loader::Loaded, BuildError> {
     let before = (sess.diagnostics.len(), sess.sm.files().count());
-    let load = super::load_options(sess.generator_build, opts, scope);
+    let mut load = super::load_options(sess.generator_build, opts, scope);
+    // `velt dev`: a check kept for the next save leaves room for its edits; a warm reload that
+    // loads the program again fits its files into the room the kept check has.
+    load.edit_room = (sess.edit_room.clone()).or_else(|| sess.keep_check.then(Default::default));
     let diags = &mut sess.diagnostics;
     let mut loaded = velt_loader::load_program(&mut sess.sm, &opts.input, load, diags)
         .map_err(BuildError::Failed)?;
@@ -250,13 +297,13 @@ pub(crate) fn add_stubs(
             worker_class: Default::default(),
             extra: true,
             file: id,
-            ast: velt_syntax::ast::Module {
+            ast: std::sync::Arc::new(velt_syntax::ast::Module {
                 items: vec![],
                 span: velt_common::Span::new(id, 0, 0),
                 jsx_import_source: None,
                 fn_names: Default::default(),
-            },
-            imports: vec![],
+            }),
+            imports: Default::default(),
             jsx_runtime: None,
             lazy_bodies: Default::default(),
         });
@@ -345,7 +392,6 @@ pub(crate) fn std_files(std: &Path) -> Result<Vec<PathBuf>, BuildError> {
     // std's conditional imports are data the loader reads, as a manifest is, not a module.
     let imports = std.join(vpm::imports::STD_IMPORTS_FILE);
     files.retain(|f| *f != imports);
-    files.sort();
     Ok(files)
 }
 
@@ -377,8 +423,18 @@ pub(crate) fn file_key(f: &Path) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::rel_below;
+    use super::{rel_below, Asked};
     use std::path::Path;
+
+    #[test]
+    fn velt_units_asks_for() {
+        let of = |v: &str| Asked::of(Some(std::ffi::OsStr::new(v)));
+        assert_eq!(Asked::of(None), Asked::Nothing);
+        assert_eq!(of(""), Asked::Nothing);
+        assert_eq!(of("off"), Asked::Off);
+        assert_eq!((of("auto"), of("always")), (Asked::Auto, Asked::Always));
+        assert_eq!((of("1"), of("2")), (Asked::All, Asked::All));
+    }
 
     #[test]
     fn rel_below_gives_what_strip_prefix_gives() {

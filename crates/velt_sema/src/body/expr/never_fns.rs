@@ -8,6 +8,9 @@
 use crate::body::FnCx;
 use crate::hir::{self, TyId, TyKind};
 
+/// How deep in an argument's type a promise that never settles is looked for.
+const NEVER_PROMISE_DEPTH: usize = 8;
+
 impl FnCx<'_, '_> {
     /// Is `t` a function type whose result never arrives: `never`, or a promise that never
     /// gives a value (`Promise<never>`)?
@@ -99,7 +102,8 @@ impl FnCx<'_, '_> {
     /// `t`, a function whose promise never settles (`Promise<never, E>`, an `async` arrow that
     /// always throws), used as `to`, the same function type giving a promise of another value
     /// (`Promise<T, F>`): `to` giving `Promise<T, E>`, which `t` converts to by its value alone
-    /// (`adapt_fn`, the promise's value converted where it settles). `None` for anything else.
+    /// (`adapt_fn`, the promise's value converted where it settles). `None` for anything else, also
+    /// where the other value isn't known yet: the wrapper would have `t`'s type again.
     pub(super) fn never_promise_fn(&mut self, t: TyId, to: TyId) -> Option<TyId> {
         let (
             TyKind::FnPtr {
@@ -124,7 +128,7 @@ impl FnCx<'_, '_> {
         else {
             return None;
         };
-        if tp != op || tx != ox || v != never || w == never {
+        if tp != op || tx != ox || v != never || w == never || self.cx.ty.has_error(w) {
             return None;
         }
         let ret = self.cx.ty.promise_rejecting(w, e);
@@ -147,20 +151,32 @@ impl FnCx<'_, '_> {
         actual: TyId,
         slots: &mut [Option<TyId>],
     ) {
-        self.never_promise_at(pat, actual, slots, 0);
+        // Each pair once, the shallowest first: types with many fields of one type reach it by more
+        // ways than there are types (#7095).
+        let mut seen = rustc_hash::FxHashSet::default();
+        let mut level = vec![(pat, actual)];
+        for _ in 0..=NEVER_PROMISE_DEPTH {
+            let mut next = vec![];
+            for (p, a) in level {
+                // A part without a type parameter of the callee's decides no slot.
+                if self.cx.ty.mentions_param(p) && seen.insert((p, a)) {
+                    crate::check_work::add_slot_pair();
+                    self.never_promise_parts((p, a), slots, &mut next);
+                }
+            }
+            level = next;
+        }
     }
 
-    fn never_promise_at(
+    /// The slot that `pat`, a promise, takes from `actual` ([`Self::never_promise_slot`]), or on
+    /// `parts` the parts of them that go together.
+    fn never_promise_parts(
         &mut self,
-        pat: TyId,
-        actual: TyId,
+        (pat, actual): (TyId, TyId),
         slots: &mut [Option<TyId>],
-        depth: u32,
+        parts: &mut Vec<(TyId, TyId)>,
     ) {
         let never = self.cx.ty.never;
-        if depth > 8 {
-            return;
-        }
         match (
             self.cx.ty.kind(pat).clone(),
             self.cx.ty.kind(actual).clone(),
@@ -172,13 +188,9 @@ impl FnCx<'_, '_> {
                     }
                 }
             }
-            (TyKind::FnPtr { ret: p, .. }, TyKind::FnPtr { ret: a, .. }) => {
-                self.never_promise_at(p, a, slots, depth + 1);
-            }
+            (TyKind::FnPtr { ret: p, .. }, TyKind::FnPtr { ret: a, .. }) => parts.push((p, a)),
             (TyKind::Tuple(ps), TyKind::Tuple(xs)) if ps.len() == xs.len() => {
-                for (p, a) in ps.into_iter().zip(xs) {
-                    self.never_promise_at(p, a, slots, depth + 1);
-                }
+                parts.extend(ps.into_iter().zip(xs));
             }
             (TyKind::Adt(d, pargs), TyKind::Adt(e, aargs)) if self.anon_pair(d, e) => {
                 let field_tys = |s: &mut Self, d, args: &[TyId]| {
@@ -190,18 +202,11 @@ impl FnCx<'_, '_> {
                 let (ps, xs) = (field_tys(self, d, &pargs), field_tys(self, e, &aargs));
                 for (name, p) in ps {
                     if let Some((_, a)) = xs.iter().find(|(n, _)| *n == name) {
-                        self.never_promise_at(p, *a, slots, depth + 1);
+                        parts.push((p, *a));
                     }
                 }
             }
-            _ => {
-                let (Some(p), Some(a)) =
-                    (self.cx.ty.array_elem(pat), self.cx.ty.array_elem(actual))
-                else {
-                    return;
-                };
-                self.never_promise_at(p, a, slots, depth + 1);
-            }
+            _ => parts.extend((self.cx.ty.array_elem(pat)).zip(self.cx.ty.array_elem(actual))),
         }
     }
 

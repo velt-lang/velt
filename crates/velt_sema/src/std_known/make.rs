@@ -4,14 +4,15 @@ use std::sync::Mutex;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::file::{Record, CLOSED, CLOSED_BEYOND, KEEPS_THIS, NEW, SKIPS, SKIPS_BEYOND, SLOT};
+use super::file::{
+    Record, CLOSED, CLOSED_BEYOND, KEEPS_THIS, NEW, PLAIN, SKIPS, SKIPS_BEYOND, SLOT,
+};
 use super::{modes_text, tag, Made};
 use crate::ctx::Ctx;
 use crate::defs::{DefInfo, FnKind, ThrowSrc};
 use crate::hir::{
     AdtKind, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, Stmt, StmtKind, TyId, TyKind,
 };
-use crate::types::Types;
 use crate::visit_ref::{self, Visit};
 
 /// The module that lists the prelude's, those every program loads (std/prelude/index.velt).
@@ -41,6 +42,11 @@ struct Seen {
     /// function whose code is generated for the types it is called with, which only its body says
     /// (`Response.json<T>` calls `JSON.parse<T>`, that the generated `parseJsonTop<T>`).
     starts: bool,
+    /// The same: something in it is an `any`, a record or an object of an object type. What such an
+    /// object does is the program's to say: with a trap, an accessor, a missing prototype or a
+    /// property it defines. Or it is a generator: with `throw()` in the program, a `yield` may
+    /// throw (`body::generators`).
+    wide: bool,
     /// The modules of what it runs, and of what that runs.
     ran: Modules,
 }
@@ -82,6 +88,18 @@ impl Modules {
 /// Keeps what the check of all of std `cx` found of the functions `fns`, once their errors are
 /// inferred: the last round's stands.
 pub(crate) fn make(cx: &mut Ctx, fns: &[DefId]) {
+    let (made, _) = found(cx, fns);
+    *MADE.lock().unwrap_or_else(|e| e.into_inner()) = Some(made);
+}
+
+/// [`make`] for std's unit, which keeps it (`units::Summaries::known`).
+pub(crate) fn make_unit(cx: &mut Ctx, fns: &[DefId]) {
+    let (made, records) = found(cx, fns);
+    cx.unit_sums.known = super::UnitKnown::of(cx, &records, |id| made.names_of(id));
+}
+
+/// The table of `fns`, and the record in it of each.
+fn found(cx: &mut Ctx, fns: &[DefId]) -> (Made, Vec<(DefId, Record)>) {
     let mut seen: FxHashMap<DefId, Seen> = FxHashMap::default();
     let mut holds = HoldsCode::default();
     for &d in fns {
@@ -102,6 +120,7 @@ pub(crate) fn make(cx: &mut Ctx, fns: &[DefId]) {
         .filter(|d| new.contains(&result(d)))
         .collect();
     let mut made = Made::default();
+    let mut by_def = vec![];
     let mut of_module: FxHashMap<usize, Vec<Record>> = FxHashMap::default();
     for &d in fns {
         if cx.fn_info(d).kind == FnKind::Closure {
@@ -109,6 +128,7 @@ pub(crate) fn make(cx: &mut Ctx, fns: &[DefId]) {
         }
         if let Some((module, r)) = function(cx, d, (&seen, &within, &new), &mut made) {
             of_module.entry(module).or_default().push(r);
+            by_def.push((d, r));
         }
     }
     for i in 0..cx.info.len() {
@@ -122,7 +142,7 @@ pub(crate) fn make(cx: &mut Ctx, fns: &[DefId]) {
         let to = (cx.import_targets[i].values()).map(|&t| cx.modules[t].path.clone());
         made.imports.insert(m.path.clone(), to.collect());
     }
-    *MADE.lock().unwrap_or_else(|e| e.into_inner()) = Some(made);
+    (made, by_def)
 }
 
 /// What the check of `d` alone shows.
@@ -143,13 +163,17 @@ fn look(cx: &mut Ctx, d: DefId, holds: &mut HoldsCode) -> Seen {
                     todo.extend(crate::throws::defaults_srcs(cx, c, &args, at));
                 }
             }
-            ThrowSrc::Slot { .. } | ThrowSrc::Indirect(..) | ThrowSrc::AnyCall(_) => s.open = true,
+            ThrowSrc::Slot { .. }
+            | ThrowSrc::Indirect(..)
+            | ThrowSrc::Through(..)
+            | ThrowSrc::AnyCall(_) => s.open = true,
         }
     }
     if let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] {
         let mut body = Body {
             s: &mut s,
-            ty: &cx.ty,
+            cx,
+            wide: &mut holds.wide,
         };
         visit_ref::block(&f.body.block, &mut body);
     }
@@ -165,6 +189,7 @@ fn look(cx: &mut Ctx, d: DefId, holds: &mut HoldsCode) -> Seen {
     modules.for_each(|f| ran.insert(f.module));
     s.ran = ran;
     let f = cx.fn_info(d);
+    s.wide |= f.is_generator;
     s.classes
         .extend(f.owner.filter(|_| f.kind == FnKind::Method));
     s.classes
@@ -176,17 +201,19 @@ fn look(cx: &mut Ctx, d: DefId, holds: &mut HoldsCode) -> Seen {
 }
 
 /// The walk of a body for what its throw sources don't say.
-struct Body<'a> {
+struct Body<'a, 'm> {
     s: &'a mut Seen,
-    ty: &'a Types,
+    cx: &'a Ctx<'m>,
+    /// [`is_wide`] of the types looked at.
+    wide: &'a mut FxHashMap<TyId, bool>,
 }
 
-impl Visit for Body<'_> {
+impl Visit for Body<'_, '_> {
     fn stmt(&mut self, s: &Stmt) {
         if let StmtKind::ForOf { iter, .. } = &s.kind {
             // Anything else is walked by its iterator, which may be the program's.
             let own = matches!(
-                self.ty.kind(iter.ty),
+                self.cx.ty.kind(iter.ty),
                 TyKind::Array(_) | TyKind::Str | TyKind::Map(..)
             );
             self.s.open |= !own;
@@ -194,6 +221,10 @@ impl Visit for Body<'_> {
     }
 
     fn expr(&mut self, e: &Expr) {
+        if !self.s.wide {
+            let cx = self.cx;
+            self.s.wide = *(self.wide.entry(e.ty)).or_insert_with(|| is_wide(cx, e.ty));
+        }
         match &e.kind {
             E::Call { callee, .. } => match callee {
                 Callee::Def(g, _) => self.s.runs.push(*g),
@@ -293,9 +324,10 @@ fn spread(cx: &Ctx, fns: &[DefId], seen: &mut FxHashMap<DefId, Seen>) {
             let says = |g: &DefId| cx.try_fn(*g).is_some_and(|f| f.declared_throws.is_some());
             let runs = seen[d].runs.clone();
             let open = |g: &DefId| !says(g) && seen.get(g).is_some_and(|s| s.open);
-            let (open, starts) = (
+            let (open, starts, wide) = (
                 runs.iter().any(open),
                 runs.iter().any(|g| seen.get(g).is_some_and(|s| s.starts)),
+                runs.iter().any(|g| seen.get(g).is_none_or(|s| s.wide)),
             );
             let mut classes: Vec<DefId> = (runs.iter().filter(|g| *g != d))
                 .filter_map(|g| seen.get(g))
@@ -313,6 +345,8 @@ fn spread(cx: &Ctx, fns: &[DefId], seen: &mut FxHashMap<DefId, Seen>) {
             };
             grew |= s.ran.add(&ran);
             grew |= open && !s.open || starts && !s.starts || !classes.is_empty();
+            grew |= wide && !s.wide;
+            s.wide |= wide;
             s.open |= open;
             s.starts |= starts;
             s.classes.extend(classes);
@@ -357,7 +391,13 @@ fn function(
         let keeps = f.kind == FnKind::Method && crate::fresh_returns::method_keeps_this(cx, d);
         flags |= if new.contains(&d) { NEW } else { 0 };
         flags |= if keeps { KEEPS_THIS } else { 0 };
+        let f = cx.fn_info(d);
+        let given_plain = f.this.is_none()
+            && f.generics.names.is_empty()
+            && f.params.iter().all(|p| is_plain(cx, p.ty));
+        flags |= if given_plain && !s.wide { PLAIN } else { 0 };
     }
+    let f = cx.fn_info(d);
     let record = Record {
         position: f.name_span.lo,
         tag: tag(&f.name),
@@ -413,12 +453,45 @@ fn qualified(cx: &Ctx, d: DefId) -> Option<String> {
     matches!(found, Some(crate::ctx::Item::Def(x)) if x == d).then_some(name)
 }
 
+/// Is a value of type `t` a text, a number or a boolean, or nothing?
+fn is_plain(cx: &Ctx, t: TyId) -> bool {
+    match cx.ty.kind(t) {
+        TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Str => true,
+        TyKind::Option(x, _) => is_plain(cx, *x),
+        _ => false,
+    }
+}
+
+/// Is `t` an `any`, `unknown` or `object`, a record or an object type, or made of one?
+fn is_wide(cx: &Ctx, t: TyId) -> bool {
+    let object = |t: TyId| match cx.ty.kind(t) {
+        TyKind::Adt(d, _) => {
+            cx.prelude_adt("Record") == Some(*d)
+                || cx.adt(*d).is_some_and(|a| a.kind == AdtKind::Anon)
+        }
+        _ => false,
+    };
+    let (mut seen, mut todo) = (FxHashSet::default(), vec![t]);
+    while let Some(t) = todo.pop() {
+        if !seen.insert(t) {
+            continue;
+        }
+        if cx.dynamic(t).is_some() || object(t) || cx.brand_base(t).is_some() {
+            return true;
+        }
+        todo.extend(crate::types::children(cx.ty.kind(t)));
+    }
+    false
+}
+
 /// Which types' values can hold code or a promise of the program: a function value, a value of
 /// an interface, a type parameter's or an `any`, a promise.
 #[derive(Default)]
 struct HoldsCode {
     /// Per type, and whether it is within a field ([`parts`]).
     known: FxHashMap<Within, bool>,
+    /// [`is_wide`] of the types of expressions.
+    wide: FxHashMap<TyId, bool>,
 }
 
 /// A type, and whether it is one that a field of a class, a struct or an enum is written with.

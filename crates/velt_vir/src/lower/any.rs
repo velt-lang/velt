@@ -16,6 +16,7 @@
 //! | 13 | `AnyKeys` (any_keys.rs), when the program lists the keys of an `any` |
 //! | 14 | the await slot of a promise's table (any_await.rs), with the executor loaded |
 //! | 15 | `AnyDelete` (any_delete.rs), when the prelude deletes a property through `any` |
+//! | 21 | `AnyGetNamed` (any_named_get.rs), of records alone |
 //! | 18 | `AnyReflect` (any_reflect.rs), when the program reflects on `any` values (velt/reflect) |
 //! | 20 | `AnyMember` (extra_members.rs), when converted objects keep extra keys |
 //! | 21 | `AnyAccessor` (any_receiver.rs), when `Reflect` passes a receiver |
@@ -259,6 +260,8 @@ impl FnLower<'_, '_> {
             self.data_bits_eq(a, b, ty)
         } else if let Some(v) = self.any_bigint_same(a, b, ty) {
             v
+        } else if let Some(v) = self.any_prototype_same(a, b, ty) {
+            v
         } else if let Some(v) = self.this_fn_same(a, b, ty) {
             // Two reads of one literal's method (literal_method.rs).
             v
@@ -428,11 +431,7 @@ impl FnLower<'_, '_> {
         let f = self.dispatch(desc, slot);
         let params = vec![Ty::Ptr; args.len()];
         let out = Place::local(self.temp(ret));
-        let callee = Callee::Ptr {
-            target: f,
-            params,
-            ret,
-        };
+        let callee = Callee::ptr(f, params, ret);
         self.call(callee, args, Some(out.clone()), false);
         Operand::Copy(out)
     }

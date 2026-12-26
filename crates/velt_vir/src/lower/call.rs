@@ -110,6 +110,7 @@ impl FnLower<'_, '_> {
                 let (def, mut targs) = self.resolve_param_method(*iface, &iargs, *slot, recv_ty);
                 // A generic method's own type args follow its owner's.
                 targs.extend(method_type_args.iter().map(|&t| self.sub(t)));
+                self.same_function_type(def, &targs, ty);
                 self.call_def(def, targs, vec![], args)
             }
         }
@@ -125,12 +126,18 @@ impl FnLower<'_, '_> {
     ) -> Operand {
         let f = self.cx.fn_def(def);
         let modes: Vec<PassMode> = f.params[pre.len()..].iter().map(|p| p.mode).collect();
-        let (ret, throws) = self.cx.call_sig(f);
+        let (ret, throws) = self.cx.call_sig(def, &targs);
+        // Its result is taken apart at once (apart_returns.rs).
+        let apart = self.apart_callee.take() == Some(def);
         let lent = self.frozen_shares_lent(args, &modes);
         let args = lent.as_deref().unwrap_or(args);
         // Frozen counted arguments and counted tables go to an instance that never counts them.
         let tables = self.table_mask(f, &modes, args, pre.len());
-        let frozen = self.frozen_mask(&modes, args, pre.len()) | tables;
+        let frozen = match self.cx.hir.entry_of(def) {
+            // An entry of std's prebuilt object has the one instance.
+            Some(_) => 0,
+            None => self.frozen_mask(&modes, args, pre.len()) | tables,
+        };
         let at = self.panic_loc().filter(|_| self.cx.tracks_caller(def));
         // A large caller-tracking callee, or any called from an instance that takes its own
         // caller's location, takes the location as its last argument (track_caller.rs).
@@ -141,7 +148,7 @@ impl FnLower<'_, '_> {
         // A direct call: the callee runs in this function's mode (`Work::Checked`).
         let work = match (frozen, at) {
             (0, Some(at)) => Work::Tracked(def, targs.clone(), at),
-            (0, None) => Work::Fn(def, targs.clone()),
+            (0, None) => Work::direct(def, targs.clone(), apart),
             (mask, at) => {
                 let fns = self.known_fns_of(&modes, args, pre.len());
                 Work::Frozen(def, targs.clone(), mask, at, fns)
@@ -159,8 +166,9 @@ impl FnLower<'_, '_> {
                 (i == 0 && f.self_ty.is_some() || *m == PassMode::BorrowMut)
                     && self.captured_root(a)
             });
-        let rty = self.cx.subst(ret, &targs);
+        let rty = ret;
         let plain = changes_captured && self.hand_result_ok(rty, args, &modes);
+        let own = matches!(work, Work::Apart(..));
         let mode = match plain {
             true => LkMode::Deferred,
             false => self.mode,
@@ -172,8 +180,11 @@ impl FnLower<'_, '_> {
             let rty = self.sub(args[0].ty);
             if self.cx.is_class(rty) && self.cx.proxiable(rty) {
                 if let Some(name) = self.accessor_name(def, args.len()) {
-                    let ret = self.cx.subst(ret, &targs);
-                    return self.proxy_accessor_call((def, targs), args, (&name, ret));
+                    let v = self.proxy_accessor_call((def, targs), args, (&name, ret));
+                    return match apart.then(|| self.cx.apart_ty(ret)).flatten() {
+                        Some(to) => self.apart_made(v, ret, to),
+                        None => v,
+                    };
                 }
                 self.proxy_recv = Some((def, targs.clone()));
             }
@@ -217,9 +228,9 @@ impl FnLower<'_, '_> {
         self.kept_args = kept;
         self.args_to_caller = to_caller;
         self.frozen_args = outer;
-        let ret = self.cx.subst(ret, &targs);
-        let throws = throws.map(|e| self.cx.subst(e, &targs));
-        let throws = self.cx.error_ty(throws);
+        let whole = ret;
+        let parts = apart.then(|| self.cx.apart_ty(whole)).flatten();
+        let ret = parts.filter(|_| own).unwrap_or(whole);
         let view_sort = self.view_sort_branch(def, &targs, &argv);
         let refusable = self.refusable_set(def, &modes, args, &argv);
         let routed = match &refusable {
@@ -255,7 +266,10 @@ impl FnLower<'_, '_> {
             self.drop_glue(p, t);
             self.mode = mode;
         }
-        r
+        match parts.filter(|_| !own) {
+            Some(to) => self.apart_made(r, whole, to),
+            None => r,
+        }
     }
 
     /// Externs use the same mapping as Velt functions: aggregates by pointer (read-only borrow),
@@ -570,7 +584,10 @@ impl FnLower<'_, '_> {
         let transfer = spawned.is_some();
         let mut out = (vec![], vec![]);
         // A spawned call's arguments: handed over once all are evaluated (spawn_args.rs).
-        let mut given = vec![];
+        let (mut given, mut tied) = (vec![], false);
+        if transfer {
+            self.start_given();
+        }
         let spread = std::mem::take(&mut self.spread_last);
         let any_mut = receiver_mut || modes.is_some_and(|m| m.contains(&PassMode::BorrowMut));
         let later = self.later_each(args);
@@ -581,6 +598,7 @@ impl FnLower<'_, '_> {
                 continue;
             }
             let t = self.vty(a.ty);
+            let owned = self.temps_owned();
             let mode = modes.and_then(|m| m.get(i).copied());
             // A table (a module constant of number literals, #1334) to a param that only reads it:
             // its read-only data, not a new array (sema rejects every use that could write or
@@ -619,16 +637,21 @@ impl FnLower<'_, '_> {
             };
             self.view_widen = false;
             if transfer {
-                given.push(((v, a.ty), i));
+                let apart = self.given_apart(&v, a.ty, owned);
+                tied |= apart.is_none();
+                given.push(((apart.unwrap_or(v), a.ty), i));
                 continue;
             }
             // A closure the callee runs may also give the place another value.
             let copies = (mode != Some(PassMode::BorrowMut)).then_some(any_mut);
             self.push_borrow((args, i), v, spread, copies, &mut out);
         }
+        let owned = self.temps_owned();
         self.finish_borrows(outer);
         if let Some(on) = spawned {
+            tied |= self.temps_owned() > owned;
             let (mut vals, at): (Vec<_>, Vec<usize>) = given.into_iter().unzip();
+            self.end_given(&vals, &never, tied);
             self.transfer_copies(on, &mut vals);
             for ((v, _), i) in vals.into_iter().zip(at) {
                 self.push_borrow((args, i), v, spread, None, &mut out);

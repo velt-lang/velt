@@ -104,6 +104,7 @@ impl FnCx<'_, '_> {
         span: Span,
         call: impl FnOnce(&mut Self, hir::Expr, Vec<hir::Expr>) -> hir::Expr,
     ) -> hir::Expr {
+        self.note_rejection_taken(name, args.len());
         self.demand_promise_members();
         let recv = self.share_if_place(recv);
         let t = self.new_local("<held>", any, false, span, LocalKind::Temp);
@@ -187,7 +188,7 @@ impl FnCx<'_, '_> {
         if !PROMISE_MEMBERS.contains(&prop.name.as_str()) || self.cx.scopes[self.module].is_std {
             return false;
         }
-        self.trial_type(object)
+        self.remembered_type(object)
             .is_some_and(|t| matches!(self.cx.dynamic(t), Some(Dynamic::Any | Dynamic::Unknown)))
     }
 

@@ -123,8 +123,9 @@ pub use c_sources::{
     velt_h_dir,
 };
 pub use headers::{
-    never_met as std_c_files_never_met, read_constants as read_c_constants,
-    stamp_inputs as c_stamp_inputs, zig_target, Checked as CChecked, Constants as CConstants,
+    inputs_hold as c_inputs_hold, never_met as std_c_files_never_met,
+    read_constants as read_c_constants, stamp_inputs as c_stamp_inputs, zig_target,
+    Checked as CChecked, Constants as CConstants,
 };
 pub use missing_libs::explain as explain_missing_libraries;
 pub use report::note_checked;
@@ -150,6 +151,17 @@ pub fn check_trust(
 ) -> Vec<NativePackage> {
     let sites = trust::check(modules, sm, graph, diags);
     report::native_packages(graph, &sites, sm, target)
+}
+
+/// Do the modules a `velt dev` reload edited (by their index in `modules`, with their new code)
+/// still pass [`check_trust`]?
+pub(crate) fn trust_holds(
+    edited: &[(usize, &velt_syntax::ast::Module)],
+    modules: &[velt_sema::SourceModule],
+    sm: &SourceMap,
+    graph: Option<&PackageGraph>,
+) -> bool {
+    trust::holds(edited, modules, sm, graph)
 }
 
 #[cfg(test)]

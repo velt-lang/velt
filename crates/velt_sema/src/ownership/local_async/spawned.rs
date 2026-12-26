@@ -30,13 +30,15 @@ use crate::hir::{
 use crate::ownership::local_closures::walk;
 
 use super::change_messages::{text, written_call};
-use super::changes::{callee_changes, callee_name, changes, in_library, Memo, Root, Roots};
+use super::changes::{callee_changes, changes, in_library, Memo, Root, Roots};
 use super::fed::Field;
+use super::fn_names::callee_name;
 use super::reach::{plain, reaches, sharing};
 use super::targets::{self, Read, Target};
 
 mod body;
 mod flow;
+mod handed_over;
 mod report;
 mod touched;
 mod uses;
@@ -46,6 +48,12 @@ use flow::Spawned;
 use report::report;
 use touched::{container, element, Changed, Touched, ELEMENT};
 use uses::Uses;
+
+pub(crate) use handed_over::check_changes_after_handover;
+
+/// Of so many calls in one body it is asked what is lost: each goes through the whole body. Only
+/// generated code has more.
+const MAX_CALLS: usize = 400;
 
 /// What a function does with a parameter it hands to a task.
 #[derive(Clone, PartialEq)]
@@ -97,6 +105,7 @@ pub(crate) fn check_spawned_changes(cx: &mut Ctx) {
         if let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] {
             let mut found = vec![];
             walk::block(&f.body.block, &mut Spawns(&mut found));
+            found.truncate(MAX_CALLS);
             sites.extend(found.into_iter().map(|(e, at)| (d, e, at)));
         }
     }
@@ -296,6 +305,9 @@ fn in_body(cx: &mut Ctx, d: DefId, at: Span, all: &mut All, find: impl Fn(&mut S
                 if by || moved(x.root) || uses.is_set(x.root, &changed.fields) {
                     continue;
                 }
+            }
+            if uses.replaced_within(x.root, at, &changed.fields) {
+                continue;
             }
             let s = Spawned {
                 at,

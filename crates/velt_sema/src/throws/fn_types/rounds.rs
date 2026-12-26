@@ -16,6 +16,9 @@ impl FnSites {
         self.last = last;
         self.grew = false;
         self.sites_grew = false;
+        // Whether the calls through `any` throw is asked of this round's seeds and program: std's
+        // answer, as it was checked alone, had the types of fields found again in every round.
+        self.any_now = AnyNow::default();
         self.quiet.clear();
         self.target_defs.clear();
         // What this round refuses (`FnCx::proxy_fn_refused`) is this round's.
@@ -45,6 +48,29 @@ impl FnTypeSeeds {
             any_calls_from: from,
             any_calls_off_in: Default::default(),
             ..Self::kept_of(now)
+        }
+    }
+
+    /// The seeds of a check that starts over with the calls of `off` giving a wrapper back without
+    /// its errors (`Ctx::without_wrappers`).
+    pub(in crate::throws) fn with_wrappers_off(now: &FnTypeSeeds, off: FxHashSet<Span>) -> Self {
+        FnTypeSeeds {
+            wrappers_off: off,
+            ..Self::kept_of(now)
+        }
+    }
+
+    /// The seeds of a check in which calls through `any` throw it by rule (`throws::common`), and
+    /// what a program holds as `any` may reject or be a generator: nothing about it is found late.
+    pub(crate) fn any_by_rule() -> Self {
+        FnTypeSeeds {
+            any_calls_throw: true,
+            any_rejects: true,
+            any_generators: true,
+            // With one error type there is nothing to find for a function type.
+            no_vars: super::super::common::common().types,
+            exact: super::super::common::common().types,
+            ..Default::default()
         }
     }
 
@@ -81,6 +107,8 @@ impl FnTypeSeeds {
             any_calls_off_in: self.any_calls_off_in.clone(),
             any_calls_only: self.any_calls_only.clone(),
             any_calls_tried: self.any_calls_tried,
+            wrappers: &self.wrappers | &sets.wrappers,
+            wrappers_off: self.wrappers_off.clone(),
             ..sets.clone()
         }
     }
@@ -137,10 +165,17 @@ impl FnTypeSeeds {
     }
 
     /// Fresh seeds that keep only where `now` turns the errors of a typed proxy's fields and of
-    /// calls through `any` off.
+    /// calls through `any` off, which functions give back a wrapper, and that the flag of calls
+    /// through `any` is found after inference only, where the reason for that stays: a check that
+    /// starts over and found it early again would be made for nothing once more.
     fn kept_of(now: &FnTypeSeeds) -> Self {
         FnTypeSeeds {
+            wrappers: now.wrappers.clone(),
+            wrappers_off: now.wrappers_off.clone(),
             any_loose_off: now.any_loose_off,
+            no_early: now.no_early && now.early_lasts,
+            early_lasts: now.early_lasts,
+            held_in: now.held_in.clone(),
             proxy_fields_off: now.proxy_fields_off,
             proxy_fields_off_in: now.proxy_fields_off_in.clone(),
             any_calls_off_in: now.any_calls_off_in.clone(),
@@ -156,7 +191,11 @@ impl FnSites {
     /// this check finds.
     pub fn new(seeds: FnTypeSeeds, last: bool) -> Self {
         let allowed = std::env::var_os("VELT_NO_SITE_VARS").is_none_or(|v| v.is_empty());
-        let user_vars = seeds.sites.is_empty() && !seeds.no_vars && allowed;
+        let c = crate::throws::common::common();
+        let user_vars = seeds.sites.is_empty()
+            && !seeds.no_vars
+            && allowed
+            && (c.nonparam || !(c.fns || c.promises));
         let trap_vars = allowed && !seeds.exact && !seeds.proxy_sites.is_empty();
         let mut found = seeds.clone();
         found.origins.for_new_check();

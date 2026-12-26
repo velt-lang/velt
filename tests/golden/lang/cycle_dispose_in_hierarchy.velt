@@ -1,0 +1,25 @@
+// check: no leaks
+// A ring of objects whose base class has a dispose: it runs once for each (#3119). Node runs no
+// dispose at a collection: there is no Node twin.
+let gone = 0;
+class Res {
+  peer: Res | null = null;
+  [Symbol.dispose]() { gone++; }
+}
+class Big extends Res { data: string[] = ["a" + gone]; }
+class Bigger extends Big {
+  more: string = "m" + gone;
+}
+function pair(i: number): number {
+  const a: Res = i % 2 === 0 ? new Big() : new Bigger();
+  const b = new Bigger();
+  a.peer = b;
+  b.peer = a;
+  return b.data.length;
+}
+function main() {
+  let n = 0;
+  for (let i = 0; i < 20000; i++) n += pair(i);
+  console.log(n, gone > 20000, gone <= 40000);
+}
+main();

@@ -89,9 +89,12 @@ impl FnLower<'_, '_> {
             _ => vec![],
         };
         let f64_ = self.cx.intern(TyKind::Float(hir::FloatTy::F64));
-        for (name, def) in methods {
+        for &(name, def) in &methods {
             if self.cx.fn_def(def).generics as usize != targs.len() {
                 continue;
+            }
+            if r == Receiver::Arr && matches!(name, "push" | "unshift" | "splice") {
+                self.cx.note_item_views(targs[0]);
             }
             let next = self.on_key(key, name);
             let this = match self.cx.kind(ty) {
@@ -114,8 +117,24 @@ impl FnLower<'_, '_> {
             self.call_builtin(def, &targs, this, (argv, argc), &outp, None);
             self.switch_to(next);
         }
-        for name in missing {
+        // `Object.prototype`'s, of an array, a string, a function and the rest too.
+        let function = matches!(self.cx.kind(ty), TyKind::FnPtr { .. } | TyKind::Closure(_));
+        let protos: Vec<&str> = (self.record_protos().into_iter())
+            .filter(|n| !methods.iter().any(|(m, _)| m == n))
+            .filter(|n| *n != "toString")
+            // Functions of one shape share a table, so this one can't be put into an `any` again here.
+            .filter(|n| *n != "valueOf" || !function)
+            .collect();
+        for name in protos {
             let next = self.on_key(key, name);
+            if !self.object_proto_call(name, (data, argv, argc), &outp, ty) {
+                self.any_drop_args(argv, 0, argc);
+                self.ret_status(ST_UNSUPPORTED);
+            }
+            self.switch_to(next);
+        }
+        if !missing.is_empty() {
+            let next = self.on_keys(key, missing);
             self.any_drop_args(argv, 0, argc);
             self.ret_status(ST_UNSUPPORTED);
             self.switch_to(next);
@@ -253,23 +272,13 @@ impl FnLower<'_, '_> {
             return self.ret_status(ST_UNSUPPORTED);
         }
         let outp = self.any_out(out);
-        let any = self.cx.any_ty();
-        let rest = self.cx.intern(TyKind::Array(any));
         for (name, def) in methods {
             if self.cx.fn_def(def).generics != 1 {
                 continue;
             }
             let next = self.on_key(key, &name);
             let this = self.any_this(data, ty);
-            let args = vec![self.any_rest_arg(argv, argc, 0, rest)];
-            let r = Ready {
-                def,
-                targs: vec![v],
-                ret: any,
-                throws: None,
-            };
-            self.any_invoke(&r, this, args, &outp);
-            self.ret_status(ST_OK);
+            self.call_builtin(def, &[v], this, (argv, argc), &outp, None);
             self.switch_to(next);
         }
         self.any_record_value_call((data, key, argv, argc, out), ty);
@@ -295,7 +304,21 @@ impl FnLower<'_, '_> {
     /// Call `def(this, args)`, the arguments packed into an `any[]`; its `any` result is the
     /// call's (`ST_OK`). A `def` with a third parameter takes the receiver as an `any` of its
     /// own type `whole` (a user class extending `Map`, with its own members), held at `data`.
-    fn call_builtin(
+    pub(super) fn call_builtin(
+        &mut self,
+        def: DefId,
+        targs: &[TyId],
+        this: Operand,
+        (argv, argc): (vir::Local, vir::Local),
+        outp: &Place,
+        whole: Option<(vir::Local, TyId)>,
+    ) {
+        self.invoke_builtin(def, targs, this, (argv, argc), outp, whole);
+        self.ret_status(ST_OK);
+    }
+
+    /// [`Self::call_builtin`], going on after the call.
+    pub(super) fn invoke_builtin(
         &mut self,
         def: DefId,
         targs: &[TyId],
@@ -319,10 +342,16 @@ impl FnLower<'_, '_> {
             def,
             targs: targs.to_vec(),
             ret: any,
-            throws: None,
+            throws: self.cx.fn_throws(def, targs),
         };
-        self.any_invoke(&r, this, args, outp);
-        self.ret_status(ST_OK);
+        // A callback's error (`ANY_CALL_MODULES`) is the slot's, as a method's of the program.
+        match self.slot_catches(r.throws) {
+            Some(e) => {
+                let v = self.call_catching(e, outp, vec![], |s| s.invoke_ready(&r, this, args));
+                self.any_box_result(v, &r, outp);
+            }
+            None => self.any_invoke(&r, this, args, outp),
+        }
     }
 
     /// The methods of a standard library class `d` (a `Map` or `Set`, type `ty`) that glue
@@ -343,7 +372,7 @@ impl FnLower<'_, '_> {
         // the standard class it extends, at the type arguments it gives it.
         let (mut base, mut bd) = (ty, d);
         let class = loop {
-            let (name, b) = match &self.cx.hir.all_defs()[bd.0 as usize] {
+            let (name, b) = match self.cx.hir.def(bd) {
                 hir::Def::Adt(a) => (a.name.clone(), a.base),
                 _ => return,
             };

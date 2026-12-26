@@ -4,8 +4,9 @@ the generated application (app.py) cost per stage, and whether that cost grows l
 the program.
 
     yardstick.py [--velt PATH] [--sizes 10000,100000]
-                 [--modes check,debug,release,host,check-warm,debug-warm]
-                 [--release-sizes 10000] [--children] [--jobs N] [--budgets FILE] [--check]
+                 [--modes check,debug,release,host,check-warm,debug-warm,
+                          ui-check,ui-warm,ui-edit,ui-rounds]
+                 [--ui-sizes 8,48] [--release-sizes 10000] [--children] [--jobs N] [--budgets FILE] [--check]
                  [--write-budgets] [--targets FILE] [--out DIR] [--reuse] [--md FILE]
 
 The modes check, debug and release run velt from a prefix under --out laid out as an installed
@@ -30,6 +31,16 @@ run of the same command in the same VELT_HOME. They count what the caches leave 
 per program (std's sema is not cached); the other modes, what there is to cache. The build
 stamp stays off, so a debug build compiles again instead of finding its own output.
 
+The modes `ui-...` measure a large user interface (ui.py, #7053) in place of the application, at
+each of `--ui-sizes` components: what the application, checked in a round or two, never showed.
+- `ui-check`: `velt check`, with the caches of the mode `check`;
+- `ui-warm`: a debug build again, nothing changed, as `debug-warm`; the program is run once too;
+- `ui-edit`: as `ui-warm`, with one line of one component changed before each run: what a change
+  costs (at the first size only, as `ui-warm`). It counts the functions too: a wider list of
+  what a `Proxy` may stand in for shows there before it shows anywhere else;
+- `ui-rounds`: `velt check` of the program whose check starts over (without `--settled`), at the
+  first size only: the rounds, the time and the peak memory of one run, without callgrind.
+
 For each size it generates the application (app.py) and, for each mode, runs velt (`host`,
 `check-warm` and `debug-warm` at the first size only: what the caches take off doesn't grow
 with the program):
@@ -42,7 +53,7 @@ with the program):
   entry functions. Callgrind follows the source generators' host (the shipped one, or `velt
   __generate-host` in the mode `host`: the stage `generator host`, which runs inside sema; any
   other velt child would be `other processes`) but not clang, cc or ld;
-- for debug builds, with `--emit vir` and `VELT_LOWER_PROFILE=1`, for the functions and
+- for the modes debug and ui-edit, with `--emit vir` and `VELT_LOWER_PROFILE=1`, for the functions and
   statements lowered (summed over the lowering passes, and in the last pass) and the VIR lines;
   for release builds, with `--emit llvm`, for the LLVM IR lines. Release builds at a size not in
   `--release-sizes` count only the LLVM IR lines.
@@ -64,7 +75,9 @@ those instead of measuring again.
   as 2.1x per doubling of the lines, (n2/n1)^log2(2.1) (11.8x for ten times the lines); stages
   under 1% of the larger run's instructions are not compared;
 - budgets: instructions per line per stage and in all, the peak memory and the counts of the
-  code may exceed the recorded values by at most the file's tolerances (3%, 10% and 1%).
+  code may exceed the recorded values by at most the file's tolerances (3%, 10% and 1%), and
+  the rounds, how often the program was checked (`velt: <n> sema rounds`), not at all: one more
+  costs a small program little and a large one a sixth of its check, so it has a row of its own.
 A line `superlinear <mode> <metric> <growth>` in the budgets file records a growth known today,
 which may not get worse; fixing it removes the line (the list only shrinks). Exits 1 on a
 failure, with the failing rows marked **over** in the table. `--write-budgets` writes the file
@@ -80,7 +93,9 @@ Linux only (callgrind and taskset). Needs python3 and valgrind.
 """
 import argparse
 import concurrent.futures
+import contextlib
 import glob
+import itertools
 import json
 import math
 import os
@@ -139,7 +154,27 @@ def env_for(home, std=None, cache=False):
 
 # The modes run as a second run with the caches a release ships (module docs), and the mode each
 # runs velt as.
-WARM_MODES = {"check-warm": "check", "debug-warm": "debug"}
+WARM_MODES = {"check-warm": "check", "debug-warm": "debug", "ui-warm": "debug", "ui-edit": "debug"}
+# The modes of the user interface (module docs) that aren't warm, and the mode each runs velt as.
+UI_MODES = {"ui-check": "check", "ui-rounds": "check"}
+# Measured at the first size only.
+FIRST_SIZE = {"host", "ui-rounds", *WARM_MODES}
+# The line the mode `ui-edit` changes, another way each time: its file, the text, by what.
+UI_EDIT = (os.path.join("ui", "c0.velt"), 'q === "" ||', 'q === "%d" ||')
+
+
+def is_ui(mode):
+    return mode.startswith("ui-")
+
+
+def program_dir(out, mode, size):
+    """Where the measurements of a mode at one size are kept, beside its program's sources."""
+    return os.path.join(out, f"{'ui' if is_ui(mode) else 'app'}-{size}")
+
+
+def size_name(mode, size):
+    """A size as the reports show it: components of the user interface, thousands of lines."""
+    return str(size) if is_ui(mode) else f"{size // 1000}k"
 
 
 # The runtime libraries an installed toolchain keeps in `lib/` (crates/velt_link: the native
@@ -260,19 +295,22 @@ def inclusive(path, functions):
 
 def stages_of(parts, names, host, other=0):
     """Each stage's instructions: dump i ended stage `names[i]` (`-v`'s order); the last dump
-    (the exit) is `exit`. `optimize` is split into its OPTIMIZE_PARTS and the rest."""
+    (the exit) is `exit`. `optimize` is split into its OPTIMIZE_PARTS and the rest. A debug build
+    runs those on each function right before its code generation, in the stage `compile`: what is
+    left of that one is `codegen`'s."""
     stages = {}
     for i, (path, n) in enumerate(parts):
         name = names[i] if i < len(names) else "exit"
-        if name == "optimize":
+        split = name == "compile" or (name == "optimize" and "compile" not in names)
+        if split:
             inc = inclusive(path, [f for _, f in OPTIMIZE_PARTS])
             for label, f in OPTIMIZE_PARTS:
                 if inc[f] == 0:
-                    sys.exit(f"`{f}` ({label}) is not in the callgrind dump of `optimize`: "
+                    sys.exit(f"`{f}` ({label}) is not in the callgrind dump of `{name}`: "
                              "renamed or inlined now? Its instructions would count as the rest.")
                 stages[f"optimize: {label}"] = stages.get(f"optimize: {label}", 0) + inc[f]
                 n -= inc[f]
-            name = "optimize: rest"
+        name = {"optimize": "optimize: rest", "compile": "codegen"}.get(name, name)
         stages[name] = stages.get(name, 0) + n
     if host:
         stages["generator host"] = host
@@ -340,6 +378,12 @@ def lower_counts(err_path):
             "functions_final": last[0], "statements_final": last[1]}
 
 
+def rounds_of(err_path):
+    """How often the program was checked, from `velt: <n> sema rounds` (`-v`)."""
+    m = re.search(r"^velt: (\d+) sema rounds$", open(err_path, errors="replace").read(), re.M)
+    return int(m.group(1)) if m else None
+
+
 def count_lines(paths):
     n = 0
     for p in paths:
@@ -371,11 +415,33 @@ def measure(velt, std, mode, size, src, lines, work, children, cores, ir_only=Fa
 
     # The mode velt runs as, and for the warm modes (module docs) the VELT_HOME every run shares,
     # after a first, unmeasured run of the same command in it.
-    as_mode = WARM_MODES.get(mode, mode)
+    as_mode = WARM_MODES.get(mode) or UI_MODES.get(mode, mode)
     warm_home = home() if mode in WARM_MODES else None
 
     def run_env():
         return env_for(warm_home, std, cache=True) if warm_home else env_for(home(), std)
+
+    # `ui-edit`: the line changed, another way than in every run before, for this run alone.
+    edits = itertools.count(1)
+
+    @contextlib.contextmanager
+    def edited():
+        if mode != "ui-edit":
+            yield
+            return
+        file, old, new = UI_EDIT
+        path = os.path.join(src, file)
+        with open(path) as f:
+            text = f.read()
+        if old not in text:
+            sys.exit(f"{path}: no `{old}` to change (UI_EDIT)")
+        try:
+            with open(path, "w") as f:
+                f.write(text.replace(old, new % next(edits), 1))
+            yield
+        finally:
+            with open(path, "w") as f:
+                f.write(text)
 
     def prime(env, out_file):
         if warm_home:
@@ -390,10 +456,11 @@ def measure(velt, std, mode, size, src, lines, work, children, cores, ir_only=Fa
     if not ir_only and mode != "host":
         runs = []
         prime(run_env(), "app")
-        for i in range(NATIVE_RUNS):
+        for i in range(1 if mode == "ui-rounds" else NATIVE_RUNS):
             err = os.path.join(work, f"native{i}.err")
             cmd = velt_cmd(velt, as_mode, os.path.join(work, "app"))
-            rc, wall, cpu, rss = run(pinned_cmd(cmd), src, run_env(), err)
+            with edited():
+                rc, wall, cpu, rss = run(pinned_cmd(cmd), src, run_env(), err)
             if rc != 0:
                 fail("the native run", err)
             runs.append((wall, cpu, rss))
@@ -401,15 +468,28 @@ def measure(velt, std, mode, size, src, lines, work, children, cores, ir_only=Fa
                    cpu=statistics.median(r[1] for r in runs),
                    peak_mb=statistics.median(r[2] for r in runs),
                    peaks_mb=[round(r[2]) for r in runs])
+        n = rounds_of(err)
+        if n is None:
+            sys.exit(f"{mode} at {size}: velt -v said nothing of its rounds")
+        res["rounds"] = n
+    # The program that was built runs, and prints its one line of five values.
+    if mode == "ui-warm" and not ir_only:
+        ran = subprocess.run([os.path.join(work, "app")], cwd=src, capture_output=True, text=True,
+                             timeout=60)
+        if ran.returncode != 0 or len(ran.stdout.split()) != 5:
+            sys.exit(f"{mode} at {size}: the program built ends with {ran.returncode} and prints "
+                     f"{ran.stdout!r}\n{ran.stderr[-2000:]}")
+    if mode == "ui-rounds":
+        return save()
 
     # The counts of the code.
-    if mode == "debug":
+    if mode in ("debug", "ui-edit"):
         env = env_for(home(), std)
         env["VELT_LOWER_PROFILE"] = "1"
         err = os.path.join(work, "vir.err")
         # The text goes to stdout.
         vir = os.path.join(work, "app.vir")
-        rc, *_ = run(pinned_cmd(velt_cmd(velt, mode, os.path.join(work, "app-vir"), ["--emit", "vir"])),
+        rc, *_ = run(pinned_cmd(velt_cmd(velt, as_mode, os.path.join(work, "app-vir"), ["--emit", "vir"])),
                      src, env, err, vir)
         if rc != 0:
             fail("--emit vir", err)
@@ -451,8 +531,9 @@ def measure(velt, std, mode, size, src, lines, work, children, cores, ir_only=Fa
           f"--dump-after={DUMP_AFTER}", "--trace-children=yes",
           f"--trace-children-skip={SKIP_CHILDREN}"]
     err = os.path.join(work, "callgrind.err")
-    rc, *_ = run(pinned_cmd(cg + velt_cmd(velt, as_mode, os.path.join(work, "app-cg"))), src, env,
-                 err)
+    with edited():
+        rc, *_ = run(pinned_cmd(cg + velt_cmd(velt, as_mode, os.path.join(work, "app-cg"))), src,
+                     env, err)
     if rc != 0:
         fail("the callgrind run", err)
     parts, host, other, jit = callgrind_parts(prefix)
@@ -486,12 +567,25 @@ CODE_GROWTH = ("functions", "statements", "ir_lines")
 
 
 def kind(key):
-    """The tolerance a metric's budget gets: instructions, peak memory or code."""
-    return "instr" if key.startswith("instr:") else ("peak_mb" if key == "peak_mb" else "code")
+    """The tolerance a metric's budget gets: instructions, peak memory, rounds or code."""
+    if key.startswith("instr:"):
+        return "instr"
+    return key if key in ("peak_mb", "rounds") else "code"
+
+
+def what(key):
+    """A metric in the words of a failure, which says which of them rose."""
+    if key == "instr:all":
+        return "instructions per line"
+    if key.startswith("instr:"):
+        return f"instructions per line of the stage `{key[len('instr:'):]}`"
+    return {"peak_mb": "peak memory (MB)",
+            "functions": "functions lowered",
+            "rounds": "rounds of the check (`VELT_SEMA_TIMINGS=1` names each)"}.get(key, key)
 
 
 def read_budgets(path):
-    tol, budgets, superlinear = {"instr": 0.03, "peak_mb": 0.10, "code": 0.01}, {}, {}
+    tol, budgets, superlinear = {"instr": 0.03, "peak_mb": 0.10, "code": 0.01, "rounds": 0.0}, {}, {}
     if not os.path.exists(path):
         return tol, budgets, superlinear
     for line in open(path):
@@ -503,7 +597,7 @@ def read_budgets(path):
         if want != len(f):
             sys.exit(f"{path}: a line this script doesn't read: {line!r}")
         if f[0] == "tolerance":
-            # tolerance <instr | peak_mb | code> <fraction>
+            # tolerance <instr | peak_mb | code | rounds> <fraction>
             tol[f[1]] = float(f[2])
         elif f[0] == "budget":
             # budget <mode> <size> <metric> <value>
@@ -516,13 +610,13 @@ def read_budgets(path):
 
 def metrics(r):
     """The checked metrics of a run, by name: instructions per stage and in all, the peak
-    memory and the counts of the code, whichever the run has."""
+    memory, the rounds and the counts of the code, whichever the run has."""
     m = {}
     for stage, n in r["stages"].items():
         m[f"instr:{stage}"] = n
     if "instructions" in r:
         m["instr:all"] = r["instructions"]
-    for k in ("peak_mb",) + CODE:
+    for k in ("peak_mb", "rounds") + CODE:
         if k in r:
             m[k] = r[k]
     return m
@@ -550,7 +644,7 @@ def check(results, budgets_path):
             ma, mb = metrics(a), metrics(b)
             for key, v2 in mb.items():
                 v1 = ma.get(key)
-                if v1 is None or (kind(key) == "code" and key not in CODE_GROWTH):
+                if v1 is None or key == "rounds" or (kind(key) == "code" and key not in CODE_GROWTH):
                     continue
                 if small_stage(key, v2, b):
                     continue
@@ -572,7 +666,7 @@ def check(results, budgets_path):
             over = per > b * (1 + t)
             budget_rows.append((r["mode"], r["size"], key, per, b, over))
             if over:
-                failures.append(f"{r['mode']} {r['size']} {key}: {per:.0f} over budget {b:.0f} (+{t:.0%})")
+                failures.append(f"{r['mode']} {r['size']}: {what(key)} rose to {per:.0f}, budget {b:.0f} (+{t:.0%})")
     return growth_rows, budget_rows, failures
 
 
@@ -594,17 +688,21 @@ def write_budgets(results, path, growth_rows):
     out = [
         "# Budgets of the build-speed yardstick (bench/compile/scale/yardstick.py, #2707).",
         "# Written by `yardstick.py --write-budgets`; edit only to tighten.",
+        "# To raise a number: change its line alone, and say in the pull request what grew and why",
+        "# it is worth it (over 3% is the owner's to accept).",
         "# Written from the nightly runner's results (the job's `yardstick` artifact, then",
         "# `--reuse --write-budgets`): instruction counts differ by 1-2% between machines.",
         "# budget <mode> <size> <metric> <value>: instructions per source line (instr:<stage>,",
-        "# instr:all), the peak resident set in MB (peak_mb, the median of three runs), or a",
-        "# count of the code (functions, statements, IR lines), at most `tolerance` over.",
+        "# instr:all), the peak resident set in MB (peak_mb, the median of three runs), how often",
+        "# the program was checked (rounds), or a count of the code (functions, statements, IR",
+        "# lines), at most `tolerance` over. The size of the modes ui-... is ui.py's components.",
         "# superlinear <mode> <metric> <growth per doubling>: a metric that grows faster than (or",
         "# within 1% of) 2.1x per doubling today, recorded 1% over its growth; it may not get",
         "# worse, and the line goes once it is fixed.",
         "tolerance\tinstr\t0.03",
         "tolerance\tpeak_mb\t0.10",
         "tolerance\tcode\t0.01",
+        "tolerance\trounds\t0",
     ]
     # Growth within 1% of the limit is recorded too, 1% over what it is, so the nightly check
     # doesn't flip on a change that adds a few instructions somewhere.
@@ -638,7 +736,7 @@ def report(results, growth_rows, budget_rows, target_rows=()):
             stages.insert(stages.index(after) + 1 if after in stages else len(stages), name)
     out.append("#### Instructions per stage (millions) and per source line")
     out.append("")
-    head = "| stage | " + " | ".join(f"{r['mode']} {r['size'] // 1000}k" for r in results) + " |"
+    head = "| stage | " + " | ".join(f"{r['mode']} {size_name(r['mode'], r['size'])}" for r in results) + " |"
     out += [head, "|---|" + "---:|" * len(results)]
     for s in stages + ["all"]:
         cells = []
@@ -653,13 +751,14 @@ def report(results, growth_rows, budget_rows, target_rows=()):
     out += [head.replace("| stage |", "| |"), "|---|" + "---:|" * len(results)]
     for key, fmt in [("lines", "{:,}"), ("functions", "{:,}"), ("statements", "{:,}"),
                      ("passes", "{}"), ("functions_final", "{:,}"), ("statements_final", "{:,}"),
-                     ("ir_lines", "{:,}"), ("peak_mb", "{:,.0f}"), ("wall", "{:.1f}"),
+                     ("ir_lines", "{:,}"), ("rounds", "{}"), ("peak_mb", "{:,.0f}"), ("wall", "{:.1f}"),
                      ("cpu", "{:.1f}")]:
         label = {"functions": "functions lowered (all passes)",
                  "statements": "statements lowered (all passes)",
                  "functions_final": "functions in the program (last pass)",
                  "statements_final": "statements in the program (last pass)",
                  "passes": "lowering passes", "ir_lines": "IR lines (VIR debug, LLVM release)",
+                 "rounds": "rounds of the check",
                  "peak_mb": "peak memory (MB)", "wall": "wall s (4 cores)",
                  "cpu": "CPU s"}.get(key, key)
         cells = [fmt.format(r[key]) if key in r else "" for r in results]
@@ -671,13 +770,13 @@ def report(results, growth_rows, budget_rows, target_rows=()):
         out += ["| mode | metric | lines | growth | limit | |", "|---|---|---|---:|---:|---|"]
         for (mode, key, n1, n2, v1, v2, d, limit, over, known) in growth_rows:
             mark = "**over**" if over else ("known superlinear" if known else "")
-            out.append(f"| {mode} | {key} | {n1 // 1000}k to {n2 // 1000}k | {d:.2f}x | {limit:.2f}x | {mark} |")
+            out.append(f"| {mode} | {key} | {size_name(mode, n1)} to {size_name(mode, n2)} | {d:.2f}x | {limit:.2f}x | {mark} |")
     bad = [b for b in budget_rows if b[5]]
     if budget_rows:
         out.append("")
         out.append(f"Budgets: {len(budget_rows) - len(bad)} of {len(budget_rows)} within.")
         for (mode, n, key, per, b, _) in bad:
-            out.append(f"- **over** {mode} {n // 1000}k {key}: {per:,.0f}, budget {b:,.0f}")
+            out.append(f"- **over** {mode} {size_name(mode, n)}: {what(key)}: {per:,.0f}, budget {b:,.0f}")
     if target_rows:
         out.append("")
         out.append("#### Against the targets (targets.tsv: the budgets before #2196)")
@@ -686,7 +785,7 @@ def report(results, growth_rows, budget_rows, target_rows=()):
                 "|---|---|---|---:|---:|---:|"]
         for (mode, n, key, t, v) in target_rows:
             change = f"{(v / t - 1) * 100:+.1f}%" if t else ""
-            out.append(f"| {mode} | {n // 1000}k | {key} | {t:,.0f} | {v:,.0f} | {change} |")
+            out.append(f"| {mode} | {size_name(mode, n)} | {key} | {t:,.0f} | {v:,.0f} | {change} |")
     return "\n".join(out) + "\n"
 
 
@@ -694,7 +793,10 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--velt")
     ap.add_argument("--sizes", default="10000,100000")
-    ap.add_argument("--modes", default="check,debug,release,host,check-warm,debug-warm")
+    ap.add_argument("--modes", default="check,debug,release,host,check-warm,debug-warm,"
+                                       "ui-check,ui-warm,ui-edit,ui-rounds")
+    ap.add_argument("--ui-sizes", default="8,48",
+                    help="components of the user interface, for the modes ui-...")
     ap.add_argument("--release-sizes", default=None,
                     help="sizes measured in full for release builds (default: --sizes); at the "
                          "other sizes release builds count only the LLVM IR lines")
@@ -731,25 +833,35 @@ def main():
     rel_sizes = [int(s) for s in (a.release_sizes or a.sizes).split(",")]
     modes = a.modes.split(",")
     tasks = []
-    for n in sizes:
-        src = os.path.join(out, f"app-{n}", "src")
+
+    def program(src, n, script, args, measured):
+        """Writes a program to `src`: a task for each of the modes measured on it."""
         if os.path.exists(src) and not a.reuse:
             shutil.rmtree(src)
-        made = subprocess.check_output([sys.executable, os.path.join(HERE, "app.py"), str(n), src],
-                                       text=True)
-        lines = int(made.split()[-2])
-        for mode in modes:
-            # The host's own build does not depend on the program, nor what the caches take
-            # off: the first size only.
-            if (mode == "host" or mode in WARM_MODES) and n != sizes[0]:
-                continue
-            tasks.append((mode, n, src, lines, mode == "release" and n not in rel_sizes))
+        cmd = [sys.executable, os.path.join(HERE, script), str(n), src, *args]
+        made = subprocess.check_output(cmd, text=True)
+        return [(mode, n, src, int(made.split()[-2]), mode == "release" and n not in rel_sizes)
+                for mode in measured]
+
+    for n in sizes:
+        # The host's own build does not depend on the program, nor what the caches take off: the
+        # first size only.
+        here = [m for m in modes if not is_ui(m) and (m not in FIRST_SIZE or n == sizes[0])]
+        tasks += program(os.path.join(program_dir(out, "check", n), "src"), n, "app.py", [], here)
+    ui_sizes = [int(s) for s in a.ui_sizes.split(",")]
+    for n in ui_sizes if any(map(is_ui, modes)) else []:
+        here = [m for m in modes if is_ui(m) and (m not in FIRST_SIZE or n == ui_sizes[0])]
+        # `ui-edit` changes a source and `ui-rounds` has another program: sources of their own.
+        for mode in here:
+            settled = [] if mode == "ui-rounds" else ["--settled"]
+            src = os.path.join(program_dir(out, mode, n), f"{mode}-src")
+            tasks += program(src, n, "ui.py", settled, [mode])
     # The modes but `host` run velt installed with the shipped generator host, the warm modes
     # with the prebuilt hooks and std's parsed files too (module docs).
     def to_measure(warm):
         return any(t[0] != "host" and (t[0] in WARM_MODES) == warm
                    and not (a.reuse and os.path.exists(
-                       os.path.join(out, f"app-{t[1]}", t[0], "result.json")))
+                       os.path.join(program_dir(out, t[0], t[1]), t[0], "result.json")))
                    for t in tasks)
     installed = {}
     for warm in (False, True):
@@ -765,17 +877,17 @@ def main():
 
     def one(task):
         mode, n, src, lines, ir_only = task
-        saved = os.path.join(out, f"app-{n}", mode, "result.json")
+        saved = os.path.join(program_dir(out, mode, n), mode, "result.json")
         if a.reuse and os.path.exists(saved):
             with open(saved) as f:
                 return json.load(f)
         c = cores.get()
         try:
-            what = " (IR lines only)" if ir_only else ""
-            print(f"{mode} at {n} lines ({lines}){what}...", file=sys.stderr, flush=True)
+            ir = " (IR lines only)" if ir_only else ""
+            print(f"{mode} at {n} ({lines} lines){ir}...", file=sys.stderr, flush=True)
             v, s = (velt, std_dir()) if mode == "host" else installed[mode in WARM_MODES]
-            return measure(v, s, mode, n, src, lines, os.path.join(out, f"app-{n}", mode),
-                           a.children, c, ir_only)
+            return measure(v, s, mode, n, src, lines,
+                           os.path.join(program_dir(out, mode, n), mode), a.children, c, ir_only)
         finally:
             cores.put(c)
 

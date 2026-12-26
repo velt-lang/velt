@@ -206,12 +206,13 @@ fn skeleton(m: &SourceModule, imports: bool) -> SourceModule {
         worker_class: m.worker_class,
         extra: m.extra,
         file: m.file,
-        ast: ast::Module {
+        ast: (ast::Module {
             items,
             span: m.ast.span,
             jsx_import_source: m.ast.jsx_import_source.clone(),
             fn_names: m.ast.fn_names.clone(),
-        },
+        })
+        .into(),
         imports: m.imports.clone(),
         jsx_runtime: m.jsx_runtime.clone(),
         lazy_bodies: m.lazy_bodies.clone(),
@@ -306,7 +307,7 @@ pub fn load_more(
     out
 }
 
-/// [`LoadOptions::preload`]: those std modules, after everything else (a std root without one
+/// [`LoadOptions::preload`]: those std modules, after the program's own (a std root without one
 /// leaves it out, as a demand would find it missing).
 pub(crate) fn preload(loader: &mut Loader, queue: &mut VecDeque<usize>) {
     let Some(std) = loader.opts.std_root.clone() else {
@@ -351,8 +352,8 @@ pub(crate) fn load_up_front(loader: &mut Loader, queue: &mut VecDeque<usize>) {
         .chain(HOST_MODULES.iter().copied().filter(|_| js_host))
         .filter(|_| executor && !loader.opts.demand_executor)
         .filter(|m| *m != cells || cfg!(debug_assertions));
-    let paths = (velt_common::std_hooks::ON_DEMAND_MODULES.iter().copied())
-        .filter(|p| !json_replace_module(p));
+    let paths =
+        (velt_common::std_hooks::ON_DEMAND_MODULES.iter().copied()).filter(|p| loaded_up_front(p));
     for path in paths.chain(sched) {
         let Some(spec) = specifier(path) else {
             continue;
@@ -363,6 +364,14 @@ pub(crate) fn load_up_front(loader: &mut Loader, queue: &mut VecDeque<usize>) {
         loader.import(importer, &spec, Span::DUMMY, false, queue);
     }
     loader.resolve_all(queue);
+}
+
+/// Is `path` (a canonical std module path) one that [`load_up_front`] loads for every program? Any
+/// other, a caller with std up front (`VELT_EAGER_STD`) still lets a check demand, as without it:
+/// the executor's, the iteration of an `any`, those of `Proxy`, or the TLS client's and server's,
+/// whose demand is refused, so that the program is checked again with them (`preload`).
+pub fn loaded_up_front(path: &str) -> bool {
+    velt_common::std_hooks::ON_DEMAND_MODULES.contains(&path) && !json_replace_module(path)
 }
 
 /// The executor in Velt's modules sema demands as a program needs them: its hooks, a debug
@@ -388,22 +397,6 @@ const HOST_MODULES: &[&str] = &[
     velt_common::std_module!(host_host_ref),
 ];
 
-/// The modules of the TLS client and server, which `hookCall`s of `sched_tls_listen`,
-/// `sched_tls_connect` and `sched_tls_handshake` demand (velt_common `std_hooks.rs`, #2392).
-/// Not loaded up front with the rest (`load_up_front`): a program that can't connect or listen
-/// with TLS never has them, and one that can has them loaded for the check again that a refused
-/// demand of them starts (`LoadOptions::refuse_out_of_rule`, `preload`).
-const TLS_MODULES: &[&str] = &[
-    velt_common::std_module!(net_tls_fd_client),
-    velt_common::std_module!(net_tls_fd_server),
-];
-
-/// Is `path` (a canonical std module path) the TLS client's or server's module, which a caller
-/// with std up front (`VELT_EAGER_STD`) still lets a check demand, as without it?
-pub fn tls_module(path: &str) -> bool {
-    TLS_MODULES.contains(&path)
-}
-
 /// The module of `JSON.stringify(value, replacer)` with a replacer function, which the prelude's
 /// `jsonStringifyReplaced` demands with a `hookCall` of `json_stringify_replaced` (#3774). Not
 /// loaded up front with the rest (`load_up_front`): it imports the prelude's JSON modules, which
@@ -428,16 +421,10 @@ const JSON_REPLACE_MODULES: &[&str] = &[
     velt_common::std_module!(lang_hooks_console_format_typed),
 ];
 
-/// Is `path` (a canonical std module path) a module of `JSON.stringify`'s replacer function,
-/// which a caller with std up front (`VELT_EAGER_STD`) still lets a check demand, as without it?
-pub fn json_replace_module(path: &str) -> bool {
+/// Is `path` (a canonical std module path) a module of `JSON.stringify`'s replacer function, or of
+/// a format string known as the program runs ([`JSON_REPLACE_MODULES`])?
+fn json_replace_module(path: &str) -> bool {
     JSON_REPLACE_MODULES.contains(&path)
-}
-
-/// Is `path` (a canonical std module path) one of the executor in Velt's modules, which a caller
-/// with std up front may still serve on demand (`LoadOptions::demand_executor`)?
-pub fn executor_module(path: &str) -> bool {
-    EXECUTOR_MODULES.contains(&path) || HOST_MODULES.contains(&path)
 }
 
 /// Does std root `std` hold module `path` as a file?

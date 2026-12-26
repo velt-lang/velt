@@ -21,7 +21,7 @@
 //! `TypeError` saying it is not supported through `any` yet, never a loop over the wrong values.
 
 use velt_common::std_hooks::{hook_index as ix, Hook, HOOKS};
-use velt_common::{std_module, Span};
+use velt_common::Span;
 use velt_syntax::ast::{self, ExprKind as E};
 
 use super::consume::Synth;
@@ -29,13 +29,6 @@ use super::for_iter::ForOfParts;
 use super::FnCx;
 use crate::hir::{self, ExprKind as H, StmtKind as S, UseMode};
 use crate::hook_calls::{self as hooks, ty, HookTy};
-
-/// The loops' module.
-pub(crate) const MODULE: &str = std_module!(lang_hooks_any_walk);
-/// The spreads' module.
-pub(crate) const VALUES: &str = std_module!(lang_hooks_any_values);
-/// The spreads' and array patterns' module in a program that may hold a generator as `any`.
-pub(crate) const GENERATORS: &str = std_module!(lang_hooks_any_generators);
 
 impl FnCx<'_, '_> {
     /// `for (kind pattern of it) body` where `it` is an `any`.
@@ -93,16 +86,25 @@ impl FnCx<'_, '_> {
         if !self.uses_proxy() || self.cx.scopes[self.module].is_std {
             return h;
         }
-        self.note_any_call();
         let h = self.share_if_place(h);
         let ty = h.ty;
         let h = ty::Any::of(h);
-        if !self.proxy_errors_count() {
-            return hooks::proxy_iterable_uncaught(h).emit(self, ty, span);
+        match self.proxy_iterable_counts(span) {
+            true => hooks::proxy_iterable(h).emit(self, ty, span),
+            false => hooks::proxy_iterable_uncaught(h).emit(self, ty, span),
         }
-        self.cx.fn_sites.proxy_fields = true;
-        self.proxy_field_spans.insert(span);
-        hooks::proxy_iterable(h).emit(self, ty, span)
+    }
+
+    /// Before a call of `proxyIterable` at `span`: do its errors count as thrown here? Else it is
+    /// `proxyIterableUncaught`.
+    pub(super) fn proxy_iterable_counts(&mut self, span: Span) -> bool {
+        self.note_any_call();
+        let counts = self.proxy_errors_count();
+        if counts {
+            self.cx.fn_sites.proxy_fields = true;
+            self.note_throwing(span);
+        }
+        counts
     }
 
     /// `<helper> = <array> instanceof IteratorHelper` into `stmts` where the class is loaded

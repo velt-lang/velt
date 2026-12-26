@@ -21,21 +21,31 @@ struct Proto {
     shown: String,
     text: String,
     array: bool,
+    /// The prototype of this one; `None` for `Object.prototype`.
+    base: Option<Box<Proto>>,
 }
 
 impl Proto {
+    /// One whose own prototype is `Object.prototype`.
     fn new(tag: &str, shown: &str, text: &str) -> Proto {
         Proto {
             tag: tag.to_string(),
             shown: shown.to_string(),
             text: text.to_string(),
             array: false,
+            base: Some(Box::new(Proto::object())),
         }
     }
 
     /// `Object.prototype`.
     fn object() -> Proto {
-        Proto::new("Object", "[Object: null prototype] {}", "[object Object]")
+        Proto {
+            tag: "Object".to_string(),
+            shown: "[Object: null prototype] {}".to_string(),
+            text: "[object Object]".to_string(),
+            array: false,
+            base: None,
+        }
     }
 
     /// The prototype of a built-in collection, by its class name (`Map`, `Set`, ...).
@@ -96,7 +106,8 @@ impl FnCx<'_, '_> {
         };
         let ret = self.cx.ty.option(proto_ty);
         let sty = s.ty;
-        if self.spreads_dynamic(sty) && self.cx.ty.opt_payload(sty).is_none() {
+        let dynamic = self.spreads_dynamic(sty) || self.cx.dynamic(sty).is_some();
+        if dynamic && self.cx.ty.opt_payload(sty).is_none() {
             return self.dynamic_prototype(s, ret, span);
         }
         if self.cx.ty.opt_payload(sty).is_some() {
@@ -186,11 +197,14 @@ impl FnCx<'_, '_> {
         self.mk(kind, ret, span)
     }
 
-    /// `Object.getPrototypeOf(v)` of an `any` or `object` `v` (of type `ret`): its class's
-    /// prototype, a record's (`null` when made by `Object.create(null)`), else the prelude's
-    /// `anyPrototype(v)` (arrays, objects; anything else is a `TypeError`).
+    /// `Object.getPrototypeOf(v)` of an `any`, `unknown` or `object` `v` (of type `ret`): its
+    /// class's prototype, a record's (`null` when made by `Object.create(null)`), else the
+    /// prelude's `anyPrototype(v)`. The prototype of a class Velt doesn't name (std's `Date`)
+    /// compares with others, and stops with a `TypeError` where it is shown.
     fn dynamic_prototype(&mut self, s: hir::Expr, ret: TyId, span: Span) -> hir::Expr {
         let record = self.cx.prelude_adt("Record");
+        let proto = self.cx.prelude_adt("ObjectPrototype");
+        // (A proxy's is its target's: `new Proxy(t, { getPrototypeOf })` is refused.)
         self.dynamic_class_match(
             s,
             ret,
@@ -199,14 +213,11 @@ impl FnCx<'_, '_> {
                 if Some(c) == record {
                     return hooks::any_record_prototype(ty::Any::of(read)).check(lw, span);
                 }
-                match lw.class_proto(c) {
-                    Some(p) => lw.new_prototype(&p, ret, span),
-                    None => {
-                        let name = lw.cx.adt(c).map_or(String::new(), |a| a.name.clone());
-                        let lit = synth(ast::ExprKind::Lit(ast::Lit::Str(name)), span);
-                        hooks::any_prototype_unsupported(ty::Str::of(lit)).check(lw, span)
-                    }
+                if Some(c) == proto {
+                    return hooks::any_prototype_base(ty::Any::of(read)).check(lw, span);
                 }
+                let p = lw.any_class_proto(c);
+                lw.new_prototype(&p, ret, span)
             },
             span,
         )
@@ -271,20 +282,41 @@ impl FnCx<'_, '_> {
                 format!("{} {{}}", ba.name)
             }
         };
-        // Where the class is written, not its `DefId`: std modules loaded earlier or later must not
-        // change the VIR. Among the program's own modules, which load in one order however std
-        // loads. Two classes at one place are the same class to `===` (no source rewrite copies a
-        // class under its own name).
-        let (name, span, module) = (&a.name, a.span, a.module);
-        let own_module = (self.cx.modules[..module.min(self.cx.modules.len())].iter())
-            .filter(|m| !m.is_std)
-            .count();
+        let of = base.map(|b| Box::new(self.any_class_proto(b)));
         Some(Proto {
-            tag: format!("class#{own_module}:{}:{name}", span.lo),
-            shown,
-            text: "[object Object]".to_string(),
-            array: false,
+            base: of.or(Some(Box::new(Proto::object()))),
+            ..Proto::new(&self.class_tag(d), &shown, "[object Object]")
         })
+    }
+
+    /// [`Self::class_proto`] of any class: one Velt doesn't name has no texts.
+    fn any_class_proto(&mut self, d: DefId) -> Proto {
+        if let Some(p) = self.class_proto(d) {
+            return p;
+        }
+        let base = self.cx.adt(d).and_then(|a| a.base);
+        let base = base.and_then(|b| self.cx.class_of(b)).map(|(b, _)| b);
+        let mut p = Proto::new(&self.class_tag(d), "", "");
+        if let Some(b) = base {
+            p.base = Some(Box::new(self.any_class_proto(b)));
+        }
+        p
+    }
+
+    /// What tells the prototype of class `d` apart: where the class is written, not its `DefId`:
+    /// std modules loaded earlier or later must not change the VIR. A std module by its path, the
+    /// program's own by their order, which is one however std loads. Two classes at one place are
+    /// the same class to `===` (no source rewrite copies a class under its own name).
+    fn class_tag(&self, d: DefId) -> String {
+        let Some(a) = self.cx.adt(d) else {
+            return String::new();
+        };
+        let before = &self.cx.modules[..a.module.min(self.cx.modules.len())];
+        let module = match self.cx.modules.get(a.module) {
+            Some(m) if m.is_std => m.path.clone(),
+            _ => before.iter().filter(|m| !m.is_std).count().to_string(),
+        };
+        format!("class#{module}:{}:{}", a.span.lo, a.name)
     }
 
     /// The prelude's `ObjectPrototype` type (`None`, reported: no prelude).
@@ -299,28 +331,7 @@ impl FnCx<'_, '_> {
 
     /// `new ObjectPrototype(...)` for `p`, of type `ty` (`ObjectPrototype` or `| null`).
     fn new_prototype(&mut self, p: &Proto, ty: TyId, span: Span) -> hir::Expr {
-        let lit = |s: &str| synth(ast::ExprKind::Lit(ast::Lit::Str(s.to_string())), span);
-        let e = synth(
-            ast::ExprKind::New {
-                class: ast::TypeExpr {
-                    kind: ast::TypeExprKind::Named {
-                        path: vec![ast::Ident {
-                            name: "ObjectPrototype".to_string(),
-                            span,
-                        }],
-                        args: vec![],
-                    },
-                    span,
-                },
-                args: vec![
-                    lit(&p.tag),
-                    lit(&p.shown),
-                    lit(&p.text),
-                    synth(ast::ExprKind::Lit(ast::Lit::Bool(p.array)), span),
-                ],
-            },
-            span,
-        );
+        let e = prototype_new(p, span);
         self.expr(&e, Some(ty), Want::Move)
     }
 
@@ -470,6 +481,9 @@ impl FnCx<'_, '_> {
                 self.class_proto(d)
             }
             None if matches!(global_spelling(&id.name), "Array" | "Promise") => {
+                if global_spelling(&id.name) == "Array" {
+                    self.note_array_prototype();
+                }
                 Proto::builtin(global_spelling(&id.name))
             }
             _ => return None,
@@ -529,4 +543,35 @@ impl FnCx<'_, '_> {
             .unwrap_or_else(|| panic!("ICE: `prototypeSame` is gone"));
         self.negated(call, negate, span)
     }
+}
+
+/// `new ObjectPrototype(…)` of `p` and of the prototypes above it.
+fn prototype_new(p: &Proto, span: Span) -> ast::Expr {
+    let lit = |s: &str| synth(ast::ExprKind::Lit(ast::Lit::Str(s.to_string())), span);
+    let base = match &p.base {
+        Some(b) => prototype_new(b, span),
+        None => synth(ast::ExprKind::Lit(ast::Lit::Null), span),
+    };
+    synth(
+        ast::ExprKind::New {
+            class: ast::TypeExpr {
+                kind: ast::TypeExprKind::Named {
+                    path: vec![ast::Ident {
+                        name: "ObjectPrototype".to_string(),
+                        span,
+                    }],
+                    args: vec![],
+                },
+                span,
+            },
+            args: vec![
+                lit(&p.tag),
+                lit(&p.shown),
+                lit(&p.text),
+                synth(ast::ExprKind::Lit(ast::Lit::Bool(p.array)), span),
+                base,
+            ],
+        },
+        span,
+    )
 }

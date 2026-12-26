@@ -92,7 +92,11 @@ export async function wire(answers: Answer[], tls: bool = false): Promise<WireSe
   return server;
 }
 
-async function serveAll(listener: TcpListener, answers: Answer[], got: Got): Promise<void, Error> {
+async function serveAll(
+  listener: TcpListener,
+  answers: Answer[],
+  got: Got,
+): Promise<void> throws Error {
   for (const answer of answers) {
     const conn = await listener.accept();
     try {

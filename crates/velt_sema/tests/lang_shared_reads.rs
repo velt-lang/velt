@@ -474,6 +474,19 @@ fn a_lock_behind_a_type_parameter_is_not_read_without_it() {
          function show<T>(x: T) { console.log(x, `${x}`); const o: any = x; }
          function main() { show(new C()); show(3); }",
     );
+    // A lock behind a `shared` in a `#` field is read by nothing that has the value as an `any`.
+    ok_src(
+        "class P { #m = shared(new Mutex(1)); n = 1; }
+         function show<T>(x: T) { console.log(x, `${x}`); const o: any = x; }
+         function main() { show(new P()); show([new P()]); }",
+    );
+    let r = err_src(
+        "class P { #m = new Mutex(1); n = 1; }
+         class Q { m = shared(new Mutex(1)); }
+         function show<T>(x: T) { const o: any = x; }
+         function main() { show(new P()); show(new Q()); }",
+    );
+    assert_eq!(r.matches("read here without its lock").count(), 2, "{r}");
 }
 
 #[test]

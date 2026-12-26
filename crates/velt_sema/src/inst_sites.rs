@@ -109,7 +109,9 @@ fn collect_with(
     // nothing for the program, as std lazy std doesn't load.
     crate::body::lazy_std::prepare_walk(cx);
     let walks = |d: DefId| crate::body::lazy_std::walks(cx, d);
-    let wanted = |d: DefId| only.is_none_or(|u| u.contains(&d)) && walks(d);
+    // Those asked for by name may be of std's code that only a package's code the program doesn't
+    // reach calls (`generated::demand`).
+    let wanted = |d: DefId| only.map_or_else(|| walks(d), |u| u.contains(&d));
     type News = Vec<(DefId, Vec<TyId>, Span, u64)>;
     let mut out: Vec<(DefId, Uses, News)> = vec![];
     let mut converts = cx.type_level.converts.clone();
@@ -399,19 +401,28 @@ pub(crate) fn for_each_init_of(
     for i in (0..infos.len()).filter(|&i| keep(DefId(i as u32))) {
         let d = DefId(i as u32);
         let info = &infos[i];
-        if let DefInfo::Global(g) = info {
-            if let Some(e) = g.init.as_ref().filter(|_| globals) {
-                crate::visit_ref::exprs_in(e, &mut |e| f(tys, d, e));
-            }
+        if !globals && matches!(info, DefInfo::Global(_)) {
             continue;
         }
-        let DefInfo::Adt(a) = info else { continue };
-        let start = a.own_fields_start;
-        let own = a.fields[start..].iter().filter_map(|x| x.default.as_ref());
-        let redefined = a.redefined.iter().filter_map(|r| r.init.as_ref());
-        for e in own.chain(redefined) {
+        for e in inits_of(info) {
             crate::visit_ref::exprs_in(e, &mut |e| f(tys, d, e));
         }
+    }
+}
+
+/// The initializers `info` holds, which are no function's code: a constant's (a static field's
+/// too), or those a class gives its own fields and the ones it inherits.
+pub(crate) fn inits_of<'a>(info: &'a DefInfo<'_>) -> Vec<&'a Expr> {
+    match info {
+        DefInfo::Global(g) => g.init.iter().collect(),
+        DefInfo::Adt(a) => {
+            let own = a.fields[a.own_fields_start..].iter();
+            let redefined = a.redefined.iter().filter_map(|r| r.init.as_ref());
+            (own.filter_map(|x| x.default.as_ref()))
+                .chain(redefined)
+                .collect()
+        }
+        _ => vec![],
     }
 }
 
@@ -597,7 +608,9 @@ pub(crate) fn resolve_param_calls(
         // The call may run the method of an instance of a generic implementation found later
         // (`type_level::instances`, which reports it as a change of the class).
         if let TyKind::Dyn(i, _) = cx.ty.kind(p.recv).clone() {
-            for imp in cx.impls.iter().filter(|m| m.iface == i && m.generics > 0) {
+            for imp in
+                (cx.impls.iter()).filter(|m| m.iface == i && m.generics > 0 && cx.has_impl(m))
+            {
                 if let TyKind::Adt(d, _) = cx.ty.kind(imp.ty) {
                     rounds.read(at, *d);
                 }

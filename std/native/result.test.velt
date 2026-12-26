@@ -2,6 +2,7 @@
 //
 // `unwrapIo` and `checkIo` on results built as a native function would return them: a success
 // gives its value, a failure throws the `IoError` its code names, with its message.
+import { IoError } from "velt/io/error";
 import { describe, expect, it } from "velt/test";
 import { checkIo, IoResult, IoStatus, unwrapIo } from "velt/native";
 
@@ -19,7 +20,7 @@ describe("velt/native results", () => {
     try {
       unwrapIo(failed);
     } catch (e) {
-      caught = `${e.code.length > 0} ${e.message}`;
+      caught = `${e instanceof IoError && e.code.length > 0} ${e.message}`;
     }
     expect(caught).toBe("true no such file");
     const gone: IoStatus = { code: 2, message: "gone" };

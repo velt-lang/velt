@@ -49,7 +49,11 @@ const WINDOWS: Platform = Platform {
         "/INCREMENTAL:NO",
         crate::WINDOWS_STACK,
     ],
-    debug_args: &["/DEBUG"],
+    // A debug build drops what nothing calls too: std's prebuilt objects define far more functions
+    // than a program calls (velt_common `std_hooks/prebuilt.rs`). It folds no identical functions,
+    // which `/OPT:REF` brings along: the cycle collector tells types apart by the addresses of
+    // their trace glue (velt_vir `glue/cycle_desc.rs`).
+    debug_args: &["/DEBUG", "/OPT:REF", "/OPT:NOICF"],
     release_args: &["/OPT:REF", "/OPT:ICF"],
 };
 
@@ -59,7 +63,7 @@ const LINUX: Platform = Platform {
     // unwinder (`libgcc_s`) is linked statically ([`LINUX_UNWINDER`]).
     native_libs: &["-lutil", "-lrt", "-lpthread", "-lm", "-ldl", "-lc"],
     base_args: &["-pie"],
-    debug_args: &[],
+    debug_args: &["-Wl,--gc-sections"],
     release_args: &["-Wl,--gc-sections", "-s"],
 };
 
@@ -72,7 +76,7 @@ const MACOS: Platform = Platform {
     // `cc` links libSystem, which has the C library.
     native_libs: &[],
     base_args: &[],
-    debug_args: &[],
+    debug_args: &["-Wl,-dead_strip"],
     release_args: &["-Wl,-dead_strip"],
 };
 
@@ -372,7 +376,7 @@ mod tests {
             .map(|s| s.to_string_lossy().into_owned())
             .collect();
         assert!(a.contains(&"/OUT:out.exe".to_string()));
-        assert!(a.contains(&"/DEBUG".to_string()));
+        assert!(a.contains(&"/DEBUG".to_string()) && a.contains(&"/OPT:NOICF".to_string()));
         assert!(a.contains(&"msvcrt.lib".to_string()));
         let pos = |s: &str| a.iter().position(|x| x == s).unwrap();
         assert!(

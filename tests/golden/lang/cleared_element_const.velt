@@ -1,0 +1,144 @@
+// `const v = q[0]` after a test and a call: the element that is there, where anything the function
+// runs may have put another one there, by whatever name; what was tested where nothing does.
+type Q = (string | null)[];
+
+class Box {
+  q: Q = ["box"];
+  user: string | null = "ann";
+  seen = 0;
+  look(): void {
+    this.seen++;
+  }
+  drop(): void {
+    this.q[0] = null;
+  }
+  logout(): void {
+    this.user = null;
+  }
+  get peek(): number {
+    this.q[0] = null;
+    return 1;
+  }
+  quiet(): string {
+    if (this.user === null) return "none";
+    this.look();
+    const u = this.user;
+    return `${u} ${u.length}`;
+  }
+  loud(): string {
+    if (this.user === null) return "none";
+    this.logout();
+    const u = this.user;
+    return `${u}`;
+  }
+  alias(): string {
+    const q = this.q;
+    if (q[0] === null) return "none";
+    this.drop();
+    const v = q[0];
+    return `${v}`;
+  }
+  getter(): string {
+    const q = this.q;
+    if (q[0] === null) return "none";
+    const n = this.peek;
+    const v = q[0];
+    return `${v} ${n}`;
+  }
+}
+
+function clear(q: Q): void {
+  q[0] = null;
+}
+function through(q: Q): void {
+  clear(q);
+}
+function looks(q: Q): number {
+  return q.length;
+}
+function deep(q: Q): string {
+  if (q[0] === null) return "none";
+  through(q);
+  const v = q[0];
+  return `${v}`;
+}
+function given(q: Q, f: () => void): string {
+  if (q[0] === null) return "none";
+  f();
+  const v = q[0];
+  return `${v}`;
+}
+function each(q: Q): string {
+  if (q[0] === null) return "none";
+  [1].forEach(() => {
+    clear(q);
+  });
+  const v = q[0];
+  return `${v}`;
+}
+function again(q: Q): string {
+  const reset = () => {
+    q = [null];
+  };
+  if (q[0] === null) return "none";
+  reset();
+  const v = q[0];
+  return `${v}`;
+}
+function kept(q: Q): string {
+  if (q[0] === null) return "none";
+  const n = looks(q);
+  const v = q[0];
+  return `${v} ${v.length} ${n}`;
+}
+
+// The caller runs between a `yield` and what comes after it.
+function* halves(q: Q): Generator<string> {
+  if (q[0] === null) return;
+  const n = looks(q);
+  yield `a${n}`;
+  const v = q[0];
+  yield `${v}`;
+}
+
+// Nothing is replaced, but the getter answers anew.
+class Turns {
+  n = 0;
+  get u(): string | null {
+    this.n++;
+    return this.n % 2 === 1 ? "x" : null;
+  }
+  look(): number {
+    return 1;
+  }
+  read(): string {
+    if (this.u === null) return "none";
+    this.look();
+    const w = this.u;
+    return `${w}`;
+  }
+}
+function literal(): string {
+  let n = 0;
+  const o = {
+    get user(): string | null {
+      n++;
+      return n % 2 === 1 ? "x" : null;
+    },
+  };
+  if (o.user === null) return "none";
+  looks([]);
+  const w = o.user;
+  return `${w}`;
+}
+
+const box = new Box();
+console.log(box.quiet(), box.seen, box.loud(), box.alias());
+console.log(new Box().getter());
+const mine: Q = ["m"];
+console.log(deep(["a"]), given(mine, () => clear(mine)), each(["b"]), again(["c"]), kept(["dd", null]));
+const half: Q = ["h"];
+const it = halves(half);
+const first = it.next().value;
+half[0] = null;
+console.log(first, it.next().value, new Turns().read(), literal());

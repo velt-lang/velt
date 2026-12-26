@@ -28,6 +28,16 @@
 //! A function that isn't closed gives a check a first guess of what it throws (the hints of
 //! `throws/hints.rs`), which the check then finds itself: a recursion needs no round of its own.
 //!
+//! **Objects that do more than hold their fields.** With a `Proxy`, an accessor in a record, a
+//! property of `Object.defineProperty`, an object without a prototype, a read of `constructor` or
+//! a global namespace, code of the program can run, or std's take another branch, wherever std
+//! looks into an object. Such a program does without the bodies of the *plain* functions only
+//! ([`file::PLAIN`]): they take texts, numbers and booleans, no array and no `this`, and nothing
+//! they run has a value of a type that says too little of it (`any`, a record, an object type) or
+//! is a generator, whose `yield` throws in a program that calls a generator's `throw`: that call,
+//! too, leaves the plain functions.
+//! `velt check` of a page rendered on the server, whose runtime makes proxies, is one.
+//!
 //! **When it is used.** By a check nothing lowers (`CheckOptions::check_only`), of a program that
 //! changes nothing of std ([`apply::install`]), and only when every std module the check has is
 //! the one the table was made from, by the hash of its contents. The driver compares them, those
@@ -45,14 +55,16 @@ mod file;
 mod make;
 #[cfg(test)]
 mod tests;
+mod unit;
 
 pub(crate) use apply::{
     gives_new, in_use, install, keeps_this, leave_out, modes, plan, refuse_proxy, skips, unneeded,
     unseen, Applied,
 };
 pub use file::{Made, StdKnown};
-pub(crate) use make::make;
 pub use make::take_made;
+pub(crate) use make::{make, make_unit};
+pub(crate) use unit::{plan_unit, settled, UnitKnown};
 
 /// The key the tests write tables under.
 #[cfg(test)]

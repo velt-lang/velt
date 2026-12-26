@@ -1,0 +1,13 @@
+200 body
+Object [AsyncGenerator] {}
+{ held: Object [AsyncGenerator] {} } [ Object [AsyncGenerator] {} ]
+Object [AsyncGenerator] {}
+Object [Generator] {}
+{ sync: Object [Generator] {} } [ Object [Generator] {} ]
+Object [Generator] {}
+[ 1, 2 ] { list: [ 1, 2 ] }
+Object [Generator] {} { g: Object [AsyncGenerator] {} } [ Object [AsyncGenerator] {} ]
+[ Object [AsyncGenerator] {}, Object [AsyncGenerator] {} ]
+Object [Generator] {}
+RangeUp { n: 2 } [ 0, 1 ]
+1

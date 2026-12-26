@@ -19,6 +19,7 @@ pub(crate) mod derived;
 mod evidence;
 pub(crate) mod exclusive;
 pub(crate) use exclusive::code_written;
+pub(crate) use std_callers::patch_body;
 mod finish;
 mod fn_values;
 mod hidden_entries;
@@ -34,10 +35,16 @@ mod mutation;
 mod patch;
 mod shares;
 mod soft;
+mod std_callers;
 mod validate;
 mod worklist;
 
 pub(crate) use boundary::check_boundaries;
+
+/// What errors about a value that would cross to another thread say, each of them one of these:
+/// `crate::rounds` knows them by it.
+pub(crate) const MUST_STAY: &str = "so it must stay on the task that created it";
+pub(crate) const RUNS_ELSEWHERE: &str = "and it runs on other threads";
 pub(crate) use cells::{
     assignment_in, box_cells, boxable_local, enclosing_fns_in, unshareable_note, Unshareable,
     NESTED_ASSIGN,
@@ -50,12 +57,16 @@ pub(crate) use kept_fns::{creates_no_closure, KeptFns};
 pub(crate) use leases::check_leases;
 pub(crate) use local_async::components;
 pub(crate) use local_async::{
-    app_props, check_crossing_changes, check_spawned_changes, infer_local_async,
-    record_changed_captures, subclasses_from, Crossing, ValueInstall,
+    app_props, check_changes_after_handover, check_crossing_changes, check_spawned_changes,
+    infer_local_async, record_changed_captures, subclasses, subclasses_from, Crossing,
+    ValueInstall,
 };
 pub(crate) use local_closures::{demote_local_closures, held_closures, held_closures_by};
-pub(crate) use locked::{check_locked, WeakCrossings};
+pub(crate) use locked::{
+    check_locked, of_unit as locked_of_unit, OfUnit as LockedOfUnit, WeakCrossings,
+};
 pub(crate) use many::{check_closure as check_copied_closure, check_many_threads, Copied};
 pub(crate) use shares::soften_moves;
 pub(crate) use soft::clone_reused;
+pub(crate) use std_callers::{of_unit as std_calls_of_unit, Calls as StdCalls};
 pub(crate) use validate::validate_moves;

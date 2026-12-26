@@ -145,6 +145,7 @@ mod dce;
 mod dead_fills;
 mod dead_funcs;
 mod debug_kept;
+mod debug_plan;
 mod decided_tests;
 mod divisions;
 mod dropped_zeros;
@@ -188,6 +189,7 @@ pub use callgraph::used_externs;
 pub use debug_kept::{
     debug_delta_heap_calls, optimize_debug_delta, optimize_debug_kept, DebugKept,
 };
+pub use debug_plan::DebugPlan;
 /// The inliner's caller limit and small-callee size, which the LLVM backend's caps on LLVM's
 /// inlining mirror (`velt_codegen_llvm::inlining`, whose tests hold them equal).
 pub use inline::{CALLER_LIMIT as INLINE_CALLER_LIMIT, SMALL_COST as INLINE_SMALL_COST};
@@ -204,36 +206,6 @@ pub fn debug_inlined(funcs: &[vir::Function]) -> Vec<bool> {
     }
     inline::std_forwarders(funcs, &mut helpers);
     helpers
-}
-
-/// The debug pipeline's per-function passes over the functions `which`, with the parameter
-/// facts `params`.
-pub(crate) fn debug_passes(
-    program: &mut vir::Program,
-    params: numrep::params::ParamFacts,
-    which: Vec<usize>,
-    t: &mut PassTimings,
-) {
-    let env = numrep::Env::with_params(&program.externs, &program.funcs, &program.aggs, params);
-    let mut wanted = vec![false; program.funcs.len()];
-    which.iter().for_each(|&i| wanted[i] = true);
-    // Each function on its own, on every core: the passes read only `env` and the aggregates.
-    // A pass's time is then the sum over the threads.
-    let mut bodies: Vec<&mut vir::Function> = (program.funcs.iter_mut().enumerate())
-        .filter(|(i, f)| wanted[*i] && !f.blocks.is_empty())
-        .map(|(_, f)| f)
-        .collect();
-    let aggs = &program.aggs;
-    let per_thread = parallel::for_each(&mut bodies, PassTimings::new, |t, func| {
-        let narrow = |func: &mut &mut vir::Function| {
-            t.time("simplify_cfg", || simplify_cfg::run(func));
-            if t.time("numrep", || numrep::run(&env, func)) {
-                numrep_cleanup(aggs, func, t);
-            }
-        };
-        velt_common::ice::noting(func, narrow, |f| velt_vir::working_on("optimizing", f));
-    });
-    per_thread.iter().for_each(|thread| t.add(thread));
 }
 
 /// The `number` variables inside loops of the (optimized) `program` that stay doubles, with
@@ -297,6 +269,15 @@ pub fn remove_unused_functions(program: &mut vir::Program) -> bool {
     dead_funcs::run(program)
 }
 
+/// [`remove_unused_functions`] once the functions' code is gone, by their `notes`: the new number of
+/// each function (`None`: removed), if any was removed.
+pub fn remove_unused_noted(
+    program: &mut vir::Program,
+    notes: &[velt_vir::notes::FnNotes],
+) -> Option<Vec<Option<vir::FuncId>>> {
+    dead_funcs::run_noted(program, notes)
+}
+
 /// How hard to optimize.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OptLevel {
@@ -343,12 +324,8 @@ pub fn optimize_served(
 fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTimings, served: Served) {
     match level {
         OptLevel::None => {
-            let helpers = debug_inlined(&program.funcs);
-            if helpers.contains(&true) {
-                t.time("inline", || inline::run_helpers(program, &helpers));
-            }
-            let params = numrep::params::of(&program.funcs, &program.statics);
-            debug_passes(program, params, (0..program.funcs.len()).collect(), t);
+            let plan = DebugPlan::new(program, t);
+            plan.run_all(program, t);
         }
         OptLevel::Speed => {
             t.time("dead_funcs", || dead_funcs::run(program));
@@ -402,6 +379,9 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
             t.time("dead_funcs", || dead_funcs::run(program));
             // The loops around appends, once inlining has put them there, copied (module doc).
             let appends = append_versions::appends(&program.funcs);
+            // The functions whose arrays are split again below: also one whose every append the next
+            // pass finds unneeded, as its arrays' addresses are gone only then.
+            let calling = append_versions::callers(&appends, &program.funcs, served);
             // First the element writes whose index is proven below the length, in the functions
             // that append: they keep no append path, so no loop is copied for them.
             let aggs = &program.aggs;
@@ -427,7 +407,6 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
             // Then the appends to an array held in a local, now on the copies' paths only, inlined
             // as the push they are, so that the array is split into locals again (`sroa`) for
             // `numrep` and the rest. An array behind a pointer keeps the call.
-            let calling = append_versions::callers(&appends, &program.funcs, served);
             if calling.contains(&true) {
                 let bodies = append_versions::bodies(&appends, &program.funcs);
                 for (fi, _) in calling.iter().enumerate().filter(|(_, c)| **c) {
@@ -630,13 +609,18 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
             });
             t.time("null_exits", || null_exits::run(program));
             t.time("shared_exits", || shared_exits::run(program));
+            t.time("heap_calls", || heap_calls::run(program, true));
         }
     }
     let speed = matches!(level, OptLevel::Speed);
-    t.time("heap_calls", || heap_calls::run(program, speed));
     // Call-site hints stand for one call site (`inline::hints`); `settle` ran at `Speed` only.
     t.time("inline_hints", || inline::hints::check(program, speed));
     t.time("dead_funcs", || dead_funcs::run(program));
+    // The passes built lists again one entry at a time, after lowering trimmed them.
+    each_function(with_bodies(&mut program.funcs), t, |t, func| {
+        t.time("trim", || func.trim());
+        false
+    });
 }
 
 /// `work` on each of `funcs`, on several threads when there are enough functions (`parallel`):

@@ -8,8 +8,10 @@
 //!   block is left by an error, one the hook throws too leaves as a `SuppressedError` holding
 //!   both (`dispose_after`). A value something else still holds keeps its hook for its last
 //!   drop (the drop glue, where an error is uncaught), as before. So does one of a generator that
-//!   is closed or dropped at a `yield`, where an error has nowhere to go; everywhere else a
-//!   generator disposes as a function does (`generators.rs` `unless_stopped`).
+//!   is dropped at a `yield`, where an error has nowhere to go; everywhere else, also where it is
+//!   closed, a generator disposes as a function does (`generators.rs` `unless_stopped`).
+//!   A value of an interface is disposed as JavaScript does, at the end of the block whoever else
+//!   holds it, by a call of the method.
 //! - `await using x = e;` with `[Symbol.asyncDispose]()` is desugared the same way: the rest of
 //!   the block becomes the body of a `try` whose `finally` awaits `x[Symbol.asyncDispose]()`
 //!   (skipped when `x` is `null`), with the same `SuppressedError` when the body threw. The
@@ -42,6 +44,15 @@ impl FnCx<'_, '_> {
         let inner = self.cx.ty.core(ty).unwrap_or(ty);
         if self.cx.ty.is_bottom(inner) {
             return Some(Disposal::Skip);
+        }
+        if let TyKind::Dyn(iface, _) = *self.cx.ty.kind(inner) {
+            let has = |name: &str| {
+                (self.cx.iface(iface)).is_some_and(|i| i.methods.iter().any(|m| m.name == name))
+            };
+            return match is_await && has(ASYNC_DISPOSE) {
+                true => Some(Disposal::Async),
+                false => has(DISPOSE).then_some(Disposal::Sync),
+            };
         }
         let TyKind::Adt(d, args) = self.cx.ty.kind(inner).clone() else {
             return None;
@@ -80,15 +91,45 @@ impl FnCx<'_, '_> {
     }
 
     /// Is a `using` value of type `ty` disposed by calling its `[Symbol.dispose]()` (`sync_using`):
-    /// a class object (or `null`) with the hook? The drop glue runs any other's at the end of the
+    /// a class object or an interface value (or `null`) with the hook? The drop glue runs any other's at the end of the
     /// block.
     fn disposes_by_method(&mut self, ty: TyId, is_await: bool) -> bool {
         let inner = self.cx.ty.core(ty).unwrap_or(ty);
         let class = match self.cx.ty.kind(inner) {
             TyKind::Adt(d, _) => self.is_class_def(*d),
+            TyKind::Dyn(..) => true,
             _ => false,
         };
         class && self.disposal_of(ty, is_await) == Some(Disposal::Sync)
+    }
+
+    /// Notes that the `[Symbol.dispose]()` at `span` is the cleanup, in the `finally` at `stmt`, of
+    /// `using` local `local` of type `ty`. An interface's is a call of the method
+    /// (`expr/dispose_iface.rs`), which nothing else makes: in a generator closed at a `yield` its
+    /// `finally` runs as any other.
+    fn note_cleanup(&mut self, ty: TyId, (span, stmt): (Span, Span), local: hir::LocalId) {
+        match self.is_iface(ty) {
+            true => self.f.iface_disposes.push(span),
+            false => {
+                self.f.using_disposes.push((span, local));
+                self.f.using_finallies.push(stmt);
+            }
+        }
+    }
+
+    /// Is `ty` an interface, or one that may be `null`?
+    fn is_iface(&self, ty: TyId) -> bool {
+        let inner = self.cx.ty.core(ty).unwrap_or(ty);
+        matches!(self.cx.ty.kind(inner), TyKind::Dyn(..))
+    }
+
+    /// May a value of interface type `ty` be an instance of a class with the drop hook?
+    fn held_hooks(&mut self, ty: TyId) -> bool {
+        let inner = self.cx.ty.core(ty).unwrap_or(ty);
+        match *self.cx.ty.kind(inner) {
+            TyKind::Dyn(iface, _) => !self.hook_classes(iface).is_empty(),
+            _ => false,
+        }
     }
 
     /// `using` or `await using` declaration `v` followed by the rest of its block (`rest`).
@@ -127,8 +168,7 @@ impl FnCx<'_, '_> {
         if !self.disposes_by_method(ty, false) {
             return self.stmts_into(rest, out);
         }
-        self.f.using_disposes.push((v.span, local));
-        self.f.using_finallies.push(span);
+        self.note_cleanup(ty, (v.span, span), local);
         let nullable = self.cx.ty.opt_payload(ty).is_some();
         let cleanup = || dispose_stmt(name, nullable, false, v.span);
         self.dispose_after(rest, cleanup, span, out);
@@ -168,16 +208,22 @@ impl FnCx<'_, '_> {
             if !self.disposes_by_method(ty, true) {
                 return self.stmts_into(rest, out);
             }
-            self.f.using_disposes.push((v.span, local));
-            self.f.using_finallies.push(span);
+            self.note_cleanup(ty, (v.span, span), local);
             let cleanup = || dispose_stmt(name, nullable, false, v.span);
             return self.dispose_after(rest, cleanup, span, out);
         }
-        if self.disposes_by_method(ty, false) {
+        let both = match self.is_iface(ty) {
+            true => self.held_hooks(ty),
+            false => self.disposes_by_method(ty, false),
+        };
+        if both {
             // It has a `[Symbol.dispose]()` too, which TS doesn't run: the async method gets
             // a share, and the object is dropped without the sync hook after it
             // (`dispose_call.rs` `using_drops`).
-            self.f.using_drops.push((v.span, local));
+            match self.is_iface(ty) {
+                true => self.f.iface_drops.push(v.span),
+                false => self.f.using_drops.push((v.span, local)),
+            }
             let cleanup = || async_then_drop(name, nullable, span, v.span);
             return self.dispose_after(rest, cleanup, span, out);
         }

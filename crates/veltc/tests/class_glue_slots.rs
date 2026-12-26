@@ -86,3 +86,67 @@ fn a_logged_subclass_keeps_only_its_own_format_glue() {
     assert!(glue(&vir, "_Gobjformat", "Dog") > 0);
     assert_eq!(glue(&vir, "_Gobjformat", "Animal"), 0);
 }
+
+/// Two classes that only hold each other, one through an interface, keep no glue for one another:
+/// the glue of the one dispatches on the other, but nothing the program runs asks for either.
+#[test]
+fn classes_that_hold_each_other_keep_no_unused_glue() {
+    let vir = vir_of(
+        "
+interface Source {
+  next(): number;
+}
+class Reply {
+  source: Source | null = null;
+  size(): number {
+    return this.source?.next() ?? 0;
+  }
+}
+class LongReply extends Reply {
+  override size(): number {
+    return 2;
+  }
+}
+class Body implements Source {
+  reply: Reply;
+  constructor(reply: Reply) {
+    this.reply = reply;
+  }
+  next(): number {
+    return this.reply.size();
+  }
+}
+function pick(i: number): Reply {
+  return i > 0 ? new LongReply() : new Reply();
+}
+const r = pick(0);
+r.source = new Body(pick(1));
+console.log({ size: r.size() });
+",
+    );
+    for prefix in [
+        "_Gobjformat",
+        "_Gdynformat",
+        "_Gobjclone",
+        "_Gdynclone",
+        "_Gobjtransfer",
+        "_Gdyntransfer",
+    ] {
+        for class in ["Reply", "Body"] {
+            assert_eq!(glue(&vir, prefix, class), 0, "{prefix} {class}");
+        }
+    }
+}
+
+/// A table made before the first log of its class's base gets the entry then, and one made after
+/// it has the entry from the start: each object is logged as what it is.
+#[test]
+fn a_table_made_before_the_first_log_has_its_glue() {
+    let vir = vir_of(&format!(
+        "{HIERARCHY}\nconst early = pick(1);\nfunction log(a: Animal): void {{ console.log(a); }}\nlog(early);\n\
+         class Cat extends Animal {{ override sound(): string {{ return \"meow\"; }} }}\nlog(new Cat(\"tom\"));\n"
+    ));
+    for class in ["Animal", "Dog", "Cat"] {
+        assert!(glue(&vir, "_Gobjformat", class) > 0, "{class}");
+    }
+}

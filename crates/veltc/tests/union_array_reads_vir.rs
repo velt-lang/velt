@@ -53,3 +53,31 @@ console.log(pick([1, 2], 1), pick(["a"], 0));
         );
     }
 }
+
+/// Rows pushed onto an array held as `any` become view types only where an array of another type
+/// is held as `any` (item_views.rs in velt_vir): rows of the element's own type are read as in a
+/// program without `any`.
+#[test]
+fn rows_of_the_own_type_pushed_through_any_are_read_without_a_view() {
+    let views = |row: &str| {
+        let vir = release_vir(&format!(
+            r#"
+const g: i32[][] = [];
+const a: any = g;
+for (let i: i32 = 0; i < 9; i++) {{
+  {row}
+  a.push(r);
+}}
+function sum(m: i32[][]): number {{
+  let s = 0;
+  for (let i = 0; i < m.length; i++) for (let j = 0; j < 3; j++) s += m[i][j];
+  return s;
+}}
+console.log(sum(g));
+"#
+        ));
+        vir.contains("array__view")
+    };
+    assert!(!views("const r: i32[] = [i, 1, 2];"));
+    assert!(views("const r: any = [1, 2, 3];"));
+}

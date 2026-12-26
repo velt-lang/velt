@@ -19,7 +19,7 @@ use super::any::{
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
 use super::{cint, FnLower};
-use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Terminator, Ty, STR_AGG};
+use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 /// Is `e` the literal `null` or `undefined` made dynamic?
 fn nothing_lit(e: &hir::Expr) -> bool {
@@ -131,6 +131,12 @@ impl FnLower<'_, '_> {
     /// `AnyHash` of a value of concrete type `ty` at the data pointer `data`.
     pub(super) fn any_hash_body(&mut self, data: vir::Local, ty: TyId) {
         let zero = cint(0, Ty::U64);
+        // A prototype: what it names, agreeing with `AnySame` (any_array_proto.rs).
+        if let Some(tag) = self.prototype_tag(data, ty) {
+            let h = self.str_hash(tag);
+            self.terminate(Terminator::Return(h));
+            return;
+        }
         let h = match self.cx.kind(ty) {
             // `null` and `undefined` are each one value.
             TyKind::Option(..) | TyKind::Unit => zero,
@@ -278,11 +284,7 @@ impl FnLower<'_, '_> {
         let r = {
             let target = self.dispatch(xa.clone(), SLOT_SAME);
             let out = Place::local(self.temp(Ty::Bool));
-            let callee = vir::Callee::Ptr {
-                target,
-                params: vec![Ty::Ptr, Ty::Ptr, Ty::U8],
-                ret: Ty::Bool,
-            };
+            let callee = vir::Callee::ptr(target, vec![Ty::Ptr, Ty::Ptr, Ty::U8], Ty::Bool);
             let args = vec![da.clone(), db.clone(), cint(mode, Ty::U8)];
             self.call(callee, args, Some(out.clone()), false);
             Operand::Copy(out)
@@ -455,17 +457,10 @@ impl FnLower<'_, '_> {
     /// `anyLooseEq(a, b, at)` of the `any`s at `a` and `b` (borrowed), one an object and the
     /// other a boolean, number or string; `at` is this location (the prelude's stops report it).
     fn any_loose_object(&mut self, a: &Place, b: &Place) -> Operand {
-        // Known when lowering (not in an instance that takes its caller's location at run time).
-        let text = self
-            .panic_loc()
-            .filter(|l| *l != super::srcloc::ARG_LOC)
-            .and_then(|l| self.cx.locs.as_ref().map(|m| m.describe(l)))
-            .unwrap_or_else(|| "an unknown location".into());
-        let at = self.str_lit(&text);
-        let at = Place::local(self.copy_to_temp(at, Ty::Agg(STR_AGG)));
+        let at = self.site_text();
         let a = ty::Any::arg(self.addr(a.clone()));
         let b = ty::Any::arg(self.addr(b.clone()));
-        let at = ty::Str::arg(self.addr(at));
+        let at = ty::Str::arg(at);
         hooks::any_loose_eq(self, a, b, at).emit_fault(self)
     }
 

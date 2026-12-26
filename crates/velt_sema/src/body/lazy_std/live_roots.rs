@@ -26,7 +26,8 @@ pub(super) fn seed(cx: &mut Ctx) {
     let program: Vec<bool> = (cx.modules.iter().enumerate())
         .map(|(m, sm)| (!sm.is_std && !sm.is_dependency()) || m == cx.root)
         .collect();
-    let exported: FxHashSet<DefId> = cx.c_exports.iter().map(|e| e.def).collect();
+    let mut exported: FxHashSet<DefId> = cx.c_exports.iter().map(|e| e.def).collect();
+    crate::entries::leave_exports(cx, &mut exported);
     let any_live_type = !cx.lazy.live.adts.is_empty();
     // A check nothing lowers has neither (`crate::body::lazy_std::lowers`).
     let lowers = crate::body::lazy_std::lowers(cx);
@@ -47,6 +48,40 @@ pub(super) fn seed(cx: &mut Ctx) {
     }
     if lowers {
         seed_std(cx, from);
+    }
+    if cx.entry.world {
+        for i in from..cx.info.len() {
+            let d = DefId(i as u32);
+            if crate::entries::may_be(cx, d) {
+                cx.lazy.live.waiting.remove(&d);
+                mark(cx, d);
+            }
+        }
+    }
+}
+
+/// The constants of a dependency package that were kept in the module state after [`seed`] looked at
+/// them are live, and what they reach: a use in code nothing reaches took one over, or its
+/// initializer reads module state. (The program's own are live from the start.) Lowering runs their
+/// initializers too. Once no pass keeps a constant any more (`crate::kept_consts::keep_readers`): as
+/// in [`super::finish`], what wasn't checked for them is in the next round.
+pub(crate) fn finish_kept(cx: &mut Ctx) {
+    if cx.lazy.modules.is_empty() || !crate::body::lazy_std::lowers(cx) {
+        return;
+    }
+    let kept: Vec<DefId> = (0..cx.info.len())
+        .filter(|&i| match &cx.info[i] {
+            DefInfo::Global(g) => g.stored && cx.modules[g.module].is_dependency(),
+            _ => false,
+        })
+        .map(|i| DefId(i as u32))
+        .collect();
+    let mut any = false;
+    for d in kept {
+        any |= mark(cx, d);
+    }
+    if any {
+        crate::body::lazy_std::reach(cx);
     }
 }
 
@@ -112,7 +147,7 @@ pub(super) fn seed_units(cx: &mut Ctx, base: usize, loaded: &[bool]) {
 /// ones of the loaded modules are std's, which nothing adds to).
 pub(super) fn seed_units_from(cx: &mut Ctx, from: usize) {
     cx.lazy.live.seeded = cx.info.len();
-    super::class_methods::note_cause(cx);
+    super::class_methods::note_cause_again(cx);
     cx.lazy.live.methods = None;
     let any_live_type = !cx.lazy.live.adts.is_empty();
     for i in from..cx.info.len() {
@@ -123,7 +158,8 @@ pub(super) fn seed_units_from(cx: &mut Ctx, from: usize) {
         };
         let d = DefId(i as u32);
         // A method made since for a class already live (a walk going on from an earlier one:
-        // `Error`'s `toString`) is live with it, as in [`seed`].
+        // `Error`'s `toString`) is live with it, as a walk from the roots has it when it meets the
+        // class (`super::live_types_of`), also in a check nothing lowers.
         let of_live = any_live_type && owner.is_some_and(|o| cx.lazy.live.adts.contains(&o));
         if of_live && owner.is_some_and(|o| super::class_methods::live_with(cx, o, d)) {
             mark(cx, d);
@@ -147,6 +183,9 @@ pub(super) fn seed_units_from(cx: &mut Ctx, from: usize) {
 /// (lazy std seeds only the modules it has loaded), and of those modules, the hooks no
 /// construct lists.
 pub(super) fn seed_units_named(cx: &mut Ctx, base: usize, loaded: &[bool]) {
+    if !crate::body::lazy_std::lowers(cx) {
+        return;
+    }
     let hooks = seed_hooks(cx);
     // A hook too only once its module is loaded: lazy std finds it by name in what it loaded.
     let module_of = |cx: &Ctx, d: DefId| match &cx.info[d.0 as usize] {
@@ -186,13 +225,24 @@ fn seed_hooks(cx: &mut Ctx) -> FxHashSet<DefId> {
     // program holds a promise.
     let blocks = velt_common::std_hooks::BLOCKS_MODULE_ENTRY;
     let share_off = velt_common::std_hooks::SHARE_OFF_MODULE_ENTRY;
+    // Nor those of a method of `Object.prototype` called through an `any`: the call asks for them
+    // (`note_object_method`), also where std is loaded up front. Those for a proxy are live where
+    // the program calls one.
+    let [own, own_proxy] = velt_common::std_hooks::OWN_MODULE_ENTRIES;
+    let mut calls = None;
     for h in HOOKS.iter().filter(|h| {
         h.lowered
             && h.constructs.is_empty()
             && h.module_entry != blocks
             && h.module_entry != share_off
+            && h.module_entry != own
     }) {
         if let Some(crate::ctx::Item::Def(d)) = cx.std_def(&h.qualified()) {
+            if h.module_entry == own_proxy
+                && !*calls.get_or_insert_with(|| cx.calls_object_method())
+            {
+                continue;
+            }
             // A process static (#2779): `velt_main` hands the runtime its address in every
             // program, so it is checked in every program. Checked, not live: its `Atomic<u64>`
             // is no construct of the program's (no integer hook for it).
@@ -310,13 +360,10 @@ pub(super) fn ref_atomic(cx: &Ctx, d: DefId, args: &[TyId]) -> bool {
 /// its `T` is the `Atomic`'s parameter, which says nothing of what the `Atomic`s of live code
 /// hold. Each of those has its type where it is made or passed. The class is live already.
 pub(super) fn forget_own_atomic(cx: &Ctx, d: DefId, types: &mut Vec<TyId>, from: usize) {
-    let DefInfo::Fn(f) = &cx.info[d.0 as usize] else {
-        return;
-    };
-    let atomic = cx.prelude_adt("Atomic");
-    if f.owner.is_none() || f.owner != atomic || types.len() <= from {
+    if types.len() <= from {
         return;
     }
+    let atomic = cx.prelude_adt("Atomic");
     let own = |t: &TyId| match cx.ty.kind(*t) {
         TyKind::Adt(a, args) => {
             Some(*a) == atomic
@@ -324,6 +371,17 @@ pub(super) fn forget_own_atomic(cx: &Ctx, d: DefId, types: &mut Vec<TyId>, from:
         }
         _ => false,
     };
+    // Asked first: few definitions have it among their types, and `d`'s record may not be decoded.
+    if !types[from..].iter().any(own) {
+        return;
+    }
+    let owner = match &cx.info[d.0 as usize] {
+        DefInfo::Fn(f) => f.owner,
+        _ => None,
+    };
+    if owner.is_none() || owner != atomic {
+        return;
+    }
     let found = types.split_off(from);
     types.extend(found.into_iter().filter(|t| !own(t)));
 }

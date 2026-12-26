@@ -13,7 +13,7 @@ impl FnCx<'_, '_> {
     /// Has a class or an object literal of the program's own code a getter without a setter of the
     /// same name?
     pub(super) fn program_getter_only(&mut self) -> bool {
-        let has = self.program_facts() & GETTER_ONLY != 0;
+        let has = self.program_facts(GETTER_ONLY) != 0;
         self.cx.write_refusals |= has;
         has
     }
@@ -21,7 +21,7 @@ impl FnCx<'_, '_> {
     /// May a write through `any` be refused here: does the program freeze objects, or declare a key
     /// with only a getter?
     pub(super) fn may_refuse_writes(&mut self) -> bool {
-        self.cx.write_refusals |= !self.cx.objects.frozen_keys.is_empty();
+        self.cx.write_refusals |= self.cx.freezes_objects();
         self.program_getter_only() || self.cx.write_refusals
     }
 

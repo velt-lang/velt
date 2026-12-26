@@ -130,26 +130,74 @@ impl Body {
     }
 }
 
+/// Does `is` hold for each value `f` returns, of which there is one at least?
+pub(super) fn each_return(f: &hir::FnDef, is: &mut dyn FnMut(&hir::Expr) -> bool) -> bool {
+    let (mut some, mut all) = (false, true);
+    let mut see = |e: &hir::Expr| {
+        some = true;
+        all &= is(e);
+    };
+    returned(&f.body.block, &mut see);
+    walk_block_all(&f.body.block, &mut |e| {
+        if let E::Block(b) = &e.kind {
+            returned(b, &mut see);
+        }
+    });
+    f.body.block.value.iter().for_each(|v| see(v));
+    some && all
+}
+
+/// Calls `see` with the value of each `return` among the statements of `b` and of the blocks they
+/// hold.
+fn returned(b: &hir::Block, see: &mut dyn FnMut(&hir::Expr)) {
+    for s in &b.stmts {
+        match &s.kind {
+            S::Return(Some(e)) => see(e),
+            S::If { then, els, .. } => {
+                returned(then, see);
+                els.iter().for_each(|b| returned(b, see));
+            }
+            S::While { body, .. } | S::ForOf { body, .. } | S::Block(body) => returned(body, see),
+            S::Try {
+                body,
+                catch,
+                finally,
+            } => {
+                returned(body, see);
+                catch.iter().for_each(|(_, b)| returned(b, see));
+                finally.iter().for_each(|b| returned(b, see));
+            }
+            _ => {}
+        }
+    }
+}
+
 impl Cx<'_> {
-    /// Is each tuple function `d` returns one it has just made? One that returns what a call of
-    /// itself gives is taken not to be.
+    /// Is each tuple function `d` returns one it has just made? What a call of itself gives was
+    /// made by the call that returned a tuple it made (cyclic.rs).
     pub(super) fn returns_plain_tuples(&mut self, d: DefId) -> bool {
-        super::record::answer("returns_plain", d, || self.find_returns_plain(d))
+        super::record::answer("returns_plain", d, |_| self.find_returns_plain(d))
     }
 
     fn find_returns_plain(&mut self, d: DefId) -> bool {
-        if let Some(&known) = self.plain_returns.get(&d) {
+        if let Some(known) = self.plain_returns.begin(d) {
             return known;
         }
-        self.plain_returns.insert(d, false);
         let hir = self.hir;
         let calls = match hir.def(d) {
             hir::Def::Fn(f) if !(f.is_async || f.is_generator) => Body::of(f).calls(),
             _ => None,
         };
         let plain = calls.is_some_and(|c| c.into_iter().all(|d| self.returns_plain_tuples(d)));
-        self.plain_returns.insert(d, plain);
-        plain
+        self.plain_returns.end(plain)
+    }
+}
+
+impl Cx<'_> {
+    /// Is each tuple of type `ty` an object: one may be a view, or have a second name somewhere in
+    /// the program (`const u = t`)?
+    pub(super) fn tuple_object(&mut self, ty: TyId) -> bool {
+        self.boxed(ty) || self.tuple_view(ty)
     }
 }
 
@@ -171,7 +219,8 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// `let [a, b] = [x, y]` of a view type: each name takes its element, once all are evaluated, and
+    /// `let [a, b] = [x, y]` of a type whose tuples are objects ([`Cx::tuple_object`]): each name takes
+    /// its element, once all are evaluated, and
     /// no tuple is made. (A release build takes it apart by itself, a debug build kept the object.)
     /// Whether it was one: any other pattern or value, or an element without a value, is not.
     pub(super) fn literal_apart(&mut self, pat: &hir::Pat, init: &hir::Expr, ty: TyId) -> bool {
@@ -179,8 +228,8 @@ impl FnLower<'_, '_> {
         let (P::Tuple(names), E::Tuple(elems)) = (&pat.kind, &init.kind) else {
             return false;
         };
-        let name = |p: &hir::Pat| matches!(p.kind, P::Binding(..));
-        if !self.cx.tuple_view(ty) || names.len() != elems.len() || !names.iter().all(name) {
+        let name = |p: &hir::Pat| matches!(p.kind, P::Binding(..) | P::Wildcard);
+        if !self.cx.tuple_object(ty) || names.len() > elems.len() || !names.iter().all(name) {
             return false;
         }
         let tys: Vec<TyId> = elems.iter().map(|e| self.sub(e.ty)).collect();
@@ -208,8 +257,19 @@ impl FnLower<'_, '_> {
         if self.dead() {
             return true;
         }
-        for ((name, p), ty) in names.iter().zip(held).zip(tys) {
-            self.bind_made(name, p, ty);
+        for (i, (p, ty)) in held.into_iter().zip(tys).enumerate() {
+            match names.get(i).filter(|n| !matches!(n.kind, P::Wildcard)) {
+                Some(name) => self.bind_made(name, p, ty),
+                // No name takes it: it goes when the names do, as a part of the tuple would.
+                None => {
+                    let none = hir::Pat {
+                        kind: P::Wildcard,
+                        ty,
+                        span: pat.span,
+                    };
+                    self.own_rest(p, ty, Rc::new(none));
+                }
+            }
         }
         true
     }

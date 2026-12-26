@@ -250,7 +250,7 @@ impl Ctx<'_> {
             Some(setters) => self.note_setters(made, setters),
             None => self.no_setters_after_write(made),
         }
-        self.groups = None;
+        self.groups_gain(made);
     }
 }
 

@@ -14,14 +14,30 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::Boxing;
-use crate::lower::Cx;
+use crate::lower::{record, Cx};
 
 /// What the walk visits: a type, or what a dynamic value may hold (`Boxing::dyn_types`), which
 /// every dynamic type shares.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub(super) enum Node {
+pub(in crate::lower) enum Node {
     Ty(TyId),
     Held,
+    /// An object of any built class that extends this one: stored inline, or (`true`) counted.
+    /// One node for every instantiation of the class, whose subclasses are the same: a program
+    /// where each of its classes extends the base at arguments of its own would otherwise walk
+    /// all of them for each.
+    Below(DefId, bool),
+}
+
+/// A node leads to another directly.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::lower) struct Link {
+    pub(in crate::lower) from: Node,
+    pub(in crate::lower) to: Node,
+    /// The reference may be written once others see what holds it. Any other (a field only
+    /// constructors write, a value a closure captures) is to an object that was there before its
+    /// holder was known, so a cycle has at least one later reference.
+    pub(in crate::lower) later: bool,
 }
 
 /// Closures, each at its type arguments.
@@ -63,7 +79,12 @@ pub(in crate::lower) struct RefsWalk {
     /// was reached from.
     memo: Option<Reached>,
     /// For the cycle analysis ([`Cx::ref_links`]): each node and one it leads to directly.
-    links: Option<Vec<(Node, Node)>>,
+    links: Option<Vec<Link>>,
+    /// The part being walked may be written once others see what holds it ([`Link::later`]).
+    later: bool,
+    /// Those links are for the collector's table ([`Cx::ways_to_tracked`]): what the glue of this pass
+    /// visits, not what it would once the analysis says so.
+    as_built: bool,
 }
 
 #[derive(Default)]
@@ -86,7 +107,13 @@ impl RefsWalk {
     /// The node being visited leads to `n`.
     fn link(&mut self, n: Node) {
         if let (Some(links), Some(at)) = (&mut self.links, self.at) {
-            links.push((at, n));
+            links.push(Link {
+                from: at,
+                to: n,
+                later: self.later,
+            });
+            #[cfg(test)]
+            crate::lower::lower_profile::cycle_edges(0, 1);
         }
     }
 
@@ -108,7 +135,7 @@ impl Cx<'_> {
     /// Does a value of `t` stored inline refer to counted objects the trace glue visits (one
     /// that is counted is one)?
     pub(in crate::lower) fn refers(&mut self, t: TyId) -> bool {
-        crate::lower::record::answer("refers", t, || self.find_refers(t))
+        crate::lower::record::answer("refers", t, |_| self.find_refers(t))
     }
 
     fn find_refers(&mut self, t: TyId) -> bool {
@@ -148,6 +175,7 @@ impl Cx<'_> {
                 crate::lower::lower_profile::walk_answered(
                     match (&w.memo, &w.links) {
                         (Some(_), _) => "refers",
+                        (None, _) if w.as_built => "refs of the collector's table",
                         (None, None) => "refs of the closing pass",
                         (None, Some(_)) => "refs of the cycle analysis",
                     },
@@ -179,13 +207,19 @@ impl Cx<'_> {
             return;
         }
         let from = w.at.replace(Node::Ty(t));
+        let later = std::mem::replace(&mut w.later, false);
         self.walk_ref_parts(b, t, w);
+        w.later = later;
         w.at = from;
     }
 
     fn walk_ref_parts(&mut self, b: Option<&Boxing>, t: TyId, w: &mut RefsWalk) {
         match self.kind(t) {
-            TyKind::Option(e, _) | TyKind::Array(e) => self.walk_refs(b, e, w),
+            TyKind::Option(e, _) => self.walk_refs(b, e, w),
+            TyKind::Array(e) => {
+                w.later = true;
+                self.walk_refs(b, e, w);
+            }
             // A dynamic value may hold any counted type a dynamic value holds (issue #926);
             // the trace glue asks its descriptor (weak_object.rs). So may an interface value
             // whose tables keep `any` tables.
@@ -194,8 +228,22 @@ impl Cx<'_> {
                     || (b.unwrap_or(&self.boxing).weak_object.get()
                         && b.unwrap_or(&self.boxing).dyn_to_any.contains(&d)) =>
             {
-                if b.unwrap_or(&self.boxing).weak_object.get() && self.enter_ref(w, Node::Held) {
+                let weak = b.unwrap_or(&self.boxing).weak_object.get();
+                // The cycle analysis asks before the glue looks into them (`Cx::traces_any`).
+                let cycles = match w.links {
+                    Some(_) if !w.as_built => self.collects_cycles(),
+                    _ => b.is_none() && self.traces_any(),
+                };
+                if cycles && !weak {
+                    // What the program puts into one is known once the pass is over.
+                    if let (Some(m), Some(at)) = (&mut w.memo, w.at) {
+                        m.refer.push(at);
+                        return;
+                    }
+                }
+                if (weak || cycles) && self.enter_ref(w, Node::Held) {
                     let from = w.at.replace(Node::Held);
+                    w.later = false;
                     self.walk_held(b, w);
                     w.at = from;
                 }
@@ -207,7 +255,8 @@ impl Cx<'_> {
             TyKind::FnPtr { .. } => {
                 let closures = self.traced_closures(b, t);
                 for (def, targs) in closures {
-                    for (ct, _) in self.env_owned(def, &targs) {
+                    for (ct, cell) in self.env_owned(def, &targs) {
+                        w.later = cell;
                         self.walk_refs(b, ct, w);
                     }
                 }
@@ -223,29 +272,60 @@ impl Cx<'_> {
             // refer to is the owner's (glue/trace.rs `trace_value`). One with a vtable may be any
             // built class of its hierarchy, whose table has its trace glue.
             TyKind::Adt(..) if self.is_class(t) => {
-                let classes = match self.traceable(t) {
-                    true => vec![t],
-                    false => self.hierarchy_classes(b, t),
-                };
-                for c in classes {
-                    for f in self.adt_edge_tys(c) {
-                        self.walk_refs(b, f, w);
-                    }
+                for c in self.classes_to_walk(b, t, false, w) {
+                    let from = self.at_class(t, c, false, w);
+                    let parts = self.adt_edge_tys(c);
+                    self.walk_parts(b, c, parts, w);
+                    w.at = from;
                 }
             }
             TyKind::Adt(..) | TyKind::Tuple(_) | TyKind::Result(..) => {
-                for p in self.part_types(t) {
-                    self.walk_refs(b, p, w);
-                }
+                let parts = self.part_types(t);
+                self.walk_parts(b, t, parts, w);
             }
             _ => {}
         }
     }
 
+    /// The types that reach `object` in a program with weak ones (`Boxing::dyn_types`).
+    pub(in crate::lower) fn held_types(&self, b: Option<&Boxing>) -> Vec<TyId> {
+        crate::lower::record::answer("held_types", (), |o| {
+            let all = &b.unwrap_or(&self.boxing).dyn_types;
+            let mut tys: Vec<TyId> = all.all(o).copied().collect();
+            tys.sort_by_key(|t| t.0);
+            tys
+        })
+    }
+
+    /// The `parts` of a value of type `t`, each told whether it may be written later: the fields
+    /// first, in order (none is left out before the last field's), then what is no field.
+    fn walk_parts(&mut self, b: Option<&Boxing>, t: TyId, parts: Vec<TyId>, w: &mut RefsWalk) {
+        let fields = match w.links {
+            Some(_) => self.edge_fields(t),
+            None => vec![],
+        };
+        let older = self.holds_older(t);
+        for (i, p) in parts.into_iter().enumerate() {
+            w.later = match fields.get(i) {
+                _ if older => false,
+                Some(&f) => self.field_rewritten(t, f),
+                None => true,
+            };
+            self.walk_refs(b, p, w);
+        }
+        w.later = false;
+    }
+
     /// The types a dynamic value may hold.
     fn walk_held(&mut self, b: Option<&Boxing>, w: &mut RefsWalk) {
-        let mut tys: Vec<TyId> = (b.unwrap_or(&self.boxing).dyn_types.all().copied()).collect();
-        tys.sort_by_key(|t| t.0);
+        let tys = match b.unwrap_or(&self.boxing).weak_object.get() {
+            true => self.held_types(b),
+            false => {
+                let mut tys: Vec<TyId> = self.facts.dyn_held.iter().copied().collect();
+                tys.sort_by_key(|t| t.0);
+                tys
+            }
+        };
         for d in tys {
             let counted = match b {
                 Some(b) => self.counted_in(b, d),
@@ -293,27 +373,83 @@ impl Cx<'_> {
         t: TyId,
         w: &mut RefsWalk,
     ) {
-        for c in self.object_classes(b, t) {
-            for p in self.object_parts(b, c) {
-                self.walk_refs(b, p, w);
-            }
+        for c in self.classes_to_walk(b, t, true, w) {
+            let from = self.at_class(t, c, true, w);
+            let parts = self.object_parts(b, c);
+            self.walk_parts(b, c, parts, w);
+            w.later = !self.holds_older(c);
             for p in self.proxy_traced_as(b, c) {
                 w.found(p);
             }
+            w.later = false;
+            w.at = from;
+        }
+    }
+
+    /// The classes an object of `t` may be ([`Self::object_classes`]) that `w` still has to walk
+    /// for it: `t`, and with the first instantiation of its class that is met those below it
+    /// (`Node::Below`, `counted`: which one), in their one order.
+    fn classes_to_walk(
+        &mut self,
+        b: Option<&Boxing>,
+        t: TyId,
+        counted: bool,
+        w: &mut RefsWalk,
+    ) -> Vec<TyId> {
+        let TyKind::Adt(d, _) = self.kind(t) else {
+            return vec![t];
+        };
+        if self.traceable(t) {
+            return vec![t];
+        }
+        if self.has_subclasses(d) && self.enter_ref(w, Node::Below(d, counted)) {
+            return self.hierarchy_classes(b, t);
+        }
+        match self.class_built(b, t) {
+            true => vec![t],
+            false => vec![],
+        }
+    }
+
+    /// Does the program build the tables of class `t`?
+    pub(in crate::lower) fn class_built(&self, b: Option<&Boxing>, t: TyId) -> bool {
+        record::answer("class_built", t, |o| {
+            // By type number (`close_weak`).
+            let built = b.unwrap_or(&self.boxing).built_classes.whole(o);
+            built.binary_search_by_key(&t.0, |c| c.0).is_ok()
+        })
+    }
+
+    /// `w` goes on to the parts of `c`, one of [`Self::classes_to_walk`] of `t`: they are what
+    /// `t` leads to, or what the classes below it do. The node it was at.
+    fn at_class(&mut self, t: TyId, c: TyId, counted: bool, w: &mut RefsWalk) -> Option<Node> {
+        match self.kind(t) {
+            TyKind::Adt(d, _) if c != t && w.at.is_some() => w.at.replace(Node::Below(d, counted)),
+            _ => w.at,
         }
     }
 
     /// What the objects of the counted types `roots` lead to, and what those lead to in turn: a
     /// link per reference, from a type to a counted type or to a type stored inline, whose own
     /// links follow, so that each type is walked once however many objects hold it. `enters`:
-    /// the counted types whose objects are walked.
+    /// the counted types whose objects are walked. `as_built`: `RefsWalk::as_built`.
     pub(super) fn ref_links(
         &mut self,
         roots: Vec<TyId>,
         enters: impl Fn(&mut Self, TyId) -> bool,
-    ) -> Vec<(Node, Node)> {
+        as_built: bool,
+    ) -> Vec<Link> {
+        debug_assert!(
+            record::table(|o| self
+                .boxing
+                .built_classes
+                .whole(o)
+                .is_sorted_by(|a, b| a.0 < b.0)),
+            "ICE: the built classes are not in order (`classes_to_walk`)"
+        );
         let mut w = RefsWalk {
             links: Some(vec![]),
+            as_built,
             ..Default::default()
         };
         let mut seen: FxHashSet<TyId> = roots.iter().copied().collect();
@@ -322,23 +458,63 @@ impl Cx<'_> {
             if !enters(self, t) {
                 continue;
             }
-            if self.is_proxy_class(t) {
-                // A proxy's target is set as it is made, so it is an older object: proxies of
-                // proxies alone close no cycle. A walk of its own, so its links are its objects'.
-                let mut own = RefsWalk::default();
-                self.walk_object_refs(None, t, &mut own);
-                w.at = Some(Node::Ty(t));
-                for c in own.found.into_iter().filter(|&c| c != t) {
-                    w.found(c);
-                }
+            w.at = Some(Node::Ty(t));
+            if !as_built && self.is_array_method(t) {
+                // Its bound arguments are an array of its own: what they hold is all it leads to.
+                let any = self.any_ty();
+                self.walk_refs(None, any, &mut w);
             } else {
-                w.at = Some(Node::Ty(t));
                 self.walk_object_refs(None, t, &mut w);
             }
             work.extend((w.found[taken..].iter().copied()).filter(|&c| seen.insert(c)));
             taken = w.found.len();
         }
         w.links.unwrap_or_default()
+    }
+
+    /// The blocks a collection looks through, by type: the counted types of no class, whose objects
+    /// have descriptors, nor lock-set, whose objects another task may reach, that the trace glue of
+    /// the tracked classes `of` leads to and that lead to one again. And everything the walk met
+    /// that leads to a tracked class. Asked of the types, not noted as the glue is lowered: a function
+    /// kept from an earlier pass isn't. Each type is walked once, however many refer to it, then the
+    /// links are followed back.
+    pub(in crate::lower) fn ways_to_tracked(
+        &mut self,
+        of: Vec<TyId>,
+    ) -> (Vec<TyId>, FxHashSet<Node>) {
+        let mut holders: FxHashMap<Node, Vec<Node>> = FxHashMap::default();
+        for Link { from, to, .. } in self.ref_links(of, |_, _| true, true) {
+            holders.entry(to).or_default().push(from);
+        }
+        let mut met: Vec<TyId> = (holders.keys())
+            .filter_map(|n| match n {
+                Node::Ty(t) => Some(*t),
+                Node::Held | Node::Below(..) => None,
+            })
+            .collect();
+        met.sort_by_key(|t| t.0);
+        met.retain(|&t| self.counted(t));
+        let mut back: Vec<Node> = vec![];
+        for &t in &met {
+            if self.tracked_class(t) {
+                back.push(Node::Ty(t));
+            }
+        }
+        let mut leads = FxHashSet::default();
+        while let Some(n) = back.pop() {
+            if leads.insert(n) {
+                back.extend(holders.remove(&n).unwrap_or_default());
+            }
+        }
+        met.retain(|&t| leads.contains(&Node::Ty(t)) && !self.is_class(t) && !self.lock_counted(t));
+        (met, leads)
+    }
+
+    /// Is what an object of the counted type `t` refers to set as it is made, and so older than it? A
+    /// proxy's target, and the `this` and the arguments an array's method was bound to. Such
+    /// objects alone close no cycle.
+    pub(super) fn holds_older(&self, t: TyId) -> bool {
+        self.is_proxy_class(t) || self.is_array_method(t)
     }
 
     fn is_proxy_class(&self, t: TyId) -> bool {

@@ -25,7 +25,7 @@ class Two {
     this.own = own;
   }
 
-  static async start(): Promise<Two, Error> {
+  static async start(): Promise<Two> throws Error {
     plainEnv();
     const two = new Two(await RegistryServer.start(), await RegistryServer.start());
     await publish(makePackage("acme/auth", "9.0.0"), two.at(two.open));

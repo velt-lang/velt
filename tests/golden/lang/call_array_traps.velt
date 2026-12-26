@@ -1,0 +1,146 @@
+// check: no leaks
+// The object a method is called on stays while a trap of a proxy that stands for an array or a tuple
+// gives the field it was read from another one. Such a proxy is the only one of the program: each way
+// to read the array is a function of its own, as one the compiler can't follow would hide the others.
+class Leaf {
+  constructor(readonly name: string) {}
+
+  byIndex(): string {
+    return numbers[0] == 9 ? "nine" : this.name;
+  }
+
+  byOf(): string {
+    let sum = 0;
+    for (const n of numbers) {
+      sum += n;
+    }
+    return `${this.name} ${sum}`;
+  }
+
+  byMethod(): string {
+    const at = numbers.at(0) ?? 0;
+    return `${this.name} ${at} ${numbers.includes(2)}`;
+  }
+
+  bySpread(): string {
+    const all = [...numbers];
+    return `${this.name} ${all.length}`;
+  }
+
+  byMap(): string {
+    const twice = numbers.map((n) => n * 2);
+    return `${this.name} ${twice.join("-")}`;
+  }
+
+  byWrite(): string {
+    written[0] = 5;
+    return this.name;
+  }
+
+  byParam(xs: number[]): string {
+    const first = xs[0];
+    return `${this.name} ${first}`;
+  }
+
+  byField(box: Box): string {
+    const first = box.list[0];
+    return `${this.name} ${first}`;
+  }
+
+  byTuple(): string {
+    const second = pair[1];
+    return `${this.name} ${second}`;
+  }
+
+  later(n: number): string {
+    return `${this.name} ${n}`;
+  }
+}
+
+class Box {
+  constructor(readonly list: number[]) {}
+}
+
+class Holder {
+  leaf: Leaf = make();
+
+  index(): string {
+    return this.leaf.byIndex();
+  }
+  each(): string {
+    return this.leaf.byOf();
+  }
+  method(): string {
+    return this.leaf.byMethod();
+  }
+  spread(): string {
+    return this.leaf.bySpread();
+  }
+  map(): string {
+    return this.leaf.byMap();
+  }
+  write(): string {
+    return this.leaf.byWrite();
+  }
+  param(): string {
+    return this.leaf.byParam(numbers);
+  }
+  field(box: Box): string {
+    return this.leaf.byField(box);
+  }
+  tuple(): string {
+    return this.leaf.byTuple();
+  }
+  argument(): string {
+    return this.leaf.later(numbers[1]);
+  }
+}
+
+let made = 0;
+
+function make(): Leaf {
+  made += 1;
+  return new Leaf(`a leaf with a long name, number ${made}`);
+}
+
+const holder = new Holder();
+
+const numbers: number[] = new Proxy([1, 2, 3], {
+  get(t: any, k: any): any {
+    holder.leaf = make();
+    return t[k];
+  },
+});
+const written: number[] = new Proxy([1], {
+  set(t: any, k: any, v: any): boolean {
+    holder.leaf = make();
+    t[k] = v;
+    return true;
+  },
+});
+const pair: [string, number] = new Proxy(["a", 7], {
+  get(t: any, k: any): any {
+    holder.leaf = make();
+    return t[k];
+  },
+}) as any;
+
+// How often the traps run is no matter here: the number before each call is that of the leaf it is
+// called on.
+function said(way: string, call: () => string): void {
+  holder.leaf = make();
+  const expected = `number ${made}`;
+  const got = call();
+  console.log(way, got.replace(/, number \d+/, ""), got.includes(expected));
+}
+
+said("index", () => holder.index());
+said("for of", () => holder.each());
+said("method", () => holder.method());
+said("spread", () => holder.spread());
+said("map", () => holder.map());
+said("write", () => holder.write());
+said("param", () => holder.param());
+said("field", () => holder.field(new Box(numbers)));
+said("tuple", () => holder.tuple());
+said("argument", () => holder.argument());

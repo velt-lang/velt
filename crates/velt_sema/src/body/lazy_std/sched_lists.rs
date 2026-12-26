@@ -15,6 +15,8 @@ pub(crate) const SCHED_HOOKS: &[&str] = &[
     velt_common::std_hook!(sched_yield_drop),
     velt_common::std_hook!(sched_finish),
     velt_common::std_hook!(sched_box),
+    velt_common::std_hook!(sched_stays),
+    velt_common::std_hook!(sched_call_stays),
     velt_common::std_hook!(sched_start),
     velt_common::std_hook!(sched_detach),
     velt_common::std_hook!(sched_transfer),

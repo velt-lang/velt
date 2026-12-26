@@ -37,7 +37,7 @@ impl FnCx<'_, '_> {
         let inner = self.cx.ty.core(s.ty).unwrap_or(s.ty);
         let members = self.cx.union_members(inner).unwrap_or_else(|| vec![inner]);
         // A record `Object.create(null)` made is told when the program runs.
-        let no_proto = self.cx.objects.null_proto_records;
+        let no_proto = self.cx.has_null_prototypes();
         let record = self.cx.prelude_adt("Record").filter(|_| no_proto);
         let open = |cx: &Ctx, t: TyId| match cx.ty.kind(t) {
             TyKind::Param(_) => true,
@@ -89,12 +89,10 @@ impl FnCx<'_, '_> {
         }
         let inner = self.cx.ty.core(s.ty).unwrap_or(s.ty);
         let members = self.cx.union_members(inner).unwrap_or_else(|| vec![inner]);
-        let open = |cx: &Ctx, t: TyId| {
-            cx.dynamic(t).is_some() || matches!(cx.ty.kind(t), TyKind::Param(_))
-        };
+        // An open one's object is known per instantiation (`T`, `Partial<T>`).
         if !members
             .iter()
-            .any(|&t| open(self.cx, t) || self.cx.is_object_ty(t))
+            .any(|&t| self.open_member(t) || self.cx.is_object_ty(t))
         {
             let tn = self.cx.display(s.ty);
             self.cx.err(
@@ -103,7 +101,7 @@ impl FnCx<'_, '_> {
             );
             return self.error_expr(span);
         }
-        if !members.iter().any(|&t| open(self.cx, t)) {
+        if !members.iter().any(|&t| self.open_member(t)) {
             let is = |cx: &Ctx, t: TyId| cx.typeof_tag(t) == "function";
             return self.type_test(s, &is, &|_| false, span).expr;
         }

@@ -58,6 +58,29 @@ fn putting_a_function_in_shared_changes_the_program_not_the_closures() {
     assert!(!plain.changes_held.contains(&d1));
 }
 
+/// Which closures change what they captured is kept from one to the next. `near` calls the function
+/// that changes it, in a closure within a closure; `deep`, asked first, reaches it through so many
+/// others that the walk ends on the way: that it found no change says nothing about `near`.
+#[test]
+fn a_walk_that_ended_too_deep_says_nothing_about_other_closures() {
+    for calls in 44..=50 {
+        let between: String = (1..calls)
+            .map(|i| format!("function f{i}(s: State): void {{ f{}(s); }}\n", i + 1))
+            .collect();
+        let p = ok_src(&format!(
+            "interface State {{ n: number }}\nconst rows = [[1], [2]];\n{between}\
+             function f{calls}(s: State): void {{\n  \
+             rows.forEach((row) => {{ row.forEach((y) => {{ s.n += y; }}); }});\n}}\n\
+             function make(s: State): (() => void)[] {{\n  \
+             return [() => f1(s), () => f{calls}(s)];\n}}\n\
+             function main() {{\n  const s = shared(() => {{}});\n  \
+             for (const f of make({{ n: 0 }})) f();\n  console.log(s == null);\n}}"
+        ));
+        let (near, _) = function(&p, "make::{closure#1}");
+        assert!(p.changes_held.contains(&near), "{calls} calls");
+    }
+}
+
 #[test]
 fn a_std_body_with_a_dispatch_over_the_programs_classes_is_the_programs_glue() {
     // `String(x)` of an `any`: sema writes a dispatch over the program's classes (here `C`'s

@@ -6,208 +6,25 @@
 
 use std::path::Path;
 
-use crate::dev::edits::{located, located_since, Snapshot};
+use crate::dev::edits::{located, Snapshot};
 use crate::driver::{self, BuildOptions, Session};
 
-use super::warm_harness::{by_content, mutate, Rng};
+use super::warm_harness::{mutate, Rng};
 
+mod bodies;
+mod c_constants;
+mod copied_constants;
+mod differential;
+mod found;
+mod generators;
 mod lazy_return;
+mod literals;
 mod plain_tuples;
+mod readers;
+mod same_types;
+mod std_modules;
 
-/// A cold build kept, and the reloads of edits from it, each compared with a cold build.
-struct Differential {
-    dir: tempfile::TempDir,
-    opts: BuildOptions,
-    kept: Option<velt_sema::KeptCheck>,
-    base: Snapshot,
-    cold_files: velt_common::SourceMap,
-    /// The kept lowering, the last version's optimized program and what its optimizer kept, as
-    /// the dev loop carries them from one version to the next (`Carried`).
-    lowering: Option<velt_vir::KeptLowering>,
-    last: Option<(velt_vir::vir::Program, velt_opt::DebugKept)>,
-    /// How many warm reloads were spliced into the kept lowering (the rest lowered whole).
-    spliced: usize,
-    /// Why the last warm reload lowered the program whole, if it did.
-    whole: Option<String>,
-    /// The running version's sources (`Carried::own`): a body edited back to the kept check's
-    /// text is still lowered again (`edits::located_since`).
-    last_own: Option<Snapshot>,
-}
-
-/// What one reload did.
-#[derive(Debug)]
-enum Reload {
-    /// The warm program, which is the cold one.
-    Warm,
-    /// The cold front end, and why.
-    Refused(String),
-}
-
-fn write(dir: &Path, files: &[(&str, &str)]) {
-    for (path, text) in files {
-        let path = dir.join(path);
-        std::fs::create_dir_all(path.parent().expect("a parent")).expect("a directory");
-        std::fs::write(path, text).expect("written");
-    }
-}
-
-/// The files of `dir` (not its subdirectories), by name, the root `main.velt` first.
-fn sources(dir: &Path) -> Vec<(String, String)> {
-    let mut files: Vec<(String, String)> = (std::fs::read_dir(dir).expect("a directory"))
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.is_file())
-        .filter_map(|p| {
-            let name = p.file_name()?.to_string_lossy().to_string();
-            Some((name, std::fs::read_to_string(&p).ok()?))
-        })
-        .collect();
-    files.sort_by_key(|(name, _)| (name != "main.velt", name.clone()));
-    files
-}
-
-impl Differential {
-    /// A cold build of `files` (relative path, text; the root `main.velt` first), kept; `None`
-    /// when it fails.
-    fn start(files: &[(&str, &str)]) -> Option<Differential> {
-        let dir = tempfile::tempdir().expect("a temporary directory");
-        write(dir.path(), files);
-        let opts = BuildOptions {
-            input: dir.path().join("main.velt"),
-            ..BuildOptions::default()
-        };
-        // A check in which a generator ran is not kept: the next build uses its code from the
-        // cache.
-        let cold_build = || {
-            let mut sess = Session::new();
-            sess.keep_check = true;
-            sess.keep_lowering = true;
-            sess.counted_seed = Some(velt_vir::CountedSeed::default());
-            let built = driver::compile_for_jit(&mut sess, &opts).ok();
-            (sess, built)
-        };
-        let (mut sess, built) = cold_build();
-        let mut built = built?;
-        if sess.kept.is_none() {
-            let again = cold_build();
-            (sess, built) = (again.0, again.1?);
-        }
-        let kept = sess.kept.take();
-        assert!(kept.is_some(), "a dev build keeps its check");
-        let last = sess.debug_kept.take().map(|k| (built, k));
-        Some(Differential {
-            base: Snapshot::of_build(&sess, &opts.input),
-            cold_files: driver::copy_files(&sess.sm),
-            dir,
-            opts,
-            kept,
-            lowering: sess.kept_lowering.take(),
-            last,
-            spliced: 0,
-            whole: None,
-            last_own: None,
-        })
-    }
-
-    /// The sources as `files` now (the others as they were): the warm reload from the kept
-    /// check, compared with a cold build. A warm program must be the cold one, with nothing to
-    /// report; a reload may refuse, but never by an internal error.
-    fn reload(&mut self, files: &[(&str, &str)]) -> Reload {
-        write(self.dir.path(), files);
-        let mut warm = Session::new();
-        warm.kept = self.kept.take();
-        warm.kept_lowering = self.lowering.take();
-        if let Some((program, kept)) = self.last.take() {
-            warm.dev_program = Some(program);
-            warm.debug_kept = Some(kept);
-        }
-        warm.counted_seed = Some(velt_vir::CountedSeed::default());
-        let (base, input) = (self.base.clone(), self.opts.input.clone());
-        let last_own = self.last_own.clone();
-        let edited = move |s: &Session| {
-            located_since(&base, last_own.as_ref(), &Snapshot::of_build(s, &input))
-        };
-        let out = driver::compile_for_jit_warm(&mut warm, &self.opts, &self.cold_files, edited);
-        let out = out.unwrap_or_else(|e| panic!("{e:?}"));
-        let why = warm.warm_refused.take().unwrap_or_default();
-        assert!(
-            !why.contains("the warm front end failed"),
-            "{files:?}: {why}"
-        );
-        self.kept = warm.kept.take();
-        assert!(
-            self.kept.is_some(),
-            "the kept check stays for the next reload"
-        );
-        let Some(program) = out else {
-            // The dev loop builds this version cold and keeps a new check and lowering; a version
-            // that fails to build keeps the running one's.
-            let now = sources(self.dir.path());
-            let now: Vec<(&str, &str)> = (now.iter())
-                .map(|(p, t)| (p.as_str(), t.as_str()))
-                .collect();
-            if let Some(next) = Differential::start(&now) {
-                *self = next;
-            }
-            return Reload::Refused(why);
-        };
-        let whole = warm.splice_refused.take();
-        self.spliced += usize::from(whole.is_none());
-        self.whole = whole;
-        // What the next version starts from, as `swap::reload_with` carries it.
-        self.lowering = warm.kept_lowering.take();
-        self.last = warm.debug_kept.take().map(|k| (program.clone(), k));
-        self.last_own = Some(Snapshot::of_build(&warm, &self.opts.input));
-        let mut cold = Session::new();
-        cold.counted_seed = Some(velt_vir::CountedSeed::default());
-        let built = driver::compile_for_jit(&mut cold, &self.opts);
-        let diags = cold.render_diagnostics();
-        let built = built.unwrap_or_else(|e| panic!("warm, but cold fails: {e:?}\n{diags}"));
-        let warm_diags = warm.render_diagnostics();
-        assert_eq!(
-            warm_diags, diags,
-            "{files:?}: the warm diagnostics, then the cold ones"
-        );
-        // A kept program keeps the functions nothing reaches any more (the ids are the kept
-        // lowering's), and numbers new static data after the kept data: compared without them.
-        let comparable = |mut p: velt_vir::vir::Program| {
-            velt_opt::remove_unused_functions(&mut p);
-            by_content(&p.to_string())
-        };
-        let (warm, cold) = (comparable(program), comparable(built));
-        if warm != cold {
-            if let Some(dir) = std::env::var_os("VELT_SPLICE_DUMP") {
-                let dir = std::path::PathBuf::from(dir);
-                std::fs::write(dir.join("warm.vir"), &warm).expect("written");
-                std::fs::write(dir.join("cold.vir"), &cold).expect("written");
-            }
-            let first = (warm.lines().zip(cold.lines())).find(|(w, c)| w != c);
-            panic!("{files:?}: the warm program is not the cold one: {first:?}");
-        }
-        Reload::Warm
-    }
-}
-
-/// `before` built cold, then each edit of `main.velt` (a whole new text) reloaded from it.
-fn reloads(before: &str, edits: &[String]) -> Vec<Reload> {
-    let mut d = Differential::start(&[("main.velt", before)]).expect("the program builds");
-    (edits.iter())
-        .map(|e| d.reload(&[("main.velt", e.as_str())]))
-        .collect()
-}
-
-/// `before` edited by replacing `from` with `to`, reloaded, then the edit undone.
-fn edit(before: &str, from: &str, to: &str) -> Vec<Reload> {
-    assert!(before.contains(from), "{from}");
-    reloads(before, &[before.replacen(from, to, 1), before.to_string()])
-}
-
-/// The first reload of `out` refused, for a reason that says `why`.
-fn refused(out: &[Reload], why: &str) {
-    assert!(
-        matches!(&out[0], Reload::Refused(r) if r.contains(why)),
-        "{out:?}, not `{why}`"
-    );
-}
+use differential::{edit, refused, reloads, write, Differential, Reload};
 
 /// The edits of [`a_body_edit_reaching_std_code_first_refuses`]: each edited function is the
 /// last definition of its file (`main` first), so the edit moves nothing, and the first in the
@@ -291,11 +108,7 @@ class T {
     let out = edit(setter, "this._v = x;", "this._v = x * 100;");
     assert!(matches!(out[0], Reload::Warm), "{out:?}");
     let getter = edit(setter, "return this._v;", "return this._v + 1;");
-    // The getter is followed by the setter, which the longer edit moves.
-    assert!(
-        matches!(&getter[0], Reload::Refused(why) if why.contains("moves")),
-        "{getter:?}"
-    );
+    assert!(matches!(getter[0], Reload::Warm), "{getter:?}");
     let methods = "function main() { console.log(K.make(), new K().make()); }
 class K {
   static make(): number { return 1; }
@@ -326,48 +139,6 @@ fn two_bodies_edited_at_once_leave_the_others_alone() {
     .replacen("\"finished\"", "\"finisheZ\"", 1);
     assert_ne!(both, src);
     let out = reloads(&src, &[both, src.clone()]);
-    assert!(matches!(out[0], Reload::Warm), "{out:?}");
-}
-
-/// An edit that changes a body's length moves what follows it in the file, whose kept code
-/// holds the old positions: refused. The last definition of a file moves nothing.
-#[test]
-fn a_length_changing_edit_refuses_unless_nothing_follows() {
-    let src = "function a(): string {
-  return \"x\";
-}
-function b(xs: number[]): number {
-  if (xs.length > 10) throw new Error(\"big\");
-  return xs[3] * 2;
-}
-function main() {
-  console.log(a());
-  try { console.log(b([1, 2, 3, 4])); } catch (e) { console.log(String(e)); }
-}
-";
-    refused(
-        &edit(
-            src,
-            "return \"x\";",
-            "const pad = 1;\n  return \"x\" + pad;",
-        ),
-        "moves",
-    );
-    // Even on its line: the next function's column moves.
-    let callback = "const handlers: Array<(n: number) => number> = [];
-function register(): void { handlers.push((n) => n + 1); } function f(): number { return 1; }
-function main() { register(); console.log(handlers[0](1), f()); }
-";
-    let out = edit(
-        callback,
-        "handlers.push((n) => n + 1);",
-        "let k = 5; handlers.push((n) => n + k); k = 6;",
-    );
-    refused(&out, "moves");
-    let last = "function main() { console.log(twice(2)); }
-function twice(n: number): number { return n * 2; }
-";
-    let out = edit(last, "return n * 2;", "const k = 2;\n  return n * k + 0;");
     assert!(matches!(out[0], Reload::Warm), "{out:?}");
 }
 
@@ -475,6 +246,75 @@ fn random_body_edits_reload_warm_to_the_cold_program() {
     assert!(spliced > 0, "{warm} warm, none spliced");
 }
 
+/// `edits` random body edits of the golden `name`, one after the other, by the generator `seed`
+/// gives; without `guard`, also those the interface guard would send to the cold front end. How
+/// many reloaded warm, were refused, and were spliced; `None` when no check of it is kept.
+fn random_edits(
+    name: &str,
+    seed: usize,
+    edits: usize,
+    guard: bool,
+) -> Option<((usize, usize), usize, usize)> {
+    let src = golden(name);
+    let mut d = Differential::start(&[("main.velt", &src)])?;
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15 ^ ((seed as u64 + 1) * 0x1234_5678));
+    let (mut now, mut done) = (src.clone(), (0, 0));
+    for _ in 0..edits {
+        let Some(next) = mutate(&now, &mut rng) else {
+            continue;
+        };
+        now = next;
+        d.interfaces = d.interfaces.take().filter(|_| guard);
+        match d.reload(&[("main.velt", &now)]) {
+            Reload::Warm => done.0 += 1,
+            Reload::Refused(_) => done.1 += 1,
+        }
+    }
+    Some((done, d.spliced, d.literals))
+}
+
+/// [`random_body_edits_reload_warm_to_the_cold_program`] over the `lang` goldens: every one whose
+/// place in the sorted list is `VELT_WARM_SHARD` (`<k>/<n>`, all without it), `VELT_WARM_EDITS`
+/// edits each (6). Prints how many reloads were warm and spliced. About 3 s an edit on one core.
+/// `VELT_WARM_GUARD=off` leaves out the interface summaries, which send a warm check that is wrong
+/// about the whole program to the cold one: what the check itself misses shows then.
+#[test]
+#[ignore = "long: hours on one core, run by shards"]
+fn random_body_edits_of_the_goldens_reload_warm_to_the_cold_program() {
+    let var = |name: &str| std::env::var(name).ok();
+    let shard = var("VELT_WARM_SHARD").and_then(|s| {
+        let (k, n) = s.split_once('/')?;
+        Some((k.parse::<usize>().ok()?, n.parse::<usize>().ok()?))
+    });
+    let (k, n) = shard.unwrap_or((0, 1));
+    let guard = var("VELT_WARM_GUARD").is_none_or(|v| v != "off");
+    let edits: usize = (var("VELT_WARM_EDITS").and_then(|e| e.parse().ok())).unwrap_or(6);
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/lang");
+    let mut names: Vec<_> = (std::fs::read_dir(dir).expect("the goldens"))
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|e| e == "velt") && p.with_extension("out").exists())
+        .filter_map(|p| Some(p.file_stem()?.to_string_lossy().into_owned()))
+        .collect();
+    names.sort();
+    let (mut warm, mut spliced, mut refused, mut bad) = (0, 0, 0, vec![]);
+    let mut literals = 0;
+    for (at, name) in names.iter().enumerate().filter(|(i, _)| i % n == k) {
+        let run = std::panic::AssertUnwindSafe(|| random_edits(name, at, edits, guard));
+        match std::panic::catch_unwind(run) {
+            Ok(Some(((w, r), s, l))) => {
+                (warm, refused, spliced) = (warm + w, refused + r, spliced + s);
+                literals += l;
+            }
+            Ok(None) => {}
+            Err(_) => bad.push(name.clone()),
+        }
+    }
+    println!(
+        "{warm} warm reloads ({spliced} spliced, {literals} of literals alone), {refused} refused; wrong: {bad:?}"
+    );
+    assert!(bad.is_empty(), "{bad:?}");
+}
+
 /// A generator with an `any` default used as a value goes through a wrapper made by the reading
 /// body's check (`gen_value.rs`): an edit of that body makes the wrapper again, with the copy of
 /// its argument's coercion (once the kept wrapper was reused without it).
@@ -525,6 +365,7 @@ function twice(n: number): number { return n * 2; }
             warm_reloads: 0,
             kept_lowering: None,
             dev_program: None,
+            ahead: Default::default(),
         };
         assert!(carried.kept.is_some(), "a dev build keeps its check");
         write(dir.path(), &[("main.velt", &src.replace("n * 2", "n * 3"))]);
@@ -629,10 +470,11 @@ export async function work(): Promise<number> {
 
 /// What an edited callee stores is read where callers in other files were lowered: the base of
 /// `rows[0][idx(0)]` is held across the index's call when that call may replace it (#1527). A
-/// callee that already ran user code (`note()`) and now stores lowers the program whole, and the
-/// program is the cold build's (once the kept caller read without the hold).
+/// callee that already ran user code (`note()`) and now stores has the functions that read what it
+/// stores lowered again, and the program is the cold build's (once the kept caller read without
+/// the hold).
 #[test]
-fn an_edit_changing_what_a_callee_stores_lowers_whole() {
+fn an_edit_changing_what_a_callee_stores_lowers_its_readers_again() {
     let cases = [
         (
             "import { rows, always, idx } from \"./util\";
@@ -686,13 +528,18 @@ export function peek(): number { note(); return 0; }
             .expect("the program builds");
         assert!(util.contains(from), "{from}");
         // Compared with the cold build (`Differential::reload`): warm, spliced or lowered whole.
+        // Without the summary, which says that the program's declarations changed (a field is
+        // assigned now) and leaves the save to the cold front end: this is about the lowering.
+        d.interfaces = None;
         let out = d.reload(&[("util.velt", &util.replacen(from, to, 1))]);
         assert!(matches!(out, Reload::Warm), "{out:?}");
         reasons.push(d.whole.clone().unwrap_or_default());
+        d.interfaces = None;
         assert!(matches!(d.reload(&[("util.velt", util)]), Reload::Warm));
     }
-    // The array element's case: what `idx` stores is all that changes for lowering.
-    assert!(reasons[0].contains("stores"), "{reasons:?}");
+    // The array element's case: what `idx` stores is all that changes for lowering, and `tick` alone
+    // reads it. (The others assign what no code assigned before, which the whole program reads.)
+    assert_eq!(reasons[0], "", "{reasons:?}");
 }
 
 /// A closure that captures something more gets another environment: the splice lowers the

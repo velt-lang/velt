@@ -327,10 +327,13 @@ impl FnCx<'_, '_> {
             place: false,
         };
         let pat = self.pattern(p.pattern, value.ty, ctx);
+        let mut again = vec![];
+        self.flat_bindings(&pat, Some(p.body), &mut again);
         // Leaving it closes the generator, as a `finally` would.
         self.f.try_depth += 1;
         self.enter_loop(p.label, false);
-        let b = self.block(p.body);
+        let mut b = self.block(p.body);
+        b.stmts.splice(0..0, again);
         self.f.try_depth -= 1;
         let label = self.exit_loop().hir_label();
         self.pop_scope();
@@ -432,7 +435,8 @@ impl FnCx<'_, '_> {
                 let pt = self.cx.ty.promise(bool_);
                 let close = self.intrinsic_hir(Intrinsic::AsyncGeneratorReturn, vec![g], pt, at);
                 let returned = self.awaiting(close, bool_, at);
-                self.cx.delegate_closes.insert(lp.span, true);
+                self.cx
+                    .note_place(|p| p.delegate_closes.push((lp.span, true)));
                 self.return_if(returned, at)
             }
             false => {
@@ -476,7 +480,8 @@ impl FnCx<'_, '_> {
             els: None,
         };
         let fin = hir::Stmt { kind, span: at };
-        self.cx.delegate_closes.insert(lp.span, false);
+        self.cx
+            .note_place(|p| p.delegate_closes.push((lp.span, false)));
         Self::try_finally(lp, fin, at)
     }
 

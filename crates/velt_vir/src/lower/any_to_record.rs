@@ -106,14 +106,12 @@ impl FnLower<'_, '_> {
             )),
             _ => self.cx.func_for_direct(def, targs.clone(), self.mode),
         };
-        let fd = self.cx.fn_def(def);
-        let (ret, throws) = self.cx.call_sig(fd);
-        let ret = self.cx.subst(ret, &targs);
+        let (ret, throws) = self.cx.call_sig(def, &targs);
         let r = Ready {
             def,
             targs: targs.clone(),
             ret,
-            throws: throws.map(|t| self.cx.subst(t, &targs)),
+            throws,
         };
         let v = self.finish_ready_call(Callee::Func(f), argv, &r);
         if let Operand::Copy(p) = &v {

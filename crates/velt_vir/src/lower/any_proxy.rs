@@ -229,6 +229,7 @@ impl FnLower<'_, '_> {
     ) {
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
+        self.proxy_own_call((data, key, argv, argc, out), ty);
         // A handler without traps: the call on the target itself.
         let plain = Place::local(self.temp(avt));
         if !self.proxy_invoke(velt_common::std_key!(proxy_plain), data, ty, vec![], &plain) {
@@ -248,10 +249,11 @@ impl FnLower<'_, '_> {
         }
         let (td, tdesc) = self.any_parts(Operand::Copy(t.clone()), any);
         let a = [key, argv, argc, out].map(|l| Operand::Copy(Place::local(l)));
-        let mut args = vec![td];
+        let mut args = vec![td.clone()];
         args.extend(a);
         let p = vec![Ty::Ptr, Ty::Ptr, Ty::Ptr, Ty::U64, Ty::Ptr];
-        let st = self.any_slot(tdesc, SLOT_CALL, args, p);
+        let st = self.any_slot(tdesc.clone(), SLOT_CALL, args, p);
+        self.proxy_value_of((data, key, out), ty, [&td, &tdesc], &st);
         self.drop_glue(t, any);
         self.terminate(Terminator::Return(st));
         self.switch_to(no);
@@ -287,13 +289,8 @@ impl FnLower<'_, '_> {
         if !self.cx.std_used("arrayMethod") {
             return None;
         }
-        let d = self
-            .cx
-            .hir
-            .all_defs()
-            .iter()
-            .position(|d| matches!(d, hir::Def::Adt(a) if a.name == PRELUDE_ARRAY_METHOD))?;
-        Some(self.cx.intern(TyKind::Adt(hir::DefId(d as u32), vec![])))
+        let d = self.cx.class_named(PRELUDE_ARRAY_METHOD)?;
+        Some(self.cx.intern(TyKind::Adt(d, vec![])))
     }
 
     /// In `proxy_call_body`, after the `get` trap answered `f` (descriptor `fdesc`): when `f` is

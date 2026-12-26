@@ -14,7 +14,7 @@
 
 use crate::body::FnCx;
 use crate::ctx::Ctx;
-use crate::hir::{self, ExprKind as H, TyId, TyKind, TyOp};
+use crate::hir::{self, ExprKind as H, TyId, TyKind};
 use velt_common::Span;
 
 impl Ctx<'_> {
@@ -171,14 +171,7 @@ impl FnCx<'_, '_> {
     /// (`inst_sites::convert_site`), reported at its span.
     pub(super) fn requirement(&mut self, args: Vec<TyId>, key: (TyId, TyId, Span)) {
         let span = key.2;
-        let site = self.cx.type_level.converts.len() as u32;
-        let op = self.cx.ty.intern(TyKind::Op(TyOp::Convert(site), args));
-        self.cx.type_level.op_sites.entry(op).or_insert(span);
-        self.cx
-            .type_level
-            .op_modules
-            .entry(op)
-            .or_insert(self.module);
+        let (_, op) = self.cx.convert_op(args, self.module, span);
         self.cx.type_level.converts.insert(key, op);
     }
 

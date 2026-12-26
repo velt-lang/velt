@@ -553,7 +553,7 @@ export function execute(db: Db, args: u8[][], out: Writer): bool {
   try {
     run(db, name, args, out);
   } catch (e) {
-    const detail = e.detail;
+    const detail = e instanceof CommandError ? e.detail : null;
     if (detail != null) {
       out.errorBytes(detail);
     } else {

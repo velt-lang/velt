@@ -1,0 +1,24 @@
+// A number read through a cast, `(x as Item).n`, takes no count of the object: 5,000 objects that stay
+// alive are read, and none was ever released while shared, which would have made it one that the
+// cycle collector looks at (#3119). It looked at none, so it never ran.
+import { cycles } from "velt/mem";
+
+class Item {
+  next: Item | null = null;
+  constructor(public n: number) {}
+}
+
+class Slot {
+  constructor(public held: any) {}
+}
+
+function main(): void {
+  const slots: Slot[] = [];
+  for (let i = 0; i < 5000; i++) slots.push(new Slot(new Item(i)));
+  let sum = 0;
+  for (const s of slots) sum += (s.held as Item).n;
+  const last = new Item(1);
+  console.log(sum + last.n, cycles.stats().runs);
+}
+
+main();

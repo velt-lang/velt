@@ -1,0 +1,50 @@
+// A worker's copy of the module variables is one copy: an object two of them hold is one object
+// there too, one that reaches itself is copied as a ring, and a class's own `clone()` may read a
+// module variable (#7147).
+// check: no leaks
+import { installOnWorkers } from "velt/task";
+
+class Node {
+  next: Node | null = null;
+  constructor(public name: string) {}
+}
+
+const ring = new Node("ring");
+ring.next = ring;
+const pair = new Node("first");
+pair.next = new Node("second");
+pair.next.next = pair;
+
+const one = new Node("one");
+const same = one;
+const list = [one, new Node("two")];
+const byName = new Map<string, Node>([["one", one]]);
+
+const state = { items: ["a"] };
+const holder = { state, items: state.items };
+
+const names = ["x", "y"];
+
+class Handle {
+  constructor(public name: string, public seen: string[]) {}
+  clone(): Handle {
+    return new Handle(`${this.name}+${names.length}`, names);
+  }
+  [Symbol.dispose](): void {}
+}
+
+const handle = new Handle("h", names);
+
+function look(): string {
+  const rings = `${ring.next === ring} ${pair.next!.next === pair} ${pair.next!.name}`;
+  const nodes = `${one === same} ${list[0] === one} ${byName.get("one") === one}`;
+  const parts = `${holder.state === state} ${holder.items === state.items}`;
+  return `${rings} | ${nodes} | ${parts} | ${handle.name} ${handle.seen === names}`;
+}
+
+const first = installOnWorkers({ n: 1 });
+const workers = installOnWorkers({ n: 2 });
+console.log(look());
+console.log(await workers.spawnOn(0, async (x) => look()));
+console.log(await first.spawnOn(0, async (x) => x.n), await workers.spawnOn(0, async (x) => x.n));
+console.log(names.length, handle.name);

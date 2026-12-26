@@ -44,6 +44,11 @@ impl FnCx<'_, '_> {
         let c = self.fn_callable(ctor, "the base class constructor".into(), span);
         let slots = ctor_args.iter().map(|t| Some(*t)).collect();
         let ck = self.check_call(&c, slots, args, None, span);
+        // What the base constructor makes of the class's own type parameters (#6841).
+        for p in &c.params {
+            let t = self.cx.subst(p.ty, &ck.type_args);
+            self.note_wrapper_passed(p.span, t);
+        }
         // The arguments run before the base constructor: `this` is usable after it.
         self.f.before_super = false;
         let this = self.this_expr(Want::BorrowMut, span);
@@ -143,7 +148,7 @@ impl FnCx<'_, '_> {
             }) = self.base_extension_method(base, &prop.name)
             {
                 let recv = self.this_expr(Want::Borrow, span);
-                self.cx.super_calls.insert(span);
+                self.cx.note_place(|p| p.super_calls.push(span));
                 return self.def_method_call(recv, def, slots, recv_ty, &[], args, exp, span);
             }
         }
@@ -192,7 +197,7 @@ impl FnCx<'_, '_> {
             .map(|(i, _)| owner_args.get(i).copied())
             .collect();
         let recv_ty = found.recv_ty(self.cx);
-        self.cx.super_calls.insert(span);
+        self.cx.note_place(|p| p.super_calls.push(span));
         self.def_method_call(recv, def, slots, recv_ty, &[], args, exp, span)
     }
 

@@ -15,6 +15,10 @@
 //! success). Removing the dead `&x` would leave `x` read before it is (syntactically) assigned,
 //! so a still-read `x` gets a zero initialization in the entry block instead.
 //!
+//! A `bool` read in no block but behind an assignment there (the result of `a && b` once its own
+//! branch is threaded away) keeps no other store: `t = c; branch c` is an empty block then, which
+//! `simplify_cfg` threads, so what `a` and `b` tested stays known on each way (`bounds`).
+//!
 //! A local holding a source variable for debuggers (`LocalDecl::debug`, only in debug builds)
 //! is live: a debugger reads it.
 
@@ -28,6 +32,7 @@ use crate::visit::{derefs, places_mut, stmt_places, term_places, PlaceUse};
 pub(crate) fn run(aggs: &[AggLayout], func: &mut Function) -> bool {
     let mut changed = remove_nops(func);
     changed |= remove_dead_stores(aggs, func);
+    changed |= remove_unread_copies(func);
     changed |= remove_unused_locals(func);
     changed
 }
@@ -138,6 +143,71 @@ fn remove_dead_stores(aggs: &[AggLayout], func: &mut Function) -> bool {
     changed
 }
 
+/// Removes the stores into a `bool` local that nothing reads before the next one, for a local whose
+/// every read has a store before it in the same block (module doc).
+fn remove_unread_copies(func: &mut Function) -> bool {
+    let usage = Usage::of(func);
+    let params = func.params.len();
+    let mut own: Vec<bool> = (func.locals.iter().enumerate())
+        .map(|(i, l)| {
+            let u = &usage.locals[i];
+            i >= params && l.ty == Ty::Bool && l.debug.is_none() && !u.address_taken && u.defs > 1
+        })
+        .collect();
+    if !own.contains(&true) {
+        return false;
+    }
+    // Read in a block that has not stored it before: the value of another block counts.
+    let mut stored = vec![usize::MAX; own.len()];
+    for (bi, block) in func.blocks.iter().enumerate() {
+        let mut read = |p: &Place, use_, stored: &[usize]| {
+            let l = p.local.0 as usize;
+            if use_ != PlaceUse::Write && stored[l] != bi {
+                own[l] = false;
+            }
+        };
+        for s in &block.stmts {
+            stmt_places(s, &mut |p, u| read(p, u, &stored));
+            if let Stmt::Assign(p, _) = s {
+                stored[p.local.0 as usize] = bi;
+            }
+        }
+        term_places(&block.term, &mut |p, u| read(p, u, &stored));
+    }
+    if !own.contains(&true) {
+        return false;
+    }
+    let mut changed = false;
+    // Per local, whether it is read behind the statement looked at before its next store, from the
+    // block's end; at the block's start none of `own` is.
+    let mut wanted = vec![false; own.len()];
+    for bi in 0..func.blocks.len() {
+        term_places(&func.blocks[bi].term, &mut |p, u| {
+            wanted[p.local.0 as usize] |= u != PlaceUse::Write;
+        });
+        let mut keep = vec![true; func.blocks[bi].stmts.len()];
+        for (si, s) in func.blocks[bi].stmts.iter().enumerate().rev() {
+            if let Stmt::Assign(p, _) = s {
+                if p.proj.is_empty() && own[p.local.0 as usize] {
+                    keep[si] = std::mem::take(&mut wanted[p.local.0 as usize]);
+                    if !keep[si] {
+                        continue;
+                    }
+                }
+            }
+            stmt_places(s, &mut |p, u| {
+                wanted[p.local.0 as usize] |= u != PlaceUse::Write;
+            });
+        }
+        let mut at = 0;
+        changed |= retain_stmts(func, bi, |_| {
+            at += 1;
+            keep[at - 1]
+        });
+    }
+    changed
+}
+
 /// A statement that assigns local `l` of type `ty` (for definite assignment): zero for a
 /// scalar; for an aggregate, zero into its first non-unit field, innermost (a field write
 /// assigns the local), or an empty aggregate. `None` for a value without bytes (`Unit`, or an
@@ -207,6 +277,30 @@ mod tests {
     use super::*;
     use crate::testkit::builder::*;
     use velt_vir::vir::{BinOp, BlockId, Callee, ExternId, Terminator, Ty};
+
+    /// `t = c; branch c` with `t` read in another block behind a store of its own: the first store
+    /// goes. One a later block reads stays, as does the store a read behind it needs.
+    #[test]
+    fn a_bool_read_only_behind_its_own_store_keeps_no_other() {
+        for exposed in [false, true] {
+            let mut fb = FuncBuilder::internal("f", &[Ty::Bool, Ty::Bool], Ty::Bool);
+            let (p, q) = (fb.param(0), fb.param(1));
+            let t = fb.local(Ty::Bool);
+            let (a, b, c) = (fb.block(), fb.block(), fb.block());
+            fb.assign(a, t, Rvalue::Use(copy_local(p)));
+            fb.branch(a, p, b, c);
+            if !exposed {
+                fb.assign(b, t, Rvalue::Use(copy_local(q)));
+            }
+            fb.ret(b, copy_local(t));
+            fb.assign(c, t, Rvalue::Use(copy_local(q)));
+            fb.ret(c, copy_local(t));
+            let mut f = fb.finish();
+            assert_eq!(run(&[], &mut f), !exposed);
+            assert_eq!(f.blocks[0].stmts.is_empty(), !exposed);
+            assert_eq!(f.blocks[2].stmts.len(), 1);
+        }
+    }
 
     #[test]
     fn removes_dead_chain_and_renumbers_locals() {
@@ -279,7 +373,7 @@ mod tests {
         fb.assign(b0, x, Rvalue::Use(int(1, Ty::I64)));
         fb.ret(b0, int(0, Ty::I64));
         let mut f = fb.finish();
-        f.locals[x.0 as usize].debug = Some(velt_vir::vir::LocalDebug {
+        f.locals[x.0 as usize].debug = Some(Box::new(velt_vir::vir::LocalDebug {
             decl: velt_vir::vir::SrcLoc {
                 file: 0,
                 line: 1,
@@ -289,7 +383,7 @@ mod tests {
             ty: velt_vir::vir::DebugTyId(0),
             by_ref: false,
             param: false,
-        });
+        }));
         assert!(!run(&[], &mut f));
         assert_eq!(f.locals.len(), 1);
         assert_eq!(f.blocks[0].stmts.len(), 1);

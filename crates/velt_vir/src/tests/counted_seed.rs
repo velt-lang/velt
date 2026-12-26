@@ -7,6 +7,8 @@ use crate::{lower_seeded, CountedSeed, LowerOptions};
 
 use super::std_src::check_src;
 
+mod envs;
+
 /// Objects shared through a closure and a second binding: their classes are counted, which a
 /// lowering without a seed finds in its first pass and builds again in a second one.
 const V1: &str = "class Node { v: number = 0; next: Node | null = null; }
@@ -35,7 +37,7 @@ function main() {
 ";
 
 /// The program (as text), its seed, and the passes its lowering took.
-fn lower(src: &str, seed: Option<&CountedSeed>) -> (String, CountedSeed, usize) {
+pub(super) fn lower(src: &str, seed: Option<&CountedSeed>) -> (String, CountedSeed, usize) {
     let hir = check_src(src);
     let opts = LowerOptions {
         counted_seed: seed,
@@ -99,6 +101,20 @@ fn a_seed_names_a_type_and_not_its_twin() {
     assert!(warm == cold, "the same program with and without the seed");
 }
 
+/// A `new` whose collection may run code of the program: a function holds what it read before it.
+const COLLECTED: &str = include_str!("../../../../tests/golden/lang/new_may_collect.velt");
+
+/// A seed says which classes the collector tracks and whether a collection may run code: one
+/// pass, and the functions hold those values.
+#[test]
+fn a_seeded_program_holds_what_it_read_before_a_collection() {
+    let (cold, seed, _) = lower(COLLECTED, None);
+    let (warm, again, passes) = lower(COLLECTED, Some(&seed));
+    assert_eq!(passes, 1, "the seed says all the program needs");
+    assert_eq!(again, seed);
+    assert!(warm == cold, "the same program with and without the seed");
+}
+
 /// [`V1`] after an edit that stops sharing `Node`: one binding, no closure.
 const V3: &str = "class Node { v: number = 0; next: Node | null = null; }
 function main() {
@@ -151,12 +167,12 @@ function main() {
 
 /// Does the VIR text `v` take an `RwLock` exclusively: std's write (rw_write.velt), as the
 /// module or its prebuilt entry point?
-fn writes(v: &str) -> bool {
+pub(super) fn writes(v: &str) -> bool {
     v.contains("rwWrite") || v.contains("velt_hook_rw_write")
 }
 
 /// Does the VIR text `v` take an `RwLock` beside other readers (std's `rwRead`)?
-fn reads(v: &str) -> bool {
+pub(super) fn reads(v: &str) -> bool {
     v.contains("rwRead") || v.contains("velt_hook_rw_read")
 }
 
@@ -278,6 +294,47 @@ fn a_new_counted_class_is_no_representation_change() {
     let (_, seed, _) = lower(V3_NEW_CLASS, None);
     assert!(seed.names("adt Leaf"), "Leaf is counted: {seed:?}");
     assert_eq!(change(V3, V3_NEW_CLASS), None);
+}
+
+/// A write through a cast adds a key to a class's instances, or to an object type's or an
+/// interface's, which have one more field for it from then on (extra_keys.rs, #7208): those the
+/// running version made don't.
+#[test]
+fn a_type_whose_objects_start_keeping_added_keys_is_a_representation_change() {
+    let program = |write: &str| {
+        format!(
+            "class P {{ v: number = 1; }}
+interface I {{ v: number }}
+class Q {{ v: number = 1; }}
+function main() {{
+  const p = new P();
+  const i: I = {{ v: 1 }};
+  const o = {{ w: 1 }};
+  const q = new Q();
+  (q as unknown as {{ t?: number }}).t = 1;
+  // Shared: counted in every version.
+  const p2 = p;
+  const i2 = i;
+  const o2 = o;
+  const bump = () => {{ p2.v += 1; i2.v += 1; o2.w += 1; }};
+  bump();
+  {write}
+  console.log(p.v, i.v, o.w, q.v);
+}}
+"
+        )
+    };
+    let plain = program("");
+    for name in ["p", "i", "o"] {
+        let after = program(&format!("({name} as unknown as {{ t?: number }}).t = 2;"));
+        let why = change(&plain, &after).unwrap_or_default();
+        assert!(
+            why.ends_with("given properties it doesn't declare"),
+            "{name}: {why:?}"
+        );
+        assert!(change(&after, &plain).is_some(), "{name}: the other way");
+        assert_eq!(change(&after, &after.replace("bump();", "")), None);
+    }
 }
 
 /// A lowering done again without the seed (`locks_may_follow_seed`) stops counting `Config`.
@@ -628,4 +685,136 @@ fn the_first_pass_finds_the_types_the_fields_of_a_proxy_hold() {
     }
     // One more where only the second pass wrote down what is read; the rest find std's own.
     assert!(passes <= 4, "{passes} passes");
+}
+
+/// A list whose nodes hold a dynamic value: a number.
+const HELD_NUMBER: &str =
+    "class Node { v: number = 0; next: Node | null = null; held: any = null; }
+function main() {
+  const a = new Node();
+  const b = a;
+  const other: any = new Node();
+  a.next = b;
+  a.held = 1;
+  console.log(a.v, b.v, other.v);
+}
+";
+
+/// Where a cycle comes to go through a dynamic value, collections look into them, and read a word of
+/// the `any` tables that the values made before don't have: no swap. The version after it starts
+/// from what this one found.
+#[test]
+fn a_cycle_through_an_any_changes_the_tables_and_is_seeded() {
+    let plain = HELD_NUMBER.replace("const other: any = new Node();", "const other: any = 2;");
+    let plain = plain.replace("other.v", "other");
+    let (_, seed, _) = lower(HELD_NUMBER, None);
+    let (_, plain_seed, _) = lower(&plain, None);
+    assert_eq!(
+        plain_seed.representation_change(&seed).as_deref(),
+        Some("the `any` tables' trace slot changed")
+    );
+    let (cold, _, _) = lower(HELD_NUMBER, None);
+    let (warm, again, passes) = lower(HELD_NUMBER, Some(&seed));
+    assert_eq!((passes, &again), (1, &seed));
+    assert!(warm == cold, "the same program with and without the seed");
+}
+
+/// A `Holder` whose `any` may hold a `Holder`: cycle-capable, as `Tree` is by its fields.
+const HOLDER_V1: &str = "class Tree { parent: Tree | null = null; kids: Tree[] = []; }
+class Holder { held: any = null; n: number = 1; }
+function hold(h: Holder): number { h.held = h; return h.n; }
+function main() {
+  const t = new Tree();
+  const kid = new Tree();
+  kid.parent = t;
+  t.kids.push(kid);
+  const h = new Holder();
+  const g = h;
+  console.log(t.kids.length, hold(h), g.n);
+}
+";
+
+/// A class stays cycle-capable where the edit takes its last cycle away, so the version swaps: the
+/// collector may have the running program's objects on its lists, and the new code releases them
+/// as the old did.
+#[test]
+fn a_class_that_was_cycle_capable_stays_so() {
+    let edited = HOLDER_V1.replace("h.held = h;", "h.held = 1;");
+    let holder = |src: &str| {
+        let (_, seed, _) = lower(src, None);
+        seed.names("adt Holder") && seed.cycle_capable("adt Holder")
+    };
+    assert!(
+        holder(HOLDER_V1) && !holder(&edited),
+        "the edit takes the cycle away"
+    );
+    assert_eq!(change(HOLDER_V1, &edited), None);
+    // Not the other way: the running program's objects aren't known to the collector.
+    let now = change(&edited, HOLDER_V1).unwrap_or_default();
+    assert!(
+        now.starts_with("class Holder is now cycle-capable"),
+        "{now}"
+    );
+}
+
+/// The classes and implementation tables the trace glue of a cycle's objects dispatches on are
+/// carried too: the next version of a program with the cycle collector takes one pass.
+#[test]
+fn a_seed_carries_the_tables_the_trace_glue_dispatches_on() {
+    let src = "interface Part { size(): number; }
+class Leaf implements Part { owner: Tree | null = null; size(): number { return 1; } }
+class Wide extends Leaf { more: Tree[] = []; override size(): number { return 2; } }
+class Tree { parts: Part[] = []; }
+function main() {
+  const t = new Tree();
+  const leaf = new Leaf();
+  const wide: Leaf = new Wide();
+  leaf.owner = t;
+  wide.owner = t;
+  t.parts.push(leaf);
+  t.parts.push(wide);
+  console.log(t.parts[0].size() + t.parts[1].size());
+}
+";
+    let (cold, seed, _) = lower(src, None);
+    assert!(seed.names("adt Tree"), "its objects are counted");
+    let (warm, again, passes) = lower(src, Some(&seed));
+    assert_eq!((passes, &again), (1, &seed));
+    assert!(warm == cold, "the same program with and without the seed");
+    let edited = src.replace("return 2;", "return 3;");
+    let (cold, _, _) = lower(&edited, None);
+    let (warm, _, passes) = lower(&edited, Some(&seed));
+    assert_eq!(passes, 1, "an edit of code");
+    assert!(warm == cold, "the edited program with and without the seed");
+}
+
+/// A program that writes through an `any`, and a class whose field no code gives another value. The
+/// objects are counted already, which alone would restart.
+const WRITES_ANY: &str = "class Leaf { name: string = \"leaf\"; }
+class Holder { leaf: Leaf = new Leaf(); }
+class Other { n: number = 0; }
+function write(o: any): void { o.n = 2; }
+function main() {
+  const h = new Holder();
+  const same = h;
+  const leaf = h.leaf;
+  const show = () => same.leaf.name + leaf.name;
+  const other = new Other();
+  write(other);
+  console.log(show(), h.leaf.name, other.n);
+}
+";
+
+/// A class that an `any` holds from this version on: its fields may get other values by names no
+/// code says, which the old version's functions took to stay (lent_read.rs).
+#[test]
+fn a_class_newly_held_as_an_any_that_is_written_through_restarts() {
+    let held = WRITES_ANY.replace("  write(other);", "  write(other);\n  write(h);");
+    let now = change(WRITES_ANY, &held).unwrap_or_default();
+    assert!(
+        now.starts_with("class Holder is now held as an `any`"),
+        "{now:?}"
+    );
+    // Both hold it already.
+    assert_eq!(change(&held, &held.replace("= 2;", "= 3;")), None);
 }

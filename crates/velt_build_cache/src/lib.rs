@@ -19,7 +19,7 @@
 //!   runs may take the cache past it, and what it stored last is the last to go.
 //! - Ownership: the root holds a [`MARKER`] (`CACHEDIR.TAG`, which backup tools skip) from the
 //!   first write on. [`Cache::clear`] and garbage collection act only on a root that has it, and
-//!   remove only what the cache made, so a `$VELT_BUILD_CACHE` naming a directory with other
+//!   remove only what the cache made, by its contents (`form`), so a `$VELT_BUILD_CACHE` naming a directory with other
 //!   files in it (or the home directory) loses none of them.
 //! - Trust: entries are used as they are (as sccache does), so the directory must be writable
 //!   only by users whose code may run in the builds.
@@ -28,9 +28,13 @@
 //! written is just not cached.
 
 mod files;
+mod form;
+mod hosts;
 mod index;
 mod limit;
 mod pack;
+pub mod versions;
+mod warm;
 
 use std::collections::HashMap;
 use std::fs;
@@ -39,7 +43,11 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
+pub use files::Looked;
+pub use hosts::{HOSTS, HOST_LOCK};
 use pack::Packs;
+use warm::WARM;
+pub use warm::{hook_manifest, hooks_dir, hooks_swept, warm_marker, warm_out};
 
 /// The layout version: a change of the layout or of how keys are made starts a new directory
 /// (garbage collection removes the others).
@@ -48,8 +56,6 @@ const LAYOUT: &str = "v5";
 pub const MARKER: &str = "CACHEDIR.TAG";
 const MARKER_TEXT: &str = "Signature: 8a477f597d28d172789f06886806bc55\n\
 # This directory is Velt's build cache (velt clean --cache empties it).\n";
-/// What the cache makes in its root besides layout directories (`v<n>`), which `clear` removes.
-const OWNED: [&str; 2] = ["warm", MARKER];
 /// Entries of at least this many bytes are a file each; smaller ones are packed.
 pub const LARGE: usize = 16 << 10;
 /// Default size limit: 2 GiB.
@@ -65,6 +71,8 @@ const GC_EVERY: Duration = Duration::from_secs(60 * 60);
 /// nothing over an empty file leaves its time as it was, and every later build collected.
 const STAMP: &[u8] = b"collected
 ";
+/// In a layout directory of a root that isn't the cache's alone: that was said ([`Cache::is_unkept`]).
+const UNKEPT: &str = "unkept";
 /// The most threads a batch's end writes its shards on ([`Cache::batch`]).
 const FLUSH_THREADS: usize = 4;
 /// Shards per thread below which another thread costs more than it saves.
@@ -141,6 +149,8 @@ pub struct Cache {
     own: Mutex<HashMap<String, u64>>,
     /// The packed entries of each kind used so far.
     packs: Mutex<HashMap<String, Arc<Packs>>>,
+    /// The root is velt's own place, not one a user named ([`Cache::at_home`]).
+    home: bool,
     /// This process made sure the root has its marker.
     marked: std::sync::atomic::AtomicBool,
     /// How many [`Batch`]es are open: while any is, small entries are written when the last
@@ -180,9 +190,34 @@ impl Cache {
             grown: AtomicU64::new(0),
             own: Mutex::default(),
             packs: Mutex::default(),
+            home: false,
             marked: Default::default(),
             batches: AtomicUsize::new(0),
         }
+    }
+
+    /// The cache at velt's own place (`$VELT_HOME/build-cache`): the path says that what is there
+    /// is the cache's. At any other, a directory's contents have to (`form`).
+    pub fn at_home(self) -> Cache {
+        Cache { home: true, ..self }
+    }
+
+    /// Is `path`, called `name` in the root, the cache's to remove?
+    fn is_ours(&self, path: &Path, name: &str) -> bool {
+        // This layout's directory is where this cache writes.
+        name == LAYOUT
+            || match self.home {
+                true => is_layout(name) || [WARM, HOSTS, MARKER].contains(&name),
+                false => form::is_ours(path, name),
+            }
+    }
+
+    /// Whether the root holds a cache that isn't kept under its limit, as there are files beside it
+    /// that aren't the cache's: true once for each root, for a warning.
+    pub fn is_unkept(&self) -> bool {
+        let said = self.dir.join(UNKEPT);
+        let first = !self.is_cache() && self.dir.is_dir() && !said.exists();
+        first && fs::write(said, b"").is_ok()
     }
 
     /// The size limit in bytes.
@@ -225,6 +260,18 @@ impl Cache {
             files::put(&self.large_dir(kind), key, value)
         };
         self.stored(value.len() as u64, stored)
+    }
+
+    /// What the host in `dir` (one of [`HOSTS`]) takes on disk, for [`Cache::host_built`].
+    pub fn host_bytes(dir: &Path) -> u64 {
+        files::disk_bytes(dir)
+    }
+
+    /// The host in `dir`, which took `before`, was built: what it takes more counts. Its builder
+    /// writes there itself.
+    pub fn host_built(&self, dir: &Path, before: u64) {
+        let grown = Cache::host_bytes(dir).saturating_sub(before);
+        self.grown.fetch_add(grown, Ordering::Relaxed);
     }
 
     /// Notes an entry of `len` bytes that took `grown` more on disk (`None`: it could not be
@@ -271,21 +318,16 @@ impl Cache {
         if marker.exists() {
             return;
         }
-        let ours = fs::read_dir(&self.root).map_or(true, |entries| {
-            entries.flatten().all(|e| {
-                let name = e.file_name().to_string_lossy().into_owned();
-                is_layout(&name) || OWNED.contains(&name.as_str())
-            })
-        });
-        if ours {
+        if self.home || form::is_only_ours(&self.root) {
             let _ = fs::create_dir_all(&self.root);
             let _ = fs::write(marker, MARKER_TEXT);
         }
     }
 
-    /// Whether the root is a build cache (has its marker).
+    /// Whether the root is a build cache (has its marker: cargo's target directory has one of the
+    /// same name).
     pub fn is_cache(&self) -> bool {
-        self.root.join(MARKER).is_file()
+        form::is_marker(&self.root.join(MARKER))
     }
 
     /// Bytes this process stored.
@@ -414,6 +456,18 @@ impl Cache {
         files::path_of(&self.files_dir(kind), key)
     }
 
+    /// What `key`'s file entry of `kind` is, for [`Self::paths_of`]: this reads it, and may be asked
+    /// by several threads at once.
+    pub fn look(&self, kind: &str, key: &Key) -> Looked {
+        files::look(&self.files_dir(kind), key)
+    }
+
+    /// [`Self::path_of`] of each of `keys`, which [`Self::look`] gave `looked` for: a debug build asks
+    /// for a thousand small objects.
+    pub fn paths_of(&self, kind: &str, keys: &[Key], looked: Vec<Looked>) -> Vec<Option<PathBuf>> {
+        files::hand_out(&self.files_dir(kind), keys, looked)
+    }
+
     /// Remove `key`'s file entry of `kind` (one its user found unusable, so that the next store
     /// replaces it): whether there is none now. A file the OS keeps open stays, with its entry.
     pub fn remove_file(&self, kind: &str, key: &Key) -> bool {
@@ -448,19 +502,22 @@ impl Cache {
     /// [`Self::collect_garbage`] when this process stored anything and the cache is over its limit,
     /// as the processes sharing it count together, or the last collection was more than an hour
     /// ago. A collection another process has started is waited for, then looked at again. Where the
-    /// count can't be kept, only the hourly look is left.
+    /// count can't be kept, only the hourly look is left. A root that isn't marked as a cache is left
+    /// alone, its count too: a collection there finds nothing, whatever the root holds.
     pub fn collect_garbage_if_due(&self) -> Option<(Usage, Usage)> {
         let grown = self.grown.swap(0, Ordering::Relaxed) + self.own_grown();
         if grown == 0 && self.written() == 0 {
+            return None;
+        }
+        self.mark();
+        if !self.is_cache() {
             return None;
         }
         let stamp = self.dir.join("gc-stamp");
         let collected = || fs::metadata(&stamp).and_then(|m| m.modified()).ok();
         if collected().is_none() {
             // The other layouts' directories go now, and the clock starts.
-            if self.is_cache() {
-                self.remove_other_layouts();
-            }
+            self.remove_other_layouts();
             let _ = fs::write(&stamp, STAMP);
         }
         let due = |size: &Option<limit::Size>| {
@@ -532,6 +589,8 @@ impl Cache {
                 }
             }
         }
+        let hosts = hosts::all(&self.root);
+        items.extend(hosts.iter().map(|h| (minutes(h.used), h.bytes)));
         let mut cutoff = 0;
         if before.bytes > limit {
             // What the files take beyond their entries (partly used blocks, index files) stays
@@ -565,6 +624,9 @@ impl Cache {
                 }
             }
         }
+        for host in hosts.iter().filter(|h| minutes(h.used) < cutoff) {
+            hosts::collect(&host.dir);
+        }
         #[cfg(test)]
         limit_tests::others_store();
         (before, self.usage())
@@ -577,7 +639,9 @@ impl Cache {
         };
         for e in entries.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
-            if is_layout(&name) && name != LAYOUT && e.file_type().is_ok_and(|t| t.is_dir()) {
+            let old = is_layout(&name) && name != LAYOUT;
+            let is_dir = e.file_type().is_ok_and(|t| t.is_dir());
+            if old && is_dir && self.is_ours(&e.path(), &name) {
                 let _ = fs::remove_dir_all(e.path());
             }
         }
@@ -586,6 +650,10 @@ impl Cache {
     /// Entries and the disk space of the cache.
     pub fn usage(&self) -> Usage {
         let mut usage = Usage::default();
+        for host in hosts::all(&self.root) {
+            usage.entries += 1;
+            usage.bytes += host.bytes;
+        }
         for kind in self.kinds() {
             let packs = self.packs(&kind);
             usage.bytes += packs.disk_bytes();
@@ -622,7 +690,7 @@ impl Cache {
         }
         for e in fs::read_dir(&self.root)?.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
-            if !(is_layout(&name) || OWNED.contains(&name.as_str())) {
+            if !self.is_ours(&e.path(), &name) {
                 continue;
             }
             match e.file_type()?.is_dir() {

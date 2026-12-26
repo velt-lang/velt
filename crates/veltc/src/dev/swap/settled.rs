@@ -24,7 +24,7 @@ pub(super) fn torn(sess: &Session, start: SystemTime) -> bool {
     let since = start.checked_sub(RECENT).unwrap_or(start);
     (sess.sm.files())
         .filter(|(_, f)| !f.is_unread() && modified(&f.path).is_some_and(|t| t > since))
-        .any(|(_, f)| differs(&f.path, f.text()))
+        .any(|(_, f)| differs(&f.path, &f.written()))
 }
 
 /// Those of the files seen to change that aren't there: deleted, or renamed away for a moment.
@@ -82,7 +82,7 @@ fn differs(path: &Path, read: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{attempt, Carried, Report};
+    use super::super::{attempt, cold_session, Carried, Report};
     use super::*;
     use crate::dev::handover::reload::Reloaded;
     use crate::driver::BuildOptions;
@@ -104,6 +104,25 @@ mod tests {
         let now = SystemTime::now();
         assert!(!torn(&sess, now));
         std::fs::write(&path, "half and half").unwrap();
+        assert!(torn(&sess, now));
+    }
+
+    /// The room a kept build gives a file for edits is not in the file on disk.
+    #[test]
+    fn a_file_read_with_room_for_edits_is_what_is_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = "function f(): number { return 1; }\nfunction main() { console.log(f()); }\n";
+        let path = dir.path().join("main.velt");
+        std::fs::write(&path, text).unwrap();
+        let mut sess = Session::new();
+        let id = velt_loader::EditRoom::default().add(&mut sess.sm, &path, text.to_string());
+        assert_ne!(sess.sm.get(id).text(), text, "it has room");
+        let now = SystemTime::now();
+        assert!(!torn(&sess, now));
+        let read = crate::dev::read_files(&sess);
+        let on_disk = crate::dev::watch::contents_hash(text.as_bytes());
+        assert_eq!(read[0].contents, Some(on_disk));
+        std::fs::write(&path, text.replace('1', "2")).unwrap();
         assert!(torn(&sess, now));
     }
 
@@ -157,8 +176,12 @@ mod tests {
             input: main.clone(),
             ..BuildOptions::default()
         };
-        let mut sess = Session::new();
-        sess.counted_seed = Some(velt_vir::CountedSeed::default());
+        let flags = Report {
+            verbose: false,
+            details: false,
+        };
+        // As `velt dev` builds the first version: like those after it.
+        let mut sess = cold_session(flags, &velt_vir::CountedSeed::default());
         let first = crate::driver::compile_for_jit(&mut sess, &opts).expect("v1");
         let mut session = DevSession::new(&crate::dev::process_statics::symbol_table());
         session.load(&first).expect("load");
@@ -173,10 +196,7 @@ mod tests {
             warm_reloads: 0,
             kept_lowering: None,
             dev_program: None,
-        };
-        let flags = Report {
-            verbose: false,
-            details: false,
+            ahead: Default::default(),
         };
         std::fs::write(&main, read).unwrap();
         let mut reload = |load: &dyn Fn() -> Result<(), String>| {
@@ -208,5 +228,84 @@ mod tests {
     #[test]
     fn a_failure_of_a_half_written_version_is_not_reported() {
         written_during_a_reload(&program("half"), &program("two"), true);
+    }
+
+    /// A version overtaken by the next save leaves what the warm path keeps: the next save is
+    /// checked and lowered from it, and the running program takes in what both changed.
+    #[test]
+    fn an_overtaken_version_is_kept_for_the_next_save() {
+        let text = |f: &str, g: &str, h: &str| {
+            format!(
+                "function f(n: number): number {{ return {f}; }}\n\
+                 function g(): string {{ return \"{g}\"; }}\n\
+                 function h(): string {{ return \"{h}\"; }}\n\
+                 async function main() {{ console.log(f(1), g(), h()); await sleep(1); }}\n"
+            )
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let main = dir.path().join("main.velt");
+        std::fs::write(&main, text("n + 1", "one", "a")).unwrap();
+        let opts = BuildOptions {
+            input: main.clone(),
+            ..BuildOptions::default()
+        };
+        let flags = Report {
+            verbose: false,
+            details: false,
+        };
+        let mut sess = cold_session(flags, &velt_vir::CountedSeed::default());
+        let first = crate::driver::compile_for_jit(&mut sess, &opts).expect("v1");
+        let mut session = DevSession::new(&crate::dev::process_statics::symbol_table());
+        session.load(&first).expect("load");
+        let own = crate::dev::edits::Snapshot::of_build(&sess, &opts.input);
+        let mut carried = Carried {
+            seed: sess.counted_seed.take(),
+            own: Some(own.clone()),
+            interfaces: sess.interfaces.take(),
+            kept: sess.kept.take(),
+            kept_own: Some(own),
+            kept_files: Some(crate::driver::copy_files(&sess.sm)),
+            warm: true,
+            warm_reloads: 0,
+            kept_lowering: sess.kept_lowering.take(),
+            dev_program: Some(first).zip(sess.debug_kept.take()),
+            ahead: Default::default(),
+        };
+        let mut save = |carried: &mut Carried, now: &str, next: Option<&str>| {
+            std::fs::write(&main, now).unwrap();
+            attempt(&mut session, &opts, flags, carried, (&[], false), |_| {
+                if let Some(next) = next {
+                    std::fs::write(&main, next).unwrap();
+                }
+                Ok(())
+            })
+        };
+        // New code, overtaken twice: neither is taken in, and nothing is lost.
+        let second = text("n * 2 + 1", "one", "a");
+        let third = text("n * 2 + 1", "two", "a");
+        let last = text("n * 2 + 1", "two", "b");
+        for (now, next) in [(&second, &third), (&third, &last)] {
+            assert!(save(&mut carried, now, Some(next)).is_none());
+            assert!(!carried.ahead.is_none());
+            assert!(carried.dev_program.is_some(), "its code is kept");
+            assert!(carried.kept.is_some() && carried.kept_lowering.is_some());
+        }
+        let done = save(&mut carried, &last, None);
+        assert!(
+            matches!(done, Some(Reloaded::Swapped { functions: 3, .. })),
+            "f, g and h: {done:?}"
+        );
+        assert!(carried.ahead.is_none());
+        assert_eq!(carried.warm_reloads, 3);
+        // Other literals alone in the version that runs are shown at once.
+        let (now, next) = (text("n * 2 + 1", "x", "b"), text("n * 2 + 1", "y", "b"));
+        for (now, next) in [(&now, Some(&*next)), (&next, None)] {
+            let done = save(&mut carried, now, next);
+            assert!(
+                matches!(done, Some(Reloaded::Swapped { functions: 1, .. })),
+                "{done:?}"
+            );
+        }
+        assert_eq!(carried.warm_reloads, 5);
     }
 }

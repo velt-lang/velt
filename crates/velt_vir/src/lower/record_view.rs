@@ -60,7 +60,7 @@ pub(super) const VIEW_FIELD: u32 = 4;
 impl Cx<'_> {
     /// May a value of the record type `t` be a view?
     pub(super) fn record_view(&self, t: TyId) -> bool {
-        !self.boxing.record_views.is_empty() && self.boxing.record_views.contains(&self.ph_rep(t))
+        self.boxing.record_views.has(|| self.ph_rep(t))
     }
 
     /// The value type of the prelude's `Record<string, V>` that `t` is, `None` for another type.
@@ -83,10 +83,11 @@ impl Cx<'_> {
     }
 
     /// Record an `AnyTo` to the type `t` (not counted in the standard library): a record type
-    /// with string keys may become a view type.
+    /// with string keys may become a view type, and so may the records its values hold, which
+    /// the view converts in std (`r["a"]["b"] = 5` through a cast reaches the object).
     pub(super) fn note_record_view(&mut self, t: TyId) {
-        if !self.lowering_std() && self.view_record_value(t).is_some() {
-            self.facts.record_view_targets.insert(t);
+        if self.view_record_value(t).is_some() {
+            self.note_inner_records(t);
         }
     }
 
@@ -527,11 +528,10 @@ impl FnLower<'_, '_> {
     /// source refuses (std/lang/hooks/any_record.velt `recordSetCaught`)? `Record`'s methods
     /// throw nothing: the program stops there.
     fn throws_refusals(&mut self) -> bool {
-        let Some(throws) = self.throws.filter(|_| !self.user_body) else {
+        let Some((_, te)) = self.type_error_def().filter(|_| !self.user_body) else {
             return false;
         };
-        self.type_error_def()
-            .is_some_and(|(_, te)| self.takes_error(throws, te))
+        (self.may_leave(Some(te))).is_some_and(|throws| self.takes_error(throws, te))
     }
 
     /// The source's own read (`AnyGet`, slot 5) of the key at `kp` through the view whose source
@@ -595,6 +595,8 @@ impl FnLower<'_, '_> {
     /// The mirror (field 0, at `mirror`) of the view of type `ty` whose source is `src` replaced by
     /// a new one built from the source (`recordViewSyncAll`), the old one dropped.
     pub(super) fn view_resync(&mut self, src: Operand, mirror: Place, ty: TyId) {
+        // Field 0 is `Map | null` (a record has no map before its first write), a pointer either
+        // way: dropped as that, then the new map stored.
         let map_ty = self.cx.adt_field_tys(ty)[0];
         let fresh = Place::local(self.temp(Ty::Ptr));
         let vt = self

@@ -120,6 +120,21 @@ fn layout_and_signature_changes_restart() {
     assert_eq!(reason, "the signature of label changed");
 }
 
+/// An object type without a name is another type once a field changes, whatever its last one is: a
+/// body that makes other objects swaps.
+#[test]
+fn an_object_type_without_a_name_is_known_by_all_its_fields() {
+    let items = |made: &str| {
+        format!(
+            "function label(n: number): string {{ const o = {made}; return JSON.stringify(o); }}\n\
+             async function tick() {{ await sleep(1); }}"
+        )
+    };
+    let before = program(&items("{ a: n, last: true }"), MAIN);
+    let after = program(&items("{ b: n, c: \"c\", last: true }"), MAIN);
+    assert!(swaps(&before, &after) >= 1);
+}
+
 #[test]
 fn main_and_closure_capture_changes_restart() {
     let items = "function label(n: number): string { return `${n}`; }\n\
@@ -247,6 +262,7 @@ fn a_version_that_failed_after_lowering_is_not_the_baseline() {
         warm_reloads: 0,
         kept_lowering: None,
         dev_program: None,
+        ahead: Default::default(),
     };
     let failed = host_reload(
         &mut session,
@@ -347,7 +363,7 @@ const names: any = [[\"a\", \"b\"], [\"c\"]];",
     let (first, seed) = lower(velt_vir::CountedSeed::default());
     let (second, again) = lower(seed.clone());
     assert_eq!(again, seed);
-    let by_content = super::warm_harness::by_content;
+    let by_content = super::compare::by_content;
     assert!(by_content(&first) == by_content(&second), "another program");
 }
 
@@ -386,7 +402,8 @@ fn a_build_that_keeps_its_check_is_the_same_program() {
         let build = |keep: bool| {
             let mut sess = Session::new();
             sess.keep_check = keep;
-            sess.keep_lowering = keep;
+            // The optimizer rounds what the calls tell of a parameter then, in both.
+            sess.keep_lowering = true;
             sess.counted_seed = Some(velt_vir::CountedSeed::default());
             let opts = BuildOptions {
                 input: lang.join(format!("{name}.velt")),
@@ -394,7 +411,7 @@ fn a_build_that_keeps_its_check_is_the_same_program() {
             };
             let p = driver::compile_for_jit(&mut sess, &opts).unwrap_or_else(|e| panic!("{e:?}"));
             assert_eq!(sess.kept.is_some(), keep, "{name}");
-            super::warm_harness::by_content(&p.to_string())
+            super::compare::by_content(&p.to_string())
         };
         assert!(build(true) == build(false), "{name}: another program");
     }
@@ -443,20 +460,12 @@ fn warm_reload(
         input: dir.path().join("main.velt"),
         ..BuildOptions::default()
     };
-    // A check in which a generator ran is not kept: the next build uses its code from the cache.
-    let cold_build = || {
-        let mut sess = Session::new();
-        sess.keep_check = true;
-        sess.keep_lowering = true;
-        sess.counted_seed = Some(velt_vir::CountedSeed::default());
-        let program = driver::compile_for_jit(&mut sess, &opts).unwrap_or_else(|e| panic!("{e:?}"));
-        sess.dev_program = Some(program);
-        sess
-    };
-    let mut sess = cold_build();
-    if sess.kept.is_none() {
-        sess = cold_build();
-    }
+    let mut sess = Session::new();
+    sess.keep_check = true;
+    sess.keep_lowering = true;
+    sess.counted_seed = Some(velt_vir::CountedSeed::default());
+    let program = driver::compile_for_jit(&mut sess, &opts).unwrap_or_else(|e| panic!("{e:?}"));
+    sess.dev_program = Some(program);
     assert!(sess.kept.is_some(), "a dev build keeps its check");
     assert!(
         sess.kept_lowering.is_some(),
@@ -503,8 +512,8 @@ fn warm_reload(
         },
         None => Err(warm.warm_refused.take().unwrap_or_default()),
     };
-    let cold = super::warm_harness::by_content(&cold.to_string());
-    let warm = warm.map(|w| super::warm_harness::by_content(&w));
+    let cold = super::compare::by_content(&cold.to_string());
+    let warm = warm.map(|w| super::compare::by_content(&w));
     if let (Ok(w), Some(dir)) = (&warm, std::env::var_os("VELT_SPLICE_DUMP")) {
         if *w != cold {
             let dir = PathBuf::from(dir);
@@ -638,10 +647,11 @@ function other(): number { return 1; }
     }
 }
 
-/// Warm reloads are off unless asked for with `VELT_DEV_WARM=1` (#3822).
+/// Warm reloads are on unless `VELT_DEV_WARM` turns them off.
 #[test]
-fn warm_reloads_are_off_unless_turned_on() {
-    if std::env::var_os("VELT_DEV_WARM").is_none() {
-        assert!(!super::warm_enabled());
-    }
+fn warm_reloads_are_on_unless_turned_off() {
+    assert!(super::warm_by(None));
+    assert!(super::warm_by(Some("1")));
+    assert!(!super::warm_by(Some("off")));
+    assert!(!super::warm_by(Some("0")));
 }

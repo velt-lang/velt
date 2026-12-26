@@ -44,6 +44,9 @@ impl FnLower<'_, '_> {
                 super::ice("module state slot is not a global")
             };
             let gty = lw.cx.canon(g.ty);
+            // An object two slots reach, or one that reaches itself, is found in the transfer's map
+            // (`Cx::copied_across`): these types cross here, whatever the program's tasks are given.
+            lw.cx.note_transfer(gty);
             let below = Rvalue::Binary(vir::BinOp::Lt, cint(i as i128, Ty::U64), n.clone());
             let below = lw.rvalue_temp(Ty::Bool, below);
             let (copy, next) = (lw.new_block(), lw.new_block());
@@ -76,7 +79,7 @@ impl FnLower<'_, '_> {
         n: Operand,
         copied: &[(u32, hir::DefId)],
     ) {
-        let zero = Rvalue::Binary(vir::BinOp::Eq, src, Operand::Const(Const::Int(0), Ty::Ptr));
+        let zero = Rvalue::Binary(vir::BinOp::Eq, src, Operand::Const(Const::int(0), Ty::Ptr));
         let zero = self.rvalue_temp(Ty::Bool, zero);
         let (drop, copy) = (self.new_block(), self.new_block());
         self.branch(zero, drop, copy);

@@ -86,7 +86,7 @@ fn switches(p: &Program) -> usize {
 }
 
 fn ints(cases: &[(i128, i128)]) -> Vec<(i128, Const)> {
-    cases.iter().map(|&(k, v)| (k, Const::Int(v))).collect()
+    cases.iter().map(|&(k, v)| (k, Const::int(v))).collect()
 }
 
 const LETTERS: [(i128, i128); 6] = [(65, 0), (97, 0), (67, 1), (99, 1), (71, 2), (103, 2)];
@@ -114,17 +114,17 @@ fn same_with_a_table(tys: (Ty, Ty), cases: &[(i128, Const)], default: Const, dir
 fn a_switch_of_constants_loads_them() {
     for from in [Ty::I64, Ty::U64, Ty::I32, Ty::U32, Ty::U8, Ty::I16] {
         for ty in [Ty::I64, Ty::U8, Ty::I32, Ty::U16] {
-            same_with_a_table((from, ty), &ints(&LETTERS), Const::Int(3), false);
+            same_with_a_table((from, ty), &ints(&LETTERS), Const::int(3), false);
         }
     }
-    same_with_a_table((Ty::I64, Ty::U64), &ints(&LETTERS), Const::Int(3), true);
+    same_with_a_table((Ty::I64, Ty::U64), &ints(&LETTERS), Const::int(3), true);
 }
 
 #[test]
 fn negative_cases_and_floats() {
     let cases = ints(&[(-3, 5), (-1, 9), (0, -7), (2, 5)]);
     for from in [Ty::I64, Ty::I32, Ty::I16, Ty::I8] {
-        same_with_a_table((from, Ty::I64), &cases, Const::Int(-1), false);
+        same_with_a_table((from, Ty::I64), &cases, Const::int(-1), false);
     }
     let floats: Vec<(i128, Const)> = ([(1, 0.5), (2, 1.25), (3, 2.0), (4, 0.5)].into_iter())
         .map(|(k, v)| (k, Const::Float(v)))
@@ -137,7 +137,7 @@ fn equal_tables_are_one_static() {
     let mut p = program(
         (Ty::I64, Ty::I64),
         &ints(&LETTERS),
-        Const::Int(3),
+        Const::int(3),
         false,
         false,
     );
@@ -152,7 +152,7 @@ fn equal_tables_are_one_static() {
 fn switches_better_left_alone() {
     let tys = (Ty::I64, Ty::I64);
     let left = |cases: &[(i128, i128)], tests_it: bool| {
-        let mut p = program(tys, &ints(cases), Const::Int(3), false, tests_it);
+        let mut p = program(tys, &ints(cases), Const::int(3), false, tests_it);
         assert!(!optimize(&mut p), "{cases:?}");
         assert!(p.statics.is_empty());
     };
@@ -161,7 +161,7 @@ fn switches_better_left_alone() {
     left(&[(1, 5), (2, 6), (3, 7), (4, 8)], false); // case + 4
     left(&[(1, 5), (2, 9), (3, 7), (400, 8)], false); // far apart
     left(&LETTERS, true); // the result is tested
-    let mut p = program(tys, &ints(&LETTERS), Const::Int(3), false, false);
+    let mut p = program(tys, &ints(&LETTERS), Const::int(3), false, false);
     // An arm that does something else, and a default that does where the cases have gaps.
     for arm in [1, 1 + LETTERS.len()] {
         let mut q = p.clone();

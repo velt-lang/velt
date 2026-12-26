@@ -130,6 +130,7 @@ impl FnLower<'_, '_> {
     /// `TraceIn`.
     fn trace_value(&mut self, place: Place, ty: TyId, tv: (vir::Local, vir::Local)) {
         match self.cx.kind(ty) {
+            TyKind::FnPtr { .. } => self.trace_fn_value(&place, ty, tv),
             TyKind::Array(e) => {
                 if self.refers(e) {
                     let k = self.temp(Ty::U64);
@@ -153,15 +154,22 @@ impl FnLower<'_, '_> {
                 self.switch_to(done);
             }
             TyKind::Adt(..) if self.cx.is_class(ty) => self.trace_uncounted(place, ty, tv),
-            // A dynamic value when `object` is weakly held (issue #926): its descriptor says.
-            TyKind::Dyn(..) if self.cx.is_dynamic(ty) && self.cx.weak_object() => {
-                self.trace_dyn(place, tv, false);
+            // A dynamic value when `object` is weakly held (issue #926) or may be on a cycle a
+            // collection walks: its descriptor says.
+            TyKind::Dyn(..)
+                if self.cx.is_dynamic(ty) && (self.cx.weak_object() || self.cx.traces_any()) =>
+            {
+                match ty == self.cx.any_ty() {
+                    true => self.trace_dyn(place, tv),
+                    // One list of what it may hold for the program (weak_object.rs).
+                    false => self.trace_as_any(place, tv),
+                }
             }
             // An interface value whose tables keep `any` tables (weak_object.rs).
             TyKind::Dyn(d, _)
                 if self.cx.weak_object() && self.cx.boxing.dyn_to_any.contains(&d) =>
             {
-                self.trace_dyn(place, tv, true);
+                self.trace_iface_as_any(place, tv);
             }
             // Any other interface value: its table says which class it holds (trace_dyn.rs).
             TyKind::Dyn(d, _) if !self.cx.is_dynamic(ty) => self.trace_iface(place, d, tv),
@@ -229,9 +237,23 @@ impl FnLower<'_, '_> {
         t: TyId,
         tv: (vir::Local, vir::Local),
     ) {
-        if matches!(self.cx.kind(t), TyKind::FnPtr { .. }) {
-            self.trace_fn_value(&place, t, tv);
-            return;
+        // A function value: in the function type's own glue, one for every place that holds one,
+        // as it asks for each closure of the type.
+        // Where the collector's table is asked instead, that is one call: made here, as for an
+        // optional one.
+        let table = self.cx.collects_cycles() && self.has_cycle_roots();
+        match self.cx.kind(t) {
+            TyKind::FnPtr { .. } if table || self.cx.weak_graph() => {
+                self.trace_fn_value(&place, t, tv);
+                return;
+            }
+            TyKind::Option(e, _)
+                if table && matches!(self.cx.kind(e), TyKind::FnPtr { .. }) && self.refers(e) =>
+            {
+                self.trace_value(place, t, tv);
+                return;
+            }
+            _ => {}
         }
         let target = match self.cx.kind(t) {
             _ if self.cx.counted(t) => Some(t),
@@ -251,7 +273,10 @@ impl FnLower<'_, '_> {
             }
             let (p, tf) = match self.cx.proxiable(c) {
                 true => self.trace_proxiable(p, c),
-                false => (p, self.trace_fn(c)),
+                false => {
+                    let tf = self.visit_glue(p.clone(), c);
+                    (p, tf)
+                }
             };
             self.call_visit(tv, p, tf);
             self.goto(done);
@@ -344,7 +369,7 @@ impl FnLower<'_, '_> {
             let (yes, no) = (self.new_block(), self.new_block());
             self.branch(is, yes, no);
             self.switch_to(yes);
-            let tf = self.trace_fn(c);
+            let tf = self.visit_glue(data.clone(), c);
             self.call_visit(tv, data.clone(), tf);
             self.goto(done);
             self.switch_to(no);
@@ -368,8 +393,8 @@ impl FnLower<'_, '_> {
         self.assign(Place::local(tf), Rvalue::Use(pf));
         self.goto(join);
         self.switch_to(hot);
-        self.assign(Place::local(obj), Rvalue::Use(p));
-        let f = self.trace_fn(c);
+        self.assign(Place::local(obj), Rvalue::Use(p.clone()));
+        let f = self.visit_glue(p, c);
         self.assign(Place::local(tf), Rvalue::Use(f));
         self.goto(join);
         self.switch_to(join);

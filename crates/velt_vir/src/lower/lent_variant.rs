@@ -36,7 +36,9 @@ impl FnLower<'_, '_> {
         let ty = self.sub(a.ty);
         let variant = match self.variant_at(a.ty, *variant, ty) {
             VariantAt::Index(v) => v,
-            VariantAt::Whole | VariantAt::Nothing | VariantAt::Present(_) => return None,
+            VariantAt::Whole | VariantAt::Nothing | VariantAt::Present(_) | VariantAt::Never => {
+                return None
+            }
         };
         match self.cx.kind(ty) {
             TyKind::Adt(d, _) if !self.cx.is_c_like_enum(d) => {}

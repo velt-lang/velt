@@ -19,7 +19,7 @@ export class Resolves<V, E> {
   }
 
   /** The matchers for the value, once the promise resolves (for matchers added with `extend`). */
-  async settled(): Promise<Expect<V>, unknown> {
+  async settled(): Promise<Expect<V>> throws unknown {
     let value: V;
     try {
       value = await this.promise;
@@ -29,31 +29,31 @@ export class Resolves<V, E> {
     return new Expect<V>(value, this.negated);
   }
 
-  async toBe(expected: V): Promise<void, unknown> {
+  async toBe(expected: V): Promise<void> throws unknown {
     (await this.settled()).toBe(expected);
   }
 
-  async toEqual(expected: V): Promise<void, unknown> {
+  async toEqual(expected: V): Promise<void> throws unknown {
     (await this.settled()).toEqual(expected);
   }
 
-  async toBeNull(): Promise<void, unknown> {
+  async toBeNull(): Promise<void> throws unknown {
     (await this.settled()).toBeNull();
   }
 
-  async toBeUndefined(): Promise<void, unknown> {
+  async toBeUndefined(): Promise<void> throws unknown {
     (await this.settled()).toBeUndefined();
   }
 
-  async toBeDefined(): Promise<void, unknown> {
+  async toBeDefined(): Promise<void> throws unknown {
     (await this.settled()).toBeDefined();
   }
 
-  async toBeTruthy(): Promise<void, unknown> {
+  async toBeTruthy(): Promise<void> throws unknown {
     (await this.settled()).toBeTruthy();
   }
 
-  async toBeFalsy(): Promise<void, unknown> {
+  async toBeFalsy(): Promise<void> throws unknown {
     (await this.settled()).toBeFalsy();
   }
 }

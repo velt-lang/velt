@@ -1,21 +1,22 @@
 //! Where the values of the cycle-capable types are made (docs/internals/design/cycles.md
 //! "Compilation"): `VELT_DEBUG_COUNTED=1` prints a line per cycle-capable type with the
 //! `new` expressions, literals and closures that make its values, so a benchmark row's cost
-//! can be traced to the code that pays it. Recorded only under that variable.
+//! can be traced to the code that pays it. Recorded only for that report and the
+//! `perf/cycle-capable` lint (`Cx::report_sites`), which is an option of the build: no function's
+//! code depends on it.
 
 use velt_sema::hir::{self, DefId, TyId, TyKind};
 
 use super::cycles::CycleCapable;
-use crate::lower::record::{self, Say};
 use crate::lower::{Cx, FnLower};
+
+use super::Facts;
 
 impl FnLower<'_, '_> {
     /// Record `e`'s location when it makes a value: `new`, an object, array or tuple literal, a
     /// closure.
     pub(in crate::lower) fn note_alloc_site(&mut self, e: &hir::Expr) {
-        let noted = self.cx.cycle_facts;
-        record::asked("cycle_facts", || ().say(), || noted.say());
-        if !noted {
+        if !self.cx.report_sites {
             return;
         }
         use hir::ExprKind as K;
@@ -26,6 +27,23 @@ impl FnLower<'_, '_> {
             let t = self.sub(e.ty);
             self.cx.facts.alloc_sites.insert((t, e.span));
         }
+    }
+}
+
+/// The sites a pass recorded ([`Facts::take_sites`]).
+type Sites = crate::lower::tell::Notes<(TyId, velt_common::Span)>;
+
+impl Facts {
+    /// The recorded sites, taken out. They are places, which an edit moves, and tell lowering
+    /// nothing: a splice (kept.rs) compares the facts without them.
+    pub(in crate::lower) fn take_sites(&mut self) -> Sites {
+        std::mem::take(&mut self.alloc_sites)
+    }
+
+    /// Adds the sites `were` recorded before the functions of `files` were lowered again.
+    pub(in crate::lower) fn keep_sites(&mut self, were: &Sites, files: &[velt_common::FileId]) {
+        let others = were.iter().filter(|(_, at)| !files.contains(&at.file));
+        self.alloc_sites.extend(others.copied());
     }
 }
 

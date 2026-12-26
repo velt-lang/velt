@@ -28,6 +28,18 @@ thread_local! {
     /// type), for the test that each is answered once per pass (tests/walk_answers.rs).
     pub(crate) static WALK_ANSWERS: RefCell<Vec<(usize, &'static str, String)>> =
         const { RefCell::new(Vec::new()) };
+    /// The edges the cycle analysis followed on this thread, over the references walked and over
+    /// the ownership graph (tests/walk_answers.rs).
+    pub(crate) static CYCLE_EDGES: std::cell::Cell<[usize; 2]> =
+        const { std::cell::Cell::new([0; 2]) };
+}
+
+/// Notes `n` edges followed over one of the graphs of `CYCLE_EDGES` (tests only).
+#[cfg(test)]
+pub(super) fn cycle_edges(graph: usize, n: usize) {
+    let mut edges = CYCLE_EDGES.get();
+    edges[graph] += n;
+    CYCLE_EDGES.set(edges);
 }
 
 /// Notes that this pass answered `question` about `t` from scratch (tests only).

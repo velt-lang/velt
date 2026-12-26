@@ -2,8 +2,9 @@
 //! `std_hooks/prebuilt.rs` `EXECUTOR`, #5249): where the build cache holds it, an async program
 //! calls its entry points and loads none of the executor; the object calls module_blocks.velt's
 //! and the stdout writer's objects, which the program links too. Same output with the object or
-//! without. A release build compiles the executor in, and so does a program that loads a std
-//! module holding executor internals (`AbortSignal`'s): its state would be in two copies.
+//! without. The object defines std's plain functions too (`prebuilt.rs` "Entries"): a program that
+//! loads std modules holding executor internals (sockets, `AbortSignal`) calls those it reaches
+//! there and shares the words of state with it. A release build compiles the executor in.
 //! WebAssembly's: tests/prebuilt_executor_wasm.rs.
 
 use std::path::Path;
@@ -195,6 +196,14 @@ fn linked(err: &str) -> bool {
     })
 }
 
+/// How many functions a `-v` build says it generated code for.
+fn functions(err: &str) -> usize {
+    (err.lines())
+        .find(|l| l.starts_with("velt: codegen"))
+        .and_then(|l| l.split_once(" of ")?.1.split(' ').next()?.parse().ok())
+        .unwrap_or_else(|| panic!("no function count in\n{err}"))
+}
+
 /// The std lines a `-v` build says it loaded.
 fn std_lines(err: &str) -> usize {
     (err.lines())
@@ -228,16 +237,180 @@ fn an_async_program_calls_the_executor_s_object_in_a_debug_build() {
     assert!(!linked(&release), "{release}");
 }
 
-/// A program that loads the executor's internals with a module of its own keeps one copy of the
-/// executor: its own.
+/// Two connections at once over the loopback address, a signal that aborts, and an environment
+/// variable read, with the executor's modules loaded for them.
+const SERVER: &str = r#"import { connect, listen } from "velt/net";
+
+async function main() {
+  const server = await listen("127.0.0.1:0");
+  const served = (async (): Promise<number> => {
+    let n = 0;
+    for (let i = 0; i < 2; i++) {
+      const c = await server.accept();
+      const got = await c.read(16);
+      n += got.length;
+      await c.writeBytes(got);
+      c.close();
+    }
+    return n;
+  })();
+  const ask = async (text: string): Promise<string> => {
+    const c = await connect(`127.0.0.1:${server.port}`);
+    await c.write(text);
+    const got = await c.read(16);
+    c.close();
+    return new TextDecoder().decode(got).toUpperCase();
+  };
+  console.log(await Promise.all([ask("one"), ask("three")]), await served);
+  server.close();
+}
+"#;
+
+/// The size of the program [`velt`] built last: on Linux of its code, as the debug information and
+/// the symbols, which Windows keeps in a file of their own, outweigh it.
+fn size(dir: &Path) -> u64 {
+    let exe = dir.join(if cfg!(windows) { "a.exe" } else { "a" });
+    if !cfg!(target_os = "linux") {
+        return std::fs::metadata(exe).unwrap().len();
+    }
+    use object::{Object, ObjectSection};
+    let file = std::fs::read(exe).unwrap();
+    let file = object::File::parse(&file[..]).unwrap();
+    let code = |s: &object::Section| s.kind() == object::SectionKind::Text;
+    file.sections().filter(code).map(|s| s.size()).sum()
+}
+
+/// A program that loads the executor's internals calls the object for the functions it defines:
+/// it checks and compiles a third of the functions at most (the executor's threads' own, which C
+/// calls, are only the object's), and prints the same. Of the object it keeps what it reaches.
 #[test]
-fn a_program_with_executor_internals_links_no_executor_object() {
+fn a_program_with_executor_internals_calls_the_object_too() {
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
     fill(dir);
-    let (err, ran) = velt(dir, SIGNAL, &[], &[]);
-    assert_eq!(text(&ran.stdout), "true\n");
+    for (src, out) in [(SIGNAL, "true\n"), (SERVER, "[ 'ONE', 'THREE' ] 8\n")] {
+        let (err, ran) = velt(dir, src, &[], &[OFF]);
+        assert_eq!(text(&ran.stdout), out, "{}", text(&ran.stderr));
+        let (without, size_without) = (functions(&err), size(dir));
+        let (err, ran) = velt(dir, src, &[], &[]);
+        assert_eq!(text(&ran.stdout), out, "{}", text(&ran.stderr));
+        assert_eq!(linked(&err), SHARES, "{err}");
+        if SHARES {
+            let with = functions(&err);
+            assert!(with * 3 < without, "{with} functions, {without} without");
+            // The server is larger with the objects: 574,190 bytes on Linux, 534,270 without
+            // (7.5 %), and more on Windows: a fifth is a guess, both sizes are printed. Its own debug
+            // code got 9 % smaller, the object's
+            // didn't, and some functions are in both. Once std's functions have one name each
+            // (#7417) those copies go: then this is to be `size_without` again.
+            let most = match (src == SERVER, cfg!(windows)) {
+                (true, true) => size_without * 120 / 100,
+                (true, false) => size_without * 110 / 100,
+                (false, _) => size_without,
+            };
+            let size = size(dir);
+            println!("{size} bytes with the prebuilt objects, {size_without} without");
+            assert!(size < most, "{size} bytes, {size_without} without\n{src}");
+        }
+    }
+}
+
+/// With std's functions in the build cache as well, which `velt cache warm` stores (an install runs
+/// it), such a program links both: the cached functions, the object and the program's own code
+/// name the executor's words of state alike.
+#[test]
+fn a_program_links_cached_functions_and_the_object() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    fill(dir);
+    let out = "[ 'ONE', 'THREE' ] 8\n";
+    for hooks in [&[][..], &[OFF]] {
+        let stored = [hooks, &[("VELT_STD_OBJECT_FILL", "1")]].concat();
+        for env in [&stored, hooks] {
+            let (err, ran) = velt(dir, SERVER, &[], env);
+            assert_eq!(text(&ran.stdout), out, "{}", text(&ran.stderr));
+            assert_eq!(linked(&err), SHARES && hooks.is_empty(), "{err}");
+            let served = err.lines().find(|l| l.starts_with("velt: std cache: "));
+            assert!(served.is_some(), "{err}");
+        }
+    }
+}
+
+/// A program without the executor.
+const NO_EXECUTOR: &str = "console.log(\"a-b\".split(\"-\"));\n";
+
+/// A program without the executor links none of its object, though std's plain functions are in it:
+/// its executable stays as small.
+#[test]
+fn a_program_without_the_executor_links_no_object_of_it() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    fill(dir);
+    let (err, ran) = velt(dir, NO_EXECUTOR, &[], &[]);
+    assert_eq!(text(&ran.stdout), "[ 'a', 'b' ]\n");
     assert!(!linked(&err), "{err}");
+}
+
+/// A caught panic, and an error made without a message whose class has a getter for it.
+const CAUGHT: &str = r#"import { catchPanic } from "velt/task";
+
+class Late extends Error {
+  override get message(): string {
+    return "from the getter";
+  }
+}
+
+async function main() {
+  const e: any = new Late();
+  console.log(`${e.message}`);
+  try {
+    await catchPanic(async () => {
+      const xs: number[] = [];
+      console.log(xs[2] + 1);
+    });
+  } catch (e) {
+    console.log("after");
+  }
+}
+"#;
+
+/// A module constant read before its line ran.
+const EARLY: &str = r#"const aborts = new AbortController();
+
+function early(): boolean {
+  return AT > 0;
+}
+
+console.log("before");
+const was = early();
+const AT = Date.now();
+console.log(was, early(), aborts.signal.aborted);
+"#;
+
+/// What std tells by an address or decides from a function's body holds with the object: a caught
+/// panic unwinds the program's frames, a constant that `Date.now()` initializes is not there
+/// before its line ran, and an error made without a message reads its class's getter.
+#[test]
+fn what_the_program_decides_is_as_without_the_object() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    fill(dir);
+    let cases = [
+        (CAUGHT, "from the getter\nafter\n", 0),
+        (EARLY, "before\n", 1),
+    ];
+    for (src, out, code) in cases {
+        let (_, off) = velt(dir, src, &[], &[OFF]);
+        let (err, on) = velt(dir, src, &[], &[]);
+        assert_eq!(text(&on.stdout), out, "{}", text(&on.stderr));
+        assert_eq!(text(&off.stdout), out);
+        assert_eq!(text(&on.stderr), text(&off.stderr));
+        assert_eq!(
+            (on.status.code(), off.status.code()),
+            (Some(code), Some(code))
+        );
+        assert_eq!(linked(&err), SHARES, "{err}");
+    }
 }
 
 /// What ends the program goes through the object too: the report of an uncaught error, what was
@@ -257,11 +430,11 @@ fn an_uncaught_error_is_reported_as_without_the_object() {
 }
 
 /// A program that gives C a callback and has no async code reaches the executor by hook alone: it
-/// links the object and the ones that calls. One that then reads a file on the blocking pool,
-/// whose module is the executor's own, is checked again and compiles the executor.
+/// links the object and the ones that calls. So does one that then reads a file on the blocking
+/// pool, whose module is the executor's own.
 #[cfg(unix)]
 #[test]
-fn a_program_with_a_c_callback_links_the_object_unless_it_loads_the_executor() {
+fn a_program_with_a_c_callback_links_the_object() {
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
     std::fs::write(dir.join("package.velt"), C_PACKAGE).unwrap();
@@ -288,11 +461,99 @@ fn a_program_with_a_c_callback_links_the_object_unless_it_loads_the_executor() {
          onThread();\n  const text = await readFile(\"a.velt\");\n  \
          console.log(calls, text.length > 0);\n}}\n"
     );
-    let (_, ran) = velt(dir, &reads, &[], &[]);
+    let (err, ran) = velt(dir, &reads, &[], &[]);
+    assert!(linked(&err), "{err}");
     assert_eq!(
         text(&ran.stdout),
         "called\n1 true\n",
         "{}",
         text(&ran.stderr)
     );
+}
+
+/// A build that starts from std's unit calls the objects too, hooks and plain functions alike,
+/// though its std has them all checked: it compiles no more functions than a whole-program build
+/// that calls them, and the program does the same, reports of errors and exit codes included.
+#[test]
+fn a_build_from_std_s_unit_calls_the_objects() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    fill(dir);
+    let units = dir.join("units");
+    let disk = ("VELT_UNITS_DISK", units.to_str().unwrap());
+    let made = no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["check", "a.velt"])
+        .current_dir(dir)
+        .env(
+            "VELT_STD",
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std"),
+        )
+        .env("VELT_BUILD_CACHE", dir.join("cache"))
+        .envs([disk, ("VELT_UNITS", "2"), ("VELT_UNITS_MAKE", "1")])
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{}", text(&made.stderr));
+    #[cfg(unix)]
+    std::fs::write(dir.join("package.velt"), C_PACKAGE).unwrap();
+    // The executor reached by a hook alone, and by another once the program has async code.
+    #[cfg(unix)]
+    let calls_c =
+        format!("{CALLBACK}\nasync function main() {{\n  onThread();\n  console.log(calls);\n}}\n");
+    #[cfg(not(unix))]
+    let calls_c = String::from(TASKS);
+    // The unit serves no program with a `get message()` of an error.
+    let caught = CAUGHT.replace("override get message()", "own()");
+    assert_ne!(caught, CAUGHT);
+    for src in [TASKS, SIGNAL, SERVER, &caught, FAILS, &calls_c] {
+        let (without, whole) = velt(dir, src, &[], &[("VELT_UNITS", "off")]);
+        let say = ("VELT_UNITS_SAY", "1");
+        let (err, ran) = velt(dir, src, &[], &[disk, say, ("VELT_UNITS", "always")]);
+        assert!(err.contains("std's unit loaded from disk"), "{err}");
+        let whole_after_all = err.contains("whole-program") || err.contains("can't serve");
+        assert!(!whole_after_all, "{err}");
+        assert_eq!(linked(&err), SHARES, "{err}");
+        assert_eq!(text(&ran.stdout), text(&whole.stdout));
+        assert_eq!(text(&ran.stderr), text(&whole.stderr));
+        assert_eq!(ran.status.code(), whole.status.code());
+        let (with, without) = (functions(&err), functions(&without));
+        assert!(
+            with * 100 <= without * 105,
+            "{with} functions from the unit, {without} whole-program:\n{src}"
+        );
+    }
+    // Nor is the executor's object looked for where the program has no use for it.
+    let env = [disk, ("VELT_UNITS_SAY", "1"), ("VELT_UNITS", "2")];
+    let (err, ran) = velt(dir, NO_EXECUTOR, &[], &env);
+    assert_eq!(text(&ran.stdout), "[ 'a', 'b' ]\n");
+    assert!(err.contains("std's unit loaded from disk"), "{err}");
+    assert!(!err.contains("whole-program"), "{err}");
+    assert!(!linked(&err), "{err}");
+}
+
+/// The tests of std's own modules that reach state the executor's object works on, which no other
+/// program can import, with the object in the cache: the buffers of std's writer, whose object comes
+/// with the executor's and would keep others; a kept object of a class, which the program lays out by
+/// itself; and pauses of the scheduler that only they ask for, which the object's code lacks.
+#[test]
+fn std_s_tests_of_the_object_s_state_pass_beside_it() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    fill(dir);
+    let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+    for test in ["stdout_thread", "inspect_layout_text", "sched_order_grant"] {
+        let o = no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .arg("test")
+            .arg(std.join(format!("lang/hooks/{test}.test.velt")))
+            .arg("--no-cache")
+            .current_dir(dir)
+            .env("VELT_STD", &std)
+            .env("VELT_BUILD_CACHE", dir.join("cache"))
+            .env_remove("VELT_STD_OBJECT_FILL")
+            .env_remove("VELT_PREBUILT_HOOKS")
+            .output()
+            .unwrap();
+        let out = text(&o.stdout);
+        assert!(o.status.success(), "{test}: {out}\n{}", text(&o.stderr));
+        assert!(out.contains(" passed; 0 failed"), "{test}: {out}");
+    }
 }

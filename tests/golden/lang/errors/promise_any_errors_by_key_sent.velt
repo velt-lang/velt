@@ -1,0 +1,45 @@
+// The `errors` of an `AggregateError` is the array itself, also where it is read by a name built at
+// run time: a closure put into it goes with the error, and the other thread would change a copy of
+// what it captured.
+import { installOnWorkers } from "velt/task";
+
+const workers = installOnWorkers({ n: 1 });
+
+class Tool {
+  n = 0;
+}
+
+function changer(t: Tool): () => number {
+  return () => {
+    t.n += 1;
+    return t.n;
+  };
+}
+
+async function fails(): Promise<number> {
+  await null;
+  throw new RangeError("below");
+}
+
+const key = ["err", "ors"].join("");
+
+async function work(t: Tool): Promise<number> {
+  try {
+    return await Promise.any([fails()]);
+  } catch (e) {
+    const list = (e as any)[key] as any[];
+    list.push(changer(t));
+    throw e;
+  }
+}
+
+const tool = new Tool();
+const pending = work(tool);
+const got = await workers.spawnOn(0, async (x) => {
+  try {
+    return await pending;
+  } catch (e) {
+    return (((e as any)[key] as any[])[1] as () => number)();
+  }
+});
+console.log(got, tool.n);

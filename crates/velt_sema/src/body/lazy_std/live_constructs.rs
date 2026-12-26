@@ -14,6 +14,9 @@ pub(super) use demanded::demanded_for;
 #[path = "live_expr_bits.rs"]
 mod expr_bits;
 pub(super) use expr_bits::{eq_bit, order_bit, pow_bit};
+#[path = "live_errors.rs"]
+mod errors;
+pub(in crate::body::lazy_std) use errors::{note_thrown, ErrorPrints};
 
 /// The constructs of `w`'s conversions and formatted values.
 pub(super) fn evaluate(cx: &mut Ctx, w: &Walk) {
@@ -42,15 +45,17 @@ pub(super) fn evaluate(cx: &mut Ctx, w: &Walk) {
     }
     cx.lazy.live.present |= present;
     cx.lazy.live.prints_float |= w.prints_float;
-    note_prints(cx, w.prints.iter().copied());
+    note_prints(cx, w.prints.iter().copied(), false);
 }
 
 /// Live code prints values of these types at the top level, each as text (`String(x)`, a
 /// template's part) or inspected: the line breaking is needed once one may hold containers.
-pub(super) fn note_prints(cx: &mut Ctx, prints: impl Iterator<Item = (TyId, bool)>) {
+/// `thrown`: they are thrown, and printed when not caught.
+fn note_prints(cx: &mut Ctx, prints: impl Iterator<Item = (TyId, bool)>, thrown: bool) {
     for (t, text) in prints {
+        cx.lazy.live.error_prints.note(t, text || thrown);
         if cx.lazy.live.prints_containers {
-            return;
+            continue;
         }
         cx.lazy.live.prints_containers = may_hold_containers(cx, t, text, 0);
     }
@@ -120,6 +125,11 @@ pub(crate) struct Assumed {
     pub(crate) frozen: Vec<String>,
     /// The record conversions found to be views (`object_copies::record_views`).
     pub(crate) record_views: Vec<velt_common::Span>,
+    /// The writes to a copy of a record cast to an object type (`crate::record_cast_views`).
+    pub(crate) record_lost: Vec<velt_common::Span>,
+    /// Such copies are built, but for those of the casts of these values (`Ctx::build_records`).
+    pub(crate) records_built: bool,
+    pub(crate) record_stopped: Vec<velt_common::Span>,
     /// The literals with a spread that have a type of their own (`object_copies::left_out`).
     pub(crate) left_out: crate::object_copies::left_out::Apart,
     /// The keys of the interfaces the rounds before found made, the rounds that marked them, and
@@ -127,6 +137,8 @@ pub(crate) struct Assumed {
     pub(crate) made_ifaces: Vec<String>,
     pub(crate) made_rounds: usize,
     pub(crate) made_off: bool,
+    /// The keys of the classes the rounds before found an `any` to reach (`crate::static_tables`).
+    pub(crate) static_tables: Vec<String>,
     /// The literal types arrays keep (`body::kept_literals`), and the types of untyped fields.
     pub(crate) kept_literals: crate::body::kept_literals::Kept,
     pub(crate) field_types: crate::field_inference::Found,
@@ -134,6 +146,8 @@ pub(crate) struct Assumed {
     pub(crate) literal_unions: Vec<String>,
     /// No `catch` is read as written (`crate::body::expr::catch_as_written`).
     pub(crate) strict_catches: bool,
+    /// No constant is kept for a function that is a part of it (`crate::kept_consts`).
+    pub(crate) no_fn_keeps: bool,
     pub(in super::super) constructs: ConstructSet,
     /// Live from the start: classes of values reported when thrown and not caught, and bodies
     /// that the code those passes make reaches, by `DefId` and name. Each is a collected
@@ -159,8 +173,14 @@ pub(crate) struct Assumed {
     /// The program reads objects through views, found only once the bodies were checked
     /// (`Ctx::views_too_late`): `Proxy` is loaded before them, as in a program that makes proxies.
     pub(crate) views: bool,
-    /// One of them adds a field to its object (`Views::extended`).
+    /// One of them adds a field to its object (`Views::extended`), or a write that names an
+    /// interface's object does (`extra_keys::named::grown`).
     pub(crate) view_extends: bool,
+    /// The classes one of them adds a field to an instance of, and theirs that extend them, by name
+    /// (`Views::added_classes`).
+    pub(crate) added_classes: Vec<String>,
+    /// The writes a view tests as they are made (`Ctx::tested_writes`).
+    pub(crate) view_tests: Vec<String>,
     /// An operation a view can't do was found (`Ctx::views_refused`): no conversion makes one.
     pub(crate) no_views: bool,
     /// An object literal with getters or setters stands where data is expected
@@ -168,6 +188,8 @@ pub(crate) struct Assumed {
     pub(crate) literal_views: bool,
     /// Conversions of objects with more fields that would lose a write (`Ctx::fills_stopped`).
     pub(crate) no_fills: bool,
+    /// That was found before a round's end and not at it (`view_refusal/early_fills.rs`).
+    pub(crate) fills_late: bool,
     /// The names of the properties that may be deleted (`crate::deleted_props`), sorted.
     pub(crate) deleted: Vec<String>,
     /// A record may be a view of an object, found only once the bodies were checked
@@ -182,6 +204,15 @@ impl Assumed {
             no_views: true,
             ..Assumed::default()
         }
+    }
+
+    /// The places in the program's text that the rounds before decided something of: a reload whose
+    /// edit changes what stands at one can't tell what they would decide now.
+    pub(crate) fn places(&self) -> Vec<velt_common::Span> {
+        let mut out = self.record_views.clone();
+        out.extend(self.left_out.places());
+        out.extend(self.kept_literals.places());
+        out
     }
 }
 
@@ -321,6 +352,7 @@ pub(super) fn gated(name: &str) -> bool {
     name == HOOKS[hook_index::inspect_array].name
         || CYCLE_HOOKS.iter().any(|&i| HOOKS[i].name == name)
         || LAYOUT_HOOKS.iter().any(|&i| HOOKS[i].name == name)
+        || errors::ERROR_HOOKS.iter().any(|&i| HOOKS[i].name == name)
 }
 
 /// The hooks of `console.log`'s line breaking (std/lang/hooks/inspect_layout.velt and the custom
@@ -361,6 +393,7 @@ pub(super) fn demand_gated(cx: &mut Ctx) -> bool {
             }
         }
     }
+    marked |= errors::demand(cx, &demanded);
     if cx.lazy.cycles || !demanded.contains(hook_index::inspect_enter) {
         return marked;
     }
@@ -402,6 +435,16 @@ pub(super) fn hook_class(cx: &Ctx, index: usize) -> Option<DefId> {
     }
 }
 
+/// The body being checked needs hook `index`, which no call in it names (a call lowering makes a
+/// variant of, `range_faults`): marked live ([`mark_hook`]), and kept for the walk of a check by
+/// units, which starts without what was marked before it (`live_units`, #7093).
+pub(crate) fn ask_hook(cx: &mut Ctx, index: usize) {
+    if !cx.lazy.asked_hooks.contains(&index) {
+        cx.lazy.asked_hooks.push(index);
+    }
+    mark_hook(cx, index);
+}
+
 /// Demands hook `index`'s module and marks the hook live: whether it wasn't.
 pub(crate) fn mark_hook(cx: &mut Ctx, index: usize) -> bool {
     // A check nothing lowers demands no hook (`crate::body::lazy_std::lowers`).
@@ -431,20 +474,7 @@ const CYCLE_DEPTH: u32 = 32;
 /// implementations of interfaces don't change.
 fn may_cycle(cx: &mut Ctx) -> bool {
     let mut types: Vec<TyId> = cx.lazy.live.types.iter().copied().collect();
-    let mut insts = Insts::default();
-    for &t in &types {
-        if let TyKind::Adt(d, args) = cx.ty.kind(t) {
-            if !args.is_empty() && cx.adt(*d).is_some_and(|a| a.base.is_some()) {
-                let mut open = false;
-                cx.ty.visit(t, &mut |k| {
-                    open |= matches!(k, TyKind::Param(_) | TyKind::Op(..))
-                });
-                let e = insts.entry(*d).or_default();
-                e.0.push(t);
-                e.1 |= open;
-            }
-        }
-    }
+    let mut insts = live_insts(cx, &types);
     let seen = (
         (cx.lazy.live.adts.len(), cx.lazy.dyn_held.len()),
         (cx.lazy.dyn_generic, cx.lazy.dyn_array),
@@ -494,6 +524,25 @@ fn printable(cx: &mut Ctx, t: TyId) -> bool {
 /// The live instantiations of each generic subclass (a class with a base and type parameters), and
 /// whether one has a type parameter in it.
 type Insts = rustc_hash::FxHashMap<DefId, (Vec<TyId>, bool)>;
+
+/// The [`Insts`] among the live types `types`.
+fn live_insts(cx: &Ctx, types: &[TyId]) -> Insts {
+    let mut insts = Insts::default();
+    for &t in types {
+        if let TyKind::Adt(d, args) = cx.ty.kind(t) {
+            if !args.is_empty() && cx.adt(*d).is_some_and(|a| a.base.is_some()) {
+                let mut open = false;
+                cx.ty.visit(t, &mut |k| {
+                    open |= matches!(k, TyKind::Param(_) | TyKind::Op(..))
+                });
+                let e = insts.entry(*d).or_default();
+                e.0.push(t);
+                e.1 |= open;
+            }
+        }
+    }
+    insts
+}
 
 /// The walk of [`may_cycle`], which visits each type once: what a type holds is a graph, and a
 /// type reaches itself when it shares a strongly connected component with another, or holds
@@ -703,6 +752,9 @@ pub(super) fn note_program_code(
         &w.conversions[conversions..],
         &w.into_any[into_any..],
     );
+    let given = std::mem::take(&mut w.given);
+    let types_here = &w.types[types..];
+    super::super::record_conversions::note_given(cx, types_here, &given, &mut w.asked_records);
     if !cx.lazy.record_hooks {
         super::super::record_conversions::note_user_conversions(
             cx,
@@ -742,9 +794,9 @@ fn may_view(cx: &Ctx, conversions: &[TyId], into_any: &[(TyId, TyId)]) -> bool {
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     Assumed {
-        frozen, record_views, left_out, made_ifaces, made_rounds, made_off, kept_literals, literal_unions, field_types,
-        strict_catches,
-        constructs, defs, record_conversion, tasks, hooks, own, module_state, promises, host_text, views, view_extends, no_views,
-        no_fills, literal_views, deleted, record_refusals,
+        frozen, record_views, record_lost, records_built, record_stopped, left_out, made_ifaces, made_rounds, made_off, static_tables, kept_literals, literal_unions, field_types,
+        strict_catches, no_fn_keeps,
+        constructs, defs, record_conversion, tasks, hooks, own, module_state, promises, host_text, views, view_extends, added_classes, view_tests, no_views,
+        no_fills, fills_late, literal_views, deleted, record_refusals,
     }
 }

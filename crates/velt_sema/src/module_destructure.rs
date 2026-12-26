@@ -32,23 +32,10 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Vec<SourceModule>> {
     let out = modules
         .iter()
         .map(|m| {
-            let mut ast = m.ast.clone();
-            if has(m) {
-                let items = std::mem::take(&mut ast.items);
-                ast.items = items.into_iter().flat_map(expand).collect();
+            if !has(m) {
+                return m.clone();
             }
-            SourceModule {
-                path: m.path.clone(),
-                is_std: m.is_std,
-                package: m.package.clone(),
-                worker_class: m.worker_class,
-                extra: m.extra,
-                file: m.file,
-                ast,
-                imports: m.imports.clone(),
-                jsx_runtime: m.jsx_runtime.clone(),
-                lazy_bodies: m.lazy_bodies.clone(),
-            }
+            m.with_items(m.ast.items.iter().cloned().flat_map(expand).collect())
         })
         .collect();
     Some(out)

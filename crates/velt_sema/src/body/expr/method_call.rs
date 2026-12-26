@@ -428,6 +428,8 @@ impl FnCx<'_, '_> {
             }
             Resolved::Virtual { def, slot, slots } => {
                 let c = self.fn_callable(def, format!("method `{}`", prop.name), span);
+                // A method with a slot has no type parameters of its own.
+                self.explicit_type_args(&mut [], 0, type_args, (&[], &[]), span);
                 // Left-out arguments take the default of the override that runs.
                 let Ok((fill, args)) = self.virtual_fill(&c, recv.ty, (def, slot), args, span)
                 else {
@@ -654,6 +656,10 @@ impl FnCx<'_, '_> {
             Ok(text) => return text,
             Err(recv) => recv,
         };
+        let recv = match self.union_field_call(recv, prop, args, span) {
+            Ok(call) => return call,
+            Err(recv) => recv,
+        };
         if crate::collect::exports::member_maybe_dropped(self.cx, recv.ty, &prop.name) {
             // The parser may have dropped its declaration (`Ctx::recovered`).
             for a in args {
@@ -712,7 +718,9 @@ impl FnCx<'_, '_> {
     /// Is `h` a read of a `Record` key (`r[k]`, `r.name`: `Record[RECORD_GET]`)?
     fn is_record_read(&self, h: &hir::Expr) -> bool {
         matches!(&h.kind, H::Call { callee: hir::Callee::Def(d, _), .. }
-            if self.cx.try_fn(*d).is_some_and(|f| f.name.ends_with(concat!("Record.", velt_common::std_key!(record_get)))))
+        if self.cx.try_fn(*d).is_some_and(|f| {
+            crate::record_traps::record_method(&f.name) == Some(velt_common::std_key!(record_get))
+        }))
     }
 
     /// Call a zero-argument method on a checked receiver (desugarings such as `entries()`).

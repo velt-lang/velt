@@ -220,6 +220,7 @@ impl FnLower<'_, '_> {
         if self.is_proxy(ty) {
             return self.proxy_set_body(data, ProxyKey::Str(key), v, ty);
         }
+        self.class_static_set(data, key, v, ty);
         if self.fn_props(ty) {
             return self.fn_prop_set(data, key, v, ty);
         }
@@ -270,6 +271,7 @@ impl FnLower<'_, '_> {
                 self.any_set_refuse(v, ST_UNSUPPORTED);
             } else {
                 self.refuse_kept_nothing(v, fty, false);
+                self.refuse_tested(v, ty, (name, fty));
                 let val = self.any_set_value(v, fty);
                 let fp = self.field_place(&vp, ty, i as u32);
                 let order = self.order_before_write(&fp, ty, i as u32);
@@ -383,19 +385,25 @@ impl FnLower<'_, '_> {
             }
             self.switch_to(next);
         }
+        if frozen.is_none() && self.cx.extras_slot(ty).is_none() {
+            return self.set_rest(data, key, v, ty);
+        }
         // A property `defineProperty` added (any_added_props.rs).
         if self.added_props() {
-            self.added_set(data, key, v, ty);
+            let after = self.read_only_end(ty);
+            let after = self.str_lit(&after);
+            let after = self.operand_addr(after, Ty::Agg(crate::vir::STR_AGG));
+            self.added_set((data, key, v), after);
         }
         // Nor is a key added to a frozen object.
         if self.cx.extras_slot(ty).is_none() {
             self.unless_frozen(&frozen, |s| s.any_set_refuse(v, ST_FROZEN_ADD));
         }
-        for name in OBJECT_PROTO {
-            let next = self.on_key(key, name);
-            self.any_set_refuse(v, ST_UNSUPPORTED);
-            self.switch_to(next);
-        }
+        self.any_set_proto(key, v);
+        let proto = OBJECT_PROTO.into_iter().filter(|n| *n != "__proto__");
+        let next = self.on_keys(key, proto);
+        self.any_set_refuse(v, ST_UNSUPPORTED);
+        self.switch_to(next);
         // A key the object has that its type lacks, or a new one, when its type keeps them
         // (extra_keys.rs); where it keeps none, the fixed shape's `TypeError` (#924).
         if self.cx.extras_slot(ty).is_some() {
@@ -559,6 +567,7 @@ impl FnLower<'_, '_> {
             let st = lw.direct_glue(Glue::AnySetIndex, ty, vec![arg(data), i, arg(v)]);
             lw.terminate(Terminator::Return(st));
         };
+        self.any_set_proto(key, v);
         let no_index = |lw: &mut Self| lw.any_set_refuse(v, ST_UNSUPPORTED);
         self.on_index_key(key, super::any_get_builtin::ARRAY_INDEX_MAX, at, no_index);
         self.any_set_refuse(v, ST_UNSUPPORTED);
@@ -578,7 +587,7 @@ impl FnLower<'_, '_> {
         let TyKind::Array(elem) = self.cx.kind(ty) else {
             // A number key names a field or a kept key of an object (any_index_key.rs), or none of
             // a fixed shape; other values come later.
-            let st = if self.plain_adt(ty).is_some() && self.prelude_record(ty).is_none() {
+            let st = if self.plain_adt(ty).is_some() {
                 self.any_index_as_key(Glue::AnySet, (data, i, v), ty);
                 let vp = self.any_value_place(data, ty);
                 let frozen = self.frozen_test(&vp, ty);

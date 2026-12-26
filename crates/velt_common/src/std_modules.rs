@@ -104,6 +104,8 @@ table! {
     lang_hooks_any_object => "lang/hooks/any_object",
     lang_hooks_any_sym => "lang/hooks/any_sym",
     lang_hooks_any_ops => "lang/hooks/any_ops",
+    lang_hooks_any_own => "lang/hooks/any_own",
+    lang_hooks_any_own_proxy => "lang/hooks/any_own_proxy",
     lang_hooks_any_promise => "lang/hooks/any_promise",
     lang_hooks_any_record => "lang/hooks/any_record",
     lang_hooks_any_string_patterns => "lang/hooks/any_string_patterns",
@@ -115,6 +117,7 @@ table! {
     lang_hooks_array_view => "lang/hooks/array_view",
     lang_hooks_async_iter => "lang/hooks/async_iter",
     lang_hooks_class_object => "lang/hooks/class_object",
+    lang_hooks_class_statics => "lang/hooks/class_statics",
     lang_hooks_cycles => "lang/hooks/cycles",
     lang_hooks_cycles_due => "lang/hooks/cycles_due",
     lang_hooks_deep_eq => "lang/hooks/deep_eq",
@@ -125,6 +128,7 @@ table! {
     lang_hooks_fn_props => "lang/hooks/fn_props",
     lang_hooks_added_props => "lang/hooks/added_props",
     lang_hooks_extra_keys => "lang/hooks/extra_keys",
+    lang_hooks_extra_into => "lang/hooks/extra_into",
     lang_hooks_timer_callback => "lang/hooks/timer_callback",
     lang_hooks_clock => "lang/hooks/clock",
     lang_hooks_date_zone_name => "lang/hooks/date_zone_name",
@@ -146,6 +150,7 @@ table! {
     lang_hooks_console_format_value => "lang/hooks/console_format_value",
     lang_hooks_inspect => "lang/hooks/inspect",
     lang_hooks_inspect_cycles => "lang/hooks/inspect_cycles",
+    lang_hooks_inspect_error => "lang/hooks/inspect_error",
     lang_hooks_inspect_layout => "lang/hooks/inspect_layout",
     lang_hooks_inspect_layout_text => "lang/hooks/inspect_layout_text",
     lang_hooks_inspect_quote => "lang/hooks/inspect_quote",
@@ -218,6 +223,7 @@ table! {
     lang_hooks_string_number => "lang/hooks/string_number",
     lang_hooks_syntax => "lang/hooks/syntax",
     lang_hooks_transfer => "lang/hooks/transfer",
+    lang_hooks_transfer_watch => "lang/hooks/transfer_watch",
     lang_hooks_tuple_elements => "lang/hooks/tuple_elements",
     lang_hooks_tuple_view => "lang/hooks/tuple_view",
     lang_hooks_uncaught => "lang/hooks/uncaught",
@@ -229,9 +235,11 @@ table! {
     lang_intrinsics => "lang/intrinsics",
     /// The compile-time decorators the compiler acts on (`@inline`, `@intrinsic`; #2203).
     lang_intrinsics_decorators => "lang/intrinsics/decorators",
+    lang_promise_aggregate_error => "lang/promise/aggregate_error",
     lang_proxy => "lang/proxy",
     lang_proxy_array => "lang/proxy/array",
     lang_proxy_array_apply => "lang/proxy/array_apply",
+    lang_proxy_collection => "lang/proxy/collection",
     lang_proxy_descriptor => "lang/proxy/descriptor",
     lang_proxy_keys => "lang/proxy/keys",
     lang_proxy_reflect => "lang/proxy/reflect",
@@ -470,15 +478,18 @@ pub const PROXY_ARRAY_METHODS: [&str; 18] = [
 /// call slot.
 pub const PROXY_FN_KEYS: [&str; 3] = ["call", "apply", "bind"];
 
-/// The standard library modules that call functions through `any` on their caller's behalf
+/// The standard library modules (and a function of one) that call functions through `any` on their
+/// caller's behalf
 /// (`callOn` for `o[k](...)`, a `ThisFn`'s `apply`, an object literal's method read as a value
 /// (`literalMethod`), `Reflect.set`'s write, which runs a setter, a
 /// callback of `then`, `catch` and `finally` on a promise held as `any`, a
 /// helper's `toArray()` for a spread of an `any`, a generator's `next()` and `return()` for a
-/// spread or an array pattern of one (or of another iterator), or for one a typed function returns, the callback or comparator of an array method run on a
-/// proxy, the accessors of an object literal whose keys are known at run time, the function
+/// spread or an array pattern of one (or of another iterator), or for one a typed function returns, the callback or
+/// comparator of an array method run on a proxy, those of the built-in methods of a value held as
+/// `any` (an array's, a `Map`'s and a `Set`'s, a string's `replace`), the accessors of an object literal whose keys are known at run time, the function
 /// `toJSON` an object of the program has as a member, the `[Symbol.iterator]()` of a class that
-/// extends `Set` for a loop over one held as `any`, the iterator method a proxy's trap gives):
+/// extends `Set` for a loop over one held as `any`, the iterator method a
+/// proxy's trap gives, the method of a `Map` or a `Set` a trap reads to bind it):
 /// their calls through `any` throw as a user module's do (sema `throws/any_calls.rs`, lowering's
 /// `any_threw.rs`), so the function's error reaches the caller.
 pub const ANY_CALL_MODULES: &[&str] = &[
@@ -492,12 +503,47 @@ pub const ANY_CALL_MODULES: &[&str] = &[
     "std/lang/hooks/any_promise",
     "std/lang/hooks/any_generators",
     "std/lang/hooks/any_generator_view",
+    "std/lang/hooks/any_array_methods",
+    "std/lang/hooks/any_array_sort",
+    "std/lang/hooks/any_methods",
+    "std/lang/hooks/any_string_patterns",
+    "std/collections/set::anySet_forEach",
     "std/lang/proxy/array_visit",
     "std/lang/proxy/array_order",
     "std/encoding/json/own_hook",
     "std/lang/hooks/proxy_literal",
     "std/lang/hooks/proxy_walk",
+    "std/lang/proxy/collection",
 ];
+
+/// Does the module, or the function, `name` call through `any` on its caller's behalf
+/// ([`ANY_CALL_MODULES`])?
+pub fn calls_any_for_caller(name: &str) -> bool {
+    names_one_of(ANY_CALL_MODULES, name)
+}
+
+/// Those of [`ANY_CALL_MODULES`] that are the built-in methods of a value held as `any`. The tables
+/// of an `any` name them, so a program that only holds such a value has them, and nothing but a
+/// call through `any` runs them: the call of the program is the one that counts.
+const ANY_BUILTIN_MODULES: &[&str] = &[
+    "std/lang/hooks/any_array_methods",
+    "std/lang/hooks/any_array_sort",
+    "std/lang/hooks/any_methods",
+    "std/lang/hooks/any_string_patterns",
+    "std/collections/set::anySet_forEach",
+];
+
+/// Is the module, or the function, `name` a built-in method of a value held as `any`
+/// ([`ANY_BUILTIN_MODULES`])?
+pub fn is_any_builtin(name: &str) -> bool {
+    names_one_of(ANY_BUILTIN_MODULES, name)
+}
+
+/// Is `name` one of `modules`, or an item of one?
+fn names_one_of(modules: &[&str], name: &str) -> bool {
+    let within = |rest: &str| rest.is_empty() || rest.starts_with("::");
+    (modules.iter()).any(|m| name.strip_prefix(m).is_some_and(within))
+}
 
 /// The standard library modules whose own `catch` takes a conversion's `TypeError`, as a user
 /// module's does (#4712; sema `note_cast_fault`, lowering's `type_error_routed`): the array

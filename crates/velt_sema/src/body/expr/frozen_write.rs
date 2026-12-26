@@ -27,6 +27,11 @@ impl FnCx<'_, '_> {
         prop: &ast::Ident,
         span: Span,
     ) {
+        if self.cx.object_impls.views.lost.contains(&span) {
+            let stop = self.lost_record_write(&prop.name, false, span);
+            self.call_temps.push(stop);
+            return;
+        }
         if !self.cx.frozen_checked(t) {
             return;
         }
@@ -105,6 +110,48 @@ impl FnCx<'_, '_> {
             kind: hir::StmtKind::Expr(guard),
             span,
         });
+    }
+
+    /// The `TypeError` that stops a write (or, `delete`, a delete) of field `name` of a copy of a
+    /// record (`crate::record_cast_views`), at `span`, as a frozen object's does.
+    pub(super) fn lost_record_write(&mut self, name: &str, delete: bool, span: Span) -> hir::Stmt {
+        self.cx
+            .demand_std(velt_common::std_module!(lang_hooks_frozen));
+        let unit = self.cx.ty.unit;
+        let does = match delete {
+            true => "delete",
+            false => "assign to",
+        };
+        let name = self.cx.shown_name(name);
+        let said = format!("Cannot {does} '{name}': the record cast to this type would not see it (not supported yet)");
+        let said = ty::Str::of(self.str_lit(&said, span));
+        let stop = hooks::write_refused(said).emit_fault(self, unit, span);
+        hir::Stmt {
+            kind: hir::StmtKind::Expr(stop),
+            span,
+        }
+    }
+
+    /// `h`, a cast of a record: where it would make a copy the program could tell from the record
+    /// (`Views::stopped`), the `TypeError` a value of another type gets.
+    pub(super) fn stopped_record_cast(&mut self, h: hir::Expr) -> hir::Expr {
+        let hir::ExprKind::Call { args, .. } = &h.kind else {
+            return h;
+        };
+        let at = args.first().map(|a| a.span);
+        if !at.is_some_and(|at| self.cx.object_impls.views.record_stopped.contains(&at)) {
+            return h;
+        }
+        self.cx
+            .demand_std(velt_common::std_module!(lang_hooks_frozen));
+        let (unit, span) = (self.cx.ty.unit, h.span);
+        let t = self.cx.ty.opt_payload(h.ty).unwrap_or(h.ty);
+        let shown = self.cx.display(t);
+        let article = super::iface_notes::article(&shown);
+        let said = format!("the value is not {article} {shown} (it is an object)");
+        let said = ty::Str::of(self.str_lit(&said, span));
+        let kind = hir::StmtKind::Expr(hooks::write_refused(said).emit_fault(self, unit, span));
+        self.with_lets(vec![hir::Stmt { kind, span }], h)
     }
 
     /// Before `delete object.name` of an optional field: the test of the mark of `object` (a value
@@ -211,6 +258,11 @@ fn take_guard(stmts: &mut Vec<hir::Stmt>, at: Span) -> Option<hir::Stmt> {
                     ..
                 }
             ),
+            // `lost_record_write`.
+            H::Call {
+                callee: Callee::Def(..),
+                ..
+            } => true,
             _ => false,
         },
         _ => false,

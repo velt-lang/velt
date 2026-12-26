@@ -44,8 +44,13 @@ pub(crate) fn param_defaults(cx: &mut Ctx, d: DefId) {
             return;
         }
     }
+    let source = cx.fn_info(d).source.get();
+    if !source.is_some_and(|s| fn_sig_ast(s).params.iter().any(|p| p.default.is_some())) {
+        return;
+    }
     cx.defaults_open.push((d, cx.adding));
-    super::recheck::made_once(cx, |cx| check_param_defaults(cx, d));
+    let what = super::recheck::once_done::Once::Params(d);
+    super::recheck::once_done::check(cx, what, |cx| check_param_defaults(cx, d));
     cx.defaults_open.pop();
 }
 
@@ -419,17 +424,27 @@ impl super::FnCx<'_, '_> {
                 }
                 None => (ty, self.expr_coerce(e, ty, Want::Move), param()),
             };
-            // No `undefined` is left where the default isn't taken.
-            self.push_scope();
-            if let Some(l) = self.named_local(&value) {
-                match self.cx.ty.nothing_of(param_ty) {
-                    Some(Nothing::Both) => self.narrow(&Fact::Excludes(l, Nothing::Undefined)),
-                    Some(Nothing::Undefined) if ty != param_ty => self.narrow(&Fact::NonNull(l)),
-                    _ => {}
+            let els = match self.present_param(name, ty) {
+                Some(h) => h,
+                None => {
+                    // No `undefined` is left where the default isn't taken.
+                    self.push_scope();
+                    if let Some(l) = self.named_local(&value) {
+                        match self.cx.ty.nothing_of(param_ty) {
+                            Some(Nothing::Both) => {
+                                self.narrow(&Fact::Excludes(l, Nothing::Undefined))
+                            }
+                            Some(Nothing::Undefined) if ty != param_ty => {
+                                self.narrow(&Fact::NonNull(l))
+                            }
+                            _ => {}
+                        }
+                    }
+                    let h = self.expr_coerce(&value, ty, Want::Move);
+                    self.pop_scope();
+                    h
                 }
-            }
-            let els = self.expr_coerce(&value, ty, Want::Move);
-            self.pop_scope();
+            };
             let pick = crate::hir::ExprKind::If {
                 cond: Box::new(cond),
                 then: Box::new(then),
@@ -455,6 +470,30 @@ impl super::FnCx<'_, '_> {
 }
 
 impl super::FnCx<'_, '_> {
+    /// The parameter `name`, a `T | undefined`, as the `T` `ty` where a `T` may hold a `null` in a
+    /// member of its union (`x: OneOrMore<string | null> = "a"`): its own `undefined` is ruled
+    /// out, the `null` is a value, which a `!` of the type written out would refuse. `None` for
+    /// any other.
+    fn present_param(&mut self, name: &ast::Ident, ty: TyId) -> Option<crate::hir::Expr> {
+        self.flat_type(ty, name.span)?;
+        let l = *self.f.scopes.last()?.names.get(&name.name)?;
+        let own = self.local_ty(l);
+        // (Of a `T | null | undefined` the `null` stays, which this would drop too.)
+        let only = self.cx.ty.nothing_of(own) == Some(Nothing::Undefined);
+        if !only || without_undefined(self.cx, own) != Some(ty) {
+            return None;
+        }
+        let read = crate::hir::ExprKind::Local(l, crate::hir::UseMode::Move);
+        let read = self.mk(read, own, name.span);
+        Some(self.non_null_present(
+            read,
+            "a passed parameter is present",
+            None,
+            false,
+            name.span,
+        ))
+    }
+
     /// Is default `e` a choice (`a ? 1 : 2`) whose value is never `undefined`? Checked against a
     /// `T | undefined` it has that type whatever its branches are.
     fn present_choice(&mut self, e: &ast::Expr) -> bool {
@@ -517,20 +556,35 @@ pub(crate) fn untyped_param(cx: &mut Ctx, module: usize, e: &ast::Expr) -> TyId 
     }
 }
 
-pub(super) fn iface_defaults(cx: &mut Ctx, from: u32) {
+/// The defaults of the interfaces' methods, of the definitions from `from` on: the `undefined` of
+/// each parameter a call may leave out (`from?: usize`). Right after the definitions are
+/// collected: from then on any step may check a body for its result (a field's inferred type, a
+/// decorator, a module constant, a class's field), and a call in it through an interface needs them.
+pub(crate) fn iface_defaults(cx: &mut Ctx, from: u32) {
+    fill_iface_defaults(cx, from, false);
+}
+
+/// [`iface_defaults`] before a signature asks for the result of a function (`ReturnType<typeof
+/// f>`), whose body is checked while signatures are collected: those of optional
+/// and rest parameters.
+pub(crate) fn iface_defaults_before_bodies(cx: &mut Ctx, from: u32) {
+    fill_iface_defaults(cx, from, true);
+}
+
+fn fill_iface_defaults(cx: &mut Ctx, from: u32, before_bodies: bool) {
     let ifaces: Vec<DefId> = (from..cx.info.len() as u32)
         .map(DefId)
         .filter(|d| cx.iface(*d).is_some_and(|i| i.decl.is_some()))
         .collect();
     for &d in &ifaces {
-        own_iface_defaults(cx, d);
+        own_iface_defaults(cx, d, before_bodies);
     }
     for &d in &ifaces {
         inherited_iface_defaults(cx, d);
     }
 }
 
-fn own_iface_defaults(cx: &mut Ctx, d: DefId) {
+fn own_iface_defaults(cx: &mut Ctx, d: DefId, before_bodies: bool) {
     let i = cx.iface(d).expect("ICE: iface");
     let (decl, module, qual) = (
         i.decl.get().expect("ICE: decl"),
@@ -549,10 +603,13 @@ fn own_iface_defaults(cx: &mut Ctx, d: DefId) {
         };
         for (k, p) in m.sig.params.iter().enumerate() {
             let Some(e) = &p.default else { continue };
+            if before_bodies && !(p.optional || p.rest) {
+                continue;
+            }
             // A signature reported as an overload the method can't hold has parameters of its
-            // own (`collect::sigs`).
+            // own (`collect::sigs`). One with its default was filled before the bodies.
             let held = cx.iface(d).expect("ICE: iface").methods[slot].params.get(k);
-            let Some(ty) = held.map(|p| p.ty) else {
+            let Some(ty) = held.filter(|p| p.default.is_none()).map(|p| p.ty) else {
                 continue;
             };
             let fname = format!("{qual}.{key}");

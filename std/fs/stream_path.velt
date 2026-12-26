@@ -10,6 +10,6 @@ export function streamPath(path: string): string {
 }
 
 /** The runtime's error `e` for opening `opened` (`streamPath(path)`), as it is. */
-export function streamError(e: IoError, opened: string, path: string): IoError {
-  return e;
+export function streamError(e: Error, opened: string, path: string): IoError {
+  return e instanceof IoError ? e : new IoError("EIO", e.message);
 }

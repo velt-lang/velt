@@ -35,8 +35,23 @@ fn value_def(work: &Work) -> Option<(DefId, bool)> {
         | Work::ByMode(w)
         | Work::Deferred(w) => value_def(w),
         Work::Thunk(ThunkKind::Env(_), d, _) => Some((*d, true)),
-        Work::Fn(d, _) | Work::Frozen(d, _, _, _, _) => Some((*d, false)),
+        Work::Thunk(ThunkKind::Closure(_), d, _) | Work::Fn(d, _) | Work::Frozen(d, _, _, _, _) => {
+            Some((*d, false))
+        }
         _ => None,
+    }
+}
+
+/// The type arguments of the function whose code `work` is ([`value_def`]).
+fn value_args(work: &Work) -> &[TyId] {
+    match work {
+        Work::Checked(w)
+        | Work::Read(w)
+        | Work::ReadOwn(w)
+        | Work::ByMode(w)
+        | Work::Deferred(w) => value_args(w),
+        Work::Thunk(_, _, args) | Work::Fn(_, args) | Work::Frozen(_, args, ..) => args,
+        _ => &[],
     }
 }
 
@@ -54,7 +69,7 @@ impl Cx<'_> {
     }
 
     /// The glue `g` of type `ty`, built last.
-    fn fn_table_of(&mut self, g: Glue, ty: TyId) -> FuncId {
+    pub(super) fn fn_table_of(&mut self, g: Glue, ty: TyId) -> FuncId {
         let work = Work::Glue(g, ty);
         if let Some(&f) = self.work_map.get(&work) {
             return f;
@@ -74,22 +89,30 @@ impl Cx<'_> {
     }
 
     /// The functions that give the default of parameter `i`, of type `ty`, of the arrows that
-    /// have one a call through `any` fills in (`Program::arrow_defaults`), each with its arrow.
-    fn arrow_defaults(&mut self, i: u32, ty: TyId) -> Vec<(Span, DefId)> {
-        let all = self.hir.arrow_defaults().all();
-        let ty = self.canon(ty);
-        (all.iter().filter(|(_, k, _)| *k == i))
-            .filter(|(.., e)| {
-                let ret = self.fn_def(*e).ret;
-                self.canon(ret) == ty
-            })
-            .map(|&(at, _, e)| (at, e))
-            .collect()
+    /// have one a call through `any` fills in (`Program::arrow_defaults`). Not where the arrows are:
+    /// a line added above one is no other answer.
+    pub(super) fn arrow_defaults(&mut self, i: u32, ty: TyId) -> Vec<DefId> {
+        super::record::answer("arrow_defaults", (i, ty), |o| {
+            let all = self.hir.arrow_defaults().all(o);
+            let ty = self.canon(ty);
+            (all.iter().filter(|(_, k, _)| *k == i))
+                .filter(|(.., e)| {
+                    let ret = self.fn_def(*e).ret;
+                    self.canon(ret) == ty
+                })
+                .map(|&(.., e)| e)
+                .collect()
+        })
     }
 
-    /// The code of each function that is the value of an arrow of `arrows` or stands for one, with
-    /// that one's place in it, in a fixed order.
-    fn arrow_codes(&self, arrows: &[(Span, DefId)]) -> Vec<(FuncId, usize)> {
+    /// The code of each function that is the value of an arrow with a default of `defaults` or
+    /// stands for one, with that one's place in it, in a fixed order. Which arrows are values
+    /// somewhere is the program's to say.
+    fn arrow_codes(&self, defaults: &[DefId]) -> Vec<(FuncId, usize)> {
+        let o = super::record::never_kept("the arrows that are values");
+        let all = self.hir.arrow_defaults().all(o);
+        let place = |e: &DefId| all.iter().find(|a| a.2 == *e).map(|a| a.0);
+        let arrows: Vec<Option<Span>> = defaults.iter().map(place).collect();
         let mut out = vec![];
         for (work, &fid) in &self.work_map {
             let Some((mut d, thunk)) = value_def(work) else {
@@ -100,7 +123,7 @@ impl Cx<'_> {
                 if !thunk && f.captures.is_empty() {
                     break;
                 }
-                if let Some(k) = arrows.iter().position(|(at, _)| *at == f.span) {
+                if let Some(k) = arrows.iter().position(|at| *at == Some(f.span)) {
                     out.push((fid, k));
                     break;
                 }
@@ -111,6 +134,43 @@ impl Cx<'_> {
             }
         }
         out.sort_by_key(|e| e.0 .0);
+        out
+    }
+
+    /// The code of each function that may be a value and takes another type than a function of the
+    /// parameters `params` (never_seen.rs), in a fixed order. A class where another class is
+    /// expected is no other type: a function that takes the base class is one that takes the
+    /// subclass.
+    pub(super) fn codes_taking_values(&mut self, params: &[TyId]) -> Vec<FuncId> {
+        let values: Vec<(FuncId, DefId, Vec<TyId>, bool)> = (self.work_map.iter())
+            .filter_map(|(work, &fid)| {
+                let (d, thunk) = value_def(work)?;
+                Some((fid, d, value_args(work).to_vec(), thunk))
+            })
+            .collect();
+        let mut out = vec![];
+        for (fid, d, targs, thunk) in values {
+            let hir::Def::Fn(f) = self.hir.def(d) else {
+                continue;
+            };
+            if !thunk && f.captures.is_empty() {
+                continue;
+            }
+            let before = f.captures.len() + usize::from(f.self_ty.is_some());
+            let own = &f.params[before.min(f.params.len())..];
+            let tys: Vec<TyId> = own.iter().map(|p| p.ty).collect();
+            let takes = (params.iter().zip(tys)).any(|(&p, t)| {
+                let (t, p) = (self.subst(t, &targs), self.canon(p));
+                self.canon(t) != p && !(self.is_class(t) && self.is_class(p))
+            });
+            if takes {
+                out.push(fid);
+            }
+        }
+        out.sort_by(|a, b| {
+            let symbol = |f: &FuncId| self.funcs[f.0 as usize].as_ref().map(|f| f.symbol.as_str());
+            (symbol(a), a.0).cmp(&(symbol(b), b.0))
+        });
         out
     }
 
@@ -259,6 +319,7 @@ impl FnLower<'_, '_> {
         // A class object: one closure type for every class, whose code says nothing of the
         // class; its `name` is read from the text it prints, its `length` stops as before (#924).
         if let Some(tag) = self.cx.class_object_tag(ty) {
+            self.class_static_get(data, key, out, ty);
             return self.class_object_name(data, key, out, ty, tag);
         }
         let vp = self.any_value_place(data, ty);
@@ -278,7 +339,7 @@ impl FnLower<'_, '_> {
 
     /// `name` of the class object in `data` (of type `ty`, tag `tag`: `class_object_tag`), as
     /// Node gives it: `Number` for the `Number` kind's; otherwise the capture `name` of the
-    /// closure the hook `classObject` (or `classObjectStatics`) made (std/lang/hooks/
+    /// closure the hook `classObject` (or one like it, `class_maker`) made (std/lang/hooks/
     /// class_object.velt), which velt_sema gives each class's name.
     fn class_object_name(
         &mut self,
@@ -288,11 +349,7 @@ impl FnLower<'_, '_> {
         ty: TyId,
         tag: TyId,
     ) {
-        let maker = match self.cx.kind(tag) {
-            TyKind::Float(_) => None,
-            TyKind::Bool => Some(velt_common::std_hook!(class_object_statics)),
-            _ => Some(velt_common::std_hook!(class_object)),
-        };
+        let maker = self.class_maker(tag);
         let field = match maker {
             Some(m) => match self.prelude_closure(m) {
                 Some(d) => match self.capture_field(d, "name") {
@@ -321,7 +378,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The field of closure `def`'s environment that holds its capture `name`.
-    fn capture_field(&self, def: DefId, name: &str) -> Option<u32> {
+    pub(in crate::lower) fn capture_field(&self, def: DefId, name: &str) -> Option<u32> {
         let f = self.cx.fn_def(def);
         let k = (f.captures.iter()).position(|c| f.body.locals[c.inner.0 as usize].name == name)?;
         Some(self.cx.env_header(def) + k as u32)
@@ -389,7 +446,7 @@ impl FnLower<'_, '_> {
                 .collect(),
             default: none,
         });
-        for (b, (_, e)) in cases.into_iter().zip(defaults) {
+        for (b, e) in cases.into_iter().zip(defaults) {
             self.switch_to(b);
             // What it throws is reported as uncaught (sema has the arrow apply one that throws).
             self.push_scope(ScopeKind::Uncaught);
@@ -419,7 +476,7 @@ impl FnLower<'_, '_> {
 
     /// The block for code `code` equal to `f`'s (the current block when it is), the other
     /// returned.
-    fn on_code(&mut self, code: vir::Local, f: FuncId) -> vir::BlockId {
+    pub(super) fn on_code(&mut self, code: vir::Local, f: FuncId) -> vir::BlockId {
         let same = Rvalue::Binary(BinOp::Eq, Operand::Copy(Place::local(code)), cfunc(f));
         let same = self.rvalue_temp(Ty::Bool, same);
         let (yes, no) = (self.new_block(), self.new_block());

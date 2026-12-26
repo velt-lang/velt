@@ -1,0 +1,326 @@
+// velt/lang/hooks (internal): the counted blocks the cycle collector looks through (cycles_collect.
+// velt, cycles_steps.velt, cycles_group.velt; docs/internals/design/cycles.md "Blocks"): shared
+// arrays and objects of object types. They are of no tracked class: no slot, no set, no descriptor,
+// only an entry in the program's table that says so (`BLOCK`, cycles_table.velt). Trace glue reports
+// each with its own trace glue, which is all a collection needs to count what it holds.
+//
+// A collection keeps them in a table of its own, by address, made when it reaches the first one: an
+// entry has the block, its trace glue and its references that are not accounted for. Entries never
+// move: they are in chunks, and the table holds their addresses. A block that is met is traced
+// once, after the object that led to it (`traceBlocks`), so a chain of blocks takes no stack.
+//
+// A block is never freed by the collection. The garbage objects that hold it release it as their
+// fields drop, and its last release frees it.
+//
+// Each function takes the address of the word that holds the table (0: none yet).
+
+import { addressCall3, fnAddress, noInline } from "velt/lang/intrinsics";
+import {
+  RC_COUNT,
+  RC_FROZEN,
+  RC_GATED,
+  RC_IMMORTAL,
+  RC_WEAK,
+  alloc,
+  free,
+  ld,
+  ld64,
+  slotOf,
+  st,
+  vat,
+  vecPop,
+  vlen,
+  vpush,
+} from "./weak_mem";
+import { BLOCK, D_HIDES, D_TRACE, D_UNSEEN, descOf } from "./cycles_table";
+import { numberOf, setOfSlot, slotAt } from "./cycles_slots";
+
+// An entry:
+const E_OBJ: usize = 0;
+const E_TRACE: usize = 8;
+/** the references not accounted for, or `LIVE`; */
+const E_REFS: usize = 16;
+/** 1 + the candidate whose group it is in (cycles_steps.velt LINK; 0: none yet). */
+const E_GROUP: usize = 24;
+const ENTRY: usize = 32;
+
+/** The table: buckets (a power of two of them), entries, the last chunk, its used entries, */
+const B_AT: usize = 0;
+const B_CAP: usize = 8;
+const B_N: usize = 16;
+const B_CHUNK: usize = 24;
+const B_USED: usize = 32;
+/** and what to trace: entries, and blocks with no entry (their trace glue, then block + `ALONE`). */
+const B_STACK: usize = 40;
+const B: usize = 48;
+
+/** A chunk: the chunk before it, then its entries. */
+const PER_CHUNK: usize = 127;
+const CHUNK: usize = 8 + 127 * 32;
+const FIRST_CAP: usize = 64;
+const ALONE: usize = 1;
+
+/** An entry found live, and the most references one counts. */
+const LIVE: usize = 0xffff_ffff;
+const MOST: usize = 0xffff_fff0;
+
+/**
+ * Is the reference just met the only one to block `o`? Then it is as good as a part of what refers
+ * to it: it has no entry, and is traced each time it is met. Only where the program doesn't run
+ * between two meetings (cycles_collect.velt).
+ */
+export function blockAlone(word: usize, o: usize, t: usize): bool {
+  if (ld64(o - 8) !== 1) {
+    return false;
+  }
+  if (ld(word) === 0) {
+    st(word, newTable());
+  }
+  const b = ld(word);
+  toTrace(b, t);
+  toTrace(b, o | ALONE);
+  return true;
+}
+
+/** One reference to block `o`, with trace glue `t`, is accounted for; met first, it is traced. */
+export function blockLess(word: usize, o: usize, t: usize): void {
+  if (ld(word) === 0) {
+    st(word, newTable());
+  }
+  const b = ld(word);
+  let e = entryOf(b, o);
+  if (e === 0) {
+    const w = ld64(o - 8);
+    const k = w & RC_COUNT;
+    if ((w & (RC_WEAK | RC_GATED | RC_FROZEN)) !== 0 || k >= RC_IMMORTAL) {
+      // Left out, so what it holds stays referenced from outside.
+      return;
+    }
+    e = add(b, o, t, k > (MOST as u64) ? MOST : (k as usize));
+    toTrace(b, e);
+  }
+  const r = ld(e + E_REFS);
+  if (r !== 0 && r !== LIVE) {
+    st(e + E_REFS, r - 1);
+  }
+}
+
+/** Block `o` is reached from a live object: it is live, and traced if it wasn't. */
+export function blockLive(word: usize, o: usize): void {
+  const e = ld(word) === 0 ? 0 : entryOf(ld(word), o);
+  if (e !== 0 && ld(e + E_REFS) !== LIVE) {
+    st(e + E_REFS, LIVE);
+    toTrace(ld(word), e);
+  }
+}
+
+/** `blockLive` of block `o` if it is referenced from outside. */
+export function blockHeld(word: usize, o: usize): void {
+  const e = ld(word) === 0 ? 0 : entryOf(ld(word), o);
+  if (e !== 0 && ld(e + E_REFS) !== 0) {
+    blockLive(word, o);
+  }
+}
+
+/** `blockLive` of every block referenced from outside. */
+export function blocksHeld(word: usize): void {
+  const b = ld(word);
+  if (b === 0) {
+    return;
+  }
+  let end = ld(b + B_USED);
+  let ch = ld(b + B_CHUNK);
+  while (ch !== 0) {
+    for (let i: usize = 0; i < end; i++) {
+      const e = ch + 8 + i * ENTRY;
+      const r = ld(e + E_REFS);
+      if (r !== 0 && r !== LIVE) {
+        st(e + E_REFS, LIVE);
+        toTrace(b, e);
+      }
+    }
+    end = PER_CHUNK;
+    ch = ld(ch);
+  }
+}
+
+/**
+ * Block `o`, no live one, is of the group of candidate `i`: the candidate whose group it is in
+ * already, or `i`, and then it is traced.
+ */
+export function blockGroup(word: usize, o: usize, i: usize): usize {
+  const e = ld(word) === 0 ? 0 : entryOf(ld(word), o);
+  if (e === 0 || ld(e + E_REFS) === LIVE) {
+    return i;
+  }
+  const g = ld(e + E_GROUP);
+  if (g !== 0) {
+    return g - 1;
+  }
+  st(e + E_GROUP, i + 1);
+  toTrace(ld(word), e);
+  return i;
+}
+
+/** Runs the trace glue of the blocks that were met and not traced since, with `visit` and `ctx`. */
+export function traceBlocks(word: usize, visit: usize, ctx: usize): void {
+  const b = ld(word);
+  if (b === 0) {
+    return;
+  }
+  while (vlen(ld(b + B_STACK)) !== 0) {
+    const e = vecPop(b + B_STACK);
+    const alone = (e & ALONE) !== 0;
+    const o = alone ? e - ALONE : ld(e + E_OBJ);
+    const t = alone ? vecPop(b + B_STACK) : ld(e + E_TRACE);
+    // SAFETY: the block's own trace glue; an object that is alive referred to it just now.
+    unsafe {
+      addressCall3(t, o, visit, ctx);
+    }
+  }
+}
+
+/** Frees the table; the blocks stay. */
+export function dropBlocks(word: usize): void {
+  const b = ld(word);
+  if (b === 0) {
+    return;
+  }
+  st(word, 0);
+  let ch = ld(b + B_CHUNK);
+  while (ch !== 0) {
+    const before = ld(ch);
+    free(ch);
+    ch = before;
+  }
+  if (ld(b + B_STACK) !== 0) {
+    free(ld(b + B_STACK));
+  }
+  free(ld(b + B_AT));
+  free(b);
+}
+
+function newTable(): usize {
+  const b = alloc(B);
+  st(b + B_AT, alloc(FIRST_CAP * 8));
+  st(b + B_CAP, FIRST_CAP);
+  st(b + B_USED, PER_CHUNK);
+  return b;
+}
+
+function toTrace(b: usize, e: usize): void {
+  st(b + B_STACK, vpush(ld(b + B_STACK), e));
+}
+
+/** The bucket of `at` (of `cap`) that holds block `o`, or the empty one it goes to. */
+function bucketOf(at: usize, cap: usize, o: usize): usize {
+  let i = slotOf(o, cap);
+  while (true) {
+    const e = ld(at + i * 8);
+    if (e === 0 || ld(e + E_OBJ) === o) {
+      return at + i * 8;
+    }
+    i = (i + 1) & (cap - 1);
+  }
+}
+
+/** The entry of block `o`, or 0. */
+function entryOf(b: usize, o: usize): usize {
+  return ld(bucketOf(ld(b + B_AT), ld(b + B_CAP), o));
+}
+
+function grow(b: usize): void {
+  const cap = ld(b + B_CAP);
+  const old = ld(b + B_AT);
+  const at = alloc(cap * 16);
+  for (let i: usize = 0; i < cap; i++) {
+    const e = ld(old + i * 8);
+    if (e !== 0) {
+      st(bucketOf(at, cap * 2, ld(e + E_OBJ)), e);
+    }
+  }
+  free(old);
+  st(b + B_AT, at);
+  st(b + B_CAP, cap * 2);
+}
+
+/** Adds block `o`, which has no entry, with `refs` references. */
+function add(b: usize, o: usize, t: usize, refs: usize): usize {
+  if ((ld(b + B_N) + 1) * 2 > ld(b + B_CAP)) {
+    grow(b);
+  }
+  let used = ld(b + B_USED);
+  if (used === PER_CHUNK) {
+    const ch = alloc(CHUNK);
+    st(ch, ld(b + B_CHUNK));
+    st(b + B_CHUNK, ch);
+    used = 0;
+  }
+  const e = ld(b + B_CHUNK) + 8 + used * ENTRY;
+  st(b + B_USED, used + 1);
+  st(b + B_N, ld(b + B_N) + 1);
+  st(e + E_OBJ, o);
+  st(e + E_TRACE, t);
+  st(e + E_REFS, refs);
+  st(e + E_GROUP, 0);
+  st(bucketOf(ld(b + B_AT), ld(b + B_CAP), o), e);
+  return e;
+}
+
+// `inBlock`'s question, passed to trace glue: the set, and the answer.
+const Q_SET: usize = 0;
+const Q_FOUND: usize = 8;
+
+/**
+ * Does one of the `n` objects of `dead` (pairs: object, descriptor) refer to a block that refers to
+ * objects of `set`, or to another block, or may it hold references its trace glue does not report?
+ * Asked once a member is found live.
+ */
+@noInline
+export function inBlock(set: usize, dead: usize, n: usize): bool {
+  const q = alloc(16);
+  st(q + Q_SET, set);
+  for (let j: usize = 0; j < n; j++) {
+    const d = vat(dead, j * 2 + 1);
+    if ((ld(d + D_HIDES) & D_UNSEEN) !== 0) {
+      st(q + Q_FOUND, 1);
+      break;
+    }
+    const t = ld(d + D_TRACE);
+    if (t !== 0) {
+      // SAFETY: the object's trace glue; every member is alive.
+      unsafe {
+        addressCall3(t, vat(dead, j * 2), fnAddress(seekBlock), q);
+      }
+    }
+  }
+  const found = ld(q + Q_FOUND) !== 0;
+  free(q);
+  return found;
+}
+
+/** `inBlock`'s visit of what a member refers to: a block is looked into. */
+function seekBlock(ctx: u64, child: u64, t: u64): void {
+  if (child !== 0 && t !== 0 && descOf(t as usize) <= BLOCK) {
+    // SAFETY: a block's own trace glue, called with it.
+    unsafe {
+      addressCall3(t as usize, child as usize, fnAddress(seekInBlock), ctx as usize);
+    }
+  }
+}
+
+/** `inBlock`'s visit of what a block refers to. */
+function seekInBlock(ctx: u64, child: u64, t: u64): void {
+  if (child === 0 || t === 0) {
+    return;
+  }
+  const q = ctx as usize;
+  if (descOf(t as usize) <= BLOCK) {
+    st(q + Q_FOUND, 1);
+    return;
+  }
+  const n = numberOf(child as usize);
+  if (n !== 0 && setOfSlot(slotAt(n), n) === ld(q + Q_SET)) {
+    st(q + Q_FOUND, 1);
+  }
+}

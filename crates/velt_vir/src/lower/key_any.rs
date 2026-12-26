@@ -65,7 +65,8 @@ impl FnLower<'_, '_> {
         let routes = self.proxy_routes;
         if routes {
             if let Some((_, r)) = self.proxy_method_ready(name) {
-                if r.throws.is_some() && !self.trap_error_goes(r.throws) {
+                let refused = name == velt_common::std_key!(proxy_set) && self.refusal_goes();
+                if r.throws.is_some() && !refused && !self.trap_error_goes(r.throws) {
                     self.proxy_routes = false;
                 }
             }

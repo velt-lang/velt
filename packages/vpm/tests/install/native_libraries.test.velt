@@ -22,7 +22,7 @@ const FOR_WINDOWS: InstallOptions = { ...PLAIN, target: WINDOWS };
 const VAR: string = "VELT_NATIVE_FROM_SOURCE";
 
 /** A registry with `db` 1.0.0 for Linux and macOS, and an app that uses it. */
-async function world(): Promise<World, Error> {
+async function world(): Promise<World> throws Error {
   removeEnv(VAR);
   const w = new World();
   const bundles = new Map([

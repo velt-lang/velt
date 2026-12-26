@@ -1,0 +1,24 @@
+// Only the object the closure changes is still used here, not the closure; a weak reference to it
+// is no use of it.
+async function use(p: Promise<number, any>): Promise<void> {
+  try {
+    await p;
+  } catch (e) {
+    await (e as any)();
+  }
+}
+
+function reject(o: { n: number }): Promise<number> {
+  return Promise.reject<number>((async (): Promise<void> => {
+    o.n += 1;
+  }) as any);
+}
+
+async function main(): Promise<void> {
+  const o = { n: 0 };
+  const weak = new WeakRef(o);
+  await spawn(use(reject(o)));
+  o.n += 1;
+  console.log(o.n, weak.deref() === o);
+}
+await main();

@@ -18,6 +18,7 @@ impl FnCx<'_, '_> {
             self.note_trusted_read(l, span);
         }
         let ty = self.local_ty(l);
+        self.note_pair_read(l);
         if let Some(h) = self.cast_null_read(l, want, span) {
             return h;
         }
@@ -140,10 +141,10 @@ impl FnCx<'_, '_> {
                 return self.downcast_narrowed(l, e);
             }
         }
-        if let (Some((variant, m)), None) = (member, payload) {
+        if let Some(member) = member {
             // A checked copy of a `typeof`-narrowed field (`checked_copies`).
             if self.is_checked_copy(l) {
-                return self.checked_member_read(l, variant, m, span);
+                return self.checked_member_read(l, e, member, span);
             }
         }
         if let Some((variant, m)) = member {
@@ -240,6 +241,9 @@ impl FnCx<'_, '_> {
         if e.ty == target {
             // `instanceof` of a generic class on an `any`: it stays an `any`.
             return e;
+        }
+        if self.cx.dynamic(e.ty).is_some() && self.converts_as_cast(target) {
+            return self.guarded_as_cast(e, target);
         }
         if self.cx.dynamic(e.ty).is_some() && self.cx.class_of(target).is_none() {
             // `typeof x === "number"` on an `any`: the value it holds, checked (crate::any).

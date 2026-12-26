@@ -96,7 +96,7 @@ export class Fetched {
   }
 
   /** The whole body, decoded. */
-  async bytes(): Promise<u8[], IoError | AbortError> {
+  async bytes(): Promise<u8[]> throws IoError | AbortError {
     this.claim();
     const codings = this.codings;
     if (codings == null) {
@@ -116,7 +116,7 @@ export class Fetched {
   }
 
   /** The whole body as text: UTF-8, invalid bytes as U+FFFD, a byte order mark dropped. */
-  async text(): Promise<string, IoError | AbortError> {
+  async text(): Promise<string> throws IoError | AbortError {
     const codings = this.codings;
     if (this.reader == null && this.h2 == null && codings != null && codings.length == 0) {
       // The body is in the read buffer: decoded from there, without a copy.
@@ -128,7 +128,7 @@ export class Fetched {
   }
 
   /** The next decoded piece of the body (at most 64 KiB); `[]` once it is complete. */
-  async chunk(): Promise<u8[], IoError | AbortError> {
+  async chunk(): Promise<u8[]> throws IoError | AbortError {
     if (!this.used) {
       this.claim();
     }
@@ -168,7 +168,7 @@ export class Fetched {
   }
 
   /** The next piece of the body as received; `[]` once it is complete. */
-  private async raw(): Promise<u8[], IoError | AbortError> {
+  private async raw(): Promise<u8[]> throws IoError | AbortError {
     const reader = this.reader;
     if (reader != null) {
       return await reader.next(CHUNK);

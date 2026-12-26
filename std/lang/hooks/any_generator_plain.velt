@@ -4,13 +4,13 @@
 // program as an error nothing catches: this module's calls through `any` are not the program's
 // (`velt_common::std_modules::ANY_CALL_MODULES`), so such an error is reported where it leaves one.
 
-import { closeAny, closeAnyAsync } from "velt/lang/hooks/any_generator_view";
+import { closeAnyAsync } from "velt/lang/hooks/any_generator_view";
 import { generatorClosing } from "velt/lang/intrinsics";
 
 /** The values of the generator `g`, each converted to `T`. */
 export function* anyGeneratorPlain<T>(g: any): Generator<T> {
   if (generatorClosing()) {
-    closeAny(g);
+    g.return();
     return;
   }
   try {
@@ -23,7 +23,7 @@ export function* anyGeneratorPlain<T>(g: any): Generator<T> {
     }
   } finally {
     if (generatorClosing()) {
-      closeAny(g);
+      g.return();
     }
   }
 }
@@ -69,6 +69,6 @@ function uncaught(e: unknown) {
   const p = rejectWith(e);
 }
 
-async function rejectWith(e: unknown): Promise<void, unknown> {
+async function rejectWith(e: unknown): Promise<void> throws unknown {
   throw e;
 }

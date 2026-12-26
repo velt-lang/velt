@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use crate::{PackageResolver, StdAstCache};
+use crate::{EditRoom, PackageResolver, StdAstCache};
 
 /// Inputs of [`crate::load_program`] besides the root path.
 #[derive(Default)]
@@ -51,11 +51,12 @@ pub struct LoadOptions<'a> {
     /// ON_DEMAND_MODULES`) to [`crate::load_more`]. Without it (a caller that gives the check no
     /// load callback, and `VELT_EAGER_STD=1`) they are loaded up front, after everything else.
     pub demand_std: bool,
-    /// Without [`Self::demand_std`]: leave the executor's modules ([`crate::executor_module`]) to
+    /// Without [`Self::demand_std`]: leave the executor's modules to
     /// [`crate::load_more`] still (`VELT_EAGER_STD`): a program loads some only when it calls
     /// them (#2649).
     pub demand_executor: bool,
-    /// std modules (canonical paths) loaded up front, after everything else: what an earlier check
+    /// std modules (canonical paths) loaded up front, after the program's own and as those are
+    /// (none is [`crate::SourceModule::extra`]): what an earlier check
     /// of the program demanded that could not be served in place ([`Self::refuse_out_of_rule`]),
     /// which the driver loads for the check it starts again.
     pub preload: &'a [String],
@@ -70,6 +71,8 @@ pub struct LoadOptions<'a> {
     /// them (`velt_sema::lazy_bodies`): the language server, whose features read std's bodies,
     /// and a check by units, whose std unit keeps them.
     pub full_std_bodies: bool,
+    /// `velt dev`: the program's own files get room for edits ([`EditRoom`]).
+    pub edit_room: Option<EditRoom>,
 }
 
 /// Are std function bodies kept encoded until the check reaches them (`velt_sema::lazy_bodies`)?

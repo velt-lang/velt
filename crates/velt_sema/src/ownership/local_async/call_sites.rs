@@ -11,11 +11,11 @@ use velt_common::Span;
 
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
-use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, TyId};
+use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, TyId, TyKind};
 use crate::ownership::local_closures::walk::{self, Visit};
 
-use super::graph::{Graph, Node, CROSSES, STORED};
-use super::{instances, outermost, types, Propagation};
+use super::graph::{Graph, Home, Node, CROSSES, STORED};
+use super::{as_error, instances, outermost, types, Propagation};
 
 /// A call through a function value.
 pub(super) struct Indirect {
@@ -25,8 +25,8 @@ pub(super) struct Indirect {
     pub callee: usize,
     pub args: Vec<usize>,
     pub span: Span,
-    /// The call is in a library (std or a package the program depends on).
-    pub library: bool,
+    /// Whose code the call is in.
+    pub home: Home,
     /// The function the call is in.
     pub owner: DefId,
     /// The function whose closures alone the callee may be (a variable of
@@ -112,6 +112,10 @@ pub(super) fn crossing_params(cx: &mut Ctx, g: &Graph, p: &mut Propagation) -> b
             if p.flags[i] & CROSSES != 0 && carries_fn(cx, pty) {
                 let reached = held_in_locals(g, fwd.get_or_insert_with(|| forward(cx, g)), n);
                 for ty in instances(cx, g, c, g.tys[n]) {
+                    // `resolve` of another type of promise stays on its task (`settles`).
+                    if p.settles_here(cx, n, i, ty) {
+                        continue;
+                    }
                     found.push((ty, k, i, c, reached.clone(), false));
                 }
             }
@@ -158,6 +162,16 @@ pub(super) fn crossing_params(cx: &mut Ctx, g: &Graph, p: &mut Propagation) -> b
     // the graph doesn't trace (a field, a module binding, the heap).
     for (ty, k, param, c, reached, unseen) in found {
         let why = p.why[param];
+        // What the parameter is where the function is made: a `reason: E` of std's `reject` is a
+        // `never` for a promise nothing rejects, which no call gives anything.
+        let to = match cx.ty.kind(ty) {
+            TyKind::FnPtr { params, .. } => params.get(k).copied(),
+            _ => None,
+        };
+        let to = to.unwrap_or(g.tys[param]);
+        if to == cx.ty.never || !carries_fn(cx, to) {
+            continue;
+        }
         // Calls are grouped by the type called through (`Graph::indirect_by_ty`): one type test
         // per group, not per call.
         let calls = (g.indirect_by_ty.iter())
@@ -184,21 +198,15 @@ pub(super) fn crossing_params(cx: &mut Ctx, g: &Graph, p: &mut Propagation) -> b
                 if let Some(w) = why {
                     p.cross_passed(cx, g, call, a, param, w);
                 }
-                if p.flags[a] & CROSSES == 0 {
+                if p.may_add(a, why) {
                     let arg_why = match why {
-                        Some(w) => match w.step(false, Some((call.span, call.library))) {
+                        Some(w) => match w.step(false, Some((call.span, call.home))) {
                             Some(w) => Some(w),
                             None => continue,
                         },
                         None => None,
                     };
-                    let before = p.crossing;
-                    if arg_why.is_some_and(|w| p.cross_as_error(cx, g, (a, param), w)) {
-                        changed |= p.crossing != before;
-                        continue;
-                    }
-                    p.set(a, CROSSES, arg_why);
-                    changed = true;
+                    changed |= p.flow_into(cx, g, a, to, arg_why);
                 }
             }
         }
@@ -212,35 +220,39 @@ pub(super) fn crossing_params(cx: &mut Ctx, g: &Graph, p: &mut Propagation) -> b
 /// flag changed.
 fn crossing_method_args(cx: &Ctx, g: &Graph, p: &mut Propagation) -> bool {
     let mut changed = false;
-    for (targets, args, span, library) in &g.dispatched_calls {
+    for (targets, args, span, home) in &g.dispatched_calls {
         let all: &[DefId] = match targets.is_empty() {
             true => &g.dispatched,
             false => targets,
         };
         for (pos, a) in args.iter().enumerate() {
             let Some(a) = *a else { continue };
-            if p.flags[a] & CROSSES != 0 {
+            if !p.may_add(a, None) {
                 continue;
             }
             // The method's parameters start with `this`, the receiver at position 0.
-            let why = all.iter().find_map(|m| {
+            let found = all.iter().filter_map(|m| {
                 let Some(Def::Fn(f)) = &cx.defs[m.0 as usize] else {
                     return None;
                 };
                 let local = f.params.get(pos)?.local;
                 let &i = g.ids.get(&Node::Local(*m, local))?;
-                (p.flags[i] & CROSSES != 0).then_some(p.why[i])
+                (p.flags[i] & CROSSES != 0).then_some((i, p.why[i]))
             });
-            let Some(why) = why else { continue };
+            // One it crosses whole for goes before one that takes errors alone.
+            let found = found.min_by_key(|&(i, w)| as_error::takes_errors(cx, g.tys[i], w));
+            let Some((param, why)) = found else { continue };
+            if !p.may_add(a, why) {
+                continue;
+            }
             let arg_why = match why {
-                Some(w) => match w.step(false, Some((*span, *library))) {
+                Some(w) => match w.step(false, Some((*span, *home))) {
                     Some(w) => Some(w),
                     None => continue,
                 },
                 None => None,
             };
-            p.set(a, CROSSES, arg_why);
-            changed = true;
+            changed |= p.flow_from(cx, g, a, param, arg_why);
         }
     }
     changed
@@ -426,7 +438,8 @@ fn crossing_results(cx: &mut Ctx, g: &Graph, p: &mut Propagation) -> bool {
             continue;
         }
         for f in [CROSSES, STORED] {
-            if p.flags[m] & f != 0 && p.results_done.insert((m, f)) {
+            let error = f == CROSSES && p.why[m].is_some_and(|w| w.error);
+            if p.flags[m] & f != 0 && p.results_done.insert((m, f, error)) {
                 todo.extend(cs.iter().map(|&c| (m, c, f)));
             }
         }
@@ -448,7 +461,7 @@ fn crossing_results(cx: &mut Ctx, g: &Graph, p: &mut Propagation) -> bool {
         // Std's own calls, and a call through a generic function type (`(T) => U`, which any
         // closure may be), aren't followed this way: std's results are its own, and the
         // program's values reach std through what the graph follows.
-        if !follows_result(cx, call.library, call.ty) {
+        if !follows_result(cx, call.home.library(), call.ty) {
             continue;
         }
         if !p.result_targets.contains_key(&ci) {
@@ -458,9 +471,14 @@ fn crossing_results(cx: &mut Ctx, g: &Graph, p: &mut Propagation) -> bool {
         let why = if f == CROSSES { p.why[m] } else { None };
         let rets = p.result_targets[&ci].clone();
         for r in rets {
-            if p.flags[r] & f == 0 {
-                p.set(r, f, why);
-                changed = true;
+            match f {
+                CROSSES if p.may_add(r, why) => changed |= p.flow_from(cx, g, r, m, why),
+                CROSSES => {}
+                _ if p.flags[r] & f == 0 => {
+                    p.set(r, f, why);
+                    changed = true;
+                }
+                _ => {}
             }
         }
     }

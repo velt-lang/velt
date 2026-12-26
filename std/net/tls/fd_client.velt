@@ -48,7 +48,7 @@ export async function connectTls(
   ca: string,
   alpn: string,
   limitMs: i64 = HANDSHAKE_MS,
-): Promise<IoResult<u64>, IoError> {
+): Promise<IoResult<u64>> throws IoError {
   const name = serverName == "" ? hostOf(addr) : serverName;
   const d = await tcpConnect(addr);
   if (d.code !== 0) {
@@ -115,7 +115,7 @@ export async function handshakeWithin(
   who: string,
   limitMs: i64,
   signal: AbortSignal | null,
-): Promise<TlsEngine, IoError | AbortError> {
+): Promise<TlsEngine> throws IoError | AbortError {
   const a = new Attempt();
   const running = attempt(fd, serverName, ca, alpn, who, a);
   const stop = new AbortController();
@@ -198,7 +198,7 @@ export async function handshakeOn(
   alpn: string,
   limitMs: i64,
   signal: AbortSignal | null,
-): Promise<u64, IoError | AbortError> {
+): Promise<u64> throws IoError | AbortError {
   // The program reads and writes TLS streams of the reactor's: tcp_sched checks for them.
   noteStdUse("reactorTls");
   installReactorOps();

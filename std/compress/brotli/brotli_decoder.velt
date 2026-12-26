@@ -76,8 +76,9 @@ export class BrotliDecoder {
       try {
         this.ended = this.d.run(s.readPos + want) == DONE;
       } catch (e) {
-        this.failure = e;
-        throw e;
+        const stopped = e instanceof CompressError ? e : new CompressError(e.message);
+        this.failure = stopped;
+        throw stopped;
       }
     } else if (this.ended && s.br.pos < s.br.avail) {
       this.failure = new CompressError("brotli: data after the end of the stream");

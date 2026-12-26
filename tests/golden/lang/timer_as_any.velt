@@ -1,0 +1,48 @@
+// A timer, or an object that holds one, becomes an `any`, also through a type parameter, and is still
+// the timer there (#7301).
+type Props = { readonly timer: Timer; name: string };
+
+class Later {
+  #timer: Timer;
+  runs = 0;
+
+  constructor(ms: number) {
+    this.#timer = setTimeout(() => {
+      this.runs++;
+      console.log("later", this.runs);
+    }, ms);
+  }
+
+  stop(): void {
+    clearTimeout(this.#timer);
+  }
+}
+
+function kept<T>(value: T): any {
+  return value as any;
+}
+
+const props: Props = {
+  timer: setTimeout(() => {
+    console.log("never");
+  }, 5),
+  name: "a",
+};
+const all = kept(props);
+console.log(all.name, typeof all.timer, all.timer === props.timer);
+clearTimeout(all.timer);
+
+const direct: any = setTimeout(() => {
+  console.log("not this either");
+}, 5);
+clearTimeout(direct);
+
+const stopped = kept({ later: new Later(5) });
+stopped.later.stop();
+console.log(stopped.later.runs);
+
+const list = kept([new Later(1)]);
+console.log(list.length, list[0].runs);
+
+const signal = kept(new AbortController().signal);
+console.log(signal.aborted);

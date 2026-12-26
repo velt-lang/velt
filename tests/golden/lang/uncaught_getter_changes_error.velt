@@ -1,0 +1,20 @@
+// The report of an uncaught error reads its `name` and `message`, getters of the program's that
+// change the object they are read from (#7277).
+class Counted extends Error {
+  reads = 0;
+
+  get name(): string {
+    this.reads++;
+    return "Counted" + this.reads;
+  }
+
+  get message(): string {
+    this.reads += 10;
+    return "read " + this.reads;
+  }
+}
+
+const e = new Counted();
+console.log(e.name, e.message, e.reads);
+console.log(String(e), e.reads);
+throw e;

@@ -6,6 +6,14 @@ use super::*;
 /// Program-level lowering state.
 pub(super) struct Cx<'h> {
     pub(super) hir: Whole<'h>,
+    /// Which functions and function types throw (can_throw/), once asked, and the instances asked.
+    pub(super) can_throw: Option<std::rc::Rc<super::can_throw::CanThrow>>,
+    /// The functions lowering found an error to leave that the answers said throw nothing, and
+    /// those of the passes before, which the answers count (`FnLower::own_error`).
+    pub(super) missed: std::collections::BTreeSet<DefId>,
+    pub(super) counted_missed: std::collections::BTreeSet<DefId>,
+    pub(super) answered_shapes: super::can_throw::AnsweredShapes,
+    pub(super) instances_throw: FxHashMap<(DefId, Vec<TyId>), bool>,
     /// The prelude's `Proxy` class type, once looked up (proxy_throws.rs).
     pub(super) prelude_proxy: Option<Option<TyId>>,
     /// The prelude's `Proxy.__view` (any_view.rs), once looked up.
@@ -17,6 +25,8 @@ pub(super) struct Cx<'h> {
     /// The roots of the class hierarchies whose dispose hooks may keep `this`
     /// (`type_kinds::keeping_roots`), found on first use.
     pub(super) keeps_roots: std::cell::OnceCell<rustc_hash::FxHashSet<velt_sema::hir::DefId>>,
+    /// The types of the pairs whose parts convert where they are read (lazy_parts.rs).
+    pub(super) lazy_tuples: std::cell::OnceCell<rustc_hash::FxHashSet<velt_sema::hir::TyId>>,
     /// Each class hierarchy's `Disposed`-table link slot (`Cx::disposed_link_slot`), by root;
     /// none for one with a generic class. Found in one pass on first use.
     pub(super) link_slots: std::cell::OnceCell<FxHashMap<DefId, Option<i128>>>,
@@ -44,6 +54,8 @@ pub(super) struct Cx<'h> {
     /// The build may link the executor's prebuilt object (`LowerOptions::executor_object`, and
     /// every WebAssembly build).
     pub(super) executor_object: bool,
+    /// Lower the entries of std's prebuilt object (`LowerOptions::entries`).
+    pub(super) entries: bool,
     /// Lower std's allocator hooks with the first allocator call of each kind (`heap_hooks`).
     pub(super) heap_hooks: bool,
     /// End `velt_main` and every exit with the checking allocator's report (`heap_checks`).
@@ -97,11 +109,15 @@ pub(super) struct Cx<'h> {
     pub(super) may_sketch: bool,
     /// The functions built as their calls alone since then (`VELT_LOWER_PROFILE`).
     pub(super) sketched: usize,
-    /// Record where the values of each type are made (boxing/cycles_sites.rs), for the cycle
-    /// report of `VELT_DEBUG_COUNTED` and the `perf/cycle-capable` lint. The other facts the
-    /// cycle analysis reads (closure environments by key, interface tables, generator states)
+    /// Who got an answer in this pass that turned since (late_answers.rs).
+    pub(super) late: super::late_answers::Late,
+    /// The pass works the cycle-capable set out (boxing/cycles.rs). The facts the
+    /// analysis reads (closure environments by key, interface tables, generator states)
     /// are recorded in every pass (`Boxing::cycles`).
     pub(super) cycle_facts: bool,
+    /// Record where the values of each type are made (boxing/cycles_sites.rs): the cycle report of
+    /// `VELT_DEBUG_COUNTED` or the `perf/cycle-capable` lint is asked for.
+    pub(super) report_sites: bool,
     /// The program has loaded the prelude's `Proxy`: it may make proxies.
     pub(super) proxy_loaded: bool,
     /// The functions of this facts-only pass whose view loops are left to version once the
@@ -128,6 +144,8 @@ pub(super) struct Cx<'h> {
     pub(super) reassigned_slots: Option<FxHashSet<hir::DefId>>,
     /// The fields of object types some code assigns, once asked (index_order.rs).
     pub(super) assigned_fields: Option<index_order::AssignedFields>,
+    /// The types of what the program's own closures captured, once asked (clone_ring.rs).
+    pub(super) captured_types: Option<FxHashSet<TyId>>,
     /// The types whose keys are listed in another order than declared, once asked (key_order.rs).
     pub(super) key_orders: Option<key_order::KeyOrders>,
     /// What each function may store, with what it calls, once asked (write_effects.rs).
@@ -184,6 +202,8 @@ pub(super) struct Cx<'h> {
     /// The glues that depend on the types `any` values hold (`AnyIface`, any_iface.rs, and
     /// `AnyNumeric`, any_number.rs), built last, each with the number of such types then.
     pub(super) iface_glues: Vec<(FuncId, Work, Option<usize>)>,
+    /// The types held as `any` in order (held_types.rs).
+    pub(super) held_types: super::held_types::HeldTypes,
     /// The glues `length` and `name` of function values go through (fn_shapes.rs).
     pub(super) fn_tables: Vec<(FuncId, Work)>,
     /// Params given `noalias` or `frozen`, with their types, for `unfreeze_module_reach`
@@ -203,17 +223,21 @@ pub(super) struct Cx<'h> {
     /// Class tables and the glue slots code dispatches (glue/slot_uses.rs).
     pub(super) glue_slots: glue::GlueSlots,
     /// Line tables when lowering with a source map (`lower_with`).
-    pub(super) locs: Option<srcloc::LocMap>,
+    pub(super) locs: Option<std::rc::Rc<srcloc::LocMap>>,
     /// Debug types of source variables (`LowerOptions::debug_info`, debug_vars.rs).
     pub(super) debug: Option<debug_vars::DebugTypes>,
-    /// Memoized `tracks_caller` answers.
-    pub(super) tracked: FxHashMap<DefId, bool>,
+    /// `LowerOptions::debug_std`.
+    pub(super) debug_std: bool,
+    /// The functions whose calls don't report their call site (`tracks_caller`).
+    pub(super) untracked: cyclic::Cyclic<DefId>,
     /// HIR nodes of the standard-library functions `tracks_caller` scanned (track_caller.rs).
     pub(super) tracked_size: FxHashMap<DefId, usize>,
     /// Memoized `quiet` answers, per level (quiet.rs).
-    pub(super) quiet: FxHashMap<(DefId, quiet::Quiet), bool>,
-    /// Memoized `returns_lazy` answers (async_fn/lazy_return.rs).
-    pub(super) lazy_returns: FxHashMap<DefId, bool>,
+    pub(super) quiet: cyclic::Cyclic<(DefId, quiet::Quiet)>,
+    /// The functions that return no promise unstarted (`returns_lazy`, async_fn/lazy_return.rs).
+    pub(super) started_returns: cyclic::Cyclic<DefId>,
+    /// Memoized `lazy_hands` answers (async_fn/hand.rs).
+    pub(super) lazy_hands: FxHashMap<DefId, u32>,
     /// The fields written after their object was made, once asked (replaceable.rs).
     pub(super) field_writes: Option<std::rc::Rc<replaceable::FieldWrites>>,
     /// The params that may reach a function value, once asked: the HIR doesn't change between
@@ -225,8 +249,13 @@ pub(super) struct Cx<'h> {
     pub(super) known_calls: Option<std::rc::Rc<super::known_calls::KnownCalls>>,
     /// What direct callees write, once asked (callee_stores.rs).
     pub(super) callee_stores: FxHashMap<u32, Option<std::rc::Rc<super::callee_stores::Stores>>>,
+    /// The functions built with each answer about what a function writes; `None` stands for a
+    /// question outside of any (kept_answers.rs `Cx::note_reader`).
+    pub(super) readers: FxHashMap<kept::About, FxHashSet<Option<FuncId>>>,
     /// Whether each tuple a function returns is one it just made, once asked (plain_tuples.rs).
-    pub(super) plain_returns: FxHashMap<DefId, bool>,
+    pub(super) plain_returns: cyclic::Cyclic<DefId>,
+    /// Whether a function returns nothing but tuple literals, once asked (apart_returns.rs).
+    pub(super) literal_returns: FxHashMap<DefId, bool>,
     /// Direct callees asked about, by `replaceable::CalleeId`.
     pub(super) callees: Vec<(DefId, Vec<TyId>)>,
     /// Their ids, by definition and type arguments.
@@ -235,6 +264,14 @@ pub(super) struct Cx<'h> {
     pub(super) str_objects: FxHashMap<String, StaticId>,
     /// The static shapes of record literals, by their keys (record_shaped.rs).
     pub(super) shapes_made: FxHashMap<Vec<String>, StaticId>,
+    /// The descriptors of closures a transfer watches, by content (glue/closure_left.rs).
+    pub(super) watch_descs: FxHashMap<(Vec<u8>, Vec<crate::vir::FuncId>), StaticId>,
+    /// A key is searched in a table of names, not compared with each (key_rows.rs): debug builds.
+    pub(super) finds_keys_in_tables: bool,
+    /// The tables of names a key is searched in, by their rows (key_rows.rs).
+    pub(super) key_tables: FxHashMap<Vec<(String, u32)>, StaticId>,
+    /// The tables of the messages of failed conversions, by their texts (any_errors.rs).
+    pub(super) text_tables: FxHashMap<Vec<String>, StaticId>,
     /// The words of static string boxes, by the literal (str_box.rs).
     pub(super) str_box_words: FxHashMap<String, StaticId>,
     /// The records of the compiler's symbols (`Intrinsic::SymbolStatic`, symbols.rs).
@@ -252,6 +289,8 @@ pub(super) struct Cx<'h> {
     pub(super) shapes: shape::Shapes,
     /// `Program::impls` indexes per interface (`impls_of`), built on first use.
     pub(super) iface_impls: Option<FxHashMap<DefId, Rc<[u32]>>>,
+    /// Those by the type they are for (impl_index.rs).
+    pub(super) impl_indexes: FxHashMap<DefId, Rc<super::impl_index::ImplIndex>>,
     /// Finished `extend` lookups by `(interface, arguments, type)` (impl_lookup.rs), and bound
     /// checks through blocks (ext_exists.rs).
     pub(super) ext_memo: FxHashMap<impl_lookup::MemoKey, Option<impl_lookup::Fit>>,
@@ -264,6 +303,8 @@ pub(super) struct Cx<'h> {
     /// Has the program a `[Symbol.dispose]` whose code may look at a container of its own
     /// (`drop_may_dispose`, disposes.rs), found on first use.
     pub(super) program_disposes: Option<bool>,
+    /// The tags one error union's members have in another, where only these differ (widen.rs).
+    pub(super) new_tags: FxHashMap<(TyId, TyId), Option<Rc<[u32]>>>,
     /// Memoized `reaches_dispose` answers per type (disposes.rs).
     pub(super) reaches_dispose_memo: FxHashMap<TyId, bool>,
     /// Memoized `reaches_fn` and `walk_reenters` answers per type (transfer.rs): each walk glue
@@ -280,10 +321,12 @@ pub(super) struct Cx<'h> {
     pub(super) anon: types::AnonShapes,
     /// The value types whose promises all reject with `any` (promise_payloads.rs).
     pub(super) rejecting: super::promise_payloads::Rejecting,
+    /// What things are called when functions ask about them, once asked for (names.rs).
+    pub(super) names: std::cell::OnceCell<names::Names<'h>>,
     /// The types spelled for symbols (type_spelling.rs).
     pub(super) spellings: super::type_spelling::Spellings,
     /// `hir::Program::generated` by work items' canonical type arguments (made on first use).
-    pub(super) generated_canon: Option<FxHashMap<(DefId, Vec<TyId>), DefId>>,
+    pub(super) generated_canon: Option<super::generated_bodies::Generated>,
     /// The function whose instance is being built (for `nothing_clashes`).
     pub(super) cur_def: Option<DefId>,
     /// The read mode of the function being built (`Work::Checked`, `Work::Read`).
@@ -293,6 +336,9 @@ pub(super) struct Cx<'h> {
     pub(super) cur_own_deep: bool,
     /// For a `Work::ByMode` being built: the instance its entry calls in read mode.
     pub(super) by_mode_target: Option<FuncId>,
+    /// The functions that ask the thread's read mode (`Work::Checked`) and may run
+    /// the program's code: a generator's body, a dispose (boxing/reads_built.rs).
+    pub(super) asks_mode: FxHashSet<FuncId>,
     /// Each closure literal's function, and whether it is a `read` callback in read mode.
     pub(super) closure_parents: FxHashMap<DefId, (Option<DefId>, bool)>,
     /// Functions whose instances made an option of an option with another nothing (`T | null`

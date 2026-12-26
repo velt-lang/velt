@@ -198,13 +198,33 @@ impl FnCx<'_, '_> {
     }
 
     /// The arguments `x, n, proxied` of `anyElements` and `anyTake`: `proxied` tests for a proxy of
-    /// an array, in a program with proxies.
-    pub(super) fn any_elements_args(&self, syn: &Synth, x: &Expr, n: usize) -> Vec<Expr> {
-        let proxied = match self.uses_proxy() && !self.cx.scopes[self.module].is_std {
-            true => hooks::any_is_array_proxy(ty::Any::of(x.clone())).ast(syn.at),
-            false => syn.expr(E::Lit(ast::Lit::Bool(false))),
+    /// an array, in a program with proxies, and `x` is what such a program walks in place of it
+    /// ([`Self::proxy_iterable`]).
+    pub(super) fn any_elements_args(&mut self, syn: &Synth, x: &Expr, n: usize) -> Vec<Expr> {
+        if !self.uses_proxy() || self.cx.scopes[self.module].is_std {
+            let proxied = syn.expr(E::Lit(ast::Lit::Bool(false)));
+            return vec![x.clone(), syn.int(n), proxied];
+        }
+        let proxied = hooks::any_is_array_proxy(ty::Any::of(x.clone())).ast(syn.at);
+        let held = ty::Any::of(x.clone());
+        let walked = match self.proxy_iterable_counts(syn.at) {
+            true => hooks::proxy_iterable(held).ast(syn.at),
+            false => hooks::proxy_iterable_uncaught(held).ast(syn.at),
         };
-        vec![x.clone(), syn.int(n), proxied]
+        vec![walked, syn.int(n), proxied]
+    }
+
+    /// Before the hook call at `span` that takes an `any` apart by an array pattern: does the
+    /// `TypeError` of a value that isn't iterable count as thrown here? It is never a compile
+    /// error, as what a proxy's trap throws ([`Self::proxy_field_src`]): where a function type
+    /// allows none (`rows.sort(([a], [b]) => a - b)`), it is uncaught.
+    pub(super) fn pattern_errors_count(&mut self, span: Span) -> bool {
+        let counts = self.proxy_errors_count();
+        if counts {
+            self.cx.fn_sites.proxy_fields = true;
+            self.note_throwing(span);
+        }
+        counts
     }
 
     /// `const <elements> = Array.isArray(tmp) ? tmp : anyElements(tmp, n, proxied)` into `out`: what an array pattern of `n`
@@ -221,7 +241,10 @@ impl FnCx<'_, '_> {
         if self.cx.scopes[self.module].is_std {
             return tmp.clone();
         }
-        let hook = &HOOKS[ix::any_elements];
+        let hook = match self.pattern_errors_count(span) {
+            true => &HOOKS[ix::any_elements],
+            false => &HOOKS[ix::any_elements_uncaught],
+        };
         let Some(d) = self.cx.hook_fn(hook, span) else {
             return tmp.clone();
         };

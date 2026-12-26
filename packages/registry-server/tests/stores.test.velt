@@ -31,7 +31,7 @@ import {
 const LINUX: string = "x86_64-unknown-linux-gnu";
 
 /** The versions of `name` in the index, sorted. */
-async function versions(registry: TestRegistry, name: string): Promise<string[], Error> {
+async function versions(registry: TestRegistry, name: string): Promise<string[]> throws Error {
   const record = await new FolderStore(registry.root, null).record(name);
   return (record?.index.versions ?? []).map((e: IndexEntry): string => e.version).sort();
 }
@@ -41,7 +41,7 @@ async function firstPublish(
   store: FolderStore,
   name: string,
   user: string,
-): Promise<PackageChange, Error> {
+): Promise<PackageChange> throws Error {
   const files = packageFiles(name, "1.0.0");
   const sum = contentChecksum(files);
   await store.putIfAbsent(archiveKey(sum), packArchive(files));
@@ -66,7 +66,7 @@ function library(): ArchiveEntry[] {
   ];
 }
 
-async function addLibrary(registry: TestRegistry, token: string): Promise<Answer, Error> {
+async function addLibrary(registry: TestRegistry, token: string): Promise<Answer> throws Error {
   const bundle = library();
   const sum = contentChecksum(bundle);
   return await registry.upload(`lib/1.0.0/native/${LINUX}`, rawArchive(bundle), sum, token);

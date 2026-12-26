@@ -1,0 +1,41 @@
+// A panic that leaves a `with` callback and is caught lets objects join the cycle collector again:
+// garbage made after it is collected while the program runs.
+import { cycles } from "velt/mem";
+import { catchPanic } from "velt/task";
+
+class Node {
+  next: Node | null = null;
+  constructor(public id: number) {}
+}
+
+function ring(id: number): Node {
+  const a = new Node(id);
+  const b = new Node(id);
+  a.next = b;
+  b.next = a;
+  return a;
+}
+
+const held = shared(new Mutex<Node[]>([]));
+let why = "none";
+try {
+  await catchPanic(async () => {
+    await Promise.resolve();
+    held.with((all) => {
+      all.push(new Node(1));
+      panic("in the lock");
+    });
+  });
+} catch (e) {
+  why = "caught";
+}
+console.log(why);
+const before = cycles.stats().freed;
+for (let i = 0; i < 100; i++) {
+  ring(i);
+}
+cycles.collect();
+console.log(cycles.stats().freed - before);
+held.with((all) => {
+  console.log(all.length);
+});

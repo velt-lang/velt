@@ -10,10 +10,11 @@
 //!   loop's early-exit path). Over a generator, that close is the loop's own `finally`, which
 //!   returns where a `return` in the inner generator's `finally` ended it (`delegate_at`,
 //!   `for_iter.rs` `delegate_closing`).
-//! - `yield` is not allowed in a `finally` block, a `finally` block cannot throw, and a
-//!   `break`/`continue` in it cannot target a loop outside it: closing a generator early
-//!   (`return()`, dropping it) runs its `finally` blocks, where the generator can neither pause,
-//!   report an error, nor go on with its body.
+//! - `yield` is not allowed in a `finally` block, and a `break`/`continue` in it cannot target a
+//!   loop outside it: closing a generator early (`return()`, dropping it) runs its `finally`
+//!   blocks, where the generator can neither pause nor go on with its body. In an async generator
+//!   a `finally` block cannot throw either; a sync one's error goes on from the loop left early or
+//!   the `return()` that closes it, as in JavaScript.
 //! - A call creates the generator (the body has not run yet) and does not throw: its result is
 //!   the declared `Generator<T>` (or `Iterator<T>` / `Iterable<T>`) with the generator's error
 //!   type as `E`, re-checked after inference like an async call's promise type.
@@ -60,6 +61,8 @@ impl FnCx<'_, '_> {
             (true, None) => self.error_expr(span),
             (false, arg) => self.yield_one(arg, t, used, span),
         };
+        // The caller runs before this goes on.
+        self.note_effect();
         if !used || next.is_some() {
             return h;
         }
@@ -94,7 +97,7 @@ impl FnCx<'_, '_> {
         };
         // In a program that calls `throw()`, a `yield` in a `try` with a `catch` may throw
         // what `throw()` passes in, as an `any` (`ts_protocol::calls_throw`).
-        if self.cx.gen_throw && self.f.catch_depth > 0 && !self.f.is_async {
+        if self.cx.throws_into_generators() && self.f.catch_depth > 0 && !self.f.is_async {
             if let Some(any) = self.any_ty() {
                 self.cx.any_impl();
                 self.throw_src(ThrowSrc::Direct(any, span));
@@ -195,7 +198,7 @@ impl FnCx<'_, '_> {
     /// `src` is a `Generator` of the same `T` (and `N`, or none): `next(value)`, `throw(e)` and
     /// closing reach the inner generator (module docs). `None`: the plain loop below.
     fn yield_delegate(&mut self, src: &ast::Expr, t: TyId, span: Span) -> Option<hir::Expr> {
-        if self.f.is_async || (self.f.next_ty.is_none() && !self.cx.gen_throw) {
+        if self.f.is_async || (self.f.next_ty.is_none() && !self.cx.throws_into_generators()) {
             return None;
         }
         let mark = crate::body::recheck::Mark::here(self.cx);
@@ -232,7 +235,7 @@ impl FnCx<'_, '_> {
         }
         // Like a `yield`, it may throw what `throw()` passes in when it is in a `try` with a
         // `catch` (the inner generator did not catch it).
-        if self.cx.gen_throw && self.f.catch_depth > 0 && !self.f.is_async {
+        if self.cx.throws_into_generators() && self.f.catch_depth > 0 && !self.f.is_async {
             if let Some(any) = self.any_ty() {
                 self.cx.any_impl();
                 self.throw_src(ThrowSrc::Direct(any, span));
@@ -329,7 +332,7 @@ impl FnCx<'_, '_> {
         self.mk(H::Block(block), self.cx.ty.unit, span)
     }
 
-    /// Check a `finally` block; in a generator it must not throw, `yield`, or `break`/`continue`
+    /// Check a `finally` block; in a generator it must not `yield`, in an async one not throw, or `break`/`continue`
     /// out of it (module docs).
     pub(super) fn finally_block(&mut self, b: &ast::Block) -> hir::Block {
         if self.f.yield_ty.is_none() {
@@ -348,12 +351,19 @@ impl FnCx<'_, '_> {
         let thrown = crate::body::returns::srcs_now(self.cx, &srcs);
         // Error-set variables are assumed empty (`throws::vars`).
         let thrown = self.cx.assume_vars_empty(thrown);
-        if let Some(t) = thrown.filter(|t| *t != self.cx.ty.never) {
+        let common = crate::throws::common::common()
+            .sets
+            .then(|| self.cx.common_error());
+        let thrown = thrown.filter(|t| common.flatten() != Some(*t));
+        // A loop left early, and `return()`, throw what a sync generator's `finally` does
+        // (velt_vir `async_fn/gen_close.rs`).
+        let lost = thrown.filter(|t| self.f.is_async && *t != self.cx.ty.never);
+        if let Some(t) = lost {
             let tn = self.cx.display(t);
             let at = srcs.first().map_or(b.span, ThrowSrc::span);
             self.cx.error(
                 Diagnostic::error(
-                    format!("a `finally` block in a generator cannot throw, but this one may throw `{tn}`"),
+                    format!("a `finally` block in an async generator cannot throw, but this one may throw `{tn}`"),
                     at,
                 )
                 .with_note("TypeScript allows this; Velt doesn't because the `finally` block also runs when the generator is closed early (`return()`, or dropping it), where an error has nowhere to go; write a `try`/`catch` inside the `finally` block that handles it"),
@@ -364,8 +374,8 @@ impl FnCx<'_, '_> {
     }
 
     /// The `finally` of a `using` in a generator (`using.rs`): `if (GeneratorClosing(true)) {} else
-    /// { b }`. It may throw, as it runs where the body goes on: where the generator is closed or
-    /// dropped at a `yield` instead, it leaves the value to its drop.
+    /// { b }`. It may throw where the body goes on, and where the generator is closed at a `yield`
+    /// (velt_vir `async_fn/gen_close.rs`): where that is dropped, it leaves the value to its drop.
     fn unless_stopped(&mut self, b: &ast::Block) -> hir::Block {
         let hb = self.block(b);
         let bool_ = self.cx.ty.bool_;

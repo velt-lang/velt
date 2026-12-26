@@ -17,7 +17,7 @@ import { fails, plainEnv } from "../registry/_packages";
 import { SignInRegistry, User } from "./_sign_in_registry";
 
 /** The message of a sign-in as `user` that fails. */
-async function failure(registry: SignInRegistry, user: User): Promise<string, Error> {
+async function failure(registry: SignInRegistry, user: User): Promise<string> throws Error {
   const found = await discover(registry.url);
   return found == null
     ? "no browser sign-in"

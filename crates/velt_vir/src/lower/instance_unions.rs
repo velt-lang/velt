@@ -11,7 +11,9 @@ use super::{ice, Cx};
 impl Cx<'_> {
     /// The canonical type of union def `d` at (canonical) `args` (velt_sema
     /// `anon_unions.rs`): with plain members only, the deduplicated members' union (sema's def of
-    /// that member list, else the first type seen with it), or the single member itself.
+    /// that member list, else the first type seen with it), or the single member itself. A
+    /// `never` member is none: `E | A` at `E = never` is `A`, whatever `A` is, but for one that
+    /// may be `undefined` (velt_sema `Ctx::canon_union`).
     pub(super) fn canon_union(&mut self, d: DefId, args: &[TyId]) -> Option<TyId> {
         let hir::Def::Enum(e) = self.hir.def(d) else {
             return None;
@@ -38,14 +40,24 @@ impl Cx<'_> {
                 return Some(self.intern(TyKind::Adt(twin, vec![])));
             }
         }
-        let mut members: Vec<TyId> = vec![];
+        let named = payloads.len();
+        let mut given: Vec<TyId> = vec![];
         for p in payloads {
             let m = self.subst_raw(p, args);
             let m = self.canon(m);
-            let plain = !matches!(
-                self.kind(m),
-                TyKind::Option(..) | TyKind::Never | TyKind::Error
-            ) && !self.is_union(m);
+            if !self.is_never(m) {
+                given.push(m);
+            }
+        }
+        match given[..] {
+            [] => return Some(self.intern(TyKind::Never)),
+            [m] if named > 1 && !self.may_hold_undefined(m) => return Some(m),
+            _ => {}
+        }
+        let mut members: Vec<TyId> = vec![];
+        for m in given {
+            let plain =
+                !matches!(self.kind(m), TyKind::Option(..) | TyKind::Error) && !self.is_union(m);
             if !plain {
                 return None;
             }
@@ -73,7 +85,7 @@ impl Cx<'_> {
                 [m] => m,
                 // Sema made this instance's type where the program has one, and its union with it.
                 _ => {
-                    let u = *self.hir.union_shapes().get(&rest)?;
+                    let u = self.concrete_union(&rest)?;
                     self.intern(TyKind::Adt(u, vec![]))
                 }
             };
@@ -81,10 +93,15 @@ impl Cx<'_> {
         }
         members.sort_by_key(|t| t.0);
         let t = self.intern(TyKind::Adt(d, args.to_vec()));
-        Some(match self.hir.union_shapes().get(&members) {
-            Some(&u) => self.intern(TyKind::Adt(u, vec![])),
+        Some(match self.concrete_union(&members) {
+            Some(u) => self.intern(TyKind::Adt(u, vec![])),
             None => *self.anon.union_reps.entry(members).or_insert(t),
         })
+    }
+
+    /// Is `t` an option whose nothing is, or may be, `undefined`?
+    fn may_hold_undefined(&self, t: TyId) -> bool {
+        matches!(self.raw_kind(t), TyKind::Option(_, n) if n.has_undefined())
     }
 
     /// Another def sema made of the members `payloads` of the concrete union `d`, which stands for
@@ -95,7 +112,7 @@ impl Cx<'_> {
     fn union_twin(&self, d: DefId, mut payloads: Vec<TyId>) -> Option<DefId> {
         payloads.sort_by_key(|t| t.0);
         payloads.dedup();
-        let twin = *self.hir.union_shapes().get(&payloads)?;
+        let twin = self.concrete_union(&payloads)?;
         let variants = |d: DefId| match self.hir.def(d) {
             hir::Def::Enum(e) => e.variants.len(),
             _ => 0,
@@ -115,6 +132,9 @@ impl Cx<'_> {
         variant: u32,
         ty: TyId,
     ) -> VariantAt {
+        if self.never_variant(hir_ty, targs, variant, ty) {
+            return VariantAt::Never;
+        }
         if let Some(at) = self.void_union_variant(hir_ty, targs, variant, ty) {
             return at;
         }
@@ -140,6 +160,21 @@ impl Cx<'_> {
             return VariantAt::Whole;
         }
         VariantAt::Index(self.member_index(m, ty))
+    }
+
+    /// Is the variant's member `never` in this instance, and so none of `ty`'s?
+    fn never_variant(&mut self, hir_ty: TyId, targs: &[TyId], variant: u32, ty: TyId) -> bool {
+        let raw = self.subst_raw(hir_ty, targs);
+        let TyKind::Adt(d, args) = self.kind(raw) else {
+            return false;
+        };
+        let payload = match self.hir.def(d) {
+            hir::Def::Enum(e) if e.is_union && raw != ty => e.variants[variant as usize].payload[0],
+            _ => return false,
+        };
+        let m = self.subst_raw(payload, &args);
+        let m = self.canon(m);
+        self.is_never(m)
     }
 
     /// Where the variant lives when `ty` is the option a union with a `void` member is
@@ -212,6 +247,8 @@ pub(super) enum VariantAt {
     /// Another member of such a union: in the option's payload, a variant of the union there, or
     /// the payload itself (`None`).
     Present(Option<u32>),
+    /// Its member is `never` here: no value is this variant.
+    Never,
 }
 
 impl VariantAt {

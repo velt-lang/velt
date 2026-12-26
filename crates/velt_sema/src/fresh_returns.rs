@@ -134,9 +134,11 @@ fn filled_record<'e>(cx: &Ctx, h: &'e Expr) -> Option<&'e Expr> {
 }
 
 /// std's `Record` methods that fill a record in ([`record_fill`]), among the program's functions.
-pub(crate) fn record_fills(cx: &Ctx) -> FxHashSet<DefId> {
-    (0..cx.defs.len() as u32)
-        .map(DefId)
+pub(crate) fn record_fills(cx: &mut Ctx) -> FxHashSet<DefId> {
+    // Of std's unit, the code the program has: reading the rest decodes all of it.
+    crate::body::lazy_std::prepare_walk(cx);
+    (crate::body::lazy_std::walked(cx, cx.defs.len()).into_iter())
+        .map(|i| DefId(i as u32))
         .filter(|&d| matches!(cx.defs[d.0 as usize], Some(Def::Fn(_))) && record_fill(cx, d))
         .collect()
 }
@@ -153,6 +155,7 @@ fn record_fill(cx: &Ctx, d: DefId) -> bool {
                 | "recordDeleteFresh"
                 | "recordDeleteKeyed"
                 | "recordDeleteSym"
+                | "recordTakeFresh"
         )
     )
 }

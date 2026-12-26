@@ -25,12 +25,14 @@ impl FnLower<'_, '_> {
                 && !self.part_copy(from, to)
                 && !self.callable_copy(from, to)
             {
+                self.never_layout_stop(from, to);
                 self.cx.note_proxy_cast(from, to);
                 self.read_copy = read;
                 return self.consume(inner);
             }
         }
         if let K::Downcast(inner) = &e.kind {
+            self.note_narrowed(inner.ty, e.ty);
             self.read_copy = read;
             let v = self.consume(inner);
             let owned = matches!(inner.kind, K::Local(_, hir::UseMode::Move));
@@ -115,7 +117,7 @@ impl FnLower<'_, '_> {
 
     /// Is the moved part `e` (`x.f`, `x!`, a narrowed member of `x`) rooted at a variable that
     /// does not own its value (a binding by reference, or a borrowed parameter)?
-    fn borrowed_root(&self, e: &hir::Expr) -> bool {
+    pub(super) fn borrowed_root(&self, e: &hir::Expr) -> bool {
         super::place::part_root(e).is_some_and(|id| {
             let info = &self.info[id.0 as usize];
             !info.droppable && info.vir.is_some()
@@ -197,7 +199,7 @@ impl FnLower<'_, '_> {
             }
             K::Call { callee, args } => {
                 // `super.m(args)` (`Program::super_calls`), taken by `call_def`.
-                let sup = self.cx.hir.super_calls().contains(&e.span);
+                let sup = self.cx.hir.super_call(e.span);
                 let prev = std::mem::replace(&mut self.super_call, sup);
                 let v = self.call_value(callee, args, e.ty);
                 self.super_call = prev;
@@ -270,10 +272,12 @@ impl FnLower<'_, '_> {
                     let v = self.consume(inner);
                     return self.upcast_value(v, from, to, slot);
                 }
+                self.never_layout_stop(from, to);
                 self.cx.note_proxy_cast(from, to);
                 self.expr(inner)
             }
             K::Downcast(inner) => {
+                self.note_narrowed(inner.ty, e.ty);
                 let v = self.expr(inner);
                 self.downcast_value(v, (inner.ty, e.ty), false, false)
             }
@@ -298,6 +302,7 @@ impl FnLower<'_, '_> {
             }
             return unit();
         }
+        self.raw_part_read(id);
         let p = self.local_place(id);
         if mode == UseMode::Move {
             self.mark_moved(id);
@@ -327,6 +332,9 @@ impl FnLower<'_, '_> {
         }
         if let Some(p) = self.static_atomic(d) {
             return Operand::Copy(p);
+        }
+        if self.cx.is_constant_fn(g) {
+            return self.call_constant(d, g);
         }
         let saved = std::mem::take(&mut self.targs);
         let v = self.consume(&g.init);
@@ -431,6 +439,20 @@ impl FnLower<'_, '_> {
             } => {
                 let t = self.sub(args.first()?.ty);
                 (!self.cx.may_be_subclass(t)).then_some(true)
+            }
+            hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::KeepsKeys),
+                args,
+            } => {
+                let t = self.sub(args.first()?.ty);
+                self.cx.extras_slot(t).is_none().then_some(false)
+            }
+            hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::IsTypedProxy),
+                args,
+            } => {
+                let t = self.sub(args.first()?.ty);
+                (!self.cx.proxiable(t) || self.cx.ty(t) != Ty::Ptr).then_some(false)
             }
             hir::ExprKind::Call {
                 callee: hir::Callee::Intrinsic(hir::Intrinsic::MayHoldPrimitive),
@@ -641,6 +663,7 @@ impl FnLower<'_, '_> {
     /// Place of a local read in place-expression position (`x = …`, `x.f = …`).
     pub(super) fn local_target(&mut self, id: LocalId) -> Option<Place> {
         self.info[id.0 as usize].vir?;
+        self.raw_part_read(id);
         Some(self.local_place(id))
     }
 

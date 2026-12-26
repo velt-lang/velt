@@ -328,7 +328,7 @@ function pollKid(j: usize, c: usize): bool {
   if (size !== 0) {
     m.copy(slot, f + 16, size);
   }
-  m.st(c + C_FUT, 0);
+  jd.leave(c);
   // SAFETY: the join owns `f`, finished, its result moved out.
   unsafe {
     futDrop(f);

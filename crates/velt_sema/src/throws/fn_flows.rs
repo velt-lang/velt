@@ -78,6 +78,13 @@ impl Ctx<'_> {
         if self.error_outside(want, have).is_none() {
             return Some(true);
         }
+        // Into a type with errors written: the wrapper passes one of them on as it is.
+        if self.only_common_outside(have, want)
+            && self.target_site(to).is_none()
+            && self.var_site(to).is_none()
+        {
+            return Some(true);
+        }
         // A function type returning a generator, written without `throws`: what the call throws
         // (a generator function's defaults) goes to its call's site, the generator's errors to
         // the type's own (#4470).
@@ -95,6 +102,37 @@ impl Ctx<'_> {
             }
         }
         Some(false)
+    }
+
+    /// `from` is stored as `to`, where no frame holds a wrapper that converts it, and what they give
+    /// back is a function that throws more than `to`'s says (`() => () => number throws E` for a
+    /// `() => () => number`): add those errors to the site the inner type is written at, as
+    /// [`Self::fn_throws_differ`] does for the value itself.
+    pub(crate) fn seed_returned_fn(&mut self, from: TyId, to: TyId) {
+        let returned = |cx: &Self, a: TyId, b: TyId| match (cx.ty.kind(a), cx.ty.kind(b)) {
+            (
+                TyKind::FnPtr {
+                    params: p, ret: r, ..
+                },
+                TyKind::FnPtr {
+                    params: q, ret: s, ..
+                },
+            ) if p == q => Some((*r, *s)),
+            _ => None,
+        };
+        let (mut from, mut to) = (from, to);
+        while let Some((r, s)) = returned(self, from, to) {
+            (from, to) = (r, s);
+            let (TyKind::FnPtr { throws: e, .. }, TyKind::FnPtr { throws: f, .. }) =
+                (self.ty.kind(from).clone(), self.ty.kind(to).clone())
+            else {
+                return;
+            };
+            if self.error_outside(Some(f), Some(e)).is_some() {
+                let site = (self.fn_sites.target).and_then(|range| self.site_in(range, to));
+                self.seed_fn_sites(to, e, site, None);
+            }
+        }
     }
 
     /// `from`, a function returning a promise, is stored as a `to` whose parameters need a
@@ -512,6 +550,8 @@ impl Ctx<'_> {
     }
 
     pub(super) fn add_to_site(&mut self, s: Span, members: &[Portable]) {
+        let common = self.common_members(s, members);
+        let members = common.as_deref().unwrap_or(members);
         let mut work = vec![s];
         while let Some(s) = work.pop() {
             let is_let = self.fn_sites.let_key(s).is_some();
@@ -579,7 +619,7 @@ impl Ctx<'_> {
 
 impl super::fn_types::FnSites {
     /// The name of the `let` that place `s` is (or whose calls' errors it holds), if it is one's.
-    fn let_key(&self, s: Span) -> Option<Span> {
+    pub(super) fn let_key(&self, s: Span) -> Option<Span> {
         let name = match is_call_site(s) {
             true => super::fn_types::call_site(s),
             false => s,

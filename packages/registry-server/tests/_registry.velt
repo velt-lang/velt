@@ -125,7 +125,7 @@ export class TestRegistry {
   static async start(
     root: string = join(tempDir(), "server"),
     limits: RegistryLimits = new RegistryLimits(),
-  ): Promise<TestRegistry, Error> {
+  ): Promise<TestRegistry> throws Error {
     mkdirSync(root, { recursive: true });
     return new TestRegistry(root, await serveRegistry(root, "127.0.0.1", 0, limits));
   }
@@ -139,7 +139,7 @@ export class TestRegistry {
   }
 
   /** Adds user `name`; returns the user's token. */
-  async user(name: string): Promise<string, Error> {
+  async user(name: string): Promise<string> throws Error {
     return await addUser(this.root, name);
   }
 
@@ -161,7 +161,7 @@ export class TestRegistry {
     path: string,
     headers: Record<string, string>,
     body: u8[] | null = null,
-  ): Promise<Answer, Error> {
+  ): Promise<Answer> throws Error {
     const init: RequestInit = { method, headers, proxy: "" };
     if (body != null) {
       init.body = body;
@@ -177,12 +177,17 @@ export class TestRegistry {
     path: string,
     token: string = "",
     body: u8[] | null = null,
-  ): Promise<Answer, Error> {
+  ): Promise<Answer> throws Error {
     return await this.send(method, `/api/v1/${path}`, bearer(token), body);
   }
 
   /** Uploads `body` to `/api/v1/<path>` with the checksum `sum`. */
-  async upload(path: string, body: u8[], sum: string, token: string = ""): Promise<Answer, Error> {
+  async upload(
+    path: string,
+    body: u8[],
+    sum: string,
+    token: string = "",
+  ): Promise<Answer> throws Error {
     const headers = { ...bearer(token), "X-Velt-Checksum": sum };
     return await this.send("PUT", `/api/v1/${path}`, headers, body);
   }
@@ -193,7 +198,7 @@ export class TestRegistry {
     version: string,
     entries: ArchiveEntry[],
     token: string = "",
-  ): Promise<Answer, Error> {
+  ): Promise<Answer> throws Error {
     return await this.upload(
       `${name}/${version}`,
       rawArchive(entries),
@@ -208,7 +213,7 @@ export class TestRegistry {
     version: string,
     token: string = "",
     fields: string = "",
-  ): Promise<Answer, Error> {
+  ): Promise<Answer> throws Error {
     const files = packageFiles(name, version, fields);
     return await this.upload(
       `${name}/${version}`,
@@ -219,7 +224,7 @@ export class TestRegistry {
   }
 
   /** Sends `head` (its lines) and `body` as they are, and reads until the server closes or answers. */
-  async raw(head: string[], body: string = ""): Promise<string, Error> {
+  async raw(head: string[], body: string = ""): Promise<string> throws Error {
     const conn = await connect(this.server.address);
     try {
       await conn.write(`${head.join("\r\n")}\r\nHost: x\r\nConnection: close\r\n\r\n${body}`);
@@ -248,7 +253,7 @@ function bearer(token: string): Record<string, string> {
 /** A registry with the users `alice`, who owns the published `lib` 1.0.0, and `bob`. */
 export type WithLib = { registry: TestRegistry; alice: string; bob: string };
 
-export async function registryWithLib(): Promise<WithLib, Error> {
+export async function registryWithLib(): Promise<WithLib> throws Error {
   const registry = await TestRegistry.start();
   const alice = await registry.user("alice");
   const bob = await registry.user("bob");

@@ -15,11 +15,13 @@ impl FnCx<'_, '_> {
         // there, which drops this report (`throws::promise_sites`).
         // What they add to sites is stored there by this value (`throws::store_origins`).
         let before = self.cx.fn_sites.added;
+        self.cx.note_wrapper_refused(found.ty);
         self.cx.storing_at(found.span, |cx| {
             cx.seed_reject(found.ty, expected);
             cx.seed_reject_fn(found.ty, expected);
             cx.seed_promise_site(found.ty, expected);
             cx.seed_source_sites(found.ty, expected);
+            cx.seed_returned_fn(found.ty, expected);
         });
         // A function value whose errors take a `ReferenceError` of a `const` read before its
         // declaration: checked again with those reads stopping the program instead
@@ -113,7 +115,10 @@ impl FnCx<'_, '_> {
             return;
         }
         let undefined = |t: TyId| self.cx.ty.nothing_of(t).is_some_and(|n| n.has_undefined());
-        if undefined(found.ty) && !undefined(expected) && self.optional_slot_error(found.span, true)
+        if undefined(found.ty)
+            && !undefined(expected)
+            && (self.json_chain_error(expected, found)
+                || self.optional_slot_error(found.span, true))
         {
             return;
         }

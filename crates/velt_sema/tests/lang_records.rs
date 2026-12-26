@@ -188,3 +188,46 @@ fn a_record_of_a_missing_type_reports_the_type() {
     let errors = err_src(to);
     assert_eq!(errors.matches("error:").count(), 1, "{errors}");
 }
+
+/// A program that writes a `Meta` through `any` after giving it as a
+/// `Record<string, string | boolean | undefined>` straight to `f`, whose parameter `obj` is used
+/// by `body`. `f` gets a view of the one record, so both sides see the other's writes.
+fn record_given_to(body: &str) -> String {
+    format!(
+        "interface Meta {{ name?: string; [key: string]: string | undefined; }}
+         function f(obj: Record<string, string | boolean | undefined>): string {{ {body} }}
+         function main() {{
+             const ctx: any = {{ metas: [] }};
+             const m: Meta = {{ name: \"a\", content: \"b\" }};
+             ctx.metas.push(m);
+             console.log(f(m), m.name);
+             ctx.metas[0].name = \"c\";
+         }}"
+    )
+}
+
+#[test]
+fn a_record_given_to_a_callee_that_reads_it_as_a_wider_one_is_accepted() {
+    // The view accepts them, not that `f` only reads (the next test writes): #5389.
+    for body in [
+        "let s = \"\"; for (const k in obj) s += k; return s;",
+        "return Object.entries(obj).map(([k, v]) => k + \"=\" + String(v)).join(\" \");",
+        "return Object.keys(obj).join(\",\");",
+        "return Object.values(obj).join(\",\");",
+        "return String(obj[\"name\"] ?? \"none\");",
+        "return (\"name\" in obj) ? \"has\" : \"not\";",
+        "const k: string = \"na\" + \"me\"; return String(k in obj);",
+        "return String(Object.hasOwn(obj, \"name\"));",
+    ] {
+        ok_src(&record_given_to(body));
+    }
+}
+
+/// A write of a value the record can hold reaches it (a view, `lang_record_call_writes`); of another
+/// it is refused.
+#[test]
+fn a_record_given_to_a_callee_that_writes_another_kind_into_it_is_refused() {
+    ok_src(&record_given_to("obj[\"name\"] = \"b\"; return \"\";"));
+    let e = err_src(&record_given_to("obj[\"name\"] = true; return \"\";"));
+    assert!(e.contains("which a `Meta` cannot hold"), "{e}");
+}

@@ -115,7 +115,7 @@ impl Frees {
                     && self.funcs.get(i).copied().unwrap_or(true)
             }
             Callee::Extern(e) => self.externs.get(e.0 as usize).copied().unwrap_or(true),
-            Callee::Ptr { .. } => true,
+            Callee::Ptr(_) => true,
         }
     }
 
@@ -405,7 +405,7 @@ fn local_of(op: &Operand) -> Option<Local> {
 }
 
 fn is_int(op: &Operand, v: i128) -> bool {
-    matches!(op, Operand::Const(Const::Int(x), _) if *x == v)
+    matches!(op, Operand::Const(Const::Int(x), _) if x.get() == v)
 }
 
 impl Cx<'_> {

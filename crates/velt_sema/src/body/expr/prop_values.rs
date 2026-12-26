@@ -167,8 +167,9 @@ impl FnCx<'_, '_> {
         let open = match exp.map(|t| self.cx.ty.kind(t).clone()) {
             None | Some(TyKind::Param(_) | TyKind::Error) => true,
             // The bound `(...a: any[]) => any` says nothing of the parameters.
-            Some(TyKind::FnPtr { params, rest, .. }) => rest && params.len() == 1,
-            _ => false,
+            Some(TyKind::FnPtr { params, rest, .. }) if rest && params.len() == 1 => true,
+            // A class's field, whose type the check before found from this arrow so typed.
+            _ => self.cx.takes_left_out(e.span),
         };
         match &e.kind {
             ast::ExprKind::Arrow { params, .. } if open => self.defaults_typed(e, params),

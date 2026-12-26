@@ -146,6 +146,11 @@ impl FnCx<'_, '_> {
         if self.cx.dynamic(h.ty).is_some() {
             return self.narrowed_dynamic_field(object, prop, h, want);
         }
+        // What a test found of a `OneOrMore<string | null>` is of that type written out.
+        let h = match want {
+            _ if want == Want::BorrowMut || !self.written_here() => h,
+            _ => self.flatten_hidden_nothings(h),
+        };
         let payload = self.present_payload(h.ty);
         let union = self.cx.union_members(payload.unwrap_or(h.ty));
         if payload.is_none() && union.is_none() && h.ty != self.cx.ty.str_ {
@@ -206,7 +211,8 @@ impl FnCx<'_, '_> {
             || (self.is_narrowed(t)
                 && !asked
                 && !self.needs_payload(span, exp, want, local_path, h.ty));
-        if payload.is_some() && raw {
+        // Nor does a `const` that something since the test may have given another value.
+        if raw && (payload.is_some() || some.is_some() && self.raw_read == Some(span)) {
             return h;
         }
         // The same for a path narrowed to several members by a `switch` (or tested through `x!`):
@@ -375,7 +381,7 @@ impl FnCx<'_, '_> {
         match self.find_token(root, &path) {
             Some(t) => match self.narrowed_class(t) {
                 // Another object may be there by now (a call since, a getter): checked again.
-                Some(c) if self.cx.class_of(c).is_some() => {
+                Some(c) if self.cx.class_of(c).is_some() && !self.converts_as_cast(c) => {
                     let (span, value) = (h.span, self.share_if_place(h));
                     self.intrinsic(hir::Intrinsic::AnyTo, vec![value], c, span)
                 }
@@ -591,6 +597,11 @@ impl FnCx<'_, '_> {
                 None => self.known_key_ty(root, &path[..=k])?,
             };
         }
+        // As its reads are ([`Self::narrowed_field`]).
+        let t = match self.reads_flat(t, e.span) {
+            true => self.flat_type(t, e.span).unwrap_or(t),
+            false => t,
+        };
         let core = self.cx.ty.core(t).unwrap_or(t);
         let token = self.field_token(e)?;
         let token = self.members_token(token, core, t);

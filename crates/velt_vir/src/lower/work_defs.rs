@@ -13,6 +13,7 @@ pub(super) fn work_target(work: &mut Work) -> Option<(&mut DefId, &mut Vec<TyId>
         | Work::ByMode(w)
         | Work::Deferred(w) => work_target(w),
         Work::Fn(d, a)
+        | Work::Apart(d, a)
         | Work::Thunk(_, d, a)
         | Work::EnvDrop(d, a)
         | Work::EnvDropFrame(d, a)
@@ -23,6 +24,7 @@ pub(super) fn work_target(work: &mut Work) -> Option<(&mut DefId, &mut Vec<TyId>
         | Work::Frozen(d, a, _, _, _)
         | Work::Poll(d, a)
         | Work::AsyncDrop(d, a)
+        | Work::AsyncHand(d, a)
         | Work::AsyncCloseStart(d, a)
         | Work::GenThrow(d, a)
         | Work::GenReturn(d, a)
@@ -45,6 +47,7 @@ pub(super) fn work_def(work: &Work) -> Option<DefId> {
         | Work::ByMode(w)
         | Work::Deferred(w) => work_def(w),
         Work::Fn(d, _)
+        | Work::Apart(d, _)
         | Work::Thunk(_, d, _)
         | Work::EnvDrop(d, _)
         | Work::EnvDropFrame(d, _)
@@ -55,6 +58,7 @@ pub(super) fn work_def(work: &Work) -> Option<DefId> {
         | Work::Frozen(d, _, _, _, _)
         | Work::Poll(d, _)
         | Work::AsyncDrop(d, _)
+        | Work::AsyncHand(d, _)
         | Work::AsyncCloseStart(d, _)
         | Work::GenThrow(d, _)
         | Work::GenReturn(d, _)

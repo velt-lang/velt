@@ -1,0 +1,12 @@
+{ a: 6, b: 2, c: 2 }
+{ a: 6, s: 'xy!' } 5 6 xy!
+{ a: 6, s: 'xy!', miss: NaN, miss2: NaN, str: 'undefinedq' }
+33
+record key value record 35
+11 { n: 11 }
+{ xs: '1,2' }
+seven! undefined { '7': 'seven!' }
+{ a: 3 } { a: 100 }
+{ a: 102 } { a: 7 }
+{ a: 2 } { a: 9 }
+{ a: 8 } { a: 50 }

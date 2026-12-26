@@ -199,7 +199,7 @@ impl Walk<'_, '_> {
         } = &e.kind
         {
             let kept = call_sites::keeps_result(&self.g.nodes[m]);
-            if kept && call_sites::follows_result(self.cx, self.library, f.ty) {
+            if kept && call_sites::follows_result(self.cx, self.home.library(), f.ty) {
                 self.g.fn_fields.plain.insert(m);
                 return;
             }

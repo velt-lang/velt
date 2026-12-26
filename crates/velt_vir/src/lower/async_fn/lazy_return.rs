@@ -18,34 +18,37 @@
 //! The function is not `main` (its caller, `velt_main`, does not start a promise). Callers of a
 //! function whose returns may be lazy start its promise when they keep it (`call_value`; starting
 //! one started already does nothing), so every one of its returns may be either. Statements
-//! before the return run before the call either way.
+//! before the return run before the call either way. A `spawn` is the caller that starts such a
+//! promise on another task: only where nothing the call was given is this one's (hand.rs).
 
 use velt_sema::hir::{self, DefId, PassMode, TyKind};
 
 use crate::lower::Cx;
 
 impl Cx<'_> {
-    /// Whether some return of function `d` leaves its promise unstarted (module docs). Memoized;
-    /// a function asked while its own answer is being found (recursion) answers no.
+    /// Whether some return of function `d` leaves its promise unstarted (module docs). Memoized:
+    /// of functions that return each other's calls, all do where one does (cyclic.rs).
     pub(in crate::lower) fn returns_lazy(&mut self, d: DefId) -> bool {
-        crate::lower::record::answer("returns_lazy", d, || self.find_returns_lazy(d))
+        // What the definition alone rules out is no question of its own.
+        let hir = self.hir;
+        let may = matches!(hir.def(d), hir::Def::Fn(f)
+            if !f.is_async && !f.is_generator && self.raw_promise(f.ret));
+        may && crate::lower::record::answer("returns_lazy", d, |_| self.find_returns_lazy(d))
     }
 
     fn find_returns_lazy(&mut self, d: DefId) -> bool {
-        if let Some(&r) = self.lazy_returns.get(&d) {
-            return r;
-        }
         let hir = self.hir;
         let hir::Def::Fn(f) = hir.def(d) else {
             return false;
         };
-        if f.is_async || f.is_generator || hir.is_entry(d) || !self.raw_promise(f.ret) {
+        if hir.is_entry(d) {
             return false;
         }
-        self.lazy_returns.insert(d, false);
-        let r = !self.lazy_return_points(f).is_empty();
-        self.lazy_returns.insert(d, r);
-        r
+        if let Some(started) = self.started_returns.begin(d) {
+            return !started;
+        }
+        let started = self.lazy_return_points(f).is_empty();
+        !self.started_returns.end(started)
     }
 
     /// The return values of sync function `f` (declared by definition `d`) left unstarted:
@@ -58,12 +61,14 @@ impl Cx<'_> {
         if !self.returns_lazy(d) {
             return vec![];
         }
-        self.lazy_return_points(f)
+        (self.lazy_return_points(f).into_iter())
+            .map(|v| v as *const hir::Expr)
+            .collect()
     }
 
     /// The return values of `f` that may stay lazy (module docs), when nothing it drops at a
     /// return can run a `dispose`.
-    fn lazy_return_points(&mut self, f: &hir::FnDef) -> Vec<*const hir::Expr> {
+    pub(super) fn lazy_return_points<'a>(&mut self, f: &'a hir::FnDef) -> Vec<&'a hir::Expr> {
         let params = f.params.len();
         for (i, l) in f.body.locals.iter().enumerate().skip(f.captures.len()) {
             let owned = i >= params || f.params[i].mode == PassMode::Owned;
@@ -75,17 +80,17 @@ impl Cx<'_> {
         self.lazy_points_in(&f.body.block, &mut out);
         if let Some(v) = &f.body.block.value {
             if self.lazy_value(v) {
-                out.push(&**v as *const hir::Expr);
+                out.push(&**v);
             }
         }
         out
     }
 
-    fn lazy_points_in(&mut self, b: &hir::Block, out: &mut Vec<*const hir::Expr>) {
+    fn lazy_points_in<'a>(&mut self, b: &'a hir::Block, out: &mut Vec<&'a hir::Expr>) {
         for s in &b.stmts {
             match &s.kind {
                 hir::StmtKind::Return(Some(v)) if self.lazy_value(v) => {
-                    out.push(v as *const hir::Expr);
+                    out.push(v);
                 }
                 hir::StmtKind::If { then, els, .. } => {
                     self.lazy_points_in(then, out);

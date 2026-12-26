@@ -465,7 +465,7 @@ code can start a transfer (velt_common `Construct::Transfer`: a `spawn`, sema's 
 stored value, `slotPut` / `slotTransfer`, `shared(x)`, a lock's callback, an async closure that
 copies its captures); in any other no transfer is ever open, and lowering answers the calls below
 other than the begins as outside a transfer (`xferFind` 1, `xferKeeps` 0, `xferDefer` 0,
-`xferSuspend` 0).
+`xferSuspend` 0), and leaves out `xferWatch`.
 
 | Hook | Signature | Notes |
 |---|---|---|
@@ -473,14 +473,20 @@ other than the begins as outside a transfer (`xferFind` 1, `xferKeeps` 0, `xferD
 | `xferFind` | `(usize obj) -> usize` | the copy of the counted object `obj` made in this transfer, 0 if none yet, or `1` outside a transfer. The clone glue of a counted object asks it before copying one whose count is above 1, the transfer glue before copying a still-shared one |
 | `xferRecord` | `(usize obj, usize copy)` | `copy` is the copy of `obj` in this transfer, and of itself (a graph just copied and transferred next is not copied again); no-op outside one |
 | `xferSuspend` / `xferResume` | `() -> u32` / `(u32 depth)` | set the transfer under way aside while user code runs (a class's own `clone()`), and continue it: in between nothing is looked up or recorded in it, and a transfer the user code starts gets a map of its own |
-| `xferDefer` | `(usize obj, usize drop) -> u8` | the transfer gave up its reference to `obj` (replaced by a copy): `1`, and `drop` (the type's drop glue, `void (*)(void* slot)`) runs on it at the outermost `xferEnd`, so every object in the map stays alive with its count until then; `0` outside a transfer (the caller releases it) |
+| `xferUnpark` | `(usize env)` | the transfer that made a function for a task is parked while that function is called with the arguments of the same transfer: compiled code sets `PARKED` to its environment and `DEPTH` to 0 in line. The constructor of an async closure's state, given that environment, goes on with it for the captures it copies; the called code's own transfers set it aside, and `xferUnpark` ends it then |
+| `xferDefer` | `(usize obj, usize drop) -> u8` | the transfer gave up its reference to `obj` (replaced by a copy): `1`, and `drop` (the type's drop glue, `void (*)(void* slot)`) runs on it at the outermost `xferEnd`, so every object in the map stays alive with its count until then; `0` outside a transfer (the caller releases it). |
+| `xferWatch` | `(usize env, usize descriptor)` | a closure that changes what it captured is transferred: called in the transfer entry of its environment `env`, and in its clone entry with the low bit of `env` set. What it changes, and the environment where something else holds it too, is held until the outermost `xferEnd` and asked then, after all deferred releases; what the task that made it still holds is a panic naming the variable and the place of the change. The descriptor is static data (velt_vir `glue/closure_left.rs`, transfer_watch.velt `D_*`) |
+| `xferSpawned` | `(u8 on)` | what the program gives its own `spawn` (1), or puts in `shared(...)` (2), is transferred next, or no more (0): that is a copy by design, so `xferWatch` doesn't report the plain closures in it. What is handed to a task by its type (a `TransferRoot` of a type without `any`) is (3, unless something was said of it), until `xferEndHanded` ends that transfer: only an arrow that changes its own object isn't reported in it, as the two hold each other. Lowered only where the type has a function; 3 only in a program with such an arrow |
+| `xferUntold` | `() -> u8` | what an `any` or `unknown` holds is cloned or transferred next, a value with functions that no type tells of: what a `spawn` was given is as handed over by its type there (3). `1` if it ended an `xferSpawned(1)`, which the caller repeats after. The `any` table's clone and transfer entries of a type with functions call it (`Glue::UntoldClone`, `Glue::UntoldTransfer`), in a program with a closure to report |
 | `xferKeepBegin` | `()` | `xferBegin` of a value a `read` callback keeps in its caller's containers (§9.1): when it is the outermost one, the transfer glue keeps the lock-set objects the reader did not make (the caller's) with one more reference instead of copying them |
 | `xferShareBegin` | `()` | `xferBegin` of a value sema transferred out of a `read` callback into a container of the code outside every read (§9.1): when it is the outermost one, the transfer glue keeps an object the reader made and still references (`LOCAL`, count above 1) instead of copying it, through `lkShareMade`, and transfers its parts in turn; a copy it makes of what the reader shares with the value is transferred in turn, so it is no longer `LOCAL` either |
+| `xferHereBegin` | `()` | `xferBegin` of a copy that stays on its thread (an explicit `clone()`, the captures an async closure copies for a call): when it is the outermost one, `DEPTH` has its top bit set until the end. Compiled code reads `DEPTH` in line: the clone entry of a closure's environment gives the copy variables of its own only in a transfer to another task |
+| `xferBeginFn` | `(usize env)` | `xferBegin` of one function value, whose environment is `env`: when it is the outermost one, `FN` holds it until the end. Compiled code reads `FN` in line: the environment of a function that changes a variable it captured, and captured nothing that may lead to a function, is reached once in such a transfer and is not looked up |
 | `xferKeeps` | `() -> u8` | 1 inside a transfer `xferKeepBegin` started, 2 inside one `xferShareBegin` started, else 0 |
 
 The runtime never calls the map: generated code asks `xferKeeps` and passes the answer to read
 mode's `lkLeave` (§9.1). std's catch (std/task/unwind.velt `caught`) closes what a panic
-left open with `xferSuspend`, `xferResume` and `xferEnd`; the deleted runtime's own catch was
+left open with `xferEndAll`; the deleted runtime's own catch was
 armed only by `#task-catch`'s runtime variant, which no native build takes and
 which is a stub on WebAssembly. The map's blocks are the C library's, outside the leak
 counters; a thread keeps its transfer's block, with room for 1,024 entries, for the next one.
@@ -694,12 +700,12 @@ owner that takes it to 0 runs an Acquire fence, then drops the value and frees t
 A `Mutex`'s and an `RwLock`'s locks and read mode are std's hooks on every target (no runtime
 has a copy; on WebAssembly's one thread a lock that would wait is a deadlock's panic, std's
 `#word-wait`). Lowering calls them as below, an address passed as a `usize`. An `RwLock<T>`
-starts with its lock words, 19 words (152 bytes), align 8, then the value (std
-`prelude/sync.velt`; §9.2); zero is unlocked and biased, as its zero value makes them.
+starts with its lock words, 19 words (152 bytes), align 8, then the value, then `suspects`
+as a `Mutex`'s (std `prelude/rw_lock.velt`; §9.2); zero is unlocked and biased, as its zero value makes them.
 
 | Hook (std/lang/hooks) | Signature | Notes |
 |---|---|---|
-| `mutexLock` / `mutexUnlock` (mutex.velt) | `(u64* lock)` | `m.with(f)` = lock; call f; unlock. The `Mutex<T>` lock word is 8 bytes, align 8, inside the shared object, unlocked at 0, with nothing to destroy. A compare-and-swap of the whole 64-bit word (bit 0: held; bit 1: threads may be parked on it), and the slow paths of mutex_slow.velt (spin, then park in park_table.velt's queue of the word's address; the unlock wakes the first parked thread, and about every half a millisecond hands the lock straight to it, so it cannot starve). Blocks the thread; bodies must not await. |
+| `mutexLock` / `mutexUnlock` (mutex.velt) | `(u64* lock)` | `m.with(f)` = lock; call f; unlock. The `Mutex<T>` lock word is 8 bytes, align 8, inside the shared object, unlocked at 0, with nothing to destroy; after the value is the word `suspects`, the set of the cycle collector's that the lock keeps (cycles.md; 0: none). A compare-and-swap of the whole 64-bit word (bit 0: held; bit 1: threads may be parked on it), and the slow paths of mutex_slow.velt (spin, then park in park_table.velt's queue of the word's address; the unlock wakes the first parked thread, and about every half a millisecond hands the lock straight to it, so it cannot starve). Blocks the thread; bodies must not await. |
 | `mutexLockChecked` (mutex_slow.velt) | `(u64* lock)` | the lock from code that may run in read mode (§9.1): there it stops the program before locking |
 | `rwRead` (rw_read.velt) | `(u64* lock, u64 reader) -> u64 how` | `rw.read(f)`: the lock shared with other readers; the thread is in read mode (§9.1) until the unlock, which takes `how` back. `reader` is `how & ~7` of an earlier `read` or `write` in the same call of the calling function (never across an `await`: the task may continue on another thread), else 0 |
 | `rwReadUnlock` (rw_read.velt) | `(u64* lock, u64 how)` | the end of the read that returned `how`, on the same thread (callbacks never await) |

@@ -1,0 +1,60 @@
+// check: no leaks
+// check: also with VELT_THREADS=1
+// A proxy, and an array's method bound to a value, refer only to what was there when they were made, so
+// they alone close no cycle. One that an `any` of its target holds does, and is freed by a
+// collection (#3119).
+import { cycles } from "velt/mem";
+
+class Item {
+  me: any = null;
+  constructor(public id: number) {}
+}
+
+function proxied(i: number): void {
+  const a = new Item(i);
+  a.me = new Proxy(a, {});
+}
+
+function proxyOfProxy(i: number): void {
+  const a = new Item(i);
+  const p = new Proxy(a, {});
+  a.me = new Proxy(p, {});
+}
+
+function inArray(i: number): void {
+  const a = new Item(i);
+  a.me = [new Proxy(a, {}), i];
+}
+
+function boundMethod(i: number): void {
+  const a = new Item(i);
+  const list: any = new Proxy([a, i] as any[], {});
+  a.me = list.indexOf.bind(list, a);
+}
+
+function inRecord(i: number): void {
+  const r: Record<string, any> = {};
+  r["n"] = i;
+  r["self"] = r;
+}
+
+function main(): void {
+  const kept = new Item(7);
+  kept.me = new Proxy(kept, {});
+  const makes: [string, (i: number) => void][] = [
+    ["proxy", proxied],
+    ["proxy of a proxy", proxyOfProxy],
+    ["array", inArray],
+    ["bound method", boundMethod],
+    ["record", inRecord],
+  ];
+  for (const [name, make] of makes) {
+    const before = cycles.stats().freed;
+    for (let i = 0; i < 1000; i++) make(i);
+    cycles.collect();
+    console.log(name, cycles.stats().freed > before);
+  }
+  console.log((kept.me as Item).id, (kept.me as Item).me === kept.me);
+}
+
+main();

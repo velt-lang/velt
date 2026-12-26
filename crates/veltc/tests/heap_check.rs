@@ -376,7 +376,8 @@ fn the_counters_report_the_blocks() {
 /// A debug build links std functions compiled once, from the build cache (`velt cache warm`'s
 /// objects, `VELT_STD_OBJECT_FILL`): their blocks come from the program's allocator too, through
 /// the hooks they declare, so the program frees them, checks and counts them. An object that
-/// called the runtime's allocator instead would not link.
+/// called the runtime's allocator instead would not link. `process.exit` reports there as at the end
+/// of `main`: std's own function that ends the process is one of those linked.
 #[test]
 fn served_std_functions_allocate_from_the_programs_heap() {
     if std::process::Command::new("clang")
@@ -388,10 +389,12 @@ fn served_std_functions_allocate_from_the_programs_heap() {
         return;
     }
     let dir = test_dir::TestDir::new();
-    let main = "function main() {\n  const parts: string[] = [];\n  \
+    let source = |end: &str| {
+        let main = "function main() {\n  const parts: string[] = [];\n  \
                 for (let i = 0; i < 2000; i++) {\n    parts.push(`n${i}`.padStart(12, \"-\"));\n  }\n  \
-                const text = parts.join(\",\");\n  console.log(text.split(\",\").length, text.length);\n}\n";
-    std::fs::write(dir.path().join("served.velt"), main).unwrap();
+                const text = parts.join(\",\");\n  console.log(text.split(\",\").length, text.length);\n";
+        std::fs::write(dir.path().join("served.velt"), format!("{main}{end}}}\n")).unwrap();
+    };
     let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
     let velt = |args: &[&str], vars: &[(&str, &str)]| {
         let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
@@ -410,38 +413,282 @@ fn served_std_functions_allocate_from_the_programs_heap() {
     let exe = dir
         .path()
         .join(format!("served{}", std::env::consts::EXE_SUFFIX));
-    let built = velt(&["build", "served.velt", "-o", exe.to_str().unwrap()], &[]);
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let stats = [("VELT_STD_OBJECT_STATS", "1")];
-    let linked = velt(
-        &["build", "served.velt", "-o", exe.to_str().unwrap()],
-        &stats,
-    );
-    let said = String::from_utf8_lossy(&linked.stderr);
-    assert!(
-        said.contains("std cache: links"),
-        "no std function served:\n{said}"
-    );
-    let ran = no_window::command(&exe)
-        .env("VELT_DEBUG_ALLOC", "1")
-        .env("VELT_RC_STATS", "1")
+    for end in ["", "  process.exit(0);\n"] {
+        source(end);
+        let built = velt(&["build", "served.velt", "-o", exe.to_str().unwrap()], &[]);
+        assert!(
+            built.status.success(),
+            "{}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        let stats = [("VELT_STD_OBJECT_STATS", "1")];
+        let linked = velt(
+            &["build", "served.velt", "-o", exe.to_str().unwrap()],
+            &stats,
+        );
+        let said = String::from_utf8_lossy(&linked.stderr);
+        assert!(
+            said.contains("std cache: links"),
+            "no std function served:\n{said}"
+        );
+        let ran = no_window::command(&exe)
+            .env("VELT_DEBUG_ALLOC", "1")
+            .env("VELT_RC_STATS", "1")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&ran.stderr);
+        assert!(ran.status.success(), "{stderr}");
+        assert_eq!(String::from_utf8_lossy(&ran.stdout), "2000 25999\n");
+        let line = (stderr.lines())
+            .find(|l| l.starts_with("rc stats: retain="))
+            .unwrap_or_default();
+        let blocks = line
+            .split_once("blocks=")
+            .map(|(_, b)| b)
+            .unwrap_or_default();
+        let (a, f) = blocks.split_once('/').unwrap_or(("0", "1"));
+        // What the frames hold at `process.exit` stays, as in Node.
+        assert!(a == f || !end.is_empty(), "{stderr}");
+        assert!(a.parse::<u64>().unwrap() > 0, "{stderr}");
+    }
+}
+
+/// What a debug build with std functions from the build cache (as the test above) finds of a misused
+/// block is what one that compiles all of std finds: `velt cache warm` fills a user's cache, and
+/// the other tests here build without one.
+#[test]
+fn misuses_are_reported_with_std_functions_from_the_cache() {
+    if std::process::Command::new("clang")
+        .arg("--version")
         .output()
-        .unwrap();
-    let stderr = String::from_utf8_lossy(&ran.stderr);
-    assert!(ran.status.success(), "{stderr}");
-    assert_eq!(String::from_utf8_lossy(&ran.stdout), "2000 25999\n");
-    let line = (stderr.lines())
-        .find(|l| l.starts_with("rc stats: retain="))
-        .unwrap_or_default();
-    let blocks = line
-        .split_once("blocks=")
-        .map(|(_, b)| b)
-        .unwrap_or_default();
-    let (a, f) = blocks.split_once('/').unwrap_or(("0", "1"));
-    assert_eq!(a, f, "{stderr}");
-    assert!(a.parse::<u64>().unwrap() > 0, "{stderr}");
+        .is_err()
+    {
+        eprintln!("skipped: no clang to fill the build cache with");
+        return;
+    }
+    let dir = test_dir::TestDir::new();
+    probe_std(&dir);
+    // The body, the start of its report ("" for none), and the blocks it leaves unfreed (`None`
+    // where the report comes before the program ends, and no count follows it).
+    let cases: [(&str, &str, &str, Option<u64>); 8] = [
+        (
+            "double",
+            "const p = alloc(24, 8);\n  free(p, 24, 8);\n  free(p, 24, 8);",
+            "double free (block 0x",
+            None,
+        ),
+        (
+            "size",
+            "const p = alloc(24, 8);\n  free(p, 16, 8);",
+            "freed with a different size than it was allocated with (block 0x",
+            None,
+        ),
+        (
+            "overflow",
+            "const p = alloc(24, 8);\n  poke(p + 24);\n  free(p, 24, 8);",
+            "buffer overflow: the bytes after the block were overwritten (block 0x",
+            None,
+        ),
+        (
+            "at_end",
+            "const p = alloc(40, 8);\n  free(p, 40, 8);\n  poke(p + 3);",
+            "write after free: a freed block was modified (block 0x",
+            Some(0),
+        ),
+        (
+            "followed",
+            "const p = alloc(8, 8);\n  free(p, 8, 8);\n  console.log(peek(peek(p) + 16));",
+            "use after free: followed a pointer read from a freed block (address 0x",
+            None,
+        ),
+        (
+            "freed_string",
+            "const s = \"ab\".repeat(50);\n  freeBufferOf(s);\n  const a = [s, s];\n  \
+             console.log(a.length, s.length);",
+            "use after free: a string whose buffer was freed (address 0x",
+            None,
+        ),
+        (
+            "over_release",
+            "const a = new Box();\n  const b = a;\n  overRelease(a);\n  console.log(a.n, b.n);",
+            "write after free: a freed block was modified (block 0x",
+            Some(0),
+        ),
+        ("leak", "poke(alloc(24, 8));", "", Some(1)),
+    ];
+    for (name, body, what, unfreed) in cases {
+        let main = format!(
+            "import {{ alloc, free, freeBufferOf, overRelease, peek, poke }} from \"velt/zz_probe\";\n\
+             class Box {{\n  n: number = 1;\n}}\n\
+             function main() {{\n  {body}\n  console.log(\"after\");\n}}\nmain();\n"
+        );
+        std::fs::write(dir.path().join(format!("{name}.velt")), main).unwrap();
+        let exe = dir
+            .path()
+            .join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+        let build = || {
+            let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+                .args(["build", &format!("{name}.velt"), "-o"])
+                .arg(&exe)
+                .env("VELT_STD", dir.path().join("std"))
+                .env("VELT_BUILD_CACHE", dir.path().join("cache"))
+                .env("VELT_BUILD_STAMP", "off")
+                .env("VELT_STD_OBJECT_FILL", "1")
+                .env("VELT_STD_OBJECT_STATS", "1")
+                .env_remove("VELT_RC_STATS")
+                .env_remove("VELT_DEBUG_ALLOC")
+                .current_dir(dir.path())
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&out.stderr).into_owned();
+            assert!(out.status.success(), "{name}: {said}");
+            said
+        };
+        // The first build stores what the cache lacks, the second links it.
+        build();
+        let said = build();
+        // What frees nothing links no `heapFree`.
+        let frees = unfreed != Some(1);
+        for hook in ["P4heapN9heapAlloc", "P4heapN8heapFree"]
+            .into_iter()
+            .take(1 + usize::from(frees))
+        {
+            assert!(
+                (said.lines()).any(|l| l.contains("std cache: links") && l.contains(hook)),
+                "{name}: {hook} is not from the cache:\n{said}"
+            );
+        }
+        let ran = no_window::command(&exe)
+            .env("VELT_DEBUG_ALLOC", "1")
+            .env("VELT_RC_STATS", "1")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&ran.stderr);
+        let line = report(&stderr);
+        assert_eq!(ran.status.success(), what.is_empty(), "{name}: {stderr}");
+        assert_eq!(line.is_some(), !what.is_empty(), "{name}: {stderr}");
+        if let Some(line) = line {
+            assert!(
+                line.starts_with(&format!("velt debug-alloc: {what}")),
+                "{name}: {line}"
+            );
+        }
+        let counts = (stderr.lines())
+            .find(|l| l.starts_with("rc stats: retain="))
+            .and_then(|l| l.split_once("blocks="))
+            .and_then(|(_, b)| b.split_once('/'))
+            .map(|(a, f)| a.parse::<u64>().unwrap() - f.parse::<u64>().unwrap());
+        assert_eq!(counts, unfreed, "{name}: {stderr}");
+    }
+}
+
+/// A program reports what is left of its heap however it ends, also where the exit and the report
+/// are linked from the build cache: `process.exit` and a panic, as the end of `main`.
+#[test]
+fn every_end_reports_the_heap_with_linked_std_functions() {
+    if std::process::Command::new("clang")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("skipped: no clang to fill the build cache with");
+        return;
+    }
+    let dir = test_dir::TestDir::new();
+    let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+    let ends = [
+        ("exits", "process.exit(0);"),
+        ("stops", "panic(\"stop\");"),
+        ("returns", ""),
+    ];
+    for (name, end) in ends {
+        let file = format!("{name}.velt");
+        let main = format!("function main() {{\n  console.log(\"hi\");\n  {end}\n}}\n");
+        std::fs::write(dir.path().join(&file), main).unwrap();
+        let build = |vars: &[(&str, &str)]| {
+            let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+                .args(["build", &file, "-o", name])
+                .env("VELT_STD", &std)
+                .env("VELT_BUILD_CACHE", dir.path().join("cache"))
+                .envs(vars.iter().copied())
+                .current_dir(dir.path())
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&out.stderr).into_owned();
+            assert!(out.status.success(), "{said}");
+            said
+        };
+        build(&[("VELT_STD_OBJECT_FILL", "1")]);
+        let said = build(&[("VELT_STD_OBJECT_STATS", "1"), ("VELT_BUILD_STAMP", "off")]);
+        assert!(said.contains("heapExit"), "not linked: {said}");
+        let exe = dir.path().join(name);
+        let out = no_window::command(exe.with_extension(std::env::consts::EXE_EXTENSION))
+            .env("VELT_RC_STATS", "1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            said.matches("rc stats: retain=").count(),
+            1,
+            "{name}: {said}"
+        );
+    }
+}
+
+/// The same of a release build, which links of the stored objects those it calls and those they call:
+/// the exits of a panic and of an allocation that fails, each in an object of its own, call the
+/// report's, though nothing in the program does.
+#[test]
+fn a_release_build_links_the_report_the_objects_it_links_call() {
+    if std::process::Command::new("clang")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("skipped: no clang to compile std's functions with");
+        return;
+    }
+    let dir = test_dir::TestDir::new();
+    let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+    let ends = [
+        ("stops", "panic(\"stop\");", "stop"),
+        (
+            "fails",
+            "new Uint8Array(2 ** 47);",
+            "panic: memory allocation of 140737488355328 bytes failed",
+        ),
+        ("returns", "", ""),
+    ];
+    for (name, end, says) in ends {
+        let file = format!("{name}.velt");
+        let main = format!("function main() {{\n  console.log(\"hi\");\n  {end}\n}}\n");
+        std::fs::write(dir.path().join(&file), main).unwrap();
+        let built = no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .args(["build", &file, "--release", "-o", name])
+            .env("VELT_STD", &std)
+            .env("VELT_BUILD_CACHE", dir.path().join("cache"))
+            .env("VELT_STD_OBJECT", "1")
+            .env("VELT_STD_OBJECT_MIN_MISSES", "0")
+            .env("VELT_STD_OBJECT_STATS", "1")
+            // As objects of their own, not from the prebuilt modules'.
+            .env("VELT_PREBUILT_HOOKS", "0")
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&built.stderr);
+        assert!(built.status.success(), "{name}: {said}");
+        assert!(said.contains("heapExit"), "not linked: {said}");
+        let exe = dir.path().join(name);
+        let out = no_window::command(exe.with_extension(std::env::consts::EXE_EXTENSION))
+            .env("VELT_RC_STATS", "1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(said.contains(says), "{name}: {said}");
+        assert_eq!(
+            said.matches("rc stats: retain=").count(),
+            1,
+            "{name}: {said}"
+        );
+    }
 }

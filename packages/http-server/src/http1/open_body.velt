@@ -3,6 +3,7 @@
 // must agree on is shared: whether the body ended. A piece is queued on the connection under the same
 // lock as the check, so none follows the end into the next response.
 
+import { IoError } from "velt/io";
 import { clientGone } from "velt/net/http";
 import { TcpStream } from "velt/net";
 import { HttpStream } from "../http_stream";
@@ -48,7 +49,7 @@ export function later(conn: TcpStream, out: Out) {
     out.left = conn.writeBytesLater(out.buf, 0, out.length as number);
   } catch (e) {
     out.left = FAILED;
-    out.failed = e.code;
+    out.failed = e instanceof IoError ? e.code : "EIO";
   }
   out.written();
 }

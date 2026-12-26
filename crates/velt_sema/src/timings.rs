@@ -14,8 +14,30 @@ thread_local! {
 static ROUNDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// One more round of the whole program.
-pub(crate) fn note_round() {
+fn note_round() {
     ROUNDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// How many rounds one check may take. Each round is there because the one before found something,
+/// so they end by themselves (the most seen is 69, in a large program that gives up what throws):
+/// this only stops a check whose rounds find the same again and again, before it takes all memory.
+const MOST_ROUNDS: usize = 250;
+
+/// The rounds of one check, counted as each starts.
+#[derive(Default)]
+pub(crate) struct Rounds(std::cell::Cell<usize>);
+
+impl Rounds {
+    /// Round `name` starts.
+    pub(crate) fn start(&self, name: &str) {
+        let nth = self.0.get() + 1;
+        self.0.set(nth);
+        assert!(
+            nth <= MOST_ROUNDS,
+            "ICE: the check doesn't end: it started over {MOST_ROUNDS} times, the last time for `{name}`"
+        );
+        note_round();
+    }
 }
 
 /// How many times this process has checked a whole program so far (a new `Ctx` per round, each
@@ -41,6 +63,25 @@ pub(crate) fn pass<T>(name: &'static str, f: impl FnOnce() -> T) -> T {
     r
 }
 
+thread_local! {
+    /// The time of the bodies checked inside the one being checked ([`own`]).
+    static INSIDE: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) };
+}
+
+/// Run `f` as part of the pass `name`, counting only its own time: not what [`own`] times inside.
+pub(crate) fn own<T>(name: &'static str, f: impl FnOnce() -> T) -> T {
+    if PASSES.with(|p| p.borrow().is_none()) {
+        return f();
+    }
+    let outer = INSIDE.replace(Duration::ZERO);
+    let t = Instant::now();
+    let r = f();
+    let all = t.elapsed();
+    record(name, all.saturating_sub(INSIDE.get()));
+    INSIDE.set(outer + all);
+    r
+}
+
 /// Record `d` as the time of the pass `name`, when timing is on.
 pub(crate) fn record(name: &'static str, d: Duration) {
     PASSES.with(|p| {
@@ -62,6 +103,19 @@ pub(crate) fn mark(name: &'static str) {
 
 /// Print the first error of `diags`, what a check starts over for, when timing is on.
 pub(crate) fn started_over_for(diags: &[velt_common::Diagnostic]) {
+    if std::env::var_os("VELT_WHY").is_some() {
+        for d in diags.iter().filter(|d| d.is_error()) {
+            eprintln!(
+                "OVER {} {:?} {:?}",
+                d.message,
+                d.labels
+                    .iter()
+                    .map(|l| (l.span, l.message.clone()))
+                    .collect::<Vec<_>>(),
+                d.notes
+            );
+        }
+    }
     if PASSES.with(|p| p.borrow().is_none()) {
         return;
     }

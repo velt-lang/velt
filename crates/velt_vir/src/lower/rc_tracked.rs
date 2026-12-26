@@ -7,12 +7,13 @@ use super::operand::proj;
 use super::{cint, FnLower};
 use crate::atomic::{AtomicCall, Order};
 use crate::vir::{BinOp, Const, Operand, Proj, Rvalue, Ty};
+use velt_sema::hir::TyId;
 
 /// A tracked object's count word has its count in the low bits, and above them the number of its
 /// slot in its owner's tracked set, 0 in none (std's cycles_slots.velt), 28 bits. One mark may be
 /// above those: `RC_WEAK`, the sign bit, of an object `WeakRef`s or `weak` references refer to.
 const SLOT_SHIFT: u32 = 34;
-const TRACKED_COUNT: i128 = (1 << SLOT_SHIFT) - 1;
+pub(super) const TRACKED_COUNT: i128 = (1 << SLOT_SHIFT) - 1;
 /// `RC_WEAK` (std's weak_mem.velt).
 const WEAK: i128 = 1 << 63;
 /// A slot's bytes, as a shift.
@@ -49,7 +50,7 @@ impl FnLower<'_, '_> {
         self.rvalue_temp(Ty::Bool, zero)
     }
 
-    /// The release of a tracked cycle-capable object (#3119), `desc` its descriptor's address: a
+    /// The release of a tracked cycle-capable object (#3119) of class `ty`: a
     /// count of 1 is the last reference (`last`); any other is decremented, and an object in no
     /// tracked set (no slot number in its count word: never released while shared, or sent from
     /// another task) joins the running task's (std's `cycleAdopt`, cold). `weak`: weak references
@@ -57,7 +58,7 @@ impl FnLower<'_, '_> {
     pub(super) fn release_tracked(
         &mut self,
         p: Operand,
-        desc: Operand,
+        ty: TyId,
         weak: bool,
         last: impl FnOnce(&mut Self),
     ) {
@@ -79,6 +80,7 @@ impl FnLower<'_, '_> {
         let adopt = self.new_block();
         self.branch(none, adopt, join);
         self.switch_to(adopt);
+        let desc = self.cycle_desc_of(p.clone(), ty);
         let obj = ty::USize::arg(self.as_usize(p.clone()));
         let desc = ty::USize::arg(self.as_usize(desc));
         hooks::cycle_adopt(self, Construct::Cycles, obj, desc).emit(self);
@@ -114,28 +116,38 @@ impl FnLower<'_, '_> {
     }
 
     /// The tracked object `p` leaves its set, if it is in one: its slot's object word is
-    /// emptied (std's cycles_roots.velt `leave`), with no call and no lookup of its owner. `mark`:
-    /// the object stays allocated (sent to another task), so its count word loses the slot's
-    /// number too; an object about to be freed needs no mark.
-    /// Neither has `RC_WEAK`: a freed one left its weak references, one they refer to is copied.
-    pub(super) fn untrack(&mut self, p: Operand, mark: bool) {
+    /// emptied (std's cycles_roots.velt `leave`), with no call and no lookup of its owner. It is
+    /// about to be freed, so its count word keeps the slot's number.
+    pub(super) fn untrack(&mut self, p: Operand) {
         let at = self.count_place(p);
-        let word = self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(at.clone())));
+        let word = self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(at)));
         let tracked = Rvalue::Binary(BinOp::Gt, word.clone(), cint(TRACKED_COUNT, Ty::U64));
         let tracked = self.rvalue_temp(Ty::Bool, tracked);
         let done = self.new_block();
         self.when(tracked, done);
-        let slot = self.tracked_slot(word.clone());
+        let slot = self.tracked_slot(word);
         // The slot's first word, its object (`S_OBJ`).
         let slot = self.operand_place(slot, Ty::Ptr);
         self.assign(
             proj(&slot, Proj::Deref(Ty::U64)),
             Rvalue::Use(cint(0, Ty::U64)),
         );
-        if mark {
-            let count = self.tracked_count(word);
-            self.assign(at, Rvalue::Use(count));
-        }
+        self.goto(done);
+        self.switch_to(done);
+    }
+
+    /// The tracked object `p` is sent to another task: out of its set, if it is in one, and its count
+    /// word without the slot's number (std's `cycleUntrack`, cold: a call here keeps the code small
+    /// that every class a closure captures has). It has no `RC_WEAK`: one that weak references refer
+    /// to is copied.
+    pub(super) fn untrack_sent(&mut self, p: Operand) {
+        let word = Operand::Copy(self.count_place(p.clone()));
+        let tracked = Rvalue::Binary(BinOp::Gt, word, cint(TRACKED_COUNT, Ty::U64));
+        let tracked = self.rvalue_temp(Ty::Bool, tracked);
+        let done = self.new_block();
+        self.when(tracked, done);
+        let obj = ty::USize::arg(self.as_usize(p));
+        hooks::cycle_untrack(self, Construct::Cycles, obj).emit(self);
         self.goto(done);
         self.switch_to(done);
     }

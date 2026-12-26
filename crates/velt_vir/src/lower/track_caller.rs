@@ -54,15 +54,16 @@ impl Scan<'_> {
 impl Cx<'_> {
     /// Whether calls of `def` report their call site when it panics (memoized).
     pub(super) fn tracks_caller(&mut self, def: DefId) -> bool {
-        super::record::answer("tracks_caller", def, || self.find_tracks_caller(def))
+        super::record::answer("tracks_caller", def, |_| self.find_tracks_caller(def))
     }
 
     fn find_tracks_caller(&mut self, def: DefId) -> bool {
-        if let Some(&t) = self.tracked.get(&def) {
-            return t;
+        if let Some(sites) = self.hir.entry_of(def) {
+            return sites;
         }
-        // Provisionally false: breaks recursion cycles.
-        self.tracked.insert(def, false);
+        if let Some(untracked) = self.untracked.begin(def) {
+            return !untracked;
+        }
         let hir_prog = self.hir;
         let tracked = match (hir_prog.def(def), self.locs.as_ref()) {
             (hir::Def::Fn(f), Some(m))
@@ -91,8 +92,7 @@ impl Cx<'_> {
             }
             _ => false,
         };
-        self.tracked.insert(def, tracked);
-        tracked
+        !self.untracked.end(!tracked)
     }
 
     /// Whether calls of `def` (caller-tracking) pass their location as a parameter: it is
@@ -101,12 +101,15 @@ impl Cx<'_> {
     /// location as a parameter: a copy per call site is compiled again for each site and
     /// nothing inlines it there (8% of a generated application's VIR, #2707).
     pub(super) fn tracks_by_arg(&mut self, def: DefId) -> bool {
-        super::record::answer("tracks_by_arg", def, || self.find_tracks_by_arg(def))
+        super::record::answer("tracks_by_arg", def, |_| self.find_tracks_by_arg(def))
     }
 
     fn find_tracks_by_arg(&mut self, def: DefId) -> bool {
         self.tracks_caller(def)
-            && (self.shapes.wanted || self.tracked_size.get(&def).is_some_and(|&n| n > COPY_LIMIT))
+            && (self.hir.entry_of(def).is_some()
+                || self.shapes.wanted
+                || self.entries
+                || self.tracked_size.get(&def).is_some_and(|&n| n > COPY_LIMIT))
     }
 }
 

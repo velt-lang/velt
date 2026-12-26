@@ -25,12 +25,18 @@ impl<'h> Cx<'h> {
             rejecting: Default::default(),
             numbered: Default::default(),
             hir,
+            can_throw: None,
+            missed: Default::default(),
+            counted_missed: Default::default(),
+            answered_shapes: Default::default(),
+            instances_throw: FxHashMap::default(),
             prelude_proxy: None,
             view_fn: None,
             nothing_carrier: None,
             fn_views: None,
             std_fns: std::cell::OnceCell::new(),
             keeps_roots: std::cell::OnceCell::new(),
+            lazy_tuples: std::cell::OnceCell::new(),
             link_slots: std::cell::OnceCell::new(),
             prelude_defs: std::cell::OnceCell::new(),
             weak_targets: std::cell::OnceCell::new(),
@@ -40,6 +46,7 @@ impl<'h> Cx<'h> {
             never_taken: std::cell::OnceCell::new(),
             cell_checks: false,
             executor_object: false,
+            entries: false,
             heap_hooks: false,
             heap_checks: false,
             target: String::new(),
@@ -62,7 +69,9 @@ impl<'h> Cx<'h> {
             facts_only: false,
             may_sketch: false,
             sketched: 0,
+            late: Default::default(),
             cycle_facts: false,
+            report_sites: false,
             proxy_loaded: false,
             deferred: FxHashMap::default(),
             deferred_new: vec![],
@@ -103,6 +112,7 @@ impl<'h> Cx<'h> {
             value_ids: FxHashMap::default(),
             reassigned_slots: None,
             assigned_fields: None,
+            captured_types: None,
             key_orders: None,
             fn_writes: None,
             prelude_error: None,
@@ -126,27 +136,37 @@ impl<'h> Cx<'h> {
             glue_slots: Default::default(),
             locs: None,
             debug: None,
-            tracked: FxHashMap::default(),
+            debug_std: false,
+            untracked: Default::default(),
             tracked_size: FxHashMap::default(),
-            quiet: FxHashMap::default(),
-            lazy_returns: FxHashMap::default(),
+            quiet: Default::default(),
+            started_returns: Default::default(),
+            lazy_hands: FxHashMap::default(),
             field_writes: None,
             value_params: None,
             dispose_types: FxHashMap::default(),
             known_calls: None,
             callee_stores: FxHashMap::default(),
-            plain_returns: FxHashMap::default(),
+            readers: FxHashMap::default(),
+            plain_returns: Default::default(),
+            literal_returns: FxHashMap::default(),
             callees: vec![],
             callee_ids: FxHashMap::default(),
             str_objects: FxHashMap::default(),
             shapes_made: FxHashMap::default(),
+            watch_descs: FxHashMap::default(),
             str_box_words: FxHashMap::default(),
+            finds_keys_in_tables: false,
+            key_tables: FxHashMap::default(),
+            text_tables: FxHashMap::default(),
             symbol_records: Default::default(),
             boxing,
             facts: Default::default(),
             dyn_call_lookup: false,
             shapes: Default::default(),
             iface_impls: None,
+            impl_indexes: Default::default(),
+            held_types: Default::default(),
             ext_memo: Default::default(),
             exists_memo: Default::default(),
             own_clones: None,
@@ -154,11 +174,13 @@ impl<'h> Cx<'h> {
             reaches_fn_memo: FxHashMap::default(),
             program_disposes: None,
             reaches_dispose_memo: FxHashMap::default(),
+            new_tags: FxHashMap::default(),
             fn_replaceable_memo: FxHashMap::default(),
             reenters_memo: FxHashMap::default(),
             dyn_modes_memo: FxHashMap::default(),
             mutex_memo: FxHashMap::default(),
             anon: Default::default(),
+            names: std::cell::OnceCell::new(),
             spellings: Default::default(),
             generated_canon: None,
             cur_def: None,
@@ -166,6 +188,7 @@ impl<'h> Cx<'h> {
             cur_own: false,
             cur_own_deep: false,
             by_mode_target: None,
+            asks_mode: FxHashSet::default(),
             closure_parents: FxHashMap::default(),
             nothing_clashes: vec![],
             too_large: vec![],
@@ -185,29 +208,36 @@ impl<'h> Cx<'h> {
     /// `lower_program`). Everything else (callees, generic instances, glue, thunks, vtables) is
     /// queued on demand by `func`, so unused functions are never lowered.
     pub(super) fn seed_functions(&mut self) {
+        for fact in self.hir.entry_facts() {
+            self.note_std_use(fact);
+        }
         // An async main is reached through its poll function (entry.rs), not its constructor.
         match self.hir.entry() {
             Some(e) if self.is_async_fn(e) => self.func(Work::Poll(e, vec![])),
-            Some(e) => self.func(Work::Fn(e, vec![])),
+            // In the version its entry calls (entry.rs `call_main`).
+            Some(e) => self.func_direct(Work::Fn(e, vec![]), super::LkMode::Plain),
             None => return,
         };
+        if self.entries {
+            self.seed_entries();
+        }
     }
 
     pub(super) fn finish(mut self) -> vir::Program {
         self.fill_registry();
         self.prune_glue_slots();
-        let mut funcs: Vec<Function> = self
-            .funcs
-            .into_iter()
-            .map(|f| f.unwrap_or_else(|| ice("function never lowered")))
-            .collect();
+        self.assert_all_built();
+        let mut funcs: Vec<Function> = self.funcs.into_iter().flatten().collect();
         super::keys::disambiguate(&mut funcs);
+        super::entries::hooks_to_externs(&mut funcs, &mut self.externs, &mut self.statics);
         vir::Program {
             aggs: self.aggs,
             funcs,
             externs: self.externs,
             statics: self.statics,
-            files: self.locs.map(|m| m.files).unwrap_or_default(),
+            files: (self.locs).map_or_else(Vec::new, |m| {
+                std::rc::Rc::try_unwrap(m).map_or_else(|m| m.files.clone(), |m| m.files)
+            }),
             debug_types: self.debug.map(|d| d.types).unwrap_or_default(),
         }
     }
@@ -216,9 +246,8 @@ impl<'h> Cx<'h> {
     pub(super) fn finish_copy(&mut self) -> vir::Program {
         self.fill_registry();
         self.prune_glue_slots();
-        let mut funcs: Vec<Function> = (self.funcs.iter())
-            .map(|f| f.clone().unwrap_or_else(|| ice("function never lowered")))
-            .collect();
+        self.assert_all_built();
+        let mut funcs: Vec<Function> = self.funcs.iter().flatten().cloned().collect();
         super::keys::disambiguate(&mut funcs);
         vir::Program {
             aggs: self.aggs.clone(),
@@ -236,6 +265,24 @@ impl<'h> Cx<'h> {
                 .map(|d| d.types.clone())
                 .unwrap_or_default(),
         }
+    }
+
+    /// Every function asked for is built: one asked for after the queue was empty for good is an
+    /// internal error, which says what it is.
+    fn assert_all_built(&self) {
+        let Some(i) = self.funcs.iter().position(Option::is_none) else {
+            return;
+        };
+        let work = (self.work_map.iter()).find(|(_, id)| id.0 as usize == i);
+        let name = work
+            .and_then(|(w, _)| work_def(w))
+            .map(|d| &self.fn_def(d).name);
+        ice(format_args!(
+            "function never lowered: {} {:?}, asked for by {:?}",
+            name.map_or("", |n| n.as_str()),
+            work.map(|(w, _)| w),
+            self.fn_sites.get(&FuncId(i as u32)),
+        ));
     }
 
     /// The function for `work` (queued for building on first request), whose address may be taken: it may run in any mode.
@@ -274,7 +321,6 @@ impl<'h> Cx<'h> {
     }
 
     fn find_func_in(&mut self, work: Work, mode: super::LkMode) -> FuncId {
-        use super::LkMode as M;
         let work = self.one_for_functions(work);
         // At a placeholder type inside a shared instance: a dictionary entry (shape/).
         if let Some(id) = self.shape_work(&work, mode) {
@@ -283,6 +329,46 @@ impl<'h> Cx<'h> {
         // A shared instance's work, kept to register it once it has its id (shape/).
         let shared =
             (!self.shapes.no_placeholders() && self.work_names_shared(&work)).then(|| work.clone());
+        let work = self.in_mode(work, mode);
+        if let Some(&id) = self.work_map.get(&work) {
+            return id;
+        }
+        let id = FuncId(self.funcs.len() as u32);
+        self.funcs.push(None);
+        self.work_map.insert(work.clone(), id);
+        if let Work::Checked(w) = &work {
+            // A program's function is called in its caller's mode; one of std's that asks calls
+            // the program's code through a pointer. Glue runs a dispose at most.
+            let runs = match **w {
+                Work::Fn(..) => false,
+                Work::Glue(_, ty) => self.drops_dispose(ty),
+                _ => true,
+            };
+            if runs {
+                self.asks_mode.insert(id);
+            }
+        }
+        if self.user_site != velt_common::Span::DUMMY {
+            self.fn_sites.insert(id, self.user_site);
+            self.inst.outer_sites.insert(id, self.inst.site);
+        }
+        self.queue.push_back((id, work));
+        if let Some(w) = shared {
+            self.register_inst(id, &w);
+        }
+        id
+    }
+
+    /// The function `func` gives for `work`, if something asked for it before: this never makes one.
+    pub(super) fn func_made(&mut self, work: Work) -> Option<FuncId> {
+        let work = self.one_for_functions(work);
+        let work = self.in_mode(work, super::LkMode::Checked);
+        self.work_map.get(&work).copied()
+    }
+
+    /// `work` as it is run in mode `mode`.
+    fn in_mode(&mut self, work: Work, mode: super::LkMode) -> Work {
+        use super::LkMode as M;
         // Without a lock set every function counts the same way: one version.
         let fixed = matches!(
             work,
@@ -293,6 +379,8 @@ impl<'h> Cx<'h> {
                 | Work::Deferred(_)
                 | Work::Main
                 | Work::ModuleInit(..)
+                | Work::ModuleSlot(_)
+                | Work::Constant(_)
                 | Work::ModuleDrop
                 | Work::ModuleCopy
                 | Work::StaticsDrop
@@ -311,27 +399,12 @@ impl<'h> Cx<'h> {
                 | Work::UndefinedIndex(..)
         ) || self.has_one_version(&work);
         let work = self.generated_instance(work);
-        let work = match (fixed, mode) {
+        match (fixed, mode) {
             (true, _) | (false, M::Plain) => work,
             (false, M::Read) => Work::Read(Box::new(work)),
             (false, M::Checked) => Work::Checked(Box::new(work)),
             (false, M::Deferred) => Work::Deferred(Box::new(work)),
-        };
-        if let Some(&id) = self.work_map.get(&work) {
-            return id;
         }
-        let id = FuncId(self.funcs.len() as u32);
-        self.funcs.push(None);
-        self.work_map.insert(work.clone(), id);
-        if self.user_site != velt_common::Span::DUMMY {
-            self.fn_sites.insert(id, self.user_site);
-            self.inst.outer_sites.insert(id, self.inst.site);
-        }
-        self.queue.push_back((id, work));
-        if let Some(w) = shared {
-            self.register_inst(id, &w);
-        }
-        id
     }
 
     /// Build the function for `work` now unless it is already built or being built (in which
@@ -341,12 +414,14 @@ impl<'h> Cx<'h> {
             return;
         }
         self.glue_slots.enter(fid);
+        let outer_noes = self.late.enter();
         super::record::enter();
         if let Some(d) = work_def(work) {
-            // Its body: one of the program makes the function the program's own.
-            record::asked("body", || d.say(), || Said::Content(d, true));
+            // One of the program makes the function the program's own.
+            record::asked("def", || d.say(), || Said::Content(d));
         }
         record::asked("debug_info", || ().say(), || self.debug.is_some().say());
+        record::asked("debug_std", || ().say(), || self.debug_std.say());
         let deferred_mark = self.deferred_new.len();
         let outer = self.cur_def;
         if let Some(d) = work_def(work).filter(|d| self.hir.unchecked().contains(d)) {
@@ -413,6 +488,7 @@ impl<'h> Cx<'h> {
             log.push(fid);
         }
         self.building.remove(&fid);
+        self.late.leave(fid, work, outer_noes);
         super::record::leave(fid);
         self.glue_slots.leave();
         self.claim_deferred(fid, deferred_mark);
@@ -676,22 +752,21 @@ impl<'h> Cx<'h> {
     }
 
     /// The string object of `s`, a text that says where in the source something is
-    /// (`StaticData::position`). Memoized apart from other strings of that text.
-    pub(super) fn position_object(&mut self, s: &str) -> StaticId {
+    /// (`StaticData::position`), at `place`. Memoized apart from other strings of that text.
+    pub(super) fn position_object(&mut self, s: &str, place: Option<vir::SrcLoc>) -> StaticId {
         let key = format!("{POSITION}{s}");
         if let Some(&id) = self.str_objects.get(&key) {
             return id;
         }
         let text = self.static_bytes(s.as_bytes().to_vec(), 1);
-        let mut object = vec![0u8; 24];
-        object[8..16].copy_from_slice(&super::strings::str_w1(s).to_le_bytes());
         let id = StaticId(self.statics.len() as u32);
         self.statics.push(StaticData {
-            bytes: object,
+            bytes: vir::position_words(s).to_vec(),
             align: 8,
             relocs: vec![(0, vir::Const::Static(text))],
             address_free: true,
             position: true,
+            place,
             ..Default::default()
         });
         self.str_objects.insert(key, id);

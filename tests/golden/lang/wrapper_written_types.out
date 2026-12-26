@@ -1,0 +1,12 @@
+constant 1
+constant true RangeError: call 2
+written 3
+written true RangeError: call 4
+inferred 4
+inferred true RangeError: call 6
+byName 2
+byName true RangeError: call 8
+explicit 5
+explicit true RangeError: call 10
+shared 6
+shared true RangeError: call 12

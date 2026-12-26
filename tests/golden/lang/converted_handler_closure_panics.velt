@@ -1,0 +1,27 @@
+// A function returning `unknown` held as one that returns a number, through an `any`: what it is
+// given goes to a task.
+type Work = () => Promise<void>;
+let running: Promise<number> | null = null;
+
+async function main(): Promise<void> {
+  let count = 0;
+  const add = async (): Promise<void> => {
+    count += 1;
+  };
+  const start = (work: any): unknown => {
+    running = spawn(
+      (async (): Promise<number> => {
+        await work();
+        return 1;
+      })(),
+    );
+    return 1;
+  };
+  const held: any = { start };
+  const typed: { start: (work: Work) => number } = held;
+  typed.start(add);
+  await running;
+  await add();
+  console.log(count);
+}
+await main();

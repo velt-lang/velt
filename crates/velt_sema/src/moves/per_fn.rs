@@ -6,7 +6,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{Diagnostic, Span};
 
 use super::state::State;
-use super::{creates_escaping, Moves, Writers};
+use super::{creates_escaping, Moves, Writers, Writes};
 use crate::hir::{Capture, DefId, LocalId, TyId};
 
 /// What [`check_fn`] reads of one function, gathered from the `Ctx` on the checking thread.
@@ -17,6 +17,7 @@ pub(super) struct FnInput<'a> {
     pub(super) using: Vec<bool>,
     pub(super) held: FxHashMap<LocalId, DefId>,
     pub(super) late: Vec<bool>,
+    pub(super) written: Writes,
 }
 
 /// The tables of the whole program every function's check reads.
@@ -68,6 +69,7 @@ pub(super) fn check_fn(t: &Tables, input: &FnInput) -> FnChecked {
             .collect(),
         nested: vec![],
         shared: t.shared[i].clone(),
+        copy: t.copy[i].clone(),
         promise: t.promise[i].clone(),
         writers: t.writers,
         kept: t.kept,
@@ -81,6 +83,7 @@ pub(super) fn check_fn(t: &Tables, input: &FnInput) -> FnChecked {
         walked: FxHashMap::default(),
         taken: vec![],
         late: input.late.clone(),
+        written: input.written.clone(),
         capturing: false,
         late_reported: FxHashSet::default(),
         report: false,

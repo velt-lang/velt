@@ -144,9 +144,16 @@ pub(super) fn open_methods(cx: &mut Ctx) {
     }
 }
 
+impl crate::body::lazy_std::Lazy {
+    /// Has the walk made every method of the live classes live?
+    pub(crate) fn every_method_live(&self) -> bool {
+        self.live.all_methods
+    }
+}
+
 /// Is every method of a live class live: does lowering give the `any` tables their member
 /// slots (`any::dyn_members`, which lists every class's), or does `VELT_LIVE_ALL_METHODS` ask?
-fn every_method(cx: &Ctx) -> bool {
+pub(super) fn every_method(cx: &Ctx) -> bool {
     static ALL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ALL.get_or_init(|| std::env::var_os("VELT_LIVE_ALL_METHODS").is_some_and(|v| v != "0"))
         || cx.any.as_ref().is_some_and(|a| a.members)
@@ -158,7 +165,19 @@ const CAUSE_NAMED: &str = "causeNamed";
 
 /// Notes whether the program names a `cause`, as the walk's roots are found.
 pub(super) fn note_cause(cx: &mut Ctx) {
-    if crate::names_cause::names_cause(cx) {
+    if crate::names_cause::names_cause(cx, 0) {
+        cx.lazy.live.std_noted.insert(CAUSE_NAMED.to_string());
+    }
+}
+
+/// [`note_cause`] for the walk of a check by units, which a check takes up many times
+/// (`live_units::units_live_set`): only the modules added since the last time are read.
+pub(super) fn note_cause_again(cx: &mut Ctx) {
+    let seen = std::mem::replace(&mut cx.units_walk.cause_seen.0, cx.modules.len());
+    if !cx.units_walk.cause_seen.1 && crate::names_cause::names_cause(cx, seen) {
+        cx.units_walk.cause_seen.1 = true;
+    }
+    if cx.units_walk.cause_seen.1 {
         cx.lazy.live.std_noted.insert(CAUSE_NAMED.to_string());
     }
 }

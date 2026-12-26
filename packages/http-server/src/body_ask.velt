@@ -27,7 +27,7 @@ export class BodyAsk {
       const piece = this.whole ? await req.body() : await req.read();
       this.reply.trySend({ piece, fault: null });
     } catch (e) {
-      this.reply.trySend({ piece: null, fault: e });
+      this.reply.trySend({ piece: null, fault: faultOf(e) });
     }
   }
 
@@ -35,6 +35,17 @@ export class BodyAsk {
   refuse() {
     this.reply.trySend({ piece: null, fault: ended() });
   }
+}
+
+/// What a read threw, as an answer has it.
+function faultOf(e: Error): IoError | BodyTooLarge | RangeError {
+  if (e instanceof IoError) {
+    return e;
+  }
+  if (e instanceof BodyTooLarge) {
+    return e;
+  }
+  return e instanceof RangeError ? e : new IoError("EIO", e.message);
 }
 
 /// What a read hears once the handler returned: how far it got is the client's doing, so it ends no
@@ -46,7 +57,7 @@ export function ended(): IoError {
 /// The answer to an ask, by its `reply`, in the task that asked.
 export async function answered(
   reply: Channel<BodyReply>,
-): Promise<u8[] | null, IoError | BodyTooLarge | RangeError> {
+): Promise<u8[] | null> throws IoError | BodyTooLarge | RangeError {
   const r = await reply.receive();
   if (r == null) {
     throw ended();
@@ -61,7 +72,7 @@ export async function answered(
 /// What `read` gives of an answer: only `body` finds a body too large.
 export async function pieceOf(
   p: Promise<u8[] | null, IoError | BodyTooLarge | RangeError>,
-): Promise<u8[] | null, IoError | RangeError> {
+): Promise<u8[] | null> throws IoError | RangeError {
   try {
     return await p;
   } catch (e) {

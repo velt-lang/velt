@@ -64,7 +64,7 @@ impl Ctx<'_> {
     /// The checked functions of std's unit that the program has (`lazy_std::walks`): the rest
     /// never runs for it. Asked before a definition is read (reading one of std's unit decodes
     /// it).
-    pub(super) fn std_code(&self) -> Vec<DefId> {
+    pub(crate) fn std_code(&self) -> Vec<DefId> {
         (self.fn_defs.iter().copied())
             .filter(|d| d.0 < self.unit_base && crate::body::lazy_std::walks(self, *d))
             .filter(|d| self.fn_info(*d).state == crate::defs::BodyState::Done)

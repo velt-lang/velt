@@ -29,6 +29,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{self, DefId, TyId, TyKind};
 
 use super::{Cx, FnLower, Glue, Work};
+use crate::lower::record::Overview;
 use crate::vir::{self, Operand, Place, Ty};
 
 impl Cx<'_> {
@@ -103,7 +104,8 @@ impl Cx<'_> {
     /// (#508). An interface value is followed into each type that implements it, and `any`,
     /// `unknown` and `object` may hold anything. Function values are not followed: a value that
     /// may hold one pays nothing for it (a scope per `clone()` cost a small object holding a
-    /// function 29%), and a cycle only through a closure's captures is not kept (#5090).
+    /// function 29%), and a cycle through a closure's captures is
+    /// `clone_rings`' to tell (clone_ring.rs).
     pub(super) fn may_cycle(&mut self, t: TyId) -> bool {
         self.may_cycle_in(t, &mut Vec::new(), &mut FxHashSet::default())
     }
@@ -119,6 +121,8 @@ impl Cx<'_> {
         let parts = match self.kind(t) {
             TyKind::Dyn(d, _) if self.hir.function() == Some(d) => vec![],
             TyKind::Closure(_) | TyKind::FnPtr { .. } => vec![],
+            // What an error keeps of a `cause`, in a program that gives none.
+            TyKind::Adt(d, _) if self.no_cause(d) => vec![],
             // `any`, `unknown` and `object` may hold any value.
             _ if self.is_dynamic(t) => return true,
             TyKind::Dyn(d, _) => {
@@ -168,7 +172,8 @@ impl Cx<'_> {
     /// The types of the classes that extend class `d` directly, or `None` when one is generic.
     pub(super) fn subclass_tys(&mut self, d: DefId) -> Option<Vec<TyId>> {
         let mut subs = vec![];
-        for (i, def) in self.hir.all_defs().iter().enumerate() {
+        let o = super::record::never_kept("the classes extending a class directly");
+        for (i, def) in self.hir.all_defs(o).iter().enumerate() {
             let hir::Def::Adt(a) = def else { continue };
             if !matches!(a.base.map(|b| self.raw_kind(b)), Some(TyKind::Adt(b, _)) if *b == d) {
                 continue;
@@ -189,7 +194,7 @@ impl Cx<'_> {
     /// glue/many.rs)? A `shared<T>` was checked when it was made; a promise's result is not
     /// reachable from it.
     pub(super) fn reaches_fn(&mut self, t: TyId) -> bool {
-        super::record::answer("reaches_fn", t, || self.find_reaches_fn(t))
+        super::record::answer("reaches_fn", t, |_| self.find_reaches_fn(t))
     }
 
     fn find_reaches_fn(&mut self, t: TyId) -> bool {
@@ -216,6 +221,8 @@ impl Cx<'_> {
         let parts = match self.kind(t) {
             TyKind::Dyn(..) | TyKind::Closure(_) | TyKind::FnPtr { .. } => return true,
             TyKind::Shared(_) | TyKind::Promise(..) => return false,
+            // What an error keeps of a `cause`, in a program that gives none.
+            TyKind::Adt(d, _) if self.no_cause(d) => return false,
             TyKind::Array(e) => vec![e],
             TyKind::Adt(..) if self.is_class(t) => match self.class_family_fields(t) {
                 Some(parts) => parts,
@@ -226,11 +233,33 @@ impl Cx<'_> {
         parts.into_iter().any(|p| self.reaches_fn_in(p, seen))
     }
 
+    /// Is a dynamic value (`any`, `unknown`, `object`) written in `t`, or in what its fields and
+    /// elements are? A function's type says nothing of what it captured.
+    pub(super) fn holds_any(&mut self, t: TyId) -> bool {
+        let mut seen = FxHashSet::default();
+        let mut work = vec![t];
+        while let Some(t) = work.pop() {
+            if !seen.insert(t) {
+                continue;
+            }
+            if self.is_dynamic(t) {
+                return true;
+            }
+            match self.kind(t) {
+                TyKind::Dyn(..) | TyKind::Closure(_) | TyKind::FnPtr { .. } => {}
+                TyKind::Array(e) | TyKind::Shared(e) => work.push(e),
+                TyKind::Promise(r, e) => work.extend([r, e]),
+                _ => work.extend(self.part_types(t)),
+            }
+        }
+        false
+    }
+
     /// Can the many-threads walk of an object of `t` (a class or a boxed type) lead back to an
     /// object of `t`: a part that reaches a function value (a closure may capture the object), a
     /// subclass's fields, or a part that holds a `t` again (glue/many.rs counts such objects)?
     pub(super) fn walk_reenters(&mut self, t: TyId) -> bool {
-        super::record::answer("walk_reenters", t, || self.find_walk_reenters(t))
+        super::record::answer("walk_reenters", t, |_| self.find_walk_reenters(t))
     }
 
     fn find_walk_reenters(&mut self, t: TyId) -> bool {
@@ -440,6 +469,30 @@ impl Cx<'_> {
         self.uncopyable_in(t, true, true, &mut FxHashSet::default())
     }
 
+    /// May a value of type `t` have a promise in it, as a part of itself and not in an object it
+    /// points to? A share of the value is then a share of the promise. An `any` may be one, and what
+    /// an interface value holds may be a record with one.
+    pub(super) fn has_promise_part(&mut self, t: TyId) -> bool {
+        let (mut seen, mut left) = (FxHashSet::default(), vec![t]);
+        while let Some(t) = left.pop() {
+            if !seen.insert(t) {
+                continue;
+            }
+            if matches!(self.kind(t), TyKind::Promise(..)) || self.is_dynamic(t) {
+                return true;
+            }
+            match self.kind(t) {
+                TyKind::Dyn(d, _) => match self.implementor_tys(d) {
+                    Some(tys) => left.extend(tys),
+                    None => return true,
+                },
+                _ if self.ty(t) != Ty::Ptr => left.extend(self.part_types(t)),
+                _ => {}
+            }
+        }
+        false
+    }
+
     /// `uncopyable_part`, or with `honour_clones` false: the part through which a
     /// field-by-field copy of `t` would duplicate a resource (whatever `clone()` methods its
     /// classes have). With `promises`, a promise counts as such a part.
@@ -477,10 +530,10 @@ impl Cx<'_> {
     /// shallow `clone()` cannot leave a deep copy sharing objects (a copy for another thread
     /// least of all).
     pub(super) fn own_clone(&mut self, t: TyId) -> Option<DefId> {
-        super::record::answer("own_clone", t, || self.find_own_clone(t))
+        super::record::answer("own_clone", t, |o| self.find_own_clone(t, o))
     }
 
-    fn find_own_clone(&mut self, t: TyId) -> Option<DefId> {
+    fn find_own_clone(&mut self, t: TyId, o: Overview<'_>) -> Option<DefId> {
         let TyKind::Adt(d, _) = self.kind(t) else {
             return None;
         };
@@ -491,7 +544,7 @@ impl Cx<'_> {
             return m;
         }
         if self.own_clones.is_none() {
-            self.own_clones = Some(self.find_own_clones());
+            self.own_clones = Some(self.find_own_clones(o));
         }
         let m = self.own_clones.as_ref().and_then(|m| m.get(&d).copied());
         // `RegExp`'s too (#3883): its `lastIndex` sits in a `shared` cursor, which a field-by-field
@@ -509,15 +562,15 @@ impl Cx<'_> {
 
     /// Does a base class of the class `t` declare a `clone()` (which `t` doesn't honour)?
     pub(super) fn inherits_clone(&mut self, t: TyId) -> bool {
-        super::record::answer("inherits_clone", t, || self.find_inherits_clone(t))
+        super::record::answer("inherits_clone", t, |o| self.find_inherits_clone(t, o))
     }
 
-    fn find_inherits_clone(&mut self, t: TyId) -> bool {
+    fn find_inherits_clone(&mut self, t: TyId, o: Overview<'_>) -> bool {
         let TyKind::Adt(mut d, _) = self.kind(t) else {
             return false;
         };
         if self.own_clones.is_none() {
-            self.own_clones = Some(self.find_own_clones());
+            self.own_clones = Some(self.find_own_clones(o));
         }
         while let Some(b) = self.adt_def(d).base {
             let TyKind::Adt(bd, _) = self.raw_kind(b).clone() else {
@@ -535,9 +588,9 @@ impl Cx<'_> {
         false
     }
 
-    fn find_own_clones(&self) -> FxHashMap<DefId, DefId> {
+    fn find_own_clones(&self, o: Overview<'_>) -> FxHashMap<DefId, DefId> {
         let mut out = FxHashMap::default();
-        for (i, def) in self.hir.all_defs().iter().enumerate() {
+        for (i, def) in self.hir.all_defs(o).iter().enumerate() {
             let hir::Def::Fn(f) = def else { continue };
             let Some(TyKind::Adt(owner, _)) = f.self_ty.map(|t| self.raw_kind(t).clone()) else {
                 continue;
@@ -608,7 +661,8 @@ impl FnLower<'_, '_> {
         if !self.cx.root_holds_counted(ty) {
             return self.clone_value(v, ty);
         }
-        self.xfer_begin();
+        let fns = self.cx.reaches_fn(ty);
+        self.xfer_begin_here(fns);
         let copy = self.clone_value(v, ty);
         self.xfer_end();
         copy
