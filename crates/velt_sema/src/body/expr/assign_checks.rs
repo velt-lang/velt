@@ -204,10 +204,10 @@ impl FnCx<'_, '_> {
         Some(None)
     }
 
-    /// Remember an assignment to field `prop` of an object type (or of a type parameter, which
+    /// Remember an assignment, at `at`, to field `prop` of an object type (or of a type parameter, which
     /// may be one) for the copies of `crate::object_copies`, and of a type parameter, which may
     /// be a struct, for `struct_tuples::check_field_writes`.
-    pub(super) fn note_field_write(&mut self, ty: TyId, prop: &ast::Ident) {
+    pub(super) fn note_field_write(&mut self, ty: TyId, prop: &ast::Ident, at: Span) {
         // A record's value read by a key it may lack (`r.a.n = 1`) is one that is there.
         let ty = self.cx.ty.opt_payload(ty).unwrap_or(ty);
         let ty = match self.cx.ty.kind(ty) {
@@ -218,7 +218,7 @@ impl FnCx<'_, '_> {
                 None
             }
             _ if self.cx.is_object_type(ty) => {
-                self.tested_write_src(ty, prop);
+                self.tested_write_src(ty, prop, at);
                 Some(ty)
             }
             _ => return,
