@@ -108,8 +108,9 @@
       "properties": {
         "velt.serverPath": {
           "type": "string",
+          "scope": "machine",
           "default": "velt",
-          "markdownDescription": "Path to the `velt` executable used to run `velt lsp` (a bare name is looked up on `PATH`; `~` and `${workspaceFolder}` are expanded)."
+          "markdownDescription": "Path to the `velt` executable used to run `velt lsp` (a bare name is looked up on `PATH`; `~` and `${workspaceFolder}` are expanded). Read from user or machine settings only, never from a folder's workspace settings."
         },
         "velt.trace.server": {
           "type": "string",
@@ -123,6 +124,7 @@
         },
         "velt.debug.engine": {
           "type": "string",
+          "scope": "machine",
           "enum": [
             "auto",
             "codelldb",
@@ -310,7 +312,7 @@
   "scripts": {
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
-    "test": "tsc -p ./ && node --test out/test/debugConfig.test.js out/test/grammar.test.js",
+    "test": "tsc -p ./ && node --test out/test/debugConfig.test.js out/test/grammar.test.js out/test/settingsScope.test.js",
     "vscode:prepublish": "npm run compile"
   },
   "dependencies": {
