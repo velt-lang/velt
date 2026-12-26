@@ -374,11 +374,21 @@ export function tcpClose(s: u64) {
  */
 export function tcpCloseLingering(s: u64) {
   if (stdUsed("reactorTls") && isTls(s)) {
-    linger.closeLingering(tlsOps.fdOf(s));
+    linger.closeLingering(tlsOps.fdOf(s), s);
     tlsOps.close(s);
   } else {
-    linger.closeLingering(s);
+    linger.closeLingering(s, s);
   }
+}
+
+/** Whether the socket of `s`, closed by `tcpCloseLingering`, is still open. */
+export function tcpLingers(s: u64): bool {
+  return linger.lingers(s);
+}
+
+/** Closes that socket now. */
+export function tcpEndLingering(s: u64) {
+  linger.end(s);
 }
 
 export async function tcpListenTls(

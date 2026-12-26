@@ -260,7 +260,7 @@ export class H2Connection {
       // closed first): what the client still sends is read and dropped, within bounds, so the
       // socket does not close with unread input, which resets the connection (RST) and can
       // take the GOAWAY and the last responses, still unread on the client's side, with it.
-      await linger(this.conn, this.rbuf, this.stopped);
+      await linger(this.conn, this.rbuf);
     } catch (e) {
       // Already gone.
     }

@@ -1,59 +1,41 @@
 // http-server (internal): the lingering close after an error response to input the server did
-// not read (a head or body too large), after the last response where the client sent more, and at
-// the end of every HTTP/2 connection (a GOAWAY, for an error or a graceful stop, with the client's
-// frames still arriving), as nginx's and Kestrel's.
+// not read (a head or body too large) and at the end of every HTTP/2 connection (a GOAWAY, for
+// an error or a graceful stop, with the client's frames still arriving), as nginx's and
+// Kestrel's.
 
 import { TcpStream } from "velt/net";
-import { AbortSignal } from "velt/task";
 
-/// The longest pause in the peer's remaining input, and the longest the lingering lasts (nginx's
-/// `lingering_timeout` and `lingering_time`).
+/// The most of the peer's remaining input that is read, the longest pause in it, and the
+/// longest the lingering lasts (nginx's `lingering_timeout` and `lingering_time`).
+const LINGER_BYTES: i64 = 1048576;
 const LINGER_PAUSE_MS: i64 = 2000;
 const LINGER_MAX_MS: i64 = 10000;
-/// The most that is read, and how much of it also by a server that stops.
-const LINGER_MAX_BYTES: i64 = 16777216;
-const LINGER_STOPPED_BYTES: i64 = 1048576;
 
 /// Reads (and drops, into `scratch`) what the peer still sends, so closing with unread input
 /// does not reset the connection before the peer read the response (or the GOAWAY): until the
-/// peer closes, or sends nothing for `LINGER_PAUSE_MS`, or `LINGER_MAX_BYTES` came (`already` of
-/// them before), or `LINGER_MAX_MS` passed; past `LINGER_STOPPED_BYTES` also until `stopped`. The
-/// sending side is shut down already.
-export async function linger(
-  conn: TcpStream,
-  scratch: u8[],
-  stopped: AbortSignal | null = null,
-  already: i64 = 0,
-) {
+/// peer closes, or sends nothing for `LINGER_PAUSE_MS`, or `LINGER_BYTES` came, or
+/// `LINGER_MAX_MS` passed. The sending side is shut down already. Whether the peer may have more
+/// to send (`LINGER_BYTES` came).
+export async function linger(conn: TcpStream, scratch: u8[]): Promise<bool> {
   const until = Date.now() + LINGER_MAX_MS;
-  let read = already;
-  while (read < LINGER_MAX_BYTES) {
+  let left = LINGER_BYTES;
+  while (left > 0) {
     const n = conn.tryRead(scratch);
-    const left = until - Date.now();
-    if (n == null || left <= 0) {
-      return;
+    if (n == null) {
+      return false;
     }
-    read += n as i64;
-    const signal = read >= LINGER_STOPPED_BYTES ? stopped : null;
-    if (signal != null && signal.aborted) {
-      return;
+    if (n == 0) {
+      const rest = until - Date.now();
+      if (rest <= 0) {
+        return false;
+      }
+      const wait = rest < LINGER_PAUSE_MS ? rest : LINGER_PAUSE_MS;
+      if (!(await conn.readableWithin(wait as number))) {
+        return false;
+      }
+      continue;
     }
-    const wait = left < LINGER_PAUSE_MS ? left : LINGER_PAUSE_MS;
-    if (n == 0 && !(await conn.readableWithin(wait as number, signal))) {
-      return;
-    }
+    left -= n as i64;
   }
-}
-
-/// `linger` where the peer has sent more already (a request after one answered with
-/// `Connection: close`) and the server doesn't stop; else nothing is waited for. Never throws.
-export async function lingerIfSent(conn: TcpStream, stopped: AbortSignal) {
-  try {
-    // Mostly there is nothing: a small look first.
-    if (!stopped.aborted && (conn.tryRead(Buffer.alloc(16)) ?? 0) > 0) {
-      await linger(conn, Buffer.alloc(16384), stopped, LINGER_STOPPED_BYTES);
-    }
-  } catch (e) {
-    // The connection is gone already.
-  }
+  return true;
 }

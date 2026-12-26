@@ -108,4 +108,46 @@ describe("a WebSocket this side closes", () => {
     }
     expect(descriptors()).toBe(before);
   });
+
+  it("keeps the last ones only where many peers don't close", async () => {
+    if (platform() !== "linux") {
+      return;
+    }
+    const before = descriptors();
+    const peers: TcpStream[] = [];
+    let first: TcpStream | null = null;
+    let last: TcpStream | null = null;
+    for (let i = 0; i < 300; i++) {
+      const [ws, stream, peer] = await pair();
+      await ws.close(1011);
+      peers.push(peer);
+      first = first ?? stream;
+      last = stream;
+    }
+    expect(first!.isLingering()).toBe(false);
+    expect(last!.isLingering()).toBe(true);
+    // An eighth of the descriptors a process may have, never more than 256.
+    while (descriptors() - before - 300 > 256) {
+      await yieldNow();
+    }
+    // Each got its close frame.
+    for (const peer of peers) {
+      expect(await rest(peer)).toEqual(CLOSE_1011);
+      peer.close();
+    }
+    while (descriptors() > before) {
+      await yieldNow();
+    }
+    expect(last!.isLingering()).toBe(false);
+  });
+
+  it("can be closed at once", async () => {
+    const [ws, stream, peer] = await pair();
+    await ws.close(1011);
+    expect(stream.isLingering()).toBe(true);
+    stream.endLingering();
+    expect(stream.isLingering()).toBe(false);
+    stream.endLingering();
+    peer.close();
+  });
 });

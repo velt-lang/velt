@@ -142,6 +142,12 @@ export function tcpClose(s: u64) {}
 
 export function tcpCloseLingering(s: u64) {}
 
+export function tcpLingers(s: u64): bool {
+  return false;
+}
+
+export function tcpEndLingering(s: u64) {}
+
 export function tcpPark(s: u64, key: string) {}
 
 export function tcpUnpark(key: string, settled: u32): u64 {

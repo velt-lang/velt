@@ -280,7 +280,8 @@ export struct WebSocket implements AsyncIterable<WsMessage, IoError> {
     if (tx.with((q) => q.rx.over)) {
       stream.close();
     } else {
-      stream.closeLingering();
+      // The writer shut it down after the close frame.
+      stream.endLater();
     }
   }
 }

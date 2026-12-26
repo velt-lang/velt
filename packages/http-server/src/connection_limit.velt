@@ -22,7 +22,7 @@ export class ConnectionLimit {
 
   /** Whether the server may serve one more connection, which then counts until `leave`. */
   enter(): bool {
-    if (this.full()) {
+    if (this.full() && !this.endOne()) {
       // Nothing tells the server when a stream it gave away has ended: it looks when it is full, but
       // not for each connection it refuses.
       const now = performance.now();
@@ -37,6 +37,20 @@ export class ConnectionLimit {
     }
     this.served++;
     return true;
+  }
+
+  /**
+   * Closes the first of those that only wait for their client to close too (`closeLingering`): a
+   * client that doesn't keeps no other out.
+   */
+  private endOne(): bool {
+    const at = this.taken.findIndex((c) => c.isLingering());
+    if (at < 0) {
+      return false;
+    }
+    this.taken[at].endLingering();
+    this.taken.splice(at, 1);
+    return !this.full();
   }
 
   private full(): bool {
@@ -59,11 +73,12 @@ export class ConnectionLimit {
 }
 
 /**
- * Whether `conn` is open: neither closed nor, where the system tells (not on Windows), ended by both
- * sides, as a WebSocket is that the client closed and the handler forgot to.
+ * Whether `conn` is open: neither closed (its socket too, `closeLingering`) nor, where the system
+ * tells (not on Windows), ended by both sides, as a WebSocket is that the client closed and the
+ * handler forgot to.
  */
 function isOpen(conn: TcpStream): bool {
-  return conn.peerAddr() != "";
+  return conn.peerAddr() != "" || conn.isLingering();
 }
 
 /** Whether the server may serve `conn`, just accepted: past `limit` it is closed, as Node does. */
