@@ -1,0 +1,22 @@
+nil true true skipped skipped skipped
+zero false false false false read
+  false false false
+empty false false false false read
+  false false false
+no false false true true read
+  true true true
+o false false false false read
+  false false false
+l false false false false read
+  false false false
+missing true true skipped skipped skipped
+true none skipped false s s false 0 0
+true none skipped true none skipped false s s false false false
+1
+undefined
+true nil
+none 7
+undefined undefined undefined undefined
+false undefined false 2
+false false false undefined
+5 true false

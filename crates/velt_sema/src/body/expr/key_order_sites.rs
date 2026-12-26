@@ -47,23 +47,26 @@ impl FnCx<'_, '_> {
         };
         let d = *d;
         // A class's objects list their keys in declaration order unless they carry their own
-        // (`key_order::ordered_classes_in`).
+        // (`key_order::ordered_classes_in`), or keep keys the class lacks.
         let class = self.cx.adt(d)?.kind == AdtKind::Class;
-        if class && !crate::key_order::ordered_classes_in(self.cx).contains(&d) {
+        if class
+            && !self.cx.spreads_extra_keys(d)
+            && !crate::key_order::ordered_classes_in(self.cx).contains(&d)
+        {
             return None;
         }
         Some((d, *index, self.source_at(base)))
     }
 
     /// The source of the spread just read, to read again, and whether it is there where it may be
-    /// missing, when its type's objects may have keys the type lacks (`extra_keys::keeps`).
+    /// missing, when its type's objects may have keys the type lacks (`Ctx::spreads_extra_keys`).
     pub(super) fn extra_source(&mut self) -> Option<(hir::Expr, Option<hir::Expr>)> {
         self.spread_read.fieldless = None;
         let (base, there) = self.spread_read.base.take()?;
         let TyKind::Adt(d, _) = *self.cx.ty.kind(base.ty) else {
             return None;
         };
-        crate::extra_keys::keeps(self.cx, d).then_some((base, there))
+        self.cx.spreads_extra_keys(d).then_some((base, there))
     }
 
     /// Where the place `e` is ([`SourceAt`]).
@@ -204,7 +207,7 @@ impl FnCx<'_, '_> {
         }
         // Does an object spread here maybe keep keys its type lacks?
         let keeps = (plan.iter())
-            .any(|p| matches!(p, PlanItem::Source(d, ..) if crate::extra_keys::may_get_keys(self.cx, *d)));
+            .any(|p| matches!(p, PlanItem::Source(d, ..) if self.cx.spreads_extra_keys(*d)));
         let ordered = span.filter(|_| fields.len() >= 2);
         if ordered.is_none() && !keeps {
             return (sources, vec![]);
@@ -338,7 +341,7 @@ impl FnCx<'_, '_> {
         self.cx.note_parts_order(&[source.ty], exp);
         // It has the keys the source's type lacks too, being the same object in JavaScript.
         let kept = match self.cx.ty.kind(source.ty) {
-            TyKind::Adt(d, _) if crate::extra_keys::may_get_keys(self.cx, *d) => {
+            TyKind::Adt(d, _) if self.cx.spreads_extra_keys(*d) => {
                 let path = at.path.iter().flatten().copied();
                 let head = [crate::key_order::PLAN_SOURCE, d.0, 0, at.path.len() as u32];
                 head.into_iter().chain(path).chain([0]).collect()
