@@ -66,6 +66,60 @@ disposed 1 a
 disposed 2 a,b
 ";
 
+/// A constant that nothing but such a dispose reads: it is not one that nothing reads (#7647).
+const JOIN: &str = "class Item {
+  [Symbol.dispose](): void {
+    console.log(\"gone\", NAME[0], label());
+  }
+}
+const NAME = [\"x\"];
+const label = (): string => PARTS.get(\"a\")!;
+const PARTS = new Map<string, string>([[\"a\", \"b\"]]);
+const kept: Item[] = [];
+function keep(): number {
+  return kept.push(new Item());
+}
+console.log(keep());
+";
+
+/// A native handle's release is the program's function, which std's dispose calls. `early` is
+/// declared before the variable that holds the handle, `late` after it.
+const HANDLE: &str = "import { NativeHandle, Ptr } from \"velt/ffi\";
+declare c(\"c\") function malloc(n: usize): Ptr<u8>;
+declare c(\"c\") function free(p: Ptr<u8>): void;
+const early: string[] = [];
+const kept: NativeHandle<u8>[] = [];
+const late: string[] = [\"late\"];
+function keep(name: string): number {
+  // SAFETY: a fresh block, whose only owner is the handle.
+  const p = unsafe { malloc(16) };
+  return kept.push(new NativeHandle<u8>(p, (q) => {
+    // SAFETY: the block from `malloc`, freed once: the handle runs its release once.
+    unsafe { free(q) };
+    early.push(name);
+    console.log(\"released\", early.join(), LIST.length);
+  }));
+}
+console.log(keep(\"a\"), keep(\"b\"), late.length);
+";
+
+/// A scope and signals kept in module variables, which std's own disposes let go. They hold no function
+/// of the program's.
+const SCOPE: &str = "import { TaskScope, taskScope } from \"velt/task\";
+let scope: TaskScope<unknown> | null = null;
+const aborts = new AbortController();
+const signals: AbortSignal[] = [];
+async function main() {
+  await taskScope(async (s) => {
+    scope = s;
+    signals.push(s.signal);
+  });
+  signals.push(aborts.signal);
+  aborts.abort();
+  console.log(scope !== null, signals.length, signals[1].aborted);
+}
+";
+
 /// A dispose that reads a variable declared after the one that held its object.
 const LATER: &str = "class Item {
   [Symbol.dispose](): void {
@@ -80,8 +134,14 @@ function keep(): number {
 console.log(keep());
 ";
 
+/// Only a package may declare a C function.
+const PACKAGE: &str = "import type { Package } from \"velt/package\";
+export const pkg: Package = { name: \"p\", version: \"0.1.0\", native: { c: { c: { unchecked: true } } } };
+";
+
 fn run(main: &str, release: bool, counted: bool) -> (String, String) {
     let dir = test_dir::TestDir::new();
+    std::fs::write(dir.path().join("package.velt"), PACKAGE).unwrap();
     std::fs::write(dir.path().join("log.velt"), LOG).unwrap();
     std::fs::write(dir.path().join("main.velt"), main).unwrap();
     let mut cmd = crate::no_window::command(env!("CARGO_BIN_EXE_velt"));
@@ -106,7 +166,14 @@ fn run(main: &str, release: bool, counted: bool) -> (String, String) {
 #[test]
 fn a_dispose_at_a_counted_end_sees_the_module_s_variables() {
     for release in [false, true] {
-        for (main, expected) in [(ROOT, OUT), (TASKS, TASKS_OUT)] {
+        let early = HANDLE.replace("LIST", "early");
+        for (main, expected) in [
+            (ROOT, OUT),
+            (TASKS, TASKS_OUT),
+            (JOIN, "1\ngone x b\n"),
+            (&early, "1 2 1\nreleased a 1\nreleased a,b 2\n"),
+            (SCOPE, "true 2 true\n"),
+        ] {
             let (out, err) = run(main, release, true);
             assert_eq!(out, expected, "{err}");
             let blocks = rc_stats::balance(&err);
@@ -119,11 +186,12 @@ fn a_dispose_at_a_counted_end_sees_the_module_s_variables() {
 /// initialized, not freed memory.
 #[test]
 fn a_dispose_at_a_counted_end_can_t_read_a_variable_that_is_gone() {
-    let (out, err) = run(LATER, false, true);
-    assert_eq!(out, "2\n");
-    assert!(
-        err.contains("ReferenceError: Cannot access 'names' before initialization"),
-        "{err}"
-    );
-    assert!(!err.contains("use after free"), "{err}");
+    let late = HANDLE.replace("LIST", "late");
+    for (main, expected, name) in [(LATER, "2\n", "names"), (&late, "1 2 1\n", "late")] {
+        let (out, err) = run(main, false, true);
+        assert_eq!(out, expected, "{err}");
+        let stops = format!("ReferenceError: Cannot access '{name}' before initialization");
+        assert!(err.contains(&stops), "{err}");
+        assert!(!err.contains("use after free"), "{err}");
+    }
 }

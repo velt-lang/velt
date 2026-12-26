@@ -52,7 +52,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// `(state: ptr)`: drop the module state at exit, slot by slot with the drop glue of its type,
     /// a `weak` module `let`'s slot giving its target's slot up. The last slot goes first, as a
     /// value's dispose reads variables declared before it more than later ones: those are there
-    /// still, and before a slot whose drop may run a dispose the ones from it on count as not
+    /// still, and before a slot whose drop may run any code the ones from it on count as not
     /// initialized any more, so reading one is a `ReferenceError` and never a value that is gone.
     pub(super) fn build_module_drop(cx: &'c mut super::Cx<'h>) -> Function {
         let slots = (cx.hir.module_state()).map(|m| m.slots.clone());
@@ -72,7 +72,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             if lw.cx.left_out(i) {
                 continue;
             }
-            if lw.cx.drop_may_dispose(t) {
+            // Also a class of std's: a native handle's runs the release it was given.
+            if !lw.cx.drop_runs_no_code(t) {
                 lw.slots_ready(state, i128::from(i));
             }
             let p = lw.field_place(&base, ty, i);
