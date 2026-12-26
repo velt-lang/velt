@@ -6,15 +6,17 @@
 // collector finds a child's descriptor here, by that address, and a child whose glue has no entry
 // is not of a cycle-capable type: the collector leaves it out of its graph. The glue of a counted
 // block that is no object of a tracked class (a shared array, an object of an object type) has the
-// word `BLOCK` for a descriptor: the collector looks through it (cycles_blocks.velt). The table is the
+// word `BLOCK` for a descriptor: the collector looks through it (cycles_blocks.velt). A closure of a
+// function type that many closures have is in it by its environment's drop entry, with that
+// environment's trace glue (`envTrace`; velt_vir glue/trace_env.rs). The table is the
 // program's: lowering emits it as read-only data in no order of addresses (cycles.velt
 // `cycleTableSet`), the first collection makes a sorted copy (`sortTable`; a program that collects
 // nothing allocates nothing for it), and it is read with no lock.
 //
 // A descriptor is six words: the trace glue, the dispose glue (0: no `[Symbol.dispose]()`), the
-// glue that drops the object's fields, the glue that frees its block, a flag (`D_HIDES`), and the
-// glue that clears the weak references to the object (0: none refer to objects of the class). Each
-// takes the object (its value address) as one 64-bit word.
+// glue that drops the object's fields, its block (`D_BLOCK`), a flag (`D_HIDES`), and the glue that
+// clears the weak references to the object (0: none refer to objects of the class). Each glue takes
+// the object (its value address) as one 64-bit word.
 
 import { W, alloc, copy, free, ld, st } from "./weak_mem";
 
@@ -22,7 +24,11 @@ import { W, alloc, copy, free, ld, st } from "./weak_mem";
 export const D_TRACE: usize = 0;
 export const D_DISPOSE: usize = 8;
 export const D_DROP: usize = 16;
-export const D_FREE: usize = 24;
+/**
+ * The object's counted block: its bytes in the lower 32 bits, and in the upper ones the bytes before
+ * the object, which are its alignment too.
+ */
+export const D_BLOCK: usize = 24;
 /** Not 0: an object may hold references its trace glue does not report (a function's captures). */
 export const D_HIDES: usize = 32;
 export const D_GONE: usize = 40;
@@ -59,23 +65,34 @@ export function sortTable(): void {
   }
   const at = alloc(n * 2 * W);
   copy(at, PAIRS.load() as usize, n * 2 * W);
-  // Insertion sort: once, over a table of one entry per type.
-  for (let i: usize = 1; i < n; i++) {
-    const k = ld(at + i * 2 * W);
-    const d = ld(at + (i * 2 + 1) * W);
-    let j = i;
-    while (j > 0 && ld(at + (j - 1) * 2 * W) > k) {
-      st(at + j * 2 * W, ld(at + (j - 1) * 2 * W));
-      st(at + (j * 2 + 1) * W, ld(at + ((j - 1) * 2 + 1) * W));
-      j--;
+  // Shell sort: once, over a table of an entry per type and closure.
+  for (let gap = n / 2; gap > 0; gap = gap / 2) {
+    for (let i = gap; i < n; i++) {
+      const k = ld(at + i * 2 * W);
+      const d = ld(at + (i * 2 + 1) * W);
+      let j = i;
+      while (j >= gap && ld(at + (j - gap) * 2 * W) > k) {
+        st(at + j * 2 * W, ld(at + (j - gap) * 2 * W));
+        st(at + (j * 2 + 1) * W, ld(at + ((j - gap) * 2 + 1) * W));
+        j -= gap;
+      }
+      st(at + j * 2 * W, k);
+      st(at + (j * 2 + 1) * W, d);
     }
-    st(at + j * 2 * W, k);
-    st(at + (j * 2 + 1) * W, d);
   }
   // Two threads may collect for the first time at once: one copy stays.
   if (TABLE.compareExchange(0, at as u64, "acqrel", "acquire") !== 0) {
     free(at);
   }
+}
+
+/** The trace glue of the environments whose drop entry is `drop`; 0: of no closure in the table. */
+export function envTrace(drop: usize): usize {
+  // A weak map traces before any collection made the copy.
+  if (TABLE.load() === 0) {
+    sortTable();
+  }
+  return descOf(drop);
 }
 
 /** The descriptor of objects whose trace glue is `t`, or `BLOCK`; 0: no cycle-capable type's. */

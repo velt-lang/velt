@@ -210,15 +210,11 @@ impl FnLower<'_, '_> {
     }
 
     /// Hands over `v`, of type `ty`, for a spawned call that borrows it: the temporary the caller
-    /// owns itself, or a copy. A copy too where the value has a promise in it: the call takes a share
-    /// of each part for the task's state, and one of a promise already handed over would belong to
-    /// this task.
+    /// owns itself, or a copy.
     fn transfer_arg(&mut self, v: Operand, ty: TyId) -> Operand {
         let ty = self.sub(ty);
         match &v {
-            Operand::Copy(p)
-                if self.owned_temp(&v) && !self.dead() && !self.cx.has_promise_part(ty) =>
-            {
+            Operand::Copy(p) if self.owned_temp(&v) && !self.dead() => {
                 if self.cx.root_transfers(ty) {
                     self.transfer_root_in_place(p.clone(), ty);
                 }

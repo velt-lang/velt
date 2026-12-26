@@ -286,7 +286,7 @@ pub use units::codec::content::{Aside, Contents, Near};
 pub use units::{
     left_out_read, set_program_load, take_stubs_refused, units_kept_any, units_std_modules,
 };
-pub use visit::{init_this_of, rebase_detached_locals};
+pub use visit::{init_this_of, is_init_method, rebase_detached_locals};
 
 pub(crate) use whole_check::{check_on_current_thread, check_timed};
 
