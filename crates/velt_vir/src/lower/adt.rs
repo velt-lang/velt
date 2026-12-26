@@ -380,15 +380,6 @@ impl FnLower<'_, '_> {
                     false => self.none_value(ty),
                 };
             }
-            // Of a value that never is: its expression, run for what it does.
-            super::instance_unions::VariantAt::Never => {
-                self.consume(&args[0]);
-                let vt = self.cx.ty(ty);
-                return match self.dead() {
-                    true => unit(),
-                    false => self.zero_value(vt),
-                };
-            }
             super::instance_unions::VariantAt::Present(i) => {
                 let TyKind::Option(inner, _) = self.cx.kind(ty) else {
                     ice("a present variant of a non-option type")

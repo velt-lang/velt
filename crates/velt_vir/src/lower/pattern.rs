@@ -188,11 +188,6 @@ impl FnLower<'_, '_> {
                 let (payload, inner) = self.present_part(place, ty);
                 self.test_variant_at(VariantAt::in_payload(i), args, &payload, inner, fail);
             }
-            VariantAt::Never => {
-                self.goto(fail);
-                let never = self.new_block();
-                self.switch_to(never);
-            }
         }
     }
 
@@ -636,8 +631,8 @@ impl FnLower<'_, '_> {
                 }
             }
             VariantAt::Whole => self.bind_pat(&args[0], place, ty, register),
-            VariantAt::Nothing | VariantAt::Never => {
-                // A `void` has no place to read, and no value is a `never`.
+            VariantAt::Nothing => {
+                // A `void` has no place to read.
                 let nothing = self.sub(args[0].ty);
                 self.bind_pat(&args[0], place, nothing, register)
             }
@@ -666,7 +661,7 @@ impl FnLower<'_, '_> {
                     }
                 }
                 VariantAt::Whole => self.drop_rest(place, ty, &args[0]),
-                VariantAt::Nothing | VariantAt::Never => {}
+                VariantAt::Nothing => {}
                 VariantAt::Present(i) => {
                     let (payload, inner) = self.present_part(&place, ty);
                     match i {
