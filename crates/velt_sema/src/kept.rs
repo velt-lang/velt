@@ -255,6 +255,7 @@ impl PendingKept {
             gpu: Default::default(),
             checked: self.checked,
             load_said: vec![],
+            library_files: vec![],
             std_files: vec![],
             c: CRead::default(),
             scans: Default::default(),
@@ -287,6 +288,9 @@ pub struct KeptCheck {
     /// use modules the last one doesn't (they are in no module of the context's): the driver's to
     /// set, for a reload to tell them from the program's own.
     pub std_files: Vec<velt_common::FileId>,
+    /// The std files of the modules the check called in `velt dev`'s hook library and so didn't
+    /// load, as the driver's entries of what they were: the driver's to set and to read.
+    pub library_files: Vec<String>,
     c: CRead,
     /// What the source rewrites and scans of its last reload found in each module.
     scans: std::sync::Mutex<crate::kept_scans::Scans>,
