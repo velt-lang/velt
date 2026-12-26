@@ -1,0 +1,42 @@
+none false true no text
+none true true undefined true
+true false undefined false false
+undefined
+none undefined 0
+undefined false 0
+neither
+no message empty
+0
+0 undefined true undefined 0
+true undefined true false
+[null] undefined 0
+empty 0 2 true
+false false true 3
+false true true 6
+text true false text s
+number true 1
+number
+e f
+0
+1 string false string 1
+false string false true
+["s"] s 1
+some 1 2 true
+string s s [ 's', 's' ]
+true true true 3
+box 1
+object false false object false
+true false Box { v: 1 } true true
+Box { v: 1 }
+object object 1
+object false 1
+box
+m called
+1
+1 object false object 1
+false object false true
+[{"v":1}] [object Object] 1
+some 1 2 true
+number 1 1 [ 1, 1 ]
+false true true 3
+priced number [2] 1

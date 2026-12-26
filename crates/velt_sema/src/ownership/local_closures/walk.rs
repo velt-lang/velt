@@ -1,80 +1,8 @@
-//! Read-only traversal of HIR bodies for this pass and `local_async` (`crate::visit` takes them
-//! mutably, and these passes read bodies while the closure definitions are borrowed).
+//! The read-only traversal of HIR bodies ([`crate::visit_ref`]) for this pass and `local_async`,
+//! and a step of it for walks that choose their way.
 
-use crate::hir::{Block, Callee, Expr, ExprKind as E, Stmt, StmtKind as S};
-
-/// What a traversal does at each statement and expression (pre-order).
-pub(crate) trait Visit {
-    fn stmt(&mut self, _s: &Stmt) {}
-    fn expr(&mut self, _e: &Expr) {}
-}
-
-/// Every statement and expression of `b`, nested blocks included.
-pub(crate) fn block(b: &Block, v: &mut dyn Visit) {
-    for s in &b.stmts {
-        stmt(s, v);
-    }
-    if let Some(e) = &b.value {
-        expr(e, v);
-    }
-}
-
-/// `s` and everything inside it.
-pub(in crate::ownership) fn stmt(s: &Stmt, v: &mut dyn Visit) {
-    v.stmt(s);
-    match &s.kind {
-        S::Let { init, .. } => {
-            if let Some(e) = init {
-                expr(e, v);
-            }
-        }
-        S::LetPat { init, .. } | S::Expr(init) | S::Return(Some(init)) => expr(init, v),
-        S::Return(None) | S::Break(_) | S::Continue(_) => {}
-        S::If { cond, then, els } => {
-            expr(cond, v);
-            block(then, v);
-            if let Some(b) = els {
-                block(b, v);
-            }
-        }
-        S::While {
-            cond, body, step, ..
-        } => {
-            expr(cond, v);
-            block(body, v);
-            if let Some(e) = step {
-                expr(e, v);
-            }
-        }
-        S::ForOf { iter, body, .. } => {
-            expr(iter, v);
-            block(body, v);
-        }
-        S::Try {
-            body,
-            catch,
-            finally,
-        } => {
-            block(body, v);
-            if let Some((_, b)) = catch {
-                block(b, v);
-            }
-            if let Some(b) = finally {
-                block(b, v);
-            }
-        }
-        S::Block(b) => block(b, v),
-    }
-}
-
-/// `e` and everything inside it.
-pub(in crate::ownership) fn expr(e: &Expr, v: &mut dyn Visit) {
-    v.expr(e);
-    match &e.kind {
-        E::Block(b) => block(b, v),
-        _ => children(e, &mut |x| expr(x, v)),
-    }
-}
+use crate::hir::{Callee, Expr, ExprKind as E};
+pub(crate) use crate::visit_ref::{block, expr, stmt, Visit};
 
 /// The direct sub-expressions of `e` (a block's statements are left to the caller).
 pub(in crate::ownership) fn children(e: &Expr, f: &mut dyn FnMut(&Expr)) {

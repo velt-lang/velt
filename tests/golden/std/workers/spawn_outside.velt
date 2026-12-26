@@ -1,0 +1,47 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// check: also with VELT_THREADS=1
+// The timer of an `AbortSignal.timeout` is a task outside every worker's copy of module state
+// (#5224), and only that task is: made by `main`, where its spawn isn't pinned, or by a task on a
+// worker's copy, it changes nothing for the next task of an install, nor for a plain one pinned to
+// a worker, which runs on the program's own state. The variables' file is in `workers.perWorker`
+// (package.velt).
+import { installOnWorkers } from "velt/task";
+
+class Box {
+  n: number = 0;
+}
+
+const box = new Box();
+
+async function call(f: () => number): Promise<number> {
+  return f();
+}
+
+async function plain(): Promise<number> {
+  return box.n;
+}
+
+async function main() {
+  const inst = installOnWorkers((): number => {
+    box.n += 1;
+    return box.n;
+  });
+  console.log(await inst.spawnOn(0, call), box.n);
+  const signal = AbortSignal.timeout(60000);
+  console.log(await inst.spawnOn(0, call), box.n);
+  console.log(await inst.spawnOn(0, call), box.n);
+  console.log(await spawn(plain(), { worker: 0 }));
+  const made = installOnWorkers((): number => {
+    const inner = AbortSignal.timeout(60000);
+    box.n += inner.aborted ? 100 : 1;
+    return box.n;
+  });
+  console.log(await made.spawnOn(0, call), box.n);
+  console.log(await made.spawnOn(0, call), box.n);
+  console.log(await spawn(plain(), { worker: 0 }), signal.aborted);
+  await inst.release();
+  await made.release();
+}
+
+await main();

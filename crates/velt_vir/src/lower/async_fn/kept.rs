@@ -76,7 +76,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// its result (`schedTransfer`, set next) runs here as it finishes, before the spawned task
     /// sees objects this one may still use (#160, #2854, #4163).
     pub(super) fn spawned_value(&mut self, p: &hir::Expr, fut: Operand, t: TyId) -> Operand {
-        if self.dead() || !self.made_here(p) {
+        if self.dead() {
+            return fut;
+        }
+        if !self.made_here(p) {
+            self.start_staying(p, &fut, t);
             return fut;
         }
         let v = match is_race(p) {
@@ -127,7 +131,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
     /// Is the promise `p` this task's to drive when it is spawned: anything but a call that
     /// returns it unstarted (start.rs), which the new task runs from its start?
-    fn made_here(&mut self, p: &hir::Expr) -> bool {
+    pub(super) fn made_here(&mut self, p: &hir::Expr) -> bool {
         let hir::ExprKind::Call { callee, args } = &p.kind else {
             return true;
         };

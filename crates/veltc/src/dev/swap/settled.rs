@@ -24,7 +24,7 @@ pub(super) fn torn(sess: &Session, start: SystemTime) -> bool {
     let since = start.checked_sub(RECENT).unwrap_or(start);
     (sess.sm.files())
         .filter(|(_, f)| !f.is_unread() && modified(&f.path).is_some_and(|t| t > since))
-        .any(|(_, f)| differs(&f.path, f.text()))
+        .any(|(_, f)| differs(&f.path, &f.written()))
 }
 
 /// Those of the files seen to change that aren't there: deleted, or renamed away for a moment.
@@ -82,7 +82,7 @@ fn differs(path: &Path, read: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{attempt, Carried, Report};
+    use super::super::{attempt, cold_session, Carried, Report};
     use super::*;
     use crate::dev::handover::reload::Reloaded;
     use crate::driver::BuildOptions;
@@ -104,6 +104,25 @@ mod tests {
         let now = SystemTime::now();
         assert!(!torn(&sess, now));
         std::fs::write(&path, "half and half").unwrap();
+        assert!(torn(&sess, now));
+    }
+
+    /// The room a kept build gives a file for edits is not in the file on disk.
+    #[test]
+    fn a_file_read_with_room_for_edits_is_what_is_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = "function f(): number { return 1; }\nfunction main() { console.log(f()); }\n";
+        let path = dir.path().join("main.velt");
+        std::fs::write(&path, text).unwrap();
+        let mut sess = Session::new();
+        let id = velt_loader::EditRoom::default().add(&mut sess.sm, &path, text.to_string());
+        assert_ne!(sess.sm.get(id).text(), text, "it has room");
+        let now = SystemTime::now();
+        assert!(!torn(&sess, now));
+        let read = crate::dev::read_files(&sess);
+        let on_disk = crate::dev::watch::contents_hash(text.as_bytes());
+        assert_eq!(read[0].contents, Some(on_disk));
+        std::fs::write(&path, text.replace('1', "2")).unwrap();
         assert!(torn(&sess, now));
     }
 
@@ -157,8 +176,12 @@ mod tests {
             input: main.clone(),
             ..BuildOptions::default()
         };
-        let mut sess = Session::new();
-        sess.counted_seed = Some(velt_vir::CountedSeed::default());
+        let flags = Report {
+            verbose: false,
+            details: false,
+        };
+        // As `velt dev` builds the first version: like those after it.
+        let mut sess = cold_session(flags, &velt_vir::CountedSeed::default());
         let first = crate::driver::compile_for_jit(&mut sess, &opts).expect("v1");
         let mut session = DevSession::new(&crate::dev::process_statics::symbol_table());
         session.load(&first).expect("load");
@@ -173,10 +196,6 @@ mod tests {
             warm_reloads: 0,
             kept_lowering: None,
             dev_program: None,
-        };
-        let flags = Report {
-            verbose: false,
-            details: false,
         };
         std::fs::write(&main, read).unwrap();
         let mut reload = |load: &dyn Fn() -> Result<(), String>| {

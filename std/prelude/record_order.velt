@@ -2,11 +2,23 @@
 // the class: array-index keys first, ascending, then the others in insertion order. A record with
 // no array-index key (not `unordered`) is in that order already; for one with such a key, the
 // readers (`[RECORD_KEY_NAMES]`, `[RECORD_VALUES]`, `[RECORD_ENTRIES]`, `[RECORD_POSITIONS]`)
-// walk the positions this gives, without changing the record.
+// walk the positions this gives, without changing the record. Beside it, what only the checker calls:
+// the keys of a `for...in` loop and the deletes of a rest pattern (lowering's glue finds its methods in
+// the class itself).
 
 import { arrayIndex } from "velt/lang/hooks/record";
+import { recordShapedDelete, recordShapedLoopKeys } from "velt/lang/hooks/record_shaped";
+import { recordShapedTake } from "velt/lang/hooks/record_shaped_taken";
+import { recordShapedIs, recordShapeKey, recordShapeLen, recordViewIs } from "velt/lang/intrinsics";
 import { mapKeys } from "velt/lang/map/live";
-import { RECORD_PERM } from "velt/lang/hooks/keys";
+import { mapDeleteFresh } from "velt/lang/map/table";
+import {
+  RECORD_DELETE_FRESH,
+  RECORD_KEY_NAMES,
+  RECORD_LOOP_KEYS,
+  RECORD_PERM,
+  RECORD_TAKE_FRESH,
+} from "velt/lang/hooks/keys";
 
 // The rank of a key that is not an array index: after every index.
 const NOT_INDEX: i64 = 4294967296;
@@ -18,7 +30,7 @@ extend<K, V> Record<K, V> {
    * Empty when the entries are in that order already.
    */
   [RECORD_PERM](): usize[] {
-    if (!this.unordered) {
+    if (!this.unordered || this.entries == null) {
       return [];
     }
     const keys = mapKeys(this.entries);
@@ -46,5 +58,50 @@ extend<K, V> Record<K, V> {
     }
     at.sort((a, b) => rank[a] - rank[b]);
     return at;
+  }
+
+  /**
+   * The keys of `Object.keys(r)` for the loop `for (k in r)`, which only reads the list: a shaped
+   * record's are those of its shape, not copied. A record that never got a key needs no look at
+   * its map (`{}`, a component without props).
+   */
+  [RECORD_LOOP_KEYS](): string[] {
+    if (recordShapedIs(this)) {
+      return recordShapedLoopKeys(this);
+    }
+    if (this.entries == null && !recordViewIs(this)) {
+      return [];
+    }
+    return this[RECORD_KEY_NAMES]();
+  }
+
+  /**
+   * `delete r[k]` of the copy a rest pattern makes (`const { children, ...rest } = props`), which
+   * no one else holds and no walk has started on: as `[RECORD_DELETE]`, with no bookkeeping for
+   * a walk.
+   */
+  [RECORD_DELETE_FRESH](key: K) {
+    if (recordShapedIs(this)) {
+      recordShapedDelete(this, key);
+      return;
+    }
+    if (this.entries != null) {
+      mapDeleteFresh(this.entries, key);
+    }
+  }
+
+  /**
+   * `[RECORD_DELETE_FRESH]` of each key a rest pattern takes: `key`, the first, and all of them in
+   * `taken`, a shape the compiler makes of them (`recordShapeOf`).
+   */
+  [RECORD_TAKE_FRESH](key: K, taken: u64) {
+    if (recordShapedIs(this) && recordShapedTake(this, taken)) {
+      return;
+    }
+    this[RECORD_DELETE_FRESH](key);
+    const n = recordShapeLen(taken);
+    for (let i: usize = 1; i < n; i++) {
+      this[RECORD_DELETE_FRESH](recordShapeKey<K>(taken, i));
+    }
   }
 }

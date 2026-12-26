@@ -209,7 +209,7 @@ pub(super) fn inert(e: &ast::Expr) -> bool {
 }
 
 /// The names pattern `p` binds.
-pub(super) fn pattern_names<'a>(p: &'a ast::Pattern, out: &mut Vec<&'a ast::Ident>) {
+pub(crate) fn pattern_names<'a>(p: &'a ast::Pattern, out: &mut Vec<&'a ast::Ident>) {
     use ast::PatternKind as P;
     match &p.kind {
         P::Ident(id) => out.push(id),

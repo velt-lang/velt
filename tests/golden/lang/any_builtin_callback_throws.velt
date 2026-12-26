@@ -1,0 +1,195 @@
+// check: no leaks
+// A callback given to a built-in method of an array, a `Map`, a `Set` or a string held as `any`
+// may throw: the error reaches the `catch` around the call, in Node's order (#6950).
+const u: any = [3, 1, 2];
+
+class Boom extends Error {
+  constructor(readonly n: number) {
+    super("boom " + n);
+    this.name = "Boom";
+  }
+}
+
+const at = (n: any) => {
+  if (n === 1) {
+    throw new Boom(n);
+  }
+  return n;
+};
+const run = (name: string, f: () => any) => {
+  try {
+    console.log(name, f());
+  } catch (e) {
+    console.log(name, "caught", String(e), e instanceof Boom ? e.n : typeof e);
+  }
+};
+run("map", () => u.map((v: any) => at(v)));
+run(
+  "forEach",
+  () => u.forEach((v: any) => {
+    at(v);
+  }),
+);
+run("filter", () => u.filter((v: any) => at(v) > 0));
+run("some", () => u.some((v: any) => at(v) > 9));
+run("every", () => u.every((v: any) => at(v) > 0));
+run("find", () => u.find((v: any) => at(v) > 9));
+run("findIndex", () => u.findIndex((v: any) => at(v) > 9));
+run("reduce", () => u.reduce((a: any, v: any) => a + at(v), 0));
+run("reduceRight", () => u.reduceRight((a: any, v: any) => a + at(v), 0));
+run("flatMap", () => u.flatMap((v: any) => [at(v), "x"]));
+run("sort", () => u.slice().sort((a: any, b: any) => at(a) - b));
+run("sort ok", () => u.slice().sort((a: any, b: any) => a - b));
+run("held", () => u.map(at));
+const strs: any = ["a", "b"];
+const objs: any = [{ v: 1 }, { v: 2 }];
+const mixed: any = [1, "s", null, [1]];
+run(
+  "strings",
+  () => strs.map((s: any) => {
+    if (s === "b") {
+      throw "text";
+    }
+    return s + s;
+  }),
+);
+run("objects", () => objs.filter((o: any) => at(o.v)));
+
+const m: any = new Map<string, number>([
+  ["k", 2],
+  ["l", 1],
+]);
+const s: any = new Set([2, 1]);
+run(
+  "Map",
+  () => m.forEach((v: any, k: any, w: any) => {
+    console.log(k, w.size);
+    at(v);
+  }),
+);
+run(
+  "Set",
+  () => s.forEach((v: any) => {
+    console.log(v);
+    at(v);
+  }),
+);
+
+class Tags extends Set<number> {
+  extra = "e";
+}
+
+const tags: any = new Tags([2, 1]);
+run(
+  "Tags",
+  () => tags.forEach((v: any, _k: any, w: any) => {
+    console.log(w.extra);
+    at(v);
+  }),
+);
+const t: any = "a1b1";
+run("replace", () => t.replace(/\d/, (d: string) => at(+d)));
+run("replaceAll", () => t.replaceAll("1", (d: string) => at(+d)));
+run("replace ok", () => t.replace(/\d/g, (d: string) => "<" + d + ">"));
+run(
+  "nested",
+  () => u.map((v: any) => {
+    try {
+      return at(v);
+    } catch {
+      return u.map((w: any) => at(w + 1)).length;
+    }
+  }),
+);
+let fin = 0;
+run("finally", () => {
+  try {
+    return u.map(at);
+  } finally {
+    fin++;
+  }
+});
+console.log(fin);
+const deep = (n: number): any => (n === 0 ? u.map(at) : u.slice(0, 1).flatMap(() => deep(n - 1)));
+run("deep", () => deep(3));
+const later = async (v: any) => {
+  await null;
+  return u.map((x: any) => at(x + v));
+};
+console.log(await later(5));
+try {
+  await later(0);
+} catch (e) {
+  console.log("async", String(e));
+}
+await Promise.all([later(0), later(1)]).catch((e) => console.log("all", String(e)));
+
+function* gen(): Generator<any> {
+  yield 1;
+  yield u.some((v: any) => at(v) > 9);
+}
+
+try {
+  for (const g of gen()) {
+    console.log(g);
+  }
+} catch (e) {
+  console.log("gen", String(e));
+}
+
+class C {
+  list: any = [1];
+  go() {
+    return this.list.map((v: any) => this.bad(v));
+  }
+  bad(v: number): number {
+    return at(v);
+  }
+}
+
+run("this", () => new C().go());
+run("call", () => u["map"]((v: any) => at(v)));
+
+// A sort whose comparator throws leaves the array as it was.
+const sorts = (n: string, f: () => any) => {
+  try {
+    console.log(n, f());
+  } catch (e) {
+    console.log(n, "caught", String(e));
+  }
+};
+const w: any = [3, 1, 2];
+sorts(
+  "num",
+  () => w.sort(() => {
+    throw new Error("c");
+  }),
+);
+console.log(w);
+sorts("ok", () => w.sort((a: any, b: any) => b - a));
+console.log(w);
+const ws: any = ["b", "a", undefined, "c"];
+sorts(
+  "str",
+  () => ws.sort((a: any, b: any) => {
+    if (a === "c" || b === "c") {
+      throw "C";
+    }
+    return a < b ? -1 : 1;
+  }),
+);
+sorts("s2", () => ws.sort((a: any, b: any) => (a < b ? 1 : -1)));
+const wo: any = [{ k: 2 }, { k: 1 }];
+sorts("obj", () => wo.sort((a: any, b: any) => a.k - b.k));
+const wb: any = [true, false];
+sorts("bool", () => wb.sort((x: any, y: any) => Number(x) - Number(y)));
+sorts("def", () => w.sort());
+const big: any = Array.from({ length: 100 }, (_, i) => (i * 37) % 101);
+sorts("big", () => big.sort((a: any, b: any) => a - b).join());
+sorts("nan", () => big.sort(() => NaN).length);
+const st: any = [
+  [1, "a"],
+  [1, "b"],
+  [0, "c"],
+];
+sorts("stable", () => st.sort((a: any, b: any) => a[0] - b[0]));

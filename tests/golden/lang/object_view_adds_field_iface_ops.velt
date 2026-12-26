@@ -1,0 +1,60 @@
+// check: no leaks
+// A field of an interface type a cast added (#6430), with what else reads and writes fields: the
+// lists of keys, JSON, the operators that write, destructuring, delete, and a method that waits.
+interface Ctx {
+  name: string;
+  run(): number;
+}
+interface Named {
+  name: string;
+  run(): number;
+  label?: string;
+}
+interface Later {
+  go(n: number): Promise<number>;
+}
+type Link = { next?: Ctx };
+type Wait = { later?: Later };
+function mk(name: string): Ctx {
+  return {
+    name,
+    run() {
+      return this.name.length;
+    },
+  };
+}
+const c = mk("c");
+(c as unknown as Link).next = mk("dd");
+// Seen by what lists the object's keys.
+console.log(JSON.stringify(c), "next" in c);
+for (const k in c) {
+  console.log(k);
+}
+// Methods called through the field change the object it holds.
+const n = (c as unknown as Link).next!;
+n.name = "longer";
+console.log((c as unknown as Link).next!.run());
+// A cycle broken by hand.
+(n as unknown as Link).next = c;
+console.log((n as unknown as Link).next?.name, (c as unknown as Link).next?.name);
+delete (n as unknown as Link).next;
+console.log((n as unknown as Link).next);
+// A method that waits.
+(c as unknown as Wait).later = {
+  async go(k: number) {
+    await null;
+    return k + 1;
+  },
+};
+console.log(await (c as unknown as Wait).later!.go(4));
+// The operators that write.
+const l = c as unknown as Link;
+l.next ??= mk("no");
+console.log(l.next.name);
+l.next = undefined;
+l.next ??= mk("yes");
+console.log(l.next.name);
+const { next } = l;
+console.log(next?.run());
+({ next: l.next } = { next: mk("four") });
+console.log(l.next?.run());
