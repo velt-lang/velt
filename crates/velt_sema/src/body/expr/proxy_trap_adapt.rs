@@ -4,7 +4,8 @@
 //! comparator given to `sort`), it is not refused: it converts inside an adapter that calls it
 //! and ends the process with a trap's error as uncaught there, as before #4396, while the
 //! function keeps its errors everywhere else (a caller's `catch` takes them). So these errors
-//! are never a compile error, and the program is checked once.
+//! are never a compile error, and the program is checked once (again for a sort's comparator
+//! with an error of its own: [`FnCx::sort_cmp_throws`]).
 //!
 //! Only when every error the function may throw is one a trap throws, and the function type
 //! allows none: a function that throws another error, or a type that allows some, is refused as
@@ -47,6 +48,28 @@ impl FnCx<'_, '_> {
         }
         let traps = self.trap_errors();
         traps.is_some() && self.cx.error_outside(traps, Some(e)).is_none()
+    }
+
+    /// The function at `span`, about to get an adapter, throws `err`: a sort's comparator that
+    /// throws an error of its own sorts as one that may throw instead, in the next check
+    /// (`Ctx::throwing_sort_found`), so that a `catch` around the sort takes it, as in a program
+    /// without a proxy (#5909). An error is its own where the traps' errors only hold it because
+    /// one of theirs is an `any`: another type than theirs, or the `any` of a call through `any`.
+    /// What a trap throws in a comparator still ends the process: a sort whose comparator may
+    /// throw takes more than twice the instructions, and any that reads a field may.
+    ///
+    /// True when this check is dropped for the next one, which gets no adapter: std's code of
+    /// one loads the executor, which would stay in a program that runs nothing on it.
+    pub(super) fn sort_cmp_throws(&mut self, span: Span, err: TyId) -> bool {
+        let any = self.cx.any_type();
+        let traps = self.trap_errors();
+        let theirs = traps.map(|t| self.cx.error_members(t)).unwrap_or_default();
+        let errs = self.cx.error_members(err);
+        let own = (errs.into_iter()).any(|m| match Some(m) == any {
+            true => self.cx.any_calls_now(),
+            false => !theirs.contains(&m),
+        });
+        own && self.cx.throwing_sort_found(span)
     }
 
     /// Does a closure checked against function type `exp`, of errors `throws`, keep what the `get`
@@ -112,6 +135,9 @@ impl FnCx<'_, '_> {
         exp: TyId,
         err: TyId,
     ) -> Result<hir::Expr, hir::Expr> {
+        if self.sort_cmp_throws(h.span, err) {
+            return Ok(hir::Expr { ty: exp, ..h });
+        }
         let TyKind::FnPtr {
             params, rest, ret, ..
         } = self.cx.ty.kind(exp).clone()

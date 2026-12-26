@@ -1,0 +1,42 @@
+// An element of an array as a condition: `undefined` past the end, which is no, so its index is tested
+// first, but not where it is known to be inside.
+import { gpu, gpuBlock, gpuCode, index } from "velt/gpu";
+import type { GpuCode } from "velt/gpu";
+import { show } from "./_gpu_shown";
+
+const ODD: readonly bool[] = [false, true, false, true];
+
+@gpu
+function tested(out: u32[], xs: readonly u32[], at: i32, @index i: u32): void {
+  const own = [i > 1, false, true];
+  let bits: u32 = 0;
+  // Always inside.
+  bits += own[0] ? 1 : 0;
+  bits += own[i % 3] && ODD[i & 3] ? 2 : 0;
+  bits += own[2] || own[1] ? 4 : 0;
+  // It may be outside.
+  bits += own[i] ? 8 : 0;
+  bits += ODD[at] ? 16 : 0;
+  bits += xs[i + 2] ? 32 : 0;
+  bits += !xs[1] ? 64 : 0;
+  const either = own[1] || i > 3;
+  out[i] = bits + (either ? 128 : 0);
+}
+
+function text<F>(code: GpuCode<F>): void {
+  show(code);
+  const { fields, ...block } = gpuBlock(code.params.filter((p) => p.kind == "value" && !p.index));
+  const values = fields.map((f) => f.value);
+  console.log(
+    JSON.stringify({ block: code.name, variable: "gpu_block", ...block, fields: values }),
+  );
+}
+
+const out: u32[] = [0, 0, 0, 0, 0];
+for (const at of [-1, 1, 4]) {
+  for (let i: u32 = 0; i < 5; i++) {
+    tested(out, [7, 0, 0, 5], at as i32, i);
+  }
+  console.log(out);
+}
+text(gpuCode(tested));

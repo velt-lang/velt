@@ -88,6 +88,8 @@
 //!   is provably non-negative or a multiple of the divisor become shifts, masks or unsigned ops.
 //! - `frame_slots`: at the same point, scalar fields of an async frame that a poll function
 //!   uses inside a loop are kept in locals (loaded on entry, stored back at every suspension).
+//! - `whole_copies`: then, a struct built from every field of one that nothing changes (`strClone`)
+//!   is copied whole, so that a wider read of the copy needn't wait for its stores.
 //! - `dead_fills`: at the same point, the zero fill of a new object is dropped when every
 //!   field is written after it before anything can read the object.
 //! - `invariant_reads`: then, a read through object and array header pointers (a typed
@@ -109,8 +111,11 @@
 //! - `null_exits`: after it, a call of a function that returns at once when a pointer it is
 //!   passed points at null (every drop glue) first tests that pointer, so a null field or a
 //!   value moved out costs no call, and none where the value is known.
-//! - `return_slots`: right before it, a call whose result the function only returns writes it to
-//!   the function's own return slot instead of a temporary, so LLVM can make the call a jump.
+//! - `shared_exits`: after that, the drop glue of a counted object counts down without saving
+//!   registers: what drops its fields and frees it is a function of its own.
+//! - `return_slots`: right before `null_exits`, a call whose result the function only returns
+//!   writes it to the function's own return slot instead of a temporary, so LLVM can make the
+//!   call a jump.
 //!
 //! Every pass keeps `Function::locs` aligned with the statements it edits (`srclocs`).
 //!
@@ -166,6 +171,7 @@ mod parallel;
 mod range_versions;
 mod return_slots;
 mod scc;
+mod shared_exits;
 mod simplify_cfg;
 mod srclocs;
 mod sroa;
@@ -176,6 +182,7 @@ mod thread_tags;
 mod timings;
 mod visit;
 mod vtable_loads;
+mod whole_copies;
 
 pub use callgraph::used_externs;
 pub use debug_kept::{
@@ -540,6 +547,13 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
                 false
             });
             promote_memory(program, served, t);
+            let aggs = &program.aggs;
+            each_function(served.bodies(&mut program.funcs), t, |t, func| {
+                if t.time("whole_copies", || whole_copies::run(aggs, func)) {
+                    t.time("dce", || dce::run(aggs, func));
+                }
+                false
+            });
             // A loop's `charCodeAt` of text that is not ASCII steps a cursor (`char_cursor`).
             if let Some(cursor) = char_cursor::Cursor::find(program) {
                 let aggs = &program.aggs;
@@ -615,6 +629,7 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
                 false
             });
             t.time("null_exits", || null_exits::run(program));
+            t.time("shared_exits", || shared_exits::run(program));
         }
     }
     let speed = matches!(level, OptLevel::Speed);

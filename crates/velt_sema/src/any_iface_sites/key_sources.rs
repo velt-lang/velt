@@ -78,8 +78,10 @@ impl KeySources {
         if self.open {
             return;
         }
-        for i in 0..cx.info.len() {
-            let d = DefId(i as u32);
+        // Of a finished unit, std's (`crate::units`), only the shapes the program has too: reading
+        // each of its definitions to be told it is std's would decode it.
+        let shared = (cx.shared_shapes.iter().copied()).filter(|d| d.0 < cx.unit_base);
+        for d in shared.chain((cx.unit_base..cx.info.len() as u32).map(DefId)) {
             if cx.adt(d).is_some() && !super::std_def(cx, d) {
                 self.shapes.insert(d);
             }

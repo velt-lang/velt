@@ -1,0 +1,7 @@
+push caught true the value is not a number (it is a string) push caught true the value is not a number (it is a string) push ok number [ 1, 2, 3 ]
+push caught true the value is not a string (it is a number) push ok number 2
+unshift caught true the value is not a number (it is a string) splice caught true the value is not a number (it is a string) [ 1, 2, 3 ]
+set caught true the value is not a number (it is a string) set caught true the value is not a string (it is a number) set ok object Map(2) { 'k' => 1, 'z' => 2 }
+add caught true the value is not a number (it is a string) add ok object Set(2) { 1, 2 }
+add caught true the value is not a string (it is a number) add caught true the value is not a string (it is a number) add caught true the value is not a number (it is a string) add ok number Acc { total: 1, names: [ 'n', 'm' ] }
+f caught true the value is not a number (it is a string) f caught true the value is not a string (it is a number) f caught true the value is not a number (it is undefined) f ok string

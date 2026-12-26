@@ -27,6 +27,8 @@ import {
   proxyEntries,
   proxyRest,
   proxyValues,
+  restWithSymbols,
+  spreadNamed,
   spreadProxy,
   spreadRecordSymbols,
   spreadSource,
@@ -35,7 +37,6 @@ import { anyTrySet, noteStdUse, share, stdUsed } from "velt/lang/intrinsics";
 import {
   PROXY_DELETE,
   PROXY_GET,
-  PROXY_GET_GETTER,
   PROXY_GET_OWN_PROPERTY_DESCRIPTOR,
   PROXY_HAS,
   PROXY_HAS_OWN,
@@ -59,39 +60,44 @@ import {
 export function spreadAnyProxy(r: Record<string, any>, o: any): void {
   let proxy = o instanceof Proxy;
   if (stdUsed("proxy") && proxy) {
-    return spreadProxy(r, share(o), share(o));
+    return spreadProxy(r, share(o), share(o), null);
   }
   spreadAny(r, o);
   if (o instanceof Record) {
-    spreadRecordSymbols(r, o as any);
+    spreadRecordSymbols(r, o as any, null);
   }
 }
 
 /** The part of `{ ...o }` into `r` that is the symbol keys of the record `o` was converted from. */
 export function spreadAnySource(r: Record<string, any>, o: any): void {
   if (stdUsed("extraSource")) {
-    spreadSource(r, o, o);
+    spreadSource(r, o, o, null);
   }
 }
 
 /**
  * The part of `{ ...o }` of an `any` `o` into `r` that is the symbol constant `key`, which names the
- * member `name` of some object type of the program: a field of `o`, or a key it keeps.
+ * member `name` of some object type of the program: a field of `o`, or a key it keeps; of a proxy, a
+ * field of its target.
  */
 export function spreadAnySym(r: Record<string, any>, o: any, name: string, key: symbol): void {
-  askSymbol(key);
-  if (name in o) {
-    r[RECORD_SET_SYM](key, o[name]);
-  }
+  spreadNamed(r, o, name, key);
 }
 
 /** `const { a, ...rest } = o` of an `any` `o`: a proxy's other enumerable own entries, else `restAny`. */
 export function restAnyProxy(o: any, taken: any): any {
   const recv: any = o;
   if (stdUsed("proxy") && o instanceof Proxy) {
-    return proxyRest(o, recv, taken);
+    return proxyRest(recv, taken);
   }
-  return restAny(o, taken);
+  return restWithSymbols(restAny(o, taken), recv, taken);
+}
+
+/** `spreadAnySym` into `rest`, the object of a rest pattern. */
+export function restAnySym(rest: any, o: any, name: string, key: symbol): void {
+  if (rest instanceof Record) {
+    spreadNamed(rest as Record<string, any>, o, name, key);
+  }
 }
 
 /** `Object.hasOwn(o, k)` of an `any` `o`: a proxy's `getOwnPropertyDescriptor` trap. */
@@ -126,13 +132,12 @@ export function anyEntriesProxy(o: any): [string, any][] {
 
 /**
  * `o.key` of a class getter `key` on a class instance brand that holds a typed proxy (velt_sema
- * `proxy_getters.rs`): the `get` trap's answer, where a trap that forwards the getter with
- * `Reflect.get(target, key, receiver)` stops (#1732).
+ * `proxy_getters.rs`): the `get` trap's answer.
  */
 export function brandGetterRead(o: any, key: string): any {
-  noteStdUse("brandGetter");
   if (stdUsed("proxy") && o instanceof Proxy) {
-    return o[PROXY_GET_GETTER](key);
+    const recv: any = o;
+    return o[PROXY_GET](key, recv);
   }
   return o[key];
 }

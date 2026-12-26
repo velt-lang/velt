@@ -1,0 +1,21 @@
+limited 2
+limited false TypeError: three
+limited true RangeError: big 10
+twice 2
+twice false TypeError: three
+twice true RangeError: big 10
+chained 2
+chained false TypeError: three
+chained true RangeError: big 10
+retried 2
+retried true RangeError: gave up: TypeError: three
+retried 10
+handed 2
+handed false TypeError: three
+handed true RangeError: big 10
+direct TypeError: three
+direct RangeError: big 10
+fulfilled,rejected
+later RangeError: big 10
+either 2
+either RangeError: big 10

@@ -3,16 +3,44 @@
 // Its finish runs on its own task, which must not touch the hub, so the hub awaits the node as an
 // owner does (sched_node_await.velt), with the waker of its first waiting holder: the finish wakes
 // that holder here, and the hub settles on this task as it polls (sched_share.velt `pollHolder`),
-// queuing the other holders after it in the order they started waiting.
+// queuing the other holders after it in the order they started waiting. A node nothing can wake any
+// more leaves nobody waiting here (`watch`).
 
+import { noInline } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
 import * as aw from "./sched_node_await";
 import * as sh from "./sched_share";
 import * as wt from "./sched_share_wait";
 
-/** Hub `h`'s first waiting holder (if any) is woken by its node's finish from now on. */
-export function watch(h: usize): void {
-  if (m.ld(h + sh.H_WLEN) !== 0) {
-    aw.awaitWith(m.ld(h + sh.H_NODE), m.ld(wt.entry(h, 0) + 8));
+/**
+ * Hub `h`'s first waiting holder (if any) is woken by its node's finish from now on. `cw`: the
+ * waker of the poll under way, when it is that holder's (0: another holder left).
+ *
+ * A node nothing can wake any more never settles (sched_node_await.velt `awaitedIdle`), and the
+ * hub's entries would keep the tasks and promises waiting there from being found so in turn
+ * (#4163): they go. The poll's own is given back, as the await of such a promise that is not
+ * shared gives its own back; any other waiter is woken, waits again, and is then the first.
+ */
+export function watch(h: usize, cw: usize): void {
+  if (m.ld(h + sh.H_WLEN) === 0) {
+    return;
+  }
+  const n = m.ld(h + sh.H_NODE);
+  const w = m.ld(wt.entry(h, 0) + 8);
+  aw.awaitWith(n, w);
+  if (aw.awaitedIdle(n, w)) {
+    leave(h, cw);
+  }
+}
+
+/** Every entry of hub `h` goes (`watch`): waker `cw` given back, the others woken. */
+@noInline
+function leave(h: usize, cw: usize): void {
+  while (m.ld(h + sh.H_WLEN) !== 0) {
+    const w = m.ld(wt.entry(h, 0) + 8);
+    if (w !== cw) {
+      m.wakeByRef(w);
+    }
+    wt.removeWaiter(h, 0);
   }
 }

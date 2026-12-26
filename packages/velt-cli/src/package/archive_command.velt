@@ -1,0 +1,80 @@
+// velt-cli: `velt native build --archive <dir>`: a package's prebuilt libraries as the files its release
+// has (`native.prebuilt` in package.velt), one for each target, under the names its addresses end in.
+
+import { ArgReader } from "../args/arg_reader";
+import { UsageError } from "../args/usage_error";
+import { status } from "../terminal/style";
+import { compilerDoes } from "../toolchain/compiler";
+import { prebuiltFile, Version } from "registry-core";
+import { mkdirSync, writeFileSync } from "velt/fs";
+import { join } from "velt/path";
+import { below, ownManifestAt, packBundle, VpmError } from "vpm";
+import { currentDirectory, currentPackage } from "./current";
+
+export type ArchiveArgs = {
+  /** Where the files go. */
+  dir: string;
+  /** The target to build; null for every one of `native.targets`. */
+  target: string | null;
+};
+
+/** The arguments of `velt native <args>` when they ask for archives; null when the compiler does it all. */
+export function parseArchives(args: string[]): ArchiveArgs | null throws UsageError {
+  const asks = args.some((a: string): bool => a == "--archive" || a.startsWith("--archive="));
+  if (args.length == 0 || args[0] != "build" || !asks) {
+    return null;
+  }
+  const read = new ArgReader("native", args.slice(1));
+  const found: ArchiveArgs = { dir: "", target: null };
+  while (read.next()) {
+    if (read.flag == "--archive") {
+      found.dir = read.value();
+    } else if (read.flag == "--target") {
+      found.target = read.value();
+    } else {
+      throw read.unexpected();
+    }
+  }
+  if (found.dir == "") {
+    throw new UsageError("`--archive` expects a directory");
+  }
+  return found;
+}
+
+export async function archiveCommand(args: ArchiveArgs): Promise<void> throws VpmError {
+  const root = currentPackage();
+  const manifest = ownManifestAt(root);
+  const native = manifest.native;
+  const template = native?.prebuilt ?? null;
+  if (native == null || template == null) {
+    throw new VpmError(
+      `package \`${manifest.name}\` has no \`native.prebuilt\` in package.velt, which says where its release has the libraries`,
+    );
+  }
+  const { target } = args;
+  if (target != null && !native.targets.includes(target)) {
+    throw new VpmError(
+      `\`${target}\` is not one of the \`native.targets\` in package.velt (${native.targets.join(", ")})`,
+    );
+  }
+  const dir = below(currentDirectory(), args.dir);
+  let version = "";
+  try {
+    version = Version.parse(manifest.version).toString();
+  } catch (e) {
+    throw new VpmError(`\`${manifest.version}\` is not a version: ${e.message}`);
+  }
+  for (const triple of target == null ? native.targets : [target]) {
+    // Does nothing when the library there is current.
+    await compilerDoes(["native", "build", "--target", triple], root);
+    const file = join(dir, prebuiltFile(template, version, triple));
+    const bytes = packBundle(join(root, `target/velt-native/${triple}`));
+    try {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(file, bytes);
+    } catch (e) {
+      throw new VpmError(`cannot write \`${file}\`: ${(e as Error).message}`);
+    }
+    status("Archived", file);
+  }
+}

@@ -234,15 +234,19 @@ fn ident(name: &str, span: Span) -> ast::Ident {
 /// The interface of class `d`'s public members. One it can't have (a generic or overloaded
 /// method, a parameter with a default) is left out: using it is an error then.
 fn view_of(d: &ast::TypeDecl, w: &Wider) -> ast::InterfaceDecl {
-    let fields = d
-        .fields
-        .iter()
-        .filter(|f| !f.is_static && !f.is_private && !f.name.is_private_name() && !f.declared_only);
+    let fields = d.fields.iter().filter(|f| {
+        !f.is_static
+            && !f.is_private
+            && !f.is_protected
+            && !f.name.is_private_name()
+            && !f.declared_only
+    });
     let methods = d.methods.iter().filter(|m| {
         let s = &m.decl.sig;
         let plain = |p: &ast::Param| p.default.is_none() || p.optional || p.rest;
         !m.is_static
             && !m.is_private
+            && !m.is_protected
             && !s.name.is_private_name()
             && s.generics.is_empty()
             && m.decl.overloads.is_empty()
