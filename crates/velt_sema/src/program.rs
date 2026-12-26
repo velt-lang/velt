@@ -350,9 +350,7 @@ fn build(
     } = cx;
     let any_fn_views = fn_views.into_program();
     let object_views = (object_impls.views).into_program(extended, string_sites);
-    let own_object_changes = (closure_changes.values()).any(|(alone, changes)| {
-        *alone && !changes.is_empty() && changes.iter().all(|(name, _)| name == "this")
-    });
+    let own_object_changes = own_object_changes(closure_changes.values());
     let mut program = hir::Program {
         own_object_changes,
         types: ty.table,
@@ -529,6 +527,15 @@ fn c_callbacks(cx: &Ctx) -> bool {
     cx.c_exports.iter().any(|e| user(e.def))
         || cx.c_thunks.iter().any(|&(d, _)| user(d))
         || !cx.native_callbacks.is_empty()
+}
+
+/// `Program::own_object_changes`, of the values of its `closure_changes`.
+pub(crate) fn own_object_changes<'a>(
+    mut closure_changes: impl Iterator<Item = &'a (bool, Vec<(String, velt_common::Span)>)>,
+) -> bool {
+    closure_changes.any(|(alone, changes)| {
+        *alone && !changes.is_empty() && changes.iter().all(|(name, _)| name == "this")
+    })
 }
 
 #[cfg(test)]

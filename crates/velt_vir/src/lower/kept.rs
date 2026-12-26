@@ -13,7 +13,7 @@
 
 use std::sync::Arc;
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::FileId;
 use velt_sema::hir::{self, DefId};
 use velt_sema::interface::{Change, Summary};

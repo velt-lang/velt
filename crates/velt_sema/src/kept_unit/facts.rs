@@ -159,6 +159,7 @@ pub(super) fn adopt(cx: &mut Ctx, out: &mut Program, bodies: &Bodies, gone: &[De
         literal_orders,
         live,
         weak_crossed,
+        own_object_changes,
         // The definitions and types, put in place by the caller.
         types: _,
         defs: _,
@@ -238,6 +239,7 @@ pub(super) fn adopt(cx: &mut Ctx, out: &mut Program, bodies: &Bodies, gone: &[De
     into(fresh_closures, &cx.generic_fns.fresh);
     closure_changes.retain(|d, _| !cx.unit_glue.contains(d) && !gone.contains(d));
     into(closure_changes, &cx.closure_changes);
+    *own_object_changes = crate::program::own_object_changes(closure_changes.values());
     into(fn_wrappers, &cx.generic_fns.wrappers);
     into(decorators, &cx.decorator_uses);
     // A lint reads it, and nothing is lowered by it.
