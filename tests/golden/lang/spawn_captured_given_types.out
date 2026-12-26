@@ -1,0 +1,20 @@
+any true
+any captured true
+unknown true
+object true
+interface true
+interface captured true
+base true
+sub true
+union true
+optional true
+array true
+map true
+array itself true
+held true
+tuple true
+record true
+param true
+function that captured true
+captured one that captured true
+function as any 102

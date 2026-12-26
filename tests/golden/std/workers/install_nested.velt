@@ -1,0 +1,58 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// check: also with VELT_THREADS=1
+// An install by code that runs on a worker's copy of module state (#5224), as a request handler
+// that starts a server: its workers get the module state that task sees, with what the value
+// captured, also what the worker changed in its copy; the outer install's tasks keep theirs. The
+// variables' file is in `workers.perWorker` (package.velt).
+import { Installed, installOnWorkers, workerCount } from "velt/task";
+
+class Box {
+  n: number = 0;
+}
+
+const label = "module";
+const box = new Box();
+
+async function call(f: () => string): Promise<string> {
+  return f();
+}
+
+async function callAsync(f: () => Promise<string>): Promise<string> {
+  return await f();
+}
+
+/** What every worker says, when they all say the same. */
+async function everywhere(inst: Installed<() => string>): Promise<string> {
+  const said = new Set<string>();
+  for (let w: i64 = 0; w < workerCount(); w++) {
+    said.add(await inst.spawnOn(w, call));
+  }
+  return [...said].join(" | ");
+}
+
+async function main() {
+  const outer = installOnWorkers(async (): Promise<string> => {
+    box.n += 1;
+    const mine = box;
+    const inner = installOnWorkers((): string => `${label} ${box.n} ${mine === box}`);
+    const first = await everywhere(inner);
+    box.n += 10;
+    // Its workers copied it: another install is another copy, of the state as it is now.
+    const again = installOnWorkers((): string => `${label} ${box.n}`);
+    const said = `${first}, ${await everywhere(again)}, ${await everywhere(inner)}`;
+    await inner.release();
+    await again.release();
+    return `${said}, ${box.n}`;
+  });
+  const last = workerCount() - 1;
+  console.log(await outer.spawnOn(last, callAsync));
+  console.log(await outer.spawnOn(last, callAsync));
+  const after = installOnWorkers((): string => `main's: ${label} ${box.n}`);
+  console.log(await everywhere(after));
+  await after.release();
+  await outer.release();
+  console.log(box.n);
+}
+
+await main();

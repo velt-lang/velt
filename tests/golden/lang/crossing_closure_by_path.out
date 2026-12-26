@@ -1,0 +1,9 @@
+typed | 1 0
+typed, a list | 1 0
+typed, after | 4 0
+tag | a closure that changes captured `n` went to another task, and the variable is still held by the task that made it 0
+any | a closure that changes captured `n` went to another task, and the variable is still held by the task that made it 0
+object in any | a closure that changes captured `n` went to another task, and the variable is still held by the task that made it 0
+record | a closure that changes captured `n` went to another task, and the variable is still held by the task that made it 0
+map | a closure that changes captured `n` went to another task, and the variable is still held by the task that made it 0
+typed, in a list | a closure that changes captured `n` went to another task, and the variable is still held by the task that made it 0

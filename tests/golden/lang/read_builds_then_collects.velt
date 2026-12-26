@@ -1,0 +1,116 @@
+// A `read` that makes a cycle around what the lock holds can be nested, or left by a panic, and
+// leaves the cycle collector as it was: garbage made after it is given back.
+import { cycles } from "velt/mem";
+import { catchPanic } from "velt/task";
+
+class Item {
+  constructor(public n: number) {}
+}
+
+class Ring {
+  next: Ring | null = null;
+  constructor(public item: Item) {}
+}
+
+type Items = shared<RwLock<Item[]>>;
+
+function hold(x: Item): number {
+  const r = new Ring(x);
+  r.next = r;
+  return r.item.n >= 0 ? 1 : 0;
+}
+
+function* held(xs: Item[]): Generator<number> {
+  for (const x of xs) {
+    const both = [x, x];
+    yield hold(both[1]!);
+  }
+}
+
+function items(): Item[] {
+  return [new Item(0), new Item(1), new Item(2)];
+}
+
+// Of 100 rings made outside every lock, those the next collection gives back.
+function freed(): number {
+  cycles.collect();
+  const before = cycles.stats().freed;
+  for (let i = 0; i < 100; i++) {
+    hold(new Item(i));
+  }
+  cycles.collect();
+  return cycles.stats().freed - before;
+}
+
+function nested(a: Items, b: Items, m: shared<Mutex<Item[]>>, i: number): number {
+  const j = i % 3;
+  let n = a.read((p) => a.read((q) => hold(p[j]!) + hold(q[1]!)));
+  n += a.read((p) => b.read((q) => hold(p[j]!) + hold(q[1]!)));
+  // Made in the outer read after the inner one ended.
+  n += a.read((p) => b.read((q) => hold(q[j]!)) + hold(p[j]!));
+  n += m.with((p) => a.read((q) => hold(q[j]!)) + hold(p[1]!));
+  // Left at its first `yield`, in the read.
+  n += a.read((p) => {
+    for (const k of held(p)) {
+      return k;
+    }
+    return 0;
+  });
+  return n;
+}
+
+// A ring in the task's set already, let go of in a read.
+function taken(a: Items, i: number): number {
+  const r = new Ring(new Item(i));
+  r.next = r;
+  let own: Ring | null = r;
+  cycles.collect();
+  return a.read((p) => {
+    const same = own;
+    own = null;
+    return hold(p[i % 3]!) + (same === r ? 1 : 0);
+  });
+}
+
+async function work(a: Items, b: Items, m: shared<Mutex<Item[]>>): Promise<number> {
+  let n = 0;
+  for (let i = 0; i < 300; i++) {
+    n += nested(a, b, m, i) + taken(a, i);
+    if (i % 50 === 0) {
+      a.write((p) => {
+        p[i % 3] = new Item(i);
+      });
+      await Promise.resolve();
+    }
+    cycles.collect();
+  }
+  return n;
+}
+
+const a = shared(new RwLock(items()));
+const b = shared(new RwLock(items()));
+const m = shared(new Mutex(items()));
+console.log("nested", nested(a, b, m, 0), freed());
+console.log("taken along", taken(a, 1), freed());
+let why = "none";
+try {
+  await catchPanic(async () => {
+    await Promise.resolve();
+    a.read((p) => {
+      hold(p[0]!);
+      panic("in the read");
+    });
+  });
+} catch (e) {
+  why = "caught";
+}
+console.log("panic", why, freed());
+const tasks: Promise<number>[] = [];
+for (let k = 0; k < 6; k++) {
+  tasks.push(spawn(work(a, b, m)));
+}
+let n = 0;
+for (const t of tasks) {
+  n += await t;
+}
+console.log("tasks", n, a.read((p) => p.length) + b.read((p) => p.length));

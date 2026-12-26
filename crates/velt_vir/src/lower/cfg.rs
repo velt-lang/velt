@@ -143,12 +143,15 @@ impl FnLower<'_, '_> {
         dest: Option<Place>,
         noreturn: bool,
     ) {
-        // A function value called in read mode may write what sema cannot see (boxing/locks.rs).
-        if !self.dead()
-            && self.mode == super::LkMode::Read
-            && matches!(callee, vir::Callee::Ptr { .. })
-        {
-            self.cx.facts.read_indirect.set();
+        // A function value called in read mode may write what sema cannot see (boxing/locks.rs),
+        // and build what its own code does (boxing/reads_built.rs).
+        if !self.dead() && matches!(callee, vir::Callee::Ptr { .. }) {
+            if self.mode == super::LkMode::Read {
+                self.cx.facts.read_indirect.set();
+            }
+            if matches!(self.mode, super::LkMode::Read | super::LkMode::Deferred) {
+                self.cx.facts.read_asks.set();
+            }
         }
         self.call_known(callee, args, dest, noreturn);
     }
@@ -164,6 +167,7 @@ impl FnLower<'_, '_> {
         if self.dead() {
             return;
         }
+        self.note_read_asks(&callee);
         // A call that may hand a callee a counted object makes this body's code depend on the
         // read mode (`lk_needed`, leave_levels.rs `by_mode_done`): the callee may count or drop it
         // by the mode's rules. Not the runtime's functions, a call that never returns (a panic;
@@ -260,6 +264,7 @@ impl FnLower<'_, '_> {
         if cfg!(debug_assertions) {
             self.check_half_bits(&symbol);
         }
+        self.write_key_chains();
         self.build_div_zero_blocks();
         if self.cx.sketches() {
             self.cx.sketched += 1;

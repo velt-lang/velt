@@ -1,0 +1,41 @@
+// check: also with VELT_THREADS=4
+// requires: unwinding
+// A spawn of an install's task that panics before there is a task (#5224), here for a worker there
+// isn't, changes nothing for the spawns after it once caught: a plain one pinned to a worker runs
+// on the program's own module state, the install's next task on the worker's copy. The
+// variables' file is in `workers.perWorker` (package.velt).
+import { catchPanic, installOnWorkers, workerCount } from "velt/task";
+
+class Box {
+  n: number = 0;
+}
+
+const box = new Box();
+
+async function call(f: () => number): Promise<number> {
+  return f();
+}
+
+async function plain(): Promise<number> {
+  return box.n;
+}
+
+async function attempt(run: () => Promise<number>): Promise<void> {
+  try {
+    console.log(await catchPanic(run));
+  } catch (_e) {
+    console.log("panic");
+  }
+}
+
+async function main() {
+  const inst = installOnWorkers((): number => box.n);
+  box.n = 5;
+  for (const worker of [workerCount(), -1]) {
+    await attempt(async () => await inst.spawnOn(worker, call));
+    console.log(await spawn(plain(), { worker: 0 }), await inst.spawnOn(0, call));
+  }
+  await inst.release();
+}
+
+await main();

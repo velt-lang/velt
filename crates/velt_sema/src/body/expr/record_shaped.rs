@@ -16,6 +16,8 @@
 use velt_common::Span;
 use velt_syntax::ast;
 
+use super::record_call::RecordKey;
+use super::setters::synth;
 use crate::body::FnCx;
 use crate::ctx::Item;
 use crate::hir::{self, Callee, ExprKind as H, Intrinsic, Lit, StmtKind as S, TyId, TyKind};
@@ -107,11 +109,7 @@ impl FnCx<'_, '_> {
             return None;
         };
         let v = *args.get(1)?;
-        let str_ = self.cx.ty.str_;
-        let lits = (keys.into_iter())
-            .map(|key| self.mk(H::Lit(Lit::Str(key)), str_, span))
-            .collect();
-        let shape = self.intrinsic(Intrinsic::RecordShapeOf, lits, self.cx.ty.u64, span);
+        let shape = self.shape_of(keys, span);
         let array = self.cx.ty.intern(TyKind::Array(v));
         let slots = self.mk(H::ArrayLit(values), array, span);
         let call = H::Call {
@@ -119,6 +117,37 @@ impl FnCx<'_, '_> {
             args: vec![shape, slots],
         };
         Some(self.mk(call, ty, span))
+    }
+
+    /// The static shape of `keys` (`recordShapeOf`).
+    fn shape_of(&mut self, keys: Vec<String>, span: Span) -> hir::Expr {
+        let str_ = self.cx.ty.str_;
+        let lits = (keys.into_iter())
+            .map(|key| self.mk(H::Lit(Lit::Str(key)), str_, span))
+            .collect();
+        self.intrinsic(Intrinsic::RecordShapeOf, lits, self.cx.ty.u64, span)
+    }
+
+    /// `rec[RECORD_TAKE_FRESH](keys[0], shape)`: the keys a rest pattern names (at least one)
+    /// taken out of its copy `rec`, `shape` the static shape of all of them.
+    pub(in crate::body) fn record_take_keys(
+        &mut self,
+        rec: hir::Expr,
+        keys: &[String],
+        span: Span,
+    ) -> hir::Expr {
+        let shape = self.shape_of(keys.to_vec(), span);
+        let first = keys.first().cloned().unwrap_or_default();
+        let first = synth(ast::ExprKind::Lit(ast::Lit::Str(first)), span);
+        let method = velt_common::std_key!(record_take_fresh);
+        self.record_call_at(
+            rec,
+            method,
+            RecordKey::Index(&first),
+            &[],
+            Some(shape),
+            span,
+        )
     }
 }
 

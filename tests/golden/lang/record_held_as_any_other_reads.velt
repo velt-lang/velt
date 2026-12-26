@@ -1,0 +1,89 @@
+// check: no leaks
+// A write to a copy of a record held as `any` stops only where a later use may see the entry
+// written: not for a read of another entry, a test of the variable, or a cast to a type without the
+// entry (#7056).
+
+type C = { n?: number; list?: number[] };
+type Plain = { m: number };
+type Turn = { t: number };
+type Row = { n: number; list: number[] };
+type Other = { q: string; o: { z: number }[] };
+
+function load(s: string): C {
+  const v: any = JSON.parse(s);
+  const c = v as C;
+  if (c.n === undefined) c.n = 3;
+  if (!v.quiet) console.log("loaded", v.name);
+  return c;
+}
+
+function tested(): void {
+  const v: any = JSON.parse('{"n":1,"list":[1],"debug":true}');
+  const c = v as Row;
+  c.n = 5;
+  if (v.debug) console.log(v["debug"], typeof v, v == null, v ? 1 : 2, "q" in v);
+  const later = () => v.debug;
+  console.log(c.n, later());
+}
+
+function spread(): void {
+  const v: any = JSON.parse('{"m":1,"x":2}');
+  const c = v as Plain;
+  c.m = 4;
+  const d = { ...c, k: "z" };
+  console.log(d.m, v.x);
+}
+
+function inLoops(): void {
+  const v: any = JSON.parse('{"t":1}');
+  for (let i = 0; i < 3; i++) {
+    const y = v as Turn;
+    y.t = i;
+    console.log(y.t);
+  }
+  const w: any = JSON.parse('{"t":1}');
+  for (let i = 0; i < 3; i++) {
+    const y = w as Turn;
+    y.t += 1;
+    console.log(y.t);
+  }
+}
+
+function parts(): void {
+  const v: any = JSON.parse(
+    '{"a":{"n":1,"list":[1]},"b":{"q":"s","o":[]},"rows":[{"n":1,"list":[]},{"n":2,"list":[]}]}',
+  );
+  const c = v.a as Row;
+  c.n = 5;
+  const d = v.b as Other;
+  console.log(c.n, d.q, v.b.q, v.rows.length);
+  const r = v.rows[0] as Row;
+  r.n = 7;
+  console.log(r.n, v.rows[1].n);
+  const t: any = JSON.parse('{"rows":[{"n":1,"list":[]},{"n":2,"list":[]}]}');
+  for (let i = 0; i < t.rows.length; i++) {
+    const row = t.rows[i] as Row;
+    row.n = 10 + i;
+    console.log(row.n);
+  }
+  const w: any = JSON.parse('{"n":1,"list":[1],"q":"s","o":[]}');
+  const e = w as Row;
+  e.n = 3;
+  const f = w as Other;
+  console.log(e.n, f.q);
+}
+
+function record(): void {
+  const r: Record<string, any> = { n: 1, list: [1], quiet: true };
+  const v: any = r;
+  const c = v as Row;
+  c.n = 5;
+  console.log(c.n, r["quiet"], r.quiet);
+}
+
+console.log(load('{"name":"x","list":[1]}').n);
+tested();
+spread();
+inLoops();
+parts();
+record();

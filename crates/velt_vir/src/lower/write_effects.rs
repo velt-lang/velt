@@ -363,13 +363,32 @@ pub(super) struct FnWrites {
 }
 
 impl FnWrites {
-    /// Are these the answers `was` gave of the program before? What `was` never looked at
-    /// ([`Fixed::given`]) none of them rests on.
-    pub(super) fn same(&self, was: &FnWrites, hir: Whole<'_>) -> bool {
-        self.places == was.places
-            && self.variables == was.variables
+    /// The answers that are others than `was` gave of the program before, each a function's
+    /// ([`Cx::fn_writes_of`](super::Cx::fn_writes_of)); `None` when one is about the whole program.
+    /// What `was` never looked at ([`Fixed::given`]) none of them rests on.
+    pub(super) fn changed(
+        &self,
+        was: &FnWrites,
+        hir: Whole<'_>,
+    ) -> Option<Vec<(hir::DefId, bool)>> {
+        let whole = self.places.hooks == was.places.hooks
+            && self.variables.hooks == was.variables.hooks
             && self.fixed.assigned == was.fixed.assigned
-            && (was.fixed.given.get()).is_none_or(|g| g == self.fixed.given(hir))
+            && (was.fixed.given.get()).is_none_or(|g| g == self.fixed.given(hir));
+        if !whole {
+            return None;
+        }
+        let mut out = vec![];
+        for (now, was, variables) in [
+            (&self.places.fns, &was.places.fns, false),
+            (&self.variables.fns, &was.variables.fns, true),
+        ] {
+            let gone = was.keys().filter(|d| !now.contains_key(d));
+            let others = now.iter().filter(|(d, w)| was.get(d) != Some(w));
+            out.extend(others.map(|(d, _)| (*d, variables)));
+            out.extend(gone.map(|d| (*d, variables)));
+        }
+        Some(out)
     }
 }
 
@@ -595,6 +614,7 @@ impl super::Cx<'_> {
             false => "writes",
             true => "variable_writes",
         };
+        self.note_reader(super::kept::About::Writes(d, variables));
         super::record::answer(what, d, || {
             self.writes_table(variables).fns.get(&d).cloned()
         })

@@ -1,0 +1,128 @@
+// A `read` that links objects of its own into a cycle around what the lock holds: they are found
+// after the read, by the task's next collection, and what they held of the lock's stays as it was for
+// the other readers and the writers. Reads of the same lock that only look run beside each other.
+import { cycles } from "velt/mem";
+
+class Item {
+  constructor(public n: number) {}
+}
+
+class Ring<T> {
+  next: Ring<T> | null = null;
+  constructor(public item: T) {}
+}
+
+type Store = { items: Item[]; names: string[][]; byId: Map<number, Item> };
+
+function hold<T>(item: T): number {
+  const r = new Ring(item);
+  r.next = r;
+  return r.next === r ? 1 : 0;
+}
+
+function each(a: Item[], f: (x: Item) => number): number {
+  let s = 0;
+  for (const x of a) {
+    s += f(x);
+  }
+  return s;
+}
+
+function* held(items: Item[]): Generator<number> {
+  for (const x of items) {
+    yield hold(x);
+  }
+}
+
+class Late {
+  constructor(public item: Item) {}
+  [Symbol.dispose](): void {
+    hold(this.item);
+  }
+}
+
+type Locked = shared<RwLock<Store>>;
+type Work = (m: Locked, i: number) => number;
+
+function direct(m: Locked, i: number): number {
+  return m.read((d) => hold(d.items[i % 3]!) + hold(d.byId.get(i % 3)!));
+}
+
+function list(m: Locked): number {
+  return m.read((d) => hold(d.names[0]!) + hold(d.items));
+}
+
+function callback(m: Locked): number {
+  return m.read((d) => each(d.items, (x) => hold(x)));
+}
+
+function generator(m: Locked): number {
+  return m.read((d) => {
+    let s = 0;
+    for (const n of held(d.items)) {
+      s += n;
+    }
+    return s;
+  });
+}
+
+function closure(m: Locked, i: number): number {
+  return m.read((d) => {
+    const x = d.items[i % 3]!;
+    return hold(() => x.n);
+  });
+}
+
+function disposed(m: Locked, i: number): number {
+  return m.read((d) => {
+    using late = new Late(d.items[i % 3]!);
+    return late.item.n >= 0 ? 1 : 0;
+  });
+}
+
+async function work(m: shared<RwLock<Store>>, f: Work): Promise<number> {
+  let done = 0;
+  for (let i = 0; i < 400; i++) {
+    done += f(m, i);
+    done += m.read((d) => (d.items.length === 3 ? 1 : 0));
+    if (i % 40 === 0) {
+      m.write((d) => {
+        d.items[i % 3] = new Item(i);
+        d.names[0] = [`a${i}`];
+        d.byId.set(i % 3, new Item(i));
+      });
+    }
+    cycles.collect();
+    if (i % 50 === 0) {
+      await Promise.resolve();
+    }
+  }
+  return done;
+}
+
+function store(): Store {
+  const items = [new Item(0), new Item(1), new Item(2)];
+  const byId = new Map([
+    [0, new Item(0)],
+    [1, new Item(1)],
+    [2, new Item(2)],
+  ]);
+  return { items, names: [["x"]], byId };
+}
+
+async function main(): Promise<void> {
+  for (const f of [direct, list, callback, generator, closure, disposed]) {
+    const m = shared(new RwLock(store()));
+    const tasks: Promise<number>[] = [];
+    for (let k = 0; k < 6; k++) {
+      tasks.push(spawn(work(m, f)));
+    }
+    let done = 0;
+    for (const t of tasks) {
+      done += await t;
+    }
+    console.log(done, m.read((d) => d.items.length + d.names.length + d.byId.size));
+  }
+}
+
+await main();
