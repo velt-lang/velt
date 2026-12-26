@@ -58,6 +58,10 @@ pub(super) fn sema_stage(
                 (hir, refused, scope.units && velt_sema::take_stubs_refused())
             }
         };
+        // `units_background`'s maker asked for the unit with the packages, and has it or not.
+        if velt_sema::makes_only_packages() && !unserved && (again || refused.is_empty()) {
+            return Err(BuildError::Failed("only the packages' unit is made".into()));
+        }
         // The packages' unit is not this program's (velt_sema `units::at`): the same load, checked
         // once more over std's unit alone, as every check of the program from here on.
         if again && !unserved {
@@ -72,6 +76,13 @@ pub(super) fn sema_stage(
             .filter(|p| !scope.preload.contains(p))
             .collect();
         if fresh.is_empty() && !unserved {
+            // A generator built in the middle of the program's check leaves it to that.
+            let missed = (!sess.generator_build).then(velt_sema::take_missed_packages);
+            if let Some(missed) = missed.flatten() {
+                if opts.target.is_none() && !scope.jit {
+                    super::units_background::want_packages(&opts.input, missed);
+                }
+            }
             return finish_sema(sess, opts, hir);
         }
         // What the thrown-away check reported, or kept, is not the program's; what its load

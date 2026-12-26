@@ -70,6 +70,9 @@ fn execute_command(cmd: Command) -> ExitCode {
             eprintln!("velt: wrote the generator host to {}", dir.display());
         }),
         Command::MakeStdUnit { mark } => crate::driver::units_background::make_std(&mark),
+        Command::MakePackagesUnit { mark, program } => {
+            crate::driver::units_background::make_packages(&mark, &program)
+        }
         Command::CacheHookLibrary {
             target,
             key,
