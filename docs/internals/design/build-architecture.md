@@ -88,12 +88,12 @@ ownership, throws) run once over every definition with the freeze lifted; with `
 std's unit is finished first and the app's stage runs them over the app with std's definitions
 frozen.
 
-With `VELT_UNITS=auto` a check or build goes by units where a unit of std kept on disk serves the
+A check or a debug build goes by units where a unit of std kept on disk serves the
 program and that pays (below), and as a whole program otherwise, with the same answer and without a
-word about it (`VELT_UNITS_SAY=1` says which). With nothing set every check and build is
-whole-program. `VELT_UNITS=always` is `auto`, also where it costs more, which tests of this way ask
-for, and says on the error output when no unit is on disk; with `VELT_UNITS=off` (or `0`, `no`,
-`false`) `velt cache warm` makes no unit either. `velt` refuses any other value. A program built from the unit does
+word about it (`VELT_UNITS_SAY=1` says which). `VELT_UNITS=auto` has release builds do so too, and
+with `VELT_UNITS=off` (or `0`, `no`, `false`) every check and build is whole-program and `velt cache
+warm` makes no unit. `VELT_UNITS=always` is `auto`, also where it costs more, which tests of this way
+ask for, and says on the error output when no unit is on disk. `velt` refuses any other value. A program built from the unit does
 the same as one built without it but is not byte for byte the same, so builds of one source may
 differ between machines, or before and after the unit is made: a release build is not to take it with
 nothing asked for. The unit is made on the user's machine, by `velt cache warm`, which the installers start in the background; no release
