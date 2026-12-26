@@ -64,6 +64,12 @@ pub(super) fn crossing_fns(
                 TyKind::Adt(..) if cx.hides_thrown(t) => {
                     if !w.library {
                         dynamic.thrown.push(Why { error: false, ..w });
+                        // And whatever error it is, the `cause` the program gave it.
+                        if let Some((d, _)) = crate::names_cause::options_field(cx) {
+                            if !holds_no_cause(cx, d) {
+                                dynamic.fields_of(cx, d, &[], w);
+                            }
+                        }
                     }
                 }
                 TyKind::Adt(d, args) if !holds_no_cause(cx, d) => {
