@@ -68,6 +68,20 @@ foreach ($Module in @("number_digits", "number_parse", "weak")) {
 $Out = & $Prebuilt
 if ($LASTEXITCODE -ne 0 -or $Out -ne "1234.57 356 7") { throw "smoke-prebuilt printed '$Out' (exit $LASTEXITCODE)" }
 Write-Host "ok: shipped objects linked"
+# std checked as a unit of its own (lib\std-unit\): a first check on this machine starts from it.
+# A binary changed after it was packaged (signed) would never take it, and say nothing.
+Step "std's checked unit (shipped)"
+$env:VELT_BUILD_CACHE = Join-Path $Work "unit-cache"
+$env:VELT_UNITS = "auto"
+$env:VELT_UNITS_SAY = "1"
+$ErrorActionPreference = "Continue"
+$Said = & $Velt check (Join-Path $Repo "examples\http_hello.velt") 2>&1 | ForEach-Object { "$_" } | Out-String
+$Code = $LASTEXITCODE
+$ErrorActionPreference = "Stop"
+Remove-Item Env:VELT_BUILD_CACHE, Env:VELT_UNITS, Env:VELT_UNITS_SAY
+if ($Code -ne 0) { throw "velt check http_hello.velt failed ($Code): $Said" }
+if ($Said -notmatch "std's unit loaded from disk") { throw "a first check did not take the toolchain's unit of std: $Said" }
+Write-Host "ok: std's shipped unit loaded"
 Step "directory entries"
 $Dirents = Join-Path $Work "dirents.exe"
 Velt build (Join-Path $Repo "tests\golden\std\fs_dirents.velt") -o $Dirents
