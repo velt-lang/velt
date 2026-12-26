@@ -49,6 +49,13 @@ class Router {
   }
 }
 interface Keeper { keep(list: Cfg[], c: Cfg): void; }
+class AnyCtx { vars: any = null; n: number = 0; }
+type AnyRoute = (c: AnyCtx) => Promise<string>;
+class AnyApp {
+  added: { route: AnyRoute }[] = [];
+  on(route: AnyRoute): void { this.added.push({ route: (c: AnyCtx): Promise<string> => route(c) }); }
+  handler(): Handler { const t = this.added.slice(); return async (n: number) => await t[0].route(new AnyCtx()); }
+}
 type Around = (c: Ctx, next: Route) => Promise<string>;
 function wrap(m: Around, next: Route): Route { return async (c: Ctx) => await m(c, next); }
 class Onion<V> {
@@ -240,6 +247,7 @@ fn a_change_before_the_install_or_a_read_after_it_is_accepted() {
         "const app = new Onion<Cfg>(() => ({ v: 1 })); app.around(async (c, next) => { c.n++; return await next(c); }); app.get(async (c) => \"\" + c.n); const h = app.handler(); installOnWorkers((n: number) => h(n));",
         "const tests: (() => Promise<void>)[] = []; tests.push(async () => { const app = new Onion<Cfg>(() => ({ v: 1 })); app.around(async (c, next) => { c.n++; return await next(c); }); app.get(async (c) => \"\" + c.n); const h = app.handler(); console.log(await h(1)); app.get(async (c) => \"\"); }); tests.push(async () => { const app = new Onion<Cfg>(() => ({ v: 1 })); app.around(async (c, next) => { c.n++; return await next(c); }); app.get(async (c) => \"\" + c.n); const h = app.handler(); installOnWorkers((n: number) => h(n)); }); for (const t of tests) await t();",
         "const c = { v: 1, set(n: number): void { this.v = n; } }; c.set(2); installOnWorkers(async (n: number) => \"\" + c.v); console.log(c.v);",
+        "const app = new AnyApp(); app.on(async (c) => { c.n++; return \"\" + c.n; }); const h = app.handler(); installOnWorkers(async (n: number) => await h(n));",
         "installOnWorkers(connection(async (r) => { r.sent = true; }));",
         "const h = connection(async (r) => { r.sent = true; }); console.log(await h(1)); installOnWorkers(h);",
         "const app = new App(); app.use({ v: 1 }); installOnWorkers(app.handler()); console.log(app.cfgs.length);",

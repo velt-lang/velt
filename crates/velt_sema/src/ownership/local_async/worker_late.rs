@@ -48,7 +48,7 @@ use super::settled::Asking;
 use super::targets::{held_adts, Literals};
 use super::worker_awaits::{call_at, held_calls, Call, Held, HeldCalls, Mode};
 use super::worker_callbacks::{named_fn, only_stores};
-use super::worker_captured::check_captured;
+use super::worker_captured::{app_holders, check_captured};
 use super::worker_caught::{holds_promise, Caught};
 use super::worker_holders::Holders;
 use super::worker_implicit::{as_function, called_by_std, initializers, method_key};
@@ -102,7 +102,7 @@ pub(super) fn check_late_writes(
     read.extend(&holders.slots);
     read.retain(|s| !e1.contains(s));
     let entry_reads = entry_reads(cx, isolate);
-    let bodies = holders.by_body();
+    let bodies = app_holders(cx, &holders);
     if read.is_empty() && entry_reads.is_empty() && bodies.is_empty() {
         return;
     }
@@ -119,7 +119,7 @@ pub(super) fn check_late_writes(
         let walks = (lits, &uses, &mut *ask);
         check_captured(
             cx,
-            &mut holders,
+            (&mut holders, bodies),
             installed,
             walks,
             entry,

@@ -61,9 +61,23 @@ pub(super) fn shares_own(cx: &mut Ctx, root: TyId, param: TyId) -> bool {
         t == root
             || matches!(cx.ty.kind(t), TyKind::Adt(d, _) if cx.adt(*d).is_some_and(|a| !cx.modules[a.module].is_std))
     });
+    let shares = |cx: &Ctx, held: &[TyId]| {
+        let mut typed = held.iter().filter(|&&t| cx.dynamic(t).is_none());
+        typed.any(|&t| own.iter().any(|&o| related(cx, o, t, 0)))
+    };
     let held = parts(cx, param);
-    held.iter()
-        .any(|&t| own.iter().any(|&o| related(cx, o, t, 0)))
+    if shares(cx, &held) {
+        return true;
+    }
+    // A dynamic value in it is one the program made of a value of its own.
+    if !held.iter().any(|&t| cx.dynamic(t).is_some()) {
+        return false;
+    }
+    let made = cx.local_async.dynamic(cx).converted.clone();
+    made.into_iter().any(|t| {
+        let held = parts(cx, t);
+        shares(cx, &held)
+    })
 }
 
 /// Is function `g` given nothing, and is what it captured no part of a value of type `root`? What it
