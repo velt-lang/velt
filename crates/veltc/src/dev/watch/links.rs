@@ -7,8 +7,10 @@ use std::path::{Path, PathBuf};
 /// How many links in a row are followed, as many as Linux does.
 const MAX_LINKS: usize = 40;
 
-/// What the watched links lead to: each file on the way and the last, in its directory's canonical
-/// spelling, with the watched files that lead there.
+/// The watched links and what they lead to: each link, each file on the way and the last, in its
+/// directory's canonical spelling, with the watched files that lead there. The link itself too: a
+/// notification may name it otherwise than the build did (`main.velt`, by its whole path), and
+/// following it to compare gives the file it leads to by then.
 #[derive(Default)]
 pub(super) struct Links(BTreeMap<PathBuf, BTreeSet<PathBuf>>);
 
@@ -20,6 +22,10 @@ impl Links {
             let mut at = file.clone();
             for _ in 0..MAX_LINKS {
                 let Some(next) = step(&at) else { break };
+                if at == *file {
+                    let own = in_canonical_dir(file).unwrap_or_else(|| file.clone());
+                    links.0.entry(own).or_default().insert(file.clone());
+                }
                 (links.0.entry(next.clone()).or_default()).insert(file.clone());
                 at = next;
             }
