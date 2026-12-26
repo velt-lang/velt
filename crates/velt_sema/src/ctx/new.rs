@@ -296,6 +296,7 @@ impl<'m> Ctx<'m> {
             recovered: FxHashMap::default(),
             poisoned: FxHashSet::default(),
             shared_memo: FxHashMap::default(),
+            uncopyable: None,
             kept_fns: Default::default(),
             pure_fns: FxHashMap::default(),
             kept_consts: vec![],

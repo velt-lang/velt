@@ -600,8 +600,8 @@ pub(crate) struct Ctx<'m> {
     pub value_installs: Vec<crate::ownership::ValueInstall>,
     /// Side tables for [`crate::ide`] (`None` when compiling).
     pub ide: Option<Box<crate::ide::record::Recorder>>,
-    /// Memoized `Ctx::is_shared_value` answers (asked for every local of every body).
-    pub shared_memo: FxHashMap<TyId, bool>,
+    pub shared_memo: FxHashMap<TyId, bool>, // of `Ctx::is_shared_value`, asked for every local
+    pub uncopyable: Option<FxHashMap<TyId, Option<TyId>>>, // `Ctx::uncopyable_part`, while kept
     /// Function values kept by functions with fixed modes (`crate::ownership::KeptFns`).
     pub kept_fns: crate::ownership::KeptFns,
     /// Memoized purity of functions that initialize module constants (`body::pure_init`).

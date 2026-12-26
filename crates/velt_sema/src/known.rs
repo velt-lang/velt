@@ -9,6 +9,7 @@ use crate::ctx::{Ctx, Item};
 use crate::defs::DefInfo;
 use crate::hir::{self, AdtKind, DefId, IntTy, TyId, TyKind};
 use crate::type_reach::Look;
+use rustc_hash::FxHashMap;
 use velt_common::std_hooks::Hook;
 use velt_common::Span;
 
@@ -708,6 +709,30 @@ impl Ctx<'_> {
     /// The part of `t` that makes it [`owns_uncopyable`](Self::owns_uncopyable): the resource
     /// type without `clone()`, or the promise type (`t` itself, or a field, element or payload).
     pub fn uncopyable_part(&mut self, t: TyId) -> Option<TyId> {
+        if let Some(&part) = self.uncopyable.as_ref().and_then(|kept| kept.get(&t)) {
+            #[cfg(debug_assertions)]
+            assert_eq!(part, self.walk_for_uncopyable(t), "ICE: a kept answer");
+            return part;
+        }
+        crate::check_work::add_type_walk();
+        let part = self.walk_for_uncopyable(t);
+        if let Some(kept) = &mut self.uncopyable {
+            kept.insert(t, part);
+        }
+        part
+    }
+
+    /// The answers of [`Self::uncopyable_part`] are kept from now on, none so far. The ownership
+    /// passes ask for each value a callback's body reaches, and in a library with wide types a
+    /// third of a round went into walking the same ones again. Only for them
+    /// (`analysis::ownership_passes`): no type gets a field there, and what a `clone()` throws
+    /// ([`Self::own_clone`]) changes only where they call this again. A debug compiler walks the
+    /// type all the same and compares.
+    pub(crate) fn keep_uncopyable(&mut self) {
+        self.uncopyable = Some(FxHashMap::default());
+    }
+
+    fn walk_for_uncopyable(&mut self, t: TyId) -> Option<TyId> {
         let mut look = |cx: &mut Self, t: TyId| match cx.ty.kind(t).clone() {
             // A promise is copied by sharing it (#212).
             TyKind::Shared(_) | TyKind::FnPtr { .. } | TyKind::Promise(..) => Look::Stop,

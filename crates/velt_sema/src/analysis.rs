@@ -222,7 +222,9 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     units::app_reads_shared(cx);
     crate::gpu::share_params(cx);
     cx.body_errors = crate::rounds::plain_errors(&cx.diags);
+    cx.keep_uncopyable();
     let sites = timings::pass("ownership_passes", || ownership_passes(cx));
+    cx.uncopyable = None;
     if cx.fn_sites.again() {
         return;
     }
@@ -262,6 +264,7 @@ fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::U
     timings::pass("ownership::infer_modes", || ownership::infer_modes(cx));
     let (before, at) = (error_count(cx), cx.diags.len());
     timings::pass("throws::infer_all", || throws::infer_all(cx));
+    cx.keep_uncopyable();
     // What throws doesn't depend on what a closure borrows: another check that shares reports
     // the same.
     cx.throws_errors = error_count(cx) - before;
@@ -280,6 +283,7 @@ fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::U
     timings::pass("hooks::check_throws", || hooks::check_throws(cx));
     crate::error_message::check_throws(cx);
     decorators::export_throws(cx);
+    cx.keep_uncopyable();
     let uses = timings::pass("record_keys::check_instantiations", || {
         record_keys::check_instantiations(cx)
     });

@@ -71,6 +71,8 @@ mod shared_closures;
 mod stringify_args;
 #[path = "scaling/struct_tuples.rs"]
 mod struct_tuples;
+#[path = "scaling/type_answers.rs"]
+mod type_answers;
 #[path = "scaling/untold_unions.rs"]
 mod untold_unions;
 #[path = "scaling/wide_types.rs"]
