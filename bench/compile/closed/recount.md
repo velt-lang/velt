@@ -33,3 +33,13 @@ WRITING THE STORE: 3-9 ms on a thread beside the link; the build waited 0.
 CHECK (VELT_PIECE_CHECK=1) on the same six edits: 3,029 / 3,025 / 3,023 / 5,320 / 5,319 / 5,320 compared, 0 differ.
 MY READING, estimates: (1) with start-counted (the types of the last build, one pass) pass 0 goes: another ~200 ms on chat, in sum ~400 ms of ~1,560. That the two work together isn't tried. (2) asking could be cheaper; 'def' and the names are most of it. (3) no function was wrongly taken here, in 629 goldens (cloud-a281) or in my tries, but the first design was set aside for holes, so all goldens on the new base come before anything else.
 NOT MEASURED: a first build, two programs, memory (peak 346 MB with, 350 without, one build), Mac, Windows.
+
+THE toString WALK (1d44443d9b on c9c7e32aa4), medians of 5, without = relstore, with = relmend:
+chat auto relmend 5 sema median 517 best 513 | total median 1412 best 1339
+chat auto relstore 5 sema median 735 best 725 | total median 1625 best 1595
+chat off relmend 5 sema median 1061 best 1012 | total median 1976 best 1926
+chat off relstore 5 sema median 1169 best 1145 | total median 2126 best 2027
+hello auto relmend 5 sema median 335 best 319 | total median 855 best 833
+hello auto relstore 5 sema median 624 best 608 | total median 1131 best 1117
+hello off relmend 5 sema median 580 best 552 | total median 1100 best 1066
+hello off relstore 5 sema median 646 best 625 | total median 1169 best 1131

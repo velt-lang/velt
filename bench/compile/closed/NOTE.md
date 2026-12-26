@@ -9,3 +9,5 @@
 8. Next: two checks (table without std's unit, builds with it, and the other way round), a line that says how many were taken or which question shut the gate.
 9. Tests to write: g from std's cache and f from the piece: one g; an interface with one more implementor that holds a promise (5d0f69c026f).
 10. Wanted for the decision: http_hello and chat after an edit, best, median, instructions, with and without; all goldens' differences counted.
+11. END OF 26 DEC, 07:25Z. Decided: 1b not built, 1a can't ship; the TLS object went to cloud-f270cfa2, the A/B/C table to cloud-e75865a1. Kept build (a program's own store): chat -202 to -245 ms, http_hello -96 to -129, 0 differ in six checks (recount.md); next is start-counted, then both together, measured with store.py.
+12. claude/asked-cheap and claude/verify-found are ready and not merged.
