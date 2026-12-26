@@ -125,7 +125,7 @@ fn all() -> Vec<(&'static str, Program)> {
     all.push(("word", static_atomic::dev_program(1, false)));
     let named = static_atomic::named_program(1, false, Some("velt_word_x"));
     all.push(("named word", named));
-    all.push(("lines", super::debug_info::located_fib()));
+    all.push(("lines", super::kept_lines::located_fib()));
     all.push(("variables", super::kept_lines::typed(0, 24)));
     all
 }
