@@ -23,6 +23,9 @@
 //!
 //! The receiver the traps see is the proxy itself, as an `any`.
 
+mod private;
+pub(super) use private::own_slots;
+
 use velt_sema::hir::{self, TyId, TyKind};
 
 use super::any_proxy::ProxyKey;
@@ -43,19 +46,6 @@ impl Cx<'_> {
                 b.proxy_roots.contains(&self.class_root(*d)) && !b.record_views.contains(&t)
             }
             _ => b.proxy_types.contains(&t),
-        }
-    }
-
-    /// Is field `index` of the class `ty` a private one (`#x`)? No trap answers for it: a proxy has
-    /// no such field, and a read or write through one is Node's `TypeError`.
-    pub(super) fn private_field(&self, ty: TyId, index: u32) -> bool {
-        match self.raw_kind(self.ph_rep(ty)) {
-            TyKind::Adt(d, _) => match self.hir.def(*d) {
-                hir::Def::Adt(a) => (a.fields.get(index as usize))
-                    .is_some_and(|f| f.name.starts_with('#') && !f.weak),
-                _ => false,
-            },
-            _ => false,
         }
     }
 
@@ -295,14 +285,6 @@ impl FnLower<'_, '_> {
         };
         let f = self.cx.vir_field(bty, index);
         proj(&proj(&pp, Proj::Deref(agg)), Proj::Field(f))
-    }
-
-    /// Stop with Node's error for a private name read through a proxy.
-    pub(super) fn proxy_private(&mut self, name: &str) {
-        self.panic_msg(&format!(
-            "TypeError: Cannot read private member {name} from an object whose class did not declare it"
-        ));
-        self.terminate(Terminator::Unreachable);
     }
 
     /// The key `name` as a static string, by address.
@@ -688,17 +670,8 @@ impl FnLower<'_, '_> {
         });
     }
 
-    /// [`Self::proxy_guard`] of field `index` of the proxiable `ty`: Node's error for a private one.
-    pub(super) fn proxy_field_guard(&mut self, base: &Place, ty: TyId, index: u32) {
-        if !self.cx.private_field(ty, index) {
-            return self.proxy_guard(base);
-        }
-        let (name, _) = self.proxy_field(ty, index);
-        self.proxy_refused(base, |lw| lw.proxy_private(&name));
-    }
-
     /// Where `base` holds a tagged pointer, `stop` ends the program.
-    fn proxy_refused(&mut self, base: &Place, stop: impl FnOnce(&mut Self)) {
+    pub(super) fn proxy_refused(&mut self, base: &Place, stop: impl FnOnce(&mut Self)) {
         if self.dead() || self.is_spread_place(base) || self.is_new_this(base) {
             return;
         }
