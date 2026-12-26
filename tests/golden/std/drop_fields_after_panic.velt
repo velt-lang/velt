@@ -1,0 +1,111 @@
+// check: no leaks
+// requires: unwinding
+// A field's drop that panics leaves the fields after it to the clean-up, which drops each once
+// and frees the object: whichever field it is, with more than one that panics, with an optional
+// field, in a derived class and in an array of such objects (#7066).
+import { catchPanic } from "velt/task";
+
+let log: string[] = [];
+
+class Part {
+  held: number[];
+  constructor(public name: string, public bad: boolean) {
+    this.held = [name.length];
+  }
+  [Symbol.dispose]() {
+    log.push(this.name);
+    if (this.bad) {
+      panic(`no ${this.name}`);
+    }
+  }
+}
+
+class Whole {
+  a: Part;
+  xs: number[] = [1, 2];
+  b: Part;
+  maybe: Part | null;
+  names: string[] = ["n"];
+  c: Part;
+  constructor(bad: string, optional: boolean) {
+    this.a = new Part("a", bad.includes("a"));
+    this.b = new Part("b", bad.includes("b"));
+    this.maybe = optional ? new Part("m", bad.includes("m")) : null;
+    this.c = new Part("c", bad.includes("c"));
+  }
+}
+
+class Derived extends Whole {
+  d: Part;
+  ys: string[] = ["y"];
+  constructor(bad: string) {
+    super(bad, true);
+    this.d = new Part("d", bad.includes("d"));
+  }
+}
+
+class Loud {
+  p = new Part("p", false);
+  q = new Part("q", false);
+  [Symbol.dispose]() {
+    log.push("loud");
+    panic("loud");
+  }
+}
+
+async function dropped(what: string, make: () => unknown): Promise<void> {
+  log = [];
+  let end = "ended";
+  try {
+    await catchPanic(async () => {
+      make();
+      return 0;
+    });
+  } catch (e) {
+    end = `caught ${(e as Error).message.split(" at ")[0]}`;
+  }
+  console.log(what, log.join(" "), end);
+}
+
+async function main() {
+  await dropped("none", () => {
+    const w = new Whole("", true);
+    w.xs.push(3);
+  });
+  await dropped("first", () => {
+    const w = new Whole("a", true);
+    w.xs.push(3);
+  });
+  await dropped("middle", () => {
+    const w = new Whole("b", true);
+    w.xs.push(3);
+  });
+  await dropped("optional", () => {
+    const w = new Whole("m", true);
+    w.xs.push(3);
+  });
+  await dropped("no optional", () => {
+    const w = new Whole("b", false);
+    w.xs.push(3);
+  });
+  await dropped("last", () => {
+    const w = new Whole("c", true);
+    w.xs.push(3);
+  });
+  await dropped("derived, base's", () => {
+    const w = new Derived("b");
+    w.xs.push(3);
+  });
+  await dropped("derived, own", () => {
+    const w = new Derived("d");
+    w.xs.push(3);
+  });
+  await dropped("own hook", () => {
+    const w = new Loud();
+    w.p.held.push(3);
+  });
+  await dropped("array", () => {
+    const ws = [new Whole("", true), new Whole("b", true), new Whole("", false)];
+    ws[0].xs.push(3);
+  });
+}
