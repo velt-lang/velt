@@ -34,7 +34,8 @@
 //! too, and those it is seen as test it. They are keyed apart ([`PEER`]): a write of one that
 //! can't be tested goes on untested, as in a program that doesn't freeze them.
 
-use rustc_hash::FxHashSet;
+use crate::units::asked::Question;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ctx::Ctx;
 use crate::hir::{DefId, TyId, TyKind};
@@ -63,14 +64,15 @@ impl Ctx<'_> {
     /// Is `t` (an object type, or the payload of `T | null` of one) one this round tests the
     /// writes of: a freezable type (module docs)?
     pub(crate) fn frozen_checked(&mut self, t: TyId) -> bool {
-        if self.objects.frozen_keys.is_empty() {
-            return false;
-        }
         let t = self.ty.opt_payload(t).unwrap_or(t);
         let TyKind::Adt(d, _) = *self.ty.kind(t) else {
             return false;
         };
         if !self.is_object_type(t) && !self.marked_literal(t) {
+            return false;
+        }
+        self.ask(Question::Freezes);
+        if self.objects.frozen_keys.is_empty() {
             return false;
         }
         let Some(key) = self.frozen_key(d) else {
@@ -229,41 +231,7 @@ pub(crate) fn close_over_views(cx: &mut Ctx, found: &[TyId]) {
     }
 }
 
-/// Are the values of `a` and `b` the same objects, which one frozen mark is for: one object type as
-/// conversions see it (`object_copies::related`), or once read-only arrays are mutable ones. An
-/// interface with a `readonly number[]` field is two steps from the type lowering sees: its
-/// anonymous object type, then that one's twin with a `number[]` (`Ctx::array_twins`).
-pub(crate) fn one_object(cx: &mut Ctx, a: TyId, b: TyId) -> bool {
-    crate::object_copies::related(cx, a, b)
-        || !cx.array_twins.is_empty() && {
-            let (x, y) = (laid_out(cx, a), laid_out(cx, b));
-            crate::object_copies::related(cx, x, y)
-        }
-}
-
-/// The type lowering sees for object type `t` (`crate::readonly`): an interface's is its anonymous
-/// object type, and read-only arrays are mutable ones.
-fn laid_out(cx: &mut Ctx, t: TyId) -> TyId {
-    let TyKind::Adt(d, args) = cx.ty.kind(t) else {
-        return t;
-    };
-    let (d, args) = (*d, args.clone());
-    let (plain, template) = match cx.readonly_twins.get(&d) {
-        Some((twin, template)) => (*twin, template.clone()),
-        None => (d, None),
-    };
-    let last = cx.array_twins.get(&plain).copied().unwrap_or(plain);
-    if last == d {
-        return t;
-    }
-    let args = match template {
-        Some(of) => of.into_iter().map(|x| cx.subst(x, &args)).collect(),
-        None => args,
-    };
-    cx.ty.intern(TyKind::Adt(last, args))
-}
-
-/// `types`, and the object types sharing the storage of one ([`one_object`]).
+/// `types`, and the object types sharing the storage of one (`object_copies::related`).
 fn with_related(cx: &mut Ctx, types: &[TyId]) -> Vec<TyId> {
     let mut out = types.to_vec();
     if types.is_empty() {
@@ -273,7 +241,21 @@ fn with_related(cx: &mut Ctx, types: &[TyId]) -> Vec<TyId> {
         .into_iter())
     .map(|i| DefId(i as u32))
     .collect();
-    let mut objects = vec![];
+    // Two object types are related only where their fields have the same names, or where both
+    // mention an extended layout (`object_copies::related`): each is compared with those, not
+    // with every object type of the program.
+    let names = |cx: &Ctx, t: TyId| -> Option<Vec<String>> {
+        let TyKind::Adt(d, _) = *cx.ty.kind(t) else {
+            return None;
+        };
+        let a = cx.adt(d).filter(|_| cx.is_object_type(t))?;
+        let mut names: Vec<String> = a.fields.iter().map(|f| f.name.clone()).collect();
+        names.sort_unstable();
+        Some(names)
+    };
+    let mut objects: Vec<TyId> = vec![];
+    let mut alike: FxHashMap<Vec<String>, Vec<usize>> = FxHashMap::default();
+    let mut extended: Vec<usize> = vec![];
     for d in defs {
         // A generic one over its own type parameters: the key covers every instance.
         let Some(n) = cx.adt(d).map(|a| a.generics.names.len()) else {
@@ -281,23 +263,39 @@ fn with_related(cx: &mut Ctx, types: &[TyId]) -> Vec<TyId> {
         };
         let args: Vec<TyId> = (0..n as u32).map(|i| cx.ty.param(i)).collect();
         let t = cx.ty.intern(TyKind::Adt(d, args));
-        if cx.is_object_type(t) {
+        if let Some(own) = names(cx, t) {
+            alike.entry(own).or_default().push(objects.len());
+            if cx.in_family(t) {
+                extended.push(objects.len());
+            }
             objects.push(t);
         }
     }
-    // As `one_object` asks each pair, what a type is laid out as looked up once.
-    let twins = !cx.array_twins.is_empty();
-    let laid: Vec<TyId> = match twins {
-        true => objects.iter().map(|&o| laid_out(cx, o)).collect(),
-        false => objects.clone(),
-    };
+    // What each is laid out as, looked up once.
+    let laid: Vec<TyId> = (objects.iter())
+        .map(|&o| crate::object_copies::laid_out(cx, o))
+        .collect();
+    let mut asked: FxHashSet<TyId> = FxHashSet::default();
+    let mut taken = vec![false; objects.len()];
     for &f in types {
-        let of = if twins { laid_out(cx, f) } else { f };
-        for (&o, &at) in objects.iter().zip(&laid) {
-            if o != f
-                && (crate::object_copies::related(cx, o, f)
-                    || twins && crate::object_copies::related(cx, at, of))
-            {
+        // Many frozen types have the same peers.
+        if !asked.insert(f) {
+            continue;
+        }
+        let near: Vec<usize> = match names(cx, f) {
+            Some(own) => {
+                let same = alike.get(&own).into_iter().flatten();
+                let layouts = extended.iter().filter(|_| cx.in_family(f));
+                same.chain(layouts).copied().collect()
+            }
+            None => (0..objects.len()).collect(),
+        };
+        let of = crate::object_copies::laid_out(cx, f);
+        for i in near {
+            let (o, at) = (objects[i], laid[i]);
+            crate::check_work::add_frozen_pair();
+            if o != f && !taken[i] && crate::object_copies::related_as(cx, (o, at), (f, of)) {
+                taken[i] = true;
                 out.push(o);
             }
         }

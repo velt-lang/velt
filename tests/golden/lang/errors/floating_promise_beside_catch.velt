@@ -1,0 +1,25 @@
+// A promise nobody waits for, beside a `catch` of what a value's `toJSON` throws (#7476): the check
+// reports it and ends.
+class Bad extends Error {
+  code = 7;
+}
+function save(v: unknown): string {
+  return JSON.stringify(v);
+}
+const method = {
+  toJSON(): string {
+    throw new Bad("m");
+  },
+};
+async function later(): Promise<number> {
+  return 1;
+}
+function show(): void {
+  later();
+  try {
+    console.log(save(method));
+  } catch (e) {
+    console.log(e instanceof Bad ? e.code : "other");
+  }
+}
+show();

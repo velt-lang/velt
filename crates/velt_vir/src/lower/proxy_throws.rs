@@ -30,19 +30,20 @@ use super::glue::VtableKey;
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
 use super::{ice, FnLower, ScopeKind};
+use crate::lower::record::Overview;
 use crate::vir::{self, BinOp, Callee, Operand, Place, Proj, Rvalue, Terminator, Ty, STR_AGG};
 
 impl super::Cx<'_> {
     /// The prelude's `Proxy` class type, when the program has loaded it.
     pub(super) fn prelude_proxy_ty(&mut self) -> Option<TyId> {
-        crate::lower::record::answer("prelude_proxy_ty", (), || self.find_prelude_proxy_ty())
+        crate::lower::record::answer("prelude_proxy_ty", (), |o| self.find_prelude_proxy_ty(o))
     }
 
-    fn find_prelude_proxy_ty(&mut self) -> Option<TyId> {
+    fn find_prelude_proxy_ty(&mut self, o: Overview<'_>) -> Option<TyId> {
         if let Some(t) = self.prelude_proxy {
             return t;
         }
-        let d = (self.hir.all_defs().iter())
+        let d = (self.hir.all_defs(o).iter())
             .position(|d| matches!(d, hir::Def::Adt(a) if !a.absent && a.name == PRELUDE_PROXY));
         let t = d.map(|d| self.intern(TyKind::Adt(hir::DefId(d as u32), vec![])));
         self.prelude_proxy = Some(t);

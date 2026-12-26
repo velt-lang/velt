@@ -343,7 +343,7 @@ pub(crate) fn run(aggs: &[AggLayout], cursor: &Cursor, func: &mut Function) -> b
                 Rvalue::Binary(
                     BinOp::BitAnd,
                     copy(r),
-                    Operand::Const(Const::Int(NO_POS as i128), Ty::U64),
+                    Operand::Const(Const::int(NO_POS as i128), Ty::U64),
                 ),
             ),
             Stmt::Assign(Place::local(signed), Rvalue::Cast(copy(r), Ty::I64)),
@@ -352,7 +352,7 @@ pub(crate) fn run(aggs: &[AggLayout], cursor: &Cursor, func: &mut Function) -> b
                 Rvalue::Binary(
                     BinOp::Shr,
                     copy(signed),
-                    Operand::Const(Const::Int(32), Ty::I64),
+                    Operand::Const(Const::int(32), Ty::I64),
                 ),
             ),
         ];
@@ -438,7 +438,7 @@ fn escapes(func: &Function, l: Local) -> bool {
             if hands_back {
                 return true;
             }
-            if matches!(callee, Callee::Ptr { .. }) {
+            if matches!(callee, Callee::Ptr(_)) {
                 return true;
             }
         }
@@ -703,11 +703,11 @@ fn in_front(func: &mut Function, body: &[bool], head: usize, ks: &[(Local, Local
     for &(at, pos) in ks {
         starts.push(Stmt::Assign(
             Place::local(at),
-            Rvalue::Use(Operand::Const(Const::Int(NO_UNIT as i128), Ty::I64)),
+            Rvalue::Use(Operand::Const(Const::int(NO_UNIT as i128), Ty::I64)),
         ));
         starts.push(Stmt::Assign(
             Place::local(pos),
-            Rvalue::Use(Operand::Const(Const::Int(NO_POS as i128), Ty::U64)),
+            Rvalue::Use(Operand::Const(Const::int(NO_POS as i128), Ty::U64)),
         ));
     }
     let first = add_block(func, starts, Terminator::Goto(head));

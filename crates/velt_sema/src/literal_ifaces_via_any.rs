@@ -263,7 +263,7 @@ impl Ctx<'_> {
             .collect();
         self.note_setters(index, srcs);
         self.note_method_sources(index, vec![None; methods.len()]);
-        self.groups = None;
+        self.groups_gain(index);
     }
 
     /// How a write of the interface's field `name` (of type `want`) reaches the literal: its

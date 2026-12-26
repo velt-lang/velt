@@ -50,7 +50,7 @@ export function uncaughtHeader(e: Error, cls: string): string {
 // search, code-unit positions) into it for a look at a class name (#4664).
 
 /** Does `s` end with `Error`? */
-function endsWithError(s: string): bool {
+export function endsWithError(s: string): bool {
   const n = strByteLen(s);
   if (n < 5) {
     return false;
@@ -64,7 +64,7 @@ function endsWithError(s: string): bool {
 }
 
 /** Does `hay` contain `needle` (bytes, so UTF-8 text as `includes` finds it)? */
-function containsBytes(hay: string, needle: string): bool {
+export function containsBytes(hay: string, needle: string): bool {
   const h = strByteLen(hay) as u64;
   const n = strByteLen(needle) as u64;
   if (n > h) {
@@ -89,6 +89,9 @@ function containsBytes(hay: string, needle: string): bool {
  * Programs never see the symbol, so they cannot override the method.
  */
 export const ERROR_NAME = Symbol("errorName");
+
+/** The key of `Error`'s getter that tells whether it has a cause, and how that prints. */
+export const ERROR_CAUSE_KIND = Symbol("errorCauseKind");
 
 // `noMessage()` points at this symbol's record: no string starts there, so an empty string at it is
 // told from every other. A string literal would not do: its text may be at several addresses.

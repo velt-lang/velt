@@ -1,0 +1,86 @@
+// check: no leaks
+// An object whose own tag is a union of literals, as a typed program has it, given to a union of
+// objects through `any`: the value is that object, so its tag is the one written last, also through
+// the object's own type. Two such values made of it are one. A tag that no member has: no comparison
+// holds and a `switch` takes its `default` (#7010).
+
+type A = { kind: "a"; n: number };
+type B = { kind: "b"; n: number };
+type U = A | B;
+
+class Item {
+  kind: "a" | "b" = "a";
+  n = 1;
+}
+
+interface Row {
+  kind: "a" | "b" | "c";
+  n: number;
+}
+
+function name(u: U): string {
+  switch (u.kind) {
+    case "a":
+      return `A${u.n}`;
+    case "b":
+      return `B${u.n}`;
+  }
+}
+
+function known(u: U): string {
+  switch (u.kind) {
+    case "a":
+      return "A";
+    default:
+      return "not A";
+  }
+}
+
+function count(u: U): string {
+  const seen: string[] = [];
+  switch (u.kind) {
+    case "a":
+      seen.push("a");
+      break;
+    case "b":
+      seen.push("b");
+      break;
+  }
+  return `${seen.length}`;
+}
+
+function main() {
+  const item = new Item();
+  const u = (item as any) as U;
+  item.kind = "b";
+  console.log(name(u), u.kind, JSON.stringify(u));
+  (item as any).kind = "a";
+  item.n = 4;
+  console.log(name(u), u.kind === "a", u.n);
+
+  const row: Row = { kind: "a", n: 2 };
+  const v = (row as unknown) as U;
+  const kept = new Set<U>([v]);
+  const list: U[] = [v];
+  row.kind = "b";
+  const w = (row as unknown) as U;
+  console.log(name(v), name(w), v === w, kept.has(w), list.indexOf(w), new Set<U>([v, w]).size);
+  const other: U = { kind: "b", n: 2 };
+  console.log(other === w, kept.has(other));
+
+  // A tag no member has.
+  row.kind = "c";
+  console.log(v.kind === "a", v.kind === "b", v.kind !== "b", known(v), count(v), v === w, row.n);
+  row.kind = "a";
+  console.log(name(v), known(v), count(v));
+
+  // One member alone, and a field of fewer literals than the object's.
+  const only = (new Item() as any) as A;
+  console.log(only.kind, only.n);
+  const mode: { mode: "on" | "off" | "idle"; n: number } = { mode: "on", n: 1 };
+  const fewer = (mode as any) as { mode: "on" | "off"; n: number };
+  mode.mode = "off";
+  console.log(fewer.mode, fewer.n);
+}
+
+main();
