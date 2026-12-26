@@ -5,7 +5,7 @@
 // the client asks for it (h2/).
 
 import { TcpStream } from "velt/net";
-import { WebSocketKeepAlive } from "velt/net/websocket";
+import { SocketWatch } from "../websocket/watch";
 import { AbortSignal, catchPanic, PanicError } from "velt/task";
 import { ConnectionLimit } from "../connection_limit";
 import { closeFailedSocket } from "../websocket/failed";
@@ -45,7 +45,7 @@ export struct Limits {
   maxHeaders: i64;
   /// The limit of `maxConnections`, or null: none.
   connections: shared<Mutex<ConnectionLimit>> | null;
-  webSockets: WebSocketKeepAlive | null;
+  webSockets: SocketWatch | null;
   /// The server's head parts and byte classes, read in place by all its connections on every
   /// worker (`shared`: one copy, not one per connection task).
   parts: shared<HeadParts>;

@@ -6,7 +6,7 @@ import { variant } from "velt/compiler";
 import { listen, listenTls, reusePortSpreads, spreadsConnections, TcpListener } from "velt/net";
 import { AbortController, AbortSignal, workerCount } from "velt/task";
 import { joinStop } from "velt/dev";
-import { WebSocketKeepAlive } from "velt/net/websocket";
+import { SocketWatch } from "./websocket/watch";
 import { ConnectionLimit } from "./connection_limit";
 import { H2Options, h2Options } from "./h2/options";
 import { acceptAll, acceptEach, acceptOn, OwnListeners } from "./accept";
@@ -137,9 +137,9 @@ async function serveOn<E>(
   // stops once every connection has ended (the accept loops).
   const pingMs = opts.webSocketPingInterval ?? PING_MS;
   const idleMs = opts.webSocketIdleTimeout ?? WEBSOCKET_IDLE_MS;
-  let webSockets: WebSocketKeepAlive | null = null;
+  let webSockets: SocketWatch | null = null;
   if (pingMs > 0 || idleMs > 0) {
-    webSockets = new WebSocketKeepAlive({ pingInterval: pingMs, idleTimeout: idleMs });
+    webSockets = new SocketWatch(pingMs, idleMs);
   }
   if (h2 != null) {
     h2.webSockets = webSockets;
