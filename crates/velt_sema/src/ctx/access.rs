@@ -226,6 +226,8 @@ impl Ctx<'_> {
             && (self.unit_sums.places.get(d.0 as usize))
                 .and_then(|(_, m)| self.modules.get(m as usize))
                 .is_some_and(|m| !m.is_std)
+    }
+
     /// Is `span` in the program's own source: no std module, no dependency and no generated code?
     pub(crate) fn of_program(&self, span: Span) -> bool {
         let own = |m: &crate::SourceModule| !m.is_std && !m.is_dependency();

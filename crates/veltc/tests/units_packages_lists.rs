@@ -20,6 +20,10 @@ const KNOWN: &[(&str, &str)] = &[
         "a package with such a write is not taken (`units::fit`); the casts are for checking the body they are in",
     ),
     (
+        "any_kept_fns",
+        "for a warning where a call through `any` throws: a program or a package that makes an `any` of what throws is checked together (`units::fit`)",
+    ),
+    (
         "by_place",
         "of the body being checked: once it is, each of its lists goes into the one of the check, which is saved or named here (`Ctx::places_done`)",
     ),
@@ -180,6 +184,14 @@ const KNOWN: &[(&str, &str)] = &[
 /// The lists a unit saves that one of its passes uses up, with entries of a package among them, and
 /// why the program's check loses nothing.
 const TAKEN: &[(&str, &str)] = &[
+    (
+        "fn_sites.any_promises?",
+        "whether a promise or a generator is made of an `any`: a package that does is not taken (`units::fit`)",
+    ),
+    (
+        "fn_sites.takes_errors?",
+        "whether a `catch` takes what a `Map`'s method bound as an `any` throws, asked in a program with proxies: its packages are checked with it (`units::fit`)",
+    ),
     (
         "fn_sites.var_sets.assumed",
         "of what a package's error sets were when it was checked: a program that adds to one has its packages checked with it (`throws::package_vars`)",

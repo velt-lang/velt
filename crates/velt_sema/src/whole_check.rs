@@ -22,7 +22,9 @@ pub(crate) fn check_on_current_thread(
         })
     });
     timings::finish();
-    if opts.units && out.1.iter().any(|d| d.is_error()) {
+    // Errors of the program's own bodies are the same with its packages checked beside it.
+    let settled = matches!(out.0, Some(Checked::Refused));
+    if opts.units && !settled && out.1.iter().any(|d| d.is_error()) {
         units::at::check_again_for_errors();
     }
     if opts.units {
