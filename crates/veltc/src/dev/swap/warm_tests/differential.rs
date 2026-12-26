@@ -152,7 +152,9 @@ impl Differential {
         let (base, input) = (self.base.clone(), self.opts.input.clone());
         let last_own = self.last_own.clone();
         let edited = move |s: &Session| {
-            located_since(&base, last_own.as_ref(), &Snapshot::of_build(s, &input))
+            let prev = last_own.as_ref().or(Some(&base));
+            let now = Snapshot::of_build_after(s, &input, prev);
+            located_since(&base, last_own.as_ref(), &now)
         };
         let out = driver::compile_for_jit_warm(&mut warm, &self.opts, &self.cold_files, edited);
         let out = out.unwrap_or_else(|e| panic!("{e:?}"));
@@ -191,7 +193,8 @@ impl Differential {
         self.lowering = warm.kept_lowering.take();
         self.interfaces = warm.interfaces.take();
         self.last = warm.debug_kept.take().map(|k| (program.clone(), k));
-        self.last_own = Some(Snapshot::of_build(&warm, &self.opts.input));
+        let prev = self.last_own.as_ref().or(Some(&self.base));
+        self.last_own = Some(Snapshot::of_build_after(&warm, &self.opts.input, prev));
         let mut cold = Session::new();
         // As the dev loop builds it: a lowering that is kept makes one pass less (`passes.rs`).
         cold.keep_lowering = true;
