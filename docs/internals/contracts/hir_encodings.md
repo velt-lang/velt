@@ -1379,7 +1379,8 @@ doesn't hold, so a std global is the same definition in every program (#2943).
   initializer runs first, as in Node.
 - A slot of the program (not std's) that no lowered function reads, and whose initializer does
   nothing but make its value, is left out (velt_vir `lower/module_state/unread.rs`): it stays zero,
-  and neither `drop` nor a worker's copy looks at it. `velt dev` keeps every slot.
+  and neither `drop` nor a worker's copy looks at it. An error that only lowering finds in what
+  it would have made isn't reported, as in a function nothing calls. `velt dev` keeps every slot.
 - The root file's slots when its top-level statements are the entry `main` (#1438): slots
   `ModuleState::deferred..` (the root module is evaluated last, so they are the last ones).
   `init` stops before them; `main` holds `Intrinsic::InitSlots(from, to)` statements (no args,
