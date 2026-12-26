@@ -7,7 +7,7 @@ import { listen, TcpListener } from "velt/net";
 import { AbortController, AbortSignal, TaskScope, taskScope } from "velt/task";
 import { drained } from "velt/dev";
 import { delay } from "velt/time";
-import { H2Options } from "./h2/options";
+import { H2Options, Http2 } from "./h2/options";
 import { admitted, counted } from "./connection_limit";
 import { connection, Limits } from "./http1/connection";
 import { HttpRequest } from "./request";
@@ -19,7 +19,7 @@ import { HttpResponse } from "./response";
  * finished. Only stopping ends the loop: another failure (out of file descriptors, a connection
  * reset before it was accepted) is waited out, 5 ms doubling up to 1 s, as Go's net/http does.
  */
-export async function acceptAll<E>(
+export async function acceptAll<E, H extends Http2>(
   listener: TcpListener,
   handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
   maxHead: i64,
@@ -29,6 +29,7 @@ export async function acceptAll<E>(
   stopped: AbortSignal,
   reload: bool,
   h2: H2Options | null,
+  http2: H,
   secure: bool,
 ): Promise<void> {
   await taskScope(
@@ -52,6 +53,7 @@ export async function acceptAll<E>(
             limits,
             stopped,
             h2,
+            http2,
             secure,
           );
           const task = scope.spawn(guarded(limit == null ? served : counted(served, conn, limit)));
@@ -88,7 +90,7 @@ export async function acceptAll<E>(
  * (std/lang/hooks/sched_io_table.velt `follow`). Settles once every worker's loop and connections
  * finished.
  */
-export async function acceptEach<E>(
+export async function acceptEach<E, H extends Http2>(
   listener: TcpListener,
   later: string,
   own: shared<Mutex<OwnListeners>>,
@@ -100,6 +102,7 @@ export async function acceptEach<E>(
   stopped: AbortSignal,
   reload: bool,
   h2: H2Options | null,
+  http2: H,
   secure: bool,
   workers: i64,
 ): Promise<void> {
@@ -124,6 +127,7 @@ export async function acceptEach<E>(
             stopped,
             false,
             h2,
+            http2,
             secure,
             traffic,
             bound,
@@ -158,6 +162,7 @@ export async function acceptEach<E>(
             stopped,
             false,
             h2,
+            http2,
             secure,
             null,
             bound,
@@ -223,7 +228,7 @@ export class OwnListeners {
  * workers. Spawned unpinned, connections would all start on this worker and wait for the runtime
  * to move them: a third less throughput on four workers.)
  */
-export async function acceptOn<E>(
+export async function acceptOn<E, H extends Http2>(
   listener: TcpListener,
   worker: i64,
   workers: i64,
@@ -235,6 +240,7 @@ export async function acceptOn<E>(
   stopped: AbortSignal,
   reload: bool,
   h2: H2Options | null,
+  http2: H,
   secure: bool,
   traffic: AbortController | null,
   bound: shared<i64>,
@@ -267,12 +273,34 @@ export async function acceptOn<E>(
           const served =
             limit == null
               ? spawn(
-                connection(conn, handler, maxHead, maxBody, idle, limits, stopped, h2, secure),
+                connection(
+                  conn,
+                  handler,
+                  maxHead,
+                  maxBody,
+                  idle,
+                  limits,
+                  stopped,
+                  h2,
+                  http2,
+                  secure,
+                ),
                 { worker: to },
               )
               : spawn(
                 counted(
-                  connection(conn, handler, maxHead, maxBody, idle, limits, stopped, h2, secure),
+                  connection(
+                    conn,
+                    handler,
+                    maxHead,
+                    maxBody,
+                    idle,
+                    limits,
+                    stopped,
+                    h2,
+                    http2,
+                    secure,
+                  ),
                   conn,
                   limit,
                 ),
