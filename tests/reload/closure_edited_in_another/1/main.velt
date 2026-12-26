@@ -1,0 +1,21 @@
+// A closure edited in another one, which that edit changes as well: both are the ones they were, and a
+// value made before runs the new code.
+const held: (() => string)[] = [];
+const on = (f: () => string) => {
+  if (held.length < 1) held.push(f);
+};
+
+function view(n: number): () => string {
+  return () => {
+    on(() => "in" + n);
+    return "view" + n;
+  };
+}
+
+async function main() {
+  const render = view(1);
+  while (true) {
+    console.log(`${render()}; held: ${held.map((f) => f()).join(",")}`);
+    await sleep(20);
+  }
+}
