@@ -16,10 +16,12 @@ use velt_common::Span;
 
 use super::summary::{bit, Summaries};
 use crate::body::expr::iface_adapt::has_params;
+use crate::body::lazy_std;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Intrinsic as I, Lit, TyId, TyKind};
 use crate::replaced_holders::implicit::Implicit;
+use crate::units::kind;
 
 /// Written as text, and as JSON: bits of [`Hidden::writes`].
 const TEXT: u8 = 1;
@@ -45,7 +47,7 @@ impl Hidden {
     fn named<'a>(&'a self, cx: &Ctx, name: &str) -> &'a [DefId] {
         let methods = self.methods.get_or_init(|| {
             let mut out: FxHashMap<String, Vec<DefId>> = FxHashMap::default();
-            for &d in &cx.fn_defs {
+            for d in own_fns(cx) {
                 let f = cx.fn_info(d);
                 if f.this.is_none() || cx.scopes[f.module].is_std {
                     continue;
@@ -150,7 +152,7 @@ impl Hidden {
         let held = self.held.get_or_init(|| {
             let mut made = Made::default();
             let mut each = |e: &Expr| made.note(cx, e);
-            for &d in &cx.fn_defs {
+            for d in own_fns(cx) {
                 if cx.scopes[cx.fn_info(d).module].is_std {
                     continue;
                 }
@@ -158,8 +160,10 @@ impl Hidden {
                     crate::visit_ref::exprs(&f.body.block, &mut each);
                 }
             }
-            for i in &cx.info {
-                let inits = match i {
+            // Std's too, those of the modules the program has.
+            let with_inits = [kind::GLOBAL, kind::ADT].map(|k| lazy_std::defs_of(cx, k));
+            for i in with_inits.into_iter().flatten() {
+                let inits = match &cx.info[i] {
                     DefInfo::Global(g) => g.init.as_ref().into_iter().collect::<Vec<_>>(),
                     DefInfo::Adt(a) => (a.fields.iter().filter_map(|f| f.default.as_ref()))
                         .chain(a.redefined.iter().filter_map(|r| r.init.as_ref()))
@@ -208,6 +212,12 @@ impl Hidden {
         self.writes.borrow_mut().insert(g, out);
         out
     }
+}
+
+/// The functions a program's own are among, without those of a finished unit, which are std's
+/// (`crate::units`): asking one of those which module it is in would decode it.
+fn own_fns<'a>(cx: &'a Ctx) -> impl Iterator<Item = DefId> + 'a {
+    (cx.fn_defs.iter().copied()).filter(|d| d.0 >= cx.unit_base)
 }
 
 /// The types of the values the program makes an `any` of, and of those it makes interface values of.
