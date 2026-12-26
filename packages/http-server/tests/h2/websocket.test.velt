@@ -51,7 +51,10 @@ const CONNECT = [
 
 describe("WebSockets over HTTP/2", () => {
   it("accepts an extended CONNECT and carries the messages both ways", async () => {
-    const server = await serveHttp({ port: 0 }, async (req: HttpRequest, res: HttpResponse) => {
+    const server = await serveHttp({ port: 0, http2: true }, async (
+      req: HttpRequest,
+      res: HttpResponse,
+    ) => {
       const ws = acceptWebSocket(req, res);
       if (ws == null) {
         return;
@@ -93,7 +96,7 @@ describe("WebSockets over HTTP/2", () => {
   });
 
   it("upgrades an extended CONNECT through the web-standard serve", async () => {
-    const server = await serve({ port: 0 }, (req: Request): Response => {
+    const server = await serve({ port: 0, http2: true }, (req: Request): Response => {
       if (!isWebSocketRequest(req)) {
         return new Response("plain");
       }
@@ -133,7 +136,10 @@ describe("WebSockets over HTTP/2", () => {
   it(
     "announces SETTINGS_ENABLE_CONNECT_PROTOCOL, and refuses :protocol without CONNECT",
     async () => {
-      const server = await serveHttp({ port: 0 }, async (req: HttpRequest, res: HttpResponse) => {
+      const server = await serveHttp({ port: 0, http2: true }, async (
+        req: HttpRequest,
+        res: HttpResponse,
+      ) => {
         res.send("plain");
       });
       const c = await Client.open(server.port);
@@ -169,7 +175,10 @@ describe("WebSockets over HTTP/2", () => {
   // A handler that fails after it accepted the WebSocket: the server closes it with 1011
   // (#2156), a close frame on the stream, instead of leaving the client waiting.
   it("closes the WebSocket of a handler that throws with 1011", async () => {
-    const server = await serveHttp({ port: 0 }, async (req: HttpRequest, res: HttpResponse) => {
+    const server = await serveHttp({ port: 0, http2: true }, async (
+      req: HttpRequest,
+      res: HttpResponse,
+    ) => {
       const ws = acceptWebSocket(req, res);
       if (ws == null) {
         return;
@@ -192,7 +201,7 @@ describe("WebSockets over HTTP/2", () => {
   });
 
   it("closes with 1011 the WebSocket of a serve handler that throws after upgrading", async () => {
-    const server = await serve({ port: 0 }, (req: Request): Response => {
+    const server = await serve({ port: 0, http2: true }, (req: Request): Response => {
       if (!isWebSocketRequest(req)) {
         return new Response("plain");
       }
@@ -217,7 +226,7 @@ describe("WebSockets over HTTP/2", () => {
   it("closes a silent WebSocket over HTTP/2 with 1001", async () => {
     const ended = channel<string>(1);
     const server = await serveHttp(
-      { port: 0, webSocketPingInterval: 50, webSocketIdleTimeout: 300 },
+      { port: 0, http2: true, webSocketPingInterval: 50, webSocketIdleTimeout: 300 },
       async (req: HttpRequest, res: HttpResponse) => {
         const ws = acceptWebSocket(req, res);
         if (ws == null) {
@@ -241,7 +250,10 @@ describe("WebSockets over HTTP/2", () => {
   });
 
   it("answers a plain request for a WebSocket over HTTP/2 with 426", async () => {
-    const server = await serveHttp({ port: 0 }, async (req: HttpRequest, res: HttpResponse) => {
+    const server = await serveHttp({ port: 0, http2: true }, async (
+      req: HttpRequest,
+      res: HttpResponse,
+    ) => {
       acceptWebSocket(req, res);
     });
     const c = await Client.open(server.port);

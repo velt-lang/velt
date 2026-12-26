@@ -38,7 +38,13 @@ serveHttp (packages/http-server/src/serve.velt)
 
 Over TLS the listener offers `h2,http/1.1` through ALPN unless the options name the protocols
 (`tls.alpn`). On plain TCP a connection that starts with the HTTP/2 preface is HTTP/2 with prior
-knowledge (no HTTP/1.1 method is `PRI`). `HttpServeOptions.http2: false` turns HTTP/2 off;
+knowledge (no HTTP/1.1 method is `PRI`). `HttpServeOptions.http2` says whether a server speaks
+HTTP/2 beside HTTP/1.1: true by default with `tls`, false without. No client starts with HTTP/2 on
+plain TCP unless it was told to (browsers never do; nginx, Envoy and cloud load balancers have a
+setting for it), and Bun's `serve` has it off without its option too. A plain server without it answers the
+preface with a 400 and says once on stderr that `http2: true` is missing. Calls whose options show
+that they speak no HTTP/2 build none of it ([call variants](call-variants.md)). Each protocol has a
+switch of its own: HTTP/3, when it is added, will be `http3: true`, only with `tls`.
 `HttpServeOptions.maxConcurrentStreams` sets SETTINGS_MAX_CONCURRENT_STREAMS (default 128).
 
 Handlers have the signature `(req: HttpRequest, res: HttpResponse)`. `HttpRequest` and
@@ -331,7 +337,7 @@ Conformance is checked with [h2spec](https://github.com/summerwind/h2spec) again
 plain and TLS:
 
 ```sh
-h2spec -h 127.0.0.1 -p 8080 -o 3              # h2c, prior knowledge
+h2spec -h 127.0.0.1 -p 8080 -o 3              # h2c, prior knowledge (`http2: true`)
 h2spec -t -k -h localhost -p 8443 -o 3        # TLS, ALPN
 ```
 

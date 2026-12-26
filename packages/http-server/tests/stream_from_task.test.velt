@@ -190,7 +190,7 @@ describe("a response stream written from a spawned task", () => {
   });
 
   it("arrives over HTTP/1.1, and ends once", async () => {
-    const s = await serveHttp({ port: 0 }, handler);
+    const s = await serveHttp({ port: 0, http2: true }, handler);
     const conn = await connect(`127.0.0.1:${s.port}`);
     await conn.write("GET /ends HTTP/1.1\r\nhost: x\r\n\r\n");
     const first = await timeout(readTo(conn, "0\r\n\r\n", 1), LIMIT);
@@ -272,7 +272,7 @@ describe("a response stream written from a spawned task", () => {
     expect(await timeout(said.receive(), LIMIT)).toBe(over);
     expect(await timeout(body(c, 3, "/next"), LIMIT)).toBe("next");
 
-    const one = await serveHttp({ port: 0 }, h);
+    const one = await serveHttp({ port: 0, http2: true }, h);
     const conn = await connect(`127.0.0.1:${one.port}`);
     await conn.write("GET / HTTP/1.1\r\nhost: x\r\n\r\n");
     await timeout(readTo(conn, "0\r\n\r\n", 1), LIMIT);
@@ -287,7 +287,7 @@ describe("a response stream written from a spawned task", () => {
 
   it("keeps a late write out of every other response", async () => {
     const said = channel<string>(64);
-    const s = await serveHttp({ port: 0 }, async (req: HttpRequest, res: HttpResponse) => {
+    const s = await serveHttp({ port: 0, http2: true }, async (req: HttpRequest, res: HttpResponse) => {
       const kept = req.query() == "kept";
       const path = req.path();
       if (path == "/plain") {
@@ -342,7 +342,7 @@ describe("a response stream written from a spawned task", () => {
 
   it("keeps a writer of one streamed response out of the next one on the connection", async () => {
     const said = channel<string>(64);
-    const s = await serveHttp({ port: 0 }, async (req: HttpRequest, res: HttpResponse) => {
+    const s = await serveHttp({ port: 0, http2: true }, async (req: HttpRequest, res: HttpResponse) => {
       const out = await res.stream();
       if (req.path() == "/first") {
         // Goes on after the handler returned: a promise of the handler's own, or a task.

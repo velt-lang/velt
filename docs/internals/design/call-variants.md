@@ -9,16 +9,19 @@ time, that it needs less of the function calls `plain` instead: another function
 module that takes the same arguments. Each condition in `when` names an argument and what shows
 it: a string literal that starts with some text (`{ arg: 0, startsWith: "http:" }`), an object
 literal without some property (`{ arg: 0, lacks: "tls" }`), or an object literal whose property is
-one of some string literals (`{ arg: 1, field: "redirect", oneOf: ["manual", "error"] }`). A call
-takes `plain` when every condition holds; every other call is the function itself.
+one of some literals (`{ arg: 1, field: "redirect", oneOf: ["manual", "error"] }`, `{ arg: 0,
+field: "http2", oneOf: [false] }`). A call takes `plain` when every condition holds; every other
+call is the function itself. A function may have several `@variant`s: a call takes the first, in the
+order written, whose conditions hold.
 
 A program reaches what only the function's full form calls through the calls that may need it.
 Since the checker loads and checks a std module only once live code reaches it
 ([lazy std](lazy-std.md)), a costly part that some arguments never need is neither loaded,
 checked nor built for a program whose calls all show they don't: `fetch("http://…", { redirect:
-"manual" })` has no TLS client, `connectWebSocket("ws://…")` neither, and `serve({ port: 8080 }, …)`
-no TLS server. A plain `fetch("http://…")` keeps the client: it follows redirects, and one may lead
-to `https:`, as in Node.
+"manual" })` has no TLS client, `connectWebSocket("ws://…")` neither, `serve({ port: 8080 }, …)`
+neither the TLS server nor HTTP/2, and `serve({ port: 8443, tls, http2: false }, …)` no HTTP/2. A
+plain `fetch("http://…")` keeps the client: it follows redirects, and one may lead to `https:`, as in
+Node.
 
 ## Motivation
 
@@ -76,7 +79,7 @@ async function fetchPlain(input: string | URL | Request, init: RequestInit = {})
 |---|---|
 | `startsWith: s` | a string literal starting with `s`, or a template literal whose text before its first `${…}` starts with `s` (ASCII letters in either case, as URL schemes compare) |
 | `lacks: p` | an object literal with no property `p` and no spread, or left out |
-| `field: p, oneOf: [v…]` | an object literal without a spread whose property `p` is a string literal among the `v` |
+| `field: p, oneOf: [v…]` | an object literal without a spread whose property `p` is a literal among the `v`: a string, `true` or `false` |
 
 - The decorated function is a top-level function, not a generator. Its value (`const f = fetch`)
   is the function itself, and so is every call whose argument does not pass: a variable, a
@@ -87,9 +90,9 @@ async function fetchPlain(input: string | URL | Request, init: RequestInit = {})
 ## Compilation
 
 - `crates/velt_sema/src/decorators/known.rs` (`variant`) finds the decorator by its role
-  (`velt_common::std_hooks` `decorator_variant`), checks it and records `FnInfo::variant`.
-- `crates/velt_sema/src/body/expr/call.rs` (`fn_call`) tests the argument's syntax and calls
-  `plain` when it passes. Nothing else changes: the call is an ordinary `hir::ExprKind::Call` of
+  (`velt_common::std_hooks` `decorator_variant`), checks each and records it in `FnInfo::variants`.
+- `crates/velt_sema/src/body/expr/call.rs` (`fn_call`) tests the arguments' syntax and calls
+  the `plain` of the first that passes. Nothing else changes: the call is an ordinary `hir::ExprKind::Call` of
   `plain`, so liveness, lowering and the backends see a call of `plain`.
 
 ## Runtime cost
@@ -112,7 +115,7 @@ On the decorated function, at the decorator:
 - `` a `@variant` condition names its argument (`arg`) ``
 - `` `@variant`'s argument index 2 is not one of the function's 2 parameters ``
 - `` a `@variant` condition has one test: `startsWith`, `lacks`, or `field` with `oneOf` ``
-- `` `@variant`'s `oneOf` lists strings ``
+- `` `@variant`'s `oneOf` lists strings, `true` or `false` ``
 
 ## Compatibility
 

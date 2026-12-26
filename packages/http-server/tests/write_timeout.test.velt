@@ -42,7 +42,7 @@ async function serving(
   opts: HttpServeOptions,
   handler: (req: HttpRequest, res: HttpResponse) => Promise<void>,
 ): Promise<HttpServer> {
-  const s = await serveHttp(opts, handler);
+  const s = await serveHttp({ ...opts, http2: true }, handler);
   servers.push(s);
   return s;
 }
