@@ -61,14 +61,15 @@ pub extern "C" fn __jit_debug_register_code() {
 
 static LOCK: Mutex<()> = Mutex::new(());
 
-/// Describe the functions of `unit` (whose code starts at `addresses`) to an attached debugger, if any.
+/// Describe the functions of `unit` (whose code starts at `addresses`) to an attached debugger, if
+/// any. Gives the size of the description, which stays.
 pub(crate) fn register(
     program: &vir::Program,
     unit: &Unit,
     addresses: &[u64],
-) -> CodegenResult<()> {
+) -> CodegenResult<usize> {
     if unit.functions.is_empty() {
-        return Ok(());
+        return Ok(0);
     }
     let image = elf_image(program, unit, addresses)?;
     let image: &'static [u8] = Box::leak(image.into_boxed_slice());
@@ -93,7 +94,7 @@ pub(crate) fn register(
         __jit_debug_register_code();
         descriptor.action_flag = 0;
     }
-    Ok(())
+    Ok(image.len())
 }
 
 /// Every image registered so far, newest first, read under [`LOCK`] so it never races a

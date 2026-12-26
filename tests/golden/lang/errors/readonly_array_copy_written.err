@@ -1,0 +1,8 @@
+readonly_array_copy_written.velt:15:
+this program assigns field `name`, which the other object would not see
+readonly_array_copy_written.velt:24:
+this program assigns field `title`, which the other object would not see
+readonly_array_copy_written.velt:35:
+this program assigns field `label`, which the other object would not see
+readonly_array_copy_written.velt:46:
+this program assigns field `text`, which the other object would not see

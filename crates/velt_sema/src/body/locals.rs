@@ -4,6 +4,7 @@ use velt_syntax::ast;
 
 use super::cast_narrowed::tested;
 use super::expr::index_locals::Held;
+use super::guard_views::view_facts;
 use super::narrow::literal_facts::{scope_known, Known};
 use super::narrow::Fact;
 
@@ -256,6 +257,10 @@ impl FnCx<'_, '_> {
             true => none.clone(),
             false => frame_narrowing(&self.outer[j], prev),
         };
+        if let Some(v) = view_facts(&self.outer[j], prev).filter(|_| !assigned) {
+            // What is left of an `unknown` that a type predicate narrowed.
+            narrowing.2 = Some(Known::As(self.left_of(v)));
+        }
         // A captured closure `const` is still that closure: a call through the capture fills
         // in its parameters' defaults (`FnCx::call_value`).
         let closure = self.outer[j].closure_consts.get(&prev).copied();
