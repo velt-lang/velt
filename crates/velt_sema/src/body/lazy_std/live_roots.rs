@@ -69,7 +69,8 @@ pub(crate) fn finish_kept(cx: &mut Ctx) {
     if cx.lazy.modules.is_empty() || !crate::body::lazy_std::lowers(cx) {
         return;
     }
-    let kept: Vec<DefId> = (0..cx.info.len())
+    // A finished unit's definitions are std's (`crate::units`), and reading one decodes it.
+    let kept: Vec<DefId> = (cx.unit_base as usize..cx.info.len())
         .filter(|&i| match &cx.info[i] {
             DefInfo::Global(g) => g.stored && cx.modules[g.module].is_dependency(),
             _ => false,
