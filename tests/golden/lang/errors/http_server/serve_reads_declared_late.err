@@ -1,0 +1,5 @@
+serve_reads_declared_late.velt:9:81: error: the handler reads `count`, which has no value yet when it is installed on the workers
+serve_reads_declared_late.velt:11:1: `count` is declared here, after the install
+serve_reads_declared_late.velt:9:17: the handler is installed on the workers here
+  = note: each worker copies the program's module variables at the install, and never sees one declared after it
+  = note: help: declare `count` above the install

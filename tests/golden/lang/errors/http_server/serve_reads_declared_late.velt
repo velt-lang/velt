@@ -6,7 +6,7 @@ function greeting(): string {
   return GREETING;
 }
 
-const s = await serve({ port: 0 }, async (req) => new Response(`${greeting()} ${count} ${s.port}`));
+const s = await serve({ port: 0 }, async (req) => new Response(`${greeting()} ${count}`));
 const GREETING = "hi".repeat(2);
 let count = [1, 2].length;
 await s.close();
