@@ -341,14 +341,15 @@ export class BigInt implements Comparable<BigInt> {
   /**
    * Digits in `radix` (2 to 36, 10 when absent), lowercase, with a leading `-` when negative.
    * A radix out of range is refused by `toStringRadix`, which `b.toString(r)` calls (sema):
-   * this one is also the hook `String(b)` calls, which can't throw. The radix is optional
-   * rather than defaulted, as a call through `any` passes `undefined`.
+   * this one is also the hook `String(b)` calls, which can't throw, and the method a call through
+   * `any` runs, where it stops the program. The radix is optional rather than defaulted, as a call
+   * through `any` passes `undefined`.
    */
   toString(radix?: i64): string {
     const r = radix ?? 10;
     const h = this.#handle;
     const a = limbsTake(h);
-    const digits = natToString(a, r < 2 || r > 36 ? 10 : r as u64);
+    const digits = natToString(a, r as u64);
     limbsLeave(a);
     return signOf(h) ? "-" + digits : digits;
   }

@@ -1,0 +1,31 @@
+forEach TypeError: number 1 is not a function
+forEach TypeError: string "s" is not a function
+forEach TypeError: boolean true is not a function
+forEach TypeError: object null is not a function
+forEach TypeError: undefined is not a function
+forEach TypeError: object is not a function
+forEach TypeError: object is not a function
+forEach TypeError: bigint is not a function
+forEach TypeError: symbol is not a function
+no callback TypeError: undefined is not a function
+map TypeError: number 1 is not a function
+flatMap TypeError: number 1 is not a function
+findLastIndex TypeError: string "s" is not a function
+reduce TypeError: number 1 is not a function
+reduce TypeError: Reduce of empty array with no initial value
+sort TypeError: The comparison function must be either a function or undefined: 1
+a map's TypeError: number 1 is not a function
+a set's TypeError: object is not a function
+matchAll TypeError: String.prototype.matchAll called with a non-global RegExp argument
+replaceAll TypeError: String.prototype.replaceAll called with a non-global RegExp argument
+includes TypeError: First argument to String.prototype.includes must not be a regular expression
+startsWith TypeError: First argument to String.prototype.startsWith must not be a regular expression
+a bigint's RangeError: toString() radix argument must be between 2 and 36
+a bigint's RangeError: toString() radix argument must be between 2 and 36
+a bigint's RangeError: toString() radix argument must be between 2 and 36
+a bigint's RangeError: toString() radix argument must be between 2 and 36
+1,2,3 1,2,3 1
+2,4,6 own 1 own 2
+axcaxc aycayc 2
+true true ff 255
+a 1

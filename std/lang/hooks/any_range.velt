@@ -35,6 +35,9 @@ function checkRange(v: any, method: i32, a: any): void {
   }
   const given = typeof a === "function" ? NaN : Number(a);
   const n = Number.isNaN(given) ? 0 : Math.trunc(given);
+  if (typeof v === "bigint" && method == TO_STRING && (n < 2 || n > 36)) {
+    throw new RangeError("toString() radix argument must be between 2 and 36");
+  }
   if (typeof v === "number") {
     if (method == TO_FIXED && (n < 0 || n > 100)) {
       throw new RangeError("toFixed() digits argument must be between 0 and 100");

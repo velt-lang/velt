@@ -52,8 +52,11 @@ function bitsPerDigit(radix: u64): u64 {
   return (radix & (radix - 1)) == 0 ? 63 - (radix.leadingZeros() as u64) : 0;
 }
 
-/** The digits of `a` in `radix` (2 to 36), lowercase, without a sign. */
+/** The digits of `a` in `radix`, lowercase, without a sign. Another radix than 2 to 36 stops the program. */
 export function natToString(a: u64[], radix: u64): string {
+  if (radix < 2 || radix > 36) {
+    panic("RangeError: toString() radix argument must be between 2 and 36");
+  }
   const n = a.length;
   if (n == 0) {
     return "0";
