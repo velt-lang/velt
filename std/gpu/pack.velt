@@ -1,0 +1,110 @@
+// velt/gpu (internal): several small numbers in one `u32`, the first in its lowest bits. In the text they
+// are the card's own functions, which are defined so.
+
+import { Vec2f, vec2f } from "velt/gpu/vec2f";
+import { Vec4f, vec4f } from "velt/gpu/vec4f";
+import { roundEven } from "velt/gpu/numbers";
+
+/** `x`, brought between `low` and 1, as so many steps of `most` in the bits of `mask`. */
+function steps(x: f32, low: f32, most: f32, mask: u32): u32 {
+  const n = Math.floor(0.5 + most * Math.min(1, Math.max(low, x)));
+  return ((n as i32) as u32) & mask;
+}
+
+/** The byte or the half of `p` from bit `at` on, of `bits`, as a number with a sign. */
+function signed(p: u32, at: u32, bits: u32): f32 {
+  return (((p << (32 - bits - at)) as i32) >> ((32 - bits) as i32)) as f32;
+}
+
+/** Four numbers from 0 to 1, a colour, in a byte each. */
+export function pack4x8unorm(v: Vec4f): u32 {
+  const low = steps(v.x, 0, 255, 0xff) | (steps(v.y, 0, 255, 0xff) << 8);
+  return low | (steps(v.z, 0, 255, 0xff) << 16) | (steps(v.w, 0, 255, 0xff) << 24);
+}
+
+/** Four numbers from -1 to 1 in a byte each. */
+export function pack4x8snorm(v: Vec4f): u32 {
+  const low = steps(v.x, -1, 127, 0xff) | (steps(v.y, -1, 127, 0xff) << 8);
+  return low | (steps(v.z, -1, 127, 0xff) << 16) | (steps(v.w, -1, 127, 0xff) << 24);
+}
+
+/** Two numbers from 0 to 1 in 16 bits each. */
+export function pack2x16unorm(v: Vec2f): u32 {
+  return steps(v.x, 0, 65535, 0xffff) | (steps(v.y, 0, 65535, 0xffff) << 16);
+}
+
+/** Two numbers from -1 to 1 in 16 bits each. */
+export function pack2x16snorm(v: Vec2f): u32 {
+  return steps(v.x, -1, 32767, 0xffff) | (steps(v.y, -1, 32767, 0xffff) << 16);
+}
+
+/**
+ * Two numbers as floats of 16 bits, the nearest there is. A graphics card may take the one on the other
+ * side, and gives any for a number above 65504, which is infinite here.
+ */
+export function pack2x16float(v: Vec2f): u32 {
+  return half(v.x) | (half(v.y) << 16);
+}
+
+/** What `pack4x8unorm` packed. */
+export function unpack4x8unorm(p: u32): Vec4f {
+  const v = vec4f(
+    (p & 0xff) as f32,
+    ((p >>> 8) & 0xff) as f32,
+    ((p >>> 16) & 0xff) as f32,
+    (p >>> 24) as f32,
+  );
+  return v / 255;
+}
+
+/** What `pack4x8snorm` packed. */
+export function unpack4x8snorm(p: u32): Vec4f {
+  const v = vec4f(signed(p, 0, 8), signed(p, 8, 8), signed(p, 16, 8), signed(p, 24, 8));
+  return (v / 127).max(-1);
+}
+
+/** What `pack2x16unorm` packed. */
+export function unpack2x16unorm(p: u32): Vec2f {
+  return vec2f((p & 0xffff) as f32, (p >>> 16) as f32) / 65535;
+}
+
+/** What `pack2x16snorm` packed. */
+export function unpack2x16snorm(p: u32): Vec2f {
+  return (vec2f(signed(p, 0, 16), signed(p, 16, 16)) / 32767).max(-1);
+}
+
+/** What `pack2x16float` packed. */
+export function unpack2x16float(p: u32): Vec2f {
+  return vec2f(whole(p & 0xffff), whole(p >>> 16));
+}
+
+/** The bits of `x` as a float of 16: a sign, five bits of an exponent and ten of the number. */
+function half(x: f32): u32 {
+  const sign: u32 = x < 0 || 1 / x < 0 ? 0x8000 : 0;
+  let y = Math.abs(x);
+  if (!(y < 65520)) {
+    return sign | (y >= 65520 ? 0x7c00 : 0x7e00);
+  }
+  // Below the least exponent, and with it, it is so many times 2 to the power of -24.
+  let exponent: u32 = 0;
+  while (y >= 0.0001220703125) {
+    y *= 0.5;
+    exponent += 1;
+  }
+  return sign | ((exponent << 10) + (roundEven(y * 16777216) as u32));
+}
+
+function whole(h: u32): f32 {
+  const exponent = (h >>> 10) & 31;
+  const rest = (h & 0x3ff) as f32;
+  let y: f32 = rest * 0.000000059604644775390625;
+  if (exponent == 31) {
+    y = (rest == 0 ? Infinity : NaN) as f32;
+  } else if (exponent > 0) {
+    y = 0.00006103515625 * (1 + rest / 1024);
+    for (let k: u32 = 1; k < exponent; k++) {
+      y *= 2;
+    }
+  }
+  return (h & 0x8000) == 0 ? y : -y;
+}

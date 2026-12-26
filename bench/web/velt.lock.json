@@ -1,8 +1,5 @@
 {
   "version": 1,
-  "allowNative": [
-    "postgres"
-  ],
   "packages": [
     {
       "name": "http-server",
@@ -10,9 +7,10 @@
       "source": "path+../../packages/http-server"
     },
     {
-      "name": "postgres",
+      "name": "velt/db/postgres",
       "version": "0.1.0",
-      "source": "path+../../packages/postgres"
+      "source": "git+https://github.com/velt-lang/db?rev=0bc367173d2a0242602618732e556b113332d5b4&path=packages/postgres&sparse=1#0bc367173d2a0242602618732e556b113332d5b4",
+      "checksum": "sha256:ca1bc018a12578b84ed961aaca7b531d5e7ae12789731d15e4673deeb969dc7d"
     }
   ]
 }

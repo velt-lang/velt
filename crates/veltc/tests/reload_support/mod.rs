@@ -19,6 +19,10 @@ mod job;
 /// first `--exe` build took over 30 s there.
 const TIMEOUT: Duration = Duration::from_secs(120);
 
+/// How long a request left running may wait: over a rebuild and the expectations before the one
+/// that releases it, each of which may take [`TIMEOUT`].
+const HELD: Duration = Duration::from_secs(4 * TIMEOUT.as_secs());
+
 /// Captured lines of both output streams, with the time each arrived.
 #[derive(Default)]
 struct Log {
@@ -319,14 +323,19 @@ fn capture(
 
 /// `GET path` on 127.0.0.1:`port`; the response body, or why there is none.
 pub fn get(port: u16, path: &str) -> Result<String, String> {
-    request(port, path).map_err(|e| format!("{:?}: {e}", e.kind()))
+    wait_for(port, path, TIMEOUT)
 }
 
-fn request(port: u16, path: &str) -> std::io::Result<String> {
+/// [`get`], waiting for the answer `limit` at most.
+fn wait_for(port: u16, path: &str, limit: Duration) -> Result<String, String> {
+    request(port, path, limit).map_err(|e| format!("{:?}: {e}", e.kind()))
+}
+
+fn request(port: u16, path: &str, limit: Duration) -> std::io::Result<String> {
     let mut stream = TcpStream::connect(("127.0.0.1", port))?;
     // A hang guard: a handler held across a reload (tests/reload/in_flight) answers once the
     // test releases it.
-    stream.set_read_timeout(Some(Duration::from_secs(60)))?;
+    stream.set_read_timeout(Some(limit))?;
     write!(
         stream,
         "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
@@ -347,7 +356,7 @@ impl Background {
     pub fn start(port: u16, path: &str) -> Background {
         let path = path.to_string();
         Background(std::thread::spawn(move || {
-            let body = get(port, &path);
+            let body = wait_for(port, &path, HELD);
             (Instant::now(), body)
         }))
     }
@@ -375,7 +384,7 @@ impl Probe {
         let (s, r) = (stop.clone(), refused.clone());
         let thread = std::thread::spawn(move || {
             while !s.load(Ordering::Relaxed) {
-                if let Err(e) = request(port, "/") {
+                if let Err(e) = request(port, "/", TIMEOUT) {
                     if e.kind() == std::io::ErrorKind::ConnectionRefused {
                         r.fetch_add(1, Ordering::Relaxed);
                     }

@@ -386,6 +386,8 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> Option<(ast::Expr, TyId)> {
         let sig = self.method_sig(t, prop, span)?;
+        // An optional method or `F | undefined` expects the function.
+        let exp = self.hint(exp);
         let expected = exp.and_then(|e| match self.cx.ty.kind(e) {
             TyKind::FnPtr { params, ret, .. } => Some((params.clone(), *ret)),
             _ => None,
@@ -671,6 +673,30 @@ fn bound_arrow(
         },
         span,
     )
+}
+
+/// `(#m0, …, #mn) => recv.prop(#m0, …, #mn)` of `n` parameters, the last one a rest parameter
+/// with `rest`.
+pub(crate) fn passing_arrow(
+    recv: ast::Expr,
+    prop: &ast::Ident,
+    (n, rest): (usize, bool),
+    span: Span,
+) -> ast::Expr {
+    let mut arrow = bound_arrow(recv, prop, n, &[], false, span);
+    if let (true, ast::ExprKind::Arrow { params, body, .. }) = (rest, &mut arrow.kind) {
+        if let Some(p) = params.last_mut() {
+            p.rest = true;
+        }
+        if let ast::ArrowBody::Expr(call) = body {
+            if let ast::ExprKind::Call { args, .. } = &mut call.kind {
+                if let Some(last) = args.pop() {
+                    args.push(synth(ast::ExprKind::Spread(Box::new(last)), span));
+                }
+            }
+        }
+    }
+    arrow
 }
 
 pub(super) fn strip_parens(e: &ast::Expr) -> &ast::Expr {

@@ -1,0 +1,34 @@
+// `main` awaits `report` in a loop and never ends: each round calls the function as it is now.
+import { serve } from "http-server";
+
+let mark = "new";
+let latest = "";
+
+async function report(): Promise<string> {
+  const out: string[] = [];
+  out.push("two");
+  await sleep(1);
+  return out.join();
+}
+
+async function more(): Promise<boolean> {
+  return latest.length < 100;
+}
+
+async function main(): Promise<void> {
+  const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    if (new URL(req.url).pathname == "/mark") {
+      mark = "kept";
+    }
+    return new Response(`${latest} ${mark}`);
+  });
+  console.log(`listening on ${server.port}`);
+  while (await more()) {
+    latest = "main " + await report();
+    await sleep(1);
+  }
+  latest = "ended";
+  await sleep(1000000000);
+}
+
+main();

@@ -1,0 +1,35 @@
+// Such calls on values made for them, many times: each is given back (#4186).
+// check: no leaks
+function mk(i: number): any {
+  return ["s" + i, "t" + i];
+}
+
+let n = 0;
+for (let i = 0; i < 200; i++) {
+  try {
+    n += mk(i).reduce((a: any, b: any) => a + b).length;
+    n += ("q" + i as any).repeat(i % 3 === 0 ? -1 : 2).length;
+  } catch (e) {
+    n += (e as Error).message.length;
+  }
+}
+console.log(n);
+const o: any = { a: { b: "deep" + 1 } };
+const k = "a";
+try {
+  console.log(o[k].b.repeat(n > 0 ? 2 : 1), o.a.b.padEnd(n > 0 ? 8 : 1, "-"));
+} catch (e) {
+  console.log("x");
+}
+try {
+  console.log(o.a.b.repeat(-n));
+} catch (e) {
+  console.log((e as Error).message);
+}
+const v: any = 12;
+try {
+  const s: string = v.toString(n > 0 ? 36 : 2);
+  console.log(s, v?.toFixed(n > 0 ? 1 : 0), o.zz?.toFixed(n));
+} catch (e) {
+  console.log("y");
+}

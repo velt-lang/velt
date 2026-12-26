@@ -290,17 +290,15 @@ impl FnCx<'_, '_> {
             let temps = self.call_temps.len();
             let fresh = self.cx.fresh_checks.len();
             call(self, k);
-            let first = self.cx.diags[diags..]
-                .iter()
-                .find(|d| d.is_error())
-                .map(|d| {
-                    let why = match d.notes.first() {
-                        Some(note) => format!("{} ({note})", d.message),
-                        None => d.message.clone(),
-                    };
-                    let at = d.labels.first().map_or(Span::DUMMY, |l| l.span);
-                    (why.replace(&sig_name(name, k), name), at)
-                });
+            // Not an error of a body the try checked on demand: that one is the other function's.
+            let first = mark.own_diags(self.cx).find(|d| d.is_error()).map(|d| {
+                let why = match d.notes.first() {
+                    Some(note) => format!("{} ({note})", d.message),
+                    None => d.message.clone(),
+                };
+                let at = d.labels.first().map_or(Span::DUMMY, |l| l.span);
+                (why.replace(&sig_name(name, k), name), at)
+            });
             let rebuilds = self.cx.rebuilds_tuple(fresh);
             mark.rollback(self.cx);
             self.cx.diags.truncate(diags);

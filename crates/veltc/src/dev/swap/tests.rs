@@ -347,7 +347,7 @@ const names: any = [[\"a\", \"b\"], [\"c\"]];",
     let (first, seed) = lower(velt_vir::CountedSeed::default());
     let (second, again) = lower(seed.clone());
     assert_eq!(again, seed);
-    let by_content = super::warm_harness::by_content;
+    let by_content = super::compare::by_content;
     assert!(by_content(&first) == by_content(&second), "another program");
 }
 
@@ -374,6 +374,54 @@ fn a_dev_build_keeps_its_check_when_asked() {
     let mut sess = Session::new();
     driver::compile_for_jit(&mut sess, &opts).unwrap_or_else(|e| panic!("{e:?}"));
     assert!(sess.kept.is_none());
+}
+
+/// A build that keeps its check gives the program of one that doesn't: the key orders of objects
+/// written through `any` (a word in each object) and the generic methods called through `any` were
+/// left out of it, so `velt dev -v` ran another program than `velt run`.
+#[test]
+fn a_build_that_keeps_its_check_is_the_same_program() {
+    let lang = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/lang");
+    for name in ["copy_moved_local", "any_generic_methods"] {
+        let build = |keep: bool| {
+            let mut sess = Session::new();
+            sess.keep_check = keep;
+            // The optimizer rounds what the calls tell of a parameter then, in both.
+            sess.keep_lowering = true;
+            sess.counted_seed = Some(velt_vir::CountedSeed::default());
+            let opts = BuildOptions {
+                input: lang.join(format!("{name}.velt")),
+                ..BuildOptions::default()
+            };
+            let p = driver::compile_for_jit(&mut sess, &opts).unwrap_or_else(|e| panic!("{e:?}"));
+            assert_eq!(sess.kept.is_some(), keep, "{name}");
+            super::compare::by_content(&p.to_string())
+        };
+        assert!(build(true) == build(false), "{name}: another program");
+    }
+}
+
+/// An edit that gives objects a key order of their own, by the program's first write of an
+/// optional field through `any`, is checked cold: generated code has read the orders.
+#[test]
+fn an_edit_that_changes_the_key_orders_reloads_cold() {
+    const MAIN: &str = "interface Item { id: number; note?: string; }
+interface Other { nope: string; }
+function mark(x: any): void {
+  x.nope = \"written\";
+}
+function main() {
+  const o: Other = { nope: \"o\" };
+  const a: Item = { id: 1 };
+  const all: any[] = [o, a];
+  mark(all[0]);
+  console.log(Object.keys(a).join(), o.nope);
+}
+";
+    let edited = MAIN.replace("x.nope =", "x.note =");
+    let (warm, _) = warm_reload(&[("main.velt", MAIN)], &[("main.velt", &edited)]);
+    let why = warm.expect_err("a warm reload with other key orders");
+    assert!(why.contains("key orders"), "{why}");
 }
 
 /// A version built cold and kept, then a reload of `edited` from its kept check: the program,
@@ -456,8 +504,8 @@ fn warm_reload(
         },
         None => Err(warm.warm_refused.take().unwrap_or_default()),
     };
-    let cold = super::warm_harness::by_content(&cold.to_string());
-    let warm = warm.map(|w| super::warm_harness::by_content(&w));
+    let cold = super::compare::by_content(&cold.to_string());
+    let warm = warm.map(|w| super::compare::by_content(&w));
     if let (Ok(w), Some(dir)) = (&warm, std::env::var_os("VELT_SPLICE_DUMP")) {
         if *w != cold {
             let dir = PathBuf::from(dir);
@@ -591,10 +639,11 @@ function other(): number { return 1; }
     }
 }
 
-/// Warm reloads are off unless asked for with `VELT_DEV_WARM=1` (#3822).
+/// Warm reloads are on unless `VELT_DEV_WARM` turns them off.
 #[test]
-fn warm_reloads_are_off_unless_turned_on() {
-    if std::env::var_os("VELT_DEV_WARM").is_none() {
-        assert!(!super::warm_enabled());
-    }
+fn warm_reloads_are_on_unless_turned_off() {
+    assert!(super::warm_by(None));
+    assert!(super::warm_by(Some("1")));
+    assert!(!super::warm_by(Some("off")));
+    assert!(!super::warm_by(Some("0")));
 }

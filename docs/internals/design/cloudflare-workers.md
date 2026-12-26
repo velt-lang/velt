@@ -261,10 +261,11 @@ declared in `src/host.velt`), and needs no compiler or runtime support.
   as `HostRef`s, released when dropped. A Durable Object id crosses as its hex string, and a stub
   is its namespace and id; the host gets the stub again for each `fetch`.
 - **D1's rows.** The host writes a result as one binary frame (meta as JSON, column names, tagged
-  cells: null, i64, f64, text, blob, bool, JSON text), which `D1Rows` reads as a velt/db
-  `RowSource`; rows are filled with the same fields, conversions and `RowError`s as every Velt
-  driver's. A frame rather than the rows' JSON text, because JSON cannot tell a BLOB from an
-  array. Parameters (`string | number | bool | null | u8[]`) cross in the same frames.
+  cells: null, i64, f64, text, blob, bool, JSON text), which `D1Rows` reads; a
+  generator of the package's own (`src/rows/generate/`) writes the code that fills a row type from
+  the cells, and a row that does not fit throws its `RowError`. A frame rather than the rows' JSON
+  text, because JSON cannot tell a BLOB from an array. Parameters (`string | number | bool | null |
+  u8[]`) cross in the same frames.
 - **Errors.** Async functions reject with what Cloudflare threw (its `name` is the `IoError`'s
   code). The one synchronous function that can fail (making a Durable Object id) never throws,
   since a throw from a host function ends the instance: it records the failure, which Velt
@@ -358,9 +359,6 @@ text and a JSON handler, 0.17-0.27 ms (budget 2 ms, a fifth of the Free plan's 1
 
 ## Limitations
 
-- `packages/cloudflare` fills D1 rows with its own decoder rather than velt/db's `readRows`,
-  whose by-column path calls runtime functions the wasm runtime lacks
-  ([#2121](https://github.com/velt-lang/velt/issues/2121)); the results are the same.
 - `velt run` cannot run a `--host` build.
 
 ## Not yet implemented

@@ -305,6 +305,7 @@ impl FnCx<'_, '_> {
         if self.dropped_rest_value(inner.ty, target, span) {
             return self.error_expr(span);
         }
+        let inner = self.unknown_promise_operand(inner, target);
         // `v as Promise<T>` of a dynamic `v` may reject with anything (any_promise_cast.rs).
         let open = open && self.cx.dynamic(inner.ty).is_some();
         let target = match open {
@@ -344,6 +345,9 @@ impl FnCx<'_, '_> {
                 .unwrap_or_else(|h| self.cast_error(h, target, span)),
         };
         self.note_view_cast(&h);
+        if let Some(site) = site {
+            self.cx.note_cast_site(h.span, site);
+        }
         // The cast's own span, which names the site a `push` argument is stored into
         // (`throws::promise_sites`): its rejections go there.
         match open {

@@ -22,9 +22,12 @@ impl Parser<'_> {
         self.static_blocks += 1;
         self.bump(); // static
         let body = self.parse_member_body(false)?;
-        for r in returns(&body.stmts) {
+        for r in own_returns(&body.stmts) {
             // TS18041; a SyntaxError in JavaScript.
-            self.error("a `return` cannot be used inside a class static block", r);
+            self.error(
+                "a `return` cannot be used inside a class static block",
+                r.span,
+            );
         }
         let span = self.span_from(lo);
         let void = TypeExpr {
@@ -58,6 +61,7 @@ impl Parser<'_> {
             readonly: false,
             optional: false,
             is_private: false,
+            is_protected: false,
             is_static: true,
             decorators: vec![],
             declared_only: false,
@@ -66,8 +70,8 @@ impl Parser<'_> {
     }
 }
 
-/// The spans of the `return` statements of `stmts` (not inside a nested function or class).
-fn returns(stmts: &[Stmt]) -> Vec<velt_common::Span> {
+/// The `return` statements of `stmts` (not those inside a nested function or class).
+pub fn own_returns(stmts: &[Stmt]) -> Vec<&Stmt> {
     let mut out = vec![];
     for s in stmts {
         returns_in(s, &mut out);
@@ -75,14 +79,14 @@ fn returns(stmts: &[Stmt]) -> Vec<velt_common::Span> {
     out
 }
 
-fn returns_in(s: &Stmt, out: &mut Vec<velt_common::Span>) {
-    let block = |b: &Block, out: &mut Vec<velt_common::Span>| {
+fn returns_in<'a>(s: &'a Stmt, out: &mut Vec<&'a Stmt>) {
+    let block = |b: &'a Block, out: &mut Vec<&'a Stmt>| {
         for s in &b.stmts {
             returns_in(s, out);
         }
     };
     match &s.kind {
-        StmtKind::Return(_) => out.push(s.span),
+        StmtKind::Return(_) => out.push(s),
         StmtKind::If { then, els, .. } => {
             block(then, out);
             if let Some(e) = els {
