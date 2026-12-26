@@ -366,17 +366,12 @@ fn mark_generated(cx: &mut Ctx) -> bool {
 /// the first walks) has only those of the std it links, so it gives the program's.
 fn mark_slots(cx: &mut Ctx, of: &[bool]) {
     let in_of = |m: usize| of.get(m).copied().unwrap_or(true);
-    let base = program_base(cx);
-    let own = cx.module_slots.iter().filter(|d| d.0 >= base);
-    // A slot made for a value of std's (`Objects::class_values`) is in a std module though the
-    // program's code made it: live with the code that reads it.
-    let value = |d: &DefId| cx.objects.class_values.iter().any(|(_, g)| g == d);
     // Lowering initializes a slot whether or not code reads it: a check nothing lowers has std's
     // where its code reads them (`roots::seed`), and in the set the walk gives (`add_slots`).
     let lowers = crate::body::lazy_std::lowers(cx);
     let slots = cx.unit_sums.slots.iter().filter(|_| lowers);
     let mut found: Vec<DefId> = slots
-        .chain(own.filter(|d| !value(d)))
+        .chain(own_slots(cx))
         .filter(|&&d| cx.global(d).is_some_and(|g| in_of(g.module)))
         .copied()
         .collect();
@@ -393,6 +388,25 @@ fn mark_slots(cx: &mut Ctx, of: &[bool]) {
     }
 }
 
+/// The slots of the program's own modules (`Ctx::module_slots`), as [`mark_slots`] has them. One
+/// made for a value of std's (`Objects::class_values`) is in a std module though the program's code
+/// made it: live with the code that reads it.
+fn own_slots<'a>(cx: &'a Ctx) -> impl Iterator<Item = &'a DefId> {
+    let base = program_base(cx);
+    let value = |d: &DefId| cx.objects.class_values.iter().any(|(_, g)| g == d);
+    (cx.module_slots.iter()).filter(move |d| d.0 >= base && !value(d))
+}
+
+/// Does `set`, the answer kept of the last walk, lack a slot of a module the program loads? The
+/// slots are told after the first walks, and one no code reads, which is initialized all the same,
+/// is live from then on, with what its initializer reaches.
+fn slots_told(cx: &Ctx, set: &FxHashSet<DefId>) -> bool {
+    let walked = cx.units_walk.state.as_ref();
+    let loaded =
+        |m: usize| walked.is_none_or(|w| w.lazy.live.units_loaded.get(m).copied().unwrap_or(true));
+    own_slots(cx).any(|d| !set.contains(d) && cx.global(*d).is_some_and(|g| loaded(g.module)))
+}
+
 /// What lazy std would have checked of std's unit for this program
 /// ([`walk_units_program`]), for the analyses whose answer depends on the std code a program
 /// has (lazy std's: the code it checked), leaving the check's state as it was.
@@ -406,7 +420,7 @@ pub(crate) fn units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {
     let sizes = (cx.defs.len(), cx.info.len());
     let now = facts::now(cx);
     if let Some((defs, info, set)) = &cx.lazy.units_live_memo {
-        if (*defs, *info) == sizes && cx.units_walk.facts == now {
+        if (*defs, *info) == sizes && cx.units_walk.facts == now && !slots_told(cx, set) {
             let set = set.clone();
             if walk_check() {
                 check_kept(cx, &set);
