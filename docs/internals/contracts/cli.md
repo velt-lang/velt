@@ -960,7 +960,7 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   bodies with it ([lazy std](../design/lazy-std.md)). A std that doesn't check is an error, exit 1.
 - `cache std-unit --out <dir>` (additive; for packaging a release, not in `velt help`): checks std as
   a unit of its own and writes it to `<dir>`, a toolchain's `lib/std-unit`, under this `velt`'s
-  version line, the target's conditions and the contents of std's files, removing one that was there;
+  version line and length, the target's conditions and the contents of std's files, removing one that was there;
   then `velt: wrote std's unit to <dir>` on stderr. No unit is an error, exit 1. An installed `velt`
   whose build cache has no unit of `<prefix>/std` as it is reads this one in place, wherever a check
   or build looks for std's unit (not with the build cache off). `cache warm` then makes none.

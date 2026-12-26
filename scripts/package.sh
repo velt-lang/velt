@@ -132,7 +132,8 @@ if [ -d "$std_dir" ]; then
     # std's parsed files (velt_loader std_snapshot.rs), so that a first build does not parse std.
     env -u VELT_STD VELT_BUILD_CACHE=off "$out/bin/veltc" cache std-snapshot --out "$out/lib/std-snapshot"
     # std checked as a unit of its own (veltc driver/units_key.rs), so that a first check or build
-    # does not check std. It fails where no unit comes out.
+    # does not check std. It fails where no unit comes out. Its key has the length of the executable:
+    # what changes that (signing, `strip`) has to come before this.
     env -u VELT_STD VELT_BUILD_CACHE=off "$out/bin/veltc" cache std-unit --out "$out/lib/std-unit"
 else
     echo "error: no std sources at $std_dir (pass --std-dir)" >&2

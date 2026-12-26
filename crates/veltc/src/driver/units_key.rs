@@ -13,7 +13,7 @@ const SHIP: &str = "VELT_UNITS_SHIP";
 
 /// The directory an installed `velt` carries std's unit in: `<prefix>/lib/std-unit`, when the
 /// running `velt` is `<prefix>/bin/velt` and its std `<prefix>/std`. What it holds is kept under
-/// the compiler's version in place of its identity, as an install may change the executable's time.
+/// [`installed_identity`] in place of the compiler's, as an install may change the executable's time.
 /// Not asked with the build cache off, as no unit is then, nor by a check that makes a unit.
 fn shipped_dir() -> Option<PathBuf> {
     if all_std::making() || all_std::units_dir().is_none() {
@@ -27,6 +27,15 @@ fn shipped_dir() -> Option<PathBuf> {
     let own_std = loader::std_root()? == prefix.join("std");
     let dir = prefix.join(SHIPPED);
     (own_std && dir.is_dir()).then_some(dir)
+}
+
+/// The compiler as a toolchain's unit names it, the same on every machine: its version, and its
+/// executable's length, as one built from changed sources has its commit's version line.
+fn installed_identity() -> velt_build_cache::Key {
+    let exe = std::env::current_exe().and_then(std::fs::metadata);
+    let len = exe.map_or(0, |m| m.len());
+    let version = crate::build_cache::version_identity();
+    velt_build_cache::Key::of(&[&version.0, &len.to_le_bytes()])
 }
 
 /// Is a unit of std on disk for any key: in the directory of units, or the toolchain's?
@@ -66,8 +75,8 @@ pub(crate) fn ship(out: &Path) -> std::io::Result<(&'static str, &'static str)> 
 /// same key. Found once per session.
 ///
 /// Where the directory of units has none for that key and the toolchain has one for this std
-/// ([`shipped_dir`]), the key is the toolchain's: the same, with the compiler's version in place of
-/// its identity.
+/// ([`shipped_dir`]), the key is the toolchain's: the same, with [`installed_identity`] in place of
+/// the compiler's.
 pub(super) fn units_std_key(
     sess: &mut Session,
     scope: &CheckScope,
@@ -90,13 +99,13 @@ pub(super) fn units_std_key(
         Some(_) if !ship => HashMemo::open(),
         _ => HashMemo::in_dir(None),
     };
-    let version = crate::build_cache::version_identity();
+    let installed = installed_identity();
     let mut h = Keys::new();
     h.own.part(&match ship {
-        true => version.0,
+        true => installed.0,
         false => crate::build_cache::compiler_identity().0,
     });
-    h.shipped.part(&version.0);
+    h.shipped.part(&installed.0);
     let conditions = loaded.state.conditions();
     h.part(&conditions.len().to_le_bytes());
     for condition in conditions {

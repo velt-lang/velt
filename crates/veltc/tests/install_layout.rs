@@ -690,9 +690,13 @@ fn an_installed_toolchain_s_std_unit_serves_the_first_check() {
             at += i + version.len();
         }
         assert!(at > 0, "no version in the executable");
-        std::fs::write(&exe, &other).unwrap();
-        let (o, err, loaded) = fresh(&["check", "a.velt"], "always");
-        assert!(o.status.success() && !loaded, "{err}");
+        // Or one of the same version, built from other sources.
+        let longer = [&own[..], b"0"].concat();
+        for bytes in [other, longer] {
+            std::fs::write(&exe, &bytes).unwrap();
+            let (o, err, loaded) = fresh(&["check", "a.velt"], "always");
+            assert!(o.status.success() && !loaded, "{err}");
+        }
         std::fs::write(&exe, &own).unwrap();
     }
 
