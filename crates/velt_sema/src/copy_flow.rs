@@ -50,6 +50,44 @@ impl CopyIndex {
         CopyIndex(at)
     }
 
+    /// Where the constructors of each class have the instance: their `this`, and the heap where a
+    /// field's initializer has or gives it to a function, which may keep it. Nothing where no instance is asked about.
+    fn this_of(&self, cx: &Ctx) -> FxHashMap<DefId, Vec<Store>> {
+        let mut out: FxHashMap<DefId, Vec<Store>> = FxHashMap::default();
+        let made = self.0.keys().filter_map(|k| Some(cx.class_of(k.1)?.0));
+        for class in made {
+            if out.contains_key(&class) {
+                continue;
+            }
+            let mut stores = vec![];
+            let mut at = Some(class);
+            while let Some(d) = at {
+                let Some(a) = cx.adt(d) else { break };
+                if let Some((c, Some(Def::Fn(f)))) = a.ctor.map(|c| (c, &cx.defs[c.0 as usize])) {
+                    let this = f.body.locals.iter().position(|l| l.name == "this");
+                    stores.extend(this.map(|i| Store::Local(c, LocalId(i as u32))));
+                }
+                let mut keeps = false;
+                for e in crate::inst_sites::inits_of(&cx.info[d.0 as usize]) {
+                    // Its only variable is `this`.
+                    visit::exprs_in(e, &mut |x| {
+                        keeps |= match &x.kind {
+                            E::Closure(_) => true,
+                            E::Call { args, .. } => {
+                                (args.iter()).any(|a| matches!(a.kind, E::Local(..)))
+                            }
+                            _ => false,
+                        }
+                    });
+                }
+                stores.extend(keeps.then_some(Store::Heap));
+                at = a.base.and_then(|b| Some(cx.class_of(b)?.0));
+            }
+            out.insert(class, stores);
+        }
+        out
+    }
+
     /// Which copy the object literal `e` builds: a conversion's, or a literal that loses a field of
     /// its spread (`Copy::literal`).
     fn of(&self, e: &Expr) -> Option<u32> {
@@ -97,6 +135,12 @@ fn collect_sources(f: DefId, e: &Expr, copies: &CopyIndex, out: &mut Vec<Store>)
             callee: Callee::Def(d, _),
             ..
         } => add(Store::Ret(*d), out),
+        // An instance made here, where it is asked about (`Objects`).
+        E::New { .. } => {
+            if let Some(i) = copies.of(e) {
+                add(Store::Copy(i), out);
+            }
+        }
         // A deep copy is a new object.
         E::Call {
             callee: Callee::Intrinsic(Intrinsic::Clone),
@@ -273,15 +317,32 @@ struct Edges<'a> {
     key_readers: &'a [(DefId, bool)],
     /// [`proxy_readers`]: a call takes no copy.
     proxy_readers: &'a [DefId],
+    /// The places of values that are only looked at (`Objects`).
+    looks: &'a FxHashSet<Span>,
+    /// Where the constructors of a class have the instance they run for, by the class.
+    this: &'a FxHashMap<DefId, Vec<Store>>,
     to: FxHashMap<Store, Vec<Store>>,
 }
 
 impl Edges<'_> {
     fn flow(&mut self, from: &Expr, to: Store) {
+        if self.looks.contains(&from.span) {
+            return;
+        }
         for s in sources(self.f, from, self.copies) {
             let v = self.to.entry(s).or_default();
             if !v.contains(&to) {
                 v.push(to);
+            }
+        }
+    }
+
+    /// The new instance `e` is the `this` of the constructors that run for it.
+    fn made(&mut self, e: &Expr) {
+        let E::New { def, .. } = &e.kind else { return };
+        for s in sources(self.f, e, self.copies) {
+            for &this in self.this.get(def).into_iter().flatten() {
+                self.link(s, this);
             }
         }
     }
@@ -389,6 +450,10 @@ impl Visit for Edges<'_> {
                 (args.iter().skip(1)).for_each(|a| self.flow(a, Store::Heap))
             }
             E::Call { args, .. } => args.iter().for_each(|a| self.flow(a, Store::Heap)),
+            E::New { args: xs, .. } if self.copies.of(e).is_some() => {
+                xs.iter().for_each(|x| self.flow(x, Store::Heap));
+                self.made(e);
+            }
             E::AdtLit {
                 fields: xs,
                 converted: Conversion::No,
@@ -412,6 +477,79 @@ impl Visit for Edges<'_> {
     }
 }
 
+/// The flow edges of the program, with the copies at `copies` (`CopyFlow::new`): the possible
+/// destinations of each store. `looks`: the places of values that are only looked at.
+fn graph(cx: &mut Ctx, index: &CopyIndex, looks: &FxHashSet<Span>) -> FxHashMap<Store, Vec<Store>> {
+    let mut params: FxHashMap<DefId, Vec<LocalId>> = FxHashMap::default();
+    let mut captures: Vec<(DefId, LocalId, LocalId)> = vec![];
+    for (i, d) in cx.defs.iter().enumerate() {
+        if let Some(Def::Fn(f)) = d {
+            let d = DefId(i as u32);
+            params.insert(d, f.params.iter().map(|p| p.local).collect());
+            captures.extend(f.captures.iter().map(|c| (d, c.outer, c.inner)));
+        }
+    }
+    let key_readers = key_readers(cx);
+    let proxy_readers = proxy_readers(cx);
+    let this = index.this_of(cx);
+    let mut edges = Edges {
+        f: GLOBAL,
+        copies: index,
+        params: &params,
+        key_readers: &key_readers,
+        proxy_readers: &proxy_readers,
+        looks,
+        this: &this,
+        to: FxHashMap::default(),
+    };
+    for (i, d) in cx.defs.iter().enumerate() {
+        if let Some(Def::Fn(f)) = d {
+            edges.f = DefId(i as u32);
+            visit::block(&f.body.block, &mut edges);
+            if let Some(v) = &f.body.block.value {
+                edges.flow(v, Store::Ret(edges.f));
+            }
+        }
+    }
+    // Methods may be called virtually or through an interface.
+    for (i, d) in cx.defs.iter().enumerate() {
+        if let Some(Def::Fn(f)) = d {
+            if f.self_ty.is_some() {
+                edges.called_anywhere(DefId(i as u32));
+                edges.f = GLOBAL;
+                edges.defaults(cx, DefId(i as u32));
+            }
+        }
+    }
+    edges.f = GLOBAL;
+    for e in cx.info.iter().flat_map(crate::inst_sites::inits_of) {
+        visit::expr(e, &mut edges);
+        edges.flow(e, Store::Heap);
+    }
+    // A closure's captures are its enclosing function's variables: both ways. The
+    // enclosing function is found from the closure expression.
+    let mut outer: FxHashMap<DefId, DefId> = FxHashMap::default();
+    for (i, d) in cx.defs.iter().enumerate() {
+        if let Some(Def::Fn(f)) = d {
+            visit::exprs(&f.body.block, &mut |e: &Expr| {
+                if let E::Closure(c) = e.kind {
+                    outer.insert(c, DefId(i as u32));
+                }
+            });
+        }
+    }
+    for (c, o, inner) in captures {
+        match outer.get(&c) {
+            Some(&f) => {
+                edges.link(Store::Local(f, o), Store::Local(c, inner));
+                edges.link(Store::Local(c, inner), Store::Local(f, o));
+            }
+            None => edges.link(Store::Heap, Store::Local(c, inner)),
+        }
+    }
+    edges.to
+}
+
 /// Where each copy may go.
 pub(crate) struct CopyFlow {
     /// The stores each copy reaches (`None`: the heap among them).
@@ -422,72 +560,8 @@ impl CopyFlow {
     /// Build the flow for the copies at `copies` (span and converted-to type, in
     /// `Copies::copies` order).
     pub(crate) fn new(cx: &mut Ctx, copies: &[(Span, TyId)]) -> CopyFlow {
-        let mut params: FxHashMap<DefId, Vec<LocalId>> = FxHashMap::default();
-        let mut captures: Vec<(DefId, LocalId, LocalId)> = vec![];
-        for (i, d) in cx.defs.iter().enumerate() {
-            if let Some(Def::Fn(f)) = d {
-                let d = DefId(i as u32);
-                params.insert(d, f.params.iter().map(|p| p.local).collect());
-                captures.extend(f.captures.iter().map(|c| (d, c.outer, c.inner)));
-            }
-        }
-        let key_readers = key_readers(cx);
-        let proxy_readers = proxy_readers(cx);
         let index = CopyIndex::new(copies.iter().copied());
-        let mut edges = Edges {
-            f: GLOBAL,
-            copies: &index,
-            params: &params,
-            key_readers: &key_readers,
-            proxy_readers: &proxy_readers,
-            to: FxHashMap::default(),
-        };
-        for (i, d) in cx.defs.iter().enumerate() {
-            if let Some(Def::Fn(f)) = d {
-                edges.f = DefId(i as u32);
-                visit::block(&f.body.block, &mut edges);
-                if let Some(v) = &f.body.block.value {
-                    edges.flow(v, Store::Ret(edges.f));
-                }
-            }
-        }
-        // Methods may be called virtually or through an interface.
-        for (i, d) in cx.defs.iter().enumerate() {
-            if let Some(Def::Fn(f)) = d {
-                if f.self_ty.is_some() {
-                    edges.called_anywhere(DefId(i as u32));
-                    edges.f = GLOBAL;
-                    edges.defaults(cx, DefId(i as u32));
-                }
-            }
-        }
-        edges.f = GLOBAL;
-        for e in cx.info.iter().flat_map(crate::inst_sites::inits_of) {
-            visit::expr(e, &mut edges);
-            edges.flow(e, Store::Heap);
-        }
-        // A closure's captures are its enclosing function's variables: both ways. The
-        // enclosing function is found from the closure expression.
-        let mut outer: FxHashMap<DefId, DefId> = FxHashMap::default();
-        for (i, d) in cx.defs.iter().enumerate() {
-            if let Some(Def::Fn(f)) = d {
-                visit::exprs(&f.body.block, &mut |e: &Expr| {
-                    if let E::Closure(c) = e.kind {
-                        outer.insert(c, DefId(i as u32));
-                    }
-                });
-            }
-        }
-        for (c, o, inner) in captures {
-            match outer.get(&c) {
-                Some(&f) => {
-                    edges.link(Store::Local(f, o), Store::Local(c, inner));
-                    edges.link(Store::Local(c, inner), Store::Local(f, o));
-                }
-                None => edges.link(Store::Heap, Store::Local(c, inner)),
-            }
-        }
-        let to = edges.to;
+        let to = graph(cx, &index, &FxHashSet::default());
         let reach = (0..copies.len() as u32)
             .map(|i| {
                 let mut seen: FxHashSet<Store> = FxHashSet::default();
@@ -518,6 +592,41 @@ impl CopyFlow {
             Some(Some(r)) => srcs.iter().any(|s| r.contains(s)),
             _ => true,
         }
+    }
+}
+
+/// Which values may be one object: the flow followed back from each.
+pub(crate) struct Objects {
+    /// The object literals and instances of the program's own code.
+    pub(crate) made: CopyIndex,
+    /// The stores each one may get its value from.
+    from: FxHashMap<Store, Vec<Store>>,
+}
+
+impl Objects {
+    /// `made`: the span and the type of each object made. `looks`: the places of the values that the
+    /// program only looks at, which keep none (`console.log(x)`).
+    pub(crate) fn new(cx: &mut Ctx, made: &[(Span, TyId)], looks: &FxHashSet<Span>) -> Objects {
+        let made = CopyIndex::new(made.iter().copied());
+        let mut from: FxHashMap<Store, Vec<Store>> = FxHashMap::default();
+        for (s, to) in graph(cx, &made, looks) {
+            for t in to {
+                from.entry(t).or_default().push(s);
+            }
+        }
+        Objects { made, from }
+    }
+
+    /// Every store a value from `srcs` may have been in.
+    pub(crate) fn origins(&self, srcs: &[Store]) -> FxHashSet<Store> {
+        let mut seen: FxHashSet<Store> = FxHashSet::default();
+        let mut work = srcs.to_vec();
+        while let Some(s) = work.pop() {
+            if seen.insert(s) {
+                work.extend(self.from.get(&s).into_iter().flatten().copied());
+            }
+        }
+        seen
     }
 }
 

@@ -1,0 +1,120 @@
+// check: no leaks
+// A write that an object held as `any` can't hold (`o.name = null` of a class's `name: string`) stops
+// only where the program could see that it is lost: not for a look at another object of the same
+// type, nor for one before the write. Node, whose objects hold anything, prints the same.
+
+// Another literal of the type.
+type Row = { name: string | null };
+
+function clear(row: Row): boolean {
+  row.name = null;
+  return row.name === null;
+}
+
+const kept = { name: "a" };
+const other = { name: "c" };
+console.log(clear(other as any), kept.name);
+
+// Another instance of the class, looked at whole.
+type Tag = { tag: string | null };
+
+class P {
+  tag = "p";
+  k = 1;
+}
+
+function untag(t: Tag): boolean {
+  t.tag = null;
+  return t.tag === null;
+}
+
+const p = new P();
+console.log(untag(new P() as any), p.tag, JSON.stringify(p));
+
+// Those in a list are converted, the last one never is.
+type Opt = { n: number; text: string | null };
+
+class R {
+  n = 1;
+  text = "r";
+  constructor(n: number) {
+    this.n = n;
+  }
+}
+
+const list: any[] = [];
+for (let i = 0; i < 3; i++) {
+  list.push(new R(i));
+}
+let texts = "";
+for (const x of list) {
+  const o = x as Opt;
+  texts += o.text;
+  if (o.n > 1) {
+    o.text = null;
+  }
+}
+const last = new R(7);
+console.log(texts, last.text, last);
+
+// Each is read before any is written.
+type Item = { id: number; label: string | null };
+
+class I {
+  id = 1;
+  label = "i";
+  constructor(id: number) {
+    this.id = id;
+  }
+}
+
+const items: I[] = [new I(1), new I(2)];
+let labels = "";
+for (const i of items) {
+  labels += i.label;
+}
+for (const i of items) {
+  const o = i as any as Item;
+  if (o.id > 1) {
+    o.label = null;
+  }
+}
+console.log(labels, items.length);
+
+// A field that holds an instance, beside a cast of another object that gives the program views.
+type Small = { a: { n: number } };
+
+class In {
+  n = 1;
+  k = 2;
+}
+
+class Out {
+  a = new In();
+  z = 1;
+}
+
+function write(s: Small): number {
+  s.a = { n: 5 };
+  return s.a.n;
+}
+
+function given(x: any): number {
+  return write(x);
+}
+
+const out = new Out();
+const z = (out as any) as { z: number };
+z.z = 4;
+console.log(given(new Out()), out.a.n, out.z);
+
+// The names of the keys are those of the copy.
+class K {
+  a = "a";
+  b = 1;
+}
+
+const keyed = new K();
+const wideKeyed = (keyed as any) as { a: string | null; b: number };
+wideKeyed.a = null;
+console.log(Object.keys(keyed).join(), wideKeyed.a);

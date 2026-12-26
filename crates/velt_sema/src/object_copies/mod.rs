@@ -330,6 +330,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         cx.note_looked(&seen);
         cx.note_written_records(&record_writes, &writes);
         cx.note_uncopied();
+        cx.note_any_reads(&seen, &in_keys, &writes);
         if !cx.object_impls.views.elements.is_empty()
             || !crate::element_flow::rows_targets(cx).is_empty()
         {

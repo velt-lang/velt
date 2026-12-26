@@ -34,6 +34,11 @@ impl Tested {
         tested
     }
 
+    /// The object's field `name` holds anything in the next round (view_refusal/open_fields.rs).
+    pub(super) fn leave(&mut self, pair: (TyId, TyId), name: &str) {
+        self.here.retain(|t| (t.0, t.1) != pair || t.2 != name);
+    }
+
     /// The pair is looked at: a view, or not.
     pub(super) fn end(&mut self, accepted: bool) {
         self.on = false;
