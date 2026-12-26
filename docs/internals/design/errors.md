@@ -28,9 +28,10 @@ try {
 - **`throw`** takes an `Error`. Another type is a compile error in a `.velt` file. In a `.ts` file,
   and for a value of type `any` or `unknown`, every value can be thrown.
 - **`catch (e)`** gives an `Error`. A member `Error` doesn't have is a compile error whose note names
-  the classes of the program that have it. A test that only another value could pass
-  (`typeof e === "string"`) is an error where Node would answer otherwise, and a warning where it
-  answers the same.
+  the classes of the program that have it. A test whose answer is known for an `Error` (`if (e)`,
+  `e === null`, `typeof e === "string"`, `switch (typeof e)`) compiles with a warning and gives the
+  answer of the thrown value, as in Node. What takes `e` for another type (`e === "busy"`,
+  `const s: string = e`) is a compile error.
 - **`catch (e: unknown)`** and **`catch (e: any)`**, and every `catch (e)` in a `.ts` file, give the
   value that was thrown, as in JavaScript.
 - **`throws A | B`** after a function is a check of its own body: what it throws itself, and what the
