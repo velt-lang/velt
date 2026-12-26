@@ -1,12 +1,9 @@
 // http-server (internal): `maxConnections`, the most connections a server has open at once.
 
 import { TcpStream } from "velt/net";
-import { InTurn } from "./in_turn";
 
 /** How often the server looks which connections it gave away have ended, at the most (ms). */
 const LOOK_MS = 100;
-/** How many of them it looks at for each connection it would refuse meanwhile. */
-const LOOK_AT = 4;
 
 /** The connections of a server with `maxConnections`, whichever worker serves them. */
 export class ConnectionLimit {
@@ -15,10 +12,8 @@ export class ConnectionLimit {
   /** How many connections a task of the server serves. */
   private served: number = 0;
   /** Those a handler took over (`upgradeConnection`, a WebSocket): open until they are closed. */
-  private taken: Map<u64, TcpStream> = new Map<u64, TcpStream>();
-  /** Their ids, to look at in turn. */
-  private turns: InTurn = new InTurn();
-  /** When the last look at all of `taken` was over. */
+  private taken: TcpStream[] = [];
+  /** When `taken` was last looked at. */
   private looked: number = -LOOK_MS;
 
   constructor(max: number) {
@@ -27,15 +22,15 @@ export class ConnectionLimit {
 
   /** Whether the server may serve one more connection, which then counts until `leave`. */
   enter(): bool {
-    if (this.full() && !this.endOne()) {
+    if (this.full()) {
       // Nothing tells the server when a stream it gave away has ended: it looks when it is full, but
-      // at all of them not for each connection it refuses.
-      if (performance.now() - this.looked >= LOOK_MS) {
-        this.dropEnded(this.taken.size);
-        this.looked = performance.now();
-      } else {
-        this.dropEnded(LOOK_AT);
+      // not for each connection it refuses.
+      const now = performance.now();
+      if (this.taken.length == 0 || now - this.looked < LOOK_MS) {
+        return false;
       }
+      this.looked = now;
+      this.taken = this.taken.filter(isOpen);
       if (this.full()) {
         return false;
       }
@@ -44,39 +39,8 @@ export class ConnectionLimit {
     return true;
   }
 
-  /**
-   * Closes the first of those that only wait for their client to close too (`closeLingering`): a
-   * client that doesn't keeps no other out.
-   */
-  private endOne(): bool {
-    for (const id of TcpStream.lingering()) {
-      const conn = this.taken.get(id);
-      if (conn != null) {
-        conn.endLingering();
-        this.taken.delete(id);
-        this.turns.remove(id);
-        return !this.full();
-      }
-    }
-    return false;
-  }
-
-  /** Looks at the next `n` it gave away, in turn, and forgets those that have ended. */
-  private dropEnded(n: number) {
-    for (let left = Math.min(n, this.taken.size); left > 0; left--) {
-      const id = this.turns.current();
-      const conn = this.taken.get(id);
-      if (conn == null || hasEnded(conn)) {
-        this.taken.delete(id);
-        this.turns.drop();
-      } else {
-        this.turns.keep();
-      }
-    }
-  }
-
   private full(): bool {
-    return this.served + this.taken.size >= this.max;
+    return this.served + (this.taken.length as number) >= this.max;
   }
 
   /** The task of a connection has ended. */
@@ -90,18 +54,16 @@ export class ConnectionLimit {
    */
   take(conn: TcpStream) {
     this.served--;
-    this.taken.set(conn.id(), conn);
-    this.turns.add(conn.id());
+    this.taken.push(conn);
   }
 }
 
 /**
- * Whether `conn` has ended: closed (its socket too, `closeLingering`) or, where the system tells (not
- * on Windows), ended by both sides, as a WebSocket is that the client closed and the handler forgot
- * to.
+ * Whether `conn` is open: neither closed nor, where the system tells (not on Windows), ended by both
+ * sides, as a WebSocket is that the client closed and the handler forgot to.
  */
-function hasEnded(conn: TcpStream): bool {
-  return conn.peerAddr() == "" && !conn.isLingering();
+function isOpen(conn: TcpStream): bool {
+  return conn.peerAddr() != "";
 }
 
 /** Whether the server may serve `conn`, just accepted: past `limit` it is closed, as Node does. */

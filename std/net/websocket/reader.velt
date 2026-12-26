@@ -50,8 +50,6 @@ export class Reader {
   checked: i64 = 0;
   /** The peer's close frame was seen, or the stream ended: every later `next` is `CLOSED`. */
   done: bool = false;
-  /** The peer sends nothing more: its close frame was seen, or the end of its stream. */
-  over: bool = false;
   released: bool = false;
   /** A task is reading from the stream; `waiting` others wait on `turn` for it to finish. */
   reading: bool = false;
@@ -162,7 +160,6 @@ export class Reader {
         // A close frame that is malformed.
         this.ended(reply, "invalid close frame");
         this.done = true;
-        this.over = true;
         this.buf.take();
         this.pos = 0;
         return new Step(CLOSE, "", [], reply);
@@ -250,7 +247,6 @@ export class Reader {
     this.heard = true;
     if (chunk.length == 0) {
       this.done = true;
-      this.over = true;
       this.ended(ABNORMAL, "");
     } else if (this.pos >= (this.buf.data.length as i64)) {
       this.buf.adopt(chunk);

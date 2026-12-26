@@ -78,8 +78,6 @@ export async function connection<E>(
   const parser = new Parser(maxHead, maxBody, limits.maxHeaders, limits.classes);
   let open = true;
   let rejected = false;
-  // The client may still be sending when the connection ends.
-  let more = false;
   // When the head being read began to arrive (`Date.now()`), or -1 between requests.
   let headStart: i64 = -1;
   // Nothing was read yet: the connection may still turn out to be HTTP/2.
@@ -304,7 +302,7 @@ export async function connection<E>(
       }
       if (rejected) {
         conn.shutdown();
-        more = await linger(conn, Buffer.alloc(16384));
+        await linger(conn, Buffer.alloc(16384));
       }
     } catch (e) {
       // The client went away.
@@ -320,21 +318,6 @@ export async function connection<E>(
     // Already gone.
   }
   await takenOrDropped(conn, limits.writeMs);
-  if (more || (!rejected && (parser.available() > 0 || sentMore(conn)))) {
-    // Reset by a `close`, it could lose the answer. It still counts as open (`ConnectionLimit`).
-    conn.closeLingering();
-    return true;
-  }
   conn.close();
   return false;
-}
-
-/** Whether the client sent more than was read. */
-function sentMore(conn: TcpStream): bool {
-  try {
-    return (conn.tryRead(Buffer.alloc(16)) ?? 0) > 0;
-  } catch (e) {
-    // The connection is gone already.
-    return false;
-  }
 }
