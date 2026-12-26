@@ -1,0 +1,11 @@
+import { catchPanic } from "velt/task";
+type Counter = { inc: () => number; get: () => number };
+function counter(): Counter { let count = 0; return { inc: () => ++count, get: () => count }; }
+async function main() {
+  try { console.log(await catchPanic(async () => {
+    const mk = async (): Promise<Counter> => { await null; return counter(); };
+    const p = mk(); const run = async (n: number): Promise<number> => (await p).inc() + n;
+    const q = spawn(run(1)); const c = await p; const r = await q; return r * 10 + c.get(); }));
+  } catch (e) { console.log("reported"); }
+  console.log("goes on");
+}

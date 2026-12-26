@@ -1,8 +1,16 @@
-"""race.py build|run <minutes>: the goldens that spawn, on 8 threads with the checking allocator."""
+"""race.py build|run <minutes>: the goldens that spawn, on 8 threads with the checking allocator, one at a time.
+
+RACE_TREE=<checkout> RACE_WORK=<empty dir> VELT_ZIG=<pinned zig> python3 -I race.py build
+RACE_TREE=...        RACE_WORK=<the same>                         python3 -I race.py run 30
+
+Red without a fault: std/fetch_abort_custom_reason (#3005, OUTPUT, every round). It shows that outputs are
+compared. No code is instrumented, so a race shows only by what it breaks (output, exit code, hang, report).
+Don't set VELT_RESCUE=0: std/atomic_frozen and std/atomic_ref_sections then hang by design."""
 import os, re, subprocess, sys, time, signal
 from concurrent.futures import ThreadPoolExecutor
-R='/home/user/branches/batch9'; W='/tmp/c868/race'; os.makedirs(W,exist_ok=True)
-E=dict(os.environ, VELT_STD_OBJECT='0', VELT_STD=R+'/std', VELT_HOME=W+'/home', NO_COLOR='1', VELT_ZIG=open('/tmp/c868/zigpath').read().strip())
+R=os.environ['RACE_TREE'].rstrip('/')  # the checkout, built: target/debug/velt and its runtime
+W=os.environ.get('RACE_WORK','/tmp/race'); os.makedirs(W,exist_ok=True)
+E=dict(os.environ, VELT_STD_OBJECT='0', VELT_STD=R+'/std', VELT_HOME=W+'/home', NO_COLOR='1', VELT_ZIG=os.environ.get('VELT_ZIG',''))
 def goldens():
     for d,_,fs in os.walk(R+'/tests/golden'):
         if '/_' in d[len(R):]: continue
