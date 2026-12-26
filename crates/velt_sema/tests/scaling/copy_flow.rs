@@ -16,7 +16,7 @@ fn program(n: usize, copy: bool) -> String {
     let all: String = (0..n).map(one).collect();
     let converted = "function narrow(w: { a: number; b: string; c: number }) {\n\
                        const n: { a: number; b: string } = w;\n  return look(n);\n}\n\
-                     function look(n: { a: number; b: string }) { return n.a; }\n\
+                     function look(n: { a: number; b: string }) { const d: any = n; return d.a; }\n\
                      seen += narrow({ a: 1, b: \"y\", c: 2 });\n";
     let converted = if copy { converted } else { "" };
     format!("let seen = 0;\n{all}{converted}console.log(seen);\n")

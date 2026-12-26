@@ -135,6 +135,21 @@ fn a_program_that_does_not_change_goes_one_way() {
     }
 }
 
+/// A program whose syntax errors end the build is loaded once: std's unit has nothing to give it.
+#[test]
+fn a_program_with_syntax_errors_is_loaded_once() {
+    let tmp = with_unit();
+    let dir = tmp.path();
+    let behind = "const f = async (n: number): Promise<number> => n;\n\
+                  console.log(await f(1), \"a-b\".replace(/-/g, \"+\"));\n";
+    std::fs::write(dir.join("good.velt"), behind).unwrap();
+    std::fs::write(dir.join("bad.velt"), format!("{behind}const = 1;\n")).unwrap();
+    let (ok, _, said) = velt(dir, "cache", &["build", "good.velt"], None);
+    assert!(ok && said.contains("loaded again"), "{said}");
+    let (ok, _, said) = velt(dir, "cache", &["build", "bad.velt"], None);
+    assert!(!ok && !said.contains("loaded again"), "{said}");
+}
+
 #[test]
 fn a_build_goes_the_way_that_costs_less_as_the_program_changes() {
     let tmp = with_unit();

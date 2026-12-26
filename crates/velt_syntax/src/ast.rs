@@ -16,7 +16,7 @@ mod type_level;
 mod type_parts;
 
 pub use blocks::*;
-pub use body::{take_left_out_read, Body};
+pub use body::{note_left_out_read, take_left_out_read, Body};
 pub use decls::*;
 pub use jsx::*;
 pub use num_array::*;

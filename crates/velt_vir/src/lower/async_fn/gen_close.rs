@@ -27,6 +27,40 @@ impl FnLower<'_, '_> {
         !f.is_async && f.is_generator && self.cx.finally_may_throw(def)
     }
 
+    /// In the drop of an instance of the generator `def` with the state at `state`, whose resume gave
+    /// `r`: an error its `finally` threw is uncaught, as one of the `[Symbol.dispose]()` of any
+    /// dropped object.
+    pub(super) fn report_dropped(
+        &mut self,
+        def: DefId,
+        targs: &[TyId],
+        state: vir::Local,
+        r: vir::Local,
+    ) {
+        let f = self.cx.fn_def(def);
+        if !f.is_generator || !self.cx.finally_may_throw(def) {
+            return;
+        }
+        let (t, e) = self.cx.gen_args(f, targs);
+        let Some(e) = self.cx.error_ty(Some(e)) else {
+            return;
+        };
+        // (An async generator's codes are one more.)
+        let code = GEN_THREW + i128::from(f.is_async);
+        let r = Operand::Copy(Place::local(r));
+        let threw = Rvalue::Binary(BinOp::Eq, r, cint(code, Ty::U32));
+        let threw = self.rvalue_temp(Ty::Bool, threw);
+        let (yes, no) = (self.new_block(), self.new_block());
+        self.branch(threw, yes, no);
+        self.switch_to(yes);
+        let at = self.gen_error_slot(Operand::Copy(Place::local(state)), (t, e));
+        self.uncaught_error(Operand::Copy(at), e);
+        if !self.dead() {
+            self.terminate(Terminator::Unreachable);
+        }
+        self.switch_to(no);
+    }
+
     /// Lowers the loop `lower` with the condition `cond`: where that resumes a generator held in
     /// a local whose close may throw, in a scope that closes it (module docs).
     pub(in crate::lower) fn closing_loop(
@@ -115,7 +149,7 @@ impl FnLower<'_, '_> {
         self.branch(threw, err_bb, ok_bb);
         self.switch_to(err_bb);
         let err = self.gen_thrown(gr, (t, e));
-        match self.leaving_by_error {
+        match self.leaving.by_error {
             true => {
                 let et = self.cx.ty(e);
                 let held = Place::local(self.copy_to_temp(err, et));

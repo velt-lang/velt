@@ -289,7 +289,7 @@ impl Ctx<'_> {
 
     /// [`Self::prelude_adt`] of `c`, kept once found: a prelude class's def never changes, and
     /// one not loaded yet is looked up again.
-    fn prelude_class(&self, c: PreludeClass) -> Option<DefId> {
+    pub(crate) fn prelude_class(&self, c: PreludeClass) -> Option<DefId> {
         let cell = &self.prelude_classes.0[c as usize];
         if let Some(d) = cell.get() {
             return Some(*d);
@@ -569,16 +569,6 @@ impl Ctx<'_> {
         }
     }
 
-    /// `struct Mutex<T> { lock: u64; value: T }` from the prelude.
-    pub fn mutex_ty(&self) -> Option<DefId> {
-        self.prelude_class(PreludeClass::Mutex)
-    }
-
-    /// `struct RwLock<T> { lock: u64; value: T }` from the prelude.
-    pub fn rwlock_ty(&self) -> Option<DefId> {
-        self.prelude_class(PreludeClass::RwLock)
-    }
-
     /// `struct Atomic<T> { v: T }` from the prelude (docs/internals/design/atomics.md).
     pub fn atomic_ty(&self) -> Option<DefId> {
         self.prelude_adt("Atomic")
@@ -654,30 +644,6 @@ impl Ctx<'_> {
             TyKind::Adt(d, args) if Some(*d) == self.atomic_ty() => args.first().copied(),
             _ => None,
         }
-    }
-
-    /// `T` of a `Mutex<T>` or `RwLock<T>` receiver, or a `shared` one: a lock word and a value,
-    /// reached only through the lock.
-    pub fn mutex_value(&self, t: TyId) -> Option<TyId> {
-        let m = match self.ty.kind(t) {
-            TyKind::Shared(inner) => *inner,
-            _ => t,
-        };
-        match self.ty.kind(m) {
-            TyKind::Adt(d, args) if Some(*d) == self.mutex_ty() || Some(*d) == self.rwlock_ty() => {
-                args.first().copied()
-            }
-            _ => None,
-        }
-    }
-
-    /// Is `t` an `RwLock<T>` or `shared<RwLock<T>>`?
-    pub fn is_rwlock(&self, t: TyId) -> bool {
-        let m = match self.ty.kind(t) {
-            TyKind::Shared(inner) => *inner,
-            _ => t,
-        };
-        matches!(self.ty.kind(m), TyKind::Adt(d, _) if Some(*d) == self.rwlock_ty())
     }
 
     /// The integer type of a `shared<int>` receiver whose atomics the runtime provides (64-bit).

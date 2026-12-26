@@ -130,7 +130,9 @@ fn load_where_it_pays(
         return load(sess, opts, scope);
     }
     let loaded = load(sess, opts, scope)?;
-    if !units_pay::pays(sess, scope, &note, &loaded) || !served(sess, &by_units, &loaded) {
+    // One with syntax errors ends at them: nothing of it is checked.
+    let checked = !sess.has_errors() && units_pay::pays(sess, scope, &note, &loaded);
+    if !checked || !served(sess, &by_units, &loaded) {
         return Ok(loaded);
     }
     again(sess);

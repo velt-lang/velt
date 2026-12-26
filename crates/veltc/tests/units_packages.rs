@@ -145,6 +145,42 @@ fn same(dir: &Path) -> Ran {
     units
 }
 
+/// Fields without a written type whose types are a package's, of the unit, and the program's own:
+/// both are found again by name in the next round.
+#[test]
+fn an_inferred_field_has_a_type_of_a_package_or_of_the_program() {
+    let app = APP.replace("import { ", "import { Box, ").replace(
+        "// Never called",
+        r#"function boxed(n: number): Box {
+  const b = new Box();
+  b.n = n;
+  return b;
+}
+function square(side: number): Square {
+  return new Square(side);
+}
+function shapes(): Shape[] {
+  return [square(3)];
+}
+class Table {
+  box = boxed(4);
+  own = square(5);
+  all = shapes();
+}
+const t = new Table();
+console.log(t.box.n, t.own.area(), total(t.all));
+
+// Never called"#,
+    );
+    let dir = test_dir::TestDir::new();
+    write(dir.path(), "a", "n + 1", &app);
+    for loaded in [false, true] {
+        let ran = same(dir.path());
+        assert!(ran.ok && ran.loaded == loaded, "{}", ran.said);
+        assert_eq!(ran.out, "4 25 16\na2 2 13\n");
+    }
+}
+
 #[test]
 fn the_unit_with_the_packages_serves_edits_of_the_program_alone() {
     let dir = test_dir::TestDir::new();
