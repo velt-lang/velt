@@ -1,0 +1,21 @@
+// check: no leaks
+// `Object.defineProperty` with only a `value` of an optional field: an assignment where the object has
+// it, and a new property where it doesn't, in a program that sees none of its attributes.
+interface Opts {
+  a: number;
+  on?: () => string;
+}
+
+interface Seen {
+  v: number;
+  zz?: number;
+}
+
+const o: Opts = { a: 1 };
+Object.defineProperty(o, "on", { value: () => "on" });
+console.log(o.on?.(), o.a);
+const s: Seen = { v: 1, zz: 2 };
+Object.defineProperty(s, "zz", { value: 7 });
+console.log(s, Object.keys(s).join());
+s.zz = 8;
+console.log(s.zz);

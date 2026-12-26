@@ -57,7 +57,8 @@ pub(crate) fn body_spans(cx: &Ctx) -> Vec<(DefId, Span)> {
 /// How many of each list std's check left, in [`retain_reached`]'s order, for std's unit
 /// (`units::Summaries::copies_lens`).
 pub(crate) fn lens(c: &Copies) -> Vec<u32> {
-    let m = c.mark();
+    // (`absent_defines` last: std defines none.)
+    let [m @ .., _] = c.mark();
     (m.iter().copied())
         .chain([c.type_spreads.len()])
         .map(|n| n as u32)

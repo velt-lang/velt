@@ -12,7 +12,7 @@ pub(crate) struct Lens {
     pub(super) thread_local_uses: usize,
     pub(super) fresh_checks: usize,
     pub(super) fn_hiding: usize,
-    pub(super) object_copies: [usize; 10],
+    pub(super) object_copies: [usize; 11],
     pub(super) fn_values: usize,
     pub(super) part_sites: usize,
     pub(super) write_sites: usize,

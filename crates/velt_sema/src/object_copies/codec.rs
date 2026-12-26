@@ -9,7 +9,7 @@ crate::units::codec::structs! {
     Copies {
         copies, writes, seen, in_keys, in_optional, null_literals, record_writes, view_casts,
         view_pairs, proxies, dyn_sources, dyn_looks, makes_proxies, trap_proxies, dynamic_records, frozen,
-        spread_after, record_views, left_out, defines,
+        spread_after, record_views, left_out, defines, absent_defines,
         type_spreads,
     }
     RecordViews {

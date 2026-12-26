@@ -24,6 +24,7 @@ use super::object_builtins::strip_parens;
 use super::setters::synth;
 use crate::body::{FnCx, LocalKind, Want};
 use crate::hir::{self, TyId};
+use crate::hook_calls::{self as hooks, ty, HookTy};
 use crate::symbols::Presence;
 
 /// The member `defineProperty` writes: `o[KEY]` (a symbol) or `o.name`.
@@ -252,6 +253,18 @@ impl FnCx<'_, '_> {
             ),
             Key::Index(_) => None,
         };
+        if let (Key::Member(prop), Some(Presence::Optional(flag))) =
+            (&key_place, self.cx.declared_presence(ot, &name))
+        {
+            let new = (ot, name.clone(), key.span);
+            self.cx.object_copies.absent_defines.push(new);
+            if let Some(stop) = self.refuse_new_property(ot, &base, prop, flag) {
+                lets.push(hir::Stmt {
+                    span,
+                    kind: hir::StmtKind::Expr(stop),
+                });
+            }
+        }
         let assign = synth(
             ast::ExprKind::Assign {
                 op: None,
@@ -282,6 +295,41 @@ impl FnCx<'_, '_> {
         };
         self.pop_scope();
         self.with_lets(lets, read)
+    }
+
+    /// Before `Object.defineProperty(base, "prop", { value })`, in a program that would see the
+    /// attributes of a new property (`object_copies::absent_define`): stops where it is one, but
+    /// for a frozen object, which refuses it after this.
+    fn refuse_new_property(
+        &mut self,
+        ot: TyId,
+        base: &ast::Expr,
+        prop: &ast::Ident,
+        flag: bool,
+    ) -> Option<hir::Expr> {
+        let key = crate::object_copies::absent_define::key(&prop.name);
+        if !self.cx.objects.frozen_keys.contains(&key) {
+            return None;
+        }
+        let (unit, span) = (self.cx.ty.unit, prop.span);
+        self.cx
+            .demand_std(velt_common::std_module!(lang_hooks_frozen));
+        let o = self.expr(base, None, Want::Borrow);
+        let present = self.present_test(o, &prop.name, flag, span);
+        let name = ty::Str::of(self.str_lit(&prop.name, span));
+        let stop = hooks::define_absent(name).emit_fault(self, unit, span);
+        let mut fine = present;
+        if self.cx.frozen_checked(ot) {
+            let (o, bool_) = (self.expr(base, None, Want::Borrow), self.cx.ty.bool_);
+            let frozen = self.intrinsic(hir::Intrinsic::IsFrozen, vec![o], bool_, span);
+            fine = self.logic_op(false, fine, frozen, span);
+        }
+        let kind = hir::ExprKind::If {
+            cond: Box::new(fine),
+            then: Box::new(self.unit_expr(span)),
+            els: Box::new(stop),
+        };
+        Some(self.mk(kind, unit, span))
     }
 
     /// `Object.defineProperty(o, "f", { value: v })` of a freezable `o` (`frozen_write.rs`): Node

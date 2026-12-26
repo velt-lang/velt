@@ -54,7 +54,8 @@ pub(crate) struct ObjectState {
     pub frozen_defs: FxHashSet<DefId>,
     /// `hir::Program::freezable` (#2623, `crate::freezable`).
     pub freezable: FxHashSet<DefId>,
-    /// The keys of the freezable types this round assumes (`Ctx::frozen_checked`).
+    /// The keys of the freezable types this round assumes (`Ctx::frozen_checked`), and those of the
+    /// properties `object_copies::absent_define` found.
     pub frozen_keys: FxHashSet<String>,
     /// The keys of the freezable types this round found, for the next (`freezable::grown`).
     pub frozen_found: FxHashSet<String>,

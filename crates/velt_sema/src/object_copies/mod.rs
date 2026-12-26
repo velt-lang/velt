@@ -68,6 +68,7 @@ use built::Built;
 use sees::sees;
 use verdict::Verdict;
 pub(crate) use view_spreads::ViewCast;
+pub(crate) mod absent_define;
 mod added_hidden;
 mod alike;
 mod derived;
@@ -188,6 +189,9 @@ pub(crate) struct Copies {
     /// the frozen object, nor is one on a `const` local holding a new object, which is that
     /// object's only (`object_views::check_frozen`).
     pub defines: Vec<Define>,
+    /// `Object.defineProperty(x, "k", { value })` of a field `x`'s type declares as optional: that
+    /// type, the field and the key's span (`absent_define`).
+    pub absent_defines: Vec<(TyId, String, Span)>,
     /// Spreads in generic code as their instantiations reduce them (`Ctx::reduce_spread`): a part's
     /// type, where the spread is written and the object type it makes. Reductions are kept once
     /// made, so these are never rolled back; [`check`] adds them as `Seen::Spread(Some(_))`.
@@ -223,7 +227,7 @@ pub(crate) struct Frozen {
 
 impl Copies {
     /// How many of each there are now (`body::recheck::Lens`).
-    pub(crate) fn mark(&self) -> [usize; 10] {
+    pub(crate) fn mark(&self) -> [usize; 11] {
         [
             self.copies.len(),
             self.writes.len(),
@@ -235,11 +239,12 @@ impl Copies {
             self.frozen.len(),
             self.defines.len(),
             self.left_out.made.len(),
+            self.absent_defines.len(),
         ]
     }
 
     /// Drop what was added since `mark`.
-    pub(crate) fn rollback(&mut self, mark: [usize; 10]) {
+    pub(crate) fn rollback(&mut self, mark: [usize; 11]) {
         self.copies.truncate(mark[0]);
         self.writes.truncate(mark[1]);
         self.seen.truncate(mark[2]);
@@ -250,6 +255,7 @@ impl Copies {
         self.frozen.truncate(mark[7]);
         self.defines.truncate(mark[8]);
         self.left_out.made.truncate(mark[9]);
+        self.absent_defines.truncate(mark[10]);
     }
 
     /// The index of key `k` in `in_keys` (for `Seen::In`).
@@ -306,6 +312,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         writes,
         frozen,
         defines,
+        absent_defines,
         type_spreads,
         spread_after,
         dynamic_records,
@@ -351,6 +358,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         (type_spreads.iter()).map(|&(part, at, into, _)| (part, at, Seen::Spread(Some(into)))),
     );
     added_hidden::check(cx, &seen);
+    absent_define::check(cx, &absent_defines, &seen, &frozen_writes);
     // The spreads into a literal of a known type, with what each literal writes after them.
     let generic: Vec<(TyId, Span)> = type_spreads.iter().map(|t| (t.0, t.1)).collect();
     let mut spreads: Vec<derived::SpreadInto> = (seen.iter())

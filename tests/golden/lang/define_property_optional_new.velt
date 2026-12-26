@@ -1,0 +1,8 @@
+// `Object.defineProperty` with only a `value` of an optional field the object lacks makes a read-only
+// property that isn't listed (#7367), which is not supported yet: a program that writes or lists the field
+// stops there.
+const a: { v: number; zz?: number } = { v: 1 };
+console.log("before");
+Object.defineProperty(a, "zz", { value: 7 });
+a.zz = 6;
+console.log("written", a.zz);

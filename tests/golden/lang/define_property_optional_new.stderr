@@ -1,0 +1,1 @@
+TypeError: `Object.defineProperty` of `zz`, which the object doesn't have, is not supported yet in a program that writes or lists `zz`

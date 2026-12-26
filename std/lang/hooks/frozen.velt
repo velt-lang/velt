@@ -30,6 +30,16 @@ export function frozenDefineAddError(name: string): void {
   throw new TypeError("Cannot define property " + name + ", object is not extensible");
 }
 
+/**
+ * `Object.defineProperty` with only a `value` of optional field `name`, absent, in a program that writes
+ * or lists it: the property would be read-only and not listed, which Velt keeps for no field.
+ */
+export function defineAbsent(name: string): void {
+  panic(
+    `TypeError: \`Object.defineProperty\` of \`${name}\`, which the object doesn't have, is not supported yet in a program that writes or lists \`${name}\`: Node makes it read-only and not enumerable (#4962); assign it instead`,
+  );
+}
+
 /** `delete` of optional field `name`, which a frozen object has. */
 export function frozenDeleteError(name: string): void {
   throw new TypeError("Cannot delete property '" + name + "' of #<Object>");
