@@ -212,6 +212,8 @@ pub(super) struct Graph {
     /// one. A crossing value of a dynamic type (`keepAndSpawn<unknown>(job)`) may hold any of them
     /// (#2865), and nothing else.
     pub dynamic: Vec<DynConv>,
+    /// The types the program's own code converts dynamic values to (`super::carries`).
+    pub from_any: FxHashSet<TyId>,
     /// How many [`Node::Scrut`] nodes there are.
     pub scrutinees: u32,
     /// A [`Node::Dyn`] whose input is a call through a function value, with that call's

@@ -113,7 +113,7 @@ pub(super) fn takes_errors(cx: &Ctx, t: TyId, w: Option<Why>) -> bool {
 impl Propagation {
     /// Has a crossing for `w` anything to add at node `n`: it doesn't cross yet, or as an error alone?
     pub(super) fn may_add(&self, n: usize, w: Option<Why>) -> bool {
-        self.flags[n] & CROSSES == 0
+        self.carries[n] && self.flags[n] & CROSSES == 0
             || self.why[n].is_some_and(|old| old.error) && !w.is_some_and(|w| w.error)
     }
 
