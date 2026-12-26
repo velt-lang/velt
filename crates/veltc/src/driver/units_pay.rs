@@ -77,6 +77,23 @@ pub(super) fn pays(sess: &Session, scope: &CheckScope, note: &Note, loaded: &Loa
     false
 }
 
+/// Why a build or check of `loaded` in `scope` that found no unit of std wants none made, if so: it
+/// would not start from one. `None` where nobody asks what the unit costs.
+pub(super) fn none_wanted(scope: &CheckScope, loaded: &Loaded) -> Option<String> {
+    match all_std::always() {
+        true => None,
+        false => little(scope, loaded),
+    }
+}
+
+/// The same, by the rounds the `note` has.
+pub(super) fn none_wanted_by_rounds(scope: &CheckScope, note: &Note) -> Option<String> {
+    match all_std::always() {
+        true => None,
+        false => note.many_rounds(scope.check_only),
+    }
+}
+
 /// How many of std's modules `loaded` has. One the program doesn't load is a stub in a load for the
 /// unit.
 fn std_loaded(loaded: &Loaded) -> usize {
