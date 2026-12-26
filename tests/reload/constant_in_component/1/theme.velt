@@ -1,0 +1,8 @@
+export type Color = { r: number; g: number };
+
+function rgb(n: i64): Color {
+  return { r: ((n >> 16) & 255) as number, g: ((n >> 8) & 255) as number };
+}
+
+export const TITLE = rgb(0xaa0000);
+export const ACCENT: Color = { r: 1, g: 2 };

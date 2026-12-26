@@ -75,6 +75,7 @@ mod any_rest;
 mod any_same_fn;
 mod any_set;
 mod any_set_site;
+mod any_set_tested;
 mod any_subclass;
 mod any_symbol_fields;
 mod any_threw;
@@ -112,8 +113,10 @@ mod field_absent;
 mod frozen_mark;
 mod kept;
 mod passes;
+mod view_record;
 pub use boxing::CountedSeed;
 pub use kept::{other_types, Delta, KeptLowering, Refused};
+pub use module_slot::{REFRESH, SLOT_INIT};
 use passes::lower_program_kept;
 pub(crate) use passes::{lower_program, lower_program_cycle_sites, lower_program_seeded};
 pub use record::{AskedProgram, FnAsked, RECORDS as RECORDS_ASKED};
@@ -144,11 +147,13 @@ mod class_ids;
 mod class_order;
 mod class_test;
 mod cleanup;
+mod clone_ring;
 mod closure;
 mod closure_assigns;
 mod code_cache;
 mod console;
 mod console_format;
+mod constant_fn;
 mod copied_args;
 mod cpu_checks;
 mod ctor_init;
@@ -220,10 +225,12 @@ mod glue;
 mod half;
 mod hand_result;
 mod held_order;
+mod held_types;
 mod hidden_writes;
 pub(crate) mod hook_calls;
 mod hooks;
 mod host;
+mod impl_index;
 mod impl_lookup;
 mod index_order;
 mod instance_unions;
@@ -250,6 +257,7 @@ mod matching;
 mod math;
 mod module_copy;
 mod module_lock;
+mod module_slot;
 mod module_state;
 mod narrowed_paths;
 mod numbering;
@@ -391,6 +399,8 @@ use glue::VtableKey;
 #[cfg(test)]
 pub(crate) use glue::{inspect_key, inspect_quote};
 #[cfg(test)]
+pub(crate) use impl_index::IFACE_WORK;
+#[cfg(test)]
 pub(crate) use lower_profile::PASSES;
 #[cfg(test)]
 pub(crate) use lower_profile::{CYCLE_EDGES, WALK_ANSWERS};
@@ -470,6 +480,8 @@ struct FnLower<'c, 'h> {
     known_fns: FxHashMap<LocalId, frozen::KnownFn>,
     /// While binding a pattern into a frozen value: bindings take no shares (frozen.rs).
     frozen_binds: bool,
+    /// The value just read is a variable's own, which lends it (checked_place.rs).
+    checked_lent: bool,
     /// While evaluating a place only to read it (`FieldPresent`): no write barrier.
     read_target: bool,
     /// The field read lowered next is about to be changed in place, reached by running code
@@ -641,8 +653,13 @@ struct FnLower<'c, 'h> {
     /// from this index on (`consume_detached`). Those locals (the temporaries of a `Record`
     /// literal, ...) belong to no function body: declared at their `let` (`declare_init_local`).
     init_locals: Option<u32>,
+    /// The function is one module state slot's initializer (`Work::ModuleSlot`).
+    in_module_slot: bool,
     /// By local, those of that expression that need a drop flag (`FlagScan::flagged_in`).
     init_flagged: Vec<bool>,
+    /// Those of that expression a pattern binds without owning them (matching.rs
+    /// `borrow_bindings`), from the `match` until they are declared.
+    init_lent: FxHashSet<LocalId>,
     /// While lowering a class's constructor: the (concrete) class type, whose field
     /// initializers the constructor runs (ctor_init.rs).
     ctor_self: Option<TyId>,

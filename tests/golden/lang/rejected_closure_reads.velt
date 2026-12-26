@@ -1,0 +1,84 @@
+// Closures rejected with and called on another task that only read what they captured, or change
+// what no other task holds; and an object given to a task, which gets a copy on purpose.
+class Holder {
+  one = new Counter();
+  all = [new Counter()];
+}
+
+function each(all: Counter[], f: (c: Counter) => void): void {
+  for (const c of all) {
+    f(c);
+  }
+}
+
+async function use(p: Promise<number, any>): Promise<void> {
+  try {
+    await p;
+  } catch (e) {
+    await (e as any)();
+  }
+}
+
+class Counter {
+  n = 0;
+
+  up(): number {
+    this.n += 1;
+    return this.n;
+  }
+
+  now(): number {
+    return this.n;
+  }
+}
+
+function own(): Promise<number> {
+  const counter = new Counter();
+  const seen = new Map<string, number>();
+  return Promise.reject<number>((async (): Promise<void> => {
+    seen.set("a", counter.up());
+    console.log("own", seen.get("a"));
+  }) as any);
+}
+
+async function now(counter: Counter): Promise<number> {
+  return counter.now();
+}
+
+async function main(): Promise<void> {
+  const counter = new Counter();
+  counter.up();
+  const seen = new Map<string, number>([["a", 5]]);
+  const ids = new Set<number>([1, 2]);
+  const show = async (): Promise<void> => {
+    console.log(counter.now(), seen.get("a"), ids.has(2), ids.size);
+  };
+  await spawn(use(Promise.reject<number>(show as any)));
+  await show();
+  // A function value the check doesn't know, which only reads.
+  const looks: ((c: Counter) => void)[] = [(c) => {
+    console.log("look", c.now());
+  }];
+  const look = async (): Promise<void> => {
+    looks[0]!(counter);
+  };
+  await spawn(use(Promise.reject<number>(look as any)));
+  await look();
+  // The same with a part of what the closure captured, an element and each of a list.
+  const holder = new Holder();
+  const parts = async (): Promise<void> => {
+    looks[0]!(holder.one);
+    looks[0]!(holder.all[0]!);
+    for (const c of holder.all) {
+      looks[0]!(c);
+    }
+    holder.all.forEach(looks[0]!);
+    each(holder.all, looks[0]!);
+  };
+  await spawn(use(Promise.reject<number>(parts as any)));
+  await parts();
+  await spawn(use(own()));
+  console.log(await spawn(now(counter)), counter.up());
+}
+
+await main();

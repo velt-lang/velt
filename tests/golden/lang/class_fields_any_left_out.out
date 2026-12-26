@@ -1,0 +1,14 @@
+A { v: 1 } A { v: undefined } B { v: 3, seen: 'undefined' }
+Loop { v: undefined, n: 0 } Loop { v: 2, n: 0 }
+caught undefined
+Try { v: undefined } Try { v: 'ok' }
+Early { v: 1 } Early { v: undefined } Both { v: 'small' } Both { v: 'big' }
+v undefined
+v { a: 1 }
+Logical { v: 0, w: 'w' } Logical { v: 7, w: 'w' } Sw { v: 'one' } Sw { v: undefined }
+5 Self { v: [ undefined ] } Der { k: undefined, d: undefined } Der { k: 1, d: undefined } Der { k: 2, d: 2 } Arr { v: 1, w: 2 }
+[ 'v' ] {} true
+Q { v: 1 } Q { v: 2 }
+U { cur: undefined } undefined undefined undefined
+U { cur: 's' } 3
+Bag { data: undefined, more: undefined } [ 'data', 'more' ]

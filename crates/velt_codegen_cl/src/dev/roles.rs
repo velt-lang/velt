@@ -1,8 +1,8 @@
 //! What a function key (its symbol) says about how `velt dev` may swap the function.
 //!
 //! - **Pinned** functions run state machines whose layout belongs to one version: async
-//!   `$poll`/`$drop` (and the value wrappers' `$value_poll`/`$value_drop`) and the
-//!   `Promise.all`/`allSettled` wrappers (`_Gall_…`). They never go through
+//!   `$poll`/`$drop` (and the value wrappers' `$value_poll`/`$value_drop`), what else a generator's
+//!   table names (`$close`, `$return`, …) and the `Promise.all`/`allSettled` wrappers (`_Gall_…`). They never go through
 //!   trampolines: a future keeps the `poll`/`drop` of the version that created it (its `VeltFut`
 //!   header), and code embedding a child's state calls the child's code of its own version.
 //! - Everything else is an **entry point**: every call and address goes through its trampoline,
@@ -10,7 +10,18 @@
 //! - Repeated symbols get a `$dup<n>` suffix in lowering; such keys are **ambiguous**.
 
 /// Suffixes of pinned state-machine functions.
-const PINNED_SUFFIXES: [&str; 4] = ["$poll", "$drop", "$value_poll", "$value_drop"];
+const PINNED_SUFFIXES: [&str; 10] = [
+    "$poll",
+    "$drop",
+    "$value_poll",
+    "$value_drop",
+    "$close",
+    "$return",
+    "$throw",
+    "$error",
+    "$free",
+    "$trace",
+];
 /// Prefixes of pinned glue.
 const PINNED_PREFIXES: [&str; 4] = [
     "_Gall_poll_",
@@ -93,6 +104,7 @@ mod tests {
         assert!(is_pinned("_V4main$poll"));
         assert!(is_pinned("_Gall_poll_3i64"));
         assert!(is_pinned("_V1f$drop$dup2"));
+        assert!(is_pinned("_V1g$return"));
         assert!(!is_pinned("_V4main"));
         assert!(!is_pinned("_Gdrop_5Point"));
         assert!(is_ambiguous("_V1f$dup2"));

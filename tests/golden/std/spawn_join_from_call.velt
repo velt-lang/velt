@@ -1,0 +1,106 @@
+// check: no leaks
+// check: also with VELT_THREADS=1
+// check: also with VELT_THREADS=4
+// A `Promise.all` that a call gives `spawn` (a function's, a method's, a closure's, one with a
+// wider error type) runs on the task that made it, as its inputs do: the new task gets its results
+// as they were when it settled, while the first one goes on changing the objects it kept. It used
+// to get them only as it ran itself, with the later changes, or with half of one.
+type Item = { n: number; tags: string[] };
+
+async function make(kept: Item[], n: number): Promise<Item> {
+  const item: Item = { n, tags: ["a"] };
+  kept.push(item);
+  await null;
+  return item;
+}
+
+function both(kept: Item[]): Promise<Item[]> {
+  return Promise.all([make(kept, 1), make(kept, 2)]);
+}
+
+function through(kept: Item[]): Promise<Item[]> {
+  return both(kept);
+}
+
+function either(kept: Item[], one: boolean): Promise<Item[]> {
+  return one ? Promise.all([make(kept, 1)]) : both(kept);
+}
+
+/** Its caller sees an error it can reject with, which the inner promise has none of. */
+function wider(kept: Item[]): Promise<Item[], Error> {
+  return both(kept);
+}
+
+function raced(kept: Item[]): Promise<Item[]> {
+  return Promise.race([both(kept)]);
+}
+
+interface Maker {
+  go(): Promise<Item[], Error>;
+}
+
+class Plain implements Maker {
+  kept: Item[] = [];
+
+  go(): Promise<Item[], Error> {
+    return Promise.all([make(this.kept, 1), make(this.kept, 2)]);
+  }
+}
+
+class Wider extends Plain {
+  override go(): Promise<Item[], Error> {
+    return both(this.kept);
+  }
+}
+
+function given(f: (kept: Item[]) => Promise<Item[]>, kept: Item[]): Promise<Item[]> {
+  return f(kept);
+}
+
+/** How many tags the results have (1 each), and the objects this task kept (101 each). */
+async function check(name: string, kept: Item[], got: Promise<Item[], Error>): Promise<void> {
+  for (let i = 0; i < 6; i++) {
+    await null;
+  }
+  for (const item of kept) {
+    for (let i = 0; i < 100; i++) {
+      item.tags.push(`x${i}`);
+    }
+  }
+  const tags = (items: Item[]): string => items.map((item) => item.tags.length).join();
+  console.log(name, tags(await got), "kept", tags(kept));
+}
+
+async function joins(): Promise<void> {
+  const a: Item[] = [];
+  await check("function", a, spawn(both(a)));
+  const b: Item[] = [];
+  await check("through another", b, spawn(through(b)));
+  const c: Item[] = [];
+  await check("one of two", c, spawn(either(c, false)));
+  const d: Item[] = [];
+  await check("wider", d, spawn(wider(d)));
+  const e: Item[] = [];
+  await check("race", e, spawn(raced(e)));
+  const f: Item[] = [];
+  await check("closure", f, spawn(() => both(f)));
+  const g: Item[] = [];
+  await check("wider closure", g, spawn((): Promise<Item[], Error> => both(g)));
+  const h: Item[] = [];
+  await check("function value", h, spawn(given(both, h)));
+}
+
+async function methods(): Promise<void> {
+  for (const maker of [new Plain(), new Wider()]) {
+    const seen: Maker = maker;
+    // The call is through the interface, whose object the new task gets no copy of.
+    await check("method", maker.kept, spawn(called(seen)));
+  }
+}
+
+function called(maker: Maker): Promise<Item[], Error> {
+  return maker.go();
+}
+
+await joins();
+await methods();
