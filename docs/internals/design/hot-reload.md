@@ -183,6 +183,9 @@ optimized from the running version's kept state; see [the warm front end](dev-wa
    - A function that differs only in how it reaches std's hooks, in the program or in the hook
      library (veltc `prebuilt_jit.rs`), makes the values it made before and starts nothing again
      (`FunctionFacts::makes`): the reload that takes the library compiles many of std's again.
+     Code that calls a hook may differ by more, as such a call can't unwind through the library's
+     entry; where that would restart the program (`main` is such code), the reload is built again
+     without the library, which the next start takes (`prebuilt_jit.rs` `decline`).
    - What an initializer did outside its value, it does again (a second registration in another
      module's list, a second connection), when it runs again; the others do nothing. An imported
      module's top-level statements that would run again restart the program (`top-level statements
