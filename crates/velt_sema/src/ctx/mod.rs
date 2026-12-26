@@ -737,8 +737,8 @@ pub(crate) struct Ctx<'m> {
     pub js_api_modules: std::cell::OnceCell<FxHashMap<usize, Option<FxHashSet<String>>>>,
     /// Where the native libraries' modules are (`json::handles`): computed when first asked.
     pub native_libraries: std::cell::OnceCell<crate::json::handles::NativeLibraries>,
-    /// Does the program's text give a `cause` (`names_cause.rs` `writes_cause`)?
-    pub cause_written: std::cell::OnceCell<bool>,
+    pub tag_written: std::cell::Cell<(usize, bool)>, // `writes_string_tag`: modules seen, found
+    pub cause_written: std::cell::OnceCell<bool>,    // `names_cause.rs` `writes_cause`
     /// May the program give an error a `cause` (`names_cause.rs` `gives_cause`)?
     pub cause_given: std::cell::OnceCell<bool>,
     /// What the program's `Promise.any` calls may be rejected with (`names_errors.rs`).
