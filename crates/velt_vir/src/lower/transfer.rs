@@ -467,30 +467,6 @@ impl Cx<'_> {
         self.uncopyable_in(t, true, true, &mut FxHashSet::default())
     }
 
-    /// May a value of type `t` have a promise in it, as a part of itself and not in an object it
-    /// points to? A share of the value is then a share of the promise. An `any` may be one, and what
-    /// an interface value holds may be a record with one.
-    pub(super) fn has_promise_part(&mut self, t: TyId) -> bool {
-        let (mut seen, mut left) = (FxHashSet::default(), vec![t]);
-        while let Some(t) = left.pop() {
-            if !seen.insert(t) {
-                continue;
-            }
-            if matches!(self.kind(t), TyKind::Promise(..)) || self.is_dynamic(t) {
-                return true;
-            }
-            match self.kind(t) {
-                TyKind::Dyn(d, _) => match self.implementor_tys(d) {
-                    Some(tys) => left.extend(tys),
-                    None => return true,
-                },
-                _ if self.ty(t) != Ty::Ptr => left.extend(self.part_types(t)),
-                _ => {}
-            }
-        }
-        false
-    }
-
     /// `uncopyable_part`, or with `honour_clones` false: the part through which a
     /// field-by-field copy of `t` would duplicate a resource (whatever `clone()` methods its
     /// classes have). With `promises`, a promise counts as such a part.
