@@ -164,6 +164,9 @@ pub struct Summaries {
     /// program loads, whatever code it reaches (`lazy_std`'s walk of a check by units). Which of
     /// them the program initializes, and when, is its own check's (`module_state::order`).
     pub(crate) slots: Vec<crate::hir::DefId>,
+    /// Per module of the unit that lowering looks into by name, by index: the functions it may look
+    /// up there (`lazy_std::named_by_module`).
+    pub(crate) named: Vec<(u32, Vec<crate::hir::DefId>)>,
     /// The unit's generated functions (`Ctx::generated_fns`, which then needs not read every one
     /// of its definitions).
     pub(crate) generated_fns: Vec<crate::hir::DefId>,
@@ -294,7 +297,7 @@ codec::structs! {
     Summaries {
         json_needs, state_facts, locked, calls, assigned, module_edges, senders, installers, shared_readers, called, called_computed, any_types, any_seen, asked, impls, member_readers, typed_throws,
         declared_modes, declared_now, trap_sites, copies, body_spans, copies_lens, left_out_calls, left_out_general, raised, known,
-        converted, reads_direct_writes, methods_by_owner, subclasses, primitive_classes, value_of_classes, gives_options, places, slots,
+        converted, reads_direct_writes, methods_by_owner, subclasses, primitive_classes, value_of_classes, gives_options, places, slots, named,
         generated_fns, leading_calls, leading_field_calls, host_fns, closures, private_fns, shares_lock, union_uses,
     }
     Users { fns, outside, }
@@ -464,6 +467,7 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     cx.unit_sums.places = cx.info.iter().map(place).collect();
     cx.unit_sums.impls = cx.impls.len() as u32;
     cx.unit_sums.slots = slots(cx);
+    cx.unit_sums.named = crate::body::lazy_std::named_by_module(cx);
     // Its declared functions and constants as `finalize::build_defs` makes them, which depends
     // on their records alone: built here, the app's stage reads none of the records.
     for i in 0..cx.info.len() {

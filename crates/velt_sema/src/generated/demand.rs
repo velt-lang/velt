@@ -240,7 +240,8 @@ fn collect_std_reached(
     }
     let base = cx.unit_base;
     (walked.std_collected).extend(new.iter().map(|(d, _)| *d).filter(|d| d.0 < base));
-    let extra: FxHashSet<DefId> = (crate::body::lazy_std::units_live_set(cx).into_iter())
+    let extra: FxHashSet<DefId> = (crate::body::lazy_std::units_live_set(cx).set().iter())
+        .copied()
         .chain(walked.calls.unreached.iter().copied())
         .filter(|d| d.0 < base && !walked.std_collected.contains(d))
         .collect();
