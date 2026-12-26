@@ -178,6 +178,13 @@ impl Ctx<'_> {
         false
     }
 
+    /// Are there views to assume from the next round on, in a round that expects none
+    /// ([`Self::views_changed`])?
+    pub(crate) fn makes_views(&mut self) -> bool {
+        let (accepted, all, _) = self.accepted_views();
+        all && !accepted.is_empty()
+    }
+
     /// Once the views are known ([`Self::views_changed`]): must the program be checked again without
     /// the member slots only [`Views::fills`] gave it? Not where anything else gives them
     /// (`EarlyFills::members_asked`): the next round would be this one again. What std's code asks for

@@ -183,6 +183,8 @@ pub(crate) struct Assumed {
     pub(crate) no_fills: bool,
     /// That was found before a round's end and not at it (`view_refusal/early_fills.rs`).
     pub(crate) fills_late: bool,
+    /// No round ends early any more (`crate::object_copies::repeated`): one did without a reason.
+    pub(crate) whole_rounds: bool,
     /// The names of the properties that may be deleted (`crate::deleted_props`), sorted.
     pub(crate) deleted: Vec<String>,
     /// A record may be a view of an object, found only once the bodies were checked
@@ -790,6 +792,6 @@ crate::units::codec::structs! {
         frozen, record_views, record_lost, records_built, record_stopped, left_out, made_ifaces, made_rounds, made_off, kept_literals, literal_unions, field_types,
         strict_catches, no_fn_keeps,
         constructs, defs, record_conversion, tasks, hooks, own, module_state, promises, host_text, views, view_extends, added_classes, view_tests, no_views,
-        no_fills, fills_late, literal_views, deleted, record_refusals,
+        no_fills, fills_late, whole_rounds, literal_views, deleted, record_refusals,
     }
 }

@@ -78,6 +78,7 @@ pub(crate) mod holders;
 pub(crate) mod left_out;
 pub(crate) mod record_views;
 mod record_widen;
+pub(crate) mod repeated;
 mod report;
 pub(crate) mod units_reached;
 use report::{look_words, report_seen, report_write, with_notes};

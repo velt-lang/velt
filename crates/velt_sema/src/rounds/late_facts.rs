@@ -29,7 +29,9 @@ pub(super) fn late_facts(
     late_views: &mut u32,
     a: &mut Assumed,
 ) -> Option<Late> {
-    let no_errors = error_count(cx) == 0;
+    // A round that ended early (`object_copies::repeated`) doesn't know all of them.
+    let ended = cx.objects.ends.ended;
+    let no_errors = !ended && error_count(cx) == 0;
     let mut late: Option<Late> = None;
     for fact in Fact::ALL {
         let (why, mends) = fact.round();
