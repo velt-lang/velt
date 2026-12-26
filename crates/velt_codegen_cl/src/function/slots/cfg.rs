@@ -67,6 +67,37 @@ impl Cfg {
     }
 }
 
+impl Cfg {
+    /// Per block, whether it is on a cycle: comes round again. (`reached_from` alone says it of a way
+    /// out of a loop too, which stands in the order among the loop's blocks.)
+    pub(super) fn on_cycles(&self) -> Vec<bool> {
+        // Strongly connected parts: backwards from each block, in reverse postorder, over the blocks
+        // no part has yet.
+        let reached = |b: u32| self.num[b as usize] >= 2;
+        let mut taken = vec![false; self.succs.len()];
+        let mut cyclic = vec![false; self.succs.len()];
+        for &first in self.order.iter().filter(|&&b| reached(b)) {
+            if std::mem::replace(&mut taken[first as usize], true) {
+                continue;
+            }
+            let mut part = vec![first];
+            let mut at = 0;
+            while let Some(&b) = part.get(at) {
+                at += 1;
+                for &p in &self.preds[b as usize] {
+                    if reached(p) && !std::mem::replace(&mut taken[p as usize], true) {
+                        part.push(p);
+                    }
+                }
+            }
+            if part.len() > 1 || self.succs[first as usize].contains(&first) {
+                part.iter().for_each(|&b| cyclic[b as usize] = true);
+            }
+        }
+        cyclic
+    }
+}
+
 /// The blocks the entry reaches, each after the blocks it goes to (back edges aside), whose
 /// successors are visited in the order `succs` has them.
 fn postorder(succs: &[Vec<u32>]) -> Vec<u32> {
