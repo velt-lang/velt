@@ -622,6 +622,51 @@ fn a_reload_that_takes_the_library_keeps_module_state() {
     }
 }
 
+/// With warm reloads: an edit of a std file whose module is in the library in use, which the program
+/// never loads, takes the new text at once, and the saves after it keep it.
+#[test]
+fn a_std_edit_of_a_library_module_refuses_a_warm_reload() {
+    let tmp = test_dir::TestDir::new();
+    let (dir, std) = (&tmp.path().join("app"), tmp.path().join("std"));
+    wasm_tools::copy_dir(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std"),
+        &std,
+    );
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::write(dir.join("main.velt"), WATCHED).unwrap();
+    fill(dir, &std);
+    let (std_s, cache) = (
+        std.display().to_string(),
+        dir.join("cache").display().to_string(),
+    );
+    let env = [
+        ("VELT_STD", std_s.as_str()),
+        ("VELT_BUILD_CACHE", cache.as_str()),
+        ("VELT_STD_OBJECT_STATS", "1"),
+        ("VELT_DEV_WARM", "1"),
+    ];
+    let dev = reload_support::Dev::start_with_env(dir, &["-v"], &env);
+    let edit = |tag: &str| {
+        let mark = dev.mark();
+        std::fs::write(dir.join("main.velt"), WATCHED.replace("]v1", tag)).unwrap();
+        mark
+    };
+    dev.wait_stderr(Default::default(), "hook library is linked and open")
+        .unwrap();
+    let mark = edit("]v11");
+    dev.wait_stdout(mark, "[x]v11").unwrap();
+    dev.wait_stderr(mark, "std/lang/string/trim: object found")
+        .unwrap();
+    // `trim` keeps the leading blanks.
+    let trim = std.join("lang/string/trim.velt");
+    let src = std::fs::read_to_string(&trim).unwrap();
+    let mark = dev.mark();
+    std::fs::write(&trim, src.replace(TRIM_BODY, TRIM_EDITED)).unwrap();
+    dev.wait_stdout(mark, "[  x]v11").unwrap();
+    let mark = edit("]v222");
+    dev.wait_stdout(mark, "[  x]v222").unwrap();
+}
+
 /// A link of a std state the host has left (an edit undone while it ran) that ends during a check
 /// of the current state changes nothing that check calls: the thread waiting for it only opens
 /// the library. A stand-in linker holds the edited state's link until the check of the undone

@@ -49,6 +49,9 @@
 //! cold for it ([`waits`]). A large one keeps its warm reloads, and takes the library at its next
 //! cold check or start.
 //!
+//! A std file of the library's modules that was edited refuses them, until a cold check has taken
+//! another library or compiled the modules in ([`library_file_changed`]).
+//!
 //! **Fallback.** No build cache, no linker (or no clang for the thread-local values' unit), a link
 //! that fails or a library that doesn't load: every module is a miss, compiled into the program as
 //! before, and `-v` says why. Never an error.
@@ -62,17 +65,35 @@ const LIB_KIND: &str = "stdhooklib";
 /// The first part of a library's key.
 const LIB_HEADER: &str = "velt prebuilt hook library 2";
 
-/// The std files of the modules in the library loaded last: `velt dev` watches them (a host's
-/// reloads keep the check that took the library, and load nothing of those modules).
-static LIBRARY_FILES: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+/// The std files of the modules in the library the last check took, as build-stamp `file` entries of
+/// what they were then: `velt dev` watches them (a host's reloads keep the check that took the
+/// library, and load nothing of those modules).
+static LIBRARY_FILES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
-/// The std files of the modules in the hook library loaded last, which the program's own files
+fn entries() -> std::sync::MutexGuard<'static, Vec<String>> {
+    LIBRARY_FILES.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The std files of the modules in the hook library in use, which the program's own files
 /// don't include: an edit of one reloads `velt dev` as an edit of a loaded std file does.
 pub(crate) fn library_files() -> Vec<PathBuf> {
-    LIBRARY_FILES
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone()
+    (entries().iter())
+        .filter_map(|entry| Some(PathBuf::from(entry.split_once('\t')?.1)))
+        .collect()
+}
+
+/// The first of [`library_files`] that isn't what the library was compiled from any more: the
+/// program has to be checked again without it.
+pub(crate) fn library_file_changed() -> Option<PathBuf> {
+    for entry in entries().iter_mut() {
+        match unchanged(entry, vpm::probe::stat) {
+            Some(None) => {}
+            // The same contents, written again: by its size and time the next time.
+            Some(Some(now)) => *entry = now,
+            None => return Some(PathBuf::from(entry.split_once('\t')?.1)),
+        }
+    }
+    None
 }
 
 /// The key of the library the last check compiled the modules in for want of, while it is linked,
@@ -164,6 +185,7 @@ impl Finder {
     /// that follow; this one compiles the modules in.
     pub(super) fn library(&self) -> Result<Modules, String> {
         *wanted() = None;
+        entries().clear();
         let cache = self.cache.ok_or("the build cache is off")?;
         let (found, key) = self.qualifying()?;
         let link = || Link {
@@ -207,13 +229,12 @@ impl Finder {
         velt_codegen_cl::load_hook_library(&library, &symbols)
             .map_err(|e| format!("their library does not load: {e}"))?;
         // Each module's manifest lists the std files its world loaded, most of them shared.
-        let mut files: Vec<PathBuf> = (found.iter())
-            .flat_map(|(_, f)| f.files.iter())
-            .filter_map(|entry| Some(PathBuf::from(entry.split_once('\t')?.1)))
+        let mut files: Vec<String> = (found.iter())
+            .flat_map(|(_, f)| f.files.iter().cloned())
             .collect();
         files.sort_unstable();
         files.dedup();
-        *LIBRARY_FILES.lock().unwrap_or_else(|e| e.into_inner()) = files;
+        *entries() = files;
         Ok(found)
     }
 
