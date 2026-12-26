@@ -124,6 +124,7 @@ mod dom_globals;
 mod dom_values;
 pub(crate) mod downcast;
 pub(crate) use differing_objects::{is_object_literal, ObjectElems};
+mod any_object_methods;
 mod dynamic;
 mod dynamic_arith;
 mod dynamic_compare;
