@@ -127,9 +127,7 @@ pub(crate) fn msvc_args(req: &LinkRequest) -> Result<Vec<OsString>, String> {
         p.debug_args
     };
     args.extend(extra.iter().map(OsString::from));
-    let mut out = OsString::from("/OUT:");
-    out.push(req.output);
-    args.push(out);
+    args.extend(crate::coff_output_args(req));
     args.extend(req.objects.iter().map(OsString::from));
     args.extend(native::msvc_args(req.native)?);
     args.extend(native::c_lib_args(req.c_libs, &[]));
@@ -263,6 +261,7 @@ mod tests {
             objects: &[],
             runtime_lib: Path::new("velt_support.lib"),
             output: Path::new("out.exe"),
+            program: Path::new("out.exe"),
             release: true,
             native: &[],
             c_libs: &[],
@@ -279,6 +278,7 @@ mod tests {
                 objects: &[],
                 runtime_lib: Path::new("rt"),
                 output: Path::new("out"),
+                program: Path::new("out"),
                 release: false,
                 native: &[],
                 c_libs: &[],
@@ -344,6 +344,7 @@ mod tests {
                 objects: &[],
                 runtime_lib: Path::new("rt"),
                 output: Path::new("out"),
+                program: Path::new("out"),
                 release: false,
                 native: &[],
                 c_libs: &[],
@@ -366,6 +367,7 @@ mod tests {
             objects: &objs,
             runtime_lib: Path::new("velt_support.lib"),
             output: Path::new("out.exe"),
+            program: Path::new("out.exe"),
             release: false,
             native: &[],
             c_libs: &[],
@@ -376,6 +378,8 @@ mod tests {
             .map(|s| s.to_string_lossy().into_owned())
             .collect();
         assert!(a.contains(&"/OUT:out.exe".to_string()));
+        // No time of the link in the program, and its `.pdb` beside where the program is put.
+        assert!(a.contains(&"/Brepro".to_string()) && a.contains(&"/PDB:out.pdb".to_string()));
         assert!(a.contains(&"/DEBUG".to_string()) && a.contains(&"/OPT:NOICF".to_string()));
         assert!(a.contains(&"msvcrt.lib".to_string()));
         let pos = |s: &str| a.iter().position(|x| x == s).unwrap();
@@ -391,6 +395,7 @@ mod tests {
             target: "x86_64-unknown-linux-gnu",
             runtime_lib: Path::new("libvelt_support.a"),
             output: Path::new("out"),
+            program: Path::new("out"),
             ..req
         };
         let a: Vec<String> = unix_args(&req, TargetOs::Linux)

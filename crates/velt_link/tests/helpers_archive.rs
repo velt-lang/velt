@@ -110,6 +110,7 @@ fn check(what: &str, dir: &Path, link: &dyn Fn(&velt_link::LinkRequest) -> Resul
         objects: &objects,
         runtime_lib: &dir.join(velt_link::runtime_lib_name(&triple)),
         output: &exe,
+        program: &exe,
         release: false,
         native: &native,
         c_libs: &[],

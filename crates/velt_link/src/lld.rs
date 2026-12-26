@@ -56,7 +56,7 @@ fn coff_args(req: &LinkRequest, kit: &Kit) -> Result<Vec<OsString>, String> {
         let args_of = ["/DEBUG", "/OPT:REF", "/OPT:NOICF", "/IGNORE:longsections"];
         args.extend(args_of.map(OsString::from));
     }
-    args.push(path_arg("/OUT:", req.output));
+    args.extend(crate::coff_output_args(req));
     args.push(path_arg("/LIBPATH:", &kit.dir));
     args.push(kit.file("velt_crt.obj").into());
     args.extend(req.objects.iter().map(OsString::from));
@@ -229,6 +229,7 @@ mod tests {
             objects,
             runtime_lib: runtime,
             output: Path::new("out"),
+            program: Path::new("out"),
             release,
             native: &[],
             c_libs: &[],

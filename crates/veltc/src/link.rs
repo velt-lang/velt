@@ -55,20 +55,13 @@ pub fn link_executable(
     }
     // A link that fails half-way must not leave a stamp that matches the old executable.
     let _ = std::fs::remove_file(&stamp_path);
-    let own_dir = names_its_output(target).then(|| temporary_output(exe));
-    let tmp = match &own_dir {
-        Some(dir) => {
-            std::fs::create_dir_all(dir)
-                .map_err(|e| format!("cannot create `{}`: {e}", dir.display()))?;
-            dir.join(exe.file_name().unwrap_or_default())
-        }
-        None => temporary_output(exe),
-    };
+    let (tmp, own_dir) = linker_output(target, exe);
     let linked = velt_link::link(&velt_link::LinkRequest {
         target,
         objects: &objects,
         runtime_lib: &runtime_lib,
         output: &tmp,
+        program: exe,
         release: strip_debug,
         native,
         c_libs,
@@ -88,22 +81,21 @@ pub fn link_executable(
     Ok(Linked::Linked)
 }
 
-/// Whether the linkers for `target` put the name of the file they write into the program: on
-/// macOS in its signature, and lld in its UUID too. There the linker writes a file with the
-/// executable's own name, in a directory [`temporary_output`] names, so the program doesn't
-/// depend on the process that built it.
-fn names_its_output(target: &str) -> bool {
-    velt_link::TargetOs::from_triple(target) == Some(velt_link::TargetOs::MacOs)
-}
-
-/// `<dir>/<stem>.link-<pid>-<n>` beside `<dir>/<stem>.<ext>`: where the linker writes `exe`
-/// before it is renamed into place, or on macOS the directory it writes it in
-/// ([`names_its_output`]). Without a `.` after the stem, the linkers that name a debug file after
-/// their output (`link.exe`, `lld-link`: `<stem>.pdb`) name it as for `exe`, so the program finds
-/// it.
-fn temporary_output(exe: &Path) -> PathBuf {
+/// Where the linker for `target` writes `exe` before it is renamed into place, and the directory made
+/// for it alone, if one is (`velt_link::link` makes it), to be removed after.
+///
+/// `<dir>/<stem>.link-<pid>-<n>` beside `exe`, or, where the linkers put the name of the file they write
+/// into the program, a file with the program's own name in a directory named so: a program doesn't
+/// depend on the process that built it. On macOS the name is in the signature, and with lld in the UUID;
+/// on Windows it is in the table of what the program exports.
+fn linker_output(target: &str, exe: &Path) -> (PathBuf, Option<PathBuf>) {
+    use velt_link::TargetOs::{MacOs, Windows};
     let stem = exe.file_stem().unwrap_or_default().to_string_lossy();
-    exe.with_file_name(format!("{stem}.link-{}", unique()))
+    let own = exe.with_file_name(format!("{stem}.link-{}", unique()));
+    match velt_link::TargetOs::from_triple(target) {
+        Some(MacOs | Windows) => (own.join(exe.file_name().unwrap_or_default()), Some(own)),
+        _ => (own, None),
+    }
 }
 
 /// `<pid>-<n>`: a name no other link, in this process or another, uses at the same time.
@@ -242,16 +234,35 @@ mod tests {
     fn links_beside_the_executable_and_renames() {
         let tmp = tempfile::tempdir().unwrap();
         let exe = tmp.path().join("my.app.exe");
-        let linked = temporary_output(&exe);
-        // The debug file a linker names after its output (`<stem>.pdb`) is the executable's.
-        assert_eq!(linked.with_extension("pdb"), exe.with_extension("pdb"));
-        assert_ne!(temporary_output(&exe), linked);
+        let (linked, none) = linker_output("x86_64-unknown-linux-gnu", &exe);
+        assert_eq!((linked.parent(), none), (exe.parent(), None));
+        assert_ne!(linker_output("x86_64-unknown-linux-gnu", &exe).0, linked);
         std::fs::write(&exe, b"old").unwrap();
         std::fs::write(&linked, b"new").unwrap();
         replace(&linked, &exe).unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), b"new");
         let names: Vec<_> = std::fs::read_dir(tmp.path()).unwrap().flatten().collect();
         assert_eq!(names.len(), 1);
+    }
+
+    /// The linkers for macOS and Windows put the name of the file they write into the program: it is
+    /// the program's own, and what tells two links apart is the name of its directory.
+    #[test]
+    fn a_linker_that_names_its_output_writes_the_programs_name() {
+        let exe = Path::new("out/my.app.exe");
+        for target in [
+            "aarch64-apple-darwin",
+            "x86_64-apple-darwin",
+            "x86_64-pc-windows-msvc",
+        ] {
+            let (first, own) = linker_output(target, exe);
+            let own = own.expect("a directory of its own");
+            assert_eq!(first, own.join("my.app.exe"), "{target}");
+            assert_eq!(own.parent(), exe.parent(), "{target}");
+            let name = own.file_name().unwrap().to_string_lossy().into_owned();
+            assert!(name.starts_with("my.app.link-"), "{name}");
+            assert_ne!(linker_output(target, exe).0, first, "{target}");
+        }
     }
 
     #[test]

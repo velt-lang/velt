@@ -62,8 +62,11 @@ pub struct LinkRequest<'a> {
     /// std's heap hooks call, and compiler helpers (LLVM's `__aarch64_*` on arm64 Linux). Before
     /// the C libraries it would serve what they define too (a program's `fmod`).
     pub runtime_lib: &'a Path,
-    /// Executable to produce.
+    /// The file the linker writes. Its name is in a macOS or Windows program.
     pub output: &'a Path,
+    /// Where the executable is put once linked (`output` itself, or what that is renamed to): on
+    /// Windows its DLLs and its `.pdb` are written beside it.
+    pub program: &'a Path,
     /// Link with release settings (strip debug info, etc.).
     pub release: bool,
     /// Native libraries of packages (empty for most programs).
@@ -177,7 +180,7 @@ fn link_with_system(req: &LinkRequest, os: TargetOs) -> Result<(), String> {
             if !linked {
                 coff_run::run_coff_linker(cmd, args, req.output)?;
             }
-            native::place_dlls(req.native, req.output)
+            native::place_dlls(req.native, req.program)
         }
         TargetOs::Linux | TargetOs::MacOs => {
             let args = unix_args(req, os);
@@ -218,6 +221,22 @@ fn link_with_system(req: &LinkRequest, os: TargetOs) -> Result<(), String> {
 /// stack, `wasm.rs`), instead of the 1 MiB `link.exe` reserves by default, so that a program
 /// recurses as deep on every platform.
 const WINDOWS_STACK: &str = "/STACK:8388608";
+
+/// What a Windows program is written with, whichever linker does it: no time of the link in it
+/// (`/Brepro`: a hash of the program stands there), and a debug build's `.pdb` beside where the
+/// program is put, not beside what the linker writes, whose name another link doesn't have.
+pub(crate) fn coff_output_args(req: &LinkRequest) -> Vec<std::ffi::OsString> {
+    let with = |flag: &str, path: &Path| {
+        let mut arg = std::ffi::OsString::from(flag);
+        arg.push(path);
+        arg
+    };
+    let mut args = vec!["/Brepro".into(), with("/OUT:", req.output)];
+    if !req.release {
+        args.push(with("/PDB:", &req.program.with_extension("pdb")));
+    }
+    args
+}
 
 /// How the error starts when the linker program cannot be started (see [`with_bundled_reason`]).
 const LINKER_NOT_RUN: &str = "failed to run linker";
@@ -275,7 +294,7 @@ fn link_with_bundled(req: &LinkRequest, b: &bundled::Bundled, os: TargetOs) -> R
         run_linker(cmd)?;
     }
     if os == TargetOs::Windows {
-        native::place_dlls(req.native, req.output)?;
+        native::place_dlls(req.native, req.program)?;
     }
     Ok(())
 }
@@ -539,6 +558,7 @@ mod tests {
             objects: &[],
             runtime_lib: Path::new("x"),
             output: Path::new("y"),
+            program: Path::new("y"),
             release: false,
             native: &[],
             c_libs: &[],

@@ -86,6 +86,7 @@ mod tests {
             objects: &[],
             runtime_lib: &runtime,
             output: &output,
+            program: &output,
             release,
             native: &[],
             c_libs: &[],

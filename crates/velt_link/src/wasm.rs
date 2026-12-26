@@ -329,6 +329,7 @@ mod tests {
             objects: &[PathBuf::from("p.o")],
             runtime_lib: &dir.join("rt.a"),
             output: Path::new("p.wasm"),
+            program: Path::new("p.wasm"),
             release: true,
             native: &[],
             c_libs: &[],
