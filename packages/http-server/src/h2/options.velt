@@ -1,7 +1,11 @@
 // velt/net/http (internal): `H2Options`, the limits an HTTP/2 connection serves with, and their
 // defaults.
 
+import { TcpStream } from "velt/net";
 import { WebSocketKeepAlive } from "velt/net/websocket";
+import { AbortSignal } from "velt/task";
+import { HttpRequest } from "../request";
+import { HttpResponse } from "../response";
 import { WRITE_MS } from "../unsent";
 
 /// An HTTP/2 connection's limits.
@@ -29,6 +33,33 @@ export type H2Options = {
   /// What watches the server's WebSockets (`webSocketIdleTimeout`), if anything does.
   webSockets?: WebSocketKeepAlive | null;
 };
+
+/// Whether a server speaks HTTP/2, as a type: `SpeaksH2` (h2/serve.velt) or `NoHttp2`. The server's
+/// code takes it as a type parameter, so a program whose servers all say `http2: false`, which use
+/// `NoHttp2` alone, builds none of HTTP/2 (`serveHttp`'s variants, serve.velt).
+export interface Http2 {
+  /// Serves `conn` as HTTP/2 with the limits `opts` until it ends (`serveH2`).
+  serve<E>(
+    conn: TcpStream,
+    initial: u8[],
+    opts: H2Options,
+    stopped: AbortSignal,
+    handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
+  ): Promise<void>;
+}
+
+/// No HTTP/2: never asked to serve, as such a server has no HTTP/2 limits.
+export class NoHttp2 implements Http2 {
+  async serve<E>(
+    conn: TcpStream,
+    initial: u8[],
+    opts: H2Options,
+    stopped: AbortSignal,
+    handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
+  ): Promise<void> {
+    conn.close();
+  }
+}
 
 /// The defaults, with the HTTP/1.1 server's limits where they apply.
 export function h2Options(

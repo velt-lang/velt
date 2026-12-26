@@ -22,7 +22,7 @@ structs! {
         name, name_span, span, module, kind, generics, this, params, ret, ret_span, ret_source,
         fixed_modes, source, state, throw_srcs, declared_throws, throws, local_kinds, owner,
         is_async, host, c, intrinsic, unsafe_intrinsic, rest, sig_unsafe, generator,
-        extern_sig, is_generator, is_async_gen, soft_moves, is_private, is_getter, inline_marker, variant,
+        extern_sig, is_generator, is_async_gen, soft_moves, is_private, is_getter, inline_marker, variants,
         inherits_this, escaping, keeps_fn_params, soft_params, modified_params,
         modified_captures, written_params, written_captures, known_params, known_captures, lent_fn_params, mutated_captures,
         mutated_through, assigns_capture, ret_this,
