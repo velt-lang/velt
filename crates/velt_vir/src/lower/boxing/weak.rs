@@ -178,10 +178,13 @@ impl Cx<'_> {
             return vec![];
         }
         let cands: Vec<TyId> = bx.proxy_traced.all().copied().collect();
-        cands
-            .into_iter()
+        let mut out: Vec<TyId> = (cands.into_iter())
             .filter(|&c| self.counted_in(b.unwrap_or(&self.boxing), c) && self.traceable(c))
-            .collect()
+            .collect();
+        // By name: the glue tests for them in this order, and ids follow the order the check met
+        // the types in, which another way to load std changes.
+        out.sort_by_cached_key(|&c| (self.type_key(c), c.0));
+        out
     }
 
     /// Display names of the weak-capable types (`VELT_DEBUG_COUNTED=1`).
