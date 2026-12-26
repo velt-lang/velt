@@ -1,0 +1,49 @@
+// An object literal with accessors held as `any` and cast to an interface whose members have other
+// types, where the literal is checked more than once: as an argument of an overloaded function, and
+// in a getter whose result is inferred. Only the literal of the check that counts gets the
+// interface's members; those of the others stopped the compiler.
+interface Arms<T, R> {
+  ready: (v: T) => R;
+}
+
+interface Cell<T> {
+  readonly value: T | undefined;
+  match<R>(arms: Arms<T, R>): R | undefined;
+}
+
+function keep(k: string, x: any): any;
+function keep(k: number, x: any): any;
+function keep(k: any, x: any): any {
+  return x;
+}
+
+const n = 4;
+
+const argument =
+  keep(1, {
+    get value() {
+      return n;
+    },
+    match(arms: Arms<unknown, unknown>) {
+      return arms.ready(n);
+    },
+  }) as Cell<number>;
+console.log(argument.value, argument.match({ ready: (v) => v + 1 }));
+
+const holder = {
+  last: 0 as any,
+  get made() {
+    const x: any = {
+      get value() {
+        return n;
+      },
+      match(arms: Arms<unknown, unknown>) {
+        return arms.ready(n);
+      },
+    };
+    this.last = x;
+    return x;
+  },
+};
+const made = holder.made as Cell<number>;
+console.log(made.value, made.match({ ready: (v) => v * 2 }), holder.last === made);
