@@ -1,0 +1,12 @@
+import { helper } from "./helper";
+
+class Secret {
+  private key: number = helper(1);
+  shown = 2;
+}
+
+/** The copy has the key its type hides, as a copy in Node has. */
+export function copied(): string {
+  const copy = { ...new Secret() };
+  return JSON.stringify(copy);
+}
