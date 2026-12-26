@@ -46,7 +46,9 @@ pub(crate) fn compile_cached(
         args.push("-moutline-atomics".into());
     }
     if target.parts {
-        args[0] = "-Os".into();
+        if std::env::var_os("VELT_PARTS_FAST").is_none() {
+            args[0] = "-Os".into();
+        }
         args.extend(["-ffunction-sections", "-fdata-sections"].map(String::from));
     } else if optimize && target.function_sections() {
         args.push("-ffunction-sections".into());

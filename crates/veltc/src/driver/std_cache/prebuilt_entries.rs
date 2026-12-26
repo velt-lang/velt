@@ -35,6 +35,20 @@ impl super::Finder {
             })
         });
         let own = velt_vir::mangle::mangle(name);
+        if self.release {
+            // EXPERIMENT: what the optimizer would inline is compiled into a release program.
+            let least = std::env::var("VELT_ENTRY_SMALL").ok().and_then(|v| v.parse().ok()).unwrap_or(40usize);
+            let seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+            let found = seen.get(prebuilt::EXECUTOR).and_then(|f| f.as_ref());
+            let small = found.is_some_and(|f| {
+                f.entries.iter().filter_map(|l| l.strip_prefix(SIZE)?.split_once(' ')).any(|(n, s)| {
+                    s.strip_suffix("_LA").unwrap_or(s) == own && n.parse().is_ok_and(|n: usize| n < least)
+                })
+            });
+            if small {
+                return None;
+            }
+        }
         match symbols.contains(&format!("{own}_LA")) {
             true => Some(true),
             false => symbols.contains(&own).then_some(false),
@@ -270,6 +284,13 @@ pub(in crate::driver::std_cache) fn export(
             Linkage::Export => forward(program, i),
             _ => i,
         };
+        let of = &program.funcs[i];
+        if of.inline != vir::Inline::Never {
+            let size: usize = of.blocks.iter().map(|b| b.stmts.len() + 1).sum();
+            let size = if of.inline == vir::Inline::Default { size } else { 0 };
+            let name = symbol.strip_prefix(PREFIX).unwrap_or(&symbol);
+            out.push(format!("{SIZE}{size} {name}"));
+        }
         let f = &mut program.funcs[at];
         f.symbol = symbol;
         f.linkage = Linkage::Export;
@@ -380,3 +401,6 @@ pub(in crate::driver::std_cache) fn word_of(line: &str) -> Option<(&str, u64, Ve
 
 /// What an `entry` line of a fact its code notes starts with ([`super::Finder::entry_facts`]).
 pub(in crate::driver::std_cache) const FACT: &str = "fact:";
+
+/// What an `entry` line of a function's size starts with: 0 for one std says to inline.
+const SIZE: &str = "size ";

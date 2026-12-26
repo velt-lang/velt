@@ -164,7 +164,6 @@ const GRANT_PAUSE = new Atomic<usize>(0);
  * never calls this compiles no check for it.
  */
 export function pauseNextGrant(f: usize): usize {
-  noteStdUse("orderGrantPause");
   return GRANT_PAUSE.exchange(f);
 }
 
@@ -183,7 +182,6 @@ const DELIVER_PAUSE = new Atomic<usize>(0);
  * `pauseNextGrant`.
  */
 export function pauseNextDeliver(f: usize): void {
-  noteStdUse("orderDeliverPause");
   DELIVER_PAUSE.store(f);
 }
 
@@ -203,7 +201,6 @@ const FLIGHT_PAUSE = new Atomic<usize>(0);
  * tests, as `pauseNextGrant`.
  */
 export function pauseWhileInFlight(f: usize): void {
-  noteStdUse("orderFlightPause");
   FLIGHT_PAUSE.store(f);
 }
 
@@ -222,7 +219,6 @@ const TAKE_PAUSE = new Atomic<usize>(0);
  * `pauseNextGrant`.
  */
 export function pauseNextTake(f: usize): void {
-  noteStdUse("orderTakePause");
   TAKE_PAUSE.store(f);
 }
 

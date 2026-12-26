@@ -222,6 +222,13 @@ impl Finder {
             return false;
         }
         let wasm = velt_codegen_llvm::is_wasm(&self.target);
+        if self.release && !wasm {
+            // EXPERIMENT: hooks a release program compiles itself.
+            let own = std::env::var("VELT_IN_PROGRAM").unwrap_or_else(|_| "sched_box,sched_start,sched_spawn".into());
+            if own.split(',').any(|n| n == h.name) {
+                return false;
+            }
+        }
         let object = prebuilt::object_of(h.module_entry, wasm);
         // A JS host's turns are in the object for a JS host only (`prebuilt::HOST_MODULES`).
         let host_only = prebuilt::HOST_MODULES.contains(&h.module_entry);

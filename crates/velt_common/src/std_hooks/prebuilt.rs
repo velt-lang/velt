@@ -585,8 +585,8 @@ pub const HOST_MODULES: &[&str] = &["lang_hooks_sched_host"];
 /// Whether a build for WebAssembly (`wasm`) or not, `release` or debug, links the executor's
 /// object ([`EXECUTOR`]) where it finds it: natively a debug build only, as a release build
 /// compiles the executor into the program, whose code inlines it.
-pub fn executor_object(wasm: bool, release: bool) -> bool {
-    wasm || !release
+pub fn executor_object(_wasm: bool, _release: bool) -> bool {
+    true
 }
 
 /// The objects whose entry points object `object` calls natively, so that a program that links it

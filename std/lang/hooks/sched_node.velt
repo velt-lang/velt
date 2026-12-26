@@ -33,7 +33,7 @@
 // waker) never would: it is given up, its state dropped, as JavaScript collects a promise nobody
 // can settle together with the functions waiting for it (sched_node_lost.velt).
 
-import { inline, stateDrop, statePoll } from "velt/lang/intrinsics";
+import { inline, noInline, stateDrop, statePoll } from "velt/lang/intrinsics";
 import * as bd from "./sched_budget";
 import * as dn from "./sched_node_done";
 import * as fin from "./sched_node_finish";
@@ -310,7 +310,27 @@ export function setFlags(n: usize, f: u32): void {
  * task `task` (0 outside a task: it stays lazy), its result dropped with `rdrop` if nobody
  * claims it. Its first run is synchronous: the task's await word is raised meanwhile.
  */
+@inline("always")
 export function start(
+  task: usize,
+  f: usize,
+  rdrop: usize,
+  rejecting: bool,
+  hdrPoll: usize,
+  catching: usize,
+): void {
+  if (task !== 0 && catching === 0 && m.ld(f) === hdrPoll) {
+    const n = nodeOf(f);
+    if (m.load32(n + N_FLAGS) === 0 && m.ld(n + N_REFS) === 1) {
+      return st.fresh(task, n, rdrop, rejecting);
+    }
+  }
+  startOther(task, f, rdrop, rejecting, hdrPoll, catching);
+}
+
+/** `start` of any other promise than a fresh one that doesn't catch: out of line, as it is rare. */
+@noInline
+export function startOther(
   task: usize,
   f: usize,
   rdrop: usize,
