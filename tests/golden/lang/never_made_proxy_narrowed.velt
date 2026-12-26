@@ -30,6 +30,9 @@ function show(id: string): string {
   if (r instanceof Forbidden) {
     return `forbidden: ${r.message}`;
   }
+  if (r instanceof Error) {
+    throw r;
+  }
   return r;
 }
 

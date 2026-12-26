@@ -15,17 +15,17 @@ type E = Str | string;
 {
   function fail(k: number): void {
     if (k === 1) {
-      throw Str.Off;
+      throw Str.Off as any;
     }
     if (k === 2) {
-      throw "text";
+      throw "text" as any;
     }
   }
   for (const k of [0, 1, 2]) {
     try {
       fail(k);
       console.log("none");
-    } catch (e) {
+    } catch (e: any) {
       console.log(`${e}`, e === Str.Off, e === "text", e === "off", typeof e);
     }
   }
@@ -33,10 +33,10 @@ type E = Str | string;
 {
   function fail(k: number): void {
     if (k === 1) {
-      throw Num.B;
+      throw Num.B as any;
     }
     if (k === 2) {
-      throw 7;
+      throw 7 as any;
     }
     if (k === 3) {
       throw new Error("x");
@@ -46,7 +46,7 @@ type E = Str | string;
     try {
       fail(k);
       console.log("none");
-    } catch (e) {
+    } catch (e: any) {
       console.log(String(e), e === Num.B, e === 7, e === 1, typeof e, e instanceof Error);
     }
   }
@@ -54,12 +54,12 @@ type E = Str | string;
 {
   function a(k: number): void {
     if (k === 1) {
-      throw Str.Off;
+      throw Str.Off as any;
     }
   }
   function b(k: number): void {
     if (k === 2) {
-      throw "text";
+      throw "text" as any;
     }
   }
   function c(k: number): number {
@@ -70,7 +70,7 @@ type E = Str | string;
   for (const k of [0, 1, 2]) {
     try {
       console.log(c(k));
-    } catch (e) {
+    } catch (e: any) {
       console.log(e, e === Str.Off, e === "text");
       if (typeof e === "string") {
         console.log(e.length);
@@ -82,17 +82,17 @@ type E = Str | string;
   const f = async function (k: number): Promise<number> {
     await null;
     if (k === 1) {
-      throw Str.Off;
+      throw Str.Off as any;
     }
     if (k === 2) {
-      throw "text";
+      throw "text" as any;
     }
     return k;
   };
   for (const k of [0, 1, 2]) {
     try {
       console.log(await f(k));
-    } catch (e) {
+    } catch (e: any) {
       console.log(e, e === Str.Off, typeof e);
     }
   }
@@ -104,19 +104,19 @@ type E = Str | string;
   const g = (k: number): string => {
     try {
       if (k === 1) {
-        throw Str.Off;
+        throw Str.Off as any;
       }
       if (k === 2) {
-        throw "text";
+        throw "text" as any;
       }
       if (k === 3) {
-        throw Num.B;
+        throw Num.B as any;
       }
       if (k === 4) {
-        throw 7;
+        throw 7 as any;
       }
       return "none";
-    } catch (e) {
+    } catch (e: any) {
       return `${e} ${e === Str.Off} ${e === "text"} ${e === Num.B} ${e === 7} ${typeof e}`;
     }
   };
@@ -129,20 +129,20 @@ type E = Str | string;
     return k ? Str.On : "zz";
   }
   function f(k: number): void {
-    throw mk(k);
+    throw (mk(k)) as any;
   }
   for (const k of [0, 1]) {
     try {
       f(k);
-    } catch (e) {
+    } catch (e: any) {
       console.log(e, e === Str.On, e === "zz");
     }
   }
   const es: E[] = [Str.Off, "q"];
   for (const x of es) {
     try {
-      throw x;
-    } catch (e) {
+      throw x as any;
+    } catch (e: any) {
       console.log(e, e === Str.Off);
     }
   }
@@ -151,14 +151,14 @@ type E = Str | string;
   function f(k: number): void {
     try {
       if (k) {
-        throw Str.Off;
+        throw Str.Off as any;
       }
-      throw "text";
-    } catch (e) {
+      throw "text" as any;
+    } catch (e: any) {
       if (e === Str.Off) {
         throw e;
       }
-      throw `${e}!`;
+      throw `${e}!` as any;
     } finally {
       console.log("fin");
     }
@@ -178,27 +178,27 @@ type E = Str | string;
   const i: I = {
     go(k) {
       if (k) {
-        throw Str.Off;
+        throw Str.Off as any;
       }
-      throw "text";
+      throw "text" as any;
     },
   };
   for (const k of [0, 1]) {
     try {
       i.go(k);
-    } catch (e) {
+    } catch (e: any) {
       console.log(e, e === "off");
     }
   }
   const cbs: ((k: number) => void)[] = [
     (k) => {
       if (k) {
-        throw Str.On;
+        throw Str.On as any;
       }
-      throw "a";
+      throw "a" as any;
     },
     () => {
-      throw 3;
+      throw 3 as any;
     },
   ];
   for (const cb of cbs) {
@@ -215,16 +215,16 @@ type E = Str | string;
   function* gen(k: number): Generator<number> {
     yield 1;
     if (k) {
-      throw Str.Off;
+      throw Str.Off as any;
     }
-    throw "text";
+    throw "text" as any;
   }
   for (const k of [0, 1]) {
     try {
       for (const x of gen(k)) {
         console.log(x);
       }
-    } catch (e) {
+    } catch (e: any) {
       console.log(e, e === Str.Off);
     }
   }
@@ -232,9 +232,9 @@ type E = Str | string;
     try {
       [k].map((x) => {
         if (x === 1) {
-          throw Str.On;
+          throw Str.On as any;
         }
-        throw "m";
+        throw "m" as any;
       });
     } catch (e) {
       console.log(e);
@@ -245,10 +245,10 @@ type E = Str | string;
   function r(k: number): string {
     try {
       if (k) {
-        throw Str.Off;
+        throw Str.Off as any;
       }
-      throw "text";
-    } catch (e) {
+      throw "text" as any;
+    } catch (e: any) {
       if (typeof e === "string") {
         return e.toUpperCase() + e.length + (e === Str.Off);
       }
@@ -259,13 +259,13 @@ type E = Str | string;
   function n(k: number): number {
     try {
       if (k === 1) {
-        throw Num.B;
+        throw Num.B as any;
       }
       if (k === 2) {
-        throw "s";
+        throw "s" as any;
       }
-      throw 5;
-    } catch (e) {
+      throw 5 as any;
+    } catch (e: any) {
       if (typeof e === "number") {
         return e + 1;
       }
@@ -278,13 +278,13 @@ type E = Str | string;
   function r(k: number): string {
     try {
       if (k === 1) {
-        throw Str.Off;
+        throw Str.Off as any;
       }
       if (k === 2) {
         throw new Error("x");
       }
-      throw "text";
-    } catch (e) {
+      throw "text" as any;
+    } catch (e: any) {
       if (typeof e !== "string") {
         return "E";
       }

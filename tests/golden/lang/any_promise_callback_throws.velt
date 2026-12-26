@@ -28,7 +28,7 @@ async function callbacks(): Promise<void> {
   }
   try {
     await one.then(() => 2).finally(() => {
-      throw "a string";
+      throw "a string" as any;
     });
   } catch (e) {
     console.log(e);
@@ -85,7 +85,7 @@ async function rejected(): Promise<void> {
     }
   }
   made(() => {
-    throw "thrown";
+    throw "thrown" as any;
   }).catch((e) => console.log("callback", e));
   await made(() => 4).then((v) => console.log("value", v), () => console.log("never"));
   const { promise, reject } = Promise.withResolvers<number>();

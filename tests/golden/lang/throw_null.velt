@@ -16,17 +16,17 @@ const g = (): void => {
 function main(): void {
   try {
     k();
-  } catch (e) {
+  } catch (e: any) {
     console.log(e === null, e == undefined, typeof e);
   }
   try {
     u();
-  } catch (e) {
+  } catch (e: any) {
     console.log(e === undefined, e === null, typeof e);
   }
   try {
     g();
-  } catch (e) {
+  } catch (e: any) {
     console.log(e === null, String(e));
   }
 }

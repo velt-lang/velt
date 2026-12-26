@@ -389,6 +389,17 @@ impl Walk<'_, '_> {
         }
     }
 
+    /// The call `e` of std's `thrownInside(x)` gives `to` what was thrown: the error `x`, or the value
+    /// it carries.
+    pub(super) fn thrown_inside(&mut self, e: &Expr, x: &Expr, to: To) {
+        let n = self.g.node(Node::Conv(self.g.nodes.len() as u32), e.ty);
+        self.value(x, To::Node(n, None));
+        self.g.unknown[n] = true;
+        self.g.opaque[n] = true;
+        self.g.caught.insert(n);
+        self.connect(n, to);
+    }
+
     /// `value` is stored in `place`, no local.
     pub(super) fn store(&mut self, place: &Expr, value: &Expr) {
         let field = self
@@ -411,7 +422,11 @@ impl Walk<'_, '_> {
     /// there.
     pub(super) fn store_in(&mut self, n: Option<usize>, value: &Expr) {
         match n {
-            Some(n) if !self.std || matches!(value.kind, E::ToDyn { .. }) => {
+            Some(n)
+                if !self.std
+                    || matches!(value.kind, E::ToDyn { .. })
+                    || super::call::takes_out(self.cx, value) =>
+            {
                 self.value(value, To::Node(n, None))
             }
             _ => self.value(value, STORE),
@@ -568,6 +583,10 @@ pub(in crate::ownership::local_async) fn untraced_field(
     let mut work = vec![n];
     while let Some(m) = work.pop() {
         if !seen.insert(m) || matches!(g.nodes[m], Node::Dyn(_) | Node::Lit(_)) {
+            continue;
+        }
+        // A thrown value crosses as one ([`Walk::thrown_inside`]).
+        if matches!(g.nodes[m], Node::Conv(_)) && g.caught.contains(&m) {
             continue;
         }
         // What a function of std gives is judged where it is called ([`Walk::std_result`]).

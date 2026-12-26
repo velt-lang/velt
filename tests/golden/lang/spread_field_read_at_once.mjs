@@ -1,0 +1,11 @@
+const raw = { a: 1, b: "x", f: () => 7 };
+const p = new Proxy(raw, {});
+const part = p;
+console.log({ b: "p", ...part }.b, { a: 0, ...part }.a);
+const whole = { ...p };
+console.log(Object.keys(whole).join(), whole.f());
+const from = { a: 3, b: "y" };
+const seen = new Proxy(from, {});
+const some = seen;
+console.log({ ...some }.a);
+console.log(Object.keys({ ...seen }).join());

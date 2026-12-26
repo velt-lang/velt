@@ -1,0 +1,3 @@
+throws_never_interface.velt:3:37: error: `L.go` throws `RangeError`, which its `throws` clause does not allow
+  --> throws_never_interface.velt:2:33: declared here
+  = note: catch the error inside the function, or drop `throws never`

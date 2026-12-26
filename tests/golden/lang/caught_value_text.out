@@ -1,0 +1,41 @@
+failed: busy busy failed: busy
+busy
+"busy"
+true true true string
+string busy
+failed: 42 42 failed: 42
+42
+42
+true true true number
+number 42
+failed: null null failed: null
+null
+null
+true true true object
+object null
+failed: undefined undefined failed: undefined
+undefined
+null
+true true true undefined
+undefined undefined
+failed: [object Object] [object Object] failed: [object Object]
+{ code: 5 }
+{"code":5}
+true true true object
+object [object Object]
+failed: 1,2 1,2 failed: 1,2
+[ 1, 2 ]
+[1,2]
+true true true object
+object 1,2
+failed: [object Object] [object Object] failed: [object Object]
+Own { message: 'own message', name: 'Own' }
+{"message":"own message","name":"Own"}
+true true true object
+object own message
+failed: TypeError: t TypeError: t failed: TypeError: t
+TypeError { message: 't' }
+{}
+true true true object
+object t
+own message Own

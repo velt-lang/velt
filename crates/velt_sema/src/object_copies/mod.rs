@@ -61,6 +61,7 @@ mod call_local;
 mod call_results;
 mod kin;
 mod literal_flow;
+mod read_at_once;
 mod sees;
 mod verdict;
 mod view_spreads;
@@ -363,6 +364,7 @@ pub(crate) fn check(cx: &mut Ctx) {
             at,
             into,
             after: spread_after.get(&at).cloned().unwrap_or_default(),
+            read_at_once: false,
         })
         .collect();
     spreads.extend(
@@ -371,8 +373,12 @@ pub(crate) fn check(cx: &mut Ctx) {
             at,
             into,
             after,
+            read_at_once: false,
         }),
     );
+    if !copies.is_empty() {
+        read_at_once::mark(cx, &mut spreads);
+    }
     let spans: Vec<(Span, TyId)> = copies.iter().map(|c| (c.span, c.to)).collect();
     let flow = match seen.iter().any(|s| matches!(s.2, Seen::Dynamic(_))) {
         true => CopyFlow::new(cx, &spans),

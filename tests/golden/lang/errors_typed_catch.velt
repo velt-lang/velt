@@ -26,26 +26,26 @@ function load(id: string): string {
 function connect(n: i64): i64 {
   if (n == 1) {
     const e: Oops = { kind: "timeout", ms: 30 };
-    throw e;
+    throw e as any;
   }
   if (n == 2) {
     const e: Oops = { kind: "closed" };
-    throw e;
+    throw e as any;
   }
   return n * 10;
 }
 
 function code(n: i64): i64 {
   if (n < 0) {
-    throw "negative";
+    throw "negative" as any;
   }
   if (n > 99) {
-    throw n;
+    throw n as any;
   }
   return n;
 }
 
-// Every member handled by a returning branch: no return needed after the chain.
+// Every error the program throws there handled by a returning branch; any other goes on.
 function describe(id: string): string {
   try {
     return load(id);
@@ -55,31 +55,34 @@ function describe(id: string): string {
     } else if (e instanceof Forbidden) {
       return `forbidden: ${e.message}`;
     }
+    throw e;
   }
 }
 
 function status(n: i64): string {
   try {
     return `ok ${connect(n)}`;
-  } catch (e) {
+  } catch (e: any) {
     switch (e.kind) {
       case "timeout":
         return `timeout after ${e.ms}ms`;
       case "closed":
         return "closed";
     }
+    throw e;
   }
 }
 
 function checked(n: i64): string {
   try {
     return `code ${code(n)}`;
-  } catch (e) {
+  } catch (e: any) {
     if (typeof e === "string") {
       return `text: ${e}`;
     } else if (typeof e === "number") {
       return `too big: ${e}`;
     }
+    throw e;
   }
 }
 

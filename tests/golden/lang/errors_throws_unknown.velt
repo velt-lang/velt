@@ -5,13 +5,13 @@ class E1 extends Error {}
 function g(n: number): number throws unknown {
   if (n == 1) {
     const z: E1 | null = null;
-    throw z;
+    throw z as any;
   }
   if (n == 2) {
     throw new E1("e1");
   }
   if (n == 3) {
-    throw "s";
+    throw "s" as any;
   }
   return n;
 }

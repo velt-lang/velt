@@ -8,7 +8,7 @@ class Part {
       throw new RangeError(`no ${this.name}`);
     }
     if (this.name === "text") {
-      throw "a text";
+      throw "a text" as any;
     }
     return this.name;
   }
@@ -37,7 +37,7 @@ function written(parts: Part[]): number {
 function attempt(f: () => unknown): void {
   try {
     console.log(f());
-  } catch (e) {
+  } catch (e: unknown) {
     if (e instanceof Failure) {
       console.log("failure", e.message, e.code);
     } else if (e instanceof Error) {

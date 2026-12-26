@@ -1,0 +1,22 @@
+throws_never.velt:2:59: error: `a` is written `throws never`, but what this calls may throw
+  --> throws_never.velt:2:44: declared here
+  = note: put the call in a `try`, or drop `throws never`
+
+throws_never.velt:3:47: error: `b` is written `throws never`, but what this calls may throw
+  --> throws_never.velt:3:32: declared here
+  = note: put the call in a `try`, or drop `throws never`
+
+throws_never.velt:5:48: error: `c` is written `throws never`, but what this calls may throw
+  --> throws_never.velt:5:33: declared here
+  = note: put the call in a `try`, or drop `throws never`
+
+throws_never.velt:6:35: error: `d` throws `Error`, which its `throws` clause does not allow
+  --> throws_never.velt:6:27: declared here
+  = note: catch the error inside the function, or drop `throws never`
+
+throws_never.velt:10:37: error: `L.go` throws `RangeError`, which its `throws` clause does not allow
+  --> throws_never.velt:9:33: declared here
+  = note: catch the error inside the function, or drop `throws never`
+
+throws_never.velt:8:30: error: a function type can't say `throws never`
+  = note: any function of these parameters and result may be stored in it, also one that throws: leave the clause out, and call the function in a `try` where nothing may leave

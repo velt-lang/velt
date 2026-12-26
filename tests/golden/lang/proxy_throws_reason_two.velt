@@ -78,7 +78,7 @@ async function run(): Promise<void> {
       console.log("direct", x.reason.message, typeof x.reason, x.reason.name, label(x.reason));
     }
   }
-  await rd(p).catch((r) => {
+  await rd(p).catch((r: any) => {
       console.log("typeof", typeof r);
       if (r) {
         console.log("truthy");
@@ -105,7 +105,7 @@ async function run(): Promise<void> {
   });
   try {
     await rd(p);
-  } catch (r) {
+  } catch (r: any) {
       console.log("typeof", typeof r);
       if (r) {
         console.log("truthy");
@@ -130,7 +130,7 @@ async function run(): Promise<void> {
       const tbl: Record<string, number> = { get: 1, set: 2, plain: 3, plain1: 4 };
       console.log("index", tbl[r.message]);
   }
-  await wr(p).catch((r) => {
+  await wr(p).catch((r: any) => {
       console.log("typeof", typeof r);
       if (r) {
         console.log("truthy");
@@ -157,7 +157,7 @@ async function run(): Promise<void> {
   });
   try {
     await wr(p);
-  } catch (r) {
+  } catch (r: any) {
       console.log("typeof", typeof r);
       if (r) {
         console.log("truthy");

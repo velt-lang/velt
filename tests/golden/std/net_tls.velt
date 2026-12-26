@@ -86,7 +86,7 @@ async function main() {
   try {
     await listenTls("127.0.0.1:0", { cert: TEST_CERT, key: "nope" });
     console.log("unexpected");
-  } catch (e) {
+  } catch (e: any) {
     console.log(e.code, e.message.startsWith("invalid key PEM"));
   }
 

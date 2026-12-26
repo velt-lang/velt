@@ -1,0 +1,12 @@
+// A promise held as an `any`, awaited as a `Promise<number>`: its value converts, what it rejects with
+// arrives as it was (#7066).
+const text: any = Promise.resolve(3);
+const bad: any = Promise.reject("busy"); bad.catch((e: any) => {});
+const worse: any = Promise.reject(new RangeError("r")); worse.catch((e: any) => {});
+async function main(): Promise<void> {
+  console.log(await (text as Promise<number>));
+  try { await (bad as Promise<number>); } catch (e: unknown) { console.log(e === "busy"); }
+  try { await (worse as Promise<number>); } catch (e) { console.log(e instanceof RangeError, e.message); }
+  try { await (text as Promise<string>); } catch (e) { console.log(e.message); }
+}
+main();

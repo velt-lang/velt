@@ -83,7 +83,7 @@ async function main() {
   }
   try {
     console.log(await total());
-  } catch (e) {
+  } catch (e: any) {
     console.log("total failed at", e.n);
   }
 }

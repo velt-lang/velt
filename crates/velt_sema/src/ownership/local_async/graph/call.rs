@@ -6,9 +6,16 @@
 use velt_common::Span;
 
 use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, LocalId};
+use crate::throws::common::thrown_inside;
 
 use super::super::call_sites::Indirect;
 use super::{Node, To, Walk, STORE, STORED};
+
+/// Is `e` a call of std's `thrownInside`, which takes the thrown value out of an error?
+pub(super) fn takes_out(cx: &crate::ctx::Ctx, e: &Expr) -> bool {
+    matches!(&e.kind, E::Call { callee: Callee::Def(g, _), args }
+        if args.len() == 1 && thrown_inside(cx) == Some(*g))
+}
 
 impl Walk<'_, '_> {
     /// Is `f` a read of a variable holding an accessor that `Object.defineProperty` replaces
@@ -30,6 +37,7 @@ impl Walk<'_, '_> {
 
     pub(super) fn call(&mut self, e: &Expr, callee: &Callee, args: &[Expr], to: To) {
         match callee {
+            Callee::Def(..) if takes_out(self.cx, e) => self.thrown_inside(e, &args[0], to),
             Callee::Def(g, targs) => {
                 self.g.callers.entry(*g).or_default().push(self.d);
                 if !targs.is_empty() {

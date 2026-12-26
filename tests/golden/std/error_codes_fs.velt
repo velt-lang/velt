@@ -8,7 +8,7 @@ async function code(run: () => Promise<void>): Promise<string> {
   try {
     await run();
     return "ok";
-  } catch (e) {
+  } catch (e: any) {
     return e.code;
   }
 }

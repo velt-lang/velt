@@ -1,0 +1,6 @@
+AssertionError too big
+3 6
+[ 1, 2, 3 ]
+2
+AssertionError negative
+5

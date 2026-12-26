@@ -157,7 +157,7 @@ unit_fields! {
     memo: [
         throwing_to_json, marked_aliases, wrapped_params, ext_lookup, impl_index, ext_memo, ext_exists_memo, ext_memo_impls,
         canon_memo, canon_errors, error_member_memo, error_outside_memo, canon_keys, canon_parts, primitive_statics, classes_below, groups,
-        shared_memo, pure_fns, subclasses, native_libraries, element_movers, cause_given, any_reasons, value_of_classes, to_primitive_classes,
+        shared_memo, pure_fns, subclasses, native_libraries, element_movers, cause_given, any_reasons, values_thrown, value_of_classes, to_primitive_classes,
         decorator_scopes, export_memo, crossing_seen, units_walk, erase_twins, without_readonly, short_texts,
         prelude_classes, adt_defs, ordered_classes, key_order_seen, erasure,
         written_literals,
@@ -175,7 +175,7 @@ unit_fields! {
         iface_generators, copy_diags, copy_uses, unwraps, reported_captures, reported_mutations,
         unless_converts, converted_results, converted_params,
         in_shared, texts_written, crossing_callbacks, value_installs, matching_context, match_walk,
-        checking, ret_checks, overridden,
+        checking, ret_checks,
         moved_consts, borrow_pass_errors, body_errors, throws_errors, fresh_checks, fn_hiding, param_field_writes,
         any_calls_off_at, own_catches, returns_caught, catch_spans, any_off_catches, any_off_fns, any_kept_fns,
         param_proxy_targets, deferred_ts_returns, deferred_return_types, rechecks, literal_types,

@@ -1,0 +1,9 @@
+weak_spawned_errors.velt:91:9: error: a `LockErr` cannot be thrown from a spawned task: it holds a lock
+weak_spawned_errors.velt:86:9: error: `WErr`, which holds a weak collection, cannot be thrown from a spawned task
+weak_spawned_errors.velt:87:9: error: `WErr`, which holds a weak collection, cannot be thrown from a spawned task
+weak_spawned_errors.velt:88:9: error: `WErr`, which holds a weak collection, cannot be thrown from a spawned task
+weak_spawned_errors.velt:89:9: error: `WErr`, which holds a weak collection, cannot be thrown from a spawned task
+weak_spawned_errors.velt:90:9: error: `Holds<WeakRef<V>>`, which holds a weak collection, cannot be thrown from a spawned task
+weak_spawned_errors.velt:92:9: error: `WErr`, which holds a weak collection, cannot be thrown from a spawned task
+weak_spawned_errors.velt:93:9: error: `WErr`, which holds a weak collection, cannot be thrown from a spawned task
+weak_spawned_errors.velt:94:9: error: `WErr`, which holds a weak collection, cannot be thrown from a spawned task

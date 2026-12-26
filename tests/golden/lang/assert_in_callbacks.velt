@@ -1,0 +1,45 @@
+// A failed `assert` throws an `AssertionError`, also in a sort comparator, a `toString` and a promise
+// executor (#4047): the `catch` around the call takes it. `assert` is Velt's: no Node twin.
+class Point {
+  x: number;
+  constructor(x: number) {
+    this.x = x;
+  }
+  toString(): string {
+    assert(this.x >= 0, "negative");
+    return `${this.x}`;
+  }
+}
+
+async function main(): Promise<void> {
+  const xs = [3, 1, 2];
+  try {
+    xs.sort((a, b) => {
+      assert(a < 3 && b < 3, "too big");
+      return a - b;
+    });
+    console.log("not reached");
+  } catch (e) {
+    console.log(e.name, e.message);
+  }
+  // The array keeps its elements.
+  console.log(xs.length, xs.reduce((a, b) => a + b, 0));
+  xs.sort((a, b) => {
+    assert(a !== b, "equal");
+    return a - b;
+  });
+  console.log(xs);
+  console.log(`${new Point(2)}`);
+  try {
+    console.log(`${new Point(-1)}`);
+  } catch (e) {
+    console.log(e.name, e.message);
+  }
+  const p = new Promise<number>((res) => {
+    assert(xs.length > 3, "short");
+    res(1);
+  });
+  console.log(await p.catch((e) => e.message.length));
+}
+
+main();

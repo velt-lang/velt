@@ -169,7 +169,7 @@ pub(super) fn find_shown(
     let copies: Vec<Copy> = left.made.iter().filter(distinct).cloned().collect();
     let mut into = FxHashSet::default();
     let spreads: Vec<derived::SpreadInto> = (spreads.iter())
-        .filter(|s| into.insert((s.part, s.into, &s.after)))
+        .filter(|s| into.insert((s.part, s.into, &s.after, s.read_at_once)))
         .map(|s| derived::SpreadInto {
             after: s.after.clone(),
             ..*s

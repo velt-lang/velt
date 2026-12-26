@@ -14,7 +14,9 @@ export type Thrown = Error;
 
 /**
  * What a plain `catch (e)` gets for a thrown value that is not an `Error`. Its text, its printed form
- * and its JSON are the value's; `message` and `name` are the value's own where it has them.
+ * and its JSON are the value's; `message` and `name` are the value's own where it has them. The value
+ * is asked for them when they are read, never when it is thrown: its getters and its `toString` are
+ * code of the program, and most values are caught as what they are.
  */
 export class ThrownValue extends Error {
   /** The value that was thrown. */
@@ -22,9 +24,20 @@ export class ThrownValue extends Error {
 
   /** The error that carries `value`. */
   constructor(value: unknown) {
-    super(ownText(value, "message") ?? thrownText(value));
+    super("");
     this.value = value;
-    this[ERROR_NAME](ownText(value, "name") ?? "ThrownValue");
+    this[ERROR_NAME]("");
+  }
+
+  /** The value's own `name`, else `"ThrownValue"`. */
+  override get name(): string {
+    const assigned = super.name;
+    return assigned == "" ? ownText(this.value, "name") ?? "ThrownValue" : assigned;
+  }
+
+  /** Sets the name, as on any error. */
+  override set name(value: string) {
+    super.name = value;
   }
 
   /** `String(value)`. */
@@ -43,7 +56,21 @@ export class ThrownValue extends Error {
   }
 }
 
-/** `String(value)`; a value that has no text of its own keeps its error from hiding the thrown one. */
+/**
+ * `message` of the error `e`, as code of a program reads it: that of a thrown value that is no
+ * `Error` is the value's own, else its text.
+ */
+export function thrownMessage(e: Thrown): string {
+  if (stdUsed("thrownValue") && e instanceof ThrownValue && e.message == "") {
+    return ownText(e.value, "message") ?? thrownText(e.value);
+  }
+  return e.message;
+}
+
+/**
+ * `String(value)`, which never fails: a text for a value whose conversion throws, and for a function
+ * (no call site: `anyText`).
+ */
 function thrownText(value: unknown): string {
   if (typeof value === "function") {
     // Its source text isn't kept, and `String` of it would end the program.
@@ -56,9 +83,9 @@ function thrownText(value: unknown): string {
   }
 }
 
-/** The text in the property `key` of `value`, `null` when it is an object without one. */
+/** The text in the property `key` of the object `value`, `null` where it has none (an array never does). */
 function ownText(value: any, key: string): string | null {
-  if (typeof value !== "object" || value === null) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return null;
   }
   try {
@@ -76,6 +103,20 @@ export function thrownError(value: any): Thrown {
   }
   noteStdUse("thrownValue");
   return new ThrownValue(value);
+}
+
+/**
+ * `reason` as the parameter type `T` of a handler of a rejection (`p.catch((e: MyError) => …)`): a
+ * `TypeError` with `reason` as its `cause` when it is no `T`, so the handler never runs with a value
+ * of another type.
+ */
+export function reasonAs<T>(reason: any): T {
+  try {
+    const typed: T = reason as T;
+    return typed;
+  } catch (e) {
+    throw new TypeError(e.message, { cause: reason });
+  }
 }
 
 /** The thrown value that `e` stands for, where it becomes an `any`. */

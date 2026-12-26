@@ -16,7 +16,7 @@ type Value = boolean | string | number | ((e: number) => unknown);
 class El {
   table: Map<string, Value> = new Map();
   attribute(name: string, value: Value): void {
-    if (name === "") throw value;
+    if (name === "") throw value as any;
     this.table.set(name, value);
   }
 }

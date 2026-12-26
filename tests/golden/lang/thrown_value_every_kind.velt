@@ -1,0 +1,66 @@
+// A thrown value of any kind reaches `catch (e: unknown)` as itself: it is not asked for a text when it
+// is thrown, so one without a text, or whose getter or `toString` is code of the program, is caught
+// too (#7066).
+class P {
+  x = 1;
+  toString(): string {
+    return "P!";
+  }
+}
+
+class G {
+  get message(): string {
+    console.log("asked");
+    return "from getter";
+  }
+}
+
+class T {
+  toString(): string {
+    throw new Error("no text");
+  }
+}
+
+const vs: any[] = [
+  "text",
+  "",
+  7,
+  0,
+  NaN,
+  true,
+  false,
+  null,
+  undefined,
+  BigInt(10),
+  BigInt(3),
+  Symbol("s"),
+  new Date(0),
+  new P(),
+  new G(),
+  new T(),
+  [1, 2],
+  [() => 1],
+  () => 1,
+  new Uint8Array(2),
+  new URL("http://a/b"),
+  Object.create(null),
+  { message: "m", name: "N" },
+  { a: 1 },
+  {
+    toString() {
+      return "own";
+    },
+  },
+  new Map([[1, 2]]),
+  new Set([1]),
+  new Proxy({ a: 1 }, {}),
+];
+let n = 0;
+for (const v of vs) {
+  try {
+    throw v;
+  } catch (e: unknown) {
+    console.log(n, typeof e, e === v || Number.isNaN(v));
+  }
+  n++;
+}
