@@ -1,7 +1,7 @@
 // velt/lang/hooks (internal): making a task of the executor in Velt (sched.velt, #2649): its one
 // allocation (header, join handle, result slot, initial state) and its home worker.
 
-import { exportedAddress, inline, noInline } from "velt/lang/intrinsics";
+import { exportedAddress, inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import * as iso from "./sched_isolate_pin";
 import * as jn from "./sched_join";
 import * as lk from "./sched_lock";
@@ -130,9 +130,9 @@ export function home(e: usize, k: usize): void {
 
 /**
  * Task `k` spawned from worker `e` with its pin `pin` (the worker plus 1): its home is that worker.
- * It is in that worker's isolate when the spawning task is in one, or the spawn asked for it
- * (sched_isolate_pin.velt `next`); a spawning task in an isolate pins its next spawn to its own
- * worker again.
+ * It is in that worker's isolate when the spawn asked for it (sched_isolate_pin.velt `next`), with
+ * the copy of module state it asked for, or the spawning task is in one, with that task's copy; a
+ * spawning task in an isolate pins its next spawn to its own worker again.
  */
 @noInline
 function pinned(e: usize, k: usize, pin: usize): void {
@@ -140,7 +140,7 @@ function pinned(e: usize, k: usize, pin: usize): void {
   let f = m.ld32(k + t.T_FLAGS) | t.PINNED;
   const cur = m.ld(e + t.E_CURRENT);
   const inIso = cur !== 0 && (m.ld32(cur + t.T_FLAGS) & isoF.ISOLATED) !== 0;
-  if (inIso || iso.takeNext()) {
+  if (stdUsed("isolates") && iso.joins(e, k, pin - 1, inIso)) {
     f = f | isoF.ISOLATED;
   }
   m.st32(k + t.T_FLAGS, f);

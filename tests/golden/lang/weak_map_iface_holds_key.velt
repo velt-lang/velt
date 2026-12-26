@@ -1,0 +1,47 @@
+// A weak map's value that leads back to its key only through interface values and what an `any`
+// holds: a class behind an interface, a closure held as `any`, and an `any` held by a class behind
+// an interface. Every entry goes with its key, and a key still held keeps its own (#7066).
+// check: no leaks
+interface Part {
+  run(): any;
+}
+
+class Key {
+  constructor(public id: number) {}
+}
+
+class Holds implements Part {
+  constructor(private held: any) {}
+  run(): any {
+    return typeof this.held === "function" ? this.held() : this.held;
+  }
+}
+
+const parts = new WeakMap<Key, Part>();
+const things = new WeakMap<object, any>();
+
+function idOf(p: Part | undefined): number {
+  const v: any = p?.run();
+  return v instanceof Key ? v.id : -1;
+}
+
+function fill(from: number): Key {
+  const byObject = new Key(from);
+  parts.set(byObject, new Holds(byObject));
+
+  const byClosure = new Key(from + 1);
+  const back: any = () => byClosure;
+  parts.set(byClosure, new Holds(back));
+
+  const nested = new Key(from + 2);
+  const inner: Part = new Holds(nested);
+  things.set(nested, new Holds(inner));
+  const seen = things.get(nested).run().run();
+
+  console.log(idOf(parts.get(byObject)), idOf(parts.get(byClosure)), seen === nested);
+  return byClosure;
+}
+
+const kept = fill(1);
+fill(10);
+console.log(idOf(parts.get(kept)), parts.has(new Key(1)));

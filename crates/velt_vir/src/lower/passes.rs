@@ -57,6 +57,7 @@ struct Handed {
     field_writes: Option<std::rc::Rc<super::replaceable::FieldWrites>>,
     known_calls: Option<std::rc::Rc<super::known_calls::KnownCalls>>,
     assigned_fields: Option<super::index_order::AssignedFields>,
+    captured_types: Option<rustc_hash::FxHashSet<hir::TyId>>,
     reassigned_slots: Option<rustc_hash::FxHashSet<hir::DefId>>,
     fn_writes: Option<super::write_effects::FnWrites>,
 }
@@ -70,6 +71,7 @@ impl Handed {
             field_writes: cx.field_writes.take(),
             known_calls: cx.known_calls.take(),
             assigned_fields: cx.assigned_fields.take(),
+            captured_types: cx.captured_types.take(),
             reassigned_slots: cx.reassigned_slots.take(),
             fn_writes: cx.fn_writes.take(),
         }
@@ -82,6 +84,7 @@ impl Handed {
         cx.field_writes = self.field_writes;
         cx.known_calls = self.known_calls;
         cx.assigned_fields = self.assigned_fields;
+        cx.captured_types = self.captured_types;
         cx.reassigned_slots = self.reassigned_slots;
         cx.fn_writes = self.fn_writes;
         self.locs
@@ -249,6 +252,7 @@ pub(super) fn lower_program_kept<'h>(
             // The counted types are complete: this pass's functions are the program's, once
             // those left unversioned are versioned.
             cx.version_deferred();
+            cx.check_set_kinds(&next);
         }
         if profile {
             let kind = if facts_only { "facts only" } else { "whole" };

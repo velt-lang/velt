@@ -89,7 +89,7 @@ impl FnLower<'_, '_> {
             _ => vec![],
         };
         let f64_ = self.cx.intern(TyKind::Float(hir::FloatTy::F64));
-        for (name, def) in methods {
+        for &(name, def) in &methods {
             if self.cx.fn_def(def).generics as usize != targs.len() {
                 continue;
             }
@@ -115,6 +115,22 @@ impl FnLower<'_, '_> {
                 self.refuse_elements((argv, argc), from, e, out);
             }
             self.call_builtin(def, &targs, this, (argv, argc), &outp, None);
+            self.switch_to(next);
+        }
+        // `Object.prototype`'s, of an array, a string, a function and the rest too.
+        let function = matches!(self.cx.kind(ty), TyKind::FnPtr { .. } | TyKind::Closure(_));
+        let protos: Vec<&str> = (self.record_protos().into_iter())
+            .filter(|n| !methods.iter().any(|(m, _)| m == n))
+            .filter(|n| *n != "toString")
+            // Functions of one shape share a table, so this one can't be put into an `any` again here.
+            .filter(|n| *n != "valueOf" || !function)
+            .collect();
+        for name in protos {
+            let next = self.on_key(key, name);
+            if !self.object_proto_call(name, (data, argv, argc), &outp, ty) {
+                self.any_drop_args(argv, 0, argc);
+                self.ret_status(ST_UNSUPPORTED);
+            }
             self.switch_to(next);
         }
         if !missing.is_empty() {
@@ -298,7 +314,21 @@ impl FnLower<'_, '_> {
     /// Call `def(this, args)`, the arguments packed into an `any[]`; its `any` result is the
     /// call's (`ST_OK`). A `def` with a third parameter takes the receiver as an `any` of its
     /// own type `whole` (a user class extending `Map`, with its own members), held at `data`.
-    fn call_builtin(
+    pub(super) fn call_builtin(
+        &mut self,
+        def: DefId,
+        targs: &[TyId],
+        this: Operand,
+        (argv, argc): (vir::Local, vir::Local),
+        outp: &Place,
+        whole: Option<(vir::Local, TyId)>,
+    ) {
+        self.invoke_builtin(def, targs, this, (argv, argc), outp, whole);
+        self.ret_status(ST_OK);
+    }
+
+    /// [`Self::call_builtin`], going on after the call.
+    pub(super) fn invoke_builtin(
         &mut self,
         def: DefId,
         targs: &[TyId],
@@ -332,7 +362,6 @@ impl FnLower<'_, '_> {
             }
             None => self.any_invoke(&r, this, args, outp),
         }
-        self.ret_status(ST_OK);
     }
 
     /// The methods of a standard library class `d` (a `Map` or `Set`, type `ty`) that glue

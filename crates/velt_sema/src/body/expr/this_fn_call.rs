@@ -161,15 +161,20 @@ impl FnCx<'_, '_> {
     /// The type of `e`, the object of a call or the member called, before the call is checked. The
     /// calls in `e` ask it of their own objects, here and once more in the check of the call: it
     /// is remembered, or each link of a chain (`s.add(1).add(2)`) would double the work (#7195).
-    fn called_object_type(&mut self, e: &ast::Expr) -> Option<TyId> {
+    pub(super) fn called_object_type(&mut self, e: &ast::Expr) -> Option<TyId> {
         let around = self.object_trial.replace(self.outer.len());
         let t = self.remembered_type(e);
         self.object_trial = around;
         t
     }
 
-    /// In a trial of an object, a call in it as the object `e` of the next one: its type is known
-    /// by then and all that is asked, so it isn't checked once more for each link after it. Not
+    /// Is what is checked now, but for a function in it, the object of a call on trial?
+    pub(super) fn in_object_trial(&self) -> bool {
+        self.object_trial == Some(self.outer.len())
+    }
+
+    /// In a trial of an object, a call in it as the object `e` of the next one: its type is all
+    /// that is asked, and remembered, so it isn't checked once more for each link after it. Not
     /// in a function in the object, whose errors are part of its type, nor where `e` assigns a
     /// variable, which the rest may read.
     pub(super) fn tried_object(&mut self, e: &ast::Expr) -> Option<hir::Expr> {
@@ -177,10 +182,10 @@ impl FnCx<'_, '_> {
             super::object_builtins::strip_parens(e).kind,
             ast::ExprKind::Call { .. }
         );
-        if !call || self.object_trial != Some(self.outer.len()) {
+        if !call || !self.in_object_trial() {
             return None;
         }
-        let ty = self.trial_answer(e)?;
+        let ty = self.remembered_type(e)?;
         if self.cx.ty.has_error(ty) || !super::any_key_write::assigns_nothing(e) {
             return None;
         }

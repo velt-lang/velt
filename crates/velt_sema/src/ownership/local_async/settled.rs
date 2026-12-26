@@ -53,6 +53,11 @@ impl Settled {
         Some(None)
     }
 
+    /// Is it settled that there is no change for `key`?
+    pub(super) fn unchanged(&self, key: &Key) -> bool {
+        matches!(self.done.get(key), Some(None))
+    }
+
     /// The walk under way was cut short.
     pub(super) fn cut(&mut self) {
         self.read(0);

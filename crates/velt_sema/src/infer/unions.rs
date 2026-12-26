@@ -2,6 +2,7 @@
 
 use crate::ctx::Ctx;
 use crate::hir::{TyId, TyKind};
+use crate::infer::Matching;
 
 impl Ctx<'_> {
     /// A member value against a generic union pattern (`{ kind: "some"; value: 5 }` for
@@ -12,6 +13,11 @@ impl Ctx<'_> {
         actual: TyId,
         slots: &mut [Option<TyId>],
     ) -> bool {
+        if matches!(self.matching_context, Matching::Untold(_))
+            && self.leave_open(pat, actual, slots)
+        {
+            return true;
+        }
         if let Some(done) = self.match_union_rest(pat, actual, slots) {
             return done;
         }
@@ -31,6 +37,45 @@ impl Ctx<'_> {
             }
         }
         self.match_one_of(&members, actual, slots)
+    }
+
+    /// `A | B` where `string | number` is expected, and nothing says what `A` and `B` are: which of
+    /// them is the string is for the arguments to say, so both stay open (#7040), noted with the
+    /// members they are of. False (nothing bound) where at most one is open.
+    fn leave_open(&mut self, pat: TyId, actual: TyId, slots: &mut [Option<TyId>]) -> bool {
+        let (Some(mut rest), Some(members)) = (self.union_members(actual), self.union_members(pat))
+        else {
+            return false;
+        };
+        let (params, typed): (Vec<TyId>, Vec<TyId>) =
+            (members.into_iter()).partition(|m| matches!(self.ty.kind(*m), TyKind::Param(_)));
+        if params.len() < 2 {
+            return false;
+        }
+        let mut trial = slots.to_vec();
+        rest.retain(|a| !self.match_one_of(&typed, *a, &mut trial));
+        let mut open = vec![];
+        for p in params {
+            let TyKind::Param(k) = *self.ty.kind(p) else {
+                continue;
+            };
+            match trial.get(k as usize) {
+                Some(None) => open.push(k),
+                Some(Some(t)) => {
+                    let of = self.union_members(*t).unwrap_or_else(|| vec![*t]);
+                    rest.retain(|r| !of.contains(r));
+                }
+                None => {}
+            }
+        }
+        if open.len() < 2 {
+            return false;
+        }
+        slots.copy_from_slice(&trial);
+        if let Matching::Untold(noted) = &mut self.matching_context {
+            noted.extend(open.into_iter().map(|k| (k, rest.clone())));
+        }
+        true
     }
 
     /// `actual` against the first of `members` (bare type parameters last) that matches, which

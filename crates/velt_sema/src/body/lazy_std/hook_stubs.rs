@@ -74,6 +74,8 @@ pub(crate) struct Stubs {
     pub(super) not_linked: Vec<String>,
     /// The program has the executor ([`executor_there`]).
     executor_there: bool,
+    /// Its object may be linked ([`entries_linked`]).
+    entries_linked: bool,
     /// How many modules and declared hooks there were when it was last looked for.
     executor_looked: (usize, usize),
 }
@@ -235,6 +237,17 @@ fn own_loaded(cx: &Ctx, object: &str) -> bool {
     private_loaded(cx, object)
 }
 
+/// Has the program loaded a private module of object `object`, or of one that it calls, which the
+/// link would add with it? Or is it a test of std that makes the executor pause at chosen points
+/// (`prebuilt::TESTS_ONLY`), which the object's code doesn't?
+fn conflicts(cx: &Ctx, object: &str) -> bool {
+    let called = prebuilt::calls_objects(object, cx.wasm32);
+    own_loaded(cx, object)
+        || called.iter().any(|other| own_loaded(cx, other))
+        || object == prebuilt::EXECUTOR
+            && (prebuilt::TESTS_ONLY.iter()).any(|&f| cx.lazy.live.std_noted.contains(f))
+}
+
 /// Is a private module of object `object` loaded?
 fn private_loaded(cx: &Ctx, object: &str) -> bool {
     (prebuilt::private(object).iter()).any(|m| crate::collect::exports::std_module(cx, m).is_some())
@@ -248,26 +261,46 @@ pub(super) fn late_conflicts(cx: &Ctx) -> Vec<&'static str> {
     let mut out: Vec<&'static str> = vec![];
     for (&index, d) in &cx.lazy.stubs.declared {
         let object = prebuilt::object_of(HOOKS[index].module_entry, cx.wasm32);
-        if d.is_some() && !out.contains(&object) && own_loaded(cx, object) {
+        if d.is_some() && !out.contains(&object) && conflicts(cx, object) {
             out.push(object);
         }
+    }
+    // Called by its entries alone ([`entries_linked`]).
+    let executor = prebuilt::EXECUTOR;
+    if !cx.entries.is_empty() && !out.contains(&executor) && conflicts(cx, executor) {
+        out.push(executor);
     }
     out.sort_unstable();
     out
 }
 
+/// May the program, which has the executor ([`executor_there`]), call the entries of its object
+/// (`crate::entries`)? As its hooks ([`declared`]): not where it holds state of an object the
+/// executor's calls (std's writer's: the tests of stdout's buffer load it), which would come with
+/// it.
+pub(crate) fn entries_linked(cx: &mut Ctx) -> bool {
+    executor_there(cx) && cx.lazy.stubs.entries_linked
+}
+
 /// Has the program the executor: a module of it loaded, or a hook of its object declared?
-pub(crate) fn executor_there(cx: &mut Ctx) -> bool {
+fn executor_there(cx: &mut Ctx) -> bool {
     // Asked for each function of std: looked for again only once a module or a hook was added.
     let now = (cx.modules.len(), cx.lazy.stubs.declared.len());
-    if !cx.lazy.stubs.executor_there && cx.lazy.stubs.executor_looked != now {
-        cx.lazy.stubs.executor_looked = now;
-        let object = prebuilt::EXECUTOR;
+    if cx.lazy.stubs.executor_looked == now {
+        return cx.lazy.stubs.executor_there;
+    }
+    cx.lazy.stubs.executor_looked = now;
+    let object = prebuilt::EXECUTOR;
+    if !cx.lazy.stubs.executor_there {
         let declared = (cx.lazy.stubs.declared.iter()).any(|(&i, d)| {
             d.is_some() && prebuilt::object_of(HOOKS[i].module_entry, cx.wasm32) == object
         });
         cx.lazy.stubs.executor_there = declared || private_loaded(cx, object);
     }
+    // Not asked without the executor: what a build asks for, it has found and links.
+    cx.lazy.stubs.entries_linked = cx.lazy.stubs.executor_there
+        && !cx.lazy.stubs.not_linked.iter().any(|o| o == object)
+        && called_objects_linked(cx, object);
     cx.lazy.stubs.executor_there
 }
 
@@ -602,6 +635,6 @@ fn rebind(cx: &mut Ctx, caller: DefId) {
 crate::units::codec::structs! {
     Stubs {
         by_hook, hooks, first_call, at_check, declared, hook_calls, lowered_declared,
-        not_linked, executor_there, executor_looked,
+        not_linked, executor_there, entries_linked, executor_looked,
     }
 }

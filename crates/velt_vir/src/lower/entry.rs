@@ -350,7 +350,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     pub(super) fn report_uncaught_with(&mut self, error_text: impl FnOnce(&mut Self, &Operand)) {
         // Only the first uncaught error is reported: another thread failing at the same time
         // waits for the process to end.
-        hooks::uncaught_report(self).emit(self);
+        self.claim_report();
         // Built whole and written in one write, so no other thread's output lands inside it.
         let (_, buf) = self.new_strbuf(0);
         self.push_text(&buf, "Uncaught ");

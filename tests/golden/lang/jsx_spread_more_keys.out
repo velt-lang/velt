@@ -1,0 +1,20 @@
+<i>{'z':1,'id':'typed, a long text for the heap','y':[1]}</i>
+<i>{'id':'typed, a long text for the heap','z':1,'y':[1]}</i>
+<i>{'z':1,'id':'after','y':[1],'kind':'k'}</i>
+<i>{'list':[1,2],'id':'made 1, a long text for the heap','inner':{'deep':true}}</i>
+<i>{'id':'a point, a long text for the heap','y':2}</i>
+<i>{'id':'wrapped typed, a long text for the heap','z':1,'y':[1]}</i>
+<i>{'id':'wrapped made 2, a long text for the heap','list':[2,2],'inner':{'deep':true}}</i>
+<b>typed, a long text for the heap</b>
+<i>{'id':'with a key','z':2}</i>
+<i>{'id':'record','a':'b, a long text for the heap','c':'d'}</i>
+<i>{'id':'record','kind':'of the record','a':'b, a long text for the heap','c':'d'}</i>
+<i>{'a':'b, a long text for the heap','c':'d','kind':'after','id':'record'}</i>
+<i>{'id':'wrapped record','a':'b, a long text for the heap','c':'d','kind':'of the record'}</i>
+<i>{'id':'none'}</i>
+<i>{'z':1,'id':'both','y':[1,2],'a':'b, a long text for the heap','c':'d','kind':'of the record'}</i>
+<u>value,z,id,y</u>
+<u>value,more,id</u>
+<i>{'id':'before','kind':'there','more':'a long text for the heap'}</i>
+<i>{'id':'alone'}</i>
+{"z":1,"id":"typed, a long text for the heap","y":[1,2]} {"a":"b, a long text for the heap","c":"d","kind":"of the record"} 2

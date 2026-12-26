@@ -22,7 +22,7 @@ use velt_common::Span;
 use super::dispatch::{dispatched, Dispatch};
 use super::gives::{thrown, Sums};
 use super::links::{given, link_of, sources, Link, Links};
-use super::regions::{pat_locals, reach, Facts, TypeFacts};
+use super::regions::{pat_locals, reach, Facts, Remembered, TypeFacts};
 use crate::body::places::{is_place, place_root};
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, FnKind};
@@ -160,7 +160,8 @@ impl Summaries {
                         continue;
                     };
                     run += 1;
-                    let r = summarize(cx, &s, &f);
+                    let facts = &mut learned;
+                    let r = summarize(&mut Remembered { cx, facts }, &s, &f);
                     cx.defs[i] = Some(Def::Fn(f));
                     r
                 };
@@ -413,6 +414,10 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
         for &l in into {
             for &h in held {
                 self.changed |= self.links.add(l, Link::Holds, h);
+            }
+            // What reaches no parameter adds nothing to them.
+            if b == 0 {
+                continue;
             }
             for t in self.links.stored(l, part) {
                 // What a parameter gets is told by the flows.

@@ -1,0 +1,23 @@
+// An automatic runtime that shows the props object it is given: its keys in order, and what a
+// rest pattern and a spread make of it.
+export const Fragment = "fragment";
+function show(v: any): string {
+  return typeof v === "function" ? "function" : typeof v === "object" ? JSON.stringify(v) : String(v);
+}
+export function jsx(type: any, props: Record<string, any>, key?: string): string {
+  const { children, ...rest } = props;
+  const copy: Record<string, any> = { ...rest, last: 1 };
+  const kids = Array.isArray(children) ? children.length : children === undefined ? "none" : typeof children;
+  const has = `${"children" in props} ${"title" in props}`;
+  const seen: string[] = [];
+  for (const k in rest) seen.push(`${k}=${show(rest[k])}`);
+  const name = typeof type === "string" ? type : "component";
+  return `<${name} ${seen.join(" ")}|${Object.keys(props).join()}|${Object.keys(copy).length}|${kids}|${has}|${key ?? "-"}>`;
+}
+export const jsxs = jsx;
+export namespace JSX {
+  export type Element = string;
+  export interface IntrinsicElements {
+    [name: string]: any;
+  }
+}

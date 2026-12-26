@@ -1,0 +1,305 @@
+// velt/lang/hooks (internal): the closures that change what they captured, told of where they go to
+// another task (#7156; velt_vir `lower/glue/closure_left.rs`). The other task gets copies, so a
+// change made on one side is not seen on the other, where in JavaScript both change one variable.
+// The entries of such a closure's environment call `xferWatch` with its descriptor. What the closure
+// changes is held until the transfer (transfer.velt) ends and everything it deferred is released;
+// what something else still holds then is in use where the closure was made, and the program stops.
+
+import {
+  addressLoad,
+  addressStore,
+  fnAddress,
+  noInline,
+  stateDrop,
+  strBorrowedWords,
+} from "velt/lang/intrinsics";
+import {
+  ASK,
+  current,
+  GIVEN,
+  HANDED,
+  MODE,
+  WATCHES,
+  xferActive,
+  xferDefer,
+  xferHere,
+  xferRecord,
+} from "velt/lang/hooks/transfer";
+import { ld, lookup, st, W } from "velt/lang/hooks/transfer_table";
+
+// Keys of the map that are no object's address, nor one with `WATCHED`.
+/** An async closure that may change something through a closure it captured is among what crosses. */
+const WATCHING: usize = 3;
+/** The transfer makes copies by design: an install's snapshot of module state (sched_isolate.velt). */
+const COPIED: usize = 5;
+
+/**
+ * The bit marking an object the transfer only holds to ask, when all else is released, whether
+ * something still holds it (`xferWatch`). An object's address has it clear.
+ */
+const WATCHED: usize = 1;
+
+// A closure's descriptor (velt_vir glue/closure_left.rs): the word of its flags, with how many
+// variables follow above them, the words of its text and of its file's name, and for each variable
+// the glue that gives a reference back, the word of the variable's place in the environment and
+// flags, and that of its text. A text is the variable's name and where in the file the closure
+// changes it, by its place from the descriptor (or the variable's entry) on (32 bits) and the bytes
+// of each (16 bits).
+/** An async closure: reported wherever it crosses. */
+const D_ASYNC: usize = 1;
+/** Reported by itself too, unless the program gave it to its own `spawn`. */
+const D_ALONE: usize = 2;
+/** It captured functions, which may be what changes something. */
+const D_CARRIES: usize = 4;
+/** An arrow that changes only the object whose field it is. */
+const D_OWN: usize = 8;
+/** It may lead back to itself: of a copy only the variables' cells are asked about. */
+const D_RING: usize = 16;
+/** It changes something itself: a variable of the entries, or one it alone owns. */
+const D_SELF: usize = 32;
+const D_COUNT: usize = 64;
+const D_TEXT: usize = 8;
+const D_FILE: usize = 16;
+const D_VARS: usize = 24;
+const V_PLACE: usize = 8;
+const V_TEXT: usize = 16;
+const V_SIZE: usize = 24;
+/** The variable is an object of a tracked set: its count word has a slot above the count. */
+const V_TRACKED: u64 = 0x1_0000_0000;
+/** An object a lock counts: its glue does all that is asked of it (`locked`). */
+const V_LOCKED: u64 = 0x2_0000_0000;
+/** A variable's cell. */
+const V_CELL: u64 = 0x4_0000_0000;
+/** Above the flags: how far the entry is from the start of the descriptor. */
+const V_FROM: u64 = 40;
+
+/** The count in a count word: below the mark of a frozen object, and a tracked one's slot. */
+const COUNT_BITS: u64 = 0x0fff_ffff_ffff_ffff;
+const TRACKED_BITS: u64 = 0x3_ffff_ffff;
+
+// What `locked` asks for.
+const HOLD: usize = 0;
+const ALONE: usize = 1;
+const GIVE: usize = 2;
+
+/** The word at `a`: of a descriptor, or the count in front of an object. */
+function word(a: usize): u64 {
+  // SAFETY: `a` is in a closure's descriptor, or the count word of an object something holds.
+  return unsafe { addressLoad<u64>(a) };
+}
+
+/**
+ * Asks the glue at `glue` for `what` with the object `p`, one a lock counts, in the two words of
+ * block `t` kept for it; what it leaves in the second.
+ */
+function locked(t: usize, glue: usize, p: usize, what: usize): usize {
+  st(t + ASK, p);
+  st(t + ASK + W, what);
+  // SAFETY: the glue of such an object takes the address of these two words.
+  unsafe {
+    stateDrop(glue, t + ASK);
+  }
+  return ld(t + ASK + W);
+}
+
+/** Is object `p` held once? `v`: the entry of its variable, or an environment's descriptor and 1. */
+function heldOnce(p: usize, v: usize): bool {
+  let bits = COUNT_BITS;
+  if ((v & 1) == 0) {
+    const flags = word(v + V_PLACE);
+    if ((flags & V_LOCKED) != 0) {
+      return locked(current(), ld(v), p, ALONE) != 0;
+    }
+    if ((flags & V_TRACKED) != 0) {
+      bits = TRACKED_BITS;
+    }
+  }
+  return (word(p - W) & bits) == 1;
+}
+
+/** The descriptor that `v` (`heldOnce`) is, or is an entry of. */
+function descriptorOf(v: usize): usize {
+  return (v & 1) != 0 ? v - 1 : v - ((word(v + V_PLACE) >> V_FROM) as usize);
+}
+
+/** The first (`second`: the second) part of the text whose word is at `at`, by its place from `from` on. */
+function textAt(at: usize, from: usize, second: bool): string {
+  const text = word(at);
+  const n = (text >> 32) & 0xffff;
+  const start = (from as u64) + (text & 0xffff_ffff);
+  const m = text >> 48;
+  return second
+    ? strBorrowedWords(start + n, (m << 32) | m)
+    : strBorrowedWords(start, (n << 32) | n);
+}
+
+/**
+ * Stops the program: a closure changes what two tasks have, the variable of entry `v`, or (an
+ * environment, `heldOnce`) what it changes first.
+ */
+@noInline
+function reportHeld(v: usize): void {
+  const d = descriptorOf(v);
+  const whole = (v & 1) != 0;
+  const from = whole ? d : v;
+  const text = whole ? d + D_TEXT : v + V_TEXT;
+  const name = textAt(text, from, false);
+  const line = textAt(text, from, true);
+  const place = line === "" ? "" : ` (at ${textAt(d + D_FILE, d, false)}:${line})`;
+  const still = whole ? "the closure" : "the variable";
+  // A copy of the closure alone may be what is meant: `spawn` makes one where the type tells of it.
+  const copy = whole ? ", or give it to `spawn` where its type is a function for a copy" : "";
+  panic(
+    `a closure that changes captured \`${name}\`${place} went to another task, and ${still} is still held by the task that made it: each would change a copy of its own; let go of it before, or share \`${name}\` with \`shared(...)\`${copy}`,
+  );
+}
+
+/** Holds object `p` until the transfer of block `t` ends and asks then, once for each object. */
+function hold(t: usize, p: usize, v: usize): void {
+  if (t == 0) {
+    // Outside a transfer nothing is released later.
+    return reportHeld(v);
+  }
+  const key = p | WATCHED;
+  if (lookup(t, key) != 0) {
+    return;
+  }
+  if ((v & 1) == 0 && (word(v + V_PLACE) & V_LOCKED) != 0) {
+    locked(t, ld(v), p, HOLD);
+  } else {
+    // SAFETY: the count word in front of a counted object, which its holder keeps alive.
+    unsafe {
+      addressStore<u64>(p - W, word(p - W) + 1);
+    }
+  }
+  xferRecord(key, key);
+  xferDefer(key, v);
+  st(t + WATCHES, fnAddress(releaseWatched));
+}
+
+/**
+ * A closure that changes what it captured is transferred: `env` is its environment (with the low
+ * bit set: in its clone entry, which other copies come through too), and `d` its descriptor. The
+ * other task gets copies, so a change made on one side is not seen on the other: what the closure
+ * changes, and the closure where it is copied as something else holds it too, is held until the
+ * transfer ends, and reported if the task that made it still holds it then.
+ */
+@noInline
+export function xferWatch(env: usize, d: usize): void {
+  const t = xferActive() ? current() : 0;
+  const copied = (env & 1) != 0;
+  // Not a copy that stays on this thread, where a copy of a closure shares its variables.
+  if (copied && (t == 0 || xferHere())) {
+    return;
+  }
+  const at = env & ~WATCHED;
+  const head = ld(d);
+  if (t != 0) {
+    if ((head & D_CARRIES) != 0) {
+      xferRecord(WATCHING, WATCHING);
+    }
+    // What a `read` callback's caller holds stays on this thread; copies made by design are silent.
+    if (ld(t + MODE) != 0 || lookup(t, COPIED) != 0) {
+      return;
+    }
+  }
+  const given = t == 0 ? 0 : ld(t + GIVEN);
+  const own = (head & D_OWN) != 0;
+  // An arrow and its own object hold each other, so handed over as what it is it isn't asked about.
+  const plain = given == 0 || (given == HANDED && !own);
+  const asked = own ? plain : (head & D_ASYNC) != 0 || ((head & D_ALONE) != 0 && plain);
+  if (!asked && (own || t == 0 || lookup(t, WATCHING) == 0)) {
+    return;
+  }
+  const ring = copied && (head & D_RING) != 0;
+  const n = head / D_COUNT;
+  for (let i: usize = 0; i < n; i++) {
+    const v = d + D_VARS + i * V_SIZE;
+    if (ring && (word(v + V_PLACE) & V_CELL) == 0) {
+      continue;
+    }
+    const p = ld(at + ((word(v + V_PLACE) & 0xffff_ffff) as usize));
+    // One this transfer made, with the environment's copy, is not the maker's.
+    if (p != 0 && !heldOnce(p, v) && (t == 0 || lookup(t, p) != p)) {
+      hold(t, p, v);
+    }
+  }
+  // One that changes something only through a closure it captured leaves the report to that.
+  if (
+    (head & D_SELF) != 0 &&
+    !ring &&
+    (copied || !heldOnce(at, d | 1)) &&
+    (t == 0 || lookup(t, at) != at)
+  ) {
+    hold(t, at, d | 1);
+  }
+}
+
+/**
+ * Gives back the watched object in the pair at `at`, and clears its word, where nothing else holds
+ * it; where something does, reports its closure if this is the `last` time it is asked.
+ */
+function askWatched(at: usize, last: bool): void {
+  const p = ld(at) & ~WATCHED;
+  const v = ld(at + W);
+  if (!heldOnce(p, v)) {
+    if (last) {
+      reportHeld(v);
+    }
+    return;
+  }
+  st(at, p);
+  if ((v & 1) == 0 && (word(v + V_PLACE) & V_LOCKED) != 0) {
+    locked(current(), ld(v), p, GIVE);
+  } else {
+    // SAFETY: an environment starts with its drop function; a variable's glue takes the word that
+    // holds the reference.
+    unsafe {
+      if ((v & 1) != 0) {
+        stateDrop(ld(p), p);
+      } else {
+        stateDrop(ld(v), at);
+      }
+    }
+  }
+  st(at, 0);
+}
+
+/**
+ * Releases the pairs block `t` deferred (their list and number at `ASK`), watched objects among
+ * them, and then asks these (`askWatched`). One watched object may hold another, so this goes on,
+ * there and back, until none is given back; then what is left is reported.
+ */
+@noInline
+function releaseWatched(t: usize): void {
+  const list = ld(t + ASK);
+  const n = ld(t + ASK + W);
+  for (let i: usize = 0; i < n; i++) {
+    const at = list + i * 2 * W;
+    if ((ld(at) & WATCHED) == 0) {
+      // SAFETY: `xferDefer` stored the object and its drop glue, a reference the transfer owns.
+      unsafe {
+        stateDrop(ld(at + W), at);
+      }
+    }
+  }
+  let freed = true;
+  let up = true;
+  while (freed) {
+    freed = false;
+    for (let i: usize = 0; i < n; i++) {
+      const at = list + (up ? i : n - 1 - i) * 2 * W;
+      if ((ld(at) & WATCHED) != 0) {
+        askWatched(at, false);
+        freed = freed || ld(at) == 0;
+      }
+    }
+    up = !up;
+  }
+  for (let i: usize = 0; i < n; i++) {
+    const at = list + i * 2 * W;
+    if ((ld(at) & WATCHED) != 0) {
+      askWatched(at, true);
+    }
+  }
+}

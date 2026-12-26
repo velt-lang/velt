@@ -7,27 +7,25 @@
 
 use std::path::Path;
 
+use executor_ways::{Way, WAYS};
 use no_window::command;
 
+mod executor_ways;
 mod no_window;
 mod test_dir;
 
-/// `src` built and run: its stdout, and its binary.
-fn build_and_run(dir: &Path, name: &str, src: &str) -> (String, Vec<u8>) {
+/// `src` built with the executor `way` and run: its stdout, and its binary.
+fn build_and_run(dir: &Path, name: &str, src: &str, way: Way) -> (String, Vec<u8>) {
     let file = dir.join(format!("{name}.velt"));
     std::fs::write(&file, src).unwrap();
     let exe = dir.join(format!(
         "{name}_std{}",
         if cfg!(windows) { ".exe" } else { "" }
     ));
-    let o = command(env!("CARGO_BIN_EXE_velt"))
-        .arg("build")
-        .arg(&file)
-        .arg("-o")
-        .arg(&exe)
-        .current_dir(dir)
-        .output()
-        .unwrap();
+    let mut velt = command(env!("CARGO_BIN_EXE_velt"));
+    velt.arg("build").arg(&file).arg("-o").arg(&exe);
+    way.set(&mut velt);
+    let o = velt.current_dir(dir).output().unwrap();
     assert!(
         o.status.success(),
         "{name}: {}",
@@ -45,10 +43,6 @@ fn build_and_run(dir: &Path, name: &str, src: &str) -> (String, Vec<u8>) {
     (out, std::fs::read(&exe).unwrap())
 }
 
-fn contains(hay: &[u8], needle: &[u8]) -> bool {
-    hay.windows(needle.len()).any(|w| w == needle)
-}
-
 /// Builds `src`: it prints `want`, and has the executor in Velt exactly when `executor` (and its module lock when `module_lock`).
 fn check(name: &str, src: &str, want: &str, executor: bool, module_lock: bool) {
     // The executor in Velt waits in an epoll or kqueue reactor; Windows has none yet.
@@ -56,18 +50,20 @@ fn check(name: &str, src: &str, want: &str, executor: bool, module_lock: bool) {
         return;
     }
     let dir = test_dir::TestDir::new();
-    let (std, std_bin) = build_and_run(dir.path(), name, src);
-    assert_eq!(std, want, "{name}");
-    assert_eq!(
-        contains(&std_bin, b"schedBlockOn"),
-        executor,
-        "{name}: the executor in Velt is in the std build"
-    );
-    assert_eq!(
-        contains(&std_bin, b"schedModuleState"),
-        module_lock,
-        "{name}: module state through the executor's lock"
-    );
+    for way in WAYS {
+        let (std, std_bin) = build_and_run(dir.path(), name, src, way);
+        assert_eq!(std, want, "{name} ({way:?})");
+        assert_eq!(
+            way.has(&std_bin, "schedBlockOn"),
+            Some(executor),
+            "{name} ({way:?}): the executor in Velt is in the std build"
+        );
+        assert_eq!(
+            way.has(&std_bin, "schedModuleState"),
+            Some(module_lock),
+            "{name} ({way:?}): module state through the executor's lock"
+        );
+    }
 }
 
 #[test]

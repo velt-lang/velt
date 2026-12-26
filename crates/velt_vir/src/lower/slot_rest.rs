@@ -45,6 +45,12 @@ impl FnLower<'_, '_> {
         self.rest(Glue::AnySetRest, args);
     }
 
+    /// The descriptor of an `any` that holds an object of type `ty`.
+    pub(super) fn type_desc(&mut self, ty: TyId) -> Operand {
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
+        self.vtable_addr(VtableKey::Impl(imp, ty))
+    }
+
     /// The end of the `AnyCall` slot of `ty`: the arguments are taken.
     pub(super) fn call_rest(
         &mut self,
@@ -52,8 +58,7 @@ impl FnLower<'_, '_> {
         (argv, argc, out): (Local, Local, Local),
         ty: TyId,
     ) {
-        let imp = self.cx.hir.any_impl().unwrap_or(0);
-        let desc = self.vtable_addr(VtableKey::Impl(imp, ty));
+        let desc = self.type_desc(ty);
         let args = vec![arg(data), desc, arg(key), arg(argv), arg(argc), arg(out)];
         self.rest(Glue::AnyCallRest, args);
     }
@@ -85,8 +90,10 @@ impl FnLower<'_, '_> {
             }
             (Glue::AnyCallRest, &[data, desc, key, argv, argc, out]) => {
                 self.added_call((data, arg(desc)), (key, argv, argc, out));
+                // Those answered for the type are done in its own slot (any_object_proto.rs).
+                let answered = self.record_protos();
                 let mut called = OBJECT_PROTO.to_vec();
-                called.retain(|n| self.cx.any_called(n));
+                called.retain(|n| self.cx.any_called(n) && !answered.contains(n));
                 if !called.is_empty() {
                     let next = self.on_keys(key, called);
                     self.any_drop_args(argv, 0, argc);

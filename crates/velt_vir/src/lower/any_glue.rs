@@ -68,7 +68,7 @@ impl FnLower<'_, '_> {
     /// own symbol keys and such a call names (`std/lang/hooks/any_walk.velt`'s `[MAP_WALK]()` of a
     /// `Map`, or `[SET_WALK]()` of a class that extends `Set`). No
     /// program can name those keys (std-layout.md §10b), and the methods are live with their class.
-    fn call_members_of(&mut self, d: DefId) -> Vec<DynMember> {
+    pub(super) fn call_members_of(&mut self, d: DefId) -> Vec<DynMember> {
         if self.cx.hir.dyn_members().is_some() {
             return self.dyn_members_of(d);
         }
@@ -625,6 +625,18 @@ impl FnLower<'_, '_> {
         }
         // A key the object has that its type lacks (extra_keys.rs).
         self.extras_call((data, key, argv, argc, out), ty);
+        // The methods of `Object.prototype` answered for an object of this type, which a property
+        // `defineProperty` added comes before.
+        for name in self.record_protos() {
+            let next = self.on_key(key, name);
+            let desc = self.type_desc(ty);
+            self.added_call((data, desc), (key, argv, argc, out));
+            if !self.object_proto_call(name, (data, argv, argc), &outp, ty) {
+                self.any_drop_args(argv, 0, argc);
+                self.ret_status(ST_UNSUPPORTED);
+            }
+            self.switch_to(next);
+        }
         self.call_rest((data, key), (argv, argc, out), ty);
     }
 

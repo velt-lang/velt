@@ -1,0 +1,10 @@
+{ y: 1, s: 5, z: 1 } [ 'y', 's', 'z' ] {"y":1,"s":5,"z":1} true
+{ k: 0, y: 1, s: 5 } { y: 3, s: 5 } { y: 1, s: 5, w: 2 }
+1 { s: 5 }
+{ y: 1, s: 5 } { y: 1, s: 5, q: 1 } 1
+{ y: 1 } [ 'y' ]
+{ y: 1, s: 6 } { y: 1, s: 5, z: 1 } { y: 1, s: 6 }
+{ y: 9, z: 2 } [ { y: 1, s: 6, i: 0 }, { y: 9, i: 0 } ]
+6 [ 'y', 's' ]
+{ count: 6, list: [ 1, 2 ], extra: { deep: 1 }, note: 'n' } { count: 5, list: [ 1, 2 ], extra: { deep: 1 }, note: 'n' } { count: 0, list: [ 1, 2 ], extra: { deep: 1 }, note: 'n' }
+{ count: 10, list: [ 1, 2 ], extra: { deep: 1 }, note: 'n' } { count: 12, list: [ 1, 2 ], extra: { deep: 1 }, note: 'n' } { count: 10, list: [ 1, 2 ], extra: { deep: 1 }, note: 'n' }

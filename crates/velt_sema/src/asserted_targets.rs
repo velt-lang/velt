@@ -37,48 +37,20 @@ pub(crate) struct Asserted {
 
 /// Drop the assertions on assignment targets in `modules` (see the module docs).
 pub(crate) fn rewrite(modules: &[SourceModule]) -> Asserted {
-    let marked: Vec<bool> = crate::par::map(
-        modules,
-        crate::par::module_weight(modules),
-        has_asserted_target,
-    );
-    if !marked.contains(&true) {
-        return Asserted::default();
-    }
-    // Each module on its own (`crate::par`).
-    let pairs: Vec<(&SourceModule, bool)> = modules.iter().zip(marked).collect();
-    let done = crate::par::map(
-        &pairs,
-        crate::par::module_weight(modules),
-        |&(m, marked)| {
+    let done = crate::kept_scans::each("asserted_targets", modules, |_, m| {
+        has_asserted_target(m).then(|| {
             let mut w = Rewrite::default();
-            let mut ast = m.ast.clone();
-            if marked {
-                ast.items.iter_mut().for_each(|i| w.item(i));
-            }
-            let m = SourceModule {
-                path: m.path.clone(),
-                is_std: m.is_std,
-                package: m.package.clone(),
-                worker_class: m.worker_class,
-                extra: m.extra,
-                file: m.file,
-                ast,
-                imports: m.imports.clone(),
-                jsx_runtime: m.jsx_runtime.clone(),
-                lazy_bodies: m.lazy_bodies.clone(),
-            };
+            let m = m.changed(|items| items.iter_mut().for_each(|i| w.item(i)));
             (m, w.rmw)
-        },
-    );
-    let mut w = Rewrite::default();
-    let out = done.into_iter().map(|(m, rmw)| {
-        w.rmw.extend(rmw);
-        m
+        })
     });
-    let modules = Some(out.collect());
+    let found = || done.iter().map(|d| d.as_ref().as_ref());
+    let mut w = Rewrite::default();
+    for (_, rmw) in found().flatten() {
+        w.rmw.extend(rmw.iter().cloned());
+    }
     Asserted {
-        modules,
+        modules: crate::kept_scans::rewritten(modules, found().map(|d| d.map(|(m, _)| m))),
         rmw: w.rmw,
     }
 }

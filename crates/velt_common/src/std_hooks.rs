@@ -91,6 +91,11 @@ pub use module_hooks::BLOCKS_MODULE_ENTRY;
 /// program holds a promise (velt_sema `lazy_std` `share_off_hooks`), wherever std is loaded.
 pub const SHARE_OFF_MODULE_ENTRY: &str = "lang_hooks_share_off";
 
+/// The modules of the methods of `Object.prototype` an object held as `any` answers
+/// (std/lang/hooks/any_own.velt, any_own_proxy.velt): their hooks are live only in a program that
+/// calls one (velt_sema `Ctx::calls_object_method`), wherever std is loaded.
+pub const OWN_MODULE_ENTRIES: [&str; 2] = ["lang_hooks_any_own", "lang_hooks_any_own_proxy"];
+
 // The table: these rows, then each `*_hooks.rs` file's (the `with_*_hooks!` chain), to `hooks!`.
 with_outside_hooks! {
     // array.velt: array constructors.
@@ -411,6 +416,10 @@ with_outside_hooks! {
     sched_finish => lang_hooks_sched, "schedFinish", sig((i32) -> void), lowered, prebuilt;
     /// A boxed promise of an initial state: `(poll, drop, state, size, align)`, lazy.
     sched_box => lang_hooks_sched, "schedBox", sig((usize, usize, usize, u64, u64) -> usize), lowered, prebuilt;
+    /// Is a lazy promise one that the task that made it runs (`schedBox`'s mark, `schedCallStays`'s)?
+    sched_stays => lang_hooks_sched_node_transfer, "schedPromiseStays", sig((usize) -> bool), lowered, prebuilt;
+    /// The promise of a call that a function returns is one that this task runs, if it is lazy.
+    sched_call_stays => lang_hooks_sched_node_transfer, "schedCallStays", sig((usize) -> void), lowered, prebuilt;
     /// A promise started now (`(f, result_drop, rejecting)`), and one its owner gives up
     /// without cancelling it (`(f, quiet_drop)`).
     sched_start => lang_hooks_sched, "schedStart", sig((usize, usize, bool) -> void), lowered, prebuilt;
@@ -503,6 +512,8 @@ with_outside_hooks! {
     sched_cell_give => lang_hooks_sched_cells, "schedCellGive", sig((usize) -> void), lowered, prebuilt;
     sched_cell_copy => lang_hooks_sched_cells, "schedCellCopy", sig((usize, usize) -> void), lowered, prebuilt;
     sched_cell_free => lang_hooks_sched_cells, "schedCellFree", sig((usize) -> void), lowered, prebuilt;
+    /// `(on)`: a call whose promise goes to another task is being made (1), or no more (0).
+    sched_cell_handing => lang_hooks_sched_cells, "schedCellHanding", sig((u8) -> void), lowered, prebuilt;
     // The executor in Velt's blocking pool (std/lang/hooks/sched_blocking.velt) and reactor
     // (sched_io.velt), which the `std-scheduler` variants of `#fs-rt`, `#process-rt`, `#net-dns`
     // and velt/net's address lookup call by role (`hookCall`): a program loads them, and the
@@ -677,8 +688,6 @@ with_outside_hooks! {
     /// `JSON.stringify` of a proxy held as `any`, from std/encoding/json/any.velt's `writeJsonAny`.
     json_write_proxy => lang_hooks_proxy_json, "jsonWriteProxy", sig((&mut StringBuilder, move any) -> bool);
     deep_eq_proxy => lang_hooks_proxy_equal, "deepEqProxy", sig((&any, &any, bool) -> bool);
-    /// The target of a proxy, or the value itself (`Object.getPrototypeOf`, `object_prototypes.rs`).
-    proxy_target_of => lang_hooks_proxy_equal, "proxyTargetOf", sig((move any) -> any);
     /// `delete o.k` / `delete o[k]` of an `any`: a proxy's `deleteProperty` trap (`proxy.rs`).
     any_delete_proxy => lang_hooks_proxy_delete, "anyDeleteProxy", sig((&any, &any) -> bool);
     /// `delete o.k` / `delete o[k]` of an `any` that may be a proxy, strict code: `""`, or the
@@ -709,6 +718,9 @@ with_outside_hooks! {
     proxy_iterable => lang_hooks_proxy_walk, "proxyIterable", sig((move any) -> any throws TypeError);
     /// The same where an error has nowhere to go: it ends the process as uncaught.
     proxy_iterable_uncaught => lang_hooks_proxy_walk, "proxyIterableUncaught", sig((move any) -> any);
+    /// The target of a proxy, or the value itself (`Object.getPrototypeOf`, `object_prototypes.rs`):
+    /// also in a program that makes no proxy, whose casts make views.
+    proxy_target_of => lang_hooks_proxy_walk, "proxyTargetOf", sig((move any) -> any);
     /// `Array.isArray(o)` of an `any` where proxies exist (`object_builtins.rs`, `dynamic*.rs`).
     any_is_array_proxy => lang_hooks_proxy, "anyIsArrayProxy", sig((&any) -> bool);
     /// `o[k] = v` of an `any` with a key that may be a symbol (`velt_sema` `dynamic_write.rs`).

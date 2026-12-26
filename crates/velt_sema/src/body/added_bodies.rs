@@ -12,9 +12,6 @@ pub(super) fn check_bodies_from(cx: &mut Ctx, from: u32) {
     for &d in &all {
         super::field_defaults(cx, d);
     }
-    // Interface methods' defaults before a module constant's initializer may call one
-    // (`const P = wrap(() => el.scrollIntoView())`, `arg?` inherited from `Element`).
-    super::defaults::iface_defaults(cx, from);
     for &d in &all {
         if cx.global(d).is_some() && !super::lazy_std::deferred(cx, d) {
             super::ensure_global(cx, d);

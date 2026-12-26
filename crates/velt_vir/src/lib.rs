@@ -427,6 +427,7 @@ pub fn lower_with_cycle_sites(
 pub use lower::entries::PREFIX as ENTRY_PREFIX;
 pub use lower::{
     other_types, AskedProgram, CountedSeed, Delta, FnAsked, KeptLowering, Refused, RECORDS_ASKED,
+    REFRESH, SLOT_INIT,
 };
 
 /// CONTRACT: lower a checked program. Infallible for any `Program` sema accepted

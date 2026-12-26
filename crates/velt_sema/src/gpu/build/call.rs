@@ -162,6 +162,18 @@ impl Builder<'_, '_> {
         if let Some(v) = self.vector_call(d, args, e.span) {
             return v.map(Made::Value);
         }
+        // By name first: a hook sema calls by itself (`Math` of `f32`s, a `number` stored as an
+        // integer) is unchecked, without a body here, where only a function that isn't live calls
+        // it: a package's that the program doesn't use (docs/internals/design/lazy-std.md).
+        if let ([x], Some(ty)) = (args, self.number_store(d)) {
+            let x = self.low_bits(x)?;
+            return self.convert(ty, x, e.span).map(Made::Value);
+        }
+        if let Some(v) =
+            (self.card_word(d, args, e.span)).or_else(|| self.math_hook(d, args, e.span))
+        {
+            return v.map(Made::Value);
+        }
         let (params, name) = match &self.cx.defs[d.0 as usize] {
             Some(Def::Fn(f)) => (
                 f.params.iter().map(|p| p.ty).collect::<Vec<_>>(),
@@ -169,17 +181,8 @@ impl Builder<'_, '_> {
             ),
             _ => return self.native(d, args, e).map(Made::Value),
         };
-        if let ([x], Some(ty)) = (args, self.number_store(d)) {
-            let x = self.low_bits(x)?;
-            return self.convert(ty, x, e.span).map(Made::Value);
-        }
         if let Some(k) = self.frames.iter().position(|f| f.def == d) {
             return Err(self.recursion(k, e.span));
-        }
-        if let Some(v) =
-            (self.card_word(d, args, e.span)).or_else(|| self.math_hook(d, args, e.span))
-        {
-            return v.map(Made::Value);
         }
         let type_args: Vec<TyId> = type_args.iter().map(|t| self.sub(*t)).collect();
         if let Some(k) = (params.iter()).position(|t| self.cx.ty.nothing_of(*t).is_some()) {

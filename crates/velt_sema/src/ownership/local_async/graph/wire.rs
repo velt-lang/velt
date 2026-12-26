@@ -114,9 +114,9 @@ fn store_library_results(cx: &Ctx, g: &mut Graph, caps_into: &[Vec<usize>]) {
 fn connect(cx: &Ctx, g: &mut Graph, caps_into: &mut Vec<Vec<usize>>, ci: usize) {
     g.wired[ci] = true;
     let lits = lits_into(g, caps_into, g.indirect[ci].callee);
-    let (args, span, library) = {
+    let (args, span, home) = {
         let call = &g.indirect[ci];
-        (call.args.clone(), call.span, call.library)
+        (call.args.clone(), call.span, call.home)
     };
     for c in lits {
         let Some(Def::Fn(f)) = &cx.defs[c.0 as usize] else {
@@ -134,7 +134,7 @@ fn connect(cx: &Ctx, g: &mut Graph, caps_into: &mut Vec<Vec<usize>>, ci: usize) 
                 g.forced.resize(g.nodes.len(), false);
                 caps_into.resize(g.nodes.len(), vec![]);
             }
-            g.srcs[p].push((a, Some((span, library))));
+            g.srcs[p].push((a, Some((span, home))));
         }
     }
     // What the callee keeps, the graph now sees it keep: no longer taken as stored.

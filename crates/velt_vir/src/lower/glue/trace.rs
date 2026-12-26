@@ -158,13 +158,17 @@ impl FnLower<'_, '_> {
             TyKind::Dyn(..)
                 if self.cx.is_dynamic(ty) && (self.cx.weak_object() || self.cx.traces_any()) =>
             {
-                self.trace_dyn(place, tv, false);
+                match ty == self.cx.any_ty() {
+                    true => self.trace_dyn(place, tv),
+                    // One list of what it may hold for the program (weak_object.rs).
+                    false => self.trace_as_any(place, tv),
+                }
             }
             // An interface value whose tables keep `any` tables (weak_object.rs).
             TyKind::Dyn(d, _)
                 if self.cx.weak_object() && self.cx.boxing.dyn_to_any.contains(&d) =>
             {
-                self.trace_dyn(place, tv, true);
+                self.trace_iface_as_any(place, tv);
             }
             // Any other interface value: its table says which class it holds (trace_dyn.rs).
             TyKind::Dyn(d, _) if !self.cx.is_dynamic(ty) => self.trace_iface(place, d, tv),

@@ -1,0 +1,1 @@
+Uncaught TypeError: Cannot write 'a': the object declares it as `Inner`, `Small` as `{ n: number }`. Declare it alike, or write a value both take

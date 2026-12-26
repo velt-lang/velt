@@ -10,6 +10,7 @@ use std::rc::Rc;
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{self, PassMode, TyId, TyKind};
 
+use super::kept::About;
 use super::known_calls::Held;
 use super::record::{self, Said, Say};
 use super::replaceable::{CalleeId, Scan};
@@ -125,11 +126,13 @@ impl Cx<'_> {
 
     /// The same with the arguments it calls (`Stores::params`). Memoized.
     pub(super) fn summary_of(&mut self, callee: CalleeId) -> Option<Rc<Stores>> {
+        self.note_reader(About::Stores(callee.0));
         let of = record::on().then(|| self.callees[callee.0 as usize].clone());
         record::answer("stores", of, || self.find_summary_of(callee))
     }
 
-    fn find_summary_of(&mut self, callee: CalleeId) -> Option<Rc<Stores>> {
+    /// [`Self::summary_of`], asked for no function being built.
+    pub(super) fn find_summary_of(&mut self, callee: CalleeId) -> Option<Rc<Stores>> {
         if let Some(s) = self.callee_stores.get(&callee.0) {
             return s.clone();
         }
@@ -172,10 +175,6 @@ impl Cx<'_> {
         targs: &[TyId],
         budget: Option<u32>,
     ) -> Option<Rc<Stores>> {
-        // `drops_dispose` asks for the subclasses.
-        if self.field_writes.is_none() {
-            self.field_writes = Some(Rc::new(self.scan_field_writes()));
-        }
         let mut s = Scan::of_callee(targs.to_vec());
         s.budget = budget;
         self.scan_rest(stmts, value, &mut s);
@@ -202,6 +201,10 @@ impl Cx<'_> {
                     let (c, fns) = calls[k].clone();
                     k += 1;
                     if let Entry::Vacant(new) = nodes.entry(c) {
+                        // A body's answer is kept nowhere: whoever asks reads those it is made of.
+                        if root.0 == BODY {
+                            self.note_reader(About::Stores(c.0));
+                        }
                         // Known in full already: its calls are in what it writes.
                         let n = match self.callee_stores.get(&c.0) {
                             Some(s) => Node {
@@ -274,10 +277,6 @@ impl Cx<'_> {
     }
 
     fn scan_def(&mut self, def: hir::DefId, targs: Vec<TyId>) -> Option<Node> {
-        // Asked by `drops_dispose` for the subclasses.
-        if self.field_writes.is_none() {
-            self.field_writes = Some(Rc::new(self.scan_field_writes()));
-        }
         let nothing = || Node {
             stores: Stores::default(),
             calls: vec![],

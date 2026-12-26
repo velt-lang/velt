@@ -1,0 +1,4 @@
+// Global (loaded when a module names one of these): TypeScript's `RegExpExecArray`, what a
+// regex's `exec` and a string's `matchAll` give, and `RegExpMatchArray`, what `match` gives.
+export { RegExpMatch as RegExpExecArray } from "velt/text/regex/regexp_match";
+export { RegExpMatchArray } from "velt/lang/lib_types/match_array";

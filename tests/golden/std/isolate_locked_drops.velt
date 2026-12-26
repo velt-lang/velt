@@ -1,0 +1,39 @@
+// check: no leaks
+// A `Mutex` callback that drops a list of pairs may run in a program that installs values on the
+// workers (#5224): what the install itself drops reaches no module state by name, which such a
+// callback may not use.
+import { installOnWorkers } from "velt/task";
+
+interface Window {
+  start: number;
+}
+
+class Counts {
+  windows: Map<string, Window> = new Map();
+}
+
+function sweep(c: Counts, below: number): number {
+  for (const [key, w] of [...c.windows]) {
+    if (w.start < below) {
+      c.windows.delete(key);
+    }
+  }
+  return c.windows.size;
+}
+
+async function call(f: () => number): Promise<number> {
+  return f();
+}
+
+async function main() {
+  const counts = shared(new Mutex(new Counts()));
+  counts.with((c) => {
+    c.windows.set("a", { start: 1 });
+    c.windows.set("b", { start: 5 });
+  });
+  const inst = installOnWorkers((): number => counts.with((c) => sweep(c, 3)));
+  console.log(await inst.spawnOn(0, call));
+  await inst.release();
+}
+
+await main();

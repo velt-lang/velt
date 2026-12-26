@@ -291,7 +291,18 @@ fn array_algorithms_only_when_a_method_can_be_called() {
     assert!(!ir.contains("proxySplice"), "`p.sort()` isn't `splice`");
     // Read as a value and run by `call`, the method isn't named by a call.
     let ir = release_ir("const p = new Proxy([2, 1] as any, {});\nconst f = p.sort;\nf.call(p);\n");
-    assert!(ir.contains("proxySort"), "`f.call(p)` can run any method");
+    assert!(ir.contains("proxySort"), "`f.call(p)` runs `sort`");
+    assert!(!ir.contains("proxySplice"), "`p.sort` read isn't `splice`");
+    // The same of `Array.prototype`, in a program that makes no proxy.
+    let ir = release_ir(
+        "const f = (Array.prototype as any)[\"sort\"];\nconst xs = [2, 1];\nf.call(xs);\n",
+    );
+    assert!(ir.contains("proxySort"), "`f.call(xs)` runs `sort`");
+    assert!(!ir.contains("proxySplice"), "`sort` alone was read");
+    let ir = release_ir(
+        "const p = Array.prototype as any;\nfunction g(k: string, xs: number[]) { p[k].call(xs); }\ng(\"sort\", [2, 1]);\n",
+    );
+    assert!(ir.contains("proxySplice"), "`p[k]` can be any method");
 }
 
 /// The names of the array methods `anyMethodCalled("…")` asks about in `text`.

@@ -48,29 +48,90 @@ fn what_closures_call_is_walked_once() {
     );
 }
 
-/// [`closures_into_one_graph`] with each closure put in `shared(...)` itself.
-fn crossing_into_one_graph(n: usize) -> String {
+/// [`closures_into_one_graph`] with each closure put in `shared(...)` itself, and (`changes`) changing
+/// what it captured after the calls.
+fn crossing_into_one_graph(n: usize, changes: bool) -> String {
     let program = closures_into_one_graph(n);
+    let then = if changes { "touch" } else { "keep" };
     let (functions, _) = program.split_once("function main()").unwrap();
     let closures: String = (0..n)
         .map(|i| {
             format!(
-                "  const s{i} = s.clone();\n  const k{i} = shared((k: number) => walk{}(s{i}, k) + {i});\n  \
+                "  const s{i} = s.clone();\n  const k{i} = shared((k: number) => walk{}(s{i}, k) + {then}(s{i}) + {i});\n  \
                  sum += k{i}(8);\n",
                 i % 5
             )
         })
         .collect();
     format!(
-        "{functions}function main() {{\n  const s: State = {{ names: [\"a\"], seen: new Map() }};\n  \
+        "{functions}function keep(s: State): number {{ return s.names.length; }}\n\
+         function touch(s: State): number {{ s.names.push(\"b\"); return 1; }}\nfunction main() {{\n  const s: State = {{ names: [\"a\"], seen: new Map() }};\n  \
          let sum = 0;\n{closures}  console.log(sum);\n}}\n"
     )
 }
 
-/// Each callback that runs on other threads was walked with all it calls for what it changes.
+/// Each callback that runs on other threads was walked with all it calls for what it changes, and once
+/// more for the message where it changes something: only what leads to the change is now.
 #[test]
 fn what_crossing_callbacks_call_is_walked_once() {
-    let walks = || [check_work().change_walks];
-    let load = |n| load_src(&crossing_into_one_graph(n));
-    assert_linear_counted(&[20, 80], load, ["walks"], walks, 1.5);
+    let walks = || check_work().change_walks;
+    let load = |n| load_src(&crossing_into_one_graph(n, false));
+    assert_linear_counted(&[20, 80], load, ["walks"], || [walks()], 1.5);
+    let _serial = serial();
+    let [few, many] = [20, 80].map(|n| refused(&crossing_into_one_graph(n, true), n, walks));
+    assert!(
+        many <= 6 * few,
+        "{few} functions walked for 20 closures that change something, {many} for 80"
+    );
+}
+
+/// The work of a check that reports `errors` errors, by `counter`.
+fn refused(src: &str, errors: usize, counter: impl Fn() -> u64) -> u64 {
+    let l = load_src(src);
+    let before = counter();
+    let (_, d) = l.check();
+    let work = counter() - before;
+    let found = d.iter().filter(|d| d.is_error()).count();
+    assert_eq!(found, errors, "errors:\n{}", l.render(&d));
+    work
+}
+
+/// `classes` classes that refer to each other, and `n` closures put in `shared(...)`, each of which
+/// changes an object of one of them it captured.
+fn crossing_objects(classes: usize, n: usize) -> String {
+    let made: String = (0..classes)
+        .map(|i| {
+            format!(
+                "class C{i} {{ left: C{} | null = null; right: C{} | null = null; n = 0; }}\n",
+                (2 * i + 1) % classes,
+                (2 * i + 2) % classes
+            )
+        })
+        .collect();
+    let closures: String = (0..n)
+        .map(|i| {
+            format!(
+                "  const s{i} = new C0();\n  const k{i} = shared((k: number) => use(s{i}, k));\n  \
+                 sum += k{i}(8);\n"
+            )
+        })
+        .collect();
+    format!(
+        "{made}function use(x: C0, k: number): number {{ const y = [x]; const z = y[0]; z.n = k; return y.length; }}\n\
+         function main() {{\n  let sum = 0;\n{closures}  console.log(sum);\n}}\n"
+    )
+}
+
+/// What the values of a type may hold was found anew for each closure that changes something, though
+/// only the message is made of it: 10.7 s in a round of a large library (#7066).
+#[test]
+fn what_types_hold_is_found_once_for_all_closures() {
+    let _serial = serial();
+    let [few, many] =
+        [5, 40].map(|n| refused(&crossing_objects(40, n), n, || check_work().held_parts));
+    assert!(few > 0, "no type is looked into");
+    assert!(
+        many <= few + few / 4,
+        "{few} types looked into for 5 closures, {many} for 40"
+    );
 }

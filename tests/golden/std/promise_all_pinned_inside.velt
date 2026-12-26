@@ -1,0 +1,71 @@
+// check: no leaks
+// check: only with VELT_THREADS=4
+// A spawned task waits with `Promise.all`, `allSettled`, `race` or `any` for another task and for a
+// promise of its own, which waits for tasks pinned to workers: those wake it from other threads,
+// also after it was seen with nothing to wake it. The combinator then kept the promise, and with it
+// the task, for good (#7251), now and then: so many rounds.
+import { workerCount } from "velt/task";
+
+let served = 0;
+
+async function noop(n: number): Promise<void> {
+  const kept = [n];
+}
+
+async function work(): Promise<void> {
+  const all: Promise<void>[] = [];
+  for (let w: i64 = 0; w < workerCount(); w++) {
+    all.push(spawn(noop(1), { worker: w }));
+  }
+  await Promise.all(all);
+}
+
+async function other(): Promise<number> {
+  return 0;
+}
+
+async function round(how: number): Promise<number> {
+  if (how === 0) {
+    await Promise.all([spawn(other()), work()]);
+  } else if (how === 3) {
+    await Promise.allSettled([spawn(other()), work()]);
+  } else {
+    // Settled only after the combinator, so that it is `work` that settles that.
+    let open: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const late = spawn(after(gate));
+    if (how === 1) {
+      await Promise.race([work(), late]);
+    } else {
+      await Promise.any([work(), late]);
+    }
+    open();
+    await late;
+  }
+  return 1;
+}
+
+async function after(gate: Promise<void>): Promise<number> {
+  await gate;
+  return 0;
+}
+
+async function main(): Promise<void> {
+  for (let i = 0; i < 2000; i++) {
+    served += await spawn(round(i % 2 === 0 ? 0 : 3));
+  }
+  for (let i = 0; i < 40; i++) {
+    const some: Promise<number>[] = [];
+    for (let k = 0; k < 40; k++) {
+      some.push(spawn(round(1 + (k % 2))));
+    }
+    for (const s of some) {
+      served += await s;
+    }
+  }
+  console.log(served);
+}
+
+await main();

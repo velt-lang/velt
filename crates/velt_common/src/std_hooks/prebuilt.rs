@@ -66,7 +66,8 @@
 //! `std_cache/prebuilt_entries.rs`): a word that holds a reference, a function told by its address
 //! (`fnAddress`) that is no entry itself, a module constant's symbol, `async` code, and the catch of
 //! a panic, by which lowering knows that the program's frames unwind. The object is compiled for
-//! the general program: with panics that may unwind and every fact its code reads on. The facts
+//! the general program: with every fact its code reads on, and in two versions, one for a program
+//! that catches panics and one without cleanup pads (veltc `std_cache/prebuilt_pair.rs`). The facts
 //! its code notes hold for the program.
 //!
 //! Std's process statics (a `process_static` entry, #2779) are the exception to the first rule:
@@ -244,6 +245,7 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/sched_all_step",
             "std/lang/hooks/sched_blocking",
             "std/lang/hooks/sched_budget",
+            "std/lang/hooks/sched_cell_names",
             "std/lang/hooks/sched_cells",
             "std/lang/hooks/sched_debug",
             "std/lang/hooks/sched_end",
@@ -500,6 +502,15 @@ pub fn facts_on(object: &str) -> &'static [&'static str] {
         .find(|(m, _)| *m == object)
         .map_or(&[], |(_, list)| list)
 }
+
+/// The facts only std's own tests note, off in the executor's object: what they switch on makes a
+/// program wait at chosen points. A program that notes one links no such object.
+pub const TESTS_ONLY: &[&str] = &[
+    "orderDeliverPause",
+    "orderFlightPause",
+    "orderGrantPause",
+    "orderTakePause",
+];
 
 /// The modules whose thread-local values the object of prebuilt module `module_entry` uses as the
 /// program's (module docs, "State"): none for most.
