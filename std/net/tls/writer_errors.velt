@@ -1,0 +1,22 @@
+// velt/net (internal): the errors of a `RecordWriter` (std/net/tls/record_writer.velt) that is asked
+// for what it can't do.
+
+import { IoError } from "velt/io/error";
+
+/** A write before the handshake's keys. */
+export function noHandshake(): IoError {
+  return new IoError("ENOTCONN", "TLS stream: no handshake");
+}
+
+/** A write that may not wait, over a transport that does. */
+export function onlyWaits(): IoError {
+  return new IoError("ENOTSUP", "TLS stream: this transport can't read or write without waiting");
+}
+
+/** The record limit of a TLS 1.2 write key. */
+export function keyUsedUp(): IoError {
+  return new IoError(
+    "EPROTO",
+    "TLS: the write key's record limit was reached, and TLS 1.2 has no KeyUpdate: the connection is closed",
+  );
+}
