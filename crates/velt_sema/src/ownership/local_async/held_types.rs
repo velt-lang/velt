@@ -31,12 +31,19 @@ struct Part {
     open: bool,
 }
 
+/// All that a walk asks of the type of a captured value: is it a function, may it hold a value of any
+/// type, and else what can it hold that a new value may hold too ([`holds_part`])?
+type Kind = (bool, bool, Vec<TyId>);
+
 /// What was found so far. Kept for one pass: nothing it reads changes within one.
 #[derive(Default)]
 pub(super) struct HeldTypes {
     held: RefCell<FxHashMap<TyId, Rc<Held>>>,
     /// Can a value of the first type hold one of the second, by [`Memo::exact`]?
     can_hold: RefCell<FxHashMap<(TyId, TyId, bool), bool>>,
+    /// The first captured type met of each kind, and the one each stands for ([`alike`]).
+    kinds: RefCell<FxHashMap<Kind, TyId>>,
+    alike: RefCell<FxHashMap<TyId, TyId>>,
     /// Each type met in one: one step of `held`.
     parts: RefCell<FxHashMap<TyId, Part>>,
     /// The classes that extend each class.
@@ -68,6 +75,30 @@ fn holds_part(cx: &mut Ctx, part: TyId, root: TyId, memo: &Memo) -> bool {
     }
     let mut both = from_part.types.intersection(&from_root.types);
     both.any(|&t| !plain(cx, t) && !open(cx, t))
+}
+
+/// The type to ask with whether a function changes what it is given of a captured value of type `root`
+/// (`super::settled`): one for all those that give each walk the same answers. In a program whose
+/// classes refer to each other nearly every captured value holds the same types, and each function
+/// was walked again for each of them (#7066). Not by [`Memo::exact`], which asks more of the type.
+pub(super) fn alike(cx: &mut Ctx, root: TyId, memo: &Memo) -> TyId {
+    if memo.exact {
+        return root;
+    }
+    if let Some(&t) = memo.types.alike.borrow().get(&root) {
+        return t;
+    }
+    let held = held_types(cx, root, memo);
+    let mut types: Vec<TyId> = vec![];
+    if !held.open {
+        types.extend(held.types.iter());
+        types.retain(|&t| !plain(cx, t) && !open(cx, t));
+        types.sort_unstable_by_key(|t| t.0);
+    }
+    let kind = (types::fn_like(cx, root), held.open, types);
+    let t = *memo.types.kinds.borrow_mut().entry(kind).or_insert(root);
+    memo.types.alike.borrow_mut().insert(root, t);
+    t
 }
 
 /// The types a value of type `t` may be or hold, through fields (also of subclasses), elements,

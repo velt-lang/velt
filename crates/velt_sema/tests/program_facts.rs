@@ -81,6 +81,63 @@ fn a_walk_that_ended_too_deep_says_nothing_about_other_closures() {
     }
 }
 
+/// Whether a function changes what it is given of a captured value is asked once for all captured
+/// values whose types give the same answers (`ownership::local_async::held_types::alike`). For those
+/// that don't, the answer is each one's own, whichever is asked first: `made` returns two closures,
+/// of which only the one named "changes" does.
+#[test]
+fn captured_types_that_hold_other_things_get_answers_of_their_own() {
+    // `count` changes what a new object holds. That can be the captured value's only where that one
+    // can hold an `Other`.
+    let count = "class Hub { names: string[] = []; }
+         class Other { n = 0; }
+         class Pair { other: Other | null = null; constructor(public hub: Hub) {} }
+         function give(p: Pair, o: Other): void { p.other = o; }
+         function count(h: Hub): void { const p = new Pair(h); if (p.other !== null) p.other.n++; }
+         class Plain { hub = new Hub(); size = 1; }";
+    let uses = "give(new Pair(new Hub()), new Other());";
+    let hold = "class Holds { hub = new Hub(); other = new Other(); }";
+    let open = "class Open { hub = new Hub(); other: unknown = null; }";
+    // A function that was captured is no object `set` could write: `x` is a new value to it.
+    let set = "class Obj { n = 0; get: ((x: unknown) => unknown) | null = null; }
+         function set(x: unknown): void { if (x instanceof Obj) x.n++; }";
+    let cases = [
+        (
+            (format!("{count}\n{hold}"), uses),
+            ("Holds", "Plain"),
+            ["() => count(a.hub)", "() => count(b.hub)"],
+        ),
+        (
+            (format!("{count}\n{open}"), uses),
+            ("Open", "Plain"),
+            ["() => count(a.hub)", "() => count(b.hub)"],
+        ),
+        (
+            (set.to_string(), ""),
+            ("Obj", "(x: unknown) => unknown"),
+            ["() => set(a)", "() => set(b)"],
+        ),
+    ];
+    for ((types, uses), (changed, kept), [changes, keeps]) in cases {
+        for (first, second, at) in [(changes, keeps, 0), (keeps, changes, 1)] {
+            let p = ok_src(&format!(
+                "{types}\nfunction made(a: {changed}, b: {kept}): (() => unknown)[] {{\n  \
+                 return [{first}, {second}];\n}}\n\
+                 function main() {{\n  {uses}\n  const s = shared(() => {{}});\n  \
+                 console.log(s == null, made.length);\n}}"
+            ));
+            for i in 0..2 {
+                let (c, _) = function(&p, &format!("made::{{closure#{i}}}"));
+                assert_eq!(
+                    p.changes_held.contains(&c),
+                    i == at,
+                    "{changed} and {kept}: closure {i} of [{first}, {second}]"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn a_std_body_with_a_dispatch_over_the_programs_classes_is_the_programs_glue() {
     // `String(x)` of an `any`: sema writes a dispatch over the program's classes (here `C`'s

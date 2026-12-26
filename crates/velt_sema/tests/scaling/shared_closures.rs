@@ -48,6 +48,63 @@ fn what_closures_call_is_walked_once() {
     );
 }
 
+/// A closure for each of `n` classes, which captures an object of it and hands what all of them hold
+/// to 20 functions that call each other. `alone` more hold nothing but a list of names.
+fn closures_over_classes(n: usize, alone: usize) -> String {
+    let classes: String = (0..n)
+        .map(|i| format!("class C{i} {{ hub: Hub | null = null; n = {i}; }}\n"))
+        .collect();
+    let fields: String = (0..n)
+        .map(|i| format!(" c{i}: C{i} | null = null;"))
+        .collect();
+    let functions: String = (0..20)
+        .map(|i| {
+            format!(
+                "function walk{i}(h: Hub | null, d: number): number {{\n  if (h === null || d > 9) return d;\n  \
+                 return walk{}(h, d + 1) + h.names.length;\n}}\n",
+                (i + 1) % 20
+            )
+        })
+        .collect();
+    let closures: String = (0..n)
+        .map(|i| {
+            format!(
+                "  const c{i} = new C{i}();\n  list.push((k: number) => walk{}(c{i}.hub, k) + c{i}.n);\n",
+                i % 20
+            )
+        })
+        .collect();
+    let lone: String = (0..alone)
+        .map(|i| {
+            format!(
+                "  const a{i}: string[] = [\"a\"];\n  list.push((k: number) => size(a{i}) + k);\n"
+            )
+        })
+        .collect();
+    format!(
+        "{classes}class Hub {{ names: string[] = [];{fields} }}\n{functions}\
+         function size(a: string[]): number {{ return a.length; }}\nfunction main() {{\n  \
+         const run = shared((x: number) => x + 1);\n  const list: ((k: number) => number)[] = [];\n\
+         {closures}{lone}  let sum = run(1);\n  for (const k of list) sum += k(8);\n  \
+         console.log(sum);\n}}\n"
+    )
+}
+
+/// Each function was walked again for each type of a captured value, also where the types hold the
+/// same.
+#[test]
+fn a_function_is_walked_once_for_types_that_hold_the_same() {
+    let walks = || [check_work().change_walks];
+    let _serial = serial();
+    let work = |n| counted_work(&load_src(&closures_over_classes(n, 2)), &walks)[0];
+    let (few, many) = (work(5), work(40));
+    assert!(few >= 20, "the functions aren't walked: {few}");
+    assert!(
+        many < few + 20,
+        "{few} functions walked for 5 classes, {many} for 40"
+    );
+}
+
 /// [`closures_into_one_graph`] with each closure put in `shared(...)` itself, and (`changes`) changing
 /// what it captured after the calls.
 fn crossing_into_one_graph(n: usize, changes: bool) -> String {

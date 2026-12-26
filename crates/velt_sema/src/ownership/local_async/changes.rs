@@ -690,7 +690,10 @@ pub(super) fn callee_changes(
     depth: u32,
     memo: &mut Memo,
 ) -> Option<String> {
-    let key = (d, i, direct, root_ty);
+    let mut key = (d, i, direct, root_ty);
+    if memo.settled.is_some() || memo.before.is_some() {
+        key.3 = super::held_types::alike(cx, root_ty, memo);
+    }
     if let Some(s) = &mut memo.settled {
         if let Some(r) = s.known(&key) {
             return r;
@@ -709,6 +712,7 @@ pub(super) fn callee_changes(
     if memo.before.as_ref().is_some_and(|s| s.unchanged(&key)) {
         return None;
     }
+    key.3 = root_ty;
     if let Some(r) = memo.calls.get(&key) {
         return r.clone();
     }
