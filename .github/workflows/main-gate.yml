@@ -91,7 +91,7 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           save-cache: ${{ startsWith(matrix.shard, '1/') && runner.os != 'Linux' }}
-      # The whole gate builds packages/sqlite's C sources (crates/xtask/src/zig.rs).
+      # The whole gate builds C sources (crates/xtask/src/zig.rs).
       - uses: ./.github/actions/zig
         with:
           working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}

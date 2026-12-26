@@ -1,0 +1,6 @@
+setter_type_inferred_field.velt:27:7: error: mismatched types
+= note: expected f64, found string
+setter_type_inferred_field.velt:28:8: error: mismatched types
+= note: expected f64, found string
+setter_type_inferred_field.velt:29:17: error: `C` has no field `#y` (in an indexed access type)
+= note: did you mean `x`?

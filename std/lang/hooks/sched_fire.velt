@@ -174,7 +174,8 @@ function dueNow(e: usize, k: usize): bool {
  * of task `k`: its root, its own started promise (`own`), or anything else, woken. Then
  * `between`. Whether the root woke (from `woken` on). `yieldTurn`: a yield's turn (`fireYields`),
  * whose root is polled even when it yielded in this poll (#3687): each of its awaited yields
- * then holds a record of its own, so only the one whose turn this is goes on.
+ * then holds a record of its own, so only the one whose turn this is goes on. A turn takes a number
+ * of the microtasks' (`E_TICKET`), which counts it too (sched_foreign_loop.velt `steps`).
  */
 function resume(
   e: usize,
@@ -185,6 +186,7 @@ function resume(
   woken: bool,
   yieldTurn: bool,
 ): bool {
+  t.bump(e + t.E_TICKET, 1);
   if (w === k) {
     // The turn's reference first (the executor's keeps `k`): an uncaught error in the poll ends
     // the program, which gives back the references the executor holds (sched_exit.velt).
@@ -255,6 +257,7 @@ function runWoken(e: usize, k: usize): void {
   let n = wn.takeWoken(k);
   while (n !== 0) {
     const nx = wn.nextWoken(n);
+    t.bump(e + t.E_TICKET, 1);
     node.run(k, n, true, 1);
     // As sched_run.velt `runWoken` (sched_join_dead.velt).
     if (jd.ranOut(jd.spawned(k), n)) {

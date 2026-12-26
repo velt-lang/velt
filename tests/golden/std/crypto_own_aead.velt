@@ -1,3 +1,4 @@
+// check: no leaks
 // A program's own `Aead` throws an error of its own type, which a caller through the interface
 // catches as it is (#5249).
 import { Aead, AesGcm } from "velt/crypto";
@@ -65,4 +66,3 @@ function use(): void {
 }
 
 use();
-// check: no leaks

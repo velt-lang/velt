@@ -25,7 +25,7 @@ function graph(installed: Installed): string[] {
 }
 
 /** A registry with `acme`, `acme/auth`, which needs `acme/auth/keys`, and an app that uses two. */
-async function world(): Promise<World, Error> {
+async function world(): Promise<World> throws Error {
   const w = new World();
   await w.publish("acme", "2.0.0");
   await w.publish("acme/auth/keys", "0.3.0");

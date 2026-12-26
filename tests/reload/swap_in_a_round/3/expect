@@ -1,0 +1,7 @@
+action: swap
+jit get /open: open 3
+jit get /: two 2 3
+jit get /open: open 4
+jit get /: three 4
+exe get /open: open 1
+exe get /: three 1

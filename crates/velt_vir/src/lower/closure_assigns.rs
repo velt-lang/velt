@@ -3,6 +3,7 @@
 //! in no cell: a call of the closure (`t.v = r()` where `r` runs `t = new C()`) puts another value
 //! in it all the same, so what an assignment or an element read starts from is held against that
 //! call as for a variable in a cell (assign_target.rs, index_order.rs).
+//! One that stores into a field of the variable (`h.xs = […]`) replaces what `h.xs[i]` starts from.
 
 use rustc_hash::FxHashSet;
 
@@ -57,5 +58,26 @@ impl FnLower<'_, '_> {
             self.closure_assigned = Some(set.unwrap_or_default());
         }
         (self.closure_assigned.as_ref()).is_some_and(|s| s.contains(&l))
+    }
+
+    /// May a call of a closure change what variable `l` holds, a field of it say (`h.xs = […]`)?
+    /// A closure this function made that borrows `l` to change it, or, where this function is a
+    /// closure that does so itself, another one made beside it.
+    pub(super) fn closure_changes(&mut self, l: LocalId) -> bool {
+        if self.closure_changed.is_none() {
+            let mut set = FxHashSet::default();
+            if let Some(hir::Def::Fn(f)) = self.cx.cur_def.map(|d| self.cx.hir.def(d)) {
+                let changes = |c: &&hir::Capture| c.mode == PassMode::BorrowMut;
+                set.extend(f.captures.iter().filter(changes).map(|c| c.inner));
+                walk_block_all(&f.body.block, &mut |e| {
+                    if let K::Closure(d) = e.kind {
+                        let made = self.cx.fn_def(d).captures.iter();
+                        set.extend(made.filter(changes).map(|c| c.outer));
+                    }
+                });
+            }
+            self.closure_changed = Some(set);
+        }
+        (self.closure_changed.as_ref()).is_some_and(|s| s.contains(&l))
     }
 }

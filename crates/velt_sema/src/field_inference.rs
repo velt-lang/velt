@@ -20,6 +20,7 @@ use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use crate::anon::ShapeField;
+use crate::body::asked_defaults::Candidate;
 use crate::ctx::{Ctx, Item};
 use crate::defs::DefInfo;
 use crate::hir::{AdtKind, DefId, Nothing, TyId, TyKind};
@@ -153,6 +154,8 @@ pub(crate) fn lacks_args(cx: &Ctx, module: usize, ty: &ast::TypeExpr, init: &ast
 /// The next check of the program knows the types in `found`.
 pub(crate) fn assume(cx: &mut Ctx, found: &Found) {
     cx.field_inference.found = found.clone();
+    let left_out = &mut cx.objects.kept_literals.left_out;
+    left_out.candidates.extend(found.functions.iter().cloned());
 }
 
 /// What the next check starts with, when this one stopped for it.
@@ -218,6 +221,9 @@ pub(crate) fn field_type<'m>(
     module: usize,
     f: &'m ast::Field,
 ) -> TyId {
+    if let Some(t) = crate::field_literals::as_const_type(cx, f) {
+        return t;
+    }
     let known = cx.field_inference.found.types.clone();
     if let Some(t) = known
         .get(&f.name.span)
