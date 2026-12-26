@@ -19,6 +19,7 @@ use crate::ctx::Ctx;
 use crate::hir::{Block, Callee, Def, DefId, Expr, ExprKind as E, LocalId, TyId};
 use crate::ownership::local_closures::walk::{self, Visit};
 
+use super::holds::library_fn;
 use super::module_installs::{initializer, Lets, Returned};
 use super::targets::Literals;
 use super::types;
@@ -95,6 +96,42 @@ pub(super) fn traced_installs<'a>(
         }
     }
     (found.len() == at.len()).then_some(out)
+}
+
+/// Those of `spans` where an install is made. The flow also names a call of the program's own
+/// function that installs what it is given, or gives it back made into what is installed
+/// (`compress()(handler)`): that is followed into the function, whose own install is another.
+pub(super) fn made_here(cx: &Ctx, spans: Vec<Span>) -> Vec<Span> {
+    let at: FxHashSet<Span> = spans.iter().copied().collect();
+    let mut follows: FxHashSet<Span> = FxHashSet::default();
+    let mut made: FxHashSet<Span> = FxHashSet::default();
+    for d in fns_with(cx, &spans) {
+        let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
+            continue;
+        };
+        let mut calls = CallsAt(&at, vec![]);
+        walk::block(&f.body.block, &mut calls);
+        for c in calls.1 {
+            let E::Call { callee, .. } = &c.kind else {
+                continue;
+            };
+            let own = match callee {
+                Callee::Def(k, _) => !library_fn(cx, *k),
+                Callee::Indirect(fv) => fns_of(cx, fv, &f.body.block)
+                    .is_some_and(|fns| !fns.iter().any(|&k| library_fn(cx, k))),
+                _ => false,
+            };
+            match own {
+                true => follows.insert(c.span),
+                false => made.insert(c.span),
+            };
+        }
+    }
+    let real = |s: &Span| !follows.contains(s) || made.contains(s);
+    match spans.iter().any(real) {
+        true => spans.into_iter().filter(real).collect(),
+        false => spans,
+    }
 }
 
 /// The functions of the modules that calls at one of `at` are in.

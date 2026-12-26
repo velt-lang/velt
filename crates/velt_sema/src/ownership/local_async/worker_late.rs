@@ -46,7 +46,6 @@ use super::module_installs::initializer;
 use super::reach::constructor;
 use super::settled::Asking;
 use super::targets::{held_adts, Literals};
-use super::types;
 use super::worker_awaits::{call_at, held_calls, Call, Held, HeldCalls, Mode};
 use super::worker_callbacks::{named_fn, only_stores};
 use super::worker_captured::check_captured;
@@ -60,7 +59,7 @@ use super::worker_roots::{app_fn, app_props, app_slot, call_targets, Returns};
 use super::worker_unready::{check_unready, entry_reads};
 use super::worker_uses::{callback_way, program_classes, shared, Code, Use, Uses, Way};
 use super::worker_writes::{
-    changed, declared, help_notes, isolate_code, slot_changes, slot_name, Isolate, Site,
+    changed, declared, help_notes, isolate_from, slot_changes, slot_name, Isolate, Site,
 };
 use super::ValueInstall;
 
@@ -285,7 +284,7 @@ pub(super) struct Before {
     /// Code shown to run before the install, with what must have settled by then.
     shown: FxHashSet<(Code, Option<Mode>)>,
     /// What each function given a variable's value runs.
-    reached: FxHashMap<Vec<DefId>, Rc<Vec<DefId>>>,
+    reached: FxHashMap<(Vec<DefId>, TyId), Rc<Vec<DefId>>>,
     memo: Memo,
 }
 
@@ -542,12 +541,22 @@ impl Before {
             if called.is_empty() {
                 continue;
             }
-            let fns = match self.reached.get(&called) {
+            let key = (called.clone(), root);
+            let fns = match self.reached.get(&key) {
                 Some(r) => r.clone(),
                 None => {
+                    // A function that has none of it gives none to those it runs.
+                    let lits = self.lits.clone();
+                    let mut stop: FxHashSet<DefId> = FxHashSet::default();
+                    for &g in lits.values() {
+                        if super::passed::apart(cx, g, root, &mut self.memo) {
+                            stop.insert(g);
+                        }
+                    }
                     let roots = called.iter().copied();
-                    let r = Rc::new(isolate_code(cx, &self.lits.clone(), &self.uses, roots).fns);
-                    self.reached.insert(called.clone(), r.clone());
+                    let r = isolate_from(cx, &lits, &self.uses, roots, &stop, None);
+                    let r = Rc::new(r.fns);
+                    self.reached.insert(key, r.clone());
                     r
                 }
             };
@@ -565,7 +574,9 @@ impl Before {
             };
             for &g in fns.iter() {
                 let Some(i) = cx.try_fn(g) else { continue };
-                if cx.modules[i.module].is_std || !self.may_change(cx, g, root) {
+                if cx.modules[i.module].is_std
+                    || !super::passed::may_change(cx, g, root, &self.uses, &mut self.memo)
+                {
                     continue;
                 }
                 if let Some(w) = self.up(cx, Code::Fn(g), None, Some(&handed)) {
@@ -574,54 +585,6 @@ impl Before {
             }
         }
         None
-    }
-
-    /// Does function `g` change something it is given or captured that may be, or hold, a part of a
-    /// value of type `root`?
-    fn may_change(&mut self, cx: &mut Ctx, g: DefId, root: TyId) -> bool {
-        let i = cx.fn_info(g);
-        let (params, captures) = (i.modified_params, i.modified_captures);
-        if params | captures == 0 {
-            return false;
-        }
-        let Some(Def::Fn(f)) = &cx.defs[g.0 as usize] else {
-            return true;
-        };
-        let own: Vec<TyId> = (f.params.iter().skip(f.captures.len()))
-            .map(|p| p.ty)
-            .collect();
-        let held: Vec<TyId> = (f.captures.iter())
-            .map(|c| f.body.locals[c.inner.0 as usize].ty)
-            .collect();
-        if own.len() > 64 || held.len() > 64 {
-            return true;
-        }
-        let of = |ts: Vec<TyId>, bits: u64| {
-            (ts.into_iter().enumerate())
-                .filter(move |(i, _)| bits & (1 << i) != 0)
-                .map(|(_, t)| t)
-        };
-        let given: Vec<TyId> = of(own, params).collect();
-        let mut captured = of(held, captures);
-        if captured.any(|t| {
-            types::fn_like(cx, t) || super::passed::handed(cx, root, t, &mut self.memo).is_some()
-        }) {
-            return true;
-        }
-        // One only kept is given something by a call later on: of what the variable holds itself,
-        // as what a function in it captured is a variable of its own.
-        let kept = self
-            .uses
-            .of(Code::Fn(g))
-            .iter()
-            .all(|u| u.way == Way::Value);
-        given.into_iter().any(|t| match kept {
-            true => super::passed::shares_own(cx, root, t),
-            false => {
-                types::fn_like(cx, t)
-                    || super::passed::handed(cx, root, t, &mut self.memo).is_some()
-            }
-        })
     }
 
     /// Which calls of `code` are awaited (`super::worker_awaits`); `None` where nothing can be.

@@ -95,12 +95,14 @@ pub(super) fn call_targets(
             t.into_iter().map(|(g, _)| g).collect()
         }
         Callee::Indirect(fv) => {
-            let (want, read) = match cx.ty.kind(fv.ty) {
-                TyKind::FnPtr { params, .. } => (params.clone(), Read::Typed),
-                _ => (args.iter().map(|a| a.ty).collect(), Read::Untyped),
+            let (want, read, ret) = match cx.ty.kind(fv.ty) {
+                TyKind::FnPtr { params, ret, .. } => (params.clone(), Read::Typed, Some(*ret)),
+                _ => (args.iter().map(|a| a.ty).collect(), Read::Untyped, None),
             };
             let t = targets::value_targets(cx, lits, &want, read, 0).unwrap_or_default();
-            t.into_iter().map(|(g, _)| g).collect()
+            (t.into_iter().map(|(g, _)| g))
+                .filter(|&g| ret.is_none_or(|r| targets::returns(cx, g, r)))
+                .collect()
         }
         _ => vec![],
     }

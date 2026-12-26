@@ -198,11 +198,13 @@ impl<'a> Holders<'a> {
         out
     }
 
-    /// The code that may lead to the install at `at`, made by `code`, each with the places that do.
+    /// The code that may lead to the install at `at`, made by `code`, each with the places that do,
+    /// but not by way of the calls of `apart`.
     pub(super) fn leads(
         &self,
         uses: &Uses,
         (code, at): (Code, Span),
+        apart: &FxHashSet<DefId>,
     ) -> FxHashMap<Code, Vec<Span>> {
         let mut out: FxHashMap<Code, Vec<Span>> = FxHashMap::default();
         let mut work = vec![(code, at)];
@@ -212,7 +214,7 @@ impl<'a> Holders<'a> {
             if !places.contains(&at) {
                 places.push(at);
             }
-            if !new {
+            if !new || matches!(code, Code::Fn(d) if apart.contains(&d)) {
                 continue;
             }
             work.extend(uses.of(code).iter().map(|u| (u.from, u.span)));
@@ -225,7 +227,7 @@ impl<'a> Holders<'a> {
     }
 
     fn find_by_value(&mut self, cx: &mut Ctx) {
-        struct Indirect(Vec<(Expr, Vec<TyId>)>, Vec<Expr>);
+        struct Indirect(Vec<(Expr, Vec<TyId>, TyId)>, Vec<Expr>);
         impl Visit for Indirect {
             fn expr(&mut self, e: &Expr) {
                 if let E::Call {
@@ -256,12 +258,15 @@ impl<'a> Holders<'a> {
                 else {
                     continue;
                 };
-                if let TyKind::FnPtr { params, .. } = cx.ty.kind(f.ty).clone() {
-                    v.0.push((e, params));
+                if let TyKind::FnPtr { params, ret, .. } = cx.ty.kind(f.ty).clone() {
+                    v.0.push((e, params, ret));
                 }
             }
-            for (e, params) in v.0 {
+            for (e, params, ret) in v.0 {
                 for k in targets::program_values(cx, self.lits, &params, Read::Typed) {
+                    if !targets::returns(cx, k, ret) {
+                        continue;
+                    }
                     let list = self.by_value.entry(k).or_default();
                     list.push((d, e.clone()));
                 }
@@ -534,15 +539,15 @@ impl<'a> Holders<'a> {
             let (E::Call { args, .. } | E::New { args, .. }) = &c.kind else {
                 continue;
             };
-            let Some((fns, before)) = self.callees(cx, &c) else {
+            let Some(fns) = self.callees(cx, &c) else {
                 continue;
             };
             for (i, a) in args.iter().enumerate() {
                 if types::fn_like(cx, a.ty) || !self.names(cx, a, &has) {
                     continue;
                 }
-                for &k in &fns {
-                    if let Some(local) = self.param(cx, k, i + before) {
+                for &(k, by) in &fns {
+                    if let Some(local) = self.param(cx, (k, by), i) {
                         out.push((
                             k,
                             Holder {
@@ -558,20 +563,26 @@ impl<'a> Holders<'a> {
         out
     }
 
-    /// The functions of the program `c` may run, with how many of their parameters come before the
-    /// call's arguments; `None`: a library's method, which may put its arguments in its object.
-    fn callees(&mut self, cx: &mut Ctx, c: &Expr) -> Option<(Vec<DefId>, usize)> {
+    /// The functions of the program `c` may run, each with where its parameters start beside the
+    /// call's arguments: 1, after the object a `new` makes, -1, the object isn't given to a function
+    /// that a literal stores. `None`: a library's method, which may put its arguments in its object.
+    fn callees(&mut self, cx: &mut Ctx, c: &Expr) -> Option<Vec<(DefId, isize)>> {
         match &c.kind {
-            E::New { def, .. } => Some((constructor(cx, *def).into_iter().collect(), 1)),
+            E::New { def, .. } => Some(constructor(cx, *def).map(|k| (k, 1)).into_iter().collect()),
             E::Call { callee, args } => match callee {
                 Callee::Intrinsic(_) => None,
                 Callee::Def(d, _) if is_std(cx, *d) => None,
+                Callee::Def(..) | Callee::Indirect(_) => {
+                    let t = call_targets(cx, self.lits, callee, args).into_iter();
+                    Some(t.filter(|&d| !is_std(cx, d)).map(|d| (d, 0)).collect())
+                }
                 _ => {
-                    let t = call_targets(cx, self.lits, callee, args);
-                    Some((t.into_iter().filter(|&d| !is_std(cx, d)).collect(), 0))
+                    let t = targets::method_targets(cx, self.lits, callee, args);
+                    let t = t.into_iter().flatten().filter(|&(d, _)| !is_std(cx, d));
+                    Some(t.map(|(d, skip)| (d, -(skip as isize))).collect())
                 }
             },
-            _ => Some((vec![], 0)),
+            _ => Some(vec![]),
         }
     }
 
@@ -586,7 +597,7 @@ impl<'a> Holders<'a> {
         if at.is_empty() || args.len() < 2 {
             return vec![];
         }
-        let Some((fns, before)) = self.callees(cx, c) else {
+        let Some(fns) = self.callees(cx, c) else {
             return match at.contains(&0) {
                 true => args[1..].to_vec(),
                 false => vec![],
@@ -598,12 +609,12 @@ impl<'a> Holders<'a> {
                 continue;
             }
             let puts = fns.iter().any(|&k| {
-                let Some(p) = self.param(cx, k, j + before) else {
+                let Some(p) = self.param(cx, k, j) else {
                     return false;
                 };
-                let kept = self.kept(cx, k, p);
+                let kept = self.kept(cx, k.0, p);
                 at.iter().any(|&i| {
-                    let to = self.param(cx, k, i + before);
+                    let to = self.param(cx, k, i);
                     to.is_some_and(|to| kept.locals.contains(&to))
                 })
             });
@@ -614,9 +625,9 @@ impl<'a> Holders<'a> {
         out
     }
 
-    /// The variable of parameter `i` of function `k`.
-    fn param(&mut self, cx: &Ctx, k: DefId, i: usize) -> Option<LocalId> {
-        let b = self.body(cx, k)?;
+    /// The variable of function `k` that argument `i` of a call of it gives ([`Self::callees`]).
+    fn param(&mut self, cx: &Ctx, (k, by): (DefId, isize), i: usize) -> Option<LocalId> {
+        let (b, i) = (self.body(cx, k)?, i.checked_add_signed(by)?);
         b.0.params.get(b.0.captures.len() + i).map(|p| p.local)
     }
 
@@ -724,16 +735,16 @@ impl<'a> Holders<'a> {
                     into.push(0);
                 }
             }
-            Some((fns, before)) => {
+            Some(fns) => {
                 for k in fns {
                     for &i in &with {
-                        let Some(p) = self.param(cx, k, i + before) else {
+                        let Some(p) = self.param(cx, k, i) else {
                             continue;
                         };
-                        let kept = self.kept(cx, k, p);
+                        let kept = self.kept(cx, k.0, p);
                         out.slots.extend(&kept.slots);
                         for j in 0..args.len() {
-                            let q = self.param(cx, k, j + before);
+                            let q = self.param(cx, k, j);
                             if j != i && q.is_some_and(|q| kept.locals.contains(&q)) {
                                 into.push(j);
                             }

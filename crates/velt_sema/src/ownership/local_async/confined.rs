@@ -27,7 +27,7 @@ use super::held_types::held_types;
 use super::holds::library_fn;
 use super::module_installs::installers;
 use super::reach::{constructor, open};
-use super::shares::{call_mentions, locals_of, BodyVars, Else};
+use super::shares::{args_mentions, call_mentions, locals_of, BodyVars, Else};
 use super::targets::{self, Literals, Read};
 use super::types;
 
@@ -358,9 +358,15 @@ impl Flow<'_> {
             E::Block(b) => b.value.as_deref().is_some_and(|v| self.carries(cx, d, v)),
             // Not given it: what it returns holds `g` when such a function returns it.
             E::Call {
-                callee: Callee::Indirect(_),
+                callee: Callee::Indirect(f),
                 args,
             } if !args.iter().any(|a| self.carries(cx, d, a)) => {
+                // `compress()(other)` returns none of what `compress()(g)` did.
+                if let Some(fns) = self.written(cx, d, f) {
+                    if !self.carries(cx, d, f) && !fns.iter().any(|&k| self.captured(cx, k)) {
+                        return false;
+                    }
+                }
                 let t = settled(cx, e.ty);
                 (self.returned.iter()).any(|&r| super::passed::related(cx, r, t, 0))
             }
@@ -575,10 +581,17 @@ impl Flow<'_> {
         if self.of.installs.contains(&c.span) {
             self.escapes = true;
         }
-        let m = call_mentions(c);
-        // One given a single value has nothing else to put it in.
-        let alone = matches!(callee, Some(Callee::Intrinsic(_))) && args.len() == 1;
-        if (given || self.puts) && !alone {
+        let written = match callee {
+            Some(Callee::Indirect(f)) => self.written(cx, d, f),
+            _ => None,
+        };
+        // What a function the code says keeps `g` in is among what it captured: `compress()`, in
+        // `compress()(g)`, was called without it.
+        let m = match written {
+            Some(_) => args_mentions(args),
+            None => call_mentions(c),
+        };
+        if given || self.puts {
             self.put_all(cx, d, &m);
         }
         if !given || self.escapes {
@@ -609,10 +622,6 @@ impl Flow<'_> {
         if !followed {
             self.beside(cx, args, &at);
         }
-        let written = match callee {
-            Some(Callee::Indirect(f)) => self.written(cx, d, f),
-            _ => None,
-        };
         match callee {
             None => {
                 if let E::New { def, .. } = c.kind {
@@ -634,7 +643,7 @@ impl Flow<'_> {
                 }
             }
             Some(Callee::Indirect(f)) => match cx.ty.kind(f.ty).clone() {
-                TyKind::FnPtr { params, .. } => {
+                TyKind::FnPtr { params, ret, .. } => {
                     // One a library made.
                     self.library |= (self.of.std_closures.iter()).any(|ps| {
                         super::values::fits(cx, ps, &params, false, false)
@@ -644,7 +653,9 @@ impl Flow<'_> {
                     });
                     let lits = self.of.lits.clone();
                     for k in targets::program_values(cx, &lits, &params, Read::Typed) {
-                        self.runs(cx, k, false, Some(&at));
+                        if targets::returns(cx, k, ret) {
+                            self.runs(cx, k, false, Some(&at));
+                        }
                     }
                 }
                 _ => self.escapes = true,

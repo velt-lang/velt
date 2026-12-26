@@ -39,7 +39,7 @@ use super::module_installs::initializer;
 use super::reach::constructor;
 use super::settled::Asking;
 use super::targets::{self, Literals, Read};
-use super::traced::traced_installs;
+use super::traced::{made_here, traced_installs};
 use super::worker_implicit::{
     any_member, any_targets, classes_in, hook_fields, hook_methods, initializers, with_bases,
     Member,
@@ -86,6 +86,7 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
     let values = std::mem::take(&mut cx.value_installs);
     let objects = values.iter().filter(|x| x.object).map(|x| x.at);
     let spans: Vec<Span> = (installed.iter().map(|x| x.at)).chain(objects).collect();
+    let spans = made_here(cx, spans);
     let Some(&first) = spans.first() else {
         return;
     };
@@ -216,16 +217,8 @@ pub(super) struct Isolate {
 /// function that `uses` shows to be only named (`Uses::only_named`). Beside the calls written, a `new` runs the
 /// initializers of the class's fields, and the hooks (`super::worker_implicit`) of each class
 /// whose values the code makes, gets from a call, gives to std or replaces may run.
-pub(super) fn isolate_code(
-    cx: &mut Ctx,
-    lits: &Literals,
-    uses: &Uses,
-    roots: impl Iterator<Item = DefId>,
-) -> Isolate {
-    isolate_from(cx, lits, uses, roots, &FxHashSet::default(), None)
-}
-
-/// [`isolate_code`], not going into the functions of `stop`. `holds`: for the workers' code, a call
+///
+/// Not going into the functions of `stop`. `holds`: for the workers' code, a call
 /// through a function value runs only those of the program's functions it says (`super::holds`).
 pub(super) fn isolate_from(
     cx: &mut Ctx,
@@ -310,13 +303,14 @@ pub(super) fn isolate_from(
             waiting.extend(values.into_iter().map(|g| (g, library)));
         }
         for (fv, args) in calls.values {
-            let (want, read) = match cx.ty.kind(fv) {
-                TyKind::FnPtr { params, .. } => (params.clone(), Read::Typed),
-                _ => (args, Read::Untyped),
+            let (want, read, ret) = match cx.ty.kind(fv) {
+                TyKind::FnPtr { params, ret, .. } => (params.clone(), Read::Typed, Some(*ret)),
+                _ => (args, Read::Untyped, None),
             };
             // Those the program makes, whatever one made outside it does.
             let t = targets::program_values(cx, lits, &want, read);
-            let t = t.into_iter().filter(|&g| !uses.only_named(g));
+            let gives = |cx: &Ctx, g| ret.is_none_or(|r| targets::returns(cx, g, r));
+            let t = (t.into_iter()).filter(|&g| !uses.only_named(g) && gives(cx, g));
             let (ours, theirs): (Vec<_>, Vec<_>) =
                 t.partition(|&g| holds.is_some() && !library_fn(cx, g));
             next.extend(theirs);
@@ -392,7 +386,7 @@ fn held_by(
     found.into_iter().for_each(|t| holds.add(cx, t));
 }
 
-/// The calls of a body, by kind (see [`isolate_code`]).
+/// The calls of a body, by kind (see [`isolate_from`]).
 #[derive(Default)]
 struct Calls {
     direct: Vec<DefId>,

@@ -423,7 +423,25 @@ pub(super) fn literal_fns(cx: &Ctx, lits: &Literals, d: DefId, name: &str) -> Op
     }
     let k = cx.adt(d)?.fields.iter().position(|f| f.name == name)? as u32;
     let fns = lits.fields.get(&(d, k))?.as_ref()?;
-    Some(fns.iter().map(|&g| (g, 1)).collect())
+    Some(fns.iter().map(|&g| (g, before_args(cx, g))).collect())
+}
+
+/// How many of a method call's arguments the function a literal stores for it doesn't take first:
+/// the object, which one that uses `this` takes (`body::expr::literal_this`).
+fn before_args(cx: &Ctx, g: DefId) -> usize {
+    usize::from(!takes_object(cx, g))
+}
+
+/// Is `g` a function of an object literal that uses `this`, its first parameter?
+fn takes_object(cx: &Ctx, g: DefId) -> bool {
+    match &cx.defs[g.0 as usize] {
+        Some(Def::Fn(f)) => {
+            let first = f.params.get(f.captures.len());
+            let name = |p: &crate::hir::Param| &f.body.locals[p.local.0 as usize].name;
+            first.is_some_and(|p| name(p) == velt_syntax::ast::METHOD_THIS)
+        }
+        _ => false,
+    }
 }
 
 /// For a method `m` of an object type (the one sema makes to call the function in the field
@@ -543,6 +561,23 @@ pub(super) fn program_values(
     t.into_iter().map(|(g, _)| g).collect()
 }
 
+/// May function `g`, by what it returns, be a value of a function type that returns `ret`? One that
+/// returns nothing (`async () => { … }`) is none that returns an object.
+pub(super) fn returns(cx: &Ctx, g: DefId, ret: TyId) -> bool {
+    let settled = |t: TyId| match cx.ty.kind(t) {
+        TyKind::Promise(v, _) => *v,
+        _ => t,
+    };
+    if !matches!(cx.ty.kind(settled(ret)), TyKind::Adt(..)) {
+        return true;
+    }
+    let made = match &cx.defs[g.0 as usize] {
+        Some(Def::Fn(f)) => Some(f.ret),
+        _ => cx.try_fn(g).map(|f| f.ret),
+    };
+    made.is_none_or(|t| !matches!(cx.ty.kind(settled(t)), TyKind::Unit))
+}
+
 fn known_targets(
     cx: &mut Ctx,
     lits: &Literals,
@@ -658,7 +693,9 @@ pub(in crate::ownership) fn targets_by_name(
     for (&(d, k), fns) in &lits.fields {
         let field = cx.adt(d).and_then(|a| a.fields.get(k as usize));
         match (field, fns) {
-            (Some(f), Some(fns)) if f.name == name => out.extend(fns.iter().map(|&g| (g, 1))),
+            (Some(f), Some(fns)) if f.name == name => {
+                out.extend(fns.iter().map(|&g| (g, before_args(cx, g))))
+            }
             (Some(f), None) if f.name == name => match cx.ty.kind(f.ty) {
                 TyKind::FnPtr { params, .. } => unknown.push(params.clone()),
                 // Not a function type (an `any`): a function of any shape.

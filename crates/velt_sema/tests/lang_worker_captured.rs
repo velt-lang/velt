@@ -48,6 +48,23 @@ class Router {
     return async (n: number) => { const c = new Ctx(); for (const a of all) await a.route(c); return "" + c.n; };
   }
 }
+interface Keeper { keep(list: Cfg[], c: Cfg): void; }
+type Around = (c: Ctx, next: Route) => Promise<string>;
+function wrap(m: Around, next: Route): Route { return async (c: Ctx) => await m(c, next); }
+class Onion<V> {
+  routes: { route: Route }[] = [];
+  arounds: Around[] = [];
+  vars: () => V;
+  constructor(vars: () => V) { this.vars = vars; }
+  get(route: Route): void { this.routes.push({ route: (c: Ctx): Promise<string> => route(c) }); }
+  around(m: Around): void { this.arounds.push(m); }
+  handler(): Handler {
+    let inner = this.routes[0].route;
+    for (const m of this.arounds) inner = wrap(m, inner);
+    const vars = this.vars;
+    return async (n: number) => { vars(); const c = new Ctx(); return await inner(c); };
+  }
+}
 class WebCtx<V> { names: string[] = []; vars: V; constructor(vars: V) { this.vars = vars; } }
 type WebRoute<V> = (c: WebCtx<V>) => Promise<string>;
 class Web<V> {
@@ -142,7 +159,8 @@ fn a_change_after_the_install_is_refused() {
         "const fs: ((c: Cfg) => void)[] = []; fs.push((c) => { c.v = 2; }); installOnWorkers(h); for (const f of fs) f(cfg);",
         "const f = async (c: Cfg) => { await Promise.resolve(1); c.v = 2; }; const fs = [f]; fs[0](cfg); installOnWorkers(h);",
         "const fs: ((e: { c: Cfg }) => Promise<void>)[] = [async (e) => { await Promise.resolve(1); e.c.v = 2; }]; fs[0]({ c: cfg }); installOnWorkers(h);",
-        "setTimeout((c: Cfg) => { c.v = 2; }, 0, cfg); installOnWorkers(h);",
+        "const later = (f: (c: Cfg) => void, c: Cfg): void => { setTimeout(() => f(c), 0); }; later((c) => { c.v = 2; }, cfg); installOnWorkers(h);",
+        "const k: Keeper = { keep(l: Cfg[], c: Cfg): void { l.push(c); } }; const list: Cfg[] = []; k.keep(list, cfg); installOnWorkers(h); list[0].v = 2;",
         "installOnWorkers(h); await setLater(cfg);",
         "setLater(cfg); installOnWorkers(h);",
         "const bump = () => { cfg.v++; }; bump(); installOnWorkers(h); bump();",
@@ -179,6 +197,11 @@ fn a_change_after_the_install_is_refused() {
         "const c: Cfg = { v: 1 }; const bump = (p: string): string => { c.v++; return p; }; await serveApp(bump);",
         "const app = new Items(); const w = new WeakRef(app); installOnWorkers(async (n: number) => \"\" + w.deref()!.list.length); app.add();",
         "let c = 0; const h: Handler = async (n) => { c++; return \"\" + c; }; let g: Handler = async (n) => \"y\"; new Set([h]).forEach((x) => { g = x; }); installOnWorkers(g);",
+        "const c = { v: 1, set(n: number): void { this.v = n; } }; installOnWorkers(async (n: number) => \"\" + c.v); c.set(2);",
+        "const c = { v: 1, set(n: number): void { this.v = n; } }; installOnWorkers(async (n: number) => \"\" + c.v); c.v = 2;",
+        "const app = new Onion<Cfg>(() => ({ v: 1 })); app.around(async (c, next) => { c.n++; return await next(c); }); app.get(async (c) => \"\" + c.n); const h = app.handler(); installOnWorkers((n: number) => h(n)); app.around(async (c, next) => await next(c));",
+        "const run = async () => { installOnWorkers(handlerOf(all[0])); }; const c: Cfg = { v: 1 }; keep(c); await run(); c.v = 2;",
+        "const box: Cfg[] = []; const run = async () => { installOnWorkers(handlerOf(box[0])); }; const c: Cfg = { v: 1 }; box.push(c); await run(); c.v = 2;",
         "await with1(async (c) => { installOnWorkers(async (n: number) => \"\" + c.v); });",
     ];
     check(true, bodies.into_iter().map(|b| (b, program(b))));
@@ -214,6 +237,9 @@ fn a_change_before_the_install_or_a_read_after_it_is_accepted() {
         "const app = new Web<number>(() => 0); app.get(async (c) => { c.names.push(\"a\"); return \"\"; }); const k = app.handler(); installOnWorkers((n: number) => k(n));",
         "await it(\"a\", async () => { const app = new Router(); app.get(async (c) => { c.n++; return \"\"; }); const h = app.handler(); installOnWorkers(h); });",
         "const api = new Router(); api.get(async (c) => { c.n++; return \"\"; }); const app = new Router(); app.mount(api); const h = app.handler(); installOnWorkers((n: number) => h(n));",
+        "const app = new Onion<Cfg>(() => ({ v: 1 })); app.around(async (c, next) => { c.n++; return await next(c); }); app.get(async (c) => \"\" + c.n); const h = app.handler(); installOnWorkers((n: number) => h(n));",
+        "const tests: (() => Promise<void>)[] = []; tests.push(async () => { const app = new Onion<Cfg>(() => ({ v: 1 })); app.around(async (c, next) => { c.n++; return await next(c); }); app.get(async (c) => \"\" + c.n); const h = app.handler(); console.log(await h(1)); app.get(async (c) => \"\"); }); tests.push(async () => { const app = new Onion<Cfg>(() => ({ v: 1 })); app.around(async (c, next) => { c.n++; return await next(c); }); app.get(async (c) => \"\" + c.n); const h = app.handler(); installOnWorkers((n: number) => h(n)); }); for (const t of tests) await t();",
+        "const c = { v: 1, set(n: number): void { this.v = n; } }; c.set(2); installOnWorkers(async (n: number) => \"\" + c.v); console.log(c.v);",
         "installOnWorkers(connection(async (r) => { r.sent = true; }));",
         "const h = connection(async (r) => { r.sent = true; }); console.log(await h(1)); installOnWorkers(h);",
         "const app = new App(); app.use({ v: 1 }); installOnWorkers(app.handler()); console.log(app.cfgs.length);",
