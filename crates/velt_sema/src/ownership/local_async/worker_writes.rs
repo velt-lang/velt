@@ -75,7 +75,7 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
     let of_types: FxHashSet<DefId> = installed.iter().map(|x| x.closure).collect();
     let mut roots: Vec<DefId> = installed.iter().map(|x| x.closure).collect();
     // A library's own calls run what it installed: the methods of an object it was given.
-    roots.extend(spawn_on_runs(cx, values.iter().any(|x| x.object)));
+    roots.extend(spawn_on_runs(cx, &lits, values.iter().any(|x| x.object)));
     roots.extend(values.iter().filter_map(|x| x.package));
     let uses = Uses::scan(cx, &lits);
     // Every install of the program says which functions it installs, and with what captured.
@@ -399,9 +399,18 @@ impl Visit for Calls {
 
 /// The functions the program gives `Installed.spawnOn` and `spawnWith` (velt/task) to run: each runs in a
 /// worker's isolate, with its copy of module state. `libraries`: those a library gives it too.
-fn spawn_on_runs(cx: &mut Ctx, libraries: bool) -> Vec<DefId> {
+fn spawn_on_runs(cx: &mut Ctx, lits: &Literals, libraries: bool) -> Vec<DefId> {
+    const OF: &str = "std/task/install::";
+    let named = |d: DefId| cx.try_fn(d).is_some_and(|i| i.name.starts_with(OF));
+    let mut callers: Vec<DefId> = (lits.calls.iter())
+        .filter(|(_, to)| named(*to))
+        .map(|(from, _)| *from)
+        .chain(cx.unit_fns().into_iter().filter(|&d| named(d)))
+        .collect();
+    callers.sort_unstable_by_key(|d| d.0);
+    callers.dedup();
     let mut out = vec![];
-    for d in cx.unit_fns() {
+    for d in callers {
         if !libraries && in_library(cx, d) {
             continue;
         }

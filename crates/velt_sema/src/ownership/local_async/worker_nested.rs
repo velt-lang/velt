@@ -32,7 +32,7 @@ pub(super) fn nested_installs(
     }
     let isolated: FxHashSet<DefId> = isolate.fns.iter().copied().collect();
     let mut elsewhere: FxHashSet<Span> = FxHashSet::default();
-    for d in cx.unit_fns() {
+    for d in super::traced::fns_with(cx, spans) {
         let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
             continue;
         };

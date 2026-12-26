@@ -138,7 +138,7 @@ impl Before {
 /// The installs at `spans`, each with the code that makes it.
 pub(super) fn installs(cx: &mut Ctx, spans: &[Span]) -> Vec<(Code, Span)> {
     let mut installs: Vec<(Code, Span)> = vec![];
-    for d in cx.unit_fns() {
+    for d in super::traced::fns_with(cx, spans) {
         if cx.modules[cx.fn_info(d).module].is_std {
             continue;
         }
