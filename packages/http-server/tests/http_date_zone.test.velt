@@ -1,0 +1,27 @@
+// An HTTP-date is GMT wherever the server runs, also in the form that names no zone. A file of
+// its own: the zone is read once per process, so it is set before the first date.
+import { evaluateConditions } from "../src/lib";
+import { setEnv } from "velt/process";
+import { describe, expect, it } from "velt/test";
+
+setEnv("TZ", "Etc/GMT+5");
+
+describe("evaluateConditions away from GMT", () => {
+  it("reads all three forms of an HTTP-date as GMT", () => {
+    const lastModified = Date.UTC(2015, 9, 21, 7, 28, 0);
+    // The zone is set: a date without one is local time.
+    expect(Date.parse("Wed Oct 21 07:28:00 2015")).toBe(lastModified + 5 * 3600 * 1000);
+    const at = (since: string) => evaluateConditions(
+      new Request("http://x/", { headers: { "if-modified-since": since } }),
+      { lastModified },
+    );
+    for (const [same, before] of [
+      ["Wed, 21 Oct 2015 07:28:00 GMT", "Wed, 21 Oct 2015 07:27:59 GMT"],
+      ["Wednesday, 21-Oct-15 07:28:00 GMT", "Wednesday, 21-Oct-15 07:27:59 GMT"],
+      ["Wed Oct 21 07:28:00 2015", "Wed Oct 21 07:27:59 2015"],
+    ]) {
+      expect(at(same)).toBe(304);
+      expect(at(before)).toBe(0);
+    }
+  });
+});

@@ -71,17 +71,18 @@ pub(crate) fn check_instantiations(cx: &mut Ctx) {
     // (definition, type arguments, span) of every instantiation the bodies make.
     let mut uses: Vec<(DefId, Vec<TyId>, Span)> = vec![];
     let mut ty_uses: Vec<(TyId, Span)> = vec![];
-    let mut seen_tys: FxHashSet<TyId> = FxHashSet::default();
     // In a check by units, std's code the program has (`lazy_std::walks`): the rest makes no
     // instance the program has, and was checked with std's unit.
     crate::body::lazy_std::prepare_walk(cx);
+    // By type: is it in `ty_uses`? No type is made while the bodies are read.
+    let mut seen_tys = vec![false; cx.ty.table.len()];
     for i in 0..cx.defs.len() {
         let d = DefId(i as u32);
         if !crate::body::lazy_std::walks(cx, d) {
             continue;
         }
         let (own, body) = match cx.defs.get(i) {
-            Some(Some(Def::Fn(f))) => fn_facts(f, &mut uses, &mut ty_uses, &mut seen_tys),
+            Some(Some(Def::Fn(f))) => fn_facts(cx, f, &mut uses, &mut ty_uses, &mut seen_tys),
             _ => match cx.adt(d) {
                 Some(a) if !a.generics.names.is_empty() => {
                     (a.fields.iter().map(|f| f.ty).collect(), vec![])
@@ -267,22 +268,30 @@ fn is_plain_sort(cx: &Ctx, d: DefId) -> bool {
     on_param_array && f.generics == 1 && matches!(name, "sort" | "toSorted")
 }
 
-/// What function `f` uses: the types it keeps directly (signature, locals, expressions, type
-/// arguments it passes) and, per call, function value or closure, (callee, type arguments, is a
-/// closure). Also records `f`'s instantiations in `uses` and its expression types in `ty_uses`.
+/// What function `f` uses: the types it keeps directly (signature, locals, type arguments it
+/// passes, and those of its expressions that mention a type parameter) and, per call, function
+/// value or closure, (callee, type arguments, is a closure). Also records `f`'s instantiations in
+/// `uses` and its expression types in `ty_uses`.
 #[allow(clippy::type_complexity)]
 fn fn_facts(
+    cx: &Ctx,
     f: &crate::hir::FnDef,
     uses: &mut Vec<(DefId, Vec<TyId>, Span)>,
     ty_uses: &mut Vec<(TyId, Span)>,
-    seen_tys: &mut FxHashSet<TyId>,
+    seen_tys: &mut [bool],
 ) -> (Vec<TyId>, Vec<(DefId, Vec<TyId>, bool)>) {
     let mut own: Vec<TyId> = f.params.iter().map(|p| p.ty).collect();
     own.push(f.ret);
     own.extend(f.body.locals.iter().map(|l| l.ty));
     let mut body: Vec<(DefId, Vec<TyId>, bool)> = vec![];
     crate::visit_ref::exprs(&f.body.block, &mut |e: &Expr| {
-        own.push(e.ty);
+        let first = !std::mem::replace(&mut seen_tys[e.ty.0 as usize], true);
+        if first {
+            ty_uses.push((e.ty, e.span));
+        }
+        if cx.ty.table.may_mention(e.ty, Mentions::PARAM) {
+            own.push(e.ty);
+        }
         match &e.kind {
             E::Call {
                 callee: Callee::Def(c, targs),
@@ -297,9 +306,6 @@ fn fn_facts(
             }
             E::Closure(c) => body.push((*c, vec![], true)),
             _ => {}
-        }
-        if seen_tys.insert(e.ty) {
-            ty_uses.push((e.ty, e.span));
         }
     });
     (own, body)

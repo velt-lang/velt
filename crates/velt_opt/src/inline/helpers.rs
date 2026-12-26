@@ -118,23 +118,8 @@ pub(crate) fn run_helpers(program: &mut Program, helpers: &[bool]) -> bool {
 /// call a helper stay functions (helpers do not call each other), and so do std/lang's (the
 /// compiler's hooks and the language's runtime code).
 pub(crate) fn std_forwarders(funcs: &[Function], helpers: &mut [bool]) {
-    let candidate: Vec<bool> = (funcs.iter().enumerate())
-        .map(|(i, f)| {
-            // Not std/lang: the compiler's hooks and the language's runtime code, whose calls
-            // stay visible in a debug build's code. Except the helpers of the code generated
-            // for `deepEqual` and `toEqual` (std/lang/equal), which only that code calls.
-            let lang = f.symbol.starts_with("_V3stdP4lang") && !f.symbol.starts_with(STD_EQUAL);
-            let std =
-                (f.symbol.starts_with("_V3std") && !lang) || f.symbol.starts_with(GENERATED_STD);
-            std && !helpers[i]
-                && !f.blocks.is_empty()
-                // Exported too: the std cache's objects may call it (its body stays).
-                && f.linkage != velt_vir::vir::Linkage::Import
-                && !never_returns(f)
-                && f.target.is_empty()
-                && f.inline != Inline::Never
-                && cost(f) <= TRIVIAL_COST
-        })
+    let candidate: Vec<bool> = (funcs.iter().zip(&*helpers))
+        .map(|(f, &helper)| !helper && may_forward(f))
         .collect();
     for (i, f) in funcs.iter().enumerate() {
         let calls_helper = direct_calls(f).any(|c| {
@@ -145,6 +130,39 @@ pub(crate) fn std_forwarders(funcs: &[Function], helpers: &mut [bool]) {
             helpers[i] = true;
         }
     }
+}
+
+/// Is function `i` of `funcs` one [`std_forwarders`] adds to `helpers`? It looks at the function and
+/// at those it calls alone. `helper`: is a function one of them already?
+pub(crate) fn is_std_forwarder(
+    funcs: &[Function],
+    i: usize,
+    helper: impl Fn(usize) -> bool,
+) -> bool {
+    let calls_helper = |c: velt_vir::vir::FuncId| {
+        let c = c.0 as usize;
+        // One that calls none itself becomes one, and one that does stays a call: no difference
+        // here, as either makes the caller no forwarder.
+        c == i || helper(c) || funcs.get(c).is_some_and(may_forward)
+    };
+    !helper(i) && may_forward(&funcs[i]) && !direct_calls(&funcs[i]).any(calls_helper)
+}
+
+/// May `f` be a [`std_forwarders`] helper, by itself?
+fn may_forward(f: &Function) -> bool {
+    // Not std/lang: the compiler's hooks and the language's runtime code, whose calls
+    // stay visible in a debug build's code. Except the helpers of the code generated
+    // for `deepEqual` and `toEqual` (std/lang/equal), which only that code calls.
+    let lang = f.symbol.starts_with("_V3stdP4lang") && !f.symbol.starts_with(STD_EQUAL);
+    let std = (f.symbol.starts_with("_V3std") && !lang) || f.symbol.starts_with(GENERATED_STD);
+    std
+                && !f.blocks.is_empty()
+                // Exported too: the std cache's objects may call it (its body stays).
+                && f.linkage != velt_vir::vir::Linkage::Import
+                && !never_returns(f)
+                && f.target.is_empty()
+                && f.inline != Inline::Never
+                && cost(f) <= TRIVIAL_COST
 }
 
 /// The symbol prefix of std/lang/equal: `generated.velt`'s helpers (`identity`, `beginPair`, …).

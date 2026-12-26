@@ -1,0 +1,3 @@
+weak a `WeakRef` cannot go to another thread (`spawn`, a channel, `shared(...)` or a `Mutex`'s value), also inside a function value that captured it: it belongs to the task that made it; make it on the task that uses it
+held a closure that changes captured `tool` went to another task, and the variable is still held by the task that made it
+0 null

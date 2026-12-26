@@ -13,18 +13,16 @@ use cranelift_object::object::{macho, BinaryFormat, SymbolFlags};
 use cranelift_object::ObjectProduct;
 use velt_vir::vir;
 
-/// The prefix of std's own exports. Std hands them to C by their address, which keeps those a
-/// program uses, and its prebuilt objects define the whole executor's: marked, each would keep
-/// all it reaches in every program.
-const STD_EXPORTS: &str = "std_";
-
-/// Marks the program's exports among `funcs` (the defined functions' ids, by index in `program`).
+/// Marks the functions C calls by name (`vir::Function::called_by_name`) among `funcs` (the defined
+/// functions' ids, by index in `program`). Not std's `std_*` exports: std hands them to C by their
+/// address, which keeps those a program uses, and its prebuilt objects define the whole executor's;
+/// marked, each would keep all it reaches in every program.
 pub(crate) fn keep(product: &mut ObjectProduct, program: &vir::Program, funcs: &[Option<FuncId>]) {
     if product.object.format() != BinaryFormat::MachO {
         return;
     }
     for (f, id) in program.funcs.iter().zip(funcs) {
-        let (true, Some(id)) = (f.stops_unwind && !f.symbol.starts_with(STD_EXPORTS), id) else {
+        let (true, Some(id)) = (f.called_by_name, id) else {
             continue;
         };
         let symbol = product.function_symbol(*id);

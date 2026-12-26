@@ -1,0 +1,89 @@
+// check: unfreed blocks at most 200
+// An async arrow in a class field that changes its own object, taken to another task on every way
+// that has a type: nothing else holds the two, so the task that gets them has them to itself.
+import { channel } from "velt/sync";
+
+class Counter {
+  n = 0;
+  add: (x: number) => Promise<number> = async (x) => {
+    this.n += x;
+    return this.n;
+  };
+}
+
+// The same, with a field that may hold anything.
+class Tagged {
+  n = 0;
+  tag: any = "t";
+  add: (x: number) => Promise<number> = async (x) => {
+    this.n += x;
+    return this.n;
+  };
+}
+
+class Failed extends Error {
+  tries = 0;
+  retry: () => Promise<number> = async () => {
+    this.tries += 1;
+    return this.tries;
+  };
+}
+
+type Add = (x: number) => Promise<number>;
+
+const make = async (): Promise<Counter> => new Counter();
+
+const tagged = async (): Promise<Tagged> => new Tagged();
+
+async function fail(): Promise<number> {
+  throw new Failed("failed");
+}
+
+async function twice(add: Add): Promise<number> {
+  return (await add(1)) * 100 + (await add(1));
+}
+
+async function whole(c: Counter): Promise<number> {
+  return (await c.add(1)) * 100 + (await c.add(1)) + c.n;
+}
+
+async function main(): Promise<void> {
+  // A task's result, by itself and of several.
+  const c = await spawn(make());
+  console.log(await c.add(1), c.n);
+  const all = await Promise.all([spawn(make()), spawn(make())]);
+  console.log(await all[0]!.add(2), await all[1]!.add(3));
+
+  const t = await spawn(tagged());
+  console.log(await t.add(1), t.n, t.tag);
+
+  // Thrown.
+  try {
+    await spawn(fail());
+  } catch (e) {
+    if (e instanceof Failed) console.log(e.message, await e.retry(), await e.retry(), e.tries);
+  }
+
+  // A channel.
+  const ch = channel<Counter>(1);
+  const sender = spawn(async () => {
+    await ch.send(new Counter());
+  });
+  const got = await ch.receive();
+  await sender;
+  if (got) console.log(await got.add(4), got.n);
+
+  // An argument: the arrow, its object, and both in others.
+  console.log(await spawn(twice(new Counter().add)));
+  console.log(await spawn(whole(new Counter())));
+  const held = { add: new Counter().add };
+  console.log(await spawn(async () => await twice(held.add)));
+  const list = [new Counter().add, new Counter().add];
+  console.log(await spawn(async () => (await twice(list[0]!)) + (await twice(list[1]!))));
+
+  // Captured.
+  const add = new Counter().add;
+  const run = async (): Promise<number> => await twice(add);
+  console.log(await spawn(run()));
+}
+await main();

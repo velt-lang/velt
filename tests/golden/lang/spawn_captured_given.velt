@@ -1,0 +1,50 @@
+// check: no leaks
+// What an async closure captured and is given as well is one thing in the task that calls it
+// (#7291), as it is where it comes from.
+
+type Inc = (x: number) => number;
+
+function counter(): Inc {
+  let c = 0;
+  return (x) => {
+    c += x;
+    return c;
+  };
+}
+
+const known = counter();
+const both = async (g: Inc): Promise<number> => known(1) * 100 + g(1);
+console.log(await spawn(both(known)), await spawn(both(known)));
+console.log(await spawn(both(counter())));
+
+// An object, and a function in one.
+class Box {
+  n = 0;
+  constructor(public f: Inc) {}
+}
+
+async function inFunction(): Promise<string> {
+  const box = new Box(counter());
+  const same = async (
+    b: Box,
+    f: Inc,
+  ): Promise<string> => `${b === box} ${box.f === f} ${box.f(1) + b.f(1) + f(1)}`;
+  return await spawn(same(box, box.f));
+}
+
+console.log(await inFunction());
+
+// A function that is not async: what it runs itself has transfers of its own.
+const inner = async (g: Inc): Promise<number> => known(2) * 100 + g(2);
+const outer = (g: Inc): Promise<number> => {
+  const copy = new Box(g).clone();
+  copy.f(5);
+  return spawn(inner(known));
+};
+console.log(await spawn(outer(known)));
+
+// One closure after another, each its own copy; and one that calls the next.
+const calls = [both, inner];
+console.log((await Promise.all(calls.map((f) => spawn(f(known))))).join());
+const next = async (g: Inc): Promise<number> => (await spawn(both(g))) + known(1) * 1000 + g(1);
+console.log(await spawn(next(known)));

@@ -197,16 +197,46 @@ impl FnCx<'_, '_> {
         Ok(self.intrinsic(hir::Intrinsic::AnyTo, ops, target, span))
     }
 
-    /// [`Self::related_iface_cast`] to an interface that extends `h`'s and adds a required member.
+    /// [`Self::related_iface_cast`] to an interface that extends `h`'s and adds a member, but for one
+    /// adding methods that may all be missing.
     pub(super) fn extending_iface_cast(
         &mut self,
         h: hir::Expr,
         target: TyId,
         span: velt_common::Span,
     ) -> Result<hir::Expr, hir::Expr> {
-        if !self.related_ifaces(h.ty, target) || !self.adds_required(h.ty, target) {
+        let adds = self.related_ifaces(h.ty, target)
+            && (self.adds_required(h.ty, target)
+                || self.added_optional_fields(h.ty, target).is_some());
+        if !adds {
             return Err(h);
         }
+        self.related_iface_cast(h, target, span)
+    }
+
+    /// `(x as Marked).mark = true` of an interface `Marked` that extends `x`'s and adds required
+    /// fields: only the assignment sees the cast's value, so the fields may be missing before it, as
+    /// in Node (#5159). The objects made as an `x` get them, absent (`crate::object_widen`), and are
+    /// a `Marked` then; an object that can't have them is one only if it was.
+    pub(super) fn written_iface_cast(
+        &mut self,
+        h: hir::Expr,
+        target: TyId,
+        span: velt_common::Span,
+    ) -> Result<hir::Expr, hir::Expr> {
+        let written = self.cx.added_keys.expects(span)
+            && self.related_ifaces(h.ty, target)
+            && self.cx.assigns(target, h.ty, self.module) == Some(true);
+        let TyKind::Dyn(have, _) = *self.cx.ty.kind(h.ty) else {
+            return Err(h);
+        };
+        let Some(fields) = (self.added_fields(h.ty, target)).filter(|fs| {
+            written && fs.iter().any(|f| !f.optional) && !fs.iter().any(|f| f.readonly)
+        }) else {
+            return Err(h);
+        };
+        let cast = (self.cx.display(h.ty), self.cx.display(target));
+        self.cx.note_iface_widen(have, fields, cast, span);
         self.related_iface_cast(h, target, span)
     }
 
@@ -395,6 +425,13 @@ impl FnCx<'_, '_> {
     /// The fields interface type `to` adds to `from`, when it adds only optional fields (no
     /// method, `__name?: string`), as `to` declares them; `None` otherwise.
     fn added_optional_fields(&mut self, from: TyId, to: TyId) -> Option<Vec<FieldInfo>> {
+        let added = self.added_fields(from, to)?;
+        (added.iter().all(|f| f.optional && !f.readonly)).then_some(added)
+    }
+
+    /// The fields interface type `to` adds to `from`, as `to` declares them; `None` when it adds
+    /// none, or a method.
+    fn added_fields(&mut self, from: TyId, to: TyId) -> Option<Vec<FieldInfo>> {
         let TyKind::Dyn(want, args) = self.cx.ty.kind(to).clone() else {
             return None;
         };
@@ -413,7 +450,7 @@ impl FnCx<'_, '_> {
                 f
             })
             .collect();
-        (!added.is_empty() && added.iter().all(|f| f.optional && !f.readonly)).then_some(added)
+        (!added.is_empty()).then_some(added)
     }
 
     /// Does interface type `to` declare a required member that `from` lacks (`name()` of `Named`

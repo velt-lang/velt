@@ -82,6 +82,24 @@ impl Ctx<'_> {
         k
     }
 
+    /// A digest of `t`'s spelling ([`Self::canon_key`]): two types with the same one are the same
+    /// type but where the spelling can't tell them apart (module docs). Nothing is remembered of
+    /// `t` itself, which may hold a union that has no members yet.
+    pub(crate) fn canon_digest(&self, t: TyId) -> u64 {
+        let mut out = String::new();
+        let mut around = Around::default();
+        self.canon_into(t, &mut out, &mut around);
+        if around.too_long() {
+            out.clear();
+            let mut around = Around {
+                met: Some(FxHashMap::default()),
+                ..Around::default()
+            };
+            self.canon_into(t, &mut out, &mut around);
+        }
+        fnv128(&out) as u64
+    }
+
     /// Appends the spelling of `t` as a part of another type: a long one is shortened.
     fn canon_into(&self, t: TyId, out: &mut String, around: &mut Around) {
         around.parts = around.parts.saturating_add(1);

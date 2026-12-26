@@ -97,10 +97,13 @@ fn shaped_why(
     facts: Option<&super::std_facts::StdFacts>,
     augments: impl Fn(&[SourceModule]) -> bool,
 ) -> Option<&'static str> {
+    // std has one of its own (`NodeJS`), the same in every check.
+    let own_namespace =
+        (global_namespaces.values().flatten()).any(|&m| modules.get(m).is_none_or(|m| !m.is_std));
     match () {
         _ if !brands.sites.is_empty() => Some("defines a symbol brand"),
         _ if !brands.added.is_empty() => Some("adds a property with `Object.defineProperty`"),
-        _ if !global_namespaces.is_empty() => Some("defines a global namespace"),
+        _ if own_namespace => Some("defines a global namespace"),
         _ if augments(modules) => Some("augments a module"),
         _ if crate::overloads::reaches_std(modules, facts.map(|f| &f.lookups)) => {
             Some("has a class named as one std's overloads look up")

@@ -1,0 +1,44 @@
+// A function called for a task (`spawn(start(box, job))`) gives a closure to a `spawn` of its own
+// while the transfer of what it was called with is open: at a typed place the closure is a copy by
+// design there too, and one in an `unknown` is reported (#7121, #7291).
+import { catchPanic } from "velt/task";
+
+class Box {
+  n = 1;
+}
+
+async function call(o: { f: () => number; tag: unknown }): Promise<number> {
+  return o.f();
+}
+
+async function callTag(o: { f: () => number; tag: unknown }): Promise<number> {
+  return (o.tag as () => number)();
+}
+
+async function main() {
+  const held = new Box();
+  const typed = (box: Box): Promise<number> => {
+    const f = () => {
+      box.n += 1;
+      return box.n + held.n;
+    };
+    const other = spawn(call({ f, tag: 1 }));
+    f();
+    return other;
+  };
+  const hidden = (box: Box): Promise<number> => {
+    const f = () => {
+      box.n += 1;
+      return box.n + held.n;
+    };
+    const other = spawn(callTag({ f: () => 0, tag: f }));
+    f();
+    return other;
+  };
+  console.log(await spawn(typed(held)), held.n);
+  try {
+    console.log(await catchPanic(async () => await spawn(hidden(held))));
+  } catch (p) {
+    console.log((p as Error).message.replace(/ \(at [^)]*\)/, "").replace(/: each.*/, ""));
+  }
+}

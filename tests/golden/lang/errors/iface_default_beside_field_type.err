@@ -1,0 +1,4 @@
+iface_default_beside_field_type.velt:23:7: error: `C` must have a field `value: string` to implement `Pair`
+iface_default_beside_field_type.velt:30:3: error: field `label` does not have the type of the property it hides, `string` (TypeScript's TS2416)
+iface_default_beside_field_type.velt:15:7: error: `A` must have a field `label: string` to implement `Label`
+iface_default_beside_field_type.velt:19:7: error: `B` must have a field `label: string` to implement `Label`

@@ -1,7 +1,7 @@
 //! A type's fields: `FieldDef`, and `FieldInit`, an initializer a class gives a field it
 //! inherits; `DynMember`, a method or accessor found by name through `any`.
 
-use super::{DefId, Expr, TyId};
+use super::{AdtDef, DefId, Expr, TyId};
 
 #[derive(Clone, Debug)]
 pub struct FieldDef {
@@ -57,6 +57,15 @@ pub struct FieldInit {
     /// same `at`.
     pub at: u32,
     pub init: Expr,
+}
+
+impl AdtDef {
+    /// The initializers of its fields and of the fields it inherits: a pass that rewrites the
+    /// program's code rewrites these too.
+    pub(crate) fn inits_mut(&mut self) -> impl Iterator<Item = &mut Expr> {
+        let inherited = self.inherited_inits.iter_mut().map(|i| &mut i.init);
+        (self.fields.iter_mut().filter_map(|f| f.default.as_mut())).chain(inherited)
+    }
 }
 
 /// An accessor property a class's prototype chain shows under Node's `showHidden` (`%o`):

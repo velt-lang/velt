@@ -1,0 +1,16 @@
+// check: no leaks
+// A write to an object in a record cast from `any` reaches the object, also where the program reads
+// it by a key the record may lack (`r.a.id = 5`, #7010).
+
+type P = { id: number };
+
+const g = { id: 1, x: 2 };
+const all: any = { a: g };
+const r = all as Record<string, P>;
+r.a.id = 5;
+console.log(g.id);
+r["a"].id++;
+console.log(g.id);
+const p = r.a;
+p.id = 9;
+console.log(g, all.a === g);
