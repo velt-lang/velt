@@ -79,7 +79,7 @@
 //!   `objs`, `boxes`, `headers`, `extended`, `class_ids`, `class_displays`, `empty_display`,
 //!   `fn_wrapper_env`, `fn_hidden_wrapper_env`, `array`, `text`,
 //!   `closure`, `dyn_value`, `poll_cx`, `all_wrap`, `settle_wraps`, `race_boxes`, `widen_boxes`,
-//!   `adopt_boxes`, `vtables`, `slot_tables`, `generic_slots`, `drop_memo`, `foreign`).
+//!   `adopt_boxes`, `vtables`, `slot_tables`, `generic_slots`, `drop_memo`, `fields_of`, `foreign`).
 //! - `prelude_proxy`, `view_fn`, `std_fns`, `prelude_error`, `prelude_type_error`,
 //!   `tla_marks`, `ffi_hooks`: std's definitions. (`prelude_defs`, the prelude's definitions by
 //!   name, and `hook_externs`, the declared functions by symbol, borrow the program's names: a
