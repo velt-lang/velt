@@ -1,0 +1,18 @@
+in z
+2 true
+holds caught RangeError using
+holds return caught RangeError using
+direct caught RangeError finally
+direct return caught RangeError finally
+two caught RangeError finally
+two return caught RangeError finally
+inside finally
+takes left
+inside finally
+takes true
+quiet left
+quiet true
+value caught RangeError finally
+value return caught RangeError finally
+caught finally
+true

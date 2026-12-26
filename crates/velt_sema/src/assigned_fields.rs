@@ -7,6 +7,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{AdtKind, Def, DefId, Expr, ExprKind as E, TyKind};
+use crate::units::Stage;
 use crate::visit;
 
 /// The definitions of every type whose field is the target of an assignment in some body.
@@ -17,16 +18,15 @@ pub(crate) fn assigned_objects(cx: &mut Ctx) -> FxHashSet<DefId> {
     // of std's unit decodes it): the rest never runs for the program, as lazy std doesn't load
     // it.
     for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
-        let Some(Def::Fn(f)) = &cx.defs[i] else {
+        let d = DefId(i as u32);
+        // A finished unit's bodies as it has them: it keeps what each writes.
+        if cx.units_stage == Stage::App && !cx.of_unit(d) {
+            let kept = cx.unit_sums.assigned.get().get(&d);
+            check_kept(cx, d, kept);
+            out.extend(kept.into_iter().flatten());
             continue;
-        };
-        visit::exprs(&f.body.block, &mut |e: &Expr| {
-            if let E::Assign { place, .. } | E::CompoundAssign { place, .. } = &e.kind {
-                if let Some(d) = written_object(cx, place) {
-                    out.insert(d);
-                }
-            }
-        });
+        }
+        out.extend(assigned_in(cx, d));
     }
     // `x[k] = v` in a generic body, at each instantiation (`Intrinsic::KeyWrite`).
     out.extend(cx.type_level.inline.written.iter().copied());
@@ -49,6 +49,42 @@ pub(crate) fn assigned_objects(cx: &mut Ctx) -> FxHashSet<DefId> {
         }
     }
     out
+}
+
+/// The object types whose fields body `d` writes, sorted.
+fn assigned_in(cx: &Ctx, d: DefId) -> Vec<DefId> {
+    let Some(Some(Def::Fn(f))) = cx.defs.get(d.0 as usize) else {
+        return vec![];
+    };
+    let mut out = vec![];
+    visit::exprs(&f.body.block, &mut |e: &Expr| {
+        if let E::Assign { place, .. } | E::CompoundAssign { place, .. } = &e.kind {
+            out.extend(written_object(cx, place));
+        }
+    });
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// What each body of the finished unit `cx` writes ([`assigned_in`]), for the later units' checks.
+pub(crate) fn of_unit(cx: &Ctx) -> FxHashMap<DefId, Vec<DefId>> {
+    (0..cx.defs.len() as u32)
+        .map(|i| (DefId(i), assigned_in(cx, DefId(i))))
+        .filter(|(_, written)| !written.is_empty())
+        .collect()
+}
+
+/// `VELT_UNITS_KEPT_CHECK`: what the unit keeps of body `d` is what it writes.
+fn check_kept(cx: &Ctx, d: DefId, kept: Option<&Vec<DefId>>) {
+    if crate::body::lazy_std::kept_check() {
+        assert_eq!(
+            kept.map_or(&[][..], |k| k),
+            assigned_in(cx, d),
+            "ICE: std's unit keeps other object types that `{}` writes",
+            cx.fn_info(d).name
+        );
+    }
 }
 
 /// Object type `d` has a field assigned by a setter made after [`assigned_objects`] ran (a

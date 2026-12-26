@@ -281,7 +281,7 @@ fn lifted_arrow(v: &ast::VarDecl, rest: bool) -> Option<ast::FnDecl> {
     };
     Some(ast::FnDecl {
         sig,
-        body,
+        body: body.into(),
         overloads: vec![],
     })
 }

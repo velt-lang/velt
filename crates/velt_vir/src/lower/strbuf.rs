@@ -659,7 +659,7 @@ impl FnLower<'_, '_> {
         // Only a constant ASCII byte (the writers' punctuation): a byte known only at run time is
         // cold code (the start-up CPU check's names, the inspect hooks' digits), which the call
         // keeps small.
-        if !matches!(byte, Operand::Const(Const::Int(v), _) if (0..0x80).contains(&v)) {
+        if !matches!(byte, Operand::Const(Const::Int(v), _) if (0..0x80).contains(&v.get())) {
             call(self, &b, &byte);
             return Some(super::unit());
         }

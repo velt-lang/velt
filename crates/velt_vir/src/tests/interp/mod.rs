@@ -359,11 +359,9 @@ impl Interp<'_> {
                             V::S(self.rt(symbol, &raw)?)
                         }
                     },
-                    Callee::Ptr {
-                        target,
-                        params,
-                        ret,
-                    } => {
+                    Callee::Ptr(through) => {
+                        let (target, params, ret) =
+                            (&through.target, &through.params, &through.ret);
                         let t = self.operand(f, slots, target).0.s();
                         if let Some(e) = t.checked_sub(EXTERN_BASE) {
                             let raw: Vec<u64> = argv.iter().map(V::s).collect();
@@ -421,8 +419,8 @@ impl Interp<'_> {
             }
             Operand::Const(c, t) => {
                 let v = match c {
-                    Const::Int(v) if *t == Ty::Ptr || *t == Ty::Bool => *v as u64,
-                    Const::Int(v) => from_i128(*v, *t),
+                    Const::Int(v) if *t == Ty::Ptr || *t == Ty::Bool => v.get() as u64,
+                    Const::Int(v) => from_i128(v.get(), *t),
                     Const::Float(x) => from_f(*x, *t),
                     Const::Bool(b) => *b as u64,
                     Const::Unit => 0,

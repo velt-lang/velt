@@ -44,6 +44,7 @@ use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::cycles_keys::CycleKey;
 use super::cycles_scc::{cycle_through, cyclic_components};
+use crate::lower::closure::fn_wrappers::Wrapper;
 use crate::lower::{ice, Cx};
 
 /// A node of the ownership graph.
@@ -134,7 +135,7 @@ impl Cx<'_> {
     /// collector can walk)?
     pub(in crate::lower) fn traces_any(&self) -> bool {
         self.collects_cycles()
-            && crate::lower::record::answer("traces_any", (), || {
+            && crate::lower::record::answer("traces_any", (), |_| {
                 (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.any_walked)
             })
     }
@@ -142,10 +143,14 @@ impl Cx<'_> {
     /// May a `new` of `ty` run code of the program before its constructor: a collection that is
     /// due starts there (`FnLower::cycle_safepoint`) and drops what it finds?
     pub(in crate::lower) fn new_may_run_code(&mut self, ty: TyId) -> bool {
-        self.tracked_class(ty)
-            && crate::lower::record::answer("collections_run_code", (), || {
-                (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.runs_code)
-            })
+        self.tracked_class(ty) && self.collections_run_code()
+    }
+
+    /// May what a collection drops run code of the program?
+    pub(in crate::lower) fn collections_run_code(&self) -> bool {
+        crate::lower::record::answer("collections_run_code", (), |_| {
+            (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.runs_code)
+        })
     }
 
     /// Does the class `ty` reach a class of its own hierarchy through the static types of its
@@ -178,19 +183,18 @@ impl Cx<'_> {
     /// (cycles_walked.rs)? Its release then goes through the cycle collector's sequence, in a
     /// program that has it.
     pub(in crate::lower) fn cycle_class(&self, ty: TyId) -> bool {
-        if !self.collects_cycles() {
-            return false;
-        }
         match self.kind(ty) {
             TyKind::Adt(d, _) if self.is_class(ty) => self.cycle_root(self.class_root(d)),
             _ => false,
         }
     }
 
-    /// [`Self::cycle_class`] of the hierarchy whose root is `root`.
+    /// [`Self::cycle_class`] of the hierarchy whose root is `root`. Whether the program collects at
+    /// all is part of the answer: a function of a class on no cycle is the same in both.
     pub(in crate::lower) fn cycle_root(&self, root: DefId) -> bool {
-        crate::lower::record::answer("cycle_class", root, || {
-            (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.walked.contains(&root))
+        crate::lower::record::answer("cycle_class", root, |_| {
+            self.collects_cycles()
+                && (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.walked.contains(&root))
         })
     }
 }
@@ -442,9 +446,15 @@ impl Cx<'_> {
 
     /// What the environments of each key capture: the types of their captured variables (a
     /// cell holds a value of the variable's type), substituted; a `weak` variable is no edge.
+    /// Nor is the function a wrapper captures (`Cx::fn_wrapper`) where both have one key, which is
+    /// the usual one once nothing thrown tells them apart (can_throw/): it was there before the
+    /// wrapper and is never replaced in it, so the edge alone closes no cycle, and what the function
+    /// captures itself is this key's too. A closure without a key may be behind it, though: in a
+    /// program that makes one the edge stays.
     fn env_captures(&mut self) -> FxHashMap<Option<CycleKey>, Vec<TyId>> {
         let mut envs: Vec<_> = self.facts.closure_envs.iter().cloned().collect();
         envs.sort_by_cached_key(|e| format!("{e:?}"));
+        let keyless = envs.iter().any(|(key, ..)| key.is_none());
         let mut out: FxHashMap<Option<CycleKey>, Vec<TyId>> = FxHashMap::default();
         for (key, def, targs) in envs {
             let f = self.fn_def(def);
@@ -453,7 +463,10 @@ impl Cx<'_> {
                 .filter(|l| !l.weak)
                 .map(|l| l.ty)
                 .collect();
-            let caps: Vec<TyId> = caps.into_iter().map(|t| self.subst(t, &targs)).collect();
+            let mut caps: Vec<TyId> = caps.into_iter().map(|t| self.subst(t, &targs)).collect();
+            if !keyless && matches!(self.fn_wrapper(def), Some(Wrapper::Captured)) {
+                caps.retain(|&t| self.cycle_key(t) != key);
+            }
             let to = out.entry(key).or_default();
             for t in caps {
                 push_new(to, t);
@@ -479,19 +492,10 @@ impl Cx<'_> {
     /// (callee.rs `impl_method`).
     fn impl_iface_ty(&mut self, index: u32, t: TyId) -> TyId {
         let imp = self.hir.imp(index);
-        let (iface, pattern, generics) = (imp.iface, imp.ty, imp.generics);
-        let iface_args = imp.iface_args.clone();
-        let mut binds = vec![None; generics as usize];
-        let found = self.self_and_bases(t).into_iter().any(|c| {
-            binds = vec![None; generics as usize];
-            self.match_ty(pattern, c, &mut binds)
-        });
-        if !found {
+        let (iface, iface_args) = (imp.iface, imp.iface_args.clone());
+        let Some((_, targs)) = self.implementor(index, t) else {
             ice("an implementation table for a type its implementation does not match");
-        }
-        let targs: Vec<TyId> = (binds.into_iter())
-            .map(|b| b.unwrap_or_else(|| ice("an implementation's type parameter left unbound")))
-            .collect();
+        };
         let args: Vec<TyId> = iface_args.iter().map(|&a| self.subst(a, &targs)).collect();
         self.intern(TyKind::Dyn(iface, args))
     }

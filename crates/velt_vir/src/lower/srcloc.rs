@@ -12,7 +12,9 @@
 //! per direct call site (`Work::Tracked`) whose panics report the call site, a larger one takes
 //! it as a parameter (`ARG_LOC`; see track_caller.rs).
 
-use velt_common::{Room, SourceFile, SourceMap, Span};
+use std::rc::Rc;
+
+use velt_common::{FileId, Room, SourceFile, SourceMap, Span};
 use velt_sema::property_order::SYMBOL_KEY_PREFIX;
 
 use super::hook_calls::{self as hooks, ty, HookTy};
@@ -53,13 +55,27 @@ pub(super) struct LocMap {
     std_files: Vec<bool>,
 }
 
-/// The byte offset of the start of each line of `text`.
+/// The byte offset of the start of each line of `text`. Eight bytes at a time: a searcher that starts
+/// again at every line costs more than the short lines it finds, and one byte at a time is slow in a
+/// large generated file (a table, #3457).
 fn line_starts_of(text: &str) -> Vec<u32> {
-    // `match_indices` of a `char` searches with memchr: a large generated file (a table, #3457)
-    // costs a fraction of a byte-at-a-time scan.
-    std::iter::once(0)
-        .chain(text.match_indices('\n').map(|(i, _)| i as u32 + 1))
-        .collect()
+    const LOW: u64 = u64::from_le_bytes([0x7f; 8]);
+    const ENDS: u64 = u64::from_le_bytes([b'\n'; 8]);
+    let mut out = vec![0];
+    let (words, rest) = text.as_bytes().as_chunks::<8>();
+    for (i, w) in words.iter().enumerate() {
+        // The high bit of each byte that is a line end, and no other bit.
+        let x = u64::from_le_bytes(*w) ^ ENDS;
+        let mut found = !(((x & LOW) + LOW) | x | LOW);
+        while found != 0 {
+            out.push((i * 8) as u32 + found.trailing_zeros() / 8 + 1);
+            found &= found - 1;
+        }
+    }
+    let at = text.len() - rest.len();
+    let last = rest.iter().enumerate().filter(|(_, b)| **b == b'\n');
+    out.extend(last.map(|(i, _)| (at + i) as u32 + 1));
+    out
 }
 
 /// Where the source map holds the code generated for std's modules (veltc `GENERATED_DIR`).
@@ -127,13 +143,18 @@ impl LocMap {
         }
     }
 
+    /// Where each line of file `i` starts.
+    fn starts(&self, i: usize) -> Option<&[u32]> {
+        Some(self.line_starts.get(i)?.get_or_init(|| {
+            let file = self.unread.get(i).and_then(Option::as_ref);
+            file.map_or_else(|| vec![0], |f| line_starts_of(f.text()))
+        }))
+    }
+
     /// Location of the start of `span`; `None` for unknown files.
     pub(super) fn loc(&self, span: Span) -> Option<SrcLoc> {
         let i = span.file.0 as usize;
-        let starts = self.line_starts.get(i)?.get_or_init(|| {
-            let file = self.unread.get(i).and_then(Option::as_ref);
-            file.map_or_else(|| vec![0], |f| line_starts_of(f.text()))
-        });
+        let starts = self.starts(i)?;
         let line = starts.partition_point(|&s| s <= span.lo).max(1);
         let start = starts[line - 1];
         let col = span.lo - start - self.rooms[i].within(start, span.lo) + 1;
@@ -198,18 +219,31 @@ impl LocMap {
     }
 }
 
+/// The files as the digests of definitions go by them; without a source map nothing has a place.
+pub(super) struct DigestFiles(pub(super) Option<Rc<LocMap>>);
+
+impl velt_sema::Files for DigestFiles {
+    fn lines(&self, file: FileId) -> &[u32] {
+        // (Std's needn't be found.)
+        let own = self.0.as_ref().filter(|m| !m.is_std(Span::new(file, 0, 0)));
+        let lines = own.and_then(|m| m.starts(file.0 as usize));
+        lines.unwrap_or_default()
+    }
+
+    fn room(&self, file: FileId) -> Option<&Room> {
+        self.0.as_ref()?.rooms.get(file.0 as usize)
+    }
+}
+
 impl FnLower<'_, '_> {
     /// `Intrinsic::SourceLocation`: `"path:line:col"` of `span` as a string constant (the user's
     /// file as it was given to the compiler).
     pub(super) fn source_location(&mut self, span: Span) -> Operand {
-        let text = self
-            .cx
-            .locs
-            .as_ref()
-            .and_then(|m| m.loc(span).map(|l| m.describe(l)))
-            .unwrap_or_else(|| "an unknown location".into());
+        let place = self.cx.locs.as_ref().and_then(|m| m.loc(span));
+        let text = place.and_then(|l| self.cx.described(l));
+        let text = text.unwrap_or_else(|| "an unknown location".into());
         // Read from its object, so that the code holds neither the text nor its length.
-        let id = self.cx.position_object(&text);
+        let id = self.cx.position_object(&text, place);
         let p = self.rvalue_temp(
             Ty::Ptr,
             vir::Rvalue::Use(Operand::Const(vir::Const::Static(id), Ty::Ptr)),
@@ -232,6 +266,8 @@ impl FnLower<'_, '_> {
             return prev;
         }
         if let Some(l) = self.cx.locs.as_ref().and_then(|m| m.loc(span)) {
+            // A debugger finds the file by it.
+            self.cx.path_shown(span.file);
             self.loc = Some(l);
         }
         prev
@@ -273,9 +309,26 @@ impl FnLower<'_, '_> {
             (Some(_), Some(ARG_LOC)) => {
                 super::ice("panic_suffix in an instance that takes its caller's location")
             }
-            (Some(m), Some(l)) if l != UNKNOWN_LOC => format!(" at {}", m.describe(l)),
+            (Some(_), Some(l)) if l != UNKNOWN_LOC => {
+                format!(" at {}", self.cx.described(l).unwrap_or_default())
+            }
             _ => String::new(),
         }
+    }
+
+    /// This location as text, as a pointer to its `Str`, for a hook's stops: known when lowering,
+    /// so not in an instance that takes its caller's location at run time.
+    pub(super) fn site_text(&mut self) -> Operand {
+        let place = self.panic_place().filter(|&l| l != ARG_LOC);
+        let text = place.and_then(|l| self.cx.described(l));
+        let text = text.unwrap_or_else(|| "an unknown location".into());
+        let id = self.cx.position_object(&text, place);
+        Operand::Const(vir::Const::Static(id), Ty::Ptr)
+    }
+
+    /// The place [`Self::panic_suffix`] names.
+    fn panic_place(&self) -> Option<SrcLoc> {
+        self.panic_loc().filter(|&l| l != UNKNOWN_LOC)
     }
 
     /// Is this the function of std whose panic names a place of the program itself, the report of a
@@ -297,7 +350,7 @@ impl FnLower<'_, '_> {
             return Operand::Copy(vir::Place::local(p));
         }
         let suffix = self.panic_suffix();
-        let id = self.cx.position_object(&suffix);
+        let id = self.cx.position_object(&suffix, self.panic_place());
         Operand::Const(vir::Const::Static(id), Ty::Ptr)
     }
 
@@ -311,7 +364,7 @@ impl FnLower<'_, '_> {
             if !suffix.is_empty() {
                 let key = format!("{SYMBOL_KEY_PREFIX}Symbol(");
                 let text = format!("{}{suffix}", msg.replace(&key, "Symbol("));
-                let id = self.cx.position_object(&text);
+                let id = self.cx.position_object(&text, self.panic_place());
                 return Operand::Const(vir::Const::Static(id), Ty::Ptr);
             }
             let lit = self.panic_lit(msg);
@@ -347,6 +400,41 @@ pub(super) fn panic_words(msg: &str) -> String {
 mod tests {
     use super::*;
     use velt_common::FileId;
+
+    /// Every text of up to nine of these: line ends beside each other, across the words the search
+    /// takes, and bytes one bit from a line end (`\u{8a}` holds 0x8a, a vertical tab is 0x0b).
+    #[test]
+    fn every_line_end_is_found() {
+        let parts = ["\n", "a", "\u{8a}", "\u{b}\r"];
+        let mut texts = vec![String::new()];
+        for _ in 0..9 {
+            let longer = |t: &String| parts.map(|p| format!("{t}{p}"));
+            texts = texts.iter().flat_map(longer).collect();
+            for t in &texts {
+                let want = std::iter::once(0)
+                    .chain(t.match_indices('\n').map(|(i, _)| i as u32 + 1))
+                    .collect::<Vec<_>>();
+                assert_eq!(line_starts_of(t), want, "{t:?}");
+            }
+        }
+    }
+
+    /// A file has one text whichever way its path is written: Windows' says what a kept function
+    /// asked about it (`Cx::path_shown`) as the build that kept it did.
+    #[test]
+    fn a_path_is_shown_with_slashes() {
+        let shown = |path: &str| {
+            let mut sm = SourceMap::new();
+            sm.add(path, "x");
+            let m = LocMap::new(&sm, None);
+            let at = m.loc(Span::new(FileId(0), 0, 0)).unwrap();
+            (m.shown_path(FileId(0)).map(String::from), m.describe(at))
+        };
+        let windows = shown(r"C:\app\src\shapes.velt");
+        assert_eq!(windows, shown("C:/app/src/shapes.velt"));
+        assert_eq!(windows.1, "C:/app/src/shapes.velt:1:1");
+        assert_eq!(shown(r"src\shapes.velt"), shown("src/shapes.velt"));
+    }
 
     #[test]
     fn line_and_column() {
