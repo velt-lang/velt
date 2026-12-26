@@ -32,7 +32,7 @@ import {
   vlen,
   vpush,
 } from "./weak_mem";
-import { BLOCK, D_HIDES, D_TRACE, descOf } from "./cycles_table";
+import { BLOCK, D_HIDES, D_TRACE, D_UNSEEN, descOf } from "./cycles_table";
 import { numberOf, setOfSlot, slotAt } from "./cycles_slots";
 
 // An entry:
@@ -282,7 +282,7 @@ export function inBlock(set: usize, dead: usize, n: usize): bool {
   st(q + Q_SET, set);
   for (let j: usize = 0; j < n; j++) {
     const d = vat(dead, j * 2 + 1);
-    if (ld(d + D_HIDES) !== 0) {
+    if ((ld(d + D_HIDES) & D_UNSEEN) !== 0) {
       st(q + Q_FOUND, 1);
       break;
     }

@@ -21,7 +21,7 @@ use velt_sema::hir::{self, IntTy, Intrinsic, TyId, TyKind};
 
 use crate::atomic::{AtomicCall, Order, Rmw};
 use crate::lower::cleanup::Awaited;
-use crate::lower::hook_calls::{self as hooks, Construct};
+use crate::lower::hook_calls::{self as hooks, ty, Construct, HookTy};
 use crate::lower::module_state::Access;
 use crate::lower::operand::proj;
 use crate::lower::record::{self, Say as _};
@@ -455,9 +455,15 @@ impl FnLower<'_, '_> {
         // Objects behind an `RwLock` that its readers share are tracked by no collector; what a
         // reader builds around them is not to be found after the read (boxing/reads_built.rs).
         let no_joins = (!shared_read || self.cx.read_builds(vty)) && self.lock_keeps_tracked(vty);
-        if no_joins {
-            hooks::cycle_locked(self, Construct::Cycles).emit(self);
-        }
+        let before = no_joins.then(|| {
+            let inside = (moved.iter()).map(|m| m.0).collect::<Vec<u32>>();
+            let open = shared_read
+                || module_took.is_some()
+                || !self.lock_stays(m)
+                || self.callback_reaches_tracked(f, &inside);
+            let word = self.lock_set_word(&mplace, mutex);
+            self.cycle_locked(word, open)
+        });
         // A panic in the callback, or in the walk after it, unwinds through this frame with the
         // lock held: a program that catches it would wait for the lock at its next `with` for
         // good (#2438). Its cleanup pads unlock, as the end of the `with` does.
@@ -470,8 +476,9 @@ impl FnLower<'_, '_> {
             let key = self.temp(Ty::U8);
             let (lock, how, took) = (lock.clone(), how.clone(), module_took.clone());
             let unlock: Awaited = Rc::new(move |lw| {
-                if no_joins {
-                    hooks::cycle_unlocked(lw, Construct::Cycles).emit(lw);
+                if let Some(before) = before {
+                    let before = ty::U64::arg(Operand::Copy(Place::local(before)));
+                    hooks::cycle_unlocked_unwinding(lw, Construct::Cycles, before).emit(lw);
                 }
                 if !rw {
                     lw.count_held(false);
@@ -547,8 +554,9 @@ impl FnLower<'_, '_> {
         if let Some(key) = unlock_key {
             self.take_run(key);
         }
-        if no_joins && !self.dead() {
-            hooks::cycle_unlocked(self, Construct::Cycles).emit(self);
+        if let Some(before) = before.filter(|_| !self.dead()) {
+            let before = ty::U64::arg(Operand::Copy(Place::local(before)));
+            hooks::cycle_unlocked(self, Construct::Cycles, before).emit(self);
         }
         if !rw {
             self.count_held(false);
@@ -565,7 +573,7 @@ impl FnLower<'_, '_> {
     /// May an object the cycle collector tracks be behind a lock of a `vty`: in a program with such
     /// classes, a value with a counted part? Its `with` is then between std's `cycleLocked` and
     /// `cycleUnlocked`, so that no object that another task may change next is in a set.
-    fn lock_keeps_tracked(&mut self, vty: TyId) -> bool {
+    pub(super) fn lock_keeps_tracked(&mut self, vty: TyId) -> bool {
         self.cx.collects_cycles() && self.has_cycle_roots() && self.cx.holds_counted(vty)
     }
 
@@ -600,7 +608,7 @@ impl FnLower<'_, '_> {
     }
 
     /// `T` of a `Mutex<T>` or `RwLock<T>`.
-    fn lock_value_ty(&mut self, lock: TyId) -> TyId {
+    pub(super) fn lock_value_ty(&mut self, lock: TyId) -> TyId {
         let at = self.lock_value_index(lock) as usize;
         let tys = self.cx.adt_field_tys(lock);
         *tys.get(at).unwrap_or_else(|| ice("a lock without a value"))
@@ -608,7 +616,7 @@ impl FnLower<'_, '_> {
 
     /// The field of a `Mutex<T>` or `RwLock<T>` that holds the value: after a `Mutex`'s lock
     /// word, after an `RwLock`'s runtime words (padding follows it, the prelude).
-    fn lock_value_index(&mut self, lock: TyId) -> u32 {
+    pub(super) fn lock_value_index(&mut self, lock: TyId) -> u32 {
         match self.cx.type_name(lock) == "RwLock" {
             true => RWLOCK_WORDS,
             false => 1,
