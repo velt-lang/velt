@@ -17,6 +17,7 @@ use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::operand::proj;
 use super::{cint, unit, Cx, FnLower, ScopeKind, Work};
 use crate::atomic::{AtomicCall, Order};
+use crate::lower::record::Overview;
 use crate::vir::{
     self, BinOp, Const, Function, Operand, Place, Proj, Rvalue, StaticData, StaticId, Ty, STR_AGG,
 };
@@ -42,16 +43,18 @@ impl Cx<'_> {
     /// Does the program have an array field a constructor may leave unset? Its slot then starts
     /// as the `undefined` box where the array is boxed.
     pub(super) fn undefined_arrays(&mut self) -> bool {
-        !self.undefined_array_types().is_empty()
+        super::record::answer("undefined_arrays", (), |o| {
+            !self.undefined_array_types(o).is_empty()
+        })
     }
 
     /// The array types (without type parameters) of the fields a constructor may leave unset:
     /// only their values may be the box (a `u8[]` in a program whose unset field is a `number[]`
     /// is never tested).
-    pub(super) fn undefined_array_types(&mut self) -> Vec<TyId> {
+    pub(super) fn undefined_array_types(&mut self, o: Overview<'_>) -> Vec<TyId> {
         let hir = self.hir;
         let mut out = vec![];
-        for &(d, i) in hir.unset_fields().all() {
+        for &(d, i) in hir.unset_fields().all(o) {
             let velt_sema::hir::Def::Adt(a) = hir.def(d) else {
                 continue;
             };
@@ -93,7 +96,9 @@ impl Cx<'_> {
         !self.hir.unset_fields().is_empty()
             && matches!(self.kind(t), TyKind::Array(_))
             && self.boxed(t)
-            && self.undefined_array_types().contains(&t)
+            && super::record::answer("unset_array", t, |o| {
+                self.undefined_array_types(o).contains(&t)
+            })
     }
 }
 

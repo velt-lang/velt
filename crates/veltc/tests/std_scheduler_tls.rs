@@ -24,8 +24,13 @@ fn tls_material() -> String {
 
 /// `name.velt` built: the binary's path.
 fn build(dir: &Path, name: &str) -> std::path::PathBuf {
+    build_by(command(env!("CARGO_BIN_EXE_velt")), dir, name)
+}
+
+/// [`build`] with the compiler command `velt`.
+fn build_by(mut velt: std::process::Command, dir: &Path, name: &str) -> std::path::PathBuf {
     let exe = dir.join(format!("{name}{}", if cfg!(windows) { ".exe" } else { "" }));
-    let o = command(env!("CARGO_BIN_EXE_velt"))
+    let o = velt
         .arg("build")
         .arg(dir.join(format!("{name}.velt")))
         .arg("-o")
@@ -426,7 +431,11 @@ async function main() {
 "#,
     )
     .unwrap();
-    let exe = build(dir.path(), "plain");
+    // Without std's prebuilt objects: from a warmed build cache they bring more functions than the
+    // program reaches.
+    let mut velt = command(env!("CARGO_BIN_EXE_velt"));
+    velt.env("VELT_STD_OBJECT", "0");
+    let exe = build_by(velt, dir.path(), "plain");
     assert_eq!(run(&exe, 1), "hi\n");
     assert!(
         !contains(&std::fs::read(&exe).unwrap(), SERVER_MARKER),
@@ -500,7 +509,10 @@ async function main() {
     // Following redirects (the default) keeps the client: the markers are what it builds.
     let follows = src.replace(", { redirect: \"manual\" }", "");
     std::fs::write(dir.path().join("fetch_follow.velt"), follows).unwrap();
-    let exe = build(dir.path(), "fetch_follow");
+    // Not from std's unit, which is made of all of std's files: the stamp below names them all then.
+    let mut velt = command(env!("CARGO_BIN_EXE_velt"));
+    velt.env("VELT_UNITS", "off");
+    let exe = build_by(velt, dir.path(), "fetch_follow");
     assert_eq!(run(&exe, 1), "200 ok\n");
     let follow = vir(dir.path(), Some("fetch_follow"));
     assert!(
@@ -568,6 +580,64 @@ async function main() {
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     assert_eq!(run(&exe, 1), "hi\n");
     assert_no_tls(&vir(dir.path(), None), "a plain serve");
+}
+
+/// `serve` and `serveHttp` with `http2: false` written in their options take the variants that never
+/// name the HTTP/2 server: a program whose servers all do builds none of it, and serves. One server
+/// without it keeps HTTP/2 in the program, which is what makes the first half mean anything.
+#[test]
+fn a_serve_without_http2_builds_no_http2_server() {
+    const H2_SERVER: &str = "http_2dserverP2h2P10connection";
+    let dir = test_dir::TestDir::new();
+    let server = manifest().join("../../packages/http-server");
+    let at = server.to_string_lossy().replace('\\', "/");
+    std::fs::write(
+        dir.path().join("package.velt"),
+        format!(
+            "import type {{ Package }} from \"velt/package\";\n\nexport const pkg: Package = {{\n  name: \"no-http2\",\n  version: \"0.0.0\",\n  dependencies: {{ \"http-server\": {{ path: \"{at}\" }} }},\n}};\n"
+        ),
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.path().join("src")).unwrap();
+    let src = r#"import { HttpRequest, HttpResponse, serve, serveHttp } from "http-server";
+
+async function main() {
+  const a = await serve({ port: 0, http2: false }, (req: Request) => new Response("a"));
+  const b = await serveHttp(
+    { http2: false, port: 0 },
+    async (req: HttpRequest, res: HttpResponse) => res.send("b"),
+  );
+  for (const server of [a, b]) {
+    const res = await fetch(`http://127.0.0.1:${server.port}/`, { redirect: "manual" });
+    console.log(await res.text());
+    server.close();
+  }
+}
+"#;
+    let main = dir.path().join("src/main.velt");
+    std::fs::write(&main, src).unwrap();
+    let exe = dir.path().join(format!(
+        "no-http2{}",
+        if cfg!(windows) { ".exe" } else { "" }
+    ));
+    let o = command(env!("CARGO_BIN_EXE_velt"))
+        .arg("build")
+        .arg("-o")
+        .arg(&exe)
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(run(&exe, 1), "a\nb\n");
+    assert!(
+        !vir(dir.path(), None).contains(H2_SERVER),
+        "servers with `http2: false` build the HTTP/2 server"
+    );
+    std::fs::write(&main, src.replacen("http2: false, ", "", 1)).unwrap();
+    assert!(
+        vir(dir.path(), None).contains(H2_SERVER),
+        "a server that may speak HTTP/2 must keep it: the marker is what it builds"
+    );
 }
 
 /// A WebSocket echo over a plain connection: the server end is a `WebSocket` made over the

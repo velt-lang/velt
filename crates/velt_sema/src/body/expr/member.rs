@@ -143,27 +143,6 @@ impl FnCx<'_, '_> {
         t == self.cx.ty.str_ || self.cx.ty.array_elem(t).is_some()
     }
 
-    /// The expression `object.prop`, not one called.
-    pub(super) fn member_expr(
-        &mut self,
-        object: &ast::Expr,
-        prop: &ast::Ident,
-        optional: bool,
-        exp: Option<TyId>,
-        want: Want,
-        span: Span,
-    ) -> hir::Expr {
-        let special = self
-            .prototype_read(object, prop, optional, span)
-            .or_else(|| self.ctor_name_read(object, prop, span))
-            .or_else(|| self.ctor_value_read(object, prop, optional, span))
-            .or_else(|| match prop.name.starts_with("[Symbol.") {
-                true => self.symbol_record_member(object, prop, span),
-                false => None,
-            });
-        special.unwrap_or_else(|| self.member(object, prop, optional, exp, want, span))
-    }
-
     pub(crate) fn member(
         &mut self,
         object: &ast::Expr,
@@ -231,7 +210,7 @@ impl FnCx<'_, '_> {
                 if matches!(
                     crate::global_this::global_spelling(&id.name),
                     "console" | "process" | "Promise" | "performance" | "Date"
-                ) && self.lookup_item(&id.name, id.span).is_none()
+                ) && self.global_unloaded(id)
                 {
                     let what = format!("`{}.{}`", id.name, prop.name);
                     let msg = match (
@@ -364,6 +343,17 @@ impl FnCx<'_, '_> {
         // `xs.length`, a `size` getter: a number in user code (`numbers`).
         let h = self.member_value(obj, prop, want, span);
         self.std_number(h)
+    }
+
+    /// Is `id`, the name of a global the compiler reads the members of, no item here? `performance` is
+    /// one where the program uses more of it than `now()` (std/prelude/global/performance.velt): by
+    /// units std's unit has it whatever the program uses.
+    fn global_unloaded(&mut self, id: &ast::Ident) -> bool {
+        let item = self.lookup_item(&id.name, id.span);
+        item.is_none()
+            || item == self.cx.prelude.get(&id.name).copied()
+                && id.name == "performance"
+                && !self.cx.loads_adt("Performance")
     }
 
     fn member_value(

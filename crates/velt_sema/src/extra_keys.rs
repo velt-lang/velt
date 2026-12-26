@@ -13,6 +13,7 @@
 
 pub(crate) mod named;
 
+use crate::units::asked::Question;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::any_iface_sites::taken::Targets;
@@ -25,7 +26,7 @@ use crate::hir::{
 use crate::key_order::{plan_parts, PlanPart};
 use crate::visit_ref;
 
-mod alike;
+pub(crate) mod alike;
 
 /// How deep the fields of a target are followed: velt_vir's `FILL_DEPTH`.
 const FILL_DEPTH: u32 = 4;
@@ -163,14 +164,7 @@ fn with_spreads(
 
 /// The object types of the program that can keep extra keys ([`keeps`]).
 fn program_objects(cx: &Ctx) -> Vec<DefId> {
-    // Of a finished unit, std's (`crate::units`), only the shapes the program has too: reading
-    // each of its definitions to be told it is std's would decode it.
-    let base = cx.unit_base;
-    let mut defs: Vec<DefId> = (cx.shared_shapes.iter().copied())
-        .filter(|d| d.0 < base)
-        .collect();
-    defs.sort_unstable();
-    defs.extend((base..cx.info.len() as u32).map(DefId));
+    let mut defs = cx.types_asked(Question::Pass);
     defs.retain(|&d| keeps(cx, d));
     defs
 }
@@ -399,7 +393,10 @@ pub(crate) fn extended(cx: &mut Ctx) -> Vec<DefId> {
     }
     // The types that can keep keys, by the names of their fields.
     let mut alike: FxHashMap<Vec<String>, Vec<DefId>> = FxHashMap::default();
-    for d in (0..cx.info.len() as u32).map(DefId) {
+    // Of std's unit, those of the modules the program loads (reading another one decodes it).
+    crate::body::lazy_std::prepare_walk(cx);
+    for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT) {
+        let d = DefId(i as u32);
         if may_get_keys(cx, d) {
             alike.entry(field_names(cx, d)).or_default().push(d);
         }

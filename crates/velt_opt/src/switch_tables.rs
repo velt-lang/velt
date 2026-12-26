@@ -170,7 +170,7 @@ fn arm(func: &Function, b: BlockId) -> Option<(To, Ty, u64)> {
         _ => return None,
     };
     let (bits, ty) = match op {
-        Operand::Const(Const::Int(n), ty) => (*n as u64, *ty),
+        Operand::Const(Const::Int(n), ty) => (n.get() as u64, *ty),
         Operand::Const(Const::Float(f), Ty::F32) => ((*f as f32).to_bits() as u64, Ty::F32),
         Operand::Const(Const::Float(f), Ty::F64) => (f.to_bits(), Ty::F64),
         _ => return None,
@@ -212,7 +212,7 @@ fn rewrite(func: &mut Function, b: usize, table: StaticId, load: Load) {
         To::Return => local(load.ty),
     };
     let copy = |l| Operand::Copy(Place::local(l));
-    let int = |n: i128| Operand::Const(Const::Int(n), Ty::U64);
+    let int = |n: i128| Operand::Const(Const::int(n), Ty::U64);
     let set = |l, rv| Stmt::Assign(Place::local(l), rv);
     let low = load.low as u64 as i128;
     let size = load.ty.scalar_size().unwrap_or(8) as i128;

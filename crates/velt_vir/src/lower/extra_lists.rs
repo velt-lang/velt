@@ -294,3 +294,77 @@ impl FnLower<'_, '_> {
         self.switch_to(own);
     }
 }
+
+// The place of an optional field that becomes present among the keys its object has and its type
+// lacks. The type's own order (key_order_word.rs) says nothing of those, which are listed after the
+// fields: `extraLate` (std/lang/hooks/extra_keys.velt) notes among them that the field came after the
+// ones there are.
+
+/// What [`FnLower::late_written`] needs after a write of an optional field: the object's extra
+/// keys, whether the field was present before the write, and its name.
+pub(super) struct LateWrite {
+    ep: Place,
+    was: Operand,
+    name: String,
+}
+
+impl FnLower<'_, '_> {
+    /// Before a write of field `index` (at `fp`) of a value of `ty`: `None` where it is always
+    /// present, or where the object keeps no keys its type lacks.
+    pub(super) fn late_before_write(
+        &mut self,
+        fp: &Place,
+        ty: TyId,
+        index: u32,
+    ) -> Option<LateWrite> {
+        let slot = self.cx.extras_slot(ty)?;
+        let TyKind::Adt(d, _) = self.cx.kind(ty) else {
+            return None;
+        };
+        let f = self.cx.adt_def(d).fields.get(index as usize)?;
+        // `Object.keys` lists no symbol key.
+        if !f.optional || f.cell || f.name.starts_with('\u{FFFF}') {
+            return None;
+        }
+        let name = f.name.clone();
+        let mut ep = fp.clone();
+        match ep.proj.last_mut() {
+            Some(Proj::Field(x)) => *x = slot,
+            _ => return None,
+        }
+        let present = match self.cx.is_class(ty) {
+            true => self.class_present(fp, ty, index)?,
+            false => {
+                let t = self.cx.member_ty(ty, index);
+                self.field_present(fp, ty, index, t)
+            }
+        };
+        let was = self.rvalue_temp(Ty::Bool, Rvalue::Use(present));
+        Some(LateWrite { ep, was, name })
+    }
+
+    /// After that write: a field that was absent comes after the keys the object has that its type
+    /// lacks. Those a source object it was converted from holds come before every such field.
+    pub(super) fn late_written(&mut self, LateWrite { ep, was, name }: LateWrite) {
+        let (late, some, done) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(was, done, late);
+        self.switch_to(late);
+        let e = Operand::Copy(ep.clone());
+        let e = Operand::Copy(Place::local(self.copy_to_temp(e, Ty::Ptr)));
+        let has = Rvalue::Binary(BinOp::Ne, e.clone(), cint(0, Ty::Ptr));
+        let has = self.rvalue_temp(Ty::Bool, has);
+        self.branch(has, some, done);
+        self.switch_to(some);
+        self.extras_source(e, done, |_, _, _| {});
+        self.extras_own(&ep);
+        let e = Operand::Copy(Place::local(self.copy_to_temp(Operand::Copy(ep), Ty::Ptr)));
+        self.push_scope(ScopeKind::Block);
+        let name = self.str_lit(&name);
+        let name = Place::local(self.copy_to_temp(name, Ty::Agg(STR_AGG)));
+        let name = ty::Str::shared(name);
+        hooks::extra_late(self, Construct::ExtraKeys, ty::ExtraKeys::arg(e), name).emit(self);
+        self.pop_scope();
+        self.goto(done);
+        self.switch_to(done);
+    }
+}

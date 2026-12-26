@@ -53,7 +53,7 @@ pub enum Intrinsic {
     ArraySwap,
     /// `(xs (modified), i: usize) -> T` remove + shift left, bounds-checked
     ArrayRemove,
-    ArrayTake, // std only: `(xs (modified), i) -> T`, bounds-checked; its slot is left all zeros.
+    ArrayTake, // std only: `(xs (modified), i) -> T`, bounds-checked; its slot is left all zeros (a string's: empty, at address 1).
     ArrayTruncate, // `(xs (modified), len: usize)`: drops the elements past `len`.
     /// std only: `(a: A[] (modified), b: B[] (modified))` both arrays emptied, then the elements
     /// dropped: a `[Symbol.dispose]` run by a drop finds neither of them (`Map`'s keys and values).
@@ -586,7 +586,7 @@ pub enum Intrinsic {
     /// std only: `asyncGeneratorDispose<T, E>(g (modified))`: `AsyncGeneratorReturn` for its drop,
     /// which awaits nothing: cleanup that would `await` is cancelled (hir_encodings.md).
     AsyncGeneratorDispose,
-    /// `generatorClosing(): bool`: does `return()` close it now (hir_encodings.md)? `(true)`: or a drop.
+    /// `generatorClosing(): bool`: does `return()` close it now (hir_encodings.md)? `(true)`: a drop?
     GeneratorClosing,
     /// std only: `generatorDispose<T, E, N>(g (modified)): u32`: `GeneratorReturn` for its drop.
     GeneratorDispose,

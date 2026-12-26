@@ -17,6 +17,18 @@ use crate::vir::{self, BinOp, Callee, Operand, Place, Proj, Rvalue, Terminator, 
 
 pub(super) use velt_sema::js_protos::OBJECT_PROTO;
 
+impl super::Cx<'_> {
+    /// The names of std's own that the program calls through `any`.
+    pub(super) fn hook_call_keys(&self) -> Vec<String> {
+        super::record::answer("hook_call_keys", (), |o| {
+            (self.boxing.any_call_keys.all(o))
+                .filter(|k| k.starts_with('\u{FFFF}'))
+                .cloned()
+                .collect()
+        })
+    }
+}
+
 impl FnLower<'_, '_> {
     pub(super) fn ret_status(&mut self, s: i128) {
         self.terminate(Terminator::Return(cint(s, Ty::U8)));
@@ -50,7 +62,7 @@ impl FnLower<'_, '_> {
 
     /// The members of `d` by name (`Program::dyn_members`).
     pub(super) fn dyn_members_of(&self, d: DefId) -> Vec<DynMember> {
-        crate::lower::record::answer("dyn_members_of", d, || self.find_dyn_members_of(d))
+        crate::lower::record::answer("dyn_members_of", d, |_| self.find_dyn_members_of(d))
     }
 
     fn find_dyn_members_of(&self, d: DefId) -> Vec<DynMember> {
@@ -73,10 +85,7 @@ impl FnLower<'_, '_> {
             return self.dyn_members_of(d);
         }
         let generics = self.cx.adt_def(d).generics;
-        let keys: Vec<String> = (self.cx.boxing.any_call_keys.all())
-            .filter(|k| k.starts_with('\u{FFFF}'))
-            .cloned()
-            .collect();
+        let keys = self.cx.hook_call_keys();
         if keys.is_empty() {
             return vec![];
         }
@@ -98,15 +107,11 @@ impl FnLower<'_, '_> {
                     continue;
                 }
                 let full = format!("{class}.{key}");
-                let found = self.cx.hir.all_defs().iter().position(|f| match f {
-                    hir::Def::Fn(f) => f.name == full && f.self_ty.is_some(),
-                    _ => false,
-                });
-                if let Some(i) = found {
+                if let Some(def) = self.cx.method_named(&full) {
                     out.push(DynMember {
                         name: key.clone(),
                         kind: DynMemberKind::Method,
-                        def: DefId(i as u32),
+                        def,
                         owner,
                         rest: false,
                     });
@@ -193,11 +198,7 @@ impl FnLower<'_, '_> {
         if abi.out.is_some() {
             pt.push(Ty::Ptr);
         }
-        let callee = Callee::Ptr {
-            target: code,
-            params: pt,
-            ret: abi.ret,
-        };
+        let callee = Callee::ptr(code, pt, abi.ret);
         let v = match self.slot_catches(throws) {
             Some(e) => {
                 let mut borrowed = slots;

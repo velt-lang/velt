@@ -1,7 +1,8 @@
 //! Element access on a view type (array_view.rs): an index read or an assignment target,
 //! with only the element it reaches brought up to date on a view. A view's own header has
 //! length 0, so an index below the header's length is a plain array's element, reached as in
-//! any array, and only past it is the view bit tested.
+//! any array, and only past it is the view bit tested. So it is after a write into the element: a
+//! plain array stays one, and has nothing to write back.
 
 use velt_sema::hir::{self, TyId};
 
@@ -56,10 +57,45 @@ impl ViewSync {
 }
 
 impl FnLower<'_, '_> {
+    /// What a view's mirror of `e`s holds for the elements no read asked for when `x` is stored over
+    /// one, as an argument (`arrayViewSyncStore`): `x`, or an empty string for a string. A read
+    /// compares what the mirror holds with the original's element, so any `e` will do, and with a use of
+    /// the string here LLVM keeps it in memory where a plain array's store has it in registers.
+    fn view_stand_in(&mut self, e: TyId, x: Operand) -> Operand {
+        let vt = self.cx.ty(e);
+        let text = !self.cx.is_ph(e) && matches!(self.cx.kind(e), hir::TyKind::Str);
+        let at = match vt {
+            _ if text => self.empty_text(vt),
+            Ty::Agg(_) => Place::local(self.copy_to_temp(x, vt)),
+            _ => return x,
+        };
+        self.addr(at)
+    }
+
+    /// A string of no characters in a temporary of its own.
+    pub(super) fn empty_text(&mut self, vt: Ty) -> Place {
+        let empty = Place::local(self.temp(vt));
+        for k in 0..3 {
+            let zero = Rvalue::Use(super::cint(0, Ty::U64));
+            self.assign(proj(&empty, Proj::Field(k)), zero);
+        }
+        empty
+    }
+
     /// [`ViewSync::Store`] of the view object `v` of elements `e`; `caught`: a `catch` of this
     /// function takes a `TypeError`.
     pub(super) fn view_store_sync(&mut self, v: Operand, e: TyId, i: Operand, caught: bool) {
+        let stored = self
+            .view_stored
+            .take()
+            .filter(|_| self.cx.ty(e) != Ty::Unit);
         let (view, i) = (ty::ArrayView::arg(v.clone()), ty::USize::arg(i));
+        if let Some(x) = stored {
+            // One call, which converts nothing, so nothing here can fail.
+            let x = ty::Gen::arg(self.view_stand_in(e, x));
+            _ = hooks::array_view_sync_store(self, [e], view, i, x).emit(self);
+            return;
+        }
         if caught {
             let ok = hooks::array_view_check_set(self, [e], view, i);
             let ok = ok.emit(self).op();
@@ -86,7 +122,7 @@ impl FnLower<'_, '_> {
         if !store || !self.cx.tuple_view(bty) {
             return self.field_place(bp, bty, index);
         }
-        let at = Operand::Const(vir::Const::Int(i128::from(index)), Ty::U64);
+        let at = Operand::Const(vir::Const::int(i128::from(index)), Ty::U64);
         let value = self.content_with(bp, bty, ViewSync::Store(at));
         proj(&value, Proj::Field(self.cx.vir_field(bty, index)))
     }
@@ -108,6 +144,29 @@ impl FnLower<'_, '_> {
             if w.len() == mark + 1 && w[mark].1 == t {
                 w[mark].2 = reach.flush(iu);
             }
+        }
+    }
+
+    /// Of the write into the element that [`Self::view_write_at`] was told of: the local that says
+    /// whether the access went past the header's length, without which there is nothing to write
+    /// back.
+    fn view_write_past(&mut self, reach: Reach, t: TyId) -> Option<vir::Local> {
+        let mark = reach.mark()?;
+        let w = self.view_writes.as_ref()?;
+        if self.dead() || w.len() != mark + 1 || w[mark].1 != t {
+            return None;
+        }
+        let past = self.temp(Ty::Bool);
+        let at = &mut self.view_writes.as_mut()?[mark].2;
+        let what = std::mem::replace(at, ViewFlush::All);
+        *at = ViewFlush::Past(past, Box::new(what));
+        Some(past)
+    }
+
+    fn went_past(&mut self, past: Option<vir::Local>, went: bool) {
+        if let Some(past) = past {
+            let went = Operand::Const(vir::Const::Bool(went), Ty::Bool);
+            self.assign(Place::local(past), Rvalue::Use(went));
         }
     }
 
@@ -201,6 +260,7 @@ impl FnLower<'_, '_> {
         let len = Operand::Copy(proj(&hdr, Proj::Field(1)));
         let inb = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Lt, iu.clone(), len));
         let ep = Place::local(self.temp(Ty::Ptr));
+        let past = self.view_write_past(reach, t);
         let (fast, slow, done) = (self.new_block(), self.new_block(), self.new_block());
         self.note_view_slow(&hdr, &inb);
         self.branch(inb, fast, slow);
@@ -208,8 +268,10 @@ impl FnLower<'_, '_> {
         let p = self.elem_place(&hdr, iu.clone(), e);
         let a = self.addr(p);
         self.assign(ep.clone(), Rvalue::Use(a));
+        self.went_past(past, false);
         self.goto(done);
         self.switch_to(slow);
+        self.went_past(past, true);
         if reach.mark().is_some() {
             self.undefined_set_at(&hdr, t, i.clone(), ity);
         }
