@@ -73,8 +73,6 @@ pub(super) struct Solver<'p, 't> {
     pub(super) trapped: bool,
     /// Does the program make a proxy whose handler std writes (`makes_handler`)?
     pub(super) any_handler: bool,
-    /// Has the program's own code a `catch`? Then a refused call through an `any` throws to it.
-    catches: bool,
     pub(super) makers: Makers,
     /// Who throws when the node does.
     then: FxHashMap<Node, Vec<Node>>,
@@ -117,7 +115,6 @@ impl<'p, 't> Solver<'p, 't> {
                 .any(|d| matches!(d, Def::Adt(a) if !a.absent && a.name == PRELUDE_PROXY)),
             trapped: false,
             any_handler: false,
-            catches: false,
             makers: Makers::of(p),
             then: FxHashMap::default(),
             values: FxHashSet::default(),
@@ -235,7 +232,7 @@ impl<'p, 't> Solver<'p, 't> {
                         let says = self.says_throws(f) || missed.contains(&d);
                         if !says && is_std(&f.name) {
                             for s in &mut found {
-                                if matches!(s, Source::Always | Source::Held) {
+                                if matches!(s, Source::Always) {
                                     *s = Source::Getter;
                                 }
                             }
@@ -337,8 +334,6 @@ impl<'p, 't> Solver<'p, 't> {
         });
         read(&mut w);
         let (made, closures, found) = (w.made, w.closures, w.found);
-        let own = |d: DefId| matches!(self.p.def(d), Def::Fn(f) if !is_std(&f.name));
-        self.catches |= w.catches && matches!(of, Node::Fn(d) if own(d));
         self.out.plain.extend(w.addresses);
         self.walked.extend(w.walked.map(|w| (of, w)));
         for (d, targs, t) in made {
@@ -469,7 +464,6 @@ impl<'p, 't> Solver<'p, 't> {
             | Source::Body(_)
             | Source::Promise(_)
             | Source::Getter
-            | Source::Held
             | Source::Text
             | Source::Slot(..) => return vec![],
         };
@@ -598,8 +592,6 @@ impl<'p, 't> Solver<'p, 't> {
                     Source::Body(d) => self.edge(Node::Body(*d), n),
                     Source::Promise(v) => self.awaits.push((*v, n)),
                     Source::Getter => self.edge(Node::Getter, n),
-                    Source::Held if self.catches => self.yes(n),
-                    Source::Held => self.edge(Node::Held, n),
                     Source::Text => self.edge(Node::Text, n),
                     Source::Slot(d, s) => self.edge(Node::Slot(*d, *s), n),
                     Source::Inits(d, _) => self.edge(Node::Inits(*d), n),
@@ -697,13 +689,15 @@ impl<'p, 't> Solver<'p, 't> {
         for n in &self.yes {
             match n {
                 Node::Slot(d, s) => _ = self.out.slots.insert((*d, *s)),
-                Node::Body(d) => _ = self.out.bodies.insert(*d),
+                Node::Body(d) | Node::Steps(d) => _ = self.out.bodies.insert(*d),
                 _ => {}
             }
         }
         for (n, by) in std::mem::take(&mut self.by) {
-            if let Node::Fn(d) = n {
-                self.out.by.insert(d, by);
+            match n {
+                Node::Fn(d) => _ = self.out.by.insert(d, by),
+                Node::Steps(d) if !by.is_empty() => _ = self.out.bodies.insert(d),
+                _ => {}
             }
         }
         let known = self

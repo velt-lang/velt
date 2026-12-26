@@ -2,7 +2,6 @@
 //! makes values.
 
 use rustc_hash::FxHashSet;
-use velt_common::Span;
 use velt_sema::hir::{
     AdtKind, Block, Callee, Def, DefId, DynMemberKind, Expr, ExprKind as E, Intrinsic as I,
     LocalId, Mentions, Pat, PatKind, Program, StmtKind as S, TyId, TyKind,
@@ -62,8 +61,6 @@ pub(super) struct Scan<'p, 'v> {
     pub traps: bool,
     /// Is it a constructor's body?
     pub ctor: bool,
-    /// Has the body a `catch`?
-    pub catches: bool,
     /// What a `==` of an `any` may call, which velt_sema counts as nothing: std's `anyLooseEq`.
     pub loose_eq: Option<DefId>,
     /// The array types whose values may be views of a proxy (array_view.rs), in a program with
@@ -109,7 +106,6 @@ impl<'p> Scan<'p, '_> {
             never_proxies: None,
             traps: false,
             ctor: false,
-            catches: false,
             loose_eq: None,
             arrays: None,
             from_any: vec![],
@@ -188,24 +184,12 @@ impl<'p> Scan<'p, '_> {
     pub(super) fn block(&mut self, b: &Block) {
         for s in &b.stmts {
             if self.p.throwing_ops.contains(&s.span) {
-                self.source(match &s.kind {
-                    S::Expr(e) => self.op(e, s.span),
-                    _ => Source::Always,
-                });
+                self.source(Source::Always);
             }
             self.stmt(&s.kind);
         }
         if let Some(e) = &b.value {
             self.value(e);
-        }
-    }
-
-    /// What `e`, an operation velt_sema counts at `at`, throws by. Where each function type has an
-    /// error type of its own, a call through an `any` throws by what velt_sema says of all.
-    fn op(&self, e: &Expr, at: Span) -> Source {
-        match self.p.types.one_error.is_some() && super::held::is_any_call(e, at) {
-            true => Source::Held,
-            false => Source::Always,
         }
     }
 
@@ -260,7 +244,6 @@ impl<'p> Scan<'p, '_> {
             } => {
                 // Without a local nothing was found to catch: what throws there is no error.
                 let takes = matches!(catch, Some((Some(_), _)));
-                self.catches |= catch.is_some();
                 self.caught += u32::from(takes);
                 self.block(body);
                 self.caught -= u32::from(takes);
@@ -291,7 +274,7 @@ impl<'p> Scan<'p, '_> {
 
     pub(super) fn value(&mut self, e: &Expr) {
         if self.p.throwing_ops.contains(&e.span) {
-            self.source(self.op(e, e.span));
+            self.source(Source::Always);
         }
         if self.viewed_array(e.ty) {
             self.source(Source::Getter);
@@ -533,9 +516,6 @@ impl<'p> Scan<'p, '_> {
                 // What is done with an `any` may run any code, or refuse with a `TypeError`.
                 if quiet(*i) {
                     return;
-                }
-                if matches!(i, I::AnyCall | I::AnyApply) && self.p.types.one_error.is_some() {
-                    return self.source(Source::Held);
                 }
                 if self.any(ret) || args.iter().any(|a| self.any(a.ty)) {
                     self.source(Source::Always);

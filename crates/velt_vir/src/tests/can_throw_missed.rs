@@ -10,9 +10,12 @@ const PROGRAM: &str = "class Box { constructor(public n: number) {} get twice():
     function next(n: number): number { return over(n) + 1; }\n\
     const each = (f: (n: number) => number, n: number): number => f(n);\n\
     async function later(n: number): Promise<number> { return next(n); }\n\
+    function* steps(n: number): Generator<number> { yield n; yield over(n); }\n\
     async function main(): Promise<void> {\n\
       for (const n of [1, 5]) {\n\
         try { console.log(next(n), each(next, n), new Box(n).twice, await later(n)); }\n\
+        catch (e) { console.log((e as Error).message); }\n\
+        try { for (const x of steps(n)) { console.log(x); } }\n\
         catch (e) { console.log((e as Error).message); }\n\
       }\n\
     }\n";
@@ -20,7 +23,7 @@ const PROGRAM: &str = "class Box { constructor(public n: number) {} get twice():
 #[test]
 fn a_missed_error_gives_the_program_it_would_have_been() {
     let right = lower_src(PROGRAM).to_string();
-    for (name, missed) in [("over", 1), ("next", 0), ("later", 0)] {
+    for (name, missed) in [("over", 1), ("next", 0), ("later", 0), ("steps", 1)] {
         let (v, passes) = ignoring_errors_of(name, || lower_src(PROGRAM));
         assert!(passes >= missed, "nothing missed the errors of {name}");
         assert!(

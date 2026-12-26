@@ -1,27 +1,11 @@
-//! What an `any` holds ([`CanThrow::held`]): a call through one throws where a function does that an
-//! `any` of the program can hold, or a member of what one holds. A call refused (no function, no such
-//! member) leaves the function too in a program with a `catch`, where each such call counts
-//! (`Solver::catches`); in any other it ends the program.
+//! What an `any` holds ([`CanThrow::held`]): does a function throw that an `any` of the program can hold,
+//! or a member of what one holds? The slots of an `any` carry its error then. (A call through one always
+//! counts as throwing: it may be refused, and no list of who takes that error is complete.)
 
-use velt_common::Span;
-use velt_sema::hir::{Callee, Def, DefId, Expr, ExprKind as E, Intrinsic as I, TyKind};
+use velt_sema::hir::{Def, DefId, TyKind};
 
-use super::super::frame_envs::children;
 use super::solve::{Node, Solver};
 use super::{fill, may_throw};
-
-/// Is `e` a call through an `any`, or, at the same place, the conversion of what one gives?
-pub(super) fn is_any_call(e: &Expr, at: Span) -> bool {
-    if e.span != at {
-        return false;
-    }
-    if let E::Call { callee, .. } = &e.kind {
-        return matches!(callee, Callee::Intrinsic(I::AnyCall | I::AnyApply));
-    }
-    let mut found = false;
-    children(e, &mut |x| found |= is_any_call(x, at));
-    found
-}
 
 /// The start of the names of std's `ThisFn`'s methods, what a method of an object literal held as
 /// `any` is.

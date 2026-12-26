@@ -66,8 +66,6 @@ enum Source {
     Promise(TyId),
     /// An operation on an `any` that may run an accessor or a trap of the program.
     Getter,
-    /// A call through an `any` (held.rs).
-    Held,
     /// The text of an object, which its `toString` may write.
     Text,
     /// A call through a slot of an interface, or of a class (of the class that has it first).
@@ -113,7 +111,7 @@ pub(super) struct CanThrow {
     /// May what writes an object's text throw?
     texts: bool,
     /// The async functions whose body may throw: the promise of any other never rejects, whatever
-    /// its type says.
+    /// its type says. And the generator functions whose steps may.
     bodies: FxHashSet<DefId>,
     /// The closures, each with its function type in its own terms.
     closures: FxHashMap<DefId, TyId>,

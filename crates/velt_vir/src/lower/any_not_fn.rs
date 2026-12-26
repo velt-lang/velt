@@ -37,7 +37,7 @@ impl FnLower<'_, '_> {
     pub(super) fn throw_type_error(&mut self, msg: &str) -> bool {
         // A symbol key shows as Node writes it (as in a stop's text, `panic_lit`).
         let msg = &msg.replace("\u{ffff}Symbol(", "Symbol(");
-        let Some((te, ends)) = self.type_error_to() else {
+        let Some(te) = self.type_error_to() else {
             return false;
         };
         // With one error type for all most such errors leave the function: a call each, where the
@@ -47,41 +47,34 @@ impl FnLower<'_, '_> {
         if let Some(h) = one.then(|| self.cx.std_hook_live(hook)).flatten() {
             let text = self.str_lit(msg);
             let text = self.operand_addr(text, Ty::Agg(STR_AGG));
-            self.type_error_there(h, vec![text], (te, ends));
+            self.call_type_error(h, vec![text], te);
             return true;
-        }
-        if ends {
-            return false;
         }
         let new = self.type_error_new(msg, te);
         self.throw(&new);
         true
     }
 
-    /// The type of a `TypeError` thrown here, and whether it ends the program: with one error type for
-    /// all, one in a function found to throw nothing, which no `catch` can take (can_throw/ doesn't
-    /// count a refused call in a program without one). `None` where it isn't thrown at all.
-    fn type_error_to(&mut self) -> Option<(TyId, bool)> {
+    /// The type of a `TypeError` thrown here, if it goes anywhere. One of a function found to throw
+    /// nothing is an error can_throw/ didn't count: the function is lowered again as one that throws
+    /// ([`Self::own_error`]).
+    fn type_error_to(&mut self) -> Option<TyId> {
         if let Some((_, te)) = self.type_error_routed() {
-            return Some((te, false));
+            return Some(te);
         }
-        let ends = self.cx.hir.types().one_error.is_some() && self.user_body;
-        if !ends || self.dead() || self.in_try() {
-            return None;
+        let ends = |s: &super::Scope| {
+            let kind = &s.kind;
+            matches!(
+                kind,
+                ScopeKind::Try { .. } | ScopeKind::Uncaught | ScopeKind::CatchesNothing
+            )
+        };
+        let one = self.cx.hir.types().one_error.is_some();
+        if one && self.user_body && !self.dead() && !self.scopes.iter().any(ends) {
+            let te = self.type_error_def().map(|(_, te)| te);
+            _ = te.and_then(|te| self.own_error(Some(te)));
         }
-        self.type_error_def().map(|(_, te)| (te, true))
-    }
-
-    /// [`Self::call_type_error`] of an error that goes where [`Self::type_error_to`] says: one that
-    /// ends the program is reported as uncaught here, as in Node, and leaves with 1.
-    fn type_error_there(&mut self, h: hir::DefId, args: Vec<Operand>, (te, ends): (TyId, bool)) {
-        if ends {
-            self.push_scope(ScopeKind::Uncaught);
-        }
-        self.call_type_error(h, args, te);
-        if ends {
-            self.pop_scope();
-        }
+        None
     }
 
     /// The call of std's `h`, which only throws a `TypeError`, with `args`: it ends the block.
@@ -180,7 +173,7 @@ impl FnLower<'_, '_> {
         after: &str,
     ) -> bool {
         let hook = velt_common::std_hook!(key_type_error);
-        let Some(to) = self.type_error_to() else {
+        let Some(te) = self.type_error_to() else {
             return false;
         };
         let Some(h) = self.cx.std_hook_if_loaded(hook) else {
@@ -198,7 +191,7 @@ impl FnLower<'_, '_> {
             let str_ty = self.cx.intern(TyKind::Str);
             self.own_place(Place::local(made), str_ty);
         }
-        self.type_error_there(h, args, to);
+        self.call_type_error(h, args, te);
         self.pop_scope();
         true
     }

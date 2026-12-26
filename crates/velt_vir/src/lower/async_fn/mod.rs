@@ -293,9 +293,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
         };
         self.ret_ty = Some(self.sub(result));
         self.set_throws(def, &targs);
-        if !f.is_generator && self.throws.is_some() && !self.cx.body_throws(def) {
+        let one = self.cx.hir.types().one_error.is_some();
+        let told = !f.is_generator || !f.is_async && one;
+        if told && self.throws.is_some() && !self.cx.body_throws(def) {
             // Its promise has room for an error, for others of its type: who awaits a call of it
-            // looks for none (`calm_call`), so one that leaves it was missed all the same.
+            // looks for none (`calm_call`), so one that leaves it was missed all the same. So is one
+            // of a generator's steps: who reads it looks for none.
             self.never_throws = self.cx.type_throws(def, &targs);
         }
         self.entry_no_steps = self.cx.hir.is_entry(def) && self.cx.entry_takes_no_steps();

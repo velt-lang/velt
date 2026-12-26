@@ -125,7 +125,7 @@ impl Cx<'_> {
         }
     }
 
-    /// May the body of the async function `d` throw? Its promise's type says so of every one's in
+    /// May the body of the async function `d` throw, or the steps of the generator function `d`? Its promise's type says so of every one's in
     /// a program with one error type for all (promise_payloads.rs), and its layout goes by that.
     pub(in crate::lower) fn body_throws(&mut self, d: DefId) -> bool {
         record::answer("body_throws", d, |o| self.can_throw(o).bodies.contains(&d))
