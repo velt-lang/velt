@@ -251,6 +251,15 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
             callee: Callee::Intrinsic(I::FnAddress),
             ..
         } => w.fn_address = true,
+        // `exportedAddress`: the index of the C function in `Ctx::c_exports`.
+        E::Call {
+            callee: Callee::Intrinsic(I::ExportedAddress),
+            args,
+        } => {
+            if let Some(E::Lit(hir::Lit::Int(index))) = args.first().map(|a| &a.kind) {
+                w.exports.push(*index as usize);
+            }
+        }
         E::Call {
             callee: Callee::Def(d, targs),
             ..
