@@ -18,8 +18,15 @@ use super::operand::proj;
 use super::{cint, FnLower, ScopeKind, Work};
 use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Ty, STR_AGG};
 
+#[path = "whole_copies.rs"]
+mod whole_copies;
+
 /// A part of a spread literal, and its source's place and type.
-type Part<'s> = (PlanPart<'s>, Option<(hir::Expr, TyId)>);
+pub(super) type Part<'s> = (PlanPart<'s>, Option<(hir::Expr, TyId)>);
+
+/// A spread literal whose kept keys are taken later: its span, itself, and its sources' hidden
+/// fields or-ed where those were read before (`FnLower::spreads_late`).
+pub(super) type LateSpread = (velt_common::Span, SpreadLit, Option<Operand>);
 
 /// The fields, of the `n` of the literal with `s`, that a kept key may be the value of: none of an
 /// object made of another one, whose type has no other fields.
@@ -40,13 +47,22 @@ impl FnLower<'_, '_> {
                 PlanPart::Source { local, path, .. } => {
                     let e = self.source_local(&s.sources, *local, path)?;
                     let t = self.sub(e.ty);
+                    // A class instance, whose hidden keys no copy shows (whole_copies.rs).
+                    if self.cx.is_class(t)
+                        && self.kept_now(&s.sources, *local).is_none()
+                        && self.cx.extras_slot(t).is_none()
+                    {
+                        continue;
+                    }
                     Some((e, t))
                 }
                 _ => None,
             };
             parts.push((p, source));
         }
-        let keeps = |t: &(hir::Expr, TyId), lw: &mut Self| lw.cx.extras_slot(t.1).is_some();
+        let keeps = |t: &(hir::Expr, TyId), lw: &mut Self| {
+            lw.cx.is_class(t.1) || lw.cx.extras_slot(t.1).is_some()
+        };
         (parts.iter())
             .any(|p| p.1.as_ref().is_some_and(|t| keeps(t, self)))
             .then_some(parts)
@@ -115,11 +131,11 @@ impl FnLower<'_, '_> {
             let (PlanPart::Source { local, path, .. }, Some((e, t))) = (p, source) else {
                 continue;
             };
-            if self.cx.extras_slot(*t).is_none() {
-                continue;
-            }
             if let Some(copy) = self.kept_now(&s.sources, *local) {
                 any = Some(self.or_word(any, Operand::Copy(copy)));
+                continue;
+            }
+            if self.cx.extras_slot(*t).is_none() {
                 continue;
             }
             let missing = self.source_missing(&s.sources, *local, path);
@@ -159,6 +175,9 @@ impl FnLower<'_, '_> {
 
     /// The `ExtraKeys` of the new object of type `ty` made of `parts`.
     fn spread_made(&mut self, s: &SpreadLit, parts: &[Part], ty: TyId) -> Place {
+        if let Some(keys) = self.whole_alone(s, parts, ty) {
+            return keys;
+        }
         let out = Place::local(self.temp(Ty::Ptr));
         let same = self.spread_same(s, parts, &out, ty);
         let e = self.spread_new(s, parts, ty);
@@ -271,6 +290,11 @@ impl FnLower<'_, '_> {
                 (PlanPart::Source { local, path, .. }, Some((x, t))) => {
                     self.spread_fields(&e, &std::mem::take(&mut keys), ty);
                     let now = self.kept_now(&s.sources, *local);
+                    // Its other keys are the parts after it.
+                    if let (Some(keys), true) = (&now, self.whole_source(&s.sources, *local)) {
+                        self.whole_taken(&e, keys, (&s.sources, *local), ty);
+                        continue;
+                    }
                     let after = now.map(|copy| {
                         let (none, after) = (self.new_block(), self.new_block());
                         let some = self.non_null(Operand::Copy(copy.clone()));
@@ -488,9 +512,11 @@ impl FnLower<'_, '_> {
         let e = Operand::Copy(Place::local(
             self.copy_to_temp(Operand::Copy(slot), Ty::Ptr),
         ));
+        let (ask, done) = (self.new_block(), self.new_block());
+        // One that keeps the only source itself took none of them (whole_copies.rs).
+        self.extras_source(e.clone(), done, |_, _, _| {});
         let some = Rvalue::Binary(BinOp::Ne, e.clone(), cint(0, Ty::Ptr));
         let some = self.rvalue_temp(Ty::Bool, some);
-        let (ask, done) = (self.new_block(), self.new_block());
         self.branch(some, ask, done);
         self.switch_to(ask);
         for i in claimed {
@@ -598,6 +624,14 @@ impl FnLower<'_, '_> {
         if names.is_empty() {
             return;
         }
+        let list = self.str_list(&names);
+        let str_ = self.cx.str_ty();
+        let sa = self.cx.intern(TyKind::Array(str_));
+        self.spread_placed(e, &list, sa);
+    }
+
+    /// A new array of the strings `names`, which the caller drops.
+    pub(super) fn str_list(&mut self, names: &[String]) -> Place {
         let str_ = self.cx.str_ty();
         let sa = self.cx.intern(TyKind::Array(str_));
         let list = self.with_capacity(cint(names.len() as i128, Ty::U64), sa);
@@ -605,10 +639,10 @@ impl FnLower<'_, '_> {
         let list = Place::local(self.copy_to_temp(list, vt));
         let arr = self.content(&list, sa);
         for n in names {
-            let n = self.str_lit(&n);
+            let n = self.str_lit(n);
             self.push_value(&arr, str_, n);
         }
-        self.spread_placed(e, &list, sa);
+        list
     }
 
     /// `extraPlaced(e, list)`; the array at `list`, of type `sa`, is dropped.

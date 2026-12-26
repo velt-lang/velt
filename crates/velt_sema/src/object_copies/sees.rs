@@ -19,7 +19,7 @@ pub(super) fn sees(
     // A look at a dynamic value itself counts only when that value may be the copy (a generic
     // copy's flow is not followed: any may be it).
     let dynamic_holds = |cx: &mut Ctx, c: &Copy, ci: usize, looks: &Dynamic| {
-        dynamic_holds(cx, c, ci, looks) && (c.generic || looks.may_see(ci, span))
+        dynamic_holds(cx, c, ci, looks) && (c.generic || looks.may_see(cx, ci, span))
     };
     if super::assign::source_seen(cx, c, t, how, in_keys, looks) {
         return true;

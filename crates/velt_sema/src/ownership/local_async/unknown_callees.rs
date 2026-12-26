@@ -21,7 +21,7 @@ pub(super) fn mark(cx: &Ctx, g: &mut Graph) {
             g.dispatched.extend(v.iter().copied());
         }
     }
-    for i in &cx.impls {
+    for i in cx.impls.iter().filter(|i| cx.has_impl(i)) {
         g.dispatched.extend(i.methods.iter().copied());
     }
     g.dispatched.sort_by_key(|d| d.0);
@@ -54,7 +54,7 @@ pub(super) fn mark(cx: &Ctx, g: &mut Graph) {
 pub(super) fn dispatch_targets(cx: &Ctx, callee: &Callee, args: &[Expr]) -> Vec<DefId> {
     let impl_methods = |iface: DefId, slot: u32| -> Vec<DefId> {
         (cx.impls.iter())
-            .filter(|i| i.iface == iface)
+            .filter(|i| i.iface == iface && cx.has_impl(i))
             .filter_map(|i| i.methods.get(slot as usize).copied())
             .collect()
     };

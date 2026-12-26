@@ -1,0 +1,22 @@
+// An object literal's getter is a function that the type of numbers it is given as doesn't show: given
+// to a task, one that changes what it captured stops the program (`spawn_proxy_traps_stop`).
+type Plain = { side: number };
+
+async function work(x: Plain): Promise<void> {
+  console.log(x.side);
+}
+
+async function main(): Promise<void> {
+  let n = 0;
+  const p: Plain = {
+    get side(): number {
+      n += 1;
+      return n;
+    },
+  };
+  console.log(p.side, n);
+  await spawn(work(p));
+  console.log(p.side, n);
+}
+
+await main();

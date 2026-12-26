@@ -51,7 +51,7 @@ impl FnLower<'_, '_> {
             return None;
         };
         let say = |t: &Option<(vir::StaticId, usize)>| super::record::stored_def(d, t.is_some());
-        super::record::answer_as("table_data", d, || self.find_table_data(d), say)
+        super::record::answer_as("table_data", d, |_| self.find_table_data(d), say)
     }
 
     /// Whether global `d` is a table stored so (keep/again.rs).
@@ -101,7 +101,7 @@ impl FnLower<'_, '_> {
         let mut bytes = Vec::with_capacity(es.len() * size);
         for e in es {
             match self.table_const(e, et, 0)? {
-                Const::Int(v) => bytes.extend_from_slice(&v.to_le_bytes()[..size]),
+                Const::Int(v) => bytes.extend_from_slice(&v.get().to_le_bytes()[..size]),
                 Const::Float(v) if et == Ty::F32 => {
                     bytes.extend_from_slice(&(v as f32).to_le_bytes())
                 }
@@ -134,13 +134,13 @@ impl FnLower<'_, '_> {
             let k = match (v.float, at.is_float()) {
                 (false, true) => Const::Float(v.bits as f64),
                 (false, false) if at.is_int() => {
-                    Const::Int(super::operand::wrap_int(i128::from(v.bits), at))
+                    Const::int(super::operand::wrap_int(i128::from(v.bits), at))
                 }
                 (true, true) => Const::Float(f64::from_bits(v.bits)),
                 _ => return None,
             };
             match k {
-                Const::Int(n) => bytes.extend_from_slice(&n.to_le_bytes()[..size]),
+                Const::Int(n) => bytes.extend_from_slice(&n.get().to_le_bytes()[..size]),
                 Const::Float(f) if et == Ty::F32 => {
                     bytes.extend_from_slice(&(f as f32).to_le_bytes())
                 }
@@ -158,13 +158,13 @@ impl FnLower<'_, '_> {
         // An `f16`/`bf16` element (#2049): its rounded bits, into a table of the type.
         if let Some(h) = self.half_of(e.ty) {
             let bits = self.table_half(e, h, depth)?;
-            return (to == Ty::U16).then_some(Const::Int(i128::from(bits)));
+            return (to == Ty::U16).then_some(Const::int(i128::from(bits)));
         }
         let at = self.vty(e.ty);
         let v = match &e.kind {
             hir::ExprKind::Lit(hir::Lit::Int(n)) if at.is_float() => Const::Float(*n as f64),
             hir::ExprKind::Lit(hir::Lit::Int(n)) if at.is_int() => {
-                Const::Int(super::operand::wrap_int(*n as i128, at))
+                Const::int(super::operand::wrap_int(*n as i128, at))
             }
             hir::ExprKind::Lit(hir::Lit::Float(f)) if at.is_float() => Const::Float(*f),
             hir::ExprKind::Lit(hir::Lit::Bool(b)) => Const::Bool(*b),
@@ -172,7 +172,7 @@ impl FnLower<'_, '_> {
                 op: hir::UnOp::Neg,
                 expr,
             } => match self.table_const(expr, at, depth)? {
-                Const::Int(v) => Const::Int(super::operand::wrap_int(-v, at)),
+                Const::Int(v) => Const::int(super::operand::wrap_int(-v.get(), at)),
                 Const::Float(v) => Const::Float(-v),
                 _ => return None,
             },
@@ -198,7 +198,7 @@ impl FnLower<'_, '_> {
                 match g.c_const {
                     // Its value, or (no value on this target) no table: its read is the error.
                     Some(c) => match c.value? {
-                        hir::CValue::Int(v) => Const::Int(v),
+                        hir::CValue::Int(v) => Const::int(v),
                         hir::CValue::Float(v) => Const::Float(v),
                         hir::CValue::Bool(v) => Const::Bool(v),
                         hir::CValue::Address(_) => return None,
@@ -211,14 +211,14 @@ impl FnLower<'_, '_> {
         };
         // To the type asked for, as a cast does it.
         Some(match v {
-            Const::Int(v) if to.is_int() => Const::Int(super::operand::wrap_int(v, to)),
+            Const::Int(v) if to.is_int() => Const::int(super::operand::wrap_int(v.get(), to)),
             // Through `f64`, as `cast_to` folds it: the `f32` is rounded from that.
-            Const::Int(v) if to == Ty::F32 => Const::Float(v as f64 as f32 as f64),
-            Const::Int(v) if to.is_float() => Const::Float(v as f64),
-            Const::Bool(b) if to.is_int() => Const::Int(b as i128),
+            Const::Int(v) if to == Ty::F32 => Const::Float(v.get() as f64 as f32 as f64),
+            Const::Int(v) if to.is_float() => Const::Float(v.get() as f64),
+            Const::Bool(b) if to.is_int() => Const::int(b as i128),
             Const::Float(v) if to == Ty::F32 => Const::Float(v as f32 as f64),
             Const::Float(_) if to.is_float() => v,
-            Const::Float(v) if to.is_int() => Const::Int(float_to_int(v, to)),
+            Const::Float(v) if to.is_int() => Const::int(float_to_int(v, to)),
             Const::Bool(_) if to == Ty::Bool => v,
             _ => return None,
         })

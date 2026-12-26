@@ -12,7 +12,8 @@ pub const ON_DEMAND_FLOAT: &[&str] = &["float_text", "float_push"];
 /// Lowered hooks with a fallback that sema checks where live code has one of their `constructs`,
 /// by their entries' names: the shapes std/lang/hooks/inspect.velt writes for every type, which
 /// lowering writes with its own glue where one is unchecked (the array's only once an array type
-/// is live), and the cycle tracking of std/lang/hooks/inspect_cycles.velt, checked only where a
+/// is live), an error's (std/lang/hooks/inspect_error.velt, checked only where a printed value may
+/// hold one), and the cycle tracking of std/lang/hooks/inspect_cycles.velt, checked only where a
 /// live type can hold itself (velt_sema `lazy_std` `live_constructs.rs`).
 pub const INSPECT_SHAPES: &[&str] = &[
     "open_plain",
@@ -25,8 +26,13 @@ pub const INSPECT_SHAPES: &[&str] = &[
     "inspect_enter",
     "inspect_leave",
     "inspect_circular",
+    "inspect_error_head",
+    "inspect_error_has_cause",
+    "inspect_error_cause",
+    "inspect_error_hidden",
     "inspect_layout",
     "inspect_atom",
+    "inspect_error_atom",
     "inspect_atoms_save",
     "inspect_atoms_restore",
 ];
@@ -83,6 +89,8 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     "std/lang/hooks/unwind",
     "std/lang/hooks/inspect",
     "std/lang/hooks/inspect_cycles",
+    // An error as Node prints it (#4598), where live code prints a value that may hold one.
+    "std/lang/hooks/inspect_error",
     // `console.log`'s line breaking (#3508), where a value that isn't scalar is printed.
     "std/lang/hooks/inspect_layout",
     "std/lang/hooks/inspect_layout_text",
@@ -157,6 +165,7 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     // a `try` whose `catch` may take one. Those of `take` and `drop` (`range_iter`) are not here,
     // as the methods' own module isn't: they load `IteratorHelper`, which a program without the
     // methods doesn't have.
+    "std/lang/hooks/any_args",
     "std/lang/hooks/any_range",
     "std/lang/hooks/range_array",
     "std/lang/hooks/range_date",

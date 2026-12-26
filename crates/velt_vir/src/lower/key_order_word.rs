@@ -7,14 +7,21 @@
 
 use velt_sema::hir::{self, TyId, TyKind};
 
+use super::extra_lists::LateWrite;
 use super::operand::proj;
 use super::{cint, FnLower};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
-/// What [`FnLower::order_written`] needs after a write of an optional field: the object's word
-/// (for a class object, the field's place and the class: class_order.rs), whether the field was
-/// present before the write, the field's index.
+/// What [`FnLower::order_written`] needs after a write of an optional field: for its place among
+/// the type's keys, and among those the object has that its type lacks (extra_lists.rs).
 pub(super) struct OrderWrite {
+    word: Option<WordWrite>,
+    late: Option<LateWrite>,
+}
+
+/// The object's word (for a class object, the field's place and the class: class_order.rs),
+/// whether the field was present before the write, the field's index.
+struct WordWrite {
     wp: Place,
     was: Operand,
     index: u32,
@@ -94,21 +101,31 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.order_before_write(p, bt, *index)
     }
 
-    /// Before a write of field `index` (at `fp`) of a value of `ty`: when the field is optional
-    /// and the object carries its own key order, the word's place and whether the field is
-    /// present now, for [`Self::order_written`] after the write.
+    /// Before a write of field `index` (at `fp`) of a value of `ty`: what [`Self::order_written`]
+    /// needs after it, when the field is optional and each object of `ty` has an order of its own.
     pub(super) fn order_before_write(
         &mut self,
         fp: &Place,
         ty: TyId,
         index: u32,
     ) -> Option<OrderWrite> {
+        let word = self.word_before_write(fp, ty, index);
+        let late = match self.cx.in_generated_code() {
+            true => None,
+            false => self.late_before_write(fp, ty, index),
+        };
+        (word.is_some() || late.is_some()).then_some(OrderWrite { word, late })
+    }
+
+    /// When the object carries its own key order, the word's place and whether the field is
+    /// present now.
+    fn word_before_write(&mut self, fp: &Place, ty: TyId, index: u32) -> Option<WordWrite> {
         // A class's declared field: whether it was there is its presence (class_order.rs).
         if self.cx.is_class(ty) {
             let present = self.class_present(fp, ty, index)?;
             let was = self.rvalue_temp(Ty::Bool, Rvalue::Use(present));
             let (wp, class) = (fp.clone(), Some(ty));
-            return Some(OrderWrite {
+            return Some(WordWrite {
                 wp,
                 was,
                 index,
@@ -134,7 +151,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let t = self.cx.member_ty(ty, index);
         let present = self.field_present(fp, ty, index, t);
         let was = self.rvalue_temp(Ty::Bool, Rvalue::Use(present));
-        Some(OrderWrite {
+        Some(WordWrite {
             wp,
             was,
             index,
@@ -146,15 +163,24 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// absent, its index moves last in the object's word (module docs); a class object's field
     /// takes the next rank (class_order.rs).
     pub(super) fn order_written(&mut self, before: Option<OrderWrite>) {
-        let Some(OrderWrite {
+        let Some(OrderWrite { word, late }) = before else {
+            return;
+        };
+        if let Some(late) = late {
+            self.late_written(late);
+        }
+        if let Some(word) = word {
+            self.word_written(word);
+        }
+    }
+
+    fn word_written(&mut self, before: WordWrite) {
+        let WordWrite {
             wp,
             was,
             index,
             class,
-        }) = before
-        else {
-            return;
-        };
+        } = before;
         if let Some(ty) = class {
             let (give, done) = (self.new_block(), self.new_block());
             self.branch(was, done, give);

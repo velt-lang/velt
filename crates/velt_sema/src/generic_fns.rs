@@ -433,9 +433,11 @@ impl Ctx<'_> {
         // stored into the type are checked against it (`body::expr::generic_values`), so the
         // slot's error type is known before any of them is.
         let throws = Some(crate::defs::DeclaredThrows {
-            ty: s.throws,
+            ty: self.generic_errors(s.throws),
             span,
             from_body: false,
+            written: None,
+            by_c: false,
         });
         let method = IfaceMethod {
             name: CALL.into(),
@@ -516,6 +518,9 @@ impl Ctx<'_> {
     /// added to its site's set, and the program is checked again; reported at `span` where
     /// they can't be.
     pub(crate) fn add_generic_errors(&mut self, d: DefId, e: TyId, args: &[TyId], span: Span) {
+        if crate::throws::common::common().types {
+            return;
+        }
         let allowed = self
             .iface(d)
             .and_then(|i| i.methods.first())

@@ -5,7 +5,8 @@ use std::hash::{Hash, Hasher};
 
 use velt_vir::vir;
 
-use crate::{debug_inlined, debug_passes, heap_calls, inline, numrep, PassTimings};
+use crate::PassTimings;
+use crate::{debug_inlined, heap_calls, inline, numrep, numrep_cleanup, parallel, simplify_cfg};
 
 /// What `velt dev` keeps of the debug pipeline's run over a program ([`optimize_debug_kept`]),
 /// to optimize only the functions a later version changes ([`optimize_debug_delta`]) to what
@@ -93,6 +94,36 @@ pub fn optimize_debug_kept(program: &mut vir::Program, t: &mut PassTimings) -> D
         params,
         rest,
     }
+}
+
+/// The debug pipeline's per-function passes over the functions `which`, with the parameter
+/// facts `params`.
+fn debug_passes(
+    program: &mut vir::Program,
+    params: numrep::params::ParamFacts,
+    which: Vec<usize>,
+    t: &mut PassTimings,
+) {
+    let env = numrep::Env::with_params(&program.externs, &program.funcs, &program.aggs, params);
+    let mut wanted = vec![false; program.funcs.len()];
+    which.iter().for_each(|&i| wanted[i] = true);
+    // Each function on its own, on every core: the passes read only `env` and the aggregates.
+    // A pass's time is then the sum over the threads.
+    let mut bodies: Vec<&mut vir::Function> = (program.funcs.iter_mut().enumerate())
+        .filter(|(i, f)| wanted[*i] && !f.blocks.is_empty())
+        .map(|(_, f)| f)
+        .collect();
+    let aggs = &program.aggs;
+    let per_thread = parallel::for_each(&mut bodies, PassTimings::new, |t, func| {
+        let narrow = |func: &mut &mut vir::Function| {
+            t.time("simplify_cfg", || simplify_cfg::run(func));
+            if t.time("numrep", || numrep::run(&env, func)) {
+                numrep_cleanup(aggs, func, t);
+            }
+        };
+        velt_common::ice::noting(func, narrow, |f| velt_vir::working_on("optimizing", f));
+    });
+    per_thread.iter().for_each(|thread| t.add(thread));
 }
 
 /// The debug pipeline over the functions `changed` of `program`, whose other functions are as

@@ -307,7 +307,7 @@ pub fn load_more(
     out
 }
 
-/// [`LoadOptions::preload`]: those std modules, after everything else (a std root without one
+/// [`LoadOptions::preload`]: those std modules, after the program's own (a std root without one
 /// leaves it out, as a demand would find it missing).
 pub(crate) fn preload(loader: &mut Loader, queue: &mut VecDeque<usize>) {
     let Some(std) = loader.opts.std_root.clone() else {

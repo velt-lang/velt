@@ -57,6 +57,33 @@ impl<T> Drop for Noted<T> {
     }
 }
 
+/// Gives the memory of freed blocks back to the system, after a stage freed a program: the
+/// allocator (mimalloc) keeps it for this thread's next blocks, and what other threads freed of
+/// this thread's blocks it finds only when this thread looks. Without this the next stage's
+/// memory comes on top of what the stages before it no longer use.
+pub(crate) fn give_back() {
+    extern "C" {
+        fn mi_collect(force: bool);
+    }
+    // SAFETY: frees nothing that is in use; any thread may call it.
+    unsafe { mi_collect(true) }
+}
+
+/// mimalloc's `mi_option_purge_delay`: how many milliseconds a freed page waits before it goes back
+/// to the system.
+const PURGE_DELAY: i32 = 15;
+
+/// Freed pages go back to the system after 100 ms from here on, not mimalloc's second: code
+/// generation frees the lowered program while other threads allocate its code, and is over in
+/// about a second itself. `MIMALLOC_PURGE_DELAY` still decides where it is set.
+pub(crate) fn give_back_sooner() {
+    extern "C" {
+        fn mi_option_set_default(option: i32, value: std::ffi::c_long);
+    }
+    // SAFETY: sets a number the allocator reads; any thread may call it.
+    unsafe { mi_option_set_default(PURGE_DELAY, 100) }
+}
+
 /// The end of a stage's line in `--timings`: the CPU time the stage took (`cpu`: the process's
 /// threads and the children it waited for, such as clang and the linker; against the stage's
 /// wall clock, how many cores it kept busy) and the memory at its end, if they were read.
@@ -252,5 +279,70 @@ mod tests {
             }),
             "rss 3 MB, peak 6 MB"
         );
+    }
+
+    /// The memory the system charges this process with.
+    #[cfg(not(target_os = "macos"))]
+    fn charged() -> usize {
+        read().expect("the OS reports the resident set").rss
+    }
+
+    /// The memory the system charges this process with: on macOS its footprint
+    /// (`task_info(TASK_VM_INFO)`). mimalloc gives pages back there with `MADV_FREE_REUSABLE`: they
+    /// leave the footprint at once, but the resident set counts them until the system takes them
+    /// for something else.
+    #[cfg(target_os = "macos")]
+    fn charged() -> usize {
+        const TASK_VM_INFO: libc::task_flavor_t = 22;
+        /// `struct task_vm_info` up to and including `phys_footprint` (`TASK_VM_INFO_REV1_COUNT`),
+        /// which is its last eight bytes here.
+        const WORDS: usize = 38;
+        let mut info = [0u32; WORDS];
+        let mut count = WORDS as libc::mach_msg_type_number_t;
+        #[allow(deprecated)] // libc points to the mach2 crate; these bindings are still correct
+        // SAFETY: `info` has room for the `count` words the call may write.
+        let r = unsafe {
+            libc::task_info(
+                libc::mach_task_self(),
+                TASK_VM_INFO,
+                info.as_mut_ptr().cast(),
+                &mut count,
+            )
+        };
+        assert!(
+            r == libc::KERN_SUCCESS && count as usize >= WORDS,
+            "task_info: {r}, {count}"
+        );
+        info[WORDS - 2] as usize | (info[WORDS - 1] as usize) << 32
+    }
+
+    /// What a stage freed goes back to the system when it ends, not a second later. (Other tests
+    /// of this process may allocate at the same time, but not half of this.)
+    #[test]
+    fn freed_blocks_go_back_to_the_system() {
+        let blocks: Vec<Box<[u8; 1000]>> = (0..200_000).map(|_| Box::new([1; 1000])).collect();
+        let held = charged();
+        drop(blocks);
+        give_back();
+        let left = charged();
+        assert!(left + (100 << 20) < held, "{left} of {held} bytes left");
+    }
+
+    /// The option set by number is the delay: its default is mimalloc's second, and no other
+    /// option's is.
+    #[test]
+    fn the_purge_delay_is_the_option_set() {
+        extern "C" {
+            fn mi_option_get(option: i32) -> std::ffi::c_long;
+        }
+        // SAFETY: reads a number.
+        let delay = || unsafe { mi_option_get(PURGE_DELAY) };
+        if std::env::var_os("MIMALLOC_PURGE_DELAY").is_some() {
+            return;
+        }
+        // 100 when a build of another test came first.
+        assert!([1000, 100].contains(&delay()), "{}", delay());
+        give_back_sooner();
+        assert_eq!(delay(), 100);
     }
 }

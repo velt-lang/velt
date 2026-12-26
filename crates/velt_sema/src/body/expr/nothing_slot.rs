@@ -500,7 +500,7 @@ impl FnCx<'_, '_> {
             _ => format!("{shown} | {word}"),
         };
         let msg = format!("`{word}` where a `{shown}` is expected: a `{shown}` can't hold `{word}`, so the program stops here with a `TypeError` if this runs");
-        let seen = (self.cx.diags.iter())
+        let seen = (self.cx.all_diags())
             .any(|d| d.message == msg && d.labels.first().map(|l| l.span) == Some(span));
         if !seen {
             self.cx.error(

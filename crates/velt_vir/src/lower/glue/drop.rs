@@ -114,6 +114,16 @@ impl FnLower<'_, '_> {
         self.terminate(Terminator::Return(unit()));
     }
 
+    /// What the drop of the struct or tuple `ty` at `place` does before its parts': its
+    /// `[Symbol.dispose]()`, and a lock gives up its set.
+    pub(super) fn before_parts_drop(&mut self, place: &Place, ty: TyId) {
+        let this = self.addr(place.clone());
+        self.call_dispose(this, ty);
+        if self.cx.is_lock(ty) {
+            self.lock_set_gone(place, ty);
+        }
+    }
+
     /// Release the parts of the value at `place` (the structural step behind `Glue::Drop`).
     pub(super) fn drop_expand(&mut self, place: &Place, ty: TyId) {
         if self.cx.boxed(ty) {
@@ -150,8 +160,7 @@ impl FnLower<'_, '_> {
                 });
             }
             TyKind::Adt(..) | TyKind::Tuple(_) => {
-                let this = self.addr(place.clone());
-                self.call_dispose(this, ty);
+                self.before_parts_drop(place, ty);
                 let tys = self.cx.part_types(ty);
                 for (i, t) in tys.into_iter().enumerate() {
                     if self.cx.needs_drop(t) {
@@ -455,19 +464,15 @@ impl FnLower<'_, '_> {
 
     fn dispose_hook_call(&mut self, this: Operand, ty: TyId, m: velt_sema::hir::DefId) {
         let targs = self.cx.method_targs(m, ty);
-        let fd = self.cx.fn_def(m);
-        let (ret, throws) = self.cx.call_sig(fd);
+        let (ret, throws) = self.cx.call_sig(m, &targs);
         let f = self.cx.func_for_direct(m, targs.clone(), self.mode);
-        let Some(e) = throws else {
+        if throws.is_none() {
             self.call(vir::Callee::Func(f), vec![this], None, false);
             return;
-        };
+        }
         // A drop has nowhere to throw to: an error out of the hook is uncaught (`Uncaught …`,
         // exit 1), as one out of a module state initializer is. The hook takes its error's
         // out-pointer, so the call is a throwing function's.
-        let ret = self.cx.subst(ret, &targs);
-        let e = self.cx.subst(e, &targs);
-        let throws = self.cx.error_ty(Some(e));
         self.push_scope(ScopeKind::Uncaught);
         let v = self.finish_call(vir::Callee::Func(f), vec![this], ret, throws);
         self.scopes.pop();

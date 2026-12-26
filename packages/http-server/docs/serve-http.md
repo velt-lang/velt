@@ -252,7 +252,9 @@ chooses it with ALPN (the listener offers `h2` and `http/1.1`, unless `tls.alpn`
 protocols), and over plain TCP when the connection starts with the HTTP/2 preface (h2c with
 prior knowledge: `curl --http2-prior-knowledge`). A request with `Upgrade: h2c` is answered over
 HTTP/1.1: RFC 9113 deprecates that upgrade, and browsers use HTTP/2 only over TLS.
-`http2: false` turns it off; `maxConcurrentStreams` (128) is the number of requests of one
+`http2: false` turns it off: a client that starts with the HTTP/2 preface then gets a 400, as from
+Node's `http` server. Written in the call's options, it also leaves the HTTP/2 server out of the
+program, which then builds faster and is smaller. `maxConcurrentStreams` (128) is the number of requests of one
 connection whose handlers run at once.
 
 ```ts

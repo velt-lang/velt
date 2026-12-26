@@ -10,6 +10,7 @@ use super::setters::synth;
 use crate::body::{FnCx, Want};
 use crate::hir::{self, AdtKind, DefId, ExprKind as H, TyId, TyKind};
 use crate::hook_calls::{self as hooks, ty, Call, HookTy};
+use crate::units::asked::Question;
 
 impl FnCx<'_, '_> {
     /// `Object.prototype.m` (the prelude's `Object`), as the callee of `.call`: `m`.
@@ -252,7 +253,7 @@ impl FnCx<'_, '_> {
                         })
                     });
                 }
-                let keyed = (symbolic || self.cx.objects.record_accessors)
+                let keyed = (symbolic || self.cx.defines_accessors())
                     && self.has_record_method(velt_common::std_key!(record_has_keyed));
                 let method = if keyed {
                     velt_common::std_key!(record_has_keyed)
@@ -351,7 +352,8 @@ impl FnCx<'_, '_> {
     /// What the value of the `any` (or `object`) `s` is, by its class: `match (s) {
     /// InstanceOf(C) => class(C, s), ..., _ => <fallback>(s) }` over every class of the program
     /// (the standard library's too), deepest first, of type `ret`; `fallback` is the call of a
-    /// hook given the value (`<fallback>(s)`), for values that are no class instances.
+    /// hook given the value (`<fallback>(s)`), for values that are no class instances. A proxy is
+    /// what its target is, through proxies of proxies, and none of its traps is asked.
     pub(super) fn dynamic_class_match<R>(
         &mut self,
         s: hir::Expr,
@@ -360,7 +362,17 @@ impl FnCx<'_, '_> {
         class: impl FnMut(&mut Self, DefId, ast::Expr) -> hir::Expr,
         span: Span,
     ) -> hir::Expr {
-        self.dynamic_class_match_where(s, ret, fallback, |_, _| true, class, span)
+        let s = match self.uses_proxy() {
+            true => {
+                let (any, s) = (self.any_ty().unwrap_or(s.ty), self.share_if_place(s));
+                let s = self.dynamic_operand(s, any);
+                hooks::proxy_target_of(ty::Any::of(s)).emit(self, any, span)
+            }
+            false => s,
+        };
+        let proxy = self.cx.prelude_adt("Proxy");
+        let only = |_: &mut Self, c| Some(c) != proxy;
+        self.dynamic_class_match_where(s, ret, fallback, only, class, span)
     }
 
     /// [`Self::dynamic_class_match`] over the classes `only` keeps; the others go to `fallback`
@@ -400,7 +412,7 @@ impl FnCx<'_, '_> {
                 _ => None,
             })
             .collect();
-        let adts = self.cx.adt_defs().clone();
+        let adts = self.cx.classes_asked(Question::Classes).clone();
         let mut classes: Vec<(usize, DefId)> = (adts.into_iter())
             .filter(|&d| {
                 // By units, std's classes of modules the program doesn't load have no values.
@@ -469,6 +481,13 @@ impl FnCx<'_, '_> {
                 let n = lw.cx.adt(c).map_or(0, |a| a.generics.len());
                 let params: Vec<TyId> = (0..n as u32).map(|i| lw.cx.ty.param(i)).collect();
                 let t = lw.cx.ty.intern(TyKind::Adt(c, params));
+                // A record the program may have written a tag to: std asks it (`stdUsed`), and in
+                // std's own unit, which knows no program, whether one does.
+                let std_unit = lw.cx.units_stage == crate::units::Stage::Std;
+                if lw.cx.prelude_adt("Record") == Some(c) && (std_unit || lw.cx.names_string_tag())
+                {
+                    return hooks::any_object_tag(ty::Any::of(read)).check(lw, span);
+                }
                 match lw.string_tag(t) {
                     Some(tag) => lw.str_lit(&format!("[object {tag}]"), span),
                     None if lw.own_string_tag(c) => lw.own_tag_text(read, span),
@@ -496,10 +515,10 @@ impl FnCx<'_, '_> {
         if self.spreads_dynamic(sty) && self.cx.ty.opt_payload(sty).is_none() {
             return self.dynamic_to_string(s, span);
         }
-        // A class declaring its own `[Symbol.toStringTag]`: read through `any`, as its subclasses'
-        // instances are.
-        if let (TyKind::Adt(d, _), Some(any)) = (self.cx.ty.kind(sty).clone(), self.any_ty()) {
-            if self.own_string_tag(d) {
+        // A class declaring its own `[Symbol.toStringTag]`, or a record or object that may have one:
+        // read through `any`, as its subclasses' instances are.
+        if let Some(any) = self.any_ty() {
+            if self.may_have_tag(sty) {
                 let s = self.share_if_place(s);
                 if let Ok(a) = self.try_coerce(s, any) {
                     return self.dynamic_to_string(a, span);
@@ -537,6 +556,17 @@ impl FnCx<'_, '_> {
             arms,
         };
         self.mk(kind, str_, span)
+    }
+
+    /// May a value of type `t` have a `[Symbol.toStringTag]` that its text is to have: one its class
+    /// declares, or one the program writes to a record or an object?
+    pub(crate) fn may_have_tag(&mut self, t: TyId) -> bool {
+        let TyKind::Adt(d, _) = *self.cx.ty.kind(t) else {
+            return false;
+        };
+        self.own_string_tag(d)
+            || ((self.cx.prelude_adt("Record") == Some(d) || self.cx.is_object_type(t))
+                && self.cx.names_string_tag())
     }
 
     /// Does class `c` or a base of it below the standard library's declare its own

@@ -445,10 +445,11 @@ impl FnCx<'_, '_> {
     /// The initializer `e` of an untyped `let` or `const` `name`: a narrowed module variable or
     /// field path is read as it is (the local is a checked copy, `note_checked_copy`). A hidden
     /// `#dN` that a pattern takes apart (`pattern_defaults`) holds the payload; an `#eN`, which a
-    /// name of a pattern binds whole (`literal_patterns`), of a path a `switch` narrowed what that
-    /// name would.
+    /// name of a pattern binds whole (`literal_patterns`), of a path a `switch` or a write through
+    /// a temporary narrowed, what that name would.
     pub(crate) fn copy_init(&mut self, e: &ast::Expr, name: &ast::Ident, want: Want) -> hir::Expr {
-        let whole = name.name.starts_with("#e") && self.switched_source(e);
+        let whole =
+            name.name.starts_with("#e") && (self.switched_source(e) || self.written_source(e));
         if name.name.starts_with('#') && !whole {
             if !self.has_breakable_narrowing() || !self.may_read_cleared(e) {
                 return self.expr(e, None, want);
@@ -599,7 +600,7 @@ impl FnCx<'_, '_> {
             if let Some(vs) = copied.then(|| self.left_members(token)).flatten() {
                 self.narrow(&Fact::Members(local, vs));
             }
-            self.narrow(&Fact::NonNull(local));
+            self.narrow_copy(local, inner);
         }
     }
 
@@ -764,7 +765,7 @@ impl FnCx<'_, '_> {
         let generic = |t: TyId| matches!(self.cx.ty.kind(t), hir::TyKind::Param(_));
         let as_is = self.raw_read == Some(span) || self.as_is_spans.contains(&span);
         // The receiver of a shared read is taken as it is (`global_narrow::member_receiver`).
-        let shared = self.shared_receivers.contains(&span);
+        let shared = self.shared_receivers.contains(&span) || self.given_as_is(l, span);
         if !shared
             && ((!copy || element) && !as_is && exp.is_some_and(generic)
                 || self.needs_payload(span, exp, want, !copy || element, self.local_ty(l)))

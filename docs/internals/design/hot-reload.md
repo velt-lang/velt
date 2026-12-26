@@ -103,7 +103,7 @@ small per-architecture trampoline that jumps through it. In dev builds every ref
 **entry point** resolves to its trampoline: direct calls and function addresses (vtable slots,
 closure code pointers, function values). Each reload JIT-compiles the changed functions into a
 new module and stores the new code pointers into the slots. Old code is never freed during a
-session; after 200 swaps the host restarts to reclaim it.
+session; after 200 swaps, once they keep 128 MB between them, the host restarts to reclaim it.
 
 **What counts as the same type.** A definition both versions have is compared by what the source
 says of it (velt_vir `lower/boxing/shapes.rs`): a class's, `struct`'s or interface's fields with
@@ -183,6 +183,9 @@ optimized from the running version's kept state; see [the warm front end](dev-wa
    - A function that differs only in how it reaches std's hooks, in the program or in the hook
      library (veltc `prebuilt_jit.rs`), makes the values it made before and starts nothing again
      (`FunctionFacts::makes`): the reload that takes the library compiles many of std's again.
+     Code that calls a hook may differ by more, as such a call can't unwind through the library's
+     entry; where that would restart the program (`main` is such code), the reload is built again
+     without the library, which the next start takes (`prebuilt_jit.rs` `decline`).
    - What an initializer did outside its value, it does again (a second registration in another
      module's list, a second connection), when it runs again; the others do nothing. An imported
      module's top-level statements that would run again restart the program (`top-level statements

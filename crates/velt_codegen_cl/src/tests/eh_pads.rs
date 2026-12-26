@@ -10,7 +10,7 @@ use crate::{emit_object, CodegenOptions};
 
 /// `outer()` calls `inner()` with a cleanup pad that resumes; `velt_main` calls `outer()`.
 /// `pads`: the call has its unwind edge and the program declares `velt_eh_resume`.
-fn padded_call(pads: bool) -> Program {
+pub(super) fn padded_call(pads: bool) -> Program {
     let (mut pb, _) = ProgramBuilder::new();
     let mut inner = FuncBuilder::internal("inner", &[], Ty::I64);
     let b = inner.block();
