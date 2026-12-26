@@ -403,7 +403,10 @@ function runningSlow(w: usize, k: usize, was: u32, mode: u32): u32 {
   if ((g & CHECKS) !== 0) {
     tt.arrived(k);
     if ((g & 1) === 0) {
-      // No decision waits: as the fast path.
+      // No decision waits: as the fast path, which counts what a withdrawn flip left marked.
+      if (STALE.load("relaxed") !== 0) {
+        staleMark(w, k);
+      }
       if (mode !== 0) {
         m.st(w + t.E_TURN, was as usize);
       }

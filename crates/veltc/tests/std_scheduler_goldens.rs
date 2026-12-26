@@ -42,6 +42,9 @@ const GOLDENS: &[&str] = &[
     // `main` reporting in its own poll, as it drops a finished task's handle.
     "lang/spawn_handle_dropped_rejects",
     "lang/spawn_handle_dropped_after_reject",
+    // A rejection reported after a decision was withdrawn with marks left (sched_turn_work.velt
+    // `STALE`): with the counters on a run takes another path, which left them, and it ended with 0.
+    "std/promise_handed_rejection_file_read",
 ];
 
 /// `file` built (from its folder, so a golden finds its packages) into
