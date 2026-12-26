@@ -14,7 +14,7 @@
 // nothing allocates nothing for it), and it is read with no lock.
 //
 // A descriptor is six words: the trace glue, the dispose glue (0: no `[Symbol.dispose]()`), the
-// glue that drops the object's fields, its block (`D_BLOCK`), a flag (`D_HIDES`), and the glue that
+// glue that drops the object's fields, its block (`D_BLOCK`), two flags (`D_HIDES`), and the glue that
 // clears the weak references to the object (0: none refer to objects of the class). Each glue takes
 // the object (its value address) as one 64-bit word.
 
@@ -29,8 +29,11 @@ export const D_DROP: usize = 16;
  * the object, which are its alignment too.
  */
 export const D_BLOCK: usize = 24;
-/** Not 0: an object may hold references its trace glue does not report (a function's captures). */
 export const D_HIDES: usize = 32;
+/** In `D_HIDES`: an object may hold references its trace glue does not report (a function's captures). */
+export const D_UNSEEN: usize = 1;
+/** In `D_HIDES`: dropping an object may run a dispose, its own or one of what it holds. */
+export const D_RUNS: usize = 2;
 export const D_GONE: usize = 40;
 
 /** What the table has for a block to look through, in place of a descriptor's address. */
