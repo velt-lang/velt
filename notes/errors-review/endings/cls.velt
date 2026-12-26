@@ -1,0 +1,1 @@
+class HttpError extends Error { status = 404; constructor(m: string) { super(m); this.name = "HttpError"; } } throw new HttpError("nf");

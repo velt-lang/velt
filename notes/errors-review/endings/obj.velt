@@ -1,0 +1,1 @@
+const x: any = { code: 5 }; console.log("a"); throw x;

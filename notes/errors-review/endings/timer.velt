@@ -1,0 +1,1 @@
+setTimeout(() => { throw new RangeError("tm"); }, 1); setTimeout(() => console.log("never"), 30);

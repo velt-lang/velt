@@ -1,0 +1,3 @@
+function g(a: any): number { return a.nope(); }
+async function f(): Promise<number> { return g({}); }
+f().catch((e: unknown) => { console.log("caught", String(e)); return 1; });

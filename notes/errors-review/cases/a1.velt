@@ -1,0 +1,26 @@
+// sync shapes: who throws without a visible call
+const t = (n: string, f: () => unknown): void => { try { console.log(n, "ok", String(f())); } catch (e: unknown) { console.log(n, "caught", e instanceof Error ? e.name + ": " + e.message : typeof e + " " + String(e)); } };
+class It implements Iterable<number> { n: number; constructor(n: number) { this.n = n; } [Symbol.iterator](): Iterator<number> { let i = 0; const n = this.n; return { next(): IteratorResult<number> { if (i === n) throw new RangeError("next " + i); return { value: i++, done: false }; } }; } }
+t("forof iter", () => { let s = 0; for (const x of new It(3)) s += x; return s; });
+t("spread iter", () => [...new It(2)].length);
+t("destr iter", () => { const [a, b, c] = new It(2); return a + b + c; });
+t("destr iter ok", () => { const [a] = new It(2); return a; });
+t("from iter", () => Array.from(new It(1)).length);
+t("map iter", () => new Set(new It(1)).size);
+function* g(n: number): Generator<number> { try { yield 1; if (n > 1) throw new TypeError("gen"); yield 2; } finally { if (n > 2) throw new RangeError("fin"); } }
+t("gen forof", () => { let s = 0; for (const x of g(2)) s += x; return s; });
+t("gen spread", () => [...g(2)].length);
+t("gen fin", () => { for (const x of g(3)) { return x; } return 0; });
+t("gen fin break", () => { for (const x of g(3)) { break; } return 0; });
+t("gen destr", () => { const [a] = g(3); return a; });
+function* d(n: number): Generator<number> { yield 0; yield* g(n); }
+t("yield*", () => [...d(2)].join());
+t("gen next", () => { const x = g(2); x.next(); x.next(); return 0; });
+t("gen return", () => { const x = g(3); x.next(); (x as any).return(); return 0; });
+class P { x: number; constructor(x: number) { this.x = x; } valueOf(): number { if (this.x < 0) throw new RangeError("valueOf"); return this.x; } toString(): string { if (this.x < 0) throw new TypeError("toString"); return "P" + this.x; } toJSON(): unknown { if (this.x < 0) throw new SyntaxError("toJSON"); return this.x; } }
+t("template", () => `${new P(-1)}`);
+t("concat", () => "a" + new P(-1).toString());
+t("join", () => [new P(1), new P(-1)].join());
+t("json", () => JSON.stringify({ a: [new P(-1)] }));
+t("json ok", () => JSON.stringify({ a: [new P(2)] }));
+t("String()", () => String(new P(-1)));

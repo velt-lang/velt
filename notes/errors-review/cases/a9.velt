@@ -1,0 +1,35 @@
+//split
+const show = (e: unknown): string => e instanceof Error ? e.name + ": " + e.message : typeof e + " " + String(e);
+const t = (n: string, f: () => unknown): void => { try { console.log(n, "ok", String(f())); } catch (e: unknown) { console.log(n, "caught", show(e)); } };
+const ta = async (n: string, f: () => Promise<unknown>): Promise<void> => { try { console.log(n, "ok", String(await f())); } catch (e: unknown) { console.log(n, "caught", show(e)); } };
+function boom(s: string): number { throw new RangeError(s); }
+class An { n = 1; } class Dog extends An { b = 2; } class U1 { a = 1; } class U2 { a = 1; } class U3 { a = 1; } class U4 { a = 1; } class U5 { a = 1; } class U6 { a = 1; } class U7 { a = 1; } class U8 { a = 1; } class U9 { a = 1; } class Ua { a = 1; } class Ub { a = 1; } class Uc { a = 1; } class Ud { a = 1; }
+async function wrong<T>(m: string): Promise<T> { throw new RangeError(m); }
+await ta("rej as any", () => new Promise<U2>((r: any, j: any) => { const h: any = { j }; h.j(new RangeError("raa")); }));
+const store: any[] = []; const pu3 = new Promise<U3>((r, j) => { store.push(j); }); store[0](new RangeError("st any"));
+await ta("rej in any arr", () => pu3);
+const w4 = Promise.withResolvers<U4>(); const box: { f: (e: any) => void } = { f: w4.reject }; box.f(new RangeError("wr box"));
+await ta("wr boxed", () => w4.promise);
+const w5 = Promise.withResolvers<U5>(); const a5: any = w5; a5.reject(new RangeError("wr any"));
+await ta("wr any", () => w5.promise);
+const pd: Promise<An> = wrong<Dog>("covar");
+await ta("covariant", () => pd);
+const pw: Promise<U6 | string> = wrong<U6>("wide");
+await ta("widened", () => pw);
+const pany: any = wrong<U7>("via any"); const p7 = pany as Promise<U7>;
+await ta("from any", () => p7);
+const [pa, ja] = ((): [Promise<U9>, (e: unknown) => void] => { let j!: (e: unknown) => void; const p = new Promise<U9>((_, x) => { j = x; }); return [p, j]; })(); ja(new RangeError("tuple j"));
+await ta("tuple j", () => pa);
+function adopt<T>(p: Promise<T>): Promise<T> { return new Promise<T>((r, j) => { p.then(r, j); }); } await ta("adopt", () => adopt(wrong<Ua>("adopted")));
+await ta("exec throw", () => new Promise<Uc>(() => { throw new RangeError("exth"); }));
+const never = new Promise<Ud>((r) => { setTimeout(() => r(new Ud()), 1); });
+await ta("never rejects", async () => (await never).a);
+const fnj = (j: (e: unknown) => void): void => j(new RangeError("passed j"));
+await ta("passed j", () => new Promise<bigint>((_, j) => fnj(j)));
+await ta("promise of promise arr", async () => { const xs = await Promise.all([wrong<Dog[]>("pp")]); return xs.length; });
+await ta("reject undefined", () => new Promise<Date>((_, j) => j(undefined)));
+await ta("reject none", () => new Promise<RegExp>((_, j) => j()));
+await ta("generic field", async () => { class Bx<T> { p: Promise<T>; constructor(p: Promise<T>) { this.p = p; } get(): Promise<T> { return this.p; } } return new Bx(wrong<Uint8Array>("gf")).get(); });
+await ta("async gen val", async () => { async function* g(): AsyncGenerator<Map<string, U1>> { throw new RangeError("agv"); } for await (const x of g()) return x.size; return 0; });
+await ta("opt promise", async () => { const o: { p?: Promise<Set<U2>> } = { p: wrong<Set<U2>>("op") }; return (await o.p)?.size; });
+await ta("void res", () => new Promise<void>((r, j) => { j(new RangeError("vr")); }));

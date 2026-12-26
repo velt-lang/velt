@@ -1,0 +1,5 @@
+type Row = { kind: "n"; n: number } | { kind: "s"; s: string } | { kind: "z" };
+type N = { kind: "s"; s: string } | { kind: "z" };
+async function f(r: Row): Promise<string> { const x = r as N; return x.kind; }
+const rows: Row[] = [{ kind: "n", n: 1 }];
+f(rows[0]).then((k) => console.log(k), (e: unknown) => console.log("rej", e instanceof TypeError));

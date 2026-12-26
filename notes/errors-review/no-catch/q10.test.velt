@@ -1,0 +1,5 @@
+import { test, expect } from "velt/test";
+const a: any = {};
+test("a", () => { expect(() => a.nope()).toThrow(); });
+test("b", () => { a.nope(); });
+test("c", () => { expect(1).toBe(1); });

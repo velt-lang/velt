@@ -1,0 +1,49 @@
+reviver caught RangeError: rv
+from map caught RangeError: fm
+toSorted caught RangeError: ts
+findLast caught RangeError: fl
+flatMap caught RangeError: flm
+some caught RangeError: some
+typed caught RangeError: ta
+set fe caught RangeError: sf
+any f caught RangeError: anyf
+any g caught RangeError: anyg
+any h caught RangeError: anyh2
+any missing caught TypeError: o.zz is not a function
+any null caught TypeError: Cannot read properties of undefined (reading 'y')
+any str caught TypeError: anyts
+any plus caught TypeError: anyts
+any json caught RangeError: anyg
+any entries caught RangeError: anyg
+any spread caught RangeError: anyg
+any loose caught TypeError: anyts
+any lt caught TypeError: anyts
+any back caught RangeError: anyf
+any arr caught RangeError: fa
+k.m caught RangeError: K.m
+k.p caught RangeError: K.p
+K.s any caught RangeError: K.s
+p.bad caught RangeError: trap get
+p.a ok 1
+p set caught TypeError: trap set
+p in caught RangeError: trap has
+p keys caught RangeError: trap keys
+p del caught RangeError: trap del
+p refl caught RangeError: trap get
+p forin caught RangeError: trap keys
+p destr caught RangeError: trap get
+tp.x caught RangeError: typed trap
+tp.go caught RangeError: typed trap
+tp gen caught RangeError: typed trap
+tp destr caught RangeError: typed trap
+tp op caught RangeError: typed trap
+bigint caught SyntaxError: Cannot convert x to a BigInt
+regex caught SyntaxError: Invalid regular expression: /(/: Unterminated group
+json bad caught SyntaxError: Expected property name or '}' in JSON at position 1 (line 1 column 2)
+url caught TypeError: Invalid URL
+uri caught URIError: URI malformed
+inst freeze caught TypeError: Cannot assign to read only property 'a' of object '#<Object>'
+sym caught TypeError: Cannot convert a Symbol value to a string
+reduce empty caught TypeError: Reduce of empty array with no initial value
+abort caught AbortError: This operation was aborted
+abort why caught string why

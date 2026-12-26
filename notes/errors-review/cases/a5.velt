@@ -1,0 +1,21 @@
+const show = (e: unknown): string => e instanceof Error ? e.name + ": " + e.message : typeof e + " " + String(e);
+const t = (n: string, f: () => unknown): void => { try { console.log(n, "ok", String(f())); } catch (e: unknown) { console.log(n, "caught", show(e)); } };
+const ta = async (n: string, f: () => Promise<unknown>): Promise<void> => { try { console.log(n, "ok", String(await f())); } catch (e: unknown) { console.log(n, "caught", show(e)); } };
+function boom(s: string): number { throw new RangeError(s); }
+// generic chains and instances
+const id = <T,>(f: () => T): (() => T) => () => f();
+let c: () => number = () => boom("deep"); for (let i = 0; i < 20; i++) c = id(c); t("chain20", c);
+const c15 = id(id(id(id(id(id(id(id(id(id(id(id(id(id(id(() => boom("c15")))))))))))))))); t("c15", c15);
+class Pipe<A> { fs: ((a: A) => A)[] = []; add(f: (a: A) => A): Pipe<A> { this.fs.push(f); return this; } run(a: A): A { let x = a; for (const f of this.fs) x = f(x); return x; } }
+t("pipe num", () => new Pipe<number>().add((x) => x + 1).add((x) => boom("pipe" + x)).run(1)); t("pipe str ok", () => new Pipe<string>().add((x) => x + "!").run("a"));
+function memo<K, V>(f: (k: K) => V): (k: K) => V { const m = new Map<K, V>(); return (k) => { const h = m.get(k); if (h !== undefined) return h; const v = f(k); m.set(k, v); return v; }; }
+const mf = memo((n: number) => n > 2 ? boom("memo") : n); t("memo ok", () => mf(1)); t("memo", () => mf(5));
+const cur = (a: number) => (b: number) => (d: number) => a + b + d === 6 ? boom("cur") : a; t("curry", () => cur(1)(2)(3)); t("curry ok", () => cur(1)(1)(1));
+function lazy<T>(f: () => T): { get(): T } { let v: T | undefined; return { get() { if (v === undefined) v = f(); return v; } }; } t("lazy", () => lazy(() => boom("lz")).get());
+type Op = { name: string; run: (x: number) => number }; const ops: Op[] = [{ name: "a", run: (x) => x }, { name: "b", run: (x) => boom("op") }]; t("ops", () => ops.map((o) => o.run(1)).join()); const { run } = ops[1]; t("destr fn", () => run(1));
+t("ho ret", () => ((): (() => number) => () => boom("hr"))()()); t("iife", () => (() => boom("iife"))()); const tup: [() => number, string] = [() => boom("tup"), "x"]; t("tuple", () => tup[0]());
+const rec = (n: number): number => n === 0 ? boom("rec") : rec(n - 1); t("rec", () => rec(50)); const un: (() => number) | string = Math.random() < 2 ? () => boom("un") : "s"; t("union fn", () => typeof un === "function" ? un() : 0);
+class Cn { cb: (() => number) | null = null; fire(): number { return this.cb ? this.cb() : -1; } } const cn = new Cn(); t("cb none", () => cn.fire()); cn.cb = () => boom("cbset"); t("cb set", () => cn.fire());
+class Bs { constructor(x: number) { if (x < 0) throw new RangeError("super"); } } class Dv extends Bs { z = 1; constructor(x: number) { super(x); } } class Dv2 extends Dv {} t("super", () => new Dv(-1).z); t("super impl", () => new Dv2(-1).z); t("super ok", () => new Dv2(1).z);
+const mk = (C: new (x: number) => Bs) => new C(-1); t("class val", () => { mk(Dv); return 0; });
+t("newton", () => { const f = (function (this: unknown, a: number) { return boom("fnexpr" + a); }); return f(1); });

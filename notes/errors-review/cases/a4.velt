@@ -1,0 +1,25 @@
+// non-errors, identity, kinds
+const s1: any = "text"; const o1: any = { code: 5 }; const e1 = new RangeError("same");
+class MyErr extends Error { code = 7; constructor(m: string) { super(m); this.name = "MyErr"; } }
+function th(x: any): void { throw x; }
+for (const v of [s1, o1, 5, null, undefined, true, e1, new MyErr("m")] as any[]) {
+  try { th(v); } catch (e: unknown) { console.log("unknown", typeof e, e === v); }
+  try { th(v); } catch (e: any) { console.log("any", typeof e, e === v, e?.code); }
+  try { try { th(v); } catch (e: unknown) { throw e; } } catch (e: unknown) { console.log("re", e === v); }
+  try { try { th(v); } finally { console.log("f"); } } catch (e: unknown) { console.log("fin", e === v); }
+  try { try { th(v); } catch (e) { throw e; } } catch (e: unknown) { console.log("plain re", e === v); }
+}
+const show = (e: unknown): string => e instanceof MyErr ? "MyErr " + e.code : e instanceof Error ? e.name : typeof e + String(e);
+async function ath(x: any): Promise<number> { throw x; }
+for (const v of [s1, 5, e1, new MyErr("z")] as any[]) {
+  try { await ath(v); } catch (e: unknown) { console.log("a", e === v, show(e)); }
+  await ath(v).catch((e: unknown) => { console.log("c", e === v); return 0; });
+  const r = (await Promise.allSettled([ath(v)]))[0]; if (r.status === "rejected") console.log("s", r.reason === v);
+  try { await Promise.reject(v); } catch (e: unknown) { console.log("r", e === v); }
+  try { await new Promise((_, j) => j(v)); } catch (e: unknown) { console.log("j", e === v); }
+}
+function* gth(x: any): Generator<number> { yield 1; throw x; } try { for (const x of gth("gs")) console.log(x); } catch (e: unknown) { console.log("g", e === "gs"); }
+const errs: Error[] = []; try { th(new MyErr("in list")); } catch (e) { if (e instanceof MyErr) { errs.push(e); console.log(e.code, e.message, e.name); } } console.log(errs.length, errs[0] instanceof MyErr);
+try { th(e1); } catch (e) { console.log(e === e1, (e as Error).message, String(e)); }
+const ae = new AggregateError([new Error("x"), "str" as any], "agg"); try { throw ae; } catch (e: unknown) { console.log(e instanceof AggregateError, (e as AggregateError).errors.length, (e as AggregateError).errors[1]); }
+try { try { throw new Error("o", { cause: "why" }); } catch (e) { throw new TypeError("n", { cause: e }); } } catch (e: unknown) { const x = e as Error; console.log(x.name, (x.cause as Error).message, ((x.cause as Error).cause)); }

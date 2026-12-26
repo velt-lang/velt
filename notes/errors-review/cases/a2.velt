@@ -1,0 +1,33 @@
+const t = (n: string, f: () => unknown): void => { try { console.log(n, "ok", String(f())); } catch (e: unknown) { console.log(n, "caught", e instanceof Error ? e.name + ": " + e.message : typeof e + " " + String(e)); } };
+function boom(s: string): number { throw new RangeError(s); }
+interface Box { readonly v: number; w: number; m(): number; }
+class A implements Box { get v(): number { return boom("get v"); } get w(): number { return 1; } set w(x: number) { boom("set w"); } m(): number { return 1; } }
+const b: Box = new A();
+t("iface get", () => b.v); t("iface set", () => { b.w = 2; return 0; }); t("iface opassign", () => { b.w += 2; return 0; });
+const lit: Box = { get v() { return boom("lit get"); }, w: 1, m() { return boom("lit f"); } };
+t("lit get", () => lit.v); t("lit f", () => lit.m()); t("destr get", () => { const { v } = lit; return v; });
+class Base { y = this.init(); init(): number { return 1; } }
+class Der extends Base { override init(): number { return boom("field init"); } }
+t("virtual init", () => new Der().y);
+class F { a = boom("field"); } t("field", () => new F().a);
+class G<T> { v: T; constructor(mk: () => T) { this.v = mk(); } } t("ctor cb", () => new G(() => boom("cb")).v);
+class S1 { static make(f: () => number): number { return f(); } } t("static cb", () => S1.make(() => boom("st")));
+function dflt(x: number = boom("default")): number { return x; } t("default", () => dflt()); t("default ok", () => dflt(3));
+const compose = <A1, B1, C1>(f: (a: A1) => B1, g: (b: B1) => C1) => (a: A1): C1 => g(f(a));
+t("compose", () => compose((x: number) => x + 1, (y: number) => boom("comp" + y))(1)); t("compose ok", () => compose((x: number) => x + 1, (y: number) => y * 2)(1));
+t("map", () => [1, 2].map((x) => boom("map" + x)).length); t("sort", () => [2, 1].sort((a, c) => boom("cmp")).length); t("reduce", () => [1, 2].reduce((a, c) => boom("red")));
+t("replace", () => "abc".replace(/b/g, (m) => String(boom("rep" + m)))); t("forEach map", () => { new Map([[1, 2]]).forEach((v, k) => { boom("fe" + v + k); }); return 0; });
+let fnv: (() => number) | null = null; const setF = (f: () => number) => { fnv = f; }; setF(() => boom("late")); t("late", () => fnv!());
+const table: Record<string, () => number> = { a: () => 1, b: () => boom("tab") }; t("table", () => table["b"]()); t("table ok", () => table["a"]());
+const arr: (() => number)[] = [() => 1, () => boom("arr")]; t("arr fn", () => arr.map((f) => f()).length);
+t("nested", () => { try { boom("in"); } catch (e) { throw new Error("out", { cause: e }); } });
+t("finally over", () => { try { return boom("f1"); } finally { console.log("fin"); } });
+t("finally repl", () => { try { boom("f2"); } finally { boom("f3"); } return 0; });
+t("finally ret", (): unknown => { try { boom("f4"); } finally { return "won"; } });
+t("catch rethrow", () => { try { boom("r"); } catch (e) { if (e instanceof TypeError) return 1; throw e; } return 2; });
+abstract class Sh { abstract area(): number; twice(): number { return this.area() * 2; } } class Sq extends Sh { area(): number { return 2; } } class Bad extends Sh { area(): number { return boom("area"); } }
+t("abstract", () => [new Sq(), new Bad()].map((s: Sh) => s.twice()).join());
+t("bound", () => { const m = new Bad(); const f = m.area.bind(m); return f(); }); t("call", () => boom.call(null, "viacall")); t("apply", () => boom.apply(null, ["viaapply"]));
+t("opt chain", () => { const o: { m?: () => number } = { m: () => boom("oc") }; return o.m?.(); });
+t("labeled", () => { outer: for (let i = 0; i < 3; i++) { try { if (i === 1) continue outer; if (i === 2) boom("lab"); } finally { console.log("f", i); } } return 0; });
+t("switch", () => { switch (boom("sw")) { case 1: return 1; default: return 2; } }); t("case", () => { switch (1) { case boom("cs"): return 1; default: return 2; } });

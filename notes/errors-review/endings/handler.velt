@@ -1,0 +1,1 @@
+process.on("uncaughtException", (e) => { console.log("H", e.message); }); setTimeout(() => { throw new RangeError("hd"); }, 1);

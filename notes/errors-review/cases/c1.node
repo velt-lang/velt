@@ -1,0 +1,11 @@
+new Bag RangeError: set
+new Tags RangeError: add
+Bag(1) [Map] { 'a' => 1 } Tags(1) [Set] { 'x' }
+log 1
+spread a,1,x
+json {"b":{},"s":{}}
+forEach undefined
+reflect 1
+rhas true
+own 0
+m RangeError: get

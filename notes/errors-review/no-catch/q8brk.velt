@@ -1,0 +1,2 @@
+function h(a: any): number { for (;;) { try { a.nope(); } finally { break; } } return 6; }
+console.log(h({}));

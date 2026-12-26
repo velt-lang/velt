@@ -1,0 +1,8 @@
+async function work(n: number): Promise<number> { await new Promise<void>((r) => setTimeout(r, n % 3)); if (n % 7 === 0) throw new RangeError("w" + n); if (n % 11 === 0) { const s: any = "s" + n; throw s; } return n; }
+let ok = 0; const bad: string[] = [];
+for (let round = 0; round < 20; round++) {
+  const ps = Array.from({ length: 200 }, (_, i) => spawn(() => work(i)));
+  for (let i = 0; i < ps.length; i++) { try { ok += await ps[i]; } catch (e: unknown) { bad.push(e instanceof Error ? e.message : typeof e); } }
+}
+const c = new Map<string, number>(); for (const b of bad) { const k = b.startsWith("w") ? "w" : b; c.set(k, (c.get(k) ?? 0) + 1); }
+console.log(ok, bad.length, [...c].join(" "));

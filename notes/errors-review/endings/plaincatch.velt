@@ -1,0 +1,1 @@
+const x: any = "text"; const o: any = { message: "m", a: 1 }; for (const v of [x, o, 5, null] as any[]) { try { throw v; } catch (e) { console.log(e instanceof Error, String((e as Error).message)); } }

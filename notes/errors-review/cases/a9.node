@@ -1,0 +1,19 @@
+rej as any caught RangeError: raa
+rej in any arr caught RangeError: st any
+wr boxed caught RangeError: wr box
+wr any caught RangeError: wr any
+covariant caught RangeError: covar
+widened caught RangeError: wide
+from any caught RangeError: via any
+tuple j caught RangeError: tuple j
+adopt caught RangeError: adopted
+exec throw caught RangeError: exth
+never rejects ok 1
+passed j caught RangeError: passed j
+promise of promise arr caught RangeError: pp
+reject undefined caught undefined undefined
+reject none caught undefined undefined
+generic field caught RangeError: gf
+async gen val caught RangeError: agv
+opt promise caught RangeError: op
+void res caught RangeError: vr

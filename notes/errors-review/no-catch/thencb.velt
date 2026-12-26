@@ -1,0 +1,2 @@
+const o: any = {};
+Promise.resolve(1).then(() => o.nope()).then(() => console.log("no"), (e: unknown) => console.log("rej", String(e)));

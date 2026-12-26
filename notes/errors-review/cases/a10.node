@@ -1,0 +1,40 @@
+cause ok string:"text"
+in list any ok string:"text"
+in obj any ok string:"text"
+json ok {"e":"text","o":{"message":"own","a":1}}
+map any ok string:"text"
+to unknown fn ok string:"text"
+generic ok string:"text"
+rethrow obj id ok true
+eq ok true
+union ok string:"text"
+option ok string:"text"
+tuple ok string:"text"
+field class ok string:"text"
+cb param ok string:"text"
+array of unknown ok string:"text"
+obj of unknown ok string:"text"
+record unknown ok string:"text"
+any concat ok got text
+tpl ok got text
+String ok [object Object]
+typeof guard ok 4
+num arith ok 6
+ret unknown ok string:"text"
+settled ok 0
+reject caught ok string:"text"
+async rethrow ok string:"text"
+agg ok string:"text",object:{"message":"own","a":1}
+settled r ok string:"text"
+then rej param ok string:"text"
+catch untyped ok string:"text"
+typed catch ok 3
+err prop any ok 3p
+text [ { message: 'own', a: 1 } ]
+console ok 0
+isError ok false
+fn thrown ok 1
+arr thrown ok 2
+sym thrown ok true
+promise thrown ok true
+date thrown ok 5

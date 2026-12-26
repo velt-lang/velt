@@ -1,0 +1,3 @@
+function f(o: any): number { try { return o.nope(); } finally { console.log("fin"); } }
+console.log("a");
+f({});

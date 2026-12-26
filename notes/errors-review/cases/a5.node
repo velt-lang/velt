@@ -1,0 +1,23 @@
+chain20 caught RangeError: deep
+c15 caught RangeError: c15
+pipe num caught RangeError: pipe2
+pipe str ok ok a!
+memo ok ok 1
+memo caught RangeError: memo
+curry caught RangeError: cur
+curry ok ok 1
+lazy caught RangeError: lz
+ops caught RangeError: op
+destr fn caught RangeError: op
+ho ret caught RangeError: hr
+iife caught RangeError: iife
+tuple caught RangeError: tup
+rec caught RangeError: rec
+union fn caught RangeError: un
+cb none ok -1
+cb set caught RangeError: cbset
+super caught RangeError: super
+super impl caught RangeError: super
+super ok ok 1
+class val caught RangeError: super
+newton caught RangeError: fnexpr1

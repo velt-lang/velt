@@ -1,0 +1,2 @@
+function h(a: any): number { try { return a.nope(); } finally { return 5; } }
+console.log(h({}));

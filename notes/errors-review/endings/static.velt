@@ -1,0 +1,1 @@
+class A { static s: number = A.mk(); static mk(): number { throw new RangeError("st"); } } console.log(A.s);

@@ -1,0 +1,3 @@
+const o: any = null;
+function f(): number { try { return o.x; } finally { console.log("fin"); } }
+f();

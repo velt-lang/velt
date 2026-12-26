@@ -1,0 +1,55 @@
+//split
+const show = (e: unknown): string => e instanceof Error ? e.name + ": " + e.message : typeof e + " " + String(e);
+const t = (n: string, f: () => unknown): void => { try { console.log(n, "ok", String(f())); } catch (e: unknown) { console.log(n, "caught", show(e)); } };
+const ta = async (n: string, f: () => Promise<unknown>): Promise<void> => { try { console.log(n, "ok", String(await f())); } catch (e: unknown) { console.log(n, "caught", show(e)); } };
+function boom(s: string): number { throw new RangeError(s); }
+const wait = (n: number) => new Promise<void>((r) => setTimeout(r, n));
+async function bad(s: string): Promise<number> { await wait(1); throw new RangeError(s); }
+async function good(n: number): Promise<number> { await wait(1); return n; }
+abstract class H { abstract go(): Promise<number>; }
+class H1 extends H { async go(): Promise<number> { return 1; } }
+class H2 extends H { go(): Promise<number> { return bad("h2"); } }
+class H3 extends H { go(): Promise<number> { throw new TypeError("h3 sync"); } }
+class H4 extends H3 { override async go(): Promise<number> { throw new TypeError("h4"); } }
+for (const h of [new H1(), new H2(), new H3(), new H4()] as H[]) await ta("slot", () => h.go());
+class Bg { async run(): Promise<number> { return 1; } }
+class Bg2 extends Bg { override run(): Promise<number> { throw new RangeError("ovr sync"); } }
+await ta("ovr", () => (new Bg2() as Bg).run());
+const holder: { p: Promise<number> | null } = { p: null }; holder.p = bad("held");
+await ta("held", async () => await holder.p!);
+const tasks: { name: string; p: Promise<number> }[] = [{ name: "a", p: good(1) }, { name: "b", p: bad("tsk") }];
+await ta("tasks", async () => { let s = 0; for (const k of tasks) s += await k.p; return s; });
+await ta("tasks all", () => Promise.all(tasks.map((k) => k.p)));
+await ta("map all", () => Promise.all([1, 2, 3].map(async (n) => { if (n === 2) throw new RangeError("mapall"); return n; })));
+await ta("tuple all", async () => { const [a, b] = await Promise.all([good(1), bad("tupall")] as const); return a + b; });
+const mapP = new Map<string, Promise<string>>(); async function sbad(): Promise<string> { throw new SyntaxError("sbad"); } mapP.set("a", sbad());
+await ta("map get", async () => await mapP.get("a"));
+await ta("chain", () => good(1).then((x) => good(x + 1)).then((x) => bad("ch" + x)).then((x) => x + 1).catch((e: unknown) => { throw new TypeError("re " + show(e)); }));
+await ta("catch ret", () => bad("cr").catch(() => 7));
+await ta("fin val", () => good(3).finally(() => 9));
+await ta("fin rej", () => bad("x").finally(() => bad("finrej")));
+await ta("ret async cb", async () => { const f = async (g: () => Promise<number>): Promise<number> => (await g()) + 1; return f(() => bad("cbp")); });
+await ta("retry", async () => { for (let i = 0; ; i++) { try { return await (i < 2 ? bad("r" + i) : good(i)); } catch (e: unknown) { if (i > 5) throw e; } } });
+await ta("timeout race", () => Promise.race([wait(30).then(() => 1), new Promise<number>((_, j) => setTimeout(() => j(new Error("timeout")), 2))]));
+class Sem { q: ((v: number) => void)[] = []; r: ((e: Error) => void)[] = []; get(): Promise<number> { return new Promise<number>((a, b) => { this.q.push(a); this.r.push(b); }); } }
+const sem = new Sem(); setTimeout(() => sem.r[0](new RangeError("sem")), 1);
+await ta("stored rej", () => sem.get());
+const deferred = <T,>() => { let res!: (v: T) => void; let rej!: (e: unknown) => void; const p = new Promise<T>((a, b) => { res = a; rej = b; }); return { p, res, rej }; };
+const df = deferred<string>(); df.rej("plain text");
+await ta("deferred", () => df.p);
+const df2 = deferred<string>(); df2.res("fine");
+await ta("deferred ok", () => df2.p);
+await ta("any all", async () => { const xs: any[] = [good(1), bad("anyp")]; let s = 0; for (const x of xs) s += await x; return s; });
+await ta("any async m", async () => { const o: any = { async m() { throw new RangeError("aam"); }, s() { return bad("aas"); } }; try { await o.m(); } catch (e: unknown) { console.log(show(e)); } return o.s(); });
+async function* pages(n: number): AsyncGenerator<number[]> { for (let i = 0; i < n; i++) { if (i === 2) throw new RangeError("page"); yield [i]; } }
+async function* flat(n: number): AsyncGenerator<number> { for await (const p of pages(n)) yield* p; }
+await ta("ag nested", async () => { const out: number[] = []; for await (const x of flat(5)) out.push(x); return out.join(); });
+await ta("ag nested ok", async () => { const out: number[] = []; for await (const x of flat(2)) out.push(x); return out.join(); });
+await ta("ag next", async () => { const g = flat(3); await g.next(); await g.next(); return (await g.next()).done; });
+class Src implements AsyncIterable<number> { [Symbol.asyncIterator](): AsyncIterator<number> { let i = 0; return { async next(): Promise<IteratorResult<number>> { if (i > 1) throw new RangeError("src"); return { value: i++, done: false }; } }; } }
+await ta("async iter", async () => { let s = 0; for await (const x of new Src()) s += x; return s; });
+const et = new EventTarget(); et.addEventListener("a", () => { console.log("listener"); }); et.dispatchEvent(new Event("a"));
+await ta("then any", () => Promise.resolve(1 as any).then((x: any) => x.nope.y));
+await ta("allSettled map", async () => (await Promise.allSettled([1, 2].map((n) => n === 1 ? good(n) : bad("as")))).map((r) => r.status).join());
+await ta("agg", async () => { try { await Promise.any([bad("g1"), Promise.reject("g2")]); } catch (e: unknown) { if (e instanceof AggregateError) return e.errors.map(show).join("|"); throw e; } });
+await ta("fn async void", async () => { const fire: () => Promise<void> = async () => { throw new RangeError("fv"); }; await fire(); });

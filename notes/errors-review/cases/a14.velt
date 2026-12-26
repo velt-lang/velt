@@ -1,0 +1,31 @@
+//split
+const show = (e: unknown): string => e instanceof Error ? e.name + ": " + e.message : typeof e + " " + String(e);
+const t = (n: string, f: () => unknown): void => { try { console.log(n, "ok", String(f())); } catch (e: unknown) { console.log(n, "caught", show(e)); } };
+const ta = async (n: string, f: () => Promise<unknown>): Promise<void> => { try { console.log(n, "ok", String(await f())); } catch (e: unknown) { console.log(n, "caught", show(e)); } };
+function boom(s: string): number { throw new RangeError(s); }
+class E0 extends Error {} class E1 extends E0 {} class E2 extends Error { override name = "Two"; } class E3 extends Error { override toString(): string { return "three!"; } } class E4 extends Error { k = 1; } class E5 extends Error { get message2(): string { return "m2" + this.message; } }
+const all: any[] = [new Error("a"), new RangeError("b"), new TypeError("c"), new E0("d"), new E1("e"), new E2("f"), new E3("g"), new E4("h"), new E5("i"), new AggregateError([1], "j"), new SyntaxError("k")];
+t("names", () => all.map((e) => e.name).join());
+t("msgs", () => all.map((e) => e.message).join());
+t("strs", () => all.map((e) => String(e)).join());
+t("tostr", () => all.map((e) => e.toString()).join());
+t("ctor", () => all.map((e) => e.constructor.name).join());
+t("ctor eq", () => all.map((e) => e.constructor === RangeError).join());
+t("k", () => all.map((e) => e.k).join());
+t("m2", () => all.map((e) => e.message2).join());
+t("idx", () => all.map((e) => e["mess" + "age"]).join());
+t("set", () => all.map((e) => { e.message = "X" + e.message; return e.message; }).join());
+t("setname", () => all.map((e) => { e.name = "N"; return `${e}`; }).join());
+t("keys", () => all.map((e) => Object.keys(e).length).join());
+t("inst", () => all.map((e) => [e instanceof Error, e instanceof E0, e instanceof RangeError].join("/")).join());
+t("in", () => all.map((e) => "message" in e).join());
+t("json", () => all.map((e) => JSON.stringify(e)).join());
+t("stack", () => all.map((e) => typeof e.stack).join());
+class Bs { v = 1; hi(): string { return "b" + this.v; } } class Ds extends Bs {} class Dt extends Bs { override hi(): string { return "t" + this.v; } } class Du extends Bs { w = 2; }
+const xs: any[] = [new Bs(), new Ds(), new Dt(), new Du()];
+t("hi", () => xs.map((x) => x.hi()).join());
+t("cn", () => xs.map((x) => x.constructor.name).join());
+t("vw", () => xs.map((x) => [x.v, x.w].join("/")).join());
+t("set v", () => xs.map((x) => { x.v = 5; return x.hi(); }).join());
+t("miss", () => xs.map((x) => { try { return x.nope(); } catch (e: unknown) { return show(e); } }).join());
+interface Sha { kind: "a" | "b"; get v(): number; m(): void; } 

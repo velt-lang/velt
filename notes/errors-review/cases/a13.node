@@ -1,0 +1,17 @@
+prim tpl caught RangeError: prim string
+prim num caught RangeError: prim number
+prim add caught RangeError: prim default
+prim cmp caught RangeError: prim number
+prim String caught RangeError: prim string
+prim eq caught RangeError: prim default
+prim typed caught RangeError: prim string
+priv fn caught RangeError: pf
+static get caught RangeError: lzs
+static caught RangeError: sblk
+static blk ok true
+void slots caught RangeError: logx
+this in cb caught RangeError: cmpm
+async cb in map caught RangeError: acm
+scope end
+scope end
+scoped caught RangeError: scoped

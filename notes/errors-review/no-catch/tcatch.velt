@@ -1,0 +1,3 @@
+const o: any = {};
+function f(): number { return o.nope(); }
+try { f(); } catch { console.log("c"); }

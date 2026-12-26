@@ -1,0 +1,1 @@
+try { throw new RangeError("a"); } finally { console.log("fin"); }

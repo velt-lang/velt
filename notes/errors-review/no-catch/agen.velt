@@ -1,0 +1,4 @@
+async function* g(o: any): AsyncGenerator<number> { yield 1; o.nope(); }
+const it = g({});
+await it.next();
+it.next().then(() => console.log("no"), (e: unknown) => console.log("rej", String(e)));

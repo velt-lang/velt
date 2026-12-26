@@ -1,0 +1,1 @@
+const e = new EventTarget(); e.addEventListener("a", () => { throw new RangeError("ls"); }); e.dispatchEvent(new Event("a")); setTimeout(() => console.log("late"), 30);

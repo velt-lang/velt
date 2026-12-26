@@ -1,0 +1,5 @@
+function bad(k: string): number { if (k === "bad") { throw new RangeError("get"); } return 1; }
+const q: any = { get v() { return bad("bad"); }, w: 1 };
+try { console.log(q.v); } catch (e) { console.log(String(e)); }
+try { console.log(JSON.stringify(q)); } catch (e) { console.log(String(e)); }
+try { console.log(Reflect.get(q, "v")); } catch (e) { console.log(String(e)); }

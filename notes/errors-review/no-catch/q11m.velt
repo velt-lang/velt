@@ -1,0 +1,4 @@
+class C { m(a: any): string { try { return a.nope(); } catch (e) { return "cm"; } } }
+function g(a: any): number { return a.nope(); }
+console.log(new C().m({}));
+try { g({}); } finally { console.log("fin"); }

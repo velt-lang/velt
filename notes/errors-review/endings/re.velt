@@ -1,0 +1,1 @@
+const x: any = "again"; try { throw x; } catch (e) { throw e; }

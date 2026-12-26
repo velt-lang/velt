@@ -1,0 +1,3 @@
+const o: any = {};
+setTimeout(() => { o.nope(); }, 1);
+setTimeout(() => console.log("never"), 20);

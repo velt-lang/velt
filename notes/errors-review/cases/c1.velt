@@ -1,0 +1,23 @@
+class Bag extends Map<string, number> {
+  override get(k: string): number | undefined { if (k === "bad") { throw new RangeError("get"); } return super.get(k); }
+  override has(k: string): boolean { if (k === "bad") { throw new RangeError("has"); } return super.has(k); }
+  override set(k: string, v: number): this { if (k === "bad") { throw new RangeError("set"); } return super.set(k, v); }
+}
+class Tags extends Set<string> {
+  override has(k: string): boolean { if (k === "bad") { throw new RangeError("has"); } return super.has(k); }
+  override add(k: string): this { if (k === "bad") { throw new RangeError("add"); } return super.add(k); }
+}
+const t = (n: string, f: () => any) => { try { console.log(n, f()); } catch (e) { console.log(n, String(e)); } };
+
+t("new Bag", () => new Bag([["bad", 1]]).size);
+t("new Tags", () => new Tags(["bad"]).size);
+const b: any = new Bag(); b.set("a", 1);
+const s: any = new Tags(); s.add("x");
+t("log", () => { console.log(b, s); return 1; });
+t("spread", () => [...b, ...s].join());
+t("json", () => JSON.stringify({ b, s }));
+t("forEach", () => b.forEach(() => {}));
+t("reflect", () => Reflect.get(b, "size") as any);
+t("rhas", () => Reflect.has(b, "get"));
+t("own", () => Reflect.ownKeys(b).length);
+t("m", () => { const g: any = b.get; return g.call(b, "bad"); });

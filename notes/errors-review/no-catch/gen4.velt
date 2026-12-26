@@ -1,0 +1,3 @@
+function* g(o: any): Generator<number> { yield 1; if (o.x > 0) throw new RangeError("r"); o.nope(); yield 2; }
+function sum(): number { let s = 0; for (const x of g({})) s += x; return s; }
+console.log(sum()); console.log("after");

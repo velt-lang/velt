@@ -1,0 +1,1 @@
+let n = 0; const i = setInterval(() => { if (++n === 3) { clearInterval(i); throw new RangeError("iv" + n); } }, 1);

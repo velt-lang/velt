@@ -1,0 +1,2 @@
+const o: any = {};
+try { o.nope(); } finally { console.log("fin"); }

@@ -1,0 +1,3 @@
+function h(a: any): number { if (a.x) throw new RangeError("r"); return a.nope(); }
+function k(a: any): void { try { h(a); } finally { console.log("end"); } }
+k({});

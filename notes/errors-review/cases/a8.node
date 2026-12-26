@@ -1,0 +1,55 @@
+contra caught RangeError: var1
+to void caught RangeError: tovoid
+fewer params caught RangeError: few
+widen ret caught RangeError: widen ret
+meth val caught RangeError: meth1
+obj m caught RangeError: meth2
+lit m caught RangeError: litm3
+rest caught RangeError: rest3
+opt caught RangeError: opt
+opt ok ok 1
+opt as one caught RangeError: opt
+over caught RangeError: over
+over ok ok k
+many caught RangeError: many
+many ok ok 1xtrue2
+rec fns caught RangeError: z26
+big caught RangeError: big1
+big ok ok 2
+signal ok ok 2
+signal caught RangeError: sub3
+deep path caught RangeError: path
+fn map caught RangeError: fm1
+fn map ok ok 4
+getter1 ok 1
+getter2 caught RangeError: getter2
+gen gen caught RangeError: gg
+gen gen ok ok 4,6
+class gen caught RangeError: walk
+class gen of caught RangeError: walk
+wrap rec caught RangeError: wr
+wrap rec ok ok 1
+sort cls caught RangeError: sc
+obj arr caught RangeError: oa
+cond call caught RangeError: cc
+comma caught RangeError: cm
+nullish caught RangeError: nl
+and caught RangeError: and
+while caught RangeError: wh
+dowhile caught RangeError: dw
+tern caught RangeError: tn
+arr lit caught RangeError: al
+obj lit caught RangeError: ol
+idx caught RangeError: ix
+tpl caught RangeError: tp
+typeof caught RangeError: to
+void caught RangeError: vd
+neg caught RangeError: ng
+assign op caught RangeError: ao
+log assign caught RangeError: la
+spread arg caught RangeError: sa
+new arg caught RangeError: na
+throw expr caught RangeError: te
+delete rec caught RangeError: dr
+in caught RangeError: inn
+inst caught RangeError: ins

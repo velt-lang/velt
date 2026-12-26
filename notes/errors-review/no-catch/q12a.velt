@@ -1,0 +1,2 @@
+async function f(o: any): Promise<number> { return o.x; }
+f(null).catch((e: unknown) => { console.log("caught", String(e)); return 1; });

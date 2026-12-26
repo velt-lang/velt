@@ -1,0 +1,2 @@
+async function f(o: any): Promise<number> { return o.nope(); }
+f({}).then(() => console.log("no"), (e: unknown) => console.log("rej", String(e)));

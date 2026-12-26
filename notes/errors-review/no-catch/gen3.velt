@@ -1,0 +1,3 @@
+function* g(o: any): Generator<number> { yield 1; o.nope(); yield 2; }
+try { for (const x of g({})) console.log(x); } catch (e) { console.log("c", String(e)); }
+console.log("after");

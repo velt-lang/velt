@@ -1,0 +1,40 @@
+iface get caught RangeError: get v
+iface set caught RangeError: set w
+iface opassign caught RangeError: set w
+lit get caught RangeError: lit get
+lit f caught RangeError: lit f
+destr get caught RangeError: lit get
+virtual init caught RangeError: field init
+field caught RangeError: field
+ctor cb caught RangeError: cb
+static cb caught RangeError: st
+default caught RangeError: default
+default ok ok 3
+compose caught RangeError: comp2
+compose ok ok 4
+map caught RangeError: map1
+sort caught RangeError: cmp
+reduce caught RangeError: red
+replace caught RangeError: repb
+forEach map caught RangeError: fe21
+late caught RangeError: late
+table caught RangeError: tab
+table ok ok 1
+arr fn caught RangeError: arr
+nested caught Error: out
+fin
+finally over caught RangeError: f1
+finally repl caught RangeError: f3
+finally ret ok won
+catch rethrow caught RangeError: r
+abstract caught RangeError: area
+bound caught RangeError: area
+call caught RangeError: viacall
+apply caught RangeError: viaapply
+opt chain caught RangeError: oc
+f 0
+f 1
+f 2
+labeled caught RangeError: lab
+switch caught RangeError: sw
+case caught RangeError: cs

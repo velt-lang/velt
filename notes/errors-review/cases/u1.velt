@@ -1,0 +1,6 @@
+const t = (n: string, f: () => unknown): void => { try { console.log(n, "ok", String(f())); } catch (e: unknown) { console.log(n, "caught", e instanceof Error ? e.name + ": " + e.message : typeof e + " " + String(e)); } };
+class R { n: string; constructor(n: string) { this.n = n; } [Symbol.dispose](): void { console.log("dispose", this.n); if (this.n === "bad") throw new RangeError("disp"); } }
+t("using", () => { using r = new R("bad"); return 1; });
+t("using ok", () => { using r = new R("fine"); return 1; });
+t("using body", () => { using r = new R("bad"); throw new TypeError("body"); });
+t("using two", () => { using a = new R("a"); using b = new R("b"); throw new TypeError("two"); });

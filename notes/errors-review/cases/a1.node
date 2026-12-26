@@ -1,0 +1,20 @@
+forof iter caught RangeError: next 3
+spread iter caught RangeError: next 2
+destr iter caught RangeError: next 2
+destr iter ok ok 0
+from iter caught RangeError: next 1
+map iter caught RangeError: next 1
+gen forof caught TypeError: gen
+gen spread caught TypeError: gen
+gen fin caught RangeError: fin
+gen fin break caught RangeError: fin
+gen destr caught RangeError: fin
+yield* caught TypeError: gen
+gen next caught TypeError: gen
+gen return caught RangeError: fin
+template caught TypeError: toString
+concat caught TypeError: toString
+join caught TypeError: toString
+json caught SyntaxError: toJSON
+json ok ok {"a":[2]}
+String() caught TypeError: toString

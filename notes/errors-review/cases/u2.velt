@@ -1,0 +1,4 @@
+const wait = (n: number) => new Promise<void>((r) => setTimeout(r, n));
+const show = (e: unknown): string => e instanceof Error ? e.name + ": " + e.message : typeof e + " " + String(e);
+const t = async (n: string, f: () => Promise<unknown>): Promise<void> => { try { console.log(n, "ok", String(await f())); } catch (e: unknown) { console.log(n, "caught", show(e)); } };
+class AR { async [Symbol.asyncDispose](): Promise<void> { await wait(1); throw new RangeError("ad"); } } await t("await using", async () => { await using r = new AR(); return 1; });

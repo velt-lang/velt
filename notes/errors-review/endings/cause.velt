@@ -1,0 +1,1 @@
+try { throw new Error("in"); } catch (e) { throw new TypeError("out", { cause: e }); }

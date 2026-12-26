@@ -1,0 +1,3 @@
+class R { [Symbol.dispose](): void { console.log("disposed"); } }
+function f(o: any): void { using r = new R(); o.nope(); }
+f({});

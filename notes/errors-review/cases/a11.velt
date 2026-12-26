@@ -1,0 +1,30 @@
+//split
+const show = (e: unknown): string => e instanceof Error ? e.name + ": " + e.message : typeof e + " " + String(e);
+const t = (n: string, f: () => unknown): void => { try { console.log(n, "ok", String(f())); } catch (e: unknown) { console.log(n, "caught", show(e)); } };
+const ta = async (n: string, f: () => Promise<unknown>): Promise<void> => { try { console.log(n, "ok", String(await f())); } catch (e: unknown) { console.log(n, "caught", show(e)); } };
+function boom(s: string): number { throw new RangeError(s); }
+class X1 { a = 1; } class X2 { a = 1; } class X3 { a = 1; } class X4 { a = 1; } class X5 { a = 1; } class X6 { a = 1; } class X7 { a = 1; } class X8 { a = 1; } class X9 { a = 1; } class Xa { a = 1; } class Xb { a = 1; } class Xc { a = 1; } class Xd { a = 1; } class Xe { a = 1; }
+type Exec<T> = (r: (v: T) => void, j: (e: unknown) => void) => void;
+const ex1: Exec<X1> = (r, j) => { j(new RangeError("named")); };
+const ex2 = Math.random() < 2 ? ((r: (v: X2) => void, j: (e: unknown) => void) => { j(new RangeError("cond")); }) : ((r: (v: X2) => void) => { r(new X2()); });
+class M3 { m = "m3"; run(r: (v: X3) => void, j: (e: unknown) => void): void { j(new RangeError(this.m)); } } const m3 = new M3();
+await ta("exec calls thrower", () => new Promise<X5>((r) => { boom("inexec"); }));
+await ta("exec nested fn", () => new Promise<X6>((r, j) => { const f = () => { const g = () => j(new RangeError("nest")); g(); }; f(); }));
+const map8 = new Map<number, { r: (v: X8) => void; j: (e: Error) => void }>(); const p8 = new Promise<X8>((r, j) => { map8.set(1, { r, j }); }); map8.get(1)!.j(new RangeError("pending map"));
+await ta("pending map", () => p8);
+let j9: ((e: unknown) => void) | undefined; const p9 = new Promise<X9>((_, j) => { j9 = j; }); j9?.(new RangeError("late var"));
+await ta("late var", () => p9);
+const wr = Promise.withResolvers<Xa>(); const { reject: rja } = wr; rja(new RangeError("wr destr"));
+await ta("wr destr", () => wr.promise);
+class Df<T> { readonly d = Promise.withResolvers<T>(); fail(e: unknown): void { this.d.reject(e); } get p(): Promise<T> { return this.d.promise; } } const dfb = new Df<Xb>(); dfb.fail(new RangeError("df"));
+await ta("df class", () => dfb.p);
+const okOnly = Promise.withResolvers<Xc>(); okOnly.resolve(new Xc());
+await ta("wr ok only", async () => (await okOnly.promise).a);
+function mkw<T>() { return Promise.withResolvers<T>(); } const wd = mkw<Xd>(); wd.reject(new RangeError("mkw"));
+await ta("mkw", () => wd.promise);
+await ta("args exec", () => new Promise<Xe>((...a) => { (a[1] as any)(new RangeError("rest j")); }));
+await ta("race mixed", () => Promise.race([new Promise<X1>(() => {}), new Promise<X2>((_, j) => setTimeout(() => j(new RangeError("rm")), 1))]));
+await ta("all nested", async () => (await Promise.all([Promise.all([Promise.resolve(1)]), Promise.all([new Promise<number>((_, j) => j(new RangeError("an")))])])).length);
+await ta("resolve p", () => Promise.resolve(new Promise<X3>((_, j) => j(new RangeError("rp")))));
+await ta("then returns p", () => Promise.resolve(1).then(() => new Promise<X4>((_, j) => j(new RangeError("trp")))));
+await ta("cond promise", async () => { const p = Math.random() < 2 ? new Promise<X5>((_, j) => j(new RangeError("cp"))) : Promise.resolve(new X5()); return (await p).a; });

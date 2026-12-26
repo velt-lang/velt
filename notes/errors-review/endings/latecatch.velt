@@ -1,0 +1,1 @@
+const p = Promise.reject(new RangeError("lc")); await Promise.resolve(); p.catch(() => console.log("caught")); setTimeout(() => console.log("end"), 5);

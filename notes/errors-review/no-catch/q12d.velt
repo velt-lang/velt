@@ -1,0 +1,3 @@
+const o: any = null;
+function h(): void { try { console.log(o.x); } finally { console.log("end"); } }
+h();

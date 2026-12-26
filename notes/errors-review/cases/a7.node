@@ -1,0 +1,33 @@
+slot ok 1
+slot caught RangeError: h2
+slot caught TypeError: h3 sync
+slot caught TypeError: h4
+ovr caught RangeError: ovr sync
+held caught RangeError: held
+tasks caught RangeError: tsk
+tasks all caught RangeError: tsk
+map all caught RangeError: mapall
+tuple all caught RangeError: tupall
+map get caught SyntaxError: sbad
+chain caught TypeError: re RangeError: ch2
+catch ret ok 7
+fin val ok 3
+fin rej caught RangeError: finrej
+ret async cb caught RangeError: cbp
+retry ok 2
+timeout race caught Error: timeout
+stored rej caught RangeError: sem
+deferred caught string plain text
+deferred ok ok fine
+any all caught RangeError: anyp
+RangeError: aam
+any async m caught RangeError: aas
+ag nested caught RangeError: page
+ag nested ok ok 0,1
+ag next caught RangeError: page
+async iter caught RangeError: src
+listener
+then any caught TypeError: Cannot read properties of undefined (reading 'y')
+allSettled map ok fulfilled,rejected
+agg ok RangeError: g1|string g2
+fn async void caught RangeError: fv

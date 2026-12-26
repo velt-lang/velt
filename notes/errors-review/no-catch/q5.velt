@@ -1,0 +1,1 @@
+Promise.resolve({} as any).then((a: any) => a.nope()).catch(() => console.log("caught"));

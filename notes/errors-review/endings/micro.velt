@@ -1,0 +1,1 @@
+queueMicrotask(() => { throw new RangeError("mt"); }); setTimeout(() => console.log("never"), 30);

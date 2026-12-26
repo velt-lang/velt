@@ -1,0 +1,21 @@
+names ok Error,RangeError,TypeError,Error,Error,Two,Error,Error,Error,AggregateError,SyntaxError
+msgs ok a,b,c,d,e,f,g,h,i,j,k
+strs ok Error: a,RangeError: b,TypeError: c,Error: d,Error: e,Two: f,three!,Error: h,Error: i,AggregateError: j,SyntaxError: k
+tostr ok Error: a,RangeError: b,TypeError: c,Error: d,Error: e,Two: f,three!,Error: h,Error: i,AggregateError: j,SyntaxError: k
+ctor ok Error,RangeError,TypeError,E0,E1,E2,E3,E4,E5,AggregateError,SyntaxError
+ctor eq ok false,true,false,false,false,false,false,false,false,false,false
+k ok ,,,,,,,1,,,
+m2 ok ,,,,,,,,m2i,,
+idx ok a,b,c,d,e,f,g,h,i,j,k
+set ok Xa,Xb,Xc,Xd,Xe,Xf,Xg,Xh,Xi,Xj,Xk
+setname ok N: Xa,N: Xb,N: Xc,N: Xd,N: Xe,N: Xf,three!,N: Xh,N: Xi,N: Xj,N: Xk
+keys ok 1,1,1,1,1,1,1,2,1,1,1
+inst ok true/false/false,true/false/true,true/false/false,true/true/false,true/true/false,true/false/false,true/false/false,true/false/false,true/false/false,true/false/false,true/false/false
+in ok true,true,true,true,true,true,true,true,true,true,true
+json ok {"name":"N"},{"name":"N"},{"name":"N"},{"name":"N"},{"name":"N"},{"name":"N"},{"name":"N"},{"k":1,"name":"N"},{"name":"N"},{"name":"N"},{"name":"N"}
+stack ok string,string,string,string,string,string,string,string,string,string,string
+hi ok b1,b1,t1,b1
+cn ok Bs,Ds,Dt,Du
+vw ok 1/,1/,1/,1/2
+set v ok b5,b5,t5,b5
+miss ok TypeError: x.nope is not a function,TypeError: x.nope is not a function,TypeError: x.nope is not a function,TypeError: x.nope is not a function

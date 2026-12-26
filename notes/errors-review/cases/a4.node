@@ -1,0 +1,75 @@
+unknown string true
+any string true undefined
+re true
+f
+fin true
+plain re true
+unknown object true
+any object true 5
+re true
+f
+fin true
+plain re true
+unknown number true
+any number true undefined
+re true
+f
+fin true
+plain re true
+unknown object true
+any object true undefined
+re true
+f
+fin true
+plain re true
+unknown undefined true
+any undefined true undefined
+re true
+f
+fin true
+plain re true
+unknown boolean true
+any boolean true undefined
+re true
+f
+fin true
+plain re true
+unknown object true
+any object true undefined
+re true
+f
+fin true
+plain re true
+unknown object true
+any object true 7
+re true
+f
+fin true
+plain re true
+a true stringtext
+c true
+s true
+r true
+j true
+a true number5
+c true
+s true
+r true
+j true
+a true RangeError
+c true
+s true
+r true
+j true
+a true MyErr 7
+c true
+s true
+r true
+j true
+1
+g true
+7 in list MyErr
+1 true
+true same RangeError: same
+true 2 str
+TypeError o why

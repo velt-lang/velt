@@ -1,0 +1,3 @@
+function g(a: any): number { try { return a.nope(); } finally { console.log("in"); } }
+function h(a: any): void { try { g(a); } finally { console.log("out"); } }
+h({});

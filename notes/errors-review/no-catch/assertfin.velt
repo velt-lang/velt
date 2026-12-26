@@ -1,0 +1,5 @@
+type Row = { kind: "n"; n: number } | { kind: "s"; s: string } | { kind: "z" };
+type N = { kind: "s"; s: string } | { kind: "z" };
+function f(r: Row): string { try { const x = r as N; return x.kind; } finally { console.log("fin"); } }
+const rows: Row[] = [{ kind: "n", n: 1 }];
+console.log(f(rows[0]));

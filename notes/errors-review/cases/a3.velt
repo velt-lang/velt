@@ -1,0 +1,24 @@
+const wait = (n: number) => new Promise<void>((r) => setTimeout(r, n));
+const show = (e: unknown): string => e instanceof Error ? e.name + ": " + e.message : typeof e + " " + String(e);
+const t = async (n: string, f: () => Promise<unknown>): Promise<void> => { try { console.log(n, "ok", String(await f())); } catch (e: unknown) { console.log(n, "caught", show(e)); } };
+async function bad(s: string): Promise<number> { await wait(1); throw new RangeError(s); }
+async function good(): Promise<number> { await wait(1); return 1; }
+function nowBad(s: string): Promise<number> { throw new TypeError(s); }
+await t("await", () => bad("a")); await t("sync throw", () => nowBad("s")); await t("cond", async () => await (Math.random() < 2 ? bad("c") : good()));
+await t("all", () => Promise.all([good(), bad("all")])); await t("race", () => Promise.race([bad("race"), wait(50).then(() => 1)])); await t("any ok", () => Promise.any([bad("x"), good()])); await t("any bad", () => Promise.any([bad("x"), bad("y")]));
+await t("settled", async () => (await Promise.allSettled([bad("st"), good()])).map((r) => r.status === "rejected" ? show(r.reason) : r.value).join());
+await t("then", () => good().then((x) => { throw new RangeError("then" + x); })); await t("then ok", () => good().then((x) => x + 1)); await t("catch m", () => bad("cm").catch((e: unknown) => show(e))); await t("then2", () => bad("t2").then(() => 1, (e: unknown) => show(e)));
+await t("finally m", () => bad("fm").finally(() => { console.log("fin"); })); await t("finally thr", () => good().finally(() => { throw new SyntaxError("fin"); }));
+await t("new P", () => new Promise<number>((_, rej) => { rej(new RangeError("rej")); })); await t("new P throw", () => new Promise<number>((r) => { throw new RangeError("exec"); })); await t("late rej", () => new Promise<number>((_, rej) => { setTimeout(() => rej(new RangeError("late")), 1); }));
+await t("Promise.reject", () => Promise.reject(new TypeError("pr"))); const ps: Promise<number>[] = [good(), bad("arr")]; await t("arr", async () => { let s = 0; for (const p of ps) s += await p; return s; });
+const { promise, reject } = Promise.withResolvers<string>(); setTimeout(() => reject(new RangeError("wr")), 1); await t("withResolvers", () => promise);
+class Q { p: Promise<number>; constructor() { this.p = bad("field"); } } await t("field p", () => new Q().p);
+interface Svc { run(): Promise<number>; } class S1 implements Svc { run(): Promise<number> { return bad("svc"); } } class S2 implements Svc { async run(): Promise<number> { throw new RangeError("svc2"); } } class S3 implements Svc { run(): Promise<number> { throw new RangeError("svc3"); } }
+for (const s of [new S1(), new S2(), new S3()] as Svc[]) await t("svc", () => s.run());
+async function* ag(n: number): AsyncGenerator<number> { try { yield 1; await wait(1); if (n) throw new RangeError("ag"); yield 2; } finally { console.log("ag fin"); } }
+await t("for await", async () => { let s = 0; for await (const x of ag(1)) s += x; return s; }); await t("for await ok", async () => { let s = 0; for await (const x of ag(0)) s += x; return s; }); await t("for await arr", async () => { let s = 0; for await (const x of [good(), bad("faa")]) s += x; return s; });
+await t("ag brk", async () => { for await (const x of ag(1)) return x; return 0; });
+
+await t("nested", async () => { try { await bad("n1"); } catch (e) { throw new Error("n2", { cause: e }); } return 0; }); await t("fin aw", async () => { try { return await bad("fa"); } finally { await wait(1); console.log("f"); } });
+queueMicrotask(() => console.log("micro")); const f: any = bad; await t("any call", async () => await f("viaany")); await t("Promise.try", () => Promise.resolve().then(() => bad("res")));
+const cache = new Map<string, Promise<number>>(); cache.set("k", bad("cached")); await t("map p", () => cache.get("k")!); await t("map p 2", () => cache.get("k")!);

@@ -1,0 +1,4 @@
+function g(a: any): number { return a.nope(); }
+async function f(): Promise<number> { return g({}); }
+if (Date.now() < 0) { try { g({}); } catch { console.log("x"); } }
+f().then(() => {}, () => console.log("caught"));

@@ -1,0 +1,3 @@
+const w = (f: () => number): string => { try { return "" + f(); } catch { return "cl"; } };
+function g(a: any): number { return a.nope(); }
+console.log(w(() => g({})));

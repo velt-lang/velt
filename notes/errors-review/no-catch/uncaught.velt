@@ -1,0 +1,4 @@
+const o: any = {};
+console.log("a");
+o.nope();
+console.log("b");

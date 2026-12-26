@@ -1,0 +1,4 @@
+const a: any = undefined;
+function g(): number { return a(); }
+async function f(): Promise<number> { return g(); }
+f().then(() => {}, (e: unknown) => console.log("caught", String(e)));

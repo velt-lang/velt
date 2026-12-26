@@ -1,0 +1,22 @@
+//split
+const show = (e: unknown): string => e instanceof Error ? e.name + ": " + e.message : typeof e + " " + String(e);
+const t = (n: string, f: () => unknown): void => { try { console.log(n, "ok", String(f())); } catch (e: unknown) { console.log(n, "caught", show(e)); } };
+const ta = async (n: string, f: () => Promise<unknown>): Promise<void> => { try { console.log(n, "ok", String(await f())); } catch (e: unknown) { console.log(n, "caught", show(e)); } };
+function boom(s: string): number { throw new RangeError(s); }
+class Tp { [Symbol.toPrimitive](h: string): number | string { return boom("prim " + h); } } const tp: any = new Tp();
+t("prim tpl", () => `${tp}`);
+t("prim num", () => +tp);
+t("prim add", () => tp + 1);
+t("prim cmp", () => tp < 1);
+t("prim String", () => String(tp));
+t("prim eq", () => tp == "a");
+t("prim typed", () => `${new Tp()}`);
+class Cl { #f: () => void; constructor(f: () => void) { this.#f = f; } go(): void { this.#f(); } } t("priv fn", () => { new Cl(() => { boom("pf"); }).go(); return 0; });
+class Lz { static #v: number | null = null; static get v(): number { return Lz.#v ??= boom("lzs"); } } t("static get", () => Lz.v);
+class Ab { static { try { boom("sblk"); } catch (e) { console.log("static caught", String(e)); } } } t("static blk", () => String(new Ab() instanceof Ab));
+interface Lg { log(s: string): void; } class L1 implements Lg { log(s: string): void {} } class L2 implements Lg { log(s: string): void { boom("log" + s); } } t("void slots", () => { for (const l of [new L1(), new L2()] as Lg[]) l.log("x"); return 0; });
+const deb = (f: (...a: number[]) => void) => (...a: number[]) => { f(...a); };
+const ob = { items: [3, 1], cmp(a: number, b: number): number { return boom("cmpm"); }, run(): number { return this.items.sort((a, b) => this.cmp(a, b)).length; } };
+t("this in cb", () => ob.run());
+await ta("async cb in map", async () => { for (const f of [1, 2].map((x) => async () => { if (x === 2) boom("acm"); return x; })) await f(); return 0; });
+await ta("scoped", async () => { const run = async <T,>(f: () => Promise<T>): Promise<T> => { try { return await f(); } finally { console.log("scope end"); } }; return run(async () => run(async () => boom("scoped"))); });

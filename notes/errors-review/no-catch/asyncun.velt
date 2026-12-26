@@ -1,0 +1,2 @@
+async function f(o: any): Promise<void> { try { await null; o.nope(); } finally { console.log("af"); } }
+await f({});

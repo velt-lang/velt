@@ -1,0 +1,65 @@
+arr toString caught TypeError: toString
+arr tpl caught TypeError: toString
+arr concat caught TypeError: toString
+nested join caught TypeError: toString
+any arr join caught TypeError: toString
+any arr str caught TypeError: toString
+Number caught RangeError: valueOf
+unary caught RangeError: valueOf
+isNaN caught RangeError: valueOf
+Math.max caught RangeError: valueOf
+parseInt caught TypeError: toString
+parseFloat caught TypeError: toString
+enc caught TypeError: toString
+mul caught RangeError: valueOf
+lt caught RangeError: valueOf
+eq caught RangeError: valueOf
+bitor caught RangeError: valueOf
+inc caught RangeError: valueOf
+date caught RangeError: valueOf
+concat m caught TypeError: toString
+includes caught TypeError: toString
+padStart caught RangeError: valueOf
+repeat any caught RangeError: valueOf
+new Error caught TypeError: toString
+Symbol caught TypeError: toString
+join sep caught TypeError: toString
+slice caught RangeError: valueOf
+charAt caught RangeError: valueOf
+split caught TypeError: toString
+replace w caught TypeError: toString
+at caught RangeError: valueOf
+fixed caught RangeError: valueOf
+assign get caught RangeError: ga
+values caught RangeError: ga
+entries caught RangeError: ga
+rest caught RangeError: ga
+spread caught RangeError: ga
+keys ok ok a,z
+json caught RangeError: ga
+refl get caught RangeError: ga
+refl set caught RangeError: set4
+hasOwn ok true
+in ok true
+destr dflt caught RangeError: ga
+opt chain caught RangeError: ga
+fromEntries ok 1
+json nested caught RangeError: tj
+json any caught RangeError: tj
+json map caught RangeError: tj
+err toString caught RangeError: ets
+err msg get caught RangeError: info
+{ v: P { x: 1 } }
+console ok 0
+map key str caught TypeError: toString
+Array.isArray ok false
+arr includes ok true
+indexOf ok 0
+flat ok 1
+fill caught RangeError: fill
+Array.of caught RangeError: of
+localeCompare caught TypeError: toString
+test caught TypeError: toString
+startsWith caught TypeError: toString
+Boolean ok true
+typed set caught RangeError: tset

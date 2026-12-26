@@ -1,0 +1,40 @@
+await caught RangeError: a
+sync throw caught TypeError: s
+cond caught RangeError: c
+all caught RangeError: all
+race caught RangeError: race
+any ok ok 1
+any bad caught AggregateError: All promises were rejected
+settled ok RangeError: st,1
+then caught RangeError: then1
+then ok ok 2
+catch m ok RangeError: cm
+then2 ok RangeError: t2
+fin
+finally m caught RangeError: fm
+finally thr caught SyntaxError: fin
+new P caught RangeError: rej
+new P throw caught RangeError: exec
+late rej caught RangeError: late
+Promise.reject caught TypeError: pr
+arr caught RangeError: arr
+withResolvers caught RangeError: wr
+field p caught RangeError: field
+svc caught RangeError: svc
+svc caught RangeError: svc2
+svc caught RangeError: svc3
+ag fin
+for await caught RangeError: ag
+ag fin
+for await ok ok 3
+for await arr caught RangeError: faa
+ag fin
+ag brk ok 1
+nested caught Error: n2
+f
+fin aw caught RangeError: fa
+micro
+any call caught RangeError: viaany
+Promise.try caught RangeError: res
+map p caught RangeError: cached
+map p 2 caught RangeError: cached

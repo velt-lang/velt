@@ -1,0 +1,1 @@
+async function f(): Promise<void> { throw new RangeError("rj"); } f(); console.log("after");
