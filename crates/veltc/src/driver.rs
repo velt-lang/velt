@@ -181,6 +181,14 @@ pub struct Session {
     pub kept: Option<velt_sema::KeptCheck>,
     /// Why a warm reload (`compile_for_jit_warm`) needs the cold front end.
     pub warm_refused: Option<String>,
+    /// `velt dev`: the closures of the version before this one, whose numbers this one's keep
+    /// (`velt_sema::ClosureNames`); empty for the first.
+    pub closures_before: Option<std::sync::Arc<velt_sema::ClosureNames>>,
+    /// The save changed literals alone: each closure is the one in its place. For a cold build that a
+    /// warm one is compared with.
+    pub closures_in_place: bool,
+    /// Those of this version, once checked.
+    pub closures: Option<std::sync::Arc<velt_sema::ClosureNames>>,
     /// `velt dev`: keep the lowering of a JIT build ([`Session::kept_lowering`]).
     pub keep_lowering: bool,
     /// The kept lowering (velt_vir `KeptLowering`): a warm reload lowers its edited files into
@@ -409,9 +417,10 @@ fn lower_checked(
     sess: &mut Session,
     opts: &BuildOptions,
     dest: VirFor,
-    checked: hir::Program,
+    mut checked: hir::Program,
     refused: Option<&mut Option<String>>,
 ) -> Result<vir::Program, BuildError> {
+    warm::number_closures(sess, &mut checked);
     warm::summarize(sess, &checked);
     let mut hir = memory::Noted::new(Some(Box::new(checked)), "hir freed", &sess.lifetimes);
 
