@@ -2,6 +2,7 @@
 // whose type says that it is a function it is a copy, as documented, whatever else the value holds;
 // one reached through an `any` or `unknown` is reported while the maker still has the variable, as
 // JavaScript would show each change on both sides.
+// requires: unwinding
 import { catchPanic } from "velt/task";
 
 type Tagged = { f: () => number; tag: unknown };
