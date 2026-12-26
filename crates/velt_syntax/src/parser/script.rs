@@ -112,7 +112,7 @@ impl Parser<'_> {
         rest.push(Item {
             kind: ItemKind::Function(FnDecl {
                 sig,
-                body: Block { stmts: body, span },
+                body: Block { stmts: body, span }.into(),
                 overloads: vec![],
             }),
             exported: false,

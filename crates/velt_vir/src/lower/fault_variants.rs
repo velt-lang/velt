@@ -35,7 +35,7 @@ impl FnLower<'_, '_> {
             Some(f) => self.cx.std_hook_live(f.variant)?,
             None => self.cx.std_hook_if_loaded(fault_variant(name)?)?,
         };
-        let throws = self.cx.call_sig(self.cx.fn_def(v)).1?;
+        let throws = self.cx.call_sig(v, targs).1?;
         let refuses = velt_common::std_hooks::refused_trap(name).is_some();
         let leaves = || self.leaves_with_faults().filter(|_| refuses);
         let to = self.innermost_catch().unwrap_or_else(leaves)?;
@@ -51,11 +51,11 @@ impl FnLower<'_, '_> {
         if !self.user_body || self.dead() {
             return false;
         }
-        let Some(to) = self.innermost_catch().unwrap_or(self.throws) else {
+        let Some((_, te)) = self.type_error_def() else {
             return false;
         };
-        self.type_error_def()
-            .is_some_and(|(_, te)| self.takes_error(to, te))
+        let to = (self.innermost_catch()).unwrap_or_else(|| self.may_leave(Some(te)));
+        to.is_some_and(|to| self.takes_error(to, te))
     }
 
     /// The error type of the innermost `catch` of this function around this point (`finally`

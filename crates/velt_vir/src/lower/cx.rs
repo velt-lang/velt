@@ -6,6 +6,14 @@ use super::*;
 /// Program-level lowering state.
 pub(super) struct Cx<'h> {
     pub(super) hir: Whole<'h>,
+    /// Which functions and function types throw (can_throw/), once asked, and the instances asked.
+    pub(super) can_throw: Option<std::rc::Rc<super::can_throw::CanThrow>>,
+    /// The functions lowering found an error to leave that the answers said throw nothing, and
+    /// those of the passes before, which the answers count (`FnLower::own_error`).
+    pub(super) missed: std::collections::BTreeSet<DefId>,
+    pub(super) counted_missed: std::collections::BTreeSet<DefId>,
+    pub(super) answered_shapes: super::can_throw::AnsweredShapes,
+    pub(super) instances_throw: FxHashMap<(DefId, Vec<TyId>), bool>,
     /// The prelude's `Proxy` class type, once looked up (proxy_throws.rs).
     pub(super) prelude_proxy: Option<Option<TyId>>,
     /// The prelude's `Proxy.__view` (any_view.rs), once looked up.
@@ -101,11 +109,15 @@ pub(super) struct Cx<'h> {
     pub(super) may_sketch: bool,
     /// The functions built as their calls alone since then (`VELT_LOWER_PROFILE`).
     pub(super) sketched: usize,
-    /// Record where the values of each type are made (boxing/cycles_sites.rs), for the cycle
-    /// report of `VELT_DEBUG_COUNTED` and the `perf/cycle-capable` lint. The other facts the
-    /// cycle analysis reads (closure environments by key, interface tables, generator states)
+    /// Who got an answer in this pass that turned since (late_answers.rs).
+    pub(super) late: super::late_answers::Late,
+    /// The pass works the cycle-capable set out (boxing/cycles.rs). The facts the
+    /// analysis reads (closure environments by key, interface tables, generator states)
     /// are recorded in every pass (`Boxing::cycles`).
     pub(super) cycle_facts: bool,
+    /// Record where the values of each type are made (boxing/cycles_sites.rs): the cycle report of
+    /// `VELT_DEBUG_COUNTED` or the `perf/cycle-capable` lint is asked for.
+    pub(super) report_sites: bool,
     /// The program has loaded the prelude's `Proxy`: it may make proxies.
     pub(super) proxy_loaded: bool,
     /// The functions of this facts-only pass whose view loops are left to version once the
@@ -211,17 +223,19 @@ pub(super) struct Cx<'h> {
     /// Class tables and the glue slots code dispatches (glue/slot_uses.rs).
     pub(super) glue_slots: glue::GlueSlots,
     /// Line tables when lowering with a source map (`lower_with`).
-    pub(super) locs: Option<srcloc::LocMap>,
+    pub(super) locs: Option<std::rc::Rc<srcloc::LocMap>>,
     /// Debug types of source variables (`LowerOptions::debug_info`, debug_vars.rs).
     pub(super) debug: Option<debug_vars::DebugTypes>,
-    /// Memoized `tracks_caller` answers.
-    pub(super) tracked: FxHashMap<DefId, bool>,
+    /// `LowerOptions::debug_std`.
+    pub(super) debug_std: bool,
+    /// The functions whose calls don't report their call site (`tracks_caller`).
+    pub(super) untracked: cyclic::Cyclic<DefId>,
     /// HIR nodes of the standard-library functions `tracks_caller` scanned (track_caller.rs).
     pub(super) tracked_size: FxHashMap<DefId, usize>,
     /// Memoized `quiet` answers, per level (quiet.rs).
-    pub(super) quiet: FxHashMap<(DefId, quiet::Quiet), bool>,
-    /// Memoized `returns_lazy` answers (async_fn/lazy_return.rs).
-    pub(super) lazy_returns: FxHashMap<DefId, bool>,
+    pub(super) quiet: cyclic::Cyclic<(DefId, quiet::Quiet)>,
+    /// The functions that return no promise unstarted (`returns_lazy`, async_fn/lazy_return.rs).
+    pub(super) started_returns: cyclic::Cyclic<DefId>,
     /// Memoized `lazy_hands` answers (async_fn/hand.rs).
     pub(super) lazy_hands: FxHashMap<DefId, u32>,
     /// The fields written after their object was made, once asked (replaceable.rs).
@@ -239,7 +253,7 @@ pub(super) struct Cx<'h> {
     /// question outside of any (kept_answers.rs `Cx::note_reader`).
     pub(super) readers: FxHashMap<kept::About, FxHashSet<Option<FuncId>>>,
     /// Whether each tuple a function returns is one it just made, once asked (plain_tuples.rs).
-    pub(super) plain_returns: FxHashMap<DefId, bool>,
+    pub(super) plain_returns: cyclic::Cyclic<DefId>,
     /// Whether a function returns nothing but tuple literals, once asked (apart_returns.rs).
     pub(super) literal_returns: FxHashMap<DefId, bool>,
     /// Direct callees asked about, by `replaceable::CalleeId`.
@@ -307,6 +321,8 @@ pub(super) struct Cx<'h> {
     pub(super) anon: types::AnonShapes,
     /// The value types whose promises all reject with `any` (promise_payloads.rs).
     pub(super) rejecting: super::promise_payloads::Rejecting,
+    /// What things are called when functions ask about them, once asked for (names.rs).
+    pub(super) names: std::cell::OnceCell<names::Names<'h>>,
     /// The types spelled for symbols (type_spelling.rs).
     pub(super) spellings: super::type_spelling::Spellings,
     /// `hir::Program::generated` by work items' canonical type arguments (made on first use).

@@ -10,6 +10,7 @@
 //! literal throws, which `JSON.stringify` reads (one of a class is no own member, so it isn't
 //! read).
 
+use crate::units::asked::Question;
 use velt_common::Span;
 use velt_syntax::{ast, visit};
 
@@ -197,11 +198,11 @@ impl FnCx<'_, '_> {
         if !self.proxy_errors_count() {
             return;
         }
-        let own = self.program_facts() & (OWN_JSON_THROWS | OWN_GETTER_THROWS);
+        let own = self.program_facts(OWN_JSON_THROWS | OWN_GETTER_THROWS);
         if own != 0 && (targs.first()).is_none_or(|&t| self.may_run_own(t, own)) {
             if let Some(any) = self.any_ty() {
                 self.cx.fn_sites.proxy_fields = true;
-                self.proxy_field_spans.insert(span);
+                self.note_throwing(span);
                 self.throw_src(ThrowSrc::Direct(any, span));
                 return;
             }
@@ -211,7 +212,7 @@ impl FnCx<'_, '_> {
             return;
         }
         self.cx.fn_sites.proxy_fields = true;
-        self.proxy_field_spans.insert(span);
+        self.note_throwing(span);
         for m in methods {
             // What one of a generic class throws doesn't say which instance it is of.
             let n = self.cx.fn_info(m).generics.len();
@@ -223,12 +224,17 @@ impl FnCx<'_, '_> {
     /// The `toJSON` methods of the program's own classes that may throw. Every call of
     /// `JSON.stringify` asks, so only the definitions made since the last one are looked at.
     fn throwing_to_json(&mut self) -> Vec<DefId> {
-        let reads = self.program_facts() & GETTER_THROWS != 0;
+        let reads = self.program_facts(GETTER_THROWS) != 0;
+        self.cx.ask(Question::ToJson);
         let (seen, mut found) = std::mem::take(&mut self.cx.throwing_to_json);
         let end = self.cx.info.len();
-        // (A check by units: the app's definitions follow std's.)
-        let from = seen.max(self.cx.unit_base as usize);
-        for i in from..end {
+        let new: Vec<usize> = match seen {
+            0 => (self.cx.types_asked(Question::ToJson).iter())
+                .map(|d| d.0 as usize)
+                .collect(),
+            _ => (seen..end).collect(),
+        };
+        for i in new {
             let Some(m) = self.own_to_json(i) else {
                 continue;
             };

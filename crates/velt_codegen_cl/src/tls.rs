@@ -13,7 +13,7 @@
 
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, types, AbiParam, InstBuilder, MemFlags, UserFuncName};
-use cranelift_codegen::isa::CallConv;
+use cranelift_codegen::isa::{CallConv, TargetIsa};
 use cranelift_codegen::settings::TlsModel;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module};
@@ -24,8 +24,8 @@ use velt_vir::tls::TlsCall;
 use crate::CodegenResult;
 
 /// Whether `module`'s ISA has thread-local storage (only object modules set a `tls_model`).
-pub(crate) fn native<M: Module>(module: &M) -> bool {
-    module.isa().flags().tls_model() != TlsModel::None
+pub(crate) fn native(isa: &dyn TargetIsa) -> bool {
+    isa.flags().tls_model() != TlsModel::None
 }
 
 /// The thread-local data object of `call`'s constant, declared and defined on first use.
