@@ -156,7 +156,7 @@ const KNOWN: &[(&str, Kind)] = &[
     // Layouts come in another order with variables (#2602).
     (
         "golden/lang/any_to_iface_literal_union.velt",
-        Kind::Vir("option"),
+        Kind::Vir("<any as () => any>::{closure#0} env"),
     ),
     // Record operations of a proxy with a `get` trap that throws an `Error` and an `ownKeys` trap
     // that throws a `TypeError`, in functions stored as types written without `throws`, which take
@@ -300,7 +300,6 @@ const KNOWN: &[(&str, Kind)] = &[
     ),
     // The same VIR, a round later.
     ("golden/lang/any_held_promises_forms.velt", Kind::Rounds),
-    ("golden/lang/field_init_rejects.velt", Kind::Rounds),
     // The same VIR and output, a round later.
     (
         "golden/bugs/lower_adapted_closure_kept.velt",
