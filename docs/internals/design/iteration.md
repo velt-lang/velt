@@ -241,7 +241,9 @@ function* range(n: i64): Generator<i64> {
   throws it where it is left, also through any number of `yield*`; a loop left by an error,
   one given to `throw()` too, keeps that error. A generator that is only dropped has nobody to
   give it to: the error is uncaught, as one that the `[Symbol.dispose]()` of any dropped object
-  throws, whatever `try` is around the drop. (JavaScript runs nothing of a dropped generator.)
+  throws, whatever `try` is around the drop, and also while another error is on its way out: the
+  dropped one's is then the one reported. (JavaScript runs nothing of a dropped generator, so a
+  program that lets such a generator go works there and ends here.)
 - While the body runs the tag is `GEN_RUNNING`; resuming or closing the generator from its own
   body panics with `generator is already running` (JavaScript throws a `TypeError`). The body
   cannot free its own state by dropping the last reference to its generator: a call's receiver
