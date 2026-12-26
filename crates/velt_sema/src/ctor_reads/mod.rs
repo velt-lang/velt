@@ -76,6 +76,8 @@ fn is_this(e: &Expr, this: LocalId) -> bool {
 pub(crate) fn check(cx: &mut Ctx) {
     let calls = std::mem::take(&mut cx.ctor_this_calls);
     let mut marked: Vec<(DefId, u32)> = vec![];
+    // The classes that extend another, looked for once.
+    let mut derived: Option<Vec<DefId>> = None;
     for call in calls {
         let Target::Ctor(_) = call.target else {
             continue;
@@ -86,7 +88,8 @@ pub(crate) fn check(cx: &mut Ctx) {
             }
         }
         if call.escapes {
-            for (sub, fields) in subclass_fields(cx, call.class) {
+            let derived = derived.get_or_insert_with(|| derived_classes(cx));
+            for (sub, fields) in subclass_fields(cx, call.class, derived) {
                 marked.extend(fields.into_iter().map(|f| (sub, f)));
             }
         }
@@ -95,10 +98,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         return;
     }
     // Each class's subclasses, which hold its fields at the same indexes.
-    let classes: Vec<DefId> = (0..cx.defs.len() as u32)
-        .map(DefId)
-        .filter(|&d| cx.adt(d).is_some_and(|a| a.base.is_some()))
-        .collect();
+    let classes = derived.unwrap_or_else(|| derived_classes(cx));
     for (class, f) in marked {
         cx.unset_fields.insert((class, f));
         for &sub in &classes {
@@ -109,16 +109,24 @@ pub(crate) fn check(cx: &mut Ctx) {
     }
 }
 
-/// Is `d` a (transitive) subclass of `of`?
-/// The own fields of each subclass of `class` that hold no value before they are assigned.
-fn subclass_fields(cx: &Ctx, class: DefId) -> Vec<(DefId, Vec<u32>)> {
+/// The classes that extend another, in definition order: by units, std's of the modules the program
+/// loads, as a whole-program check has them (reading another decodes it).
+fn derived_classes(cx: &Ctx) -> Vec<DefId> {
+    (crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT).into_iter())
+        .map(|i| DefId(i as u32))
+        .filter(|&d| cx.adt(d).is_some_and(|a| a.base.is_some()))
+        .collect()
+}
+
+/// The own fields of each of the classes `derived` that extends `class` ([`is_subclass`]) that hold
+/// no value before they are assigned.
+fn subclass_fields(cx: &Ctx, class: DefId, derived: &[DefId]) -> Vec<(DefId, Vec<u32>)> {
     let mut out = vec![];
-    for i in 0..cx.defs.len() {
-        let sub = DefId(i as u32);
-        let Some(a) = cx.adt(sub) else { continue };
-        if a.base.is_none() || !is_subclass(cx, sub, class) {
+    for &sub in derived {
+        if !is_subclass(cx, sub, class) {
             continue;
         }
+        let Some(a) = cx.adt(sub) else { continue };
         let fields: Vec<u32> = (a.own_fields_start..a.fields.len())
             .map(|f| f as u32)
             .filter(|&f| holds_no_value(cx, sub, f))
@@ -130,6 +138,7 @@ fn subclass_fields(cx: &Ctx, class: DefId) -> Vec<(DefId, Vec<u32>)> {
     out
 }
 
+/// Is `d` a (transitive) subclass of `of`?
 fn is_subclass(cx: &Ctx, d: DefId, of: DefId) -> bool {
     let mut cur = d;
     for _ in 0..64 {
