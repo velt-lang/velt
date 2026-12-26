@@ -105,7 +105,7 @@ fn signed_bound(
         }
         last_def(stmts, l.local, at)
     };
-    let (sign_at, Rvalue::Binary(test, Operand::Copy(ys), Operand::Const(Const::Int(0), Ty::I64))) =
+    let (sign_at, Rvalue::Binary(test, Operand::Copy(ys), Operand::Const(Const::ZERO, Ty::I64))) =
         def(p)?
     else {
         return None;

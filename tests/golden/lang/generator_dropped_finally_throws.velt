@@ -1,0 +1,21 @@
+// A generator dropped at a `yield` runs its `finally` blocks; an error thrown there is uncaught, as
+// one that the `[Symbol.dispose]()` of a dropped object throws: no `try` around the drop takes it.
+// (Node runs nothing of a dropped generator.)
+function* g(): Generator<number> {
+  try {
+    yield 1;
+  } finally {
+    console.log("finally");
+    throw new RangeError("dropped");
+  }
+}
+function start(): number {
+  const it = g();
+  return it.next().value ?? 0;
+}
+try {
+  console.log(start());
+} catch (e) {
+  console.log("not here");
+}
+console.log("not reached");

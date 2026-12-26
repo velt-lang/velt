@@ -1,0 +1,47 @@
+// A handler that is only called where it is made never gets to a worker (#5224): it may change what
+// it captured, though another function of its type is installed.
+import { installOnWorkers } from "velt/task";
+
+type Handler = (n: number) => Promise<string>;
+type Middleware = (next: Handler) => Handler;
+
+const tried: string[] = [];
+
+function wrap(name: string, onCall: (n: number) => string): Middleware {
+  return (next: Handler): Handler => async (n: number): Promise<string> => {
+    return `${name}${onCall(n)}[${await next(n)}]`;
+  };
+}
+
+class App {
+  route: Handler = async (n: number): Promise<string> => `none ${n}`;
+
+  handler(): Handler {
+    return this.route;
+  }
+}
+
+async function main() {
+  const app = new App();
+  app.route = async (n: number): Promise<string> => `app ${n}`;
+  const inst = installOnWorkers(app.handler());
+
+  let calls = 0;
+  const seen: number[] = [];
+  const h: Handler = async (n: number): Promise<string> => {
+    calls++;
+    seen.push(n);
+    return `here ${n}`;
+  };
+  for (const name of ["a", "b"]) {
+    tried.push(await wrap(name, (n) => `${n + 1}`)(h)(calls));
+  }
+  const both = [h, wrap("c", (n) => "")(h)];
+  for (const f of both) {
+    tried.push(await f(7));
+  }
+  console.log(calls, seen, tried);
+  console.log(await inst.spawnOn(0, async (f: Handler): Promise<string> => await f(2)));
+}
+
+main();

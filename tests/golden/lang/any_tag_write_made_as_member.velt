@@ -1,0 +1,17 @@
+// An object literal made as a member of a union has a field for that member's tag alone: a write of
+// another through `any` can't be held, and stops where it is made, with what to do instead (#7010).
+type On = { st: "on"; n: number };
+type Off = { st: "off"; n: number };
+type S = On | Off;
+
+const s: S = { st: "off", n: 0 };
+const a: any = s;
+a.n = 5;
+a.st = "off";
+console.log(s.st, s.n);
+const wide: { st: "on" | "off"; n: number } = { st: "off", n: 0 };
+const u = (wide as any) as S;
+wide.st = "on";
+console.log(u.st, u.n);
+a.st = "on";
+console.log("not here");

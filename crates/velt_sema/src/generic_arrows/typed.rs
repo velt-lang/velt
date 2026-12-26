@@ -518,7 +518,7 @@ fn decl(
             this_param: None,
             span,
         },
-        body,
+        body: body.into(),
         overloads: vec![],
     }
 }

@@ -59,12 +59,12 @@ impl super::Cx<'_> {
                 let Some(mut binds) = self.impl_shape(i, None, cand) else {
                     continue;
                 };
-                let have = &self.hir.imp(i).iface_args;
-                let fits = |k: usize, binds: &mut _| {
-                    (have.get(k)).is_some_and(|&h| self.match_ty(h, iargs[k], binds))
+                let imp = self.hir.imp(i);
+                let mut fits = |k: usize, binds: &mut _| {
+                    (imp.iface_args.get(k)).is_some_and(|&h| self.fits(h, iargs[k], binds))
                 };
-                if !self.hir.extension_impls().contains_key(&i)
-                    && used.iter().all(|&k| fits(k, &mut binds))
+                if used.iter().all(|&k| fits(k, &mut binds))
+                    && !self.hir.extension_impls().contains_key(&i)
                 {
                     return Some(i);
                 }
@@ -82,7 +82,9 @@ impl super::Cx<'_> {
         let impls = self.impls_of(iface);
         (impls.iter()).any(|&i| {
             let imp = self.hir.imp(i);
-            imp.generics == 0 && imp.ty == ty && self.impl_shape(i, Some(iargs), ty).is_some()
+            imp.generics == 0
+                && self.canon(imp.ty) == ty
+                && self.impl_shape(i, Some(iargs), ty).is_some()
         })
     }
 
@@ -118,7 +120,7 @@ impl super::Cx<'_> {
         iargs: Option<&[TyId]>,
         ty: TyId,
     ) -> Option<Fit> {
-        crate::lower::record::answer("ext_impl", (iface, iargs, ty), || {
+        crate::lower::record::answer("ext_impl", (iface, iargs, ty), |_| {
             self.find_ext_impl_for(iface, iargs, ty)
         })
     }
@@ -172,7 +174,27 @@ impl super::Cx<'_> {
         holds.then_some(binds)
     }
 
-    /// Does impl `i` fit `ty` with interface arguments `iargs` (or any), its bounds aside?
+    /// The type arguments of an impl from what its type bound. Where types say nothing of errors
+    /// (`TyTable::one_error`), its parameter for them is in no type: it is that one.
+    pub(super) fn impl_binds(&self, binds: &[Option<TyId>]) -> Vec<TyId> {
+        (binds.iter())
+            .map(|b| {
+                b.or(self.hir.types().one_error)
+                    .unwrap_or_else(|| ice("impl type parameter left unbound"))
+            })
+            .collect()
+    }
+
+    /// `ty` or its nearest base class that impl `i` is for, and the impl's type arguments there.
+    pub(super) fn implementor(&mut self, i: u32, ty: TyId) -> Option<(TyId, Vec<TyId>)> {
+        (self.self_and_bases(ty).into_iter()).find_map(|c| {
+            let binds = self.impl_shape(i, None, c)?;
+            Some((c, self.impl_binds(&binds)))
+        })
+    }
+
+    /// Does impl `i` fit `ty` with interface arguments `iargs` (or any), its bounds aside? The one
+    /// place that says so.
     pub(super) fn impl_shape(
         &mut self,
         i: u32,
@@ -190,8 +212,8 @@ impl super::Cx<'_> {
     }
 
     /// Is the value's type `ty` what is written as `pat`, whose type parameters it binds? A
-    /// value's type is canonical: `pat` may name another definition of the same shape (`Job<T>`
-    /// beside `Job<number>`), and is that type then too.
+    /// value's type is canonical: `pat` may name another definition of the same shape, or say
+    /// that a function throws (can_throw/), and is that type then too.
     fn fits(&mut self, pat: TyId, ty: TyId, binds: &mut Vec<Option<TyId>>) -> bool {
         let before = binds.clone();
         if self.match_ty(pat, ty, binds) {
@@ -272,10 +294,7 @@ impl super::Cx<'_> {
             .get(&i)
             .cloned()
             .unwrap_or_default();
-        let args: Vec<TyId> = binds
-            .iter()
-            .map(|b| b.unwrap_or_else(|| ice("impl type parameter left unbound")))
-            .collect();
+        let args = self.impl_binds(binds);
         (bounds.iter())
             .map(|b| {
                 let bargs = b.args.iter().map(|&a| self.subst(a, &args)).collect();

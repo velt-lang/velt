@@ -73,20 +73,23 @@ pub(crate) fn flatten(
         return (None, vec![], vec![]);
     }
     let globals = global_members(modules);
-    let mut private = vec![];
-    let mut diags = vec![];
-    let out = modules
-        .iter()
-        .map(|m| {
-            let mut p = Private::default();
-            let new = has(m).then(|| {
-                import_conflicts(&m.ast.items, &mut diags);
-                flatten_items(m.ast.items.clone(), &globals, &mut p)
-            });
-            private.push(p);
-            new.map_or_else(|| m.clone(), |items| m.with_items(items))
-        })
+    let work: Vec<_> = (modules.iter().enumerate())
+        .filter(|(_, m)| has(m))
+        .map(|(i, m)| (i, m, crate::kept_scans::Told::new(globals.clone())))
         .collect();
+    let done = crate::kept_scans::map("namespaces", &work, |(_, m, globals)| {
+        let (mut private, mut diags) = (Private::default(), vec![]);
+        import_conflicts(&m.ast.items, &mut diags);
+        let items = flatten_items(m.ast.items.clone(), &globals.told, &mut private);
+        (m.with_items(items), private, diags)
+    });
+    let mut private = vec![Private::default(); modules.len()];
+    let (mut out, mut diags) = (modules.to_vec(), vec![]);
+    for ((i, ..), made) in work.iter().zip(done) {
+        out[*i] = made.0.clone();
+        private[*i] = made.1.clone();
+        diags.extend(made.2.iter().cloned());
+    }
     (Some(out), private, diags)
 }
 
@@ -178,6 +181,10 @@ pub(crate) fn lookup(cx: &Ctx, module: usize, path: &[ast::Ident], at: Span) -> 
     }
     if let Some(item) = cx.scopes[module].items.get(&key) {
         return Some(*item);
+    }
+    // Std's code names none of a program's.
+    if cx.scopes[module].is_std {
+        return None;
     }
     // A member of a global namespace another module declares (every member of a `declare
     // global` namespace is exported from it, so none is private).
@@ -333,7 +340,7 @@ fn flatten_items(
 /// The members of a namespace that a name can mean: types (aliases and interfaces) as the last
 /// segment of a path, namespaces as a leading one; each with the name it is flattened under
 /// (its own, or a block-unique one for an unexported member, [`Blocks::segment`]).
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 struct Members {
     types: FxHashMap<String, String>,
     namespaces: FxHashMap<String, String>,

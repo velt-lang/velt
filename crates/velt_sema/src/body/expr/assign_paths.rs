@@ -416,11 +416,12 @@ impl crate::body::FnCx<'_, '_> {
             (&strip_parens(inner).kind, &p.kind)
         {
             let ty = base.ty;
-            self.note_field_write(ty, prop);
+            self.note_field_write(ty, prop, p.span);
             // A write into what the field holds, not of the field: a frozen object's (Node's
-            // freeze is shallow) is not checked against its mark.
+            // freeze is shallow) is not checked against its mark. Generic code's (`x: T`) counts as
+            // tested: no frozen object is written.
             if let Some(w) = self.cx.object_copies.writes.last_mut() {
-                w.checkable = false;
+                w.checkable = w.ty.is_none();
             }
         }
     }

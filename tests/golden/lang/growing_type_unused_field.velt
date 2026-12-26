@@ -1,0 +1,7 @@
+// A type that would grow without end is no error where only another type's field names it.
+type Grown<X> = { v: X; next: Grown<{ x: X }> | null };
+type Named = Grown<number>;
+interface Holder {
+  held: Named;
+}
+console.log("not used", 1);

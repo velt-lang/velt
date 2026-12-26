@@ -1,0 +1,25 @@
+// A proxy's traps are functions that its type doesn't show: given to a task, one that changes what it
+// captured stops the program, as each side would change a variable of its own.
+type Plain = { side: number };
+
+async function work(x: Plain): Promise<void> {
+  console.log(x.side);
+}
+
+async function main(): Promise<void> {
+  let n = 0;
+  const p: Plain = new Proxy<Plain>(
+    { side: 1 },
+    {
+      get(t, k, r) {
+        n += 1;
+        return Reflect.get(t, k, r);
+      },
+    },
+  );
+  console.log(p.side, n);
+  await spawn(work(p));
+  console.log(p.side, n);
+}
+
+await main();

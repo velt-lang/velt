@@ -454,7 +454,7 @@ impl FnCx<'_, '_> {
         }
         // Only a record can have no prototype, and only where `Object.create(null)` is called:
         // other values never pay for the test.
-        if self.cx.objects.null_proto_records && self.cx.prelude_adt("Record") == Some(c) {
+        if self.cx.has_null_prototypes() && self.cx.prelude_adt("Record") == Some(c) {
             return Some(TextMethod::Record(hint));
         }
         let n = self.cx.adt(c).map_or(0, |a| a.generics.len());
@@ -703,6 +703,12 @@ impl FnCx<'_, '_> {
         self.may_be_object(ret) && !self.may_hold_lock(t, &mut vec![])
     }
 
+    /// May an element of type `t` have a tag that its text is to have (`may_have_tag`), and can it be
+    /// held in an `any`?
+    fn tagged_elem(&mut self, t: TyId) -> bool {
+        self.may_have_tag(t) && !self.may_hold_lock(t, &mut vec![])
+    }
+
     /// May a value of type `t`, what a `valueOf()` or `toString()` gives, be an object or a
     /// primitive? Not told of nothing (`void`), which is no value to look at, nor of a type
     /// parameter's, which an instance's is.
@@ -733,6 +739,7 @@ impl FnCx<'_, '_> {
             let members = self.cx.union_members(core).unwrap_or_default();
             dynamic(self, e)
                 || self.loose_to_string(core)
+                || self.tagged_elem(core)
                 || self.holds_dynamic_depth(e, depth + 1)
                 || (members.into_iter()).any(|m| self.holds_dynamic_depth(m, depth + 1))
         })

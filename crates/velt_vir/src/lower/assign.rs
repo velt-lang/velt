@@ -8,9 +8,8 @@ use velt_sema::hir::{self, LocalId, TyId, TyKind};
 
 use super::array_view::ViewSync;
 use super::array_view_index::Reach;
-use super::operand::proj;
-use super::{cint, unit, FnLower};
-use crate::vir::{Operand, Place, Proj, Rvalue, Ty};
+use super::{unit, FnLower};
+use crate::vir::{Operand, Place, Rvalue, Ty};
 
 impl FnLower<'_, '_> {
     /// `place = value`: evaluate the target's indices, then the new value; drop the old, store.
@@ -27,7 +26,7 @@ impl FnLower<'_, '_> {
         }
         if let hir::ExprKind::Field { base, index, .. } = &place.kind {
             let bty = self.sub(base.ty);
-            if self.cx.proxiable(bty) {
+            if self.cx.trapped_field(bty, *index) {
                 if !self.is_unit_field(bty, *index) {
                     return self.proxy_assign(place, base, *index, value);
                 }
@@ -149,6 +148,8 @@ impl FnLower<'_, '_> {
         let prev = self.enter_span(place.span);
         let at = (Some(i.clone()), Reach::Store(mark), Some(append));
         let iu = i.clone();
+        // What a view's mirror holds for elements it hasn't read (`view_stand_in`).
+        self.view_stored = Some(v.clone());
         let (hdr, p) = match self.view_index_elem(&arr, bty, index, at.0, at.1, at.2) {
             Some(p) => (None, p),
             None => {
@@ -158,6 +159,7 @@ impl FnLower<'_, '_> {
                 (Some(hdr), p)
             }
         };
+        self.view_stored = None;
         self.restore_loc(prev);
         let drops = self.cx.needs_drop(ty);
         let elem = self.elem_ty(bty);
@@ -194,11 +196,7 @@ impl FnLower<'_, '_> {
         // An aggregate element goes through a slot of this path's own (`build_array_append`).
         let vt = self.cx.ty(elem);
         if let Some(ep) = slot {
-            let empty = Place::local(self.temp(vt));
-            for k in 0..3 {
-                let zero = Rvalue::Use(cint(0, Ty::U64));
-                self.assign(proj(&empty, Proj::Field(k)), zero);
-            }
+            let empty = self.empty_text(vt);
             let e = self.addr(empty);
             self.call(crate::vir::Callee::Func(f), vec![a, e], None, false);
             let iu = self.view_index(iu, ity);

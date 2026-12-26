@@ -55,11 +55,15 @@
 //! still holds it or the variable (glue/closure_left.rs).
 
 mod as_error;
+mod body_parts;
 mod call_sites;
 mod callbacks;
+mod carries;
 mod change_messages;
 mod changes;
+mod confined;
 mod containers;
+mod converts;
 mod dyn_fields;
 mod dynamic_classes;
 mod events;
@@ -76,7 +80,10 @@ mod instances;
 mod keyed;
 mod labels;
 mod leftovers;
+mod memo;
 mod module_installs;
+mod named;
+mod passed;
 mod reach;
 mod readers;
 mod record;
@@ -85,8 +92,10 @@ mod rest_branches;
 mod settled;
 mod settles;
 mod share_advice;
+mod shares;
 mod spawned;
 pub(in crate::ownership) mod targets;
+mod traced;
 mod types;
 mod unknown_callees;
 mod untyped_calls;
@@ -99,14 +108,17 @@ mod worker_caught;
 mod worker_held;
 mod worker_implicit;
 mod worker_late;
+mod worker_line;
+mod worker_nested;
 mod worker_places;
 mod worker_roots;
+mod worker_unready;
 mod worker_uses;
 mod worker_writes;
 
 pub(crate) use keyed::components;
 pub(super) use types::subclass_map;
-pub(crate) use types::{subclasses, subclasses_from};
+pub(crate) use types::{subclasses_from, subclasses_now};
 
 use rustc_hash::FxHashMap;
 
@@ -121,6 +133,7 @@ use reports::{report_atomics, report_generators, report_mutated};
 use why::heap_reaches;
 
 pub(crate) use changes::check_crossing_changes;
+pub(crate) use memo::WholeProgram;
 pub(crate) use record::record_changed_captures;
 pub(crate) use spawned::{check_changes_after_handover, check_spawned_changes};
 pub(crate) use worker_roots::app_props;
@@ -151,8 +164,7 @@ pub(crate) struct ValueInstall {
     pub types: Vec<crate::hir::TyId>,
     /// No function the program installs there is known (`installOnWorkers(new App())`).
     pub object: bool,
-    /// The closure of a package's own that is installed there; `types` are those of what it
-    /// captured.
+    /// The closure of a package's own installed there; `types`: of what it captured.
     pub package: Option<crate::hir::DefId>,
 }
 
@@ -165,6 +177,7 @@ pub(crate) fn infer_local_async(cx: &mut Ctx) {
 /// [`infer_local_async`] over the std code the program has.
 fn infer_local_async_walked(cx: &mut Ctx) {
     crate::body::lazy_std::prepare_walk(cx);
+    cx.local_async = WholeProgram::default();
     cx.crossing_callbacks.clear();
     cx.value_installs.clear();
     cx.in_shared.clear();
@@ -177,7 +190,8 @@ fn infer_local_async_walked(cx: &mut Ctx) {
         let held = dynamic_classes::in_dynamic_values(cx, &g, &below);
         cx.note_dynamic_classes(held);
     }
-    let mut p = Propagation::new(cx, &g);
+    let carries = carries::functions(cx, &g, &below);
+    let mut p = Propagation::new(cx, &g, carries);
     p.error_ty = as_error::class(cx);
     for &(n, f, why) in &g.seeds {
         p.set(n, f, why);
@@ -374,6 +388,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
     let (installs, values) = module_installs::named_installs(cx, &g, &p);
     cx.crossing_callbacks.extend(installs);
     cx.value_installs = values;
+    module_installs::labels_in_program(cx);
     let held = worker_held::held(cx, &g, &p.flags, &reported);
     cx.crossing_callbacks.extend(held);
 }
@@ -427,7 +442,8 @@ fn crossing_sync(cx: &mut Ctx, c: DefId, why: Option<Why>) {
 /// at a boundary in the program. What a library runs on other threads has its own check, which
 /// names the call (`callbacks`).
 fn count_through(cx: &mut Ctx, c: DefId, why: Option<Why>) {
-    if why.is_some_and(|w| !w.in_library) {
+    // A finished unit's closure keeps the two apart: the report reads both.
+    if why.is_some_and(|w| !w.in_library) && !cx.is_frozen(c) {
         let info = cx.fn_info_mut(c);
         let through = std::mem::take(&mut info.mutated_through);
         info.mutated_captures.extend(through);
@@ -451,9 +467,7 @@ fn finish(cx: &mut Ctx, c: DefId, local: bool, why: Option<Why>) {
     if local {
         // Already set (std's closures, in a later unit): nothing to write.
         if !shares {
-            if let Some(Def::Fn(f)) = &mut cx.defs[c.0 as usize] {
-                f.shares_captures = true;
-            }
+            cx.raise_shares(c);
         }
         return;
     }
@@ -520,6 +534,9 @@ struct Propagation {
     settlers: FxHashMap<usize, settles::As>,
     /// Those that started to cross along the graph since that looked.
     settlers_grew: Vec<usize>,
+    /// Per node: can a value of its type hold a function ([`carries`])? One that can't takes
+    /// nothing across, wherever it came from.
+    carries: Vec<bool>,
     /// Per node: is it of a package's function? What crosses there crosses in the package.
     packages: Vec<bool>,
     /// What is set now crosses by its type alone.
@@ -527,7 +544,7 @@ struct Propagation {
 }
 
 impl Propagation {
-    fn new(cx: &Ctx, g: &Graph) -> Self {
+    fn new(cx: &Ctx, g: &Graph, carries: Vec<bool>) -> Self {
         // A value of unknown origin that crosses where it is read (`Graph::roots`) and is of a
         // dynamic type holds what was made dynamic.
         let dynamic = (g.roots.iter())
@@ -564,6 +581,7 @@ impl Propagation {
             passed: Default::default(),
             settlers: FxHashMap::default(),
             settlers_grew: vec![],
+            carries,
             packages: (g.nodes.iter())
                 .map(|n| match *n {
                     Node::Local(d, _) | Node::Ret(d) => cx
@@ -583,6 +601,9 @@ impl Propagation {
 
     /// [`Self::set`], or as an error alone (`Why::error`).
     fn put(&mut self, n: usize, f: u8, why: Option<Why>) {
+        if f == CROSSES && !self.carries[n] {
+            return;
+        }
         let why = why.map(|w| Why {
             std: w.std && !self.packages[n],
             ..w
