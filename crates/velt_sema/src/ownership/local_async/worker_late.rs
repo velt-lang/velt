@@ -693,7 +693,7 @@ impl Visit for CallsAt {
 }
 
 /// The program's entry: the root's top-level statements, or its `main`.
-fn entry(cx: &Ctx) -> Option<DefId> {
+pub(super) fn entry(cx: &Ctx) -> Option<DefId> {
     let items = &cx.scopes.get(cx.root)?.items;
     let item = (items.get(velt_syntax::SCRIPT_MAIN)).or_else(|| items.get("main"));
     match item {
