@@ -1,0 +1,88 @@
+// What a program changes after it handed a value over, or of a copy it got, is no error where nothing
+// is lost (#6552, #6553, #6554): the counterpart of errors/changes_after_handover. A channel's message
+// is a copy, so an object or a buffer may be filled again for the next one.
+import { channel } from "velt/sync";
+
+class C {
+  n = 0;
+  queued = false;
+  xs: number[] = [];
+}
+
+async function read(c: C): Promise<number> {
+  await sleep(1);
+  return c.n;
+}
+
+async function first(c: C): Promise<number> {
+  const n = c.n;
+  await sleep(1);
+  return n;
+}
+
+async function main(): Promise<void> {
+  // The task was awaited, reads another field, read it before it waited, or has another object.
+  const a = new C();
+  console.log(await spawn(read(a)));
+  a.n = 1;
+  const b = new C();
+  const t = spawn(read(b));
+  b.queued = true;
+  console.log(await t, b.queued, a.n);
+  const d = new C();
+  const u = spawn(first(d));
+  d.n = 5;
+  console.log(await u, d.n);
+  let e = new C();
+  const w = spawn(read(e));
+  e = new C();
+  e.n = 8;
+  console.log(await w, e.n);
+
+  // One object and one buffer, filled again for each message.
+  const ch = channel<C>(8);
+  const c = new C();
+  for (let i = 0; i < 3; i++) {
+    c.n = i;
+    await ch.send(c);
+  }
+  await ch.send(c);
+  c.queued = true;
+  console.log(c.queued);
+  for (let i = 0; i < 4; i++) {
+    const got = await ch.receive();
+    console.log(got?.n);
+  }
+  const lines = channel<number[]>(8);
+  const buf: number[] = [];
+  for (let i = 0; i < 5; i++) {
+    buf.push(i);
+    if (buf.length === 2) {
+      await lines.send(buf);
+      buf.length = 0;
+    }
+  }
+  if (buf.length > 0) {
+    await lines.send(buf);
+  }
+  for (let i = 0; i < 3; i++) {
+    console.log((await lines.receive())?.join());
+  }
+
+  // The copy a lock gives is the program's to work on.
+  const m = shared(new Mutex(new C()));
+  m.with((v) => {
+    v.xs.push(3, 1, 2);
+  });
+  const xs = m.with((v) => v.xs);
+  xs.sort((x, y) => x - y);
+  console.log(xs.join(), m.with((v) => v.xs.join()));
+  const copy = m.with((v) => v);
+  copy.n = 4;
+  m.with((v) => {
+    v.n = copy.n;
+  });
+  console.log(m.with((v) => v.n));
+}
+
+main();

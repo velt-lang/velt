@@ -134,6 +134,8 @@ pub(crate) struct Assumed {
     pub(crate) literal_unions: Vec<String>,
     /// No `catch` is read as written (`crate::body::expr::catch_as_written`).
     pub(crate) strict_catches: bool,
+    /// No constant is kept for a function that is a part of it (`crate::kept_consts`).
+    pub(crate) no_fn_keeps: bool,
     pub(in super::super) constructs: ConstructSet,
     /// Live from the start: classes of values reported when thrown and not caught, and bodies
     /// that the code those passes make reaches, by `DefId` and name. Each is a collected
@@ -400,6 +402,16 @@ pub(super) fn hook_class(cx: &Ctx, index: usize) -> Option<DefId> {
         Some(crate::ctx::Item::Def(d)) => Some(d),
         _ => None,
     }
+}
+
+/// The body being checked needs hook `index`, which no call in it names (a call lowering makes a
+/// variant of, `range_faults`): marked live ([`mark_hook`]), and kept for the walk of a check by
+/// units, which starts without what was marked before it (`live_units`, #7093).
+pub(crate) fn ask_hook(cx: &mut Ctx, index: usize) {
+    if !cx.lazy.asked_hooks.contains(&index) {
+        cx.lazy.asked_hooks.push(index);
+    }
+    mark_hook(cx, index);
 }
 
 /// Demands hook `index`'s module and marks the hook live: whether it wasn't.
@@ -743,7 +755,7 @@ fn may_view(cx: &Ctx, conversions: &[TyId], into_any: &[(TyId, TyId)]) -> bool {
 crate::units::codec::structs! {
     Assumed {
         frozen, record_views, left_out, made_ifaces, made_rounds, made_off, kept_literals, literal_unions, field_types,
-        strict_catches,
+        strict_catches, no_fn_keeps,
         constructs, defs, record_conversion, tasks, hooks, own, module_state, promises, host_text, views, view_extends, no_views,
         no_fills, literal_views, deleted, record_refusals,
     }

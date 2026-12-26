@@ -68,6 +68,9 @@ pub(crate) struct Ctx<'m> {
     /// (`analysis::analyze_after_phase`), so the program's writes are known: a round it left early
     /// (its throws sets grew) decides nothing about views (`Ctx::views_changed`).
     pub copies_checked: bool,
+    /// Something other than a conversion that may stop gives this round's program the member slots
+    /// (`AnyDefs::members`): code of its own, or the views it expects (`Ctx::fills_stopped`).
+    pub members_asked: bool,
     /// A function checked so far takes the arguments kept for its `never` parameters
     /// (`body/never_params.rs`): not whether that module of std is loaded, which it always is where
     /// all of std is.
@@ -265,6 +268,7 @@ pub(crate) struct Ctx<'m> {
     /// The method calls on `this` constructors make with fields not yet assigned (ctor_reads.rs).
     pub ctor_this_calls: Vec<crate::ctor_reads::ThisCall>,
     pub changes_held: FxHashSet<DefId>, // `hir::Program::changes_held` (local_async/record.rs)
+    pub closure_changes: FxHashMap<DefId, (bool, Vec<(String, Span)>)>, // `hir::Program::closure_changes`
     /// The classes that declare a `valueOf()` of their own, found when there were this many
     /// definitions (body/expr/concat_sub_value_of.rs).
     pub value_of_classes: (usize, Vec<DefId>),
@@ -574,11 +578,8 @@ pub(crate) struct Ctx<'m> {
     pub in_keys: std::collections::BTreeSet<String>,
     /// Names of overloaded methods (`crate::overloads::Rewritten::methods`).
     pub overloaded_methods: FxHashSet<String>,
-    /// Each JSX module's runtime, resolved on first use (`None` after its errors).
-    pub jsx_providers: FxHashMap<usize, Option<std::rc::Rc<crate::body::expr::jsx::Provider>>>,
-    /// The first error behind each `None` in `jsx_providers`: a trial's rollback can take it away,
-    /// and then the `None` no longer stands (`FnCx::jsx_provider`).
-    pub jsx_refusals: FxHashMap<usize, (String, Span)>,
+    /// The JSX modules' runtimes.
+    pub(crate) jsx: crate::body::expr::jsx::Runtimes,
     /// Sync wrappers of async closures (`body/expr/callback.rs`) and the type of the async
     /// closure each one calls: the thread analysis (`ownership::local_async`) matches a wrapper
     /// stored on the heap by that type, the function the user wrote.
@@ -605,9 +606,9 @@ pub(crate) struct Ctx<'m> {
     pub kept_fns: crate::ownership::KeptFns,
     /// Memoized purity of functions that initialize module constants (`body::pure_init`).
     pub pure_fns: crate::body::pure_init::PurityMemo,
-    /// Module constants kept in the module state because of how the program uses them, in the
-    /// order `crate::kept_consts::keep` kept them (a rolled-back check undoes its own).
+    /// The constants `crate::kept_consts::keep` kept, in order (a rolled-back check undoes its own).
     pub kept_consts: Vec<DefId>,
+    pub(crate) for_fns: crate::kept_consts::ForFns,
     /// The classes extending each class, directly or not (`ownership::locked::regions`), built
     /// on first use once every class is known.
     pub subclasses: Option<FxHashMap<DefId, Vec<DefId>>>,
@@ -688,17 +689,11 @@ pub(crate) struct Ctx<'m> {
     /// Per body being checked (innermost last): what the bodies it checked meanwhile added,
     /// and closures to create again (`body::recheck`).
     pub rechecks: Vec<crate::body::recheck::Frame>,
-    /// What the check found before generated code (`analysis::before_generated`), which a reload
-    /// compares: the generic methods called through `any`, by their type, and the types whose
-    /// objects carry their own key order for a write by another way than their type.
-    pub any_called_methods: Vec<(DefId, DefId)>,
-    pub dynamic_orders: Vec<DefId>,
+    /// What a reload from this check compares its own with (crate `kept`).
+    pub for_reload: crate::kept_reload::ForReload,
     /// Each body's check, recorded for a kept check to check it again (`recheck::record`); `None`
     /// unless the check keeps itself (crate `kept`).
     pub body_records: Option<FxHashMap<DefId, crate::body::recheck::BodyRecord>>,
-    /// What the source rewrites and scans found, for a kept check's reload to compare the
-    /// edited program's with (`kept_reload::Facts`); `None` unless the check keeps itself.
-    pub source_facts: Option<std::sync::Arc<crate::kept_reload::Facts>>,
     /// A std module was demanded that the check could not load (it loads none: a kept check's
     /// clone, `kept`).
     pub std_missed: bool,
@@ -714,9 +709,6 @@ pub(crate) struct Ctx<'m> {
     /// The keys it gives such a call that makes the property non-enumerable: a value whose type
     /// declares one may show it where Node wouldn't (`object_copies::added_hidden`).
     pub added_hidden: Vec<String>,
-    /// A kept check's generated-code demand when it was kept (`crate::kept::stash`), which a
-    /// reload's must equal.
-    pub kept_demand: Option<Vec<(DefId, Vec<crate::hir::TyId>)>>,
     /// Closures created by body checks, in order (`body::recheck`).
     pub closure_defs: Vec<DefId>,
     /// Closures that capture no `this` (local 0 of the function that makes them): one made in a
@@ -783,14 +775,8 @@ pub(crate) struct Ctx<'m> {
     pub poisoned: FxHashSet<(velt_common::FileId, String)>,
     /// What each module exports, computed once (`crate::collect::exports`).
     pub export_memo: std::cell::RefCell<crate::collect::exports::Memo>,
-    /// In the app's stage of a check by units, the state of the last units walk
-    /// (`body::lazy_std::units_live_set`): the next walk goes on from it over the definitions
-    /// added since, instead of walking again from the roots.
-    pub units_walked: Option<crate::body::lazy_std::UnitsWalked>,
-    /// The std definitions of the last units walk's set (`Lazy::units_live_memo`), in order, with
-    /// that memo's sizes and set length: the passes over every definition that ask
-    /// `lazy_std::walked` read this list instead of asking the set of each definition.
-    pub units_walked_defs: Option<((usize, usize, usize), Vec<usize>)>,
+    /// The last units walk in the app's stage of a check by units.
+    pub units_walk: crate::body::lazy_std::UnitsWalk,
     /// For each module, the module each of its import specifiers resolved to
     /// (`exports::import_target`).
     pub import_targets: Vec<FxHashMap<&'m str, usize>>,

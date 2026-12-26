@@ -55,6 +55,11 @@ fn add_shared(counter: &AtomicU64, n: u64) {
     counter.fetch_add(n, Ordering::Relaxed);
 }
 
+/// Adds `n` types looked at to find the object types that are one once lowered (`extra_keys`).
+pub(crate) fn add_alike_types(n: u64) {
+    add(&ALIKE_TYPES, n);
+}
+
 /// Adds `n` types looked at by a type search.
 pub(crate) fn add_type_search(n: u64) {
     add(&TYPE_SEARCH, n);
