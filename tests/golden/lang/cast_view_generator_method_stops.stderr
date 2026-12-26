@@ -1,1 +1,1 @@
-TypeError: reading 'dispose' through a proxy or `Reflect.get` is not supported for this value yet, such as a method of a class instance (#823)
+TypeError: reading 'dispose' through `any` is not supported for this value yet (#924)
