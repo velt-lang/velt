@@ -54,7 +54,7 @@ impl Cx<'_> {
 
     /// The type of the field holding the extra keys of an object of `t`, when it has one.
     pub(super) fn extras_part(&mut self, t: TyId) -> Option<TyId> {
-        let TyKind::Adt(d, _) = self.kind(t) else {
+        let TyKind::Adt(d, _) = *self.raw_kind(t) else {
             return None;
         };
         if !self.keeps_extras(d) {
