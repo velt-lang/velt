@@ -827,3 +827,94 @@ fn a_line_break_next_to_a_template_in_braces_is_only_layout() {
         "const a = (\n  <p>{`x\ny`}</p>\n);\n",
     );
 }
+
+#[test]
+fn a_comment_before_a_returned_element_stays_in_the_parentheses() {
+    // Outside them it would end the statement at the keyword.
+    assert_fmt(
+        "function f() {\n  return (\n    // why\n    <view label=\"a\">\n      <text>one</text>\n    </view>\n  );\n}\n",
+        "function f() {
+  return (
+    // why
+    <view label=\"a\">
+      <text>one</text>
+    </view>
+  );
+}
+",
+    );
+    assert_fmt(
+        "function f() { return ( // why\n <b/>); }\nfunction g() { throw (/* a */\n// b\n<b/>); }\nfunction* h() { const x = yield (/* a\n b */ <b/>); }",
+        "function f() {
+  return (
+    // why
+    <b />
+  );
+}
+
+function g() {
+  throw (
+    /* a */
+    // b
+    <b />
+  );
+}
+
+function* h() {
+  const x =
+    yield (
+      /* a
+ b */ <b />
+    );
+}
+",
+    );
+    // An expression that starts with the element.
+    assert_fmt(
+        "function f() { return (\n// why\n<b/>) as T; }\nfunction g() { return (\n// why\n<b/>) || x; }",
+        "function f() {
+  return (
+    // why
+    <b />
+  ) as T;
+}
+
+function g() {
+  return (
+    // why
+    <b />
+  ) ||
+    x;
+}
+",
+    );
+    // A comment that doesn't break the line stays where it was.
+    assert_fmt(
+        "function f() { return (/* a */ <b/>); }\nconst g = () => (\n  // why\n  <b />\n);",
+        "function f() {
+  return /* a */ <b />;
+}
+
+const g = () => (
+  // why
+  <b />
+);
+",
+    );
+    assert_fmt(
+        "const a = ( // why\n <b/>);\nconst c = x && ( // why\n <b/>);\nconst d = x ? ( // why\n <b/>) : null;",
+        "const a = (
+  // why
+  <b />
+);
+const c = x && (
+  // why
+  <b />
+);
+const d = x ? (
+  // why
+  <b />
+) : null;
+",
+    );
+}
