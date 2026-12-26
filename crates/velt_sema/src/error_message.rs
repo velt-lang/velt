@@ -239,8 +239,7 @@ pub(crate) fn slot_read(
     // A thrown value that is no `Error` is asked for its message then, too (thrown.velt).
     let class = cx.class_of(self_ty).map(|(d, _)| d);
     let carries = |a: &crate::defs::AdtInfo| a.name == "ThrownValue" && cx.scopes[a.module].is_std;
-    let thrown = crate::throws::common::common().rules
-        && (class.is_some() && class == cx.prelude_adt("Error")
+    let thrown = (class.is_some() && class == cx.prelude_adt("Error")
             || class.and_then(|d| cx.adt(d)).is_some_and(carries));
     if !thrown && !on(cx) {
         return None;

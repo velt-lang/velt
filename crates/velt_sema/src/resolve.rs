@@ -491,7 +491,6 @@ impl Ctx<'_> {
             // `ReadonlyArray<T>` (and `readonly T[]`, parsed as it) is `T[]` for now: TypeScript's
             // checks that it is not written to are not made yet.
             "Array" | "ReadonlyArray" | "shared" | "Shared" => 1,
-            "Promise" if args.len() == 2 && !crate::throws::common::common().types => 2,
             "Promise" => 1,
             "ReadonlyMap" => return Some(self.resolve_readonly_map(t, args, env)),
             "ReturnType" | "Parameters" => {

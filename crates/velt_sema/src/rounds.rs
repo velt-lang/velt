@@ -583,8 +583,7 @@ fn give_up(
 fn first_seeds(all_off: bool) -> throws::FnTypeSeeds {
     match all_off {
         true => throws::FnTypeSeeds::all_off(),
-        false if throws::common::common().anycalls => throws::FnTypeSeeds::any_by_rule(),
-        false => Default::default(),
+        false => throws::FnTypeSeeds::any_by_rule(),
     }
 }
 

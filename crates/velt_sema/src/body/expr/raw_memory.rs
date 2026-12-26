@@ -180,11 +180,7 @@ impl FnCx<'_, '_> {
             ) => {
                 // A promise or a generator is no number: async functions and generators fail
                 // the result's check.
-                let throws = match crate::throws::common::common().types {
-                    // Its type says nothing: the function itself does (`Ctx::called_by_c`).
-                    true => self.cx.ty.never,
-                    false => throws,
-                };
+                let throws = self.cx.ty.never;
                 let clause = self.cx.fn_info(*d).declared_throws;
                 let says_it_throws = clause.is_some_and(|t| !t.from_body && t.ty.is_some());
                 self.cx.called_by_c(*d, f.span);

@@ -13,9 +13,6 @@ use crate::hir::{DefId, TyId};
 
 /// Reports each of `fns` whose body throws an error its clause leaves out.
 pub(super) fn check(cx: &mut Ctx, fns: &[DefId]) {
-    if !super::common::common().rules {
-        return;
-    }
     for &d in fns {
         let by_c = cx.fn_info(d).declared_throws.filter(|t| t.by_c);
         if let Some(clause) = by_c {
@@ -217,7 +214,7 @@ fn lets_out(cx: &mut Ctx, d: DefId, certain: bool) -> Option<(Out, Span)> {
 /// Reports each of `members`, the implementations and overrides of a method written with the clause
 /// `bound`, that itself throws an error the clause leaves out.
 pub(super) fn check_members(cx: &mut Ctx, bound: &GroupBound, members: &[DefId]) {
-    if !super::common::common().rules || bound.decl.written.is_none() {
+    if bound.decl.written.is_none() {
         return;
     }
     if bound.decl.written == Some(cx.ty.never) {

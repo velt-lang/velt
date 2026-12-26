@@ -38,15 +38,6 @@ impl FnCx<'_, '_> {
         // Nor when something was added just now: the next check says whether that was the cause.
         let seeded =
             self.cx.fn_sites.fn_value_seeded == Some(found.ty) || self.cx.fn_sites.added != before;
-        // (With one error type for all, no value fails to convert for what it throws.)
-        let types = crate::throws::common::common().types;
-        if self.cx.holds_fn(found.ty) && !seeded && !types {
-            let decls = match self.tdz_thrown.is_empty() {
-                false => self.tdz_thrown.clone(),
-                true => self.cx.fn_sites.tdz_thrown.clone(),
-            };
-            self.cx.seed_tdz_stops(&decls);
-        }
         if self.cx.dynamic(found.ty) == Some(crate::any::Dynamic::Unknown) {
             return self.unknown_use_error(found.span);
         }

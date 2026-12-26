@@ -80,9 +80,7 @@ impl Ctx<'_> {
         let errors = crate::error_count(self) > 0;
         // With one error type no type says what such a call throws, so no error comes from it but
         // that of a `throws never`, which is the program's.
-        if super::common::common().types {
-            return None;
-        }
+        return None;
         if seeds.any_calls_off {
             let (at, refused) = seeds.any_calls_from.as_ref().filter(|_| !errors)?;
             let only = self.only_any_calls();
@@ -134,7 +132,7 @@ impl Ctx<'_> {
     pub(crate) fn starts_over_with_errors(&self) -> bool {
         let s = &self.fn_sites;
         let any_calls = self.any_calls_flagged() && !s.seeds.any_calls_off;
-        !super::common::common().types
+        false
             && crate::error_count(self) > 0
             && (s.counts_proxy_fields() || any_calls)
     }

@@ -48,8 +48,7 @@ impl FnCx<'_, '_> {
         let H::Local(l, _) = &h.kind else {
             return false;
         };
-        crate::throws::common::common().keep
-            && self.cx.is_common_error(h.ty)
+        self.cx.is_common_error(h.ty)
             && self.f.caught.iter().any(|(c, _, only)| c == l && *only)
     }
 
@@ -207,17 +206,9 @@ impl FnCx<'_, '_> {
             }
         }
         // (With one error type for all also one without a variable: what it catches isn't known.)
-        let common = crate::throws::common::common();
-        let common = common.catch && (read || common.types);
-        let common = common
-            && self.cx.common_module(self.module)
-            // With one error type for all, velt_vir finds what throws (lower/can_throw/): a getter
-            // read through `any`, a `toString`. What this sees in the body doesn't say.
-            && (crate::throws::common::common().types
-                || !self.catches_nothing(&srcs)
-                    && (!crate::throws::common::common().by_value
-                        || self.cx.calls_by_value(&srcs)));
-        if common {
+        // velt_vir finds what throws (lower/can_throw/): a getter read through `any`, a `toString`.
+        // What this sees in the body doesn't say.
+        if self.cx.common_module(self.module) {
             if let Some(t) = self.cx.common_error() {
                 let fault = self.catches_nothing(&srcs);
                 return self.handler(srcs, pat, blk, (t, fault), span);
@@ -266,8 +257,7 @@ impl FnCx<'_, '_> {
                 if n.name != "<caught>" && self.is_plain_error(ety) {
                     self.f.plain_catch.push(l);
                 }
-                let c = crate::throws::common::common();
-                let common = c.catch && c.keep && !fault && self.cx.is_common_error(ety);
+                let common = !fault && self.cx.is_common_error(ety);
                 // One tested before it is thrown on is what the `try` throws but for what the tests
                 // took: the tests aren't followed, so it counts as an error of no known class.
                 let tested = common && self.error_rules() && tested(blk, &n.name);

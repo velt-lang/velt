@@ -6,7 +6,7 @@ use velt_syntax::ast;
 
 use crate::body::{FnCx, Frame};
 use crate::hir::{self, DefId, TyId, TyKind};
-use crate::throws::common::{asks_open, common};
+use crate::throws::common::asks_open;
 
 /// The function type an arrow is checked against (each part `None` when unknown).
 pub(super) struct Expected {
@@ -240,8 +240,7 @@ impl FnCx<'_, '_> {
                 let t = self.cx.canon_error(Some(t));
                 self.cx.open_clause(t)
             }
-            None if common().types => self.cx.common_error(),
-            None => self.body_error_now(frame),
+            None => self.cx.common_error(),
         };
         self.cx.fn_info_mut(def).declared_throws = Some(crate::defs::DeclaredThrows {
             ty,
@@ -258,7 +257,7 @@ impl FnCx<'_, '_> {
     /// closure (the final inference re-checks it): its error type is not known yet.
     pub(super) fn body_error_now(&mut self, frame: &Frame) -> Option<TyId> {
         let (t, open) = asks_open(|| self.body_error_known(frame));
-        match open && common().sets {
+        match open {
             // Anything, by rule.
             true => {
                 let any = self.cx.common_error();

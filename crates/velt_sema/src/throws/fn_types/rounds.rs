@@ -68,8 +68,8 @@ impl FnTypeSeeds {
             any_rejects: true,
             any_generators: true,
             // With one error type there is nothing to find for a function type.
-            no_vars: super::super::common::common().types,
-            exact: super::super::common::common().types,
+            no_vars: true,
+            exact: true,
             ..Default::default()
         }
     }
@@ -191,11 +191,9 @@ impl FnSites {
     /// this check finds.
     pub fn new(seeds: FnTypeSeeds, last: bool) -> Self {
         let allowed = std::env::var_os("VELT_NO_SITE_VARS").is_none_or(|v| v.is_empty());
-        let c = crate::throws::common::common();
         let user_vars = seeds.sites.is_empty()
             && !seeds.no_vars
-            && allowed
-            && (c.nonparam || !(c.fns || c.promises));
+            && allowed;
         let trap_vars = allowed && !seeds.exact && !seeds.proxy_sites.is_empty();
         let mut found = seeds.clone();
         found.origins.for_new_check();
@@ -279,7 +277,7 @@ impl FnSites {
     /// Does this check count errors of proxies' fields or views, which one with errors is started
     /// over without (`Ctx::without_proxy_fields`)? With one error type none is.
     pub(crate) fn counts_proxy_fields(&self) -> bool {
-        !super::super::common::common().types
+        false
             && (self.proxy_fields || self.view_refusals)
             && !self.seeds.proxy_fields_off
     }

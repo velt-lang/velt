@@ -474,7 +474,7 @@ impl FnCx<'_, '_> {
         let kept = self.cx.fn_sites.value_args.len() - noted;
         self.cx.fn_sites.value_args.truncate(kept);
         // Of a closure whose body is known, its own errors count (below), not its type's.
-        let known = closure.is_some() && crate::throws::common::common().types;
+        let known = closure.is_some();
         if throws != self.cx.ty.never && !known {
             self.throw_by_value(throws, span);
         }
@@ -482,7 +482,7 @@ impl FnCx<'_, '_> {
             self.throw_through(f.ty, span);
             let known = self.called_closure(&f).filter(|&c| {
                 let f = self.cx.fn_info(c);
-                crate::throws::common::common().rules && !f.is_async && !f.is_generator
+                !f.is_async && !f.is_generator
             });
             if let Some(c) = known {
                 // Declared further out: its errors are known, its defaults are its caller's.

@@ -96,9 +96,6 @@ impl FnCx<'_, '_> {
     /// Is `t`, a type argument too many, the errors a function of std was given until it took none
     /// (`taskScope<i64, never>(…)`): `never`, or a class extending `Error`?
     fn names_errors(&mut self, t: &ast::TypeExpr) -> bool {
-        if !crate::throws::common::common().types {
-            return false;
-        }
         let t = self.resolve(t);
         t == self.cx.ty.never
             || crate::error_message::error_class(self.cx, t).is_some()

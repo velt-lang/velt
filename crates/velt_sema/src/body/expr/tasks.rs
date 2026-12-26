@@ -223,7 +223,7 @@ impl FnCx<'_, '_> {
     /// [`Self::await_throws`] of a promise the body has an `await` of: with one error type for all,
     /// lowering finds there whether it can reject (velt_vir can_throw/promises.rs).
     pub(super) fn await_shown(&mut self, h: &hir::Expr) {
-        self.await_src(h, crate::throws::common::common().types);
+        self.await_src(h, true);
     }
 
     fn await_src(&mut self, h: &hir::Expr, shown: bool) {

@@ -54,31 +54,7 @@ pub(super) fn check_all(cx: &mut Ctx, fns: &[DefId], groups: &Groups) {
             let own = solved(cx, own);
             // By units, a trap of a proxy is held to the variable std's frozen type of it has.
             let allowed = solved(cx, decl.ty);
-            let outside = match super::common::common().types {
-                true if decl.from_body => None,
-                // `own_clauses` below.
-                true if super::common::common().rules => None,
-                true => cx.clause_broken(d, decl, own),
-                false => cx.error_outside(allowed, own),
-            };
-            match outside {
-                Some(m) if decl.from_body => {
-                    let srcs = cx.fn_info(d).throw_srcs.clone();
-                    if !slots_found_late(cx, &srcs, &mut late.slots)
-                        && !cx.recursion_found_late(&srcs, &mut late.recursion)
-                    {
-                        closure_too_early(cx, d, m);
-                    }
-                }
-                Some(m) => {
-                    let m = reported_member(cx, d, (decl.ty, own), m);
-                    // Only this function's reads lose a proxy trap's error (`proxy_field_fns`).
-                    let at = cx.def_spans[d.0 as usize];
-                    cx.fn_sites.proxy_refused.insert(at);
-                    clause_violation(cx, d, m, decl.ty, decl.span)
-                }
-                None => {}
-            }
+            // What the body throws is held to its clause by `own_clauses`.
         }
     }
     super::own_clauses::check(cx, fns);
@@ -159,10 +135,7 @@ fn iface_generator(cx: &mut Ctx, d: DefId, what: &str) {
     // A call through a function type that is a site throws its error-set variable, which holds
     // nothing where nothing that throws is stored there.
     let own = own_final(cx, d);
-    let own = match super::common::common().types {
-        true => None,
-        false => solved(cx, own),
-    };
+    let own = None;
     let Some(m) = cx.error_outside(None, own) else {
         return;
     };
@@ -259,14 +232,6 @@ fn clause_violation(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>, clau
     // A typed array's comparator that throws `any`: checked again sorting as an `any[]`'s.
     let (kind, span) = (cx.fn_info(d).kind, cx.fn_info(d).span);
     if kind == FnKind::Closure && cx.any_sort_found(span, m) {
-        return;
-    }
-    // The `any` calls through `any` add (`any_calls::any_call_report`); with one error type the
-    // clause was checked against what is certain (`Ctx::clause_broken`).
-    if super::common::common().types {
-    } else if kind == FnKind::Closure {
-        cx.note_clause_any(span, m, allowed);
-    } else if cx.any_call_report(span, m, allowed) {
         return;
     }
     // A `ReferenceError` of a `const` read before its declaration: checked again with those
@@ -647,11 +612,7 @@ fn observed(cx: &mut Ctx, c: &ThrowCheck, late: &mut LateWalks) {
         obs = cx.canon_error(plain_obs);
     }
     cx.note_catch(c, fin);
-    let ok = if c.exact && !super::common::common().types {
-        fin == obs
-    } else {
-        cx.error_outside(obs, fin).is_none()
-    };
+    let ok = cx.error_outside(obs, fin).is_none();
     if ok
         || slots_found_late(cx, &c.srcs, &mut late.slots)
         || cx.recursion_found_late(&c.srcs, &mut late.recursion)

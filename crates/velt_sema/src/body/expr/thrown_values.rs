@@ -20,7 +20,7 @@ use crate::hir::{self, DefId, ExprKind as H, TyId, TyKind};
 impl FnCx<'_, '_> {
     /// Do these rules hold for the code being checked? Std's own code writes what it throws.
     pub(super) fn error_rules(&self) -> bool {
-        crate::throws::common::common().rules && !self.cx.scopes[self.module].is_std
+        !self.cx.scopes[self.module].is_std
     }
 
     /// The type `Error`.
@@ -240,10 +240,7 @@ impl FnCx<'_, '_> {
 
     /// Is `obj` a caught error tested for a generic class (`caught_generic`)?
     pub(super) fn is_generic_instance(&self, obj: &hir::Expr) -> bool {
-        let inside = match crate::throws::common::common().rules {
-            true => self.cx.prelude_fn(&HOOKS[ix::thrown_inside].qualified()),
-            false => return false,
-        };
+        let inside = self.cx.prelude_fn(&HOOKS[ix::thrown_inside].qualified());
         // The caught error is shared into the call.
         let shared = |a: &hir::Expr| match &a.kind {
             H::Call {

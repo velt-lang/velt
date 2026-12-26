@@ -103,10 +103,7 @@ pub(super) fn check_method_sig(
             d = d.with_note(format!("{has} ends in a rest parameter (`...xs: T[]`) and {lacks} does not: one takes the arguments one by one, the other one array"));
         } else if is_generator && ps_ok {
             let want = cx.display(want_ret);
-            let why = match crate::throws::common::common().types {
-                true => "",
-                false => ": its error type is part of the result type",
-            };
+            let why = "";
             d = d.with_note(format!("declare the generator's result as `{want}`{why}"));
         } else if name == "return" && ps_ok && matches!(iname, "Iterator" | "AsyncIterator") {
             // `return(): void`: an iterator's early exit returns a finished result, as in TS.

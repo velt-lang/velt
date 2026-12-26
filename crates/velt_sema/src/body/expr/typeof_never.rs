@@ -20,7 +20,7 @@ impl FnCx<'_, '_> {
         let members = self.cx.union_members(inner).unwrap_or_default();
         let unsure =
             tag == "function" && members.iter().any(|&m| self.cx.typeof_tag(m) == "object");
-        if crate::throws::common::common().types && !unsure {
+        if !unsure {
             d.severity = Severity::Warning;
         }
         self.cx.error(d);

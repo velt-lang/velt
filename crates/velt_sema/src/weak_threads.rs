@@ -283,7 +283,7 @@ impl crate::visit_ref::Visit for Found<'_, '_> {
                 }
             }
             // Every error is an `Error` where it is caught.
-            E::Throw(x) if crate::throws::common::common().rules => {
+            E::Throw(x) => {
                 if let Some(base) = self.cx.prelude_adt("Error") {
                     if self.cx.class_of(x.ty).is_some_and(|(d, _)| d != base) {
                         self.needs.push((x.ty, Need::Source(base)));
@@ -543,10 +543,7 @@ pub(crate) fn check(cx: &mut Ctx, recorded: crate::ownership::WeakCrossings) {
     // makes each one.
     // `Error` says nothing of what an error holds where every one is an `Error`: what crosses is
     // looked at when it does.
-    let unsaid = match crate::throws::common::common().rules {
-        true => cx.prelude_adt("Error"),
-        false => None,
-    };
+    let unsaid = cx.prelude_adt("Error");
     let mut hiding: FxHashSet<DefId> = FxHashSet::default();
     let mut why: FxHashMap<DefId, TyId> = FxHashMap::default();
     loop {

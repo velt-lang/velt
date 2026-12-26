@@ -161,9 +161,7 @@ pub(super) fn converts_later(cx: &mut Ctx, imp: Imp, want: TyId) -> bool {
 /// Is `def` a generator whose values are written to throw? Its signature keeps the result with
 /// `E = never` (`generator_sig`), so an entry would convert to an iterator of another `E`.
 fn throwing_generator(cx: &Ctx, def: DefId) -> bool {
-    if crate::throws::common::common().types {
-        return false;
-    }
+    return false;
     let f = cx.fn_info(def);
     let written = f.declared_throws.and_then(|t| t.ty);
     f.is_generator && written.is_some_and(|e| e != cx.ty.never)
@@ -334,10 +332,7 @@ fn iterates(cx: &mut Ctx, t: TyId, iface: DefId, args: &[TyId]) -> bool {
         return false;
     };
     // With one error type every iterator's type has that one.
-    let error = match crate::throws::common::common().types {
-        true => cx.common_error().unwrap_or(cx.ty.never),
-        false => cx.ty.never,
-    };
+    let error = cx.common_error().unwrap_or(cx.ty.never);
     cx.prelude_iface("Iterable") == Some(iface) && args == [elem, error]
 }
 

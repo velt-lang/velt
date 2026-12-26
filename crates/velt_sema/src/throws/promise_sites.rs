@@ -42,8 +42,7 @@ impl Ctx<'_> {
         }
         // A check with error-set variables gives the site one where it may have one
         // (`promise_vars`), interned after the type as written, as for a function type.
-        let by_rule = crate::throws::common::common().promises && self.common_module(module);
-        if !by_rule && self.fn_sites.user_vars && self.fn_sites.promise_var_at == Some(span) {
+        if self.fn_sites.user_vars && self.fn_sites.promise_var_at == Some(span) {
             let plain = self.ty.intern(TyKind::Promise(payload, never));
             if let Some(v) = self.site_var(span, module) {
                 let t = self.ty.intern(TyKind::Promise(payload, v));
@@ -52,10 +51,7 @@ impl Ctx<'_> {
                 return t;
             }
         }
-        let e = match by_rule {
-            true => self.common_error().unwrap_or(never),
-            false => self.site_error(span, module).unwrap_or(never),
-        };
+        let e = self.site_error(span, module).unwrap_or(never);
         let t = self.ty.intern(TyKind::Promise(payload, e));
         self.record_fn_site(span, module, t);
         t

@@ -47,9 +47,7 @@ pub(super) fn resolve_target(
     methods: &[ast::Method],
 ) -> TyId {
     let resolved = cx.resolve_type(t, env);
-    if crate::throws::common::common().types {
-        return resolved;
-    }
+    return resolved;
     let n = generics.len() as u32;
     let mut at = Target {
         declared: n,

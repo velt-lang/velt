@@ -32,10 +32,7 @@ fn error_name(i: usize) -> String {
 /// The type arguments of a promise (or of how one settled) of `value`: its errors too, where types
 /// name them (`throws::common`).
 fn with_error(value: ast::TypeExpr, error: ast::TypeExpr) -> Vec<ast::TypeExpr> {
-    match crate::throws::common::common().types {
-        true => vec![value],
-        false => vec![value, error],
-    }
+    vec![value]
 }
 
 /// The names of the temporaries holding a tuple's elements (`promise_all_of_tuple`).

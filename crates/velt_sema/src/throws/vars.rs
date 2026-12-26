@@ -634,7 +634,7 @@ impl Ctx<'_> {
                 break;
             }
         }
-        if let Some(common) = self.common_error().filter(|_| super::common::common().sets) {
+        if let Some(common) = self.common_error() {
             for s in sets.iter_mut().filter(|s| !s.is_empty()) {
                 *s = vec![common];
             }

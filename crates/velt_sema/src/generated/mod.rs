@@ -638,10 +638,7 @@ fn check_throws(cx: &mut Ctx, bound: &bind::Bound) {
         }
         // With one error type a value's call (an iterator's step) may throw by its type: whether it
         // does is found when the program is lowered (velt_vir `lower/can_throw`).
-        let thrown = match crate::throws::common::common().types {
-            true => cx.certain_error(*body),
-            false => cx.fn_info(*body).throws,
-        };
+        let thrown = cx.certain_error(*body);
         let Some(t) = thrown.filter(|t| !cx.ty.is_bottom(*t)) else {
             continue;
         };

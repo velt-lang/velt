@@ -350,10 +350,8 @@ impl FnCx<'_, '_> {
         let thrown = crate::body::returns::srcs_now(self.cx, &srcs);
         // Error-set variables are assumed empty (`throws::vars`).
         let thrown = self.cx.assume_vars_empty(thrown);
-        let common = crate::throws::common::common()
-            .sets
-            .then(|| self.cx.common_error());
-        let thrown = thrown.filter(|t| common.flatten() != Some(*t));
+        let common = self.cx.common_error();
+        let thrown = thrown.filter(|t| common != Some(*t));
         // A loop left early, and `return()`, throw what a sync generator's `finally` does
         // (velt_vir `async_fn/gen_close.rs`).
         // An async one's closing hands it on too where every type has a place for an error.

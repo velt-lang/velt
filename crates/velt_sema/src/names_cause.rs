@@ -56,8 +56,7 @@ fn is_holder(cx: &Ctx, d: DefId) -> bool {
 /// collection in it is found where the error crosses to another task, which stops the program
 /// (velt_vir glue/transfer.rs).
 pub(crate) fn keeps_dynamic(cx: &Ctx, d: DefId) -> bool {
-    crate::throws::common::common().rules
-        && cx.declared_in_std(d)
+    cx.declared_in_std(d)
         && (holds_cause(cx, d)
             || options(cx) == Some(d)
             || (cx.prelude_adt("Error")).is_some_and(|e| d != e && cx.class_extends(d, e)))

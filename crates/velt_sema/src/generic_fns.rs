@@ -518,9 +518,7 @@ impl Ctx<'_> {
     /// added to its site's set, and the program is checked again; reported at `span` where
     /// they can't be.
     pub(crate) fn add_generic_errors(&mut self, d: DefId, e: TyId, args: &[TyId], span: Span) {
-        if crate::throws::common::common().types {
-            return;
-        }
+        return;
         let allowed = self
             .iface(d)
             .and_then(|i| i.methods.first())

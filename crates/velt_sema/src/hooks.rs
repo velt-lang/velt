@@ -106,11 +106,6 @@ pub(crate) fn final_hook(
     let (m, ret) = hook(cx, d, args, name)?;
     // With one error type for all, whoever asks for the text gets what it throws (velt_vir
     // lower/hooks.rs `call_hook`).
-    let one = crate::throws::common::common().types;
-    let throws = !one && cx.fn_throws(m).is_some_and(|t| t != cx.ty.never);
-    if throws && name != TO_JSON {
-        return None;
-    }
     if name == TO_STRING && ret != cx.ty.str_ {
         return None;
     }

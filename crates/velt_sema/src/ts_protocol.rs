@@ -131,7 +131,7 @@ impl Ctx<'_> {
         if second == self.ty.unit {
             return Some(with_next(self, vec![t]));
         }
-        if crate::throws::common::common().types && !self.scopes[env.module].is_std {
+        if !self.scopes[env.module].is_std {
             if !self.ty.is_bottom(second) {
                 let first = crate::error_arguments::written(&args[0]);
                 let first = first.unwrap_or_else(|| self.display(t));

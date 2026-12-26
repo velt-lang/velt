@@ -46,7 +46,7 @@ pub(super) fn check_group(cx: &mut Ctx, g: &Group) {
         }
         // With one error type a call through the entry throws what the member does (velt_vir's
         // can_throw/), and the promise it returns rejects by itself, as in JavaScript.
-        if g.promise && super::common::common().types {
+        if g.promise {
             continue;
         }
         // A synchronous member whose body throws nothing returns its errors in the promise it
