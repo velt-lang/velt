@@ -1,0 +1,51 @@
+// check: no leaks
+// A method of a `Map` or a `Set` called on something else is a `TypeError` that a `catch` takes, also in
+// a program where nothing else that is held as `any` throws (#6898).
+const m: any = new Map<string, number>([["a", 1]]);
+const s = new Set<string>(["x"]);
+const p: any = new Proxy(m, {});
+const f: any = m.get;
+
+function report(e: unknown): void {
+  console.log(e instanceof TypeError, (e as Error).message);
+}
+
+try {
+  console.log(f.call(p, "b"));
+} catch (e) {
+  report(e);
+}
+try {
+  console.log(f.call({}, "b"));
+} catch (e) {
+  report(e);
+}
+console.log(f.call(m, "a"));
+
+// A trap that doesn't bind: the method runs on the proxy.
+const unbound: any = new Proxy(s, {
+  get(target, key) {
+    return Reflect.get(target, key);
+  },
+});
+
+function has(o: any): boolean {
+  return o.has("x");
+}
+
+try {
+  console.log(has(unbound));
+} catch (e) {
+  report(e);
+}
+try {
+  for (const x of unbound) {
+    console.log(x);
+  }
+} catch (e) {
+  report(e);
+}
+async function later(o: any): Promise<boolean> {
+  return o.has("x");
+}
+later(unbound).catch(report);

@@ -52,6 +52,12 @@ impl FnCx<'_, '_> {
             false => v,
         };
         let v = self.let_of_any(v, None);
+        // `x = m[3]`: the `undefined` of a group too (`expr/group_locals.rs`).
+        let (at, text) = (v.span, v.ty);
+        let v = self.group_in_literal(v);
+        if v.ty != text {
+            self.cx.objects.kept_literals.let_groups.push(at);
+        }
         if self.cx.ty.is_bottom(v.ty) {
             if v.ty == self.cx.ty.never {
                 // `x = fail()` does not finish: the next assignment decides.

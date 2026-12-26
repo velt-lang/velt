@@ -1,0 +1,11 @@
+// A default that uses `this`, for a parameter that may be `null`. One that uses a variable is taken
+// (`arrow_default_nullable`).
+class Box {
+  v: number | null = null;
+  read(): number | null {
+    const a = (x = this.v) => x;
+    return a();
+  }
+}
+
+console.log(new Box().read());

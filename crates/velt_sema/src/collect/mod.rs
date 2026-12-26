@@ -29,6 +29,7 @@ mod c_struct;
 mod classes;
 mod comparable;
 mod constants;
+pub(crate) use constants::stored_from_start;
 pub(crate) mod covariant;
 mod ctor_defaults;
 mod declare;

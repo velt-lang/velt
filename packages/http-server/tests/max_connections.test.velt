@@ -1,8 +1,9 @@
 // `maxConnections`: one connection more than that is closed as it is accepted, and one that ends
 // makes room for another, also one a handler took over (a WebSocket).
+import { ConnectionLimit } from "../src/connection_limit";
 import { HttpRequest, HttpResponse, serve, serveHttp, upgradeConnection } from "../src/lib";
 import { acceptWebSocket, upgradeWebSocket } from "../src/websocket";
-import { connect, TcpStream } from "velt/net";
+import { connect, listen, TcpStream } from "velt/net";
 import { connectWebSocket, WebSocket } from "velt/net/websocket";
 import { timeout } from "velt/task";
 import { describe, expect, it } from "velt/test";
@@ -114,6 +115,23 @@ describe("maxConnections", () => {
     await server.shutdown();
   });
 
+  it("counts a connection a handler took over once", async () => {
+    const listener = await listen("127.0.0.1:0");
+    const conn = await connect(`127.0.0.1:${listener.port}`);
+    const limit = new ConnectionLimit(2);
+    expect(limit.enter()).toBe(true);
+    // The handler has it now: it counts as one, and a second gets in.
+    limit.take(conn);
+    expect(limit.enter()).toBe(true);
+    expect(limit.enter()).toBe(false);
+    // The second leaves, the first still counts.
+    limit.leave();
+    expect(limit.enter()).toBe(true);
+    expect(limit.enter()).toBe(false);
+    conn.close();
+    listener.close();
+  });
+
   it("counts WebSockets under serve", async () => {
     const server = await serve({ port: 0, maxConnections: 2 }, async (
       req: Request,
@@ -127,12 +145,17 @@ describe("maxConnections", () => {
     });
     const addr = `127.0.0.1:${server.port}`;
     const open: WebSocket[] = [];
+    const refused: string[] = [];
     for (let i = 0; i < 20; i++) {
       try {
         open.push(await connectWebSocket(`ws://${addr}/ws`));
       } catch (e) {
         // Closed as it was accepted.
+        refused.push(String(e));
       }
+    }
+    if (open.length != 2) {
+      console.error("refused:", refused);
     }
     expect(open.length).toBe(2);
     await open[0].close();

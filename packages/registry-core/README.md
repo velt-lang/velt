@@ -40,7 +40,7 @@ isValidPackageName("my-pkg"); // true; checkName("std") says why a name is refus
 Version.parse("1.2.3-rc.1").compare(Version.parse("1.2.3")); // negative: a pre-release orders first
 
 const entries = readArchive(body, (path: string): bool => true); // ArchiveError when malformed
-checkPackagePaths(entries, null); // only package.velt, src/ and the native crate's directory
+checkPackagePaths(entries, null); // only package.velt, license files, src/ and the native crate's directory
 const sum = contentChecksum(entries); // "sha256:…", as `velt` records it
 const manifest = readManifest(text); // ManifestError when vpm would refuse it
 ```
@@ -59,7 +59,8 @@ const manifest = readManifest(text); // ManifestError when vpm would refuse it
   problem, and `Manifest.toJson()` is `velt manifest --json`.
 - **Archives** (`src/archive.velt`, `src/package_archive.velt`): the `VELTPKG1` archive `velt
   publish` uploads, its path rules (`readPackageArchive` allows the native crate's directory its
-  manifest declares), and the content checksum of its files.
+  manifest declares, and the license files at the root: `isLicenseFile`), and the content checksum
+  of its files.
 
 - **The API** (`src/server/`): `Registry.handle(req)` answers `/api/v1/…` as `velt registry
   serve` does: publishing (`PUT /api/v1/<name>/<version>`, checked before anything is stored),

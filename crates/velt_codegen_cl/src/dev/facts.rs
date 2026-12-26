@@ -38,8 +38,15 @@ pub(crate) struct Facts {
     /// Keys whose address is taken (function values, closures, vtable slots): live data may
     /// still call them after an edit.
     pub address_taken: FxHashSet<String>,
+    /// The functions nothing reaches ([`unused`]). A version whose functions but a few are another
+    /// one's keeps those an edit leaves without a use, which a cold build doesn't have.
+    pub unused: FxHashSet<String>,
     /// `velt_main` and the user `main` functions it starts (already running, never re-run).
     pub main: FxHashSet<String>,
+    /// The code of each, a call of a std hook spelled the same through its function or its entry in
+    /// the hook library (`Canon::function_hooks_as_entries`): a version that takes the library
+    /// calls the same hooks there, which leaves what `main` did as it was.
+    pub main_code: FxHashMap<String, Fingerprint>,
     /// The program's module state, if it has any.
     pub module_state: Option<ModuleState>,
     /// The read-only statics whose address code may compare (a type's table), by contents, with
@@ -81,7 +88,9 @@ impl Facts {
             funcs: FxHashMap::default(),
             layouts: FxHashMap::default(),
             address_taken: FxHashSet::default(),
+            unused: unused(program),
             main: FxHashSet::default(),
+            main_code: FxHashMap::default(),
             module_state: None,
             tables,
             repeated,
@@ -103,6 +112,7 @@ impl Facts {
         facts
             .address_taken
             .extend(facts.funcs.values().flat_map(|f| f.address_refs.clone()));
+        facts.main_code = main_code(program, &canon, &facts);
         facts.module_state = module_state(program, &canon);
         let desc = facts.module_state.as_ref().map(|m| m.desc);
         facts.type_tables = type_tables(program, &canon, desc);
@@ -119,7 +129,9 @@ impl Facts {
             funcs: FxHashMap::default(),
             layouts: layouts(program, &canon),
             address_taken: FxHashSet::default(),
+            unused: unused(program),
             main: prev.main.clone(),
+            main_code: FxHashMap::default(),
             module_state: None,
             tables,
             repeated,
@@ -154,6 +166,7 @@ impl Facts {
         facts
             .address_taken
             .extend(facts.funcs.values().flat_map(|f| f.address_refs.clone()));
+        facts.main_code = main_code(program, &canon, &facts);
         facts.module_state = module_state(program, &canon);
         let desc = facts.module_state.as_ref().map(|m| m.desc);
         facts.type_tables = type_tables(program, &canon, desc);
@@ -181,6 +194,16 @@ impl Facts {
             prints.insert(canon.static_fingerprint(id));
         }
     }
+}
+
+/// [`Facts::main_code`], once `facts` has the functions and `main`.
+fn main_code(program: &Program, canon: &Canon, facts: &Facts) -> FxHashMap<String, Fingerprint> {
+    (facts.main.iter())
+        .filter_map(|k| {
+            let func = program.funcs.get(facts.funcs.get(k)?.index)?;
+            Some((k.clone(), canon.function_hooks_as_entries(func)))
+        })
+        .collect()
 }
 
 /// The facts of `func`, the program's function `index`, and for `velt_main` the keys of `main`.
@@ -216,6 +239,30 @@ pub(crate) fn function_facts(
         address_refs,
     };
     (fn_facts, main)
+}
+
+/// The functions of `program` that no exported one reaches by calls and addresses, nor a static
+/// (velt_opt `dead_funcs`, whose rule this is).
+pub(crate) fn unused(program: &Program) -> FxHashSet<String> {
+    let funcs = &program.funcs;
+    let mut live: Vec<bool> = (funcs.iter())
+        .map(|f| f.linkage == velt_vir::vir::Linkage::Export)
+        .collect();
+    for (_, target) in program.statics.iter().flat_map(|s| &s.relocs) {
+        if let Const::Func(f) = target {
+            live[f.0 as usize] = true;
+        }
+    }
+    let mut work: Vec<usize> = (0..funcs.len()).filter(|&i| live[i]).collect();
+    while let Some(i) = work.pop() {
+        for (to, _) in references(&funcs[i]) {
+            if !std::mem::replace(&mut live[to as usize], true) {
+                work.push(to as usize);
+            }
+        }
+    }
+    let left = funcs.iter().zip(live).filter(|(_, live)| !live);
+    left.map(|(f, _)| f.symbol.clone()).collect()
 }
 
 /// Per layout name its structural spellings ([`Facts::layouts`]).
@@ -288,8 +335,12 @@ fn type_tables(
     out
 }
 
-/// The type that static `s` is a table of ([`Facts::type_tables`]).
+/// The type that static `s` is a table of ([`Facts::type_tables`]). (The list of what the cycle
+/// collector looks through names the glue of many, and no value points at it.)
 fn table_type<'p>(program: &'p Program, s: &StaticData) -> Option<&'p str> {
+    if s.address_free {
+        return None;
+    }
     s.relocs.iter().find_map(|(_, target)| match target {
         Const::Func(f) => {
             let glue = program.funcs.get(f.0 as usize)?;
@@ -450,19 +501,50 @@ fn symbol(program: &Program, f: u32) -> String {
         .map_or_else(String::new, |f| f.symbol.clone())
 }
 
-/// `velt_main` plus the user functions it calls or starts (not glue).
+/// `velt_main` plus the user functions it calls or starts (not glue), a synchronous `main` through
+/// the root of its task (`_Gsync_main_root`). Where a script declares `main` and starts it itself
+/// (`main();`, as in Node), the function `velt_main` starts is the script's statements, and `main`
+/// counts too: it isn't called again either.
 fn main_keys(program: &Program, refs: &[(u32, bool)]) -> FxHashSet<String> {
-    let mut keys: FxHashSet<String> = refs
-        .iter()
-        .map(|&(f, _)| symbol(program, f))
-        .filter(|s| !s.starts_with("_G"))
-        .collect();
+    let mut keys = user_functions(program, refs);
     keys.insert("velt_main".to_string());
+    let root = (refs.iter())
+        .filter_map(|&(f, _)| program.funcs.get(f as usize))
+        .find(|f| f.symbol == "_Gsync_main_root");
+    if let Some(root) = root {
+        keys.extend(user_functions(program, &references(root)));
+    }
+    let script = velt_vir::mangle::script_main();
+    let main = velt_vir::mangle::mangle("main");
+    let starts = |f: &Function| {
+        state_of(&f.symbol) == script
+            && (user_functions(program, &references(f)).iter()).any(|k| state_of(k) == main)
+    };
+    if keys.iter().any(|k| state_of(k) == script) && program.funcs.iter().any(starts) {
+        // An asynchronous one by its poll function alone: its entry holds the size of its state,
+        // which changes with that of a function it awaits in a loop.
+        let poll = format!("{main}$poll");
+        let is_async = program.funcs.iter().any(|f| f.symbol == poll);
+        keys.insert(if is_async { poll } else { main });
+    }
     keys
 }
 
+/// The functions `refs` names that are no glue.
+fn user_functions(program: &Program, refs: &[(u32, bool)]) -> FxHashSet<String> {
+    (refs.iter())
+        .map(|&(f, _)| symbol(program, f))
+        .filter(|s| !s.starts_with("_G"))
+        .collect()
+}
+
+/// The async function whose state machine `key` is part of, or `key`.
+fn state_of(key: &str) -> &str {
+    key.split('$').next().unwrap_or(key)
+}
+
 /// Functions `func` refers to: (VIR function index, whether as an address rather than a call).
-fn references(func: &Function) -> Vec<(u32, bool)> {
+pub(crate) fn references(func: &Function) -> Vec<(u32, bool)> {
     let mut out = vec![];
     let operand = |op: &velt_vir::vir::Operand, out: &mut Vec<(u32, bool)>| {
         if let velt_vir::vir::Operand::Const(Const::Func(f), _) = op {
