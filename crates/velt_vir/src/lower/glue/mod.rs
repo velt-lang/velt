@@ -38,6 +38,7 @@
 //! | ProxyGet / ProxySet | `(proxy: ptr, key: ptr, v: ptr)` | a field of type `ty` through a typed proxy's `get` / `set` trap (proxy_typed.rs) |
 //! | ProxyGetTry | `(proxy: ptr, key: ptr, v: ptr, err: ptr) -> bool` | ProxyGet, or `false` with what the trap threw at `err` (proxy_routed.rs) |
 //! | SpreadCopy | `(fields: ptr, uses: ptr, order: ptr, lacks: ptr, kept: bool) -> ptr` | the object of type `ty` a spread of a typed proxy reads (spread_source.rs) |
+//! | SpreadFields, SpreadKeep, SpreadTake | `(to: ptr, from: ptr)` | the optional fields a spread copies from an object of type `ty` (spread_run.rs) |
 //! | KeptCopy | `(obj: ptr) -> ptr` | another object with its fields and the keys it keeps that its type lacks (held_order.rs) |
 //! | SpreadTaken | `(e: ptr, at: ptr, fields: ptr)` | the keys of the object at `at`, spread next, to those kept in `e` (extra_spread.rs) |
 //! | JsText    | `(p: ptr, buf: ptr)`               | append `String(*p)` of an array that may hold itself (template/js_list.rs) |
@@ -207,6 +208,18 @@ pub(crate) enum Glue {
     /// `(data, desc, this: *any, argv, argc, out) -> u8`: `AnyApply` passing `this` to a function
     /// expression taking it (`ThisFn`), once per program, for its type (this_fn.rs).
     AnyApplyThis,
+    /// `(held: *any, this: *any, argv, argc, out) -> u8`: `AnyApply` of a member of `this` read into
+    /// `*held`, which it drops, once for each dynamic type (`FnLower::call_held_body`).
+    AnyCallHeld,
+    /// What a slot does with a key that is no member of its type, once for all types
+    /// (slot_rest.rs): `(data, key: *string, out: *any) -> u8`,
+    AnyGetRest,
+    /// `(data, key: *string, v: *any, after: *string) -> u8`,
+    AnySetRest,
+    /// `(data, desc, key: *string, argv, argc, out) -> u8`.
+    AnyCallRest,
+    /// `(argv, from: u64, argc)`: drops the arguments of a call from `from` on, once for all types.
+    AnyDropArgs,
     AnySet,
     AnySetIndex,
     /// `(data, key: *string, v: *any) -> u8`: `AnySet` of a value the member takes as it is, or
@@ -229,6 +242,12 @@ pub(crate) enum Glue {
     ProxyGetTry,
     /// The object a spread of a proxy reads (spread_source.rs `spread_copy_glue`).
     SpreadCopy,
+    /// `(made, from)`: the optional fields the object `from` has, to `made` (spread_run.rs).
+    SpreadFields,
+    /// `(out, from)`: an object with those alone, at `out` (spread_run.rs).
+    SpreadKeep,
+    /// `(made, from)`: the fields of such an object moved to `made` (spread_run.rs).
+    SpreadTake,
     ProxySet,
     /// `(data, desc, out) -> bool`: an `any` as the interface type (any_iface.rs).
     AnyIface,
@@ -387,6 +406,11 @@ impl Glue {
             Glue::AnyCall => "anycall",
             Glue::AnyApply => "anyapply",
             Glue::AnyApplyThis => "anyapplythis",
+            Glue::AnyCallHeld => "anycallheld",
+            Glue::AnyGetRest => "anygetrest",
+            Glue::AnySetRest => "anysetrest",
+            Glue::AnyCallRest => "anycallrest",
+            Glue::AnyDropArgs => "anydropargs",
             Glue::AnySet => "anyset",
             Glue::AnySetIndex => "anysetindex",
             Glue::AnyTrySet => "anytryset",
@@ -400,6 +424,9 @@ impl Glue {
             Glue::ProxyGet => "proxyget",
             Glue::ProxyGetTry => "proxygettry",
             Glue::SpreadCopy => "spreadcopy",
+            Glue::SpreadFields => "spreadfields",
+            Glue::SpreadKeep => "spreadkeep",
+            Glue::SpreadTake => "spreadtake",
             Glue::ProxySet => "proxyset",
             Glue::AnyIface => "anyiface",
             Glue::AnyIfaceMember => "anyifacemember",
@@ -507,6 +534,11 @@ impl Glue {
             Glue::AnyCall => (vec![Ptr, Ptr, Ptr, U64, Ptr], U8),
             Glue::AnyApply => (vec![Ptr, Ptr, U64, Ptr], U8),
             Glue::AnyApplyThis => (vec![Ptr, Ptr, Ptr, Ptr, U64, Ptr], U8),
+            Glue::AnyCallHeld => (vec![Ptr, Ptr, Ptr, U64, Ptr], U8),
+            Glue::AnyGetRest => (vec![Ptr, Ptr, Ptr], U8),
+            Glue::AnySetRest => (vec![Ptr, Ptr, Ptr, Ptr], U8),
+            Glue::AnyCallRest => (vec![Ptr, Ptr, Ptr, Ptr, U64, Ptr], U8),
+            Glue::AnyDropArgs => (vec![Ptr, U64, U64], Unit),
             Glue::AnySet | Glue::AnyTrySet => (vec![Ptr, Ptr, Ptr], U8),
             Glue::AnySetIndex => (vec![Ptr, F64, Ptr], U8),
             Glue::AnyHas => (vec![Ptr, Ptr, Ptr], U8),
@@ -518,6 +550,7 @@ impl Glue {
             Glue::ProxyGet | Glue::ProxySet => (vec![Ptr, Ptr, Ptr], Unit),
             Glue::ProxyGetTry => (vec![Ptr, Ptr, Ptr, Ptr], Bool),
             Glue::SpreadTaken => (vec![Ptr, Ptr, Ptr], Unit),
+            Glue::SpreadFields | Glue::SpreadKeep | Glue::SpreadTake => (vec![Ptr, Ptr], Unit),
             Glue::SpreadCopy => (vec![Ptr, Ptr, Ptr, Ptr, Bool], Ptr),
             Glue::AnyIface
             | Glue::AnyIfaceMember
@@ -616,6 +649,18 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 lw.any_member_glue(g, &args, ty)
             }
             Glue::AnyGetNamed => lw.any_get_named_body(args[0], args[1], args[2], ty),
+            Glue::AnyCallHeld => {
+                lw.take_awaited(g, &args);
+                lw.push_scope(super::ScopeKind::Block);
+                lw.call_held_body(&args, ty);
+                lw.scopes.pop();
+            }
+            Glue::AnyDropArgs => lw.drop_args_body(args[0], args[1], args[2]),
+            Glue::AnyGetRest | Glue::AnySetRest | Glue::AnyCallRest => {
+                lw.push_scope(super::ScopeKind::Block);
+                lw.rest_body(g, &args);
+                lw.scopes.pop();
+            }
             Glue::AnyApplyThis => {
                 lw.push_scope(super::ScopeKind::Block);
                 lw.any_apply_this_body(&args, ty);
@@ -631,6 +676,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::AnyReflect => lw.any_reflect_glue(&args, ty),
             Glue::ProxyGet => lw.proxy_get_glue(args[0], args[1], args[2], ty),
             Glue::ProxyGetTry => lw.proxy_get_try_glue([args[0], args[1], args[2], args[3]], ty),
+            Glue::SpreadFields | Glue::SpreadTake => {
+                lw.spread_fields_glue((args[0], args[1]), g == Glue::SpreadTake, ty);
+            }
+            Glue::SpreadKeep => lw.spread_keep_glue((args[0], args[1]), ty),
             Glue::SpreadCopy => {
                 lw.spread_copy_glue([args[0], args[1], args[2], args[3], args[4]], ty)
             }

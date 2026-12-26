@@ -87,6 +87,7 @@ mod cast_member_held;
 mod cast_null;
 mod chain;
 mod class_bound;
+mod class_statics;
 pub(super) mod closure;
 mod closure_captures;
 mod closure_finish;
@@ -249,6 +250,7 @@ mod json_layout;
 mod json_value;
 pub(crate) mod jsx;
 mod kept_casts;
+pub(crate) mod kept_lists;
 mod key_casts;
 mod key_consts;
 mod key_index;
@@ -733,22 +735,9 @@ impl FnCx<'_, '_> {
                 object,
                 prop,
                 optional,
-            } => match self.prototype_read(object, prop, *optional, span) {
-                Some(h) => h,
-                None => match self
-                    .ctor_name_read(object, prop, span)
-                    .or_else(|| self.ctor_value_read(object, prop, *optional, span))
-                {
-                    Some(h) => h,
-                    None if prop.name.starts_with("[Symbol.") => {
-                        match self.symbol_record_member(object, prop, span) {
-                            Some(h) => h,
-                            None => self.member(object, prop, *optional, exp, want, span),
-                        }
-                    }
-                    None => self.member(object, prop, *optional, exp, want, span),
-                },
-            },
+            } => self.field_read_or_not(prop.span, |s| {
+                s.member_expr(object, prop, *optional, exp, want, span)
+            }),
             A::Index {
                 object,
                 index,

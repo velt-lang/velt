@@ -262,6 +262,7 @@ fn a_version_that_failed_after_lowering_is_not_the_baseline() {
         warm_reloads: 0,
         kept_lowering: None,
         dev_program: None,
+        ahead: Default::default(),
     };
     let failed = host_reload(
         &mut session,

@@ -64,6 +64,7 @@ mod confined;
 mod containers;
 mod converts;
 mod dyn_fields;
+mod dynamic_classes;
 mod events;
 mod fed;
 mod fn_names;
@@ -191,6 +192,10 @@ fn infer_local_async_walked(cx: &mut Ctx) {
     let below = types::subclass_map(cx);
     graph::finish_fn_fields(cx, &mut g, &below);
     let g = g;
+    if cx.objects.static_tables.asks() {
+        let held = dynamic_classes::in_dynamic_values(cx, &g, &below);
+        cx.note_dynamic_classes(held);
+    }
     let mut p = Propagation::new(cx, &g);
     p.error_ty = as_error::class(cx);
     for &(n, f, why) in &g.seeds {

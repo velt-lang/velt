@@ -264,6 +264,7 @@ impl FnLower<'_, '_> {
         if cfg!(debug_assertions) {
             self.check_half_bits(&symbol);
         }
+        self.write_key_chains();
         self.build_div_zero_blocks();
         if self.cx.sketches() {
             self.cx.sketched += 1;

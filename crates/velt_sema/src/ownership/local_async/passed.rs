@@ -12,6 +12,7 @@
 //! the program makes as one captured is. A dynamic value (`any`) may be what the program converts
 //! to one, and a typed parameter gets it when the program converts one to such a type.
 
+use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -34,6 +35,15 @@ pub(super) fn handed(cx: &mut Ctx, root: TyId, param: TyId, memo: &mut Memo) -> 
     if memo.exact {
         return Some(is_part(cx, param, root, memo));
     }
+    if let Some(&known) = memo.handed.get(&(root, param)) {
+        return known;
+    }
+    let found = handed_of(cx, root, param, memo);
+    memo.handed.insert((root, param), found);
+    found
+}
+
+fn handed_of(cx: &mut Ctx, root: TyId, param: TyId, memo: &mut Memo) -> Option<bool> {
     let Some(from) = data(cx, root, true, memo) else {
         return Some(true);
     };
@@ -56,18 +66,38 @@ pub(super) fn shares_own(cx: &mut Ctx, root: TyId, param: TyId) -> bool {
     shares(cx, root, param, true)
 }
 
+/// What [`shares`] found of the program's types, once for all of one pass.
+#[derive(Clone, Default)]
+pub(in crate::ownership) struct Shares {
+    known: RefCell<FxHashMap<(TyId, TyId, bool), bool>>,
+    parts: RefCell<FxHashMap<TyId, Rc<Vec<TyId>>>>,
+    /// The parts of all that the program converts to a dynamic value.
+    converted: OnceCell<Rc<Vec<TyId>>>,
+}
+
 /// [`shares_own`]; not `only_own`: of any type.
 fn shares(cx: &mut Ctx, root: TyId, param: TyId, only_own: bool) -> bool {
     let (root, param) = (values::strip(cx, root), values::strip(cx, param));
     if open(cx, root) || open(cx, param) {
         return true;
     }
-    let mut own = parts(cx, root);
-    own.retain(|&t| {
-        !only_own
-            || t == root
-            || matches!(cx.ty.kind(t), TyKind::Adt(d, _) if cx.adt(*d).is_some_and(|a| !cx.modules[a.module].is_std))
-    });
+    let key = (root, param, only_own);
+    if let Some(&known) = cx.local_async.shares.known.borrow().get(&key) {
+        return known;
+    }
+    let found = shares_part(cx, key);
+    cx.local_async.shares.known.borrow_mut().insert(key, found);
+    found
+}
+
+fn shares_part(cx: &mut Ctx, (root, param, only_own): (TyId, TyId, bool)) -> bool {
+    let own: Vec<TyId> = (parts(cx, root).iter().copied())
+        .filter(|&t| {
+            !only_own
+                || t == root
+                || matches!(cx.ty.kind(t), TyKind::Adt(d, _) if cx.adt(*d).is_some_and(|a| !cx.modules[a.module].is_std))
+        })
+        .collect();
     let typed = |cx: &Ctx, held: &[TyId]| {
         let mut held = held.iter().filter(|&&t| cx.dynamic(t).is_none());
         held.any(|&t| own.iter().any(|&o| related(cx, o, t, 0)))
@@ -80,11 +110,25 @@ fn shares(cx: &mut Ctx, root: TyId, param: TyId, only_own: bool) -> bool {
     if !held.iter().any(|&t| cx.dynamic(t).is_some()) {
         return false;
     }
+    let made = converted_parts(cx);
+    typed(cx, &made)
+}
+
+/// The types of the values that a dynamic value the program made is or holds.
+fn converted_parts(cx: &mut Ctx) -> Rc<Vec<TyId>> {
+    if let Some(known) = cx.local_async.shares.converted.get() {
+        return known.clone();
+    }
     let made = cx.local_async.dynamic(cx).converted.clone();
-    made.into_iter().any(|t| {
-        let held = parts(cx, t);
-        typed(cx, &held)
-    })
+    let mut all: Vec<TyId> = vec![];
+    for t in made {
+        all.extend(parts(cx, t).iter());
+    }
+    all.sort_unstable_by_key(|t| t.0);
+    all.dedup();
+    let all = Rc::new(all);
+    let _ = cx.local_async.shares.converted.set(all.clone());
+    all
 }
 
 /// Is function `g` given nothing, and is what it and the functions it captured captured no part of a
@@ -212,7 +256,10 @@ pub(super) fn may_change(cx: &mut Ctx, g: DefId, root: TyId, uses: &Uses, memo: 
 
 /// The types of the values one of type `t` is or holds, those that hold no reference and those of a
 /// type parameter left out. What a function captured isn't followed.
-fn parts(cx: &mut Ctx, t: TyId) -> Vec<TyId> {
+fn parts(cx: &mut Ctx, t: TyId) -> Rc<Vec<TyId>> {
+    if let Some(known) = cx.local_async.shares.parts.borrow().get(&t) {
+        return known.clone();
+    }
     let mut seen: FxHashSet<TyId> = FxHashSet::default();
     let mut work = vec![t];
     let mut out = vec![];
@@ -237,6 +284,12 @@ fn parts(cx: &mut Ctx, t: TyId) -> Vec<TyId> {
             k => work.extend(crate::types::contents(&k)),
         }
     }
+    let out = Rc::new(out);
+    cx.local_async
+        .shares
+        .parts
+        .borrow_mut()
+        .insert(t, out.clone());
     out
 }
 

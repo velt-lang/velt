@@ -58,6 +58,8 @@ pub(super) struct Memo {
     pub closures: u8,
     /// Every change of a root is wanted, not only the first (`super::worker_late`).
     pub every: bool,
+    /// What [`super::passed::handed`] says of a captured value's type and a parameter's.
+    pub handed: FxHashMap<(TyId, TyId), Option<bool>>,
 }
 
 /// The classes below each class, by it ([`super::types::subclass_map`]).
@@ -72,6 +74,7 @@ pub(crate) struct WholeProgram {
     lits: OnceCell<Rc<Literals>>,
     /// The fields some code stores a value that is not new in ([`super::fed::fed_fields`]).
     fed: OnceCell<Option<Rc<FxHashSet<Field>>>>,
+    pub(super) shares: super::passed::Shares,
 }
 
 impl WholeProgram {
