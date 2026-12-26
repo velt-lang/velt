@@ -13,7 +13,7 @@ fn chain(n: usize) -> Function {
         LocalDecl::new(Ty::I64, Some("x".into())),
         LocalDecl::new(Ty::I64, Some("s".into())),
     ];
-    let int = |v: i128| Operand::Const(Const::Int(v), Ty::I64);
+    let int = |v: i128| Operand::Const(Const::int(v), Ty::I64);
     let copy = |l: Local| Operand::Copy(Place::local(l));
     let assign = |l: Local, rv: Rvalue| Stmt::Assign(Place::local(l), rv);
     let mut blocks = vec![BasicBlock {

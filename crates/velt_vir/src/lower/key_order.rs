@@ -4,20 +4,21 @@
 //! list).
 
 use super::whole::Whole;
+use crate::lower::record::Overview;
 use velt_sema::hir::{self, DefId};
 pub(super) use velt_sema::key_order::KeyOrders;
 
 /// The key orders of the program's types: one walk over every body, once.
-pub(super) fn key_orders(hir: Whole<'_>) -> KeyOrders {
+pub(super) fn key_orders(hir: Whole<'_>, o: Overview<'_>) -> KeyOrders {
     let adt = |d: DefId| match hir.def(d) {
         hir::Def::Adt(a) => Some(a),
         _ => None,
     };
     velt_sema::key_order::key_orders_with(
-        hir.key_orders().all(),
+        hir.key_orders().all(o),
         |d| adt(d).map_or(0, |a| a.fields.len()),
         |d| adt(d).is_some_and(velt_sema::key_order::may_carry_order),
-        &velt_sema::key_order::ordered_classes(hir.program()),
+        &velt_sema::key_order::ordered_classes(hir.program(o)),
     )
 }
 
@@ -25,12 +26,12 @@ impl super::Cx<'_> {
     /// The field indices of `d` in the order its keys are listed, when that is not their
     /// declaration order (module docs).
     pub(super) fn key_order(&mut self, d: DefId) -> Option<Vec<u32>> {
-        crate::lower::record::answer("key_order", d, || self.find_key_order(d))
+        crate::lower::record::answer("key_order", d, |o| self.find_key_order(d, o))
     }
 
-    fn find_key_order(&mut self, d: DefId) -> Option<Vec<u32>> {
+    fn find_key_order(&mut self, d: DefId, o: Overview<'_>) -> Option<Vec<u32>> {
         let hir = self.hir;
-        let orders = self.key_orders.get_or_insert_with(|| key_orders(hir));
+        let orders = self.key_orders.get_or_insert_with(|| key_orders(hir, o));
         orders.of(d).map(<[u32]>::to_vec)
     }
 
@@ -49,8 +50,8 @@ impl super::Cx<'_> {
 
     /// The entry of `hir::Program::literal_orders` for the literal at `at`.
     pub(in crate::lower) fn literal_entry(&self, at: velt_common::Span) -> Option<Vec<u32>> {
-        super::record::answer("literal_order", at, || {
-            let l = self.hir.literal_orders().all();
+        super::record::answer("literal_order", at, |o| {
+            let l = self.hir.literal_orders().all(o);
             let key = |s: &velt_common::Span| (s.file.0, s.lo, s.hi);
             let i = l.binary_search_by_key(&key(&at), |(s, _)| key(s)).ok()?;
             Some(l[i].1.clone())
@@ -61,26 +62,31 @@ impl super::Cx<'_> {
     /// writes of optional fields keep an object's key order: std's `JSON.parse` builds an object
     /// with a literal in declaration order and assigns the optional fields the text has.
     pub(super) fn in_generated_code(&self) -> bool {
+        self.cur_def.is_some_and(|d| self.generated_code(d))
+    }
+
+    /// Is function `d` generated code?
+    pub(super) fn generated_code(&self, d: DefId) -> bool {
         let hir = self.hir;
         let file = |d: DefId| match hir.def(d) {
             hir::Def::Fn(f) => Some(f.span.file),
             _ => None,
         };
-        let Some(at) = self.cur_def.and_then(file) else {
-            return false;
-        };
-        hir.generated().all().any(|(_, &g)| file(g) == Some(at))
+        super::record::answer("generated_code", d, |o| {
+            let at = file(d);
+            at.is_some() && hir.generated().all(o).any(|(_, &g)| file(g) == at)
+        })
     }
 
     /// Does each object of `d` carry its own key order, in a word after its presence flags
     /// (`order_slot`, module docs)?
     pub(super) fn per_object(&mut self, d: DefId) -> bool {
-        crate::lower::record::answer("per_object", d, || self.find_per_object(d))
+        crate::lower::record::answer("per_object", d, |o| self.find_per_object(d, o))
     }
 
-    fn find_per_object(&mut self, d: DefId) -> bool {
+    fn find_per_object(&mut self, d: DefId, o: Overview<'_>) -> bool {
         let hir = self.hir;
-        let orders = self.key_orders.get_or_insert_with(|| key_orders(hir));
+        let orders = self.key_orders.get_or_insert_with(|| key_orders(hir, o));
         orders.per_object(d)
     }
 }

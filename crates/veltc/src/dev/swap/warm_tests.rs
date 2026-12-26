@@ -22,6 +22,7 @@ mod literals;
 mod plain_tuples;
 mod readers;
 mod same_types;
+mod std_modules;
 
 use differential::{edit, refused, reloads, write, Differential, Reload};
 
@@ -364,6 +365,7 @@ function twice(n: number): number { return n * 2; }
             warm_reloads: 0,
             kept_lowering: None,
             dev_program: None,
+            ahead: Default::default(),
         };
         assert!(carried.kept.is_some(), "a dev build keeps its check");
         write(dir.path(), &[("main.velt", &src.replace("n * 2", "n * 3"))]);
@@ -555,8 +557,9 @@ function run(): number {
     let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
     let out = d.reload(&[("main.velt", &src.replace("() => a;", "() => a + b[1];"))]);
     assert!(matches!(out, Reload::Warm), "{out:?}");
+    // (What a closure captures are params of its function too, which are compared first.)
     let whole = d.whole.clone().unwrap_or_default();
-    assert!(whole.contains("captures"), "{whole:?}");
+    assert!(whole.contains("which params"), "{whole:?}");
 }
 
 /// A function that only returns a CPU check is a check the build answers (cpu_checks.rs), and its

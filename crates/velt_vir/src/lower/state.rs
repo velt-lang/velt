@@ -64,6 +64,8 @@ pub(super) struct LInfo {
     pub(super) held: bool,
     /// Whether the local's option holds a value, tested where it is declared (checked_place.rs).
     pub(super) some: Option<vir::Local>,
+    /// The part of a pair the local was bound to, not converted yet (lazy_parts.rs).
+    pub(super) raw: Option<super::lazy_parts::RawPart>,
 }
 
 /// A pending drop obligation.
@@ -76,6 +78,8 @@ pub(super) enum DropEntry {
     /// initializers its fields drop and it is freed, but its `[Symbol.dispose]()` does not run.
     /// Becomes a `Temp` once constructed.
     HalfBuilt(Place, TyId),
+    /// An object whose counted box is in this frame, by the pointer to it (frame_literals.rs).
+    Framed(Place, TyId),
     /// A class object its drop glue is dropping (glue/drop.rs), fields from the index given on
     /// still its own: when its `[Symbol.dispose]()` (all of them) or the drop of a field before
     /// them panics, a cleanup pad drops those fields and frees it, as Rust drops the fields of a

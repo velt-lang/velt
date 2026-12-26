@@ -34,7 +34,7 @@ fn whole_const(c: &Const, ty: Ty) -> Option<i128> {
         (Const::Float(x), Ty::F64) if x.is_finite() && x.fract() == 0.0 && x.abs() < 1e30 => {
             Some(*x as i128)
         }
-        (Const::Int(v), Ty::F64) if v.abs() <= START => Some(*v),
+        (Const::Int(v), Ty::F64) if v.get().abs() <= START => Some(v.get()),
         _ => None,
     }
 }

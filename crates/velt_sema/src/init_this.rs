@@ -179,7 +179,8 @@ fn method(name: ast::Ident, ret: Option<ast::TypeExpr>, init: ast::Expr) -> ast:
                 span,
             }],
             span,
-        },
+        }
+        .into(),
         overloads: vec![],
     };
     ast::Method {
@@ -207,6 +208,11 @@ pub(crate) fn call_of(e: &ast::Expr) -> Option<&str> {
     .map(|n| n.as_str())
 }
 
+/// Is function `name` a hidden method that an initializer which uses `this` became (module docs)?
+pub fn is_init_method(name: &str) -> bool {
+    name.contains(PREFIX)
+}
+
 /// In initializer `e` checked with a `this` ([`FnCx::field_init`]), as lowered: that local and
 /// its type. `name_of` gives a function's name.
 pub fn this_of(e: &hir::Expr, name_of: &dyn Fn(DefId) -> String) -> Option<(hir::LocalId, TyId)> {
@@ -217,7 +223,7 @@ pub fn this_of(e: &hir::Expr, name_of: &dyn Fn(DefId) -> String) -> Option<(hir:
         };
         if let (hir::Callee::Def(d, _), [this]) = (callee, &args[..]) {
             if let hir::ExprKind::Local(l, _) = this.kind {
-                if found.is_none() && name_of(*d).contains(PREFIX) {
+                if found.is_none() && is_init_method(&name_of(*d)) {
                     found = Some((l, this.ty));
                 }
             }

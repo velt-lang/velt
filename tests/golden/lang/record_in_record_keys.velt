@@ -1,0 +1,41 @@
+// An object's fields are fixed, so a record that is a view of one takes no new key and gives none
+// up: the record inside a cast record as the cast record itself (#7091). A copy of it does, by a
+// spread, and the object stays as it is. Node adds and deletes the keys on the object.
+
+type Counts = Record<string, number>;
+
+function tried(what: string, f: () => void): void {
+  try {
+    f();
+    console.log(what, "done");
+  } catch (e) {
+    console.log(what, (e as Error).name, (e as Error).message);
+  }
+}
+
+const o = { a: { b: 1, c: 2 } };
+const outer = o as Record<string, Counts>;
+const inner = outer["a"]!;
+tried("add", () => {
+  inner["z"] = 3;
+});
+tried("add in place", () => {
+  outer["a"]!["z"] = 3;
+});
+tried("delete", () => {
+  delete inner["b"];
+});
+tried("change", () => {
+  inner["b"] = 5;
+});
+console.log(o.a.b, Object.keys(inner).join());
+
+const alone = o.a as Counts;
+tried("add, the record itself", () => {
+  alone["z"] = 3;
+});
+
+const copy: Counts = { ...inner };
+copy["total"] = Object.values(copy).reduce((x, y) => x + y, 0);
+delete copy["b"];
+console.log(JSON.stringify(copy), JSON.stringify(o));

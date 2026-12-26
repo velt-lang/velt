@@ -1,0 +1,185 @@
+// The members of a value held as `any`, by names known only when the program runs: each is looked up
+// in a table of the type's names, in the order the names have. Many members, names of every length
+// around a word's, names that begin alike, and what every object has.
+type Row = {
+  a: number;
+  ab: string;
+  abc: boolean;
+  abcdefg: number;
+  abcdefgh: number;
+  abcdefgi: number;
+  abcdefghi: number;
+  "": string;
+  "two words": string;
+  later?: number;
+  run: (n: number) => string;
+  held: any;
+  // A number of another type than `number` refuses what it can't hold.
+  constructor_: string;
+};
+
+class Base {
+  id: number = 7;
+  name: string = "base";
+  #hidden: number = 1;
+  get size(): number {
+    return this.id * 2;
+  }
+  set size(n: number) {
+    this.id = n / 2;
+  }
+  describe(): string {
+    return `${this.name}/${this.#hidden}`;
+  }
+}
+
+class Sub extends Base {
+  tags: string[] = ["x"];
+  extra?: string;
+  get label(): string {
+    return "label " + this.name;
+  }
+  static made(): number {
+    return 3;
+  }
+  override describe(): string {
+    return "sub " + super.describe();
+  }
+  toString(): string {
+    return "Sub!";
+  }
+}
+
+function row(): Row {
+  return {
+    a: 1,
+    ab: "two",
+    abc: true,
+    abcdefg: 7,
+    abcdefgh: 8,
+    abcdefgi: 80,
+    abcdefghi: 9,
+    "": "empty",
+    "two words": "2w",
+    run: (n) => `ran ${n}`,
+    held: (n: number) => n + 1,
+    constructor_: "c",
+  };
+}
+
+const names: string[] = [
+  "a",
+  "ab",
+  "abc",
+  "abd",
+  "abcdefg",
+  "abcdefgh",
+  "abcdefgi",
+  "abcdefgj",
+  "abcdefghi",
+  "",
+  "two words",
+  "later",
+  "run",
+  "held",
+  "constructor_",
+  "id",
+  "name",
+  "size",
+  "describe",
+  "tags",
+  "extra",
+  "label",
+  "made",
+  "#hidden",
+  "toString",
+  "hasOwnProperty",
+  "valueOf",
+  "nothing",
+  "é",
+  "abcdefghi".slice(0, 8),
+];
+
+function text(v: any): string {
+  return typeof v === "function" ? "function" : Array.isArray(v) ? `[${v.join()}]` : String(v);
+}
+
+function reads(what: string, o: any): void {
+  const has: string[] = [];
+  const got: string[] = [];
+  for (const k of names) {
+    if (k in o) {
+      has.push(k);
+    }
+    if (k === "toString" || k === "hasOwnProperty" || k === "valueOf") {
+      continue;
+    }
+    const v = o[k];
+    if (v !== undefined && typeof v !== "function") {
+      got.push(`${k}=${text(v)}`);
+    }
+  }
+  console.log(what, "has", has.join("|"));
+  console.log(what, "got", got.join("|"));
+  console.log(what, "keys", Object.keys(o).join("|"), Reflect.ownKeys(o).length);
+}
+
+function writes(what: string, o: any, values: Record<string, any>): void {
+  for (const k of Object.keys(values)) {
+    o[k] = values[k];
+  }
+  console.log(what, "wrote", Object.keys(values).map((k) => `${k}=${text(o[k])}`).join("|"));
+}
+
+function calls(what: string, o: any, ks: string[]): void {
+  for (const k of ks) {
+    try {
+      console.log(what, "call", k, text(o[k](4)));
+    } catch (e) {
+      console.log(what, "call", k, e instanceof TypeError);
+    }
+  }
+}
+
+const r: any = row();
+reads("row", r);
+writes("row", r, { a: 10, abcdefgh: 88, abcdefgi: 81, "": "still", later: 5, held: "text" });
+reads("row", r);
+calls("row", r, ["run", "ab", "held", "nothing"]);
+console.log("row delete", delete r.later, "later" in r, delete r.nothing);
+
+const s: any = new Sub();
+reads("sub", s);
+writes("sub", s, { id: 21, name: "n", size: 10, extra: "e" });
+reads("sub", s);
+console.log("sub call", s.describe(), s.toString());
+try {
+  s.made();
+} catch (e) {
+  console.log("sub made", e instanceof TypeError);
+}
+
+const asBase: any = new Sub() as Base;
+console.log("base call", asBase.describe());
+reads("base", asBase);
+
+const seen: string[] = [];
+const p: any = new Proxy(row(), {
+  get(t: any, k: string | symbol): any {
+    seen.push("get " + String(k));
+    return t[k];
+  },
+  has(t: any, k: string | symbol): boolean {
+    seen.push("has " + String(k));
+    return k in t;
+  },
+  set(t: any, k: string | symbol, v: any): boolean {
+    seen.push("set " + String(k));
+    t[k] = v;
+    return true;
+  },
+});
+console.log("abcdefgh" in p, "abcdefgj" in p, p.abcdefgi, p.nothing);
+p.abcdefghi = 90;
+console.log(p.abcdefghi, p.run(3), p.held(3));
+console.log(seen.join("|"));

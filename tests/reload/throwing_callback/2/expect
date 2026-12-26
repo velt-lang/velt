@@ -1,0 +1,3 @@
+action: restart
+get /1: sum 103 3,3
+get /9: caught two 9

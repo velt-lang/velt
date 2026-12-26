@@ -296,6 +296,16 @@ fn unnumbered(
 /// (velt_opt `dead_funcs`, whose rule this is). A static no code uses any more counts too, as an
 /// earlier version's data may point at it.
 pub(crate) fn unused(program: &Program) -> FxHashSet<String> {
+    let all = |i: usize| references(&program.funcs[i]).into_iter().map(|(to, _)| to);
+    unused_by(program, all)
+}
+
+/// [`unused`], where `refs` says what a function calls or takes the address of: whoever has that
+/// needn't read the code of a whole program for it.
+pub(super) fn unused_by<R: IntoIterator<Item = u32>>(
+    program: &Program,
+    refs: impl Fn(usize) -> R,
+) -> FxHashSet<String> {
     let funcs = &program.funcs;
     let mut live: Vec<bool> = (funcs.iter())
         .map(|f| f.linkage == velt_vir::vir::Linkage::Export)
@@ -307,7 +317,7 @@ pub(crate) fn unused(program: &Program) -> FxHashSet<String> {
     }
     let mut work: Vec<usize> = (0..funcs.len()).filter(|&i| live[i]).collect();
     while let Some(i) = work.pop() {
-        for (to, _) in references(&funcs[i]) {
+        for to in refs(i) {
             if !std::mem::replace(&mut live[to as usize], true) {
                 work.push(to as usize);
             }
@@ -698,7 +708,7 @@ fn constants(func: &Function, visit: &mut impl FnMut(&Const, bool)) {
             Terminator::Call { callee, args, .. } => {
                 match callee {
                     Callee::Func(f) => visit(&Const::Func(*f), false),
-                    Callee::Ptr { target, .. } => operand(target, visit),
+                    Callee::Ptr(through) => operand(&through.target, visit),
                     Callee::Extern(_) => {}
                 }
                 args.iter().for_each(|a| operand(a, visit));

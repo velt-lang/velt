@@ -35,6 +35,7 @@ use velt_sema::hir::{self, DefId, TyId, TyKind};
 use super::any::{TAG_FUNCTION, TAG_NULL, TAG_OBJECT};
 use super::operand::proj;
 use super::{cint, FnLower};
+use crate::lower::record::Overview;
 use crate::vir::{self, BinOp, Callee, Const, Operand, Place, Proj, Rvalue, Ty};
 
 /// The class of `Cx::nothing_carrier`.
@@ -49,9 +50,9 @@ const PROXY_VIEW: &str = concat!(
 
 impl super::Cx<'_> {
     /// The pairs of `Program::object_views` whose types lowering tells apart, as it names them.
-    pub(super) fn object_view_pairs(&mut self) -> Vec<(TyId, TyId)> {
+    pub(super) fn object_view_pairs(&mut self, o: Overview<'_>) -> Vec<(TyId, TyId)> {
         let hir = self.hir;
-        (hir.object_views().pairs.iter())
+        (hir.object_views().pairs().all(o).iter())
             .map(|&(s, t)| (self.canon(s), self.canon(t)))
             .filter(|(s, t)| s != t)
             .collect()
@@ -59,18 +60,20 @@ impl super::Cx<'_> {
 
     /// Is no object of another type copied to `ty` (`ObjectViews::uncopied`)?
     pub(super) fn uncopied(&mut self, ty: TyId) -> bool {
-        let hir = self.hir;
-        let ty = self.canon(ty);
-        (hir.object_views().uncopied.iter()).any(|&t| self.canon(t) == ty)
+        super::record::answer("uncopied", ty, |o| {
+            let ty = self.canon(ty);
+            let all = self.hir.object_views().uncopied().all(o);
+            all.iter().any(|&t| self.canon(t) == ty)
+        })
     }
 
     /// Is the conversion of a value written at `span`, in the function being lowered, one of
     /// `Program::object_views`?
     pub(super) fn view_site(&self, span: Span) -> bool {
-        let views = &self.hir.object_views();
-        !views.pairs.is_empty()
-            && (views.casts.contains(&span)
-                || self.cur_def.is_some_and(|d| views.getters.contains(&d))
+        let views = self.hir.object_views();
+        !views.pairs().is_empty()
+            && (views.casts().contains(&span)
+                || self.cur_def.is_some_and(|d| views.getters().contains(&d))
                 || self.in_element_view())
     }
 
@@ -161,7 +164,10 @@ impl FnLower<'_, '_> {
 
     /// `any_unbox` of the value written at `span`, as `Program::object_views` says it converts.
     pub(super) fn any_unbox_at(&mut self, p: &Place, from: TyId, ty: TyId, span: Span) -> Operand {
-        self.string_site = self.cx.hir.object_views().strings.contains(&span);
+        if let Some(pair) = self.lazy_pair(p, ty) {
+            return pair;
+        }
+        self.string_site = self.cx.hir.object_views().strings().contains(&span);
         let v = match self.cx.view_site(span) {
             true => self.any_unbox_view(p, from, ty),
             false => self.any_unbox(p, from, ty),
@@ -290,9 +296,11 @@ impl FnLower<'_, '_> {
         if self.cx.boxing.proxies_anywhere.get() || !self.cx.proxiable(ty) {
             return vec![];
         }
-        let mut pairs = self.cx.object_view_pairs();
-        pairs.retain(|p| p.1 == ty);
-        pairs.into_iter().map(|p| p.0).collect()
+        super::record::answer("view_sources", ty, |o| {
+            let mut pairs = self.cx.object_view_pairs(o);
+            pairs.retain(|p| p.1 == ty);
+            pairs.into_iter().map(|p| p.0).collect::<Vec<_>>()
+        })
     }
 
     /// Where the `any` at `p` holds an object of one of `sources`: `yes`, whose current block
@@ -751,26 +759,27 @@ impl super::Cx<'_> {
     /// (view_options.rs `nothing_table_type`): any class would do, as the glue of one that may be
     /// a proxy drops, shares and prints the view itself. No program names this one.
     pub(super) fn nothing_carrier(&mut self) -> Option<TyId> {
-        if let Some(t) = self.nothing_carrier {
-            return t;
-        }
-        let is = |d: &hir::Def| matches!(d, hir::Def::Adt(a) if a.name == NOTHING_CARRIER);
-        let found = self.hir.all_defs().iter().position(is);
-        let t = found.map(|i| self.intern(TyKind::Adt(DefId(i as u32), vec![])));
-        self.nothing_carrier = Some(t);
-        t
+        super::record::answer("nothing_carrier", (), |_| {
+            if let Some(t) = self.nothing_carrier {
+                return t;
+            }
+            let found = self.class_named(NOTHING_CARRIER);
+            let t = found.map(|d| self.intern(TyKind::Adt(d, vec![])));
+            self.nothing_carrier = Some(t);
+            t
+        })
     }
 
     /// The prelude's `Proxy[PROXY_VIEW]`, in a program that has loaded `Proxy`.
     pub(super) fn view_fn(&mut self) -> Option<DefId> {
-        crate::lower::record::answer("view_fn", (), || self.find_view_fn())
+        crate::lower::record::answer("view_fn", (), |o| self.find_view_fn(o))
     }
 
-    fn find_view_fn(&mut self) -> Option<DefId> {
+    fn find_view_fn(&mut self, o: Overview<'_>) -> Option<DefId> {
         if let Some(f) = self.view_fn {
             return f;
         }
-        let found = self.hir.all_defs().iter().position(|d| match d {
+        let found = self.hir.all_defs(o).iter().position(|d| match d {
             hir::Def::Fn(f) => f.name == PROXY_VIEW && f.params.len() == 1,
             _ => false,
         });
@@ -780,7 +789,7 @@ impl super::Cx<'_> {
         // a stub of `Proxy` there). Without it every cast that should make a view would throw
         // `TypeError: the value is not a V`, so the build refuses and is built whole-program
         // (`crate::refusing`).
-        let views = !self.hir.object_views().pairs.is_empty()
+        let views = !self.hir.object_views().pairs().is_empty()
             && (self.hir.hooks_demanded()).contains(velt_common::std_hooks::hook_index::view_get);
         if f.is_none() && views {
             crate::refusing::refuse("the `Proxy` class without `[PROXY_VIEW]`");

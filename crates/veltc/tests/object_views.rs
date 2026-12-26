@@ -78,15 +78,31 @@ fn vir_of(name: &str, views: bool) -> String {
 
 /// The VIR of the program `src` (`name` in messages), with or without views.
 fn vir_of_source(name: &str, src: &str, views: bool) -> String {
+    match views {
+        true => vir_with(name, src, &[]),
+        false => vir_with(name, src, &[("VELT_NO_OBJECT_VIEWS", "1")]),
+    }
+}
+
+/// The VIR of the program `src` (`name` in messages), with the environment variables `set`.
+fn vir_with(name: &str, src: &str, set: &[(&str, &str)]) -> String {
     let dir = test_dir::TestDir::new();
     std::fs::write(dir.path().join("main.velt"), src).unwrap();
     let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
     cmd.args(["build", "main.velt", "--emit", "vir"])
         .current_dir(dir.path());
-    match views {
-        true => cmd.env_remove("VELT_NO_OBJECT_VIEWS"),
-        false => cmd.env("VELT_NO_OBJECT_VIEWS", "1"),
-    };
+    for var in [
+        "VELT_NO_OBJECT_VIEWS",
+        "VELT_VIEWS_ROUND",
+        "VELT_FILLS_ROUND",
+    ] {
+        cmd.env_remove(var);
+    }
+    // Unset, a program is built whole; any value builds it by units.
+    if (set.iter()).any(|v| matches!(v.0, "VELT_VIEWS_ROUND" | "VELT_FILLS_ROUND")) {
+        cmd.env_remove("VELT_UNITS");
+    }
+    cmd.envs(set.iter().copied());
     let out = cmd.output().unwrap();
     assert!(
         out.status.success(),
@@ -94,6 +110,59 @@ fn vir_of_source(name: &str, src: &str, views: bool) -> String {
         String::from_utf8_lossy(&out.stderr)
     );
     String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// Views found once the bodies are checked (velt_sema `view_refusal/early.rs`) make the program that
+/// a round of its own for them makes, whole and by units, where std's bodies come from its unit as
+/// they were checked. In the last one a body asked whether its object may gain keys.
+#[test]
+fn views_known_early_make_the_same_program() {
+    for name in [
+        "any_view_forms",
+        "any_write_generic_opt",
+        "views_table",
+        "object_view_adds_field_proxy",
+    ] {
+        let golden = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/golden/lang")
+            .join(format!("{name}.velt"));
+        let src = std::fs::read_to_string(golden).unwrap();
+        // By units only the last one: std's unit is made anew each time.
+        let last = name == "object_view_adds_field_proxy";
+        let by_units = last.then_some(Some(("VELT_UNITS", "2")));
+        for units in [None].into_iter().chain(by_units) {
+            let vir = |round: &str| {
+                let set: Vec<_> = (units.into_iter())
+                    .chain([("VELT_VIEWS_ROUND", round)])
+                    .collect();
+                vir_with(name, &src, &set)
+            };
+            assert!(
+                vir("0") == vir("1"),
+                "{name}, {units:?}: another program with views known early"
+            );
+        }
+    }
+}
+
+/// Conversions known to stop before std is walked (velt_sema `view_refusal/early_fills.rs`) make the
+/// program that a round of its own for them makes, whole and by units: there the member slots std's
+/// own bodies ask for are not the program's.
+#[test]
+fn stopped_fills_known_early_make_the_same_program() {
+    let src = include_str!("../../../tests/golden/lang/any_fill_stops_alone.velt");
+    for units in [None, Some(("VELT_UNITS", "2"))] {
+        let vir = |round: &str| {
+            let set: Vec<_> = (units.into_iter())
+                .chain([("VELT_FILLS_ROUND", round)])
+                .collect();
+            vir_with("any_fill_stops_alone", src, &set)
+        };
+        assert!(
+            vir("0") == vir("1"),
+            "{units:?}: another program with stopped fills known early"
+        );
+    }
 }
 
 #[test]
