@@ -133,14 +133,47 @@ pub(super) fn term_acc<'a>(t: &'a Terminator, out: &mut Vec<Acc<'a>>) {
     }
 }
 
-/// Accesses of block `b`: statements in order, then the terminator.
-fn block_acc(f: &Function, b: usize) -> Vec<Acc<'_>> {
-    let mut out = vec![];
-    for s in &f.blocks[b].stmts {
-        stmt_acc(s, &mut out);
+/// The accesses of a whole function, collected once for the analyses that each go through them.
+pub(super) struct Accesses<'a> {
+    all: Vec<Acc<'a>>,
+    /// Where each unit's begin in `all`: a block's statements in order, then its terminator; and
+    /// the end.
+    units: Vec<usize>,
+    /// Where each block's units begin in `units`, and the end.
+    blocks: Vec<usize>,
+}
+
+impl<'a> Accesses<'a> {
+    pub(super) fn of(f: &'a Function) -> Self {
+        let units: usize = f.blocks.iter().map(|b| b.stmts.len() + 1).sum();
+        let mut out = Accesses {
+            all: Vec::with_capacity(2 * units),
+            units: Vec::with_capacity(units + 1),
+            blocks: Vec::with_capacity(f.blocks.len() + 1),
+        };
+        for b in &f.blocks {
+            out.blocks.push(out.units.len());
+            for s in &b.stmts {
+                out.units.push(out.all.len());
+                stmt_acc(s, &mut out.all);
+            }
+            out.units.push(out.all.len());
+            term_acc(&b.term, &mut out.all);
+        }
+        out.blocks.push(out.units.len());
+        out.units.push(out.all.len());
+        out
     }
-    term_acc(&f.blocks[b].term, &mut out);
-    out
+
+    /// Those of block `b`, in order.
+    fn block(&self, b: usize) -> &[Acc<'a>] {
+        &self.all[self.units[self.blocks[b]]..self.units[self.blocks[b + 1]]]
+    }
+
+    /// Those of block `b`, of each statement and then of the terminator.
+    pub(super) fn units(&self, b: usize) -> impl ExactSizeIterator<Item = &[Acc<'a>]> {
+        (self.blocks[b]..self.blocks[b + 1]).map(|u| &self.all[self.units[u]..self.units[u + 1]])
+    }
 }
 
 pub(super) fn has_deref(p: &Place) -> bool {
@@ -163,7 +196,12 @@ pub(super) fn ends_value(p: &Place, starts: &Bits) -> bool {
 /// A local is live into block `b` if some path from `b`'s start reaches a use of it without
 /// first passing a whole write ([`ends_value`]). Each local is traced back from the blocks that use
 /// it before any whole write in them, through predecessors, stopping at blocks that kill it.
-pub(super) fn live_in_at(f: &Function, query: &[usize], starts: &Bits) -> Vec<Vec<usize>> {
+pub(super) fn live_in_at(
+    f: &Function,
+    accs: &Accesses,
+    query: &[usize],
+    starts: &Bits,
+) -> Vec<Vec<usize>> {
     let (n, nb) = (f.locals.len(), f.blocks.len());
     // Per local: blocks with an upward-exposed use, and blocks that kill it.
     let mut gens: Vec<Vec<u32>> = vec![vec![]; n];
@@ -172,8 +210,8 @@ pub(super) fn live_in_at(f: &Function, query: &[usize], starts: &Bits) -> Vec<Ve
     let (mut killed, mut genned) = (vec![0u32; n], vec![0u32; n]);
     for b in 0..nb {
         let mark = b as u32 + 1;
-        for acc in block_acc(f, b) {
-            let (p, uses, kill) = match acc {
+        for acc in accs.block(b) {
+            let (p, uses, kill) = match *acc {
                 Acc::Read(p) | Acc::Addr(p) => (p, true, false),
                 Acc::Write(p) if has_deref(p) => (p, true, false),
                 Acc::Write(p) => (p, false, ends_value(p, starts)),
@@ -234,12 +272,12 @@ pub(super) fn live_in_at(f: &Function, query: &[usize], starts: &Bits) -> Vec<Ve
 /// Maybe-written set (over universe `u`) at the end of every block over the semantic CFG:
 /// ordinary edges except those leaving the dispatch block 0, plus the suspension edges; the
 /// start blocks are entered with the inputs written.
-pub(super) fn maybe_written(f: &Function, s: &Susp, u: &Universe) -> Vec<Bits> {
+pub(super) fn maybe_written(f: &Function, accs: &Accesses, s: &Susp, u: &Universe) -> Vec<Bits> {
     let nb = f.blocks.len();
     let mut out = vec![Bits::new(u.len()); nb];
     for (b, w) in out.iter_mut().enumerate() {
-        for acc in block_acc(f, b) {
-            if let Acc::Write(p) | Acc::Addr(p) = acc {
+        for acc in accs.block(b) {
+            if let Acc::Write(p) | Acc::Addr(p) = *acc {
                 if let Some(i) = u.index(p.local.0 as usize).filter(|_| !has_deref(p)) {
                     w.set(i);
                 }
