@@ -429,6 +429,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
         for p in &f.params {
             let cap = f.captures.iter().find(|c| c.inner == p.local);
             let v = cap.and_then(|c| {
+                if let Some(v) = self.captured_part(f, c) {
+                    return Some(v);
+                }
                 let outer = self.local_target(c.outer)?;
                 let ty = self.info[c.outer.0 as usize].ty;
                 if c.counted {

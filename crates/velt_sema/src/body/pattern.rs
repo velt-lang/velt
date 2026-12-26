@@ -217,6 +217,7 @@ impl FnCx<'_, '_> {
                         span,
                     });
                 }
+                self.note_pair_names(ty, &pats);
                 P::Tuple(pats)
             }
             TyKind::Array(e) => {
