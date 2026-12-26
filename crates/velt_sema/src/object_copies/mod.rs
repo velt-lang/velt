@@ -327,6 +327,15 @@ pub(crate) fn check(cx: &mut Ctx) {
             .filter(|w| !std.contains(&w.span.file))
             .map(|w| (w.ty, w.name.clone(), w.dynamic || w.view))
             .collect();
+        if !cx.object_impls.views.given.is_empty() {
+            let dynamic: Vec<&Write> = (writes.iter())
+                .filter(|w| (w.dynamic || w.view) && !std.contains(&w.span.file))
+                .collect();
+            if !dynamic.is_empty() {
+                cx.object_impls.views.added_keys =
+                    crate::element_flow::added_keys(cx, &dynamic, dynamic_records);
+            }
+        }
         cx.note_looked(&seen);
         cx.note_written_records(&record_writes, &writes);
         cx.note_uncopied();

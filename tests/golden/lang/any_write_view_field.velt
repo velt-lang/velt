@@ -1,0 +1,28 @@
+// A field and a setter, each the only one that keeps the object: written through an `any` that is a
+// parameter in one place (#7321).
+
+type P = { id: number };
+
+class S {
+  held: P = { id: 0 };
+  set v(p: P) {
+    p.id = 40;
+  }
+}
+
+function put(o: any, v: any): void {
+  o.held = v;
+}
+
+const g: any = { id: 1, x: 2 };
+const s: any = new S();
+s.v = g;
+console.log(g.id);
+s.held = g;
+g.id = 41;
+console.log(s.held.id);
+
+const typed = new S();
+put(typed, g);
+typed.held.id = 42;
+console.log(g);

@@ -14,9 +14,11 @@
 //! heap. A path it misses leaves a copy, as without views.
 //!
 //! [`held_written`] asks the same flow which objects held as `any` a write through `any` may
-//! reach (`crate::key_order_writes`).
+//! reach (`crate::key_order_writes`), and [`origins`] which of those may add a
+//! key to one.
 
 mod edges;
+mod origins;
 mod runs;
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -29,6 +31,7 @@ use crate::defs::AdtInfo;
 use crate::hir::{DefId, LocalId, TyId, TyKind};
 use crate::object_copies::{holds_by, Write};
 
+pub(crate) use origins::added_keys;
 use runs::Run;
 
 /// Where a value may be.
@@ -49,6 +52,8 @@ enum Place {
     /// An object of the type with this index in [`held_written`]'s, or a value holding one, made
     /// dynamic.
     Held(u32),
+    /// A value of this type, made dynamic ([`added_keys`]).
+    Made(TyId),
 }
 
 /// Writes of fields: the type written, where it is known, and the field's name (empty: any).
@@ -66,6 +71,9 @@ struct Flow {
     /// Each write, with where the object written may come from: the field's name or key is within
     /// the span.
     written: Vec<(Span, Vec<Place>)>,
+    /// The parameters of the runs walked, for [`added_keys`]: one that no place leads to is given
+    /// nothing (the shared run of a function whose calls have runs of their own).
+    params: FxHashSet<Place>,
 }
 
 impl Flow {
@@ -265,7 +273,7 @@ pub(crate) fn element_writes(cx: &mut Ctx, writes: &[Write]) -> Written {
     let std = std_files(cx);
     let rows = rows_targets(cx);
     let shapes = element_shapes(cx, &rows);
-    let flow = edges::flow(cx, &std, (shapes, rows), &[]);
+    let flow = edges::flow(cx, &std, (shapes, rows), &[], false);
     let mut walks = Walks::new(&flow);
     walks.start(Place::Converted);
     let mut out = flow.moves(&walks);
@@ -289,7 +297,7 @@ pub(crate) fn held_written<'w>(
     let mut shapes: FxHashSet<Vec<String>> = types.iter().filter_map(of).collect();
     let targets = &cx.object_impls.views.targets;
     shapes.extend(targets.iter().filter_map(|&t| shape(cx, t)));
-    let flow = edges::flow(cx, &std_files(cx), (shapes, vec![]), types);
+    let flow = edges::flow(cx, &std_files(cx), (shapes, vec![]), types, false);
     let receivers: Vec<Option<Vec<Place>>> =
         writes.iter().map(|w| flow.receivers(w.span)).collect();
     let mut walks = Walks::new(&flow);
