@@ -98,7 +98,9 @@ pub(super) fn pairs(funcs: &[Function]) -> Vec<Formatter> {
                 continue;
             }
             let twin = format!("{tb}{rest}");
-            if let Some(ti) = funcs.iter().position(|g| g.symbol == twin) {
+            // (A formatter that may throw has a place for its error among its arguments.)
+            let takes = |g: &Function| g.symbol == twin && g.params.len() == f.params.len();
+            if let Some(ti) = funcs.iter().position(takes) {
                 out.push(Formatter {
                     float,
                     twin: Callee::Func(FuncId(ti as u32)),

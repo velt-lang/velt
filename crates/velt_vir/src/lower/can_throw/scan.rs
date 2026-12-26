@@ -280,7 +280,7 @@ impl<'p> Scan<'p, '_> {
     }
 
     /// Notes the array types in `t`, what an `any` is converted to.
-    pub(super) fn converted(&mut self, t: TyId) {
+    fn converted(&mut self, t: TyId) {
         let mut t = t;
         while let TyKind::Array(e) | TyKind::Option(e, _) = self.p.types.kind(t) {
             if matches!(self.p.types.kind(t), TyKind::Array(_)) && !self.from_any.contains(&t) {
@@ -302,7 +302,10 @@ impl<'p> Scan<'p, '_> {
             PatKind::Array { elems, .. } => elems.iter().for_each(|p| self.pattern(p)),
             PatKind::Adt { fields } => {
                 self.viewed(None);
-                fields.iter().for_each(|(_, p)| self.pattern(p));
+                for (_, p) in fields {
+                    self.converted(p.ty);
+                    self.pattern(p);
+                }
             }
             PatKind::Some(p) => self.pattern(p),
             PatKind::Wildcard
@@ -340,6 +343,12 @@ impl<'p> Scan<'p, '_> {
         match callee {
             Callee::Def(d, targs) => {
                 // The call of an async function throws nothing: what it throws is its promise's.
+                if let Def::Fn(f) = self.p.def(*d) {
+                    // A generic function may give what it read of a field of its type parameter.
+                    if matches!(self.p.types.kind(f.ret), TyKind::Param(_)) {
+                        self.converted(ret);
+                    }
+                }
                 if matches!(self.p.def(*d), Def::Fn(_)) && !self.promises(*d) {
                     self.source(Source::Fn(*d, targs.clone()));
                 }

@@ -110,17 +110,14 @@ impl<'p, 't> Solver<'p, 't> {
     fn read(&mut self, missed: &BTreeSet<DefId>) {
         let p = self.p;
         let traps = p.proxy_field_errors && p.types.one_error.is_some();
-        if traps {
+        if self.proxies && p.types.one_error.is_some() {
             // (As array_view.rs `note_array_view`: std's own conversions make none.)
             let mut w = scan::Scan::new(p);
             for def in &p.defs {
-                match def {
-                    Def::Fn(f) if !is_std(&f.name) => w.block(&f.body.block),
-                    // (A pattern reads fields too.)
-                    Def::Adt(a) if !is_std(&a.name) => {
-                        a.fields.iter().for_each(|f| w.converted(f.ty));
+                if let Def::Fn(f) = def {
+                    if !is_std(&f.name) {
+                        w.block(&f.body.block);
                     }
-                    _ => {}
                 }
             }
             self.arrays = w.from_any;
@@ -659,6 +656,14 @@ impl<'p, 't> Solver<'p, 't> {
         if self.proxies {
             return true;
         }
+        // A method of an object literal is held in std's `ThisFn` (velt_vir this_fn.rs), which refuses
+        // a `this` or an argument its function can't take.
+        let this_fn = |f: &hir::FnDef| f.name.starts_with(THIS_FN);
+        if (p.defs.iter().enumerate()).any(|(i, d)| {
+            matches!(d, Def::Fn(f) if this_fn(f)) && self.yes.contains(&Node::Fn(DefId(i as u32)))
+        }) {
+            return true;
+        }
         let found = held.iter().copied().find(|&t| match *self.types.kind(t) {
             TyKind::Closure(d) => self.out.throws(d) || self.out.by.contains_key(&d),
             TyKind::Adt(d, _) => (p.dyn_members.iter())
@@ -723,6 +728,10 @@ impl<'p, 't> Solver<'p, 't> {
         self.out
     }
 }
+
+/// The start of the names of std's `ThisFn`'s methods, what a method of an object literal held as
+/// `any` is.
+const THIS_FN: &str = concat!(velt_common::std_item!(lang_this_fn, "ThisFn"), ".");
 
 /// The functions of std that lowering calls at places of its own choosing (a function's start and
 /// its ways out, a loop's version), where no error can go anywhere; and the bytes C is given of a
