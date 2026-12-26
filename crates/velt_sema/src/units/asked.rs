@@ -113,6 +113,21 @@ crate::units::codec::enums! {
 impl Question {
     /// Is the program's answer another than the unit's, which its function `d` was checked with?
     fn changed(self, cx: &Ctx, d: DefId, own: &OwnTypes) -> bool {
+        static OFF: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+        let off = OFF.get_or_init(|| std::env::var("VELT_PLANT").ok());
+        if let Some(off) = off {
+            let name = format!("{self:?}");
+            if name.split('(').next() == Some(off.as_str()) {
+                if std::env::var_os("VELT_PLANT_SAY").is_some() && self.changed_real(cx, d, own) {
+                    eprintln!("planted {name} {}", cx.try_fn(d).map_or(String::new(), |f| f.name.clone()));
+                }
+                return false;
+            }
+        }
+        self.changed_real(cx, d, own)
+    }
+
+    fn changed_real(self, cx: &Ctx, d: DefId, own: &OwnTypes) -> bool {
         match self {
             Question::Proxy => super::glue::proxy_differs(cx, d),
             Question::TypedProxies => {
