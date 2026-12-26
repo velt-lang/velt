@@ -56,7 +56,7 @@ export class World {
     fields: string = "",
     source: string = "export function f(): i64 { return 1; }\n",
     bundles: Bundles = new Map(),
-  ): Promise<IndexEntry, Error> {
+  ): Promise<IndexEntry> throws Error {
     const dir = join(this.root, `published/${name}-${version}`);
     makePackage(name, version, fields, dir);
     put(dir, "src/lib.velt", source);
@@ -78,7 +78,7 @@ export class World {
     );
   }
 
-  async install(options: InstallOptions = PLAIN): Promise<Installed, Error> {
+  async install(options: InstallOptions = PLAIN): Promise<Installed> throws Error {
     return await install(this.app, this.loc, options);
   }
 

@@ -1,0 +1,5 @@
+export function pair(n: number): [number, string[]] {
+  const made: [number, string[]] = [n + 2, ["variable"]];
+  made[1].push("changed");
+  return made;
+}

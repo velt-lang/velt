@@ -1,0 +1,16 @@
+// The branches of a conditional that are members of the expected union stay what they are, also where
+// one has a field the other lacks (#6344).
+type A = { a: number };
+type B = { a: number; b: number };
+const mk = (n: number): A | B => (n > 0 ? { a: n, b: 1 } : { a: n });
+console.log(mk(1), [mk(0)], n(3), n(-3));
+
+function n(k: number): A | B | null {
+  return k > 0 ? { a: k } : k < -5 ? null : { a: k, b: 2 };
+}
+
+const c: boolean = [1].length > 0;
+let x: A | B = c ? { a: 1 } : { a: 2, b: 2 };
+console.log(x, JSON.stringify(x));
+x = !c ? { a: 1 } : { a: 2, b: 2 };
+console.log(x, Object.keys(x));

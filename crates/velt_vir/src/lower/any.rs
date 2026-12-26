@@ -16,6 +16,7 @@
 //! | 13 | `AnyKeys` (any_keys.rs), when the program lists the keys of an `any` |
 //! | 14 | the await slot of a promise's table (any_await.rs), with the executor loaded |
 //! | 15 | `AnyDelete` (any_delete.rs), when the prelude deletes a property through `any` |
+//! | 21 | `AnyGetNamed` (any_named_get.rs), of records alone |
 //! | 18 | `AnyReflect` (any_reflect.rs), when the program reflects on `any` values (velt/reflect) |
 //! | 20 | `AnyMember` (extra_members.rs), when converted objects keep extra keys |
 //! | 21 | `AnyAccessor` (any_receiver.rs), when `Reflect` passes a receiver |
@@ -258,6 +259,8 @@ impl FnLower<'_, '_> {
             // by content.
             self.data_bits_eq(a, b, ty)
         } else if let Some(v) = self.any_bigint_same(a, b, ty) {
+            v
+        } else if let Some(v) = self.any_prototype_same(a, b, ty) {
             v
         } else if let Some(v) = self.this_fn_same(a, b, ty) {
             // Two reads of one literal's method (literal_method.rs).
@@ -634,6 +637,9 @@ impl FnLower<'_, '_> {
             _ if self.is_enum(t) && self.union_payloads(t) => {
                 let vt = self.cx.ty(t);
                 let p = Place::local(self.copy_to_temp(v, vt));
+                let after = self.when_undefined(&p, t, |lw| {
+                    lw.any_nothing_into(hir::Nothing::Undefined, out)
+                });
                 self.for_each_variant_total(&p, t, |lw, k, parts| match parts.as_slice() {
                     [(pp, pt)] => lw.object_into(Operand::Copy(pp.clone()), *pt, ty, out),
                     _ => match lw.variant_literal(t, k) {
@@ -644,6 +650,7 @@ impl FnLower<'_, '_> {
                         None => lw.any_nothing_into(hir::Nothing::Undefined, out),
                     },
                 });
+                self.unset_join(after);
             }
             _ if self.object_unpacks(t) => self.not_object_error(t, ty),
             _ => {

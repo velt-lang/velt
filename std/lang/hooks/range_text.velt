@@ -1,4 +1,5 @@
-// velt/lang/hooks (internal): `s.repeat(n)` and `String.fromCodePoint(…)` where a `catch` of the
+// velt/lang/hooks (internal): `s.repeat(n)`, `s.padStart(n, fill)`, `s.padEnd(n, fill)` and
+// `String.fromCodePoint(…)` where a `catch` of the
 // calling function takes a `RangeError` (velt_common `std_hooks/range_faults.rs`, #4186): each
 // throws Node's error where the prelude's method stops the program. The compiler calls them.
 
@@ -20,6 +21,34 @@ export function repeatOrThrow(s: string, n: i64): string {
     throw new RangeError("Invalid string length");
   }
   return s.repeat(n);
+}
+
+/** Is `s` padded to `target` code units with `fill` more than a string holds? */
+export function padTooLong(s: string, target: number, fill: string): bool {
+  const bytes = strByteLen(fill) as number;
+  const missing = target - (s.length as number);
+  if (missing <= 0 || bytes === 0) {
+    return false;
+  }
+  // As std/lang/string/fill.velt makes room: every copy of the fill, the cut one counted whole.
+  const copies = Math.floor(missing / (fill.length as number)) + 1;
+  return (strByteLen(s) as number) + copies * bytes > (MAX_BYTES as number);
+}
+
+/** `s.padStart(target, fill)`, throwing for a text too long. */
+export function padStartOrThrow(s: string, target: i64, fill: string): string {
+  if (padTooLong(s, target as number, fill)) {
+    throw new RangeError("Invalid string length");
+  }
+  return s.padStart(target, fill);
+}
+
+/** `s.padEnd(target, fill)`, throwing for a text too long. */
+export function padEndOrThrow(s: string, target: i64, fill: string): string {
+  if (padTooLong(s, target as number, fill)) {
+    throw new RangeError("Invalid string length");
+  }
+  return s.padEnd(target, fill);
 }
 
 /** `String.fromCodePoint(...codePoints)`, throwing for a number that is no code point. */

@@ -74,9 +74,9 @@ pub(crate) struct Frame {
     pub top_level_outer: Vec<Span>,
     /// Body of a generator: the type of the values it yields (`yield` is allowed).
     pub yield_ty: Option<TyId>,
-    /// Body of a generator function expression whose yield type is inferred: the types of the
-    /// values its `yield`s give so far (`yield_infer`).
-    pub infer_yields: Option<Vec<(TyId, Span)>>,
+    /// Body of a generator whose yield type is inferred: what its `yield`s give so far
+    /// (`yield_infer`).
+    pub infer_yields: Option<super::yield_infer::Yields>,
     /// Body of a `Generator<T, E, N>`: `N`, the type of a `yield`'s value (`None`: it has
     /// none).
     pub next_ty: Option<TyId>,
@@ -384,6 +384,12 @@ pub(crate) struct Frame {
     /// Where variables hold an `s[i]` of a string, `""` where it is past the end
     /// (`expr/str_index.rs`).
     pub index_reads: FxHashMap<LocalId, Vec<super::expr::index_locals::Held>>,
+    /// The variables that hold a group of a match, each with the hidden one that says whether it is
+    /// missing (`expr/group_locals.rs`).
+    pub group_flags: FxHashMap<LocalId, super::expr::group_locals::Flag>,
+    /// Which groups may be missing in the matches of the variables declared at each place, and of the
+    /// regexes they hold (`expr/group_misses.rs`).
+    pub misses: FxHashMap<velt_common::Span, super::expr::group_misses::Misses>,
     /// The compiler's variables that hold a number made of standard library integers, or nothing
     /// (`expr/std_ints.rs`).
     pub std_int_temps: FxHashMap<LocalId, super::expr::std_ints::StdInts>,
@@ -596,6 +602,8 @@ impl Frame {
             null_kept: Default::default(),
             assign_ends: FxHashMap::default(),
             index_reads: Default::default(),
+            group_flags: Default::default(),
+            misses: Default::default(),
             std_int_temps: Default::default(),
             assigned_but_this: None,
             destructured_only: Default::default(),

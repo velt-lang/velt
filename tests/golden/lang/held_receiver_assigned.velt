@@ -1,0 +1,30 @@
+// A program that writes a field by a name only its run knows (`Object.assign`): an object read from a
+// field has a reference of its own while a call runs, as such a write may replace any.
+class Scene {
+  drawn: string[] = [];
+  constructor(readonly name: string) {}
+
+  after(f: () => void, s: string): string {
+    f();
+    for (let i = 0; i < 20; i++) {
+      kept.push(new Scene(`other${i}`));
+    }
+    kept.length = 0;
+    this.drawn.push(s);
+    return `${this.name}:${this.drawn.join(",")}`;
+  }
+}
+
+class View {
+  constructor(public scene: Scene) {}
+}
+
+const kept: Scene[] = [];
+const view = new View(new Scene("first"));
+function run(v: View, same: View): string {
+  return v.scene.after(() => {
+    Object.assign(same, { scene: new Scene("second") });
+  }, "x");
+}
+const sameView = view;
+console.log(run(view, sameView), view.scene.name);

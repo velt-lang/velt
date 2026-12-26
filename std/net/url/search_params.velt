@@ -1,50 +1,82 @@
 // velt/net/url (internal): `URLSearchParams`, a query's name/value pairs (JS `URLSearchParams`).
 
-import { FORM, decodeLenient, encodeSet } from "velt/net/url/encode";
 import { arraySwap, arrayTruncate } from "velt/lang/intrinsics";
 import { INSPECT } from "velt/lang/hooks/keys";
 import { NamedInspect } from "velt/lang/typed_array/named_inspect";
 import { paramsText } from "velt/net/url/inspect";
+import { Pairs, pairsText, parsePairs } from "velt/net/url/pairs";
 
 /**
  * An ordered list of name/value pairs in `application/x-www-form-urlencoded` form (JS
  * `URLSearchParams`). Names may repeat; order is kept.
  */
 export class URLSearchParams {
-  private names: string[] = [];
-  private vals: string[] = [];
+  // The pairs; null while they are what `query` says: nothing for `new URLSearchParams()`, and for a
+  // URL's `searchParams` the URL's query as it was written, until a change here. `marked`: the URL
+  // has a `?` before it.
+  private list: Pairs | null;
+  private query: string = "";
+  private marked: bool = false;
 
   /**
    * Parses a query string (a leading `?` is skipped; `+` means space; bad escapes stay literal).
    */
   constructor(init: string = "") {
-    const start: i64 = init.startsWith("?") ? 1 : 0;
-    for (const part of init.slice(start).split("&")) {
-      if (part.length == 0) {
-        continue;
-      }
-      const eq = part.indexOf("=");
-      // Onto the list itself, as in JS: a subclass's `append` is not called.
-      if (eq < 0) {
-        this.names.push(decodeLenient(part, true));
-        this.vals.push("");
-      } else {
-        this.names.push(decodeLenient(part.slice(0, eq), true));
-        this.vals.push(decodeLenient(part.slice(eq + 1), true));
-      }
+    this.list = init.length > 0 ? parsePairs(init, init.startsWith("?") ? 1 : 0) : null;
+  }
+
+  // The pairs, to read: nothing is kept, so a read changes nothing another task could see.
+  private pairs(): Pairs {
+    const list = this.list;
+    return list != null ? list : parsePairs(this.query, 0);
+  }
+
+  // The pairs, to change: from here on they are the query. Onto the list itself, as in JS: a
+  // subclass's `append` is not called.
+  private own(): Pairs {
+    const list = this.list;
+    if (list != null) {
+      return list;
     }
+    const made = parsePairs(this.query, 0);
+    this.list = made;
+    return made;
+  }
+
+  // Std only: `url` with the URL's query, `?` and the text, at its end.
+  private withQuery(url: string): string {
+    let out = url;
+    const list = this.list;
+    if (list != null) {
+      if (list.names.length > 0) {
+        out += "?";
+        out += pairsText(list);
+      }
+    } else if (this.marked) {
+      out += "?";
+      out += this.query;
+    }
+    return out;
+  }
+
+  // Std only: the URL's query is `query` now, or with `marked` false it has none.
+  private setQuery(query: string, marked: bool) {
+    this.list = null;
+    this.query = query;
+    this.marked = marked;
   }
 
   /** Number of pairs. */
   get size(): usize {
-    return this.names.length;
+    return this.pairs().names.length;
   }
 
   /** The first value for `name`, or null. */
   get(name: string): string | null {
-    for (let i: usize = 0; i < this.names.length; i++) {
-      if (this.names[i] == name) {
-        return this.vals[i].clone();
+    const pairs = this.pairs();
+    for (let i: usize = 0; i < pairs.names.length; i++) {
+      if (pairs.names[i] == name) {
+        return pairs.vals[i].clone();
       }
     }
     return null;
@@ -53,10 +85,11 @@ export class URLSearchParams {
   // No std class may override this: veltc's tests/units.rs needs a std method without a slot.
   /** Every value for `name`, in order. */
   getAll(name: string): string[] {
+    const pairs = this.pairs();
     const out: string[] = [];
-    for (let i: usize = 0; i < this.names.length; i++) {
-      if (this.names[i] == name) {
-        out.push(this.vals[i].clone());
+    for (let i: usize = 0; i < pairs.names.length; i++) {
+      if (pairs.names[i] == name) {
+        out.push(pairs.vals[i].clone());
       }
     }
     return out;
@@ -64,8 +97,9 @@ export class URLSearchParams {
 
   /** Whether a pair named `name` (with value `value`, if given) exists. */
   has(name: string, value: string | null = null): bool {
-    for (let i: usize = 0; i < this.names.length; i++) {
-      if (this.names[i] == name && (value == null || this.vals[i] == value)) {
+    const pairs = this.pairs();
+    for (let i: usize = 0; i < pairs.names.length; i++) {
+      if (pairs.names[i] == name && (value == null || pairs.vals[i] == value)) {
         return true;
       }
     }
@@ -74,79 +108,79 @@ export class URLSearchParams {
 
   /** Adds a pair at the end. */
   append(name: string, value: string) {
-    this.names.push(name);
-    this.vals.push(value);
+    const pairs = this.own();
+    pairs.names.push(name);
+    pairs.vals.push(value);
   }
 
   /** Sets the first pair named `name` to `value` and removes the others (appends if none). */
   set(name: string, value: string) {
+    const pairs = this.own();
     let found = false;
     let w: usize = 0;
-    for (let i: usize = 0; i < this.names.length; i++) {
-      if (this.names[i] == name) {
+    for (let i: usize = 0; i < pairs.names.length; i++) {
+      if (pairs.names[i] == name) {
         if (found) {
           continue;
         }
         found = true;
-        this.vals[i] = value.clone();
+        pairs.vals[i] = value.clone();
       }
-      arraySwap(this.names, w, i);
-      arraySwap(this.vals, w, i);
+      arraySwap(pairs.names, w, i);
+      arraySwap(pairs.vals, w, i);
       w++;
     }
-    arrayTruncate(this.names, w);
-    arrayTruncate(this.vals, w);
+    arrayTruncate(pairs.names, w);
+    arrayTruncate(pairs.vals, w);
     if (!found) {
-      this.names.push(name);
-      this.vals.push(value);
+      pairs.names.push(name);
+      pairs.vals.push(value);
     }
   }
 
   /** Removes every pair named `name` (with value `value`, if given). */
   delete(name: string, value: string | null = null) {
+    const pairs = this.own();
     let w: usize = 0;
-    for (let i: usize = 0; i < this.names.length; i++) {
-      if (this.names[i] == name && (value == null || this.vals[i] == value)) {
+    for (let i: usize = 0; i < pairs.names.length; i++) {
+      if (pairs.names[i] == name && (value == null || pairs.vals[i] == value)) {
         continue;
       }
-      arraySwap(this.names, w, i);
-      arraySwap(this.vals, w, i);
+      arraySwap(pairs.names, w, i);
+      arraySwap(pairs.vals, w, i);
       w++;
     }
-    arrayTruncate(this.names, w);
-    arrayTruncate(this.vals, w);
+    arrayTruncate(pairs.names, w);
+    arrayTruncate(pairs.vals, w);
   }
 
   /** Stable sort by name, in UTF-16 code-unit order as in JS. */
   sort() {
-    const pairs = pairsOf(this.names, this.vals);
-    pairs.sort((a, b) => a[0].compareTo(b[0]) as number);
-    this.names = pairs.map((p) => p[0].clone());
-    this.vals = pairs.map((p) => p[1].clone());
+    const pairs = this.own();
+    const sorted = pairsOf(pairs);
+    sorted.sort((a, b) => a[0].compareTo(b[0]) as number);
+    pairs.names = sorted.map((p) => p[0].clone());
+    pairs.vals = sorted.map((p) => p[1].clone());
   }
 
   /** The names, in order (repeats included). */
   keys(): string[] {
-    return this.names.clone();
+    return this.pairs().names.clone();
   }
 
   /** The values, in order. */
   values(): string[] {
-    return this.vals.clone();
+    return this.pairs().vals.clone();
   }
 
   /** `[name, value]` pairs, in order. */
   entries(): [string, string][] {
-    return pairsOf(this.names, this.vals);
+    return pairsOf(this.pairs());
   }
 
   /** `a=1&b=x+y` (form encoding: space as `+`, everything but `*-._` and alphanumerics escaped). */
   toString(): string {
-    const parts: string[] = [];
-    for (let i: usize = 0; i < this.names.length; i++) {
-      parts.push(`${encodeSet(this.names[i], FORM)}=${encodeSet(this.vals[i], FORM)}`);
-    }
-    return parts.join("&");
+    return pairsText(this.pairs());
   }
 
   /**
@@ -154,21 +188,23 @@ export class URLSearchParams {
    * under its own name); `[Object]` past its depth limit.
    */
   [INSPECT](): NamedInspect {
-    return { text: paramsText(this.names, this.vals), cut: "" };
+    const pairs = this.pairs();
+    return { text: paramsText(pairs.names, pairs.vals), cut: "" };
   }
 
   // The pairs as `console.log` shows them after the name (std only: `URL`'s `searchParams` line).
-  private pairsText(): string {
-    return paramsText(this.names, this.vals);
+  private inspected(): string {
+    const pairs = this.pairs();
+    return paramsText(pairs.names, pairs.vals);
   }
 }
 
-// The list's `[name, value]` pairs, in order: what `entries` returns, and what `sort` orders (the
-// list, not a subclass's `entries`).
-function pairsOf(names: string[], vals: string[]): [string, string][] {
+// The `[name, value]` pairs, in order: what `entries` returns, and what `sort` orders (the list, not
+// a subclass's `entries`).
+function pairsOf(pairs: Pairs): [string, string][] {
   const out: [string, string][] = [];
-  for (let i: usize = 0; i < names.length; i++) {
-    out.push([names[i].clone(), vals[i].clone()]);
+  for (let i: usize = 0; i < pairs.names.length; i++) {
+    out.push([pairs.names[i].clone(), pairs.vals[i].clone()]);
   }
   return out;
 }

@@ -1,0 +1,101 @@
+// check: no leaks
+// `Object.hasOwn(o, k)` of an `any` looks the key up (#7001): in a record, also one keyed by a union
+// of literals, an array, a string, an object converted from an `any` that keeps the source's other
+// keys, and any other value. Node twin: any_has_own_kinds.mjs.
+class P {
+  x = 1;
+  #p = 2;
+  m(): number {
+    return this.#p;
+  }
+  get g(): number {
+    return 3;
+  }
+}
+
+class Q extends P {
+  y = 5;
+}
+
+type O = { a: number; b?: string; "3": number };
+
+const named: Record<"a" | "b", number> = { a: 1, b: 2 };
+const plain: Record<string, any> = { a: 1, toString: 2, "7": 1 };
+const bare: Record<string, any> = Object.create(null);
+bare["z"] = 1;
+const hidden: Record<string, any> = { a: 1 };
+Object.defineProperty(hidden, "x", {
+  value: 2,
+  enumerable: false,
+  writable: true,
+  configurable: true,
+});
+Object.defineProperty(hidden, "toString", {
+  value: 3,
+  enumerable: false,
+  writable: true,
+  configurable: true,
+});
+const absent: O = { a: 1, "3": 4 };
+const source: any = { a: 1, "3": 2, more: 5, constructor: 6 };
+const kept: any = source as O;
+delete kept.more;
+const parsed: any = JSON.parse('{"a":1,"n":null,"o":{"b":1}}');
+const values: [string, any][] = [
+  ["class", new P()],
+  ["subclass", new Q()],
+  ["named", named],
+  ["plain", plain],
+  ["bare", bare],
+  ["hidden", hidden],
+  ["absent", absent],
+  ["source", source],
+  ["converted", source as O],
+  ["deleted", kept],
+  ["parsed", parsed],
+  ["typed", parsed as { a: number }],
+  ["view", parsed as Record<string, any>],
+  ["array", [1, 2]],
+  ["empty", []],
+  ["tuple", [1, "a"] as [number, string]],
+  ["string", "héy"],
+  ["number", 5],
+  ["map", new Map([["a", 1]])],
+  ["error", new Error("m")],
+  ["bytes", new Uint8Array(2)],
+];
+const keys = [
+  "a",
+  "b",
+  "x",
+  "y",
+  "m",
+  "g",
+  "#p",
+  "z",
+  "n",
+  "o",
+  "more",
+  "0",
+  "1",
+  "2",
+  "3",
+  "7",
+].concat([
+  "-0",
+  "01",
+  "1.0",
+  "4294967295",
+  "",
+  "length",
+  "toString",
+  "constructor",
+  "__proto__",
+  "message",
+]);
+for (const [name, v] of values) {
+  console.log(name, keys.filter((k) => Object.hasOwn(v, k)).join());
+}
+
+const any: any = named;
+console.log("a" in any, "c" in any, "toString" in any);
