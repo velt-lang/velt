@@ -223,8 +223,10 @@ impl super::Cx<'_> {
         if binds.is_empty() || !self.mentions_params(pat) {
             return self.canon(pat) == ty;
         }
-        // What its parameters stand for, whatever else differs: with them it is the type, or not.
-        if !self.bind_params(pat, ty, binds) {
+        // What its parameters stand for, bound before (by the type an implementation is for) or
+        // here, whatever else differs: with them it is the type, or not.
+        self.bind_params(pat, ty, binds);
+        if binds.iter().all(Option::is_none) {
             return false;
         }
         let unknown = self.intern(TyKind::Error);
@@ -232,24 +234,23 @@ impl super::Cx<'_> {
         self.subst(pat, &known) == ty
     }
 
-    /// Binds the parameters of `pat` not yet bound to the parts of `ty` in their places. `false`:
-    /// the two are not even of one kind.
-    fn bind_params(&self, pat: TyId, ty: TyId, binds: &mut Vec<Option<TyId>>) -> bool {
+    /// Binds the parameters of `pat` not yet bound to the parts of `ty` in their places.
+    fn bind_params(&self, pat: TyId, ty: TyId, binds: &mut Vec<Option<TyId>>) {
         let mut all = |xs: &[TyId], ys: &[TyId]| {
             for (&x, &y) in xs.iter().zip(ys) {
                 self.bind_params(x, y, binds);
             }
-            true
         };
         match (self.raw_kind(pat), self.raw_kind(ty)) {
             (TyKind::Param(n), _) => {
                 if let Some(b) = binds.get_mut(*n as usize) {
                     b.get_or_insert(ty);
                 }
-                true
             }
-            (TyKind::Adt(a, xs), TyKind::Adt(b, ys)) | (TyKind::Dyn(a, xs), TyKind::Dyn(b, ys)) => {
-                a == b && all(xs, ys)
+            (TyKind::Adt(a, xs), TyKind::Adt(b, ys)) | (TyKind::Dyn(a, xs), TyKind::Dyn(b, ys))
+                if a == b =>
+            {
+                all(xs, ys);
             }
             (TyKind::Tuple(xs), TyKind::Tuple(ys)) => all(xs, ys),
             (TyKind::Array(x), TyKind::Array(y))
@@ -272,8 +273,11 @@ impl super::Cx<'_> {
                     throws: t,
                     ..
                 },
-            ) => all(params, ps) && all(&[*ret, *throws], &[*r, *t]),
-            _ => false,
+            ) => {
+                all(params, ps);
+                all(&[*ret, *throws], &[*r, *t]);
+            }
+            _ => {}
         }
     }
 
