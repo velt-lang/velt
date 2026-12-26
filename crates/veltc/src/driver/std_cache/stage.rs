@@ -35,10 +35,11 @@ pub(in crate::driver) fn optimize(
         sess.turn = place.lock(sess.verbose);
     }
     let t = Instant::now();
+    let kept = crate::driver::kept_whole::prepare(sess, program);
     match wanted {
         Use::Off => optimize_stage(sess, opts, program),
         Use::Debug => {
-            sess.std_objects = serve::serve(program, opts, &cg, &place);
+            sess.std_objects = serve::serve(program, opts, &cg, &place, &kept);
             sess.record("std cache", t);
             optimize_stage(sess, opts, program)
         }

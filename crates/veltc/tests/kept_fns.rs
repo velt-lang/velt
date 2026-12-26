@@ -704,3 +704,52 @@ export function late(by: number = [4, 5].at(9)!): number { return by; }
         }
     }
 }
+
+/// std's functions that the build cache has objects of are linked, not compiled, and an object holds
+/// the bodies of the small functions its own calls: a build that takes kept functions links the
+/// same ones and has the same functions as one that doesn't.
+#[test]
+fn a_kept_build_links_the_objects_a_plain_one_does() {
+    const SRC: &str = "class Point { constructor(public x: number, public name: string) {} }
+function main() {
+  const all = [new Point(1.5, 'a'), new Point(2, 'b')];
+  console.log(all, `${all[0].x / 3} ${all.length}`, new Error('no').message);
+}
+";
+    let clang = no_window::command("clang").arg("--version").output();
+    if !clang.is_ok_and(|c| c.status.success()) {
+        eprintln!("no clang: std's functions are in no object");
+        return;
+    }
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    let parts = |name: &str, env: &[(&str, &str)]| {
+        let to = dir.join(name);
+        let shown = [
+            ("VELT_PROGRAM_PARTS", to.to_str().unwrap()),
+            ("VELT_STD_OBJECT_STATS", "1"),
+        ];
+        let said = build_env(dir, SRC, &[env, &shown].concat());
+        let text = std::fs::read_to_string(&to).unwrap();
+        let mut functions: Vec<String> = (text.lines())
+            .filter(|l| l.starts_with("fn "))
+            .map(str::to_string)
+            .collect();
+        functions.sort_unstable();
+        let mut linked: Vec<String> = (said.lines())
+            .filter(|l| l.starts_with("velt: std cache: links "))
+            .map(str::to_string)
+            .collect();
+        linked.sort_unstable();
+        (linked, functions, said)
+    };
+    let off = ("VELT_KEPT_FUNCTIONS", "0");
+    parts("filled", &[off, ("VELT_STD_OBJECT_FILL", "1")]);
+    parts("first", &[]);
+    let plain = parts("plain", &[off]);
+    let kept = parts("kept", &[]);
+    assert!(!plain.0.is_empty(), "{}", plain.2);
+    assert!(!kept.2.contains(" 0 taken"), "{}", kept.2);
+    assert_eq!(plain.0, kept.0);
+    assert_eq!(plain.1, kept.1);
+}

@@ -15,7 +15,7 @@ use super::BuildOptions;
 use crate::backend::Backend;
 
 /// Changes when what a version holds, or what these keys are made of, does.
-const FORMAT: &[u8] = b"velt kept versions 1";
+const FORMAT: &[u8] = b"velt kept versions 2";
 
 /// Variables that change what a build says, or how it goes about its kept functions, and no code.
 const ONLY_SHOWN: &[&str] = &[

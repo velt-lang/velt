@@ -23,7 +23,7 @@ use super::{kept_check, kept_scope, units_key, Artifact, BuildError, BuildOption
 /// Of one build: from its load to its object.
 pub struct Build {
     sources: Key,
-    lowered: Option<Lowered>,
+    pub(super) lowered: Option<Lowered>,
 }
 
 pub(super) struct Lowered {
@@ -35,13 +35,17 @@ pub(super) struct Lowered {
     inlined: HashSet<String>,
     /// Those the optimizer finds trivial, which their callers' code depends on
     /// (`velt_opt::trivial_std`).
-    trivial: HashSet<String>,
+    pub(super) trivial: HashSet<String>,
+    /// Those small enough that std's objects hold their body (kept_whole.rs).
+    pub(super) small: HashSet<String>,
+    /// What the functions taken call, for the optimizer.
+    pub(super) calls: velt_opt::KeptCalls,
     /// What each function made passes others, and what its callers pass it, by symbol.
     pub(super) passes: HashMap<String, [Vec<u8>; 2]>,
 }
 
 /// What [`Lowered::extra`] has before the names of the statics.
-pub(super) const EXTRA: usize = 5;
+pub(super) const EXTRA: usize = 6;
 
 /// The versions of the build's scope.
 pub(super) struct Store {
@@ -103,7 +107,8 @@ impl Store {
     fn version(&self, id: VersionId) -> Option<KeptVersion<'_>> {
         let of = self.kept.outside(id)?;
         let extra = list(of.frame.unwrap_or_default())?;
-        let [frame, externs, _trivial, _passes, _passed, statics @ ..] = extra.as_slice() else {
+        let [frame, externs, _trivial, _passes, _passed, _small, statics @ ..] = extra.as_slice()
+        else {
             return None;
         };
         let mut found = lock(&self.found);
@@ -154,6 +159,10 @@ impl KeptFunctions for Store {
 
     fn unfit(&self, pass: &PassEnd) -> Vec<FuncId> {
         self.passed_others(pass)
+    }
+
+    fn needed_whole(&self, pass: &PassEnd) -> Vec<FuncId> {
+        self.held_by_others(pass)
     }
 }
 
@@ -328,6 +337,8 @@ pub(super) fn lowered(
             out,
             inlined: HashSet::new(),
             trivial: HashSet::new(),
+            small: HashSet::new(),
+            calls: Default::default(),
             passes: HashMap::new(),
         });
     }
@@ -343,21 +354,7 @@ pub(super) fn optimize(
     let Some(l) = sess.kept_fns.as_mut().and_then(|b| b.lowered.as_mut()) else {
         return Ok(false);
     };
-    let mut calls = velt_opt::KeptCalls::default();
-    let found = lock(&l.store.found);
-    for (symbol, n) in &l.out.taken {
-        let of = (l.store.kept.outside(found[*n as usize])).unwrap_or_default();
-        let extra = of.frame.and_then(list).unwrap_or_default();
-        if extra.get(2).is_some_and(|t| !t.is_empty()) {
-            calls.trivial.insert(symbol.clone());
-        }
-        let of = of
-            .calls
-            .into_iter()
-            .map(|c| String::from_utf8_lossy(c).into_owned());
-        calls.calls.insert(symbol.clone(), of.collect());
-    }
-    drop(found);
+    let calls = std::mem::take(&mut l.calls);
     // What the program does outside itself was asked of the stand-ins (`outside::reaches`); the
     // kept code brings the externs it uses, and `calls` are the functions it calls, without those
     // that went into it.
@@ -696,13 +693,14 @@ impl Lowered {
     }
 
     /// What is kept of the function `made` beside its signature and code: its state, the externs
-    /// it names, whether it is trivial, what it passes, what it is passed, and the names of its
-    /// statics. `None`: an extern of a kind no native program has.
+    /// it names, whether it is trivial, what it passes, what it is passed, whether others hold its
+    /// body, and the names of its statics. `None`: an extern of a kind no native program has.
     pub(super) fn extra(&self, made: &MadeFunction, symbol: &str, code: &Code) -> Option<Vec<u8>> {
         let externs = velt_codegen_cl::externs_to_bytes(&made.externs)?;
         let trivial = vec![1; usize::from(self.trivial.contains(symbol))];
         let [passes, passed] = self.passes.get(symbol)?;
-        let own = [&made.frame, &externs, &trivial, passes, passed];
+        let small = vec![1; usize::from(self.small.contains(symbol))];
+        let own = [&made.frame, &externs, &trivial, passes, passed, &small];
         Some(joined(own.into_iter().chain(&code.tables)))
     }
 

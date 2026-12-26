@@ -43,6 +43,7 @@ pub(crate) use prebuilt::{
     say_link as prebuilt_say_link, warm as prebuilt_warm, Finder, Found, SAY as PREBUILT_SAY,
 };
 pub(super) use prebuilt_object::export_calls_out as prebuilt_export_calls_out;
+pub(super) use select::{held_by_callers, is_std, referenced};
 pub(crate) use shipped::ship as prebuilt_ship;
 
 use std::collections::{HashMap, HashSet};

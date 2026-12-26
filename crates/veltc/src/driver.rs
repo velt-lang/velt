@@ -25,6 +25,7 @@ mod kept_fns;
 mod kept_marks;
 mod kept_passed;
 mod kept_scope;
+mod kept_whole;
 pub(crate) mod memory;
 mod one_go;
 mod optimize;
