@@ -3,13 +3,15 @@
 
 use rustc_hash::FxHashSet;
 
+use velt_common::Span;
+
 use crate::ctx::Ctx;
 use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, TyId, TyKind};
 use crate::ownership::local_closures::walk::{self, Visit};
 use crate::WorkerClass;
 
 use super::holds::library_fn;
-use super::targets::Literals;
+use super::targets::{Literals, Read};
 use super::types;
 use super::worker_implicit::with_bases;
 
@@ -92,6 +94,103 @@ pub(super) fn handed(cx: &mut Ctx, lits: &Literals, values: impl Iterator<Item =
         if to.library(cx, lits) {
             out.types.extend(x.types);
             out.fns.extend(x.fns);
+        }
+    }
+    out
+}
+
+/// What the program's code gives packages, wherever it runs, but for the functions given at the
+/// calls `installs` (`super::traced` knows them), and what the methods return that a package may
+/// call. What its function values return counts for those a package gets (`Holds::new`).
+pub(super) fn handed_packages(cx: &mut Ctx, lits: &Literals, installs: &FxHashSet<Span>) -> Given {
+    struct Gives<'a, 'm> {
+        cx: &'a Ctx<'m>,
+        installs: &'a FxHashSet<Span>,
+        /// With the type of the function value called, for a call through one.
+        found: Vec<(To, Option<TyId>, Given)>,
+    }
+    impl Visit for Gives<'_, '_> {
+        fn expr(&mut self, e: &Expr) {
+            let Some((to, mut x)) = gives(e) else { return };
+            if self.installs.contains(&e.span) && matches!(e.kind, E::Call { .. }) {
+                x.fns.clear();
+                x.types.retain(|&t| !types::fn_like(self.cx, t));
+            }
+            let by = match &e.kind {
+                E::Call {
+                    callee: Callee::Indirect(f),
+                    ..
+                } => Some(f.ty),
+                _ => None,
+            };
+            self.found.push((to, by, x));
+        }
+    }
+    let app = |m: usize| !cx.scopes[m].is_library || cx.modules[m].worker_class == WorkerClass::App;
+    let mut found = Gives {
+        cx,
+        installs,
+        found: vec![],
+    };
+    code(cx, &app, &mut found);
+    let found = found.found;
+    let package = |cx: &Ctx, m: usize| cx.scopes[m].is_library && !cx.scopes[m].is_std;
+    let package_fn = |cx: &Ctx, d: DefId| {
+        library_fn(cx, d) && cx.try_fn(d).is_some_and(|f| package(cx, f.module))
+    };
+    let package_class = |cx: &Ctx, t: TyId| match cx.ty.kind(t) {
+        TyKind::Adt(d, _) => (with_bases(cx, *d).into_iter())
+            .any(|c| cx.adt(c).is_some_and(|a| package(cx, a.module))),
+        _ => false,
+    };
+    let mut out = Given::default();
+    for (to, by, x) in found {
+        let gets = match &to {
+            To::Fn(d) => match cx.adt(*d) {
+                Some(a) => package(cx, a.module),
+                None => package_fn(cx, *d),
+            },
+            // Through a function value: one of a package's that fits.
+            To::Value => match by.map(|t| cx.ty.kind(t).clone()) {
+                Some(TyKind::FnPtr { params, .. }) => {
+                    let fit = super::targets::program_values(cx, lits, &params, Read::Typed);
+                    fit.into_iter().any(|g| package_fn(cx, g))
+                }
+                _ => true,
+            },
+            To::Thrown => false,
+            To::Part(of) => of.iter().any(|&t| package_class(cx, t)),
+            To::Operand(t) => cx.dynamic(*t).is_some(),
+            To::Slot(callee, recv) => super::targets::targets_for(cx, lits, callee, *recv)
+                .is_none_or(|t| t.iter().any(|&(g, _)| package_fn(cx, g))),
+        };
+        if gets {
+            out.types.extend(x.types);
+            out.fns.extend(x.fns);
+        }
+    }
+    let called: FxHashSet<DefId> = (cx.impls.iter())
+        .filter(|i| {
+            cx.iface(i.iface)
+                .is_some_and(|x| cx.scopes[x.module].is_library)
+        })
+        .filter_map(|i| match cx.ty.kind(i.ty) {
+            TyKind::Adt(d, _) => Some(*d),
+            _ => None,
+        })
+        .collect();
+    for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
+        let d = DefId(i as u32);
+        let Some(Def::Fn(f)) = &cx.defs[i] else {
+            continue;
+        };
+        let of = f.self_ty.filter(|&t| {
+            !library_fn(cx, d)
+                && (matches!(cx.ty.kind(t), TyKind::Adt(c, _) if called.contains(c))
+                    || package_class(cx, t))
+        });
+        if of.is_some() {
+            out.types.extend(cx.try_fn(d).map(|f| f.ret));
         }
     }
     out

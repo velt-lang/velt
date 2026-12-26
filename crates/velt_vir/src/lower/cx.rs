@@ -269,7 +269,7 @@ pub(super) struct Cx<'h> {
     /// The static shapes of record literals, by their keys (record_shaped.rs).
     pub(super) shapes_made: FxHashMap<Vec<String>, StaticId>,
     /// The descriptors of closures a transfer watches, by content (glue/closure_left.rs).
-    pub(super) watch_descs: FxHashMap<(Vec<u8>, Vec<crate::vir::FuncId>), StaticId>,
+    pub(super) watch_descs: FxHashMap<super::glue::closure_left::DescKey, StaticId>,
     /// A key is searched in a table of names, not compared with each (key_rows.rs): debug builds.
     pub(super) finds_keys_in_tables: bool,
     /// The tables of names a key is searched in, by their rows (key_rows.rs).
@@ -333,6 +333,8 @@ pub(super) struct Cx<'h> {
     pub(super) generated_canon: Option<super::generated_bodies::Generated>,
     /// The function whose instance is being built (for `nothing_clashes`).
     pub(super) cur_def: Option<DefId>,
+    /// The function being built.
+    pub(super) cur_func: Option<FuncId>,
     /// The read mode of the function being built (`Work::Checked`, `Work::Read`).
     pub(super) cur_mode: LkMode,
     /// Whether the function being built is a `Work::ReadOwn`, and one in a `Work::Deferred`.

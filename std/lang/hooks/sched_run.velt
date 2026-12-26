@@ -5,7 +5,6 @@
 // task, and its join handle. The worker loop around it is sched_loop.velt.
 
 import { inline, noInline, statePoll, stdUsed } from "velt/lang/intrinsics";
-import * as cy from "./sched_cycles";
 import * as jd from "./sched_join_dead";
 import * as bd from "./sched_budget";
 import * as fi from "./sched_fire";
@@ -21,6 +20,7 @@ import * as nc from "./sched_node_catch";
 import * as order from "./sched_order";
 import * as q from "./sched_queue";
 import * as root from "./sched_root";
+import * as cy from "./sched_cycles";
 import * as dn from "./sched_run_done";
 import * as rd from "./sched_run_deferred";
 import * as ri from "./sched_run_input";
@@ -206,6 +206,7 @@ function runOther(e: usize, k: usize, fl: u32): void {
     mod.enter();
   }
   iso.enterIf(e, k, fl);
+  cy.lastPoll(e, k);
   if ((fl & t.CANCEL) !== 0 && lt.lastPoll(k)) {
     // Nothing can wake it: its root is dropped, not polled (sched_task_lost.velt).
   } else if ((fl & t.LOCALS) !== 0) {
@@ -307,12 +308,13 @@ function runEnd(e: usize, k: usize, mode: u32): void {
   // One load and one test for them all. (Passing in the word `ended` read kept it live through
   // the inlined poll: one more instruction per yield.)
   const end = m.ld32(k + t.T_FLAGS);
+  const over = dn.isOver(k);
   if ((end & AT_END) !== 0) {
     if ((end & t.SPAWN_FIRST) !== 0) {
       // It spawned with input queued (sched_spawn_first.velt `markPoll`).
       sf.polledSpawned(e, k);
     }
-    if ((end & t.TOUCHED) !== 0) {
+    if ((end & t.TOUCHED) !== 0 && !over) {
       mod.leave();
     }
     iso.leaveIf(e, end);
@@ -323,18 +325,15 @@ function runEnd(e: usize, k: usize, mode: u32): void {
       root.opened(e, k, mode, (end & t.HOLDS) !== 0);
     }
   }
+  if (over || dn.isOver(k)) {
+    dn.over(e, k, end);
+    return;
+  }
   if (ls.waiting(k)) {
     // Yields made during this poll have their turn in its next one (sched_fire.velt); the task
     // does not finish before. A later turn (sched_turn_work.velt).
     tf.yields(k);
     yr.yielded(e, k);
-  } else if (t.has(k, t.ROOT_DONE) && m.ld(k + t.T_LOCALS) === 0) {
-    // What its microtasks and promises recorded in the cycle collector's root set after its root
-    // was done (`dn.rootDone` collected the rest).
-    iso.endedIf(e, k, end);
-    cy.taskEnded(e, k);
-    dn.finish(e, k);
-    return;
   } else if (m.load(k + t.T_WOKEN) !== 0) {
     // Promises woken during this poll run in its next one, a later turn when only input woke them,
     // and then from the input (sched_turn_fresh.velt `wokenAgain`).
@@ -342,8 +341,9 @@ function runEnd(e: usize, k: usize, mode: u32): void {
       ri.inputRequeue(e, k);
       return;
     }
-  } else if (lt.parks(k)) {
-    // Parked for ever: one more poll, which drops its root (sched_task_lost.velt `cancel`).
+  } else if (cy.due(k) || lt.parks(k)) {
+    // One more poll: it collects what the task left (`cy.lastPoll`), or drops the root of one parked
+    // for ever (sched_task_lost.velt `cancel`).
     m.store32(k + t.T_STATE, t.SCHEDULED);
   } else if (stdUsed("handedRejections") && t.has(k, t.TIMED)) {
     // Due sleeps left for a decision that waits (sched_fire.velt `fireDue`): a later turn.

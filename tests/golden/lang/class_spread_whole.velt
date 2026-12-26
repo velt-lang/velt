@@ -1,0 +1,108 @@
+// check: no leaks
+// A spread, `Object.assign` and an object rest of a class instance copy every own property of the
+// value: `private` and `protected` fields, and what a subclass adds where the variable's type is the
+// base class (#6860). A `#private` field is no property.
+class Base {
+  y = 2;
+  private s = 1;
+  #hidden = 9;
+  constructor(protected q: string = "q") {}
+  copy() {
+    return { ...this };
+  }
+  rest() {
+    const { y, ...r } = this;
+    return r;
+  }
+  peek(): number {
+    return this.#hidden + this.s;
+  }
+}
+
+class Mid extends Base {
+  last = true;
+  private t: number[] = [1];
+  o?: number;
+}
+
+class Leaf extends Mid {
+  z = [1];
+}
+
+// `last` is another type here.
+class Other extends Base {
+  last = "s";
+  n: number | null = null;
+}
+
+const spread = (p: Base) => ({ ...p });
+for (const p of [new Base(), new Mid("a"), new Leaf(), new Other()]) {
+  const c = spread(p);
+  console.log(c);
+  console.log(JSON.stringify(c), Object.keys(c).length);
+  console.log({ k: 1, ...p, y: 3 }, { ...p, q: "z" });
+  console.log(Object.assign({}, p), Object.assign({ m: 1 }, p));
+  const { y, ...r } = p;
+  console.log(y, r);
+  console.log(p.copy(), p.rest());
+}
+
+function parameter({ y, ...o }: Base): string {
+  return y + JSON.stringify(o);
+}
+
+console.log(parameter(new Mid()), parameter(new Other()), parameter(new Base()));
+
+// The instance is evaluated once, in its turn, and the copy is a copy.
+const log: string[] = [];
+
+function make(name: string, mid: boolean): Base {
+  log.push(name);
+  return mid ? new Mid(name) : new Base(name);
+}
+
+console.log({ ...make("a", true) }, { b: make("b", false).y, ...make("c", true), y: log.length });
+console.log(log.join());
+const held: Base[] = [new Mid(), new Base()];
+console.log(held.map((x) => ({ ...x })), { ...held[0], ...held[1] }, [{ in: { ...held[0] } }]);
+const copy = { ...held[0] };
+copy.y = 7;
+console.log(held[0].y, copy.y);
+const loose: any = { ...held[0] };
+console.log(loose.last, Object.keys(loose).length);
+
+abstract class Shape {
+  name = "s";
+  abstract area(): number;
+  plain() {
+    return { ...this, area: this.area() };
+  }
+}
+
+class Circle extends Shape {
+  r = 2;
+  area(): number {
+    return 3;
+  }
+}
+
+class Square extends Shape {
+  side = 4;
+  get double(): number {
+    return this.side * 2;
+  }
+  area(): number {
+    return this.side;
+  }
+}
+
+for (const s of [new Circle(), new Square()] as Shape[]) {
+  console.log(s.plain(), { ...s, id: 1 });
+}
+
+// The other places a source may be read from.
+const base: Base = new Mid();
+const again = (): Base => base;
+console.log(Object.assign({}, { a: 1 }, again()), Object.assign({}, held[0]));
+console.log(Object.assign({}, base as Base), Object.assign({}, held.length > 0 ? base : again()));
+console.log(Object.assign({}, new Base()));

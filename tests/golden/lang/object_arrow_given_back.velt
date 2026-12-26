@@ -1,0 +1,25 @@
+// An arrow in a class field that changes its object and a variable of the constructor: a task that is
+// over gives the object back, and the ring of the three goes along (#7219).
+type Add = (x: number) => Promise<number>;
+
+class Counter {
+  n = 0;
+  add: Add;
+  constructor() {
+    let total = 0;
+    this.add = async (x) => {
+      this.n += x;
+      total += x;
+      return this.n * 100 + total;
+    };
+  }
+}
+
+const make = async (): Promise<Counter> => new Counter();
+
+async function main(): Promise<void> {
+  const c = await spawn(make());
+  console.log(await c.add(1), await c.add(1), c.n);
+}
+
+await main();

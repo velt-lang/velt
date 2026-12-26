@@ -27,6 +27,8 @@ mod fetch_zig_tests;
 mod file_size;
 mod golden_archive;
 mod graph;
+#[cfg(test)]
+mod growth_tests;
 mod hook_tests;
 mod hooks;
 mod junit;
@@ -34,6 +36,8 @@ mod main_plan;
 mod old_extension;
 mod os;
 mod os_subset;
+#[cfg(all(test, unix))]
+mod package_script_tests;
 mod package_users;
 mod plan;
 mod pr_lint;

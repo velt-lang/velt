@@ -126,6 +126,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
             incoming.push(l.map(|l| (l, vt, ty, p.mode)));
         }
         let out = out.then(|| lw.new_local(Ty::Ptr, Some("ret.out".into())));
+        if closure && lw.cx.answers_asked(def) {
+            lw.answer_spawn();
+        }
         // The rest tuple, its elements shared, goes into the state by value: the state owns
         // it (`declare_async_locals`), as a sync closure's frame does (`finish_rest_tuple`).
         let rest_val = rest_tuple.map(|(k, r)| {

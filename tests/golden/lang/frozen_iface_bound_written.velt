@@ -1,0 +1,40 @@
+// check: no leaks
+// Generic code bounded by an interface with methods writes a field of a frozen object, given as the
+// interface, as one that extends it or in an array: a TypeError, and others are written.
+interface Sig {
+  aborted: boolean;
+  check(): string;
+}
+
+interface More extends Sig {
+  extra: number;
+}
+
+function flip<T extends Sig>(t: T): string {
+  try {
+    t.aborted = true;
+    return "w";
+  } catch {
+    return "TE";
+  }
+}
+
+function flipAll<T extends Sig>(ts: T[]): string {
+  let r = "";
+  for (let i = 0; i < ts.length; i++) {
+    try {
+      ts[i].aborted = true;
+      r += "w";
+    } catch {
+      r += "T";
+    }
+  }
+  return r;
+}
+
+const s: Sig = Object.freeze({ aborted: false, check: () => "ok" });
+const u: Sig = { aborted: false, check: () => "no" };
+console.log(flip(s), s.aborted, flip(u), u.aborted, flipAll([s, u]), s.aborted);
+const m: More = Object.freeze({ aborted: false, extra: 1, check: () => "ok" });
+const seen: Sig = m;
+console.log(flip(m), m.aborted, flip(seen), seen.aborted, m.extra);

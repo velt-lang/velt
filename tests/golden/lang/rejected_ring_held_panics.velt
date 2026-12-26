@@ -1,0 +1,34 @@
+// A closure and the object it changes hold each other, and the task that made them still has the
+// object: the other task's change would be lost here, so the program stops (#7219).
+type Step = () => Promise<number>;
+
+class Kept {
+  n = 0;
+  step: Step | null = null;
+}
+
+async function use(job: Promise<number>): Promise<void> {
+  try {
+    await job;
+  } catch (e) {
+    console.log(await (e as any).step());
+  }
+}
+
+function made(): Kept {
+  const s = new Kept();
+  s.step = async () => {
+    s.n++;
+    return s.n;
+  };
+  return s;
+}
+
+async function main(): Promise<void> {
+  const s = made();
+  console.log("before");
+  await spawn(use(Promise.reject<number>({ step: s.step } as any)));
+  console.log("lost", s.n);
+}
+
+await main();
