@@ -120,6 +120,11 @@ pub(crate) struct Assumed {
     pub(crate) frozen: Vec<String>,
     /// The record conversions found to be views (`object_copies::record_views`).
     pub(crate) record_views: Vec<velt_common::Span>,
+    /// The writes to a copy of a record cast to an object type (`crate::record_cast_views`).
+    pub(crate) record_lost: Vec<velt_common::Span>,
+    /// Such copies are built, but for those of the casts of these values (`Ctx::build_records`).
+    pub(crate) records_built: bool,
+    pub(crate) record_stopped: Vec<velt_common::Span>,
     /// The literals with a spread that have a type of their own (`object_copies::left_out`).
     pub(crate) left_out: crate::object_copies::left_out::Apart,
     /// The keys of the interfaces the rounds before found made, the rounds that marked them, and
@@ -170,6 +175,8 @@ pub(crate) struct Assumed {
     pub(crate) literal_views: bool,
     /// Conversions of objects with more fields that would lose a write (`Ctx::fills_stopped`).
     pub(crate) no_fills: bool,
+    /// That was found before a round's end and not at it (`view_refusal/early_fills.rs`).
+    pub(crate) fills_late: bool,
     /// The names of the properties that may be deleted (`crate::deleted_props`), sorted.
     pub(crate) deleted: Vec<String>,
     /// A record may be a view of an object, found only once the bodies were checked
@@ -189,6 +196,8 @@ impl Assumed {
             made_ifaces,
             // How `made_ifaces` was found.
             made_rounds: _,
+            // When `no_fills` was found.
+            fills_late: _,
             made_off,
             kept_literals,
             field_types,
@@ -813,9 +822,9 @@ fn may_view(cx: &Ctx, conversions: &[TyId], into_any: &[(TyId, TyId)]) -> bool {
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     Assumed {
-        frozen, record_views, left_out, made_ifaces, made_rounds, made_off, kept_literals, literal_unions, field_types,
+        frozen, record_views, record_lost, records_built, record_stopped, left_out, made_ifaces, made_rounds, made_off, kept_literals, literal_unions, field_types,
         strict_catches, no_fn_keeps,
         constructs, defs, record_conversion, tasks, hooks, own, module_state, promises, host_text, views, view_extends, no_views,
-        no_fills, literal_views, deleted, record_refusals,
+        no_fills, fills_late, literal_views, deleted, record_refusals,
     }
 }

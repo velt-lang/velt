@@ -46,6 +46,10 @@ const KNOWN: &[(&str, &str)] = &[
         "a package with such a field is not taken (`units::fit`)",
     ),
     (
+        "fills_early",
+        "whether a round has member slots: one that ends without them is checked without the packages in the unit (`units::fit`)",
+    ),
+    (
         "flat_bodies",
         "for checking a body of the same unit again",
     ),
@@ -100,10 +104,6 @@ const KNOWN: &[(&str, &str)] = &[
     (
         "made",
         "what each body of the unit made, for checking it again",
-    ),
-    (
-        "members_asked",
-        "for a round without member slots, which then is a check without the unit (`units::fit`)",
     ),
     (
         "modules",

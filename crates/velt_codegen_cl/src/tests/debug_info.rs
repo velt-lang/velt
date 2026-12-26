@@ -8,39 +8,13 @@ use cranelift_codegen::gimli;
 use cranelift_jit::{JITBuilder, JITModule};
 use object::{BinaryFormat, Object, ObjectSection, ObjectSymbol};
 
+use super::kept_lines::{line_of, located_fib};
 use super::objects::TARGETS;
 use super::programs;
 use super::*;
 use crate::debug_info::jit;
 use crate::{emit_object, CodegenOptions};
 use velt_vir::vir;
-
-/// Line of statement `stmt` (the terminator: `stmts.len()`) of block `block` of function `func`.
-fn line_of(func: usize, block: usize, stmt: usize) -> u32 {
-    (1000 * func + 10 * block + stmt + 1) as u32
-}
-
-/// `fib` with a source location on every statement and terminator, all in `fib.velt`.
-pub(super) fn located_fib() -> Program {
-    let mut program = programs::fib().program;
-    program.files = vec!["/src/fib.velt".into()];
-    for (fi, f) in program.funcs.iter_mut().enumerate() {
-        f.locs = (f.blocks.iter().enumerate())
-            .map(|(bi, b)| {
-                (0..=b.stmts.len())
-                    .map(|si| {
-                        Some(SrcLoc {
-                            file: 0,
-                            line: line_of(fi, bi, si),
-                            col: 1,
-                        })
-                    })
-                    .collect()
-            })
-            .collect();
-    }
-    program
-}
 
 /// Every line of `located_fib` that has a statement.
 fn all_lines(program: &Program) -> BTreeSet<u64> {

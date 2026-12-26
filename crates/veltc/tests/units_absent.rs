@@ -47,6 +47,49 @@ fn a_match_over_the_classes_of_a_value_is_no_longer_by_units() {
     }
 }
 
+/// The same in the debug build a user makes, from std's unit on disk (`VELT_UNITS=always`), of what it
+/// lowers in its last pass: `--emit vir` alone could go another way than a build does.
+#[test]
+fn a_debug_build_from_the_unit_lowers_no_more_for_them() {
+    let dir = test_dir::TestDir::new();
+    let src = "async function tick(): Promise<void> { await null; }\nawait tick();\n\
+               function prototypeOf(v: unknown): unknown { return Object.getPrototypeOf(v); }\n\
+               function madeBy(v: any): any { return v.constructor; }\n\
+               console.log(prototypeOf({}) === Object.prototype, madeBy({}) === Object);\n";
+    std::fs::write(dir.path().join("main.velt"), src).unwrap();
+    let run = |args: &[&str], units: &str| {
+        let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .args(args)
+            .current_dir(dir.path())
+            .env("VELT_BUILD_CACHE", "off")
+            .env("VELT_UNITS", units)
+            .env("VELT_UNITS_DISK", dir.path().join("units"))
+            .env("VELT_UNITS_MAKE", "1")
+            .env("VELT_UNITS_SAY", "1")
+            .env("VELT_LOWER_PROFILE", "1")
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "VELT_UNITS={units}: {err}");
+        err
+    };
+    run(&["check", "main.velt"], "2");
+    let lowered = |units: &str| {
+        let err = run(&["build", "main.velt"], units);
+        let from_disk = err.contains("std's unit loaded from disk");
+        assert_eq!(from_disk, units == "always", "VELT_UNITS={units}: {err}");
+        let last = (err.lines().rev())
+            .find(|l| l.starts_with("velt-lower: pass ") && l.ends_with(" statements"))
+            .unwrap_or_else(|| panic!("no pass in\n{err}"));
+        // `pass 1: 74.3 ms, 1762 functions, 19907 blocks, 28080 statements`, without the time.
+        last.split_once(" ms, ")
+            .expect("the pass's size")
+            .1
+            .to_string()
+    };
+    assert_eq!(lowered("always"), lowered("off"));
+}
+
 /// A class of std's that no code of the program names is still told: one std gives an object of,
 /// and one a package the program depends on makes.
 #[test]

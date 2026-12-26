@@ -68,6 +68,11 @@ impl Early {
         self.found
     }
 
+    /// The question is asked now, before throws are inferred, or no longer.
+    pub(super) fn ask_now(&mut self, now: bool) {
+        self.asking = now;
+    }
+
     pub(crate) fn asking(&self) -> bool {
         self.asking
     }

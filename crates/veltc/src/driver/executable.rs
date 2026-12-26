@@ -60,6 +60,10 @@ pub(super) fn build_on_current_thread(
         let _ = std::fs::remove_file(stamp::path(&paths.executable));
     }
     if let Some((_, paths, _, Some(objects))) = &stamped {
+        // Before anything asks for units: said only to who asks for it.
+        if std::env::var_os("VELT_UNITS_SAY").is_some() {
+            eprintln!("velt-units: the program is as it was built last: used again");
+        }
         link_stage(sess, opts, &target, objects, paths)?;
         return Ok(Artifact::Executable(paths.executable.clone()));
     }

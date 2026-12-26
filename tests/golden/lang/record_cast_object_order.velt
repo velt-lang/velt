@@ -1,0 +1,54 @@
+// Casts of a record to an object type whose order against the writes matters
+// (#6114): each prints what Node prints.
+type Opts = { scale: number; shift?: number };
+
+// A cast in a field's default, beside a write to the record.
+const shared: Record<string, number> = { scale: 1 };
+
+class Holder {
+  o: Opts = shared as unknown as Opts;
+}
+
+const holder = new Holder();
+shared["scale"] = 5;
+console.log(holder.o.scale, holder.o.shift, new Holder().o.scale);
+
+// A function of std's that is given the record keeps it.
+let frozen: readonly Record<string, number>[] = [];
+
+function keep(): Record<string, number> {
+  const r: Record<string, number> = { scale: 1 };
+  frozen = Object.freeze([r]);
+  r["shift"] = 2;
+  return r;
+}
+
+const held = keep() as unknown as Opts;
+frozen[0]["scale"] = 8;
+console.log(held.scale, held.shift);
+const own: Record<string, number> = { scale: 1 };
+const later = Promise.resolve(own);
+const awaited = (await later) as unknown as Opts;
+own["scale"] = 5;
+console.log(awaited.scale);
+
+// A property defined on a record: reading it writes another entry.
+let reads = 0;
+const defined: Record<string, number> = { scale: 1 };
+const all = [defined];
+Object.defineProperty(defined, "shift", {
+  get() {
+    reads++;
+    all[0]["scale"] = 9;
+    return reads;
+  },
+  configurable: true,
+});
+
+function both(r: Record<string, number>): number {
+  const o = r as unknown as Opts;
+  const s = o.shift ?? 0;
+  return o.scale + s;
+}
+
+console.log(both(defined), reads);
