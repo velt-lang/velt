@@ -1,7 +1,7 @@
 first first
 typed field: set label, get label
-first 1 1
-typed method: get describe, get uses, set uses, get label, get uses
+first 1 1 first
+typed method: set uses
 1 2 false 2 first
 bound methods: get set, get get, get get, get has, get size, get label
 true 1

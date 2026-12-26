@@ -482,7 +482,7 @@ impl FnLower<'_, '_> {
             let bty = self.sub(base.ty);
             if want_old
                 || !same_place(place, value)
-                || !self.cx.proxiable(bty)
+                || !self.cx.trapped_field(bty, *index)
                 || self.is_unit_field(bty, *index)
             {
                 return None;
@@ -514,7 +514,7 @@ impl FnLower<'_, '_> {
             false => true,
         } && same_place(place, old);
         if !simple
-            || !self.cx.proxiable(bty)
+            || !self.cx.trapped_field(bty, *index)
             || self.is_unit_field(bty, *index)
             || self.cx.needs_drop(fty)
         {

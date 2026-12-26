@@ -9,7 +9,7 @@ use velt_sema::hir::{self, AdtKind, DefId, TyId, TyKind};
 
 use super::any_proxy::PRELUDE_PROXY;
 use super::boxing::Boxing;
-use super::proxy_private::own_slots;
+use super::proxy_typed::own_slots;
 use super::Cx;
 
 impl Cx<'_> {

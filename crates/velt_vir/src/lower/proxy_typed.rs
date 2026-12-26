@@ -23,6 +23,9 @@
 //!
 //! The receiver the traps see is the proxy itself, as an `any`.
 
+mod private;
+pub(super) use private::own_slots;
+
 use velt_sema::hir::{self, TyId, TyKind};
 
 use super::any_proxy::ProxyKey;
