@@ -684,6 +684,7 @@ fn is_param_property(cx: &Ctx, d: DefId, span: Span) -> bool {
 
 /// Type of a type definition applied to its own generic params (`Stack<T>` inside `Stack`).
 pub(crate) fn self_type(cx: &mut Ctx, d: DefId, n: usize) -> TyId {
-    let args = (0..n as u32).map(|i| cx.ty.param(i)).collect();
+    let mut args: Vec<TyId> = (0..n as u32).map(|i| cx.ty.param(i)).collect();
+    cx.fixed_error_params(d, &mut args);
     cx.ty.intern(TyKind::Adt(d, args))
 }

@@ -278,6 +278,21 @@ impl FnCx<'_, '_> {
         (slots, given): (&[Option<TyId>], &[bool]),
         span: velt_common::Span,
     ) -> Vec<TyId> {
+        // One that only names what is thrown is `Error` where nothing says it (`error_arguments`).
+        let error = self.cx.common_error();
+        let defaults = &self.cx.fn_info(d).generics.defaults;
+        let known: Vec<Option<TyId>> = (slots.iter().enumerate())
+            .map(|(k, s)| {
+                s.or_else(|| {
+                    defaults
+                        .get(k)
+                        .copied()
+                        .flatten()
+                        .filter(|t| Some(*t) == error)
+                })
+            })
+            .collect();
+        let slots = &known[..];
         if slots.iter().any(Option::is_none) {
             self.cx.error(
                 velt_common::Diagnostic::error(
