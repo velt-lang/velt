@@ -278,6 +278,9 @@ pub(crate) struct Frame {
     /// Each `catch` variable with the throw sources of its `try` body, and whether it is used only
     /// as `throw e`: rethrowing it then throws what they throw (`expr::errors`).
     pub caught: Vec<(LocalId, Vec<ThrowSrc>, bool)>,
+    /// Those among them that are read but that nothing tests: `throw e` throws all of them on too
+    /// (`expr::errors::untested`).
+    pub untested: Vec<LocalId>,
     /// Where the errors that come with the values of `const` locals declared without a type come
     /// from (`throws::value_origins`).
     pub origins: Vec<(LocalId, crate::throws::Origins)>,
@@ -570,6 +573,7 @@ impl Frame {
             member_props: Default::default(),
             tries: vec![],
             caught: vec![],
+            untested: vec![],
             origins: vec![],
             any_caught: vec![],
             fault_catch: vec![],
