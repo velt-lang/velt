@@ -79,13 +79,14 @@ pub(super) fn load(
 }
 
 /// Load the program of a `velt check` in `scope`, which becomes the scope of a check by units with
-/// `VELT_UNITS=auto` and a unit of std on disk where that pays ([`load_where_it_pays`]).
+/// a unit of std on disk where that pays (`all_std::check_by_default`, [`load_where_it_pays`]).
 pub(super) fn load_check(
     sess: &mut Session,
     opts: &BuildOptions,
     scope: &mut CheckScope,
 ) -> Result<velt_loader::Loaded, BuildError> {
-    if sess.generator_build || scope.units || !all_std::auto() || all_std::wanted() {
+    let where_it_pays = all_std::auto() || all_std::check_by_default(opts, scope);
+    if sess.generator_build || scope.units || !where_it_pays || all_std::wanted() {
         return super::load_modules(sess, opts, scope);
     }
     let by_units = all_std::auto_units(scope.clone());
@@ -93,9 +94,9 @@ pub(super) fn load_check(
 }
 
 /// Load the program with `load`, in the scope `by_units` where std's unit on disk pays
-/// ([`units_pay::pays`]),
-/// which `scope` then is. Only the program's own load tells; its root file's text tells it of most
-/// programs before ([`units_pay::loads_for_unit`]), and only one guessed wrong is loaded twice.
+/// ([`units_pay::pays`]), which `scope` then is. Only the program's own load tells; its root file's
+/// text tells it of most programs before ([`units_pay::loads_for_unit`]), and only one guessed
+/// wrong is loaded twice.
 fn load_where_it_pays(
     sess: &mut Session,
     opts: &BuildOptions,
@@ -116,7 +117,7 @@ fn load_where_it_pays(
         sess.units_unserved = None;
     };
     let note = units_pay::Note::of(opts, scope);
-    if units_pay::loads_for_unit(opts, &note) {
+    if units_pay::loads_for_unit(opts, scope, &note) {
         // Loaded for the unit at once. What it reports it reports again below, as the load of a
         // whole-program check does.
         let loaded = load(sess, opts, &by_units);
