@@ -122,9 +122,12 @@ foreach ($d in @("templates", "playground")) {
 }
 # The programs `velt cache warm` compiles std into the build cache with.
 $WarmDir = Join-Path $Repo "share/velt/warm"
-foreach ($p in Get-Content (Join-Path $WarmDir "programs.txt")) {
-    if ($p.Trim() -and -not $p.StartsWith("#")) {
-        Copy-Item (Join-Path $WarmDir $p.Trim()) (Join-Path $Out "share\velt\warm")
+foreach ($List in @("programs.txt", "all.txt")) {
+    foreach ($p in Get-Content (Join-Path $WarmDir $List)) {
+        if ($p.Trim() -and -not $p.StartsWith("#")) {
+            Copy-Item (Join-Path $WarmDir $p.Trim()) (Join-Path $Out "share\velt\warm")
+            Add-Content (Join-Path $Out "share\velt\warm\$List") (Split-Path -Leaf $p.Trim())
+        }
     }
 }
 if (Test-Path $StdDir -PathType Container) {
