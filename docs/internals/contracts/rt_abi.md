@@ -384,8 +384,8 @@ the object's thread-local values (`velt_tls_data_<id>`). Design:
   value's function type, and leaves out an environment that matches none (one the runtime made, or
   one whose drop entry a function property replaced, std/lang/hooks/fn_props_env.velt). In a program
   with the cycle collector the collector's table names those closures, and the glue calls
-  `cycleEnvVisit` (std/lang/hooks/cycles.velt) in place of the comparisons. An environment's trace visits
-  what its captures own and its captured variables' cells (counted `[count][value]` blocks, traced
+  `cycleEnvTrace` (std/lang/hooks/cycles.velt) for the one to visit with, in place of the
+  comparisons. An environment's trace visits what its captures own and its captured variables' cells (counted `[count][value]` blocks, traced
   like a map value's box). In a program with such glue, environments and cells may be weakly held,
   and their releases take the three-way sequence below.
 - **Map values.** A value word of a map with value release glue is 0 (`null`, `undefined`) or a

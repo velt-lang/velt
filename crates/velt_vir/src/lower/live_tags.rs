@@ -20,6 +20,7 @@
 use velt_sema::hir::{TyId, TyKind};
 
 use super::operand::proj;
+use super::record;
 use super::{cint, FnLower};
 use crate::vir::{
     BinOp, BlockId, Const, Local, Operand, Place, Proj, Rvalue, Terminator, Ty, STR_AGG,
@@ -48,7 +49,7 @@ impl FnLower<'_, '_> {
     /// For the `match` on the value at `place`, a union or a `T | null` of one: the union's place and
     /// the member it is now. `None` for a type whose values keep theirs.
     pub(super) fn live_tag_of(&mut self, place: &Place, ty: TyId) -> Option<LiveTag> {
-        if self.dead() || self.cx.hir.object_views().tested.is_empty() || !self.views_on() {
+        if self.dead() || self.cx.hir.object_views().tested().is_empty() || !self.views_on() {
             return None;
         }
         let (union, option) = match self.cx.kind(ty) {
@@ -161,29 +162,35 @@ impl FnLower<'_, '_> {
     /// May one object be a view at `a` and at `b`, made of it while its tag was another? The values
     /// are that object then, whatever member each was made as.
     pub(super) fn viewed_as_both(&mut self, a: TyId, b: TyId) -> bool {
-        let hir = self.cx.hir;
-        let tested = &hir.object_views().tested;
-        let mut sources = |t: TyId| -> Vec<TyId> {
-            (tested.iter())
-                .filter(|(_, on, _)| self.cx.canon(*on) == t)
-                .map(|(s, ..)| *s)
-                .collect()
-        };
-        let (of_a, of_b) = (sources(a), sources(b));
-        a != b && of_a.iter().any(|s| of_b.contains(s))
+        let tested = self.cx.hir.object_views().tested();
+        if a == b || tested.is_empty() {
+            return false;
+        }
+        record::answer("viewed_as_both", (a, b), |o| {
+            let mut sources = |t: TyId| -> Vec<TyId> {
+                (tested.all(o).iter())
+                    .filter(|(_, on, _)| self.cx.canon(*on) == t)
+                    .map(|(s, ..)| *s)
+                    .collect()
+            };
+            let (of_a, of_b) = (sources(a), sources(b));
+            of_a.iter().any(|s| of_b.contains(s))
+        })
     }
 
     /// The names of the literal fields of one of `types` that the program writes to an object viewed
     /// at it.
-    fn written_tags(&mut self, types: Vec<TyId>) -> Vec<String> {
-        let hir = self.cx.hir;
-        let mut out: Vec<String> = vec![];
-        for (_, t, name) in &hir.object_views().tested {
-            let t = self.cx.canon(*t);
-            if types.contains(&t) && !out.contains(name) {
-                out.push(name.clone());
+    pub(super) fn written_tags(&mut self, types: Vec<TyId>) -> Vec<String> {
+        let tested = self.cx.hir.object_views().tested();
+        record::answer("written_tags", types.clone(), |o| {
+            let mut out: Vec<String> = vec![];
+            for (_, t, name) in tested.all(o) {
+                let t = self.cx.canon(*t);
+                if types.contains(&t) && !out.contains(name) {
+                    out.push(name.clone());
+                }
             }
-        }
-        out
+            out
+        })
     }
 }
