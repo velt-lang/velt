@@ -2,10 +2,10 @@
 // defaults.
 
 import { TcpStream } from "velt/net";
-import { WebSocketKeepAlive } from "velt/net/websocket";
 import { AbortSignal } from "velt/task";
 import { HttpRequest } from "../request";
 import { HttpResponse } from "../response";
+import { SocketWatch } from "../websocket/watch";
 import { WRITE_MS } from "../unsent";
 
 /// An HTTP/2 connection's limits.
@@ -31,7 +31,7 @@ export type H2Options = {
   /// whose window it keeps closed (60000; 0: no limit, `writeTimeout`).
   writeTimeout: number;
   /// What watches the server's WebSockets (`webSocketIdleTimeout`), if anything does.
-  webSockets?: WebSocketKeepAlive | null;
+  webSockets?: SocketWatch | null;
 };
 
 /// Whether a server speaks HTTP/2, as a type: `SpeaksH2` (h2/serve.velt) or `NoHttp2`. The server's
