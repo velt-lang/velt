@@ -2,7 +2,7 @@
 //! one that hangs fails the test saying which step it was, what it had printed and which processes
 //! still ran, instead of holding the job until its own limit with nothing said.
 
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::time::Duration;
 
 use crate::timed_output::output_within;
@@ -16,9 +16,9 @@ pub fn step_output(cmd: &mut Command) -> Output {
     step_within(cmd, LIMIT)
 }
 
-/// [`step_output`] with `limit`.
+/// [`step_output`] with `limit`. Its standard input is empty, as `Command::output`'s is.
 pub fn step_within(cmd: &mut Command, limit: Duration) -> Output {
-    let (o, killed) = output_within(cmd, limit);
+    let (o, killed) = output_within(cmd.stdin(Stdio::null()), limit);
     if killed {
         let words = std::iter::once(cmd.get_program()).chain(cmd.get_args());
         let step: Vec<_> = words.map(|w| w.to_string_lossy()).collect();
