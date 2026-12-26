@@ -345,7 +345,7 @@ pub(super) fn getter_read(cx: &Ctx, e: &Expr) -> Option<(DefId, u32)> {
 }
 
 /// A function's modes, `this` first.
-pub(super) fn modes_of(cx: &Ctx, d: DefId) -> Vec<PassMode> {
+pub(in crate::ownership) fn modes_of(cx: &Ctx, d: DefId) -> Vec<PassMode> {
     // A finished unit's function as the app's passes raised it (`units::raised`).
     if let Some(m) = cx.raised_modes_of(d) {
         return m.clone();
