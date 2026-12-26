@@ -317,6 +317,7 @@ pub(crate) struct Widened {
 /// Report the widenings of a type a function was hidden into.
 pub(crate) fn check(cx: &mut Ctx, mut sites: Sites) {
     let events = std::mem::take(&mut cx.fn_hiding);
+    refuse_in_unit(cx, &events);
     let hides: Vec<Hidden> = (events.iter())
         .filter_map(|e| match *e {
             Event::Hide {
@@ -742,4 +743,25 @@ fn report(
         "declare the parameters the function reads in `{f}` (optional ones as `x?: T`), or convert the function itself to `{t}`"
     ));
     cx.error(d);
+}
+
+/// A function hidden into a type in the program is refused, or gets a rest entry, where a widening
+/// of that type is, in whichever module: packages that hide or widen one are not checked in std's
+/// unit, before there is a program (`units::at`). That leaves out one with the usual
+/// `new Promise<void>((resolve) => setTimeout(resolve, 1))`, whose `resolve` takes a parameter that a
+/// `() => void` hides, and not one that writes `() => resolve()`: a finer rule would let it in.
+fn refuse_in_unit(cx: &Ctx, events: &[Event]) {
+    if cx.units_stage != crate::units::Stage::Std {
+        return;
+    }
+    let of_std = |s: &Span| cx.modules.iter().any(|m| m.is_std && m.file == s.file);
+    let of_package = |e: &Event| {
+        let (Event::Hide { span, .. } | Event::Widen { span, .. }) = e;
+        !of_std(span)
+    };
+    if events.iter().any(of_package) {
+        crate::units::at::refuse_packages(format_args!(
+            "one of them converts a function to a type with other parameters"
+        ));
+    }
 }
