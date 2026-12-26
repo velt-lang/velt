@@ -244,6 +244,9 @@ macro_rules! with_any_hooks {
             class_static_set => lang_hooks_class_statics, "classStaticSet", sig((&any, move string, move any) -> bool), lowered;
             /// The names of the static fields of a class held as `any`.
             class_static_names => lang_hooks_class_statics, "classStaticNames", sig((&any) -> [string]), lowered;
+            /// The keys `for…in` of an `any` visits, where a class has static fields of a base
+            /// class (`velt_sema` `for_in_class.rs`).
+            class_for_in_keys => lang_hooks_class_statics, "classForInKeys", sig((&any) -> [string]);
             /// A static member was written (`velt_sema` `class_statics.rs`).
             class_static_written => lang_hooks_class_statics, "classStaticWritten", sig((&any) -> any);
             /// A static member `any` can't give yet (`velt_sema` `class_statics.rs`).

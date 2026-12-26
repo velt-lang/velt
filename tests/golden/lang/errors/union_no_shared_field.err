@@ -1,0 +1,9 @@
+union_no_shared_field.velt:15:18: error: mismatched types
+  = note: expected Colour | Sides, found { r: f64; g: f64 }
+  = note: the object has `r`, `g`, and `Sides` has none of them; `Colour` has them, but it is a struct, which an object is only when it is made as one: give the object its type where it is written, `const x: Colour = { ... }`
+union_no_shared_field.velt:15:30: error: mismatched types
+  = note: expected string | Sides, found { r: f64; g: f64 }
+  = note: the object has `r`, `g`, and `Sides` has none of them
+union_no_shared_field.velt:16:35: error: mismatched types
+  = note: expected Colour | Sides, found { r: f64; g: f64 }
+  = note: the object has `r`, `g`, and `Sides` has none of them; `Colour` has them, but it is a struct, which an object is only when it is made as one: give the object its type where it is written, `const x: Colour = { ... }`
