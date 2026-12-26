@@ -135,6 +135,13 @@ pub(crate) fn mark(name: &'static str) {
     record(name, Duration::ZERO);
 }
 
+/// Print what `text` says as it comes, when timing is on.
+pub(crate) fn say(text: impl FnOnce() -> String) {
+    if PASSES.with(|p| p.borrow().is_some()) {
+        eprintln!("velt-sema: {}", text());
+    }
+}
+
 /// Print the first error of `diags`, what a check starts over for, when timing is on.
 pub(crate) fn started_over_for(diags: &[velt_common::Diagnostic]) {
     if std::env::var_os("VELT_WHY").is_some() {
