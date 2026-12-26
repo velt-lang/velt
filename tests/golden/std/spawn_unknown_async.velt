@@ -1,0 +1,105 @@
+// check: no leaks
+// check: also with VELT_THREADS=1
+// check: also with VELT_THREADS=8
+// `spawn` of a call of unknown code whose function is async: the task works on copies of what the
+// program holds still, made once the function answered (#7362), and what only the call holds moves.
+type Item = { n: number };
+type Two = { a: Item; b: Item };
+
+interface Go {
+  run(xs: Item[]): Promise<number>;
+  pair(t: Two, a: Item): Promise<string>;
+}
+
+class Both implements Go {
+  held: Item = { n: 100 };
+  runs = 0;
+  async run(xs: Item[]): Promise<number> {
+    this.runs += 1;
+    xs[0].n += 1;
+    await null;
+    xs.push({ n: 50 });
+    this.held.n += 1;
+    return xs.reduce((s, x) => s + x.n, this.held.n + this.runs);
+  }
+  // An object reached twice is one in the task too.
+  async pair(t: Two, a: Item): Promise<string> {
+    a.n += 1;
+    return `${t.a === a} ${t.a.n} ${t.b.n}`;
+  }
+}
+
+// (Another that changes nothing: which of them a call runs is not known, so none is refused.)
+class Idle implements Go {
+  async run(xs: Item[]): Promise<number> {
+    return xs.length;
+  }
+  async pair(t: Two, a: Item): Promise<string> {
+    return `${t.a === a}`;
+  }
+}
+
+class Base {
+  by = 1;
+  async add(x: Item): Promise<number> {
+    x.n += this.by;
+    return x.n;
+  }
+}
+
+class Sub extends Base {
+  override async add(x: Item): Promise<number> {
+    this.by += 10;
+    x.n += this.by;
+    return x.n;
+  }
+}
+
+class Still extends Base {
+  override async add(x: Item): Promise<number> {
+    return x.n;
+  }
+}
+
+type Fn = (x: Item) => Promise<number>;
+
+async function named(x: Item): Promise<number> {
+  x.n += 3;
+  return x.n;
+}
+
+function pick(k: number, with_: Item): Fn {
+  if (k === 0) {
+    return named;
+  }
+  if (k === 1) {
+    return async (x) => {
+      x.n += with_.n;
+      await null;
+      return x.n;
+    };
+  }
+  return k === 2 ? async (x) => (x.n += 7) : async (x) => x.n;
+}
+
+async function main(): Promise<void> {
+  const both = new Both();
+  const go: Go = both;
+  const xs = [{ n: 1 }];
+  console.log(await spawn(go.run(xs)), xs.length, xs[0].n, both.held.n, both.runs);
+  console.log(await spawn(go.run([{ n: 1 }, { n: 2 }])));
+  const a = { n: 1 };
+  console.log(await spawn(go.pair({ a, b: { n: 9 } }, a)), a.n);
+  console.log(await spawn((new Idle() as Go).run(xs)));
+  for (const b of [new Base(), new Sub(), new Still()]) {
+    const x = { n: 1 };
+    console.log(await spawn(b.add(x)), x.n, b.by);
+  }
+  for (let k = 0; k < 4; k++) {
+    const x = { n: 1 };
+    const f = pick(k, a);
+    console.log(await spawn(f(x)), x.n, await spawn(f({ n: 20 })));
+  }
+}
+
+await main();

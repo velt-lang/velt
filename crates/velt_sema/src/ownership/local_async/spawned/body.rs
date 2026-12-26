@@ -84,17 +84,6 @@ impl Visit for InitOf<'_> {
     }
 }
 
-/// The values a body returns.
-pub(super) struct Returned<'a>(pub &'a mut Vec<Expr>);
-
-impl Visit for Returned<'_> {
-    fn stmt(&mut self, s: &Stmt) {
-        if let S::Return(Some(e)) = &s.kind {
-            self.0.push(e.clone());
-        }
-    }
-}
-
 /// The operands of a body's `spawn`s, each with the whole call's span.
 pub(super) struct Spawns<'a>(pub &'a mut Vec<(Expr, Span)>);
 

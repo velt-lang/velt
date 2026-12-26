@@ -1,0 +1,95 @@
+// When a fetched body's connection is closed: as soon as its last reader gives it up, half read,
+// whoever holds it by then (the response, a clone, another response's body), and not before. The
+// server says when the client closed; Node's twin is fetch_close_order.mjs.
+import { listen, TcpStream } from "velt/net";
+import { Channel, channel } from "velt/sync";
+
+const HEAD = "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 10\r\n\r\n";
+
+// Sends half of a body. `/cut` ends there, `/late` sends the rest on `go`; any other waits for the
+// client to close.
+async function answer(conn: TcpStream, go: Channel<bool>, closed: Channel<string>) {
+  let text = "";
+  while (!text.includes("\r\n\r\n")) {
+    const got = await conn.readString(1024);
+    if (got.length == 0) {
+      return;
+    }
+    text += got;
+  }
+  const path = text.split(" ")[1];
+  await conn.write(`${HEAD}hello`);
+  if (path == "/cut") {
+    conn.close();
+    return;
+  }
+  if (path == "/late") {
+    await go.receive();
+    await conn.write("world");
+  }
+  try {
+    while ((await conn.read(1024)).length > 0) {}
+  } catch (e) {
+    // A reset is a close too.
+  }
+  await closed.send(path);
+}
+
+async function main() {
+  const server = await listen("127.0.0.1:0");
+  const go = channel<bool>(1);
+  const closed = channel<string>(8);
+  const serving = spawn(async () => {
+    while (true) {
+      const conn = await server.accept();
+      spawn(answer(conn, go, closed));
+    }
+  });
+  const base = `http://127.0.0.1:${server.port}`;
+  const text = (chunk: Uint8Array | undefined): string => new TextDecoder().decode(chunk);
+
+  // Half read, then cancelled.
+  const half = await fetch(`${base}/half`);
+  const reader = half.body!.getReader();
+  console.log("half:", text((await reader.read()).value));
+  await reader.cancel();
+  console.log("closed:", await closed.receive(), half.bodyUsed);
+
+  // Left in the middle of a loop.
+  const loop = await fetch(`${base}/loop`);
+  for await (const chunk of loop.body!) {
+    console.log("loop:", text(chunk));
+    break;
+  }
+  console.log("closed:", await closed.receive());
+
+  // One of two clones cancelled: the other reads to the end over the same connection.
+  const late = await fetch(`${base}/late`);
+  const other = late.clone();
+  const mine = late.body!.getReader();
+  console.log("late:", text((await mine.read()).value));
+  const given = mine.cancel();
+  await go.send(true);
+  console.log("other:", await other.text());
+  await given;
+  console.log("closed:", await closed.receive());
+
+  // The body of another response: cancelling that one closes this one's connection.
+  const inner = await fetch(`${base}/passed`);
+  const outer = new Response(inner.body);
+  const passed = outer.body!.getReader();
+  console.log("passed:", text((await passed.read()).value));
+  await passed.cancel();
+  console.log("closed:", await closed.receive());
+
+  // The server closes first.
+  const cut = await fetch(`${base}/cut`);
+  try {
+    console.log(await cut.text());
+  } catch (e) {
+    console.log("cut: failed", cut.bodyUsed);
+  }
+  process.exit(0);
+}
+
+await main();

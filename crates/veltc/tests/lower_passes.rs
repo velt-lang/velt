@@ -278,6 +278,27 @@ fn a_record_literal_takes_no_pass_more() {
     assert!(vir.contains(SHAPED), "the record has no shape");
 }
 
+/// `fetch` dials on the executor's reactor where std's pool of its streams is compiled, which code
+/// lowered later says. An async function that asked too early is lowered again in the same pass, as
+/// any other, so what it calls then is found with the rest.
+#[test]
+fn an_async_function_of_std_that_asks_too_early_takes_no_pass_more() {
+    let (vir, err) = lower(FETCHES, &[("VELT_LOWER_PROFILE", "1")]);
+    assert_eq!(growth(&err).len(), 1, "{err}");
+    assert_eq!(passes(&err).len(), 2, "{err}");
+    assert!(vir.contains("dialSocket"), "it dials without the reactor");
+}
+
+/// Fetches, with a class to count, which the first pass finds.
+const FETCHES: &str = "
+class Item {
+  tags: string[] = [];
+}
+const items: Item[] = [new Item()];
+const answer = await fetch(\"http://127.0.0.1:1/\");
+console.log(items.length, await answer.text());
+";
+
 /// A record read by its key, which shares its `RecordShaped`.
 const RECORD_READ: &str = "
 const ages: Record<string, number> = { ada: 36, alan: 41 };
