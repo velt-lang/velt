@@ -9,7 +9,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::any_uses::{note_any_uses, AnyUses, GivenFns};
 use super::locked_props;
-use crate::ctx::Ctx;
+use crate::ctx::{Ctx, DefTable};
 use crate::defs::DefInfo;
 use crate::hir::{self, DefId, ExprKind as E, TyId, TyKind};
 use crate::ownership::locked::hidden::Hidden;
@@ -55,13 +55,14 @@ enum Edge {
 }
 
 /// A finished unit's facts (`units::Summaries`): its bodies' and initializers' facts with their
-/// edges as written, the callbacks of its `with` calls, those of bodies and those of
+/// edges as written, by definition, each decoded when a check reads it (a program has a small
+/// part of std), the callbacks of its `with` calls, those of bodies and those of
 /// initializers. And of its packages, what the program's check asks again: their `with` calls (what
 /// one runs may be the program's: `String(x)` of an object whose `toString` uses module state), what
 /// their bodies do with an `any`, and the functions they store in fields.
 #[derive(Clone, Default)]
 pub(crate) struct StateFacts {
-    facts: FxHashMap<DefId, Facts>,
+    facts: DefTable<Option<Facts>>,
     fn_callbacks: Vec<DefId>,
     init_callbacks: Vec<DefId>,
     withs: Vec<With>,
@@ -90,6 +91,26 @@ impl std::fmt::Display for Method {
     }
 }
 
+impl StateFacts {
+    /// Those of the definitions the program has of the unit (`lazy_std::walked`), told before.
+    fn of_program<'a>(cx: &'a Ctx) -> impl Iterator<Item = (DefId, Facts)> + 'a {
+        let all = &cx.unit_sums.state_facts.facts;
+        (crate::body::lazy_std::walked(cx, all.len()).into_iter())
+            .filter_map(|i| Some((DefId(i as u32), all.get(i)?.clone()?)))
+    }
+
+    /// The callbacks of the program's part of the unit: those of bodies, those of initializers.
+    fn callbacks(cx: &Ctx) -> (Vec<DefId>, Vec<DefId>) {
+        let has = |of: &[DefId]| {
+            (of.iter().copied())
+                .filter(|&d| crate::body::lazy_std::walks(cx, d))
+                .collect()
+        };
+        let all = &cx.unit_sums.state_facts;
+        (has(&all.fn_callbacks), has(&all.init_callbacks))
+    }
+}
+
 /// The facts of every body and initializer, with the edges resolved.
 pub(super) struct Scanned {
     pub(super) facts: FxHashMap<DefId, Facts>,
@@ -101,19 +122,32 @@ pub(super) struct Scanned {
 }
 
 /// The facts of the bodies and initializers: a finished unit's from its summary, the unit's own
-/// read here. std's stage keeps its facts for the app's.
-pub(super) fn scan(cx: &mut Ctx, dispatch: &locked_props::Dispatch) -> Scanned {
+/// read here. std's stage keeps its facts for the app's. `None` when there is nothing to check: no
+/// callback and no function C calls.
+pub(super) fn scan(cx: &mut Ctx) -> Option<(Scanned, locked_props::Dispatch)> {
+    scan_of(cx, false)
+}
+
+/// [`scan`] of a check that asks for the facts themselves.
+pub(super) fn scan_all(cx: &mut Ctx) -> Scanned {
+    let scanned = scan_of(cx, true).map(|(scanned, _)| scanned);
+    scanned.expect("ICE: facts asked for were left out")
+}
+
+/// [`scan`]; `every`: also when there is nothing to check.
+fn scan_of(cx: &mut Ctx, every: bool) -> Option<(Scanned, locked_props::Dispatch)> {
     let app = cx.units_stage == Stage::App;
-    let StateFacts {
-        mut facts,
-        fn_callbacks: mut callbacks,
-        mut init_callbacks,
-        mut withs,
-        uses: mut of_packages,
-        mut given,
-    } = match app {
-        true => cx.unit_sums.state_facts.get().clone(),
-        false => StateFacts::default(),
+    let mut facts: FxHashMap<DefId, Facts> = FxHashMap::default();
+    let (mut callbacks, mut init_callbacks) = match app {
+        true => StateFacts::callbacks(cx),
+        false => Default::default(),
+    };
+    let (mut withs, mut of_packages, mut given) = match app {
+        true => {
+            let kept = &cx.unit_sums.state_facts;
+            (kept.withs.clone(), kept.uses.clone(), kept.given.clone())
+        }
+        false => Default::default(),
     };
     let fns: Vec<DefId> = cx.unit_fns();
     let mut proxies = locked_props::Proxies::default();
@@ -200,29 +234,42 @@ pub(super) fn scan(cx: &mut Ctx, dispatch: &locked_props::Dispatch) -> Scanned {
         }
         facts.insert(DefId(i as u32), fd);
     }
+    let nothing = withs.is_empty() && callbacks.is_empty() && init_callbacks.is_empty();
+    if nothing && !every && !super::c_calls(cx) && !of_std {
+        return None;
+    }
+    if app {
+        // The unit's: one of its functions checked again for the program has its facts already.
+        for (d, f) in StateFacts::of_program(cx) {
+            facts.entry(d).or_insert(f);
+        }
+    }
     let of_unit = of_std.then(|| given.clone());
     note_any_uses(cx, &hidden, (uses, given), &mut facts);
     if let Some(given) = of_unit {
-        cx.unit_sums.state_facts = crate::units::codec::lazy_value::LazyValue::ready(StateFacts {
-            facts: facts.clone(),
+        let by_def = (0..cx.info.len()).map(|i| facts.get(&DefId(i as u32)).cloned());
+        cx.unit_sums.state_facts = StateFacts {
+            facts: by_def.collect::<Vec<_>>().into(),
             fn_callbacks: callbacks.clone(),
             init_callbacks: init_callbacks.clone(),
             withs: withs.clone(),
             uses: of_packages,
             given,
-        });
+        };
     }
     callbacks.extend(init_callbacks);
     let state = super::has_state(cx);
+    let dispatch = locked_props::Dispatch::new(cx);
     for f in facts.values_mut() {
-        expand(cx, dispatch, state, f);
+        expand(cx, &dispatch, state, f);
     }
-    Scanned {
+    let scanned = Scanned {
         facts,
         withs,
         callbacks,
         proxies,
-    }
+    };
+    Some((scanned, dispatch))
 }
 
 /// Make `f`'s written edges its edges, with the methods each call through a slot may run (an
