@@ -116,6 +116,7 @@ impl Walk<'_, '_> {
         };
         let value = self.local(p.local, p.ty);
         self.g.counted.insert(value);
+        self.g.cause_param = Some(value);
         if let Some(n) = self.dyn_field(d, i) {
             self.g.srcs[n].push((value, None));
         }

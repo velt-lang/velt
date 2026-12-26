@@ -1,0 +1,3 @@
+error_cause_view_ways_sent.velt:23:5: error: this async closure modifies captured `byViewN`, so it must stay on the task that created it
+error_cause_view_ways_sent.velt:35:5: error: this async closure modifies captured `byViewOfFunctionsN`, so it must stay on the task that created it
+error_cause_view_ways_sent.velt:47:5: error: this async closure modifies captured `byGenericViewN`, so it must stay on the task that created it

@@ -1,0 +1,30 @@
+// What is written to an object through a record that is a view of it is in the object's field of that
+// name: an async closure that changes what it captured can't go to another task in it.
+import { Channel, channel } from "velt/sync";
+
+class Holder {
+  data: unknown = null;
+}
+
+async function tick(): Promise<void> {
+  await Promise.resolve();
+}
+
+async function written(line: Channel<Holder>): Promise<number> {
+  let a = 0;
+  const h = new Holder();
+  const view = h as any as Record<string, unknown>;
+  view["data"] = async () => {
+    await tick();
+    a++;
+  };
+  await line.send(h);
+  return a;
+}
+
+async function main() {
+  const line = channel<Holder>(1);
+  console.log(await written(line));
+}
+
+main();

@@ -38,7 +38,7 @@ mod wire;
 use super::call_sites::{Held, Indirect};
 pub(super) use super::why::{Boundary, Home, Why};
 pub(super) use dynamic::untraced_input;
-pub(super) use dynamic::{inspects_only, DynConv};
+pub(super) use dynamic::{inspects_only, is_param, DynConv};
 pub(super) use fields::{field_key, untraced_field, untraced_value, AnyStore, FieldKey, Read};
 pub(super) use fn_fields::{finish as finish_fn_fields, fn_field_key, FnFields};
 pub(super) use untyped::UntypedCall;
@@ -154,6 +154,8 @@ pub(super) struct Graph {
     /// (`call_sites::crossing_params`, `untyped_calls`), and one through a record is counted in
     /// `record_views`, as are those of the writes to a view (`fields::Walk::view_write`).
     pub counted: FxHashSet<usize>,
+    /// The first of those, where the program has it.
+    pub cause_param: Option<usize>,
     /// The program writes to a record that is a view of an object: lowering calls std's code for it.
     pub writes_views: bool,
     /// The values written to records, each of which may be a view of an object (`record_views`).

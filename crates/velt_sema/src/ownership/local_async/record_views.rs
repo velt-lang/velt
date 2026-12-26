@@ -55,7 +55,12 @@ fn written(cx: &Ctx, g: &Graph, stores: Vec<usize>) -> Vec<usize> {
         if !seen.insert(n) {
             continue;
         }
-        if !in_std(n) || g.fills_records && (g.opaque[n] || g.std_opaque[n]) {
+        // What the program gives from where the graph shows no origin, which a local of std's own
+        // that is no parameter never is.
+        let own = matches!(g.nodes[n], Node::Local(d, l) if !super::graph::is_param(cx, d, l));
+        let unknown = g.opaque[n] && !own;
+        let copied = g.fills_records && (g.opaque[n] || g.std_opaque[n]);
+        if !in_std(n) || unknown || copied {
             out.push(n);
         } else {
             work.extend(g.srcs[n].iter().map(|&(m, _)| m));

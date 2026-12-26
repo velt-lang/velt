@@ -1,0 +1,38 @@
+// A promise is rejected with an error of the program's that holds a closure changing a variable its
+// own task goes on using. No type says which error it is rejected with, so the error is looked at when
+// it goes to the task that catches it.
+class Stop extends Error {
+  undo: () => Promise<void>;
+
+  constructor(undo: () => Promise<void>) {
+    super("stop");
+    this.undo = undo;
+  }
+}
+
+async function main() {
+  let n = 0;
+  const { promise, reject } = Promise.withResolvers<i64>();
+  reject(
+    new Stop(async () => {
+      await Promise.resolve();
+      n++;
+    }),
+  );
+  const other = spawn(
+    async () => {
+      try {
+        console.log(await promise);
+      } catch (e) {
+        if (e instanceof Stop) {
+          await e.undo();
+        }
+      }
+    },
+    { worker: 1 },
+  );
+  await other;
+  console.log(n);
+}
+
+main();

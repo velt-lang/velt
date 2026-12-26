@@ -1,0 +1,68 @@
+// An error is given a cause through a record that is a view of it: an async closure that changes what it
+// captured can't go to another task in it.
+import { Channel, channel } from "velt/sync";
+
+const key = ["ca", "use"].join("");
+
+class Refused extends Error {
+  code = "R1";
+}
+
+function viewed<T>(x: any): T {
+  return x as T;
+}
+
+async function tick(): Promise<void> {
+  await Promise.resolve();
+}
+
+async function byView(e: Refused, line: Channel<Error>): Promise<number> {
+  let byViewN = 0;
+  const held = async () => {
+    await tick();
+    byViewN++;
+  };
+  const view = e as any as Record<string, unknown>;
+  view[key] = held;
+  await line.send(e);
+  return byViewN;
+}
+
+async function byViewOfFunctions(e: Refused, line: Channel<Error>): Promise<number> {
+  let byViewOfFunctionsN = 0;
+  const held = async () => {
+    await tick();
+    byViewOfFunctionsN++;
+  };
+  const view = e as any as Record<string, () => Promise<void>>;
+  view[key] = held;
+  await line.send(e);
+  return byViewOfFunctionsN;
+}
+
+async function byGenericView(e: Refused, line: Channel<Error>): Promise<number> {
+  let byGenericViewN = 0;
+  const held = async () => {
+    await tick();
+    byGenericViewN++;
+  };
+  const view = viewed<Record<string, unknown>>(e);
+  view[key] = held;
+  await line.send(e);
+  return byGenericViewN;
+}
+
+async function main() {
+  const line = channel<Error>(20);
+  const e = new Refused("m");
+  try {
+    throw e;
+  } catch (caught) {
+    console.log((caught as Refused).code);
+  }
+  console.log(await byView(e, line));
+  console.log(await byViewOfFunctions(e, line));
+  console.log(await byGenericView(e, line));
+}
+
+main();

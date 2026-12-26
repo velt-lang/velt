@@ -175,6 +175,12 @@ fn infer_local_async_walked(cx: &mut Ctx) {
     // The classes below each class, for the heap rule's walk of crossing types.
     let below = types::subclass_map(cx);
     record_views::count_writes(cx, &mut g);
+    // Where a cause may come out of an `any`, it may be any value made one.
+    if let Some(p) = g.cause_param {
+        if crate::names_cause::gives_cause(cx) && crate::names_cause::takes_any_options(cx) {
+            g.counted.remove(&p);
+        }
+    }
     graph::finish_fn_fields(cx, &mut g, &below);
     let g = g;
     if cx.objects.static_tables.asks() {

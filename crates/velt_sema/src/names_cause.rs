@@ -210,6 +210,23 @@ fn find_given(cx: &Ctx) -> bool {
     found
 }
 
+/// Does code of the program, or what the compiler makes for it in std's modules (an error's class
+/// called as a value), convert an `any` to the options a cause is given in? What that `any` holds
+/// under the name isn't followed.
+pub(crate) fn takes_any_options(cx: &Ctx) -> bool {
+    let Some(options) = options(cx) else {
+        return true;
+    };
+    if cx.units_stage == Stage::App && !cx.unit_sums.gives_options.is_empty() {
+        return true;
+    }
+    let mut found = false;
+    each_expr(cx, cx.defs_past_std_unit(Question::Pass), &mut |_, e| {
+        found |= to_options(cx, e, options);
+    });
+    found
+}
+
 /// Is `d` std's `reasonAs`?
 fn is_reason_as(cx: &Ctx, d: DefId) -> bool {
     let name = velt_common::std_hook!(reason_as);
