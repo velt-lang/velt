@@ -70,6 +70,8 @@ export declare c("c") function sendto$net(
 ): isize;
 export declare c("c") function shutdown$net(fd: i32, how: i32): i32;
 export declare c("c") function shutdown$io(fd: i32, how: i32): i32;
+/** A limit of the system's by its `_SC_*` name (std/net/fd_linger.velt). */
+export declare c("c") function sysconf$net(name: i32): i64;
 /** A pipe's read (a child process's: std/process/child/child_sched.velt). */
 export declare c("c") function read$net(fd: i32, buf: Ptr<u8> | null, n: usize): isize;
 /** Copies a string's bytes to an address. */
