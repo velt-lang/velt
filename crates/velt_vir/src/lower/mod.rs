@@ -247,6 +247,7 @@ mod key_any;
 mod key_order;
 mod key_order_names;
 mod key_order_word;
+mod key_rows;
 mod keys;
 mod kinds;
 mod layout;
@@ -315,6 +316,7 @@ mod set_identity;
 mod shape;
 mod share;
 mod simd;
+mod slot_rest;
 mod spawn_args;
 mod spawn_reach;
 mod spread_object;
@@ -565,6 +567,8 @@ struct FnLower<'c, 'h> {
     scope_ends: FxHashMap<LocalId, SrcLoc>,
     /// Set while lowering the body of an async function (a poll function).
     asyncx: Option<async_fn::AsyncCx>,
+    /// Tests of a key against names, written when the function is finished (key_rows.rs).
+    key_chains: Vec<key_rows::Chain>,
     /// The next call lowered is awaited or spawned right away: its promise is not started
     /// (async_fn/start.rs).
     lazy_call: bool,

@@ -1,0 +1,28 @@
+row has a|ab|abc|abcdefg|abcdefgh|abcdefgi|abcdefghi||two words|run|held|constructor_|toString|hasOwnProperty|valueOf|abcdefgh
+row got a=1|ab=two|abc=true|abcdefg=7|abcdefgh=8|abcdefgi=80|abcdefghi=9|=empty|two words=2w|constructor_=c|abcdefgh=8
+row keys a|ab|abc|abcdefg|abcdefgh|abcdefgi|abcdefghi||two words|run|held|constructor_ 12
+row wrote a=10|abcdefgh=88|abcdefgi=81|=still|later=5|held=text
+row has a|ab|abc|abcdefg|abcdefgh|abcdefgi|abcdefghi||two words|later|run|held|constructor_|toString|hasOwnProperty|valueOf|abcdefgh
+row got a=10|ab=two|abc=true|abcdefg=7|abcdefgh=88|abcdefgi=81|abcdefghi=9|=still|two words=2w|later=5|held=text|constructor_=c|abcdefgh=88
+row keys a|ab|abc|abcdefg|abcdefgh|abcdefgi|abcdefghi||two words|run|held|constructor_|later 13
+row call run ran 4
+row call ab true
+row call held true
+row call nothing true
+row delete true false true
+sub has id|name|size|describe|tags|extra|label|toString|hasOwnProperty|valueOf
+sub got id=7|name=base|size=14|tags=[x]|label=label base
+sub keys id|name|tags|extra 4
+sub wrote id=5|name=n|size=10|extra=e
+sub has id|name|size|describe|tags|extra|label|toString|hasOwnProperty|valueOf
+sub got id=5|name=n|size=10|tags=[x]|extra=e|label=label n
+sub keys id|name|tags|extra 4
+sub call sub n/1 Sub!
+sub made true
+base call sub base/1
+base has id|name|size|describe|tags|extra|label|toString|hasOwnProperty|valueOf
+base got id=7|name=base|size=14|tags=[x]|label=label base
+base keys id|name|tags|extra 4
+true false 80 undefined
+90 ran 3 4
+has abcdefgh|has abcdefgj|get abcdefgi|get nothing|set abcdefghi|get abcdefghi|get run|get held
