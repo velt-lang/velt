@@ -15,7 +15,7 @@ async function good(): Promise<string> {
   return "ok";
 }
 
-function wantsPlain(p: Promise<string, never>): void {}
+function wantsPlain(p: Promise<string>): void {}
 
 async function main(): Promise<void> {
   const rest: [number, Promise<string>] = [1, good()];
