@@ -1,0 +1,23 @@
+gives held a closure that changes captured `k` (at tes
+gives own 1
+throws own Boom 1
+throws held a closure that changes captured `k` (at tes
+timer held a closure that changes captured `k` (at tes
+timer own 1
+gen held a closure that changes captured `k` (at tes
+gen own Boom 1
+async gen held a closure that changes captured `k` (at tes
+async gen own 1
+mutex held a closure that changes captured `k` (at tes
+mutex own 1
+mutex after 7
+promise own 1
+promise own later 1
+promise settled a closure that changes captured `k` (at tes
+promise settled by its function a closure that changes captured `k` (at tes
+promise settled later a closure that changes captured `k` (at tes
+two joined a closure that changes captured `k` (at tes
+settled fulfilled,rejected
+not awaited fine
+nested inner
+twenty 20
