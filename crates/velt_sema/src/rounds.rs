@@ -159,7 +159,7 @@ fn run_from<'m>(
             let early = early.get_or_insert_with(|| cx.body_errors.clone());
             let settled = grown_views.is_none() && grown_seeds.is_none() && !object_views;
             match all_off {
-                None if settled && !early.is_empty() => {
+                None if settled && !early.is_empty() && !cx.only_settled_errors() => {
                     let lasting = lasting_errors(&cx, std::mem::take(early));
                     if !lasting.is_empty() {
                         let kept = assumed.replace(start.clone());
@@ -242,6 +242,10 @@ fn run_from<'m>(
                 // A union a field was refused in is one a function was found to return later.
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx("round: returned objects", held, &seeds, last, &views);
+            } else if error_count(&cx) == 0 && cx.record_views_late(&mut assumed.borrow_mut()) {
+                // A record may be a view of an object after all, whose refusals weren't counted.
+                let last = rounds == FN_SITE_ROUNDS;
+                (cx, entry) = new_cx("round: record refusals", held, &seeds, last, &views);
             } else if error_count(&cx) == 0
                 && body::lazy_std::too_late(&mut cx, &mut assumed.borrow_mut())
             {
@@ -260,7 +264,16 @@ fn run_from<'m>(
         // Errors that are the same in every round: reported from this one.
         if !recovered && first.is_none() && before_kept.is_none() && cx.only_settled_errors() {
             let refused = script_locals::refused(&cx, cx.root);
-            return Err(Box::new(((None, cx.diags), refused)));
+            return Some(Err(Box::new(((None, cx.diags), refused))));
+        }
+        // With the `catch`es that took a check's error as written given it by the strict rule
+        // alone: first, as each step below gives up errors that a `catch` could take.
+        if body::expr::catch_as_written::retry(&cx, &mut assumed.borrow_mut().strict_catches) {
+            (seeds, views) = Default::default();
+            (view_rounds, rounds, held) = (0, 0, true);
+            (first, kept_first) = (None, false);
+            (cx, entry) = new_cx("round: strict catches", held, &seeds, false, &views);
+            continue 'check;
         }
         // What these passes and the rounds reported, as after the first check.
         let doubted = "round: doubted throws variables";
@@ -536,6 +549,7 @@ pub(crate) fn assume(cx: &mut Ctx, a: &Assumed) {
     body::literal_unions::assume(cx, &a.literal_unions);
     body::expr::catch_as_written::assume(cx, a.strict_catches);
     crate::field_inference::assume(cx, &a.field_types);
+    cx.fn_sites.record_views.expect(a.record_refusals);
 }
 
 /// [`crate::never_made::grown`] with the rounds' record of it.
