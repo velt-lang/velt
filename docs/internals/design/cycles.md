@@ -684,7 +684,8 @@ type or array type on it, once one of those was released while shared. These cyc
 | a field of an interface type nothing reads, holding an object of a class the program never shares (`im.back = b; b.q = im`) | the class is not counted, so its value is in a box of the interface value's own, which `trace_iface` leaves out; once the program reads the field the class is counted and the cycle is freed |
 | a promise | its frame is not traced |
 | a generator object (`a.g = gen(a)`) | not tracked |
-| objects a `Mutex` or an `RwLock` holds when their cycle is dropped | they are in no set, as another task may change them next |
+| a large cycle behind a lock, dropped by a callback that may reach tracked objects outside the lock, or by one a panic leaves | the search of that callback's own set is bounded, and after a panic there is none |
+| a cycle behind a lock with an object whose drop may run code of the program | no such code runs in a search under a lock |
 | a lock-set or freezable class, one whose objects are a weak map's keys or values, and every class such a one refers to, through others too | its count word carries other marks |
 
 **In std.** The collector is written in std next to the weak core it generalizes
