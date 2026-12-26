@@ -482,6 +482,31 @@ fn link_mode_sees_deep_statics_and_poll_functions() {
     assert_ne!(base(Mode::Link), poll);
 }
 
+/// Tables that name each other many times over, as the tables of types whose fields hold one another
+/// do: each names the 16 after it, so spelled anew on each way of 8 levels the first alone is 16^8
+/// texts, and this test wouldn't end. The start and the first saves of a large program took seconds
+/// for it (#2621). One 8 levels down on the longest way counts all the same.
+#[test]
+fn a_hot_reload_prints_each_static_once_at_each_depth() {
+    let tables = |changed: Option<u32>| {
+        let named = |i: u32| (i + 1..=i + 16).filter(|&t| t < 200);
+        let relocs = |i| named(i).map(move |t| (8 * (t - i), Const::Static(StaticId(t))));
+        (0..200u32)
+            .map(|i| StaticData {
+                bytes: vec![(Some(i) == changed) as u8; 8 * 17],
+                align: 8,
+                relocs: relocs(i).collect(),
+                ..Default::default()
+            })
+            .collect::<Vec<_>>()
+    };
+    let print = |changed| deep_fingerprint(chain(1, 8), tables(changed), false, Mode::HotReload);
+    assert_eq!(print(None), print(None));
+    assert_ne!(print(None), print(Some(1)));
+    assert_ne!(print(None), print(Some(8 * 16)), "8 levels down");
+    assert_eq!(print(None), print(Some(8 * 16 + 1)), "out of reach");
+}
+
 /// A hot reload's texts name an aggregate in as many bytes whatever it holds: each function that
 /// reads a module-level value names the module state's tuple, which holds them all, so spelled
 /// out the texts grew with the square of the program (#2621).

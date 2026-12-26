@@ -23,6 +23,7 @@ use crate::LowerOptions;
 
 #[path = "kept_answers.rs"]
 mod answers;
+pub(super) use answers::About;
 
 /// The final pass's context of a cold lowering and the checked program it lowered, which it
 /// borrows.
@@ -145,6 +146,23 @@ impl KeptLowering {
         &self.seed
     }
 
+    /// Leaves their numbers to the functions `program`, the last version optimized, has after the
+    /// lowering's own: the optimizer added them (the allocator's wrappers), and the functions it
+    /// kept call them by number. A function a later splice adds comes after them.
+    pub fn leave_numbers(&mut self, program: &vir::Program) {
+        let Some(cx) = self.cx.as_mut() else {
+            return;
+        };
+        for f in program.funcs.iter().skip(cx.funcs.len()) {
+            cx.funcs.push(Some(vir::Function::new(
+                f.symbol.clone(),
+                f.params.clone(),
+                f.ret,
+                f.linkage,
+            )));
+        }
+    }
+
     /// The checked program lowered last, the context dropped.
     pub fn into_hir(mut self) -> Box<hir::Program> {
         self.cx = None;
@@ -160,6 +178,25 @@ impl KeptLowering {
             .unwrap_or_else(|| super::ice("a kept lowering without its program"))
     }
 
+    /// Takes the checked program out to `edit` it in place, which changes nothing but the values
+    /// of literals and positions; [`Self::splice`] then takes it back without comparing it with
+    /// what it was. `Err`: `edit`'s, which left it alone.
+    pub fn edited(
+        &mut self,
+        edit: impl FnOnce(&mut hir::Program) -> Result<(), String>,
+    ) -> Result<Box<hir::Program>, String> {
+        // The context borrows the program: nothing reads it there until `splice` gives the
+        // context the program again.
+        let mut program = self.hir.take().ok_or("no program kept")?;
+        match edit(&mut program) {
+            Ok(()) => Ok(program),
+            Err(why) => {
+                self.hir = Some(program);
+                Err(why)
+            }
+        }
+    }
+
     /// Lower `program`, a reload whose edits are in function bodies of `files` alone, into the
     /// kept context: the functions defined in `files` again, and those elsewhere whose code has
     /// places of `files` (a body edit moves the lines and columns after it), with what they newly
@@ -171,10 +208,16 @@ impl KeptLowering {
         files: &[FileId],
         opts: &LowerOptions,
     ) -> Result<(Delta, KeptLowering), Refused> {
-        let files = &with_shaders(self.hir(), &program, files);
-        if let Some(why) = refuse(self.hir(), &program, files) {
-            return Err((why, program));
+        // Without one, `program` is the kept one with other literals ([`Self::edited`]).
+        let literals = self.hir.is_none();
+        let mut files = files.to_vec();
+        if let Some(old) = self.hir.as_deref() {
+            files = with_shaders(old, &program, &files);
+            if let Some(why) = refuse(old, &program, &files) {
+                return Err((why, program));
+            }
         }
+        let files = &files[..];
         let Some(cx) = self.cx.as_mut() else {
             return Err(("no lowering kept".into(), program));
         };
@@ -195,7 +238,7 @@ impl KeptLowering {
             .filter(|(_, at)| has(at))
             .map(|(&i, _)| i)
             .collect();
-        match cx.relower(files, &holds) {
+        match cx.relower(files, &holds, literals) {
             Ok(built) => {
                 let delta = cx.delta(built.into_iter());
                 for (i, f) in &delta.funcs {
@@ -291,11 +334,20 @@ fn refuse(old: &hir::Program, new: &hir::Program, files: &[FileId]) -> Option<St
 impl Cx<'_> {
     /// Lower the functions defined in `files` again and those at `holds`, then what they reach that
     /// is not lowered yet, and the functions built from everything else (`velt_main`, the function
-    /// tables).
-    fn relower(&mut self, files: &[FileId], holds: &FxHashSet<u32>) -> Result<Vec<usize>, String> {
+    /// tables). `literals`: only values of literals changed.
+    fn relower(
+        &mut self,
+        files: &[FileId],
+        holds: &FxHashSet<u32>,
+        literals: bool,
+    ) -> Result<Vec<usize>, String> {
         let hir = self.hir;
         let edited = |d: DefId| match hir.def(d) {
             hir::Def::Fn(f) => files.contains(&f.span.file),
+            _ => false,
+        };
+        let edited_constant = |d: DefId| match hir.def(d) {
+            hir::Def::Global(g) => files.contains(&g.span.file),
             _ => false,
         };
         // Built from everything else: the function tables and the function releasing the
@@ -316,8 +368,10 @@ impl Cx<'_> {
         };
         let mut redo: Vec<(vir::FuncId, Work)> = (self.work_map.iter())
             .filter(|(w, id)| {
-                work_def(w).is_some_and(|d| edited(d) || holds.contains(&id.0))
-                    || matches!(w, Work::ModuleInit(..))
+                self.built_of(w)
+                    .is_some_and(|d| edited(d) || edited_constant(d) || holds.contains(&id.0))
+                    // Without a function for each initializer, it is all of them.
+                    || matches!(w, Work::ModuleInit(..)) && !self.jit
             })
             .map(|(w, &id)| (id, w.clone()))
             .collect();
@@ -341,9 +395,12 @@ impl Cx<'_> {
         let counted = self.boxing.clone();
         let sites = self.facts.take_sites();
         let facts = self.facts.clone();
+        // A table may be another now, whose elements' code reads them where they stand; that code
+        // is in one of `files` too.
+        self.tables.retain(|d, _| !edited_constant(*d));
         // What lowering memoized of an edited function's body, which callers in other files read
         // when they were lowered: answered again, and compared below.
-        let asked = self.forget_answers(files);
+        let asked = self.forget_answers(files, literals);
         self.built_log = Some(vec![]);
         for (id, work) in &redo {
             self.build_now(*id, work);
@@ -364,7 +421,8 @@ impl Cx<'_> {
         if self.statics_used() != statics {
             return Err("the edit uses a static atomic holding a reference".into());
         }
-        self.same_answers(asked)?;
+        let readers = self.same_answers(asked)?;
+        self.build_readers_again(readers)?;
         self.build_fn_tables();
         // What lowering learns of the program as it goes (`boxing::Facts`) only grows: the same
         // facts after the edited functions are lowered again mean no other function would be
@@ -403,6 +461,50 @@ impl Cx<'_> {
         }
         let built = self.built_log.take().unwrap_or_default();
         Ok(built.into_iter().map(|f| f.0 as usize).collect())
+    }
+
+    /// The definition `work` builds an instance or a part of: a function, or the module-level variable
+    /// whose initializer it is.
+    fn built_of(&self, work: &Work) -> Option<DefId> {
+        match work {
+            Work::ModuleSlot(i) => {
+                let state = self.hir.module_state()?;
+                state.slots.get(*i as usize).copied()
+            }
+            Work::Constant(d) => Some(*d),
+            w => work_def(w),
+        }
+    }
+
+    /// Lowers the functions `readers`, whose bodies the edit left alone, again with the answers as they
+    /// are now. Not one with a state of its own (async, a generator), which others have too.
+    fn build_readers_again(&mut self, readers: Vec<vir::FuncId>) -> Result<(), String> {
+        if readers.is_empty() {
+            return Ok(());
+        }
+        let wanted: FxHashSet<vir::FuncId> = readers.into_iter().collect();
+        let mut again = vec![];
+        for (work, &id) in self.work_map.iter().filter(|(_, id)| wanted.contains(id)) {
+            let plain = |d: DefId| match self.hir.def(d) {
+                hir::Def::Fn(f) => !f.is_async && !f.is_generator,
+                _ => true,
+            };
+            if !self.built_of(work).is_some_and(plain) {
+                return Err("the edit changes what an async function's callee stores".into());
+            }
+            again.push((id, work.clone()));
+        }
+        again.sort_by_key(|(id, _)| id.0);
+        for (id, _) in &again {
+            self.funcs[id.0 as usize] = None;
+            self.building.remove(id);
+        }
+        for (id, work) in &again {
+            self.build_now(*id, work);
+        }
+        self.drain_splice();
+        self.build_iface_glues();
+        Ok(())
     }
 
     /// The functions `which` as a [`Delta`], with the program's tables.

@@ -27,6 +27,8 @@ pub(crate) struct Kept {
     statics: Vec<u64>,
     /// How many functions and statics take each key's address ([`Facts::address_taken`]).
     addresses: FxHashMap<String, u32>,
+    /// The functions each function refers to, by index ([`refs`]).
+    refs: Vec<Box<[u32]>>,
     /// The functions that refer to each pinned one ([`FunctionFacts::pinned_refs`]).
     pinned_users: FxHashMap<String, FxHashSet<String>>,
     hooks: facts::StateHooks,
@@ -38,9 +40,22 @@ pub(crate) struct Change {
     names: Names,
     /// The functions changed and new: index, key, facts, and whether it reaches module state.
     funcs: Vec<(usize, String, FunctionFacts, bool)>,
+    /// What those refer to ([`Kept::refs`]).
+    refs: Vec<Box<[u32]>>,
+    /// The functions nothing reaches now, where that may be others than before.
+    unused: Option<FxHashSet<String>>,
 }
 
 impl Change {
+    /// The functions the running version, whose facts are `facts`, has with code that may make
+    /// other values ([`super::classify::changed_functions`]).
+    pub fn functions(&self, facts: &Facts) -> Vec<String> {
+        (self.funcs.iter())
+            .filter(|(_, k, f, _)| (facts.funcs.get(k)).is_some_and(|o| o.makes != f.makes))
+            .map(|(_, k, ..)| k.clone())
+            .collect()
+    }
+
     /// The indices of the functions to compile, for `keys`, those the decision names.
     pub fn indices(&self, facts: &Facts, keys: &[String]) -> Vec<usize> {
         let own: FxHashMap<&str, usize> = (self.funcs.iter())
@@ -65,6 +80,7 @@ impl Kept {
             aggs: program.aggs.iter().map(agg_hash).collect(),
             statics: program.statics.iter().map(static_hash).collect(),
             addresses: FxHashMap::default(),
+            refs: program.funcs.iter().map(refs).collect(),
             pinned_users: FxHashMap::default(),
             hooks: facts::StateHooks::new(),
         };
@@ -116,7 +132,8 @@ impl Kept {
         let mut funcs = vec![];
         for &i in &at {
             let func = &program.funcs[i];
-            let (f, _) = facts::function_facts(program, &canon, i, func);
+            let (f, _) =
+                facts::function_facts(program, &canon, &facts::PinnedStatics::of_some(), i, func);
             let kept =
                 (facts.funcs.get(&func.symbol)).is_some_and(|o| o.fingerprint == f.fingerprint);
             if makes_state(i) && !kept {
@@ -129,7 +146,14 @@ impl Kept {
             }
             funcs.push((i, func.symbol.clone(), f, state.is_some()));
         }
+        // Another reference, a new function or a new table: what is reached may be another.
+        let now: Vec<_> = at.iter().map(|&i| refs(&program.funcs[i])).collect();
+        let others = program.funcs.len() > known
+            || program.statics.len() > self.statics.len()
+            || at.iter().zip(&now).any(|(&i, now)| self.refs[i] != *now);
         let mut change = Change {
+            refs: now,
+            unused: others.then(|| facts::unused(program)),
             decision: Decision::Swap(vec![]),
             names: canon.into_names(),
             funcs,
@@ -147,8 +171,8 @@ impl Kept {
     }
 
     /// `classify` of the running version and `change`, in its order. Functions, types and statics
-    /// were only added, and the module state is the same, so no layout, table, state or entry
-    /// point was lost.
+    /// were only added, and the module state is the same, so no layout, table or state was lost. A
+    /// function no longer used is still in the program (`Facts::unused`).
     fn decide(&self, facts: &Facts, change: &Change) -> Decision {
         let old = |k: &String| facts.funcs.get(k);
         let keys = |of: &dyn Fn(&String, &FunctionFacts) -> bool| {
@@ -168,7 +192,16 @@ impl Kept {
         if edited.iter().any(|k| facts.main.contains(*k)) {
             return Decision::Restart(classify::MAIN_CHANGED.into());
         }
-        if let Some(parent) = shifted_closures(facts, &edited) {
+        let gone = |k: &str| (change.unused.as_ref()).is_some_and(|u| u.contains(k));
+        if let Some(why) = classify::removed(facts, gone) {
+            return Decision::Restart(why);
+        }
+        let both = (change.funcs.iter()).filter_map(|(_, k, now, _)| {
+            let was = old(k)?;
+            (was.fingerprint != now.fingerprint).then_some((k.as_str(), was, now))
+        });
+        let shifted = shifted_closures(facts, &edited).or_else(|| classify::moved_closures(both));
+        if let Some(parent) = shifted {
             return Decision::Restart(classify::closures_shifted(&parent));
         }
         Decision::Swap(self.to_compile(change, &edited))
@@ -229,7 +262,12 @@ impl Kept {
         }
         self.names = canon.into_names();
         self.keys.resize(program.funcs.len(), String::new());
-        for (i, key, f, state) in change.funcs {
+        self.refs.resize(program.funcs.len(), Box::default());
+        if let Some(unused) = change.unused {
+            facts.unused = unused;
+        }
+        for ((i, key, f, state), refs) in change.funcs.into_iter().zip(change.refs) {
+            self.refs[i] = refs;
             self.add(&key, &f);
             facts.address_taken.extend(f.address_refs.iter().cloned());
             if let Some(m) = &mut facts.module_state {
@@ -295,6 +333,14 @@ fn shifted_closures(facts: &Facts, edited: &[&str]) -> Option<String> {
     }
     let [added, changed] = parents;
     added.intersection(&changed).min().cloned()
+}
+
+/// The functions `f` calls or takes the address of, by index, each once.
+fn refs(f: &velt_vir::vir::Function) -> Box<[u32]> {
+    let mut to: Vec<u32> = facts::references(f).into_iter().map(|(f, _)| f).collect();
+    to.sort_unstable();
+    to.dedup();
+    to.into()
 }
 
 fn agg_hash(layout: &AggLayout) -> u64 {

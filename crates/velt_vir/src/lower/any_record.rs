@@ -55,7 +55,7 @@ impl FnLower<'_, '_> {
         if !self.cx.hir.record_fills()
             || self.record_fill >= FILL_DEPTH
             || self.cx.is_class(ty)
-            || a.fields.is_empty()
+            || (a.fields.is_empty() && self.cx.extras_slot(ty).is_none())
         {
             return;
         }
@@ -489,6 +489,18 @@ impl FnLower<'_, '_> {
         Some((v, plain))
     }
 
+    /// [`Self::record_get_ready`] of the record type `ty`, where nothing else answers a read: no
+    /// property defined on a record ([`Self::record_defined`]). `None` for another type.
+    pub(super) fn record_get_direct(&mut self, ty: TyId) -> Option<Ready> {
+        self.prelude_record(ty)?;
+        let hook =
+            &velt_common::std_hooks::HOOKS[velt_common::std_hooks::hook_index::record_defined_get];
+        if self.cx.std_hook_if_loaded(&hook.qualified()).is_some() {
+            return None;
+        }
+        self.record_get_ready(ty)
+    }
+
     /// The record type `ty`'s `[RECORD_GET]`, ready to call from glue, when its keys are strings.
     fn record_get_ready(&mut self, ty: TyId) -> Option<Ready> {
         let (k, _) = self
@@ -539,7 +551,13 @@ impl FnLower<'_, '_> {
         };
         // The members every object has (later): one shared exit for all of them.
         let unsupported = self.new_block();
+        let protos = self.record_protos();
         let own = self.new_block();
+        for name in &protos {
+            let next = self.on_key(key, name);
+            self.goto(own);
+            self.switch_to(next);
+        }
         let named = self.new_block();
         self.when_named(key, named, own);
         self.switch_to(named);
@@ -564,6 +582,8 @@ impl FnLower<'_, '_> {
             self.switch_to(read);
         }
         let (fd, fdesc) = self.any_parts(Operand::Copy(held.clone()), any);
+        let outp = self.any_out(out);
+        self.record_proto_call(&protos, &fdesc, (data, key, argv, argc), &outp, ty);
         self.this_fn_method_call((&held, any, &fd, &fdesc), (data, argv, argc, out), ty);
         let a = [argv, argc, out].map(|l| Operand::Copy(Place::local(l)));
         let a = vec![fd, a[0].clone(), a[1].clone(), a[2].clone()];

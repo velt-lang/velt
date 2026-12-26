@@ -3,24 +3,122 @@
 // module, so a program that makes `ThisFn` values only otherwise (a function expression, an
 // object literal's method read through `any`) holds no such module state.
 
+import { noInline, strWord0, strWord1, strWord2 } from "velt/lang/intrinsics";
 import { ThisFn } from "./index";
 
 // The values made so far, by the key sema gives each declaration.
 let declared: Map<string, ThisFn> | null = null;
 
-/**
- * The one value of the declared function at `key`: made by `make` the first time it is read as a
- * value, so every read is the same object, as in JavaScript.
- */
-export function thisFnOf(key: string, make: () => ThisFn): ThisFn {
+/** A value found by the words of its key: a literal's, so the same at each run of a read. */
+class Found {
+  w0: u64;
+  w1: u64;
+  w2: u64;
+  value: ThisFn;
+
+  constructor(key: string, value: ThisFn) {
+    this.w0 = strWord0(key);
+    this.w1 = strWord1(key);
+    this.w2 = strWord2(key);
+    this.value = value;
+  }
+}
+
+// The same values by the words of their keys, which a read looks at before the map: an object made
+// per request with such functions as fields reads them each time, and hashing the key's text is
+// most of what the map costs. A power of two of places, at least half of them empty; a value goes
+// to the first empty one from its key's on, and stays.
+let found: (Found | null)[] = [];
+let count: usize = 0;
+
+/** Where a key of the words `w0` and `w1` starts in a table of `places`. */
+function placeOf(w0: u64, w1: u64, places: usize): usize {
+  const spread = ((w0 ^ (w1 << 1)) * 0x9e3779b97f4a7c15) >> 40;
+  return (spread as usize) & (places - 1);
+}
+
+/** `f` put into `table`, which has an empty place. */
+function put(table: (Found | null)[], f: Found): void {
+  let at = placeOf(f.w0, f.w1, table.length);
+  while (table[at] !== null) {
+    at = (at + 1) & (table.length - 1);
+  }
+  table[at] = f;
+}
+
+/** The value of `key` in `found`, or `null`. */
+@noInline
+function foundOf(key: string): ThisFn | null {
+  const places = found.length;
+  if (places == 0) {
+    return null;
+  }
+  const w0 = strWord0(key);
+  const w1 = strWord1(key);
+  let at = placeOf(w0, w1, places);
+  for (;;) {
+    const f = found[at];
+    if (f === null) {
+      return null;
+    }
+    if (f.w0 == w0 && f.w1 == w1 && f.w2 == strWord2(key)) {
+      return f.value;
+    }
+    at = (at + 1) & (places - 1);
+  }
+}
+
+/** The value of `key` in `declared`, put into `found`; `null` when it was never made. */
+@noInline
+function declaredOf(key: string): ThisFn | null {
+  const known = declared === null ? undefined : declared.get(key);
+  if (known === undefined) {
+    return null;
+  }
+  keep(key, known);
+  return known;
+}
+
+/** `value`, just made for `key`, put into `declared` and `found`. */
+@noInline
+function record(key: string, value: ThisFn): void {
   if (declared === null) {
     declared = new Map<string, ThisFn>();
   }
-  const known = declared.get(key);
-  if (known !== undefined) {
+  declared.set(key, value);
+  keep(key, value);
+}
+
+/** `value` put into `found` for `key`, in a table twice as large when half of it is taken. */
+function keep(key: string, value: ThisFn): void {
+  if (2 * (count + 1) > found.length) {
+    const more: (Found | null)[] = [];
+    const places = found.length == 0 ? 8 : found.length * 2;
+    while (more.length < places) {
+      more.push(null);
+    }
+    for (const f of found) {
+      if (f !== null) {
+        put(more, f);
+      }
+    }
+    found = more;
+  }
+  put(found, new Found(key, value));
+  count++;
+}
+
+/**
+ * The one value of the declared function at `key`: made by `make` the first time it is read as a
+ * value, so every read is the same object, as in JavaScript. The compiler copies this for each
+ * `make`, so what doesn't call it is in functions of its own.
+ */
+export function thisFnOf(key: string, make: () => ThisFn): ThisFn {
+  const known = foundOf(key) ?? declaredOf(key);
+  if (known !== null) {
     return known;
   }
   const made = make();
-  declared.set(key, made);
+  record(key, made);
   return made;
 }

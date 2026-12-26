@@ -1,0 +1,5 @@
+// The `@gpu` functions of a package that the program uses something else of: what std has
+// for `Math` of `f32`s, and for a number stored as an integer, is there for them too.
+import { name } from "shades";
+
+console.log(name());

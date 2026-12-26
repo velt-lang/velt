@@ -1,21 +1,24 @@
 // check: only with VELT_THREADS=4
 // An install while a worker makes its copy of module state (#5224): the copy has begun, so the
-// install is refused with the install's own message, and the snapshot the copy reads stays. A
-// class's own `clone()`, which the copy calls, holds the worker's copy open until `main` has
-// tried to install (the snapshot's copy, the first call, goes through at once). It reaches the
-// atomics through its fields: module state is what the copy is making.
+// install waits for it to end and takes a snapshot of its own, which the copy's tasks never see:
+// they keep the first install's. A class's own `clone()`, which the copies call, holds the
+// worker's copy open until a task on another worker lets it go, which it does once `main` is
+// about to install (or already waits in the install). It reaches the atomics through its fields:
+// module state is what the copy is making.
 import { installOnWorkers, workerCount } from "velt/task";
 
 class Slow {
   calls: Shared<Atomic<i64>> = shared(new Atomic<i64>(0));
   gate: Shared<Atomic<i64>> = shared(new Atomic<i64>(0));
+  label: string = "before";
 
   clone(): Slow {
     const copy = new Slow();
     copy.calls = this.calls;
     copy.gate = this.gate;
+    copy.label = this.label;
     if (this.calls.add(1) === 1) {
-      // The worker's copy: `main` may install now.
+      // The first worker's copy (the snapshot's, the first call, goes through at once).
       this.gate.store(1);
       while (this.gate.load() !== 2) {}
     }
@@ -27,16 +30,34 @@ class Slow {
 
 const slow = new Slow();
 
+/** Lets the worker's copy end. */
+async function release(gate: Shared<Atomic<i64>>): Promise<void> {
+  gate.store(2);
+}
+
+function labelOf(k: number): string {
+  return `${slow.label} ${k}`;
+}
+
 async function main() {
   const gate = slow.gate;
-  const a = installOnWorkers((k: number): number => k + 1);
-  const p = a.spawnOn(workerCount() - 1, async (f: (k: number) => number): Promise<number> => f(1));
+  const calls = slow.calls;
+  const a = installOnWorkers((k: number): string => labelOf(k));
+  const p = a.spawnOn(
+    workerCount() - 1,
+    async (f: (k: number) => string): Promise<string> => f(1),
+  );
   while (gate.load() !== 1) {
     await yieldNow();
   }
-  const b = installOnWorkers((k: number): number => k * 2);
-  gate.store(2);
-  console.log(await p, b !== null);
+  const letGo = spawn(release(gate), { worker: 1 });
+  const b = installOnWorkers((k: number): string => labelOf(k * 2));
+  const q = b.spawnOn(2, async (f: (k: number) => string): Promise<string> => f(1));
+  await letGo;
+  console.log(await p);
+  console.log(await q);
+  // The snapshots' copies (2) and the workers' (2).
+  console.log(calls.load());
 }
 
 await main();

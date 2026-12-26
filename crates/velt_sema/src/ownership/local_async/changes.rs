@@ -46,6 +46,7 @@ use crate::ownership::local_closures::walk::{self, Visit};
 
 use super::change_messages::{report, text, written_call};
 use super::events::{Event, Events};
+pub(super) use super::fn_names::{callee_name, qualified_name};
 use super::reach::{constructor, plain, reached_locals, reaches, sharing};
 use super::readers::reader;
 use super::record::writer;
@@ -116,11 +117,14 @@ pub(crate) fn check_crossing_changes(cx: &mut Ctx) {
         }
         cx.defs[x.closure.0 as usize] = None;
         // One per callback: an answer found while another body was being walked (a recursive
-        // call) is not reused for the next callback.
+        // call) is not reused for the next callback. What the question settled is: that a function
+        // changes nothing holds wherever it is asked.
         let mut memo = Memo {
             fed: fed.clone(),
             fed_sites: fed_sites.clone(),
             lits: lits.clone(),
+            types: ask.types.clone(),
+            before: ask.settled.take(),
             held: true,
             ..Memo::default()
         };
@@ -134,6 +138,7 @@ pub(crate) fn check_crossing_changes(cx: &mut Ctx) {
             &mut memo,
             &mut found,
         );
+        ask.settled = memo.before.take();
         let what = if f.is_async {
             "async closure"
         } else {
@@ -177,13 +182,14 @@ pub(super) struct Root {
 pub(super) struct Memo {
     pub(super) calls: FxHashMap<(DefId, usize, bool, TyId), Option<String>>,
     pub fresh: FxHashMap<DefId, bool>,
-    /// The types a value of a type may hold (itself, its fields, elements, …).
-    pub holds: FxHashMap<TyId, std::rc::Rc<FxHashSet<TyId>>>,
-    /// Whether a value of one type can hold one of another ([`super::reach::can_hold`]).
-    pub can_hold: FxHashMap<(TyId, TyId), bool>,
+    /// What the values of a type may hold, one for all the walks of a pass.
+    pub(super) types: std::rc::Rc<super::held_types::HeldTypes>,
     /// Answers kept from one callback to the next (`super::settled`), for a check that only asks
     /// whether there is a change; `None`: each callback's walks are its own.
     pub settled: Option<super::settled::Settled>,
+    /// For a walk that makes a message: what was settled before it. Where that is no change, the
+    /// walk needn't look.
+    pub(super) before: Option<super::settled::Settled>,
     /// The fields some code stores a value that is not new in (fed.rs), found once per check;
     /// `None`: any field may be.
     pub fed: std::rc::Rc<Option<FxHashSet<super::fed::Field>>>,
@@ -247,8 +253,9 @@ pub(super) fn changes(
     let mut constants = None;
     let wanted: FxHashSet<LocalId> = roots.values().map(|r| r.0.local).collect();
     for ev in events {
-        // The first change of each root is what is asked for.
-        if memo.settled.is_some() && !out.is_empty() {
+        // The first change is what is asked for; in the closure itself that of each root, so that the
+        // walk for the message finds the functions without one answered.
+        if memo.settled.is_some() && depth > 0 && !out.is_empty() {
             break;
         }
         if !memo.every && wanted.iter().all(|&l| out.iter().any(|x| x.0 == l)) {
@@ -698,6 +705,9 @@ pub(super) fn callee_changes(
         }
         return r;
     }
+    if memo.before.as_ref().is_some_and(|s| s.unchanged(&key)) {
+        return None;
+    }
     if let Some(r) = memo.calls.get(&key) {
         return r.clone();
     }
@@ -778,23 +788,4 @@ fn top_mode(e: &Expr) -> Option<UseMode> {
         E::UnwrapSome(_, m) => Some(*m),
         _ => None,
     }
-}
-
-/// Function `d`'s name with its class for a static method (`Reflect.set`).
-pub(super) fn qualified_name(cx: &Ctx, d: DefId) -> Option<String> {
-    let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
-        return None;
-    };
-    Some(f.name.rsplit("::").next().unwrap_or(&f.name).to_string())
-}
-
-/// The name of function `d` (`handle` of `C.handle`), and whether it is a method.
-pub(super) fn callee_name(cx: &Ctx, d: DefId) -> Option<(String, bool)> {
-    let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
-        return None;
-    };
-    let name = f.name.rsplit("::").next().unwrap_or(&f.name);
-    let short = name.rsplit('.').next().unwrap_or(name).to_string();
-    let method = cx.try_fn(d).is_some_and(|i| i.this.is_some());
-    Some((short, method))
 }

@@ -33,6 +33,8 @@ mod left_out_fields;
 mod literal_receivers;
 #[path = "scaling/locked_generators.rs"]
 mod locked_generators;
+#[path = "scaling/made_again.rs"]
+mod made_again;
 #[path = "scaling/many_loops.rs"]
 mod many_loops;
 #[path = "scaling/method_chains.rs"]
@@ -45,6 +47,8 @@ mod or_any;
 mod part_access;
 #[path = "scaling/promise_tuples.rs"]
 mod promise_tuples;
+#[path = "scaling/record_casts.rs"]
+mod record_casts;
 #[path = "scaling/repeated_types.rs"]
 mod repeated_types;
 #[path = "scaling/run_time_accessors.rs"]
@@ -55,6 +59,8 @@ mod shared_closures;
 mod stringify_args;
 #[path = "scaling/struct_tuples.rs"]
 mod struct_tuples;
+#[path = "scaling/untold_unions.rs"]
+mod untold_unions;
 #[path = "scaling/wide_types.rs"]
 mod wide_types;
 #[path = "scaling/worker_held.rs"]

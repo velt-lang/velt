@@ -1,0 +1,16 @@
+// velt/lang/lib_types (internal): Node's `BufferEncoding` (std/prelude/global/node_types.velt).
+
+/** The names of the encodings a `Buffer` reads and writes, as in Node's types. */
+export type BufferEncoding =
+  | "ascii"
+  | "utf8"
+  | "utf-8"
+  | "utf16le"
+  | "utf-16le"
+  | "ucs2"
+  | "ucs-2"
+  | "base64"
+  | "base64url"
+  | "latin1"
+  | "binary"
+  | "hex";

@@ -162,11 +162,7 @@ pub(crate) fn merge(cx: &mut Ctx) {
         match def {
             Def::Fn(f) => visit::block(&mut f.body.block, &mut r),
             Def::Global(g) => visit::expr(&mut g.init, &mut r),
-            Def::Adt(a) => {
-                for d in a.fields.iter_mut().filter_map(|f| f.default.as_mut()) {
-                    visit::expr(d, &mut r);
-                }
-            }
+            Def::Adt(a) => a.inits_mut().for_each(|d| visit::expr(d, &mut r)),
             _ => {}
         }
     }

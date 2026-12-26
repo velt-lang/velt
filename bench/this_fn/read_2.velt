@@ -1,0 +1,25 @@
+// Row for #379: an object with 2 functions that have a `this` parameter as fields, made over and
+// over (sigx's component context has two). Count instructions (cachegrind), base and head.
+function useNumber0(this: any, n: number): number {
+  return this.id + n + 0;
+}
+function useNumber1(this: any, n: number): number {
+  return this.id + n + 1;
+}
+
+function make(id: number): any {
+  return {
+    id,
+    f0: useNumber0 as any,
+    f1: useNumber1 as any,
+  };
+}
+
+let same = 0;
+let last: any = null;
+for (let i = 0; i < 200000; i++) {
+  const o = make(i);
+  if (last !== null && last.f0 === o.f0 && o.f0 !== o.f1) same++;
+  last = o;
+}
+console.log(same, last.f1(1));

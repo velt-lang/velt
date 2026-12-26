@@ -37,7 +37,7 @@ pub(super) fn imports(l: &Loaded, module: &str) -> Vec<(String, String)> {
         .find(|m| m.path == module)
         .unwrap()
         .imports
-        .clone()
+        .to_vec()
 }
 
 pub(super) fn messages(diags: &Diagnostics) -> Vec<String> {

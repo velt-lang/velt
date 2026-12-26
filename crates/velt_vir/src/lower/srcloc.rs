@@ -278,6 +278,17 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// Is this the function of std whose panic names a place of the program itself, the report of a
+    /// closure two tasks hold (glue/closure_left.rs)?
+    pub(super) fn names_place(&self) -> bool {
+        self.cx.cur_def.is_some_and(|d| match self.cx.hir.def(d) {
+            velt_sema::hir::Def::Fn(f) => {
+                f.name == velt_common::std_item!(lang_hooks_transfer_watch, "reportHeld")
+            }
+            _ => false,
+        })
+    }
+
     /// Where a panic raised here is, as a pointer to the `Str` ` at <path>:<line>:<col>`: the
     /// parameter of an instance that takes its caller's location, else a static one (empty
     /// without location info).

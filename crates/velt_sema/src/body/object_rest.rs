@@ -9,9 +9,9 @@
 //!   getters live on its prototype, so the rest has none), filled by the spread `{ ...#d }`,
 //!   which copies an optional field only while it is present;
 //! - a `Record<string, V>`: a copy of the record without the named keys
-//!   (`const rest = { ...#d };`, then each named key deleted from it by `[RECORD_DELETE_FRESH]`,
-//!   which skips what a walk under way needs: no one else holds the copy yet), also a
-//!   `Record<string, V>`.
+//!   (`const rest = { ...#d };`, then the named keys deleted from it by `[RECORD_TAKE_FRESH]`, all
+//!   in one step where it is a shaped record, without what a walk under way needs: no one else
+//!   holds the copy yet), also a `Record<string, V>`.
 //!
 //! Any other type (a type parameter, an interface with methods, a record with a closed key
 //! type) is an error saying it is not supported yet, and so is a class instance with a
@@ -25,6 +25,21 @@ use super::pattern::BindCtx;
 use super::pattern_defaults::{ident, mk, pat};
 use super::{FnCx, Want};
 use crate::hir::{self, StmtKind as S, TyKind};
+
+/// What is known of the spread of an object literal, or of an element, while it is checked.
+#[derive(Default)]
+pub(crate) struct SpreadRead {
+    /// The keys it leaves out, those an object pattern took before its `...rest`: a proxy's traps
+    /// don't run for them.
+    pub taken: Vec<String>,
+    /// Is the literal being checked such a `...rest`? It leaves fields out on purpose.
+    pub rest: bool,
+    /// The source just read, where its type has no field for the plan to name it by but its objects
+    /// may keep other keys (`FnCx::plan_sources`).
+    pub fieldless: Option<hir::Expr>,
+    /// The source just read, to read again, and what says that it is there where it may be missing.
+    pub base: Option<(hir::Expr, Option<hir::Expr>)>,
+}
 
 /// Does `p` contain an object pattern with `...rest`?
 pub(super) fn has_object_rest(p: &Pattern) -> bool {
@@ -92,13 +107,11 @@ impl FnCx<'_, '_> {
             // Deleting the taken keys from the new copy is no write to a record anyone else
             // holds (`crate::object_copies`), and the deletes hold no code of the program's. No
             // one else holds the copy and no walk has started on it yet, so the deletes skip
-            // what a walk under way needs (`[RECORD_DELETE_FRESH]`).
+            // what a walk under way needs (`[RECORD_TAKE_FRESH]`).
             let writes_at = self.cx.object_copies.record_writes.len();
-            for key in taken {
+            if !taken.is_empty() {
                 let obj = self.expr(&mk(E::Ident(rest.clone()), span), None, Want::Borrow);
-                let key = mk(E::Lit(ast::Lit::Str(key.clone())), span);
-                let method = velt_common::std_key!(record_delete_fresh);
-                let call = self.record_call(obj, method, std::slice::from_ref(&key), span);
+                let call = self.record_take_keys(obj, taken, span);
                 out.push(hir::Stmt {
                     kind: S::Expr(call),
                     span,
@@ -143,11 +156,11 @@ impl FnCx<'_, '_> {
         fields.retain(|f| !taken.contains(&f.name));
         let rest_ty = self.cx.anon_type_with(&fields, self.module);
         let copy = mk(E::Object(vec![ast::ObjectProp::Spread(tmp.clone())]), span);
-        self.rest_taken = taken.to_vec();
-        self.making_rest = true;
+        self.spread_read.taken = taken.to_vec();
+        self.spread_read.rest = true;
         let init = self.expr_coerce(&copy, rest_ty, Want::Move);
-        self.rest_taken.clear();
-        self.making_rest = false;
+        self.spread_read.taken.clear();
+        self.spread_read.rest = false;
         self.declare_rest(kind, rest, rest_ty, Some(init), out);
     }
 

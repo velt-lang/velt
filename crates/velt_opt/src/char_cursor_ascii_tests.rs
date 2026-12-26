@@ -25,6 +25,9 @@ enum Shape {
     OneTest,
     /// The words read once in front of the loop, as a frozen parameter's are.
     ReadFirst,
+    /// The string is the second field of a local (a `string | null`'s), its words read from there, or
+    /// (`true`) through the pointer to it.
+    InNullable(bool),
     /// The heap form's test reads a value of the words assigned after it in the loop, so the
     /// first iteration reads the one from in front of it.
     AssignedLater,
@@ -61,12 +64,16 @@ fn program(shape: Shape, form: Form) -> Program {
             Callee::Extern(pb.ext(CHAR_CODE_AT_ENTRY, &[Ty::Ptr, Ty::I64], Ty::I64, false))
         }
     };
+    let opt = pb.agg("opt", 32, 8, &[(Ty::U64, 0), (Ty::Agg(STR), 8)]);
     let mut f = FuncBuilder::new("f", &[Ty::I64, Ty::U64, Ty::U64], Ty::I64, Linkage::Export);
     let (n, w1, w2) = (f.param(0), f.param(1), f.param(2));
     let entry = f.block();
     let s = f.local(Ty::Agg(STR));
     let words = vec![int(0, Ty::U64), copy_local(w1), copy_local(w2)];
     f.assign(entry, s, Rvalue::Aggregate(STR, words));
+    let o = f.local(Ty::Agg(opt));
+    let present = vec![int(1, Ty::U64), copy_local(s)];
+    f.assign(entry, o, Rvalue::Aggregate(opt, present));
     let (p, acc, i, d) = (
         f.local(Ty::Ptr),
         f.local(Ty::I64),
@@ -139,7 +146,20 @@ fn program(shape: Shape, form: Form) -> Program {
     };
     f.branch(head, c, body, after);
     // The words, and the form's test: `w2 as i64 < 0`.
-    f.assign(body, p, Rvalue::AddrOf(Place::local(s)));
+    let string = match shape {
+        Shape::InNullable(_) => field(o, 1),
+        _ => Place::local(s),
+    };
+    f.assign(body, p, Rvalue::AddrOf(string.clone()));
+    // A word of the string.
+    let word = |k: u32| {
+        let mut at = match shape {
+            Shape::InNullable(true) => deref(p, Ty::Agg(STR)),
+            _ => string.clone(),
+        };
+        at.proj.push(Proj::Field(k));
+        at
+    };
     let (x1, x2, signed, inline) = (
         f.local(Ty::U64),
         f.local(Ty::U64),
@@ -152,8 +172,8 @@ fn program(shape: Shape, form: Form) -> Program {
     } else {
         body
     };
-    f.assign(reads, x1, Rvalue::Use(copy_place(field(s, 1))));
-    f.assign(reads, x2, Rvalue::Use(copy_place(field(s, 2))));
+    f.assign(reads, x1, Rvalue::Use(copy_place(word(1))));
+    f.assign(reads, x2, Rvalue::Use(copy_place(word(2))));
     // Inline: bit 62 clear. Heap: `w1`'s halves equal.
     let (t, flag, a1) = (f.local(Ty::U64), f.local(Ty::U64), f.local(Ty::Bool));
     let (units, bytes, a2) = (f.local(Ty::U64), f.local(Ty::U64), f.local(Ty::Bool));
@@ -333,7 +353,13 @@ fn sums_right(q: &Program, shape: Shape, what: &str) {
 #[test]
 fn a_loop_over_ascii_text_runs_a_copy_without_the_call() {
     for form in FORMS {
-        for shape in [Shape::Lowered, Shape::OneTest, Shape::ReadFirst] {
+        for shape in [
+            Shape::Lowered,
+            Shape::OneTest,
+            Shape::ReadFirst,
+            Shape::InNullable(false),
+            Shape::InNullable(true),
+        ] {
             let p = program(shape, form);
             assert_eq!(shape_of(&p), (1, 1), "{shape:?} {form:?} before");
             let (q, changed) = run_pass(shape, form);

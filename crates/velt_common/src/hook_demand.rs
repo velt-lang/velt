@@ -174,11 +174,15 @@ pub enum Construct {
     /// through `any` may be refused, whose `TypeError` the write site throws
     /// (velt_vir `any_set_site.rs`). Any other program's writes have no code for it.
     Refusals,
+    /// An object spread into the props of an element of an automatic JSX runtime, a record (#6973), in a
+    /// program with `ExtraKeys`: the keys the object's type lacks go there
+    /// (std/lang/hooks/extra_into.velt).
+    SpreadRecord,
 }
 
 impl Construct {
     /// Every construct, in bit order ([`ConstructSet`]).
-    pub const ALL: [Construct; 31] = [
+    pub const ALL: [Construct; 32] = [
         Construct::TextInt,
         Construct::TextUint,
         Construct::Format,
@@ -210,6 +214,7 @@ impl Construct {
         Construct::Cycles,
         Construct::ExtraKeys,
         Construct::Refusals,
+        Construct::SpreadRecord,
     ];
 
     /// The construct as the ICE names it.
@@ -250,6 +255,9 @@ impl Construct {
             Construct::Cycles => "Cycles (a class whose objects may form a cycle)",
             Construct::ExtraKeys => "ExtraKeys (an any converted to an object type)",
             Construct::Refusals => "Refusals (an object or a key that refuses writes)",
+            Construct::SpreadRecord => {
+                "SpreadRecord (an object spread into JSX props held as a record)"
+            }
         }
     }
 
@@ -260,7 +268,7 @@ impl Construct {
 }
 
 /// A set of [`Construct`]s, one bit each ([`Construct::bit`]).
-pub type ConstructSet = u32;
+pub type ConstructSet = u64;
 
 /// The words of a [`HookSet`]: one bit per entry of [`crate::std_hooks::HOOKS`].
 const WORDS: usize = crate::std_hooks::HOOKS.len().div_ceil(64);
