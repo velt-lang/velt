@@ -15,7 +15,7 @@ use velt_sema::hir::{self, Intrinsic, TyId, TyKind};
 
 use velt_common::std_hooks::Construct;
 
-use super::kept::STAYS;
+use super::hand::STAYS;
 use crate::lower::hook_calls as hooks;
 use crate::lower::job::Job;
 use crate::lower::operand::proj;
