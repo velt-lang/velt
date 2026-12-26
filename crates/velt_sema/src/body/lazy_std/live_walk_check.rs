@@ -16,6 +16,36 @@ pub(crate) fn walk_check() -> bool {
     *ON.get_or_init(|| std::env::var_os("VELT_UNITS_WALK_CHECK").is_some_and(|v| v != "0"))
 }
 
+/// What only lowering asks of a program's types, where the walks before its build settled that the
+/// program does without: a walk told so doesn't ask again.
+#[derive(Clone, Copy, Default)]
+pub(in crate::body::lazy_std) struct Settled {
+    /// Live code prints no error (`errors.rs`).
+    pub(in crate::body::lazy_std) no_error: bool,
+    /// No object needs the cycle collector (`counted.rs`).
+    pub(in crate::body::lazy_std) no_collector: bool,
+    /// No object that is printed holds itself (`constructs::may_cycle`).
+    pub(in crate::body::lazy_std) none_circular: bool,
+}
+
+/// [`walk_check`]: the walk from the roots, to compare with the one that went on and ended in
+/// `after`. Once the program's build has erased its types, it is told what is [`Settled`], as a
+/// whole check settles it before too. The erased types say something else: what a callback throws is
+/// a type argument like any other (`E` of `Array.map`, the `ReferenceError` of a constant read too
+/// early), which a printed `T` may seem to be, and two record types are one.
+pub(super) fn walk_from_roots(cx: &mut Ctx, after: &super::super::super::Lazy) -> FxHashSet<DefId> {
+    if cx.units_walk.building {
+        cx.units_walk.settled = Settled {
+            no_error: !after.live.error_prints.found,
+            no_collector: after.live.present & Construct::Cycles.bit() == 0,
+            none_circular: !after.cycles,
+        };
+    }
+    let fresh = walk_units_program(cx, None);
+    cx.units_walk.settled = Settled::default();
+    fresh
+}
+
 /// [`walk_check`]: the walk that went on found `more` and ended in `after`; the walk from the
 /// roots found `fresh` and ended in `cx.lazy`. The two are the same until bodies are replaced
 /// ([`replaced`]), and the first has all of the second from then on.

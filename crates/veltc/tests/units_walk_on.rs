@@ -109,6 +109,30 @@ fn a_walk_that_goes_on_has_the_implementations_made_since() {
     );
 }
 
+/// The callback of `reg` reads `n` too early: that it throws a `ReferenceError` is a type argument of
+/// `map` once the build has erased the types, and `show` prints values of any type argument.
+const THROWS_AS_ARGUMENT: &str = r#"function show<T>(xs: T[]): void {
+  console.log(xs);
+}
+const fs: (() => string)[] = [];
+function reg(f: () => string): number {
+  return fs.push(f);
+}
+const n: number = reg(() => `n is ${n}`);
+show(fs.map((f) => f()));
+"#;
+
+/// `Meta` is written as an object of another record type, which is one with it once erased and may
+/// hold any object then: one on a cycle, whose collector the build has settled it doesn't need.
+const RECORD_ERASED: &str = r#"interface Meta {
+  name?: string;
+  [key: string]: unknown;
+}
+const m: Meta = { name: "a", content: "b" };
+m["self"] = m;
+console.log(m["self"] === m);
+"#;
+
 /// That the program has views is found once its bodies are checked, after a walk, which adds no
 /// definition: from then on a spread of a view has the keys the object has beside its type's, and
 /// the JSON code the compiler writes for it lists them.
@@ -167,9 +191,13 @@ fn a_walk_that_goes_on_ends_where_one_from_the_roots_does() {
     let views = (VIEWS_FOUND_LATE, "{\"y\":1,\"s\":5,\"z\":1} 1\n");
     let throws = (THROWS_FOUND_LATE, "done\n");
     let union = (UNION_RENAMED, "flush\n");
+    let argument = (THROWS_AS_ARGUMENT, "[ 'n is 1' ]\n");
+    let record = (RECORD_ERASED, "true\n");
     let options = (OPTIONS_RENAMED, "boolean object\n");
     let (any, readonly) = ((READS_ANY, "1\n"), (READONLY, "2 n\n"));
-    for (src, want) in [any, readonly, views, throws, union, options] {
+    for (src, want) in [
+        any, readonly, views, throws, union, argument, record, options,
+    ] {
         std::fs::write(dir.path().join("main.velt"), src).unwrap();
         let ran = velt(dir.path(), "run").output().unwrap();
         let err = String::from_utf8_lossy(&ran.stderr);

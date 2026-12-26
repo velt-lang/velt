@@ -396,7 +396,7 @@ pub(super) fn demand_gated(cx: &mut Ctx) -> bool {
         return marked;
     }
     let assumed = cx.lazy.stubs.assumed(hook_index::inspect_enter);
-    if !assumed && !may_cycle(cx) {
+    if !assumed && (cx.units_walk.settled.none_circular || !may_cycle(cx)) {
         return marked;
     }
     cx.lazy.cycles = true;

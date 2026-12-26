@@ -16,7 +16,9 @@ mod check;
 mod facts;
 #[path = "live_loaded.rs"]
 mod loaded;
-use check::{check_erased, check_kept, check_same, check_surplus, replaced};
+use check::{
+    check_erased, check_kept, check_same, check_surplus, replaced, walk_from_roots, Settled,
+};
 pub(crate) use check::{note_replaced, walk_check};
 pub(crate) use loaded::{first_loaded, units_loaded_modules};
 use loaded::{import_closure, units_loaded_more};
@@ -639,6 +641,8 @@ pub(crate) struct UnitsWalk {
     code_left_out: bool,
     /// [`walk_check`]: some of the program's bodies are out for a pass ([`bodies_taken`]).
     bodies_taken: bool,
+    /// [`walk_check`]: what the self-check's walk is told ([`walk_from_roots`]).
+    pub(super) settled: Settled,
     /// While `units::glue` checks bodies one after another: those checked, of which the walk is told
     /// at the end ([`walk_bodies_again`]).
     pub(crate) checked: Option<Vec<DefId>>,
@@ -675,7 +679,7 @@ fn walk_units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {
             if walk_check() && !cx.units_walk.code_left_out && !cx.units_walk.bodies_taken {
                 let after = cx.lazy.clone();
                 cx.lazy = saved.clone();
-                let fresh = walk_units_program(cx, None);
+                let fresh = walk_from_roots(cx, &after);
                 check_same(cx, &more, &fresh, &after);
                 if replaced(cx) {
                     cx.lazy = saved.clone();
