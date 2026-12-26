@@ -753,3 +753,32 @@ fn file_entries_are_handed_out_together() {
     let used = std::fs::metadata(files::sidecar(&old)).and_then(|m| m.modified());
     assert!(used.unwrap().elapsed().unwrap() < hour / 2);
 }
+
+/// An entry that isn't there is a miss at once, without the lock: a build asks for two thousand such
+/// std functions, and took the lock for each.
+#[test]
+fn asking_for_file_entries_that_are_not_there_takes_no_lock() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = Cache::new(&tmp.path().join("cache"), DEFAULT_LIMIT);
+    let src = tmp.path().join("std.o");
+    std::fs::write(&src, b"object bytes").unwrap();
+    let keys: Vec<Key> = (1..=3).map(|n| Key([n; 32])).collect();
+    assert!(cache.put_file("std", &keys[0], &src));
+    // Taking the lock makes its file.
+    let lock = cache.files_dir("std").with_extension("lock");
+    std::fs::remove_file(&lock).unwrap();
+    let looked = keys.iter().map(|k| cache.look("std", k)).collect();
+    let there = files::path(&cache.files_dir("std"), &keys[0]);
+    assert_eq!(
+        cache.paths_of("std", &keys, looked),
+        [Some(there), None, None]
+    );
+    assert_eq!(cache.path_of("std", &keys[1]), None);
+    assert!(!lock.exists());
+    // One with half its files is looked at under it, and goes.
+    let half = files::path(&cache.files_dir("std"), &keys[2]);
+    std::fs::create_dir_all(half.parent().unwrap()).unwrap();
+    std::fs::write(files::sidecar(&half), b"no object").unwrap();
+    assert_eq!(cache.path_of("std", &keys[2]), None);
+    assert!(lock.exists() && !files::sidecar(&half).exists());
+}

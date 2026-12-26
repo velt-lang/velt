@@ -46,6 +46,8 @@ pub(crate) struct Frame {
     started: usize,
     /// All definitions then.
     defs: usize,
+    /// How many function types were waiting for their conversion function then.
+    views: usize,
     /// The outermost place of what was read here before its type was known ([`read_open`]).
     open: Option<usize>,
     /// The functions whose throws were read here while they were being checked themselves.
@@ -423,6 +425,7 @@ pub(crate) fn enter(cx: &mut Ctx) {
         at,
         started: cx.rec.done,
         defs: cx.info.len(),
+        views: cx.fn_views.pending.len(),
         ..Frame::default()
     });
 }
@@ -475,6 +478,7 @@ fn leave(cx: &mut Ctx, mut of: Of) {
         at: Lens::now(cx),
         id: frame.id,
         defs: (frame.defs, cx.info.len()),
+        views: frame.views,
         of,
         open,
         noted,

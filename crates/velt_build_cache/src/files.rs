@@ -107,6 +107,9 @@ pub(crate) fn put_file(dir: &Path, key: &Key, src: &Path) -> Option<u64> {
 /// waited for rather than undone.
 pub(crate) fn path_of(dir: &Path, key: &Key) -> Option<PathBuf> {
     let path = path(dir, key);
+    if absent(&path) {
+        return None;
+    }
     if !check_file(&path) {
         let _lock = lock(dir).ok()?;
         if !check_file(&path) {
@@ -134,32 +137,44 @@ pub(crate) fn path_of(dir: &Path, key: &Key) -> Option<PathBuf> {
 /// A file entry as [`look`] found it, for [`hand_out`].
 pub struct Looked {
     path: PathBuf,
-    /// Whether it passes its check, and then whether its time of use is to be written.
-    good: Option<bool>,
+    entry: Entry,
+}
+
+enum Entry {
+    /// There is none ([`absent`]).
+    Absent,
+    /// It fails its check.
+    Damaged,
+    /// It passes; whether its time of use is to be written.
+    Good { mark: bool },
 }
 
 /// The first half of [`path_of`], which reads the file of `key`'s entry: takes no lock and changes
 /// nothing, so many can be looked at at once.
 pub(crate) fn look(dir: &Path, key: &Key) -> Looked {
     let path = path(dir, key);
-    let good = check_file(&path)
-        .then(|| fs::metadata(sidecar(&path)).ok())
-        .flatten()
-        .map(|side| older_than(&side, MARK_EVERY));
-    Looked { path, good }
+    let side = |path: &Path| check_file(path).then(|| fs::metadata(sidecar(path)).ok())?;
+    let entry = match absent(&path) {
+        true => Entry::Absent,
+        false => side(&path).map_or(Entry::Damaged, |side| Entry::Good {
+            mark: older_than(&side, MARK_EVERY),
+        }),
+    };
+    Looked { path, entry }
 }
 
 /// The second half: the paths of `keys`' entries as `looked` found them, all marked used under one
 /// lock (why under one: [`path_of`]).
 pub(crate) fn hand_out(dir: &Path, keys: &[Key], looked: Vec<Looked>) -> Vec<Option<PathBuf>> {
-    let mark = looked.iter().any(|l| l.good == Some(true));
-    let held = mark.then(|| lock(dir));
+    let mark = |l: &Looked| matches!(l.entry, Entry::Good { mark: true });
+    let held = looked.iter().any(mark).then(|| lock(dir));
     let first: Vec<_> = (looked.into_iter())
-        .map(|l| match l.good {
-            None => Err(()),
-            Some(true) if !l.path.is_file() => Ok(None),
-            Some(old) => {
-                if old {
+        .map(|l| match l.entry {
+            Entry::Absent => Ok(None),
+            Entry::Damaged => Err(()),
+            Entry::Good { mark: true } if !l.path.is_file() => Ok(None),
+            Entry::Good { mark } => {
+                if mark {
                     mark_used(&sidecar(&l.path));
                 }
                 Ok(Some(l.path))
@@ -227,6 +242,18 @@ pub(crate) fn used(path: &Path, meta: &fs::Metadata) -> SystemTime {
 /// The sidecar of the file entry at `path`, as it is on disk.
 pub(crate) fn sidecar_of(path: &Path) -> Option<fs::Metadata> {
     fs::metadata(sidecar(path)).ok()
+}
+
+/// Is there no file entry whose file is `path`: neither it nor its sidecar? Most of what a build asks
+/// for has none (std's functions that no warm-up program has), and then there is nothing to check,
+/// to wait for or to remove, so no lock to take. A store writes the file first: one in progress has
+/// it already.
+fn absent(path: &Path) -> bool {
+    let none = |p: &Path| match fs::symlink_metadata(p) {
+        Ok(_) => false,
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    };
+    none(path) && none(&sidecar(path))
 }
 
 /// Whether the file entry at `path` matches its sidecar.
