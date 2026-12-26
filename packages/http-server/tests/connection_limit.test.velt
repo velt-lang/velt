@@ -2,7 +2,7 @@
 import { connect, connectTls, listen, TcpStream } from "velt/net";
 import { connectWebSocket } from "velt/net/websocket";
 import { describe, expect, it } from "velt/test";
-import { ConnectionLimit } from "../src/connection_limit";
+import { ConnectionLimit, ENTERS, LEAVES, STAYS, TAKEN } from "../src/connection_limit";
 import { HttpRequest, HttpResponse, serveHttp } from "../src/lib";
 import { acceptWebSocket } from "../src/websocket";
 import { TEST_CA, TEST_CERT, TEST_KEY } from "./_tls";
@@ -39,20 +39,52 @@ describe("maxConnections", () => {
     }
     const [a, b, c] = [open[0], open[1], open[2]];
     const limit = new ConnectionLimit(1);
-    expect(limit.enter(a)).toBe(true);
-    expect(limit.enter(b)).toBe(false);
-    limit.leave(a);
-    expect(limit.enter(b)).toBe(true);
+    expect(limit.tell(a, ENTERS)).toBe(true);
+    expect(limit.tell(b, ENTERS)).toBe(false);
+    limit.tell(a, LEAVES);
+    expect(limit.tell(b, ENTERS)).toBe(true);
     // The task's end comes later: nothing to count then.
-    limit.leave(a);
-    expect(limit.enter(c)).toBe(false);
+    limit.tell(a, LEAVES);
+    expect(limit.tell(c, ENTERS)).toBe(false);
     // An end that can't go out: the connection counts again.
-    limit.leave(b);
-    limit.stays(b);
-    expect(limit.enter(c)).toBe(false);
-    limit.leave(b);
-    expect(limit.enter(c)).toBe(true);
+    limit.tell(b, LEAVES);
+    limit.tell(b, STAYS);
+    expect(limit.tell(c, ENTERS)).toBe(false);
+    limit.tell(b, LEAVES);
+    expect(limit.tell(c, ENTERS)).toBe(true);
     for (const s of open) {
+      s.close();
+    }
+    l.close();
+  });
+
+  it("counts as a plain set does, whatever comes and goes", async () => {
+    const l = await listen("127.0.0.1:0");
+    const all: TcpStream[] = [];
+    for (let i = 0; i < 150; i++) {
+      all.push(await connect(`127.0.0.1:${l.port}`));
+    }
+    const max = 100;
+    const limit = new ConnectionLimit(max);
+    const inside = new Set<number>();
+    let seed = 7;
+    for (let round = 0; round < 30000; round++) {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      const i = Math.floor(seed / 256) % all.length;
+      const what = Math.floor(seed / 65536) % (round % 6000 < 3000 ? 5 : 3);
+      if (what > 1 && !inside.has(i)) {
+        expect(limit.tell(all[i], ENTERS)).toBe(inside.size < max);
+        if (inside.size < max) {
+          inside.add(i);
+        }
+      } else if (what == 1 && inside.has(i)) {
+        expect(limit.tell(all[i], round % 2 == 0 ? TAKEN : STAYS)).toBe(true);
+      } else if (what == 0) {
+        limit.tell(all[i], LEAVES);
+        inside.delete(i);
+      }
+    }
+    for (const s of all) {
       s.close();
     }
     l.close();

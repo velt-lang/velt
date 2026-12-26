@@ -7,13 +7,13 @@
 import { TcpStream } from "velt/net";
 import { SocketWatch } from "../websocket/watch";
 import { AbortSignal, catchPanic, PanicError } from "velt/task";
-import { ConnectionLimit } from "../connection_limit";
+import { ConnectionLimit, LEAVES, STAYS, tell } from "../connection_limit";
 import { closeFailedSocket } from "../websocket/failed";
 import { LentValue, statusText } from "velt/net/http";
 import { BadRequest } from "./bad_request";
 import { H2Options, Http2 } from "../h2/options";
 import { linger } from "../linger";
-import { endedSoon, takenOrDropped } from "../unsent";
+import { END_MS, takenOrDropped } from "../unsent";
 import { ReadDeadline } from "../read_deadline";
 import { HttpRequest } from "../request";
 import { HttpResponse } from "../response";
@@ -316,7 +316,7 @@ export async function connection<E, H extends Http2>(
   if (limit != null) {
     // Its place is free once its answers are out, just before the client sees its end.
     await takenOrDropped(conn, limits.writeMs);
-    limit.with((l) => l.leave(conn));
+    tell(limit, conn, LEAVES);
   }
   // The end of the responses: a TLS connection says so (close_notify), so a client reading to
   // the end does not see it cut short.
@@ -325,10 +325,11 @@ export async function connection<E, H extends Http2>(
   } catch (e) {
     // Already gone.
   }
-  if (limit == null || !(await endedSoon(conn))) {
-    limit?.with((l) => l.stays(conn));
-    await takenOrDropped(conn, limits.writeMs);
+  if (limit != null && !(await takenOrDropped(conn, END_MS, true))) {
+    // The client takes nothing: the connection counts again.
+    tell(limit, conn, STAYS);
   }
+  await takenOrDropped(conn, limits.writeMs);
   if (more || (!rejected && (parser.available() > 0 || sentMore(conn)))) {
     // Reset by a `close`, it could lose the answer. It still counts as open (`ConnectionLimit`).
     conn.closeLingering();

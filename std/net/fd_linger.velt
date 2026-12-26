@@ -90,7 +90,7 @@ export function end(of: u64): void {
 
 /** `GIVES_WAY`: closes the socket that waits longest. */
 function giveWay(_: usize): usize {
-  const own = table.takeOldest();
+  const own = table.take(0);
   if (own === 0) {
     return 0;
   }

@@ -37,27 +37,26 @@ export async function restTaken(
   await taken(conn, 0, limit);
 }
 
+/// How long the end of a connection may take to go out before the connection counts as open again
+/// (`ConnectionLimit`).
+export const END_MS: number = 20;
+
 /// The end of a connection whose sending side is shut down: what is still to be sent goes out, or
 /// is dropped when the client takes none of it for `limit` milliseconds. A closed socket would keep
-/// its descriptor until then with no one to give it up.
-export async function takenOrDropped(conn: TcpStream, limit: number) {
+/// its descriptor until then with no one to give it up. With `keep` nothing is dropped, and false says
+/// that the time was up.
+export async function takenOrDropped(
+  conn: TcpStream,
+  limit: number,
+  keep: bool = false,
+): Promise<bool> {
   try {
+    if (keep) {
+      return await conn.drainedWithin(0, limit);
+    }
     await taken(conn, 0, limit);
   } catch (e) {
     // The client went away, or was given up.
   }
-}
-
-/// How long the end of a connection may take to go out before the connection counts as open again
-/// (`ConnectionLimit`).
-const END_MS: number = 20;
-
-/// Whether what `conn` still has to send, its end, goes out at once.
-export async function endedSoon(conn: TcpStream): Promise<bool> {
-  try {
-    return await conn.drainedWithin(0, END_MS);
-  } catch (e) {
-    // The client went away.
-    return true;
-  }
+  return true;
 }
