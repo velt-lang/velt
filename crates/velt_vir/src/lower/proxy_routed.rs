@@ -370,7 +370,8 @@ impl FnLower<'_, '_> {
     /// place of its own: there it is the one that asked for the function first (`asked_from`).
     fn counted_leaves(&mut self, err: TyId) -> Option<TyId> {
         let site = self.cx.user_site;
-        let counted = site != self.asked_from && self.cx.counted_throwing(site);
+        let own = self.user_body && site != self.asked_from;
+        let counted = own && self.cx.counted_throwing(site);
         match counted {
             true => self.own_error(Some(err)),
             false => {

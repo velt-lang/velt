@@ -1,11 +1,13 @@
-//! Does the program have a proxy whose handler has a trap? With an empty handler alone no read of a
+//! What std's or lowering's own code runs for whoever asks (`run_by_std`): getters, what writes a
+//! text, and a proxy's traps. Does the program have a proxy whose handler has a trap? With an empty handler alone no read of a
 //! proxy throws, though std's own code that runs the traps of any handler may.
 
-use velt_sema::hir::{Def, TyId, TyKind};
+use velt_common::std_hooks::{hook_index, HOOKS};
+use velt_sema::hir::{self, Def, DefId, TyId, TyKind};
 
-use super::solve::{is_std, Solver};
+use super::solve::{is_std, Node, Solver};
 use super::types::{alike, fill, Binds};
-use super::Made;
+use super::{may_throw, Made};
 use crate::lower::any_proxy::PRELUDE_PROXY;
 
 impl Solver<'_, '_> {
@@ -46,5 +48,54 @@ impl Solver<'_, '_> {
             }
         }
         false
+    }
+
+    /// The members std or lowering's own code runs for whoever asks: the getters an `any` can hold
+    /// (any_threw.rs `getter_catches`) and what writes an object's text (hooks.rs). With an error
+    /// type of its own for each function, what one throws ends the program.
+    pub(super) fn run_by_std(&mut self) {
+        if self.p.types.one_error.is_none() {
+            return;
+        }
+        // (std's views of the program's objects are proxies too, with their accessors for traps.)
+        self.trapped = self.proxies && (!self.views.is_empty() || self.has_trap(&[]));
+        self.out.trapped = self.trapped;
+        for (d, ms) in self.p.dyn_members.iter().flatten() {
+            // A proxy's methods run its traps.
+            let proxy = matches!(self.p.def(*d), Def::Adt(a) if a.name == PRELUDE_PROXY);
+            for m in ms {
+                use hir::DynMemberKind::{Getter, Setter};
+                if proxy && self.trapped || matches!(m.kind, Getter | Setter) {
+                    self.runs(m.def, Node::Getter);
+                }
+            }
+        }
+        let any_text =
+            [hook_index::any_string, hook_index::any_concat_text].map(|h| HOOKS[h].qualified());
+        for (i, def) in self.p.defs.iter().enumerate() {
+            let texts = |f: &hir::FnDef| {
+                let name = f.name.rsplit('.').next().unwrap_or_default();
+                name == "toString" || name == "valueOf" || name.contains("toPrimitive")
+            };
+            if matches!(def, Def::Fn(f) if f.self_ty.is_some() && texts(f)) {
+                self.runs(DefId(i as u32), Node::Text);
+            }
+            // An object in a list, or one with a `toPrimitive`, is written as an `any` holding it.
+            if matches!(def, Def::Fn(f) if any_text.contains(&f.name)) {
+                self.runs(DefId(i as u32), Node::Text);
+            }
+        }
+    }
+
+    /// `n` runs `d`, at whatever type arguments.
+    fn runs(&mut self, d: DefId, n: Node) {
+        self.edge(Node::Fn(d), n);
+        for t in self.by.get(&Node::Fn(d)).cloned().unwrap_or_default() {
+            let t = fill(self.types, t, &vec![]);
+            if may_throw(self.types, t) {
+                self.value(t, 0);
+                self.edge(Node::Value(t), n);
+            }
+        }
     }
 }

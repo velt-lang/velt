@@ -627,11 +627,15 @@ impl FnLower<'_, '_> {
         self.branch(hit, yes, no);
         self.switch_to(yes);
         let obj = self.downcast_value(Operand::Copy(p), (any, et), true, false);
-        self.uncaught_glue = UncaughtVia::Glue;
+        let via = std::mem::replace(&mut self.uncaught_glue, UncaughtVia::Glue);
         self.uncaught_error(obj, et);
-        self.uncaught_glue = UncaughtVia::StdErrorGlue;
+        self.uncaught_glue = via;
         self.switch_to(no);
-        self.terminate(vir::Terminator::Unreachable);
+        match self.uncaught_glue {
+            UncaughtVia::StdErrorGlue => self.terminate(vir::Terminator::Unreachable),
+            // (Were can_throw/ wrong of the function too, the program ends, without its value.)
+            _ => self.panic_msg("Uncaught error"),
+        }
     }
 
     pub(super) fn pop_uncaught(&mut self) {

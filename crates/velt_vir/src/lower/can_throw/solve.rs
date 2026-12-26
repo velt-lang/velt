@@ -58,7 +58,7 @@ pub(super) struct Solver<'p, 't> {
     /// The class of generators.
     generators: Option<DefId>,
     /// The types of views of objects with accessors, and what those throw.
-    views: scan::Views,
+    pub(super) views: scan::Views,
     /// std's `anyLooseEq` (`Scan::loose_eq`).
     loose_eq: Option<DefId>,
     /// The array types whose values may be views of a proxy (`Scan::arrays`).
@@ -66,7 +66,7 @@ pub(super) struct Solver<'p, 't> {
     /// Does the program have std's `Proxy`?
     pub(super) proxies: bool,
     /// And a handler that may have a trap (`has_trap`)?
-    trapped: bool,
+    pub(super) trapped: bool,
     /// Does the program's own code make a proxy of a handler that is an `any`?
     pub(super) any_handler: bool,
     pub(super) makers: Makers,
@@ -228,8 +228,9 @@ impl<'p, 't> Solver<'p, 't> {
                         }
                         // velt_sema says of some of std's functions that what they do with an
                         // `any` throws nothing: it throws what code of the program throws that
-                        // it runs.
-                        if !self.says_throws(f) && is_std(&f.name) {
+                        // it runs. (Not of one an earlier pass found to throw.)
+                        let says = self.says_throws(f) || missed.contains(&d);
+                        if !says && is_std(&f.name) {
                             for s in &mut found {
                                 if *s == Source::Always {
                                     *s = Source::Getter;
@@ -559,53 +560,6 @@ impl<'p, 't> Solver<'p, 't> {
         }
     }
 
-    /// The members std or lowering's own code runs for whoever asks: the getters an `any` can hold
-    /// (any_threw.rs `getter_catches`) and what writes an object's text (hooks.rs). With an error
-    /// type of its own for each function, what one throws ends the program.
-    fn run_by_std(&mut self) {
-        if self.p.types.one_error.is_none() {
-            return;
-        }
-        self.trapped = self.proxies && self.has_trap(&[]);
-        for (d, ms) in self.p.dyn_members.iter().flatten() {
-            // A proxy's methods run its traps.
-            let proxy = matches!(self.p.def(*d), Def::Adt(a) if a.name == PRELUDE_PROXY);
-            for m in ms {
-                use hir::DynMemberKind::{Getter, Setter};
-                if proxy && self.trapped || matches!(m.kind, Getter | Setter) {
-                    self.runs(m.def, Node::Getter);
-                }
-            }
-        }
-        let any_text =
-            [hook_index::any_string, hook_index::any_concat_text].map(|h| HOOKS[h].qualified());
-        for (i, def) in self.p.defs.iter().enumerate() {
-            let texts = |f: &hir::FnDef| {
-                let name = f.name.rsplit('.').next().unwrap_or_default();
-                name == "toString" || name == "valueOf" || name.contains("toPrimitive")
-            };
-            if matches!(def, Def::Fn(f) if f.self_ty.is_some() && texts(f)) {
-                self.runs(DefId(i as u32), Node::Text);
-            }
-            // An object in a list, or one with a `toPrimitive`, is written as an `any` holding it.
-            if matches!(def, Def::Fn(f) if any_text.contains(&f.name)) {
-                self.runs(DefId(i as u32), Node::Text);
-            }
-        }
-    }
-
-    /// `n` runs `d`, at whatever type arguments.
-    fn runs(&mut self, d: DefId, n: Node) {
-        self.edge(Node::Fn(d), n);
-        for t in self.by.get(&Node::Fn(d)).cloned().unwrap_or_default() {
-            let t = fill(self.types, t, &vec![]);
-            if may_throw(self.types, t) {
-                self.value(t, 0);
-                self.edge(Node::Value(t), n);
-            }
-        }
-    }
-
     fn edges(&mut self) {
         self.run_by_std();
         for (n, found) in std::mem::take(&mut self.sources) {
@@ -656,7 +610,7 @@ impl<'p, 't> Solver<'p, 't> {
     }
 
     /// Finds what makes a value of the function type `t` throw.
-    fn value(&mut self, t: TyId, chain: u32) {
+    pub(super) fn value(&mut self, t: TyId, chain: u32) {
         if !self.values.insert(t) {
             return;
         }
@@ -692,11 +646,11 @@ impl<'p, 't> Solver<'p, 't> {
         self.edge(b, a);
     }
 
-    fn edge(&mut self, from: Node, to: Node) {
+    pub(super) fn edge(&mut self, from: Node, to: Node) {
         self.then.entry(from).or_default().push(to);
     }
 
-    fn yes(&mut self, n: Node) {
+    pub(super) fn yes(&mut self, n: Node) {
         if self.yes.insert(n) {
             self.work.push(n);
         }

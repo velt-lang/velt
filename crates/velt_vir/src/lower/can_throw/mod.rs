@@ -43,7 +43,7 @@ use types::{alike, fill};
 
 pub(super) use ask::explains;
 #[cfg(test)]
-pub(crate) use missing::ignoring_errors_of;
+pub(crate) use missing::{ignoring_errors_of, lost_misses};
 pub(super) use scan::finally_may_throw;
 pub(super) use shapes::AnsweredShapes;
 
@@ -101,6 +101,8 @@ pub(super) struct CanThrow {
     views: bool,
     /// May a trap of a proxy the program makes throw?
     traps: bool,
+    /// Does a proxy run code of the program at all?
+    trapped: bool,
     /// May a function throw that an `any` can hold, or a member of what one holds?
     held: bool,
     /// May what writes an object's text throw?
@@ -208,6 +210,7 @@ impl CanThrow {
             && self.plain == new.plain
             && self.views == new.views
             && self.traps == new.traps
+            && self.trapped == new.trapped
             && self.held == new.held
             && self.texts == new.texts
             && self.bodies == new.bodies

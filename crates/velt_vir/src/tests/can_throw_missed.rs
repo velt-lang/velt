@@ -3,7 +3,7 @@
 //! is the one it would have been.
 
 use super::*;
-use crate::lower::ignoring_errors_of;
+use crate::lower::{ignoring_errors_of, lost_misses};
 
 const PROGRAM: &str = "class Box { constructor(public n: number) {} get twice(): number { return over(this.n) * 2; } }\n\
     function over(n: number): number { if (n > 3) { throw new Error(\"big\"); } return n; }\n\
@@ -28,4 +28,11 @@ fn a_missed_error_gives_the_program_it_would_have_been() {
             "another program without {name}'s errors"
         );
     }
+}
+
+/// One of std too, whatever velt_sema says of what it throws.
+#[test]
+fn a_missed_error_of_std_is_no_maybe_in_the_next_pass() {
+    let lost = lost_misses(&std_src::check_src("console.log(1);"));
+    assert!(lost.is_empty(), "{lost:?}");
 }

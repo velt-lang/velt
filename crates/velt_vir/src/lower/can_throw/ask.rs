@@ -177,6 +177,13 @@ impl Cx<'_> {
             || record::answer("plain_fn", d, |o| self.can_throw(o).plain.contains(&d))
     }
 
+    /// May a proxy run code of the program? With one error type for all std's methods of a proxy may
+    /// throw what any handler's traps do, of which a program without one has none.
+    pub(in crate::lower) fn proxy_traps(&mut self) -> bool {
+        self.hir.types().one_error.is_none()
+            || record::answer("proxy_traps", (), |o| self.can_throw(o).trapped)
+    }
+
     /// Does velt_sema count what a trap throws (`Program::proxy_field_errors`), or may an accessor
     /// read through a view of its object throw? With one error type for all, whether a trap may.
     pub(in crate::lower) fn trap_errors(&mut self) -> bool {

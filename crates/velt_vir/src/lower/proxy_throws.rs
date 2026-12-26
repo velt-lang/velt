@@ -132,7 +132,8 @@ impl FnLower<'_, '_> {
             return None;
         }
         let (pty, r) = self.proxy_method_ready(name)?;
-        if r.throws.is_none()
+        // (A write may be refused without a trap.)
+        if (r.throws.is_none() || !self.cx.proxy_traps())
             && !(name == velt_common::std_key!(proxy_set) && self.routes_refusal())
         {
             return None;

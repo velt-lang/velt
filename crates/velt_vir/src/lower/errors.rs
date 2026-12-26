@@ -171,7 +171,10 @@ impl FnLower<'_, '_> {
         // and written out at each, the report was half of a large program.
         let one = self.cx.hir.types().one_error.is_some();
         if one || self.uncaught_glue != UncaughtVia::Inline {
-            if self.uncaught_glue == UncaughtVia::StdErrorGlue && from == self.cx.any_ty() {
+            // (Nor does one get here that the program threw: can_throw/ says so of this function.)
+            let std = self.uncaught_glue == UncaughtVia::StdErrorGlue
+                || self.throws.is_none() && !self.in_try() && !self.user_throws();
+            if std && from == self.cx.any_ty() {
                 return self.uncaught_std_error(p);
             }
             let at = self.addr(p);
