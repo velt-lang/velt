@@ -1,0 +1,17 @@
+import { first, Row } from "lib";
+
+interface Named {
+  name: string;
+  hit(): string;
+}
+const named: Named = {
+  name: "g",
+  hit(): string {
+    return this.name;
+  },
+};
+const { hit } = named;
+const kept = named.hit;
+// `fireAll` calls it as a method, which gives it another `this`.
+const rows: Row[] = [{ name: "a", fire: kept }];
+console.log(first(rows), typeof hit);

@@ -21,7 +21,7 @@ use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Intrinsic as I, Lit, TyId, TyKind};
 use crate::replaced_holders::implicit::Implicit;
-use crate::units::{kind, Stage};
+use crate::units::kind;
 
 /// Written as text, and as JSON: bits of [`Hidden::writes`].
 const TEXT: u8 = 1;
@@ -218,19 +218,9 @@ impl Hidden {
 }
 
 /// The functions a program's own are among: from the unit's end on, and those of its packages in
-/// std's unit. Which module one of a finished unit is of is asked of the unit's summary: reading
-/// the function would decode it.
+/// std's unit.
 fn own_fns<'a>(cx: &'a Ctx) -> impl Iterator<Item = DefId> + 'a {
-    let unit = match cx.units_stage {
-        Stage::App => &cx.modules[..cx.app_modules],
-        _ => &[],
-    };
-    let packages = unit.iter().any(|m| !m.is_std);
-    let of_package = move |d: DefId| {
-        let place = cx.unit_sums.places.get(d.0 as usize);
-        packages && place.is_some_and(|p| unit.get(p.1 as usize).is_some_and(|m| !m.is_std))
-    };
-    (cx.fn_defs.iter().copied()).filter(move |&d| d.0 >= cx.unit_base || of_package(d))
+    (cx.fn_defs.iter().copied()).filter(|&d| d.0 >= cx.unit_base || cx.of_unit_package(d))
 }
 
 /// The types of the values the program makes an `any` of, and of those it makes interface values of.

@@ -900,9 +900,29 @@ fn what_a_program_puts_behind_a_package_s_interface_counts() {
     let programs = [
         ("borrow", IMPLEMENTS),
         ("constant", Some("it keeps or changes a constant of one")),
-        ("locked", IMPLEMENTS),
+        ("locked", Some("it has errors")),
     ];
     check_programs("open", &programs);
+}
+
+/// A whole check has checked every function of a package, whether or not the program calls it: what
+/// one the program doesn't reach calls and casts counts with the package in the unit too.
+#[test]
+fn what_an_unreached_function_of_a_package_does_counts() {
+    let programs = [("called", Some("it has errors")), ("cast", VIEWS)];
+    check_programs("unreached", &programs);
+}
+
+/// A program that loads `velt/ops` makes the operators of all types throw what those of one do: so
+/// do a package's functions that use one, checked before the program.
+#[test]
+fn what_a_package_s_operators_throw_is_the_program_s_to_say() {
+    let programs = [
+        ("caught", None),
+        ("never", Some("it has errors")),
+        ("own", None),
+    ];
+    check_programs("operators", &programs);
 }
 
 /// A package takes a lock and makes text or JSON of the program's object while it holds it, or reads

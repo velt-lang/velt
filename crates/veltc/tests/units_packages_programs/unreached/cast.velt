@@ -1,0 +1,7 @@
+import { size } from "lib";
+
+const o = { a: 1, b: "x", c: 2 };
+const any: any = o;
+const seen = any as { a: number };
+seen.a = 4;
+console.log(size(o), o.a, seen === any, JSON.stringify(seen));
