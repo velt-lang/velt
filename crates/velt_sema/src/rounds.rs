@@ -180,6 +180,11 @@ fn run_from<'m>(
             }
             if grown_views.is_some() || grown_seeds.is_some() {
                 let sets = grown_seeds.is_some();
+                if !sets {
+                    // Such a check ran to its end: what it learned too late goes into the same
+                    // round. (One whose sets grew ended before that.)
+                    note_late(&mut cx, &mut assumed.borrow_mut());
+                }
                 if let Some(g) = grown_views {
                     view_rounds += 1;
                     views = g;
