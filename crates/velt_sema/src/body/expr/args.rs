@@ -155,7 +155,9 @@ impl FnCx<'_, '_> {
             untold,
             |s, ts, by| {
                 s.args_of_wrapper((c, args.len()), ts, (span, exp), |s, slots| {
-                    s.beside_f32s(&receiver, |s| s.args_in_rounds(c, slots, by, args, flags))
+                    s.beside_f32s(&receiver, |s| {
+                        s.args_in_rounds((c, span), slots, by, args, flags)
+                    })
                 })
             },
         );
@@ -197,7 +199,7 @@ impl FnCx<'_, '_> {
         self.note_open_fns(c, &checked);
         let type_args = self.solve_slots(c, &slots, quiet, span, &sites);
         let mut wrapped: Vec<Option<TyId>> = type_args.into_iter().map(Some).collect();
-        self.wrapper_errors(c, &mut wrapped);
+        self.wrapper_errors(c, &mut wrapped, span);
         let type_args: Vec<TyId> = wrapped.into_iter().flatten().collect();
         self.join_args(c, &type_args, &checked, &receiver);
         let before = self.cx.diags.len();
@@ -255,7 +257,7 @@ impl FnCx<'_, '_> {
                 self.readonly_array_arg(h, target)
             } else {
                 let h = match p.default.as_ref() {
-                    Some(d) => self.default_where_undefined(h, target, d, &type_args),
+                    Some(d) => self.default_where_undefined(h, (target, p.mode), d, &type_args),
                     None => Err(h),
                 };
                 match h {

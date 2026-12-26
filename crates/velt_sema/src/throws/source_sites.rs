@@ -9,6 +9,11 @@
 //! equal (#4941). `pair(good)` after `pair([() => { throw e; }, 1])`, with `good: [() =>
 //! number, number]`: `good`'s type then throws what `pair`'s does, as TypeScript, which has no
 //! error types, sees one type.
+//!
+//! So does the type a value is stored as take the `any` of calls through `any` (#6841): `const l:
+//! Limited<(n: number) => number> = new Limited(f)`, where `Limited` may hold a wrapper of `f` as
+//! `f`'s type (`throws::wrappers`). A named error type stays a mismatch, whose report says to write
+//! the `throws`.
 
 use crate::ctx::Ctx;
 use crate::hir::{TyId, TyKind};
@@ -16,8 +21,8 @@ use crate::hir::{TyId, TyKind};
 impl Ctx<'_> {
     /// A value of type `from` stored as a `to` whose functions, at the same places, throw (or
     /// reject with) more: add `to`'s errors at each place to the sites `from`'s function type
-    /// there may come from (`seed_fn_sites`). True when a site took errors (the program is
-    /// checked again).
+    /// there may come from (`seed_fn_sites`), and the `any` of `from`'s to those of `to`'s. True
+    /// when a site took errors (the program is checked again).
     pub(crate) fn seed_source_sites(&mut self, from: TyId, to: TyId) -> bool {
         let mut seeded = false;
         // The sites `from`'s function types match are its own written types
@@ -126,6 +131,13 @@ impl Ctx<'_> {
                 && self.error_outside(have, want).is_some();
             if let (true, Some(w)) = (wider, want) {
                 *seeded |= self.seed_fn_sites(from, w, None, None);
+            }
+            // A function value itself has done so (`fn_throws_differ`).
+            let outside = self.error_outside(want, have);
+            if let Some(any) = outside.filter(|&t| depth > 0 && self.any_type() == Some(t)) {
+                let was = self.fn_sites.found.origins.own_sites(false);
+                *seeded |= self.seed_fn_sites(to, any, None, None);
+                self.fn_sites.found.origins.own_sites(was);
             }
             return;
         }

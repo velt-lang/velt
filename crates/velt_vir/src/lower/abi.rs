@@ -57,6 +57,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             refers: FxHashMap::default(),
             known_fns: FxHashMap::default(),
             frozen_binds: false,
+            checked_lent: false,
             read_target: false,
             owner_write: false,
             outlives_drops: false,
@@ -85,11 +86,15 @@ impl<'c, 'h> FnLower<'c, 'h> {
             kept_drops: vec![],
             read_info: Default::default(),
             lock_callback: None,
+            lent_capture: None,
             scope_ends: FxHashMap::default(),
             asyncx: None,
             lazy_call: false,
+            apart_callee: None,
+            apart_ret: None,
             raw_leaf: false,
             awaited_error: false,
+            in_any_error_glue: false,
             lazy_returns: vec![],
             awaited_call: false,
             awaited_result: None,
@@ -117,6 +122,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             bits_mode: false,
             init_locals: None,
             init_flagged: vec![],
+            init_lent: FxHashSet::default(),
             ctor_self: None,
             init_stack: vec![],
             frame_closures: FxHashSet::default(),
@@ -143,6 +149,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             spreads_late: vec![],
             spread_vars: vec![],
             any_call_routes: false,
+            other_key: false,
             cast_routes: false,
             refusing: false,
             slot_catch: false,
@@ -150,6 +157,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             carrying_exits: 0,
             held_targets: vec![],
             for_heads: vec![],
+            loop_conds: 0,
             pinned_base: None,
             user_body: false,
             uncaught_glue: super::frozen_mark::UncaughtVia::Inline,
@@ -175,11 +183,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
     /// The function `work` asks for; an internal error of it names the function or type.
     pub(super) fn build(cx: &'c mut Cx<'h>, work: &Work) -> Function {
-        velt_common::ice::noting(
+        let mut f = velt_common::ice::noting(
             cx,
             |cx| FnLower::build_work(cx, work),
             |cx| cx.place_of(work),
-        )
+        );
+        f.trim();
+        f
     }
 
     fn build_work(cx: &'c mut Cx<'h>, work: &Work) -> Function {
@@ -190,10 +200,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
             | Work::ReadOwn(w)
             | Work::ByMode(w)
             | Work::Deferred(w) => Self::build_work(cx, w),
-            Work::Fn(def, targs) => Self::lower_fn(cx, *def, targs, None, 0, &[]),
-            Work::Tracked(def, targs, at) => Self::lower_fn(cx, *def, targs, Some(*at), 0, &[]),
+            Work::Fn(def, targs) => Self::lower_fn(cx, *def, targs, None, 0, &[], false),
+            Work::Apart(def, targs) => Self::lower_fn(cx, *def, targs, None, 0, &[], true),
+            Work::Tracked(def, targs, at) => {
+                Self::lower_fn(cx, *def, targs, Some(*at), 0, &[], false)
+            }
             Work::Frozen(def, targs, mask, at, fns) => {
-                Self::lower_fn(cx, *def, targs, *at, *mask, fns)
+                Self::lower_fn(cx, *def, targs, *at, *mask, fns, false)
             }
             Work::Glue(g, t) => Self::build_glue(cx, *g, *t),
             Work::Thunk(kind, def, targs) => Self::build_thunk(cx, *kind, *def, targs),
@@ -202,6 +215,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Work::EnvClone(def, targs) => Self::build_env_clone(cx, *def, targs),
             Work::EnvTrace(def, targs) => Self::build_env_trace(cx, *def, targs),
             Work::EnvTransfer(def, targs) => Self::build_env_transfer(cx, *def, targs),
+            Work::EnvLeft(def, targs, w) => Self::build_env_left(cx, *def, targs, *w),
             Work::FnRoot => Self::build_fn_root(cx),
             Work::FnSame => Self::build_fn_same(cx),
             Work::Oob(signed) => Self::build_oob(cx, *signed),
@@ -275,7 +289,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.cx.kind(t)
     }
 
-    /// A user function instance; `caller` is the call site of a caller-tracking instance.
+    /// A user function instance; `caller` is the call site of a caller-tracking instance, `apart`:
+    /// its caller takes the result apart (apart_returns.rs).
     fn lower_fn(
         cx: &'c mut Cx<'h>,
         def: DefId,
@@ -283,6 +298,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         caller: Option<SrcLoc>,
         frozen: u64,
         fns: &[super::frozen::KnownFn],
+        apart: bool,
     ) -> Function {
         let hir_prog = cx.hir;
         let hir::Def::Fn(f) = hir_prog.def(def) else {
@@ -290,6 +306,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
         };
         if frozen != 0 && (f.is_generator || f.is_async) {
             ice("a frozen instance of an async function or generator");
+        }
+        if cx.hir.entry_of(def).is_some() {
+            return cx.declare_entry(f, caller.is_some());
         }
         if f.is_generator {
             return Self::build_gen_fn(cx, def, targs);
@@ -311,6 +330,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 .then_some(super::srcloc::UNKNOWN_LOC)
         });
         let ret = lw.sub(f.ret);
+        lw.apart_ret = apart.then(|| lw.cx.apart_ty(ret)).flatten();
+        let ret = lw.apart_ret.unwrap_or(ret);
         lw.ret_ty = Some(ret);
         lw.throws = lw.cx.fn_throws(f, targs);
         lw.ctor_self = lw.ctor_class(def, f);
@@ -376,6 +397,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if frozen != 0 {
             // `_Z` follows no mangled name, list or `_L` suffix either.
             symbol.push_str(&format!("_Z{frozen:x}"));
+        }
+        if apart {
+            symbol.push_str("_P");
         }
         for k in fns {
             // `_K` neither: the param, the closure and its instance.
@@ -563,7 +587,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
                     t => (t, false),
                 };
                 let vir = (vt != Ty::Unit).then(|| self.new_local(vt, Some(ld.name.clone())));
-                let cursor = ld.cursor.then(|| self.bare_cursor(t, cell));
+                let cursor = ld
+                    .cursor
+                    .then(|| self.bare_cursor(hir::LocalId(i as u32), t, cell));
                 let bare = cursor == Some(true);
                 let droppable = cell || vir.is_some() && !by_ref && !bare && self.cx.tracked(ty);
                 let mut li = LInfo::new(vir, ty, indirect, droppable, LState::Uninit);
@@ -615,7 +641,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         };
         self.proxy_routes = self.user_body || in_module(&velt_common::std_modules::PROXY_MODULES);
         self.any_call_routes =
-            self.user_body || in_module(velt_common::std_modules::ANY_CALL_MODULES);
+            self.user_body || velt_common::std_modules::calls_any_for_caller(&f.name);
         self.cast_routes = in_module(&velt_common::std_modules::CAST_CATCH_MODULES);
         // Before a param moves into its cell: a state dropped unstarted still holds the value.
         if self.asyncx.is_some() {
@@ -677,7 +703,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 }
                 // A call's promise returned unstarted (async_fn/lazy_return.rs).
                 self.lazy_call |= self.lazy_return(v);
-                let op = self.consume(v);
+                let op = self.returned_value(v);
                 self.lazy_call = false;
                 self.emit_return(Some(op));
             } else {

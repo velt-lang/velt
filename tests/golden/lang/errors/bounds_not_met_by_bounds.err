@@ -1,0 +1,14 @@
+bounds_not_met_by_bounds.velt:28:21: error: the type `T` does not implement `{ id: f64 }`
+= note: required by `T extends { id: f64 }` of class `Store` (it has no constructor)
+bounds_not_met_by_bounds.velt:28:11: error: mismatched types
+= note: expected Store<T>, found Store<_>
+bounds_not_met_by_bounds.velt:7:15: error: the type `T` does not implement `{ id: f64 }`
+= note: required by `T extends { id: f64 }` of function `idOf`
+bounds_not_met_by_bounds.velt:10:15: error: the type `T` does not implement `{ id: f64 }`
+= note: required by `T extends { id: f64 }` of function `idOf`
+bounds_not_met_by_bounds.velt:13:15: error: the type `T` does not implement `{ id: f64 }`
+= note: required by `T extends { id: f64 }` of function `idOf`
+bounds_not_met_by_bounds.velt:19:15: error: the type `T` does not implement `{ id: f64 }`
+= note: required by `T extends { id: f64 }` of function `idOf`
+bounds_not_met_by_bounds.velt:22:15: error: the type `T` does not implement `{ id: f64 }`
+= note: required by `T extends { id: f64 }` of function `idOf`

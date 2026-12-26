@@ -46,7 +46,7 @@ pub fn check_generating(
 }
 
 /// [`check_generating`] that also keeps the check for the dev host when it can (`kept`): a
-/// check that added no generated modules and checked `modules` themselves gives a
+/// check that checked `modules` themselves gives a
 /// [`crate::PendingKept`], for the driver to [`crate::PendingKept::adopt`] with `modules` and the
 /// `StdLoads` of `load`.
 #[allow(clippy::type_complexity)]

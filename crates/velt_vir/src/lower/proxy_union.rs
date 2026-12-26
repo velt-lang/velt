@@ -125,7 +125,7 @@ impl FnLower<'_, '_> {
             let s = self.str_lit(&name);
             let key = self.operand_addr(s, vir::Ty::Agg(STR_AGG));
             let at = self.addr(fp.clone());
-            self.any_get_str(&data, &desc, key, at);
+            self.any_get_name(&data, &desc, &name, (key, at));
             let tag = self.any_tag_of(Operand::Copy(proj(&fp, Proj::Field(1))));
             let undef = cint(TAG_UNDEFINED as i128, vir::Ty::U64);
             let has = self.rvalue_temp(vir::Ty::Bool, Rvalue::Binary(BinOp::Ne, tag, undef));
