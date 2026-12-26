@@ -1,0 +1,19 @@
+import { cycles } from "velt/mem";
+class Item { parent: Item | null = null; kids: Item[] = []; constructor(public n: number) {} }
+class Link { prev: Link | null = null; next: Link | null = null; constructor(public key: number, public v: number) {} }
+function tree(size: number): Item[] { const all = [new Item(0)]; for (let i = 1; i < size; i++) { const it = new Item(i); const p = all[(i - 1) >> 3]; it.parent = p; p.kids.push(it); all.push(it); } return all; }
+function ring(n: number, k: number): Item { const a = new Item(n); let at = a; for (let j = 1; j < k; j++) { const b = new Item(n + j); at.parent = b; at = b; } at.parent = a; return a; }
+class Lru { map = new Map<number, Link>(); head = new Link(-1, 0); tail = new Link(-2, 0); constructor(public cap: number) { this.head.next = this.tail; this.tail.prev = this.head; }
+  drop(l: Link): void { const p = l.prev!; const n = l.next!; p.next = n; n.prev = p; }
+  front(l: Link): void { const n = this.head.next!; l.next = n; l.prev = this.head; n.prev = l; this.head.next = l; }
+  get(k: number): number { const l = this.map.get(k); if (l) { this.drop(l); this.front(l); return l.v; } const x = new Link(k, k * 2); this.map.set(k, x); this.front(x); if (this.map.size > this.cap) { const last = this.tail.prev!; this.drop(last); this.map.delete(last.key); } return x.v; } }
+function main(): void {
+  const mode = process.argv[2]; const N = Number(process.argv[3]); const loops = Number(process.argv[4]); let s = 0;
+  if (mode === "build") { for (let i = 0; i < loops; i++) { const t = tree(N); s += t.length; } }
+  if (mode === "rings") { const t = tree(N); for (let i = 0; i < loops; i++) s += ring(i, 5).n; s += t.length; }
+  if (mode === "replace") { const live: Item[] = []; for (let i = 0; i < N / 5; i++) live.push(ring(i, 5)); for (let i = 0; i < loops; i++) { live[(i * 7919) % live.length] = ring(i, 5); s += i; } s += live.length; }
+  if (mode === "lru") { const c = new Lru(N); for (let i = 0; i < loops; i++) s += c.get((i * 7919 + (i >> 3)) % (N * 2)); }
+  if (mode === "queue") { let head = new Link(0, 0); let tail = head; for (let i = 1; i < N; i++) { const l = new Link(i, i); l.prev = tail; tail.next = l; tail = l; } for (let i = 0; i < loops; i++) { const l = new Link(i, i); l.prev = tail; tail.next = l; tail = l; const h = head.next!; h.prev = null; head.next = null; head = h; s += h.v; } }
+  console.log(mode, N, loops, s, cycles.stats().freed > 0);
+}
+main();
