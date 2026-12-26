@@ -24,10 +24,10 @@
 //! whose cache goes with the runner, and when `$VELT_CACHE_WARM` is `off`.
 //!
 //! It first makes std's unit on disk for the std it finds (velt_sema `units`, #2943), in the build
-//! cache or `VELT_UNITS_DISK`, which builds of programs with async code start from with
-//! `VELT_UNITS=auto` (`units_lowering::load`). A build that finds none doesn't make it: it is a whole-program build
-//! instead. `VELT_UNITS=off` makes none. Made whether or not the build cache is warm:
-//! an edit of std needs a unit of its own.
+//! cache or `VELT_UNITS_DISK`, where the toolchain's own (`lib/std-unit`) doesn't serve: checks and
+//! debug builds start from it (`units_lowering::load`). A build that finds none doesn't make it: it
+//! is a whole-program build instead. `VELT_UNITS=off` makes none. Made whether or not the build
+//! cache is warm: an edit of std needs a unit of its own.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

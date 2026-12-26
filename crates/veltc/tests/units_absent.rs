@@ -14,7 +14,7 @@ fn velt(dir: &std::path::Path, units: bool, args: &[&str]) -> String {
         .env_remove("VELT_UNITS_DISK");
     match units {
         true => cmd.env("VELT_UNITS", "2"),
-        false => cmd.env_remove("VELT_UNITS"),
+        false => cmd.env("VELT_UNITS", "off"),
     };
     let out = cmd.output().unwrap();
     let err = String::from_utf8_lossy(&out.stderr);

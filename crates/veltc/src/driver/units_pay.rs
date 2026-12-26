@@ -339,7 +339,8 @@ impl Rounds {
         scope: &CheckScope,
         loaded: &Loaded,
     ) -> Option<Rounds> {
-        let asked = all_std::auto() && !all_std::always() && super::units_key::kept_any();
+        let asked =
+            all_std::auto(opts.release) && !all_std::always() && super::units_key::kept_any();
         let note = || match scope.check_only {
             true => Note::of(opts, scope).of_std(sess.units_key),
             false => Note::of(opts, scope),

@@ -1056,6 +1056,10 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   - `VELT_BUILD_CACHE`, `VELT_BUILD_CACHE_SIZE`, `VELT_BUILD_STAMP`, `VELT_STD_OBJECT`,
     `VELT_STD_OBJECT_FILL`, `VELT_STD_OBJECT_MIN_MISSES`, `VELT_STD_OBJECT_STATS`,
     `VELT_PREBUILT_HOOKS`, `VELT_CACHE_WARM` (above).
+  - `VELT_UNITS`: with nothing set `velt check` and debug builds start from std's checked unit where
+    there is one for this compiler and std (the toolchain's `lib/std-unit`, or what `velt cache warm`
+    left) and the program costs less so, and say and do the same as without. `off`: they never do, and `velt cache warm` makes none. `auto`: release
+    builds do too. The other values are for tests (`docs/internals/design/build-architecture.md`).
   - `VELT_GENERATOR_TIMEOUT` (seconds one run of the source generators may take before it is
     stopped; default 30, `0`: no limit).
   - `VELT_EAGER_STD` (set: load up front the standard-library modules otherwise loaded when the
