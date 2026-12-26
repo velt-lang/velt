@@ -54,7 +54,10 @@ impl FnCx<'_, '_> {
             }
             self.class_arg_slots((i, args), c, slots, &given);
             // `{ handler: (rq: Ctx, n: number) => … }` for `Options<S, R>` (`object_arg_infer`).
-            let later = self.given_later(c, (args, &order), slots);
+            // What the expected result gives needs no argument.
+            let given_or_said: Vec<Option<TyId>> =
+                slots.iter().zip(context).map(|(s, c)| s.or(*c)).collect();
+            let later = self.given_later(c, (args, &order), &given_or_said);
             let last = later.is_none() || put_off.contains(&i);
             let fields = last.then_some(c.constraints.as_slice());
             let mut absent =
@@ -67,7 +70,7 @@ impl FnCx<'_, '_> {
             }
             // `f({ n: () => 1, one: 5 }, x)`: `x` gives the slot before the literal's field does.
             if let Some(at) = later.filter(|_| !last) {
-                if self.field_gives_slot(&args[i], p.ty, slots) {
+                if self.field_gives_slot(&args[i], p.ty, &given_or_said) {
                     put_off.push(i);
                     order.insert(at + 1, i);
                     continue;

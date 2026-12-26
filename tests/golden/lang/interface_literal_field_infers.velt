@@ -5,12 +5,14 @@ interface G<T> {
   n(): number;
   one: T;
 }
+
 interface Many<T, U> {
   n(): number;
   list: T[];
   pair?: { a: T; b: U };
   on?(x: U): void;
 }
+
 interface Src<T> {
   next(): Promise<T>;
   label: string;
@@ -26,26 +28,68 @@ interface Col<T, K extends keyof T> {
 function g<T>(s: G<T>): T {
   return s.one;
 }
+
 function or<T>(s: G<T>, other: T | null): T {
   return other ?? s.one;
 }
+
 function map<T, U>(s: G<T>, f: (x: T) => U): U {
   return f(s.one);
 }
+
 function many<T, U>(s: Many<T, U>): string {
   return `${s.list.length} ${s.pair === undefined ? "none" : String(s.pair.b)}`;
 }
+
 function withDefault<T = string>(s: G<T>): T {
   return s.one;
 }
+
 function two<T>(a: G<T>, b: G<T>): T[] {
   return [a.one, b.one];
 }
+
 function cell<T, K extends keyof T>(c: Col<T, K>): T[K] {
   return c.row[c.key];
 }
+
+function pick<T>(s: G<T>, d: T): T {
+  return s.n() > 0 ? s.one : d;
+}
+
+function pickOr<T>(s: G<T>, d: T | null, e: T): T {
+  return d === null ? s.one : e;
+}
+
 async function first<T>(s: Src<T>): Promise<T> {
   return s.init;
+}
+
+class Animal {
+  legs = 4;
+}
+
+class Bird extends Animal {
+  wings = 2;
+}
+
+interface Shape {
+  area(): number;
+}
+
+class Square implements Shape {
+  constructor(public side: number) {}
+  area(): number {
+    return this.side ** 2;
+  }
+}
+
+function legs(a: Animal): number {
+  return a.legs;
+}
+
+function animal(): Animal {
+  return pick({ n: () => 0, one: new Animal() }, new Bird());
 }
 
 const one = "short";
@@ -65,3 +109,14 @@ console.log(withDefault({ n: () => 1, one: 7 }) * 2);
 console.log(two({ n: () => 1, one: 1 }, { n: () => 2, one: 2 }).join());
 console.log(cell({ render: (v) => "r", key: "id", row: { id: 7, s: "x" } }) + 1);
 console.log(await first({ next: () => new Promise<never>(() => {}), label: "l", init: 4 }));
+
+// The expected result says what `T` is, and another argument is narrower than the property.
+const wide: Animal = pick({ n: () => 1, one: new Animal() }, new Bird());
+const birds: Animal = pickOr({ n: () => 1, one: new Animal() }, new Bird(), new Bird());
+const maybe: number | null = null as number | null;
+const some: number | null = pick({ n: () => 1, one: maybe }, 5);
+const mixed: number | string = pick({ n: () => 0, one: Math.random() < 2 ? "m" : 1 }, 5);
+const flat: Shape = new Square(2);
+const shape: Shape = pick({ n: () => 1, one: flat }, new Square(3));
+console.log(wide.legs, "wings" in birds, some, mixed, shape.area());
+console.log(legs(pick({ n: () => 1, one: new Animal() }, new Bird())), "wings" in animal());
