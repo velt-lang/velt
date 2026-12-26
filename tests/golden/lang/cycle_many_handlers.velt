@@ -1,0 +1,94 @@
+// check: no leaks
+// Eight closures of one type, each keeping the object that holds it: a collection finds the glue of
+// each one's environment in the program's table. So does a weak map whose values keep their keys. A
+// function that keeps nothing is in no table.
+import { cycles } from "velt/mem";
+
+type Handler = (n: number) => number;
+
+function nothing(n: number): number {
+  return n;
+}
+
+class Panel {
+  total = 1;
+  label = "a string on the heap, longer than an inline one";
+  byName: Map<string, Handler> = new Map();
+  list: Handler[] = [];
+
+  wire(): void {
+    this.byName.set("a", (n) => (this.total += n));
+    this.byName.set("b", (n) => (this.total -= n));
+    this.byName.set("c", (n) => (this.total *= n));
+    this.byName.set("d", nothing);
+    this.list.push((n) => this.total + n);
+    this.list.push((n) => this.total + this.label.length + n);
+    this.list.push((n) => (this.byName.get("a")?.(n) ?? 0) + 1);
+    this.list.push((n) => this.list.length + n);
+    const label = this.label;
+    this.list.push((n) => label.length + n);
+    let last = this;
+    this.list.push((n) => last.total + n);
+    last = this;
+  }
+
+  run(n: number): number {
+    let sum = 0;
+    for (const f of this.byName.values()) {
+      sum += f(n);
+    }
+    for (const f of this.list) {
+      sum += f(n);
+    }
+    return sum;
+  }
+}
+
+const kept = new Panel();
+kept.wire();
+const before = cycles.stats().freed;
+let sum = 0;
+for (let i = 0; i < 100; i++) {
+  const p = new Panel();
+  p.wire();
+  sum += p.run(2);
+}
+cycles.collect();
+console.log(sum, cycles.stats().freed - before >= 99, kept.run(3));
+
+// The key and its functions are types of their own: what a weak map reaches is freed by the weak
+// map's own search, which looks in the table before any collection may have.
+class Key {
+  name = "a key's string on the heap, longer than an inline one";
+}
+type Note = (n: number) => string;
+
+function noteOf(k: Key, i: number): Note {
+  switch (i % 7) {
+    case 0:
+      return (n) => k.name.slice(0, n);
+    case 1:
+      return (n) => k.name.slice(n, n + 2);
+    case 2:
+      return (n) => k.name + n;
+    case 3:
+      return (n) => `${n}${k.name}`;
+    case 4:
+      return (n) => k.name.charAt(n);
+    case 5:
+      return (n) => k.name.toUpperCase().slice(n);
+    default:
+      return (n) => String(k.name.length + n);
+  }
+}
+
+const notes: WeakMap<Key, Note> = new WeakMap();
+let length = 0;
+for (let i = 0; i < 100; i++) {
+  const k = new Key();
+  notes.set(k, noteOf(k, i));
+  length += notes.get(k)?.(3).length ?? 0;
+}
+const key = new Key();
+notes.set(key, noteOf(key, 6));
+console.log(length, notes.get(key)?.(1));

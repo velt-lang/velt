@@ -12,7 +12,7 @@ impl Ctx<'_> {
     /// remembered for the next check, which then makes object literals' function properties of
     /// that name sites. A name new to this check asks for another one.
     pub(crate) fn note_written_method(&mut self, name: &str) {
-        if self.fn_sites.seeds.methods.contains(name) {
+        if super::common::common().types || self.fn_sites.seeds.methods.contains(name) {
             return;
         }
         if self.fn_sites.found.methods.insert(name.to_string()) {

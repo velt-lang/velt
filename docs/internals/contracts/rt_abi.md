@@ -268,11 +268,17 @@ count of 1 is the last reference; any other is decremented, and an object with n
 that a collection is due and never collects). A due collection starts in `cycleSafepoint()`,
 called before the allocation of each `new` of a tracked class in the program's own code (never
 std's), and before a call copies what its closure captured (cycles.md). Code of the program that a drop runs (a dispose hook, the close of an embedded generator)
-is called between `cycleHold()` and `cycleUnhold()`, also when a panic leaves it: no collection
+is called between `cycleHold()` and `cycleUnhold(before)`, which is given the first's result, also when a panic leaves it: no collection
 starts in between. The callback of a `with`, `write` or exclusive `read` whose lock may hold a tracked object
-runs between `cycleLocked()` and `cycleUnlocked()`, also when a panic leaves it: `cycleAdopt` does nothing
-in between, and no collection starts. Its free, and a transfer that moves it in place to another task, empties its slot
-inline: the slot's first word (its object) is set to 0, and a moved object's slot number too. A
+runs between `cycleLocked(at, open)` and `cycleUnlocked(before)` (`cycleUnlockedUnwinding(before)` where a panic
+leaves it), and so does that of a shared `read` whose code makes tracked objects around what the lock holds:
+`at` is the address of the lock's `suspects` word, `open` 1 where the callback can reach a tracked object that
+is not behind the lock, and the result of the first goes to the second. In between, `cycleAdopt` adds to the
+set that word leads to or to one of the callback's own (cycles_callback.velt), and no collection of a task's
+set starts. Before the value of a lock with a set drops, `cycleLockGone(at)` gives its set up. A tracked
+object's free empties its slot inline: the slot's first word (its object) is set
+to 0. A transfer that moves it in place to another task calls `cycleUntrack(obj)` for that, which clears its slot
+number too. A
 slot is two words, object and descriptor, whose upper 16 bits are a count used by collections (0 in
 an emptied one's first word). Slot `n` is at
 `T[n >> 15] + 16 * (n & 0x7fff)`, `T` a table of segments std makes: the program has a writable
@@ -376,7 +382,9 @@ the object's thread-local values (`velt_tls_data_<id>`). Design:
   environment's drop entry (header word 0, one function per closure instance): it visits the
   environment with the trace glue of the closure whose drop entry it is, among those made at the
   value's function type, and leaves out an environment that matches none (one the runtime made, or
-  one whose drop entry a function property replaced, std/lang/hooks/fn_props_env.velt). An environment's trace visits
+  one whose drop entry a function property replaced, std/lang/hooks/fn_props_env.velt). In a program
+  with the cycle collector the collector's table names those closures, and the glue calls
+  `cycleEnvVisit` (std/lang/hooks/cycles.velt) in place of the comparisons. An environment's trace visits
   what its captures own and its captured variables' cells (counted `[count][value]` blocks, traced
   like a map value's box). In a program with such glue, environments and cells may be weakly held,
   and their releases take the three-way sequence below.

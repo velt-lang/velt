@@ -32,7 +32,7 @@ fn item(it: &ast::Item) -> Option<Span> {
             .or_else(|| {
                 i.methods
                     .iter()
-                    .find_map(|m| m.body.as_ref().and_then(block))
+                    .find_map(|m| m.body.as_deref().and_then(block))
             }),
         ast::ItemKind::Enum(e) => e
             .variants

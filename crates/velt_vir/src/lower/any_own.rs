@@ -95,7 +95,8 @@ impl FnLower<'_, '_> {
         // of them is the same for every instantiation (`class G<U> extends Box<number>`), which
         // the class test then takes whatever its arguments. With its chain's classes before `ty`.
         let mut found: Vec<(DefId, Vec<DefId>)> = vec![];
-        for i in 0..self.cx.hir.all_defs().len() {
+        let o = crate::lower::record::never_kept("the classes extending an instantiation");
+        for i in 0..self.cx.hir.all_defs(o).len() {
             let d = DefId(i as u32);
             let hir::Def::Adt(a) = self.cx.hir.def(d) else {
                 continue;

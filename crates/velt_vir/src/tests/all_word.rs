@@ -18,7 +18,7 @@ const SRC: &str = "import { catchPanic } from \"velt/task\";\n\
 /// Does block `b` change a `u32` by one with `op` (the word's `+ 1` / `- 1`)?
 fn steps_word(b: &vir::BasicBlock, op: BinOp) -> bool {
     b.stmts.iter().any(|s| {
-        matches!(s, Stmt::Assign(_, Rvalue::Binary(o, _, vir::Operand::Const(Const::Int(1), Ty::U32))) if *o == op)
+        matches!(s, Stmt::Assign(_, Rvalue::Binary(o, _, vir::Operand::Const(Const::ONE, Ty::U32))) if *o == op)
     })
 }
 

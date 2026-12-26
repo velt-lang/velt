@@ -1,0 +1,96 @@
+// The static members of a class read from `x.constructor`: the program never names these classes as
+// values, only objects of them are in an `any`: itself, in another object, given by a function,
+// thrown, behind a base class or an interface.
+class Direct {
+  static made = 1;
+  static twice(n: number): number {
+    return n * 2;
+  }
+}
+
+class Inner {
+  static label = "inner";
+}
+
+class Outer {
+  inner: Inner = new Inner();
+}
+
+class Given {
+  static label = "given";
+}
+
+class Taken {
+  static label = "taken";
+}
+
+class Thrown extends Error {
+  static label = "thrown";
+}
+
+class Base {
+  kind(): string {
+    return "base";
+  }
+}
+
+class Derived extends Base {
+  static label = "derived";
+}
+
+interface Shape {
+  area(): number;
+}
+
+class Square implements Shape {
+  static sides = 4;
+  area(): number {
+    return 1;
+  }
+}
+
+class Maker {
+  make(): Given {
+    return new Given();
+  }
+  each(f: (t: Taken) => void): void {
+    f(new Taken());
+  }
+}
+
+class Listed {
+  static label = "listed";
+}
+
+function base(): Base {
+  return new Derived();
+}
+
+function main(): void {
+  const direct: any = new Direct();
+  direct.constructor.made += 1;
+  console.log(direct.constructor.made, Direct.made, direct.constructor.twice(4));
+  const outer: any = new Outer();
+  console.log(outer.inner.constructor.label);
+  const maker: any = new Maker();
+  console.log(maker.make().constructor.label);
+  maker.each((t: any) => console.log(t.constructor.label));
+  try {
+    throw new Thrown("x");
+  } catch (e: any) {
+    console.log(e.constructor.label);
+  }
+  const b: any = base();
+  console.log(b.constructor.label);
+  const shape: Shape = new Square();
+  const s: any = shape;
+  console.log(s.constructor.sides);
+  const list: any[] = [new Listed()];
+  const promise: any = Promise.resolve(new Listed());
+  for (const x of list) {
+    console.log(x.constructor.label, Object.keys(x.constructor).join());
+  }
+  promise.then((x: any) => console.log(x.constructor.label));
+}
+
+main();

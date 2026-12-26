@@ -124,7 +124,7 @@ pub(super) fn plain_arrow(v: &ast::VarDecl) -> Option<ast::FnDecl> {
             this_param: None,
             span: v.span,
         },
-        body,
+        body: body.into(),
         overloads: vec![],
     })
 }

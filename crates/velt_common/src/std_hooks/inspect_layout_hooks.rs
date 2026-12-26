@@ -31,6 +31,10 @@ macro_rules! with_inspect_layout_hooks {
             /// the layout keeps it as one piece.
             inspect_atom => lang_hooks_inspect_layout_text, "inspectAtom", sig((&string, u64) -> void),
                 lowered, fallback, constructs(Format, Dynamic), prebuilt;
+            /// The text from byte `start` to the end of the builder is an error's first line: one
+            /// piece, measured with the brackets Node has around it.
+            inspect_error_atom => lang_hooks_inspect_layout_text, "inspectErrorAtom", sig((&string, u64) -> void),
+                lowered, fallback, constructs(Format, Dynamic), prebuilt;
             /// Before a user's custom inspect: the pieces so far, saved for `inspect_atoms_restore`.
             inspect_atoms_save => lang_hooks_inspect_layout_text, "inspectAtomsSave", sig(() -> u64),
                 lowered, fallback, constructs(Format, Dynamic), prebuilt;

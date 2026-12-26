@@ -8,8 +8,9 @@
 //! checked differently (a value that may be a view takes the typed proxy paths,
 //! `FnCx::program_makes_proxies`: `Object.keys`, `for...in` and `in` of a view ask the object it
 //! views), with `Proxy` loaded, so it is checked again then (`Ctx::views_changed`,
-//! `crate::rounds`). A program none is accepted in is never checked so: it stays the program it
-//! is without views, down to the std modules it loads.
+//! `crate::rounds`), but for one that constructs a `Proxy` itself (`view_refusal/early.rs`). A
+//! program none is accepted in is never checked so: it stays the program it is without views, down
+//! to the std modules it loads.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -266,7 +267,7 @@ pub(crate) fn demand_proxy(cx: &mut Ctx) {
     cx.hook_fn(&HOOKS[hook_index::any_string], Span::default());
     cx.hook_fn(&HOOKS[hook_index::any_concat_text], Span::default());
     cx.note_dyn_members(None);
-    cx.members_asked = true;
+    cx.fills_early.members_asked = true;
     if !cx.object_impls.views.tests.is_empty() {
         cx.write_refusals = true;
         cx.set_refusal(Span::default());
@@ -309,6 +310,7 @@ impl Ctx<'_> {
                 .clone_from(&assumed.view_tests);
         }
         self.object_impls.views.no_fills = assumed.no_fills;
+        self.fills_early.start(assumed.fills_late);
         self.object_impls.views.absent = assumed.deleted.clone();
         // `VELT_NO_OBJECT_VIEWS=1` (for the tests): as with none accepted.
         let off = std::env::var_os("VELT_NO_OBJECT_VIEWS").is_some_and(|v| v == "1");

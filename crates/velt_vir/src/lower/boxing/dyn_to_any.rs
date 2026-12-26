@@ -10,11 +10,17 @@
 //! where they are written. It may note an interface no value of which reaches an `any`, which
 //! costs its implementations a table entry, and miss one reached through an instance's
 //! arguments only, which the next pass notes as before.
+//!
+//! A field no key names (`#x`, a private one of std's) is left out: the glue never gives it out. A
+//! method that returns `any` may, which the next pass notes. From an interface noted so late the
+//! closure follows those fields too: a chain of them takes one more pass, however long it is.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{self, DefId, DynMemberKind, TyId, TyKind};
 
 use super::Boxing;
+use crate::lower::record;
+use crate::lower::whole::TableOf;
 use crate::lower::Cx;
 
 impl Cx<'_> {
@@ -30,27 +36,56 @@ impl Cx<'_> {
             return;
         }
         let mut impls: FxHashMap<DefId, Vec<TyId>> = FxHashMap::default();
-        for i in self.hir.all_impls() {
+        let o = record::between();
+        for i in self.hir.all_impls(o) {
             impls.entry(i.iface).or_default().push(i.ty);
         }
         // A class's glue hands an object of a subclass to that class's (`any_subclass_dispatch`).
         let mut subclasses: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
-        for (k, def) in self.hir.all_defs().iter().enumerate() {
+        for (k, def) in self.hir.all_defs(o).iter().enumerate() {
             let hir::Def::Adt(a) = def else { continue };
             if let Some(TyKind::Adt(base, _)) = a.base.map(|b| self.raw_kind(b)) {
                 subclasses.entry(*base).or_default().push(DefId(k as u32));
             }
         }
-        let keys = &next.any_call_keys;
+        let mut found: FxHashSet<DefId> = next.dyn_to_any.all(o).copied().collect();
+        let known = &self.boxing.dyn_to_any;
+        let late: Vec<DefId> = match known.all(o).next() {
+            None => vec![],
+            Some(_) => (found.iter().copied())
+                .filter(|i| !known.contains(i))
+                .collect(),
+        };
+        let roots = found.iter().copied().collect();
+        let of = Members {
+            members,
+            impls,
+            subclasses,
+            keys: &next.any_call_keys,
+        };
+        self.close_from(roots, false, &of, &mut found);
+        self.close_from(late, true, &of, &mut found);
+        next.dyn_to_any = found.into();
+    }
+
+    /// Adds to `found` the interfaces reached from `ifaces`; `hidden`: through the fields no key
+    /// names, too.
+    fn close_from(
+        &self,
+        mut ifaces: Vec<DefId>,
+        hidden: bool,
+        of: &Members,
+        found: &mut FxHashSet<DefId>,
+    ) {
+        let keys = of.keys;
         let called = |name: &str| keys.contains(name) || keys.contains("");
-        let mut found: FxHashSet<DefId> = next.dyn_to_any.all().copied().collect();
-        let mut ifaces: Vec<DefId> = found.iter().copied().collect();
+        let mut walked: FxHashSet<DefId> = ifaces.iter().copied().collect();
         let mut defs: FxHashSet<DefId> = FxHashSet::default();
         let mut seen: FxHashSet<TyId> = FxHashSet::default();
         let mut work: Vec<TyId> = vec![];
         loop {
             while let Some(i) = ifaces.pop() {
-                work.extend(impls.get(&i).into_iter().flatten());
+                work.extend(of.impls.get(&i).into_iter().flatten());
             }
             let Some(t) = work.pop() else { break };
             if !seen.insert(t) {
@@ -59,8 +94,11 @@ impl Cx<'_> {
             match self.raw_kind(t) {
                 TyKind::Dyn(i, _) => {
                     let boxes = !self.is_dynamic(t) && !self.is_generic_fn_value(t);
-                    if boxes && found.insert(*i) {
-                        ifaces.push(*i);
+                    if boxes {
+                        found.insert(*i);
+                        if walked.insert(*i) {
+                            ifaces.push(*i);
+                        }
                     }
                 }
                 TyKind::Array(e) | TyKind::Option(e, _) | TyKind::Shared(e) => work.push(*e),
@@ -76,12 +114,16 @@ impl Cx<'_> {
                         if !defs.insert(d) {
                             continue;
                         }
-                        todo.extend(subclasses.get(&d).into_iter().flatten());
+                        todo.extend(of.subclasses.get(&d).into_iter().flatten());
                         match self.hir.def(d) {
                             // The base too: an inherited member's type may stand only in its
                             // arguments (`next(): T` of `class C extends Base<J>`).
                             hir::Def::Adt(a) => {
-                                work.extend(a.fields.iter().map(|f| f.ty));
+                                let std = velt_common::std_modules::is_std(&a.name);
+                                let named = (a.fields.iter()).filter(|f| {
+                                    hidden || !(f.private && (std || is_private_name(&f.name)))
+                                });
+                                work.extend(named.map(|f| f.ty));
                                 work.extend(a.base);
                             }
                             hir::Def::Enum(e) => {
@@ -89,7 +131,7 @@ impl Cx<'_> {
                             }
                             _ => {}
                         }
-                        for m in members.get(&d).into_iter().flatten() {
+                        for m in of.members.get(&d).into_iter().flatten() {
                             let read = match m.kind {
                                 DynMemberKind::Getter => true,
                                 DynMemberKind::Method if self.std_only(m) => keys.contains(&m.name),
@@ -105,6 +147,21 @@ impl Cx<'_> {
                 _ => {}
             }
         }
-        next.dyn_to_any = found.into();
     }
+}
+
+/// What the closure goes by.
+struct Members<'a> {
+    /// The members the glue has by name.
+    members: TableOf<'a, DefId, Vec<hir::DynMember>>,
+    impls: FxHashMap<DefId, Vec<TyId>>,
+    subclasses: FxHashMap<DefId, Vec<DefId>>,
+    /// The names called through an `any` (empty: any name).
+    keys: &'a super::Sorted<String>,
+}
+
+/// Is `name` an ES private field's (`#x`)? Not the parts of a function object, which a call
+/// reaches (`#call`, `#new`).
+fn is_private_name(name: &str) -> bool {
+    name.starts_with('#') && !matches!(name, "#call" | "#new")
 }

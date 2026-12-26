@@ -117,7 +117,7 @@ impl<'h> Cx<'h> {
     /// is one of the forms too: its fields may name a generic instance that has a concrete def
     /// (`{ b: Box<number> | null }` beside a written `{ v: number }`). One layout: one type.
     pub(super) fn canon(&mut self, t: TyId) -> TyId {
-        super::record::answer("canon", t, || self.find_canon(t))
+        super::record::answer("canon", t, |_| self.find_canon(t))
     }
 
     fn find_canon(&mut self, t: TyId) -> TyId {
@@ -159,12 +159,30 @@ impl<'h> Cx<'h> {
                 ret,
                 throws,
                 rest,
-            } => TyKind::FnPtr {
-                params: params.iter().map(|&a| c(self, a)).collect(),
-                ret: c(self, ret),
-                throws: c(self, throws),
-                rest,
-            },
+            } => {
+                let of = |cx: &mut Self, throws| TyKind::FnPtr {
+                    params: params.iter().map(|&a| c(cx, a)).collect(),
+                    ret: c(cx, ret),
+                    throws,
+                    rest,
+                };
+                let throws = c(self, throws);
+                let k = of(self, throws);
+                // One type for the values that throw nothing, whatever theirs says (can_throw/).
+                match self.is_never(throws) || self.mentions_params(t) {
+                    true => k,
+                    false => {
+                        let typed = self.intern(k.clone());
+                        match self.value_throws(typed) {
+                            true => k,
+                            false => {
+                                let never = self.intern(TyKind::Never);
+                                of(self, never)
+                            }
+                        }
+                    }
+                }
+            }
             _ => {
                 self.anon.memo.insert(t, t);
                 return t;
@@ -257,11 +275,6 @@ impl<'h> Cx<'h> {
         found
     }
 
-    /// Sema's anonymous def with exactly these (concrete) fields, if lowering sees one.
-    pub(super) fn concrete_anon(&self, key: &[(String, TyId, bool, bool)]) -> Option<DefId> {
-        self.hir.anon_shapes().get(key).copied()
-    }
-
     /// The type deferred type `op` (concrete arguments) reduces to: sema's entry for it
     /// (`hir::Program::type_ops`), looked up as written or with canonical arguments. Sema
     /// reduces every one an instantiation reaches, except for a generic function value at other
@@ -271,8 +284,9 @@ impl<'h> Cx<'h> {
             return r;
         }
         if self.anon.ops.is_none() {
-            let keys: Vec<(TyId, TyId)> =
-                self.hir.type_ops().all().map(|(k, v)| (*k, *v)).collect();
+            let keys: Vec<(TyId, TyId)> = super::record::table(|o| {
+                self.hir.type_ops().all(o).map(|(k, v)| (*k, *v)).collect()
+            });
             let mut by_canon = FxHashMap::default();
             for (k, v) in keys {
                 let TyKind::Op(o, args) = self.kind(k) else {
@@ -354,7 +368,7 @@ impl<'h> Cx<'h> {
 
     /// Does a value of this type own resources that must be released (drop glue)?
     pub(super) fn needs_drop(&mut self, t: TyId) -> bool {
-        crate::lower::record::answer("needs_drop", t, || self.find_needs_drop(t))
+        crate::lower::record::answer("needs_drop", t, |_| self.find_needs_drop(t))
     }
 
     fn find_needs_drop(&mut self, t: TyId) -> bool {

@@ -1,0 +1,6 @@
+// Std's module state is the program's where it loads a module that has some (`fetch`'s keeps its
+// connections), also when no code runs it: a callback under a lock that calls a function it
+// doesn't know could reach it.
+new Mutex(() => 1).with((x) => x());
+new RwLock(() => 1).read((x) => x());
+if (Date.now() < 0) await fetch("http://localhost:1/");

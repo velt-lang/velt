@@ -122,6 +122,7 @@ impl FnCx<'_, '_> {
         if fty == self.cx.ty.never && !self.f.write_target {
             return Some(self.never_field_read(obj, &prop.name, span));
         }
+        self.note_field_read(prop.span);
         let write = matches!(want, Want::BorrowMut) && self.f.write_target;
         self.proxy_field_src(obj.ty, write, span);
         set_place_mode(&mut obj, base_mode(want));
@@ -209,7 +210,7 @@ impl FnCx<'_, '_> {
                 if matches!(
                     crate::global_this::global_spelling(&id.name),
                     "console" | "process" | "Promise" | "performance" | "Date"
-                ) && self.lookup_item(&id.name, id.span).is_none()
+                ) && self.global_unloaded(id)
                 {
                     let what = format!("`{}.{}`", id.name, prop.name);
                     let msg = match (
@@ -342,6 +343,17 @@ impl FnCx<'_, '_> {
         // `xs.length`, a `size` getter: a number in user code (`numbers`).
         let h = self.member_value(obj, prop, want, span);
         self.std_number(h)
+    }
+
+    /// Is `id`, the name of a global the compiler reads the members of, no item here? `performance` is
+    /// one where the program uses more of it than `now()` (std/prelude/global/performance.velt): by
+    /// units std's unit has it whatever the program uses.
+    fn global_unloaded(&mut self, id: &ast::Ident) -> bool {
+        let item = self.lookup_item(&id.name, id.span);
+        item.is_none()
+            || item == self.cx.prelude.get(&id.name).copied()
+                && id.name == "performance"
+                && !self.cx.loads_adt("Performance")
     }
 
     fn member_value(

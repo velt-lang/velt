@@ -4,19 +4,29 @@
 // the program, so that the test is inlined there: the collector is a prebuilt object, which shares
 // this module's thread-local word.
 
-import { hookCall, inline } from "velt/lang/intrinsics";
+import { hookCall, inline, noInline } from "velt/lang/intrinsics";
 
 /**
- * This thread's collector state: `DUE` when a set reached its threshold, and `HELD` for each piece
- * of the program's code a drop is running. A collection starts only at exactly `DUE`, one compare
- * at each safe point. The bit is a hint, checked against the running owner's set: set for a task
- * that moved to another thread, a later join there sets it again (at the end of a chunk).
+ * This thread's collector state. In the low bits `DUE` when a set reached its threshold, `HELD` while a
+ * drop runs code of the program, and under a lock `JOINED`, `OPEN` and `OPENED`; above them
+ * the lock whose callback runs, by the address of its set's word (`cycleLocked`), or 0. A collection of a
+ * task's set starts only at exactly `DUE`, one compare at each safe point. The bit is a hint, checked
+ * against the set: set for a task that moved to another thread, a later join there sets it again (at
+ * the end of a chunk).
  */
 export const STATE = new ThreadLocal<u64>(0);
 export const DUE: u64 = 1;
-const HELD: u64 = 2;
-/** One lock held: above every count of `HELD`. */
-const LOCKED: u64 = 1 << 32;
+/** An object joined the set of the callback itself (cycles_callback.velt). */
+export const JOINED: u64 = 2;
+/** The callback may reach tracked objects that are not behind its lock. */
+export const OPEN: u64 = 4;
+const HELD: u64 = 8;
+/** It was given one while it ran, which the callback around it may have now (`cycleOpens`). */
+const OPENED: u64 = 16;
+/** One lock: above every flag. */
+export const LOCK: u64 = 32;
+/** Where the address starts, which is a multiple of 8: one of 62 bits fits. */
+const AT: u64 = 2;
 
 /**
  * Before a `new` of a tracked class in the program's own code, or a call's copy of its captures:
@@ -29,34 +39,81 @@ export function cycleSafepoint(): void {
   }
 }
 
-/** A drop is about to run code of the program: no collection starts until `cycleUnhold`. */
-export function cycleHold(): void {
-  STATE.set(STATE.get() + HELD);
+/**
+ * A drop is about to run code of the program: no collection starts until `cycleUnhold`, which is given the
+ * result. Under a lock that code may get at objects that are not behind it.
+ */
+export function cycleHold(): u64 {
+  const s = STATE.get();
+  STATE.set(s < LOCK ? s | HELD : s | HELD | OPEN | OPENED);
+  return s;
 }
 
 /** That code returned, or a panic is leaving it. */
-export function cycleUnhold(): void {
-  STATE.set(STATE.get() - HELD);
+export function cycleUnhold(before: u64): void {
+  STATE.set((STATE.get() & ~HELD) | (before & HELD));
 }
 
 /**
- * This thread took a lock whose value may hold a tracked object (a `Mutex`'s `with`, an `RwLock`'s
- * `write` or exclusive `read`), whose callback never awaits. Until `cycleUnlocked` no object joins a
- * set (`isLocked`) and no collection starts. What the lock holds is changed by whichever task has it, so no task's
- * collection may look at it: an object made here, and one stored here, is in no set (what a callback takes
- * along left its set as it does when it goes to another task), and stays in none while the lock
- * holds it, as it is only released under the lock. What leaves the lock is a copy.
+ * This thread took a lock whose value may hold a counted object (a `Mutex`'s `with`, an `RwLock`'s
+ * `write` or exclusive `read`, a shared `read` that makes tracked objects), whose callback never awaits;
+ * `at` is the address of the word for the lock's set. Until `cycleUnlocked`, which is given the result,
+ * an object that is released while shared joins that set, or where the callback may reach objects that are
+ * not behind the lock (`open`) one of the callback's own (cycles_callback.velt), never the task's: what
+ * the lock holds is changed by whichever task has it. No collection of a task's set starts.
  */
-export function cycleLocked(): void {
-  STATE.set(STATE.get() + LOCKED);
+@inline("always")
+export function cycleLocked(at: usize, open: usize): u64 {
+  const s = STATE.get();
+  STATE.set(((at as u64) << AT) | (s & HELD) | (open === 0 ? 0 : OPEN));
+  return s;
 }
 
-/** The lock is about to be released, or a panic is leaving the callback. */
-export function cycleUnlocked(): void {
-  STATE.set(STATE.get() - LOCKED);
+/** The callback returned, and the lock is about to be released: a set that is due is searched. */
+@inline("always")
+export function cycleUnlocked(before: u64): void {
+  STATE.set((STATE.get() & (DUE | JOINED | OPENED)) === 0 ? before : callbackSearch(before));
+}
+
+@noInline
+function callbackSearch(before: u64): u64 {
+  hookCall("cycle_callback_ends");
+  return around(before);
+}
+
+/** The state `before` the callback, for the one around it: open too, if this one was opened. */
+function around(before: u64): u64 {
+  return before >= LOCK && (STATE.get() & OPENED) !== 0 ? before | OPEN | OPENED : before;
+}
+
+/** A panic is leaving the callback: its own set is given up. */
+export function cycleUnlockedUnwinding(before: u64): void {
+  if ((STATE.get() & JOINED) !== 0) {
+    hookCall("cycle_callback_left");
+  }
+  STATE.set(around(before));
+}
+
+/** The callback was given an object that is not behind its lock, by no capture (`getStore()`). */
+export function cycleOpens(): void {
+  if (underLock()) {
+    STATE.set(STATE.get() | OPEN | OPENED);
+  }
+}
+
+/** Is a drop running code of the program? */
+export function inDrop(): bool {
+  return (STATE.get() & HELD) !== 0;
 }
 
 /** Does this thread hold such a lock? */
-export function isLocked(): bool {
-  return STATE.get() >= LOCKED;
+@inline("always")
+export function underLock(): bool {
+  return STATE.get() >= LOCK;
+}
+
+/** The address of its set's word. */
+@inline("always")
+export function lockWord(): usize {
+  return ((STATE.get() >> AT) & ~7) as usize;
 }
