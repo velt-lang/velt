@@ -15,7 +15,7 @@
 //!   count as an edit of every function that awaits it (or of `main`). A text names an aggregate
 //!   by the digest of its spelling, and statics deeper than 8 levels are named only, for speed.
 //!   The location an error records for an `Uncaught …` report (the argument of std's
-//!   `setThrownAt`) is left out: nearly every call into the standard library records one, so
+//!   `setThrownAt` and `fillThrownAt`) is left out: nearly every call into the standard library records one, so
 //!   counting it would make an edit that only moves lines change `main` and force a restart. So
 //!   is every other text that says where in the source something is (`StaticData::position`).
 //! - [`Mode::Link`] (the cached std object, docs/internals/design/std-object.md): whether a
@@ -92,9 +92,9 @@ pub struct Names {
     /// spelled out, the texts of 480 modules' functions were 667 MB.
     agg_names: Vec<String>,
     statics: Vec<Fingerprint>,
-    /// The symbol of std's `setThrownAt` (std/lang/hooks/uncaught.velt), whose argument
-    /// [`Mode::HotReload`] leaves out.
-    set_thrown_at: String,
+    /// The symbols of std's `setThrownAt` and `fillThrownAt` (std/lang/hooks/uncaught.velt),
+    /// whose argument [`Mode::HotReload`] leaves out.
+    throw_places: [String; 2],
 }
 
 impl Names {
@@ -108,7 +108,10 @@ impl<'p> Canon<'p> {
     /// Precompute the program's aggregate and static spellings.
     pub fn new(program: &'p Program, mode: Mode) -> Self {
         let names = Names {
-            set_thrown_at: crate::mangle::mangle(velt_common::std_hook!(set_thrown_at)),
+            throw_places: [
+                crate::mangle::mangle(velt_common::std_hook!(set_thrown_at)),
+                crate::mangle::mangle(velt_common::std_hook!(fill_thrown_at)),
+            ],
             ..Names::default()
         };
         Canon::resume(program, mode, names)
@@ -580,7 +583,9 @@ impl<'p> Canon<'p> {
             Callee::Func(f) => {
                 let name = self.func_name(f.0);
                 let _ = write!(out, " F{name}");
-                if self.mode == Mode::HotReload && name == self.names.set_thrown_at.as_str() {
+                if self.mode == Mode::HotReload
+                    && self.names.throw_places.iter().any(|p| *p == name)
+                {
                     return;
                 }
             }
