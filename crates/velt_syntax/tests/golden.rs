@@ -35,6 +35,7 @@ fn golden_m1_files_parse() {
                 | "generator_syntax.velt"
                 | "generator_done_undefined.velt"
                 | "private_names_syntax.velt"
+                | "protected_places.velt"
                 | "quoted_property_names_reserved.velt"
                 | "type_param_defaults_required.velt"
                 | "class_expression_named.velt"

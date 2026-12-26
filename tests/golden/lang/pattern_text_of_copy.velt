@@ -1,0 +1,88 @@
+// check: no leaks
+// `const [k, v] = pairs[i]` and `const { a, b } = rows[i]` keep the texts they took, whatever the code after
+// them writes into the array, the element or the object they came from.
+const long = (n: number): string => "text number " + n + " that is long enough to need a block";
+
+type Row = { name: string; note?: string; at: { place: string } };
+
+const pairs: [number, string][] = [];
+const rows: Row[] = [];
+for (let i = 0; i < 4; i++) {
+  pairs.push([i, long(i)]);
+  rows.push({ name: long(i + 10), note: i % 2 === 0 ? long(i + 20) : undefined, at: { place: long(i + 30) } });
+}
+
+function clear(): void {
+  for (const p of pairs) {
+    p[1] = "cleared";
+  }
+  pairs[0] = [9, "new"];
+}
+
+function tuples(i: number): string {
+  const [k, v] = pairs[i];
+  pairs[i][1] = long(k + 50);
+  clear();
+  pairs.length = 1;
+  return k + v;
+}
+
+function objects(i: number): string {
+  const { name, note, at, at: { place } } = rows[i];
+  rows[i].name = "changed";
+  rows[i].note = "changed";
+  at.place = "moved";
+  rows[i] = { name: "other", at: { place: "other" } };
+  return [name, note, at.place, place].join("|");
+}
+
+function kept(i: number): () => string {
+  const [, v] = pairs[i];
+  pairs[i][1] = "gone";
+  return () => v + "!";
+}
+
+function loops(): string[] {
+  const out: string[] = [];
+  const local: [string, number][] = [[long(1), 1], [long(2), 2]];
+  for (let r = 0; r < 3; r++) {
+    for (let i = 0; i < local.length; i++) {
+      const [t, n] = local[i];
+      local[i][0] = t.slice(1);
+      if (n === 1 && r === 1) {
+        continue;
+      }
+      out.push(t.length + ":" + local[i][0].length);
+    }
+  }
+  return out;
+}
+
+async function later(i: number): Promise<string> {
+  const { name, note } = rows[i];
+  rows[i].name = "late";
+  await null;
+  rows.length = 0;
+  await null;
+  return name + "/" + note;
+}
+
+function swapped(): string {
+  const both: [string, string] = [long(7), long(8)];
+  const [a, b] = both;
+  both[0] = b;
+  both[1] = a;
+  const [c, d] = both;
+  return a === d && b === c ? "swapped" : "lost";
+}
+
+console.log(tuples(2));
+pairs.push([5, long(5)]);
+const f = kept(1);
+pairs.length = 0;
+console.log(f(), f());
+console.log(objects(0));
+console.log(objects(1));
+console.log(loops().join());
+console.log(swapped());
+console.log(await later(2));

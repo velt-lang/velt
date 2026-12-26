@@ -54,9 +54,7 @@ impl FnCx<'_, '_> {
         });
         self.pop_scope();
         if let Some((h, valued, facts)) = r {
-            if !facts.is_empty() && self.held_in_fields(target) {
-                self.narrow_written(target, &facts);
-            }
+            self.narrow_written(target, &facts);
             return Some((self.with_temps_value(stmts, h), valued));
         }
         if is_pure_place(target) {

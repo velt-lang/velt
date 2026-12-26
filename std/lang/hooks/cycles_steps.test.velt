@@ -26,14 +26,17 @@ import {
 } from "velt/lang/hooks/cycles_roots";
 import { dropSet } from "velt/lang/hooks/cycles_walks";
 import { step } from "velt/lang/hooks/cycles_steps";
-import { ld, st64 } from "velt/lang/hooks/weak_mem";
+import { R_CANDIDATES } from "velt/lang/hooks/cycles_notes";
+import { ld, st64, vlen } from "velt/lang/hooks/weak_mem";
 import {
   clearsInDispose,
   count,
   disposed,
   disposing,
   field,
+  isFreed,
   live,
+  newBlock,
   newObj,
   release,
   retain,
@@ -85,7 +88,7 @@ class Dice {
   }
 }
 
-/** The objects reached from `roots`. */
+/** The objects reached from `roots`; more than there can be when one of them was freed. */
 function reached(roots: usize[]): i64 {
   const seen = new Set<usize>();
   const todo: usize[] = [];
@@ -100,6 +103,9 @@ function reached(roots: usize[]): i64 {
       continue;
     }
     seen.add(o);
+    if (isFreed(o)) {
+      return 1_000_000_000;
+    }
     for (let i: usize = 0; i < 3; i++) {
       const f = field(o, i);
       if (f !== 0) {
@@ -110,13 +116,37 @@ function reached(roots: usize[]): i64 {
   return seen.size as i64;
 }
 
+/**
+ * A ring of `n` objects of both types with blocks between them, one of every three also held by a
+ * block two of the ring share; a reference to its first object.
+ */
+function blockRing(n: i32): usize {
+  const first = newObj(0, 0, 0);
+  let last = first;
+  for (let i = 1; i < n; i++) {
+    const o = i % 4 === 0 ? disposing(0, 0, 0) : newObj(0, 0, 0);
+    const link = i % 2 === 0 ? o : newBlock(o, 0, 0);
+    if (i % 3 === 0) {
+      const shared = newBlock(retain(o), newBlock(retain(last), 0, 0), 0);
+      setField(o, 1, retain(shared));
+      setField(last, 2, shared);
+    }
+    setField(last, 0, link);
+    last = o;
+  }
+  setField(last, 0, newBlock(retain(first), 0, 0));
+  return first;
+}
+
 /** One random change of the graph: a new object, a reference moved, copied or dropped. */
-function change(dice: Dice, roots: usize[]): void {
+function change(dice: Dice, roots: usize[], blocks: bool): void {
   const at = dice.roll(roots.length as usize) as i32;
   const from = roots[dice.roll(roots.length as usize) as i32];
   const what = dice.roll(8);
   if (what < 2) {
-    const o = what === 0 ? newObj(roots[at], 0, 0) : disposing(roots[at], 0, 0);
+    const plain = blocks && dice.roll(2) === 0 ? newBlock(roots[at], 0, 0) : 0;
+    const o =
+      plain !== 0 ? plain : what === 0 ? newObj(roots[at], 0, 0) : disposing(roots[at], 0, 0);
     roots[at] = o;
     return;
   }
@@ -183,7 +213,7 @@ describe("a collection in steps", () => {
       const each = dice.roll(12) + 1;
       for (let k = 0; k < 400; k++) {
         for (let c: usize = 0; c < each; c++) {
-          change(dice, roots);
+          change(dice, roots, false);
         }
         if (!step(ownSet(), true)) {
           finished++;
@@ -216,6 +246,110 @@ describe("a collection in steps", () => {
     }
     expect(wrong).toBe(0);
     expect(finished > 100).toBe(true);
+  });
+
+  it("frees dead rings through blocks, and keeps live ones", () => {
+    setUp();
+    for (const whole of [true, false]) {
+      cycleCollectAll();
+      const before = live();
+      const kept: usize[] = [];
+      for (let i: i32 = 1; i < 120; i++) {
+        release(blockRing(i));
+        const o = blockRing(i % 9 + 1);
+        if (i % 2 === 0) {
+          kept.push(o);
+        } else {
+          // Held from outside by a block only, which one of the ring holds too.
+          release(retain(o));
+          const b = newBlock(o, 0, 0);
+          setField(o, 1, retain(b));
+          kept.push(b);
+        }
+      }
+      if (whole) {
+        cycleCollectAll();
+      } else {
+        runSteps();
+      }
+      expect(live() - before).toBe(reached(kept));
+      // A ring whose block goes last is found too: its first object is in the set.
+      for (const o of kept) {
+        release(o);
+      }
+      if (whole) {
+        cycleCollectAll();
+      } else {
+        runSteps();
+      }
+      expect(live() - before).toBe(0);
+    }
+  });
+
+  it("takes nothing for garbage that a block held from outside leads to", () => {
+    setUp();
+    cycleCollectAll();
+    const before = live();
+    // A chain of blocks, each with a ring that refers back to it; the program holds the last one.
+    let chain: usize = 0;
+    for (let i = 0; i < 500; i++) {
+      const o = ring(2, false);
+      release(retain(o));
+      chain = newBlock(o, chain, 0);
+      setField(o, 1, retain(chain));
+    }
+    let most: usize = 0;
+    while (step(ownSet(), true)) {
+      const all = ld(ld(ownSet() + TS_RUN) + R_CANDIDATES);
+      most = all !== 0 && vlen(all) > most ? vlen(all) : most;
+    }
+    expect(most).toBe(0);
+    expect(live() - before).toBe(1500);
+    release(chain);
+    runSteps();
+    expect(live() - before).toBe(0);
+  });
+
+  it("frees nothing the program can reach through blocks, whatever it changes", () => {
+    setUp();
+    let wrong = 0;
+    let freed = 0;
+    for (let seed: u32 = 100; seed < 160; seed++) {
+      cycleCollectAll();
+      // Cycles of blocks alone stay: not all is freed in the end.
+      const before = live();
+      const dice = new Dice(seed);
+      const roots: usize[] = [];
+      for (let i = 0; i < 24; i++) {
+        roots.push(blockRing(dice.roll(6) as i32 + 1));
+      }
+      const each = dice.roll(12) + 1;
+      for (let k = 0; k < 400; k++) {
+        for (let c: usize = 0; c < each; c++) {
+          change(dice, roots, true);
+        }
+        const was = live();
+        step(ownSet(), true);
+        freed += (was - live()) as i32;
+        if (k % 20 === 0 && live() - before < reached(roots)) {
+          wrong++;
+        }
+        if (dice.roll(150) === 0) {
+          cycleCollectAll();
+          if (live() - before < reached(roots)) {
+            wrong++;
+          }
+        }
+      }
+      for (const o of roots) {
+        if (o !== 0) {
+          release(o);
+        }
+      }
+      runSteps();
+    }
+    expect(wrong).toBe(0);
+    expect(freed > 1000).toBe(true);
   });
 
   it("keeps a ring the program gets back between two steps, at whichever step", () => {

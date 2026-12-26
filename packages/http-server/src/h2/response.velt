@@ -403,7 +403,7 @@ export class H2Response extends HttpResponse implements BodySink {
         }
       } catch (e) {
         this.lost = true;
-        throw clientGone(e.code);
+        throw clientGone(e instanceof IoError ? e.code : "ECONNRESET");
       }
     }
     while (s.pending > QUEUED && !s.reset) {

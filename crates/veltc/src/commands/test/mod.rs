@@ -4,7 +4,8 @@
 //!
 //! The test files that only declare (`discover::runs_code`) share one harness, built once; a file
 //! that runs code when evaluated gets one of its own, as does each file of a shared harness that
-//! fails to build (so its errors are its own). Each file runs in a process of its own, up to
+//! fails to build (so its errors are its own), which a line with the first error says
+//! (`--no-fallback`: the run fails instead, with all of them). Each file runs in a process of its own, up to
 //! `--jobs` of them at once ([`exec`]), and their output is printed in file order.
 //!
 //! `--filter <text>` keeps the tests whose name contains it (`--exact`: is it); when it matches none,
@@ -63,6 +64,9 @@ pub struct TestOptions {
     pub jobs: Option<usize>,
     /// `--no-cache`: run every test, keeping and using no results (`cache`).
     pub no_cache: bool,
+    /// `--no-fallback`: when the files that share a harness don't compile as one program, report
+    /// that program's errors and run nothing.
+    pub no_fallback: bool,
 }
 
 /// Settings shared by every test file of one `velt test` run.
@@ -81,6 +85,8 @@ struct Run<'o> {
     /// Harness builds so far: each gets its own executable, so a `--no-run` harness being
     /// debugged (Windows locks a running executable) never blocks linking another.
     builds: usize,
+    /// The files of a shared harness didn't compile as one program, and `--no-fallback`.
+    refused: bool,
     /// Tests that matched the filter.
     selected: usize,
     /// A planned file registers tests at run time, which the filter is applied to there.
@@ -214,6 +220,7 @@ pub fn run_all(path: Option<&Path>, opts: &TestOptions) -> Result<Outcome, Strin
         failed: 0,
         watched,
         builds: 0,
+        refused: false,
         selected: 0,
         registers: false,
         harnesses: vec![],
@@ -331,6 +338,9 @@ impl Run<'_> {
         let mut built: Vec<Option<(PathBuf, usize)>> = vec![None; planned.len()];
         for group in groups(planned) {
             self.build_group(planned, &group, &mut built);
+            if self.refused {
+                return Ok(Some(1));
+            }
         }
         // What each harness program reaches, and the results kept for it (`cache`).
         let mut harnesses: BTreeMap<PathBuf, cache::Harness> = BTreeMap::new();
@@ -442,8 +452,10 @@ impl Run<'_> {
     }
 
     /// Build one harness for the files `group` of `planned` and record it in `built`. When a
-    /// shared harness fails, the files its errors are in are built alone, which reports them, and
-    /// the others share a harness again. Errors in none of them (in a module they import) leave
+    /// shared harness fails, a line says so with its first error (they may be errors only the files
+    /// together have), the files its errors are in are built alone, which reports them, and the
+    /// others share a harness again (with `--no-fallback`, its errors are reported and nothing else
+    /// is built). Errors in none of them (in a module they import) leave
     /// each file to be built alone, to find out whose they are.
     fn build_group(
         &mut self,
@@ -459,7 +471,21 @@ impl Run<'_> {
                     built[i] = Some((exe.clone(), index));
                 }
             }
-            Err(broken) if quiet => {
+            Err(_) if quiet && self.opts.no_fallback => {
+                crate::style::error(&format!(
+                    "the {} test files don't compile as one program (`--no-fallback`)",
+                    group.len()
+                ));
+                self.refused = true;
+            }
+            Err(Broken {
+                files: broken,
+                first,
+            }) if quiet => {
+                crate::style::warning(&format!(
+                    "the {} test files don't compile as one program, so they are built apart: {first}",
+                    group.len()
+                ));
                 let (bad, rest): (Vec<_>, Vec<_>) = group
                     .iter()
                     .enumerate()
@@ -482,9 +508,8 @@ impl Run<'_> {
     }
 
     /// Build the harness of `files`; reports the build's diagnostics unless it fails and is
-    /// `quiet` (a shared harness, whose files are then built again). A failed build gives the
-    /// indexes in `files` of the files its errors are in.
-    fn build_files(&mut self, files: &[&Planned], quiet: bool) -> Result<PathBuf, Vec<usize>> {
+    /// `quiet` (a shared harness, whose files are then built again).
+    fn build_files(&mut self, files: &[&Planned], quiet: bool) -> Result<PathBuf, Broken> {
         let opts = self.harness_options(files);
         let mut sess = Session::new();
         let result = build_locked(&mut sess, &opts);
@@ -500,11 +525,14 @@ impl Run<'_> {
                 report(&sess, false);
                 Ok(artifact_path(artifact))
             }
-            Err(_) if quiet => Err(files_with_errors(&sess, files)),
+            Err(e) if quiet && !self.opts.no_fallback => Err(Broken {
+                files: files_with_errors(&sess, files),
+                first: first_error(&sess, &e),
+            }),
             Err(e) => {
                 report(&sess, false);
                 let _ = failure_code(&e);
-                Err(vec![])
+                Err(Broken::default())
             }
         }
     }
@@ -704,6 +732,29 @@ fn keep_passed(
     for (exe, harness) in harnesses.iter() {
         harness.save(exe);
     }
+}
+
+/// A harness that didn't build.
+#[derive(Default)]
+struct Broken {
+    /// The indexes of the test files its errors are in.
+    files: Vec<usize>,
+    /// Its first error, on one line.
+    first: String,
+}
+
+/// The first error of the build `sess`, which ended in `failure`, on one line: where it is and what
+/// it says.
+fn first_error(sess: &Session, failure: &driver::BuildError) -> String {
+    let text = match failure {
+        driver::BuildError::Diagnostics => (sess.diagnostics.iter())
+            .find(|d| d.is_error())
+            .map(|d| d.render(&sess.sm))
+            .unwrap_or_default(),
+        driver::BuildError::Failed(msg) => msg.clone(),
+        driver::BuildError::Ice(msg) => format!("internal compiler error: {msg}"),
+    };
+    text.lines().next().unwrap_or_default().to_string()
 }
 
 /// The indexes in `files` of the test files `sess` reported an error in.

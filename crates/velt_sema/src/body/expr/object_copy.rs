@@ -74,6 +74,7 @@ impl FnCx<'_, '_> {
             generic: false,
             record: false,
             assign: false,
+            literal: false,
             callees: vec![],
         });
         // A literal that reads no field of its source says what it is a copy of, for a view of it
@@ -210,20 +211,22 @@ impl FnCx<'_, '_> {
     /// source's order, each of the same type (no nested copy) or made optional (`alpn: string[]`
     /// into `alpn?: string[]`: the value is present and shows as itself, #2956)?
     fn in_order(&mut self, from: TyId, copied: &[String], slots: &[Slot]) -> bool {
-        let TyKind::Adt(d, _) = self.cx.ty.kind(from) else {
+        let TyKind::Adt(d, _) = self.cx.ty.kind(from).clone() else {
             return false;
         };
-        let Some(a) = self.cx.adt(*d) else {
+        let Some(a) = self.cx.adt(d) else {
             return false;
         };
-        a.fields.len() == copied.len()
-            && a.fields.iter().zip(copied).all(|(f, c)| f.name == *c)
+        let names: Vec<String> = a.fields.iter().map(|f| f.name.clone()).collect();
+        names.len() == copied.len()
+            && names.iter().zip(copied).all(|(f, c)| f == c)
             && (slots.iter()).all(|s| match s {
                 // A value boxed as an `any` shows as itself (`boxes_shared`).
                 Slot::Field { from, to, .. } => {
                     from == to
                         || matches!(self.cx.ty.kind(*to), TyKind::Option(t, _) if t == from)
                         || (self.cx.dynamic(*to).is_some() && boxes_shared(self.cx, *from, 0))
+                        || self.members_within(*from, *to)
                 }
                 _ => true,
             })
@@ -392,6 +395,7 @@ impl FnCx<'_, '_> {
                 // (an iterator's `IteratorResult<[any, any]>` as `IteratorResult<any>`).
                 && (self.adapting || boxes_shared(self.cx, from, 0)))
             || any_converts(self.cx, from, to)
+            || self.fits_union_field(from, to)
             // A promise taking the errors of the elements it joined with (`[{ p:
             // Promise.reject(e) }, { p: q }]`, `promise_array`).
             || self.widens_promise(from, to)
@@ -403,6 +407,36 @@ impl FnCx<'_, '_> {
             // parameters: the cast `((...args) => …) as { (): T }` that would make one is
             // refused (#2787). `object_copies` refuses what could tell the copy from the object.
             || self.fn_field_widens(from, to)
+    }
+
+    /// Does a field value of type `from` go into one of a union with that member (`{ s: { t: "c";
+    /// r: number } }` as `{ s: Shape }`, `{ t: "a" }` as `{ t: "a" | "b" }`), which then holds the
+    /// same value? Only in a check that keeps the literal types of an `as const`
+    /// (`crate::body::kept_literals`), which is what such an object is mostly made with: elsewhere
+    /// it would change what the elements of an array and the branches of a conditional convert to.
+    fn fits_union_field(&mut self, from: TyId, to: TyId) -> bool {
+        self.cx.keeps_some_literal() && self.members_within(from, to)
+    }
+
+    /// Are the members of `from`, a union or one type, members of the union `to`?
+    fn members_within(&mut self, from: TyId, to: TyId) -> bool {
+        let (f, t) = (self.cx.ty.core(from), self.cx.ty.core(to));
+        let nothings = match (self.cx.ty.nothing_of(from), self.cx.ty.nothing_of(to)) {
+            (None, _) => true,
+            (Some(_), None) => false,
+            (Some(a), Some(b)) => a.within(b),
+        };
+        let (f, t) = (f.unwrap_or(from), t.unwrap_or(to));
+        let Some(members) = self.cx.union_members(t).filter(|_| nothings) else {
+            return false;
+        };
+        let own = self.cx.union_members(f).unwrap_or_else(|| vec![f]);
+        own.into_iter().all(|o| {
+            members.contains(&o)
+                || members
+                    .iter()
+                    .any(|&m| self.cx.canon(m) == self.cx.canon(o))
+        })
     }
 }
 
