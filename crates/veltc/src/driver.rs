@@ -43,6 +43,7 @@ use sema_stage::{check_loaded, sema_stage};
 use std_load::load_options;
 pub(crate) use std_load::{Served, StdLoad};
 mod warm;
+pub(crate) use units_pay::{apart as rounds_apart, check_starts};
 pub use warm::{compile_for_jit_warm, copy_files};
 pub(crate) mod stamp;
 pub(crate) mod std_cache;

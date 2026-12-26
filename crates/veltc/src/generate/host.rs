@@ -138,7 +138,7 @@ fn executable(
     let mut sess = Session::new();
     sess.generator_build = true;
     let before = velt_build_cache::Cache::host_bytes(&home);
-    let built = stamp::required(|| driver::build(&mut sess, &opts));
+    let built = stamp::required(|| driver::rounds_apart(|| driver::build(&mut sess, &opts)));
     if let Some(cache) = crate::build_cache::cache() {
         cache.host_built(&home, before);
     }
