@@ -106,6 +106,9 @@ macro_rules! with_any_hooks {
             /// `(e, keys, own, fields, from)`: the next part is an object with the keys `keys`, those
             /// that aren't of its type's fields `own` in `from`; the new object's type's are `fields`.
             extra_taken => lang_hooks_extra_keys, "extraTaken", sig((&mut ExtraKeys, &[string], &[string], &[string], &ExtraKeys) -> void), lowered, constructs(ExtraKeys);
+            /// `(r, e, own, have)`: the keys `extra_key_names` gives set in the record `r`, in their
+            /// order: those that aren't of the type to their values.
+            extra_into => lang_hooks_extra_into, "extraInto", sig((&mut Record(string, any), &ExtraKeys, &[string], &[string]) -> void), lowered, constructs(SpreadRecord);
             /// `(e, key)`: whether a key taken gives that field of the new type its value.
             extra_claims => lang_hooks_extra_keys, "extraClaims", sig((&ExtraKeys, &string) -> bool), lowered, constructs(ExtraKeys);
             /// `(e, key)`: that value, which is the field's now.
@@ -114,10 +117,11 @@ macro_rules! with_any_hooks {
             extra_delete => lang_hooks_extra_keys, "extraDelete", sig((&mut ExtraKeys, move string) -> void), lowered, constructs(ExtraKeys);
             /// `(e, own, have)`: all the keys of the object, whose type's fields are named `own`
             /// and which has the fields `have`.
-            extra_key_names => lang_hooks_extra_keys, "extraKeyNames", sig((&ExtraKeys, &[string], &[string]) -> [string]), lowered, constructs(ExtraKeys);
-            /// `(buf, x, depth)`: the members of the object `x`, which keeps such keys, as
-            /// `console.log` shows them.
-            extra_inspect => lang_hooks_extra_keys, "extraInspect", sig((&mut string, &any, u32) -> void), lowered, constructs(ExtraKeys);
+            extra_key_names => lang_hooks_extra_keys, "extraKeyNames", sig((&ExtraKeys, &[string], &[string], bool) -> [string]), lowered, constructs(ExtraKeys);
+            /// `(buf, x, e, own, accessors, depth)`: the members of the object `x`, which keeps the
+            /// keys `e` and whose type's fields are named `own`, as `console.log` shows them: each
+            /// of `accessors` as the text after it.
+            extra_inspect => lang_hooks_extra_keys, "extraInspect", sig((&mut string, &any, &ExtraKeys, &[string], &[string], u32) -> void), lowered, constructs(ExtraKeys);
             /// `(n)`: the text of a number used as a key.
             extra_key_text => lang_hooks_extra_keys, "extraKeyText", sig((f64) -> string), lowered, constructs(ExtraKeys);
             // record_shaped.velt: shaped records (#379 records part 1; `velt_vir`

@@ -1,0 +1,21 @@
+// A closure is known by its number in its function. Where one is removed, a value made before would
+// run another one's code: the program restarts, and a warm reload decides as a cold one. So it does
+// where two change places, and where one goes and another comes after the last.
+class Kept {
+  f: () => string;
+  constructor(f: () => string) {
+    this.f = f;
+  }
+}
+
+function make(n: number): Kept[] {
+  return [new Kept(() => `D ${n}`), new Kept(() => `F ${n}`)];
+}
+
+async function main() {
+  const before = make(1);
+  while (true) {
+    console.log(before.map((k) => k.f()).join(", "));
+    await sleep(20);
+  }
+}

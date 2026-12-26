@@ -385,11 +385,16 @@ freed.* A wrong "external" only keeps garbage; it never frees a live block.
   initialization): freezing marks a block in its header before another task can see it (an
   immortal count), and the trial reads the header with an atomic load and stops at a marked
   block.
-- **Written shared state behind a lock** (the module lock of rt_abi.md "Module state",
-  `Mutex.with`): taking such a lock opens a **lock scope**. An object that joins a set while it
-  is held goes to the scope's set, and that set is collected while the lock is still held, just
-  before it is released. A collection outside the scope stops at a marked block. Not built yet:
-  lock-set classes are not tracked, so a cycle of them stays allocated.
+- **Written shared state behind a lock** (`Mutex.with`, `RwLock.write`, an exclusive `read`): while a task
+  holds such a lock no object joins a set and no collection starts (`cycleLocked`, cycles_due.velt; lowering calls it
+  in a program with tracked classes, where the lock's value has a counted part). What the
+  lock holds is then in no set. An object made in the callback joins none. One the callback takes along
+  is transferred before the lock is taken, which takes it out of its owner's set, and so is the value a
+  lock is made with when it goes into its `shared(...)`. An object behind the lock is only
+  released under it, so it joins none later either. What the callback returns is a copy, which joins
+  outside as any other object. No object in a set refers to one behind the lock, as sema and the
+  transfer let no reference out. So a cycle behind a lock stays allocated when it is dropped there. Not
+  built yet: a set of the lock's own, collected just before the lock is released.
 - **Blocks moved to another task** (spawn arguments, channel messages, promise results): a
   transfer moves a block in place only when its count is 1, and then takes it out of the
   sender's set (its slot emptied, its number cleared); otherwise it deep-copies it, the
@@ -398,8 +403,13 @@ freed.* A wrong "external" only keeps garbage; it never frees a live block.
   the worker's current task (`E_CURRENT`, std/lang/hooks/worker_here.velt) at each cold call and each
   collection, never cached in a thread-local across polls, so it moves with the task. Code
   outside any task uses its worker block's set. On WebAssembly there is one set for the process.
-- **`RwLock` read mode** shares objects between readers with the lock-set bits; a cycle-capable
-  type makes its lock exclusive, so read mode never sees one.
+- **`RwLock` read mode** shares objects between readers with the lock-set bits. An object that a
+  reader makes of a tracked class, and links into a cycle, would be found after the read, when nobody
+  knows that the reader didn't count the lock's objects it holds. In a program where a lock's readers
+  may make one (of a class that can hold what the lock does: velt_vir `boxing/reads_built.rs`), a
+  `read` of that lock is between `cycleLocked` and `cycleUnlocked` too, beside the other readers. So
+  a cycle whose last reference goes in such a `read` stays allocated, one of the task's own objects too
+  if it was in no set yet. No other `read` is changed by the collector.
 
 **A collection** is due when the objects that joined a set since its last collection reach the
 set's threshold: twice what the last collection left, at least 4,096, so a long-lived graph is
@@ -562,12 +572,13 @@ objects was released while shared. These cycles are not freed yet (#3119 step D)
 | a field of an interface type nothing reads, holding an object of a class the program never shares (`im.back = b; b.q = im`) | the class is not counted, so its value is in a box of the interface value's own, which `trace_iface` leaves out; once the program reads the field the class is counted and the cycle is freed |
 | a promise | its frame is not traced |
 | a generator object (`a.g = gen(a)`) | not tracked |
+| objects a `Mutex` or an `RwLock` holds when their cycle is dropped | they are in no set, as another task may change them next |
 | a lock-set or freezable class, one whose objects are a weak map's keys or values, and every class such a one refers to, through others too | its count word carries other marks |
 
 **In std.** The collector is written in std next to the weak core it generalizes
 (`std/lang/hooks/weak*.velt`), not in `velt_rt`. Lowering reaches it through std hooks, as it
 reaches the weak core (`crates/velt_common/src/std_hooks/weak_hooks.rs`): `cycleAdopt(obj, desc)`
-at a release that leaves an object in no set shared, `cycleSafepoint()` at a `new` and at a call that copies its captures, `cycleHold()` and `cycleUnhold()` around code a drop runs,
+at a release that leaves an object in no set shared, `cycleSafepoint()` at a `new` and at a call that copies its captures, `cycleHold()` and `cycleUnhold()` around code a drop runs, `cycleLocked()` and `cycleUnlocked()` around a `with`,
 `cyclesExit()` at exit, `cycleStep()`, `cycleCollectAll()`, `cycleHoldBegins(growth)`, `cycleHoldEnds(hold)`,
 `cycleClock(f)`, `cyclePaused(ns)` and `cycleStat(which)` for `velt/mem`, and
 `cycleTableSet(at, n, slots)` with the program's descriptors; the executor calls the task's end through

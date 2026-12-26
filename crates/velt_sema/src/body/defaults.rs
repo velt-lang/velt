@@ -45,7 +45,8 @@ pub(crate) fn param_defaults(cx: &mut Ctx, d: DefId) {
         }
     }
     cx.defaults_open.push((d, cx.adding));
-    super::recheck::made_once(cx, |cx| check_param_defaults(cx, d));
+    let what = super::recheck::once_done::Once::Params(d);
+    super::recheck::once_done::check(cx, what, |cx| check_param_defaults(cx, d));
     cx.defaults_open.pop();
 }
 
@@ -551,7 +552,11 @@ pub(crate) fn untyped_param(cx: &mut Ctx, module: usize, e: &ast::Expr) -> TyId 
     }
 }
 
-pub(super) fn iface_defaults(cx: &mut Ctx, from: u32) {
+/// The defaults of the interfaces' methods, of the definitions from `from` on: the `undefined` of
+/// each parameter a call may leave out (`from?: usize`). Right after the definitions are
+/// collected: from then on any step may check a body for its result (a field's inferred type, a
+/// decorator, a module constant, a class's field), and a call in it through an interface needs them.
+pub(crate) fn iface_defaults(cx: &mut Ctx, from: u32) {
     let ifaces: Vec<DefId> = (from..cx.info.len() as u32)
         .map(DefId)
         .filter(|d| cx.iface(*d).is_some_and(|i| i.decl.is_some()))

@@ -1,0 +1,95 @@
+// What the messages of lang/errors/changed_capture_advice.velt advise, written out: each compiles
+// and the task's change is seen here.
+class Shared {
+  count = shared(new Mutex({ value: 0 }));
+  async start(): Promise<void> {
+    await spawn(async () => {
+      this.count.with((v) => {
+        v.value += 1;
+      });
+    });
+  }
+}
+
+class Counter {
+  n = 0;
+}
+
+async function run(c: shared<Mutex<Counter>>, list: shared<Mutex<number[]>>): Promise<void> {
+  await spawn(async () => {
+    c.with((v) => {
+      v.n += 1;
+    });
+    list.with((v) => {
+      v.push(1);
+    });
+  });
+}
+
+async function count(n: number, text: string): Promise<void> {
+  const held = shared(new Mutex({ n, text }));
+  await spawn(async () => {
+    held.with((v) => {
+      v.n = v.n + 1;
+      v.text = v.text + "x";
+    });
+  });
+  console.log(held.with((v) => v.n), held.with((v) => v.text));
+}
+
+async function replaced<T>(c: Counter, list: T[], one: T): Promise<void> {
+  const held = shared(new Mutex({ c, list }));
+  await spawn(async () => {
+    held.with((v) => {
+      v.c = new Counter();
+      v.c.n = 7;
+      v.list.push(one);
+    });
+  });
+  console.log(held.with((v) => v.c.n), held.with((v) => v.list.length));
+}
+
+class Box<T> {
+  held: T | null = null;
+  put(v: T): void {
+    this.held = v;
+  }
+}
+
+async function main(): Promise<void> {
+  const s = new Shared();
+  await s.start();
+  console.log(s.count.with((v) => v.value));
+
+  const c = shared(new Mutex(new Counter()));
+  const list = shared(new Mutex<number[]>([]));
+  await run(c, list);
+  console.log(c.with((v) => v.n), list.with((v) => v.length));
+
+  await count(2, "a");
+
+  const k = shared(0);
+  const last = shared(new Mutex({ value: "" }));
+  await spawn(async () => {
+    k.add(1);
+    last.with((v) => {
+      v.value = "b";
+    });
+  });
+  console.log(k.get(), last.with((v) => v.value));
+
+  await replaced(new Counter(), [1], 2);
+  const box = shared(new Mutex(new Box<number>()));
+  const other = shared(new Mutex({ value: new Counter() }));
+  await spawn(async () => {
+    box.with((v) => {
+      v.put(3);
+    });
+    other.with((v) => {
+      v.value = new Counter();
+      v.value.n = 4;
+    });
+  });
+  console.log(box.with((v) => v.held), other.with((v) => v.value.n));
+}
+await main();

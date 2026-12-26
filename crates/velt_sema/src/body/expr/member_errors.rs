@@ -42,6 +42,9 @@ impl FnCx<'_, '_> {
         if let Some(note) = self.narrowing_note(t) {
             d = d.with_note(note);
             self.cx.ask_told_apart(t);
+            // `E | Own` whose `E` is an error-set variable is one while its set isn't known: with
+            // the sets written in, the program is checked again, where it may be `Own`.
+            self.cx.fn_sites.var_sets.unsupported |= self.cx.mentions_err_var(t);
         }
         if matches!(self.cx.ty.kind(t), hir::TyKind::Op(hir::TyOp::Intersect, _)) {
             d = d.with_note(

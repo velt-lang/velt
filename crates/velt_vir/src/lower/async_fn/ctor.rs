@@ -143,10 +143,25 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if lw.copies_captures(def) {
             lw.cycle_safepoint_copying();
         }
+        // Called for a task: a capture and an argument that reach one object or function get one
+        // copy of it, the transfer's that made this environment and the arguments (#7291).
+        let given = match env {
+            Some(env)
+                if lw.copied_captures(def) > 0 && lw.has_xfer() && lw.captures_meet_args(def) =>
+            {
+                Some(lw.xfer_parked_for(Operand::Copy(Place::local(env))))
+            }
+            _ => None,
+        };
+        if let (Some(given), Some(env)) = (&given, env) {
+            let env = Operand::Copy(Place::local(env));
+            lw.when_given(given, |lw| lw.park_transfer(env, false));
+        }
         // Two captures that reach one object get one copy of it (#6555).
         let as_one = lw.copied_captures(def) > 1;
         if as_one {
-            lw.xfer_begin();
+            let fns = lw.value_captures(def).iter().any(|c| lw.cx.reaches_fn(c.2));
+            lw.xfer_begin_here(fns);
         }
         let mut vals = vec![];
         for (k, (p, inc)) in f.params.iter().zip(incoming).enumerate() {
@@ -167,9 +182,22 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if as_one {
             lw.xfer_end();
         }
+        if let (Some(given), Some(env)) = (&given, env) {
+            let env = Operand::Copy(Place::local(env));
+            lw.when_given(given, |lw| lw.park_transfer(env, true));
+        }
         let s = lw.temp(Ty::Agg(info.state));
         lw.init_state(&info, &Place::local(s), vals, false);
         (lw, params, info, s, out)
+    }
+
+    /// `f`, where the condition `given` holds.
+    fn when_given(&mut self, given: &Operand, f: impl FnOnce(&mut Self)) {
+        let next = self.new_block();
+        self.when(given.clone(), next);
+        f(self);
+        self.goto(next);
+        self.switch_to(next);
     }
 
     /// Does a call of async closure `def` copy an object it captured ([`take_capture`](Self::take_capture)'s

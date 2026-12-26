@@ -1,0 +1,28 @@
+fn cos_dnrcyg(x: f32) -> f32 {
+  return x + 0.25f;
+}
+
+fn glow_9kdbvp(x: f32) -> f32 {
+  return exp(-x) * cos_dnrcyg(x);
+}
+
+fn sign_8rphy8(x: f32) -> f32 {
+  return x * 3.0f;
+}
+
+fn pixel_tg7cyq(at: vec2<f32>) -> vec4<f32> {
+  return vec4<f32>(min(at.x, 4.0f), max(at.y, 0.5f), glow_9kdbvp(at.x), sign_8rphy8(at.y));
+}
+
+fn waves_ygd5zv(i: u32) {
+  let a: f32 = waves_ygd5zv_x[i];
+  waves_ygd5zv_y[i] = sin(a) + cos(a) + tan(a) + sinh(a) + cosh(a) + tanh(a);
+  waves_ygd5zv_y[i] += exp(a) + log(a) + log2(a) + sign(a) + min(min(a, 2.0f), 1.0f);
+}
+
+fn bits_vap096(i: u32) {
+  let t: u32 = i;
+  bits_vap096_n[t] = u32(i32(bits_vap096_n[t]) << 1u);
+  bits_vap096_s[i] = bits_vap096_s[i] << 2u;
+}
+

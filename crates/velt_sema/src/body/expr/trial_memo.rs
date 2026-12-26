@@ -121,12 +121,6 @@ impl FnCx<'_, '_> {
         self.remembered_trial(e, none, |lw| lw.expr(e, None, Want::Borrow).ty)
     }
 
-    /// What [`Self::remembered_type`] answered for `e` here, if it was asked and had no errors.
-    pub(super) fn trial_answer(&mut self, e: &ast::Expr) -> Option<TyId> {
-        let key = (e.span, self.cx.ty.error, self.named_local_types(e));
-        self.trial_answers.get(&key).copied().flatten()
-    }
-
     /// Arrow `e` checked inside a remembered trial: its type when it was checked there with the
     /// same inputs and no errors. What is returned then is only a typed placeholder, which the
     /// trial's rollback drops with everything else.

@@ -1,0 +1,67 @@
+// check: no leaks
+// `?.` skips where `== null` is true (#7383): a `JsonValue` that holds JSON's `null` is `null` there
+// too, typed as itself, nullable or as `any`, in the middle of a chain, and what comes after it isn't
+// evaluated. Any other value, also `0`, `""` and `false`, is read.
+const doc = JSON.parseValue(
+  '{"nil":null,"zero":0,"empty":"","no":false,"o":{"k":{"n":1,"nil":null}},"l":[null,7]}',
+);
+const names = ["nil", "zero", "empty", "no", "o", "l", "missing"];
+const asked: string[] = [];
+
+function key(k: string): string {
+  asked.push(k);
+  return k;
+}
+
+function itself(v: JsonValue): boolean | string {
+  return v?.isBool() ?? "skipped";
+}
+
+function orNull(v: JsonValue | null): boolean | string {
+  return v?.isBool() ?? "skipped";
+}
+
+function orUndefined(v?: JsonValue): boolean | string {
+  return v?.isBool() ?? "skipped";
+}
+
+function asAny(v: any): boolean | string {
+  return v?.toString() === undefined ? "skipped" : "read";
+}
+
+for (const n of names) {
+  const v = doc.get(n);
+  const none = v === null;
+  console.log(n, none, v == null, orNull(v), orUndefined(v ?? undefined), asAny(v));
+  if (v !== null) {
+    // Tested: read without `?.`.
+    console.log(" ", itself(v), v.isBool(), v?.isBool());
+  }
+}
+
+// One of a union's members.
+function text(v: JsonValue | string): string {
+  return `${v == null} ${v ?? "none"} ${v?.toString() ?? "skipped"}`;
+}
+
+function textOrNull(v: JsonValue | string | null): string {
+  return `${v == null} ${v ?? "none"} ${v?.toString() ?? "skipped"}`;
+}
+const asserted = doc.get("nil")!;
+console.log(text(asserted), text("s"), text(doc.get("zero")!));
+console.log(textOrNull(asserted), textOrNull(null), textOrNull("s"), textOrNull(doc.get("no")));
+
+// In a chain, and what a skipped link's arguments do.
+console.log(doc.get("o")?.get("k")?.get("n")?.asNumber());
+console.log(doc.get("o")?.get("k")?.get(key("nil"))?.get(key("not asked"))?.asNumber());
+console.log(doc.get("nil")?.get(key("nor this"))?.get("n") === undefined, asked.join());
+console.log(doc.get("l")?.at(0)?.asNumber() ?? "none", doc.get("l")?.at(1)?.asNumber() ?? "none");
+
+// A field of a parsed type, and a value kept in a variable: the same object is changed.
+type Row = { v: JsonValue; w?: JsonValue; x: JsonValue | null };
+for (const r of JSON.parse<Row[]>('[{"v":null,"w":null,"x":null},{"v":1,"x":{"a":2}},{"v":{},"w":0,"x":3}]')) {
+  console.log(r.v?.isBool(), r.w?.isBool(), r.x?.isBool(), r.x?.get("a")?.asNumber());
+}
+const held = JSON.parseValue("{}");
+held?.set("a", JSON.parseValue("5"));
+console.log(held.get("a")?.asNumber(), held?.has("a"), held?.has("b"));

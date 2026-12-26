@@ -1,0 +1,22 @@
+// A JSX runtime whose elements are a tag and a record of props: nothing else of theirs is an `any`.
+import type { VNode as V } from "./jsx-runtime";
+
+declare global {
+  namespace JSX {
+    type Element = V;
+
+    interface IntrinsicElements {
+      box: { label?: string; tone?: string };
+    }
+  }
+}
+
+export type VNode = { type: string; props: Record<string, any> };
+
+export function jsx(type: string, props: Record<string, any>, key?: string): VNode {
+  return { type, props };
+}
+
+export function jsxs(type: string, props: Record<string, any>, key?: string): VNode {
+  return { type, props };
+}

@@ -172,12 +172,23 @@ export function schedCurrentWorker(): u64 {
  * A lazy boxed promise of the initial state at `state` (on any thread: a C
  * library's thread's start hands it to worker 0, sched_foreign.velt). Inlined: it is every async
  * call's entry point, and a program split into codegen units keeps it inlined into a large `main`
- * only so (#3097).
+ * only so (#3097). `align`: the state's alignment, which every allocation has; the bits from 32 on
+ * are 1 where the promise awaits others that the task making it runs
+ * (sched_node_transfer.velt `schedPromiseStays`).
  */
 @inline("always")
 export function schedBox(poll: usize, drop: usize, state: usize, size: u64, align: u64): usize {
   exec();
-  return node.boxed(poll, drop, state, size, fnAddress(node.nodePoll), fnAddress(node.nodeDrop));
+  const stays = (align >> 32) as usize;
+  return node.boxed(
+    poll,
+    drop,
+    state,
+    size,
+    stays,
+    fnAddress(node.nodePoll),
+    fnAddress(node.nodeDrop),
+  );
 }
 
 /** `velt_sched_task_id`: the id of the task being polled, 0 outside a task (sched_id.velt). */

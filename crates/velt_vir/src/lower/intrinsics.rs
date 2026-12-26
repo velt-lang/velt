@@ -385,7 +385,7 @@ impl FnLower<'_, '_> {
                 };
                 let mut p = self.operand_addr(v, STR);
                 let tracked = self.panic_loc() == Some(super::srcloc::ARG_LOC);
-                if tracked || !self.panic_suffix().is_empty() {
+                if !self.names_place() && (tracked || !self.panic_suffix().is_empty()) {
                     // The process ends right after: the concatenation is never freed.
                     let at = self.panic_at();
                     let str_ty = self.cx.str_ty();
@@ -427,8 +427,9 @@ impl FnLower<'_, '_> {
                 let v = self.expr(a);
                 let t = self.sub(a.ty);
                 // A value that may hold a cycle is copied as a transfer copies it: an object
-                // reached twice once, a cycle as a cycle (#508).
-                let c = match self.cx.may_cycle(t) {
+                // reached twice once, a cycle as a cycle (#508). A function may have captured the
+                // object that holds it (an arrow in a class field, clone_ring.rs).
+                let c = match self.cx.may_cycle(t) || self.cx.clone_rings(t) {
                     true => self.clone_keeping_identity(v, t),
                     false => self.clone_value(v, t),
                 };
@@ -608,6 +609,7 @@ impl FnLower<'_, '_> {
             }
             (I::KeepsKeys, [x]) => self.keeps_keys(x),
             (I::SpreadClaims, [x, fields @ ..]) => self.spread_claims_after(x, fields),
+            (I::SpreadExtra, [r, x]) => self.spread_into_record(r, x),
             (I::KeptKey, [x, k, rest @ ..]) => self.kept_key(x, k, rest.first()),
             (I::AnyIsArray, [a]) => self.any_is_array(a),
             (I::AnyKeys, [o]) => self.any_keys(o, ty),

@@ -148,7 +148,7 @@ pub(crate) struct Live {
     pub(super) units: bool,
     /// The names of the `noteStdUse(name)` calls in live code: std's `if (stdUsed(name) …)`
     /// blocks are walked from then on ([`walk::std_guard`]).
-    std_noted: FxHashSet<String>,
+    pub(super) std_noted: FxHashSet<String>,
     /// Live definitions with such a block whose name isn't noted yet, walked again once it is.
     std_guarded: Vec<(String, DefId)>,
     /// Live code may hold an overload set as an `any`, and the definitions walked without the
@@ -440,6 +440,7 @@ fn walk_set(cx: &mut Ctx) {
                 pending.push(d);
                 continue;
             }
+            crate::body::recheck::once_done::no_orphans(cx, d, &w.refs[refs..]);
             crate::std_known::leave_out(cx, d, &mut w.refs, refs);
             roots::forget_own_atomic(cx, d, &mut w.types, start.0);
             super::hook_stubs::demand_hook_calls(cx, d);

@@ -1,0 +1,44 @@
+// A function whose promise never settles, a member of an object given to a parameter of a generic
+// interface type: the type parameter is what another argument or member gives, else `never`
+// (#7145: the check ended in a stack overflow).
+interface Src<T> { next(): Promise<T> }
+interface Pair<T> { a(): Promise<T>; b(): Promise<T> }
+interface Mixed<T> { next(): Promise<T>; id: number; map?(x: T): string }
+interface Plain<T> { get(): T; name: string }
+interface Fns<T> { make(): () => Promise<T> }
+interface Lists<T> { all(): Promise<T>[] }
+
+function nev(): Promise<never> { return new Promise<never>(() => {}); }
+function fail(): never { throw new Error("failed"); }
+
+function take<T>(s: Src<T>): string { return typeof s.next; }
+function withValue<T>(s: Src<T>, d: T): T { return d; }
+function valueFirst<T>(d: T, s: Src<T>): T { return d; }
+function pair<T>(p: Pair<T>): string { return typeof p.a + typeof p.b; }
+function mixed<T>(m: Mixed<T>): number { return m.id; }
+function dflt<T = string>(s: Src<T>): string { return typeof s; }
+function bound<T extends { n: number }>(s: Src<T>): string { return typeof s; }
+function maybe<T>(s: Src<T> | null): string { return s === null ? "null" : typeof s.next; }
+function plain<T>(p: Plain<T>): string { return p.name; }
+function fns<T>(f: Fns<T>): string { return typeof f.make(); }
+function lists<T>(f: Lists<T>): number { return f.all().length; }
+
+function main() {
+  console.log(take({ next: () => nev() }));
+  console.log(take({ next: () => new Promise<never>(() => {}) }));
+  console.log(take({ next: nev }));
+  console.log(take({ next() { return nev(); } }));
+  console.log(withValue({ next: () => nev() }, 5));
+  console.log(valueFirst("v", { next: () => nev() }));
+  console.log(pair({ a: () => nev(), b: () => Promise.resolve(1) }));
+  console.log(pair({ a: () => Promise.resolve("x"), b: () => nev() }));
+  console.log(pair({ a: () => nev(), b: () => nev() }));
+  console.log(mixed({ next: () => nev(), id: 3 }));
+  console.log(dflt({ next: () => nev() }));
+  console.log(bound({ next: () => nev() }));
+  console.log(maybe({ next: () => nev() }));
+  console.log(plain({ get: () => fail(), name: "p" }));
+  console.log(fns({ make: () => () => nev() }));
+  console.log(lists({ all: () => [nev(), nev()] }));
+}
+main();

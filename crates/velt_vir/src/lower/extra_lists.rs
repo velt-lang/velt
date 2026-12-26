@@ -29,6 +29,11 @@ impl FnLower<'_, '_> {
         if self.cx.extras_slot(t).is_none() {
             return no;
         }
+        // An instance of a class that others extend has the field where its own class has it: the
+        // `any` it converts to tells.
+        if matches!(self.cx.kind(t), TyKind::Adt(d, _) if self.cx.has_subclasses(d)) {
+            return Operand::Const(Const::Bool(true), Ty::Bool);
+        }
         let v = self.expr(x);
         if self.dead() {
             return no;
@@ -136,25 +141,56 @@ impl FnLower<'_, '_> {
         self.branch(has, all, own);
         self.switch_to(all);
         self.push_text(buf, open);
-        let x = self.as_any(vp, ty);
-        let xa = self.addr(x.clone());
-        let any = self.cx.any_ty();
-        self.push_scope(ScopeKind::Block);
-        hooks::extra_inspect(
-            self,
-            Construct::ExtraKeys,
-            ty::Str::arg(buf.clone()),
-            ty::Any::arg(xa),
-            ty::U32::arg(child.clone()),
-        )
-        .emit(self);
-        self.pop_scope();
-        self.drop_glue(x, any);
+        if let Some(ep) = self.extras_place(vp, ty) {
+            let e = Operand::Copy(Place::local(self.copy_to_temp(Operand::Copy(ep), Ty::Ptr)));
+            self.extras_source(e.clone(), done, |lw, held, _| {
+                let made = lw.source_keys(&held);
+                lw.inspect_all(buf, (vp, ty), Operand::Copy(made.clone()), child);
+                if let Some(t) = lw.cx.extras_ty() {
+                    lw.drop_glue(made, t);
+                }
+            });
+            self.inspect_all(buf, (vp, ty), e, child);
+        }
         self.goto(done);
         self.switch_to(own);
         rest(self);
         self.goto(done);
         self.switch_to(done);
+    }
+
+    /// [`Self::format_extras`] of an object that keeps the keys `e` its type lacks.
+    fn inspect_all(
+        &mut self,
+        buf: &Operand,
+        (vp, ty): (&Place, TyId),
+        e: Operand,
+        child: &Operand,
+    ) {
+        self.push_scope(ScopeKind::Block);
+        let x = self.as_any(vp, ty);
+        let xa = self.addr(x.clone());
+        let (any, str_) = (self.cx.any_ty(), self.cx.str_ty());
+        let sa = self.cx.intern(TyKind::Array(str_));
+        let names = self.own_names(ty);
+        let own = self.array_arg(&names, sa);
+        let shown = self.shown_accessors(ty);
+        let shown = self.name_array(&shown);
+        let shown = self.array_arg(&shown, sa);
+        hooks::extra_inspect(
+            self,
+            Construct::ExtraKeys,
+            ty::Str::arg(buf.clone()),
+            ty::Any::arg(xa),
+            ty::ExtraKeys::arg(e),
+            ty::Array::<ty::Str>::arg(own),
+            ty::Array::<ty::Str>::arg(shown),
+            ty::U32::arg(child.clone()),
+        )
+        .emit(self);
+        // The scope drops the names.
+        self.drop_glue(x, any);
+        self.pop_scope();
     }
 
     /// In the `AnyReflect` slot body of object type `ty`: `op` answered for an object at `data`
@@ -178,8 +214,15 @@ impl FnLower<'_, '_> {
         self.switch_to(all);
         let str_ = self.cx.str_ty();
         let sa = self.cx.intern(TyKind::Array(str_));
-        let names = self.field_keys(Some(data), &vp, ty, d, 0);
-        self.extras_list(&vp, ty, &names);
+        // As `Object.keys` lists them: of an error, its own properties only.
+        let names = match self.cx.error_keys(d) {
+            Some(keys) => self.error_field_keys(&vp, ty, d, &keys),
+            None => {
+                let of_std = self.std_base_fields(d);
+                self.field_keys(Some(data), &vp, ty, d, of_std)
+            }
+        };
+        self.extras_list(&vp, ty, &names, false);
         let arr = self.content(&names, sa);
         let len = Operand::Copy(proj(&arr, Proj::Field(1)));
         let len = self.rvalue_temp(Ty::U64, Rvalue::Use(len));

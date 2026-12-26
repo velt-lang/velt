@@ -104,6 +104,12 @@ macro_rules! with_weak_hooks {
                 constructs(Cycles);
             cycle_unhold => lang_hooks_cycles_due, "cycleUnhold", sig(() -> void), lowered,
                 constructs(Cycles);
+            /// Around a `with` of a lock that may hold a tracked object: what is released meanwhile
+            /// joins no set.
+            cycle_locked => lang_hooks_cycles_due, "cycleLocked", sig(() -> void), lowered,
+                constructs(Cycles);
+            cycle_unlocked => lang_hooks_cycles_due, "cycleUnlocked", sig(() -> void), lowered,
+                constructs(Cycles);
             // fn_props.velt: the properties of function values (#924, #2196; rt_abi.md
             // "Function properties"), keyed by the function's environment (`env`), in a
             // program that writes through `any` (velt_vir `any_fn_props.rs`).
