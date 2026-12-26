@@ -1,0 +1,36 @@
+// A class over `Set` holds a function that the `Set<number>` it is given as doesn't show.
+class Bag extends Set<number> {
+  run: () => Promise<void>;
+  constructor(f: () => Promise<void>) {
+    super();
+    this.run = f;
+  }
+}
+
+function put(o: any, k: string, v: any): void {
+  o[k] = v;
+}
+
+async function work(x: Set<number>): Promise<void> {
+  console.log(x.size);
+}
+
+async function send(x: Set<number>): Promise<void> {
+  put(x, "n", 1);
+  await spawn(work(x));
+}
+
+async function main(): Promise<void> {
+  let n = 0;
+  const job = async (): Promise<void> => {
+    n += 1;
+  };
+  const kept: any = {};
+  put(kept, "job", new Bag(job));
+  const it: Set<number> = new Bag(job);
+  await send(it);
+  await job();
+  console.log(n);
+}
+
+await main();

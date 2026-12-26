@@ -1,0 +1,1 @@
+spawn_set_subclass_closure.velt:26:5: error: this async closure modifies captured `n`, so it must stay on the task that created it
