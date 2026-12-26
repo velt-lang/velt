@@ -734,6 +734,13 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// `test`, a temporary, is hardly ever true (`LocalDecl::rare`).
+    pub(super) fn rarely(&mut self, test: &Operand) {
+        if let Operand::Copy(p) = test {
+            self.locals[p.local.0 as usize].rare = true;
+        }
+    }
+
     /// After a call to a throwing function: route an error to the handler, else yield the Ok
     /// payload as an owned temporary.
     pub(super) fn check_result(&mut self, res: vir::Local, ret: TyId, err: TyId) -> Operand {
@@ -747,6 +754,7 @@ impl FnLower<'_, '_> {
             Ty::Bool,
             Rvalue::Binary(vir::BinOp::Ne, tag, super::cint(0, Ty::U8)),
         );
+        self.rarely(&is_err);
         let err_bb = self.new_block();
         let ok_bb = self.new_block();
         self.branch(is_err, err_bb, ok_bb);

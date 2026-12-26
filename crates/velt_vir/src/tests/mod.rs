@@ -69,6 +69,7 @@ mod numeric;
 mod param_attrs;
 mod pattern_parts;
 mod proxy_field_routes;
+mod rare_errors;
 mod rc_inline;
 mod read_own_called;
 mod reads_built;

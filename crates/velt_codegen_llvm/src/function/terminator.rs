@@ -47,8 +47,20 @@ impl Emitter<'_> {
         }
         let (then, els) = (self.block(then)?, self.block(els)?);
         let bit = self.inst(format_args!("icmp ne i8 {c}, 0"));
-        self.line(format_args!("br i1 {bit}, label {then}, label {els}"));
+        let weights = match self.is_rare(cond) {
+            true => ", !prof !{!\"branch_weights\", i32 1, i32 2000}",
+            false => "",
+        };
+        self.line(format_args!(
+            "br i1 {bit}, label {then}, label {els}{weights}"
+        ));
         Ok(())
+    }
+
+    /// Is `cond` a test that is hardly ever true (`LocalDecl::rare`)?
+    fn is_rare(&self, cond: &Operand) -> bool {
+        matches!(cond, Operand::Copy(p) if p.proj.is_empty()
+            && self.function.locals[p.local.0 as usize].rare)
     }
 
     fn switch(
