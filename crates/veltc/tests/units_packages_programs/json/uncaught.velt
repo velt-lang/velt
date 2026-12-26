@@ -1,0 +1,14 @@
+import { k } from "lib";
+
+class C {
+  constructor(private n: number) {}
+  toJSON(): number {
+    if (this.n > 1) {
+      throw new Error("over " + this.n);
+    }
+    return this.n;
+  }
+}
+
+console.log(k(new C(1)));
+console.log(k(new C(2)));

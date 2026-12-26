@@ -513,6 +513,15 @@ fn a_package_s_field_without_a_written_type_has_the_one_it_is_given() {
     check_programs("fields", &[("read", why), ("given", why)]);
 }
 
+/// A package's generic functions write what they are given as JSON: a `toJSON` or a getter of the
+/// program's that throws is caught where the function is called, as in Node, with the package's bodies
+/// from the unit. The functions were checked before there was such a type, so each says it asked.
+#[test]
+fn what_a_program_s_objects_throw_as_json_leaves_a_package_s_function() {
+    let names = ["classes", "getters", "quiet", "uncaught"];
+    check_programs("json", &names.map(|n| (n, None)));
+}
+
 /// Object types that a package and the program both have, where the program's objects have more
 /// properties: none is lost, and what is refused whole is refused by units.
 #[test]
