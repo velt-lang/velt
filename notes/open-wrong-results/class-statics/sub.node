@@ -1,0 +1,37 @@
+A own length,name,prototype,st,g,c
+A keys c
+A in c
+A c true true
+A st true true
+A g true true
+A d false false
+A own false false
+A override false false
+B own length,name,prototype
+B keys 
+B in c
+B c false true
+B st false true
+B g false true
+B d false false
+B own false false
+B override false false
+C own length,name,prototype,own,d,c
+C keys d,c
+C in d,c
+C c true true
+C st false true
+C g false true
+C d true true
+C own true true
+C override false false
+D own length,name,prototype,st,override
+D keys override
+D in override,d,c
+D c false true
+D st true true
+D g false true
+D d false true
+D own false true
+D override true true
+rc 0

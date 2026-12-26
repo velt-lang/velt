@@ -1,0 +1,17 @@
+B own length,name,prototype,c,nw
+B keys c,nw
+B in c,nw
+B c true true
+B nw true true
+B st false true
+A own length,name,prototype,st,c
+A keys c
+A in c
+A c true true
+A nw false false
+1 9
+A own length,name,prototype,st,c
+A keys c
+A in c
+A st true true
+rc 0

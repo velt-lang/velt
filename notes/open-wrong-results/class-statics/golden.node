@@ -1,0 +1,22 @@
+make true false
+made true false
+last true false
+count true false
+#hidden false false
+name true true
+none false false
+ false false
+true true
+false false
+length,name,prototype,make,last,count,made
+length,name,prototype,unit,sides
+length,name,prototype
+shape: made=3
+square: sides=4 made=3
+tile: sides=4 made=3
+square: sides=4 extra=5 made=3
+plain: a=1 b=2
+own sides
+own extra
+function: note=x false
+rc 0

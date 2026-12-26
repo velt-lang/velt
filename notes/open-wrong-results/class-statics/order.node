@@ -1,0 +1,11 @@
+A own 2,10,length,name,prototype,m2,m1,acc,z,a
+A keys 2,10,z,a
+A in 2,10,z,a
+A z true true
+A m2 true true
+A own 1,2,10,length,name,prototype,m2,m1,acc,z,a,later
+A keys 1,2,10,z,a,later
+A in 1,2,10,z,a,later
+A later true true
+A 1 true true
+rc 0

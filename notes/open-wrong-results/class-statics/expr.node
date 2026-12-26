@@ -1,0 +1,16 @@
+K own length,name,prototype,m,c
+K keys c
+K in c
+K c true true
+K m true true
+L own length,name,prototype,d
+L keys d
+L in d,c
+L c false true
+L m false true
+L d true true
+En own 1,2,X,Y
+En keys 1,2,X,Y
+En in 1,2,X,Y
+En X true true
+rc 0

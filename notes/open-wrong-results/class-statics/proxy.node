@@ -1,0 +1,13 @@
+P own length,name,prototype,e
+P keys e
+P in e,c
+P c false true
+P st false true
+P e true true
+B own length,name,prototype,e
+B keys e
+B in e,c
+B c false true
+B st false true
+B e true true
+rc 0

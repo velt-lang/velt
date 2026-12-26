@@ -1,0 +1,19 @@
+A own length,name,prototype
+A keys 
+A in 
+A name true true
+A x false false
+A m false false
+B own length,name,prototype
+B keys 
+B in 
+B name true true
+S own length,name,prototype,code
+S keys code
+S in code,stackTraceLimit
+S code true true
+S name true true
+S captureStackTrace false true
+f 0 true true
+g 0 true true
+rc 0

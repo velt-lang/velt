@@ -1,0 +1,31 @@
+A own length,name,prototype,y,x
+A keys name,x
+A in name,x
+A name true true
+A length true true
+A x true true
+B own length,name,prototype,x
+B keys length,x
+B in length,x
+B name true true
+B length true true
+B x true true
+C own length,name,prototype,z
+C keys z
+C in z
+C name true true
+C length true true
+C x false false
+D own length,name,prototype,q
+D keys q
+D in q
+D name true true
+D length true true
+D x false false
+E own length,name,prototype,w
+E keys w
+E in w,x
+E name true true
+E length true true
+E x false true
+rc 0
