@@ -36,6 +36,7 @@ impl FnLower<'_, '_> {
         let copied: Vec<(u32, hir::DefId)> = (slots.into_iter().enumerate())
             .map(|(i, d)| (i as u32, d))
             .filter(|&(i, d)| lw.cx.weak_global(d).is_none() && !lw.cx.process_slot(i))
+            .filter(|&(i, _)| !lw.cx.left_out(i))
             .collect();
         lw.drop_copied(dst.clone(), src.clone(), n.clone(), &copied);
         lw.own_fn_values();
