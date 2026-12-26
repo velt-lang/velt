@@ -45,7 +45,8 @@ pub(crate) fn param_defaults(cx: &mut Ctx, d: DefId) {
         }
     }
     cx.defaults_open.push((d, cx.adding));
-    super::recheck::made_once(cx, |cx| check_param_defaults(cx, d));
+    let what = super::recheck::once_done::Once::Params(d);
+    super::recheck::once_done::check(cx, what, |cx| check_param_defaults(cx, d));
     cx.defaults_open.pop();
 }
 

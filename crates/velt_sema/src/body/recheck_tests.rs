@@ -20,6 +20,7 @@ fn lens(completed: usize) -> Lens {
         reported: 0,
         completed,
         globals_done: 0,
+        once_done: 0,
         kept: 0,
         class_values: 0,
         defs: 0,
