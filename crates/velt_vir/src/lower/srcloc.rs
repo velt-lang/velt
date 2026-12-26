@@ -55,13 +55,27 @@ pub(super) struct LocMap {
     std_files: Vec<bool>,
 }
 
-/// The byte offset of the start of each line of `text`.
+/// The byte offset of the start of each line of `text`. Eight bytes at a time: a searcher that starts
+/// again at every line costs more than the short lines it finds, and one byte at a time is slow in a
+/// large generated file (a table, #3457).
 fn line_starts_of(text: &str) -> Vec<u32> {
-    // `match_indices` of a `char` searches with memchr: a large generated file (a table, #3457)
-    // costs a fraction of a byte-at-a-time scan.
-    std::iter::once(0)
-        .chain(text.match_indices('\n').map(|(i, _)| i as u32 + 1))
-        .collect()
+    const LOW: u64 = u64::from_le_bytes([0x7f; 8]);
+    const ENDS: u64 = u64::from_le_bytes([b'\n'; 8]);
+    let mut out = vec![0];
+    let (words, rest) = text.as_bytes().as_chunks::<8>();
+    for (i, w) in words.iter().enumerate() {
+        // The high bit of each byte that is a line end, and no other bit.
+        let x = u64::from_le_bytes(*w) ^ ENDS;
+        let mut found = !(((x & LOW) + LOW) | x | LOW);
+        while found != 0 {
+            out.push((i * 8) as u32 + found.trailing_zeros() / 8 + 1);
+            found &= found - 1;
+        }
+    }
+    let at = text.len() - rest.len();
+    let last = rest.iter().enumerate().filter(|(_, b)| **b == b'\n');
+    out.extend(last.map(|(i, _)| (at + i) as u32 + 1));
+    out
 }
 
 /// Where the source map holds the code generated for std's modules (veltc `GENERATED_DIR`).
@@ -375,6 +389,24 @@ impl FnLower<'_, '_> {
 mod tests {
     use super::*;
     use velt_common::FileId;
+
+    /// Every text of up to nine of these: line ends beside each other, across the words the search
+    /// takes, and bytes one bit from a line end (`\u{8a}` holds 0x8a, a vertical tab is 0x0b).
+    #[test]
+    fn every_line_end_is_found() {
+        let parts = ["\n", "a", "\u{8a}", "\u{b}\r"];
+        let mut texts = vec![String::new()];
+        for _ in 0..9 {
+            let longer = |t: &String| parts.map(|p| format!("{t}{p}"));
+            texts = texts.iter().flat_map(longer).collect();
+            for t in &texts {
+                let want = std::iter::once(0)
+                    .chain(t.match_indices('\n').map(|(i, _)| i as u32 + 1))
+                    .collect::<Vec<_>>();
+                assert_eq!(line_starts_of(t), want, "{t:?}");
+            }
+        }
+    }
 
     /// A file has one text whichever way its path is written: Windows' says what a kept function
     /// asked about it (`Cx::path_shown`) as the build that kept it did.

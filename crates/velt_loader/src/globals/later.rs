@@ -9,7 +9,7 @@ use velt_syntax::ast;
 
 use super::{Global, Words};
 
-/// The globals not loaded ([`crate::Loaded::later`]), a conditional one where its std module is.
+/// The globals the program doesn't load ([`crate::Loaded::later`]), a conditional one where its std module is.
 #[derive(Clone, Default)]
 pub struct LaterGlobals(Vec<Later>);
 
@@ -32,7 +32,9 @@ impl LaterGlobals {
         if !modules.iter().any(|m| !m.is_std && generates(&m.ast)) {
             return LaterGlobals::default();
         }
-        let loaded = |path: &str| modules.iter().any(|m| m.is_std && m.path == path);
+        // One loaded with all of std isn't the program's ([`velt_sema::SourceModule::extra`]).
+        let of_program = |m: &velt_sema::SourceModule| m.is_std && !m.extra;
+        let loaded = |path: &str| modules.iter().any(|m| of_program(m) && m.path == path);
         let later = globals.into_iter().filter_map(|g| {
             let path = canonical(&g.file);
             let words = match g.when {

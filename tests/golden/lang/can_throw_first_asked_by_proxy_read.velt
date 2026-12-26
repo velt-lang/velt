@@ -1,0 +1,45 @@
+// A function of std is first asked for by a read through a proxy that may throw: what it throws
+// itself is its own, and is not asked about as that read is.
+import { CString } from "velt/ffi";
+
+interface Lib {
+  name: CString;
+  path: string;
+}
+
+let refuse = "";
+
+function reactive<T extends object>(t: T): T {
+  return new Proxy(t, {
+    get(o: any, k: string | symbol, r: any): any {
+      if (k === refuse) {
+        throw new Error("no " + String(k));
+      }
+      return Reflect.get(o, k, r);
+    },
+  });
+}
+
+const lib = reactive<Lib>({ name: new CString("sqlite3"), path: "/usr/lib" });
+
+function text(l: Lib): string {
+  return `${l.name}`;
+}
+
+function added(l: Lib): string {
+  return l.name + "!";
+}
+
+function made(l: Lib): string {
+  return String(l.name);
+}
+
+console.log(text(lib), added(lib), made(lib));
+refuse = "name";
+for (const f of [text, added, made]) {
+  try {
+    console.log(f(lib));
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+}

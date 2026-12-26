@@ -1,5 +1,7 @@
 //! The answers of a program, by what calls what.
 
+use std::collections::BTreeSet;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{self, Def, DefId, Mentions, Program, TyId, TyKind, TyTable};
 
@@ -73,8 +75,8 @@ impl<'p, 't> Solver<'p, 't> {
         }
     }
 
-    pub(super) fn solve(mut self) -> CanThrow {
-        self.read();
+    pub(super) fn solve(mut self, missed: &BTreeSet<DefId>) -> CanThrow {
+        self.read(missed);
         self.find_by();
         self.find_made();
         self.edges();
@@ -83,7 +85,7 @@ impl<'p, 't> Solver<'p, 't> {
     }
 
     /// What each body has.
-    fn read(&mut self) {
+    fn read(&mut self, missed: &BTreeSet<DefId>) {
         let p = self.p;
         for (i, def) in p.defs.iter().enumerate() {
             let d = DefId(i as u32);
@@ -91,7 +93,14 @@ impl<'p, 't> Solver<'p, 't> {
                 Def::Fn(f) => {
                     #[cfg(debug_assertions)]
                     super::stored::check(p, self.types, f);
-                    let found = self.body(|w| w.block(&f.body.block));
+                    let mut found = self.body(|w| w.block(&f.body.block));
+                    #[cfg(test)]
+                    if super::missing::ignored(&f.name) {
+                        found.clear();
+                    }
+                    if missed.contains(&d) {
+                        found.push(Source::Always);
+                    }
                     if f.is_async || f.is_generator {
                         // Its errors are its promise's or its generator's, whose types say so.
                         self.fixed.insert(d);

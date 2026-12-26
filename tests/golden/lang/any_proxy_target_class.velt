@@ -1,0 +1,40 @@
+// A proxy held as `any` has the class of its target: `constructor` and `Object.prototype.toString`
+// tell the target's, through proxies of proxies, whichever class was declared first.
+class Z {
+  v = 1;
+}
+class Y extends Z {
+  w = 2;
+}
+class Tagged {
+  get [Symbol.toStringTag](): string {
+    return "Zed";
+  }
+  toString(): string {
+    return "T!";
+  }
+}
+
+function name(x: any): string {
+  return x?.constructor?.name ?? "none";
+}
+const tag = (x: any): string => Object.prototype.toString.call(x);
+
+const z: any = new Proxy(new Z(), {});
+const y: any = new Proxy(new Y(), {});
+const t: any = new Proxy(new Tagged(), {});
+console.log(z.constructor.name, z.constructor === Z, z.constructor === Y);
+console.log(y.constructor.name, y.constructor === Y, y instanceof Z);
+console.log(name(z), name(y), name(new Z()), name({}), name([]), name(null), name(5));
+console.log(tag(z), tag(t), tag(new Tagged()), `${t}`, String(z));
+
+// A class of std's as the target.
+console.log(name(new Proxy(new Map<string, number>(), {})));
+console.log(name(new Proxy(new Error("e"), {})), name(new Proxy(new Date(0), {})));
+
+// A proxy, an array and an object as the target.
+const twice: any = new Proxy(z, {});
+console.log(name(twice), twice.constructor === Z, tag(twice), `${new Proxy(t, {})}`);
+const list: any = new Proxy([1], {});
+const plain: any = new Proxy({ a: 1 }, {});
+console.log(name(list), name(plain), tag(list), tag(plain));
