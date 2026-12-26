@@ -11,7 +11,7 @@
 //! value, it needs no cell (#6408): its class is counted (`Capture::counted`), which is what holds
 //! the parts of it the outer run borrowed.
 
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -22,7 +22,8 @@ use crate::hir::{
 };
 use crate::visit_ref::{self, Visit};
 
-use super::fitting::run_by_call;
+use super::call_rings::{Node, Rings, Runs};
+use super::fitting::{called_as, of_type};
 use super::stores::{primitive, runs_methods, Stores};
 use crate::ownership::evidence::closure_reassigns;
 use crate::ownership::fn_values::is_fn;
@@ -77,15 +78,14 @@ pub(super) fn captures(cx: &mut Ctx, stores: &Stores, fns: &[DefId]) -> Again {
     if let Some(Item::Def(held)) = cx.std_def(HELD_PTR) {
         found.retain(|(_, _, t)| !matches!(cx.ty.kind(*t), TyKind::Adt(d, _) if *d == held));
     }
-    let mut other: FxHashMap<DefId, bool> = FxHashMap::default();
     let w = World {
         cx,
         stores,
         given: OnceCell::new(),
+        rings: RefCell::default(),
     };
     found.retain(|(d, l, _)| {
-        let again = other.entry(*d);
-        *again.or_insert_with(|| runs(&w, vec![*d], *d)) && open_use(&w, *d, *l)
+        (w.rings.borrow_mut()).again(Node::Fn(*d), &|n| w.runs(n)) && open_use(&w, *d, *l)
     });
     let mut out = Again::default();
     if found.is_empty() {
@@ -134,6 +134,7 @@ struct World<'a, 'm> {
     cx: &'a Ctx<'m>,
     stores: &'a Stores,
     given: OnceCell<Given>,
+    rings: RefCell<Rings>,
 }
 
 /// For each param of a named function that gets function values: those its calls give it, `None`
@@ -171,6 +172,37 @@ impl World<'_, '_> {
             true => given.params.get(&(d, i)).cloned().flatten(),
             false => None,
         }
+    }
+
+    /// What `n` runs: the functions a body calls, a call of a function value by its type, which runs
+    /// one of the program's values that fit it ([`of_type`]). So `own.map((x) => f(x))` with
+    /// `f: (r: Row) => number` runs no closure over a number, and `own.sort((a, b) => a - b)` only the
+    /// one written there: a function with a name calls, through a param, what each call of it is given.
+    fn runs(&self, n: Node) -> Runs {
+        let (cx, stores) = (self.cx, self.stores);
+        let at = match n {
+            Node::Fn(at) => at,
+            Node::Fit(t) => {
+                let calls = of_type(cx, stores, t).into_iter().map(Node::Fn).collect();
+                return Runs {
+                    other: false,
+                    calls,
+                };
+            }
+        };
+        if !cx.runs_code.contains(&at) && !cx.reaches_writes.contains(&at) {
+            return Runs::default();
+        }
+        let (true, Some(Def::Fn(f))) = (stores.runs.contains_key(&at), &cx.defs[at.0 as usize])
+        else {
+            return Runs {
+                other: true,
+                calls: vec![],
+            };
+        };
+        let mut calls = Calls::of(self, at, f, cx.fn_info(at).kind != FnKind::Closure);
+        visit_ref::block(&f.body.block, &mut calls);
+        calls.runs
     }
 }
 
@@ -229,33 +261,6 @@ impl Visit for Given {
     }
 }
 
-/// May one of the functions `from` run closure `d`: is it among the functions their bodies call,
-/// theirs, and so on? A call of a function value runs one of the program's values that fits the
-/// type of the call ([`run_by_call`]). So `own.map((x) => f(x))` with `f: (r: Row) => number` runs no
-/// closure over a number, and `own.sort((a, b) => a - b)` only the one written there: a function
-/// with a name calls, through a param, what each call of it is given.
-fn runs(w: &World, from: Vec<DefId>, d: DefId) -> bool {
-    let (cx, stores) = (w.cx, w.stores);
-    let mut seen: FxHashSet<DefId> = from.iter().copied().collect();
-    let mut work = from;
-    while let Some(at) = work.pop() {
-        if !cx.runs_code.contains(&at) && !cx.reaches_writes.contains(&at) {
-            continue;
-        }
-        let (true, Some(Def::Fn(f))) = (stores.runs.contains_key(&at), &cx.defs[at.0 as usize])
-        else {
-            return true;
-        };
-        let mut calls = Calls::of(w, at, f, cx.fn_info(at).kind != FnKind::Closure);
-        visit_ref::block(&f.body.block, &mut calls);
-        if calls.other || calls.callees.contains(&d) {
-            return true;
-        }
-        work.extend(calls.callees.into_iter().filter(|c| seen.insert(*c)));
-    }
-    false
-}
-
 /// Is a use of variable `l` in closure `d` still open where `d` may run again? Not one that is
 /// over before: `l` as an argument of a call that runs no `d` (`seen.get(n)`, `seen.set(n, r)`,
 /// whose results are values of their own), a number read out of it, or another value for it. A
@@ -298,7 +303,10 @@ impl Uses<'_, '_> {
     fn runs(&self, e: &Expr) -> bool {
         let mut calls = Calls::of(self.w, self.d, self.f, false);
         visit_ref::expr(e, &mut calls);
-        calls.other || calls.callees.contains(&self.d) || runs(self.w, calls.callees, self.d)
+        let (w, by) = (self.w, Node::Fn(self.d));
+        let mut rings = w.rings.borrow_mut();
+        let mut back = |c: &Node| rings.runs_back(*c, by, &|n| w.runs(n));
+        calls.runs.other || calls.runs.calls.iter().any(&mut back)
     }
 }
 
@@ -342,21 +350,24 @@ struct Calls<'a, 'm> {
     at: DefId,
     f: &'a FnDef,
     named: bool,
-    other: bool,
-    callees: Vec<DefId>,
+    runs: Runs,
 }
 
 impl<'a, 'm> Calls<'a, 'm> {
     fn of(w: &'a World<'a, 'm>, at: DefId, f: &'a FnDef, named: bool) -> Self {
+        crate::check_work::add_call_reads(1);
         Calls {
             w,
             cx: w.cx,
             at,
             f,
             named,
-            other: false,
-            callees: vec![],
+            runs: Runs::default(),
         }
+    }
+
+    fn calls(&mut self, fns: impl IntoIterator<Item = DefId>) {
+        self.runs.calls.extend(fns.into_iter().map(Node::Fn));
     }
 
     /// Is the function value `e` one the function was given, by a call that says which?
@@ -373,19 +384,19 @@ impl<'a, 'm> Calls<'a, 'm> {
         match callee {
             Callee::Indirect(c) if self.given(c) => {}
             Callee::Indirect(c) => self.value(c),
-            _ => self.other = true,
+            _ => self.runs.other = true,
         }
     }
 
     /// The function value `e` is run: what the calls of a function give its param `e`, or one of
     /// those of the program that fit its type.
     fn value(&mut self, e: &Expr) {
-        match run_by_call(self.cx, self.w.stores, e) {
-            Some(fit) => {
-                let given = self.w.param_values(self.at, self.f, e);
-                self.callees.extend(given.unwrap_or(fit));
-            }
-            None => self.other = true,
+        match called_as(self.cx, e) {
+            Some(t) => match self.w.param_values(self.at, self.f, e) {
+                Some(given) => self.calls(given),
+                None => self.runs.calls.push(Node::Fit(t)),
+            },
+            None => self.runs.other = true,
         }
     }
 
@@ -407,19 +418,19 @@ impl<'a, 'm> Calls<'a, 'm> {
 impl Visit for Calls<'_, '_> {
     fn expr(&mut self, e: &Expr) {
         match &e.kind {
-            E::Await(_) => self.other = true,
-            E::Closure(d) | E::FnRef(d, _) => self.callees.push(*d),
+            E::Await(_) => self.runs.other = true,
+            E::Closure(d) | E::FnRef(d, _) => self.calls([*d]),
             E::New { def, args, .. } => {
-                self.callees.extend(self.cx.adt(*def).and_then(|a| a.ctor));
+                self.calls(self.cx.adt(*def).and_then(|a| a.ctor));
                 self.args(args);
             }
             E::Call {
                 callee: Callee::Intrinsic(i),
                 args,
-            } => self.other |= args.iter().any(|a| runs_methods(self.cx, *i, a)),
+            } => self.runs.other |= args.iter().any(|a| runs_methods(self.cx, *i, a)),
             E::Call { callee, args } => {
                 match self.w.stores.callees(self.cx, callee, args) {
-                    Some(cs) => self.callees.extend(cs),
+                    Some(cs) => self.calls(cs),
                     None => self.unknown(callee),
                 }
                 self.args(args);

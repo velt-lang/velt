@@ -54,6 +54,7 @@ static FROZEN_PAIRS: AtomicU64 = AtomicU64::new(0);
 static ALIKE_PAIRS: AtomicU64 = AtomicU64::new(0);
 static GROUP_BUILDS: AtomicU64 = AtomicU64::new(0);
 static CHANGE_WALKS: AtomicU64 = AtomicU64::new(0);
+static CALL_READS: AtomicU64 = AtomicU64::new(0);
 static WORKER_FITS: AtomicU64 = AtomicU64::new(0);
 static HELD_PARTS: AtomicU64 = AtomicU64::new(0);
 static LOCK_STEPS: AtomicU64 = AtomicU64::new(0);
@@ -100,6 +101,12 @@ pub(crate) fn add_group_build() {
 /// A function was walked for what it changes of a parameter (`ownership::local_async::changes`).
 pub(crate) fn add_change_walk() {
     add(&CHANGE_WALKS, 1);
+}
+
+/// `n` more bodies read, or function values tried for a call, for what code runs again
+/// (`ownership::exclusive::reentrant`).
+pub(crate) fn add_call_reads(n: usize) {
+    add(&CALL_READS, n as u64);
 }
 
 /// One more type of closure tested against one of the function types that workers hold
@@ -397,6 +404,9 @@ pub struct CheckWork {
     pub group_builds: u64,
     /// Functions walked for what they change of a parameter (`ownership::local_async::changes`).
     pub change_walks: u64,
+    /// Bodies read and function values tried for what code runs again
+    /// (`ownership::exclusive::reentrant`).
+    pub call_reads: u64,
     /// Types of closures tested against the function types that workers hold
     /// (`ownership::local_async::holds`).
     pub worker_fits: u64,
@@ -453,6 +463,7 @@ pub fn check_work() -> CheckWork {
         alike_pairs: ALIKE_PAIRS.load(Ordering::Relaxed),
         group_builds: GROUP_BUILDS.load(Ordering::Relaxed),
         change_walks: CHANGE_WALKS.load(Ordering::Relaxed),
+        call_reads: CALL_READS.load(Ordering::Relaxed),
         worker_fits: WORKER_FITS.load(Ordering::Relaxed),
         held_parts: HELD_PARTS.load(Ordering::Relaxed),
         lock_steps: LOCK_STEPS.load(Ordering::Relaxed),

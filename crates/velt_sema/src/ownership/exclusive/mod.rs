@@ -44,6 +44,7 @@
 //! captures of a closure argument), and `Borrow` parameters may alias each other but never a
 //! `BorrowMut` or `Owned` one.
 
+mod call_rings;
 mod captures;
 mod changed;
 mod conflict;

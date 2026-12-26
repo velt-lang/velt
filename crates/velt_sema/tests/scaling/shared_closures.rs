@@ -199,6 +199,32 @@ fn what_types_hold_is_found_once_for_all_closures() {
     );
 }
 
+/// `n` functions that each keep a closure which changes what it captured and calls all closures kept,
+/// so that each may be called again while it runs.
+fn closures_that_call_each_other(n: usize) -> String {
+    let functions: String = (0..n)
+        .map(|i| {
+            format!(
+                "function use{i}(): void {{\n  const seen: string[] = [];\n  hooks.push(() => {{\n    seen.push(\"x\");\n    \
+                 if (seen.length < 2) {{ run(); }}\n  }});\n}}\nuse{i}();\n"
+            )
+        })
+        .collect();
+    format!(
+        "const hooks: (() => void)[] = [];\nfunction run(): void {{ for (const h of hooks) {{ h(); }} }}\n\
+         {functions}run();\nconsole.log(hooks.length);\n"
+    )
+}
+
+/// What a closure may run again was walked anew for each closure, and each call of a function value
+/// was tested against every one of the program.
+#[test]
+fn what_closures_run_again_is_found_once() {
+    let reads = || [check_work().call_reads];
+    let load = |n| load_src(&closures_that_call_each_other(n));
+    assert_linear_counted(&[20, 80], load, ["bodies and values"], reads, 1.5);
+}
+
 /// `n` closures of one type that `main` keeps, in a program whose workers hold functions.
 fn closures_beside_workers(n: usize) -> String {
     let made: String = (0..n)
