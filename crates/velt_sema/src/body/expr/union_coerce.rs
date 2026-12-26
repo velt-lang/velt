@@ -41,7 +41,7 @@ impl FnCx<'_, '_> {
                 Err(back) => h = back,
             }
         }
-        for v in self.promises_first(h.ty, &targets) {
+        for v in self.order_tried(h.ty, &targets) {
             match self.try_coerce(h, targets[v]) {
                 Ok(c) => return Ok(self.member_variant(v, c, exp, &targets)),
                 Err(back) => h = back,
@@ -66,15 +66,20 @@ impl FnCx<'_, '_> {
         targets.iter().position(|t| *t == base)
     }
 
-    /// The members of `targets` in the order a value of type `ty` tries them: as they are, but for
-    /// a promise beside an `unknown` first those that are promises. `R | Promise<R>` at `R =
-    /// unknown` has both: the `unknown` takes any value, and an `await` of the union awaits only
-    /// what the promise member holds (#5777).
-    fn promises_first(&self, ty: TyId, targets: &[TyId]) -> Vec<usize> {
+    /// The members of `targets` in the order a value of type `ty` tries them: as they are, but
+    /// - for a promise beside an `unknown` first those that are promises. `R | Promise<R>` at `R =
+    ///   unknown` has both: the `unknown` takes any value, and an `await` of the union awaits only
+    ///   what the promise member holds (#5777);
+    /// - for an object those with most of its fields first, and none that shares no field with it
+    ///   (`shared_fields.rs`, #7635).
+    fn order_tried(&self, ty: TyId, targets: &[TyId]) -> Vec<usize> {
         let promise = |t: TyId| self.cx.ty.promise_payload(t).is_some();
         let mut order: Vec<usize> = (0..targets.len()).collect();
         if promise(ty) && targets.iter().any(|&t| self.cx.dynamic(t).is_some()) {
             order.sort_by_key(|&v| !promise(targets[v]));
+        } else if let Some(names) = self.names_converted(ty) {
+            order.retain(|&v| !self.shares_no_field(&names, targets[v]));
+            order.sort_by_cached_key(|&v| self.names_missing(&names, targets[v]));
         }
         order
     }
@@ -191,7 +196,7 @@ impl FnCx<'_, '_> {
                     Err(back) => value = back,
                 }
             }
-            for j in s.promises_first(value.ty, targets) {
+            for j in s.order_tried(value.ty, targets) {
                 match s.try_coerce(value, targets[j]) {
                     Ok(c) => return Some(s.member_variant(j, c, exp, targets)),
                     Err(back) => value = back,
