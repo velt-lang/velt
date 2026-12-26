@@ -8,6 +8,8 @@
 //! cached by the entries and the states they read, so calls in one ownership state share a pad
 //! and a new temporary adds one link.
 
+use std::fmt::Write as _;
+
 use rustc_hash::FxHashMap;
 use velt_sema::hir::LocalId;
 
@@ -120,7 +122,7 @@ impl FnLower<'_, '_> {
         };
         let mut key = String::new();
         for d in &entries {
-            key.push_str(&self.entry_key(d));
+            self.entry_key(d, &mut key);
             key.push(';');
             if let Some(&b) = self.pads.cache.get(&key) {
                 next = b;
@@ -221,33 +223,52 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// What the code dropping `d` now depends on.
-    pub(super) fn entry_key(&self, d: &DropEntry) -> String {
-        match d {
+    /// Adds what the code dropping `d` now depends on to `key`. Asked for every entry of every call
+    /// that may unwind: keys are only compared, so nothing is formatted that a letter tells.
+    pub(super) fn entry_key(&self, d: &DropEntry, key: &mut String) {
+        // Writing to a string never fails.
+        let _ = match d {
             DropEntry::Local(id) => {
                 let i = &self.info[id.0 as usize];
-                format!(
-                    "L{}:{:?}:{:?}:{:?}:{}:{}",
-                    id.0,
-                    i.state,
-                    i.flag,
-                    i.moved_fields,
-                    i.cell,
-                    i.gen.is_some()
-                )
+                key.push('L');
+                push_number(key, id.0);
+                key.push(match i.state {
+                    LState::Uninit => 'u',
+                    LState::Init => 'i',
+                    LState::Moved => 'm',
+                });
+                key.push(if i.cell { 'c' } else { '-' });
+                key.push(if i.gen.is_some() { 'g' } else { '-' });
+                if let Some(flag) = i.flag {
+                    key.push('f');
+                    push_number(key, flag.0);
+                }
+                for &f in &i.moved_fields {
+                    key.push(',');
+                    push_number(key, f);
+                }
+                Ok(())
             }
-            DropEntry::Temp(p, ty) => format!("T{p}:{}", ty.0),
-            DropEntry::HalfBuilt(p, ty) => format!("H{p}:{}", ty.0),
-            DropEntry::Disposing(p, ty, from) => format!("D{p}:{}:{from}", ty.0),
-            DropEntry::Flagged(p, ty, flag) => format!("F{p}:{}:{}", ty.0, flag.0),
+            DropEntry::Temp(p, ty) => write!(key, "T{p}:{}", ty.0),
+            DropEntry::HalfBuilt(p, ty) => write!(key, "H{p}:{}", ty.0),
+            DropEntry::Disposing(p, ty, from) => write!(key, "D{p}:{}:{from}", ty.0),
+            DropEntry::Flagged(p, ty, flag) => write!(key, "F{p}:{}:{}", ty.0, flag.0),
             DropEntry::Rest(p, ty, pat) => {
-                format!("R{p}:{}:{:p}", ty.0, std::rc::Rc::as_ptr(pat))
+                write!(key, "R{p}:{}:{:p}", ty.0, std::rc::Rc::as_ptr(pat))
             }
             DropEntry::ConsumedArray { arr, next, elem } => {
-                format!("C{arr}:{}:{}", next.0, elem.0)
+                write!(key, "C{arr}:{}:{}", next.0, elem.0)
             }
             // `own_run` registers one run per key local, made once, so the local names it.
-            DropEntry::Run(key, ..) => format!("X{}:{}", key.0, self.cancelling),
-        }
+            DropEntry::Run(run, ..) => write!(key, "X{}:{}", run.0, self.cancelling),
+        };
     }
+}
+
+/// Adds `n` in decimal to `key`.
+fn push_number(key: &mut String, n: u32) {
+    if n >= 10 {
+        push_number(key, n / 10);
+    }
+    key.push(char::from(b'0' + (n % 10) as u8));
 }
