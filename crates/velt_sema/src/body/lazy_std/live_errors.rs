@@ -85,7 +85,7 @@ pub(super) fn demand(cx: &mut Ctx, demanded: &HookSet) -> bool {
     }
     let cause = match cx.lazy.live.error_prints.cause {
         Some(c) => c,
-        None => crate::names_cause::names_cause(cx),
+        None => crate::names_cause::names_cause(cx, 0),
     };
     cx.lazy.live.error_prints.cause = Some(cause);
     let mut marked = false;
