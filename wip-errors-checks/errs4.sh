@@ -1,5 +1,5 @@
 # errs2.sh <sha>: the new rules are the default there: std in debug, then --release of std and lang through LLVM; reds once more alone
-H=$1; N=/home/user/branches/next; T=/home/user/build/next; L=/home/user/runner/logs9; mkdir -p $L; R=/home/user/runner
+H=$1; N=/home/user/branches/next; T=/home/user/build/next; L=/home/user/runner/logs10; mkdir -p $L; R=/home/user/runner
 export CARGO_TARGET_DIR=$T CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 VELT_STD=$N/std VELT_ZIG=$(cat $R/zig.path) LC_ALL=C.UTF-8
 cd $N && git checkout -q --detach $H || { echo "ERRS no $H"; exit 1; }; git ls-files 'crates/**/*.rs' 'crates/**/build.rs' | while read -r f; do touch "$f"; done
 s=$(date +%s); cargo build --workspace > $L/build.log 2>&1 && cargo test --workspace --test golden --no-run >> $L/build.log 2>&1; e=$?; echo "ERRS $H build EXIT $e after $(( $(date +%s)-s )) s"; [ $e = 0 ] || exit 1
