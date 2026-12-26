@@ -17,20 +17,22 @@ use crate::vir::{Operand, Place, Proj, Terminator, Ty};
 impl FnLower<'_, '_> {
     /// Place of field `index` of a value of concrete type `ty` stored at `base`.
     pub(super) fn field_place(&mut self, base: &Place, ty: TyId, index: u32) -> Place {
+        if matches!(self.cx.kind(ty), TyKind::Adt(..) | TyKind::Tuple(_)) && self.cx.proxiable(ty) {
+            self.proxy_field_guard(base, ty, index);
+        }
+        self.unguarded_field_place(base, ty, index)
+    }
+
+    /// [`Self::field_place`] where the value isn't a proxy, or the place is not read.
+    pub(super) fn unguarded_field_place(&mut self, base: &Place, ty: TyId, index: u32) -> Place {
         match self.cx.kind(ty) {
             TyKind::Adt(..) if self.cx.is_class(ty) => {
                 let obj = self.cx.obj_agg(ty);
-                if self.cx.proxiable(ty) {
-                    self.proxy_field_guard(base, ty, index);
-                }
                 let base = self.retained_hop(base, ty);
                 let p = proj(&base, Proj::Deref(Ty::Agg(obj)));
                 proj(&p, Proj::Field(self.cx.vir_field(ty, index)))
             }
             TyKind::Adt(..) | TyKind::Tuple(_) => {
-                if self.cx.proxiable(ty) {
-                    self.proxy_field_guard(base, ty, index);
-                }
                 let value = self.field_content(base, ty, index);
                 proj(&value, Proj::Field(self.cx.vir_field(ty, index)))
             }
@@ -246,6 +248,11 @@ impl FnLower<'_, '_> {
         let ity = self.vty(index.ty);
         if self.undefined_past_end(bty) {
             return Operand::Copy(self.elem_or_undefined(&arr, bty, i, ity));
+        }
+        if self.element_is_there(index) {
+            let i = self.cast_to(i, ity, Ty::U64);
+            let elem = self.elem_ty(bty);
+            return Operand::Copy(self.elem_place(&arr, i, elem));
         }
         Operand::Copy(self.elem_place_checked(&arr, bty, i, ity))
     }

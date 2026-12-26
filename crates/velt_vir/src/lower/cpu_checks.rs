@@ -52,7 +52,7 @@ fn arch_of(target: &str) -> Option<&'static str> {
 impl Cx<'_> {
     /// The value of a call of `d` without arguments, when it is a CPU check this build answers.
     pub(super) fn cpu_check(&mut self, d: DefId) -> Option<bool> {
-        super::record::answer("cpu_check", d, || self.find_cpu_check(d))
+        super::record::answer("cpu_check", d, |_| self.find_cpu_check(d))
     }
 
     fn find_cpu_check(&mut self, d: DefId) -> Option<bool> {

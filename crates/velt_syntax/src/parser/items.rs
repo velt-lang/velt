@@ -329,7 +329,7 @@ impl<'a> Parser<'a> {
         }
         Ok(FnDecl {
             sig,
-            body,
+            body: body.into(),
             overloads: sigs.into_iter().map(|(s, _)| s).collect(),
         })
     }

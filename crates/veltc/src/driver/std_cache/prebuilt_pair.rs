@@ -129,7 +129,7 @@ pub(super) fn without_pads(program: &vir::Program) -> vir::Program {
             };
             *unwind = None;
             if raises(callee) {
-                let answer = Operand::Const(Const::Int(END_OF_STACK), Ty::I32);
+                let answer = Operand::Const(Const::int(END_OF_STACK), Ty::I32);
                 b.stmts
                     .extend(dest.take().map(|d| Stmt::Assign(d, Rvalue::Use(answer))));
                 b.term = Terminator::Goto(*next);

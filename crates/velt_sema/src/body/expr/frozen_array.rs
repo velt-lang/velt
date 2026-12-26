@@ -17,9 +17,10 @@
 //! starts calls handing the array back (`xs.reverse().fill(0)`): another receiver or an index
 //! with effects is refused, as for frozen objects. An array of a type parameter's elements is tested
 //! in every program that freezes an array (lowering's test is `false` for an instance whose array
-//! type is never frozen). A conversion of such an array to `any` is refused: a write through
-//! `any` would not test the mark.
+//! type is never frozen). A write through `any` tests the mark in its slot (velt_vir
+//! `any_frozen_array.rs`), which gives back the error's message (`frozenArrayRefusal`).
 
+use crate::units::asked::Question;
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
@@ -54,22 +55,35 @@ impl Ctx<'_> {
         Some(format!("{}[]", self.display(e)))
     }
 
+    /// Does the program freeze arrays, as this round knows?
+    pub(crate) fn freezes_arrays(&self) -> bool {
+        self.objects.frozen_keys.iter().any(|k| k.ends_with("[]"))
+    }
+
     /// Does this round test the writes of array type `t` against the frozen mark: an array type
     /// the program freezes, or one of a type parameter's elements in a program that freezes an
     /// array (module docs)?
     pub(crate) fn frozen_array_checked(&mut self, t: TyId) -> bool {
-        if !self.objects.frozen_keys.iter().any(|k| k.ends_with("[]")) {
-            return false;
-        }
         let t = self.ty.opt_payload(t).unwrap_or(t);
         let Some(e) = self.ty.array_elem(t) else {
             return false;
         };
+        self.ask(Question::Freezes);
+        if !self.objects.frozen_keys.iter().any(|k| k.ends_with("[]")) {
+            return false;
+        }
         if super::iface_adapt::has_params(self, e) {
             return true;
         }
         let key = format!("{}[]", self.display(e));
         self.objects.frozen_keys.contains(&key)
+    }
+
+    /// The program freezes arrays: the hook with the message of a write of one through `any`.
+    fn frozen_array_refusals(&mut self, span: Span) {
+        use velt_common::std_hooks::{hook_index, HOOKS};
+        self.write_refusals = true;
+        self.hook_fn(&HOOKS[hook_index::frozen_array_refusal], span);
     }
 }
 
@@ -84,6 +98,8 @@ impl FnCx<'_, '_> {
         if !self.cx.frozen_array_checked(t) {
             return h;
         }
+        // A write of it through `any` is refused where it is made.
+        self.cx.frozen_array_refusals(span);
         self.intrinsic(Intrinsic::Freeze, vec![h], t, span)
     }
 
@@ -621,31 +637,4 @@ fn probe_safe(e: &ast::Expr) -> bool {
         e.kind,
         ast::ExprKind::Arrow { .. } | ast::ExprKind::Function(_)
     ) || is_plain_path(e)
-}
-
-impl FnCx<'_, '_> {
-    /// `h` (an array of a type the program freezes, in a program's own code) converted to `any`
-    /// (`exp`): an error, since a write through `any` would not test the frozen mark (module
-    /// docs). Whether it was reported.
-    pub(super) fn reject_frozen_array_dynamic(&mut self, h: &hir::Expr, exp: TyId) -> bool {
-        // An `unknown` or `object` is written only once narrowed back to an array type, whose
-        // writes test the mark.
-        if !matches!(self.cx.dynamic(exp), Some(crate::any::Dynamic::Any))
-            || self.cx.scopes[self.module].is_std
-            || self.cx.ty.array_elem(h.ty).is_none()
-            || super::iface_adapt::has_params(self.cx, h.ty)
-            || !self.cx.frozen_array_checked(h.ty)
-        {
-            return false;
-        }
-        let (shown, to) = (self.cx.display(h.ty), self.cx.display(exp));
-        self.cx.error(
-            Diagnostic::error(
-                format!("a `{shown}` converted to `{to}`, in a program that freezes `{shown}` values, is not supported yet"),
-                h.span,
-            )
-            .with_note("Node refuses a write to a frozen array, and a write through a dynamic type doesn't test the array's frozen mark (`Object.freeze`): pass a copy (`[...xs]`) or keep the array's type"),
-        );
-        true
-    }
 }

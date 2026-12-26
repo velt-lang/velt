@@ -127,7 +127,7 @@ impl Words<'_> {
     /// `value` is stored at `off` as a `ty`; anything but an integer constant stays unknown.
     fn put(&mut self, off: i128, ty: Ty, value: &Operand) {
         if let (Operand::Const(Const::Int(v), _), true) = (value, integer(ty)) {
-            self.ints.push((off, ty, *v));
+            self.ints.push((off, ty, v.get()));
         }
     }
 
@@ -215,7 +215,7 @@ fn forward(func: &mut Function, shape: &Shape, copy: &Copied) -> bool {
         }
         let [Proj::Field(k)] = p.proj[..] else { return };
         if let Some(&(_, ty, v)) = copy.fields.iter().find(|f| f.0 == k) {
-            *op = Operand::Const(Const::Int(v), ty);
+            *op = Operand::Const(Const::int(v), ty);
             changed = true;
         }
     };

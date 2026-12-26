@@ -178,6 +178,7 @@ pub(crate) fn keeps_nothing(i: Intrinsic) -> bool {
             | Intrinsic::KeptKey
             | Intrinsic::SpreadClaims
             | Intrinsic::SpreadExtra
+            | Intrinsic::WholeSource
             | Intrinsic::IsExactClass
             | Intrinsic::AnyReflectInfo
             | Intrinsic::AnyReflectCount
@@ -262,7 +263,8 @@ fn proxy_readers(cx: &Ctx) -> Vec<DefId> {
         .collect()
 }
 
-/// The flow edges of a program: each store's possible destinations.
+/// The flow edges of the bodies looked at: each store's possible destinations. What comes out of the
+/// heap is left out, as a search ends there.
 struct Edges<'a> {
     f: DefId,
     copies: &'a CopyIndex,
@@ -274,53 +276,35 @@ struct Edges<'a> {
     /// [`proxy_readers`]: a call takes no copy.
     proxy_readers: &'a [DefId],
     to: FxHashMap<Store, Vec<Store>>,
+    /// The edges [`Self::flow`] added: of the heap's alone there are tens of thousands in a large
+    /// program, and most places a value goes to take it more than once.
+    seen: FxHashSet<(Store, Store)>,
 }
 
 impl Edges<'_> {
     fn flow(&mut self, from: &Expr, to: Store) {
         for s in sources(self.f, from, self.copies) {
-            let v = self.to.entry(s).or_default();
-            if !v.contains(&to) {
-                v.push(to);
+            if self.seen.insert((s, to)) {
+                self.to.entry(s).or_default().push(to);
             }
-        }
-    }
-
-    fn link(&mut self, from: Store, to: Store) {
-        self.to.entry(from).or_default().push(to);
-    }
-
-    /// `d` may be called where the flow cannot follow (through a value, virtually).
-    fn called_anywhere(&mut self, d: DefId) {
-        self.link(Store::Ret(d), Store::Heap);
-        let params = self.params;
-        for &p in params.get(&d).into_iter().flatten() {
-            self.link(Store::Heap, Store::Local(d, p));
         }
     }
 
     /// The defaults of method `d`'s parameters: a call through `any` fills them in with no code
     /// yet that says so (`any_defaults::default_entry`).
     fn defaults(&mut self, cx: &Ctx, d: DefId) {
-        let (params, given) = (self.params, &cx.fn_info(d).params);
-        let locals = params.get(&d).into_iter().flatten().rev();
-        for (p, &l) in given.iter().rev().zip(locals) {
-            if let Some(e) = &p.default {
-                visit::expr(e, self);
-                self.flow(e, Store::Local(d, l));
-            }
+        let params = self.params;
+        for (e, l) in defaults_of(cx, d, params) {
+            visit::expr(e, self);
+            self.flow(e, Store::Local(d, l));
         }
     }
 
     fn bind(&mut self, p: &Pat, init: &Expr) {
         let mut ls = vec![];
         bindings(p, &mut ls);
-        let whole = matches!(p.kind, PatKind::Binding(..));
         for l in ls {
             self.flow(init, Store::Local(self.f, l));
-            if !whole {
-                self.link(Store::Heap, Store::Local(self.f, l));
-            }
         }
     }
 }
@@ -334,18 +318,7 @@ impl Visit for Edges<'_> {
             } => self.flow(e, Store::Local(self.f, *local)),
             S::LetPat { pat, init } => self.bind(pat, init),
             S::Return(Some(e)) => self.flow(e, Store::Ret(self.f)),
-            S::ForOf { binding, iter, .. } => {
-                self.bind(binding, iter);
-                let mut ls = vec![];
-                bindings(binding, &mut ls);
-                for l in ls {
-                    self.link(Store::Heap, Store::Local(self.f, l));
-                }
-            }
-            S::Try {
-                catch: Some((Some(l), _)),
-                ..
-            } => self.link(Store::Heap, Store::Local(self.f, *l)),
+            S::ForOf { binding, iter, .. } => self.bind(binding, iter),
             _ => {}
         }
     }
@@ -399,9 +372,6 @@ impl Visit for Edges<'_> {
             | E::Tuple(xs)
             | E::New { args: xs, .. } => xs.iter().for_each(|x| self.flow(x, Store::Heap)),
             E::Throw(x) => self.flow(x, Store::Heap),
-            // A function used as a value is called through it: its parameters and its result
-            // are the heap's.
-            E::Closure(d) | E::FnRef(d, _) => self.called_anywhere(*d),
             E::Match { scrutinee, arms } => {
                 for a in arms {
                     self.bind(&a.pat, scrutinee);
@@ -412,6 +382,72 @@ impl Visit for Edges<'_> {
     }
 }
 
+/// What one walk over every body tells of the flow, for a search that looks at a body's edges only
+/// once a copy gets there ([`CopyFlow::new`]).
+#[derive(Default)]
+struct Places {
+    /// The functions each copy is built in, by its index.
+    built: FxHashMap<u32, Vec<DefId>>,
+    /// The functions that call each function directly.
+    callers: FxHashMap<DefId, Vec<DefId>>,
+    /// The functions used as values: what they return is the heap's.
+    values: FxHashSet<DefId>,
+    /// The function each closure is made in.
+    outer: FxHashMap<DefId, DefId>,
+}
+
+/// The walk that fills [`Places`].
+struct Finder<'a> {
+    /// The function being walked.
+    f: DefId,
+    copies: &'a CopyIndex,
+    out: Places,
+}
+
+impl Visit for Finder<'_> {
+    fn expr(&mut self, e: &Expr) {
+        let f = self.f;
+        let add = |v: &mut Vec<DefId>| {
+            if v.last() != Some(&f) {
+                v.push(f);
+            }
+        };
+        match &e.kind {
+            E::AdtLit { .. } => {
+                if let Some(c) = self.copies.of(e) {
+                    add(self.out.built.entry(c).or_default());
+                }
+            }
+            E::Call {
+                callee: Callee::Def(d, _),
+                ..
+            } => add(self.out.callers.entry(*d).or_default()),
+            E::Closure(d) => {
+                self.out.values.insert(*d);
+                if f != GLOBAL {
+                    self.out.outer.insert(*d, f);
+                }
+            }
+            E::FnRef(d, _) => {
+                self.out.values.insert(*d);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The defaults of `d`'s parameters, each with the parameter's variable.
+fn defaults_of<'a>(
+    cx: &'a Ctx,
+    d: DefId,
+    params: &FxHashMap<DefId, Vec<LocalId>>,
+) -> Vec<(&'a Expr, LocalId)> {
+    let locals = params.get(&d).into_iter().flatten().rev();
+    (cx.fn_info(d).params.iter().rev().zip(locals))
+        .filter_map(|(p, &l)| Some((p.default.as_ref()?, l)))
+        .collect()
+}
+
 /// Where each copy may go.
 pub(crate) struct CopyFlow {
     /// The stores each copy reaches (`None`: the heap among them).
@@ -419,21 +455,64 @@ pub(crate) struct CopyFlow {
 }
 
 impl CopyFlow {
-    /// Build the flow for the copies at `copies` (span and converted-to type, in
-    /// `Copies::copies` order).
-    pub(crate) fn new(cx: &mut Ctx, copies: &[(Span, TyId)]) -> CopyFlow {
+    /// The flow of the copies at `copies` (span and converted-to type, in `Copies::copies` order).
+    ///
+    /// Every body is walked once for its [`Places`]; the edges of a body, most of the work, are
+    /// made only when a copy gets to one of its stores. An edge from a local or a copy comes from
+    /// the body it is in (or a capture), one from a result from the bodies that call the function.
+    pub(crate) fn new(cx: &Ctx, copies: &[(Span, TyId)]) -> CopyFlow {
+        // Of std's unit, only the code the program has (reading another definition decodes it;
+        // `lazy_std::prepare_walk`): a call of a function not looked at counts as one that keeps
+        // its arguments.
+        if copies.is_empty() {
+            return CopyFlow::none();
+        }
+        let defs = crate::body::lazy_std::walked(cx, cx.defs.len());
+        let index = CopyIndex::new(copies.iter().copied());
+        let inits: Vec<&Expr> = crate::body::lazy_std::walked(cx, cx.info.len())
+            .into_iter()
+            .flat_map(|i| crate::inst_sites::inits_of(&cx.info[i]))
+            .collect();
         let mut params: FxHashMap<DefId, Vec<LocalId>> = FxHashMap::default();
         let mut captures: Vec<(DefId, LocalId, LocalId)> = vec![];
-        for (i, d) in cx.defs.iter().enumerate() {
-            if let Some(Def::Fn(f)) = d {
+        let mut methods: Vec<DefId> = vec![];
+        let mut find = Finder {
+            f: GLOBAL,
+            copies: &index,
+            out: Places::default(),
+        };
+        for &i in &defs {
+            if let Some(Def::Fn(f)) = &cx.defs[i] {
                 let d = DefId(i as u32);
                 params.insert(d, f.params.iter().map(|p| p.local).collect());
                 captures.extend(f.captures.iter().map(|c| (d, c.outer, c.inner)));
+                find.f = d;
+                visit::block(&f.body.block, &mut find);
+                // Methods may be called virtually or through an interface.
+                if f.self_ty.is_some() {
+                    find.out.values.insert(d);
+                    methods.push(d);
+                }
+            }
+        }
+        find.f = GLOBAL;
+        inits.iter().for_each(|e| visit::expr(e, &mut find));
+        for &d in &methods {
+            (defaults_of(cx, d, &params).into_iter()).for_each(|(e, _)| visit::expr(e, &mut find));
+        }
+        let places = find.out;
+        // A closure's captures are its enclosing function's variables: both ways. The
+        // enclosing function is found from the closure expression.
+        let mut captured: FxHashMap<Store, Vec<Store>> = FxHashMap::default();
+        for (c, o, inner) in captures {
+            if let Some(&f) = places.outer.get(&c) {
+                let (out, inside) = (Store::Local(f, o), Store::Local(c, inner));
+                captured.entry(out).or_default().push(inside);
+                captured.entry(inside).or_default().push(out);
             }
         }
         let key_readers = key_readers(cx);
         let proxy_readers = proxy_readers(cx);
-        let index = CopyIndex::new(copies.iter().copied());
         let mut edges = Edges {
             f: GLOBAL,
             copies: &index,
@@ -441,69 +520,59 @@ impl CopyFlow {
             key_readers: &key_readers,
             proxy_readers: &proxy_readers,
             to: FxHashMap::default(),
+            seen: FxHashSet::default(),
         };
-        for (i, d) in cx.defs.iter().enumerate() {
-            if let Some(Def::Fn(f)) = d {
-                edges.f = DefId(i as u32);
-                visit::block(&f.body.block, &mut edges);
+        // The bodies whose edges are made.
+        let mut made: FxHashSet<DefId> = FxHashSet::default();
+        let mut make = |d: DefId, edges: &mut Edges| {
+            if !made.insert(d) {
+                return;
+            }
+            crate::check_work::add_flow_body();
+            edges.f = d;
+            if d == GLOBAL {
+                for e in &inits {
+                    visit::expr(e, edges);
+                    edges.flow(e, Store::Heap);
+                }
+                methods.iter().for_each(|&d| edges.defaults(cx, d));
+            } else if let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] {
+                visit::block(&f.body.block, edges);
                 if let Some(v) = &f.body.block.value {
-                    edges.flow(v, Store::Ret(edges.f));
+                    edges.flow(v, Store::Ret(d));
                 }
             }
-        }
-        // Methods may be called virtually or through an interface.
-        for (i, d) in cx.defs.iter().enumerate() {
-            if let Some(Def::Fn(f)) = d {
-                if f.self_ty.is_some() {
-                    edges.called_anywhere(DefId(i as u32));
-                    edges.f = GLOBAL;
-                    edges.defaults(cx, DefId(i as u32));
+        };
+        let none = vec![];
+        let mut reach = Vec::with_capacity(copies.len());
+        for i in 0..copies.len() as u32 {
+            let mut seen: FxHashSet<Store> = FxHashSet::default();
+            let mut work = vec![Store::Copy(i)];
+            let mut heap = false;
+            while let Some(s) = work.pop() {
+                if !seen.insert(s) {
+                    continue;
                 }
-            }
-        }
-        edges.f = GLOBAL;
-        for e in cx.info.iter().flat_map(crate::inst_sites::inits_of) {
-            visit::expr(e, &mut edges);
-            edges.flow(e, Store::Heap);
-        }
-        // A closure's captures are its enclosing function's variables: both ways. The
-        // enclosing function is found from the closure expression.
-        let mut outer: FxHashMap<DefId, DefId> = FxHashMap::default();
-        for (i, d) in cx.defs.iter().enumerate() {
-            if let Some(Def::Fn(f)) = d {
-                visit::exprs(&f.body.block, &mut |e: &Expr| {
-                    if let E::Closure(c) = e.kind {
-                        outer.insert(c, DefId(i as u32));
-                    }
-                });
-            }
-        }
-        for (c, o, inner) in captures {
-            match outer.get(&c) {
-                Some(&f) => {
-                    edges.link(Store::Local(f, o), Store::Local(c, inner));
-                    edges.link(Store::Local(c, inner), Store::Local(f, o));
+                let from = match s {
+                    Store::Heap => &none,
+                    Store::Copy(c) => places.built.get(&c).unwrap_or(&none),
+                    Store::Ret(d) => places.callers.get(&d).unwrap_or(&none),
+                    Store::Local(d, _) => &vec![d],
+                };
+                heap = match s {
+                    Store::Heap => true,
+                    Store::Ret(d) => places.values.contains(&d),
+                    _ => false,
+                };
+                if heap {
+                    break;
                 }
-                None => edges.link(Store::Heap, Store::Local(c, inner)),
+                from.iter().for_each(|&d| make(d, &mut edges));
+                work.extend(edges.to.get(&s).into_iter().flatten().copied());
+                work.extend(captured.get(&s).into_iter().flatten().copied());
             }
+            reach.push((!heap).then_some(seen));
         }
-        let to = edges.to;
-        let reach = (0..copies.len() as u32)
-            .map(|i| {
-                let mut seen: FxHashSet<Store> = FxHashSet::default();
-                let mut work = vec![Store::Copy(i)];
-                while let Some(s) = work.pop() {
-                    if !seen.insert(s) {
-                        continue;
-                    }
-                    if s == Store::Heap {
-                        return None;
-                    }
-                    work.extend(to.get(&s).into_iter().flatten().copied());
-                }
-                Some(seen)
-            })
-            .collect();
         CopyFlow { reach }
     }
 

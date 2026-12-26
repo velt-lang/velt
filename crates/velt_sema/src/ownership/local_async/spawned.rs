@@ -6,10 +6,11 @@
 //! - **a call** `spawn(work(c))`, `spawn(c.load())`: a change the function makes to what the
 //!   argument (or the receiver) reaches, found as [`super::changes`] finds a handler's. Through an
 //!   interface, an overridden method or a function value, where every function the call may run is
-//!   known and each makes one: a call that may change nothing is not refused.
+//!   known and each makes one: a call that may change nothing is not refused. Nor is one that may
+//!   run a function that is not async, which works on the values themselves (velt_vir
+//!   `async_fn/ask.rs`), and so does the call it returns (`spawn(go())` of `go = () => work(c)`).
 //! - **an async closure** `spawn(async () => { c.add(1); })`: a change it makes to a capture through
 //!   a call, an element or another closure ([`super::reports`] has those it writes itself).
-//! - **a plain closure's call** `spawn(go())` of `go = () => work(c)`: that of the call it returns.
 //!
 //! Only where the program is certain to use the changed value after the `spawn` ([`flow`]): on every
 //! way on from it, or somewhere the `spawn` always comes before, without another value assigned in
@@ -30,9 +31,11 @@ use crate::hir::{
 use crate::ownership::local_closures::walk;
 
 use super::change_messages::{text, written_call};
-use super::changes::{callee_changes, callee_name, changes, in_library, Memo, Root, Roots};
+use super::changes::{callee_changes, changes, in_library, Memo, Root, Roots};
 use super::fed::Field;
-use super::reach::{plain, reaches, sharing};
+use super::fn_names::callee_name;
+use super::held_types::shares;
+use super::reach::{plain, reaches};
 use super::targets::{self, Read, Target};
 
 mod body;
@@ -42,7 +45,7 @@ mod report;
 mod touched;
 mod uses;
 
-use body::{module_part, Called, CallsOf, Handing, InitOf, Returned, Spawns, Used};
+use body::{module_part, Called, CallsOf, Handing, InitOf, Spawns, Used};
 use flow::Spawned;
 use report::report;
 use touched::{container, element, Changed, Touched, ELEMENT};
@@ -96,6 +99,7 @@ struct Lost {
 /// Report the changes spawned calls lose (module docs). After the captures' and arguments' modes
 /// are final: a value moved into the task is the task's own.
 pub(crate) fn check_spawned_changes(cx: &mut Ctx) {
+    cx.local_async = Default::default();
     let fns: Vec<DefId> = (cx.unit_fns().into_iter())
         .filter(|&d| !in_library(cx, d))
         .collect();
@@ -112,14 +116,14 @@ pub(crate) fn check_spawned_changes(cx: &mut Ctx) {
         return;
     }
     crate::body::lazy_std::prepare_walk(cx);
-    let lits = Rc::new(targets::Literals::scan(cx));
+    let lits = super::WholeProgram::literals(cx);
     // First as if any field might hold what is stored nowhere: that finds every change there is
     // and more, and the fields' scan reads the whole program (`fed.rs`).
     if !check_sites(cx, &fns, &sites, &lits, None) {
         return;
     }
     let keyed = super::keyed::keyed_fields(cx, &lits, &[]);
-    let fed = super::fed::fed_fields(cx, keyed.keys().copied().collect());
+    let fed = super::WholeProgram::fed(cx, keyed.keys().copied());
     check_sites(cx, &fns, &sites, &lits, Some((keyed, fed)));
 }
 
@@ -242,7 +246,6 @@ fn in_body(cx: &mut Ctx, d: DefId, at: Span, all: &mut All, find: impl Fn(&mut S
         let mut s = Search {
             cx: &mut *cx,
             f: &f,
-            at,
             taint,
             memo,
             touched,
@@ -372,11 +375,10 @@ fn in_body(cx: &mut Ctx, d: DefId, at: Span, all: &mut All, find: impl Fn(&mut S
     all.uses.insert(d, uses);
 }
 
-/// The search of one `spawn` (at `at`) in the body `f`.
+/// The search of one `spawn` in the body `f`.
 struct Search<'a, 'c, 'm> {
     cx: &'a mut Ctx<'c>,
     f: &'a FnDef,
-    at: Span,
     taint: Rc<Roots>,
     memo: &'m mut Memo,
     touched: &'m mut Touched,
@@ -404,7 +406,7 @@ impl Search<'_, '_, '_> {
                 args,
             } if args.is_empty() => match self.literal(g) {
                 Some(c) if self.is_async(c) => self.closure(c),
-                Some(c) => self.returned(c),
+                Some(_) => {}
                 None => {
                     if let E::Local(l, _) = unshared(g).kind {
                         self.runs.push(l);
@@ -444,7 +446,7 @@ impl Search<'_, '_, '_> {
         };
         for (i, a) in args.iter().enumerate() {
             let (root, direct, ty) = match module_part(unshared(a)) {
-                Some(g) if !plain(self.cx, a.ty) && !sharing(self.cx, a.ty) => {
+                Some(g) if !plain(self.cx, a.ty) && !shares(self.cx, a.ty, self.memo) => {
                     (Whose::Global(g), true, a.ty)
                 }
                 _ => match reaches(self.cx, a, &self.taint, self.memo) {
@@ -507,7 +509,7 @@ impl Search<'_, '_, '_> {
         // Each of them: one that changes nothing may be the one that runs.
         let mut first: Option<Change> = None;
         for (g, skip) in targets {
-            if in_library(self.cx, g) {
+            if in_library(self.cx, g) || !self.is_async(g) {
                 return None;
             }
             let k = i.checked_sub(skip)?;
@@ -582,7 +584,7 @@ impl Search<'_, '_, '_> {
                 && !known
                 && !l.name.starts_with('#')
                 && !plain(self.cx, l.ty)
-                && !sharing(self.cx, l.ty)
+                && !shares(self.cx, l.ty, self.memo)
             {
                 // One made of another value is judged as its holder.
                 let of = self.taint.get(&cap.outer).copied();
@@ -615,41 +617,6 @@ impl Search<'_, '_, '_> {
                 early,
             });
         }
-    }
-
-    /// The changes of the call the plain closure `c` returns (`go = () => work(c)`), in terms of
-    /// what it captured. A module variable it passes on is no copy: the call starts here.
-    fn returned(&mut self, c: DefId) {
-        let Some(Def::Fn(k)) = self.cx.defs[c.0 as usize].take() else {
-            return;
-        };
-        let mut calls = vec![];
-        walk::block(&k.body.block, &mut Returned(&mut calls));
-        calls.extend(k.body.block.value.as_deref().cloned());
-        let taint = Uses::new(self.cx, &k, self.memo).own;
-        let mut inner = Search {
-            cx: &mut *self.cx,
-            f: &k,
-            at: self.at,
-            taint,
-            memo: &mut *self.memo,
-            touched: &mut *self.touched,
-            found: vec![],
-            runs: vec![],
-        };
-        for e in &calls {
-            if matches!(e.kind, E::Call { .. }) {
-                inner.call(e);
-            }
-        }
-        for mut x in inner.found {
-            if let Some(cap) = (k.captures.iter()).find(|c| Whose::Local(c.inner) == x.root) {
-                x.root = self.whose(cap.outer);
-                x.given = x.given.map(|(_, fields)| (Whose::Local(cap.outer), fields));
-                self.found.push(x);
-            }
-        }
-        self.cx.defs[c.0 as usize] = Some(Def::Fn(k));
     }
 
     /// The value local `l` is, or is a part of.
@@ -688,7 +655,7 @@ impl Search<'_, '_, '_> {
                 match u {
                     Use::Runs => match self.literal(a) {
                         Some(c) if self.is_async(c) => self.closure(c),
-                        Some(c) => self.returned(c),
+                        Some(_) => {}
                         None => {
                             if let E::Local(l, _) = unshared(a).kind {
                                 self.runs.push(l);

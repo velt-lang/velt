@@ -36,7 +36,8 @@ pub(crate) fn walked(cx: &Ctx, n: usize) -> Vec<usize> {
 
 /// Is definition `d` one the program has: in the app's stage of a check by units, one of a
 /// module lazy std would have loaded, or an object type of a shape the program writes too
-/// ([`defs_of`]), told by the unit's summary without reading it; otherwise every definition.
+/// ([`defs_of`]), or a function a prebuilt object defines for it (`entries::take_from_unit`), told
+/// by the unit's summary without reading it; otherwise every definition.
 pub(crate) fn exists(cx: &Ctx, d: DefId) -> bool {
     if cx.units_stage != crate::units::Stage::App
         || d.0 >= cx.unit_base
@@ -45,8 +46,8 @@ pub(crate) fn exists(cx: &Ctx, d: DefId) -> bool {
         return true;
     }
     match cx.unit_sums.places.get(d.0 as usize) {
-        Some(_) if cx.shared_shapes.contains(&d) => true,
-        Some(&(_, m)) if m != crate::units::NO_MODULE => {
+        Some(_) if cx.shared_shapes.contains(&d) || cx.entries.contains_key(&d) => true,
+        Some((_, m)) if m != crate::units::NO_MODULE => {
             (cx.lazy.units_loaded_memo.get(m as usize).copied()).unwrap_or(true)
         }
         _ => true,
@@ -84,14 +85,18 @@ pub(crate) fn defs_of_modules(cx: &Ctx, kind: u8, keep: &dyn Fn(usize) -> bool) 
     }
     let base = cx.unit_base as usize;
     let places = &cx.unit_sums.places;
-    let mut out: Vec<usize> = (0..base.min(places.len()))
-        .filter(|&i| {
-            let (k, m) = places[i];
-            k == kind
-                && (m == crate::units::NO_MODULE
-                    || keep(m as usize)
-                    || cx.shared_shapes.contains(&DefId(i as u32)))
+    let of_unit = cx.units_walk.by_kind.get_or_init(|| {
+        let mut by_kind: super::live::ByKind = Default::default();
+        for (i, (k, m)) in places.iter().enumerate().take(base) {
+            by_kind[usize::from(k) % by_kind.len()].push((i as u32, m));
+        }
+        by_kind
+    });
+    let mut out: Vec<usize> = (of_unit[usize::from(kind)].iter())
+        .filter(|&&(i, m)| {
+            m == crate::units::NO_MODULE || keep(m as usize) || cx.shared_shapes.contains(&DefId(i))
         })
+        .map(|&(i, _)| i as usize)
         .collect();
     // A unit without places (none should be): read its definitions.
     out.extend((places.len()..base).filter(|&i| of_kind(i)));
@@ -114,7 +119,9 @@ pub(crate) fn units_stubs(cx: &mut Ctx) -> Vec<DefId> {
         .min(cx.std_stubs.len());
     let mut out = vec![];
     for i in 0..n {
-        let (kind, m) = cx.unit_sums.places[i];
+        let Some((kind, m)) = cx.unit_sums.places.get(i) else {
+            break;
+        };
         let d = DefId(i as u32);
         let whole = || (cx.lazy.modules.get(m as usize)).is_some_and(|l| l.whole);
         if kind != crate::units::kind::FN
@@ -126,6 +133,7 @@ pub(crate) fn units_stubs(cx: &mut Ctx) -> Vec<DefId> {
         {
             continue;
         }
+        super::note_replaced(cx, &[d]);
         // Nothing lowers a check's program: the function is absent, its stub not decoded.
         if cx.lazy.check_only {
             cx.defs.mark_absent(i);

@@ -1,0 +1,103 @@
+// check: no leaks
+// What the close of a generator throws, in a program that also calls `throw()` on a generator (one
+// that has nothing to do with it): a `yield*` then passes on what is thrown in too, and its
+// generator's error still arrives where the loop is left or at the call (#7066).
+class R {
+  constructor(readonly name: string) {}
+  [Symbol.dispose](): void {
+    throw new RangeError(this.name);
+  }
+}
+function* holds(): Generator<number> {
+  using r = new R("using");
+  yield 1;
+}
+function* ends(): Generator<number> {
+  try {
+    yield 1;
+    yield 2;
+  } finally {
+    throw new RangeError("finally");
+  }
+}
+function* returns(): Generator<number> {
+  try {
+    yield 1;
+  } finally {
+    return;
+  }
+}
+function* one(src: () => Generator<number>): Generator<number> {
+  yield* src();
+}
+function* direct(): Generator<number> {
+  yield* ends();
+}
+function* directHolds(): Generator<number> {
+  yield* holds();
+}
+function* two(): Generator<number> {
+  yield* direct();
+}
+function* takes(): Generator<number> {
+  try {
+    yield* ends();
+  } catch (e) {
+    console.log("inside", (e as Error).message);
+  }
+}
+function* quiet(): Generator<number> {
+  yield* returns();
+}
+function* catches(): Generator<number> {
+  try {
+    yield 1;
+  } catch (e) {
+    console.log("in", (e as Error).message);
+    yield 2;
+  }
+}
+function* passes(): Generator<number> {
+  yield* catches();
+}
+
+const thrown = passes();
+thrown.next();
+console.log(thrown.throw(new Error("z")).value, thrown.next().done);
+
+function left(name: string, make: () => Generator<number>): void {
+  try {
+    for (const x of make()) {
+      break;
+    }
+    console.log(name, "left");
+  } catch (e) {
+    console.log(name, "caught", (e as Error).name, (e as Error).message);
+  }
+  const g = make();
+  g.next();
+  try {
+    console.log(name, g.return(undefined).done);
+  } catch (e) {
+    console.log(name, "return caught", (e as Error).name, (e as Error).message);
+  }
+}
+left("holds", directHolds);
+left("direct", direct);
+left("two", two);
+left("takes", takes);
+left("quiet", quiet);
+left("value", () => one(ends));
+
+// Thrown into the generator behind a `yield*`: what its `finally` does wins there too.
+const a = direct();
+a.next();
+try {
+  a.throw(new TypeError("in"));
+  console.log("went on");
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}
+const b = quiet();
+b.next();
+console.log(b.throw(new TypeError("in")).done);
