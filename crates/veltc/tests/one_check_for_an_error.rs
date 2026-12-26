@@ -85,3 +85,42 @@ fn an_error_in_the_program_is_told_by_the_first_check() {
         assert_eq!(made, 1, "{args:?}: put right again");
     }
 }
+
+/// Generated code that is rewritten first (it names `globalThis`) is a module of the program while its
+/// bodies are checked, also where nothing asks for it any more: with it there, what the last
+/// program's code declares counts, and an error of this one is not found.
+#[test]
+fn an_error_that_stale_generated_code_hides_is_told() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let dir = dir.path();
+    std::fs::create_dir(dir.join("lib")).expect("lib");
+    let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).expect("write");
+    write(
+        "lib/gen.velt",
+        r#"import { InstanceRequest, Output } from "velt/generate";
+
+export function mark(req: InstanceRequest, out: Output): void {
+  out.line(`(globalThis as { counter?: number }).counter = 5;`);
+  out.line(`return "marked";`);
+}
+"#,
+    );
+    write(
+        "lib/index.velt",
+        "export declare generated(\"./gen\") function mark<T>(): string;\n",
+    );
+    let import = "import { mark } from \"./lib\";\nclass P { x: number = 1; }\n";
+    write("main.velt", &format!("{import}console.log(mark<P>());\n"));
+    let args = &["check", "main.velt"];
+    let right = velt(dir, "cache", args);
+    assert!(right.status.success(), "{}", said(&right).0);
+
+    let wrong = "console.log(globalThis.counter);\nconst s: string = 5;\nconsole.log(s);\n";
+    write("main.velt", &format!("{import}{wrong}"));
+    let (with, made) = said(&velt(dir, "cache", args));
+    let (without, _) = said(&velt(dir, "none", args));
+    let hidden = "`globalThis.counter` has no type";
+    assert!(without.contains(hidden), "{without}");
+    assert_eq!(with, without);
+    assert_eq!(made, 2, "checks made");
+}
