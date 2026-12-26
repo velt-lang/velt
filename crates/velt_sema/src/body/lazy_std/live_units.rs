@@ -370,12 +370,14 @@ fn mark_generated(cx: &mut Ctx) -> bool {
 /// the first walks) has only those of the std it links, so it gives the program's.
 fn mark_slots(cx: &mut Ctx, of: &[bool]) {
     let in_of = |m: usize| of.get(m).copied().unwrap_or(true);
+    let base = program_base(cx);
+    let own = (cx.module_slots.iter()).filter(|d| d.0 >= base && !class_value(cx, **d));
     // Lowering initializes a slot whether or not code reads it: a check nothing lowers has std's
     // where its code reads them (`roots::seed`), and in the set the walk gives (`add_slots`).
     let lowers = crate::body::lazy_std::lowers(cx);
     let slots = cx.unit_sums.slots.iter().filter(|_| lowers);
     let mut found: Vec<DefId> = slots
-        .chain(own_slots(cx))
+        .chain(own)
         .filter(|&&d| cx.global(d).is_some_and(|g| in_of(g.module)))
         .copied()
         .collect();
@@ -392,23 +394,24 @@ fn mark_slots(cx: &mut Ctx, of: &[bool]) {
     }
 }
 
-/// The slots of the program's own modules (`Ctx::module_slots`), as [`mark_slots`] has them. One
-/// made for a value of std's (`Objects::class_values`) is in a std module though the program's code
-/// made it: live with the code that reads it.
-fn own_slots<'a>(cx: &'a Ctx) -> impl Iterator<Item = &'a DefId> {
-    let base = program_base(cx);
-    let value = |d: &DefId| cx.objects.class_values.iter().any(|(_, g)| g == d);
-    (cx.module_slots.iter()).filter(move |d| d.0 >= base && !value(d))
+/// Is slot `d` one made for a value of std's (`Objects::class_values`)? It is in a std module though
+/// the program's code made it: live with the code that reads it.
+fn class_value(cx: &Ctx, d: DefId) -> bool {
+    cx.objects.class_values.iter().any(|&(_, g)| g == d)
 }
 
-/// Does `set`, the answer kept of the last walk, lack a slot of a module the program loads? The
-/// slots are told after the first walks, and one no code reads, which is initialized all the same,
-/// is live from then on, with what its initializer reaches.
+/// Does `set`, the answer kept of the last walk, lack a slot [`mark_slots`] has? The program's slots
+/// are told after the first walks, and one no code reads, which is initialized all the same, is live
+/// from then on, with what its initializer reaches. Asked each time the answer is, so what is looked
+/// up in a list comes last: hardly ever is a slot left by then.
 fn slots_told(cx: &Ctx, set: &FxHashSet<DefId>) -> bool {
+    let base = program_base(cx);
     let walked = cx.units_walk.state.as_ref();
     let loaded =
         |m: usize| walked.is_none_or(|w| w.lazy.live.units_loaded.get(m).copied().unwrap_or(true));
-    own_slots(cx).any(|d| !set.contains(d) && cx.global(*d).is_some_and(|g| loaded(g.module)))
+    (cx.module_slots.iter())
+        .filter(|d| d.0 >= base && !set.contains(d))
+        .any(|&d| cx.global(d).is_some_and(|g| loaded(g.module)) && !class_value(cx, d))
 }
 
 /// What lazy std would have checked of std's unit for this program
