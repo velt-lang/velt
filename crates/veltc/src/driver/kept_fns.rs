@@ -198,14 +198,15 @@ pub(super) fn failed(sess: &mut Session, why: String) -> BuildError {
 
 /// Builds `opts` again without the store, whose versions of this program go: a user's build never
 /// stops for what an earlier one left. `before`: the session's files and diagnostics from before
-/// the build that stopped for `why`. `VELT_KEPT_STRICT=1`, for tests: it stops.
+/// the build that stopped for `why`. `VELT_KEPT_STRICT=1`, for tests, and `VELT_PIECE_CHECK=1`: it
+/// stops.
 pub(super) fn start_over(
     sess: &mut Session,
     opts: &BuildOptions,
     before: (usize, usize),
     why: &str,
 ) -> Result<Artifact, BuildError> {
-    if std::env::var_os("VELT_KEPT_STRICT").is_some() {
+    if std::env::var_os("VELT_KEPT_STRICT").is_some() || kept_check::stops() {
         return Err(BuildError::Ice(format!("kept functions: {why}")));
     }
     eprintln!("velt: built without the functions kept from earlier builds: {why}");
@@ -575,7 +576,7 @@ impl Lowered {
             })
             .collect();
         if let Some(fits) = &self.store.check {
-            self.check(made, fits);
+            self.check(made, fits)?;
         } else {
             // Beside the link (`finish`): the next build needs them, this one doesn't.
             *writing = Some(std::thread::spawn(move || {
