@@ -257,3 +257,20 @@ fn a_test_written_again_is_no_test_of_the_error() {
         assert_eq!(tests, again);
     }
 }
+
+/// The same for a slot's tag: `tag = r.tag; tag = 1; if (tag != 0)` asks nothing of the error.
+#[test]
+fn a_tag_written_again_is_no_tag() {
+    let mut fb = FuncBuilder::export("main", &[], Ty::Bool);
+    let (r, t, failed) = (fb.local(Ty::U64), fb.local(Ty::U8), fb.local(Ty::Bool));
+    let (e, tested) = (fb.local(Ty::U64), fb.local(Ty::Bool));
+    let b = fb.block();
+    fb.assign(b, t, Rvalue::Use(copy_place(field(r, 0))));
+    fb.assign(b, t, Rvalue::Use(int(1, Ty::U8)));
+    fb.assign(b, failed, bin(BinOp::Ne, copy_local(t), int(0, Ty::U8)));
+    fb.ret(b, copy_local(failed));
+    let mut f = fb.finish();
+    let asks = f.blocks[0].stmts[2].clone();
+    read_errors(&mut f, &FxHashMap::from_iter([(r, (e, tested))]));
+    assert!(f.blocks[0].stmts.contains(&asks), "{:#?}", f.blocks[0]);
+}
