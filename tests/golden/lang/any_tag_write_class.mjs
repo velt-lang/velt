@@ -79,6 +79,18 @@ function main() {
   console.log(phase.phase);
   task.n = 3;
   console.log(phase.phase, phase.phase === "done" ? phase.n : -1);
+
+  const made = {
+    wide: false,
+    n: 4,
+    get door() {
+      return this.wide ? "open" : "shut";
+    },
+  };
+  const door = made;
+  console.log(door.door);
+  made.wide = true;
+  console.log(door.door, door.door === "open" ? door.n : -1);
 }
 
 main();
