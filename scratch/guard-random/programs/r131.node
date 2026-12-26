@@ -1,0 +1,6 @@
+0 {"kind":"a","v":0}a
+1 {"kind":"b","s":"s1"}bb
+2 {"kind":"c","t":null}c
+3 {"kind":"c","n":3,"t":"t3"}c
+4 no
+5 {"kind":"c","n":0,"t":""}c

@@ -1,0 +1,6 @@
+0 aa{"kind":"c","t":null}{"kind":"c","t":null}{"kind":"c","t":null}{"kind":"c","t":null}c{"kind":"c","t":null}
+1 bb{"kind":"b","s":"s1"}b{"kind":"c","t":null}{"kind":"c","t":null}{"kind":"c","t":null}c{"kind":"c","t":null}
+2 cc{"kind":"c","t":null}{"kind":"c","t":null}{"kind":"c","t":null}{"kind":"c","t":null}{"kind":"c","t":null}c{"kind":"c","t":null}
+3 cc{"kind":"c","n":3,"t":"t3"}{"kind":"c","t":null}{"kind":"c","t":null}{"kind":"c","t":null}{"kind":"c","t":null}c{"kind":"c","t":null}
+4 no
+5 cc{"kind":"c","n":0,"t":""}{"kind":"c","t":null}{"kind":"c","t":null}{"kind":"c","t":null}{"kind":"c","t":null}c{"kind":"c","t":null}
