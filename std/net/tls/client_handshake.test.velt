@@ -7,19 +7,14 @@ import { sha256 } from "velt/crypto/sha256";
 import { x25519PublicKey } from "velt/crypto/x25519";
 import { hexDecode, hexEncode } from "velt/encoding/hex";
 import { TlsFailure } from "velt/net/tls/alert";
-import {
-  checkKeyUpdate,
-  ClientHandshake,
-  FINISHED_DONE,
-  HANDSHAKE_KEYS,
-  KEEP_READING,
-  SEND_RETRY,
-} from "velt/net/tls/client_handshake";
+import { ClientHandshake } from "velt/net/tls/client_handshake";
 import { clientHello, HelloInput, preferredSuites, X25519 } from "velt/net/tls/client_hello";
 import { HandshakeBuffer } from "velt/net/tls/handshake_buffer";
 import { finishedMac } from "velt/net/tls/key_schedule";
 import { u8x16 } from "velt/simd";
 import { describe, expect, it } from "velt/test";
+import { FINISHED_DONE, HANDSHAKE_KEYS, KEEP_READING, SEND_RETRY } from "velt/net/tls/client_steps";
+import { checkKeyUpdate } from "velt/net/tls/post_handshake";
 
 // The suites in the order the traces' ClientHellos list them (ChaCha20-Poly1305, AES-128-GCM),
 // whatever this CPU would prefer: the transcript hashes depend on it.
