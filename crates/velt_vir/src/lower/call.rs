@@ -178,7 +178,7 @@ impl FnLower<'_, '_> {
         let sup = std::mem::take(&mut self.super_call);
         if f.self_ty.is_some() && !args.is_empty() && pre.is_empty() && !sup {
             let rty = self.sub(args[0].ty);
-            if self.cx.is_class(rty) && self.cx.proxiable(rty) {
+            if self.cx.is_class(rty) && self.cx.proxiable(rty) && !self.slots_call(def) {
                 if let Some(name) = self.accessor_name(def, args.len()) {
                     let v = self.proxy_accessor_call((def, targs), args, (&name, ret));
                     return match apart.then(|| self.cx.apart_ty(ret)).flatten() {
