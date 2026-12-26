@@ -1,0 +1,204 @@
+// check: no leaks
+// A group of a regular expression that took no part is `undefined` in JavaScript, and `""` in the
+// `string` that TypeScript types it (#6506). A variable without a written type keeps the difference,
+// however it gets the group: declared, taken apart, from `matchAll`, as a replacer's parameter, or
+// captured. A group that matched nothing is a text, `""`.
+const m = /(\d+)(-(\d+))?/.exec("2024")!;
+const mo = m[3];
+console.log(
+  mo === undefined,
+  mo ?? "none",
+  `${mo}`,
+  mo,
+  JSON.stringify({ mo }),
+  typeof mo,
+  "v:" + mo,
+);
+
+function f(x = "default"): string {
+  return x;
+}
+
+function g(x?: string): string {
+  return typeof x;
+}
+
+console.log(f(m[3]), g(m[3]), f(mo), g(mo), f(m[1]), g(m[1]));
+const [, y, , mo2] = m;
+console.log(y, mo2, mo2 ?? "d", mo2 === undefined);
+if (mo) {
+  console.log("no");
+} else {
+  console.log("falsy");
+}
+console.log(mo || "or", !mo, mo?.length, mo == null);
+const say = (): string => mo ?? "captured";
+console.log(say());
+for (const k of "a1 b".matchAll(/([a-z])(\d)?/g)) {
+  const d = k[2];
+  console.log(k[1], d, d ?? "-", d === undefined);
+}
+console.log(
+  "a1b".replace(/([a-z])(\d)?/g, (_, p, q) => `[${p}${q}]`),
+  "a1b".replace(/([a-z])(\d)?/g, (_, p, q) => p + (q ?? "?")),
+);
+
+function c1(): void {
+  let a = m[3];
+  a = "x";
+  console.log(1, a ?? "bad");
+  a = m[3];
+  console.log(1, a ?? "ok");
+  a = m[1];
+  console.log(1, a ?? "bad");
+}
+
+c1();
+
+function c2(): void {
+  let a = m[3];
+  a ??= "d";
+  console.log(2, a, a ?? "bad");
+}
+
+c2();
+
+function c3(): void {
+  let a = m[3];
+  a ||= "e";
+  console.log(3, a, a ?? "bad");
+  a &&= m[3];
+  console.log(3, a ?? "ok");
+}
+
+c3();
+
+function c4(): void {
+  let a = m[3];
+  a += "z";
+  console.log(4, a, a ?? "bad");
+}
+
+c4();
+
+function c6(): void {
+  let a = m[3];
+  [a] = ["q"];
+  console.log(6, a ?? "bad");
+  ({ v: a } = { v: "w" });
+  console.log(6, a ?? "bad");
+}
+
+c6();
+
+function c7(): void {
+  let a = m[3];
+  for (a of ["u", "v"]) {
+    console.log(7, a ?? "bad");
+  }
+  console.log(7, a ?? "bad");
+}
+
+c7();
+
+function c8(): void {
+  let a = m[3];
+  for (let i = 0; i < 3; i++) {
+    console.log(8, a ?? "none");
+    a = i === 0 ? "t" : m[i + 1]!;
+  }
+  console.log(8, a ?? "end");
+}
+
+c8();
+
+function c9(): void {
+  let a = m[3];
+  if (a === undefined) {
+    a = "set";
+  }
+  console.log(9, a ?? "bad");
+  const b = a;
+  console.log(9, b ?? "bad");
+}
+
+c9();
+
+function c11(): void {
+  let a = m[3];
+  const set = (): void => {
+    a = "closed";
+  };
+  set();
+  console.log(11, a ?? "bad");
+}
+
+c11();
+
+function c12(): void {
+  const a = m[3];
+  const b = a;
+  const c = b ?? "c";
+  console.log(12, c, b === undefined, a === b, a === "", b == null, b !== undefined);
+}
+
+c12();
+
+function c13(): void {
+  const a = m[3] ?? m[1];
+  const c = m[3] ? "y" : m[3];
+  console.log(13, a ?? "bad", c ?? "ok");
+}
+
+c13();
+
+function c14(): void {
+  const a = m[1] === "2024" ? m[3] : "lit";
+  console.log(14, a ?? "ok", a === undefined);
+  const e = /(x*)(y)?/.exec("a")!;
+  const g = e[1];
+  const h = e[2];
+  console.log(14, g === undefined, g ?? "bad", h === undefined, g === "", h === "");
+}
+
+c14();
+
+function c15(): void {
+  const a = m[3];
+  const s = new Set([a]);
+  console.log(15, s.has(a));
+  switch (a) {
+    case "":
+      console.log(15, "empty");
+      break;
+    case undefined:
+      console.log(15, "undef");
+      break;
+    default:
+      console.log(15, "other");
+  }
+}
+
+c15();
+
+async function later(): Promise<void> {
+  const a = m[3];
+  await null;
+  console.log(17, a ?? "async");
+  const g = [1, 2].map((i) => {
+    const x = m[i];
+    return x ?? "-";
+  });
+  console.log(17, g.join());
+}
+
+function* gen(): Generator<string> {
+  const a = m[3];
+  yield a ?? "g1";
+  let b = m[3];
+  yield b ?? "g2";
+  b = "b";
+  yield b ?? "bad";
+}
+
+later().then(() => console.log([...gen()].join()));

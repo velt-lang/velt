@@ -115,7 +115,7 @@ export {
 export { DEFAULT_REGISTRY, Locations, veltHome } from "./registry/locations";
 export { addNative, Bundles, checkPublic, publish } from "./registry/publish";
 export { RemoteRegistry, Revoked } from "./registry/remote_registry";
-export { checksumOf, listFiles, pack, readFiles } from "./cache/contents";
+export { checksumOf, listFiles, pack, readFiles, unpublishedLicenses } from "./cache/contents";
 export { placeFiles } from "./files/place";
 export { metaOf, openBundleArchive, packBundle, readBundle } from "./native/bundle";
 export { searchEntries } from "./registry/client";

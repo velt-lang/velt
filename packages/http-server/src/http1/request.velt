@@ -177,7 +177,7 @@ export class Http1Request extends HttpRequest {
     return this.conn.peerAddr();
   }
 
-  async read(): Promise<u8[] | null, IoError | RangeError> {
+  async read(): Promise<u8[] | null> throws IoError | RangeError {
     if (this.toCome && this.desk.elsewhere()) {
       return await pieceOf(this.asked(false));
     }
@@ -200,7 +200,7 @@ export class Http1Request extends HttpRequest {
     }
   }
 
-  async body(): Promise<u8[], IoError | BodyTooLarge | RangeError> {
+  async body(): Promise<u8[]> throws IoError | BodyTooLarge | RangeError {
     if (this.toCome && this.desk.elsewhere()) {
       return (await this.asked(true)) ?? [];
     }
@@ -224,7 +224,9 @@ export class Http1Request extends HttpRequest {
   }
 
   /// A read in another task than the connection's, which reads for it.
-  private async asked(whole: bool): Promise<u8[] | null, IoError | BodyTooLarge | RangeError> {
+  private async asked(
+    whole: bool,
+  ): Promise<u8[] | null> throws IoError | BodyTooLarge | RangeError {
     if (this.reader.ended) {
       return null;
     }
@@ -278,7 +280,7 @@ export class Http1Request extends HttpRequest {
   }
 
   /// A body cut off by the client tells the response, as `ClientWatch` would.
-  private async bodyFailed(e: IoError | BodyTooLarge | RangeError) {
+  private async bodyFailed(e: Error) {
     const a = this.answer;
     if (a != null && e instanceof IoError && e.code == "ECONNRESET") {
       await this.watch.cutOff(a);

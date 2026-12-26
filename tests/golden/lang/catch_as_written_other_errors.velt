@@ -1,0 +1,54 @@
+// A program whose errors through `any` can't all be followed (the class's own type parameter, as in
+// `wrapper_cast_own_error`): its other `catch`es still take a check's `TypeError`, also those whose
+// body makes a function, gives a `let` its first value or takes the error apart (#6599).
+const raw: any = (n: number) => {
+  if (n > 5) {
+    throw new TypeError(`k ${n}`);
+  }
+  return n;
+};
+
+class Like<T> {
+  constructor(readonly sample: { f: T }) {}
+
+  of(x: any): T {
+    return x as T;
+  }
+}
+
+const thrower = (n: number) => {
+  if (n > 1) {
+    throw new TypeError("own");
+  }
+  return n;
+};
+const h = new Like({ f: thrower }).of(raw);
+try {
+  console.log(h(1));
+  console.log(h(6));
+} catch (e) {
+  console.log("caught", String(e));
+}
+
+function first(data: any): number {
+  let r: number;
+  try {
+    r = data.items.length;
+  } catch (e) {
+    const name = () => (e as Error).name;
+    console.log(name());
+    r = -1;
+  }
+  return r;
+}
+
+function apart(data: any): string {
+  try {
+    return data.name.length;
+  } catch ({ message }: any) {
+    return ["x"].map((x) => x + message).join();
+  }
+}
+
+console.log(first(null), first({ items: [1] }));
+console.log(apart(undefined));
