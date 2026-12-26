@@ -36,6 +36,8 @@ pub(crate) struct LeftOut {
     pub(crate) rooms: Vec<(Span, String, Vec<TyId>)>,
     /// The copies refused: the type and the name of what was copied.
     pub(super) refused: Vec<(TyId, Option<String>)>,
+    /// How many of the errors are literals that lose a field (`Copy::literal`).
+    pub(super) lost: u32,
 }
 
 /// Where a place comes: by file and start, one around another first.
@@ -113,6 +115,7 @@ impl LeftOut {
             generic: false,
             record: false,
             assign: false,
+            literal: false,
             callees: vec![],
         });
     }
@@ -220,8 +223,17 @@ pub(crate) fn retry(cx: &mut Ctx, assumed: &mut Apart) -> bool {
     if assumed.off || error_count(cx) == 0 {
         return false;
     }
+    // A lost field that the program sees is an error too (`FnCx::note_lost_fields`), but for the
+    // literals that get room for it.
+    if grown(cx, assumed) {
+        return true;
+    }
+    // Where that is all that is wrong, the program is, whatever the other literals' types.
+    let left = &cx.object_copies.left_out;
+    if left.lost as usize == error_count(cx) && left.refused.is_empty() {
+        return false;
+    }
     if !assumed.written.is_empty() {
-        let left = &cx.object_copies.left_out;
         let refused = |types: &[TyId], name: &String| {
             (left.refused.iter())
                 .any(|(t, of)| types.contains(t) && of.as_ref().is_none_or(|of| of == name))

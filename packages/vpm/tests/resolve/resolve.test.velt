@@ -24,7 +24,7 @@ class World {
     this.loc = new Locations(join(this.root, "home"));
   }
 
-  async publish(name: string, version: string, deps: string = ""): Promise<void, Error> {
+  async publish(name: string, version: string, deps: string = ""): Promise<void> throws Error {
     const dir = join(this.root, `src/${name}-${version}`);
     await publish(makePackage(name, version, `dependencies: { ${deps} }`, dir), this.loc);
   }
@@ -33,7 +33,7 @@ class World {
     return makePackage(name, version, `dependencies: { ${deps} }`, join(this.root, name));
   }
 
-  async resolve(deps: string, lock: Lockfile | null = null): Promise<Resolution, Error> {
+  async resolve(deps: string, lock: Lockfile | null = null): Promise<Resolution> throws Error {
     const app = this.local("app", "0.1.0", deps);
     return await resolve(app, manifestAt(app), this.loc, lock, null);
   }
