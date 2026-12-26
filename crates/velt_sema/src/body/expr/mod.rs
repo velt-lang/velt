@@ -765,10 +765,8 @@ impl FnCx<'_, '_> {
             A::NumArray(n) => self.num_array(n, exp, span),
             A::Object(props) => {
                 self.per_use_spreads(props);
-                match self.reject_cover_inits(props) {
-                    Some(props) => self.object_lit(&props, exp, span),
-                    None => self.object_lit(props, exp, span),
-                }
+                let taken = self.reject_cover_inits(props);
+                self.object_lit(taken.as_deref().unwrap_or(props), exp, span)
             }
             A::StructLit { name, props } => self.struct_lit(name, props, exp, span),
             A::Spread(_) => self.unsupported_expr("spread arguments (`f(...xs)`)", span),

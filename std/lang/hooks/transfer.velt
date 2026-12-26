@@ -26,7 +26,7 @@
 // (read_mode.velt `lkLeave`). A thread keeps its transfer's block for the next one; the blocks
 // are the C library's, outside the leak counters (`#xfer-mem`).
 
-import { noInline, stateDrop } from "velt/lang/intrinsics";
+import { inline, noInline, stateDrop } from "velt/lang/intrinsics";
 import { release, zeroed } from "#xfer-mem";
 import { CAP, clearMap, HEAD, KEEP, ld, lookup, note, st, TABLE, W } from "./transfer_table";
 
@@ -44,7 +44,9 @@ const MODE: usize = HEAD + 24;
 const NEXT: usize = HEAD + 32;
 /** Not 0: a watched object is among the deferred (`WATCHED`). */
 const WATCHES: usize = HEAD + 40;
-const BLOCK: usize = HEAD + 48;
+/** `PARKED` when this block's transfer was set aside for another's begin (`setAside`), or 0. */
+const ASIDE: usize = HEAD + 48;
+const BLOCK: usize = HEAD + 56;
 
 /** Started by `xferKeepBegin`. */
 const KEEPS_CALLERS: usize = 1;
@@ -55,7 +57,7 @@ const KEEPS_MADE: usize = 2;
  * Nested begins: 0 outside a transfer (the fast check); with `HERE` set where the outermost was
  * `xferHereBegin`. Compiled code reads it in line (velt_vir lower/transfer_map.rs).
  */
-const DEPTH = new ThreadLocal<u32>(0);
+export const DEPTH = new ThreadLocal<u32>(0);
 /** In `DEPTH`: the copy under way stays on this thread. */
 const HERE: u32 = 0x8000_0000;
 /**
@@ -68,6 +70,14 @@ export const FN = new ThreadLocal<u64>(0);
 const CURRENT = new ThreadLocal<u64>(0);
 /** The transfers suspended while user code runs: the innermost's block, or 0. */
 const SUSPENDED = new ThreadLocal<u64>(0);
+/**
+ * The environment of the function called for a task, or 0: the transfer that made it is parked for
+ * the call, in `CURRENT` still, with `DEPTH` 0. The program's own code runs outside it, and its first
+ * transfer sets the block aside (`setAside`). The constructor of an async closure's state goes on
+ * with it for what the closure captured, so that and the call's arguments are one copy. Compiled
+ * code reads and writes both in line (velt_vir lower/transfer_map.rs `park_transfer`).
+ */
+export const PARKED = new ThreadLocal<u64>(0);
 /** How many are suspended. */
 const SUSPENDED_N = new ThreadLocal<u32>(0);
 
@@ -192,10 +202,19 @@ export function xferActive(): bool {
   return DEPTH.get() !== 0;
 }
 
+/** One begin more than `outer`, the depth; the outermost sets a parked transfer aside first. */
+@inline("always")
+function deeper(outer: u32): void {
+  if (outer == 0 && PARKED.get() != 0) {
+    setAside();
+  }
+  DEPTH.set(outer + 1);
+}
+
 /** Starts transferring a value (nested calls nest). */
 @noInline
 export function xferBegin(): void {
-  DEPTH.set(DEPTH.get() + 1);
+  deeper(DEPTH.get());
 }
 
 /**
@@ -206,7 +225,7 @@ export function xferBegin(): void {
 @noInline
 export function xferKeepBegin(): void {
   const outer = DEPTH.get();
-  DEPTH.set(outer + 1);
+  deeper(outer);
   if (outer == 0) {
     st(current() + MODE, KEEPS_CALLERS);
   }
@@ -221,7 +240,7 @@ export function xferKeepBegin(): void {
 @noInline
 export function xferShareBegin(): void {
   const outer = DEPTH.get();
-  DEPTH.set(outer + 1);
+  deeper(outer);
   if (outer == 0) {
     st(current() + MODE, KEEPS_MADE);
   }
@@ -254,7 +273,10 @@ export function xferIsSpawned(): u8 {
 @noInline
 export function xferHereBegin(): void {
   const outer = DEPTH.get();
-  DEPTH.set((outer == 0 ? HERE : outer) + 1);
+  deeper(outer);
+  if (outer == 0) {
+    DEPTH.set(HERE + 1);
+  }
 }
 
 /**
@@ -264,7 +286,7 @@ export function xferHereBegin(): void {
 @noInline
 export function xferBeginFn(env: usize): void {
   const outer = DEPTH.get();
-  DEPTH.set(outer + 1);
+  deeper(outer);
   if (outer == 0) {
     FN.set(env as u64);
   }
@@ -304,8 +326,10 @@ export function xferEnd(): void {
  * an `xferEnd` for each begin.
  */
 export function xferEndAll(): void {
+  const parked = PARKED.get();
+  PARKED.set(0);
   SPAWNED.set(0);
-  if (DEPTH.get() === 0) {
+  if (DEPTH.get() === 0 && parked === 0) {
     return;
   }
   DEPTH.set(0);
@@ -410,4 +434,46 @@ export function xferResume(depth: u32): void {
     CURRENT.set(saved as u64);
   }
   DEPTH.set(depth);
+}
+
+/** The parked transfer's block makes room for another transfer's, until `xferUnpark`. */
+@noInline
+function setAside(): void {
+  const t = current();
+  st(t + ASIDE, PARKED.get() as usize);
+  st(t + NEXT, SUSPENDED.get() as usize);
+  SUSPENDED.set(t as u64);
+  SUSPENDED_N.set(SUSPENDED_N.get() + 1);
+  CURRENT.set(0);
+  PARKED.set(0);
+}
+
+/**
+ * The call of the function with environment `env` is over, and what it ran set the parked transfer
+ * aside: that ends. Above it may be what a panic left that the called code caught.
+ */
+@noInline
+export function xferUnpark(env: usize): void {
+  let t = SUSPENDED.get() as usize;
+  while (t != 0 && ld(t + ASIDE) != env) {
+    t = ld(t + NEXT);
+  }
+  if (t == 0) {
+    // A caught panic ended it (`xferEndAll`).
+    return;
+  }
+  while (true) {
+    const top = SUSPENDED.get() as usize;
+    SUSPENDED.set(ld(top + NEXT) as u64);
+    SUSPENDED_N.set(SUSPENDED_N.get() - 1);
+    st(top + NEXT, 0);
+    if (top == t) {
+      break;
+    }
+    discard(top);
+  }
+  discard(CURRENT.get() as usize);
+  CURRENT.set(t as u64);
+  st(t + ASIDE, 0);
+  finish(t);
 }
