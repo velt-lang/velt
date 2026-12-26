@@ -23,6 +23,7 @@ use super::changes::Memo;
 use super::held_types::held_types;
 use super::holds::captured;
 use super::reach::{is_part, plain};
+use super::targets::Literals;
 use super::types;
 use super::values;
 use super::worker_uses::{Code, Uses, Way};
@@ -52,21 +53,27 @@ pub(super) fn handed(cx: &mut Ctx, root: TyId, param: TyId, memo: &mut Memo) -> 
 /// program that one of `root` holds? Of std's types and arrays of plain values (`string[]`) both
 /// may hold one with nothing in common, so they say nothing.
 pub(super) fn shares_own(cx: &mut Ctx, root: TyId, param: TyId) -> bool {
+    shares(cx, root, param, true)
+}
+
+/// [`shares_own`]; not `only_own`: of any type.
+fn shares(cx: &mut Ctx, root: TyId, param: TyId, only_own: bool) -> bool {
     let (root, param) = (values::strip(cx, root), values::strip(cx, param));
     if open(cx, root) || open(cx, param) {
         return true;
     }
     let mut own = parts(cx, root);
     own.retain(|&t| {
-        t == root
+        !only_own
+            || t == root
             || matches!(cx.ty.kind(t), TyKind::Adt(d, _) if cx.adt(*d).is_some_and(|a| !cx.modules[a.module].is_std))
     });
-    let shares = |cx: &Ctx, held: &[TyId]| {
-        let mut typed = held.iter().filter(|&&t| cx.dynamic(t).is_none());
-        typed.any(|&t| own.iter().any(|&o| related(cx, o, t, 0)))
+    let typed = |cx: &Ctx, held: &[TyId]| {
+        let mut held = held.iter().filter(|&&t| cx.dynamic(t).is_none());
+        held.any(|&t| own.iter().any(|&o| related(cx, o, t, 0)))
     };
     let held = parts(cx, param);
-    if shares(cx, &held) {
+    if typed(cx, &held) {
         return true;
     }
     // A dynamic value in it is one the program made of a value of its own.
@@ -76,18 +83,85 @@ pub(super) fn shares_own(cx: &mut Ctx, root: TyId, param: TyId) -> bool {
     let made = cx.local_async.dynamic(cx).converted.clone();
     made.into_iter().any(|t| {
         let held = parts(cx, t);
-        shares(cx, &held)
+        typed(cx, &held)
     })
 }
 
-/// Is function `g` given nothing, and is what it captured no part of a value of type `root`? What it
-/// makes and calls is given none of that value then, unless a module variable holds it.
-pub(super) fn apart(cx: &mut Ctx, g: DefId, root: TyId, memo: &mut Memo) -> bool {
-    let held: Vec<TyId> = match &cx.defs[g.0 as usize] {
-        Some(Def::Fn(f)) if f.params.len() == f.captures.len() => captured(f).into_iter().collect(),
+/// Is function `g` given nothing, and is what it and the functions it captured captured no part of a
+/// value of type `root`? What it makes and calls is given none of that value then, unless a module
+/// variable holds it.
+pub(super) fn apart(cx: &mut Ctx, lits: &Literals, g: DefId, root: TyId) -> bool {
+    match &cx.defs[g.0 as usize] {
+        Some(Def::Fn(f)) if f.params.len() == f.captures.len() => {}
+        _ => return false,
+    }
+    let mut seen: FxHashSet<DefId> = FxHashSet::default();
+    let mut work = vec![g];
+    while let Some(k) = work.pop() {
+        if !seen.insert(k) {
+            continue;
+        }
+        if !holds_none(cx, k, root) {
+            return false;
+        }
+        match captured_fns(cx, lits, k) {
+            Some(fns) => work.extend(fns),
+            None => return false,
+        }
+    }
+    true
+}
+
+/// Has `g`, a function that is only kept, no part of a value of type `root`: neither captured nor
+/// given by a call later on ([`shares_own`])? What a function it captured has is asked where that one
+/// is made.
+pub(super) fn has_none(cx: &mut Ctx, uses: &Uses, g: DefId, root: TyId) -> bool {
+    let own: Vec<TyId> = match &cx.defs[g.0 as usize] {
+        Some(Def::Fn(f)) => (f.params.iter().skip(f.captures.len()))
+            .map(|p| p.ty)
+            .collect(),
         _ => return false,
     };
-    (held.into_iter()).all(|t| !types::fn_like(cx, t) && handed(cx, root, t, memo).is_none())
+    (own.is_empty() || (uses.of(Code::Fn(g)).iter()).all(|u| u.way == Way::Value))
+        && !own.into_iter().any(|t| shares_own(cx, root, t))
+        && holds_none(cx, g, root)
+}
+
+/// Is nothing that `g` captured a part of a value of type `root`, but for functions? What a function
+/// in the value captured is a variable of its own.
+fn holds_none(cx: &mut Ctx, g: DefId, root: TyId) -> bool {
+    let held: Vec<TyId> = match &cx.defs[g.0 as usize] {
+        Some(Def::Fn(f)) => captured(f).collect(),
+        _ => return false,
+    };
+    (held.into_iter()).all(|t| types::fn_like(cx, t) || !shares(cx, root, t, false))
+}
+
+/// The functions that `g` captured, where the code says which they are.
+fn captured_fns(cx: &Ctx, lits: &Literals, g: DefId) -> Option<Vec<DefId>> {
+    let Some(Def::Fn(f)) = &cx.defs[g.0 as usize] else {
+        return None;
+    };
+    let mut out = vec![];
+    for c in &f.captures {
+        if !types::fn_like(cx, f.body.locals[c.inner.0 as usize].ty) {
+            continue;
+        }
+        // The body that declares it: one between captured it too.
+        let (mut of, mut l) = (g, c.outer);
+        let block = loop {
+            of = *lits.made_in.get(&of)?;
+            let Some(Def::Fn(p)) = &cx.defs[of.0 as usize] else {
+                return None;
+            };
+            match p.captures.iter().find(|x| x.inner == l) {
+                Some(x) => l = x.outer,
+                None => break &p.body.block,
+            }
+        };
+        out.extend(super::traced::fns_in(cx, l, block)?);
+    }
+    Some(out)
 }
 
 /// Does function `g` change something it is given or captured that may be, or hold, a part of a
@@ -114,11 +188,9 @@ pub(super) fn may_change(cx: &mut Ctx, g: DefId, root: TyId, uses: &Uses, memo: 
             .map(|(_, &t)| t)
             .collect()
     };
-    let has = |cx: &mut Ctx, t: TyId, memo: &mut Memo| {
-        !types::fn_like(cx, t) && handed(cx, root, t, memo).is_some()
-    };
+    let has = |cx: &mut Ctx, t: TyId| !types::fn_like(cx, t) && shares(cx, root, t, false);
     let changed = of(&held, captures);
-    if changed.iter().any(|&t| has(cx, t, memo)) {
+    if changed.iter().any(|&t| has(cx, t)) {
         return true;
     }
     // One only kept is given something by a call later on: of what the variable holds itself, as
@@ -131,7 +203,7 @@ pub(super) fn may_change(cx: &mut Ctx, g: DefId, root: TyId, uses: &Uses, memo: 
     // A function it captured changes what that one captured, which is asked of it, and what this
     // one gives it.
     if changed.iter().any(|&t| types::fn_like(cx, t))
-        && (held.iter().any(|&t| has(cx, t, memo)) || own.iter().any(|&t| given(cx, t, memo)))
+        && (held.iter().any(|&t| has(cx, t)) || own.iter().any(|&t| given(cx, t, memo)))
     {
         return true;
     }
