@@ -1,0 +1,45 @@
+// check: no leaks
+// A class may stand behind a proxy where the target of some `new Proxy` can be one of its objects:
+// followed through a `const` of type `any` to what was put into it (#7708). `Table` never is one.
+class Props {
+  title: string = "t";
+  data: number[] = [1, 2, 3];
+  sum(): number { return this.data.reduce((a, b) => a + b, 0); }
+}
+class Table { p: number[] = [4, 5]; }
+interface Shape { size: number }
+
+function props(p: Props): Props {
+  const all: any = p;
+  return new Proxy(all, {
+    get(t: any, k: any, _r: any): any { return k === "title" ? `${(t as Props).title}!` : Reflect.get(t, k); },
+    set(t: any, k: any, v: any, _r: any): boolean { console.log("set", k); return Reflect.set(t, k, v); },
+    has(_t: any, k: any): boolean { return k === "far"; },
+  }) as Props;
+}
+function shape(): Shape {
+  const first: any = {};
+  return new Proxy(first, { get(_t: any, _k: any, _r: any): any { return 8; } }) as Shape;
+}
+function slots(): any {
+  const nothing: any = {};
+  return new Proxy(nothing, { get(_t: any, k: any, _r: any): any { return "slot " + String(k); } });
+}
+function state(): any {
+  return new Proxy({ value: null } as any, {
+    get(t: any, k: any, _r: any): any { return Reflect.get(t, k); },
+    set(t: any, k: any, v: any, _r: any): boolean { return Reflect.set(t, k, v); },
+  });
+}
+
+const own = new Props();
+const p = props(own);
+p.title = "new";
+console.log(p.title, own.title, p.data.length, p.data[1], p.sum());
+console.log("far" in p, "title" in p, Object.keys(p).join());
+console.log(shape().size, slots().main);
+const s = state();
+s.value = new Table();
+const t = s.value as Table;
+t.p.push(6);
+console.log(t.p.length, (s.value as Table).p[2]);
