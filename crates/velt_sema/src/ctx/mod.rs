@@ -67,9 +67,8 @@ pub(crate) struct Ctx<'m> {
     /// This round's analysis reached the object copies' check: a round it left early (its throws
     /// sets grew) decides nothing about views (`Ctx::views_changed`).
     pub copies_checked: bool,
-    /// Something other than a conversion that may stop gives this round's program the member slots
-    /// (`AnyDefs::members`): code of its own, or the views it expects (`Ctx::fills_stopped`).
-    pub members_asked: bool,
+    /// What this round knows of its conversions that may stop (`Ctx::fills_stopped`).
+    pub fills_early: crate::view_refusal::early_fills::EarlyFills,
     pub views_early: crate::view_refusal::early::Early,
     /// A function checked so far takes the arguments kept for its `never` parameters
     /// (`body/never_params.rs`): not whether that module of std is loaded, which it always is where
