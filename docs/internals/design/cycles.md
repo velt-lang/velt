@@ -675,7 +675,9 @@ type or array type on it, once one of those was released while shared. These cyc
 |---|---|
 | a map or a record only (`m.set("self", m)` on a `Map<string, any>`), a tuple, or an object type with a dispose, where no object of a tracked type is on the cycle | they are in no set, so no collection starts from them |
 | an array of a cycle of class objects that came from another task, when it is what is released last (`const xs = await spawn(f()); // xs[0].kids is xs`) | the objects are in no set yet, and the array's type is tracked only for cycles without a tracked class |
-| objects of a tracked class, when only a block of the cycle was released while shared (`return a.kids` out of the function that made the cycle, and the array dropped later; `const a = new A(() => a.n)`, where the variable the closure captured holds the object and nothing else ever did) | as above: no member joined a set |
+| object types and arrays alone, where the link that closes the cycle is written into a tuple a field holds (`a.pair[0] = a`) or into a collection of its own (`a.set.add(a)`), and no field of the type is given another value | `links_later` looks at fields only, so the type is not tracked |
+| arrays alone through dynamic elements (`const a: any[] = []; a.push(a)`) | the array of an `any` has no type of its own that lies on the cycle |
+| objects of a tracked type, when only a block of the cycle was released while shared (`return a.kids` out of the function that made the cycle, and the array dropped later; `const a = new A(() => a.n)`, where the variable the closure captured holds the object and nothing else ever did) | as above: no member joined a set |
 | closures and the variables they capture alone (`let f = () => f()`), without an object of a tracked type | no collection starts from them |
 | a class whose dispose is also called explicitly or may keep `this`, and every class of its hierarchy | not tracked: its objects change their table when the dispose has run (`dispose_keeps.rs`) |
 | a function in an `any` | its trace glue reports nothing here |
