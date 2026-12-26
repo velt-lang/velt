@@ -40,7 +40,7 @@ pub(crate) struct Views {
     /// could tell the copy (`Ctx::member_pairs`).
     pub members: Vec<TyId>,
     /// The object types dynamic values are given to without a cast (`const r: Row = o`, an
-    /// argument), each with the value's span (`DUMMY`: an argument of a call through `any`): a view only where the program could tell the copy, and
+    /// argument), each with the value's span (`DUMMY`: of a call or a write through `any`): a view only where the program could tell the copy, and
     /// does nothing with the object that a view can't (`Ctx::given_pairs`, #5908).
     pub given: Vec<(TyId, Span)>,
     /// The types that are the only reason for member slots (`FnCx::note_wider_fill`): one whose copy
@@ -103,6 +103,9 @@ pub(crate) struct Views {
     /// for a key known only at run time, and whether it goes through `any`), once its bodies
     /// are checked.
     pub writes: Vec<(Option<TyId>, String, bool)>,
+    /// The names of those through `any` that may add a key to an object
+    /// (`crate::element_flow::added_keys`).
+    pub added_keys: Vec<String>,
     /// The setter calls that write back the value just read, after a part of it changed
     /// (`iface_nested.rs`), by span.
     pub write_backs: Vec<Span>,
@@ -184,7 +187,7 @@ impl Views {
     ) -> hir::ObjectViews {
         // Types that are one once lowered need no view.
         self.accepted.retain(|(s, t)| s != t);
-        // An argument of a call through `any` (`Views::given`) is converted in glue.
+        // The value of a call or a write through `any` (`Views::given`) is converted in glue.
         self.casts.retain(|&at| at != Span::DUMMY);
         let uncopied = self.uncopied;
         if self.accepted.is_empty() {
@@ -226,7 +229,7 @@ impl Views {
 }
 
 crate::units::codec::structs! {
-    Views { targets, casts_from, members, given, fills, stopped, no_fills, deletes, deleted, absent, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, literals, literals_taken, literal_views, literal_casts, literal_pairs, literals_anywhere, pairs, fields, writes, write_backs, casts, getters, accepted, tested, tests, generator_holders, uncopied, extended, extends, added_classes, classes, ifaces, frozen, spreads, assigned, records, lost, late, built, record_stopped }
+    Views { targets, casts_from, members, given, fills, stopped, no_fills, deletes, deleted, absent, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, literals, literals_taken, literal_views, literal_casts, literal_pairs, literals_anywhere, pairs, fields, writes, write_backs, casts, getters, accepted, tested, tests, generator_holders, added_keys, uncopied, extended, extends, added_classes, classes, ifaces, frozen, spreads, assigned, records, lost, late, built, record_stopped }
 }
 
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that
@@ -387,7 +390,7 @@ impl Ctx<'_> {
         }
     }
 
-    /// A call through `any` converts an argument to `t`, in glue (`dynamic_write_views`): its
+    /// A call or a write through `any` converts a value to `t`, in glue (`dynamic_write_views`): its
     /// objects are given without a cast, at no place of the program.
     pub(crate) fn note_argument_views(&mut self, t: TyId) {
         let core = self.ty.opt_payload(t).unwrap_or(t);
