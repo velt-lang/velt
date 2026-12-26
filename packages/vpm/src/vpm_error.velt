@@ -2,3 +2,8 @@
 
 /** Why the package manager can't do what it was asked; the message is the one the user sees. */
 export class VpmError extends Error {}
+
+/** `e` as a `VpmError`: itself when it is one, else one with its message. */
+export function asVpmError(e: Error): VpmError {
+  return e instanceof VpmError ? e : new VpmError(e.message);
+}
