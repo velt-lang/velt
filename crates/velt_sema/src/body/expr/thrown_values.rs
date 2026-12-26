@@ -15,7 +15,7 @@ use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use crate::body::{FnCx, Want};
-use crate::hir::{self, ExprKind as H, TyId, TyKind};
+use crate::hir::{self, DefId, ExprKind as H, TyId, TyKind};
 
 impl FnCx<'_, '_> {
     /// Do these rules hold for the code being checked? Std's own code writes what it throws.
@@ -81,19 +81,34 @@ impl FnCx<'_, '_> {
         if !self.error_rules() || Some(t) != self.error_ty() {
             return None;
         }
-        let class = (self.cx.adt_defs().iter().copied())
-            .filter(|&d| {
-                let ty = self
-                    .cx
-                    .adt(d)
-                    .filter(|a| a.fields.iter().any(|f| f.name == name));
-                ty.is_some() && self.extends_error(d)
-            })
-            .find_map(|d| self.cx.adt(d).map(|a| a.name.clone()));
-        let class = class.unwrap_or_else(|| "MyError".into());
-        Some(format!(
-            "a caught error is an `Error`: test its class before reading more, `if (e instanceof {class})`"
-        ))
+        let classes = self.error_classes_with(name);
+        let test = |class: &str| {
+            format!("a caught error is an `Error`: test its class before reading more, `if (e instanceof {class}) {{ e.{name} }}`")
+        };
+        Some(match classes.as_slice() {
+            [] => test("MyError"),
+            [one] => test(one),
+            [first, others @ ..] => {
+                let others: Vec<String> = others.iter().map(|c| format!("`{c}`")).collect();
+                let have = if others.len() == 1 { "has" } else { "have" };
+                format!("{}; {} {have} `{name}` too", test(first), others.join(", "))
+            }
+        })
+    }
+
+    /// The error classes of the program that have a field `name`, three at most: its own before std's.
+    fn error_classes_with(&mut self, name: &str) -> Vec<String> {
+        let has = |a: &crate::defs::AdtInfo| a.fields.iter().any(|f| f.name == name);
+        let mut found: Vec<(bool, DefId)> = (self.cx.adt_defs().iter().copied())
+            .filter(|&d| self.cx.adt(d).is_some_and(has) && self.extends_error(d))
+            .map(|d| (self.cx.declared_in_std(d), d))
+            .collect();
+        found.sort();
+        let class = |(_, d): (bool, DefId)| {
+            let name = &self.cx.adt(d)?.name;
+            Some(name.rsplit("::").next().unwrap_or(name).to_string())
+        };
+        found.into_iter().filter_map(class).take(3).collect()
     }
 
     /// Is `t` the class `Error` itself, where a caught error is one?

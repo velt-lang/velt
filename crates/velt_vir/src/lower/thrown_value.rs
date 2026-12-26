@@ -1,8 +1,10 @@
 //! The report of an uncaught `ThrownValue` (std/lang/hooks/thrown.velt): what was thrown, as Node
 //! prints it (`throw "text"` reports `text`), not the error that carried it.
 
-use super::FnLower;
-use crate::vir::{Operand, Place};
+use super::any::{SLOT_NUMBER, TAG_NUMBER};
+use super::operand::proj;
+use super::{cint, FnLower};
+use crate::vir::{BinOp, BlockId, Operand, Place, Proj, Rvalue, Ty};
 use velt_sema::hir::{self, DefId, TyId, TyKind};
 
 /// The class's name, and the name its module notes where a program can make one.
@@ -22,12 +24,32 @@ impl FnLower<'_, '_> {
         self.switch_to(value_bb);
         let ty = self.cx.intern(TyKind::Adt(class, vec![]));
         let place = self.field_place(ep, ty, index);
-        self.push_thrown_value(buf, &place, value);
-        self.goto(done);
+        self.push_thrown_any(buf, &place, value, done);
         self.switch_to(error_bb);
         self.push_error_header(buf, ep, err);
         self.goto(done);
         self.switch_to(done);
+    }
+
+    /// Appends the thrown value at `place`, of the dynamic type `ty`, then on to `done`: a number as
+    /// `String(x)` writes it (Node prints `0` for `throw -0`).
+    fn push_thrown_any(&mut self, buf: &Operand, place: &Place, ty: TyId, done: BlockId) {
+        let desc = Operand::Copy(proj(place, Proj::Field(1)));
+        let tag = self.any_tag_of(desc.clone());
+        let number = cint(TAG_NUMBER as i128, Ty::U64);
+        let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, tag, number));
+        let (yes, no) = (self.new_block(), self.new_block());
+        self.branch(is, yes, no);
+        self.switch_to(yes);
+        let data = Operand::Copy(proj(place, Proj::Field(0)));
+        let x = self.any_slot_call(desc, SLOT_NUMBER, vec![data], Ty::F64);
+        let at = self.operand_place(x, Ty::F64);
+        let f64_ = self.cx.intern(TyKind::Float(hir::FloatTy::F64));
+        self.format_top(buf, &at, f64_);
+        self.goto(done);
+        self.switch_to(no);
+        self.push_thrown_value(buf, place, ty);
+        self.goto(done);
     }
 
     /// Is `[INSPECT]()` method `m` that of `ThrownValue`?
