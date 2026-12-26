@@ -30,6 +30,7 @@ mod works;
 pub use crate::lower::record::RECORDS as RECORDS_ASKED;
 pub(super) use again::report;
 pub(super) use beside::Beside;
+pub use heads::head_for_callers;
 pub use linked::declare_linked;
 pub(super) use unsay::Unsay;
 pub(super) use versions::Keeper;

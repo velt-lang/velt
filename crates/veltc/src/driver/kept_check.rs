@@ -120,9 +120,10 @@ impl Lowered {
                 let now = of_symbol(&callee).filter(|now| !fits.contains_key(&now.function));
                 let Some(now) = now else { continue };
                 let then: Vec<_> = (kept.versions(&now.function))
-                    .filter_map(|v| Some(kept.outside(v)?.signature))
+                    .filter_map(|v| velt_vir::head_for_callers(kept.outside(v)?.signature))
                     .collect();
-                if !then.is_empty() && !then.contains(&now.head.as_slice()) {
+                let now = velt_vir::head_for_callers(&now.head).unwrap_or_default();
+                if !then.is_empty() && !then.contains(&now) {
                     says(&format!("calls `{callee}`, whose signature is another"));
                 }
             }

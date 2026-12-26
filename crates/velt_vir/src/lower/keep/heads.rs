@@ -59,6 +59,16 @@ pub(super) fn write_head(f: &Function) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// What a caller's code in a debug build goes by of the signature `head`: not the names of the
+/// parameters, nor what is known of the objects passed (`Function::param_attrs`), which the function's
+/// own code alone uses.
+pub fn head_for_callers(head: &[u8]) -> Option<Vec<u8>> {
+    let mut f = read_head(head)?;
+    f.param_attrs.clear();
+    f.locals.clear();
+    write_head(&f)
+}
+
 /// The function of [`write_head`], without a block.
 pub(super) fn read_head(mut from: &[u8]) -> Option<Function> {
     let mut f = Function::new(
