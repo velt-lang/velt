@@ -128,3 +128,39 @@ fn a_program_with_proxies_or_records_of_records_has_none() {
     }
     assert!(viewless("", read));
 }
+
+/// Two lists, two questions: in a program that writes through an `any` a declared function may have
+/// properties, which a read of a member reaches under the module lock. There the older list
+/// (`Program::lock_free_callbacks`) decides, whatever this one says: a callback that converts nothing but reads
+/// an `any` is on this one alone, and waits.
+#[test]
+fn a_callback_that_reads_a_property_of_a_function_is_on_this_list_alone() {
+    let loaded = load_src(
+        "class Box { n: number = 0; }
+         function decl(): number { return 1; }
+         function f(m: shared<Mutex<Box>>, x: any): void {
+           m.with((b) => { b.n += x.k as number; });
+           m.with((b) => { b.n += 1; });
+         }
+         function main() {
+           const d: any = decl;
+           d.k = 2;
+           const r: Record<string, number> = d;
+           console.log(Object.keys(r).length);
+           f(shared(new Mutex(new Box())), d);
+         }",
+    );
+    let (p, diags) = loaded.check();
+    let p = p.unwrap_or_else(|| panic!("{}", loaded.render(&diags)));
+    let lists: Vec<(bool, bool)> = (p.defs.iter().enumerate())
+        .filter(|(_, d)| matches!(d, Def::Fn(c) if c.name.starts_with("f::{closure")))
+        .map(|(i, _)| velt_sema::hir::DefId(i as u32))
+        .map(|d| {
+            (
+                p.viewless_callbacks.contains(&d),
+                p.lock_free_callbacks.contains(&d),
+            )
+        })
+        .collect();
+    assert_eq!(lists, [(true, false), (true, true)]);
+}

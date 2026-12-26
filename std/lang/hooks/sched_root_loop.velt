@@ -10,13 +10,10 @@ import * as rt from "./sched_root";
 import * as t from "./sched_task";
 
 /**
- * `velt_main`'s root on executor `e`: runs it, and every task it wakes, until it is done. `stay`
- * is 1 when tasks must stay on their worker (sched_spread.velt `stay`): the program may give a
- * declared function properties through `any`, placed as when the runtime's module lock, which
- * worker 0 held, guarded them (the lock is sched_module.velt's now).
+ * `velt_main`'s root on executor `e`: runs it, and every task it wakes, until it is done.
  */
-export function blockOn(e: usize, poll: usize, state: usize, stay: u64): void {
-  const k = rt.rootBegin(e, poll, state, stay);
+export function blockOn(e: usize, poll: usize, state: usize): void {
+  const k = rt.rootBegin(e, poll, state);
   if (m.ld32(e + t.E_MODE) === 0 && m.ld(e + t.E_LAZY) === 0) {
     // The only thread at the executor: the root runs here.
     while (!t.rootLeft(k, false)) {

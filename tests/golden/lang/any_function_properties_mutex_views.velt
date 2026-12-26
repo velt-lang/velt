@@ -1,0 +1,102 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// A record an `any` was converted to is a view of what it holds, a function too, and an array
+// converts its elements as they are read: a `with` callback that reads one reads the function's
+// properties, which are module state. The module lock comes before the `Mutex` there, or a task
+// that holds it (the ones reading `d.k` outside) and waits for the `Mutex` never gets it.
+
+class C {
+  n: number = 0;
+}
+
+interface HasK {
+  k: number;
+}
+
+function decl(): number {
+  return 1;
+}
+
+async function outside(m: shared<Mutex<C>>, rounds: number): Promise<number> {
+  const d: any = decl;
+  let s = 0;
+  for (let i = 0; i < rounds; i++) {
+    s += d.k as number;
+    m.with((c) => {
+      c.n += 1;
+    });
+    if (i % 8 == 0) {
+      await Promise.resolve();
+    }
+  }
+  return s;
+}
+
+async function record(m: shared<Mutex<C>>, f: any, rounds: number): Promise<number> {
+  const r: Record<string, number> = f;
+  let s = 0;
+  for (let i = 0; i < rounds; i++) {
+    s += m.with((c) => {
+      c.n += 1;
+      return r["k"] ?? 0;
+    });
+    if (i % 8 == 0) {
+      await Promise.resolve();
+    }
+  }
+  return s;
+}
+
+async function elements(m: shared<Mutex<C>>, fs: any, rounds: number): Promise<number> {
+  const list: HasK[] = fs;
+  let s = 0;
+  for (let i = 0; i < rounds; i++) {
+    s += m.with((c) => {
+      c.n += 1;
+      return list[0].k;
+    });
+    if (i % 8 == 0) {
+      await Promise.resolve();
+    }
+  }
+  return s;
+}
+
+async function listed(m: shared<Mutex<C>>, f: any, rounds: number): Promise<number> {
+  const held: { r: Record<string, number> } = { r: f };
+  let s = 0;
+  for (let i = 0; i < rounds; i++) {
+    s += m.with((c) => {
+      c.n += 1;
+      return JSON.stringify(held).length > 0 ? 1 : 0;
+    });
+    if (i % 8 == 0) {
+      await Promise.resolve();
+    }
+  }
+  return s;
+}
+
+async function main(): Promise<void> {
+  const d: any = decl;
+  d.k = 1;
+  const m = shared(new Mutex<C>(new C()));
+  const fs: any = [d];
+  const rounds = 4000;
+  const work: Promise<number>[] = [];
+  for (let i = 0; i < 2; i++) {
+    work.push(spawn(outside(m, rounds)));
+    work.push(spawn(record(m, d, rounds)));
+    work.push(spawn(outside(m, rounds)));
+    work.push(spawn(elements(m, fs, rounds)));
+    work.push(spawn(outside(m, rounds)));
+    work.push(spawn(listed(m, d, rounds)));
+  }
+  let s = 0;
+  for (const w of work) {
+    s += await w;
+  }
+  console.log(s, m.with((c) => c.n));
+}
+
+await main();
