@@ -39,10 +39,12 @@ impl Cx<'_> {
         // field of its own type) refers to this entry.
         let id = DebugTyId(d.types.len() as u32);
         d.types.push(DebugTy {
+            key: 0,
             name: String::new(),
             kind: DebugKind::Opaque(Ty::Unit),
         });
         d.memo.insert(t, id);
+        let key = crate::fingerprint::fingerprint(&self.type_key(t));
         // A type built from a placeholder (shape/): what shared code knows of it, its words,
         // named after its layout; the frame's `$types` names the concrete types.
         if self.mentions_ph(t) {
@@ -55,6 +57,7 @@ impl Cx<'_> {
                 v => format!("~{v}"),
             };
             self.debug_types().types[id.0 as usize] = DebugTy {
+                key,
                 name,
                 kind: DebugKind::Opaque(vt),
             };
@@ -62,7 +65,7 @@ impl Cx<'_> {
         }
         let name = self.debug_name(t);
         let kind = self.debug_kind(t);
-        self.debug_types().types[id.0 as usize] = DebugTy { name, kind };
+        self.debug_types().types[id.0 as usize] = DebugTy { key, name, kind };
         id
     }
 
@@ -297,6 +300,16 @@ impl Cx<'_> {
     }
 }
 
+impl Cx<'_> {
+    /// Whether the variables of code at `span` are described. Std's aren't, unless
+    /// `LowerOptions::debug_std` asks: they are most of a program's, and people debug their own
+    /// code and their packages'.
+    fn describes_variables(&self, span: Span) -> bool {
+        self.debug.is_some()
+            && (self.debug_std || !self.locs.as_ref().is_some_and(|m| m.is_std(span)))
+    }
+}
+
 impl FnLower<'_, '_> {
     /// With debug info, record where block `b` ends for the variables its statements declare
     /// (`LocalDebug::end`): `let` and destructuring bindings, and the bindings of a `for … of`
@@ -308,7 +321,10 @@ impl FnLower<'_, '_> {
     /// compiling, code after a `return`) still declares its variables, and one left without an
     /// end would be in scope to the end of the function, across the blocks around it.
     pub(super) fn note_scope_ends(&mut self, b: &hir::Block, body: bool) {
-        let Some(locs) = self.cx.locs.as_ref().filter(|_| self.cx.debug.is_some()) else {
+        if !self.cx.describes_variables(b.span) {
+            return;
+        }
+        let Some(locs) = self.cx.locs.as_ref() else {
             return;
         };
         let end_of = |span: Span| locs.loc(Span::new(span.file, span.hi, span.hi));
@@ -325,7 +341,7 @@ impl FnLower<'_, '_> {
     /// params, captures and named locals, as they are bound once the prologue is done. Locals
     /// sema made up (`#arg0`, `<nullish>`: names no identifier starts with) stay undescribed.
     pub(super) fn describe_locals(&mut self, f: &FnDef, params: usize) {
-        if self.cx.debug.is_none() {
+        if !self.cx.describes_variables(f.span) {
             return;
         }
         for (i, ld) in f.body.locals.iter().enumerate() {
@@ -357,7 +373,7 @@ impl FnLower<'_, '_> {
                 // A closure's captures come first among its params; they are not its params.
                 param: (f.captures.len()..params).contains(&i),
             };
-            self.locals[local.0 as usize].debug = Some(debug);
+            self.locals[local.0 as usize].debug = Some(Box::new(debug));
         }
     }
 }

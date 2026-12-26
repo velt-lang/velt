@@ -69,10 +69,6 @@ impl FnCx<'_, '_> {
         if from.is_some() != to.is_some() && self.reject_array_rest_dynamic(&h, exp) {
             return Ok(self.error_expr(h.span));
         }
-        // A frozen array's writes through `any` would not test its mark (`frozen_array.rs`).
-        if to.is_some() && from.is_none() && self.reject_frozen_array_dynamic(&h, exp) {
-            return Ok(self.error_expr(h.span));
-        }
         // An `any` (`unknown`, `object`) as a record of `unknown` values is a view of its object,
         // as one of `any` values is (record_view_cast.rs): lowering sees `Record<string, any>`.
         // Not in std, whose conversions make no views (velt_vir lower/record_view.rs).

@@ -55,7 +55,7 @@ impl FnLower<'_, '_> {
         match self.cx.kind(t) {
             TyKind::Literal(LitValue::Int(it, n)) => {
                 let vt = int_ty(it);
-                Some((vt, Some(Operand::Const(Const::Int(n), vt))))
+                Some((vt, Some(Operand::Const(Const::int(n), vt))))
             }
             TyKind::Literal(LitValue::Float(ft, bits)) => {
                 let f = f64::from_bits(bits);

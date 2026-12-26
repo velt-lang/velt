@@ -1,5 +1,6 @@
 //! The encoding of a definition table ([`DefTable`], #2943 M2): its length, the byte size of its
-//! entries (8 bytes, so a reader skips them), the entries, then where each ends. A reader over a
+//! entries (8 bytes, so a reader skips them), the entries, then where each ends (four bytes each,
+//! read as an entry is, [`super::words`]). A reader over a
 //! whole unit ([`Reader::over_unit`]) does not decode the entries: the table keeps where each is
 //! and decodes one on its first use ([`DefTable::lazy`]), so a program pays for the definitions
 //! of a unit it reads, not for all of them. Any other reader decodes the table whole.
@@ -17,13 +18,12 @@ impl<T: Codec> Codec for DefTable<T> {
         let mut ends = Vec::with_capacity(self.len());
         for x in self.items_all() {
             x.enc(w);
-            ends.push((w.out.len() - start) as u64);
+            ends.push((w.out.len() - start) as u32);
         }
-        let size = (w.out.len() - start) as u64;
-        w.out[at..at + 8].copy_from_slice(&size.to_le_bytes());
-        for e in ends {
-            w.uint(e);
-        }
+        let size = w.out.len() - start;
+        assert!(u32::try_from(size).is_ok(), "ICE: a unit's table of 4 GB");
+        w.out[at..at + 8].copy_from_slice(&(size as u64).to_le_bytes());
+        super::words::put(w, ends.into_iter());
     }
 
     fn dec(r: &mut Reader) -> Self {
@@ -35,19 +35,15 @@ impl<T: Codec> Codec for DefTable<T> {
         match r.src.clone() {
             Some(src) => {
                 r.take(size);
-                let mut ends = Vec::with_capacity(n);
-                let mut last = start;
-                for _ in 0..n {
-                    let end = start.saturating_add(r.len_unchecked());
-                    // Each entry ends after the one before it (no value encodes to no bytes),
-                    // inside the entries' bytes.
-                    if end <= last {
-                        r.fail_damaged();
-                    }
-                    last = end;
-                    ends.push(end);
-                }
-                if r.failed() || last != start.saturating_add(size) {
+                let ends = r.pos();
+                r.take(n.saturating_mul(4));
+                // The last entry ends where the entries do; an entry that ends before it starts
+                // fails when it is read ([`dec_entry`]).
+                let last = match n {
+                    0 => 0,
+                    _ => super::words::word(&src.bytes, ends, n - 1) as usize,
+                };
+                if r.failed() || last != size {
                     r.fail_damaged();
                     return t;
                 }
@@ -60,9 +56,7 @@ impl<T: Codec> Codec for DefTable<T> {
                 if r.pos() != start.saturating_add(size) {
                     r.fail_damaged();
                 }
-                for _ in 0..n {
-                    r.len_unchecked();
-                }
+                r.take(n.saturating_mul(4));
             }
         }
         t

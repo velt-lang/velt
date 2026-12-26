@@ -1,0 +1,204 @@
+// Generators closed early whose `finally` throws: nested, delegated, with values on the way out.
+const log: string[] = [];
+
+function* inner(n: number, bad: boolean): Generator<string> {
+  try {
+    for (let i = 0; i < n; i++) {
+      yield "i" + i;
+    }
+  } finally {
+    log.push("inner");
+    if (bad) {
+      throw new RangeError("inner " + n);
+    }
+  }
+}
+
+function* outer(bad: boolean, own: boolean): Generator<string> {
+  try {
+    for (const x of inner(3, bad)) {
+      yield "o" + x;
+    }
+  } finally {
+    log.push("outer");
+    if (own) {
+      throw new TypeError("outer");
+    }
+  }
+}
+
+function* passes(bad: boolean): Generator<string> {
+  yield "first";
+  yield* inner(3, bad);
+}
+
+function* tree(d: number): Generator<string> {
+  try {
+    if (d > 0) {
+      for (const x of tree(d - 1)) {
+        yield x + d;
+      }
+    }
+    yield "leaf" + d;
+  } finally {
+    log.push("t" + d);
+    if (d === 1) {
+      throw new Error("tree");
+    }
+  }
+}
+
+function tell(name: string, run: () => string): void {
+  let r = "";
+  try {
+    r = run();
+  } catch (e) {
+    r = (e as Error).name + ": " + (e as Error).message;
+  }
+  console.log(name, "->", r, "[" + log.splice(0).join() + "]");
+}
+
+function first(g: () => Generator<string>): string {
+  for (const x of g()) {
+    return x + "!";
+  }
+  return "none";
+}
+
+function direct(bad: boolean): string {
+  for (const x of inner(2, bad)) {
+    return "got " + x;
+  }
+  return "none";
+}
+
+function twoLoops(bad: boolean): string {
+  let s = "";
+  all: for (const a of inner(2, false)) {
+    for (const b of inner(2, bad)) {
+      s += a + b;
+      if (b === "i1") {
+        continue all;
+      }
+      if (a === "i1") {
+        break all;
+      }
+    }
+  }
+  return s;
+}
+
+function inTry(bad: boolean): string {
+  for (const x of inner(2, bad)) {
+    try {
+      return "in " + x;
+    } catch (e) {
+      return "wrong catch";
+    }
+  }
+  return "none";
+}
+
+function around(): string {
+  let s = "";
+  for (const x of inner(2, true)) {
+    try {
+      for (const y of inner(1, true)) {
+        s += x + y;
+      }
+    } catch (e) {
+      s += "(" + (e as Error).message + ")";
+    } finally {
+      s += ";";
+    }
+    if (x === "i0") {
+      continue;
+    }
+    break;
+  }
+  return s;
+}
+
+tell("return", () => direct(false));
+tell("return bad", () => direct(true));
+tell("value", () => first(() => inner(2, true)));
+tell("nested", () => first(() => outer(false, false)));
+tell("nested inner", () => first(() => outer(true, false)));
+tell("nested both", () => first(() => outer(true, true)));
+tell("delegate", () => {
+  let s = "";
+  for (const x of passes(true)) {
+    s += x;
+    if (x === "i1") {
+      break;
+    }
+  }
+  return s;
+});
+tell("delegate ok", () => {
+  for (const x of passes(false)) {
+    if (x === "i0") {
+      return x;
+    }
+  }
+  return "none";
+});
+tell("delegate early", () => first(() => passes(true)));
+tell("tree", () => first(() => tree(2)));
+tell("labels", () => twoLoops(false));
+tell("labels bad", () => twoLoops(true));
+tell("inner catch", () => inTry(true));
+tell("around", () => around());
+tell("body error", () => {
+  for (const x of inner(2, true)) {
+    throw new SyntaxError("body " + x);
+  }
+  return "none";
+});
+tell("held", () => {
+  const g = inner(2, true);
+  const a = g.next().value;
+  try {
+    g.return();
+  } catch (e) {
+    return a + " " + (e as Error).message + " " + g.next().done;
+  }
+  return "none";
+});
+tell("any", () => {
+  const g: any = inner(2, true);
+  g.next();
+  return String(g.return("v").value);
+});
+tell("iterator", () => {
+  const it: Iterator<string> = inner(2, true);
+  it.next();
+  for (const x of [1]) {
+    it.return();
+  }
+  return "none";
+});
+tell("iterable", () => {
+  const xs: Iterable<string> = inner(2, true);
+  for (const x of xs) {
+    return x;
+  }
+  return "none";
+});
+tell("any cast", () => {
+  const g: any = inner(2, true);
+  const t = g as Generator<string>;
+  for (const x of t) {
+    return x;
+  }
+  return "none";
+});
+tell("pattern", () => {
+  const [a] = inner(2, true);
+  return a;
+});
+tell("pattern any", () => {
+  const g: any = inner(2, true);
+  const [a] = g;
+  return a;
+});

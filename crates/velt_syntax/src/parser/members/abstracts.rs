@@ -69,7 +69,7 @@ impl<'a> Parser<'a> {
         Ok(Member::Method(Method {
             decl: FnDecl {
                 sig,
-                body,
+                body: body.into(),
                 overloads: vec![],
             },
             is_static: mods.is_static,
@@ -184,7 +184,7 @@ impl<'a> Parser<'a> {
         };
         let accessor = |p: &mut Self, sig: FnSig, setter: bool| Method {
             decl: FnDecl {
-                body: p.abstract_body(&sig),
+                body: p.abstract_body(&sig).into(),
                 sig,
                 overloads: vec![],
             },
