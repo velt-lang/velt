@@ -165,6 +165,10 @@ pub(crate) fn is_hook_method(cx: &Ctx, f: DefId) -> bool {
 /// call, and give each other one that is not already a plain hook its adapter.
 pub(crate) fn check_shapes(cx: &mut Ctx) {
     for (owner, m, name) in hook_methods(cx) {
+        // A finished unit's method has its adapter: a second one would be another function.
+        if !cx.of_unit(m) && cx.hook_adapters.contains_key(&m) {
+            continue;
+        }
         crate::body::param_defaults(cx, m);
         match shape(cx, owner, m, name) {
             Err((msg, fix)) => {

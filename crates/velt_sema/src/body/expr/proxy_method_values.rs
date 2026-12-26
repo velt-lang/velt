@@ -281,8 +281,7 @@ pub(crate) fn finish(cx: &mut Ctx) -> (bool, Vec<String>) {
         && (f.named
             || f.call_names.contains("get")
             || f.reads.iter().any(|r| !f.forwards.contains(r)));
-    let names = std::mem::take(&mut cx.method_facts.call_names);
-    (open, names.into_iter().collect())
+    (open, f.call_names.iter().cloned().collect())
 }
 
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.

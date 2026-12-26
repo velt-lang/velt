@@ -10,6 +10,20 @@ use crate::hir::DefId;
 /// told to build: anything new (std code checked or demanded late, a module it cannot load)
 /// needs the cold check, which checks it in its place.
 pub(crate) fn reach_again(cx: &mut Ctx, defs: &[DefId]) -> bool {
+    let program: Vec<DefId> = (cx.lazy.live.live.iter().copied())
+        .filter(|&d| super::program_code(cx, d))
+        .collect();
+    reach_these(cx, defs, program)
+}
+
+/// [`reach_again`] over a kept program whose other code is as the walk left it: only `defs` are
+/// walked again.
+pub(crate) fn reach_edited(cx: &mut Ctx, defs: &[DefId]) -> bool {
+    reach_these(cx, defs, vec![])
+}
+
+/// Walks `todo` and `defs` again: whether that changed what is live or built ([`reach_again`]).
+fn reach_these(cx: &mut Ctx, defs: &[DefId], mut todo: Vec<DefId>) -> bool {
     if cx.lazy.modules.is_empty() {
         return cx.std_missed;
     }
@@ -33,7 +47,7 @@ pub(crate) fn reach_again(cx: &mut Ctx, defs: &[DefId]) -> bool {
                 l.prints_containers,
                 l.waiting.len(),
             ),
-            (cx.info.len(), cx.loads_added.len(), cx.lazy.record_hooks),
+            (cx.info.len(), cx.loads_added.clone(), cx.lazy.record_hooks),
             (late.defs.len(), late.constructs, late.record_conversion),
             (
                 late.tasks,
@@ -45,9 +59,6 @@ pub(crate) fn reach_again(cx: &mut Ctx, defs: &[DefId]) -> bool {
         )
     };
     let before = state(cx);
-    let mut todo: Vec<DefId> = (cx.lazy.live.live.iter().copied())
-        .filter(|&d| super::program_code(cx, d))
-        .collect();
     todo.extend(defs.iter().copied());
     todo.sort_unstable_by_key(|d| d.0);
     todo.dedup();
@@ -56,5 +67,14 @@ pub(crate) fn reach_again(cx: &mut Ctx, defs: &[DefId]) -> bool {
         cx.lazy.live.todo.push(d);
     }
     super::super::reach(cx);
-    state(cx) != before || cx.std_missed
+    let after = state(cx);
+    if std::env::var_os("VELT_WARM_UNIT").is_some() && after != before {
+        eprintln!("unit: live code: {before:?} then {after:?}");
+    }
+    after != before || cx.std_missed
+}
+
+/// The live set as it is.
+pub(crate) fn live_now<'a>(cx: &'a Ctx) -> impl Iterator<Item = DefId> + 'a {
+    cx.lazy.live.live.iter().copied()
 }

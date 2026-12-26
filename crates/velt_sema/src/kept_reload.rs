@@ -99,6 +99,8 @@ pub(crate) struct ForReload {
     pub source_facts: Option<std::sync::Arc<Facts>>,
     /// The generated code demanded when the check was kept (`crate::kept::stash`).
     pub kept_demand: Option<Vec<(DefId, Vec<TyId>)>>,
+    /// Where the fields of widened object types are in the finished program (`crate::layout_merge`).
+    pub places: Option<std::sync::Arc<crate::layout_merge::Places>>,
 }
 
 impl Facts {
@@ -552,6 +554,21 @@ pub(crate) fn signature(cx: &Ctx, def: DefId) -> Signature {
     sig
 }
 
+/// `Err` when the edited bodies of `cx`, a clone of a kept check that checked them again, change what
+/// was made of all bodies before the passes: the generated code, or `analysis::before_generated`'s.
+pub(crate) fn same_before_passes(cx: &mut Ctx) -> Result<(), String> {
+    // The kept context checked the generated code for the instances the code demanded then.
+    if let Some(kept) = cx.for_reload.kept_demand.take() {
+        if kept != crate::demanded(cx) {
+            return Err("other generated code".into());
+        }
+    }
+    if crate::analysis::before_generated_differs(cx) {
+        return Err("other key orders or methods called through `any`".into());
+    }
+    Ok(())
+}
+
 /// The rest of `crate::analyze` for a clone of a kept check whose edited bodies were checked
 /// again (`kept`), and what the round loop of `check_timed` would do with it: the program, or why it
 /// needs the cold check (another round, a generator, a diagnostic past the first `before`, which
@@ -563,17 +580,9 @@ pub(crate) fn reanalyze(
     before: usize,
     mut assumed: crate::body::lazy_std::Assumed,
 ) -> Result<(crate::hir::Program, velt_common::Diagnostics), String> {
-    let root = cx.root;
-    // The kept context checked the generated code for the instances the code demanded then.
-    if let Some(kept) = cx.for_reload.kept_demand.take() {
-        if kept != crate::demanded(&mut cx) {
-            return Err("other generated code".into());
-        }
-    }
-    if crate::analysis::before_generated_differs(&mut cx) {
-        return Err("other key orders or methods called through `any`".into());
-    }
+    same_before_passes(&mut cx)?;
     crate::analyze_after_phase(&mut cx);
+    let root = cx.root;
     let root_mod = cx.modules[root];
     let entry = crate::main_fn::check_main(&mut cx, root, root_mod, opts.require_main);
     crate::lock_copies::check(&mut cx, entry);
