@@ -480,6 +480,7 @@ impl<'h> Cx<'h> {
         let outer_inst = self.inst.enter(fid, site.unwrap_or_default());
         let outer_mode = std::mem::take(&mut self.cur_mode);
         let outer_tuples = self.start_fn_tuples();
+        let c_fn = super::lower_profile::cat(if self.keeper.is_some() { "lowering, a function not taken" } else { "lowering" });
         let prof = super::lower_profile::enter();
         let shared = self.start_shared(fid);
         let func = match work {
@@ -523,6 +524,7 @@ impl<'h> Cx<'h> {
         self.finish_fn_tuples(fid, outer_tuples);
         self.bind_unique_params(fid);
         super::lower_profile::leave(prof, &func);
+        drop(c_fn);
         self.funcs[fid.0 as usize] = Some(func);
         if let Some(log) = self.built_log.as_mut() {
             log.push(fid);

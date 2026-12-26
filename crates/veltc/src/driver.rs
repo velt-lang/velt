@@ -437,6 +437,8 @@ fn lower_checked(
     let seed_in = sess.counted_seed.take();
     let native_threads = sess.native_threads.clone();
     let asked = std::cell::RefCell::default();
+    let no_seed = velt_vir::CountedSeed::default();
+    let scratch_seed;
     let mut lower_opts = velt_vir::LowerOptions {
         source_map: Some(&sm),
         std_root: std_root.as_deref(),
@@ -476,6 +478,18 @@ fn lower_checked(
         asked: std_cache::asked::wanted().then_some(&asked),
         kept: None,
     };
+    scratch_seed = match (std::env::var_os("KF_SEED"), hir.as_deref()) {
+        (Some(_), Some(hir)) if dest == VirFor::Link => {
+            lower_opts.counted_seed = Some(&no_seed);
+            let seed = velt_vir::lower_seeded(hir, &lower_opts).ok().map(|x| x.1);
+            lower_opts.counted_seed = None;
+            eprintln!("seeded from here");
+            seed
+        }
+        _ => None,
+    };
+    if scratch_seed.is_some() { lower_opts.counted_seed = scratch_seed.as_ref(); }
+    let t = Instant::now();
     let store = (dest == VirFor::Link).then(|| kept_fns::open(sess, opts, &lower_opts));
     let store = store.flatten();
     let kept = store.as_ref().map(|s| velt_vir::Kept {

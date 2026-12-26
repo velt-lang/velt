@@ -203,6 +203,7 @@ impl Keeper {
     pub(in crate::lower) fn take(&self, cx: &mut Cx, fid: FuncId, work: &Work) -> Option<Function> {
         // What is asked here is no function's that happens to be built around this one.
         let _apart = record::apart();
+        let _c = crate::lower::lower_profile::cat("taking: finding the version, reading and comparing");
         let start = Instant::now();
         self.times.borrow_mut().deep += 1;
         let taken = self.take_it(cx, fid, work);
@@ -236,6 +237,7 @@ impl Keeper {
             }
             Found::Nothing => return None,
         };
+        let _c = crate::lower::lower_profile::cat("telling what it told, stand-in");
         let start = Instant::now();
         // Read whole before the first is told: a function that is lowered tells it itself.
         let mut told = Vec::with_capacity(found.told.len());
@@ -351,10 +353,15 @@ impl Keeper {
         let of = self.names.borrow_mut().read(cx, &mut question);
         let of = self.or_note(of, "asks", what)?;
         let read = Instant::now();
-        let is = self.or_note(cx.ask_again(what, &of), "no answer", what)?;
+        let c_q = crate::lower::lower_profile::cat(&format!("answering: {what}"));
+        let is = cx.ask_again(what, &of);
+        drop(c_q);
+        let is = self.or_note(is, "no answer", what)?;
         let asked = Instant::now();
         let mut out = vec![];
+        let c_w = crate::lower::lower_profile::cat("writing the answer as names");
         let named = self.names.borrow().write(cx, &is, &mut out);
+        drop(c_w);
         {
             let times = &mut *self.times.borrow_mut();
             if !times.kinds.contains_key(what) {

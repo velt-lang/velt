@@ -27,6 +27,7 @@ impl Cx<'_> {
         if let Some(c) = &self.can_throw {
             return c.clone();
         }
+        let _c = crate::lower::lower_profile::cat("what can throw");
         let start = std::time::Instant::now();
         let c = Rc::new(CanThrow::of(self.hir.program(o), &mut self.types));
         if std::env::var_os("VELT_LOWER_PROFILE").is_some() {

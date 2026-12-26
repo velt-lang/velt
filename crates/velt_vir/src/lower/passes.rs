@@ -257,7 +257,10 @@ pub(super) fn lower_program_kept<'h>(
             records: opts.asked.is_some() || opts.kept.is_some() || beside,
             records_all: opts.asked.is_some() || beside,
         };
+        let c_start = lower_profile::cat("pass start: context");
         let mut cx = start_cx(hir, types, &counted, opts, of_pass, locs);
+        drop(c_start);
+        let c_start = lower_profile::cat("pass start: rest (kept names etc.)");
         if let (0, Some(seed)) = (pass, opts.counted_seed) {
             seeded = !seed.is_empty();
             counted = cx.with_seed(counted, seed);
@@ -287,10 +290,14 @@ pub(super) fn lower_program_kept<'h>(
             cx.keeper = Some(std::rc::Rc::new(keep::Keeper::new(&cx, kept.from.clone())));
         }
         parts.done("start");
+        drop(c_start);
+        let c_all = lower_profile::cat("the drain itself");
         cx.lower_all();
+        drop(c_all);
         parts.done("functions");
         let keeper = cx.keeper.take();
         if let Some(k) = keeper.as_ref().filter(|_| !cx.sketches()) {
+            let _c = lower_profile::cat("taken wrongly");
             k.lower_unfit(&mut cx);
         }
         if let (Some(k), true) = (&keeper, profile) {
@@ -323,7 +330,9 @@ pub(super) fn lower_program_kept<'h>(
             continue;
         }
         parts.done("functions taken wrongly");
+        let c_close = lower_profile::cat("closing the counted types");
         let mut next = cx.close_boxing();
+        drop(c_close);
         parts.done("closing the counted types");
         // Not where the pass's context or its types are kept for a later version, nor where functions
         // of earlier builds are taken: those don't say what they asked (`Late::noes`).
@@ -368,6 +377,7 @@ pub(super) fn lower_program_kept<'h>(
             types = cx.types;
             continue;
         }
+        if next != counted { parts.done("late answers and rest"); if profile { parts.print(pass); } lower_profile::cats(pass); }
         if next == counted {
             // The counted types are complete: this pass's functions are the program's, once
             // those left unversioned are versioned.
@@ -476,6 +486,7 @@ pub(super) fn lower_program_kept<'h>(
             if profile {
                 parts.print(pass);
             }
+            lower_profile::cats(pass);
             if wrong_guess {
                 again(pass, "something observes the await steps left out");
                 (no_await_steps, steps_guessed, may_guess_steps) = (false, false, false);

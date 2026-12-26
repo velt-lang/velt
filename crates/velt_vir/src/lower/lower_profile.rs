@@ -141,3 +141,33 @@ pub(super) fn peak_mb() -> Option<usize> {
     let kb: usize = line.trim().strip_suffix(" kB")?.parse().ok()?;
     Some(kb / 1024)
 }
+
+// SCRATCH, measurement only: exclusive time by category.
+type Tally = (Vec<(String, Instant, Duration)>, std::collections::BTreeMap<String, (usize, Duration)>);
+thread_local! { static EXCL: RefCell<Tally> = const { RefCell::new((Vec::new(), std::collections::BTreeMap::new())) }; }
+pub(crate) struct Cat(bool);
+pub(crate) fn cat(what: &str) -> Cat {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var_os("VELT_LOWER_EXCL").is_some()) { return Cat(false); }
+    EXCL.with(|e| e.borrow_mut().0.push((what.to_string(), Instant::now(), Duration::ZERO)));
+    Cat(true)
+}
+impl Drop for Cat {
+    fn drop(&mut self) {
+        if !self.0 { return; }
+        EXCL.with(|e| {
+            let e = &mut *e.borrow_mut();
+            let Some((what, t, nested)) = e.0.pop() else { return };
+            let all = t.elapsed();
+            if let Some(o) = e.0.last_mut() { o.2 += all; }
+            let x = e.1.entry(what).or_default();
+            x.0 += 1; x.1 += all.saturating_sub(nested);
+        });
+    }
+}
+pub(crate) fn cats(pass: usize) {
+    EXCL.with(|e| {
+        let of = std::mem::take(&mut e.borrow_mut().1);
+        for (what, (n, d)) in of { eprintln!("excl: {pass} | {what} | {n} | {:.3}", d.as_secs_f64() * 1e3); }
+    });
+}

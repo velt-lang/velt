@@ -69,6 +69,7 @@ impl Store {
         let question = version.and_then(|v| Some(v.passes.first()?.asked.get(at)?.0));
         let kind = question.and_then(|q| q.get(1..=usize::from(*q.first()?)));
         let kind = String::from_utf8_lossy(kind.unwrap_or(b"damaged")).into_owned();
+        if std::env::var_os("VELT_LOWER_EXCL").is_some() { eprintln!("why: {kind}"); }
         *lock(others).entry(kind).or_default() += 1;
     }
 
@@ -132,6 +133,9 @@ impl KeptFunctions for Store {
         ask: &mut dyn FnMut(&[u8]) -> Option<Vec<u8>>,
     ) -> Found<'k> {
         let mut never = false;
+        if std::env::var_os("VELT_LOWER_EXCL").is_some() && self.kept.versions(function).into_iter().next().is_none() {
+            eprintln!("why: no version");
+        }
         for id in self.kept.versions(function) {
             if !self.fits(id, ask) {
                 continue;
