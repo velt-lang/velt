@@ -1,0 +1,113 @@
+// check: no leaks
+// A property a write through a cast adds to a class instance stays on the instance (#7208).
+
+const KEY = Symbol("handlers");
+const OTHER = Symbol("handlers");
+
+class El {
+  tag = "div";
+  children: El[] = [];
+}
+
+class Input extends El {
+  value = "v";
+  shout(): string {
+    return this.value + "!";
+  }
+}
+
+type Slots = { [KEY]?: Map<string, (n: number) => void>; [OTHER]?: number; title?: string };
+
+function on(el: El, name: string, f: (n: number) => void): void {
+  const slots = el as unknown as Slots;
+  let handlers = slots[KEY];
+  if (!handlers) {
+    handlers = new Map();
+    slots[KEY] = handlers;
+  }
+  handlers.set(name, f);
+}
+
+function fire(el: El, name: string, n: number): void {
+  (el as unknown as Slots)[KEY]?.get(name)?.(n);
+}
+
+const titleOf = (el: El): string | undefined => (el as unknown as Slots).title;
+
+let sum = 0;
+const root = new El();
+for (let i = 0; i < 3; i++) {
+  const child = i === 1 ? new Input() : new El();
+  root.children.push(child);
+  on(child, "click", (n) => {
+    sum += n * (i + 1);
+  });
+}
+for (const child of root.children) {
+  fire(child, "click", 10);
+  fire(child, "other", 1000);
+}
+fire(root, "click", 1000);
+console.log(sum);
+
+// Two symbols of one description, and a string key.
+const a = new El();
+const i = new Input();
+for (const el of [a, i]) {
+  const slots = el as unknown as Slots;
+  slots[OTHER] = 7;
+  slots.title = el.tag + "-title";
+}
+console.log((i as unknown as Slots)[OTHER], (i as unknown as Slots)[KEY] === undefined);
+console.log(titleOf(i), i.shout(), OTHER in i, KEY in i);
+console.log(titleOf(a), titleOf(new El()), a instanceof El);
+console.log(Object.keys(a), Object.keys(i), Object.entries(a), JSON.stringify([a, i]));
+console.log("title" in a, "nope" in a, "title" in new El());
+for (const k in i) {
+  console.log(k);
+}
+const { ...rest } = i;
+const copy = rest as unknown as Slots;
+console.log(Object.keys(rest), copy.title, copy[OTHER]);
+delete (a as unknown as Slots).title;
+console.log(titleOf(a), Object.keys(a), "title" in a);
+
+// Generic, with an accessor and a private field.
+class Box<T> {
+  #reads = 0;
+  constructor(private held: T) {}
+  get value(): T {
+    this.#reads++;
+    return this.held;
+  }
+  get reads(): number {
+    return this.#reads;
+  }
+}
+
+const numbers = new Box<number>(3);
+const words = new Box<string>("s");
+(numbers as unknown as { note?: string }).note = "n";
+(words as unknown as { note?: string }).note = "w";
+console.log((numbers as unknown as { note?: string }).note, numbers.value, numbers.reads);
+console.log((words as unknown as { note?: string }).note, words.value, words.reads, words);
+
+// Of a class that extends one of the built-in ones.
+class Failure extends Error {
+  code = 1;
+}
+
+class Registry extends Map<string, number> {
+  label = "r";
+}
+
+const failure = new Failure("broken");
+(failure as unknown as { hint?: string }).hint = "try again";
+console.log((failure as unknown as { hint?: string }).hint, failure.message, failure.code);
+console.log(Object.keys(failure), failure instanceof Failure, String(failure));
+const registry = new Registry();
+registry.set("a", 1);
+(registry as unknown as { hint?: string }).hint = "h";
+registry.set("b", 2);
+console.log((registry as unknown as { hint?: string }).hint, registry.size, registry.label);
+console.log([...registry.keys()], registry.get("b"));

@@ -117,7 +117,7 @@ macro_rules! with_any_hooks {
             extra_delete => lang_hooks_extra_keys, "extraDelete", sig((&mut ExtraKeys, move string) -> void), lowered, constructs(ExtraKeys);
             /// `(e, own, have)`: all the keys of the object, whose type's fields are named `own`
             /// and which has the fields `have`.
-            extra_key_names => lang_hooks_extra_keys, "extraKeyNames", sig((&ExtraKeys, &[string], &[string]) -> [string]), lowered, constructs(ExtraKeys);
+            extra_key_names => lang_hooks_extra_keys, "extraKeyNames", sig((&ExtraKeys, &[string], &[string], bool) -> [string]), lowered, constructs(ExtraKeys);
             /// `(buf, x, e, own, accessors, depth)`: the members of the object `x`, which keeps the
             /// keys `e` and whose type's fields are named `own`, as `console.log` shows them: each
             /// of `accessors` as the text after it.
