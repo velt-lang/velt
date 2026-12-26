@@ -150,11 +150,7 @@ fn devirtualizes_constant_function_pointers() {
     let (fp, r) = (fb.local(Ty::Ptr), fb.local(Ty::I64));
     let b = fb.block();
     fb.assign(b, fp, Rvalue::Use(Operand::Const(Const::Func(g), Ty::Ptr)));
-    let target = Callee::Ptr {
-        target: copy_local(fp),
-        params: vec![Ty::I64],
-        ret: Ty::I64,
-    };
+    let target = Callee::ptr(copy_local(fp), vec![Ty::I64], Ty::I64);
     let next = fb.call(b, target, vec![int(3, Ty::I64)], Some(r));
     fb.ret(next, copy_local(r));
     pb.add(fb.finish());
@@ -215,24 +211,24 @@ fn math_operations_on_constants_fold() {
         (MathOp::Sqrt, vec![f64c(16.0)], Const::Float(4.0)),
         (MathOp::Round, vec![f64c(-2.5)], Const::Float(-2.0)),
         (MathOp::Floor, vec![f64c(-0.5)], Const::Float(-1.0)),
-        (MathOp::Clz32, vec![int(1, Ty::I32)], Const::Int(31)),
-        (MathOp::Clz64, vec![int(0, Ty::U64)], Const::Int(64)),
-        (MathOp::Popcount64, vec![int(-1, Ty::U64)], Const::Int(64)),
-        (MathOp::ToInt32, vec![f64c(4294967297.0)], Const::Int(1)),
+        (MathOp::Clz32, vec![int(1, Ty::I32)], Const::int(31)),
+        (MathOp::Clz64, vec![int(0, Ty::U64)], Const::int(64)),
+        (MathOp::Popcount64, vec![int(-1, Ty::U64)], Const::int(64)),
+        (MathOp::ToInt32, vec![f64c(4294967297.0)], Const::int(1)),
         (
             MathOp::MulInt32,
             vec![int(-3, Ty::I32), int(7, Ty::I32)],
-            Const::Int(-21),
+            Const::int(-21),
         ),
         (
             MathOp::Umulh,
             vec![int(1 << 40, Ty::U64), int(1 << 40, Ty::U64)],
-            Const::Int(1 << 16),
+            Const::int(1 << 16),
         ),
         (
             MathOp::F64Bits,
             vec![f64c(1.0)],
-            Const::Int(0x3ff0_0000_0000_0000),
+            Const::int(0x3ff0_0000_0000_0000),
         ),
     ];
     for (op, args, want) in cases {
@@ -285,7 +281,7 @@ fn trunc_i64_folds_only_in_range() {
             let f = fold_trunc(v, f32);
             assert_eq!(
                 folded_result(&f),
-                Some(Const::Int(want.into())),
+                Some(Const::int(want.into())),
                 "{v} {f32}"
             );
         }
@@ -327,7 +323,7 @@ fn intrinsics_on_constants_fold_through_locals() {
     assert_eq!(*returned(f, 0), Operand::Const(Const::Float(4.0), Ty::F64));
     assert!(f.blocks[0].stmts.iter().any(|s| matches!(
         s,
-        Stmt::Assign(_, Rvalue::Use(Operand::Const(Const::Int(31), Ty::I32)))
+        Stmt::Assign(_, Rvalue::Use(Operand::Const(Const::Int(n), Ty::I32))) if *n == 31
     )));
 }
 
@@ -365,8 +361,8 @@ fn f32_bit_casts_fold() {
         s,
         Stmt::Assign(
             _,
-            Rvalue::Use(Operand::Const(Const::Int(0xc0c8_0000), Ty::U32))
-        )
+            Rvalue::Use(Operand::Const(Const::Int(n), Ty::U32))
+        ) if *n == 0xc0c8_0000
     )));
     assert!(f.blocks[0].stmts.iter().any(|s| matches!(
         s,
@@ -406,7 +402,7 @@ fn half_conversions_fold() {
     assert_eq!(*returned(f, 0), Operand::Const(Const::Float(1.0), Ty::F32));
     let consts: Vec<i128> = (f.blocks[0].stmts.iter())
         .filter_map(|s| match s {
-            Stmt::Assign(_, Rvalue::Use(Operand::Const(Const::Int(v), Ty::U16))) => Some(*v),
+            Stmt::Assign(_, Rvalue::Use(Operand::Const(Const::Int(v), Ty::U16))) => Some(v.get()),
             _ => None,
         })
         .collect();

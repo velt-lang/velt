@@ -175,7 +175,9 @@ impl FnLower<'_, '_> {
         self.branch(is, yes, no);
         self.switch_to(yes);
         let (cmp, neg) = (ty::Func::arg(cmp.clone()), ty::Func::arg(neg.clone()));
-        _ = hooks::array_view_sort(self, [*e, *c], ty::ArrayView::arg(v), cmp, neg).emit(self);
+        // What the comparator throws goes where the stable sort's error would.
+        let sort = hooks::array_view_sort(self, [*e, *c], ty::ArrayView::arg(v), cmp, neg);
+        _ = sort.emit_thrown(self);
         self.goto(join);
         self.switch_to(no);
         Some(join)

@@ -13,6 +13,7 @@ use std::rc::Rc;
 use velt_sema::hir::{self, TyId, TyKind};
 
 use super::{cint, Cx, FnLower, ScopeKind};
+use crate::lower::record::Overview;
 use crate::vir::{BlockId, Const, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 /// Where Node reads a member of `undefined`; which one isn't known where no member is found.
@@ -28,13 +29,23 @@ pub(super) struct UndefinedUnions {
 }
 
 impl Cx<'_> {
-    fn undefined_unions(&mut self) -> Rc<UndefinedUnions> {
+    /// Is `d` a class no value is of: by units, one of a std module the program doesn't have
+    /// (`AdtDef::absent`)?
+    pub(super) fn absent_class(&mut self, d: hir::DefId) -> bool {
+        super::record::answer(
+            "absent_class",
+            d,
+            |_| matches!(self.hir.def(d), hir::Def::Adt(a) if a.absent),
+        )
+    }
+
+    fn undefined_unions(&mut self, o: Overview<'_>) -> Rc<UndefinedUnions> {
         if let Some(u) = &self.undefined_unions {
             return u.clone();
         }
         let hir = self.hir;
         let mut out = UndefinedUnions::default();
-        for &(d, i) in hir.unset_fields().all() {
+        for &(d, i) in hir.unset_fields().all(o) {
             let hir::Def::Adt(a) = hir.def(d) else {
                 continue;
             };
@@ -63,16 +74,18 @@ impl Cx<'_> {
 
     /// Is `t` a union whose values may be `undefined`: one a field a constructor may leave unset
     /// has as its type, or one with a member of it, which its value may be converted to?
-    fn may_be_undefined_union(&mut self, t: TyId) -> bool {
+    pub(super) fn may_be_undefined_union(&mut self, t: TyId) -> bool {
         if self.hir.unset_fields().is_empty() || !self.is_union(t) {
             return false;
         }
-        let unions = self.undefined_unions();
-        if unions.generic || unions.fields.is_empty() {
-            return unions.generic;
-        }
-        let members = self.members_of(t);
-        (unions.fields.iter()).any(|f| f.iter().any(|m| members.contains(m)))
+        super::record::answer("undefined_union", t, |o| {
+            let unions = self.undefined_unions(o);
+            if unions.generic || unions.fields.is_empty() {
+                return unions.generic;
+            }
+            let members = self.members_of(t);
+            (unions.fields.iter()).any(|f| f.iter().any(|m| members.contains(m)))
+        })
     }
 }
 
@@ -100,13 +113,23 @@ impl FnLower<'_, '_> {
     }
 
     /// The arms of a match over a value of type `t` that a value can take: without the one for
-    /// `undefined` where `t` never holds it.
+    /// `undefined` where `t` never holds it, and by units those for std's classes the program
+    /// doesn't have (`AdtDef::absent`): which they are isn't known while the bodies are checked, so
+    /// a match over every class (`Object.getPrototypeOf` of an `any`) has an arm for each.
     pub(super) fn live_arms<'a>(&mut self, arms: &'a [hir::Arm], t: TyId) -> Vec<&'a hir::Arm> {
         let u = self.present_ty(t);
         let keep = arms.iter().any(|a| self.takes_undefined(&a.pat, t)) && self.holds_undefined(u);
         (arms.iter())
-            .filter(|a| keep || !self.takes_undefined(&a.pat, t))
+            .filter(|a| (keep || !self.takes_undefined(&a.pat, t)) && !self.absent_class(&a.pat))
             .collect()
+    }
+
+    /// Does `p` test for a class no value is of?
+    fn absent_class(&mut self, p: &hir::Pat) -> bool {
+        match p.kind {
+            hir::PatKind::InstanceOf(d) => self.cx.absent_class(d),
+            _ => false,
+        }
     }
 
     /// Is `p` the pattern of the arm only `undefined` takes (velt_sema maybe_undefined.rs

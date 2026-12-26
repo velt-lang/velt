@@ -50,7 +50,7 @@ impl Cx<'_> {
                 // environment, so the copies are the same function (`f === g`). Not one whose
                 // environment the weak-capable trace visits: that trace counts a function's box
                 // as the `any`'s alone (weak_object.rs `trace_dyn_fn`).
-                ShareKind::Closure => !self.refers(ty),
+                ShareKind::Closure => !self.weak_graph() || !self.refers(ty),
                 ShareKind::Plain => self.immutable_plain(ty),
                 _ => false,
             },

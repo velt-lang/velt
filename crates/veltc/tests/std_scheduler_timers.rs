@@ -78,6 +78,10 @@ fn std_builds_here() -> bool {
     cfg!(any(unix, windows))
 }
 
+/// What a `sleep` calls to be waited for: std's prebuilt objects keep what the program itself calls,
+/// while they may inline any other function (`schedTimerTurn`).
+const SLEEP: &str = "sched__sleepN9sleepPoll";
+
 /// Builds and runs `src`, exiting with `code`: it prints `want`, and has the executor's timers.
 fn prints(name: &str, src: &str, want: &str, code: i32) {
     if !std_builds_here() {
@@ -85,9 +89,9 @@ fn prints(name: &str, src: &str, want: &str, code: i32) {
     }
     let dir = test_dir::TestDir::new();
     let hook = if src.contains("sleep(") {
-        "schedSleep"
+        SLEEP
     } else {
-        "schedTimerTurn"
+        "sched__orderN8timerNew"
     };
     for way in WAYS {
         let (std, std_bin) = build_and_run(dir.path(), name, src, code, way);
@@ -368,7 +372,7 @@ async function main() {{
             std, "sleep 2\ntimeout 10\ntimeout 8\nspawned sleep 2\n",
             "the executor in Velt ({way:?})"
         );
-        assert_ne!(way.has(&std_bin, "schedSleep"), Some(false), "{way:?}");
+        assert_ne!(way.has(&std_bin, SLEEP), Some(false), "{way:?}");
     }
 }
 

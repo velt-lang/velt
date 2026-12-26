@@ -114,6 +114,10 @@ impl FnLower<'_, '_> {
             self.fn_prop_keys(data, &outp, ty);
             return self.ret_status(ST_OK);
         }
+        if let Some(names) = self.class_static_names(data, ty) {
+            self.store(outp, names);
+            return self.ret_status(ST_OK);
+        }
         if let Some((d, _)) = self.plain_adt(ty) {
             self.any_subclass_dispatch(Glue::AnyKeys, ty, d, &[data, out]);
             return self.any_keys_fields(data, &outp, ty, d);

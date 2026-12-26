@@ -1,0 +1,25 @@
+// Errors broken across lines as Node breaks them (#4598): long fields, a message of several lines,
+// in a value and alone.
+
+class MyError extends Error {}
+class Coded extends Error {
+  code = 7;
+}
+class Wide extends Error {
+  alpha = "x".repeat(40);
+  beta = "y".repeat(40);
+}
+
+console.log(new Wide("boom"));
+console.log({ e: new Wide("boom"), n: 1 });
+console.log([new Error("a".repeat(50)), new Error("b".repeat(50))]);
+console.log(new Error("a\nb"));
+console.log(new Coded("a\nb"));
+console.log({ e: new Error("a\nb") });
+console.log([new Error("a\n  b"), 1]);
+console.log({ x: { e: new Coded("a\nb") } });
+console.log(new Error("o", { cause: new Error("a\nb") }));
+console.log(new Error("o", { cause: new Coded("a\nb") }));
+console.log(new Error("é\n日本", { cause: "ü" }));
+console.log([1, 2, 3, 4, 5, 6, 7].map((i) => new Error(`e${i}`)));
+console.log([1, 2, 3, 4, 5, 6, 7].map((i) => new Coded(`e${i}`)));

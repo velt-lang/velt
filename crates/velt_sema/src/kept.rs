@@ -36,7 +36,7 @@ use crate::generated::Slots;
 use crate::hir::DefId;
 use crate::kept_c::CRead;
 use crate::kept_copies::{Copies, Shallow};
-use crate::kept_literals::{self, Reloaded, Version, Versions};
+use crate::kept_literals::{self, GpuCode, Reloaded, Version, Versions};
 use crate::kept_probe::probe;
 use crate::kept_reload::{
     code_at, find_code, others_stay, same_at, same_nested_items, same_signature, same_source,
@@ -252,6 +252,7 @@ impl PendingKept {
             copies: Copies::default(),
             owned: self.owned,
             versions: RefCell::default(),
+            gpu: Default::default(),
             checked: self.checked,
             load_said: vec![],
             std_files: vec![],
@@ -275,6 +276,8 @@ pub struct KeptCheck {
     owned: Owned,
     /// What the last version was made from, for a save that changes literals alone.
     versions: RefCell<Versions>,
+    /// What it asks of the kept check, found once.
+    gpu: std::sync::OnceLock<GpuCode>,
     /// Where the rewrites' copy the context checked is, when `owned.stage` holds it.
     checked: Place,
     /// What the load of the program's files reported (warnings), before the check: the driver's to
@@ -314,6 +317,7 @@ impl KeptCheck {
     pub fn prepare(&self) {
         if let Some(before) = &self.owned.before {
             self.copies.prepare(before);
+            self.gpu.get_or_init(|| GpuCode::of(before));
         }
     }
 
@@ -503,6 +507,7 @@ impl KeptCheck {
             &'a Assumed,
             &'a Copies,
             &'a std::sync::Mutex<crate::kept_scans::Scans>,
+            &'a std::sync::OnceLock<GpuCode>,
         );
         // SAFETY: as in `reload_unchanged`; the edited modules are only read, and the copies are
         // only taken and put on sema's thread, while this thread waits for it.
@@ -526,16 +531,19 @@ impl KeptCheck {
             &self.owned.assumed,
             &self.copies,
             &self.scans,
+            &self.gpu,
         );
         let last = self.versions.borrow().last.clone();
         self.versions.borrow_mut().next = None;
         let (mut out, next) = crate::generating::on_sema_thread(|_| {
-            let &Shared(kept, modules, assumed, copies, scans) = shared.get();
+            let &Shared(kept, modules, assumed, copies, scans, gpu) = shared.get();
             // `VELT_SEMA_TIMINGS`: the steps and passes of the reload.
             crate::timings::start();
             // Declared before the clone, which borrows the modules in it: dropped after it.
             let probed;
             let mut cx: Ctx<'static> = crate::timings::pass("kept: copy", || copies.take(kept));
+            // What the kept check itself could not load (it had no loader) it went on without.
+            cx.std_missed = false;
             // Everything edited is found in the old modules before any is swapped.
             let mut found = vec![];
             for (module, name) in edited {
@@ -652,7 +660,11 @@ impl KeptCheck {
             if let (true, Some(last), Some(next)) = (literals, &last, &next) {
                 let said = last.said.as_ref().unwrap_or(kept_said);
                 if cx.diags.len() == from && !kept_literals::said_in(said, &were) {
-                    if let Some(edit) = Versions::edit(kept, &cx, &last.bodies, next) {
+                    let edit = crate::timings::pass("kept: versions compared", || {
+                        let gpu = gpu.get_or_init(|| GpuCode::of(kept));
+                        Versions::edit(kept, &cx, &last.bodies, next, gpu)
+                    });
+                    if let Some(edit) = edit {
                         crate::timings::finish();
                         copies.drop_later(cx);
                         let next = Version::of(next.clone(), said);
