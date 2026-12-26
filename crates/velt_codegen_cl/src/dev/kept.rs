@@ -47,12 +47,11 @@ pub(crate) struct Change {
 }
 
 impl Change {
-    /// The functions the running version, whose facts are `facts`, has with other code.
+    /// The functions the running version, whose facts are `facts`, has with code that may make
+    /// other values ([`super::classify::changed_functions`]).
     pub fn functions(&self, facts: &Facts) -> Vec<String> {
         (self.funcs.iter())
-            .filter(|(_, k, f, _)| {
-                (facts.funcs.get(k)).is_some_and(|o| o.fingerprint != f.fingerprint)
-            })
+            .filter(|(_, k, f, _)| (facts.funcs.get(k)).is_some_and(|o| o.makes != f.makes))
             .map(|(_, k, ..)| k.clone())
             .collect()
     }

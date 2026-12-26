@@ -237,7 +237,7 @@ impl FnCx<'_, '_> {
     /// The object literal at `span`, a `to`, has no place for the fields `lost` of what it spreads:
     /// a copy of the object JavaScript makes (#6344), refused as one where the program could see it.
     pub(super) fn note_lost_fields(&mut self, to: TyId, lost: Vec<(String, TyId)>, span: Span) {
-        let off = lost.is_empty() || self.making_rest || self.cx.scopes[self.module].is_std;
+        let off = lost.is_empty() || self.spread_read.rest || self.cx.scopes[self.module].is_std;
         if off || !self.cx.is_object_type(to) || self.cx.ty.has_error(to) {
             return;
         }

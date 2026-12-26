@@ -272,6 +272,7 @@ impl FnCx<'_, '_> {
         let e = called.as_ref().unwrap_or(e);
         let hint = hint.or_else(|| self.cond_spread_hint(e));
         let h = self.expr(e, hint, Want::Borrow);
+        self.spread_read.base = None;
         let h = self.held_to_first(h);
         let h = self.partial_own(h);
         if !record_ok && self.record_args(h.ty).is_some() {
@@ -344,6 +345,7 @@ impl FnCx<'_, '_> {
             Some(ProxyRead::Entries(p)) => (Some(p), false, None),
             None => (None, false, None),
         };
+        self.spread_read.base = Some((base.clone(), None));
         let (fields, kind) = self
             .cx
             .adt(d)
@@ -396,8 +398,8 @@ impl FnCx<'_, '_> {
         if let Some(p) = &proxy {
             self.note_proxy_order(p, &mut out, e.span, lets);
         }
-        if fields.is_empty() && crate::extra_keys::may_get_keys(self.cx, d) {
-            self.fieldless_source = Some(base);
+        if fields.is_empty() && self.cx.spreads_extra_keys(d) {
+            self.spread_read.fieldless = Some(base);
         }
         if let (Some(f), Some(_)) = (out.first_mut(), &order) {
             f.2.proxy = order;

@@ -39,6 +39,9 @@
 //!   `velt_main`), `facts`, `boxing` (kept.rs `relower`): whether a task is started, whether the
 //!   program runs on the executor, what lowering learned of the program, the counted types.
 //!
+//! **Taken out** and stored again when asked: `tables` of the edited files (kept.rs `relower`), whose
+//! data the functions that name them hold: a save that changes a table names the files of these too.
+//!
 //! **Taken out** and found again in the new program when asked: `known_calls`, by the address and
 //! the place of each call (known_calls.rs).
 //!
@@ -47,7 +50,7 @@
 //! it would change), the module state's slots (declarations), and `main`'s
 //! own signature (warm sema compares interfaces), and the statics table it registers
 //! (`statics_used`). The other code built once per program is
-//! built again by every splice: the module initializers (`Work::ModuleInit`), the function
+//! built again by every splice: the function
 //! tables and the function releasing the static atomics. (Removing the last start keeps a root
 //! task whose scheduler has nothing to run: the same output.)
 //!
@@ -59,7 +62,7 @@
 //! alone (warm sema refuses an edit of a declaration, and compares the interfaces and
 //! implementations):
 //! - `tracked`, `tracked_size`: caller-tracking is decided for std functions only.
-//! - `tables`, `static_atomics`, `module_desc`: from the module globals and the slots sema gave
+//! - `static_atomics`, `module_desc`: from the module globals and the slots sema gave
 //!   them (a changed slot is a changed declaration).
 //! - `dyn_modes_memo`: an interface slot's pass modes, which the interface check compares.
 //! - `iface_impls`, `impl_indexes`, `lay.adapters`: from `hir::Program::impls`, which the
@@ -126,7 +129,8 @@ pub(super) struct Asked {
     plain_returns: FxHashMap<DefId, bool>,
     /// The runtime functions that observe `await` steps the program called (`no_await_steps`).
     observers: usize,
-    whole: Whole,
+    /// `None`: kept, as only literals changed.
+    whole: Option<Whole>,
     /// The files edited (`edited`).
     files: Vec<velt_common::FileId>,
 }
@@ -212,7 +216,11 @@ impl Cx<'_> {
 
     /// Take out the answers lowering keeps about the functions `edited` decides, and about the
     /// whole program (module docs), so that lowering the edited files again answers anew.
-    pub(super) fn forget_answers(&mut self, files: &[velt_common::FileId]) -> Asked {
+    pub(super) fn forget_answers(
+        &mut self,
+        files: &[velt_common::FileId],
+        literals: bool,
+    ) -> Asked {
         let hir = self.hir;
         let edited = |d: DefId| edited(hir.program(), files, d);
         let quiet: Vec<_> = (self.quiet.iter())
@@ -248,7 +256,9 @@ impl Cx<'_> {
         let observers = self.observers();
         self.lay.value_wraps.retain(|(d, _), _| !edited(*d));
         self.lay.gen_tables.retain(|(d, _), _| !edited(*d));
-        let whole = Whole {
+        // Of the whole program's code but for the values of literals, which none reads: kept as
+        // they are where only such values changed.
+        let whole = (!literals).then(|| Whole {
             reassigned_slots: self.reassigned_slots.take(),
             assigned_fields: self.assigned_fields.take(),
             captured_types: self.captured_types.take(),
@@ -258,7 +268,7 @@ impl Cx<'_> {
             value_params: self.value_params.take(),
             callee_stores: std::mem::take(&mut self.callee_stores),
             refs: std::mem::take(&mut self.refs),
-        };
+        });
         Asked {
             quiet,
             lazy_returns,
@@ -342,7 +352,10 @@ impl Cx<'_> {
         if self.no_await_steps && self.observers() > asked.observers {
             return Err("the edit makes `await` steps observable".into());
         }
-        self.same_whole(asked.whole, &asked.files)
+        match asked.whole {
+            Some(was) => self.same_whole(was, &asked.files),
+            None => Ok(vec![]),
+        }
     }
 
     /// How many of the jobs that observe `await` steps (async_fn/await_order.rs) the program does:
