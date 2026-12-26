@@ -305,6 +305,8 @@ impl super::super::Cx<'_> {
         self.statics.push(StaticData {
             bytes: vec![0; 8],
             align: 8,
+            // A list, and no type's table, though it names their glue.
+            address_free: true,
             ..Default::default()
         });
         self.cycle_table = Some(id);
