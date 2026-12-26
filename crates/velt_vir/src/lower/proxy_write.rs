@@ -217,15 +217,22 @@ impl FnLower<'_, '_> {
                 if name.starts_with('#') {
                     return lw.proxy_private(&name);
                 }
+                let v = Operand::Copy(Place::local(val));
+                let direct = (!absent).then(|| lw.view_field_write(&u, (bty, index), place, &v));
                 lw.view_member_error(&u, &name, true);
                 // The trap's error routed as a call's (proxy_routed.rs).
-                if lw.proxy_set_routed(&u, &name, &Place::local(val), fty) {
-                    return;
+                if !lw.proxy_set_routed(&u, &name, &Place::local(val), fty) {
+                    let key = lw.proxy_key_addr(&name);
+                    let vp = lw.addr(Place::local(val));
+                    let f = lw.cx.func(Work::Glue(Glue::ProxySet, fty));
+                    lw.call(Callee::Func(f), vec![u, key, vp], None, false);
                 }
-                let key = lw.proxy_key_addr(&name);
-                let vp = lw.addr(Place::local(val));
-                let f = lw.cx.func(Work::Glue(Glue::ProxySet, fty));
-                lw.call(Callee::Func(f), vec![u, key, vp], None, false);
+                if let Some(done) = direct.flatten() {
+                    if !lw.dead() {
+                        lw.goto(done);
+                    }
+                    lw.switch_to(done);
+                }
             },
             |lw| {
                 let fp = lw.proxy_hot_place(ptr, bty, index);

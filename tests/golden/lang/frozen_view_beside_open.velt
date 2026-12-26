@@ -1,0 +1,17 @@
+// check: no leaks
+// A write through a view of a frozen object, to a field the program also writes through views of
+// objects that are not frozen: refused with the `TypeError` Node throws.
+interface Num { n: number }
+interface Txt { name: string }
+const a = Object.freeze({ name: "a", n: 1 });
+const open = { name: "o", n: 2 };
+const ha: any = a, ho: any = open;
+function put(x: Txt) { x.name = "w"; }
+function inc(x: Num) { x.n++; }
+put({ name: "q" }); inc({ n: 0 });
+const vo = ho as Txt, no = ho as Num;
+put(vo); inc(no); console.log(open);
+const va = ha as Txt;
+console.log(va.name);
+try { va.name = "z"; console.log("written"); } catch (e) { console.log((e as Error).message); }
+console.log(a);

@@ -1,0 +1,83 @@
+// check: no leaks
+// An object held as `any`, given without a cast where a type with functions, a `Date`, a `Map` or a
+// class instance in its fields is expected, is that object: a write to either shows in both, and its
+// methods run on it (#6877).
+class Tag {
+  name: string = "t";
+}
+
+type Item = { n: number; onClick?: () => void };
+type Entry = {
+  n: number;
+  at?: Date;
+  tags?: Map<string, number>;
+  tag?: Tag;
+  more?: any;
+  all?: (() => number)[];
+  log?(s: string): void;
+};
+
+const one: any = { n: 1 };
+const item: Item = one;
+one.n = 6;
+console.log(item.n, item.onClick === undefined, item === one);
+
+const two: any = { n: 1 };
+const other: Item = two;
+other.n = 5;
+console.log(two.n);
+
+function use(e: Entry): Entry {
+  e.n++;
+  e.log?.("n is " + e.n);
+  e.tags?.set("used", e.n);
+  return e;
+}
+
+const held: any = {
+  n: 1,
+  tags: new Map<string, number>(),
+  log: (s: string) => console.log("log", s),
+};
+const entry = use(held);
+console.log(held.n, entry === held, held.tags.get("used"));
+entry.at = new Date(5);
+entry.tag = new Tag();
+console.log(held.at.getTime(), held.tag.name);
+
+class Store {
+  n: number = 1;
+  onClick?: () => void;
+  made: Date = new Date(3);
+  bump(): void {
+    this.n++;
+  }
+  get twice(): number {
+    return this.n * 2;
+  }
+}
+
+type View = { n: number; onClick?: () => void; made: Date };
+
+const store = new Store();
+const asAny: any = store;
+const view: View = asAny;
+store.bump();
+console.log(view.n, view.made.getTime());
+view.n = 9;
+view.onClick = () => console.log("clicked", store.n);
+console.log(store.n, store.twice);
+store.onClick!();
+view.made.setTime(77);
+console.log(store.made.getTime());
+
+// A handler that takes the target away, which the type says nothing of.
+type Event = { target: unknown; on: (n: number) => number };
+
+function handle(e: Event): number {
+  e.target = null;
+  return e.on(2);
+}
+
+const event: any = { target: { a: 1 }, on: (n: number) => n + 1 };
+console.log(handle(event), event.target, Object.keys(event).join());
