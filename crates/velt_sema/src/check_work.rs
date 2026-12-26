@@ -53,6 +53,7 @@ static ALIKE_PAIRS: AtomicU64 = AtomicU64::new(0);
 static GROUP_BUILDS: AtomicU64 = AtomicU64::new(0);
 static CHANGE_WALKS: AtomicU64 = AtomicU64::new(0);
 static HELD_PARTS: AtomicU64 = AtomicU64::new(0);
+static IMPLS_WALKED: AtomicU64 = AtomicU64::new(0);
 
 /// Adds `n` to `counter`.
 fn add(counter: &AtomicU64, n: u64) {
@@ -240,6 +241,12 @@ pub(crate) fn add_type_spelling(n: u64) {
     add(&TYPE_SPELLING, n);
 }
 
+/// The implementations of interfaces looked at for what a dropped value runs
+/// (`replaced_holders::implicit`).
+pub(crate) fn add_impls_walked(n: usize) {
+    add(&IMPLS_WALKED, n as u64);
+}
+
 /// A function was looked at for what it may replace.
 pub(crate) fn add_replacing_visits(n: usize) {
     add(&REPLACING_VISITS, n as u64);
@@ -292,6 +299,7 @@ pub struct CheckWork {
     /// Functions looked at for whether a right-hand side may replace the object its target lies in
     /// (`replaced_holders`).
     pub replacing_visits: u64,
+    pub impls_walked: u64,
     /// Types looked into, or carried to a caller of a generic body, for the functions held as `any`
     /// (`fn_hiding::boxed`).
     pub boxed_types: u64,
@@ -363,6 +371,7 @@ pub fn check_work() -> CheckWork {
         keyed: KEYED.load(Ordering::Relaxed),
         held_types: HELD_TYPES.load(Ordering::Relaxed),
         replacing_visits: REPLACING_VISITS.load(Ordering::Relaxed),
+        impls_walked: IMPLS_WALKED.load(Ordering::Relaxed),
         boxed_types: BOXED_TYPES.load(Ordering::Relaxed),
         source_lists: SOURCE_LISTS.load(Ordering::Relaxed),
         memo_trials: MEMO_TRIALS.load(Ordering::Relaxed),

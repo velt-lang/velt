@@ -117,6 +117,9 @@ pub(crate) struct Implicit {
     hooks: FxHashMap<DefId, (Vec<DefId>, Vec<DefId>)>,
     /// Each class's subclasses (transitively).
     family: FxHashMap<DefId, Vec<DefId>>,
+    /// The types that implement each interface, in the order of `Ctx::impls`: a walk asks at every
+    /// interface it meets, and by units the table has the implementations of all of std.
+    impls: FxHashMap<DefId, Vec<TyId>>,
     /// Every generator function (4).
     pub(crate) generators: Vec<DefId>,
     /// The types of the values closures capture.
@@ -229,10 +232,15 @@ impl Implicit {
         }
         captures.sort();
         captures.dedup();
+        let mut impls: FxHashMap<DefId, Vec<TyId>> = FxHashMap::default();
+        for imp in &cx.impls {
+            impls.entry(imp.iface).or_default().push(imp.ty);
+        }
         let weak_map = cx.prelude_adt("WeakMap");
         let mut im = Implicit {
             hooks,
             family,
+            impls,
             generators,
             captures,
             weak_map,
@@ -353,9 +361,9 @@ impl Implicit {
                 out.add(&mine);
             }
             TyKind::Dyn(i, _) => {
-                let i = *i;
-                for imp in cx.impls.iter().filter(|x| x.iface == i) {
-                    self.reach_in(cx, imp.ty, None, stack, out);
+                for &ty in self.impls.get(i).into_iter().flatten() {
+                    crate::check_work::add_impls_walked(1);
+                    self.reach_in(cx, ty, None, stack, out);
                 }
             }
         }
@@ -713,6 +721,7 @@ mod tests {
         Implicit {
             hooks: FxHashMap::from_iter([(DefId(1), (vec![DefId(9)], vec![]))]),
             family: Default::default(),
+            impls: Default::default(),
             generators: vec![],
             captures: vec![],
             captures_reach: false,
