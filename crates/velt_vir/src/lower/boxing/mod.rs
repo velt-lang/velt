@@ -24,6 +24,7 @@ mod kinds;
 mod locks;
 mod module_reach;
 mod needed;
+pub(crate) use needed::not_counted;
 mod notes;
 mod reads_built;
 mod recursive;
@@ -51,6 +52,7 @@ use super::Cx;
 use recursive::recursive_objects;
 
 pub(super) use cycles_keys::CycleKey;
+pub(super) use flags::outgrown;
 pub(super) use kinds::ShareKind;
 pub(super) use seed::without_seed;
 pub use seed::CountedSeed;
@@ -484,6 +486,8 @@ pub(super) struct Facts {
     pub(super) weak_object: Note,
     /// Concrete types an `any` table was built for: the types dynamic values hold.
     pub(super) dyn_types: Notes<TyId>,
+    /// One of them is a function.
+    pub(super) fn_held: Note,
     /// Those of them a value is held at, not only compared with (`Cx::vtable_compared`).
     pub(in crate::lower) dyn_held: Notes<TyId>,
     /// The function types looked for in values held as `any` (`Boxing::direct_fns`).
