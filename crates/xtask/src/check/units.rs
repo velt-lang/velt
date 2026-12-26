@@ -17,7 +17,7 @@ enum Shard {
     /// `<i>/<n>`: the i-th of n shards of every golden, each program built from the unit.
     Every(String),
     /// `installed-<i>/<n>`: the i-th of n shards of every golden, as debug builds make them with an
-    /// installed `velt` and `VELT_UNITS=auto`: the build cache filled by a whole `velt cache warm`, so
+    /// installed `velt` and `VELT_UNITS=auto`: the build cache filled by `velt cache warm --all`, so
     /// that std's functions come from its objects, and each program built twice, from what the
     /// first build left too. The other runs start from an empty cache, and none of them sees a
     /// fault that needs a full one.
@@ -123,7 +123,8 @@ impl Gate<'_> {
         // As a user makes it. The other shards leave out the compiled functions it warms the
         // cache with, which take minutes and which the goldens' builds make as they go.
         let mut warm = Command::new(target.join("debug").join(exe("velt")));
-        warm.args(["cache", "warm"]).env("VELT_UNITS_DISK", &unit);
+        warm.args(["cache", "warm", "--all"])
+            .env("VELT_UNITS_DISK", &unit);
         for var in ["VELT_UNITS", "VELT_UNITS_MAKE"] {
             warm.env_remove(var);
         }
@@ -134,7 +135,7 @@ impl Gate<'_> {
         } else {
             warm.env("VELT_BUILD_CACHE", "off");
         }
-        self.step("velt cache warm", &mut warm)?;
+        self.step("velt cache warm --all", &mut warm)?;
         from_the_unit(&mut goldens, shard, modes, &unit);
         let which = match shard {
             Shard::Sample => "the day's sample".to_string(),

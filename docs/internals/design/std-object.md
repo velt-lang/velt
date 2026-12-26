@@ -290,9 +290,10 @@ it reaches, into one object (`std_cache/prebuilt.rs`, `prebuilt_object.rs`):
   another build's garbage collection or `velt clean --cache` cannot fail it. An object that
   cannot be pinned is a miss.
 - **Filled** by `velt cache warm`, which compiles every prebuilt module's object for the default
-  CPU and for `native`, and by `VELT_PREBUILT_HOOKS=fill` after a build that missed.
-  `VELT_PREBUILT_HOOKS=0` turns prebuilt objects off. `velt cache warm` also fills the objects
-  WebAssembly builds link (below), for wasm32-wasip1 and wasm32-unknown-unknown.
+  CPU where the toolchain has none, and by `VELT_PREBUILT_HOOKS=fill` after a build that missed.
+  `VELT_PREBUILT_HOOKS=0` turns prebuilt objects off. `velt cache warm --all` also fills the objects
+  of `--release --cpu native` and those WebAssembly builds link (below), for wasm32-wasip1 and
+  wasm32-unknown-unknown; a build that misses one compiles the module's code into the program.
 - **WebAssembly** links the objects of every prebuilt module as native builds do, compiled for
   its target, except module_blocks.velt's: the executor's object serves it there, in debug and
   release builds alike, so that a program holds one copy of the executor's state and of the blocks of module state. The other

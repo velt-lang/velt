@@ -555,9 +555,10 @@ fn a_clear_leaves_nothing_of_a_warm_up() {
     let key = Key([0xab; 32]);
     let hooks = hooks_dir(&root);
     let files = [
-        warm_marker(&root, &key, false),
-        warm_marker(&root, &key, true),
-        warm_marker(&root, &key, true).with_extension("lock"),
+        warm_marker(&root, &key, Warmed::Code),
+        warm_marker(&root, &key, Warmed::Objects),
+        warm_marker(&root, &key, Warmed::All),
+        warm_marker(&root, &key, Warmed::Objects).with_extension("lock"),
         warm_out(&root).join("a.velt"),
         hook_manifest(&hooks, &key),
         hook_manifest(&hooks, &key).with_extension("lock"),
