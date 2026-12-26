@@ -720,3 +720,36 @@ fn a_batch_keeps_the_order_of_replacements_removals_and_collection() {
     assert_eq!(reader.get_key("offer", &b), Some(large));
     assert_eq!(reader.get_key("offer", &c).as_deref(), Some(&b"kept"[..]));
 }
+
+/// Many file entries asked for at once are what each is by itself: there, not there, or damaged,
+/// which goes; and one not used for a while is marked used.
+#[test]
+fn file_entries_are_handed_out_together() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = Cache::new(&tmp.path().join("cache"), DEFAULT_LIMIT);
+    let src = tmp.path().join("std.o");
+    std::fs::write(&src, b"object bytes").unwrap();
+    let keys: Vec<Key> = (1..=5).map(|n| Key([n; 32])).collect();
+    let [good, old, damaged, gone] = [0, 1, 2, 4].map(|i| {
+        assert!(cache.put_file("std", &keys[i], &src));
+        files::path(&cache.files_dir("std"), &keys[i])
+    });
+    let hour = Duration::from_secs(60 * 60);
+    let side = std::fs::File::options()
+        .write(true)
+        .open(files::sidecar(&old))
+        .unwrap();
+    side.set_modified(SystemTime::now() - hour).unwrap();
+    drop(side);
+    std::fs::write(&damaged, b"object bytez").unwrap();
+    let looked = keys.iter().map(|k| cache.look("std", k)).collect();
+    // Collected between the two halves.
+    std::fs::remove_file(&gone).unwrap();
+    let paths = cache.paths_of("std", &keys, looked);
+    // That one was found fresh, so it was in nobody's way: its user finds it gone.
+    let want = [Some(good), Some(old.clone()), None, None, Some(gone)];
+    assert_eq!(paths, want);
+    assert!(!damaged.exists());
+    let used = std::fs::metadata(files::sidecar(&old)).and_then(|m| m.modified());
+    assert!(used.unwrap().elapsed().unwrap() < hour / 2);
+}

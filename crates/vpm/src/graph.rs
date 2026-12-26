@@ -88,7 +88,7 @@ pub struct PackageGraph {
 fn canonical(p: &Path) -> PathBuf {
     let abs = crate::relpath::absolute(p);
     for ancestor in abs.ancestors() {
-        if let Ok(base) = std::fs::canonicalize(ancestor) {
+        if let Ok(base) = crate::steady::canonicalize(ancestor) {
             let rest = abs
                 .strip_prefix(ancestor)
                 .expect("ICE: ancestor is a prefix");
@@ -288,8 +288,14 @@ impl PackageGraph {
     /// the graph, and takes nothing from the package around it.
     pub fn package_of(&self, file: &Path) -> Option<&GraphPackage> {
         let file = canonical(file);
-        self.innermost(&file)
-            .filter(|p| !past_package_boundary(&p.key, &file))
+        let past = |p: &&GraphPackage| match file.parent() {
+            Some(dir) => {
+                let ask = || past_package_boundary(&p.key, &file);
+                crate::steady::past_boundary(&p.key, dir, ask)
+            }
+            None => past_package_boundary(&p.key, &file),
+        };
+        self.innermost(&file).filter(|p| !past(p))
     }
 
     /// The innermost package whose root contains `file`, npm packages below it included: where

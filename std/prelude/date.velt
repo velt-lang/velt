@@ -34,7 +34,7 @@ function localParts(t: i64, offset: i64): DateParts {
  * and UTC getters and setters). Prefer `velt/time/datetime`'s `DateTime` in new code.
  */
 export class Date implements Comparable<Date> {
-  private t: f64;
+  #t: f64;
 
   /**
    * `new Date()` is now; `new Date(ms)` an epoch time; `new Date("2024-01-15")` a parsed string
@@ -56,15 +56,15 @@ export class Date implements Comparable<Date> {
     noteStdUse("Date");
     if (month != null) {
       const y = typeof value === "number" ? value : NaN;
-      this.t = fromFields(false, [fullYear(y), month, day, hours, minutes, seconds, ms]);
+      this.#t = fromFields(false, [fullYear(y), month, day, hours, minutes, seconds, ms]);
     } else if (value == null) {
-      this.t = dateNow() as f64;
+      this.#t = dateNow() as f64;
     } else if (typeof value === "number") {
-      this.t = timeClip(value);
+      this.#t = timeClip(value);
     } else if (typeof value === "string") {
-      this.t = Date.parse(value);
+      this.#t = Date.parse(value);
     } else {
-      this.t = value.getTime();
+      this.#t = value.getTime();
     }
   }
 
@@ -104,7 +104,7 @@ export class Date implements Comparable<Date> {
    * for an invalid date.
    */
   getTime(): number {
-    return this.t;
+    return this.#t;
   }
 
   /**
@@ -112,7 +112,7 @@ export class Date implements Comparable<Date> {
    * for an invalid date.
    */
   valueOf(): number {
-    return this.t;
+    return this.#t;
   }
 
   /**
@@ -120,97 +120,97 @@ export class Date implements Comparable<Date> {
    * positive when later, 0 when equal or either is invalid.
    */
   compareTo(other: Date): i64 {
-    return this.t < other.t ? -1 : this.t > other.t ? 1 : 0;
+    return this.#t < other.#t ? -1 : this.#t > other.#t ? 1 : 0;
   }
 
   /** Gets the year, using local time. */
   getFullYear(): number {
-    return this.field(false, 0);
+    return this.#field(false, 0);
   }
 
   /** Gets the month (0 for January to 11 for December), using local time. */
   getMonth(): number {
-    return this.field(false, 1);
+    return this.#field(false, 1);
   }
 
   /** Gets the day-of-the-month, using local time. */
   getDate(): number {
-    return this.field(false, 2);
+    return this.#field(false, 2);
   }
 
   /** Gets the hours in a date, using local time. */
   getHours(): number {
-    return this.field(false, 3);
+    return this.#field(false, 3);
   }
 
   /** Gets the minutes of a Date object, using local time. */
   getMinutes(): number {
-    return this.field(false, 4);
+    return this.#field(false, 4);
   }
 
   /** Gets the seconds of a Date object, using local time. */
   getSeconds(): number {
-    return this.field(false, 5);
+    return this.#field(false, 5);
   }
 
   /** Gets the milliseconds of a Date, using local time. */
   getMilliseconds(): number {
-    return this.field(false, 6);
+    return this.#field(false, 6);
   }
 
   /** 0 = Sunday … 6 = Saturday. */
   getDay(): number {
-    return this.field(false, 7);
+    return this.#field(false, 7);
   }
 
   /** Gets the year using Universal Coordinated Time (UTC). */
   getUTCFullYear(): number {
-    return this.field(true, 0);
+    return this.#field(true, 0);
   }
 
   /** Gets the month (0-11) of a Date object using Universal Coordinated Time (UTC). */
   getUTCMonth(): number {
-    return this.field(true, 1);
+    return this.#field(true, 1);
   }
 
   /** Gets the day-of-the-month, using Universal Coordinated Time (UTC). */
   getUTCDate(): number {
-    return this.field(true, 2);
+    return this.#field(true, 2);
   }
 
   /** Gets the hours value in a Date object using Universal Coordinated Time (UTC). */
   getUTCHours(): number {
-    return this.field(true, 3);
+    return this.#field(true, 3);
   }
 
   /** Gets the minutes of a Date object using Universal Coordinated Time (UTC). */
   getUTCMinutes(): number {
-    return this.field(true, 4);
+    return this.#field(true, 4);
   }
 
   /** Gets the seconds of a Date object using Universal Coordinated Time (UTC). */
   getUTCSeconds(): number {
-    return this.field(true, 5);
+    return this.#field(true, 5);
   }
 
   /** Gets the milliseconds of a Date object using Universal Coordinated Time (UTC). */
   getUTCMilliseconds(): number {
-    return this.field(true, 6);
+    return this.#field(true, 6);
   }
 
   /** Gets the day of the week (0 = Sunday) using Universal Coordinated Time (UTC). */
   getUTCDay(): number {
-    return this.field(true, 7);
+    return this.#field(true, 7);
   }
 
   /** Minutes from local time to UTC (JS's sign: -60 for UTC+01:00). */
   getTimezoneOffset(): number {
-    if (this.t != this.t) {
-      return this.t;
+    if (this.#t != this.#t) {
+      return this.#t;
     }
     // Whole minutes truncated toward zero, as V8 (a local mean time's -321.17 is -321), negated
     // as an integer: UTC is 0, not -0 (Node's `getTimezoneOffset()`).
-    return (-(localOffset(this.t as i64) / 60)) as f64;
+    return (-(localOffset(this.#t as i64) / 60)) as f64;
   }
 
   /**
@@ -220,8 +220,8 @@ export class Date implements Comparable<Date> {
    * @returns the new time value, NaN for an invalid date.
    */
   setTime(t: number): number {
-    this.t = timeClip(t);
-    return this.t;
+    this.#t = timeClip(t);
+    return this.#t;
   }
 
   /**
@@ -233,7 +233,7 @@ export class Date implements Comparable<Date> {
    * @returns the new time value, NaN for an invalid date.
    */
   setFullYear(year: number, month: number | null = null, day: number | null = null): number {
-    return this.set(false, [year, month, day, null, null, null, null]);
+    return this.#set(false, [year, month, day, null, null, null, null]);
   }
 
   /**
@@ -245,7 +245,7 @@ export class Date implements Comparable<Date> {
    * @returns the new time value, NaN for an invalid date.
    */
   setMonth(month: number, day: number | null = null): number {
-    return this.set(false, [null, month, day, null, null, null, null]);
+    return this.#set(false, [null, month, day, null, null, null, null]);
   }
 
   /**
@@ -254,7 +254,7 @@ export class Date implements Comparable<Date> {
    * @returns the new time value, NaN for an invalid date.
    */
   setDate(day: number): number {
-    return this.set(false, [null, null, day, null, null, null, null]);
+    return this.#set(false, [null, null, day, null, null, null, null]);
   }
 
   /**
@@ -271,7 +271,7 @@ export class Date implements Comparable<Date> {
     seconds: number | null = null,
     ms: number | null = null,
   ): number {
-    return this.set(false, [null, null, null, hours, minutes, seconds, ms]);
+    return this.#set(false, [null, null, null, hours, minutes, seconds, ms]);
   }
 
   /**
@@ -282,7 +282,7 @@ export class Date implements Comparable<Date> {
    * @returns the new time value, NaN for an invalid date.
    */
   setMinutes(minutes: number, seconds: number | null = null, ms: number | null = null): number {
-    return this.set(false, [null, null, null, null, minutes, seconds, ms]);
+    return this.#set(false, [null, null, null, null, minutes, seconds, ms]);
   }
 
   /**
@@ -292,7 +292,7 @@ export class Date implements Comparable<Date> {
    * @returns the new time value, NaN for an invalid date.
    */
   setSeconds(seconds: number, ms: number | null = null): number {
-    return this.set(false, [null, null, null, null, null, seconds, ms]);
+    return this.#set(false, [null, null, null, null, null, seconds, ms]);
   }
 
   /**
@@ -301,7 +301,7 @@ export class Date implements Comparable<Date> {
    * @returns the new time value, NaN for an invalid date.
    */
   setMilliseconds(ms: number): number {
-    return this.set(false, [null, null, null, null, null, null, ms]);
+    return this.#set(false, [null, null, null, null, null, null, ms]);
   }
 
   /**
@@ -314,7 +314,7 @@ export class Date implements Comparable<Date> {
    * @returns the new time value, NaN for an invalid date.
    */
   setUTCFullYear(year: number, month: number | null = null, day: number | null = null): number {
-    return this.set(true, [year, month, day, null, null, null, null]);
+    return this.#set(true, [year, month, day, null, null, null, null]);
   }
 
   /**
@@ -326,7 +326,7 @@ export class Date implements Comparable<Date> {
    * @returns the new time value, NaN for an invalid date.
    */
   setUTCMonth(month: number, day: number | null = null): number {
-    return this.set(true, [null, month, day, null, null, null, null]);
+    return this.#set(true, [null, month, day, null, null, null, null]);
   }
 
   /**
@@ -335,7 +335,7 @@ export class Date implements Comparable<Date> {
    * @returns the new time value, NaN for an invalid date.
    */
   setUTCDate(day: number): number {
-    return this.set(true, [null, null, day, null, null, null, null]);
+    return this.#set(true, [null, null, day, null, null, null, null]);
   }
 
   /**
@@ -352,7 +352,7 @@ export class Date implements Comparable<Date> {
     seconds: number | null = null,
     ms: number | null = null,
   ): number {
-    return this.set(true, [null, null, null, hours, minutes, seconds, ms]);
+    return this.#set(true, [null, null, null, hours, minutes, seconds, ms]);
   }
 
   /**
@@ -363,7 +363,7 @@ export class Date implements Comparable<Date> {
    * @returns the new time value, NaN for an invalid date.
    */
   setUTCMinutes(minutes: number, seconds: number | null = null, ms: number | null = null): number {
-    return this.set(true, [null, null, null, null, minutes, seconds, ms]);
+    return this.#set(true, [null, null, null, null, minutes, seconds, ms]);
   }
 
   /**
@@ -373,7 +373,7 @@ export class Date implements Comparable<Date> {
    * @returns the new time value, NaN for an invalid date.
    */
   setUTCSeconds(seconds: number, ms: number | null = null): number {
-    return this.set(true, [null, null, null, null, null, seconds, ms]);
+    return this.#set(true, [null, null, null, null, null, seconds, ms]);
   }
 
   /**
@@ -382,15 +382,15 @@ export class Date implements Comparable<Date> {
    * @returns the new time value, NaN for an invalid date.
    */
   setUTCMilliseconds(ms: number): number {
-    return this.set(true, [null, null, null, null, null, null, ms]);
+    return this.#set(true, [null, null, null, null, null, null, ms]);
   }
 
   /** `2024-01-15T09:30:00.000Z`. An invalid date panics (JS throws a RangeError). */
   toISOString(): string {
-    if (this.t != this.t) {
+    if (this.#t != this.#t) {
       panic("RangeError: Invalid time value");
     }
-    return isoString(this.t as i64, 0, true);
+    return isoString(this.#t as i64, 0, true);
   }
 
   /**
@@ -409,63 +409,63 @@ export class Date implements Comparable<Date> {
 
   /** `Mon, 15 Jan 2024 09:30:00 GMT`. */
   toUTCString(): string {
-    return this.t != this.t ? "Invalid Date" : httpString(this.t as i64);
+    return this.#t != this.#t ? "Invalid Date" : httpString(this.#t as i64);
   }
 
   /** `Mon Jan 15 2024 10:30:00 GMT+0100 (Central European Standard Time)` (local time). */
   toString(): string {
-    if (this.t != this.t) {
+    if (this.#t != this.#t) {
       return "Invalid Date";
     }
     // The date's own text, not a subclass's `toDateString()` or `toTimeString()`, as JS; the
     // offset looked up once for both.
-    const offset = localOffset(this.t as i64);
-    const p = localParts(this.t as i64, offset);
-    return `${dateText(p)} ${timeText(this.t, offset, p)}`;
+    const offset = localOffset(this.#t as i64);
+    const p = localParts(this.#t as i64, offset);
+    return `${dateText(p)} ${timeText(this.#t, offset, p)}`;
   }
 
   /** `Mon Jan 15 2024` (local time). */
   toDateString(): string {
-    return this.t != this.t ? "Invalid Date" : dateText(this.parts(false));
+    return this.#t != this.#t ? "Invalid Date" : dateText(this.#parts(false));
   }
 
   /** `10:30:00 GMT+0100 (Central European Standard Time)` (local time). */
   toTimeString(): string {
-    if (this.t != this.t) {
+    if (this.#t != this.#t) {
       return "Invalid Date";
     }
-    const offset = localOffset(this.t as i64);
-    return timeText(this.t, offset, localParts(this.t as i64, offset));
+    const offset = localOffset(this.#t as i64);
+    return timeText(this.#t, offset, localParts(this.#t as i64, offset));
   }
 
   /** `1/15/2024` (local time, en-US). */
   toLocaleDateString(): string {
-    return this.t != this.t ? "Invalid Date" : localeDateText(this.parts(false));
+    return this.#t != this.#t ? "Invalid Date" : localeDateText(this.#parts(false));
   }
 
   /** `10:30:00 AM` (local time, en-US). */
   toLocaleTimeString(): string {
-    return this.t != this.t ? "Invalid Date" : localeTimeText(this.parts(false));
+    return this.#t != this.#t ? "Invalid Date" : localeTimeText(this.#parts(false));
   }
 
   /** `1/15/2024, 10:30:00 AM` (local time, en-US). */
   toLocaleString(): string {
-    if (this.t != this.t) {
+    if (this.#t != this.#t) {
       return "Invalid Date";
     }
     // The date's own text, not a subclass's `toLocaleDateString()` or `toLocaleTimeString()`.
-    const p = this.parts(false);
+    const p = this.#parts(false);
     return `${localeDateText(p)}, ${localeTimeText(p)}`;
   }
 
   /** How `console.log` shows a date, like Node: its ISO string, or `Invalid Date`. */
   [INSPECT](): string {
-    return this.t != this.t ? "Invalid Date" : isoString(this.t as i64, 0, true);
+    return this.#t != this.#t ? "Invalid Date" : isoString(this.#t as i64, 0, true);
   }
 
   // Calendar fields, local or UTC.
-  private parts(utc: bool): DateParts {
-    const t = this.t as i64;
+  #parts(utc: bool): DateParts {
+    const t = this.#t as i64;
     if (utc) {
       return partsOf(t, 0);
     }
@@ -473,11 +473,11 @@ export class Date implements Comparable<Date> {
   }
 
   // Field `k` of `[year, month 0-11, day, hours, minutes, seconds, ms, weekday]`, or NaN.
-  private field(utc: bool, k: i64): number {
-    if (this.t != this.t) {
-      return this.t;
+  #field(utc: bool, k: i64): number {
+    if (this.#t != this.#t) {
+      return this.#t;
     }
-    const p = this.parts(utc);
+    const p = this.#parts(utc);
     const fields = [
       p.year,
       p.month - 1,
@@ -493,19 +493,19 @@ export class Date implements Comparable<Date> {
 
   // The setters: `changes` replaces the fields that are not null (`[year, month 0-11, day,
   // hours, minutes, seconds, ms]`); the others keep their current values.
-  private set(utc: bool, changes: (number | null)[]): number {
-    if (this.t != this.t && changes[0] == null) {
-      return this.t;
+  #set(utc: bool, changes: (number | null)[]): number {
+    if (this.#t != this.#t && changes[0] == null) {
+      return this.#t;
     }
     // An invalid date gets a year from `setFullYear`, counted from 1970-01-01 (as in JS).
-    const p = this.t != this.t ? partsOf(0, 0) : this.parts(utc);
+    const p = this.#t != this.#t ? partsOf(0, 0) : this.#parts(utc);
     const now = [p.year, p.month - 1, p.day, p.hour, p.minute, p.second, p.millisecond];
     const fields: number[] = [];
     for (const [k, c] of changes.entries()) {
       fields.push(c ?? now[k] as f64);
     }
-    this.t = fromFields(utc, fields);
-    return this.t;
+    this.#t = fromFields(utc, fields);
+    return this.#t;
   }
 }
 

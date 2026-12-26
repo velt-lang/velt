@@ -18,6 +18,7 @@ use velt_common::{Diagnostic, Span};
 use crate::body::places::set_place_mode;
 use crate::body::{FnCx, LocalKind, Want};
 use crate::hir::{self, DefId, LocalId, PatKind as P, TyId, TyKind, UseMode};
+use crate::units::asked::Question;
 
 /// How a (non-null) value of some type relates to a class.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -458,7 +459,12 @@ impl FnCx<'_, '_> {
             .filter(|(_, m)| !m.is_static)
             .map(|(k, m)| (k.clone(), m.def))
             .collect();
-        let overridden = (self.cx.adt_defs().iter().copied()).any(|d| {
+        let overridden = (self
+            .cx
+            .classes_asked(Question::Subclasses(class))
+            .iter()
+            .copied())
+        .any(|d| {
             d != class
                 && self.cx.class_extends(d, class)
                 && self.cx.adt(d).is_some_and(|s| {
@@ -503,14 +509,18 @@ impl FnCx<'_, '_> {
 
     /// Does class `class` or one of its subclasses implement interface `iface`?
     pub(super) fn class_tree_implements(&mut self, class: DefId, iface: DefId) -> bool {
-        let classes: Vec<DefId> = (self.cx.adt_defs().iter().copied())
-            .filter(|&d| {
-                self.cx
-                    .adt(d)
-                    .is_some_and(|a| a.kind == hir::AdtKind::Class)
-                    && self.cx.class_extends(d, class)
-            })
-            .collect();
+        let classes: Vec<DefId> = (self
+            .cx
+            .classes_asked(Question::Subclasses(class))
+            .iter()
+            .copied())
+        .filter(|&d| {
+            self.cx
+                .adt(d)
+                .is_some_and(|a| a.kind == hir::AdtKind::Class)
+                && self.cx.class_extends(d, class)
+        })
+        .collect();
         classes.into_iter().any(|d| {
             let n = self.cx.adt(d).map_or(0, |a| a.generics.len());
             let params: Vec<TyId> = (0..n as u32).map(|i| self.cx.ty.param(i)).collect();

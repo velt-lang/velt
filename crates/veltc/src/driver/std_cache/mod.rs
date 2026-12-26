@@ -37,11 +37,13 @@ pub(super) mod stage;
 mod statics;
 mod turn;
 
-pub(super) use prebuilt::{found as prebuilt_found, link as prebuilt_link};
 pub(crate) use prebuilt::{
-    library_files as prebuilt_library_files, library_waits, link_library as prebuilt_link_library,
-    say_link as prebuilt_say_link, warm as prebuilt_warm, Finder, Found, SAY as PREBUILT_SAY,
+    decline_library, library_entries as prebuilt_library_entries, library_file_changed,
+    library_files as prebuilt_library_files, library_runs, library_waits,
+    link_library as prebuilt_link_library, say_link as prebuilt_say_link, warm as prebuilt_warm,
+    Finder, Found, SAY as PREBUILT_SAY,
 };
+pub(super) use prebuilt::{found as prebuilt_found, link as prebuilt_link};
 pub(super) use prebuilt_object::export_calls_out as prebuilt_export_calls_out;
 pub(crate) use shipped::ship as prebuilt_ship;
 
@@ -206,9 +208,12 @@ impl Place {
     /// Link (or copy) the cached file `from` in as object `name`.
     fn put_named(&self, name: &str, from: &std::path::Path) -> Result<PathBuf, String> {
         let to = self.dir.join(format!("{name}.{}", self.ext));
-        // Never a copy over a file that is there: it may be a hard link to another cached file.
-        let _ = std::fs::remove_file(&to);
-        let placed = std::fs::create_dir_all(&self.dir).and_then(|()| {
+        // One call for each of a build's thousand objects where all is well: [`Self::clear`] left
+        // no directory, so the first makes it, and the others find no file of their name.
+        let placed = std::fs::hard_link(from, &to).or_else(|_| {
+            // Never a copy over a file that is there: it may be a hard link to another cached file.
+            let _ = std::fs::remove_file(&to);
+            std::fs::create_dir_all(&self.dir)?;
             std::fs::hard_link(from, &to).or_else(|_| std::fs::copy(from, &to).map(drop))
         });
         placed
@@ -624,5 +629,29 @@ mod tests {
             ]
         );
         assert!(p.funcs[0].blocks.is_empty() && p.funcs[0].locals.is_empty());
+    }
+
+    /// Objects are placed where there is no directory yet, and over what an earlier build left, whose
+    /// own file, linked under another name too, keeps its contents.
+    #[test]
+    fn an_object_is_placed_over_none_or_an_older_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let place = super::Place {
+            dir: tmp.path().join("app.std"),
+            ext: "o".into(),
+        };
+        let file = |name: &str| {
+            let path = tmp.path().join(name);
+            std::fs::write(&path, name).unwrap();
+            path
+        };
+        let (a, b) = (file("a"), file("b"));
+        let read = |p: &std::path::Path| std::fs::read_to_string(p).unwrap();
+        let first = place.put(0, &a).unwrap();
+        assert_eq!(first, place.dir.join("0.o"));
+        assert_eq!(read(&place.put(1, &a).unwrap()), "a");
+        assert_eq!(read(&place.put(0, &b).unwrap()), "b");
+        assert_eq!((read(&a), read(&b)), ("a".into(), "b".into()));
+        assert!(place.put(2, &tmp.path().join("gone")).is_err());
     }
 }

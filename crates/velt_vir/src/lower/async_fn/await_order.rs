@@ -10,6 +10,7 @@
 //! brought an observer. A program without such a pass is lowered once more without them.
 
 use super::super::Cx;
+use crate::notes::Noted;
 use crate::vir;
 
 /// The executor's jobs through which a program can make a task's await word non-0, as lowering
@@ -94,7 +95,6 @@ pub(crate) fn entry_takes_no_steps(
     if !sched_steps || calls_observer(p) {
         return false;
     }
-    let target = entry.0 as usize;
     let in_data = (p.statics.iter())
         .any(|s| (s.relocs.iter()).any(|(_, c)| matches!(c, vir::Const::Func(f) if *f == entry)));
     if in_data {
@@ -102,24 +102,25 @@ pub(crate) fn entry_takes_no_steps(
     }
     let mut referrers = vec![];
     for (i, f) in p.funcs.iter().enumerate() {
-        crate::start_up::each_callee(p, i, &mut |j| {
-            if j == target {
-                referrers.push(f.symbol.as_str());
-            }
-        });
+        let notes = p.funcs[..].notes(vir::FuncId(i as u32));
+        if notes.functions().any(|j| j == entry) {
+            referrers.push(f.symbol.as_str());
+        }
     }
     !referrers.is_empty() && referrers.iter().all(|s| *s == "velt_main")
 }
 
 /// Does code of `p` call one of [`OBSERVERS`]?
 fn calls_observer(p: &vir::Program) -> bool {
-    let ids: Vec<u32> = (p.externs.iter().enumerate())
+    let ids: Vec<vir::ExternId> = (p.externs.iter().enumerate())
         .filter(|(_, e)| OBSERVERS.contains(&e.symbol.as_str()))
-        .map(|(i, _)| i as u32)
+        .map(|(i, _)| vir::ExternId(i as u32))
         .collect();
     if ids.is_empty() {
         return false;
     }
-    let calls = |b: &vir::BasicBlock| matches!(&b.term, vir::Terminator::Call { callee: vir::Callee::Extern(x), .. } if ids.contains(&x.0));
-    p.funcs.iter().any(|f| f.blocks.iter().any(calls))
+    (0..p.funcs.len() as u32).any(|i| {
+        let notes = p.funcs[..].notes(vir::FuncId(i));
+        notes.extern_calls.iter().any(|e| ids.contains(e))
+    })
 }

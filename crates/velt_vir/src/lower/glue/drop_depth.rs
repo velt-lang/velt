@@ -268,8 +268,7 @@ impl FnLower<'_, '_> {
     /// (`[Symbol.dispose]()` first), each bracketed when it can lead back to a `ty` value: a null
     /// or empty field drops without the bracket.
     fn drop_struct_bracketed(&mut self, place: &Place, ty: TyId) {
-        let this = self.addr(place.clone());
-        self.call_dispose(this, ty);
+        self.before_parts_drop(place, ty);
         let tys = self.cx.part_types(ty);
         for (i, t) in tys.into_iter().enumerate() {
             if !self.cx.needs_drop(t) {

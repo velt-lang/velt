@@ -60,7 +60,7 @@ pub(super) const VIEW_FIELD: u32 = 4;
 impl Cx<'_> {
     /// May a value of the record type `t` be a view?
     pub(super) fn record_view(&self, t: TyId) -> bool {
-        !self.boxing.record_views.is_empty() && self.boxing.record_views.contains(&self.ph_rep(t))
+        self.boxing.record_views.has(|| self.ph_rep(t))
     }
 
     /// The value type of the prelude's `Record<string, V>` that `t` is, `None` for another type.
@@ -528,11 +528,10 @@ impl FnLower<'_, '_> {
     /// source refuses (std/lang/hooks/any_record.velt `recordSetCaught`)? `Record`'s methods
     /// throw nothing: the program stops there.
     fn throws_refusals(&mut self) -> bool {
-        let Some(throws) = self.throws.filter(|_| !self.user_body) else {
+        let Some((_, te)) = self.type_error_def().filter(|_| !self.user_body) else {
             return false;
         };
-        self.type_error_def()
-            .is_some_and(|(_, te)| self.takes_error(throws, te))
+        (self.may_leave(Some(te))).is_some_and(|throws| self.takes_error(throws, te))
     }
 
     /// The source's own read (`AnyGet`, slot 5) of the key at `kp` through the view whose source
