@@ -655,8 +655,10 @@ fn an_installed_toolchain_s_std_unit_serves_the_first_check() {
     };
     assert!(with.2 && !with.0.status.success(), "{}", with.1);
     assert_eq!(errors(&with.1), errors(&without.1));
-    let named = prefix.join("std/lang/disposable").display().to_string();
-    assert!(with.1.contains(&named), "{named}: {}", with.1);
+    // (On Windows a path of std's has both separators.)
+    let slashes = |s: &str| s.replace('\\', "/");
+    let named = slashes(&prefix.join("std/lang/disposable").to_string_lossy());
+    assert!(slashes(&with.1).contains(&named), "{named}: {}", with.1);
     assert_eq!(
         tree(&unit),
         shipped,
