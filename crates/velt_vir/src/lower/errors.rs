@@ -123,6 +123,7 @@ impl FnLower<'_, '_> {
             Some(_) => None,
             None => self.cx.type_throws(def, targs),
         };
+        self.asked_from = self.cx.user_site;
     }
 
     /// The error type of this function, for an error (of type `err` where that is known) that may
@@ -141,6 +142,16 @@ impl FnLower<'_, '_> {
             }
         }
         self.throws
+    }
+
+    /// With `VELT_CAN_THROW=why`: this function was found to throw nothing, and what `from` names
+    /// can go nowhere in it.
+    pub(super) fn say_lost(&self, from: &str) {
+        if self.never_throws.is_some() && super::can_throw::explains() {
+            let name = |d| self.cx.fn_def(d).name.as_str();
+            let of = self.cx.cur_def.map_or("?", name);
+            eprintln!("can_throw: uncaught in {of}: {from}");
+        }
     }
 
     /// [`own_error`](Self::own_error) for a question: would such an error leave the function? With
