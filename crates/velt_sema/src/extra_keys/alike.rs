@@ -200,6 +200,11 @@ impl Shapes {
     }
 }
 
+/// How many pairs of types a comparison ([`same_fields`]) goes through. A type that grows without
+/// end (`type G<X> = { v: X; next: G<{ x: X }> | null }`) has always another; two types that are
+/// alike in so many are taken for one, which costs their objects a slot.
+const PAIRS: usize = 500;
+
 /// Have the object types `a` and `b`, each a definition and its type arguments, the same fields,
 /// whatever type parameters stand for?
 pub(crate) fn same_fields(
@@ -220,7 +225,7 @@ pub(crate) fn same_fields(
 /// (recursive types).
 fn may_be_one(cx: &mut Ctx, a: TyId, b: TyId, seen: &mut FxHashSet<(TyId, TyId)>) -> bool {
     let (a, b) = (cx.without_readonly(a), cx.without_readonly(b));
-    if a == b || !seen.insert((a, b)) {
+    if a == b || seen.len() >= PAIRS || !seen.insert((a, b)) {
         return true;
     }
     match (cx.ty.kind(a).clone(), cx.ty.kind(b).clone()) {
