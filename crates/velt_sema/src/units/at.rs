@@ -56,15 +56,25 @@ struct Which {
     left_out: bool,
     /// The unit of this check has packages in it.
     used: bool,
-    /// This check is to be made again, over std's unit alone.
-    again: bool,
+    /// Is this check to be made again, over std's unit alone?
+    again: Again,
+}
+
+/// Is a check whose unit had packages in it to be made again, with them left out ([`check_again`])?
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Again {
+    No,
+    /// For what it says: the program has errors, which an edit takes away.
+    ForErrors,
+    /// For what the program, or a package, is: its next check will find the same.
+    ForTheProgram,
 }
 
 static WHICH: std::sync::Mutex<Which> = std::sync::Mutex::new(Which {
     stored: std::collections::BTreeSet::new(),
     left_out: false,
     used: false,
-    again: false,
+    again: Again::No,
 });
 
 fn which() -> std::sync::MutexGuard<'static, Which> {
@@ -86,7 +96,7 @@ impl UnitPackages {
             stored: stored.unwrap_or_default(),
             left_out,
             used: false,
-            again: false,
+            again: Again::No,
         };
         UnitPackages {
             outer: Some(std::mem::replace(which, check)),
@@ -94,7 +104,7 @@ impl UnitPackages {
     }
 
     /// The check is over: is it to be made again, with the packages left out ([`check_again`])?
-    pub fn left_out_next(self) -> bool {
+    pub fn left_out_next(self) -> Again {
         let again = which().again;
         drop(self);
         again
@@ -126,9 +136,18 @@ pub(crate) fn leave_out_packages() {
 /// check inferred them, so the program could be refused, or accepted with a `catch` that knows
 /// too little. Goes with the errors change (#7066), after which no type has inferred errors.
 pub(crate) fn check_again(why: std::fmt::Arguments) {
+    ask_again(Again::ForTheProgram, why);
+}
+
+/// [`check_again`] for the errors the check found.
+pub(crate) fn check_again_for_errors() {
+    ask_again(Again::ForErrors, format_args!("it has errors"));
+}
+
+fn ask_again(again: Again, why: std::fmt::Arguments) {
     let mut w = which();
-    if w.used && !w.again {
-        w.again = true;
+    if w.used && w.again == Again::No {
+        w.again = again;
         drop(w);
         units_say(format_args!(
             "the packages are checked with the program: {why}"
@@ -145,7 +164,12 @@ pub(crate) fn refuse_packages(why: std::fmt::Arguments) {
 
 /// Is this check to be made again with the packages out of the unit?
 pub(crate) fn again() -> bool {
-    which().again
+    which().again != Again::No
+}
+
+/// May this process's checks have packages in std's unit (`VELT_UNITS_PACKAGES`)?
+pub fn units_packages_asked() -> bool {
+    packages().is_some()
 }
 
 /// Does this check make a unit that is not on disk (`VELT_UNITS_MAKE`)? No other one waits for a

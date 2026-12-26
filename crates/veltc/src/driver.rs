@@ -26,6 +26,7 @@ mod optimize;
 mod options;
 mod output;
 pub(crate) mod outside;
+mod packages_left_out;
 mod pipeline;
 mod recover;
 mod sema_stage;

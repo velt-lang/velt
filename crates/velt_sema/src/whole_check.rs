@@ -23,7 +23,7 @@ pub(crate) fn check_on_current_thread(
     });
     timings::finish();
     if opts.units && out.1.iter().any(|d| d.is_error()) {
-        units::at::check_again(format_args!("it has errors"));
+        units::at::check_again_for_errors();
     }
     if opts.units {
         ctx::def_table::report();
