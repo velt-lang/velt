@@ -1,0 +1,67 @@
+// check: no leaks
+// check: heap blocks at most 200
+// An array literal of numbers, or the rest arguments of a call, given to a function that doesn't keep
+// the array: it makes no block.
+function sum(xs: number[]): number {
+  let s = 0;
+  for (const x of xs) {
+    s += x;
+  }
+  return s;
+}
+
+function rest(first: number, ...more: number[]): number {
+  let s = first * more.length;
+  for (let i = 0; i < more.length; i++) {
+    s += more[i]!;
+  }
+  return s;
+}
+
+function passed(...xs: number[]): number {
+  return sum(xs) + xs.length;
+}
+
+function flags(on: boolean[]): number {
+  let n = 0;
+  for (const f of on) {
+    n += f ? 1 : 0;
+  }
+  return n;
+}
+
+function writes(xs: number[]): number {
+  xs[0] = xs[1]! + 1;
+  xs[1]! += 2;
+  return xs[0]! + xs[1]!;
+}
+
+function named(xs: number[]): number {
+  const ys = xs;
+  return ys.length + (ys[ys.length - 1] ?? 0);
+}
+
+class Meter {
+  total = 0;
+  add(...by: number[]): number {
+    for (const b of by) {
+      this.total += b;
+    }
+    return this.total;
+  }
+}
+
+function late(n: number): number {
+  return n;
+}
+
+const meter = new Meter();
+let total = 0;
+let text = 0;
+for (let i = 0; i < 1000; i++) {
+  total += sum([i, i + 1, 2]) + rest(i, 1, 2, late(i)) + passed(i, i) + flags([i > 3, true, false]);
+  total += writes([i, 1]) + named([i, 7]) + meter.add(1, i) + sum([late(i), sum([i, 1]), 3]);
+  const c = String.fromCharCode(97 + (i % 26), 98);
+  text += c.length + c.charCodeAt(0) + String.fromCharCode(i).length;
+}
+console.log(total, text, meter.total);

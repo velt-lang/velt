@@ -4,7 +4,9 @@
 //! doubling (the shared `ArrayGrow` helper, starting at 4). A buffer has its element's
 //! alignment, and `LINE_ALIGN` when the element's size is a multiple of 64 bytes, so each element
 //! of such an array is whole cache lines ([`FnLower::stride`]). `cap == 0` with elements is a
-//! buffer the array does not own, which nothing may write, grow or free. There are two: a
+//! buffer the array does not own, which nothing may write, grow or free. There are three: the
+//! elements of a literal in its caller's frame (frame_literals.rs), which the function it is given to
+//! doesn't keep or grow, though it may write one; a
 //! module constant table's read-only data (`table_read` in `expr.rs`), seen only by the code
 //! that reads an element, the length or iterates; and memory at an address (the std-only
 //! `addressArray`, docs/internals/design/intrinsics.md "Memory at an address"), which is a value:
@@ -257,11 +259,15 @@ impl FnLower<'_, '_> {
     }
 
     pub(super) fn array_lit(&mut self, es: &[hir::Expr], ty: TyId) -> Operand {
+        let framed = std::mem::take(&mut self.framed);
         let ty = self.sub(ty);
         let elem = self.elem_ty(ty);
         let vals = self.consume_each(es);
         if self.dead() {
             return unit();
+        }
+        if framed {
+            return self.frame_array(ty, vals);
         }
         let n = cint(es.len() as i128, Ty::U64);
         if es.is_empty() {

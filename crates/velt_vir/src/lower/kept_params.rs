@@ -1,5 +1,5 @@
 //! Does a function keep the object a parameter of it refers to (`Cx::keeps_param`)? One that doesn't
-//! only reads and writes its fields, asks whether it is there, and hands it to functions that don't
+//! only reads and writes its fields (of an array: its elements), asks whether it is there, and hands it to functions that don't
 //! keep it either: when it returns, nothing refers to the object that didn't before. The caller may
 //! then have made it in its own frame (frame_literals.rs).
 //!
@@ -124,7 +124,8 @@ impl Scan<'_> {
             S::While {
                 cond, body, step, ..
             } => self.expr(cond) || self.block(body) || step.as_ref().is_some_and(|e| self.expr(e)),
-            S::ForOf { iter, body, .. } => self.expr(iter) || self.block(body),
+            // (Each element, no part of the array; the caller asks only of one of numbers.)
+            S::ForOf { iter, body, .. } => (!self.is(iter) && self.expr(iter)) || self.block(body),
             S::Try {
                 body,
                 catch,
@@ -163,6 +164,7 @@ impl Scan<'_> {
         }
         match &e.kind {
             E::Field { base, .. } => !self.is(base) && self.expr(base),
+            E::Index { base, index, .. } => (!self.is(base) && self.expr(base)) || self.expr(index),
             E::Closure(d) => match self.hir.def(*d) {
                 hir::Def::Fn(c) => c.captures.iter().any(|c| self.names.contains(&c.outer)),
                 _ => true,
@@ -222,7 +224,7 @@ impl Scan<'_> {
                 }
                 let asks = matches!(
                     i,
-                    I::IsNull | I::IsNullish | I::FieldPresent | I::FieldAbsent
+                    I::IsNull | I::IsNullish | I::FieldPresent | I::FieldAbsent | I::ArrayLen
                 );
                 (args.iter()).any(|a| !(asks && self.is(a)) && self.expr(a))
             }

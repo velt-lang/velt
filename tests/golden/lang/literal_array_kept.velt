@@ -1,0 +1,134 @@
+// check: no leaks
+// A function that is given an array literal of numbers and keeps it, gives it back, grows it, or goes on
+// with it later: read again after other calls have used the frame it could have been in.
+const held: any = [1, 2];
+const seen: number[] = held;
+seen[0] = 5;
+
+const all: number[][] = [];
+function stored(xs: number[]): number {
+  all.push(xs);
+  return xs.length;
+}
+
+function back(xs: number[]): number[] {
+  xs[0] = xs[0]! + 1;
+  return xs;
+}
+
+function rest(...xs: number[]): number[] {
+  return xs;
+}
+
+function grown(xs: number[]): string {
+  xs.push(4);
+  xs.push(5, 6);
+  xs.shift();
+  return xs.join();
+}
+
+function sorted(xs: number[]): string {
+  return xs.sort((a, b) => a - b).join() + xs.reverse().join();
+}
+
+function captured(xs: number[]): () => number {
+  return () => xs[0]! + xs.length;
+}
+
+function inObject(xs: number[]): { list: number[] } {
+  return { list: xs };
+}
+
+function asAny(xs: number[]): any {
+  return xs;
+}
+
+function shorter(xs: number[]): number {
+  xs.length = 1;
+  return xs.length;
+}
+
+function first(xs: number[]): number {
+  if (xs.length > 3) {
+    throw new RangeError(`too many: ${xs.join()}`);
+  }
+  return xs[0]!;
+}
+
+function* each(xs: number[]): Generator<number> {
+  for (const x of xs) {
+    yield x;
+  }
+}
+
+async function later(xs: number[], n: number): Promise<number> {
+  await Promise.resolve();
+  let s = n;
+  for (const x of xs) {
+    s += x;
+  }
+  return s;
+}
+
+function both(xs: number[], n: number): number {
+  let s = n;
+  for (const x of xs) {
+    s = s * 10 + x;
+  }
+  return s;
+}
+
+async function value(n: number): Promise<number> {
+  await Promise.resolve();
+  return n;
+}
+
+function over(a: number, b: number, c: number, d: number): number {
+  const xs = [a, b, c, d];
+  return xs[0]! + xs[1]! + xs[2]! + xs[3]!;
+}
+
+const fs: (() => number)[] = [];
+const kept: number[][] = [];
+const objects: { list: number[] }[] = [];
+const anys: any[] = [];
+const texts: string[] = [];
+let sum = 0;
+for (let i = 0; i < 4; i++) {
+  sum += stored([i, 2, 3]) + shorter([i, 1, 2]) + first([i, 1]);
+  kept.push(back([i, 1]), rest(i, 7), rest());
+  texts.push(grown([i, 1]), sorted([3, i, 2]));
+  fs.push(captured([i, 9]));
+  objects.push(inObject([i]));
+  anys.push(asAny([i, i]));
+  try {
+    first([i, 1, 2, 3]);
+  } catch (e) {
+    texts.push((e as Error).message);
+  }
+  for (const x of each([i, 10])) {
+    sum += x;
+  }
+  sum += over(i, 1, 2, 3);
+}
+for (let i = 0; i < 100; i++) {
+  sum += over(i, i, i, i);
+}
+console.log(sum, all.map((a) => a.join()).join("|"), kept.map((a) => a.join()).join("|"));
+console.log(texts.join("|"), fs.map((f) => f()).join(), objects.map((o) => o.list.join()).join("|"));
+console.log(anys.map((a) => a.length + a[1]).join(), seen.join(), held[0]);
+
+const waits = [later([1, 2], 3), later([4, 5, 6], 7)];
+over(9, 9, 9, 9);
+console.log((await Promise.all(waits)).join());
+// The array is made before the awaits, and read after them.
+console.log(both([1, 2, 3], await value(4)), both([await value(5), 6, await value(7)], await value(8)));
+
+async function inside(k: number): Promise<number> {
+  let s = 0;
+  for (let i = 0; i < 3; i++) {
+    s += both([k, i, k], await value(i));
+  }
+  return s;
+}
+console.log((await Promise.all([inside(1), inside(2)])).join());

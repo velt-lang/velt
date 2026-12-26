@@ -10,6 +10,10 @@
 //! into the variable it takes apart) releases it once more than it retains it, which leaves 1. At the end
 //! of the statement the caller drops the object's fields.
 //!
+//! An array literal of numbers, or the rest arguments of a call (`String.fromCharCode(65)`), is made so
+//! too, counted or not: its elements lie in the frame, under a header with capacity 0, which owns no
+//! buffer to free (as a table's, tables.rs).
+//!
 //! Not in `velt dev`: the caller's code may go on after an edit, and call a version of the function
 //! that keeps the object. In an async function or a generator the box moves to the function's state where
 //! an `await` or a `yield` comes before the end of the statement, as every variable whose address is
@@ -50,15 +54,59 @@ impl FnLower<'_, '_> {
             E::WrapSome(x) => x,
             _ => a,
         };
-        if !matches!(a.kind, E::AdtLit { .. }) {
-            return false;
-        }
+        let array = match &a.kind {
+            E::AdtLit { .. } => None,
+            E::ArrayLit(es) if !es.is_empty() => Some(es.len()),
+            _ => return false,
+        };
         // (One the function owns it releases itself, once: the count then ends at 1.)
         if mode == PassMode::Copy || self.cx.jit {
             return false;
         }
         let ty = self.sub(a.ty);
-        self.frame_boxed(ty) && !self.cx.keeps_param(def, i as u32)
+        let fits = match array {
+            // (A function that owns an array may give its buffer more room.)
+            Some(n) => mode == PassMode::Borrow && self.frame_elems(ty, n),
+            None => self.frame_boxed(ty),
+        };
+        fits && !self.cx.keeps_param(def, i as u32)
+    }
+
+    /// Can the frame hold the `n` elements of an array of type `ty`: numbers or booleans?
+    fn frame_elems(&mut self, ty: TyId, n: usize) -> bool {
+        if self.cx.boxed(ty) && (self.cx.lock_counted(ty) || self.cx.weak_capable(ty)) {
+            return false;
+        }
+        let elem = self.elem_ty(ty);
+        let Some(size) = self.cx.ty(elem).scalar_size() else {
+            return false;
+        };
+        // A view is told by the low bit of its data pointer (array_view.rs), which bytes may have.
+        let told = self.cx.array_view(ty) && size < 2;
+        !told && !self.cx.needs_drop(elem) && n as u64 * u64::from(size) <= u64::from(MOST)
+    }
+
+    /// The array of type `ty` of the elements `vals`, in the frame.
+    pub(super) fn frame_array(&mut self, ty: TyId, vals: Vec<Operand>) -> Operand {
+        let elem = self.elem_ty(ty);
+        let vt = self.cx.ty(elem);
+        let n = cint(vals.len() as i128, Ty::U64);
+        let elems = self
+            .cx
+            .new_agg("frame elements".into(), &vec![vt; vals.len()]);
+        let data = Place::local(self.temp(Ty::Agg(elems)));
+        for (i, v) in vals.into_iter().enumerate() {
+            self.assign(proj(&data, Proj::Field(i as u32)), Rvalue::Use(v));
+        }
+        let data = self.addr(data);
+        let a = self.cx.array_agg();
+        let header = Rvalue::Aggregate(a, vec![data, n, cint(0, Ty::U64)]);
+        if self.cx.boxed(ty) {
+            return self.frame_block(a, 2, |lw, at| lw.assign(at.clone(), header));
+        }
+        let at = Place::local(self.temp(Ty::Agg(a)));
+        self.assign(at.clone(), header);
+        Operand::Copy(at)
     }
 
     fn frame_boxed(&mut self, ty: TyId) -> bool {
@@ -83,24 +131,33 @@ impl FnLower<'_, '_> {
         a: AggId,
         fill: impl FnOnce(&mut Self, &Place),
     ) -> Operand {
-        let boxed = self.cx.new_agg("frame box".into(), &[Ty::U64, Ty::Agg(a)]);
-        let at = Place::local(self.temp(Ty::Agg(boxed)));
         let slot = match self.cx.tracked_class(ty) {
             true => TRACKED_COUNT + 1,
             false => 0,
         };
-        let count = Rvalue::Use(cint(slot + 2, Ty::U64));
+        let p = self.frame_block(a, slot + 2, fill);
+        if self.cx.tracked(ty) {
+            let at = self.operand_place(p.clone(), Ty::Ptr);
+            self.innermost().drops.push(DropEntry::Framed(at, ty));
+        }
+        p
+    }
+
+    /// The address of an `a` that `fill` writes, in the frame, with the count word `count` in front.
+    fn frame_block(
+        &mut self,
+        a: AggId,
+        count: i128,
+        fill: impl FnOnce(&mut Self, &Place),
+    ) -> Operand {
+        let boxed = self.cx.new_agg("frame box".into(), &[Ty::U64, Ty::Agg(a)]);
+        let at = Place::local(self.temp(Ty::Agg(boxed)));
+        let count = Rvalue::Use(cint(count, Ty::U64));
         self.assign(proj(&at, Proj::Field(0)), count);
         let object = proj(&at, Proj::Field(1));
         fill(self, &object);
         let p = self.addr(object);
-        let p = Place::local(self.copy_to_temp(p, Ty::Ptr));
-        if self.cx.tracked(ty) {
-            self.innermost()
-                .drops
-                .push(DropEntry::Framed(p.clone(), ty));
-        }
-        Operand::Copy(p)
+        Operand::Copy(Place::local(self.copy_to_temp(p, Ty::Ptr)))
     }
 
     /// The object at `p` in this frame is gone: its fields are dropped.
