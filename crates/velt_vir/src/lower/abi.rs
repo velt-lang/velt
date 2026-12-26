@@ -153,6 +153,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             proxy_routes: false,
             held_orders: vec![],
             kept_now: FxHashMap::default(),
+            rest_took: FxHashMap::default(),
             named_again: FxHashMap::default(),
             spread_reads: None,
             spreads_late: vec![],
@@ -672,6 +673,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         self.push_scope(ScopeKind::Block);
         self.enter_span(f.span);
+        self.refuse_proxied_slots(f);
         self.note_scope_ends(&f.body.block, true);
         let block = &f.body.block;
         let taken = self.never_params_taken(&block.stmts);
