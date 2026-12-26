@@ -227,11 +227,9 @@ impl FnLower<'_, '_> {
         v: vir::Local,
         ty: TyId,
     ) {
-        for name in ["name", "length"] {
-            let next = self.on_key(key, name);
-            self.any_set_refuse(v, ST_UNSUPPORTED);
-            self.switch_to(next);
-        }
+        let next = self.on_keys(key, ["name", "length"]);
+        self.any_set_refuse(v, ST_UNSUPPORTED);
+        self.switch_to(next);
         // A function without an environment (a declared function's value) gets the identity
         // std keeps for its code, the same for every reference to the function; the
         // value this `any` holds keeps it as its environment.
