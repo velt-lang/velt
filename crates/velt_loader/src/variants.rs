@@ -542,7 +542,7 @@ impl Loader<'_, '_> {
     /// `true` in the error: a diagnostic says why).
     fn parsed(&mut self, file: &Path) -> Result<(FileId, ast::Module), (String, bool)> {
         if let Some(&i) = self.by_file.get(&self.keys.of(file)) {
-            return Ok((self.modules[i].file, self.modules[i].ast.clone()));
+            return Ok((self.modules[i].file, (*self.modules[i].ast).clone()));
         }
         let src = self
             .read(file)

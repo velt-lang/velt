@@ -445,6 +445,12 @@ fn implementations(cx: &mut Ctx, frozen: &[Frozen]) -> Vec<Frozen> {
             let TyKind::Adt(d, _) = *cx.ty.kind(t) else {
                 continue;
             };
+            // An adapter of an object made at `never` is there in case one is converted
+            // (`iface_adapt_never`): no reason to refuse, and its fields aren't written through an
+            // `any` (velt_vir `never_seen.rs`).
+            if crate::body::expr::is_never_adapter(cx, d) {
+                continue;
+            }
             // `body::expr::iface_object`'s hidden type of a literal with methods, `I literal` (a
             // name no declared type has; a struct, or a class once its fields are written).
             let literal = cx.adt(d).is_some_and(|a| a.name.ends_with(" literal"));

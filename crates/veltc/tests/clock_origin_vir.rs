@@ -1,9 +1,9 @@
-//! The process statics only the executor's prebuilt object on WebAssembly reads (velt_common
+//! The process statics only the executor's prebuilt object reads (velt_common
 //! `std_hooks/prebuilt.rs` `shares_static`): `performance.now()`'s origin, the environment's lock
 //! and own-variable bits and the off-task hub's link are the program's words under their symbols
-//! only on WebAssembly. A native program keeps each an internal static atomic, and one that reads
-//! none has none: native VIR is as it was before the object, whose executor hooks track their
-//! callers natively.
+//! only in a build that may link that object: on WebAssembly, and natively a debug build. A native
+//! release build keeps each an internal static atomic, and a program that reads none has none: its
+//! VIR is as it was before the object.
 
 mod no_window;
 mod test_dir;
@@ -17,6 +17,7 @@ fn vir(src: &str, args: &[&str]) -> String {
     let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
         .args(["build", "main.velt", "--emit", "vir"])
         .args(args)
+        .env("VELT_PREBUILT_HOOKS", "0")
         .current_dir(dir.path())
         .output()
         .unwrap();
@@ -29,11 +30,20 @@ fn vir(src: &str, args: &[&str]) -> String {
 }
 
 #[test]
-fn a_native_program_has_no_word_of_the_clock_origin_under_its_symbol() {
-    let clock = vir("console.log(performance.now() >= 0);\n", &[]);
+fn a_release_program_has_no_word_of_the_clock_origin_under_its_symbol() {
+    let clock = vir("console.log(performance.now() >= 0);\n", &["--release"]);
     assert!(!clock.contains(SYMBOL), "{clock}");
-    let hello = vir("console.log(\"hello\");\n", &[]);
-    assert!(!hello.contains(SYMBOL), "{hello}");
+    for mode in [&[][..], &["--release"]] {
+        let hello = vir("console.log(\"hello\");\n", mode);
+        assert!(!hello.contains(SYMBOL), "{hello}");
+    }
+}
+
+/// A native debug build shares the word with the executor's object, whether it finds one or not.
+#[test]
+fn a_debug_program_exports_the_clock_origin() {
+    let clock = vir("console.log(performance.now() >= 0);\n", &[]);
+    assert!(clock.contains(SYMBOL), "{clock}");
 }
 
 #[test]
@@ -45,7 +55,7 @@ fn a_webassembly_program_exports_the_clock_origin() {
     assert!(clock.contains(SYMBOL), "{clock}");
 }
 
-/// The other process statics only the executor's object on WebAssembly shares (`WASM_STATICS`):
+/// The other process statics only the executor's object shares (`EXECUTOR_STATICS`):
 /// the environment's lock and own-variable bits, and the off-task hub's link.
 const EXECUTOR_ONLY: [&str; 3] = [
     "velt_process_env_lock",
@@ -57,9 +67,9 @@ const EXECUTOR_ONLY: [&str; 3] = [
 const ENV_AND_SHARE: &str = "import { setEnv } from \"velt/process\";\nsetEnv(\"A\", \"1\");\nconsole.log(process.env.A);\nconst p = Promise.resolve(1);\nconst q = p;\nq.then((v) => console.log(v));\n";
 
 #[test]
-fn a_native_program_exports_none_of_the_executor_s_statics() {
+fn a_release_program_exports_none_of_the_executor_s_statics() {
     for src in [ENV_AND_SHARE, "console.log(\"hello\");\n"] {
-        let v = vir(src, &[]);
+        let v = vir(src, &["--release"]);
         for symbol in EXECUTOR_ONLY {
             assert!(!v.contains(symbol), "{symbol} in\n{v}");
         }
@@ -98,22 +108,24 @@ fn a_native_program_s_environment_words_are_32_bit() {
     }
 }
 
-/// Natively the executor's hooks are no prebuilt entry points (no object serves them there,
-/// velt_common `prebuilt::for_target`), so they track their callers as other std functions do
-/// (velt_vir `track_caller`): an async program's VIR (bench/async/channel_pipeline.velt) has a
-/// caller-tracking instance (`_LA`) of some of them (`schedTransfer`'s), as before the object.
+/// In a build that may link the executor's object its hooks are entry points, which no call site
+/// is passed to (velt_vir `track_caller`), whether the build finds the object or not: an async
+/// debug program's VIR (bench/async/channel_pipeline.velt) has the
+/// plain function of the hooks it calls (`schedTransfer`'s, whose code may stop) and no
+/// caller-tracking instance (`_LA`), as it had before native builds linked the object.
 #[test]
-fn the_executor_s_hooks_track_their_callers_natively() {
+fn the_executor_s_hooks_track_no_caller_in_a_debug_build() {
     use velt_common::std_hooks::{prebuilt, HOOKS};
     let src = include_str!("../../../bench/async/channel_pipeline.velt");
     let v = vir(src, &[]);
-    let tracked: Vec<String> = (HOOKS.iter())
+    let hooks: Vec<String> = (HOOKS.iter())
         .filter(|h| h.prebuilt && prebuilt::object_of(h.module_entry, true) == prebuilt::EXECUTOR)
-        .map(|h| format!("{}_LA(", velt_vir::mangle::mangle(&h.qualified())))
-        .filter(|instance| v.contains(instance.as_str()))
+        .map(|h| velt_vir::mangle::mangle(&h.qualified()))
         .collect();
-    assert!(
-        !tracked.is_empty(),
-        "no executor hook tracks its caller natively"
-    );
+    let tracked: Vec<&String> = (hooks.iter())
+        .filter(|h| v.contains(&format!("{h}_LA(")))
+        .collect();
+    assert!(tracked.is_empty(), "tracked: {tracked:?}");
+    let plain = |h: &String| v.contains(&format!("{h}("));
+    assert!(hooks.iter().any(plain), "no executor hook in the program");
 }

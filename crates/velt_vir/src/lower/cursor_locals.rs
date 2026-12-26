@@ -3,9 +3,10 @@
 //! assigned values borrowed places and its moves shares; here it is a plain pointer: storing a
 //! value copies the pointer, and the local is never dropped.
 //!
-//! Sema proved that nothing the function does releases an object it may point to, but a field
-//! read may run a proxy trap in a program with proxies, which sema doesn't know of: there (and
-//! for a value that is not a plain pointer) the local counts what it is given instead.
+//! Sema proved that nothing the function does releases an object it may point to, but a read of a
+//! field or an element may run a proxy's trap in a program with proxies, which sema doesn't know
+//! of. Where one may run between the declaration and the end of its block (scope_stores.rs), and for
+//! a value that is not a plain pointer, the local counts what it is given instead.
 
 use velt_sema::hir::{self, LocalId};
 
@@ -13,9 +14,9 @@ use super::{unit, FnLower, ScopeKind};
 use crate::vir::{Operand, Place, Rvalue, Ty};
 
 impl FnLower<'_, '_> {
-    /// Does a cursor local of VIR type `t` hold no count (`LInfo::cursor`)?
-    pub(super) fn bare_cursor(&self, t: Ty, cell: bool) -> bool {
-        t == Ty::Ptr && !cell && !self.cx.has_proxies()
+    /// Does the cursor local `l` of VIR type `t` hold no count (`LInfo::cursor`)?
+    pub(super) fn bare_cursor(&mut self, l: LocalId, t: Ty, cell: bool) -> bool {
+        t == Ty::Ptr && !cell && self.scope_runs_no_trap(l)
     }
 
     /// `x = value` of a cursor local `x` (`None` for another target).

@@ -1,0 +1,55 @@
+// check: no leaks
+// The ways a program makes a union's value of the member that isn't the asserted one, each the
+// only one for its union: the assertion takes the value whichever it was (#5341, #4992).
+
+type Wide = readonly (number | string)[];
+
+interface A {
+  a: string;
+}
+function fromAny(u: A | Record<string, string>): string {
+  return Object.keys(u as Record<string, string>).join();
+}
+const x: any = { a: "1" };
+const held: A | Record<string, string> = x;
+
+interface B {
+  b: string;
+}
+interface Holder {
+  v: B | Record<string, string>;
+}
+function inField(h: Holder): string {
+  return Object.values(h.v as Record<string, string>).join();
+}
+const h: any = { v: { b: "2" } };
+
+type T3 = [number, string, number];
+function viewed(us: readonly (T3 | Wide)[]): number {
+  return (us[0] as Wide).length;
+}
+const threes: T3[] = [[1, "a", 2]];
+
+type T2 = [string, number];
+function wrap<T>(v: T): (T | Wide)[] {
+  return [v];
+}
+const pair: T2 = ["a", 1];
+
+type T1 = [string];
+type Small = T1 | boolean;
+function widen(s: Small): T1 | boolean | Wide {
+  return s;
+}
+const one: T1 = ["one"];
+
+type T4 = [number, number, string, string];
+const four: T4 = [1, 2, "c", "d"];
+const later = async (): Promise<T4 | Wide> => four;
+
+console.log(fromAny(held));
+console.log(inField(h as Holder));
+console.log(viewed(threes));
+console.log((wrap<T2>(pair)[0] as Wide)[0]);
+console.log((widen(one) as Wide).join());
+console.log(((await later()) as Wide).length);
