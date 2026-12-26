@@ -1,0 +1,31 @@
+[]
+ loop a=1 b=2 c=3 
+ caught a=1 b=2 c=3 finally
+ inside a=1 b=2 c=3 
+ assigned a=1 b=2 c=3 
+ plain a=1 c=3  a=1 c=3 finally 16
+[ownKeys]
+ loop caller Error: trap ownKeys
+ caught caught Error: trap ownKeys
+ inside caller Error: trap ownKeys
+ assigned caller Error: trap ownKeys
+ plain a=1 c=3  a=1 c=3 finally 4
+[descriptor a]
+ loop caller Error: trap descriptor a
+ caught caught Error: trap descriptor a
+ inside caller Error: trap descriptor a
+ assigned caller Error: trap descriptor a
+ plain a=1 c=3  a=1 c=3 finally 4
+[body a]
+ loop caller RangeError: body a
+ caught caught RangeError: body a
+ inside (body a) b=2 c=3 
+ assigned caller RangeError: body a
+ plain caller RangeError: body a caught RangeError: body a 8
+[body c]
+ loop caller RangeError: body c
+ caught a=1 b=2 caught RangeError: body c
+ inside a=1 b=2 (body c) 
+ assigned caller RangeError: body c
+ plain caller RangeError: body c a=1 caught RangeError: body c 16
+x=1  y=2 finally 
