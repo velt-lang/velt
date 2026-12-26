@@ -1,6 +1,68 @@
 //! The key std's unit is kept on disk under (`VELT_UNITS_DISK`, velt_sema `units::disk`).
 
-use super::{loader, CheckScope, Session};
+use std::path::{Path, PathBuf};
+
+use super::{all_std, loader, CheckScope, Session};
+
+/// A toolchain's directory of std's unit, made when it is packaged (`velt cache std-unit`).
+const SHIPPED: &str = "lib/std-unit";
+
+/// Set by [`ship`] for the check that makes a toolchain's unit: its key is then the one an
+/// installed `velt` looks for ([`shipped_dir`]).
+const SHIP: &str = "VELT_UNITS_SHIP";
+
+/// The directory an installed `velt` carries std's unit in: `<prefix>/lib/std-unit`, when the
+/// running `velt` is `<prefix>/bin/velt` and its std `<prefix>/std`. What it holds is kept under
+/// [`installed_identity`] in place of the compiler's, as an install may change the executable's time.
+/// Not asked with the build cache off, as no unit is then, nor by a check that makes a unit.
+fn shipped_dir() -> Option<PathBuf> {
+    if all_std::making() || all_std::units_dir().is_none() {
+        return None;
+    }
+    let exe = std::env::current_exe().ok()?;
+    let bin = exe.parent()?;
+    let prefix = bin
+        .parent()
+        .filter(|_| bin.file_name().is_some_and(|b| b == "bin"))?;
+    let own_std = loader::std_root()? == prefix.join("std");
+    let dir = prefix.join(SHIPPED);
+    (own_std && dir.is_dir()).then_some(dir)
+}
+
+/// The compiler as a toolchain's unit names it, the same on every machine: its version, and its
+/// executable's length, as one built from changed sources has its commit's version line.
+fn installed_identity() -> velt_build_cache::Key {
+    let exe = std::env::current_exe().and_then(std::fs::metadata);
+    let len = exe.map_or(0, |m| m.len());
+    let version = crate::build_cache::version_identity();
+    velt_build_cache::Key::of(&[&version.0, &len.to_le_bytes()])
+}
+
+/// Is a unit of std on disk for any key: in the directory of units, or the toolchain's?
+pub(super) fn kept_any() -> bool {
+    velt_sema::units_kept_any(shipped_dir().as_deref())
+}
+
+/// Does the toolchain carry a unit of its std ([`shipped_dir`])?
+pub(crate) fn carried() -> bool {
+    shipped_dir().is_some()
+}
+
+/// `velt cache std-unit`: what makes a unit in `out` the one of a toolchain, for the environment of
+/// the check that makes it. A unit there already is removed.
+pub(crate) fn ship(out: &Path) -> std::io::Result<(&'static str, &'static str)> {
+    std::fs::create_dir_all(out)?;
+    for e in std::fs::read_dir(out)?.flatten() {
+        let path = e.path();
+        if path
+            .extension()
+            .is_some_and(|x| x == "unit" || x == "facts")
+        {
+            std::fs::remove_file(path)?;
+        }
+    }
+    Ok((SHIP, "1"))
+}
 
 /// With std checked as a unit of its own (`VELT_UNITS=2`) and kept on disk (`VELT_UNITS_DISK`),
 /// the key of this compiler, the build's conditions and std's sources that std's unit and the
@@ -11,6 +73,10 @@ use super::{loader, CheckScope, Session};
 /// says which file each `#name` is; whatever the load has of std, so a check that loads all of std
 /// and one with stubs of what the program does not reach ([`CheckScope::std_stubs`]) give the
 /// same key. Found once per session.
+///
+/// Where the directory of units has none for that key and the toolchain has one for this std
+/// ([`shipped_dir`]), the key is the toolchain's: the same, with [`installed_identity`] in place of
+/// the compiler's.
 pub(super) fn units_std_key(
     sess: &mut Session,
     scope: &CheckScope,
@@ -28,12 +94,18 @@ pub(super) fn units_std_key(
     let trace = std::env::var_os("VELT_UNITS_KEY_TRACE").is_some();
     // With the build cache off, every file is read and hashed, as std's snapshot is off then
     // too: an edit that keeps a file's size and time is not missed.
+    let ship = std::env::var_os(SHIP).is_some();
     let mut memo = match crate::build_cache::root() {
-        Some(_) => HashMemo::open(),
-        None => HashMemo::in_dir(None),
+        Some(_) if !ship => HashMemo::open(),
+        _ => HashMemo::in_dir(None),
     };
-    let mut h = velt_build_cache::KeyHasher::new();
-    h.part(&crate::build_cache::compiler_identity().0);
+    let installed = installed_identity();
+    let mut h = Keys::new();
+    h.own.part(&match ship {
+        true => installed.0,
+        false => crate::build_cache::compiler_identity().0,
+    });
+    h.shipped.part(&installed.0);
     let conditions = loaded.state.conditions();
     h.part(&conditions.len().to_le_bytes());
     for condition in conditions {
@@ -66,10 +138,44 @@ pub(super) fn units_std_key(
         eprintln!("velt-units: key read {} std files", memo.read);
     }
     memo.save();
-    let key = h.finish().0;
-    let key = u64::from_le_bytes(key[..8].try_into().ok()?);
+    let (mut key, shipped) = h.finish();
+    if let Some(dir) = shipped_dir().filter(|_| velt_sema::units_std_modules(key).is_none()) {
+        velt_sema::units_shipped(shipped, &dir);
+        if velt_sema::units_std_modules(shipped).is_some() {
+            key = shipped;
+        }
+    }
     sess.units_key = Some(key);
     Some(key)
+}
+
+/// The two keys of one std: for the directory of units, and for the toolchain's.
+struct Keys {
+    own: velt_build_cache::KeyHasher,
+    shipped: velt_build_cache::KeyHasher,
+}
+
+impl Keys {
+    fn new() -> Keys {
+        Keys {
+            own: velt_build_cache::KeyHasher::new(),
+            shipped: velt_build_cache::KeyHasher::new(),
+        }
+    }
+
+    fn part(&mut self, bytes: &[u8]) {
+        self.own.part(bytes);
+        self.shipped.part(bytes);
+    }
+
+    fn finish(self) -> (u64, u64) {
+        let first = |h: velt_build_cache::KeyHasher| {
+            let mut key = [0; 8];
+            key.copy_from_slice(&h.finish().0[..8]);
+            u64::from_le_bytes(key)
+        };
+        (first(self.own), first(self.shipped))
+    }
 }
 
 /// The hashes of std's files that std's snapshot does not hold (those no load served, about two

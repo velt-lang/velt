@@ -48,6 +48,9 @@ fn note_cycles(cx: &mut Ctx) {
     if cx.lazy.live.present & Construct::Cycles.bit() != 0 || !crate::body::lazy_std::lowers(cx) {
         return;
     }
+    if cx.units_walk.settled.no_collector {
+        return;
+    }
     let live = &cx.lazy.live;
     let now = (
         (live.adts.len(), cx.impls.len(), cx.lazy.dyn_held.len()),

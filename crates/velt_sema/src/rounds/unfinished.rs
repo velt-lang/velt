@@ -3,6 +3,7 @@
 use super::{left_out, never_made_grown, retry_sharing, Assumed};
 use crate::body;
 use crate::ctx::Ctx;
+use crate::view_refusal::ViewsFound;
 
 /// What [`super::run`] would make another round for after the check of `cx`, which has no error and began
 /// with `a`, or a warning it would add: a reload from a kept check makes one round alone
@@ -12,7 +13,7 @@ pub(crate) fn unfinished(cx: &mut Ctx, a: &mut Assumed) -> Option<&'static str> 
     if cx.literal_views_asked(a) {
         return Some("literals with accessors");
     }
-    if cx.views_changed(a) {
+    if cx.views_changed(a) != ViewsFound::Assumed {
         return Some("other views of objects");
     }
     if cx.deleted_grown(a) {
