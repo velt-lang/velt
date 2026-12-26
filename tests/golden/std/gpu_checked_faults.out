@@ -8,4 +8,4 @@ own -1 4 gpu_checked_faults.velt 17
 order -1 4 gpu_checked_faults.velt 17
 null
 from -8 8 gpu_checked_faults.velt 13
-RangeError { message: 'velt_faults has 5 numbers, and here are 1' }
+RangeError: velt_faults has 5 numbers, and here are 1
