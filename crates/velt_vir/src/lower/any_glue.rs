@@ -499,6 +499,7 @@ impl FnLower<'_, '_> {
         if self.fn_props(ty) {
             self.fn_prop_call((data, key, argv, argc, out), ty);
         }
+        self.class_static_call((data, key, argv, argc, out), ty);
         if let Some(r) = self.builtin_receiver(ty) {
             return self.any_builtin_call(r, (data, key, argv, argc, out), ty);
         }
@@ -698,8 +699,8 @@ impl FnLower<'_, '_> {
     }
 
     /// In the apply slot of the function value at `fp` (of type `fty`): when it is a class's
-    /// object (`classObject` / `classObjectStatics`; not the `Number` kind's, which converts),
-    /// the arguments dropped, its message (the closure's second capture) into `*out` and
+    /// object (`class_maker`; not the `Number` kind's, which converts),
+    /// the arguments dropped, its message (the closure's capture `msg`) into `*out` and
     /// `ST_CLASS_CALL`. `false` for any other function.
     fn class_call_body(
         &mut self,
@@ -711,19 +712,19 @@ impl FnLower<'_, '_> {
         let Some(tag) = self.cx.class_object_tag(fty) else {
             return false;
         };
-        let hook = match self.cx.kind(tag) {
-            TyKind::Bool => velt_common::std_hook!(class_object_statics),
-            TyKind::Str => velt_common::std_hook!(class_object),
-            _ => return false,
+        let Some(hook) = self.class_maker(tag) else {
+            return false;
         };
         let Some(def) = self.prelude_closure(hook) else {
+            return false;
+        };
+        let Some(msg) = self.capture_field(def, "msg") else {
             return false;
         };
         self.any_drop_args(argv, 0, argc);
         let ea = self.cx.env_agg(def, &[]);
         let env = proj(fp, Proj::Field(1));
-        let second = self.cx.env_header(def) + 1;
-        let msg = proj(&proj(&env, Proj::Deref(Ty::Agg(ea))), Proj::Field(second));
+        let msg = proj(&proj(&env, Proj::Deref(Ty::Agg(ea))), Proj::Field(msg));
         let str_ty = self.cx.intern(TyKind::Str);
         let v = self.share_value(Operand::Copy(msg), str_ty);
         self.any_box_into(v, str_ty, out);

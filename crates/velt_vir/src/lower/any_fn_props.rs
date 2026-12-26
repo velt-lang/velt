@@ -347,7 +347,10 @@ impl FnLower<'_, '_> {
     pub(super) fn fn_prop_keys(&mut self, data: vir::Local, out: &Place, ty: TyId) {
         let str_ = self.cx.str_ty();
         let sa = self.cx.intern(TyKind::Array(str_));
-        let v = self.array_lit(&[], sa);
+        let v = match self.class_static_names(data, ty) {
+            Some(names) => names,
+            None => self.array_lit(&[], sa),
+        };
         let svt = self.cx.ty(sa);
         let ap = Place::local(self.copy_to_temp(v, svt));
         let env = self.fn_env(data, ty);

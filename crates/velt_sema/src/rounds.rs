@@ -156,6 +156,9 @@ fn run_from<'m>(
             let deleted = cx.deleted_grown(&mut assumed.borrow_mut());
             // And that interfaces' objects may get keys no type of theirs has.
             let named = crate::extra_keys::named::grown(&cx, &mut assumed.borrow_mut());
+            // The classes an `any` can reach, whose objects are to answer for their static members:
+            // too, so that they start a round only where nothing else does.
+            let statics = crate::static_tables::grown(&cx, &mut assumed.borrow_mut().static_tables);
             if object_views && assumed.borrow().no_views {
                 let literal_views = assumed.borrow().literal_views;
                 *assumed.borrow_mut() = Assumed::without_views();
@@ -264,6 +267,9 @@ fn run_from<'m>(
                 // a write as a copy: it stops, without the member slots only it needed.
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx("round: stopped fills", held, &seeds, last, &views);
+            } else if statics {
+                let last = rounds == FN_SITE_ROUNDS;
+                (cx, entry) = new_cx("round: static members", held, &seeds, last, &views);
             } else if never_made_grown(&mut cx, &mut assumed.borrow_mut()) {
                 // An interface an `in` took as never made was made (`crate::never_made`).
                 let last = rounds == FN_SITE_ROUNDS;
@@ -539,6 +545,9 @@ pub(crate) fn unfinished(cx: &mut Ctx, a: &mut Assumed) -> Option<&'static str> 
     if cx.fills_stopped(a) {
         return Some("stopped fills");
     }
+    if crate::static_tables::grown(cx, &mut a.static_tables) {
+        return Some("static members");
+    }
     if never_made_grown(cx, a) {
         return Some("made interfaces");
     }
@@ -705,6 +714,7 @@ pub(crate) fn assume(cx: &mut Ctx, a: &Assumed) {
     crate::object_copies::record_views::assume(cx, &a.record_views);
     left_out::assume(cx, &a.left_out);
     crate::never_made::assume(cx, &a.made_ifaces, a.made_off);
+    crate::static_tables::assume(cx, &a.static_tables);
     body::kept_literals::assume(cx, &a.kept_literals);
     body::literal_unions::assume(cx, &a.literal_unions);
     body::expr::catch_as_written::assume(cx, a.strict_catches);
