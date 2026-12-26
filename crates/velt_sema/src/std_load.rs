@@ -46,6 +46,9 @@ pub struct StdBatch {
 /// the driver's). Called on sema's thread, once per module for all the check's rounds.
 pub type LoadFn<'a> = dyn Fn(&[String]) -> Option<StdBatch> + Sync + 'a;
 
+/// Tells of a std module, by its path, whether it is as the table knows it ([`Loads::same`]).
+pub type SameFn<'a> = dyn Fn(&str) -> bool + Sync + 'a;
+
 /// The most batches one check adds: more than std has modules, and each batch holds one at least.
 const SLOTS: usize = 1024;
 
@@ -72,8 +75,8 @@ pub(crate) struct Batch {
     needs: Vec<usize>,
 }
 
-/// Is `path` (a canonical std module path) a module of the iterator helpers, of loops and
-/// spreads through `any` (docs/internals/design/iteration.md) or of a generator held as `any`
+/// Is `path` (a canonical std module path) a module of the iterator helpers, of loops, spreads
+/// and array patterns through `any` (docs/internals/design/iteration.md) or of a generator held as `any`
 /// (`body/expr/dynamic_generator.rs`), which a check demands as a program
 /// needs it, and which a caller with std up front (`VELT_EAGER_STD`) still serves on demand, as
 /// without it?
@@ -88,6 +91,7 @@ pub fn iteration_module(path: &str) -> bool {
         for_any::MODULE,
         for_any::VALUES,
         for_any::GENERATORS,
+        velt_common::std_module!(lang_hooks_any_elements),
         velt_common::std_module!(lang_hooks_any_generator_view),
         velt_common::std_module!(lang_hooks_any_generator_plain),
     ]
@@ -192,6 +196,9 @@ pub struct Loads<'a> {
     /// What std's functions throw, found once for every program (`crate::std_known`), when each
     /// std module of this check, those `run` gives too, is the one the table was made from.
     pub known: Option<&'a crate::std_known::StdKnown>,
+    /// Is a std module, with all it imports, still the one `known` was made from? Asked of
+    /// modules the check has not loaded; `None`: not known of any.
+    pub same: Option<&'a SameFn<'a>>,
 }
 
 impl<'a> Loads<'a> {

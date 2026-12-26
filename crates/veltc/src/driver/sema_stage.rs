@@ -138,6 +138,7 @@ fn finish_sema(
     if let Some(hir) = &mut hir {
         let std_root = loader::std_root();
         let std_files = sess.std_files.iter().copied().collect();
+        let inputs = sess.generator_inputs.len();
         sess.c_constants = crate::native::read_c_constants(
             hir,
             &sess.sm,
@@ -158,18 +159,27 @@ fn finish_sema(
         );
         crate::native::note_checked(&mut sess.native, opts.packages.as_ref(), &sess.c_checked);
         crate::native::c_stamp_inputs(&sess.c_checked, &mut sess.generator_inputs);
-        sess.c_libs = crate::native::c_links(hir, &sess.sm, opts.packages.as_ref(), &opts.target());
-        let sizes = (opts.packages.as_ref()).map(vpm::PackageGraph::native_threads);
-        sess.native_threads = match sizes.transpose() {
-            Ok(sizes) => (sizes.unwrap_or_default().into_iter())
-                .map(|(lib, n)| (lib, n as usize))
-                .collect(),
-            Err(why) => return Err(BuildError::Failed(why)),
-        };
+        sess.c_inputs = sess.generator_inputs[inputs..].to_vec();
+        c_libraries(sess, opts, hir).map_err(BuildError::Failed)?;
         std_summary::write(hir, &opts.input.display().to_string());
     }
     super::all_std::settled(sess)?;
     hir.ok_or_else(|| BuildError::Ice("sema returned no program but reported no errors".into()))
+}
+
+/// The C libraries `hir`, a checked program, calls and the sizes of their pools, for its lowering
+/// and its host.
+pub(super) fn c_libraries(
+    sess: &mut Session,
+    opts: &BuildOptions,
+    hir: &hir::Program,
+) -> Result<(), String> {
+    sess.c_libs = crate::native::c_links(hir, &sess.sm, opts.packages.as_ref(), &opts.target());
+    let sizes = (opts.packages.as_ref()).map(vpm::PackageGraph::native_threads);
+    sess.native_threads = (sizes.transpose()?.unwrap_or_default().into_iter())
+        .map(|(lib, n)| (lib, n as usize))
+        .collect();
+    Ok(())
 }
 
 /// Front end only: load + parse + sema → typed HIR (what `velt check` runs). Stops after the

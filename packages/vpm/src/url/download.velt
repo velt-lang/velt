@@ -4,6 +4,7 @@
 
 import { archiveUrlProblem } from "registry-core";
 import { HttpResponse, request } from "../http/request";
+import { HttpError } from "../http/http_error";
 import { VpmError } from "../vpm_error";
 
 /** The largest archive downloaded. */
@@ -116,7 +117,7 @@ export async function download(url: string, max: i64 = MAX_ARCHIVE): Promise<u8[
       });
     } catch (e) {
       const message = `cannot download ${withoutQuery(at)}: ${e.message}`;
-      throw e.tooLarge ? new TooLarge(message) : new VpmError(message);
+      throw e instanceof HttpError && e.tooLarge ? new TooLarge(message) : new VpmError(message);
     }
     const status = response.status;
     if (status == 200) {

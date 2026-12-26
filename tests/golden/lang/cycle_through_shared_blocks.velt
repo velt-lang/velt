@@ -1,0 +1,79 @@
+// check: no leaks
+// Cycles through arrays, records and objects of object types that something else refers to as
+// well (a second variable, a second array): the collector looks through these blocks as through
+// the fields of a class (#3119).
+// Expected output: Node's.
+type Link = { to: N | null; weight: number };
+type Wrap = { rows: N[][]; link: Link };
+
+class N {
+  kids: N[] = [];
+  rows: N[][] = [];
+  extra: N[] | null = null;
+  by: Record<string, N> = {};
+  link: Link = { to: null, weight: 1 };
+  wrap: Wrap | null = null;
+  name: string;
+
+  constructor(i: number) {
+    this.name = `node ${i}, a string on the heap`;
+  }
+}
+
+function arrays(i: number): number {
+  const a = new N(i);
+  const b = new N(i + 1);
+  const ks = a.kids;
+  ks.push(b, b);
+  b.kids.push(a);
+  return a.kids.length + ks.length + b.kids.length;
+}
+
+function sameArray(i: number): number {
+  const a = new N(i);
+  const b = new N(i + 1);
+  const both = [a, b];
+  a.kids = both;
+  b.kids = both;
+  a.extra = both;
+  return a.kids.length + b.kids.length;
+}
+
+function nested(i: number): number {
+  const a = new N(i);
+  const b = new N(i + 1);
+  const row = [b, a];
+  a.rows.push(row, row);
+  b.rows = a.rows;
+  b.extra = row;
+  return b.rows.length + row.length;
+}
+
+function records(i: number): number {
+  const a = new N(i);
+  const b = new N(i + 1);
+  const r = a.by;
+  r["b"] = b;
+  b.by = r;
+  b.by["a"] = a;
+  return Object.keys(a.by).length + Object.keys(r).length;
+}
+
+function objects(i: number): number {
+  const a = new N(i);
+  const b = new N(i + 1);
+  const l = a.link;
+  l.to = b;
+  l.weight = 5;
+  b.link = l;
+  const w: Wrap = { rows: [[a], [b]], link: l };
+  a.wrap = w;
+  b.wrap = w;
+  return a.link.weight + b.link.weight + w.rows.length;
+}
+
+let total = 0;
+for (let i = 0; i < 2000; i++) {
+  total += arrays(i) + sameArray(i) + nested(i) + records(i) + objects(i);
+}
+console.log(total);
