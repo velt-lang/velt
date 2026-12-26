@@ -283,3 +283,74 @@ fn a_release_program_does_not_depend_on_the_kept_functions() {
     assert!(counts(&filled).1 > 0, "{}", text(&filled.stderr));
     assert_eq!(program(&hooks), program(&full));
 }
+
+/// The stored objects of the prebuilt hook modules (`stdhook` file entries, not their sidecars)
+/// that name a function shared between them (`velt_codegen_llvm::SHARED`).
+fn sharing_hook_objects(cache: &Path) -> Vec<PathBuf> {
+    let shared = velt_codegen_llvm::SHARED.as_bytes();
+    let mut out = vec![];
+    let mut pending = vec![cache.to_path_buf()];
+    while let Some(d) = pending.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                pending.push(p);
+            } else if p.components().any(|c| c.as_os_str() == "stdhook")
+                && p.extension().is_none()
+                && (std::fs::read(&p).unwrap().windows(shared.len())).any(|w| w == shared)
+            {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
+/// Prebuilt hook objects that define the same std function link into one release program (#7417):
+/// the program runs here with several of them, which on Windows is the COFF link. Where
+/// `lld-link` is installed, the program's Windows objects are linked too: without a comdat for
+/// each shared function it reported them as duplicate symbols.
+#[test]
+fn hook_objects_that_define_one_function_link_into_a_release_program() {
+    if !velt_codegen_llvm::available() {
+        return;
+    }
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    std::fs::write(dir.join("a.velt"), NO_INLINE_PROGRAM).unwrap();
+    let build = |cache: &Path, target: &[&str]| {
+        let mut cmd = debug_command(dir, "a.velt", "a", cache);
+        cmd.arg("--release").args(target);
+        cmd.env("VELT_PREBUILT_HOOKS", "fill").output().unwrap()
+    };
+    let native = dir.join("native");
+    let o = build(&native, &[]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    assert_eq!(run(dir, "a"), NO_INLINE_OUTPUT);
+    let objects = sharing_hook_objects(&native);
+    assert!(objects.len() >= 2, "shared functions in only {objects:?}");
+    let lld = std::process::Command::new("lld-link")
+        .arg("--version")
+        .output();
+    if cfg!(windows) || !lld.is_ok_and(|o| o.status.success()) {
+        return;
+    }
+    for target in ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"] {
+        // The build's own link may fail here for want of the target's runtime: the objects are
+        // stored first.
+        let cache = dir.join(target);
+        build(&cache, &["--target", target]);
+        let objects = sharing_hook_objects(&cache);
+        assert!(objects.len() >= 2, "{target}: only {objects:?}");
+        let o = std::process::Command::new("lld-link")
+            .args(["/dll", "/noentry", "/force:unresolved", "/errorlimit:0"])
+            .arg(format!("/out:{}", dir.join("check.dll").display()))
+            .args(&objects)
+            .output()
+            .unwrap();
+        // The program, which defines the thread-local values, is not in this link.
+        let err = text(&o.stderr);
+        let other = |l: &&str| l.contains("error:") && !l.contains("SECREL relocation");
+        assert_eq!(err.lines().find(other), None, "{target}");
+    }
+}

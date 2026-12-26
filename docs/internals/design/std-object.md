@@ -226,8 +226,9 @@ it reaches, into one object (`std_cache/prebuilt.rs`, `prebuilt_object.rs`):
   is in most of them. Before it is optimized, such a function is named for what it does
   (`std_cache/share.rs`): its symbol and a hash of its lowered code and of all it reaches, the
   target, the CPU and whether the code has pads. It is an export of the object that LLVM emits
-  `linkonce_odr hidden`, as C++'s inline functions, and the link keeps one of the copies, any of
-  which does what the others do. The whole-program parameter attributes the code assumes are in the
+  `linkonce_odr hidden`, as C++'s inline functions (on Windows in a comdat of its own, without which
+  the link takes the second copy for a duplicate symbol), and the link keeps one of the copies, any
+  of which does what the others do. The whole-program parameter attributes the code assumes are in the
   hash too, so objects share a copy only where each found the same facts for its own calls. Private to
   its object stay a function whose address is taken, one that reaches a word the object owns, and
   the ones that are inlined (small, or called from one place there); and all of the start-up check's object, whose code is the
