@@ -74,33 +74,20 @@ pub(super) fn load(
         return super::load_stage(sess, opts, scope);
     }
     let mut by_units = all_std::auto_units(scope.clone());
-    if !by_units.units {
-        let loaded = super::load_stage(sess, opts, scope)?;
-        match units_pay::none_wanted(scope, &loaded) {
-            Some(why) => velt_sema::units_say(format_args!(
-                "no unit is there, and none is made for this program: {why}"
-            )),
-            None => {
-                by_units.units = true;
-                let key = super::units_key::units_std_key(sess, &by_units, &loaded);
-                lacks(opts, scope, key, Lacks::Facts);
-            }
-        }
-        return Ok(loaded);
-    }
     // A debug build calls what std's prebuilt objects define, as a whole-program build does.
     by_units.prebuilt = scope.prebuilt && !scope.jit && !opts.release;
     load_where_it_pays(sess, opts, scope, by_units, super::load_stage)
 }
 
 /// Load the program of a `velt check` in `scope`, which becomes the scope of a check by units with
-/// `VELT_UNITS=auto` and a unit of std on disk where that pays ([`load_where_it_pays`]).
+/// a unit of std on disk where that pays (`all_std::check_by_default`, [`load_where_it_pays`]).
 pub(super) fn load_check(
     sess: &mut Session,
     opts: &BuildOptions,
     scope: &mut CheckScope,
 ) -> Result<velt_loader::Loaded, BuildError> {
-    if sess.generator_build || scope.units || !all_std::auto() || all_std::wanted() {
+    let where_it_pays = all_std::auto() || all_std::check_by_default(opts, scope);
+    if sess.generator_build || scope.units || !where_it_pays || all_std::wanted() {
         return super::load_modules(sess, opts, scope);
     }
     let by_units = all_std::auto_units(scope.clone());
@@ -108,19 +95,41 @@ pub(super) fn load_check(
 }
 
 /// Load the program with `load`, in the scope `by_units` where std's unit on disk pays
-/// ([`units_pay::pays`]),
-/// which `scope` then is. Only the program's own load tells; its root file's text tells it of most
-/// programs before ([`units_pay::loads_for_unit`]), and only one guessed wrong is loaded twice.
+/// ([`units_pay::pays`]), which `scope` then is. Only the program's own load tells; its root file's
+/// text tells it of most programs before ([`units_pay::loads_for_unit`]), and only one guessed
+/// wrong is loaded twice.
 fn load_where_it_pays(
     sess: &mut Session,
     opts: &BuildOptions,
     scope: &mut CheckScope,
-    by_units: CheckScope,
+    mut by_units: CheckScope,
     load: impl Fn(&mut Session, &BuildOptions, &CheckScope) -> Result<velt_loader::Loaded, BuildError>,
 ) -> Result<velt_loader::Loaded, BuildError> {
     // None is on disk.
     if !by_units.units {
-        return load(sess, opts, scope);
+        let loaded = load(sess, opts, scope)?;
+        if sess.has_errors() {
+            return Ok(loaded);
+        }
+        let mut why = units_pay::none_wanted(scope, &loaded);
+        if why.is_none() {
+            by_units.units = true;
+            let key = super::units_key::units_std_key(sess, &by_units, &loaded);
+            let mut note = units_pay::Note::of(opts, scope);
+            if scope.check_only {
+                note = note.of_std(key);
+            }
+            why = units_pay::none_wanted_by_rounds(scope, &note);
+            if why.is_none() {
+                lacks(opts, scope, key, Lacks::Facts);
+            }
+        }
+        if let Some(why) = why {
+            velt_sema::units_say(format_args!(
+                "no unit is there, and none is made for this program: {why}"
+            ));
+        }
+        return Ok(loaded);
     }
     let before = (sess.sm.files().count(), sess.diagnostics.len());
     let again = |sess: &mut Session| {
@@ -131,15 +140,20 @@ fn load_where_it_pays(
         sess.units_unserved = None;
     };
     let note = units_pay::Note::of(opts, scope);
-    if units_pay::loads_for_unit(opts, &note) {
+    let pays = |sess: &mut Session, scope: &CheckScope, loaded: &velt_loader::Loaded| {
+        let mut note = note.clone();
+        // What a check's note tells of rounds is of one unit, whose key only a load tells.
+        if units_pay::asks_rounds(scope, loaded) {
+            note = note.of_std(super::units_key::units_std_key(sess, &by_units, loaded));
+        }
+        units_pay::pays(sess, scope, &note, loaded)
+    };
+    if units_pay::loads_for_unit(opts, scope, &note) {
         // Loaded for the unit at once. What it reports it reports again below, as the load of a
         // whole-program check does.
         let loaded = load(sess, opts, &by_units);
         if let Ok(loaded) = loaded {
-            match (
-                units_pay::pays(sess, scope, &note, &loaded),
-                sess.units_unserved,
-            ) {
+            match (pays(sess, scope, &loaded), sess.units_unserved) {
                 (true, None) => {
                     *scope = by_units;
                     return Ok(loaded);
@@ -153,7 +167,7 @@ fn load_where_it_pays(
     }
     let loaded = load(sess, opts, scope)?;
     // One with syntax errors ends at them: nothing of it is checked.
-    if sess.has_errors() || !units_pay::pays(sess, scope, &note, &loaded) {
+    if sess.has_errors() || !pays(sess, scope, &loaded) {
         return Ok(loaded);
     }
     if !served(sess, &by_units, &loaded) {
@@ -166,10 +180,14 @@ fn load_where_it_pays(
     load(sess, opts, scope)
 }
 
-/// A build of `opts` in `scope` lacks the unit of the std of `key`: one is made in the background, for
-/// a later build. Not for builds that no such unit serves.
+/// A build or check of `opts` in `scope` lacks the unit of the std of `key`: one is made in the
+/// background, for a later one. Not for those that no such unit serves.
 pub(super) fn lacks(opts: &BuildOptions, scope: &CheckScope, key: Option<u64>, what: Lacks) {
-    let asked = all_std::auto() || all_std::by_default(opts, scope);
+    // As it was asked before the load.
+    let scope = scope.whole.as_deref().unwrap_or(scope);
+    let asked = all_std::auto()
+        || all_std::by_default(opts, scope)
+        || all_std::check_by_default(opts, scope);
     if asked && opts.target.is_none() && !scope.jit {
         super::units_background::want_std(key, what);
     }

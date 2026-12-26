@@ -343,6 +343,46 @@ fn a_unit_that_cannot_be_written_is_tried_once_a_day() {
     made(&units);
 }
 
+/// A check of a program that loads much of std starts from the unit too, and has it made.
+#[test]
+fn a_check_that_lacks_the_unit_has_it_made() {
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    let Some(units) = program(dir) else { return };
+    std::fs::write(dir.join("much.velt"), "console.log(typeof fetch);\n").unwrap();
+    let check = || said(output(&mut velt(dir, &["check", "much.velt"])));
+    let first = check();
+    assert!(first.contains(STARTED), "{first}");
+    let unit = made(&units);
+    let next = check();
+    assert!(next.contains("std's unit loaded from disk"), "{next}");
+    assert!(!next.contains(STARTED), "{next}");
+    std::fs::remove_file(unit).unwrap();
+    let lost = check();
+    assert!(lost.contains(STARTED), "{lost}");
+    made(&units);
+    // Nor does it say or end otherwise than without, with errors in the program and without.
+    for text in ["", "const n: number = \"no\";\n"] {
+        let program = format!("{text}console.log(typeof fetch);\n");
+        std::fs::write(dir.join("much.velt"), program).unwrap();
+        let ends = |warm: &str| {
+            for old in ["unit", "facts"].map(|x| files(&units, x)).concat() {
+                std::fs::remove_file(old).unwrap();
+            }
+            let mut cmd = velt(dir, &["check", "much.velt"]);
+            let cmd = cmd
+                .env_remove("VELT_UNITS_SAY")
+                .env("VELT_CACHE_WARM", warm);
+            cmd.output().unwrap()
+        };
+        let without = ends("off");
+        assert!(files(&units, "mark").is_empty());
+        assert_eq!(without.status.success(), text.is_empty());
+        assert_eq!(ends("on"), without, "{text}");
+        made(&units);
+    }
+}
+
 /// A program the unit saves nothing has none made, and says why when asked; `VELT_UNITS=always` asks
 /// nothing of what it costs, and has the unit made that its next build starts from.
 #[test]

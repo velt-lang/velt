@@ -222,6 +222,7 @@ fn check_renaming(
     // unit's own check nothing.
     let ask_of_program = |cx: &mut ctx::Ctx| {
         #[cfg(test)]
+        // The hook is one for the process: the checks of the tests beside go without it.
         let all = opts.units && units::codec::hook::program_facts();
         #[cfg(not(test))]
         let all = false;

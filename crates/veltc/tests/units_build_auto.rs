@@ -1,8 +1,8 @@
-//! A debug build, and every build with `VELT_UNITS=auto`: a program with `async` code outside std
-//! that loads enough of std (`driver::units_pay`) starts from std's checked unit where one is on
-//! disk, one without is built as without the unit, however much of std it uses (#5249). Whichever build runs, the program does the same, and
-//! nothing is said about units. A release build and a check take the unit only when asked to, and
-//! nothing does with `VELT_UNITS=off`.
+//! A debug build and a check, and every build with `VELT_UNITS=auto`: one of a program for which
+//! that costs less (`driver::units_pay`) starts from std's checked unit where one is on disk: a build
+//! where it has `async` code and some of std, a check where it loads much of std. Any other is as
+//! without the unit (#5249). Whichever runs, the program does the same, and nothing is said about
+//! units. A release build takes the unit only when asked to, and nothing does with `VELT_UNITS=off`.
 
 mod no_window;
 mod std_copy;
@@ -135,10 +135,17 @@ fn a_build_starts_from_stds_unit_where_the_program_has_async_code_and_only_there
     };
     let release = ["build", "--release", "main.velt", "-o", "main"];
     let vir = ["build", "--emit=vir", "main.velt"];
-    for args in [&release[..], &vir, &["check", "main.velt"]] {
+    for args in [&release[..], &vir] {
         assert!(!loads(args, None), "{args:?}");
         assert!(loads(args, Some("auto")), "{args:?}");
     }
+    // A check takes it where the program has much of std: not for its `async` code alone.
+    let check = ["check", "main.velt"];
+    assert!(!loads(&check, None));
+    std::fs::write(&main, "console.log(typeof fetch);\n").unwrap();
+    assert!(loads(&check, None));
+    assert!(!loads(&check, Some("off")));
+    std::fs::write(&main, TASKS[0].0).unwrap();
     let debug = ["build", "main.velt", "-o", "main"];
     assert!(loads(&debug, None));
     // The same build again takes the executable as it is, and says so only when asked.
@@ -251,13 +258,13 @@ fn a_unit_made_with_another_std_compiler_or_target_is_not_read() {
     let check = |exe: &Path, more: &[&str]| {
         let mut args = vec!["check", "main.velt"];
         args.extend(more);
-        // Asked for: a check takes none by itself.
         let mut cmd = no_window::command(exe);
         cmd.args(&args).current_dir(dir);
         cmd.env("VELT_STD", &std)
             .env("VELT_UNITS_DISK", &disk)
             .env("VELT_BUILD_CACHE", "off")
-            .env("VELT_UNITS", "auto")
+            // The program is too small for a check to take the unit by itself.
+            .env("VELT_UNITS", "always")
             .env("VELT_UNITS_SAY", "1")
             .env_remove("VELT_UNITS_MAKE");
         let out = cmd.output().unwrap();
@@ -402,12 +409,14 @@ fn a_program_with_a_message_getter_of_an_error_does_not_read_the_unit() {
         assert!(!said.contains(LOADED) && said.contains(why), "{said}");
     }
 
-    let plain = format!("class E extends Error {{\n  code: number = 1;\n}}\n{throws}");
+    let plain = format!(
+        "class E extends Error {{\n  code: number = 1;\n}}\n{throws}console.log(\"a-b\".replace(/b/g, \"c\"));\n"
+    );
     let message = format!(
         "class Base {{}}\nclass Chat extends Base {{\n{getter}}}\n\
-         await sleep(1);\nconsole.log(new Chat().message);\n"
+         await sleep(1);\nconsole.log(new Chat().message, \"a-b\".replace(/b/g, \"c\"));\n"
     );
-    for (main, prints) in [(plain, " Error\n"), (message, "got\n")] {
+    for (main, prints) in [(plain, " Error\na-c\n"), (message, "got a-c\n")] {
         std::fs::write(dir.join("main.velt"), &main).unwrap();
         // Programs this small are built whole where the build may choose.
         let (out, said) = run("run", &always);

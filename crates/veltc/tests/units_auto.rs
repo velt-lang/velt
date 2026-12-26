@@ -1,6 +1,6 @@
 //! `VELT_UNITS=auto` (velt_sema `units::at`, #2943): `velt check` starts from std's checked unit
 //! when one on disk is of its std, target and compiler and the program is one that costs less so
-//! (`driver::units_lowering::pays`), and is the whole-program check otherwise.
+//! (`driver::units_pay::pays`), and is the whole-program check otherwise.
 //! Either way it says the same, and nothing about units.
 
 mod no_window;
@@ -71,7 +71,7 @@ impl Setup<'_> {
             let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
             (out.status.code(), text(&out.stdout), text(&out.stderr))
         };
-        let whole = run(&[]);
+        let whole = run(&[("VELT_UNITS", "off")]);
         let auto = run(&[("VELT_UNITS", "auto")]);
         assert_eq!(whole, auto, "{file}");
         let (_, _, said) = run(&[("VELT_UNITS", "auto"), ("VELT_UNITS_SAY", "1")]);
@@ -88,12 +88,13 @@ fn files(disk: &Path, kind: &str) -> Vec<PathBuf> {
         .collect()
 }
 
-const HELLO: &str = "await sleep(0);\nconsole.log(\"hi\", new Map([[1, 2]]).size);\n";
+const HELLO: &str = "import type { Cookie } from \"velt/net/http\";\nawait sleep(0);\nconsole.log(\"hi\", new Map([[1, 2]]).size);\n";
 
-/// Programs that load little of std, without `async` code (the second only says so).
-const SMALL: [&str; 2] = [
+/// Programs that load little of std, without `async` code (the second only says so) and with it.
+const SMALL: [&str; 3] = [
     "console.log(\"hi\", new Map([[1, 2]]).size);\n",
     "// Nothing here is async.\nconsole.log([1, 2].map((x) => x + 1));\n",
+    "await sleep(0);\nconsole.log(new Map([[1, 2]]).size);\n",
 ];
 
 /// A program without `async` code that loads much of std.
@@ -102,7 +103,8 @@ const MUCH_OF_STD: &str = "import type { Cookie } from \"velt/net/http\";\n\
                            console.log(c.name);\n";
 
 /// Errors of every stage of the check, in two functions, one in a call of std.
-const WRONG: &str = r#"import { parse } from "velt/encoding/json";
+const WRONG: &str = r#"import type { Cookie } from "velt/net/http";
+import { parse } from "velt/encoding/json";
 function a(): number {
   const x: number = "text";
   return missing + x;
@@ -158,8 +160,8 @@ fn a_unit_of_the_same_std_target_and_compiler_serves_a_check_and_no_other_does()
     let (served, _, said) = on.check_in(&http, "std_handle_forge.velt", &[]);
     assert!(served, "{said}");
 
-    // A check of a program that loads little of std and has no `async` code costs more from the
-    // unit, however it is written; one that loads much of std costs less.
+    // A check of a program that loads little of std costs more from the unit, however it is
+    // written; one that loads much of std costs less.
     for small in SMALL {
         let (served, ok, said) = on.check(small, &[]);
         assert!(!served && ok, "{small}: {said}");
@@ -213,7 +215,7 @@ fn a_unit_of_the_same_std_target_and_compiler_serves_a_check_and_no_other_does()
     let text = std::fs::read_to_string(&edited).unwrap();
     let more = format!("{text}\nexport function added(): number {{\n  return 1;\n}}\n");
     std::fs::write(&edited, more).unwrap();
-    let uses = "import { added } from \"velt/path\";\nawait sleep(0);\nconsole.log(added());\n";
+    let uses = "import { added } from \"velt/path\";\nimport type { Cookie } from \"velt/net/http\";\nawait sleep(0);\nconsole.log(added());\n";
     let (served, ok, said) = on.check(uses, &[]);
     assert!(!served && ok, "{said}");
     std::fs::write(&edited, text).unwrap();
@@ -265,7 +267,7 @@ fn a_unit_made_by_another_build_of_the_compiler_serves_none() {
 fn the_warm_up_makes_the_unit_in_the_build_cache() {
     let tmp = test_dir::TestDir::new();
     let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
-    std::fs::write(tmp.path().join("main.velt"), HELLO).unwrap();
+    std::fs::write(tmp.path().join("main.velt"), SMALL[0]).unwrap();
     std::fs::create_dir(tmp.path().join("share")).unwrap();
     // Without warm-up programs: the unit is made first, and only the rest fails.
     let velt = |args: &[&str], cache: &Path| {
@@ -275,7 +277,8 @@ fn the_warm_up_makes_the_unit_in_the_build_cache() {
             .env("VELT_STD", &std)
             .env("VELT_SHARE", tmp.path().join("share"))
             .env("VELT_BUILD_CACHE", cache)
-            .env("VELT_UNITS", "auto")
+            // A small program goes by the unit only so.
+            .env("VELT_UNITS", "always")
             .env("VELT_UNITS_SAY", "1")
             .env_remove("VELT_UNITS_DISK")
             .env_remove("VELT_UNITS_MAKE")

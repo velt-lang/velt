@@ -1,4 +1,4 @@
-//! std's unit (velt_sema `units`), made in the background. No build waits for it: one that would
+//! std's unit (velt_sema `units`), made in the background. No build or check waits for it: one that would
 //! start from std's unit and finds none for its std is a whole-program build, and as the last thing
 //! its command does it starts this velt again ([`start_wanted`]), detached and at the lowest
 //! priority, to make the unit ([`make_std`]). A later build finds it. `velt cache warm` makes it

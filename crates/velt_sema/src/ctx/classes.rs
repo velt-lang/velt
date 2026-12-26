@@ -57,7 +57,13 @@ impl Ctx<'_> {
             let place = self.unit_sums.places.get(*i as usize);
             place.is_none_or(|(_, m)| self.modules.get(m as usize).is_some_and(|m| !m.is_std))
         };
-        let first = self.defs_past_std_unit(q).next().map_or(0, |d| d.0);
+        // Std's unit alone has none of a package, which is told without a look at each: this is asked
+        // for each call through a slot.
+        let first = match self.unit_sums.known.packages() {
+            true => self.defs_past_std_unit(q).next().map_or(0, |d| d.0),
+            false => 0,
+        };
+        crate::check_work::add_unit_defs(first);
         let packages = (0..first).filter(of_package).map(DefId);
         packages.chain(self.defs_past_std_unit(q))
     }

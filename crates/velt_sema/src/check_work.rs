@@ -57,6 +57,7 @@ static HELD_PARTS: AtomicU64 = AtomicU64::new(0);
 static LOCK_STEPS: AtomicU64 = AtomicU64::new(0);
 static FLOW_BODIES: AtomicU64 = AtomicU64::new(0);
 static CROSSING_CHECKS: AtomicU64 = AtomicU64::new(0);
+static UNIT_DEFS: AtomicU64 = AtomicU64::new(0);
 static IMPLS_WALKED: AtomicU64 = AtomicU64::new(0);
 
 /// Adds `n` to `counter`.
@@ -261,6 +262,12 @@ pub(crate) fn add_element_flow_steps(n: usize) {
     add(&ELEMENT_FLOW_STEPS, n as u64);
 }
 
+/// Adds `n` definitions of std's unit asked whether they are a package's
+/// (`Ctx::defs_outside_std_unit`).
+pub(crate) fn add_unit_defs(n: u32) {
+    add(&UNIT_DEFS, u64::from(n));
+}
+
 /// Adds `n` parts of types written in a canonical spelling (`canon_key`).
 pub(crate) fn add_type_spelling(n: u64) {
     add(&TYPE_SPELLING, n);
@@ -393,6 +400,8 @@ pub struct CheckWork {
     /// Rounds in which the closures that cross to other threads were checked for what they change
     /// (`ownership::check_crossing_changes`).
     pub crossing_checks: u64,
+    /// Definitions of std's unit asked whether they are a package's (`Ctx::defs_outside_std_unit`).
+    pub unit_defs: u64,
 }
 
 /// See [`CheckWork`].
@@ -438,6 +447,7 @@ pub fn check_work() -> CheckWork {
         lock_steps: LOCK_STEPS.load(Ordering::Relaxed),
         flow_bodies: FLOW_BODIES.load(Ordering::Relaxed),
         crossing_checks: CROSSING_CHECKS.load(Ordering::Relaxed),
+        unit_defs: UNIT_DEFS.load(Ordering::Relaxed),
     }
 }
 

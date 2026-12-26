@@ -917,7 +917,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   toolchain's is of the std as it is now, and prints `velt: std's functions are known (<s>s)`;
   a std that doesn't check is only noted.
   std's unit (velt_sema `units`), which it makes first, is also made without it: a debug build
-  (`velt build`, `run`, `test`) that would start from one and finds none for its std starts
+  (`velt build`, `run`, `test`) or a `velt check` that would start from one and finds none for its
+  std starts
   `velt cache std-unit --mark <file>` (internal), detached as above, as the last thing it does
   (`velt run`: before it runs the program). Nothing is printed of it but with `VELT_UNITS_SAY=1`.
   One runs at a time, one is started per compiler and std in ten minutes, and a unit that could

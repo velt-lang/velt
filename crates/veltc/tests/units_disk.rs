@@ -339,8 +339,8 @@ fn decoded_by_a_build(src: &str) -> (usize, usize, String) {
 const BUILD_DECODES_AT_MOST_PERCENT: usize = 28;
 
 /// A program that views, casts or proxies objects held as `any` asks about the object literals, the
-/// interfaces and the writes it has, not all of std's: each of these read every definition, in every
-/// round of the check.
+/// interfaces and the writes it has, not all of std's, and one whose constructor lets `this` escape
+/// about its own classes: each of these read every definition, in every round of the check.
 #[test]
 fn a_program_with_dynamic_objects_reads_no_more_of_std_than_it_has() {
     for (name, src) in [
@@ -350,6 +350,16 @@ fn a_program_with_dynamic_objects_reads_no_more_of_std_than_it_has() {
              function make<R = void>(name: string): Named<R> { return { name, ref: null as any }; }\n\
              const a: any = make(\"card\");\n\
              console.log(a.name);\n",
+        ),
+        (
+            // Which classes extend one whose constructor lets `this` escape.
+            "escaping_this",
+            "const all: Base[] = [];\n\
+             function note(b: Base): void { all.push(b); }\n\
+             class Base { constructor() { note(this); } }\n\
+             class Kid extends Base {\n  m: Map<string, number>;\n\
+             constructor() { super(); this.m = new Map([[\"a\", 1]]); }\n}\n\
+             console.log(new Kid().m.size, all.length);\n",
         ),
         (
             "record_shaped_in_keyed",
