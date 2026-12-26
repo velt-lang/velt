@@ -219,6 +219,7 @@ pub(super) fn check_loaded(
         sess.kept = match (&hir, adopted) {
             (Ok(hir), Ok(mut kept)) => {
                 kept.load_said = said;
+                kept.std_files.clone_from(&sess.std_files);
                 kept.keep_c(hir, std::mem::take(&mut sess.c_inputs));
                 Some(kept)
             }
