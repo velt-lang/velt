@@ -420,3 +420,231 @@ fn nothing_is_started_where_the_user_says_so_or_a_unit_does_not_serve() {
         .env("VELT_CACHE_WARM", "off");
     assert_eq!(said(quiet.output().unwrap()), "");
 }
+
+/// `velt check` of the program `app` of `dir`, with its packages wanted in the unit, however small it
+/// is.
+fn check_app(dir: &Path) -> String {
+    let app = dir.join("app");
+    let mut cmd = velt(&app, &["check", "main.velt"]);
+    cmd.env("VELT_BUILD_CACHE", dir.join("cache"))
+        .env("VELT_UNITS", "always")
+        .env("VELT_UNITS_PACKAGES", "all");
+    said(output(&mut cmd))
+}
+
+/// A program with a package whose version and code are given, beside the one of [`program`].
+fn with_package(dir: &Path, version: &str, code: &str) {
+    let put = |path: &str, text: &str| {
+        let path = dir.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    let manifest = |name: &str, version: &str, rest: &str| {
+        format!("import type {{ Package }} from \"velt/package\";\n\nexport const pkg: Package = {{ name: \"{name}\", version: \"{version}\"{rest} }};\n")
+    };
+    put("lib/package.velt", &manifest("lib", version, ""));
+    put("lib/src/lib.velt", code);
+    let uses = ", dependencies: { lib: { path: \"../lib\" } }";
+    put("app/package.velt", &manifest("app", "0.1.0", uses));
+    put(
+        "app/main.velt",
+        &format!("import {{ twice }} from \"lib\";\n{PROGRAM}console.log(twice(2));\n"),
+    );
+}
+
+const LIB: &str = "export function twice(n: number): number {\n  return n * 2;\n}\n";
+
+/// The unit of std with a program's packages is made as std's is: by one of the commands that lack
+/// it, for those after it.
+#[test]
+fn the_unit_with_the_packages_is_made_by_one_check_that_lacks_it() {
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    let Some(units) = program(dir) else { return };
+    starts(dir, "std");
+    made(&units);
+    let packages = || {
+        let mut all = files(&units, "unit");
+        all.retain(|u| u.to_string_lossy().contains('-') && u.file_stem().unwrap().len() > 16);
+        all.len()
+    };
+    let lacks = "no unit on disk with the program's packages";
+    with_package(dir, "0.1.0", LIB);
+    // An editor's checks, one after another and at once.
+    let checks: Vec<String> = std::thread::scope(|s| {
+        let all: Vec<_> = (0..4).map(|_| s.spawn(|| check_app(dir))).collect();
+        all.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    let started = checks.iter().filter(|c| c.contains(STARTED)).count();
+    assert_eq!(started, 1, "{checks:#?}");
+    until("no unit with the package", || {
+        packages() == 1 && !working(&units)
+    });
+    let next = check_app(dir);
+    assert!(!next.contains(lacks) && !next.contains(STARTED), "{next}");
+    // An edit of the program takes the same one.
+    let main = dir.join("app/main.velt");
+    let text = std::fs::read_to_string(&main).unwrap();
+    std::fs::write(&main, format!("{text}console.log(twice(3));\n")).unwrap();
+    let next = check_app(dir);
+    assert!(!next.contains(lacks) && !next.contains(STARTED), "{next}");
+    // Another version of the package has one of its own.
+    with_package(dir, "0.2.0", &LIB.replace("* 2", "+ n"));
+    assert!(check_app(dir).contains(STARTED));
+    until("none for the new version", || {
+        packages() == 2 && !working(&units)
+    });
+    assert!(files(&units, "mark").is_empty());
+}
+
+/// A package that can't be in the unit (a field without a written type is the program's to settle)
+/// is tried once a day, and its other version again.
+#[test]
+fn a_package_that_cannot_be_in_the_unit_is_tried_once() {
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    let Some(units) = program(dir) else { return };
+    starts(dir, "std");
+    made(&units);
+    let open = format!("{LIB}export class Box {{\n  held = [];\n  size = 1;\n}}\n");
+    with_package(dir, "0.1.0", &open);
+    assert!(check_app(dir).contains(STARTED));
+    until("nothing says that it can't be made", || {
+        let refused =
+            |m: &PathBuf| std::fs::read_to_string(m).is_ok_and(|t| t.starts_with("refused"));
+        files(&units, "mark").iter().any(refused) && !working(&units)
+    });
+    let next = check_app(dir);
+    assert!(next.contains("could not be made"), "{next}");
+    with_package(dir, "0.2.0", LIB);
+    assert!(check_app(dir).contains(STARTED));
+    until("no unit for the other version", || {
+        with_packages(&units).len() == 1 && !working(&units)
+    });
+}
+
+/// The units with packages in them.
+fn with_packages(units: &Path) -> Vec<PathBuf> {
+    let mut all = files(units, "unit");
+    all.retain(|u| u.file_stem().unwrap().to_string_lossy().contains('-'));
+    all
+}
+
+/// The maker of the unit whose mark is `mark`, for the program `app` of `dir`, as a check starts it.
+fn packages_maker(dir: &Path, units: &Path, mark: &Path) -> Command {
+    let mut maker = velt(dir, &["cache", "make-packages-unit", "--mark"]);
+    maker
+        .arg(mark)
+        .arg("--program")
+        .arg(dir.join("app/main.velt"))
+        .env("VELT_UNITS", "2")
+        .env("VELT_UNITS_DISK", units)
+        .env("VELT_UNITS_MAKE", "1")
+        .env("VELT_UNITS_PACKAGES", "all");
+    maker
+}
+
+/// The unit is named by what its maker read. One made for a package that was edited since the check
+/// that lacked it is the unit of the edited package; that of the package before is made when a
+/// check lacks it again.
+#[test]
+fn a_package_edited_while_its_unit_is_made_has_its_own() {
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    let Some(units) = program(dir) else { return };
+    starts(dir, "std");
+    made(&units);
+    with_package(dir, "0.1.0", LIB);
+    assert!(check_app(dir).contains(STARTED));
+    until("no unit with the package", || {
+        with_packages(&units).len() == 1 && !working(&units)
+    });
+    let before = with_packages(&units).remove(0);
+    std::fs::remove_file(&before).unwrap();
+    // The check has started its maker, and the package is edited before that reads it.
+    let mark = before.with_extension("mark");
+    std::fs::write(&mark, "started\n").unwrap();
+    with_package(dir, "0.1.0", &LIB.replace("* 2", "* 20"));
+    let ended = packages_maker(dir, &units, &mark).status().unwrap();
+    assert!(ended.success());
+    let now = with_packages(&units);
+    assert!(now.len() == 1 && now[0] != before, "{now:?}");
+    assert!(!mark.exists(), "the first one is taken for refused");
+    let ran = || {
+        let mut cmd = velt(&dir.join("app"), &["run", "main.velt"]);
+        cmd.env("VELT_BUILD_CACHE", dir.join("cache"))
+            .env("VELT_UNITS", "always")
+            .env("VELT_UNITS_PACKAGES", "all");
+        let out = output(&mut cmd);
+        let printed = String::from_utf8_lossy(&out.stdout).replace('\r', "");
+        (printed, said(out))
+    };
+    let (printed, say) = ran();
+    assert_eq!(printed, "40\n", "{say}");
+    assert!(!say.contains(STARTED), "{say}");
+    // The edit is taken back.
+    with_package(dir, "0.1.0", LIB);
+    let (printed, say) = ran();
+    assert_eq!(printed, "4\n", "{say}");
+    assert!(say.contains(STARTED), "{say}");
+    until("the first one isn't made again", || {
+        before.exists() && !working(&units)
+    });
+}
+
+/// A maker killed at work leaves its mark and nothing a check would take for the unit.
+#[test]
+fn a_killed_maker_of_a_unit_with_packages_leaves_none() {
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    let Some(units) = program(dir) else { return };
+    starts(dir, "std");
+    made(&units);
+    with_package(dir, "0.1.0", LIB);
+    let mark = units.join("killed.mark");
+    let mut maker = packages_maker(dir, &units, &mark).spawn().unwrap();
+    until("the maker takes no lock", || working(&units));
+    maker.kill().unwrap();
+    maker.wait().unwrap();
+    assert!(!working(&units), "its lock is held");
+    assert!(with_packages(&units).is_empty());
+    assert!(check_app(dir).contains(STARTED));
+    until("no unit with the package", || {
+        with_packages(&units).len() == 1 && !working(&units)
+    });
+}
+
+/// Two programs that import the same of the same packages share one unit; one that imports another
+/// module of the package has its own.
+#[test]
+fn programs_with_the_same_packages_share_their_unit() {
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    let Some(units) = program(dir) else { return };
+    starts(dir, "std");
+    made(&units);
+    with_package(dir, "0.1.0", LIB);
+    std::fs::write(dir.join("lib/src/more.velt"), "export const more = 7;\n").unwrap();
+    assert!(check_app(dir).contains(STARTED));
+    until("no unit with the package", || {
+        with_packages(&units).len() == 1 && !working(&units)
+    });
+    let other = "import { twice } from \"lib\";\nasync function run(): Promise<number> {\n  await sleep(1);\n  return twice(21);\n}\nconsole.log(JSON.stringify(await run()));\n";
+    std::fs::write(dir.join("app/main.velt"), other).unwrap();
+    let second = check_app(dir);
+    assert!(!second.contains(STARTED), "{second}");
+    assert!(
+        !second.contains("no unit on disk with the program's packages"),
+        "{second}"
+    );
+    std::fs::write(
+        dir.join("app/main.velt"),
+        format!("import {{ more }} from \"lib/more\";\n{other}console.log(more);\n"),
+    )
+    .unwrap();
+    let third = check_app(dir);
+    assert!(third.contains(STARTED), "{third}");
+    until("none for the other module", || {
+        with_packages(&units).len() == 2 && !working(&units)
+    });
+}

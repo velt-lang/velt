@@ -5,6 +5,11 @@
 //! too; a toolchain carries the one of its own std (`units_key`). This is for an edited std and a
 //! compiler run from its checkout.
 //!
+//! The same for the unit of std with the packages of a program ([`want_packages`],
+//! [`make_packages`]), where a program is to start from one (`VELT_UNITS_PACKAGES`): a check that
+//! finds std's unit and none with its packages goes over std's, and has the other made. It is of
+//! the packages' files and versions, so another version of one makes another unit.
+//!
 //! **One at a time.** Whoever makes a unit holds a lock of the system's on [`LOCK`] in the units'
 //! directory, which goes with the process however it ends; who doesn't get it ends at once.
 //!
@@ -83,6 +88,33 @@ pub(super) fn want_std(key: Option<u64>, what: Lacks) {
     });
 }
 
+/// This build would have started from the unit `missed`, of std and the packages of the program
+/// `input`: it went over std's unit, and the packages were checked with the program. Makes nothing
+/// where the packages are not to be in a unit (`velt_sema::units_packages_asked`).
+pub(super) fn want_packages(input: &Path, missed: velt_sema::MissedUnit) {
+    let Some(dir) = super::all_std::units_dir() else {
+        return;
+    };
+    let dir = vpm::relpath::absolute(&dir);
+    let mark = Mark(dir.join(format!("{}.mark", missed.name())));
+    let args = vec![
+        "cache".into(),
+        "make-packages-unit".into(),
+        "--mark".into(),
+        mark.0.clone().into_os_string(),
+        "--program".into(),
+        vpm::relpath::absolute(input).into_os_string(),
+    ];
+    // With no unit of std there is no check over one, which finds this one missing: one of the two
+    // is wanted at most.
+    *wanted() = Some(Wanted {
+        mark,
+        key: 0,
+        what: Lacks::Unit(missed),
+        args,
+    });
+}
+
 fn wanted() -> std::sync::MutexGuard<'static, Option<Wanted>> {
     WANTED.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -153,8 +185,43 @@ pub(crate) fn make_std(mark: &Path) -> Result<(), String> {
         let of_program = crate::commands::warm::unit_program(&dir)?;
         let made = check(&of_program.join("main.velt"), None);
         let _ = std::fs::remove_dir_all(&of_program);
-        Ok(made && velt_sema::have_unit())
+        Ok(match made && velt_sema::have_unit() {
+            true => Made::Yes,
+            false => Made::No,
+        })
     })
+}
+
+/// `velt cache make-packages-unit --mark <file> --program <file>`: make the unit of std and the packages
+/// of `program`, by a check of it, with the environment [`start`] gave. A program with errors makes
+/// it too, as its packages are checked first. One that can't be loaded now says nothing of its
+/// packages: a later command tries again once the mark is old.
+pub(crate) fn make_packages(mark: &Path, program: &Path) -> Result<(), String> {
+    let unit = mark.with_extension("unit");
+    let mark = Mark(mark.to_path_buf());
+    make(&mark, || {
+        let checked = check(program, None);
+        match (unit.is_file(), checked) {
+            (true, _) => Ok(Made::Yes),
+            // The unit is of what the files hold now: a package was edited since the command that
+            // lacked this one. What they held then may come back, and has it made then.
+            _ if velt_sema::have_packages_unit() => Ok(Made::Another),
+            // Something only the program can answer: a check says it again each time.
+            (false, true) => Ok(Made::No),
+            (false, false) => Ok(Made::Later),
+        }
+    })
+}
+
+/// How the making of a unit ended.
+enum Made {
+    Yes,
+    /// The unit of other contents, which the packages' files have by now.
+    Another,
+    /// It can't be made.
+    No,
+    /// It may be, another time.
+    Later,
 }
 
 /// Checks `program`, making the unit it lacks. In this process: the time limit ends all of it.
@@ -169,7 +236,7 @@ fn check(program: &Path, target: Option<&str>) -> bool {
 
 /// Makes a unit by `f`, which says whether it is there then: alone, within the time limit, and with
 /// the mark that says how it ended.
-fn make(mark: &Mark, f: impl FnOnce() -> Result<bool, String>) -> Result<(), String> {
+fn make(mark: &Mark, f: impl FnOnce() -> Result<Made, String>) -> Result<(), String> {
     let dir = mark.dir()?;
     let file = std::fs::File::create(dir.join(LOCK))
         .map_err(|e| format!("cannot create a lock in `{}`: {e}", dir.display()))?;
@@ -186,8 +253,9 @@ fn make(mark: &Mark, f: impl FnOnce() -> Result<bool, String>) -> Result<(), Str
     });
     let made = f();
     match &made {
-        Ok(true) => mark.remove(),
-        Ok(false) | Err(_) => mark.refuse(),
+        Ok(Made::Yes | Made::Another) => mark.remove(),
+        Ok(Made::No) | Err(_) => mark.refuse(),
+        Ok(Made::Later) => {}
     }
     // One `VELT_UNITS_DISK` named is its owner's to clean.
     if super::units_dir::is_own(dir) {

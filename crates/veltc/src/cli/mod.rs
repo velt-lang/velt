@@ -191,6 +191,9 @@ pub enum Command {
     /// directory of the mark, started detached by a build that found none
     /// (`driver::units_background`).
     MakeStdUnit { mark: PathBuf },
+    /// `velt cache make-packages-unit --mark <file> --program <file>` (internal): the same for the unit
+    /// of std with the packages of a program.
+    MakePackagesUnit { mark: PathBuf, program: PathBuf },
     /// `velt cache hook-library --target <t> --key <hex> [--say] <input>...` (internal, not in
     /// the help): link `velt dev`'s library of prebuilt hook objects and store it in the build
     /// cache, started detached by the host that found none (veltc `std_cache/prebuilt_jit.rs`);
@@ -343,6 +346,17 @@ fn parse_cache(rest: Vec<OsString>) -> Result<Command, String> {
                 mark: PathBuf::from(mark),
             }),
             _ => Err("usage: `velt cache make-std-unit --mark <file>`".into()),
+        },
+        Some((action, rest)) if action == "make-packages-unit" => match rest {
+            [m, mark, p, program] if m == "--mark" && p == "--program" => {
+                Ok(Command::MakePackagesUnit {
+                    mark: PathBuf::from(mark),
+                    program: PathBuf::from(program),
+                })
+            }
+            _ => {
+                Err("usage: `velt cache make-packages-unit --mark <file> --program <file>`".into())
+            }
         },
         // Internal: started by `velt dev`'s host with arguments it made (`CacheHookLibrary`).
         Some((action, rest)) if action == "hook-library" => match rest {

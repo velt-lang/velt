@@ -20,22 +20,42 @@ pub fn units_auto(dir: Option<PathBuf>) {
     let _ = AUTO.set(dir);
 }
 
-/// The keys of std's sources (`CheckOptions::std_key`) whose unit is a toolchain's, with its
-/// directory.
-static SHIPPED: Mutex<Vec<(u64, PathBuf)>> = Mutex::new(Vec::new());
+/// A key of std's sources (`CheckOptions::std_key`) whose unit is a toolchain's.
+struct Shipped {
+    key: u64,
+    /// The key of the same std in the directory of units.
+    own: u64,
+    /// The toolchain's directory.
+    dir: PathBuf,
+}
 
-/// What is kept under the key `std_key` is in `dir`, a toolchain's, where nothing is written.
-pub fn units_shipped(std_key: u64, dir: &Path) {
+static SHIPPED: Mutex<Vec<Shipped>> = Mutex::new(Vec::new());
+
+/// What is kept under the key `std_key` is in `dir`, a toolchain's, where nothing is written. `own`
+/// is the key of the same std in the directory of units.
+pub fn units_shipped(std_key: u64, own: u64, dir: &Path) {
     let mut shipped = SHIPPED.lock().unwrap_or_else(|e| e.into_inner());
-    if !shipped.iter().any(|(k, _)| *k == std_key) {
-        shipped.push((std_key, dir.to_path_buf()));
+    if !shipped.iter().any(|s| s.key == std_key) {
+        shipped.push(Shipped {
+            key: std_key,
+            own,
+            dir: dir.to_path_buf(),
+        });
     }
+}
+
+/// The key a unit of the std of `std_key` that isn't the toolchain's is kept under: one with
+/// packages, which this machine makes.
+pub(crate) fn own_key(std_key: u64) -> u64 {
+    let shipped = SHIPPED.lock().unwrap_or_else(|e| e.into_inner());
+    let found = shipped.iter().find(|s| s.key == std_key);
+    found.map_or(std_key, |s| s.own)
 }
 
 /// Is `path` in a toolchain's directory of units ([`units_shipped`])?
 pub(crate) fn read_only(path: &Path) -> bool {
     let shipped = SHIPPED.lock().unwrap_or_else(|e| e.into_inner());
-    shipped.iter().any(|(_, dir)| path.starts_with(dir))
+    shipped.iter().any(|s| path.starts_with(&s.dir))
 }
 
 /// std checked as a check of its own (its rounds and passes), then the app's rounds from a copy
@@ -249,9 +269,9 @@ pub fn units_on_disk() -> bool {
 /// disk.
 pub(crate) fn path(std_key: u64, name: &str) -> Option<PathBuf> {
     let shipped = SHIPPED.lock().unwrap_or_else(|e| e.into_inner());
-    let of_key = shipped.iter().find(|(k, _)| *k == std_key);
+    let of_key = shipped.iter().find(|s| s.key == std_key);
     match of_key {
-        Some((_, dir)) => Some(dir.join(name)),
+        Some(s) => Some(s.dir.join(name)),
         None => Some(dir()?.join(name)),
     }
 }
