@@ -105,7 +105,7 @@ keys! {
     record_at => "RECORD_AT", "recordAt";
     record_decoded => "RECORD_DECODED", "recordDecoded";
     record_delete => "RECORD_DELETE", "recordDelete";
-    record_delete_fresh => "RECORD_DELETE_FRESH", "recordDeleteFresh";
+    record_take_fresh => "RECORD_TAKE_FRESH", "recordTakeFresh";
     record_entries => "RECORD_ENTRIES", "recordEntries";
     record_extend => "RECORD_EXTEND", "recordExtend";
     record_extend_from => "RECORD_EXTEND_FROM", "recordExtendFrom";
@@ -116,6 +116,7 @@ keys! {
     record_in_any => "RECORD_IN_ANY", "recordInAny";
     record_is_null_proto => "RECORD_IS_NULL_PROTO", "recordIsNullProto";
     record_key_names => "RECORD_KEY_NAMES", "recordKeyNames";
+    record_loop_keys => "RECORD_LOOP_KEYS", "recordLoopKeys";
     record_json => "RECORD_JSON", "recordJson";
     record_json_keys => "RECORD_JSON_KEYS", "recordJsonKeys";
     record_json_at => "RECORD_JSON_AT", "recordJsonAt";
@@ -123,6 +124,7 @@ keys! {
     record_key_step => "RECORD_KEY_STEP", "recordKeyStep";
     record_key_at => "RECORD_KEY_AT", "recordKeyAt";
     record_mark_null_proto => "RECORD_MARK_NULL_PROTO", "recordMarkNullProto";
+    record_map => "RECORD_MAP", "recordMap";
     record_perm => "RECORD_PERM", "recordPerm";
     record_positions => "RECORD_POSITIONS", "recordPositions";
     record_set => "RECORD_SET", "recordSet";

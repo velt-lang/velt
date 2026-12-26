@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Condvar, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 /// Below this many items the work runs on the calling thread: starting threads costs more than
 /// it saves.
@@ -16,6 +17,12 @@ pub(crate) const PARALLEL_MIN_ITEMS: usize = 32;
 /// IR and code: as many as the batches of 1024 functions compiled before held), while leaving
 /// room around a slow item.
 const WINDOW: usize = 1024;
+
+/// A worker hands its results over once it has worked this long for them, or has [`HELD`]. Each time
+/// costs both threads a wait and a wake, about as much as the work of a function whose code is found
+/// in the cache; next to this time it is little.
+const HOLD: Duration = Duration::from_micros(500);
+const HELD: usize = 64;
 
 /// Stack of a worker thread: room for deep translations.
 const WORKER_STACK_BYTES: usize = 32 << 20;
@@ -56,7 +63,7 @@ where
         advanced.notify_all();
     };
     std::thread::scope(|scope| {
-        let (tx, rx) = mpsc::channel::<(usize, R)>();
+        let (tx, rx) = mpsc::channel::<Vec<(usize, R)>>();
         let mut spawned = Vec::with_capacity(workers);
         for _ in 0..workers {
             let tx = tx.clone();
@@ -66,19 +73,35 @@ where
                 // A panicking worker stops the others, which would wait for its item forever.
                 let _stop_on_panic = OnPanic(halt);
                 let mut s = state();
+                let mut held = Vec::new();
+                let mut since = Instant::now();
                 loop {
                     let i = next.fetch_add(1, Ordering::Relaxed);
+                    let done = consumed.lock().unwrap_or_else(PoisonError::into_inner);
+                    let full = i >= *done + WINDOW;
+                    drop(done);
+                    // Before a wait too: the consumer may be waiting for one of these.
+                    let long = held.len() >= HELD || since.elapsed() >= HOLD;
+                    let give = !held.is_empty() && (i >= n || full || long);
+                    if give && tx.send(std::mem::take(&mut held)).is_err() {
+                        return;
+                    }
                     if i >= n {
                         return;
                     }
-                    let mut done = consumed.lock().unwrap_or_else(PoisonError::into_inner);
-                    while i >= *done + WINDOW && !stop.load(Ordering::Relaxed) {
-                        done = advanced.wait(done).unwrap_or_else(PoisonError::into_inner);
+                    if full {
+                        let mut done = consumed.lock().unwrap_or_else(PoisonError::into_inner);
+                        while i >= *done + WINDOW && !stop.load(Ordering::Relaxed) {
+                            done = advanced.wait(done).unwrap_or_else(PoisonError::into_inner);
+                        }
                     }
-                    drop(done);
-                    if stop.load(Ordering::Relaxed) || tx.send((i, work(&mut s, i))).is_err() {
+                    if stop.load(Ordering::Relaxed) {
                         return;
                     }
+                    if held.is_empty() {
+                        since = Instant::now();
+                    }
+                    held.push((i, work(&mut s, i)));
                 }
             };
             let started = std::thread::Builder::new()
@@ -94,11 +117,14 @@ where
         let mut early = BTreeMap::new();
         let mut expected = 0;
         let mut drain = || -> Result<(), E> {
-            for (i, result) in &rx {
-                early.insert(i, result);
+            for results in &rx {
+                early.extend(results);
+                let before = expected;
                 while let Some(result) = early.remove(&expected) {
                     consume(expected, result)?;
                     expected += 1;
+                }
+                if expected > before {
                     *consumed.lock().unwrap_or_else(PoisonError::into_inner) = expected;
                     advanced.notify_all();
                 }

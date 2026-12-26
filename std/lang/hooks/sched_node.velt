@@ -64,6 +64,11 @@ export const N_RESULT_DROP: usize = 40;
 export const N_TASK: usize = 48;
 export const N_NEXT: usize = 56;
 export const N_CX: usize = 64;
+/**
+ * In a lazy node's `N_CX`, which it needs from its start on: the task that made it runs it
+ * (sched_node_transfer.velt `schedPromiseStays`).
+ */
+export const STAYS: usize = 1;
 export const N_TAKEN_NEXT: usize = 80;
 /**
  * The state's drop glue: read before the start, and when a started node is given up (sched_node_lost.velt).
@@ -111,7 +116,8 @@ export const YIELDING: u32 = 524288;
 
 /**
  * `schedBox`: a lazy node of the `size`-byte initial state at `state`. In its caller, which knows the
- * sizes: a program with a few more callers paid 60 instructions more for each promise.
+ * sizes: a program with a few more callers paid 60 instructions more for each promise. `stays` is
+ * `STAYS` or 0.
  */
 @inline("always")
 export function boxed(
@@ -119,6 +125,7 @@ export function boxed(
   drop: usize,
   state: usize,
   size: u64,
+  stays: usize,
   hdrPoll: usize,
   hdrDrop: usize,
 ): usize {
@@ -139,7 +146,7 @@ export function boxed(
   m.st(n + N_TASK, 0);
   m.st(n + N_NEXT, 0);
   m.st(n + aw.N_AWAITER, 0);
-  m.st(n + N_CX, 0);
+  m.st(n + N_CX, stays);
   m.st(n + N_CX + 8, n);
   m.st(n + N_TAKEN_NEXT, 0);
   m.st(n + N_UNHANDLED_NEXT, 0);
@@ -448,9 +455,11 @@ export function ownNode(task: usize, w: usize): bool {
 /**
  * Gives back one reference to node `n`: the last frees it, and gives back its reference to its
  * task (sched_node_lost.velt `taskRef`: with a wake when that is not on the task's thread).
+ * A count of 1 is the caller's own reference: no other thread has one to copy or to give back, so
+ * it needs no atomic decrement (each promise awaited where it is made ends here).
  */
 export function release(n: usize): void {
-  if (m.dec(n + N_REFS) === 1) {
+  if (m.load(n + N_REFS) === 1 || m.dec(n + N_REFS) === 1) {
     const task = m.ld(n + N_TASK);
     x.free(n);
     m.release(n, m.ld32(n + N_BYTES) as usize);

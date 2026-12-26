@@ -115,9 +115,10 @@ macro_rules! with_any_hooks {
             /// `(e, own, have)`: all the keys of the object, whose type's fields are named `own`
             /// and which has the fields `have`.
             extra_key_names => lang_hooks_extra_keys, "extraKeyNames", sig((&ExtraKeys, &[string], &[string]) -> [string]), lowered, constructs(ExtraKeys);
-            /// `(buf, x, depth)`: the members of the object `x`, which keeps such keys, as
-            /// `console.log` shows them.
-            extra_inspect => lang_hooks_extra_keys, "extraInspect", sig((&mut string, &any, u32) -> void), lowered, constructs(ExtraKeys);
+            /// `(buf, x, e, own, accessors, depth)`: the members of the object `x`, which keeps the
+            /// keys `e` and whose type's fields are named `own`, as `console.log` shows them: each
+            /// of `accessors` as the text after it.
+            extra_inspect => lang_hooks_extra_keys, "extraInspect", sig((&mut string, &any, &ExtraKeys, &[string], &[string], u32) -> void), lowered, constructs(ExtraKeys);
             /// `(n)`: the text of a number used as a key.
             extra_key_text => lang_hooks_extra_keys, "extraKeyText", sig((f64) -> string), lowered, constructs(ExtraKeys);
             // record_shaped.velt: shaped records (#379 records part 1; `velt_vir`
@@ -130,8 +131,12 @@ macro_rules! with_any_hooks {
             /// define properties on records (`velt_vir` `any_record.rs`, `any_set.rs`, `any_delete.rs`).
             record_defines => lang_record_defined_any, "recordDefines", sig(<A>(&Record(string, A)) -> bool), lowered;
             record_defined_get => lang_record_defined_any, "recordDefinedGet", sig(<A>(&Record(string, A), &string) -> any), lowered;
+            record_defined_own => lang_record_defined_any, "recordDefinedOwn", sig(<A>(&Record(string, A), &string) -> bool), lowered;
             record_defined_set => lang_record_defined_any, "recordDefinedSet", sig(<A>(&mut Record(string, A), &string, &any) -> void), lowered;
             record_defined_delete => lang_record_defined_any, "recordDefinedDelete", sig(<A>(&mut Record(string, A), &string) -> bool), lowered;
+            /// Whether a key a record held as an `any` lacks is a member it inherits (`velt_vir` `any_record.rs`).
+            record_inherits => lang_hooks_record, "recordInherits", sig(<A>(&Record(string, A), &string) -> bool), lowered;
+            record_own_get => lang_hooks_record, "recordOwnGet", sig(<A>(&Record(string, A), &string) -> any), lowered;
             /// `KEY in x` of a record held as an `any`, with a well-known symbol (`velt_vir` `any_has.rs`).
             record_symbol_in => lang_record_symbol_in, "recordSymbolIn", sig(<A>(&Record(string, A), symbol) -> bool), lowered;
             /// The value of a symbol key of a record an object is filled from (`velt_vir` `any_record.rs`).

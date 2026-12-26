@@ -1,0 +1,17 @@
+// A task of an install that was released while another one shares its copies of module state
+// (#5224): the program stops with the panic of a start after `release()`, not in the task's code.
+import { installOnWorkers } from "velt/task";
+
+async function call(f: () => number): Promise<number> {
+  return f();
+}
+
+async function main() {
+  const a = installOnWorkers((): number => 1);
+  const b = installOnWorkers((): number => 2);
+  await a.release();
+  console.log(await b.spawnOn(0, call));
+  console.log(await a.spawnOn(0, call));
+}
+
+await main();

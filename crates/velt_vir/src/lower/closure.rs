@@ -17,6 +17,7 @@
 use velt_sema::hir::{self, DefId, FnDef, PassMode, TyId, TyKind};
 
 use super::cells::CellCheck;
+use super::closure::way_back::WayBack;
 use super::operand::proj;
 use super::record::Say as _;
 use super::whole::Whole;
@@ -29,7 +30,9 @@ pub(super) const ENV_HEADER: u32 = 3;
 
 pub(super) mod fn_wrappers;
 mod kept_copy;
+mod lent_adapter;
 mod rest_unwrap;
+pub(super) mod way_back;
 
 impl super::Cx<'_> {
     /// Heap env unless the closure borrows a variable without owning any capture.
@@ -49,7 +52,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
     pub(super) fn borrowed_arg(&mut self, a: &hir::Expr) -> Operand {
         match a.kind {
             hir::ExprKind::Closure(def) => self.closure_value(def, a.ty, true),
-            _ => self.expr(a),
+            _ => match self.lent_adapter(a) {
+                Some(v) => v,
+                None => self.expr(a),
+            },
         }
     }
 
@@ -294,7 +300,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // A closure holding shared cells owns references too: a frame env of one would have a
         // drop entry, and sharing an env with a drop entry retains it as a heap env, so a kept
         // copy would point into this frame.
-        let owns = f.captures.iter().any(|c| c.mode == PassMode::Owned)
+        // An adapter's function stays this frame's (closure/lent_adapter.rs).
+        let lent = self.lent_capture.is_some();
+        let owns = !lent && f.captures.iter().any(|c| c.mode == PassMode::Owned)
             || !self.cell_captures(def).is_empty()
             || !self.weak_env_captures(def).is_empty();
         let heap = !in_frame && (owns || !borrowed) && self.cx.closure_env_is_heap(def);
@@ -313,10 +321,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 false => cint(0, Ty::Ptr),
             };
             // One that owns captures drops them with the closure value, and stays in place.
-            let owned = self
-                .frame_captures(def)
-                .iter()
-                .any(|c| c.1 == PassMode::Owned)
+            let captures = self.frame_captures(def);
+            let owned = !lent && captures.iter().any(|c| c.1 == PassMode::Owned)
                 || !self.cell_captures(def).is_empty()
                 || !self.weak_env_captures(def).is_empty();
             let d = match owned {
@@ -416,6 +422,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let header = self.cx.env_header(def);
         for (k, c) in f.captures.iter().enumerate() {
             let mut c = *c;
+            if let Some(v) = self.lent_capture.take() {
+                let slot = proj(&base, Proj::Field(header + k as u32));
+                self.assign(slot, Rvalue::Use(v));
+                continue;
+            }
             if from_own {
                 c.outer = hir::LocalId(k as u32);
                 c.share = true;
@@ -685,15 +696,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let env = lw.new_local(Ty::Ptr, Some("env".into()));
         let ea = lw.cx.env_agg(def, targs);
         let src = proj(&Place::local(env), Proj::Deref(Ty::Agg(ea)));
-        // In a program with calls of a function in `shared(...)`, which copy its environment: an
-        // environment reached twice in one copy is copied once, and one that holds itself (through
-        // an array of functions, say) ends (std's transfer map).
-        let found = lw
-            .cx
-            .boxing
-            .shared_fns
-            .get()
-            .then(|| lw.return_env_copy(Operand::Copy(Place::local(env))));
+        // An environment reached twice in one copy is copied once, and one that holds itself
+        // ends (std's transfer map): an arrow in a class field captures the object whose field
+        // it is.
+        let drop = cfunc(lw.cx.func(Work::EnvDrop(def, targs.to_vec())));
+        let way = lw.env_way_back(def);
+        let ring = !matches!(lw.env_ring(def), WayBack::Never | WayBack::Props);
+        let found = lw.return_env_copy(Operand::Copy(Place::local(env)), &src, way, drop.clone());
         let new = lw.counted_alloc(Ty::Agg(ea));
         if let Some(found) = found {
             lw.record_copy(found, Operand::Copy(Place::local(env)), new.clone());
@@ -702,7 +711,6 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let dst = proj(&newp, Proj::Deref(Ty::Agg(ea)));
         lw.assign(dst.clone(), Rvalue::Use(Operand::Copy(src.clone())));
         // The source may be a frame env (null drop): the copy is a heap env.
-        let drop = cfunc(lw.cx.func(Work::EnvDrop(def, targs.to_vec())));
         let clone = cfunc(lw.cx.func(Work::EnvClone(def, targs.to_vec())));
         lw.assign(proj(&dst, Proj::Field(0)), Rvalue::Use(drop));
         lw.assign(proj(&dst, Proj::Field(1)), Rvalue::Use(clone));
@@ -716,18 +724,14 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if let Some(&(_, _, ty)) = uncopyable {
             lw.panic_cannot_copy("a function value that captured a", ty);
         }
-        for (field, mode, ty) in caps {
-            if mode == PassMode::Owned {
-                lw.clone_into(
-                    proj(&src, Proj::Field(field)),
-                    proj(&dst, Proj::Field(field)),
-                    ty,
-                );
-            }
-        }
-        // A copy of the closure still shares the captured variables' cells.
-        for (field, _) in lw.cell_captures(def) {
-            lw.retain_cell(Operand::Copy(proj(&dst, Proj::Field(field))));
+        lw.watch_copied(def, targs, env, &caps, ring);
+        lw.clone_captures(def, &src, &dst, &caps);
+        // A copy of the closure still shares the captured variables' cells; one for another task
+        // has its own, also where it is part of an object that is copied.
+        for (field, ty) in lw.cell_captures(def) {
+            let slot = proj(&dst, Proj::Field(field));
+            lw.retain_cell(Operand::Copy(slot.clone()));
+            lw.own_cell_in_transfer(slot, ty);
         }
         lw.clone_weak_captures(&dst, def);
         lw.terminate(Terminator::Return(new));

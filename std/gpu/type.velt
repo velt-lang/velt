@@ -34,9 +34,10 @@ export struct GpuType {
    * changed over where an element is read or written: 12, or three `f32`, for one of 36 bytes whose
    * vectors all begin where the graphics card wants them. 0 where it fits, where a field would have
    * to lie at another place, and for all that is no struct. A program that prints it finds the structs
-   * that are worth a filler: `code.params.filter((p) => p.type.missingBytes > 0)`.
+   * that are worth a filler: `code.params.filter((p) => p.type.missingBytes > 0)`. A type a
+   * program writes itself may leave it out.
    */
-  missingBytes: i64;
+  missingBytes: i64 = 0;
   /** The fields of a struct or a vector; empty for a number. */
   fields: GpuField[];
 }

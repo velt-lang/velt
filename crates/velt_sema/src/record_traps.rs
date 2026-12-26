@@ -11,7 +11,7 @@ pub fn record_trap_method(method: &str) -> Option<&'static str> {
         std_key!(record_set) => std_key!(proxy_set),
         std_key!(record_has) => std_key!(proxy_has_own),
         std_key!(record_in_any) => std_key!(proxy_has),
-        std_key!(record_key_names) => std_key!(proxy_keys),
+        std_key!(record_key_names) | std_key!(record_loop_keys) => std_key!(proxy_keys),
         _ => return None,
     })
 }
@@ -31,7 +31,9 @@ pub(crate) fn record_traps(method: &str) -> &'static [&'static str] {
         std_key!(record_in_any) | std_key!(record_in_keyed) => &["has"],
         std_key!(record_delete) | std_key!(record_delete_keyed) => &["deleteProperty"],
         std_key!(record_own_keys) | std_key!(record_own_symbols) => &["ownKeys"],
-        std_key!(record_key_names) => &["ownKeys", "getOwnPropertyDescriptor"],
+        std_key!(record_key_names) | std_key!(record_loop_keys) => {
+            &["ownKeys", "getOwnPropertyDescriptor"]
+        }
         std_key!(record_values) | std_key!(record_entries) => {
             &["ownKeys", "getOwnPropertyDescriptor", "get"]
         }

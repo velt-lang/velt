@@ -24,6 +24,9 @@ use crate::vir::{BinOp, BlockId, Operand, Place, Rvalue, Ty};
 /// What `xferFind` returns outside a transfer.
 pub(in crate::lower) const NO_TRANSFER: i128 = 1;
 
+/// Set in std's `DEPTH` while a copy that stays on this thread is under way (transfer.velt `HERE`).
+const STAYS: i128 = 0x8000_0000;
+
 impl FnLower<'_, '_> {
     /// Can a transfer be open where this call runs? Not in a program built without std, nor in
     /// one whose live code starts none (sema demanded no transfer hook): then each call is its
@@ -42,6 +45,61 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// The start of a transfer of one function value, whose environment is `env`.
+    pub(in crate::lower) fn xfer_begin_fn(&mut self, env: Operand) {
+        if self.has_xfer() {
+            let env = ty::USize::arg(self.as_usize(env));
+            _ = hooks::xfer_begin_fn(self, Construct::Transfer, env).emit(self);
+        }
+    }
+
+    /// Is `env` the environment of the one function value the transfer under way is of?
+    pub(in crate::lower) fn xfer_is_fn(&mut self, env: Operand) -> Operand {
+        if !self.has_xfer() {
+            return Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
+        }
+        let get = TlsCall::Get {
+            id: crate::tls::stable_id(crate::tls::XFER_FN_SLOT),
+            bits: 64,
+            init: 0,
+        };
+        let of = self.tls_call(get, vec![]);
+        let env = self.as_usize(env);
+        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, of, env))
+    }
+
+    /// The start of a copy that uses the map and stays on this thread (an explicit `clone()`,
+    /// the captures an async closure copies for a call): a function in it shares its variables
+    /// with the one it is copied from, as outside a transfer. `fns`: may it hold one? Inside a
+    /// transfer to another task it is part of that.
+    pub(in crate::lower) fn xfer_begin_here(&mut self, fns: bool) {
+        if !fns {
+            return self.xfer_begin();
+        }
+        if self.has_xfer() {
+            _ = hooks::xfer_here_begin(self, Construct::Transfer).emit(self);
+        }
+    }
+
+    /// `f`, in a transfer to another task only: not outside one, nor in a copy that stays here
+    /// ([`Self::xfer_begin_here`]).
+    pub(in crate::lower) fn when_leaving(&mut self, f: impl FnOnce(&mut Self)) {
+        if !self.has_xfer() {
+            return;
+        }
+        // 0 less 1 wraps round: above the depths without the bit.
+        let depth = self.xfer_depth();
+        let below = Rvalue::Binary(BinOp::Sub, depth, cint(1, Ty::U32));
+        let below = self.rvalue_temp(Ty::U32, below);
+        let leaves = Rvalue::Binary(BinOp::Lt, below, cint(STAYS - 1, Ty::U32));
+        let leaves = self.rvalue_temp(Ty::Bool, leaves);
+        let next = self.new_block();
+        self.when(leaves, next);
+        f(self);
+        self.goto(next);
+        self.switch_to(next);
+    }
+
     /// The start of a transfer keeping what a `read` callback's caller holds (caller_stores.rs).
     pub(in crate::lower) fn xfer_keep_begin(&mut self) {
         if self.has_xfer() {
@@ -56,12 +114,13 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// `f` transfers a value of type `ty` that the program gives its own `spawn`. The task works on a
-    /// copy of it: what an arrow in it changes of its own object is the copy's
+    /// `f` transfers a value of type `ty` that the program hands to a task as what it is: given to
+    /// `spawn`, or by its type (`Glue::TransferRoot`), not thrown or rejected with as an `any`. The
+    /// task works on a copy of it: what an arrow in it changes of its own object is the copy's
     /// (glue/closure_left.rs).
     pub(in crate::lower) fn xfer_given(&mut self, ty: TyId, f: impl FnOnce(&mut Self)) {
         let ty = self.sub(ty);
-        if self.in_std() || !self.has_xfer() || !self.cx.reaches_fn(ty) {
+        if !self.has_xfer() || !self.cx.reaches_fn(ty) {
             return f(self);
         }
         let on = |v| ty::U8::arg(cint(v, Ty::U8));
@@ -70,8 +129,8 @@ impl FnLower<'_, '_> {
         _ = hooks::xfer_spawned(self, Construct::Transfer, on(0)).emit(self);
     }
 
-    /// Is a value given to the program's own `spawn` transferred now ([`Self::xfer_given`])? Asked
-    /// in a program that can start a transfer.
+    /// Is such a value transferred now ([`Self::xfer_given`])? Asked in a program that can start a
+    /// transfer.
     pub(in crate::lower) fn xfer_is_given(&mut self) -> Operand {
         let v = hooks::xfer_is_spawned(self, Construct::Transfer)
             .emit(self)
@@ -96,6 +155,17 @@ impl FnLower<'_, '_> {
         self.assign(dest, Rvalue::Use(v));
     }
 
+    /// Std's `DEPTH` on this thread, read in line.
+    fn xfer_depth(&mut self) -> Operand {
+        let id = crate::tls::stable_id(crate::tls::XFER_DEPTH_SLOT);
+        let depth = TlsCall::Get {
+            id,
+            bits: 32,
+            init: 0,
+        };
+        self.tls_call(depth, vec![])
+    }
+
     /// In a program that installs values on workers, goes on only where a transfer is under way on
     /// this thread, else to `none`: std's `DEPTH`, read in line. The types of its module variables
     /// are copied across threads there (module_copy.rs), so every clone of one asks, also where
@@ -104,13 +174,7 @@ impl FnLower<'_, '_> {
         if !self.cx.std_used("isolates") || !self.has_xfer() {
             return;
         }
-        let id = crate::tls::stable_id(crate::tls::XFER_DEPTH_SLOT);
-        let depth = TlsCall::Get {
-            id,
-            bits: 32,
-            init: 0,
-        };
-        let depth = self.tls_call(depth, vec![]);
+        let depth = self.xfer_depth();
         let open = Rvalue::Binary(BinOp::Ne, depth, cint(0, Ty::U32));
         let open = self.rvalue_temp(Ty::Bool, open);
         self.when(open, none);
