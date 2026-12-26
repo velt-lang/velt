@@ -117,6 +117,16 @@ pub(crate) fn collecting(dir: &Path) -> std::io::Result<fs::File> {
     Ok(file)
 }
 
+/// Is a count in the layout directory `dir`?
+pub(crate) fn is_count(dir: &Path) -> bool {
+    fs::read_to_string(dir.join(SIZE)).is_ok_and(|text| Size::parse(&text).is_some())
+}
+
+/// The files of this module in a layout directory.
+pub(crate) fn is_own_file(name: &str) -> bool {
+    [SIZE, COLLECTING, crate::UNKEPT].contains(&name)
+}
+
 fn open(path: PathBuf) -> std::io::Result<fs::File> {
     fs::OpenOptions::new()
         .create(true)

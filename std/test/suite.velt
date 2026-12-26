@@ -26,7 +26,7 @@ export interface Settles {
 }
 
 extend<T> T implements Settles {
-  async [SETTLE](): Promise<void, unknown> {}
+  async [SETTLE](): Promise<void> throws unknown {}
 
   [KIND](): string {
     return typeof this == "function" ? "function" : "value";
@@ -34,7 +34,7 @@ extend<T> T implements Settles {
 }
 
 extend<V, E> Promise<V, E> implements Settles {
-  async [SETTLE](): Promise<void, unknown> {
+  async [SETTLE](): Promise<void> throws unknown {
     await this;
   }
 
