@@ -82,6 +82,7 @@ pub(super) fn grown(cx: &Ctx, done: &Ctx) -> Option<String> {
     let facts = sets.iter().chain(&flags);
     let changed: Vec<&str> = (facts.filter(|c| c.1).map(|c| c.0))
         .chain(answers(cx, done))
+        .chain(super::fields::changed(cx, done))
         .collect();
     (!changed.is_empty()).then(|| changed.join(", "))
 }
@@ -96,7 +97,44 @@ pub(super) fn tells_more(
     ),
     d: DefId,
 ) -> Option<&'static str> {
-    let now = &cx.unit_sums;
+    // Field by field: a new one fails to build until it is decided here.
+    let crate::units::Summaries {
+        json_needs,
+        senders,
+        installers,
+        // Asked as `reach_state`.
+        state_facts: _,
+        // Compared by `raised`.
+        raised: _,
+        // Of std's unit, as its check left them.
+        typed_throws: _,
+        proxy_bodies: _,
+        shared_readers: _,
+        member_readers: _,
+        declared_modes: _,
+        declared_now: _,
+        trap_sites: _,
+        copies: _,
+        body_spans: _,
+        copies_lens: _,
+        left_out_calls: _,
+        left_out_general: _,
+        reads_direct_writes: _,
+        generated_fns: _,
+        host_fns: _,
+        private_fns: _,
+        shares_lock: _,
+        // The definitions of the unit by kind, which an edit adds closures to at most.
+        converted: _,
+        methods_by_owner: _,
+        subclasses: _,
+        places: _,
+        slots: _,
+        closures: _,
+        union_uses: _,
+        // Which modules code names: they are all loaded (`reach_edited`).
+        module_edges: _,
+    } = &cx.unit_sums;
     let others = [
         (
             "which functions reach module state",
@@ -104,15 +142,15 @@ pub(super) fn tells_more(
         ),
         (
             "what is sent to a channel",
-            now.senders.get(&d) != was.senders.get(&d),
+            senders.get(&d) != was.senders.get(&d),
         ),
         (
             "what is installed on the workers",
-            now.installers.get(&d) != was.installers.get(&d),
+            installers.get(&d) != was.installers.get(&d),
         ),
         (
             "what a function needs of its type parameters",
-            !now.json_needs.same(&was.json_needs, d),
+            !json_needs.same(&was.json_needs, d),
         ),
     ];
     others.iter().find(|o| o.1).map(|o| o.0)

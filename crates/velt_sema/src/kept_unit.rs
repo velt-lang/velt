@@ -5,6 +5,7 @@
 //! other definition.
 
 mod facts;
+mod fields;
 
 use crate::body::recheck::Bodies;
 use crate::ctx::Ctx;
@@ -221,18 +222,69 @@ fn interface(cx: &Ctx, d: DefId) -> String {
     if let Some(g) = cx.global(d) {
         return format!("{:?} {} {}", g.ty, g.weak, g.stored);
     }
-    let f = cx.fn_info(d);
-    let params: Vec<_> = f.params.iter().map(|p| (p.ty, p.mode)).collect();
-    let this = f.this.as_ref().map(|t| t.mode);
+    // Field by field: a new one fails to build until it is decided here.
+    let crate::defs::FnInfo {
+        this,
+        params,
+        ret,
+        throws,
+        soft_params,
+        modified_params,
+        written_params,
+        known_params,
+        lent_fn_params,
+        inherits_this,
+        is_async,
+        inline_marker,
+        // Of its declaration, which an edit of its body leaves.
+        name: _,
+        name_span: _,
+        span: _,
+        module: _,
+        kind: _,
+        generics: _,
+        ret_span: _,
+        ret_source: _,
+        fixed_modes: _,
+        declared_throws: _,
+        owner: _,
+        host: _,
+        c: _,
+        intrinsic: _,
+        unsafe_intrinsic: _,
+        rest: _,
+        sig_unsafe: _,
+        generator: _,
+        extern_sig: _,
+        is_generator: _,
+        is_async_gen: _,
+        is_private: _,
+        is_getter: _,
+        variant: _,
+        ret_this: _,
+        // Read by its own passes alone.
+        source: _,
+        state: _,
+        throw_srcs: _,
+        local_kinds: _,
+        soft_moves: _,
+        // Of closures, which are never edited by themselves.
+        escaping: _,
+        keeps_fn_params: _,
+        modified_captures: _,
+        written_captures: _,
+        known_captures: _,
+        mutated_captures: _,
+        mutated_through: _,
+        assigns_capture: _,
+    } = cx.fn_info(d);
+    let params: Vec<_> = params.iter().map(|p| (p.ty, p.mode)).collect();
+    let this = this.as_ref().map(|t| t.mode);
+    let inline = inline_marker.as_ref().map(|m| m.0);
     format!(
-        "{params:?} {this:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
-        f.ret,
-        f.throws,
-        f.soft_params,
-        f.modified_params,
-        f.written_params,
-        f.lent_fn_params,
-        f.inherits_this
+        "{params:?} {this:?} {ret:?} {throws:?} {soft_params:?} {modified_params:?} \
+         {written_params:?} {known_params:?} {lent_fn_params:?} {inherits_this:?} {is_async:?} \
+         {inline:?}"
     )
 }
 
