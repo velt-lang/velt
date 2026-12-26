@@ -15,10 +15,11 @@ import { CryptoError } from "velt/crypto/errors";
 import { IoError } from "velt/io/error";
 import { ByteStream, TryStream } from "velt/net/byte_stream";
 import { CLOSE_NOTIFY, TlsFailure } from "velt/net/tls/alert";
-import { KEY_UPDATE } from "velt/net/tls/client_handshake";
+import { KEY_UPDATE } from "velt/net/tls/message_types";
 import { nextSecret } from "velt/net/tls/key_schedule";
 import { plain } from "velt/net/tls/plain_record";
-import { HEADER, RecordCipher, TAG } from "velt/net/tls/record_cipher";
+import { protectedRecords } from "velt/net/tls/protected_records";
+import { HEADER, RecordCipher } from "velt/net/tls/record_cipher";
 import {
   ALERT,
   APPLICATION_DATA,
@@ -29,13 +30,12 @@ import {
 import { transportError } from "velt/net/tls/transport_error";
 import { Turns } from "velt/net/tls/turns";
 import { arrayMove } from "velt/lang/intrinsics/array";
+import { bytesAt } from "velt/net/tls/bytes_at";
 
 // Records sealed per transport write, and the room each takes.
 const BATCH: usize = 4;
 // (The larger of TLS 1.3's inner content type and TLS 1.2 AES-GCM's explicit nonce, 1 and 8.)
 const RECORD: usize = 5 + 8 + 16384 + 16;
-// What a protected record adds to its content, at most.
-const OVERHEAD: usize = HEADER + 8 + TAG;
 // Records one write key seals before a KeyUpdate: AES-GCM is good for about 2^24.5 full-size
 // records (RFC 8446 §5.5), which leaves room for the alerts and KeyUpdates sent besides them.
 // Both suites follow this one rule; the peer's records are for the peer to count.
@@ -47,43 +47,39 @@ export class RecordWriter {
   /** `t`, when it can read and write without waiting. */
   direct: TryStream | null;
   /** The write keys (null before the handshake keys). */
-  cipher: RecordCipher | null;
+  cipher: RecordCipher | null = null;
   /** The application secret the write keys came from, and their suite. */
-  secret: u8[] | null;
-  suite: usize;
+  secret: u8[] | null = null;
+  suite: usize = 0;
   /** Records one write key seals before a KeyUpdate (in TLS 1.2, before the connection ends). */
   writeLimit: u64;
   /** TLS 1.2 was negotiated: no KeyUpdate. */
-  tls12: bool;
+  tls12: bool = false;
   private buf: u8[];
   // How much of its input the last `seal` took.
-  private sealedPlain: usize;
+  private sealedPlain: usize = 0;
+  /** The size of the records `sealNext` sealed (at `sealedAt()`). */
+  sealed: usize = 0;
+  /** What `queue` puts out while the client's handshake waits between its steps (`flush`). */
+  private held: u8[][] | null = null;
   /** Whose turn it is to write. */
   turns: Turns;
   /** `shutdown` or `close` was called. */
-  shutDown: bool;
+  shutDown: bool = false;
   /** The server asked for a KeyUpdate: it goes before the next application data (§4.6.3). */
-  updateOwed: bool;
+  updateOwed: bool = false;
   /** Why the connection failed. */
-  failure: IoError | null;
+  failure: IoError | null = null;
 
   /** The writing half of a connection over `t`. */
   constructor(t: ByteStream) {
     this.t = t;
     this.direct = t.tryStream();
-    this.cipher = null;
-    this.secret = null;
-    this.suite = 0;
     this.writeLimit = KEY_RECORDS;
-    this.tls12 = false;
     // Not zeroed: only what a record is sealed into is ever written out, and the pages a
     // handshake-only connection never fills are never touched.
     this.buf = Buffer.allocUnsafe(BATCH * RECORD);
-    this.sealedPlain = 0;
     this.turns = new Turns();
-    this.shutDown = false;
-    this.updateOwed = false;
-    this.failure = null;
   }
 
   /** Writes `bytes[from..to]` as application data, after the writes called before. */
@@ -169,6 +165,31 @@ export class RecordWriter {
     } catch (e) {
       throw this.failedNow(e);
     }
+  }
+
+  /**
+   * Seals the first records of `bytes`, for a caller that moves them itself: how many of the bytes
+   * that took, the `sealed` bytes of records at `sealedAt()` until the next call. 0 when a KeyUpdate
+   * was queued on the transport instead, which goes first: call it again. Not during a `write`.
+   */
+  sealNext(bytes: u8[]): usize throws IoError {
+    const writer = this.writerForNow();
+    try {
+      if (writer.seq >= this.writeLimit || this.updateOwed) {
+        this.tryTransport().writeBytesLater(this.limitRecord(), 0);
+        this.nextWriter();
+        return 0;
+      }
+      this.sealed = this.seal(writer, bytes, 0, bytes.length);
+      return this.sealedPlain;
+    } catch (e) {
+      throw this.failedNow(e);
+    }
+  }
+
+  /** Where `sealNext`'s records are. */
+  sealedAt(): usize {
+    return bytesAt(this.buf, 0);
   }
 
   /**
@@ -313,20 +334,36 @@ export class RecordWriter {
   }
 
   /**
-   * Sends `content` in plaintext records of `type` (record version 0x0301 for the first
-   * ClientHello, `minor` 1, else 0x0303).
+   * Queues for the task's next wait, without waiting (over a transport that can, or while
+   * `hold` is on): `content` in plaintext records of `type` (`plaintext`; record version 0x0301
+   * for the first ClientHello, `minor` 1, else 0x0303), else in protected records after a
+   * ChangeCipherSpec when `ccs`.
    */
-  async sendPlain(type: u8, content: u8[], minor: u8): Promise<void> throws IoError {
-    await this.send(plain(type, content, minor));
+  queue(type: u8, content: u8[], plaintext: bool, ccs: bool = false, minor: u8 = 3) {
+    const held = this.held;
+    const t = held == null ? this.tryTransport() : null;
+    const records = plaintext ? plain(type, content, minor) : this.protect(type, content, ccs);
+    if (t != null) {
+      t.writeBytesLater(records, 0);
+    } else {
+      this.held!.push(records);
+    }
   }
 
-  /**
-   * Queues for the task's next wait, without waiting (over a transport that can): `content` in a
-   * plaintext record (`plaintext`), else protected records after a ChangeCipherSpec when `ccs`.
-   */
-  queue(type: u8, content: u8[], plaintext: bool, ccs: bool = false) {
-    const t = this.tryTransport();
-    t.writeBytesLater(plaintext ? plain(type, content, 3) : this.protect(type, content, ccs), 0);
+  /** Whether from here `queue` keeps what it is given for `flush`: over a transport that waits. */
+  hold(on: bool) {
+    this.held = on ? [] : null;
+  }
+
+  /** Sends what `queue` kept, one transport write for each. */
+  async flush(): Promise<void> throws IoError {
+    while (true) {
+      const next = this.held?.shift();
+      if (next == null) {
+        return;
+      }
+      await this.send(next);
+    }
   }
 
   /** Queues close_notify (once) for the task's next wait, without waiting. */
@@ -336,11 +373,6 @@ export class RecordWriter {
     }
     this.shutDown = true;
     this.queue(ALERT, [1, CLOSE_NOTIFY], false);
-  }
-
-  /** Sends a ChangeCipherSpec record. */
-  async sendCcs(): Promise<void> throws IoError {
-    await this.send([CHANGE_CIPHER_SPEC, 3, 3, 0, 1, 1]);
   }
 
   /** Sends `protect`'s records, all in one transport write. */
@@ -363,26 +395,7 @@ export class RecordWriter {
     if (writer == null) {
       throw new IoError("ENOTCONN", "ICE: TLS: no write keys");
     }
-    const records = content.length / MAX_PLAIN + 1;
-    const buf = Buffer.alloc(content.length + records * OVERHEAD + 6);
-    let n: usize = 0;
-    if (ccs) {
-      buf[0] = CHANGE_CIPHER_SPEC;
-      buf[1] = 3;
-      buf[2] = 3;
-      buf[4] = 1;
-      buf[5] = 1;
-      n = 6;
-    }
-    const start = n;
-    let off: usize = 0;
-    while (off < content.length || n == start) {
-      const len = content.length - off < MAX_PLAIN ? content.length - off : MAX_PLAIN;
-      arrayMove(buf, n + HEADER + writer.prefix, content, off, len);
-      n += writer.sealRecord(buf, n, len, type);
-      off += len;
-    }
-    return buf.slice(0, n as i64);
+    return protectedRecords(writer, type, content, ccs);
   }
 
   /**
@@ -399,7 +412,7 @@ export class RecordWriter {
           if (this.cipher != null) {
             await this.sendProtected(ALERT, [2, e.alert]);
           } else {
-            await this.sendPlain(ALERT, [2, e.alert], 3);
+            await this.send(plain(ALERT, [2, e.alert], 3));
           }
         } catch (ignored) {
           // The peer may be gone already; the failure is what matters.

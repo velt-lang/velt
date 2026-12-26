@@ -1,0 +1,43 @@
+// velt/net (internal): `protectedRecords`, a message in protected TLS records of its own (RFC 8446
+// §5.2), for the handshake's messages and alerts; application data is sealed in the writer's buffer
+// (std/net/tls/record_writer.velt).
+
+import { CryptoError } from "velt/crypto/errors";
+import { arrayMove } from "velt/lang/intrinsics/array";
+import { TlsFailure } from "velt/net/tls/alert";
+import { HEADER, RecordCipher, TAG } from "velt/net/tls/record_cipher";
+import { CHANGE_CIPHER_SPEC, MAX_PLAIN } from "velt/net/tls/record_reader";
+
+// What a protected record adds to its content, at most.
+const OVERHEAD: usize = HEADER + 8 + TAG;
+
+/**
+ * `content` of `type` in records sealed with `writer`, after a ChangeCipherSpec record when `ccs`.
+ */
+export function protectedRecords(
+  writer: RecordCipher,
+  type: u8,
+  content: u8[],
+  ccs: bool,
+): u8[] throws CryptoError | TlsFailure {
+  const records = content.length / MAX_PLAIN + 1;
+  const buf = Buffer.alloc(content.length + records * OVERHEAD + 6);
+  let n: usize = 0;
+  if (ccs) {
+    buf[0] = CHANGE_CIPHER_SPEC;
+    buf[1] = 3;
+    buf[2] = 3;
+    buf[4] = 1;
+    buf[5] = 1;
+    n = 6;
+  }
+  const start = n;
+  let off: usize = 0;
+  while (off < content.length || n == start) {
+    const len = content.length - off < MAX_PLAIN ? content.length - off : MAX_PLAIN;
+    arrayMove(buf, n + HEADER + writer.prefix, content, off, len);
+    n += writer.sealRecord(buf, n, len, type);
+    off += len;
+  }
+  return buf.slice(0, n as i64);
+}

@@ -9,17 +9,15 @@
 
 import { IoError } from "velt/io/error";
 import { noteStdUse } from "velt/lang/intrinsics";
-import { errorCodeName } from "velt/native/error";
+import { errorCodeName, ioError } from "velt/native/error";
 import { IoResult } from "velt/native/result";
-import { tcpClose, tcpConnect } from "#net-tcp";
+import { tcpClose, tcpConnect, tcpReadable } from "#net-tcp";
 import * as fs from "velt/net/fd_socket";
-import { TcpStream } from "velt/net/tcp_stream";
+import { openClient } from "velt/net/tls/engine_client";
 import { FdTlsConn } from "velt/net/tls/fd_conn";
 import { installReactorOps, status } from "velt/net/tls/fd_reactor";
-import { TlsSession } from "velt/net/tls/fd_session";
+import { TlsSession, WAIT } from "velt/net/tls/fd_session";
 import { addConn, Conn } from "velt/net/tls/fd_table";
-import { clientHandshake } from "velt/net/tls/start_tls";
-import { TlsEngine } from "velt/net/tls/tls_engine";
 import { AbortController, AbortError, AbortSignal } from "velt/task";
 
 /** How long a client handshake may take (milliseconds), as the runtime's rustls client allowed. */
@@ -56,8 +54,8 @@ export async function connectTls(
   }
   const fd = d.value;
   try {
-    const engine = await handshakeWithin(fd, name, ca, alpn, "connectTls", limitMs, null);
-    const c: Conn = shared(new Mutex<TlsSession>(new FdTlsConn(fd, engine, null, 0)));
+    const session = await handshakeWithin(fd, name, ca, alpn, "connectTls", limitMs, null);
+    const c: Conn = shared(new Mutex<TlsSession>(session));
     return fs.value(addConn(c));
   } catch (e) {
     if (e instanceof IoError) {
@@ -67,9 +65,9 @@ export async function connectTls(
   }
 }
 
-// A handshake running in its own task: its engine or its failure once it is done.
+// A handshake running in its own task: its connection or its failure once it is done.
 class Attempt {
-  engine: TlsEngine | null = null;
+  conn: FdTlsConn | null = null;
   failure: IoError | null = null;
   done: bool = false;
 }
@@ -84,11 +82,14 @@ async function attempt(
   a: Attempt,
 ) {
   try {
-    a.engine = await clientHandshake(
-      TcpStream.ofHandle(fd),
-      { serverName: serverName, ca: ca, alpn: alpn == "" ? [] : alpn.split(",") },
-      who,
-    );
+    const c = new FdTlsConn(fd, openClient(serverName, ca, alpn, who), 0);
+    while (c.step() == WAIT) {
+      const st = await tcpReadable(fd);
+      if (st.code !== 0) {
+        throw ioError(st.code, st.message);
+      }
+    }
+    a.conn = c;
   } catch (e) {
     // A failure of the crypto (a point off the curve, say) is the handshake's, as TLS reports it.
     a.failure = e instanceof IoError ? e : new IoError("EPROTO", `TLS: ${e}`);
@@ -115,7 +116,7 @@ export async function handshakeWithin(
   who: string,
   limitMs: i64,
   signal: AbortSignal | null,
-): Promise<TlsEngine> throws IoError | AbortError {
+): Promise<FdTlsConn> throws IoError | AbortError {
   const a = new Attempt();
   const running = attempt(fd, serverName, ca, alpn, who, a);
   const stop = new AbortController();
@@ -139,7 +140,9 @@ export async function handshakeWithin(
     tcpClose(fd);
     throw failure;
   }
-  return a.engine!;
+  const conn = a.conn!;
+  a.conn = null;
+  return conn;
 }
 
 /** The client's `connect` for std/net/tls/fd_reactor.velt. */
@@ -202,9 +205,10 @@ export async function handshakeOn(
   // The program reads and writes TLS streams of the reactor's: tcp_sched checks for them.
   noteStdUse("reactorTls");
   installReactorOps();
-  let engine: TlsEngine | null = null;
   try {
-    engine = await handshakeWithin(fd, serverName, ca, alpn, "fetch", limitMs, signal);
+    const session = await handshakeWithin(fd, serverName, ca, alpn, "fetch", limitMs, signal);
+    const c: Conn = shared(new Mutex<TlsSession>(session));
+    return addConn(c);
   } catch (e) {
     // Not an `IoError`: the signal's reason (a handshake's failure always is one).
     if (!(e instanceof IoError)) {
@@ -213,6 +217,4 @@ export async function handshakeOn(
     const st = status(e);
     throw new IoError(errorCodeName(st.code), st.message);
   }
-  const c: Conn = shared(new Mutex<TlsSession>(new FdTlsConn(fd, engine!, null, 0)));
-  return addConn(c);
 }
