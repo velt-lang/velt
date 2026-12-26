@@ -2,6 +2,7 @@
 //
 // White-box test of the `fetch` client's URL check (velt/net/http/fetch/client/target). (Was in
 // tests/std/fetch/wire.test.velt.)
+import { IoError } from "velt/io/error";
 import { describe, expect, it } from "velt/test";
 import { target } from "velt/net/http/fetch/client/target";
 import { URL } from "velt/net/url";
@@ -63,7 +64,7 @@ describe("the client's URL check", () => {
         target(bad);
         why.push("taken");
       } catch (e) {
-        why.push(`${e.code} ${e.message}`);
+        why.push(e instanceof IoError ? `${e.code} ${e.message}` : `${e}`);
       }
     }
     expect(why).toEqual([
