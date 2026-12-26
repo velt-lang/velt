@@ -4,6 +4,9 @@ class Over extends Base {
   log: string[] = [];
   n: number = 7;
   stored: Item[] = [new Item("s1"), new Item("s2")];
+  override clear(): void {
+    this.maybe = null;
+  }
   override init(): void {
     this.ready = "over";
   }
@@ -57,6 +60,7 @@ function main() {
   );
   const i = new Item("q");
   console.log(twoOf(new In(i), i), i.n);
+  console.log(new Base().cleared());
 }
 
 main();

@@ -9,6 +9,7 @@ use std::rc::Rc;
 use rustc_hash::FxHashSet;
 
 use velt_common::std_modules::importable;
+use velt_common::Span;
 use velt_syntax::ast::{ItemKind, TypeExprKind};
 
 use crate::collect::exports::{all_exports, exported_namespaces};
@@ -26,16 +27,29 @@ pub(crate) fn may_override(cx: &Ctx, d: DefId) -> bool {
     let Some(f) = cx.try_fn(d) else {
         return false;
     };
-    let extendable = || {
-        let known = cx.export_memo.borrow().extendable.clone();
-        let classes = known.unwrap_or_else(|| {
-            let found = Rc::new(extendable(cx));
-            cx.export_memo.borrow_mut().extendable = Some(found.clone());
-            found
-        });
-        f.owner.is_some_and(|o| classes.contains(&o))
-    };
-    f.kind == FnKind::Method && f.this.is_some() && !f.is_private && extendable()
+    let of = || f.owner.is_some_and(|o| may_extend(cx, o));
+    f.kind == FnKind::Method && f.this.is_some() && !f.is_private && of()
+}
+
+/// Is the code at `at` std's own, whose authors are told what no program could make right (a table given
+/// to an overridable method)? Not a package's checked with std: its whole check has no such error where
+/// no class overrides the method, so its user is never told of one.
+pub(crate) fn std_wrote(cx: &Ctx, at: Span) -> bool {
+    (cx.modules.iter()).any(|m| m.is_std && m.file == at.file)
+}
+
+/// In the check of a unit: may a program's class extend class `d`, or one that extends it?
+pub(crate) fn may_extend(cx: &Ctx, d: DefId) -> bool {
+    if cx.units_stage != Stage::Std {
+        return false;
+    }
+    let known = cx.export_memo.borrow().extendable.clone();
+    let classes = known.unwrap_or_else(|| {
+        let found = Rc::new(extendable(cx));
+        cx.export_memo.borrow_mut().extendable = Some(found.clone());
+        found
+    });
+    classes.contains(&d)
 }
 
 /// The classes of a unit that a program can name, and so extend, and those they extend, whose methods

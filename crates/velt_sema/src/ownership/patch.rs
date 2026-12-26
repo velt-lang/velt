@@ -108,7 +108,7 @@ pub(super) fn patch_calls(
         };
         if unknown {
             table_args(cx, args, "a function value", &mut errors);
-        } else if by_program {
+        } else if by_program && super::by_program::std_wrote(cx, span) {
             let to = "a method that a program may write (`crate::units`)";
             // The object whose method it is keeps its own rules (`super::exclusive`).
             table_args(cx, args.get(1..).unwrap_or_default(), to, &mut errors);
