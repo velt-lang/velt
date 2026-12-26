@@ -53,6 +53,9 @@ pub(super) struct LocMap {
     rooms: Vec<Room>,
     /// Paths (per `FileId`) that belong to the standard library.
     std_files: Vec<bool>,
+    /// Each file as the source map has it: the path the names above are made of, and the text its
+    /// lines are of.
+    of: Vec<(std::path::PathBuf, std::sync::Arc<String>)>,
 }
 
 /// The byte offset of the start of each line of `text`. Eight bytes at a time: a searcher that starts
@@ -78,6 +81,16 @@ fn line_starts_of(text: &str) -> Vec<u32> {
     out
 }
 
+/// The line starts of `f`, or the file they are made of on the first location asked of it.
+fn lines_of(f: &SourceFile) -> (std::sync::OnceLock<Vec<u32>>, Option<SourceFile>) {
+    let starts = std::sync::OnceLock::new();
+    if f.is_unread() {
+        return (starts, Some(f.copy()));
+    }
+    let _ = starts.set(line_starts_of(f.text()));
+    (starts, None)
+}
+
 /// Where the source map holds the code generated for std's modules (veltc `GENERATED_DIR`).
 const GENERATED_STD: &str = "<generated>/std/";
 
@@ -90,6 +103,7 @@ impl LocMap {
         let mut rooms = vec![];
         let mut std_files = vec![];
         let mut shown = vec![];
+        let mut of = vec![];
         // The loader names a file a conditional import picks (`#name`, std/imports.velt) by its
         // canonical path, which a std root spelled another way (`crates/x/../../std`, a symlink,
         // another drive-letter case) doesn't prefix, and a file it reaches by a plain import by
@@ -119,14 +133,10 @@ impl LocMap {
                 None => path.clone(),
             });
             files.push(path);
-            let starts = std::sync::OnceLock::new();
-            if f.is_unread() {
-                unread.push(Some(f.copy()));
-            } else {
-                let _ = starts.set(line_starts_of(f.text()));
-                unread.push(None);
-            }
+            let (starts, later) = lines_of(f);
             line_starts.push(starts);
+            unread.push(later);
+            of.push((f.path.clone(), f.src.clone()));
             rooms.push(f.room().clone());
             // Code a std generator wrote for a std module (`<generated>/std/…`, veltc's
             // generated modules) is std's too: an error it throws is reported at the user's
@@ -140,6 +150,7 @@ impl LocMap {
             unread,
             rooms,
             std_files,
+            of,
         }
     }
 
@@ -149,6 +160,46 @@ impl LocMap {
             let file = self.unread.get(i).and_then(Option::as_ref);
             file.map_or_else(|| vec![0], |f| line_starts_of(f.text()))
         }))
+    }
+
+    /// The tables for `sm`, a reload's files: those of the files it shares with the ones at hand
+    /// stay.
+    pub(super) fn again(mut self, sm: &SourceMap, std_root: Option<&std::path::Path>) -> LocMap {
+        let files: Vec<&SourceFile> = sm.files().map(|(_, f)| f).collect();
+        let same = self.files.len() == files.len()
+            && (self.of.iter().zip(&files)).all(|((path, _), f)| *path == f.path);
+        if !same {
+            return LocMap::new(sm, std_root);
+        }
+        for (i, f) in files.into_iter().enumerate() {
+            // (The text of one read on its first use may be read by now.)
+            if f.is_deferred() || !std::sync::Arc::ptr_eq(&self.of[i].1, &f.src) {
+                (self.line_starts[i], self.unread[i]) = lines_of(f);
+                self.of[i].1 = f.src.clone();
+            }
+            self.rooms[i].clone_from(f.room());
+        }
+        debug_assert!(
+            self.is_of(&LocMap::new(sm, std_root)),
+            "ICE: the line tables kept are other files'"
+        );
+        self
+    }
+
+    /// Are these the tables `new` has, as far as both know?
+    #[cfg(debug_assertions)]
+    fn is_of(&self, new: &LocMap) -> bool {
+        self.files == new.files
+            && self.shown == new.shown
+            && self.std_files == new.std_files
+            && format!("{:?}", self.rooms) == format!("{:?}", new.rooms)
+            && (self.line_starts.iter().zip(&new.line_starts))
+                .all(|(a, b)| a.get().zip(b.get()).is_none_or(|(a, b)| a == b))
+    }
+
+    #[cfg(not(debug_assertions))]
+    fn is_of(&self, _: &LocMap) -> bool {
+        true
     }
 
     /// Location of the start of `span`; `None` for unknown files.

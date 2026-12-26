@@ -53,6 +53,7 @@
 //! counts, and a lowering done again without it may count fewer.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::std_hooks::HookSet;
@@ -73,9 +74,29 @@ use crate::lower::record;
 use crate::lower::Cx;
 use names::Names;
 
-/// The counted types of a lowered program, in a form that outlives its type table.
+/// The counted types of a lowered program, in a form that outlives its type table. Copies share
+/// them: a version of `velt dev` that a reload lowered into the one before has the same.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct CountedSeed {
+pub struct CountedSeed(Arc<Counted>);
+
+impl std::ops::Deref for CountedSeed {
+    type Target = Counted;
+
+    fn deref(&self) -> &Counted {
+        &self.0
+    }
+}
+
+/// A seed that others share is copied by the first change to it.
+impl std::ops::DerefMut for CountedSeed {
+    fn deref_mut(&mut self) -> &mut Counted {
+        Arc::make_mut(&mut self.0)
+    }
+}
+
+/// What a [`CountedSeed`] holds.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Counted {
     /// [`Boxing`]'s sets of types, in the order of [`Cx::seed`]'s destructuring.
     types: Vec<BTreeSet<String>>,
     /// How to make the types in `types` that lowering made, instances of generic code (std's
@@ -274,6 +295,9 @@ impl CountedSeed {
     /// drop), or a type whose values one version made and the other reads: a class with a field of
     /// another type, a function with another signature (shapes.rs). `None` when every value of the running program is represented the same in `next`.
     pub fn representation_change(&self, next: &CountedSeed) -> Option<String> {
+        if Arc::ptr_eq(&self.0, &next.0) {
+            return None;
+        }
         let both = |name: &&String| self.known.contains(*name) && next.known.contains(*name);
         let sets = (self.types.iter().zip(&next.types).zip(TYPE_SETS))
             .filter_map(|((a, b), what)| Some((a, b, what?)))
@@ -342,12 +366,12 @@ impl CountedSeed {
 
     /// A seed that counts these classes, for the tests of who keeps one.
     pub fn for_test(classes: impl Iterator<Item = String>, started: bool) -> CountedSeed {
-        CountedSeed {
+        CountedSeed(Arc::new(Counted {
             defs: vec![classes.collect()],
             flags: vec![false; FLAG_COUNT],
             started,
-            ..CountedSeed::default()
-        }
+            ..Counted::default()
+        }))
     }
 
     /// How many types and definitions it counts.
@@ -380,12 +404,12 @@ pub(in crate::lower) fn without_seed<'a>(
 impl Cx<'_> {
     /// `b` as a seed for the next version of the program.
     pub(in crate::lower) fn seed(&self, b: &Boxing) -> CountedSeed {
-        CountedSeed {
-            keeping: self.keeping_types(),
-            known: self.known_names(),
-            shapes: self.shapes(),
-            ..self.names_in(b, &Names::default())
-        }
+        let mut seed = self.names_in(b, &Names::default());
+        let all = &mut *seed;
+        all.keeping = self.keeping_types();
+        all.known = self.known_names();
+        all.shapes = self.shapes();
+        seed
     }
 
     /// `b` as the start of the program's next build (`crate::lower_started`): the seed without
@@ -517,7 +541,7 @@ impl Cx<'_> {
         let made = made.chain(traced::env_types(env_traced.whole(o)));
         let made = self.made_types(made, names);
         let looks = weak_graph.get() || !env_traced.whole(o).is_empty();
-        CountedSeed {
+        CountedSeed(Arc::new(Counted {
             made,
             types: vec![
                 types(&mut boxes.all(o)),
@@ -569,8 +593,8 @@ impl Cx<'_> {
                 defs(&mut weak_graph_roots.all(o)),
             ],
             unseeded_flags: vec![weak_object.get()],
-            ..CountedSeed::default()
-        }
+            ..Counted::default()
+        }))
     }
 
     /// Every type key and definition name of the program ([`CountedSeed::known`]). Types made
