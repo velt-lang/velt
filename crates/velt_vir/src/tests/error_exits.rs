@@ -76,6 +76,45 @@ fn a_routed_read_of_a_proxy_is_a_call() {
     );
 }
 
+/// The function `f` of `v` calls these, by symbol.
+fn calls_of<'v>(v: &'v crate::vir::Program, f: &crate::vir::Function) -> Vec<&'v str> {
+    (f.blocks.iter())
+        .filter_map(|b| match &b.term {
+            crate::vir::Terminator::Call {
+                callee: crate::vir::Callee::Func(f),
+                ..
+            } => Some(v.funcs[f.0 as usize].symbol.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Std's method tests a record for a view of a proxy and hands on what the trap throws: where the
+/// program reads there is the call of the method alone, also in a program whose records may have
+/// accessors.
+#[test]
+fn a_read_of_a_record_that_may_be_a_proxy_is_one_call() {
+    let accessor = "const own: any = { get c(): any { return 1; } };\nconsole.log(read(own));\n";
+    for more in ["", accessor] {
+        let src = format!(
+            "const p: any = new Proxy({{ a: 1 }} as any, {{\n\
+               get(t: any, k: any, r: any): any {{ throw new Error(\"boom\"); }} }});\n\
+             function read(r: Record<string, any>): any {{ return r.a; }}\n\
+             try {{ console.log(read(p)); }} catch (e) {{ console.log(e.message); }}\n{more}"
+        );
+        let v = lower_src(&src);
+        let read = calls_of(&v, user_fn(&v, "read"));
+        let of = |calls: &[&str], what: &str| calls.iter().any(|s| s.contains(what));
+        assert!(of(&read, "recordGet"), "`read` calls {read:?}");
+        for once_more in ["_Gproxygettry_", "recordGetKeyProxy"] {
+            assert!(!of(&read, once_more), "`read` calls {read:?}");
+        }
+        let trap = |f: &&crate::vir::Function| of(&calls_of(&v, f), "_Gproxygettry_");
+        let methods = v.funcs.iter().filter(|f| f.symbol.contains("recordGet"));
+        assert!(methods.filter(trap).count() > 0, "no method calls the trap");
+    }
+}
+
 /// How often `over`, a function with the body `body`, calls `mark`.
 fn marks(body: &str) -> usize {
     let src = format!(
