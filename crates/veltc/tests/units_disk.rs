@@ -689,6 +689,28 @@ console.log("a" in p);
     assert!(!again.is_empty(), "nothing checked again");
 }
 
+/// The walk loads more of std from what the bodies checked again reach. Those whose checks asked
+/// which modules the program loads are checked once more then (`anyString` goes over the classes
+/// of those; there are two functions of the name), the others once a round. Before, all of them
+/// were checked once more.
+#[test]
+fn only_std_s_bodies_that_ask_what_is_loaded_are_checked_again_for_more() {
+    let dir = test_dir::TestDir::new();
+    let disk = dir.path().join("units");
+    let (ok, _, _) = glue_checked_again(&disk, "console.log(\"hi\");\n");
+    assert!(ok);
+    let src = r#"
+const p: any = new Proxy({ a: 1 } as any, {});
+console.log(String(p.a), "a" in p);
+"#;
+    let (ok, loaded, again) = glue_checked_again(&disk, src);
+    assert!(ok && loaded, "std's unit was not loaded");
+    let times = |name: &str| again.iter().filter(|n| n.ends_with(name)).count();
+    let rounds = times("::KeyWalk.rest");
+    assert!(rounds > 0, "{again:?}");
+    assert_eq!(times("::anyString"), 2 * 2 * rounds, "{again:?}");
+}
+
 /// A check says which it is: no unit is on disk for it, or the one there doesn't load.
 #[test]
 fn a_check_the_unit_does_not_serve_says_why() {
