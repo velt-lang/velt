@@ -40,7 +40,7 @@ fn program(opts: &BuildOptions) -> Program {
 /// The parts of the one function whose symbol has `name` in it, and what was made of it.
 fn row(mut program: Program, opts: &BuildOptions, name: &str) -> (Vec<String>, Vec<String>) {
     let comparing = |p: &Program, build: &dyn Fn() -> String| {
-        Some(Compare::new(p, build(), std::path::PathBuf::new()))
+        Some(Compare::new(p, &build(), std::path::PathBuf::new()))
     };
     let made = run_with(&mut Session::new(), opts, &mut program, &comparing);
     let (_, compare) = made.unwrap_or_else(|e| panic!("{e:?}"));
@@ -51,7 +51,7 @@ fn row(mut program: Program, opts: &BuildOptions, name: &str) -> (Vec<String>, V
     let fields: Vec<String> = found[0].split(' ').skip(1).map(String::from).collect();
     (
         fields[..PARTS.len()].to_vec(),
-        fields[PARTS.len()..].to_vec(),
+        fields[PARTS.len() + 1..].to_vec(),
     )
 }
 
@@ -127,7 +127,7 @@ fn the_code() {
 /// What it calls is in another object of the link: a prebuilt one is there or not.
 #[test]
 fn a_callee_from_another_object() {
-    edited("callees", "again", |p| {
+    edited("named", "again", |p| {
         let i = at(p, "sum");
         p.funcs[i].linkage = Linkage::Import;
         p.funcs[i].blocks.clear();
@@ -190,7 +190,7 @@ fn what_every_call_passes() {
     only("asked", "sum", (small, &opts), (large, &opts));
 }
 
-/// A static whose address counts, named twice, or that and another with the same contents.
+/// Two statics whose addresses count, with the same contents: which of them the code names next.
 #[test]
 fn two_statics_alike() {
     let opts = opts(SOURCE);
@@ -204,17 +204,19 @@ fn two_statics_alike() {
     one.statics.extend([counted.clone(), counted]);
     let i = at(&one, "sum");
     let mut two = one.clone();
-    for (p, second) in [(&mut one, first), (&mut two, first + 1)] {
+    for (p, next) in [(&mut one, first), (&mut two, first + 1)] {
         let name = |s: u32| Operand::Const(Const::Static(StaticId(s)), Ty::Ptr);
-        let copy = Stmt::MemCopy {
+        let copy = |src: u32| Stmt::MemCopy {
             dst: name(first),
-            src: name(second),
+            src: name(src),
             size: 8,
         };
         let f = &mut p.funcs[i];
-        f.blocks[0].stmts.insert(0, copy);
+        f.blocks[0]
+            .stmts
+            .splice(0..0, [copy(first + 1), copy(next)]);
         if let Some(locs) = f.locs.first_mut() {
-            locs.insert(0, None);
+            locs.splice(0..0, [None, None]);
         }
     }
     only("same", "sum", (one, &opts), (two, &opts));
@@ -235,5 +237,5 @@ fn which_functions_its_calls_become() {
             f.symbol.push_str("Elsewhere");
         }
     }
-    only("callees", "shown", (whole, &opts), (without, &opts));
+    only("named", "shown", (whole, &opts), (without, &opts));
 }

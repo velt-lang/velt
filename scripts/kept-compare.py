@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Reads the rows debug builds left with VELT_KEPT_COMPARE=<directory>
-(crates/veltc/src/driver/one_go/compare.rs): a function's parts of its key, then what was made.
+(crates/veltc/src/driver/one_go/compare.rs): a function's parts of its key, then its code spelled
+another way and what was made.
 
     scripts/kept-compare.py <directory>... [--leave-out] [--show N]
 
@@ -38,6 +39,8 @@ def conflicts(rows, parts, without=None):
     for key, result, file in rows:
         if without is not None:
             key = key[:without] + key[without + 1 :]
+            # Without a part its code may differ as it likes: only what is made of it counts.
+            result = (result[0], *result[2:])
         made[key].setdefault(result, file)
     return [(key, found) for key, found in made.items() if len(found) > 1]
 

@@ -1,7 +1,6 @@
 //! What a caller sees of a function just compiled ([`Finished`]): the form it would be stored in.
 
 use velt_vir::notes::FnNotes;
-use velt_vir::tls::TlsCall;
 use velt_vir::vir;
 
 use crate::compile::Compiled;
@@ -32,9 +31,8 @@ impl Finished<'_> {
     pub fn is(&self, bytes: &[u8], refs: &Refs) -> bool {
         let program = self.program;
         let file = |path: &str| (program.files.iter().position(|f| f == path)).map(|i| i as u32);
-        let of = |e: vir::ExternId| TlsCall::of_symbol(&program.ext(e).symbol);
         let again = Stored::from_bytes(bytes)
-            .and_then(|s| s.into_compiled(self.id, refs, &|id| self.target.tls(id), &of, &file));
+            .and_then(|s| s.into_compiled(self.id, program, refs, self.target, &file));
         let Some((again, notes)) = again else {
             return false;
         };

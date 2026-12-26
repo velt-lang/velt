@@ -46,15 +46,19 @@
 //! Fingerprints are std's SipHash with fixed keys: the same for one compiler binary, which is all
 //! either use needs (a session; a std object is keyed by the compiler that built it).
 
+mod code;
+
 use std::borrow::Cow;
 use std::collections::hash_map::DefaultHasher;
 use std::fmt::Write as _;
 use std::hash::{Hash, Hasher};
 
 use crate::vir::{
-    AggId, Callee, Const, Function, Operand, Place, Program, Proj, Rvalue, StaticId, Stmt,
-    Terminator, Ty,
+    AggId, Callee, Const, ExternId, Function, Operand, Place, Program, Proj, Rvalue, StaticId,
+    Stmt, Terminator, Ty,
 };
+
+pub use code::code_bytes;
 
 /// A 128-bit fingerprint (two independent 64-bit hashes of the canonical text).
 pub type Fingerprint = u128;
@@ -376,6 +380,13 @@ impl<'p> Canon<'p> {
                 Ok(())
             }
         };
+    }
+
+    /// Extern `id` as the texts name it.
+    pub fn extern_text(&self, id: ExternId) -> String {
+        let mut out = String::new();
+        self.extern_ref(&mut out, id.0);
+        out
     }
 
     /// An extern by symbol; link mode adds its declaration (a host function's import too).

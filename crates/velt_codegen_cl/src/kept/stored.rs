@@ -13,7 +13,7 @@ use super::refs::Named;
 use super::{CodeLines, CodeUnwind, Refs};
 use crate::compile::{Compiled, Machine};
 use crate::eh::Site;
-use crate::function::LibFunction;
+use crate::function::{LibFunction, Target};
 use crate::ids::{Data, Func};
 use crate::unwind::Unwind;
 
@@ -184,9 +184,9 @@ impl Stored {
     pub(crate) fn into_compiled(
         self,
         id: FuncId,
+        program: &Program,
         refs: &Refs,
-        storage: &dyn Fn(u64) -> Option<Data>,
-        extern_: &dyn Fn(vir::ExternId) -> Option<TlsCall>,
+        target: &Target,
         file: &dyn Fn(&str) -> Option<u32>,
     ) -> Option<(Compiled, FnNotes)> {
         let own = Func::Vir(id.0).id();
@@ -203,7 +203,10 @@ impl Stored {
                     _ => return None,
                 },
                 To::Storage(n) => match at(*n)? {
-                    Const::Extern(e) => data(storage(extern_(*e)?.id())?),
+                    Const::Extern(e) => {
+                        let call = TlsCall::of_symbol(&program.ext(*e).symbol)?;
+                        data(target.tls(call.id())?)
+                    }
                     _ => return None,
                 },
                 To::CLibrary(n) => func(Func::Lib(LibFunction::of_number(*n)?)),
